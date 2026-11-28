@@ -19,7 +19,7 @@ import type { ApiResult, DiscardPlan, DiscardPlanResponse, DiscardResponse, Disc
 import { Button } from "../../components/Button/Button";
 import { printable } from "../approvals/printable";
 import { table } from "./model";
-import { blockText } from "./ParkedRunCard";
+import { DISCARD_RUNNING_TEXT, blockText } from "./ParkedRunCard";
 
 // ---- the calls ---------------------------------------------------------------------------------
 
@@ -115,7 +115,7 @@ const UNSUPPORTED_WORDS = table<string>({
 /** The discard-only 409 words (the run blocks are `blockText`'s). */
 const DISCARD_WORDS = table<string>({
   run_state_unreadable: "Its run state can't be read",
-  discard_running: "A discard in this workspace is already running",
+  discard_running: DISCARD_RUNNING_TEXT,
 });
 
 /** A reason code and its detail in plain words; an unknown code is shown escaped, never guessed. */

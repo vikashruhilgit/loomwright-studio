@@ -768,6 +768,11 @@ describe("POST /automate/paused-runs/:run_id/discard (AC2-AC4)", () => {
   it("a Discard that begins while a launch awaits the owner's comment read defers that launch too; it starts once after", async () => {
     // A paused run (a review launch would otherwise wait for the stranded one) and a fix launch naming the owner's comment.
     writeRun(strandedRun().replace("## Status: running", "## Status: paused"));
+    // The repo requires a check, so a launch past the Discard check would write it into the checkout's config.
+    const detected = { repo: "o/r", protection: "protected", required_reviews: null, required_checks: ["ci"], pushers: null, default_branch: "main", private: false, read_at: NOW.toISOString() };
+    store.prepare("INSERT INTO repo_policies (repo, policy_kind, detected_json) VALUES ('o/r', 'unset', ?)").run(JSON.stringify(detected));
+    const config = join(co, ".supervisor", "config.json");
+    const handed = (): number => store.prepare("SELECT COUNT(*) FROM events WHERE kind = 'run_required_checks'").pluck().get() as number;
     const url = commentUrlOf(pullUrlOf("o/r", 7), "issue_comment", 11);
     let mark: string | null = null;
     let reads = 0;
@@ -796,6 +801,9 @@ describe("POST /automate/paused-runs/:run_id/discard (AC2-AC4)", () => {
     expect(mark).not.toBeNull();
     expect(starts).toEqual([]);
     expect(store.prepare("SELECT COUNT(*) FROM work_steps WHERE key = ?").pluck().get(`event:${queued}:automate-run`)).toBe(0);
+    // Nothing was written into the checkout the Discard is clearing.
+    expect(existsSync(config)).toBe(false);
+    expect(handed()).toBe(0);
     endDiscard(mark as unknown as string);
     expect(wakeDiscardDeferred(store, new Date().toISOString())).toBe(1);
     // The redelivery reads the comment again (no Discard now) and starts the fix once.
@@ -804,6 +812,9 @@ describe("POST /automate/paused-runs/:run_id/discard (AC2-AC4)", () => {
     expect(starts).toHaveLength(1);
     expect(reads).toBe(2);
     expect(starts[0]?.prompt).toBe(`/loomwright:review-pr ${pullUrlOf("o/r", 7)}`);
+    // The redelivery hands the checks over once the Discard has ended.
+    expect(JSON.parse(readFileSync(config, "utf8"))).toMatchObject({ required_checks: ["ci"] });
+    expect(handed()).toBe(1);
   });
 
   it("a finding is written once and never overwritten; shown-only items are never filed", async () => {

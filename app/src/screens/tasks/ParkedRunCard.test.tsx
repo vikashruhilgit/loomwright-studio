@@ -157,6 +157,14 @@ describe("Resume", () => {
     expect(screen.getByTestId("parked-run-error").textContent).toBe("Couldn't resume: A run is going in this workspace.");
   });
 
+  it("says a 409 discard_running in the Discard's own words, never the raw code", async () => {
+    draw(run(), vi.fn<OnResume>(async () => ({ ok: false, status: 409, body: { error: "discard_running" } })));
+    await act(async () => {
+      fireEvent.click(resumeButton());
+    });
+    expect(screen.getByTestId("parked-run-error").textContent).toBe("Couldn't resume: A discard in this workspace is already running.");
+  });
+
   it("shows a 404 and a connection failure in the card", async () => {
     draw(run(), vi.fn<OnResume>(async () => ({ ok: false, status: 404, body: { error: "not_found", message: "no paused run" } })));
     await act(async () => {
@@ -260,6 +268,18 @@ describe("reply to the run's last message", () => {
       fireEvent.click(screen.getByTestId("parked-run-reply-send"));
     });
     expect(screen.getByTestId("parked-run-reply-note").textContent).toContain("no session for this run");
+    expect(box.value).toBe("Redo it.");
+  });
+
+  it("says a 409 discard_running in the Discard's own words and keeps the draft", async () => {
+    const onReply = vi.fn<OnReply>(async () => ({ ok: false, status: 409, body: { error: "discard_running" } }));
+    drawWithReply(run({ last_session: ASKED }), onReply);
+    const box = screen.getByTestId("parked-run-reply-text") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Redo it." } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("parked-run-reply-send"));
+    });
+    expect(screen.getByTestId("parked-run-reply-note").textContent).toBe("Couldn't send: A discard in this workspace is already running.");
     expect(box.value).toBe("Redo it.");
   });
 

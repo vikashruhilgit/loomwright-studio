@@ -138,10 +138,10 @@ cd app && npx vitest run electron/kernel-connection.test.ts
       Tests  15 passed (15)
 cd app && npx vitest run src/screens/tasks src/screens/approvals src/screens/budget
  Test Files  20 passed (20)
-      Tests  643 passed (643)
+      Tests  645 passed (645)
 cd app && npm test
  Test Files  112 passed (112)
-      Tests  3475 passed (3475)
+      Tests  3477 passed (3477)
 cd kernel && npx vitest run test/console-contract.test.ts test/gui-foundation.test.ts
  Test Files  2 passed (2)
       Tests  27 passed (27)

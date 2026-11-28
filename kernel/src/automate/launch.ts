@@ -779,6 +779,13 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
     }
   }
 
+  // 23s: read the Discard mark again right after the launch's only await before the start (the owner's comment read
+  // above), so a Discard the owner began meanwhile is not raced: nothing from here to the start call awaits, so this
+  // one check covers it, and the checkout's Loomwright config is not written below while the Discard clears it.
+  // Deferred as above: the one effect before this point (a dead kernel lock released) is one the redelivery repeats
+  // harmlessly, so the released step is safe to run again.
+  if (discardRunningIn(checkout)) deferForDiscard();
+
   // 23t: the repo's required checks, which the session's down-scoped token can't read from branch protection, handed to
   // the run's drain through the checkout's own Loomwright config (`required-checks.ts`, which records the outcome). It
   // runs before admission: a launch refused below leaves the current detected list, which the next launch writes anyway
@@ -808,11 +815,6 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
   // under v1, continued on v2, interrupted, resumed after v3: it recorded v1), unless the newer version's model is its own.
   const { version, model } = runVersionOf(store, run.playbook, pb, caller, resumed);
   const playbookVersion = version === null || version === undefined ? {} : { playbookVersion: version };
-  // 23s: read the Discard mark again with no await before the start: a Discard the owner began while this launch
-  // awaited (the owner's comment read above) is not raced. Deferred as above: the effects before this point (a dead
-  // kernel lock released, the required checks handed over) are the ones an admission refusal at the start call below
-  // already repeats on the redelivery, so the released step is safe to run again.
-  if (discardRunningIn(checkout)) deferForDiscard();
   try {
     handle = resumeInterrupted && continuation !== undefined
       ? await sessions.resumeSession(continuation.session, { prompt, permissionMode: settings.permissionMode, cwd: checkout, policy, playbook: run.playbook, ...playbookVersion })
