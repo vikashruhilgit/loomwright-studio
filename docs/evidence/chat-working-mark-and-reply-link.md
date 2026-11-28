@@ -16,14 +16,14 @@ Run on 2026-11-29 (macOS, Darwin 25.6.0) in the main checkout on the integrated 
 | Command | Result |
 |---|---|
 | `cd app && npm run typecheck` | exit 0 (`tsc -p tsconfig.json && tsc -p tsconfig.node.json`, no errors) |
-| `cd app && npm test` | exit 0: 113 test files passed (113); 3504 tests passed (3504). Re-run after review iteration 1's fixes: 113 files, 3508 tests passed |
+| `cd app && npm test` | exit 0: 113 test files passed (113); 3504 tests passed (3504). Re-run after review iteration 1's fixes: 113 files, 3508 tests passed. After review iteration 2: 113 files, 3515 tests passed |
 
 The per-file counts below were taken by the subtask workers on their own branches:
 
 | Command | Result |
 |---|---|
 | `cd app && npx vitest run src/screens/chat/model.test.ts` | 9 passed (AC1, AC2, AC3, AC9 and AC11 for `titleChipFor` and `agentAvatarState`, plus the reveal route's parser) |
-| `cd app && npx vitest run src/screens/chat/thread.test.tsx` | 70 passed (the original 57, plus 4 title-row tests for AC1–AC3 and AC9 and 9 charter-card reply-link tests for AC5, AC6, AC8 and AC10). After review iteration 1: 74 passed (4 more: AC8 with an events-only newest page, AC8 with no cursor and no newer message, and two focus tests for a reveal reached with focus on `<body>` and with focus elsewhere) |
+| `cd app && npx vitest run src/screens/chat/thread.test.tsx` | 70 passed (the original 57, plus 4 title-row tests for AC1–AC3 and AC9 and 9 charter-card reply-link tests for AC5, AC6, AC8 and AC10). After review iteration 1: 74 passed (4 more: AC8 with an events-only newest page, AC8 with no cursor and no newer message, and two focus tests for a reveal reached with focus on `<body>` and with focus elsewhere). After review iteration 2: 81 passed (7 more, each pinning a new guard, listed under Pin mutations) |
 
 ## Validation 2: end-to-end
 
@@ -54,6 +54,13 @@ Each mutation was applied, the pinning file was run and failed, and the change w
 | `thread.test.tsx`: "Go to the reply" loads earlier pages until the row is found (AC8) | Load earlier stopped after the first page | 2 failed |
 | `thread.test.tsx`: an unfound row turns the link into "Wright answers in “<thread title>”" (AC8) | the link kept when the reveal reports the row unfound | 1 failed |
 | `thread.test.tsx`: a specialist's title row reads working with the meta (AC9) | the chip built from `WRIGHT`'s roster entry instead of `entry` | 1 failed |
+| `thread.test.tsx`: a 404 reply route arrived at with focus on `<body>` starts in the composer (AC8) | `if (focusLost()) focusComposer();` deleted from the reveal's 404 branch (`Thread.tsx`) | 1 failed |
+| `thread.test.tsx`: a reply route the cursor cannot reach, arrived at with focus on `<body>`, starts in the composer (AC8) | `if (focusLost()) focusComposer();` deleted from the cursor-null unfound branch (`Thread.tsx`) | 1 failed |
+| `thread.test.tsx`: focus moved to the composer stays there when Go to the reply is replaced by View (AC6) | `if (!focusLost()) return;` deleted from CharterAsk's line-focus effect | 1 failed |
+| `thread.test.tsx`: a focused Go to the reply replaced by View moves focus to View (AC6) | the line's link lookup dropped (the `<p>` focused instead) | 1 failed |
+| `thread.test.tsx`: a 500 thread read never marks the Reply unfound (AC8) | the `status !== 404` check dropped from the reveal's refused branch | 1 failed |
+| `thread.test.tsx`: a send answered without a numeric `message_id` offers no Go to the reply (AC5) | `keepSent`'s `message_id` guard deleted | 1 failed |
+| `thread.test.tsx`: leaving the reply route and following it again reveals again (AC5) | the `handledMessage` reset deleted from the off-route branch | 1 failed |
 | `chat-charter-card.spec.ts`: AC14 | the answered line never rendered (app rebuilt with the mutation, then rebuilt again after the revert) | 1 failed: expected "Wright answered · View", received "Go to the reply" |
 
 ## Validation 3

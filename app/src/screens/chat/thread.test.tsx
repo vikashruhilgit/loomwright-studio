@@ -1365,4 +1365,94 @@ describe("the charter card's Ask or change: Go to the reply, then Wright answere
     await waitFor(() => expect(view.container.querySelector('[data-message="100"]')?.getAttribute("data-highlight")).toBe("reply"));
     expect(document.activeElement).toBe(box);
   });
+
+  it("AC8: a reply route into a thread the kernel refuses (404), arrived at with focus on <body>, starts the keyboard in the composer", async () => {
+    const k = kit({ roster: [agent("wright"), agent("pim")] });
+    k.fake.route("GET /threads/:agent", () => ({ ok: false, status: 404, body: { error: "no_such_agent" } }));
+    (document.activeElement as HTMLElement | null)?.blur();
+    await renderChat(k, "#/chat?reply=100");
+    await waitFor(() => expect(messageUnfound(k.fake.bridge, 100)).toBe(true));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message Wright" })));
+  });
+
+  it("AC8: a thread read refused with anything but 404 is not a gone thread: the Reply is never marked unfound", async () => {
+    const k = kit({ roster: [agent("wright"), agent("pim")] });
+    k.fake.route("GET /threads/:agent", () => ({ ok: false, status: 500, body: { error: "internal", message: "database is locked" } }));
+    await renderChat(k, "#/chat?reply=100");
+    await screen.findByTestId("chat-error");
+    await act(async () => undefined);
+    expect(messageUnfound(k.fake.bridge, 100)).toBe(false);
+  });
+
+  it("AC8: a reply route the cursor cannot reach, arrived at with focus on <body>, starts the keyboard in the composer", async () => {
+    const calls = stubScroll();
+    const k = charterKit();
+    (document.activeElement as HTMLElement | null)?.blur();
+    await renderChat(k, "#/chat?reply=100");
+    await waitFor(() => expect(messageUnfound(k.fake.bridge, 100)).toBe(true));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message Wright" })));
+    expect(calls).toEqual([]);
+  });
+
+  it("AC6: the focused Go to the reply replaced by View (the row was answered) keeps focus on the line, on View", async () => {
+    const k = charterKit();
+    await renderChat(k);
+    const c = await send(k);
+    const link = await within(c).findByRole("link", { name: GO_TO_REPLY });
+    await act(async () => {
+      link.focus();
+    });
+    k.state.threads.wright = thread([drafting, reply({ status: "replied", reply_text: "Added comment replies." })], { pending_approvals: [charter(9)], threads: [FIGURES] });
+    await done(k);
+    const viewLink = await within(c).findByRole("link", { name: "View" });
+    expect(document.activeElement).toBe(viewLink);
+  });
+
+  it("AC6: focus the owner moved from Go to the reply to the composer stays there when the row turns replied", async () => {
+    const k = charterKit();
+    await renderChat(k);
+    const c = await send(k);
+    const link = await within(c).findByRole("link", { name: GO_TO_REPLY });
+    await act(async () => {
+      link.focus();
+    });
+    const box = screen.getByRole("textbox", { name: "Message Wright" });
+    await act(async () => {
+      box.focus();
+    });
+    k.state.threads.wright = thread([drafting, reply({ status: "replied", reply_text: "Added comment replies." })], { pending_approvals: [charter(9)], threads: [FIGURES] });
+    await done(k);
+    await within(c).findByRole("link", { name: "View" });
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("AC5: a send the kernel answers without a usable message_id keeps the sentence and offers no Go to the reply", async () => {
+    const k = charterKit();
+    k.state.posts["POST /ask"] = () => ({ ok: true, status: 202, body: { message_id: "100", queue_id: 100 } });
+    await renderChat(k);
+    const c = await send(k);
+    const outcome = within(c).getByTestId("charter-ask-outcome");
+    await waitFor(() => expect(outcome.textContent).toContain("Sent to Wright in “Mason's charter”"));
+    expect(within(c).queryByRole("link", { name: GO_TO_REPLY })).toBeNull();
+    expect(sentReplyFor(k.fake.bridge, 9, undefined)).toBeUndefined();
+  });
+
+  it("AC5: leaving the reply route and following it again reveals the row again", async () => {
+    const calls = stubScroll();
+    const k = charterKit();
+    k.state.threads.wright = thread([drafting, reply()], { pending_approvals: [charter(9)], threads: [FIGURES] });
+    await renderChat(k, "#/chat?reply=100");
+    await waitFor(() => expect(calls).toHaveLength(1));
+    // A real navigation (jsdom's own hashchange, `oldURL !== newURL`), not `go`'s repeat-style dispatch: only leaving
+    // the route may clear what it already revealed.
+    const navigateTo = async (hash: string): Promise<void> => {
+      await act(async () => {
+        window.location.hash = hash;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+    await navigateTo("#/chat");
+    await navigateTo("#/chat?reply=100");
+    await waitFor(() => expect(calls).toHaveLength(2));
+  });
 });
