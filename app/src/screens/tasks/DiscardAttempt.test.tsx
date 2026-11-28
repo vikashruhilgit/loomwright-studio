@@ -177,6 +177,41 @@ describe("Keep it, and the button being off", () => {
     expect(document.activeElement).toBe(screen.getByTestId("discard-attempt-open"));
   });
 
+  it("focus is never dropped: each stage change moves it to the control that replaced the pressed one", async () => {
+    const answers: ApiResult<DiscardResponse>[] = [{ ok: false, status: 409, body: { error: "plan_changed" } }, ok(DONE)];
+    draw({ plans: [plan(), plan({ plan_id: "plan-2" })], answer: () => answers.shift() as ApiResult<DiscardResponse> });
+    const focused = (): string | undefined => (document.activeElement as HTMLElement | null)?.dataset?.testid ?? document.activeElement?.tagName;
+    screen.getByTestId("discard-attempt-open").focus();
+    await openConfirm();
+    expect(focused()).toBe("discard-attempt-cancel");
+
+    // The remote confirm: open it, then Keep it (the confirm closes too): focus goes back to Discard attempt, not to
+    // the checkbox that went with the confirm.
+    fireEvent.click(screen.getByTestId("discard-remote-toggle"));
+    expect(focused()).toBe("discard-remote-confirm-no");
+    fireEvent.click(screen.getByTestId("discard-remote-confirm-no"));
+    expect(focused()).toBe("discard-remote-toggle");
+    fireEvent.click(screen.getByTestId("discard-remote-toggle"));
+    expect(focused()).toBe("discard-remote-confirm-no");
+    fireEvent.click(screen.getByTestId("discard-attempt-cancel"));
+    expect(focused()).toBe("discard-attempt-open");
+
+    // A plan_changed re-read lands on the new confirm's Keep it.
+    await openConfirm();
+    screen.getByTestId("discard-attempt-confirm-yes").focus();
+    fireEvent.click(screen.getByTestId("discard-attempt-confirm-yes"));
+    await waitFor(() => expect(screen.getByTestId("discard-attempt-note")).toBeTruthy());
+    expect(focused()).toBe("discard-attempt-cancel");
+
+    // Send → the result's Close; Close → Discard attempt.
+    screen.getByTestId("discard-attempt-confirm-yes").focus();
+    fireEvent.click(screen.getByTestId("discard-attempt-confirm-yes"));
+    await waitFor(() => expect(screen.getByTestId("discard-attempt-result")).toBeTruthy());
+    expect(focused()).toBe("discard-attempt-close");
+    fireEvent.click(screen.getByTestId("discard-attempt-close"));
+    expect(focused()).toBe("discard-attempt-open");
+  });
+
   it("off (kernel away, or the run live or queued): the button is disabled and reads no plan", () => {
     const { planCalls } = draw({ off: true });
     const open = screen.getByTestId("discard-attempt-open") as HTMLButtonElement;

@@ -10,11 +10,13 @@
 // session, the stray session 229), remove a scratch file, and live with a stale Supervisor `state.md`.
 //
 // What a Discard does, and only that (the owner's conditions, 2026-11-28):
-// - It deletes only the attempt's own recorded branch: the run file's `## Current` `branch:` and, when different,
-//   `state.md`'s `branch:`, each only when `refs/heads/<b>` exists. Never the base branch, `main`, the branch
-//   `origin/HEAD` names, a branch checked out here or in any worktree, or a branch the run file names a PR for
-//   (Studio cannot tell that PR is closed without a connector, so it refuses: `pr_named`). Those are listed under
-//   `refused` with their reason (`../loomwright/attempt-branch.ts`).
+// - It deletes only the attempt's own recorded branch: the run file's `## Current` `branch:`, locally only when
+//   `refs/heads/<b>` exists. Never the base branch, `main`, the branch `origin/HEAD` names, a branch checked out here
+//   or in any worktree, a branch the run file names a PR for (Studio cannot tell that PR is closed without a
+//   connector, so it refuses: `pr_named`), or a branch whose local or origin tip is a `refs/pull/<n>/head` on origin
+//   (`pr_at_tip`; unreadable PR heads refuse it, `pr_heads_unreadable`). An open `state.md`'s different branch is
+//   never deleted: it may be another Supervisor session's and names no PR, so it is shown `not_run_file_branch`.
+//   Those are listed under `refused` with their reason (`../loomwright/attempt-branch.ts`).
 // - The remote branch goes only with `remote: true`, which the card sends only after its own second confirm, and
 //   only the exact name the plan showed. A failed push is that step's `failed:` outcome; the local steps stand.
 // - It withdraws the pending approvals held by the run's kernel run sessions (`withdrawForDiscard`): denied by the
@@ -31,7 +33,8 @@
 // transaction then re-checks the run (listed, not live, nothing queued, its state readable), compares `plan_id`
 // and withdraws the approvals. Only after that commit do the slow steps run: janitor, local branch, remote branch,
 // findings, then the record. While they run, Resume, Reply and a second Discard of the checkout answer 409
-// `discard_running` (`beginDiscard`). Honest limit: a kernel stopped mid-way leaves the steps it had done unrecorded
+// `discard_running`, and the event loop's `automate-run` launch skips `discard_running` (`../automate/discard-guard.ts`).
+// Honest limit: a kernel stopped mid-way leaves the steps it had done unrecorded
 // in `automate_attempt_discarded` (each git or janitor step is its own; the withdrawals are already recorded).
 //
 // Mechanism only (invariant 1): when to discard is the owner's. The run file and `state.md` are Loomwright's: read,
@@ -51,7 +54,9 @@ import {
   deleteRemoteBranch,
   hasLocalBranch,
   isBranchName,
+  localTip,
   originHeadBranch,
+  pullHeads,
   refusalOf,
   remoteHasBranch,
   untrackedOutsideSupervisor,
@@ -60,7 +65,8 @@ import {
 import type { BranchRefusal, StepOutcome } from "../loomwright/attempt-branch.js";
 import { actJanitor, janitorScriptOf, readJanitor, readSupervisorState, sortJanitorRows, supervisorRunOpen } from "../loomwright/attempt-leftovers.js";
 import type { Leftover, Unsupported } from "../loomwright/attempt-leftovers.js";
-import { beginDiscard, endDiscard, isBodyObject, listPausedRuns, runActivityBlockOf, runApprovals } from "./paused-runs.js";
+import { beginDiscard, endDiscard } from "../automate/discard-guard.js";
+import { isBodyObject, listPausedRuns, runActivityBlockOf, runApprovals } from "./paused-runs.js";
 import type { GuiPart } from "./types.js";
 
 /** The event kind of one Discard (its one writer is `discardRoute`). */
@@ -154,34 +160,43 @@ async function computePlan(store: Store, agent: string, checkout: string, runId:
   const current = read.runs.find((r) => r.run_id === runId)?.current ?? null;
   const state = readSupervisorState(checkout);
 
-  const candidates: { name: string; pr: string | null }[] = [];
-  if (current?.branch != null) candidates.push({ name: current.branch, pr: current.pr });
-  // state.md's branch only while its Supervisor run is open (a finished one's branch may carry its PR).
-  if (typeof state === "object" && supervisorRunOpen(state) && state.branch !== null && !candidates.some((c) => c.name === state.branch)) candidates.push({ name: state.branch, pr: null });
+  // The attempt's own recorded branch is the run file's `## Current` `branch:` alone. `state.md` may be another
+  // Supervisor session's (a manual /supervisor in the same checkout) and names no PR, so its branch, when it differs
+  // and exists here, is only shown under `refused` (`not_run_file_branch`), never deleted.
+  const candidate = current?.branch ?? null;
+  const stateBranch = typeof state === "object" && supervisorRunOpen(state) && state.branch !== null && state.branch !== candidate ? state.branch : null;
 
   const local: string[] = [];
   const refused: { name: string; reason: BranchRefusal }[] = [];
   const unsupported: Unsupported[] = [];
   let remote: DiscardPlan["remote_branch"] = null;
   const kept: string[] = [];
-  if (candidates.length > 0) {
+  if (candidate !== null) {
+    const name = candidate;
     const originHead = await originHeadBranch(checkout);
     const base = storedDefaultBranch(store, view.repo) ?? originHead;
     const worktrees = await worktreeBranches(checkout);
-    for (const { name, pr } of candidates) {
-      const reason: BranchRefusal | null = !(await isBranchName(checkout, name)) ? "not_a_branch_name" : (refusalOf(name, base, originHead, worktrees, checkout) ?? (pr !== null ? "pr_named" : null));
-      if (reason !== null) {
-        refused.push({ name, reason });
-        continue;
-      }
+    let reason: BranchRefusal | null = !(await isBranchName(checkout, name))
+      ? "not_a_branch_name"
+      : (refusalOf(name, base, originHead, worktrees, checkout) ?? (current?.pr != null ? "pr_named" : null));
+    let there: Awaited<ReturnType<typeof remoteHasBranch>> | null = null;
+    if (reason === null) {
+      // Never a branch a PR's head points at, here or on origin (owner condition 1); unreadable PR heads refuse it.
+      there = await remoteHasBranch(checkout, name);
+      const heads = await pullHeads(checkout);
+      const tips = [await localTip(checkout, name), there.ok ? there.sha : null].filter((t): t is string => t !== null);
+      if (!heads.ok) reason = "pr_heads_unreadable";
+      else if (tips.some((t) => heads.shas.has(t))) reason = "pr_at_tip";
+    }
+    if (reason !== null) refused.push({ name, reason });
+    else {
       kept.push(name);
       if (hasLocalBranch(checkout, name)) local.push(name);
-      if (remote !== null) continue;
-      const there = await remoteHasBranch(checkout, name);
-      if (!there.ok) unsupported.push({ what: `origin ${name}`, reason: `remote_unreadable: ${there.why}` });
-      else if (there.present) remote = { name, needs_separate_confirm: true };
+      if (there !== null && !there.ok) unsupported.push({ what: `origin ${name}`, reason: `remote_unreadable: ${there.why}` });
+      else if (there !== null && there.present) remote = { name, needs_separate_confirm: true };
     }
   }
+  if (stateBranch !== null && hasLocalBranch(checkout, stateBranch)) refused.push({ name: stateBranch, reason: "not_run_file_branch" });
 
   const script = janitorScriptOf(newestLoomwrightPath(store, checkout));
   const leftovers: Leftover[] = [];
@@ -317,7 +332,8 @@ async function discardRoute(req: ContributedRouteRequest): Promise<ContributedRo
   const body = raw as unknown as DiscardBody;
   const { agent, checkout } = body;
   const pushRemote = body.remote === true;
-  if (!beginDiscard(checkout)) return { status: 409, body: { error: "discard_running" } };
+  const mark = beginDiscard(checkout);
+  if (mark === null) return { status: 409, body: { error: "discard_running" } };
   try {
     // Outside the transaction: git, ls-remote and the janitor report are slow.
     const computed = await computePlan(req.store, agent, checkout, runId);
@@ -381,7 +397,7 @@ async function discardRoute(req: ContributedRouteRequest): Promise<ContributedRo
     );
     return { status: 200, body: { run_id: runId, agent, checkout, steps } };
   } finally {
-    endDiscard(checkout);
+    endDiscard(mark);
   }
 }
 

@@ -120,6 +120,7 @@ import { SessionError, TERMINAL_STATUSES, isContinuableStatus, isTerminalStatus 
 import type { SessionHandle, ToolPolicy } from "../sessions/types.js";
 import { isRunId, pausedRuns, readRunState, resumeWouldDoubleDrain, summarizeRuns } from "./run-state.js";
 import { deadLockOf, releaseKernelLock } from "../loomwright/run-lock.js";
+import { discardRunningIn } from "./discard-guard.js";
 import { committedReads } from "../loomwright/run-state-checkout.js";
 import { declaredCheckWords, readDeclaredChecks, unrunnableDeclaredChecks } from "./declared-checks.js";
 import type { DeclaredChecksRead } from "./declared-checks.js";
@@ -662,6 +663,9 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
   // The checkout is one of the crew member's workspaces (and a backlog run's backlog is inside it).
   const checkout = resolve(run.checkout);
   if (!(settings.workspaces ?? []).some((w) => resolve(w) === checkout)) return skip(`workspace_not_listed: ${run.checkout}`);
+  // 23s: the owner's Discard attempt is deleting this checkout's attempt branch and clearing its leftovers; no launch
+  // (scheduled, backlog, review, merge or continuation) starts a session here until it ends. Before any effect below.
+  if (discardRunningIn(checkout)) return skip("discard_running: the owner's Discard attempt is clearing this checkout");
   const built = promptOf(store, run, checkout);
   if ("skipped" in built) return skip(built.skipped);
   const { policy: runPolicy } = built;
@@ -782,6 +786,9 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
   // under v1, continued on v2, interrupted, resumed after v3: it recorded v1), unless the newer version's model is its own.
   const { version, model } = runVersionOf(store, run.playbook, pb, caller, resumed);
   const playbookVersion = version === null || version === undefined ? {} : { playbookVersion: version };
+  // 23s: read the Discard mark again with no await before the start: a Discard the owner began while this launch
+  // awaited (the owner's comment read above) is not raced.
+  if (discardRunningIn(checkout)) return skip("discard_running: the owner's Discard attempt is clearing this checkout");
   try {
     handle = resumeInterrupted && continuation !== undefined
       ? await sessions.resumeSession(continuation.session, { prompt, permissionMode: settings.permissionMode, cwd: checkout, policy, playbook: run.playbook, ...playbookVersion })

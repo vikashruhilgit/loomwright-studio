@@ -8,8 +8,9 @@
 //   - AC3: `remote: true` alone deletes the remote branch; a failed push is that step's `failed:` outcome.
 //   - AC4: a live, queued or unreadable run is refused 409 with nothing changed; an unlisted or retired run is 404.
 //   - AC5: the 23r fixture: discard with `remote: true`, then Resume reaches the `automate-run` spawn.
-//   - The owner's conditions (2026-11-28): only the attempt's own branch is ever deleted (never the base, `main`, a
-//     checked-out branch or one the run file names a PR for); the remote delete needs its own confirm; every delete
+//   - The owner's conditions (2026-11-28): only the attempt's own branch is ever deleted (the run file's, never
+//     state.md's; never the base, `main`, a checked-out branch, one the run file names a PR for, or one a PR head
+//     on origin points at); the remote delete needs its own confirm; every delete
 //     and janitor act is recorded; no agent session can trigger a discard (owner routes, no tool).
 //
 // A temp store, a real git checkout with a bare `origin` (no network), and a stand-in for Loomwright's
@@ -282,12 +283,66 @@ describe("GET /automate/paused-runs/:run_id/discard-plan (AC1)", () => {
     expect(janitorCalls()).toEqual([`--json --root ${co}`, `--json --root ${co}`]);
   });
 
-  it("state.md's branch is listed only while its Supervisor run is open", async () => {
+  it("state.md's branch is never deleted: only the run file's branch is the attempt's; a different one that exists is shown refused not_run_file_branch while its run is open", async () => {
     git(co, "branch", "feature/add-cheer-sh", "main");
+    git(origin, "branch", "feature/add-cheer-sh", "main");
     writeFileSync(join(co, ".supervisor", "state.md"), STALE_STATE);
-    expect((await plan()).local_branch).toEqual([BRANCH, "feature/add-cheer-sh"]);
+    let body = await plan();
+    expect(body).toMatchObject({ local_branch: [BRANCH], remote_branch: { name: BRANCH }, refused: [{ name: "feature/add-cheer-sh", reason: "not_run_file_branch" }] });
+    expect((await discard({ agent: "mason", checkout: co, plan_id: body.plan_id, remote: true })).status).toBe(200);
+    expect(hasRef(co, "refs/heads/feature/add-cheer-sh")).toBe(true);
+    expect(hasRef(origin, "refs/heads/feature/add-cheer-sh")).toBe(true);
+    expect(hasRef(co, `refs/heads/${BRANCH}`)).toBe(false);
+    // A finished Supervisor run's branch is not shown at all.
     writeFileSync(join(co, ".supervisor", "state.md"), STALE_STATE.replace("- status: running", "- status: completed"));
-    expect((await plan()).local_branch).toEqual([BRANCH]);
+    body = await plan();
+    expect(body.refused).toEqual([]);
+  });
+
+  it("a branch a PR's head points at (refs/pull/<n>/head on origin, at its local or origin tip) is refused pr_at_tip, never deleted, from either source", async () => {
+    // The review's reproduction: state.md names a hand-made PR branch whose tip is refs/pull/9/head on the bare origin.
+    git(co, "branch", "feature/manual-pr", BRANCH);
+    git(origin, "branch", "feature/manual-pr", BRANCH);
+    git(origin, "update-ref", "refs/pull/9/head", "refs/heads/feature/manual-pr");
+    writeFileSync(join(co, ".supervisor", "state.md"), STALE_STATE.replace("feature/add-cheer-sh", "feature/manual-pr"));
+    let body = await plan();
+    // The run file's branch shares that tip, so it is a PR's branch too.
+    expect(body).toMatchObject({ local_branch: [], remote_branch: null, refused: [{ name: BRANCH, reason: "pr_at_tip" }, { name: "feature/manual-pr", reason: "not_run_file_branch" }] });
+    expect((await discard({ agent: "mason", checkout: co, plan_id: body.plan_id, remote: true })).status).toBe(200);
+    for (const ref of [`refs/heads/${BRANCH}`, "refs/heads/feature/manual-pr"]) {
+      expect(hasRef(co, ref), ref).toBe(true);
+      expect(hasRef(origin, ref), ref).toBe(true);
+    }
+
+    // Only origin's tip is a PR head: the local branch went one commit further, and it is still refused.
+    rmSync(join(co, ".supervisor", "state.md"));
+    git(co, "checkout", "-q", BRANCH);
+    writeFileSync(join(co, "more.sh"), "echo more\n");
+    git(co, "add", "more.sh");
+    git(co, "commit", "-q", "-m", "more");
+    git(co, "checkout", "-q", "main");
+    body = await plan();
+    expect(body).toMatchObject({ local_branch: [], remote_branch: null, refused: [{ name: BRANCH, reason: "pr_at_tip" }] });
+
+    // A ref that only ends like a PR head is no PR head; neither is a PR's merge ref.
+    git(origin, "update-ref", "-d", "refs/pull/9/head");
+    git(origin, "update-ref", "refs/pull/9/merge", `refs/heads/${BRANCH}`);
+    git(origin, "update-ref", "refs/heads/x/refs/pull/3/head", `refs/heads/${BRANCH}`);
+    body = await plan();
+    expect(body).toMatchObject({ local_branch: [BRANCH], remote_branch: { name: BRANCH }, refused: [] });
+  });
+
+  it("unreadable PR heads refuse the branch (pr_heads_unreadable, fail closed); a checkout with no origin remote has no PR to check", async () => {
+    git(co, "remote", "set-url", "origin", join(tmp, "no-such-origin.git"));
+    let body = await plan();
+    expect(body).toMatchObject({ local_branch: [], remote_branch: null, refused: [{ name: BRANCH, reason: "pr_heads_unreadable" }] });
+    expect((await discard({ agent: "mason", checkout: co, plan_id: body.plan_id, remote: false })).status).toBe(200);
+    expect(hasRef(co, `refs/heads/${BRANCH}`)).toBe(true);
+
+    git(co, "remote", "remove", "origin");
+    body = await plan();
+    expect(body).toMatchObject({ local_branch: [BRANCH], remote_branch: null, refused: [] });
+    expect(body.unsupported).toContainEqual(expect.objectContaining({ what: `origin ${BRANCH}`, reason: expect.stringMatching(/^remote_unreadable: /) }));
   });
 
   it("a branch that exists on origin only is still the remote branch; a run file naming no branch lists none", async () => {
@@ -621,10 +676,21 @@ describe("POST /automate/paused-runs/:run_id/discard (AC2-AC4)", () => {
       status: 409,
       body: { error: "discard_running" },
     });
+    // The event loop's launch too: a run launch queued for the checkout (here a resume a kernel queued before the
+    // owner pressed Discard would be refused by the route, so it is queued directly) is skipped, starting nothing.
+    const starts: StartSessionParams[] = [];
+    const loop = loopWith(starts);
+    const queued = enqueueEvent(store, { kind: "message", payload: { agent: "mason", [AUTOMATE_RUN_KEY]: { kind: "resume", run_id: RUN_ID, repo: "o/r", checkout: co, playbook: 5, playbook_version: 2, task: null, source_session: CALLER.id } } }).id;
+    expect(await loop.tick()).toMatchObject({ done: 1, failed: 0 });
+    expect(starts).toEqual([]);
+    const step = store.prepare<[string], string>("SELECT result_json FROM work_steps WHERE key = ?").pluck().get(`event:${queued}:automate-run`) as string;
+    expect(JSON.parse(step)).toMatchObject({ session_id: null, skipped: expect.stringMatching(/^discard_running: /) });
     expect((await first).status).toBe(200);
     expect(pendingQueue()).toBe(0);
-    // Once it ended, Resume is offered again.
+    // Once it ended, Resume is offered again, and its launch starts the run.
     expect((await resume()).status).toBe(200);
+    expect(await loop.tick()).toMatchObject({ done: 1, failed: 0 });
+    expect(starts).toHaveLength(1);
   });
 
   it("a finding is written once and never overwritten; shown-only items are never filed", async () => {

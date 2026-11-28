@@ -93,6 +93,9 @@ const REFUSAL_WORDS = table<string>({
   checked_out: "it is checked out in this workspace",
   checked_out_worktree: "it is checked out in a worktree",
   pr_named: "the run file names a PR for it",
+  pr_at_tip: "a pull request's head on origin points at it (Studio can't tell an open PR from a closed one)",
+  pr_heads_unreadable: "origin's pull requests couldn't be read",
+  not_run_file_branch: "it is the Supervisor state's branch, not the one the run file records",
   not_a_branch_name: "it is not a valid branch name",
   worktrees_unreadable: "the worktree list couldn't be read",
 });
@@ -214,6 +217,7 @@ export function DiscardAttempt({ run, calls, off }: DiscardAttemptProps) {
   const [error, setError] = useState<string | undefined>();
   const [askRemote, setAskRemote] = useState(false);
   const [remoteConfirmed, setRemoteConfirmed] = useState(false);
+  const [planReads, setPlanReads] = useState(0);
   const remoteId = useId();
   const openRef = useRef<HTMLButtonElement>(null);
   const keepRef = useRef<HTMLButtonElement>(null);
@@ -221,24 +225,35 @@ export function DiscardAttempt({ run, calls, off }: DiscardAttemptProps) {
   const remoteBoxRef = useRef<HTMLInputElement>(null);
   const remoteYesRef = useRef<HTMLButtonElement>(null);
   const remoteNoRef = useRef<HTMLButtonElement>(null);
-  const wasConfirm = useRef(false);
-  const wasAsk = useRef(false);
+  const closeRef = useRef<HTMLButtonElement>(null);
 
   const confirming = stage.kind === "confirm" || stage.kind === "sending";
-  // Focus follows the confirm (as the card's Retire does): to the safe "Keep it" when it opens, back to the button when
-  // it closes, but only when focus was dropped (the focused control was removed) or is still on one of these controls,
-  // never away from where the owner moved it.
+  // What the foot shows: the button (closed, reading), the confirm (confirm, sending) or the result (done). Each change
+  // of view unmounts the control the owner pressed, so focus moves with it.
+  const view: "button" | "confirm" | "done" = confirming ? "confirm" : stage.kind === "done" ? "done" : "button";
+  // Each plan read that opens the confirm counts once: a re-read one (plan_changed) is a fresh confirm, so focus goes
+  // to "Keep it" again even when the plan arrived before the reading stage was drawn, never staying on the danger button.
+  const wasView = useRef(view);
+  const wasRead = useRef(planReads);
+  const wasAsk = useRef(false);
+  // Focus follows the view (as the card's Retire does): to the safe "Keep it" when the confirm opens, to "Close" on the
+  // result, back to "Discard attempt" when either closes (Keep it, Close, a plan_changed re-read); within the confirm,
+  // to "Keep it on origin" when the remote confirm opens and back to its checkbox when it closes. A change of view
+  // wins over the remote confirm's (Keep it while the remote confirm is open removes both). Only when focus was dropped
+  // (the focused control was removed) or is still on one of these controls, never away from where the owner moved it.
   useEffect(() => {
-    const was = wasConfirm.current;
-    wasConfirm.current = confirming;
+    const was = wasView.current;
+    wasView.current = view;
+    const wasR = wasRead.current;
+    wasRead.current = planReads;
     const wasA = wasAsk.current;
     wasAsk.current = askRemote;
     const active = document.activeElement;
-    const ours = [openRef, keepRef, yesRef, remoteBoxRef, remoteYesRef, remoteNoRef].some((r) => r.current !== null && r.current === active);
+    const ours = [openRef, keepRef, yesRef, remoteBoxRef, remoteYesRef, remoteNoRef, closeRef].some((r) => r.current !== null && r.current === active);
     if (active !== null && active !== document.body && !ours) return;
-    if (askRemote !== wasA) (askRemote ? remoteNoRef : remoteBoxRef).current?.focus();
-    else if (confirming !== was) (confirming ? keepRef : openRef).current?.focus();
-  }, [confirming, askRemote]);
+    if (view !== was || (view === "confirm" && planReads !== wasR)) (view === "confirm" ? keepRef : view === "done" ? closeRef : openRef).current?.focus();
+    else if (askRemote !== wasA) (askRemote ? remoteNoRef : remoteBoxRef).current?.focus();
+  }, [view, planReads, askRemote]);
 
   const close = (): void => {
     setStage({ kind: "closed" });
@@ -257,6 +272,7 @@ export function DiscardAttempt({ run, calls, off }: DiscardAttemptProps) {
       setError(planErrorText(result));
       return;
     }
+    setPlanReads((n) => n + 1);
     setStage(note === undefined ? { kind: "confirm", plan: result.body } : { kind: "confirm", plan: result.body, note });
   };
 
@@ -315,7 +331,7 @@ export function DiscardAttempt({ run, calls, off }: DiscardAttemptProps) {
             </div>
           ))}
         </div>
-        <Button variant="ghost" size="row" ref={openRef} data-testid="discard-attempt-close" onClick={close}>
+        <Button variant="ghost" size="row" ref={closeRef} data-testid="discard-attempt-close" onClick={close}>
           Close
         </Button>
       </>

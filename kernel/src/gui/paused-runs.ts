@@ -74,6 +74,8 @@ import { MAX_RUN_FILE_BYTES, isRunId, pausedRuns, readRunState, resumeWouldDoubl
 import { MAX_BACKLOG_ITEMS, STUDIO_ITEMS_DIR, isItemName } from "../automate/tickets-to-items.js";
 import { RUN_REPLY_MAX, continuePayloadOf, lastSessionMessage, latestRunSessionOf, runLaunchOf, runReplyPrompt } from "../automate/run-sessions.js";
 import type { RunLaunch } from "../automate/run-sessions.js";
+// While a Discard (23s, `discard-attempt.ts`) clears a checkout, Resume and Reply answer 409 `discard_running`.
+import { discardRunningIn } from "../automate/discard-guard.js";
 import type { GuiPart } from "./types.js";
 
 /** The newest kernel run events read per agent when looking for a checkout's attribution. */
@@ -270,27 +272,6 @@ function newestSource(
     if (found !== undefined && (best === undefined || found.id > best.id)) best = { member, source: found.source, id: found.id };
   }
   return best;
-}
-
-/**
- * The checkouts (resolved) a Discard (23s, `discard-attempt.ts`) is clearing now. Its slow steps (janitor, git) run
- * after its transaction commits and the kernel serves other requests meanwhile, so until it ends Resume and Reply
- * answer 409 `discard_running` for that checkout: neither may start a session of a run whose branch is going, and a
- * second Discard is refused too. In memory only: a kernel restart ends a discard with it.
- */
-const discarding = new Set<string>();
-
-/** Marks a Discard running in `checkout` (`endDiscard` ends it); `false`, nothing marked, when one already is. */
-export function beginDiscard(checkout: string): boolean {
-  if (discarding.has(resolve(checkout))) return false;
-  discarding.add(resolve(checkout));
-  return true;
-}
-export function endDiscard(checkout: string): void {
-  discarding.delete(resolve(checkout));
-}
-export function discardRunningIn(checkout: string): boolean {
-  return discarding.has(resolve(checkout));
 }
 
 export function isBodyObject(body: unknown): body is Record<string, unknown> {

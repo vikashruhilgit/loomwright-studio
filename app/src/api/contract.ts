@@ -2090,7 +2090,7 @@ export interface DiscardPlanQuery {
 }
 
 /** Why a branch the attempt names is never deleted (the kernel's `BranchRefusal`). */
-export type DiscardRefusal = "base_branch" | "checked_out" | "checked_out_worktree" | "pr_named" | "not_a_branch_name" | "worktrees_unreadable";
+export type DiscardRefusal = "base_branch" | "checked_out" | "checked_out_worktree" | "pr_named" | "pr_at_tip" | "pr_heads_unreadable" | "not_run_file_branch" | "not_a_branch_name" | "worktrees_unreadable";
 
 /** Why a listed run can't be discarded now (the kernel's `DiscardBlock`); a pending approval is no block. */
 export type DiscardBlock = "run_live" | "resume_queued" | "continuation_queued" | "run_state_unreadable";

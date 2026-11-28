@@ -306,7 +306,7 @@ Each of these needs a probe of the real SDK or CLI, with the finding recorded.
   - **`jq` on the service `PATH`.** Without it, `janitor-report.sh --json` answers an `error` object, and the plan shows `janitor_unreadable` with no leftovers.
   - **Whether Loomwright's real `--resume` runs the item fresh once its branch is gone.** The run file's `## Current` still names the deleted branch, and RECONCILE's handling of that is Loomwright's. A stall seen live is filed as a Loomwright finding; the kernel never edits the run file.
   - **For the owner to accept or reject at that check:** "a clean checkout" is built as "no tracked change" (`git status --porcelain` with no tracked entry). Untracked paths outside `.supervisor/` are listed in the plan as `untracked_not_removed`, shown and never removed, so a scratch file like 23r's stays until the owner removes it.
-  - **Also for the owner:** a branch that the run file names a PR for is refused (`pr_named`), because without a connector Studio cannot tell whether that PR is closed. Such a branch still needs a hand delete after its PR closes.
+  - **Also for the owner:** a branch that the run file names a PR for is refused (`pr_named`), because without a connector Studio cannot tell whether that PR is closed. Such a branch still needs a hand delete after its PR closes. So is a branch whose local or origin tip is a `refs/pull/<n>/head` on origin (`pr_at_tip`): GitHub keeps that ref for a closed PR, so a closed PR's untouched branch also needs a hand delete. A `state.md` branch other than the run file's is never deleted (`not_run_file_branch`).
   - **To record here:** the date, the run id, the plan the card showed, each step's outcome, and what the next Resume did.
 
 ## Deferred decisions

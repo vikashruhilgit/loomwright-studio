@@ -7,6 +7,11 @@
 // - never the resolved base branch (the stored repo policy's default branch, else `origin/HEAD`), `main`, or a
 //   branch checked out in the checkout or in any of its worktrees (`git worktree list --porcelain`): those are
 //   refused with their reason, never deleted. An unreadable worktree list refuses every name (fail closed);
+// - never a branch a pull request's head points at: when the branch's local tip or `origin`'s tip of it is the sha of
+//   any `refs/pull/<n>/head` on `origin` (`pullHeads`, one `git ls-remote`, no connector), it is refused
+//   (`pr_at_tip`). GitHub keeps that ref for a closed PR too, so a closed PR's branch whose tip has not moved is
+//   refused as well (Studio can't tell open from closed without a connector). An unreadable ls-remote refuses every
+//   name (`pr_heads_unreadable`, fail closed); a checkout with no `origin` remote has no PR there to check;
 // - the remote branch only through `deleteRemoteBranch`, which the route calls only after the owner's separate
 //   confirm, for exactly the name the plan showed.
 //
@@ -34,7 +39,16 @@ const MAX_REASON = 200;
 export type StepOutcome = "done" | "skipped" | `failed: ${string}`;
 
 /** Why a branch the attempt names is never deleted. */
-export type BranchRefusal = "base_branch" | "checked_out" | "checked_out_worktree" | "pr_named" | "not_a_branch_name" | "worktrees_unreadable";
+export type BranchRefusal =
+  | "base_branch"
+  | "checked_out"
+  | "checked_out_worktree"
+  | "pr_named"
+  | "pr_at_tip"
+  | "pr_heads_unreadable"
+  | "not_run_file_branch"
+  | "not_a_branch_name"
+  | "worktrees_unreadable";
 
 /** `text` as one short line (`oneLine`: no control or bidi characters), at most `MAX_REASON` characters. */
 export function oneReason(text: string): string {
@@ -132,11 +146,49 @@ export function refusalOf(name: string, base: string | null, originHead: string 
   return resolvedPath(at.path) === resolvedPath(checkout) ? "checked_out" : "checked_out_worktree";
 }
 
-/** Whether `origin` has `refs/heads/<name>` (`git ls-remote --heads origin refs/heads/<name>`), or why it can't be read. */
-export async function remoteHasBranch(checkout: string, name: string): Promise<{ readonly ok: true; readonly present: boolean } | { readonly ok: false; readonly why: string }> {
+/**
+ * Whether `origin` has `refs/heads/<name>` (`git ls-remote --heads origin refs/heads/<name>`) and its tip there
+ * (`sha`, `null` when absent), or why it can't be read.
+ */
+export async function remoteHasBranch(
+  checkout: string,
+  name: string,
+): Promise<{ readonly ok: true; readonly present: boolean; readonly sha: string | null } | { readonly ok: false; readonly why: string }> {
   try {
     const out = await gitWith(checkout, ["ls-remote", "--heads", "origin", `refs/heads/${name}`], REMOTE_TIMEOUT_MS);
-    return { ok: true, present: out.split("\n").some((l) => l.endsWith(`\trefs/heads/${name}`)) };
+    const line = out.split("\n").find((l) => l.endsWith(`\trefs/heads/${name}`));
+    return { ok: true, present: line !== undefined, sha: line === undefined ? null : (line.split("\t")[0] ?? null) };
+  } catch (err) {
+    return { ok: false, why: gitFailure(err) };
+  }
+}
+
+/** The commit `refs/heads/<name>` points at in the checkout, or `null` when there is none (or git can't say). */
+export async function localTip(checkout: string, name: string): Promise<string | null> {
+  try {
+    const sha = (await runGit(checkout, ["rev-parse", "--verify", "--quiet", `refs/heads/${name}^{commit}`])).trim();
+    return /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The shas every pull request head on `origin` points at (`git ls-remote origin 'refs/pull/*\/head'`, kept only for
+ * refs that are exactly `refs/pull/<n>/head`, since ls-remote matches a pattern against a ref's tail), or why they
+ * can't be read. A checkout with no `origin` remote (`git remote` does not list it) has none.
+ */
+export async function pullHeads(checkout: string): Promise<{ readonly ok: true; readonly shas: ReadonlySet<string> } | { readonly ok: false; readonly why: string }> {
+  try {
+    const remotes = (await runGit(checkout, ["remote"])).split("\n").map((l) => l.trim());
+    if (!remotes.includes("origin")) return { ok: true, shas: new Set() };
+    const out = await gitWith(checkout, ["ls-remote", "origin", "refs/pull/*/head"], REMOTE_TIMEOUT_MS);
+    const shas = new Set<string>();
+    for (const line of out.split("\n")) {
+      const [sha, ref] = line.split("\t");
+      if (sha !== undefined && ref !== undefined && /^refs\/pull\/[0-9]+\/head$/.test(ref)) shas.add(sha);
+    }
+    return { ok: true, shas };
   } catch (err) {
     return { ok: false, why: gitFailure(err) };
   }
