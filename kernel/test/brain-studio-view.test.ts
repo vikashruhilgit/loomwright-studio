@@ -660,6 +660,26 @@ describe("the Running sessions hint past a full page (wa-h)", () => {
     expect(lines.at(-1)).toBe("… the source answered its own limit, so there may be more not shown");
   });
 
+  it("a full page with no limits row for the agent keeps the may-be-more line (fail-safe)", async () => {
+    member("scout");
+    many("scout", MAX_SESSIONS_LIMIT);
+    session("ghost", "running");
+    const lines = group(await view("ghost"), "Running sessions");
+    expect(lines.at(-1)).toBe("… the source answered its own limit, so there may be more not shown");
+  });
+
+  it("a full page whose own-count read throws keeps the may-be-more line, though every own session is listed (fail-safe)", async () => {
+    member("mason");
+    member("scout");
+    many("scout", MAX_SESSIONS_LIMIT);
+    session("mason", "running", null, "2026-11-28T09:30:00.000Z");
+    // GET /budget/usage reads cap_state; without the table that read throws.
+    store.prepare("DROP TABLE cap_state").run();
+    const v = await view("mason");
+    expect(group(v, "Limits (today)")[0]).toMatch(/^Limits \(today\): unavailable \(/);
+    expect(group(v, "Running sessions").at(-1)).toBe("… the source answered its own limit, so there may be more not shown");
+  });
+
   it("Wright with a full page lists all of Studio's sessions and keeps the global at-least line (AC3)", async () => {
     many("wright", MAX_SESSIONS_LIMIT);
     const lines = group(await view("wright"), "Running sessions");
