@@ -3,22 +3,29 @@
   body{margin:0;padding:16px;background:var(--ground);font-family:var(--font-sans);color:var(--ink);font-size:13px;line-height:18px}
   .row{display:flex;gap:24px;flex-wrap:wrap;align-items:center}
   .st{display:inline-flex;align-items:center;gap:6px}
-  .dot{width:8px;height:8px;border-radius:var(--radius-full);flex:none;box-sizing:border-box}
+  .dot{width:8px;height:8px;margin-inline:4px;border-radius:var(--radius-full);flex:none;box-sizing:border-box}
   .idle{border:2px solid var(--idle)}
-  .working{background:var(--working);animation:pulse var(--duration-pulse) ease-in-out infinite}
+  /* The working mark: two rings sliding through each other on one 2.4s cycle; the crossing blend is a color-mix of two tokens. */
+  @property --ring-x{syntax:"<length>";inherits:true;initial-value:-2px}
+  @property --ring-mix{syntax:"<percentage>";inherits:true;initial-value:100%}
+  .slot{display:block;flex:none;width:16px;height:8px}
+  .working{display:block;width:16px;height:16px;margin:-4px 0;animation:slide 2.4s cubic-bezier(.65,0,.35,1) infinite,swap 2.4s linear infinite}
+  .working .a{transform:translateX(var(--ring-x));stroke:color-mix(in srgb,var(--working) var(--ring-mix),var(--ink))}
+  .working .b{transform:translateX(calc(-1 * var(--ring-x)));stroke:color-mix(in srgb,var(--ink) var(--ring-mix),var(--working))}
+  @keyframes slide{0%,100%{--ring-x:-2px}50%{--ring-x:2px}}
+  @keyframes swap{0%,20%,80%,100%{--ring-mix:100%}30%,70%{--ring-mix:0%}}
   .waiting{background:var(--attention)}
   .parked{background:var(--parked);position:relative}
   .parked::after{content:"";position:absolute;top:2px;bottom:2px;left:3px;width:2px;background:var(--ground)}
   .ok{background:var(--ok)}
   .danger{background:var(--danger)}
   .meta{color:var(--ink-tertiary);font-size:11px;line-height:14px}
-  @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.55;transform:scale(.85)}}
-  @media (prefers-reduced-motion:reduce){.working{animation:none}}
+  @media (prefers-reduced-motion:reduce){.working{animation:none;--ring-x:-1.6px;--ring-mix:100%}}
   .sep{width:1px;height:20px;background:var(--hairline)}
 </style>
 <div class="row">
   <span class="st"><span class="dot idle" aria-hidden="true"></span>idle</span>
-  <span class="st"><span class="dot working" aria-hidden="true"></span>working <span class="meta">· 2 sessions</span></span>
+  <span class="st"><span class="slot"><svg class="working" viewBox="0 0 16 16" width="16" height="16" shape-rendering="geometricPrecision" aria-hidden="true"><circle class="b" cx="8" cy="8" r="4.4" fill="none" stroke-width="1.4"/><circle class="a" cx="8" cy="8" r="4.4" fill="none" stroke-width="1.4"/></svg></span>working <span class="meta">· 2 sessions</span></span>
   <span class="st"><span class="dot waiting" aria-hidden="true"></span>waiting on you <span class="meta">· 3</span></span>
   <span class="st"><span class="dot parked" aria-hidden="true"></span>paused at cap <span class="meta">· resets Thu 06:00</span></span>
   <span class="sep" aria-hidden="true"></span>

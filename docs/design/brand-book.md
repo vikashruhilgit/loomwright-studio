@@ -18,7 +18,7 @@ Cool slate neutrals with an indigo accent, the colour of dyed warp thread. Light
 - Paint the window `ground`; panels, cards and rows `surface`; anything that floats `surface-raised` with `shadow-2` or `shadow-3`.
 - Text: `ink` for subjects, `ink-secondary` for descriptions, `ink-tertiary` for meta. All three hold 4.5:1 on `ground`, `surface` and `surface-sunken` in both themes.
 - Separate with `hairline`. Use `border` only where the edge carries meaning (inputs, outline buttons, unchecked controls): it holds 3:1.
-- `accent` is the only brand colour and it does one job at a time: the primary action, the selected item, the focus ring, the working dot. A screen never has two primary buttons.
+- `accent` is the only brand colour and it does one job at a time: the primary action, the selected item, the focus ring, the working mark. A screen never has two primary buttons.
 - Semantic colours are separate from the accent and each maps to one kernel state or one verified outcome: `ok` (verified good), `attention` (waiting on you), `danger` (failed, denied, killed, the kill switch), `parked` (paused at cap). `working` is an alias of `accent`; `idle` is an alias of `ink-tertiary`.
 - **Identity is not state.** Agents are told apart by the `crew-*` palette (teal, berry, sky, olive, slate), each 3:1+ on every ground in both themes and at least 21° of hue from every semantic colour. Wright alone wears `accent`. A semantic colour never identifies an agent, so a colour on an avatar never has to be read two ways.
 - Every status carries a word or a glyph as well as a colour. `ok` and `danger` differ in lightness, not only hue, and `attention` is amber so it never competes with `danger`.
@@ -79,10 +79,10 @@ Native controls, not a web page. `duration-instant` for hover and focus, `durati
 
 - **Streaming never animates.** Log lines and chat tokens append with no transition and no layout shift; the container reserves height and pins to the bottom until the user scrolls up.
 - **New approvals never shift layout.** They arrive at the top of the inbox with a `duration-base` fade; the list below does not move until the user acts.
-- The `working` dot breathes on `duration-pulse`.
+- The `working` mark is two rings sliding through each other and back on one 2.4s cycle, swapping `working` and `ink` at each crossing (see StatusDot). The other states' 8px dots are still.
 - **The menu-bar icon moves in two states only:** light runs along the ribbon's threads while working, and the ribbon breathes (2.2s) while waiting on you. Every other state is still, and nothing in the menu bar blinks or bounces.
 - **Avatars are the one place the UI has character.** The loose thread is the actor: it sways when idle, the stitches run while working, it rises and beckons when waiting on you (with a hop), hangs slack when paused, ties a bow when done, and is cut when killed (see Avatar). Clocks are staggered per agent. Nothing else in the app bounces.
-- Under `prefers-reduced-motion`: every duration becomes 0 except opacity fades, which cap at `duration-instant`; the working dot is static; the menu-bar icon holds one still frame (waiting on you at full strength); avatars stop moving and the thread's shape alone carries the state; the palette uses `ease-enter`.
+- Under `prefers-reduced-motion`: every duration becomes 0 except opacity fades, which cap at `duration-instant`; the working mark's two rings are still and overlapped (the `working` ring left, the `ink` ring right); the menu-bar icon holds one still frame (waiting on you at full strength); avatars stop moving and the thread's shape alone carries the state; the palette uses `ease-enter`.
 
 ## States
 
