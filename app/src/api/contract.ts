@@ -2115,10 +2115,15 @@ export interface DiscardPlan {
   readonly run_id: string;
   readonly agent: string;
   readonly checkout: string;
-  /** The attempt's local branches that exist and may go (`git branch -D`). */
+  /** The attempt's local branches that exist and may go (deleted only while still at their `local_tips` sha). */
   readonly local_branch: readonly string[];
-  /** The attempt branch `origin` has: deleted only with `remote: true`, after its own second confirm; else `null`. */
-  readonly remote_branch: { readonly name: string; readonly needs_separate_confirm: true } | null;
+  /** Each `local_branch` entry's tip when the plan was read: the Discard deletes it only while it still points there. */
+  readonly local_tips: readonly { readonly name: string; readonly sha: string }[];
+  /**
+   * The attempt branch `origin` has and its tip there: deleted only with `remote: true`, after its own second confirm,
+   * and only while origin's tip is still `sha` (else that step is `failed: tip_moved: …`); else `null`.
+   */
+  readonly remote_branch: { readonly name: string; readonly sha: string; readonly needs_separate_confirm: true } | null;
   /** The pending approvals of this run's kernel run sessions: withdrawn, never decided. */
   readonly approvals: readonly number[];
   readonly leftovers: readonly DiscardLeftover[];

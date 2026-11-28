@@ -19,6 +19,9 @@
 //   Those are listed under `refused` with their reason (`../loomwright/attempt-branch.ts`).
 // - The remote branch goes only with `remote: true`, which the card sends only after its own second confirm, and
 //   only the exact name the plan showed. A failed push is that step's `failed:` outcome; the local steps stand.
+// - Every branch delete, local or on origin, is conditional on the tip sha the plan showed (`local_tips`,
+//   `remote_branch.sha`, both in `plan_id`): a tip that moved after the plan is not deleted, and its step and the
+//   `automate_attempt_discarded` record say `failed: tip_moved: …` with the planned and the current sha.
 // - It withdraws the pending approvals held by the run's kernel run sessions (`withdrawForDiscard`): denied by the
 //   kernel, with no message and no `continue` queued, so withdrawing starts no session.
 // - It clears Loomwright leftovers only through Loomwright's own `janitor-report.sh act`, and only the per-row
@@ -91,10 +94,15 @@ export interface DiscardPlan {
   readonly run_id: string;
   readonly agent: string;
   readonly checkout: string;
-  /** The attempt's local branches that exist and may go (`git branch -D`). */
+  /** The attempt's local branches that exist and may go (deleted only while still at their `local_tips` sha). */
   readonly local_branch: readonly string[];
-  /** The attempt branch `origin` has, deleted only with `remote: true` after the card's second confirm, else `null`. */
-  readonly remote_branch: { readonly name: string; readonly needs_separate_confirm: true } | null;
+  /** Each `local_branch` entry's tip when the plan was read: the Discard deletes it only while it still points there. */
+  readonly local_tips: readonly { readonly name: string; readonly sha: string }[];
+  /**
+   * The attempt branch `origin` has and its tip there (`sha`), deleted only with `remote: true` after the card's second
+   * confirm and only while origin's tip is still `sha`, else `null`.
+   */
+  readonly remote_branch: { readonly name: string; readonly sha: string; readonly needs_separate_confirm: true } | null;
   /** The pending approvals of this run's kernel run sessions, withdrawn (never decided). */
   readonly approvals: readonly number[];
   /** The janitor rows acted on (`DISCARD_ACTIONS`). */
@@ -148,7 +156,7 @@ function storedDefaultBranch(store: Store, repo: string | null): string | null {
 /** The part of the plan `plan_id` hashes: stable fields only (a janitor row by its id, which carries its state; no free-text reason that can change between reads). */
 function planKey(plan: Omit<DiscardPlan, "plan_id">): string {
   const unsupported = plan.unsupported.map((u) => (u.id !== undefined ? `row:${u.id}:${u.reason.split(":")[0] ?? ""}` : `${u.reason.split(":")[0] ?? ""}:${u.what}`));
-  return JSON.stringify([plan.run_id, resolvedPath(plan.checkout), plan.local_branch, plan.remote_branch?.name ?? null, plan.approvals, plan.leftovers.map((l) => l.id), unsupported, plan.refused]);
+  return JSON.stringify([plan.run_id, resolvedPath(plan.checkout), plan.local_branch, plan.local_tips, plan.remote_branch === null ? null : [plan.remote_branch.name, plan.remote_branch.sha], plan.approvals, plan.leftovers.map((l) => l.id), unsupported, plan.refused]);
 }
 
 /** The plan and the janitor script it read (the POST acts with the same one). */
@@ -169,6 +177,7 @@ async function computePlan(store: Store, agent: string, checkout: string, runId:
   const stateBranch = typeof state === "object" && supervisorRunOpen(state) && state.branch !== null && state.branch !== candidate ? state.branch : null;
 
   const local: string[] = [];
+  const localTips: { name: string; sha: string }[] = [];
   const refused: { name: string; reason: BranchRefusal }[] = [];
   const unsupported: Unsupported[] = [];
   let remote: DiscardPlan["remote_branch"] = null;
@@ -182,20 +191,26 @@ async function computePlan(store: Store, agent: string, checkout: string, runId:
       ? "not_a_branch_name"
       : (refusalOf(name, base, originHead, worktrees, checkout) ?? (current?.pr != null ? "pr_named" : null));
     let there: Awaited<ReturnType<typeof remoteHasBranch>> | null = null;
+    let tip: string | null = null;
     if (reason === null) {
       // Never a branch a PR's head points at, here or on origin (owner condition 1); unreadable PR heads refuse it.
       there = await remoteHasBranch(checkout, name);
       const heads = await pullHeads(checkout);
-      const tips = [await localTip(checkout, name), there.ok ? there.sha : null].filter((t): t is string => t !== null);
+      tip = await localTip(checkout, name);
+      const tips = [tip, there.ok ? there.sha : null].filter((t): t is string => t !== null);
       if (!heads.ok) reason = "pr_heads_unreadable";
       else if (tips.some((t) => heads.shas.has(t))) reason = "pr_at_tip";
     }
     if (reason !== null) refused.push({ name, reason });
     else {
       kept.push(name);
-      if (hasLocalBranch(checkout, name)) local.push(name);
+      // Each delete is conditional on the tip read here, the one the owner is shown (`local_tips`, `remote_branch.sha`).
+      if (tip !== null && hasLocalBranch(checkout, name)) {
+        local.push(name);
+        localTips.push({ name, sha: tip });
+      }
       if (there !== null && !there.ok) unsupported.push({ what: `origin ${name}`, reason: `remote_unreadable: ${there.why}` });
-      else if (there !== null && there.present) remote = { name, needs_separate_confirm: true };
+      else if (there !== null && there.present && there.sha !== null) remote = { name, sha: there.sha, needs_separate_confirm: true };
     }
   }
   if (stateBranch !== null && hasLocalBranch(checkout, stateBranch)) refused.push({ name: stateBranch, reason: "not_run_file_branch" });
@@ -225,7 +240,7 @@ async function computePlan(store: Store, agent: string, checkout: string, runId:
   }
 
   const approvals = discardApprovals(store, agent, checkout, runId);
-  const body: Omit<DiscardPlan, "plan_id"> = { run_id: runId, agent, checkout, local_branch: local, remote_branch: remote, approvals, leftovers, unsupported, refused };
+  const body: Omit<DiscardPlan, "plan_id"> = { run_id: runId, agent, checkout, local_branch: local, local_tips: localTips, remote_branch: remote, approvals, leftovers, unsupported, refused };
   const planId = createHash("sha256").update(planKey(body)).digest("hex").slice(0, 32);
   return { plan: { ...body, plan_id: planId }, script };
 }
@@ -360,15 +375,17 @@ async function discardRoute(req: ContributedRouteRequest): Promise<ContributedRo
     // Janitor, then the local branch, then (only with the owner's second confirm) the remote one.
     const acted = script === undefined || plan.leftovers.length === 0 ? [] : await actJanitor(script, checkout, plan.leftovers.map((l) => l.id));
     for (const { id, outcome } of acted) steps.push({ step: "janitor", target: id, outcome });
-    const branches: { name: string; outcome: StepOutcome }[] = [];
-    for (const name of plan.local_branch) {
-      const outcome = await deleteLocalBranch(checkout, name);
-      branches.push({ name, outcome });
+    const branches: { name: string; sha: string; outcome: StepOutcome }[] = [];
+    // Each delete is conditional on the sha the plan showed: a tip that moved since is refused (`tip_moved`), not deleted.
+    for (const { name, sha } of plan.local_tips) {
+      const outcome = await deleteLocalBranch(checkout, name, sha);
+      branches.push({ name, sha, outcome });
       steps.push({ step: "local_branch", target: name, outcome });
     }
-    let remote: { name: string; outcome: StepOutcome } | null = null;
+    let remote: { name: string; sha: string; outcome: StepOutcome } | null = null;
     if (plan.remote_branch !== null) {
-      remote = { name: plan.remote_branch.name, outcome: pushRemote ? await deleteRemoteBranch(checkout, plan.remote_branch.name) : "skipped" };
+      const { name, sha } = plan.remote_branch;
+      remote = { name, sha, outcome: pushRemote ? await deleteRemoteBranch(checkout, name, sha) : "skipped" };
       steps.push({ step: "remote_branch", target: remote.name, outcome: remote.outcome });
     }
 

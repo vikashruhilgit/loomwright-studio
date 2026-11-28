@@ -41,7 +41,8 @@ function plan(overrides: Partial<DiscardPlanResponse> = {}): DiscardPlanResponse
     agent: "mason",
     checkout: "/Users/owner/code/sandbox",
     local_branch: ["feature/cheer-sh"],
-    remote_branch: { name: "feature/cheer-sh", needs_separate_confirm: true },
+    local_tips: [{ name: "feature/cheer-sh", sha: "8e705113153fed340635ec2a07d0c4e1986e652f" }],
+    remote_branch: { name: "feature/cheer-sh", sha: "8e705113153fed340635ec2a07d0c4e1986e652f", needs_separate_confirm: true },
     approvals: [56],
     leftovers: [{ id: "cfg-1a2b", what: ".supervisor/config.backup for automate-2026-11-17-001", action: "config-restore" }],
     unsupported: [
@@ -123,7 +124,7 @@ describe("the confirm lists the plan", () => {
       plans: [
         plan({
           local_branch: [evil],
-          remote_branch: { name: evil, needs_separate_confirm: true },
+          remote_branch: { name: evil, sha: "8e705113153fed340635ec2a07d0c4e1986e652f", needs_separate_confirm: true },
           leftovers: [{ id: `cfg${ESC}`, what: `<b>${RLO}bold</b>`, action: "lock-reclaim" }],
           unsupported: [{ what: `path${RLO}.md`, reason: `janitor_no_action: run not done${ESC}[0m` }],
           refused: [{ name: `dev${RLO}`, reason: "made_up_reason<script>" as never }],

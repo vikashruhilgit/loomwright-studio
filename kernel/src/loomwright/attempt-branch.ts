@@ -13,7 +13,10 @@
 //   refused as well (Studio can't tell open from closed without a connector). An unreadable ls-remote refuses every
 //   name (`pr_heads_unreadable`, fail closed); a checkout with no `origin` remote has no PR there to check;
 // - the remote branch only through `deleteRemoteBranch`, which the route calls only after the owner's separate
-//   confirm, for exactly the name the plan showed.
+//   confirm, for exactly the name the plan showed;
+// - each branch only while it still points at the sha the plan showed (local `update-ref -d <ref> <sha>`, origin
+//   `push --force-with-lease=<ref>:<sha> --delete`): a tip that moved after the plan is refused (`tip_moved`), never
+//   deleted.
 //
 // Every call is `git -C <checkout> -c safe.bareRepository=explicit <fixed args>` with a timeout, and with
 // `GIT_TERMINAL_PROMPT=0` so a remote that wants credentials fails instead of waiting on a prompt nobody sees.
@@ -31,6 +34,9 @@ const GIT_TIMEOUT_MS = 10_000;
 
 /** A call that talks to `origin` (`ls-remote`, `push --delete`): the network can be slow. */
 const REMOTE_TIMEOUT_MS = 30_000;
+
+/** A full object name as git prints it (sha-1 or sha-256). */
+const SHA = /^[0-9a-f]{40,64}$/;
 
 /** The longest reason text kept from a git failure. */
 const MAX_REASON = 200;
@@ -167,7 +173,7 @@ export async function remoteHasBranch(
 export async function localTip(checkout: string, name: string): Promise<string | null> {
   try {
     const sha = (await runGit(checkout, ["rev-parse", "--verify", "--quiet", `refs/heads/${name}^{commit}`])).trim();
-    return /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
+    return SHA.test(sha) ? sha : null;
   } catch {
     return null;
   }
@@ -194,26 +200,52 @@ export async function pullHeads(checkout: string): Promise<{ readonly ok: true; 
   }
 }
 
-/** `git branch -D <name>`: `done`, or `failed: <git's reason>`. Never throws. */
-export async function deleteLocalBranch(checkout: string, name: string): Promise<StepOutcome> {
-  try {
-    await runGit(checkout, ["branch", "-D", name]);
-    return "done";
-  } catch (err) {
-    return `failed: ${gitFailure(err)}`;
-  }
+/** The refusal outcome for a branch whose tip is not the one the plan showed: names the branch and both shas. */
+export function tipMoved(where: "local" | "origin", name: string, planned: string, current: string | null): StepOutcome {
+  return `failed: tip_moved: ${where} ${oneReason(name)} is at ${current ?? "none"}, not the planned ${planned}; not deleted`;
 }
 
 /**
- * `git push origin --delete refs/heads/<name>`: `done`, or `failed: <git's reason>` (no credentials, the network, a
- * timeout). The route calls it only after the owner's separate remote confirm. Never throws.
+ * Deletes `refs/heads/<name>` only while it still points at `planned`, the sha the plan showed the owner
+ * (`git update-ref -d refs/heads/<name> <planned>`, one atomic compare-and-delete), then drops its
+ * `branch.<name>.*` config as `git branch -D` would (best effort). `done`; `failed: tip_moved: …` naming both shas when
+ * the tip moved (nothing deleted); else `failed: <git's reason>`. Never throws.
  */
-export async function deleteRemoteBranch(checkout: string, name: string): Promise<StepOutcome> {
+export async function deleteLocalBranch(checkout: string, name: string, planned: string): Promise<StepOutcome> {
+  if (!SHA.test(planned)) return `failed: ${oneReason(`no planned sha for ${name}; not deleted`)}`;
   try {
-    await gitWith(checkout, ["push", "origin", "--delete", `refs/heads/${name}`], REMOTE_TIMEOUT_MS);
+    await runGit(checkout, ["update-ref", "-d", `refs/heads/${name}`, planned]);
+  } catch (err) {
+    const current = await localTip(checkout, name);
+    return current !== planned ? tipMoved("local", name, planned, current) : `failed: ${gitFailure(err)}`;
+  }
+  try {
+    await runGit(checkout, ["config", "--remove-section", `branch.${name}`]);
+  } catch {
+    // No such section (the usual case for a branch with no upstream): nothing to drop.
+  }
+  return "done";
+}
+
+/**
+ * Deletes `refs/heads/<name>` on `origin` only while it still points at `planned`, the sha the plan showed the owner
+ * (`git push --force-with-lease=refs/heads/<name>:<planned> origin --delete refs/heads/<name>`: a conditional delete,
+ * no content is pushed). `done`; `failed: tip_moved: …` naming both shas when origin's tip moved (nothing deleted);
+ * else `failed: <git's reason>` (no credentials, the network, a timeout). The route calls it only after the owner's
+ * separate remote confirm. Never throws.
+ */
+export async function deleteRemoteBranch(checkout: string, name: string, planned: string): Promise<StepOutcome> {
+  if (!SHA.test(planned)) return `failed: ${oneReason(`no planned sha for origin ${name}; not deleted`)}`;
+  try {
+    await gitWith(checkout, ["push", `--force-with-lease=refs/heads/${name}:${planned}`, "origin", "--delete", `refs/heads/${name}`], REMOTE_TIMEOUT_MS);
     return "done";
   } catch (err) {
-    return `failed: ${gitFailure(err)}`;
+    // A timed-out push may still have deleted it on origin, so its absence then is no proof the tip moved.
+    const why = gitFailure(err);
+    if (why === "timeout") return `failed: ${why}`;
+    const there = await remoteHasBranch(checkout, name);
+    if (there.ok && there.sha !== planned) return tipMoved("origin", name, planned, there.sha);
+    return `failed: ${why}`;
   }
 }
 

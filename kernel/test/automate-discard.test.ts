@@ -4,7 +4,7 @@
 //     local branch, its remote branch marked for a separate confirm, its run's pending approvals, the janitor rows
 //     it acts on) and what it does not (`unsupported`, `refused`), with a `plan_id`, and changes nothing.
 //   - AC2: `POST …/discard` recomputes the plan, withdraws the approvals in one transaction, then runs janitor's
-//     `act`, `git branch -D` and the findings, and records one `automate_attempt_discarded` event.
+//     `act`, the local branch delete (only while it is at the planned sha) and the findings, and records one `automate_attempt_discarded` event.
 //   - AC3: `remote: true` alone deletes the remote branch; a failed push is that step's `failed:` outcome.
 //   - AC4: a live, queued or unreadable run is refused 409 with nothing changed; an unlisted or retired run is 404.
 //   - AC5: the 23r fixture: discard with `remote: true`, then Resume reaches the `automate-run` spawn.
@@ -219,7 +219,7 @@ beforeEach(() => {
       "#!/usr/bin/env bash",
       `LW=${JSON.stringify(lw)}`,
       'echo "$*" >> "$LW/calls.log"',
-      'if [ "$1" = act ]; then [ -f "$LW/act.sleep" ] && sleep "$(cat "$LW/act.sleep")"; cat "$LW/act.txt" 2>/dev/null; [ -f "$LW/after.json" ] && mv "$LW/after.json" "$LW/report.json"; exit 0; fi',
+      'if [ "$1" = act ]; then [ -f "$LW/act.sleep" ] && sleep "$(cat "$LW/act.sleep")"; [ -f "$LW/act.hook" ] && bash "$LW/act.hook"; cat "$LW/act.txt" 2>/dev/null; [ -f "$LW/after.json" ] && mv "$LW/after.json" "$LW/report.json"; exit 0; fi',
       'cat "$LW/report.json"',
       "",
     ].join("\n"),
@@ -504,6 +504,7 @@ describe("POST /automate/paused-runs/:run_id/discard (AC2-AC4)", () => {
     writeFileSync(join(co, ".supervisor", "state.md"), STALE_STATE);
     janitorReport([row("cfgbak-11111111", `config backup of run ${RUN_ID}`, "config-restore")], []);
     writeFileSync(join(lw, "act.txt"), "janitor: act cfgbak-11111111 — config-restore: restored a from b (backup removed)\njanitor: summary — 0 row(s)\n");
+    const tip = git(co, "rev-parse", BRANCH).trim();
     const body = await plan();
     const res = await discard({ agent: "mason", checkout: co, plan_id: body.plan_id, remote: false });
     const finding = join(store.dataDir, FINDINGS_DIR, `2026-11-28-${RUN_ID}-no_sanctioned_step.md`);
@@ -528,9 +529,9 @@ describe("POST /automate/paused-runs/:run_id/discard (AC2-AC4)", () => {
       {
         checkout: co,
         run_id: RUN_ID,
-        branch: [{ name: BRANCH, outcome: "done" }],
+        branch: [{ name: BRANCH, sha: tip, outcome: "done" }],
         remote_deleted: null,
-        remote: { name: BRANCH, outcome: "skipped" },
+        remote: { name: BRANCH, sha: tip, outcome: "skipped" },
         approvals: [held],
         leftovers: [{ id: "cfgbak-11111111", outcome: "done" }],
         findings: [finding],
@@ -543,7 +544,8 @@ describe("POST /automate/paused-runs/:run_id/discard (AC2-AC4)", () => {
 
   it("remote: false pushes nothing", async () => {
     const body = await plan();
-    expect(body.remote_branch).toEqual({ name: BRANCH, needs_separate_confirm: true });
+    expect(body.remote_branch).toEqual({ name: BRANCH, sha: git(origin, "rev-parse", BRANCH).trim(), needs_separate_confirm: true });
+    expect(body.local_tips).toEqual([{ name: BRANCH, sha: git(co, "rev-parse", BRANCH).trim() }]);
     expect((await discard({ agent: "mason", checkout: co, plan_id: body.plan_id, remote: false })).status).toBe(200);
     expect(hasRef(co, `refs/heads/${BRANCH}`)).toBe(false);
     expect(hasRef(origin, `refs/heads/${BRANCH}`)).toBe(true);
@@ -576,6 +578,68 @@ describe("POST /automate/paused-runs/:run_id/discard (AC2-AC4)", () => {
     expect(hasRef(co, `refs/heads/${BRANCH}`)).toBe(false);
     expect(hasRef(origin, `refs/heads/${BRANCH}`)).toBe(true);
     expect(eventsOf(ATTEMPT_DISCARDED_EVENT)[1]).toMatchObject({ remote_deleted: null, remote: { name: BRANCH, outcome: steps[1]?.outcome } });
+  });
+
+  it("a tip that moved after the owner read the plan changes plan_id: plan_changed, nothing deleted", async () => {
+    const body = await plan();
+    git(co, "branch", "-f", BRANCH, "main");
+    expect(await discard({ agent: "mason", checkout: co, plan_id: body.plan_id, remote: true })).toEqual({ status: 409, body: { error: "plan_changed" } });
+    const again = await plan();
+    git(origin, "update-ref", `refs/heads/${BRANCH}`, git(origin, "rev-parse", "main").trim());
+    expect(await discard({ agent: "mason", checkout: co, plan_id: again.plan_id, remote: true })).toEqual({ status: 409, body: { error: "plan_changed" } });
+    expect(hasRef(co, `refs/heads/${BRANCH}`)).toBe(true);
+    expect(hasRef(origin, `refs/heads/${BRANCH}`)).toBe(true);
+    expect(eventsOf(ATTEMPT_DISCARDED_EVENT)).toEqual([]);
+  });
+
+  it("a local tip that moves after the plan is re-checked (mid-Discard) is refused tip_moved, naming both shas, and recorded; the branch stays", async () => {
+    runSession(226, "completed");
+    janitorReport([row("cfgbak-11111111", `config backup of run ${RUN_ID}`, "config-restore")], []);
+    const planned = git(co, "rev-parse", BRANCH).trim();
+    const moved = git(co, "rev-parse", "main").trim();
+    // The janitor act runs after the POST re-checked the plan and before the branch deletes: the tip moves there.
+    writeFileSync(join(lw, "act.hook"), `git -C ${JSON.stringify(co)} branch -f ${BRANCH} main\n`);
+    const body = await plan();
+    expect(body.local_tips).toEqual([{ name: BRANCH, sha: planned }]);
+    const res = await discard({ agent: "mason", checkout: co, plan_id: body.plan_id, remote: true });
+    expect(res.status).toBe(200);
+    const want = `failed: tip_moved: local ${BRANCH} is at ${moved}, not the planned ${planned}; not deleted`;
+    const steps = (res.body as { steps: { step: string; target: string; outcome: string }[] }).steps;
+    expect(steps.find((s) => s.step === "local_branch")).toEqual({ step: "local_branch", target: BRANCH, outcome: want });
+    // origin's tip did not move, so its own conditional delete goes ahead.
+    expect(steps.find((s) => s.step === "remote_branch")).toEqual({ step: "remote_branch", target: BRANCH, outcome: "done" });
+    expect(git(co, "rev-parse", BRANCH).trim()).toBe(moved);
+    expect(eventsOf(ATTEMPT_DISCARDED_EVENT)[0]).toMatchObject({ branch: [{ name: BRANCH, sha: planned, outcome: want }], remote_deleted: BRANCH });
+  });
+
+  it("an origin tip that moves after the plan is re-checked (mid-Discard) is refused tip_moved, naming both shas, and recorded; origin keeps it", async () => {
+    runSession(226, "completed");
+    janitorReport([row("cfgbak-11111111", `config backup of run ${RUN_ID}`, "config-restore")], []);
+    const planned = git(origin, "rev-parse", BRANCH).trim();
+    const moved = git(origin, "rev-parse", "main").trim();
+    writeFileSync(join(lw, "act.hook"), `git -C ${JSON.stringify(origin)} update-ref refs/heads/${BRANCH} ${moved}\n`);
+    const body = await plan();
+    expect(body.remote_branch).toEqual({ name: BRANCH, sha: planned, needs_separate_confirm: true });
+    const res = await discard({ agent: "mason", checkout: co, plan_id: body.plan_id, remote: true });
+    expect(res.status).toBe(200);
+    const want = `failed: tip_moved: origin ${BRANCH} is at ${moved}, not the planned ${planned}; not deleted`;
+    const steps = (res.body as { steps: { step: string; target: string; outcome: string }[] }).steps;
+    expect(steps.find((s) => s.step === "local_branch")).toEqual({ step: "local_branch", target: BRANCH, outcome: "done" });
+    expect(steps.find((s) => s.step === "remote_branch")).toEqual({ step: "remote_branch", target: BRANCH, outcome: want });
+    expect(git(origin, "rev-parse", BRANCH).trim()).toBe(moved);
+    expect(eventsOf(ATTEMPT_DISCARDED_EVENT)[0]).toMatchObject({ remote_deleted: null, remote: { name: BRANCH, sha: planned, outcome: want } });
+  });
+
+  it("an origin branch deleted by someone else mid-Discard is refused tip_moved naming none as its current tip", async () => {
+    runSession(226, "completed");
+    janitorReport([row("cfgbak-11111111", `config backup of run ${RUN_ID}`, "config-restore")], []);
+    const planned = git(origin, "rev-parse", BRANCH).trim();
+    writeFileSync(join(lw, "act.hook"), `git -C ${JSON.stringify(origin)} update-ref -d refs/heads/${BRANCH}\n`);
+    const body = await plan();
+    const res = await discard({ agent: "mason", checkout: co, plan_id: body.plan_id, remote: true });
+    const steps = (res.body as { steps: { step: string; outcome: string }[] }).steps;
+    expect(steps.find((s) => s.step === "remote_branch")?.outcome).toBe(`failed: tip_moved: origin ${BRANCH} is at none, not the planned ${planned}; not deleted`);
+    expect(hasRef(origin, `refs/heads/${BRANCH}`)).toBe(false);
   });
 
   it("withdrawing queues no continuation and starts no session", async () => {
