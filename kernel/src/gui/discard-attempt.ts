@@ -33,7 +33,9 @@
 // transaction then re-checks the run (listed, not live, nothing queued, its state readable), compares `plan_id`
 // and withdraws the approvals. Only after that commit do the slow steps run: janitor, local branch, remote branch,
 // findings, then the record. While they run, Resume, Reply and a second Discard of the checkout answer 409
-// `discard_running`, and the event loop's `automate-run` launch skips `discard_running` (`../automate/discard-guard.ts`).
+// `discard_running`, and the event loop's `automate-run` launch is deferred, parked `discard_running` and never
+// consumed (`../automate/discard-guard.ts`); the Discard's end wakes those rows (`wakeDiscardDeferred`), so each
+// runs once after it.
 // Honest limit: a kernel stopped mid-way leaves the steps it had done unrecorded
 // in `automate_attempt_discarded` (each git or janitor step is its own; the withdrawals are already recorded).
 //
@@ -398,7 +400,31 @@ async function discardRoute(req: ContributedRouteRequest): Promise<ContributedRo
     return { status: 200, body: { run_id: runId, agent, checkout, steps } };
   } finally {
     endDiscard(mark);
+    // Wake the launches the Discard deferred; a failure here leaves them to their own short `not_before`.
+    try {
+      wakeDiscardDeferred(req.store, req.now().toISOString());
+    } catch {
+      // The parked rows still run at `not_before` (`DISCARD_RECHECK_MS`): never mask the Discard's answer.
+    }
   }
+}
+
+/**
+ * Wake every queue row a Discard deferred (23s): each `pending` row whose latest `event_parked` has `reason:
+ * "discard_running"` and whose `not_before` is later than `at` gets `not_before = at`, so it runs on the next tick, as
+ * `releasePause` wakes the rows a pause parked. A row of another checkout whose Discard still runs is parked again by
+ * its launch (the mark is per checkout). Returns how many rows it woke.
+ */
+export function wakeDiscardDeferred(store: Store, at: string): number {
+  return store
+    .prepare<[string, string]>(
+      `UPDATE event_queue SET not_before = ?
+        WHERE status = 'pending' AND not_before IS NOT NULL AND not_before > ?
+          AND (SELECT json_extract(e.payload_json, '$.reason') FROM events e
+                WHERE e.kind = 'event_parked' AND json_valid(e.payload_json) AND json_extract(e.payload_json, '$.queue_id') = event_queue.id
+                ORDER BY e.id DESC LIMIT 1) = 'discard_running'`,
+    )
+    .run(at, at).changes;
 }
 
 export const discardAttemptRoutes: readonly ContributedRoute[] = Object.freeze([

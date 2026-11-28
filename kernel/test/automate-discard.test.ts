@@ -21,16 +21,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath } from "../src/agents/index.js";
-import { listApprovals } from "../src/approvals/store.js";
-import { AUTOMATE_RUN_KEY, handleAutomateRun } from "../src/automate/launch.js";
+import { decideApproval, holdOrUseGrant, listApprovals } from "../src/approvals/store.js";
+import { beginDiscard, endDiscard } from "../src/automate/discard-guard.js";
+import { AUTOMATE_RUN_KEY, DISCARD_RECHECK_MS, handleAutomateRun, pullUrlOf } from "../src/automate/launch.js";
+import { commentUrlOf } from "../src/automate/owner-comment.js";
 import { recordRunRetired } from "../src/automate/retired-runs.js";
 import type { ContributedRouteResponse } from "../src/features/contribution.js";
 import { SHIPPED_CONTRIBUTIONS } from "../src/features/index.js";
-import { ATTEMPT_DISCARDED_EVENT, FINDINGS_DIR, FINDING_FILED_EVENT, discardAttemptPart, discardAttemptRoutes, discardPlanOf } from "../src/gui/discard-attempt.js";
+import { ATTEMPT_DISCARDED_EVENT, FINDINGS_DIR, FINDING_FILED_EVENT, discardAttemptPart, discardAttemptRoutes, discardPlanOf, wakeDiscardDeferred } from "../src/gui/discard-attempt.js";
 import type { DiscardPlan } from "../src/gui/discard-attempt.js";
 import { resumeRoutes } from "../src/gui/paused-runs.js";
 import { actJanitor, parseJanitorJson, readJanitor, readSupervisorState, sortJanitorRows } from "../src/loomwright/attempt-leftovers.js";
 import type { JanitorRunner } from "../src/loomwright/attempt-leftovers.js";
+import type { GitHubClient } from "../src/integrations/types.js";
 import { EventLoop, enqueueEvent } from "../src/loop/index.js";
 import type { EventSessions } from "../src/loop/types.js";
 import type { SessionHandle, SessionRow, StartSessionParams } from "../src/sessions/index.js";
@@ -330,6 +333,17 @@ describe("GET /automate/paused-runs/:run_id/discard-plan (AC1)", () => {
     git(origin, "update-ref", "refs/heads/x/refs/pull/3/head", `refs/heads/${BRANCH}`);
     body = await plan();
     expect(body).toMatchObject({ local_branch: [BRANCH], remote_branch: { name: BRANCH }, refused: [] });
+  });
+
+  it("a fork PR's head at the branch's local tip is refused pr_at_tip although origin has no such branch, and remote: true keeps it", async () => {
+    // A fork PR: refs/pull/5/head on origin is the local tip, and origin has no branch of that name.
+    git(origin, "update-ref", "refs/pull/5/head", git(co, "rev-parse", `refs/heads/${BRANCH}`).trim());
+    git(origin, "update-ref", "-d", `refs/heads/${BRANCH}`);
+    const body = await plan();
+    expect(body).toMatchObject({ local_branch: [], remote_branch: null, refused: [{ name: BRANCH, reason: "pr_at_tip" }] });
+    expect((await discard({ agent: "mason", checkout: co, plan_id: body.plan_id, remote: true })).status).toBe(200);
+    expect(hasRef(co, `refs/heads/${BRANCH}`)).toBe(true);
+    expect(hasRef(origin, "refs/pull/5/head")).toBe(true);
   });
 
   it("unreadable PR heads refuse the branch (pr_heads_unreadable, fail closed); a checkout with no origin remote has no PR to check", async () => {
@@ -676,21 +690,120 @@ describe("POST /automate/paused-runs/:run_id/discard (AC2-AC4)", () => {
       status: 409,
       body: { error: "discard_running" },
     });
-    // The event loop's launch too: a run launch queued for the checkout (here a resume a kernel queued before the
-    // owner pressed Discard would be refused by the route, so it is queued directly) is skipped, starting nothing.
+    // The event loop's launch too: a run launch queued for the checkout once the Discard's transaction committed (here
+    // a resume, queued directly: the route would refuse it, and one queued before that commit is the Discard's own
+    // `resume_queued` refusal) is deferred, not consumed: parked `discard_running` with its step released, starting nothing.
+    for (let i = 0; i < 100 && !janitorCalls().some((c) => c.startsWith("act ")); i++) await new Promise((r) => setTimeout(r, 20));
+    expect(janitorCalls().some((c) => c.startsWith("act "))).toBe(true);
     const starts: StartSessionParams[] = [];
     const loop = loopWith(starts);
     const queued = enqueueEvent(store, { kind: "message", payload: { agent: "mason", [AUTOMATE_RUN_KEY]: { kind: "resume", run_id: RUN_ID, repo: "o/r", checkout: co, playbook: 5, playbook_version: 2, task: null, source_session: CALLER.id } } }).id;
-    expect(await loop.tick()).toMatchObject({ done: 1, failed: 0 });
+    expect(await loop.tick()).toMatchObject({ done: 0, parked: 1, failed: 0 });
     expect(starts).toEqual([]);
-    const step = store.prepare<[string], string>("SELECT result_json FROM work_steps WHERE key = ?").pluck().get(`event:${queued}:automate-run`) as string;
-    expect(JSON.parse(step)).toMatchObject({ session_id: null, skipped: expect.stringMatching(/^discard_running: /) });
+    expect(store.prepare("SELECT COUNT(*) FROM work_steps WHERE key = ?").pluck().get(`event:${queued}:automate-run`)).toBe(0);
+    expect(eventsOf("event_parked")).toEqual([expect.objectContaining({ queue_id: queued, reason: "discard_running" })]);
+    // Parked a short while (no hot retry): a second tick during the Discard does not redeliver it.
+    expect(await loop.tick()).toMatchObject({ done: 0, parked: 0 });
     expect((await first).status).toBe(200);
-    expect(pendingQueue()).toBe(0);
-    // Once it ended, Resume is offered again, and its launch starts the run.
-    expect((await resume()).status).toBe(200);
+    // Once it ended, the deferred launch runs exactly once: the Discard's end woke it.
     expect(await loop.tick()).toMatchObject({ done: 1, failed: 0 });
     expect(starts).toHaveLength(1);
+    expect(pendingQueue()).toBe(0);
+    expect(await loop.tick()).toMatchObject({ done: 0, parked: 0 });
+    expect(starts).toHaveLength(1);
+  });
+
+  it("an approval of another run's session decided during a Discard is not voided: its continuation runs exactly once, after the Discard", async () => {
+    runSession(226, "completed");
+    runSession(240, "completed", OTHER_RUN);
+    const held = holdOrUseGrant(store, { agent: "mason", sessionId: 240, action: "git push", payload: { tool: "Bash", command: "git push -u origin feature/other", cwd: co }, tool: "Bash" }, NOW);
+    expect(held.kind).toBe("held");
+    janitorReport([row("cfgbak-11111111", `config backup of run ${RUN_ID}`, "config-restore")], []);
+    writeFileSync(join(lw, "act.txt"), "janitor: act cfgbak-11111111 — config-restore: restored\n");
+    writeFileSync(join(lw, "act.sleep"), "1\n");
+    const body = await plan();
+    expect(body.approvals).toEqual([]);
+    const starts: StartSessionParams[] = [];
+    const loop = loopWith(starts);
+    const first = discard({ agent: "mason", checkout: co, plan_id: body.plan_id, remote: false });
+    // Mid-Discard: the owner approves run B's held push. The approval is kept and its continuation queued.
+    decideApproval(store, { id: held.id, decision: "once", by: "owner" }, NOW);
+    expect(approvalStatus(held.id)).toBe("approved");
+    expect(await loop.tick()).toMatchObject({ done: 0, parked: 1, failed: 0 });
+    expect(starts).toEqual([]);
+    expect((await first).status).toBe(200);
+    expect(approvalStatus(held.id)).toBe("approved");
+    expect(await loop.tick()).toMatchObject({ done: 1, failed: 0 });
+    expect(await loop.tick()).toMatchObject({ done: 0, parked: 0 });
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toMatchObject({ continueFrom: 240, cwd: co });
+  });
+
+  it("a launch deferred by a Discard the kernel's restart ended (the mark is in memory, nothing woke it) runs once at its not_before", async () => {
+    writeRun(strandedRun().replace("## Status: running", "## Status: paused"));
+    const mark = beginDiscard(co);
+    expect(mark).not.toBeNull();
+    let now = Date.now();
+    const starts: StartSessionParams[] = [];
+    const sessions: EventSessions = {
+      async startSession(params) {
+        starts.push(params);
+        return { id: 900 + starts.length } as unknown as SessionHandle;
+      },
+      resumeSession: () => Promise.reject(new Error("unexpected resume")),
+      getSession: (id) => (id === CALLER.id ? ({ ...CALLER } as unknown as SessionRow) : (store.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as SessionRow | undefined)),
+    };
+    const loop = () => new EventLoop({ store, handlers: { message: handleAutomateRun }, sessions }, { now: () => new Date(now) });
+    enqueueEvent(store, { kind: "message", payload: { agent: "mason", [AUTOMATE_RUN_KEY]: { kind: "resume", run_id: RUN_ID, repo: "o/r", checkout: co, playbook: 5, playbook_version: 2, task: null, source_session: CALLER.id } } });
+    expect(await loop().tick()).toMatchObject({ parked: 1 });
+    // The restart: the in-memory mark is gone and no Discard end woke the row. A fresh loop runs it at not_before.
+    endDiscard(mark as string);
+    expect(await loop().tick()).toMatchObject({ done: 0, parked: 0 });
+    now += DISCARD_RECHECK_MS + 1_000;
+    expect(await loop().tick()).toMatchObject({ done: 1, failed: 0 });
+    expect(await loop().tick()).toMatchObject({ done: 0, parked: 0 });
+    expect(starts).toHaveLength(1);
+  });
+
+  it("a Discard that begins while a launch awaits the owner's comment read defers that launch too; it starts once after", async () => {
+    // A paused run (a review launch would otherwise wait for the stranded one) and a fix launch naming the owner's comment.
+    writeRun(strandedRun().replace("## Status: running", "## Status: paused"));
+    const url = commentUrlOf(pullUrlOf("o/r", 7), "issue_comment", 11);
+    let mark: string | null = null;
+    let reads = 0;
+    const github = {
+      getPullComment: async () => {
+        // The owner presses Discard while the first read is in flight.
+        if (reads++ === 0) mark = beginDiscard(co);
+        return { ok: false, error: "http_error", status: 404 };
+      },
+    } as unknown as GitHubClient;
+    const starts: StartSessionParams[] = [];
+    const sessions: EventSessions = {
+      async startSession(params) {
+        starts.push(params);
+        return { id: 900 + starts.length } as unknown as SessionHandle;
+      },
+      resumeSession: () => Promise.reject(new Error("unexpected resume")),
+      getSession: (id) => (id === CALLER.id ? ({ ...CALLER } as unknown as SessionRow) : (store.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as SessionRow | undefined)),
+    };
+    const loop = new EventLoop({ store, handlers: { message: handleAutomateRun }, sessions, github });
+    const queued = enqueueEvent(store, {
+      kind: "message",
+      payload: { agent: "mason", [AUTOMATE_RUN_KEY]: { kind: "review_pr", repo: "o/r", pr: 7, comment: { kind: "issue_comment", id: 11, url }, checkout: co, playbook: 5, playbook_version: 2, task: null, source_session: CALLER.id } },
+    }).id;
+    expect(await loop.tick()).toMatchObject({ done: 0, parked: 1, failed: 0 });
+    expect(mark).not.toBeNull();
+    expect(starts).toEqual([]);
+    expect(store.prepare("SELECT COUNT(*) FROM work_steps WHERE key = ?").pluck().get(`event:${queued}:automate-run`)).toBe(0);
+    endDiscard(mark as unknown as string);
+    expect(wakeDiscardDeferred(store, new Date().toISOString())).toBe(1);
+    // The redelivery reads the comment again (no Discard now) and starts the fix once.
+    expect(await loop.tick()).toMatchObject({ done: 1, failed: 0 });
+    expect(await loop.tick()).toMatchObject({ done: 0, parked: 0 });
+    expect(starts).toHaveLength(1);
+    expect(reads).toBe(2);
+    expect(starts[0]?.prompt).toBe(`/loomwright:review-pr ${pullUrlOf("o/r", 7)}`);
   });
 
   it("a finding is written once and never overwritten; shown-only items are never filed", async () => {

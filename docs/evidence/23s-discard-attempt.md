@@ -18,7 +18,7 @@ The source requirement's exit check is: "From a run card in a state like 23r's, 
 
 ## The owner's conditions (LP-SAVE-NOTE answer, 2026-11-28), each with its test
 
-1. **Only the attempt's own recorded branch is ever deleted: never the base, `main` or default branch, nor any branch with an open PR.** "the base branch, main and a branch checked out in a worktree are refused, never deleted" (`main` by name, the stored repo policy's default branch, `origin/HEAD`'s branch, a lane worktree's branch, the checked-out branch); "a branch the run file names a PR for is refused (Studio can't tell that PR is closed), never deleted" (`pr_named`); "a name git does not take as a branch name, or one that reads as an option, is refused"; "state.md's branch is never deleted: only the run file's branch is the attempt's; a different one that exists is shown refused not_run_file_branch while its run is open" (review iteration 1: a `state.md` may be another Supervisor session's and names no PR); "a branch a PR's head points at (refs/pull/<n>/head on origin, at its local or origin tip) is refused pr_at_tip, never deleted, from either source" (the review's reproduction: a `state.md` naming `feature/manual-pr` with `refs/pull/9/head` at its tip on the bare origin is no longer deleted, locally or on origin); "unreadable PR heads refuse the branch (pr_heads_unreadable, fail closed); a checkout with no origin remote has no PR to check".
+1. **Only the attempt's own recorded branch is ever deleted: never the base, `main` or default branch, nor any branch with an open PR.** "the base branch, main and a branch checked out in a worktree are refused, never deleted" (`main` by name, the stored repo policy's default branch, `origin/HEAD`'s branch, a lane worktree's branch, the checked-out branch); "a branch the run file names a PR for is refused (Studio can't tell that PR is closed), never deleted" (`pr_named`); "a name git does not take as a branch name, or one that reads as an option, is refused"; "state.md's branch is never deleted: only the run file's branch is the attempt's; a different one that exists is shown refused not_run_file_branch while its run is open" (review iteration 1: a `state.md` may be another Supervisor session's and names no PR); "a branch a PR's head points at (refs/pull/<n>/head on origin, at its local or origin tip) is refused pr_at_tip, never deleted, from either source" (the review's reproduction: a `state.md` naming `feature/manual-pr` with `refs/pull/9/head` at its tip on the bare origin is no longer deleted, locally or on origin); "a fork PR's head at the branch's local tip is refused pr_at_tip although origin has no such branch, and remote: true keeps it" (review iteration 2: `refs/pull/5/head` is the local tip and origin has no branch of that name, so only the local tip catches it); "unreadable PR heads refuse the branch (pr_heads_unreadable, fail closed); a checkout with no origin remote has no PR to check".
 2. **The remote delete happens only after its own separate owner confirm, never as a side effect.** "remote: false pushes nothing"; "remote: true deletes exactly the plan's remote branch, after the local one; a failed push is that step's failed outcome and the local steps stand". The card's second confirm: `app/src/screens/tasks/DiscardAttempt.test.tsx` "the remote delete needs its own second confirm" (see [The app's card](#the-apps-card)).
 3. **Every delete and every janitor act writes an audit event.** "one Discard does exactly the plan, and records every delete and janitor act in one automate_attempt_discarded event"; "act runs exactly the listed ids, and a refused line is failed" (each row's outcome is in the event's `leftovers`). The audit log's sentences: `app/src/screens/budget/audit-sentences.test.ts` "automate_attempt_discarded and loomwright_finding_filed have sentences".
 4. **No agent session can trigger a discard (owner route only).** "no agent session can trigger a discard: owner routes only, no tool, none unauthenticated" (the part has no tool, neither route is unauthenticated, and no shipped tool name contains "discard"); `kernel/test/gui-foundation.test.ts` "holds no tools, … in any part: gui parts serve routes only".
@@ -47,6 +47,14 @@ Each prescribed literal was applied to the code under test and the named pin run
 
 The first run found the base-branch pin masked. Git 2.55's `fetch` sets `refs/remotes/origin/HEAD`, so `main` was also refused through the `origin/HEAD` rule. The test now drops `origin/HEAD` and checks out another branch, so `main` is refused by the base rule alone.
 
+## A launch during a Discard is deferred, never consumed (review iteration 2)
+
+While a Discard clears a checkout, the event loop's `automate-run` launch for it throws an `AdmissionRefusedError` with reason `discard_running` (`deferForDiscard` in `kernel/src/automate/launch.ts`), at both of its checks: before any effect, and again right before the start call (a Discard that began while the launch awaited the owner's comment read). The loop releases the step and parks the event, unconsumed, until `DISCARD_RECHECK_MS` (15 s) from then, so it never retries hot. The Discard's end wakes the rows it parked (`wakeDiscardDeferred` in `kernel/src/gui/discard-attempt.ts`, as `releasePause` wakes a pause's), and the redelivery runs the step once. The mark is in memory, so after a kernel restart a parked row simply runs at its `not_before`. Earlier the launch was stored `skipped: discard_running`, which voided an approval of another run's session decided during the Discard: the approval stayed approved and its continuation never ran.
+
+Pinned in `kernel/test/automate-discard.test.ts`: "while a Discard runs, a second Discard, a Resume and a Reply of that checkout answer 409 discard_running" (the queued launch is parked with its step released, a second tick during the Discard does not redeliver it, and it starts exactly once after); "an approval of another run's session decided during a Discard is not voided: its continuation runs exactly once, after the Discard"; "a launch deferred by a Discard the kernel's restart ended (the mark is in memory, nothing woke it) runs once at its not_before"; "a Discard that begins while a launch awaits the owner's comment read defers that launch too; it starts once after". Removing the second check, or `await localTip(checkout, name)` from the PR-tip check, turns the last test, or the fork-PR test above, red (each applied, run and restored).
+
+One consequence: a launch for the run being discarded that was queued before the Discard's transaction is no longer consumed underneath it, so the Discard's own re-check refuses it 409 `resume_queued` (AC4), as for any queued run.
+
 ## The real janitor run (non-stubbed, non-TTY, a temp checkout)
 
 The kernel was built into a scratch dir (`node scripts/build.mjs --out-dir <scratch>/kbuild`). A node script then imported the built `attempt-leftovers.js` and called `readJanitor`, `sortJanitorRows` and `actJanitor` with the **real** runner (`execFile("bash", [script, …])`). The script was the real Loomwright 18.1.2 `janitor-report.sh`, run against a fresh checkout under `os.tmpdir()` (`/private/var/folders/…/T/studio-23s-kernel-janitor-*/studio-sandbox`), never this repository's `.supervisor/`. Stdin was `/dev/null` and stdout a file: `process.stdin.isTTY` and `process.stdout.isTTY` were both `false`. Node was v24.11.1 and `CI` was unset.
@@ -70,14 +78,14 @@ An earlier direct probe (the same shape, run with `execFileSync` from node) saw 
 
 ```text
 cd kernel && npx vitest run test/automate-discard.test.ts
-      Tests  28 passed (28)
+      Tests  34 passed (34)
 cd app && npx vitest run src/screens/budget/audit-sentences.test.ts
       Tests  16 passed (16)
 cd kernel && npx tsc -p tsconfig.json --noEmit
       rc 0
 cd kernel && npm test
  Test Files  164 passed | 1 skipped (165)
-      Tests  5642 passed | 23 skipped (5665)
+      Tests  5648 passed | 23 skipped (5671)
 ```
 
 One earlier full run, before any of this change, failed once in `run-confinement.test.ts` ("drops a worktree git flags prunable", ENOENT writing a forged `.git/worktrees/evil/HEAD`). That test is not touched here, and it passed on both later full runs.
@@ -123,17 +131,17 @@ The main process gave every call one 10 s deadline (`REQUEST_TIMEOUT_MS`). The r
 cd app && npm run typecheck
       rc 0
 cd app && npx vitest run src/screens/tasks/DiscardAttempt.test.tsx
-      Tests  18 passed (18)
+      Tests  19 passed (19)
 cd app && npx vitest run src/screens/approvals/ApprovalsScreen.test.tsx
       Tests  84 passed (84)
 cd app && npx vitest run electron/kernel-connection.test.ts
       Tests  15 passed (15)
 cd app && npx vitest run src/screens/tasks src/screens/approvals src/screens/budget
  Test Files  20 passed (20)
-      Tests  642 passed (642)
+      Tests  643 passed (643)
 cd app && npm test
  Test Files  112 passed (112)
-      Tests  3474 passed (3474)
+      Tests  3475 passed (3475)
 cd kernel && npx vitest run test/console-contract.test.ts test/gui-foundation.test.ts
  Test Files  2 passed (2)
       Tests  27 passed (27)

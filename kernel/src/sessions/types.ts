@@ -446,7 +446,9 @@ export interface AdmissionRequest {
  * rather than read as unlimited), the session's playbook reached its own
  * daily token limit (`token_limit_per_day`), or the owner paused new work
  * (`paused`, the kernel's check before the budget's; `retryAt` is `null`), or
- * the kernel is restarting to apply the owner's auth switch (`restarting`, D42).
+ * the kernel is restarting to apply the owner's auth switch (`restarting`, D42), or the owner's Discard attempt is
+ * clearing the run's checkout (`discard_running`, 23s: thrown by the `automate-run` launch itself, never by the
+ * budget, so the deferred launch runs once the Discard ends; `../automate/launch.ts`).
  */
 export type AdmissionRefusalReason =
   | "cap_parked"
@@ -456,7 +458,8 @@ export type AdmissionRefusalReason =
   | "settings_missing"
   | "playbook_daily_limit"
   | "paused"
-  | "restarting";
+  | "restarting"
+  | "discard_running";
 
 /**
  * The admission verdict. A refusal carries when to try again (ISO-8601), or
