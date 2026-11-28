@@ -16,14 +16,14 @@ Run on 2026-11-29 (macOS, Darwin 25.6.0) in the main checkout on the integrated 
 | Command | Result |
 |---|---|
 | `cd app && npm run typecheck` | exit 0 (`tsc -p tsconfig.json && tsc -p tsconfig.node.json`, no errors) |
-| `cd app && npm test` | exit 0: 113 test files passed (113); 3504 tests passed (3504) |
+| `cd app && npm test` | exit 0: 113 test files passed (113); 3504 tests passed (3504). Re-run after review iteration 1's fixes: 113 files, 3508 tests passed |
 
 The per-file counts below were taken by the subtask workers on their own branches:
 
 | Command | Result |
 |---|---|
 | `cd app && npx vitest run src/screens/chat/model.test.ts` | 9 passed (AC1, AC2, AC3, AC9 and AC11 for `titleChipFor` and `agentAvatarState`, plus the reveal route's parser) |
-| `cd app && npx vitest run src/screens/chat/thread.test.tsx` | 70 passed (the original 57, plus 4 title-row tests for AC1–AC3 and AC9 and 9 charter-card reply-link tests for AC5, AC6, AC8 and AC10) |
+| `cd app && npx vitest run src/screens/chat/thread.test.tsx` | 70 passed (the original 57, plus 4 title-row tests for AC1–AC3 and AC9 and 9 charter-card reply-link tests for AC5, AC6, AC8 and AC10). After review iteration 1: 74 passed (4 more: AC8 with an events-only newest page, AC8 with no cursor and no newer message, and two focus tests for a reveal reached with focus on `<body>` and with focus elsewhere) |
 
 ## Validation 2: end-to-end
 

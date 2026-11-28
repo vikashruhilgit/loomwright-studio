@@ -21,7 +21,7 @@ import { ChatBubble } from "../../components/ChatBubble/ChatBubble";
 import { EventCard } from "../../components/EventCard/EventCard";
 import { StatusDot } from "../../components/StatusDot/StatusDot";
 import { isEditableTarget, listMove } from "../../commands/keyboard";
-import { useResource } from "../../store/react";
+import { liveStoreFor, useResource } from "../../store/react";
 import { threadResource } from "../../store/resources";
 import { printable } from "../approvals/printable";
 import { isCharterApproval } from "../approvals/subject";
@@ -44,17 +44,16 @@ import {
   messageFromHash,
   navigate,
   onComposerFocusRequest,
-  parseRetryAt,
   playbookFromHash,
   readErrorText,
   refId,
   refusalOf,
   resolveBridge,
   titleChipFor,
-  when,
   writeSeen,
 } from "./model";
 import type { MessagePart } from "./model";
+import { RowStateText } from "./RowState";
 import { useThreadContinuity } from "./ThreadControls";
 import "./chat.css";
 
@@ -111,28 +110,23 @@ function MessageView({ item, agent, roster, replyLabel, note, actions, lit }: Me
       />
     );
   } else if (item.status === "queued" || item.status === "running") {
+    // "{name} is working on it", "Failed: <detail>", "Paused: retries at <time>": `RowStateText` holds the words
+    // (the charter card's Reply line reads the same row state through it).
     outcome = (
       <p className="chat-state pending" role="status">
-        {name} is working on it
+        <RowStateText item={item} name={name} />
       </p>
     );
   } else if (item.status === "failed") {
     outcome = (
       <p className="chat-state failed">
-        Failed: <span className="chat-detail">{item.detail ?? "the kernel gave no reason"}</span>
+        <RowStateText item={item} name={name} />
       </p>
     );
   } else if (item.status === "parked") {
-    const retry = parseRetryAt(item.detail);
     outcome = (
       <p className="chat-state parked">
-        {retry === null ? (
-          "Paused: retry time unknown"
-        ) : (
-          <>
-            Paused: retries at <time dateTime={retry}>{when(retry)}</time>
-          </>
-        )}
+        <RowStateText item={item} name={name} />
       </p>
     );
   } else {
@@ -298,6 +292,8 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
   /** The message route already revealed (or given up on); cleared off the route and by a repeated hashchange. */
   const handledMessage = useRef<string | null>(null);
   const [lit, setLit] = useState<{ readonly id: number; readonly part: MessagePart } | null>(null);
+  /** The read a reveal waits for: the thread as it stood when the route was followed (`updatedAt`, `error`), and whether a read has been in flight since. */
+  const revealRead = useRef<{ readonly hash: string; readonly at: number | null; readonly error: unknown; sawLoading: boolean } | null>(null);
   useEffect(() => {
     // The same link followed again dispatches a hashchange with no new hash (`rehashIfCurrent`): scroll again.
     // A browser never fires one with `oldURL === newURL` itself, so a navigation that did change the hash
@@ -307,6 +303,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
       handledHash.current = null;
       missingHash.current = null;
       handledMessage.current = null;
+      revealRead.current = null;
       setHashTick((n) => n + 1);
     };
     window.addEventListener("hashchange", onHashChange);
@@ -478,11 +475,13 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
   // guard holds one page at a time; a refused page stops the walk and shows its refusal), then scroll to it as the
   // playbook card's effect does (`atEnd` false, and a page's position restore stands aside) and light it briefly.
   // A row the thread cannot show (the kernel says the thread is gone, or the cursor ran out) is marked unfound: the
-  // link becomes words. A row newer than every loaded one is not older than the pages but not read yet (a Reply just
-  // sent, its refetch in flight; message ids only grow): wait for the next read, never mark it.
+  // link becomes words. Before paging or marking, the loaded thread must postdate the send: a message newer than the
+  // wanted one is loaded (message ids only grow), or a read asked for when the route was followed has settled (a
+  // Reply just sent may not be in the live page yet). Asked once per hash, so it never loops.
   useLayoutEffect(() => {
     if (wantedMessage === undefined) {
       handledMessage.current = null;
+      revealRead.current = null;
       return;
     }
     if (handledMessage.current === hash) return;
@@ -490,22 +489,44 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
       if (thread?.error?.kind !== "refused" || thread.error.status !== 404) return;
       handledMessage.current = hash;
       markMessageUnfound(api, wantedMessage.id);
+      // The link's screen unmounted and there is no row to land on: start the keyboard in the composer.
+      if (focusLost()) focusComposer();
       return;
     }
     const row = listRef.current?.querySelector<HTMLElement>(`[data-message="${wantedMessage.id}"]`);
     if (row === null || row === undefined) {
-      if (!items.some((item) => item.type === "message" && item.id > wantedMessage.id)) return;
+      if (!items.some((item) => item.type === "message" && item.id > wantedMessage.id)) {
+        const asked = revealRead.current;
+        if (asked === null || asked.hash !== hash) {
+          revealRead.current = { hash, at: thread?.updatedAt ?? null, error: thread?.error, sawLoading: thread?.loading === true };
+          liveStoreFor(api).refetch(threadResource(agent));
+          return;
+        }
+        if (thread?.loading === true) {
+          asked.sawLoading = true;
+          return;
+        }
+        if (!asked.sawLoading && thread?.updatedAt === asked.at && thread?.error === asked.error) return;
+      }
       if (cursor === null) {
         handledMessage.current = hash;
         markMessageUnfound(api, wantedMessage.id);
+        if (focusLost()) focusComposer();
       } else if (pageError === "") void loadEarlier();
       return;
     }
     handledMessage.current = hash;
     atEnd.current = false;
-    revealTarget(row, wantedMessage.part).scrollIntoView({ block: "center" });
+    const target = revealTarget(row, wantedMessage.part);
+    target.scrollIntoView({ block: "center" });
     cardScrolls.current += 1;
     setLit({ id: wantedMessage.id, part: wantedMessage.part });
+    // A link that unmounted with its screen (Approvals' Go to the reply, View) left focus on <body>: start the keyboard
+    // at the revealed bubble. Focus anywhere else is there on purpose and stays.
+    if (focusLost()) {
+      if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+      target.focus({ preventScroll: true });
+    }
   });
   useEffect(() => {
     if (lit === null) return;

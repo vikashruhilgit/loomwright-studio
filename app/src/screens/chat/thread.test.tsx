@@ -1304,4 +1304,65 @@ describe("the charter card's Ask or change: Go to the reply, then Wright answere
     expect(within(c).getByRole("link", { name: GO_TO_REPLY })).toBeTruthy();
   });
 
+  it("AC8: a newest page of only event rows still pages back to the Reply (a fresh read settles first), then scrolls", async () => {
+    const calls = stubScroll();
+    const pending = [charter(9)];
+    const k = kit({
+      threads: { wright: thread([eventItem(500, "session_status", "Session 9 started")], { next_before: "c1", pending_approvals: pending, threads: [FIGURES] }) },
+      pages: { "wright c1": thread([drafting, reply({ status: "replied" })], { next_before: null }) },
+      approvals: [...pending],
+    });
+    rememberSentReply(k.fake.bridge, 9, { agent: "wright", message: 100, title: "Mason's charter" });
+    const view = await renderChat(k);
+    const c = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
+    await follow(await within(c).findByRole("link", { name: GO_TO_REPLY }));
+    await screen.findByText("Draft me a crew member for acme/widgets.");
+    const turn = view.container.querySelector('[data-message="100"] > .chat-bubble[data-from="user"]');
+    expect(turn).toBeTruthy();
+    await waitFor(() => expect(calls).toEqual([turn]));
+    expect(k.fake.requestsTo("GET /threads/:agent").map((r) => r.req.query?.before).filter((b) => b !== undefined)).toEqual(["c1"]);
+    expect(messageUnfound(k.fake.bridge, 100)).toBe(false);
+  });
+
+  it("AC8: no cursor and no newer message: once a fresh read lacks the row, the link becomes words and focus stays on the line", async () => {
+    const calls = stubScroll();
+    const k = charterKit();
+    rememberSentReply(k.fake.bridge, 9, { agent: "wright", message: 100, title: "Mason's charter" });
+    await renderChat(k);
+    const c = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
+    const before = k.fake.requestsTo("GET /threads/:agent").length;
+    await follow(await within(c).findByRole("link", { name: GO_TO_REPLY }));
+    await waitFor(() => expect(within(c).getByTestId("charter-ask-reply").textContent).toBe("Wright answers in “Mason's charter”."));
+    // The reveal asked for one read of its own before giving up, and never paged (there is no cursor).
+    expect(k.fake.requestsTo("GET /threads/:agent").length).toBeGreaterThan(before);
+    expect(k.fake.requestsTo("GET /threads/:agent").filter((r) => r.req.query?.before !== undefined)).toHaveLength(0);
+    expect(within(c).queryByRole("link", { name: GO_TO_REPLY })).toBeNull();
+    expect(calls).toEqual([]);
+    // The focused link was replaced by words: focus moved to the line, never left on <body>.
+    expect(document.activeElement).toBe(within(c).getByTestId("charter-ask-outcome"));
+  });
+
+  it("AC5: a reply route arrived at with focus on <body> (the link's screen unmounted) starts the keyboard at the revealed bubble", async () => {
+    stubScroll();
+    const k = charterKit();
+    k.state.threads.wright = thread([drafting, reply()], { pending_approvals: [charter(9)], threads: [FIGURES] });
+    (document.activeElement as HTMLElement | null)?.blur();
+    const view = await renderChat(k, "#/chat?reply=100");
+    const turn = view.container.querySelector<HTMLElement>('[data-message="100"] > .chat-bubble[data-from="user"]');
+    expect(turn).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(turn));
+    expect(turn?.getAttribute("tabindex")).toBe("-1");
+  });
+
+  it("AC5: a reply route followed while the owner is typing elsewhere never takes focus", async () => {
+    stubScroll();
+    const k = charterKit();
+    k.state.threads.wright = thread([drafting, reply()], { pending_approvals: [charter(9)], threads: [FIGURES] });
+    const view = await renderChat(k);
+    const box = screen.getByRole("textbox", { name: "Message Wright" });
+    box.focus();
+    await go("#/chat?reply=100");
+    await waitFor(() => expect(view.container.querySelector('[data-message="100"]')?.getAttribute("data-highlight")).toBe("reply"));
+    expect(document.activeElement).toBe(box);
+  });
 });

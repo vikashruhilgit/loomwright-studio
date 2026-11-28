@@ -28,7 +28,7 @@
 // Every kernel string (titles, paths, refusal messages) is untrusted data,
 // rendered as a React text child only; a path is shown through
 // `formatHomePath`, never built into markup.
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import type { Approval, AskResponse, SaveWorkspaceResponse, SavedWorkspace, SavedWorkspacesResponse, StudioBridge, ThreadFigures, ThreadItem } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
@@ -41,7 +41,8 @@ import { printable } from "../approvals/printable";
 import { askBodyOf, draftingMessage, refusalWords, summarizedInto, threadTitle } from "./continuity";
 import type { DraftingTarget } from "./continuity";
 import { useCardAction } from "./cardActions";
-import { messageHash, messageUnfound, parseRetryAt, readErrorText, rehashIfCurrent, subscribeUnfound, unfoundSnapshot, when, write } from "./model";
+import { focusLost, messageHash, messageUnfound, readErrorText, rehashIfCurrent, subscribeUnfound, unfoundSnapshot, write } from "./model";
+import { RowStateText } from "./RowState";
 import "./chat.css";
 import type { MessagePart, WriteOutcome } from "./model";
 
@@ -187,7 +188,6 @@ function ReplyState({ api, sent, items }: { readonly api: StudioBridge; readonly
       {GO_TO_REPLY}
     </ThreadLink>
   );
-  let state: ReactNode = null;
   if (row?.status === "replied") {
     return (
       <span data-testid="charter-ask-reply">
@@ -198,24 +198,9 @@ function ReplyState({ api, sent, items }: { readonly api: StudioBridge; readonly
       </span>
     );
   }
-  if (row?.status === "queued" || row?.status === "running") state = "Wright is working on it";
-  else if (row?.status === "failed") {
-    state = (
-      <>
-        Failed: <span className="chat-detail">{row.detail ?? "the kernel gave no reason"}</span>
-      </>
-    );
-  } else if (row?.status === "parked") {
-    const retry = parseRetryAt(row.detail);
-    state =
-      retry === null ? (
-        "Paused: retry time unknown"
-      ) : (
-        <>
-          Paused: retries at <time dateTime={retry}>{when(retry)}</time>
-        </>
-      );
-  }
+  // The thread's own words for the row (`RowStateText`, which Thread.tsx's row renders too); none while it is unloaded.
+  // Called, not mounted: a status it has no words for gives `null`, and then no separator either.
+  const state = row === undefined ? null : RowStateText({ item: row, name: "Wright" });
   return (
     <span data-testid="charter-ask-reply" data-status={row?.status}>
       {state === null ? null : <>{state} · </>}
@@ -306,6 +291,20 @@ export function CharterAsk({ api, approval, items, threads, linkToThread = false
   useSyncExternalStore(subscribeReplyLine, replyLineSnapshot);
   const sent = sentReplyFor(api, approval.id, drafting);
   const words = text.trim();
+  const sentRef = useRef<HTMLParagraphElement>(null);
+  /** The line's link the owner last focused (Go to the reply, View). */
+  const lineLink = useRef<HTMLElement | null>(null);
+  // The focused link left the line (the row was answered: View replaces Go to the reply; or it could not be found:
+  // words replace the link), leaving focus on <body>: keep it on the line, on its link if it still has one. Focus the
+  // owner moved anywhere else stays. Runs after every render.
+  useLayoutEffect(() => {
+    const last = lineLink.current;
+    if (last === null || last.isConnected) return;
+    lineLink.current = null;
+    if (!focusLost()) return;
+    const line = sentRef.current;
+    (line?.querySelector<HTMLElement>("a") ?? line)?.focus({ preventScroll: true });
+  });
 
   const send = (): void => {
     // Never a guessed thread (AC7): no drafting message, nothing is sent.
@@ -381,7 +380,16 @@ export function CharterAsk({ api, approval, items, threads, linkToThread = false
         </p>
       ) : sent !== undefined || outcome !== null ? (
         // The sentence the send said (or, after a remount or a new version, the kept Reply's), then where that Reply stands.
-        <p className="charter-ask-sent" role="status" data-testid="charter-ask-outcome">
+        <p
+          ref={sentRef}
+          className="charter-ask-sent"
+          role="status"
+          data-testid="charter-ask-outcome"
+          tabIndex={-1}
+          onFocus={(event) => {
+            if (event.target instanceof HTMLAnchorElement) lineLink.current = event.target;
+          }}
+        >
           {sent === undefined ? outcome?.text : sentText(sent.title)}
           {sent === undefined ? null : (
             <>
