@@ -64,3 +64,10 @@ docs/architecture/brain.md
 ## Validation (must pass before merge)
 1. **Static — kernel suite and docs:** `cd kernel && npm ci && npm test`, with tests covering AC1, AC2 and AC5 to AC8 in the brain thread tests, AC3 in `brain.test.ts`, AC4 in the charter-tools and playbook description tests; `bash scripts/check-docs.sh`.
 2. **Running system:** with the kernel installed from the PR head, ask Wright for a crew member and say "only the crew member: don't draft a playbook or run a dry run". Approve it. Wright's reply to the decision drafts no playbook and runs no dry run (`studio playbooks` lists no new playbook for the member; no new `playbook_runs` row), and `studio messages --agent wright` shows the decision's row continuing the ask's thread. Record it in `docs/evidence/phase-8-21f-member-approval-no-unasked-playbook.md` with `Verdict: PASS for Validation 2`.
+
+<!-- loomwright:requirement-closeout -->
+## Status: done_with_escalation
+- **Completed:** 2026-11-28T21:46:55Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/280
+- **Owed:** Validation 2 running-system check: with the installed kernel, ask Wright for a crew member only, approve it, confirm no playbook drafted and no dry run, the decision row continues the ask thread; record docs/evidence/phase-8-21f-member-approval-no-unasked-playbook.md

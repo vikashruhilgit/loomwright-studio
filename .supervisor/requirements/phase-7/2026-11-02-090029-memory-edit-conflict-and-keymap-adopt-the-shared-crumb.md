@@ -67,3 +67,9 @@ app/src/screens/keymap/KeymapScreen.tsx
 app/src/screens/keymap/keymap.test.tsx
 app/src/screens/keymap/keymap.css
 app/e2e/
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-28T21:46:54Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/214
