@@ -18,11 +18,18 @@
 // Clone it for me (posts the request; cloning is not built yet, decision 2).
 // Nothing changes until the owner approves the new version Wright proposes.
 //
+// Once a Reply is sent (from the box or the workspace question), the box's
+// confirmation line follows it: "Go to the reply" (`#/chat?reply=<message_id>`,
+// which Chat's thread scrolls to, loading earlier pages until found), the row's
+// state in the thread's own words, and "Wright answered · View" once it is
+// `replied`. The sent Reply is kept per approval outside the component, so the
+// line survives a re-render, a remount and a new version drafted in that Reply.
+//
 // Every kernel string (titles, paths, refusal messages) is untrusted data,
 // rendered as a React text child only; a path is shown through
 // `formatHomePath`, never built into markup.
-import { useEffect, useId, useRef, useState } from "react";
-import type { KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import type { Approval, AskResponse, SaveWorkspaceResponse, SavedWorkspace, SavedWorkspacesResponse, StudioBridge, ThreadFigures, ThreadItem } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { Icon } from "../../components/IconButton/IconButton";
@@ -34,9 +41,9 @@ import { printable } from "../approvals/printable";
 import { askBodyOf, draftingMessage, refusalWords, summarizedInto, threadTitle } from "./continuity";
 import type { DraftingTarget } from "./continuity";
 import { useCardAction } from "./cardActions";
-import { readErrorText, rehashIfCurrent, write } from "./model";
+import { messageHash, messageUnfound, parseRetryAt, readErrorText, rehashIfCurrent, subscribeUnfound, unfoundSnapshot, when, write } from "./model";
 import "./chat.css";
-import type { WriteOutcome } from "./model";
+import type { MessagePart, WriteOutcome } from "./model";
 
 /** The box's label. */
 export const ASK_LABEL = "Ask or change";
@@ -79,6 +86,144 @@ export function chatHash(agent: string): string {
   return agent === "wright" ? "#/chat" : `#/chat/${encodeURIComponent(agent)}`;
 }
 
+/** The link that scrolls the chat to the owner's Reply. */
+export const GO_TO_REPLY = "Go to the reply";
+
+/** The line once the Reply's row is `replied`, before its View link. */
+export const WRIGHT_ANSWERED = "Wright answered";
+
+/** The confirmation's opening sentence for a Reply sent into the thread titled `title` (kept verbatim: CharterCard.test.tsx pins it). */
+export function sentText(title: string): string {
+  return `Sent to Wright in “${printable(title)}”. Wright answers there; a change comes back as a new version of this card.`;
+}
+
+/** What replaces the link when the Reply's row cannot be found (the thread is gone, or its cursor ran out). */
+export function answersInText(title: string): string {
+  return `Wright answers in “${printable(title)}”.`;
+}
+
+// ---- the sent Reply, per approval -----------------------------------------------------------
+
+/** A Reply the box or the workspace question sent: the row `POST /ask` made, and the thread it went to. */
+export interface SentReply {
+  /** The drafting agent: the row is in its thread. */
+  readonly agent: string;
+  /** `POST /ask`'s `message_id`: the Reply's `data-message` row. */
+  readonly message: number;
+  /** The drafting thread's title, as the box named it when it sent. */
+  readonly title: string;
+}
+
+// Per bridge for the app's lifetime (like `summarizedInto`), keyed by approval id: a card that re-renders or remounts
+// (a thread switch, a refetch) reads it back, so the link never depends on the component's own state.
+const sentReplies = new WeakMap<StudioBridge, Map<number, SentReply>>();
+const sentListeners = new Set<() => void>();
+let sentVersion = 0;
+
+/** Record the Reply sent for approval `approvalId`; the newest send wins. */
+export function rememberSentReply(api: StudioBridge, approvalId: number, sent: SentReply): void {
+  let map = sentReplies.get(api);
+  if (map === undefined) {
+    map = new Map();
+    sentReplies.set(api, map);
+  }
+  map.set(approvalId, sent);
+  sentVersion += 1;
+  for (const listener of [...sentListeners]) listener();
+}
+
+/**
+ * The Reply sent for `approval`: its own, else (a new version replaced the card) the one whose row this version was
+ * drafted in. Wright drafts the new version while answering that Reply, so the new card's drafting message is it.
+ */
+export function sentReplyFor(api: StudioBridge, approvalId: number, drafting: DraftingTarget | undefined): SentReply | undefined {
+  const map = sentReplies.get(api);
+  const own = map?.get(approvalId);
+  if (own !== undefined || drafting === undefined) return own;
+  for (const sent of map?.values() ?? []) if (sent.message === drafting.message && sent.agent === drafting.agent) return sent;
+  return undefined;
+}
+
+function subscribeSent(listener: () => void): () => void {
+  sentListeners.add(listener);
+  return () => {
+    sentListeners.delete(listener);
+  };
+}
+
+/** Re-render on a sent Reply or an unfound row anywhere (both are rare writes). */
+function subscribeReplyLine(listener: () => void): () => void {
+  const offSent = subscribeSent(listener);
+  const offUnfound = subscribeUnfound(listener);
+  return () => {
+    offSent();
+    offUnfound();
+  };
+}
+
+function replyLineSnapshot(): string {
+  return `${sentVersion} ${unfoundSnapshot()}`;
+}
+
+/** A link that only navigates: following the current hash again says it again (`rehashIfCurrent`), so the thread scrolls again. */
+function ThreadLink({ agent, message, part, children, testId }: { readonly agent: string; readonly message: number; readonly part: MessagePart; readonly children: ReactNode; readonly testId: string }) {
+  const href = messageHash(agent, message, part);
+  return (
+    <a className="charter-ask-link" href={href} data-testid={testId} onClick={() => rehashIfCurrent(href)}>
+      {children}
+    </a>
+  );
+}
+
+/**
+ * Where the sent Reply stands, after the confirmation sentence: in the thread's own words (Thread.tsx's row outcomes),
+ * with the link to the Reply; "Wright answered · View" once replied; plain words when the row cannot be found.
+ */
+function ReplyState({ api, sent, items }: { readonly api: StudioBridge; readonly sent: SentReply; readonly items: readonly ThreadItem[] | undefined }) {
+  if (messageUnfound(api, sent.message)) return <span data-testid="charter-ask-reply">{answersInText(sent.title)}</span>;
+  const row = items?.find((item): item is Extract<ThreadItem, { readonly type: "message" }> => item.type === "message" && item.id === sent.message);
+  const go = (
+    <ThreadLink agent={sent.agent} message={sent.message} part="reply" testId="charter-ask-go">
+      {GO_TO_REPLY}
+    </ThreadLink>
+  );
+  let state: ReactNode = null;
+  if (row?.status === "replied") {
+    return (
+      <span data-testid="charter-ask-reply">
+        {WRIGHT_ANSWERED} ·{" "}
+        <ThreadLink agent={sent.agent} message={sent.message} part="answer" testId="charter-ask-view">
+          View
+        </ThreadLink>
+      </span>
+    );
+  }
+  if (row?.status === "queued" || row?.status === "running") state = "Wright is working on it";
+  else if (row?.status === "failed") {
+    state = (
+      <>
+        Failed: <span className="chat-detail">{row.detail ?? "the kernel gave no reason"}</span>
+      </>
+    );
+  } else if (row?.status === "parked") {
+    const retry = parseRetryAt(row.detail);
+    state =
+      retry === null ? (
+        "Paused: retry time unknown"
+      ) : (
+        <>
+          Paused: retries at <time dateTime={retry}>{when(retry)}</time>
+        </>
+      );
+  }
+  return (
+    <span data-testid="charter-ask-reply" data-status={row?.status}>
+      {state === null ? null : <>{state} · </>}
+      {go}
+    </span>
+  );
+}
+
 /** Where a held charter's requests go, read from the loaded thread. */
 export interface DraftingRead {
   /** `undefined` while the thread is unread, when its read failed, or when the message is not loaded (`loaded` / `failed` say which). */
@@ -91,6 +236,8 @@ export interface DraftingRead {
   readonly title: string | undefined;
   /** The thread the drafting one was summarized into in this window, if any. */
   readonly summarizedInto: number | undefined;
+  /** The thread items the drafting message was looked for in (the sent Reply's row is read from them too). */
+  readonly items: readonly ThreadItem[] | undefined;
 }
 
 /**
@@ -112,12 +259,20 @@ export function useDrafting(api: StudioBridge, approval: Approval, items?: reado
     failed: shown === undefined && resource?.error !== undefined ? readErrorText(resource.error) : undefined,
     title,
     summarizedInto: drafting === undefined ? undefined : summarizedInto(api, drafting.agent, drafting.thread),
+    items: shown,
   };
 }
 
 /** One Reply into the drafting thread. */
 export async function postToDrafting(api: StudioBridge, drafting: DraftingTarget, text: string): Promise<WriteOutcome<AskResponse>> {
   return write<AskResponse>(api, "/ask", undefined, askBodyOf({ text, agent: drafting.agent, continues: drafting.message }), [`thread:${drafting.agent}`, "messages"]);
+}
+
+/** Keep a sent Reply for `approvalId`'s card line, when the kernel answered a usable `message_id`. */
+function keepSent(api: StudioBridge, approvalId: number, drafting: DraftingTarget, title: string | undefined, answer: AskResponse): void {
+  const message = (answer as { readonly message_id?: unknown } | undefined)?.message_id;
+  if (typeof message !== "number" || !Number.isSafeInteger(message) || message <= 0) return;
+  rememberSentReply(api, approvalId, { agent: drafting.agent, message, title: title ?? "" });
 }
 
 /** A `POST /workspaces` refusal in the kernel's own words (its `message`), else `refusalOf`'s text. */
@@ -147,7 +302,9 @@ export function CharterAsk({ api, approval, items, threads, linkToThread = false
   const [text, setText] = useState("");
   const [outcome, setOutcome] = useState<{ readonly ok: boolean; readonly text: string } | null>(null);
   const { busy, act } = useCardAction();
-  const { drafting, loaded, failed, title, summarizedInto: into } = useDrafting(api, approval, items, threads);
+  const { drafting, loaded, failed, title, summarizedInto: into, items: shown } = useDrafting(api, approval, items, threads);
+  useSyncExternalStore(subscribeReplyLine, replyLineSnapshot);
+  const sent = sentReplyFor(api, approval.id, drafting);
   const words = text.trim();
 
   const send = (): void => {
@@ -158,7 +315,8 @@ export function CharterAsk({ api, approval, items, threads, linkToThread = false
       const answer = await postToDrafting(api, target, askText(approval.id, words));
       if (answer.ok) {
         setText("");
-        setOutcome({ ok: true, text: `Sent to Wright in “${printable(title ?? "")}”. Wright answers there; a change comes back as a new version of this card.` });
+        keepSent(api, approval.id, target, title, answer.body);
+        setOutcome({ ok: true, text: sentText(title ?? "") });
       } else {
         setOutcome({ ok: false, text: sendRefusal(answer) });
       }
@@ -217,11 +375,22 @@ export function CharterAsk({ api, approval, items, threads, linkToThread = false
           </a>
         ) : null}
       </div>
-      {outcome === null ? null : (
-        <p className={outcome.ok ? "charter-ask-sent" : "chat-card-refusal"} role={outcome.ok ? "status" : "alert"} data-testid="charter-ask-outcome">
+      {outcome !== null && !outcome.ok ? (
+        <p className="chat-card-refusal" role="alert" data-testid="charter-ask-outcome">
           {outcome.text}
         </p>
-      )}
+      ) : sent !== undefined || outcome !== null ? (
+        // The sentence the send said (or, after a remount or a new version, the kept Reply's), then where that Reply stands.
+        <p className="charter-ask-sent" role="status" data-testid="charter-ask-outcome">
+          {sent === undefined ? outcome?.text : sentText(sent.title)}
+          {sent === undefined ? null : (
+            <>
+              {" "}
+              <ReplyState api={api} sent={sent} items={shown} />
+            </>
+          )}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -252,7 +421,7 @@ export function WorkspaceQuestion({ api, approval, member, repos, items, threads
   const [sent, setSent] = useState("");
   const { busy, act } = useCardAction();
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const { drafting, loaded, failed } = useDrafting(api, approval, items, threads);
+  const { drafting, loaded, failed, title } = useDrafting(api, approval, items, threads);
   const repoKey = repos.join(" ");
 
   useEffect(() => {
@@ -292,6 +461,8 @@ export function WorkspaceQuestion({ api, approval, member, repos, items, threads
       setRefusal(sendRefusal(answer));
       return;
     }
+    // The card's Ask or change line follows this Reply too (Go to the reply, then Wright answered · View).
+    keepSent(api, approval.id, target, title, answer.body);
     setRefusal("");
     setSent(after);
   };

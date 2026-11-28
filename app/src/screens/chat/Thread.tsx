@@ -5,7 +5,10 @@
 // name, and the agent's pending approvals inline at the end, then the
 // composer. `#/chat?playbook=<id>` (an approval's Open playbook link) opens
 // Wright's thread scrolled to that playbook's card, or says the card is not in
-// what is loaded. Every kernel string is a React text child only.
+// what is loaded. `#/chat?reply=<id>` / `?answer=<id>` (the charter card's Go
+// to the reply and View) scroll to that message row, loading earlier pages
+// until it is found, and light it briefly; a row the thread cannot show is
+// marked unfound, so the card says so. Every kernel string is a React text child only.
 // Phase 8 item 17c: thread continuity (`ThreadControls.tsx`) draws each thread's
 // header, Reply, Summarize & start fresh with its ⓘ, the preview and the
 // composer's strip and chip, when the kernel's answer carries `threads`.
@@ -32,13 +35,13 @@ import { ConnectorLine, DraftCard, PollQueuedLine, SkipGroupCard, groupThreadRow
 import type { ThreadRow } from "./integrationCards";
 import {
   WRIGHT,
-  agentAvatarState,
-  chipFor,
   clock,
   eventKindOf,
   eventTarget,
   focusLost,
   hashAgent,
+  markMessageUnfound,
+  messageFromHash,
   navigate,
   onComposerFocusRequest,
   parseRetryAt,
@@ -47,9 +50,11 @@ import {
   refId,
   refusalOf,
   resolveBridge,
+  titleChipFor,
   when,
   writeSeen,
 } from "./model";
+import type { MessagePart } from "./model";
 import { useThreadContinuity } from "./ThreadControls";
 import "./chat.css";
 
@@ -87,10 +92,12 @@ interface MessageViewProps {
   readonly note?: ReactNode;
   /** Reply, Summarize & start fresh and its ⓘ, under the reply. */
   readonly actions?: ReactNode;
+  /** The part a `#/chat?reply=<id>` / `?answer=<id>` route just scrolled to: lit briefly (chat.css). */
+  readonly lit?: MessagePart | undefined;
 }
 
 /** One message row: the owner's turn (or a quoted delegation), then the agent's reply or the row's state. */
-function MessageView({ item, agent, roster, replyLabel, note, actions }: MessageViewProps) {
+function MessageView({ item, agent, roster, replyLabel, note, actions, lit }: MessageViewProps) {
   const name = nameOf(roster, item.agent);
   let outcome: ReactNode = null;
   if (item.status === "replied") {
@@ -136,7 +143,7 @@ function MessageView({ item, agent, roster, replyLabel, note, actions }: Message
   // kernel's words, never the owner's. Decided by `source` alone, never by the text.
   const decision = item.from_agent === null && item.source.startsWith("approval:") ? item.source.slice("approval:".length) : null;
   return (
-    <div className="chat-message" data-message={item.id} data-status={item.status}>
+    <div className="chat-message" data-message={item.id} data-status={item.status} data-highlight={lit}>
       {decision !== null ? (
         <section className="chat-kernel" aria-label={`Kernel decision, approval ${decision}`} data-source={item.source}>
           <p className="chat-kernel-label">
@@ -187,6 +194,18 @@ function IntegrationEvent({ api, item, drafts }: { readonly api: StudioBridge; r
     return <ConnectorLine item={item} />;
   }
   return <EventView item={item} />;
+}
+
+/** How long a revealed row stays lit: chat.css's `chat-reveal` runs over the same span. */
+const REVEAL_LIT_MS = 1600;
+
+/**
+ * Where a reveal scrolls in a message row: the owner's bubble for `reply`, the agent's answer bubble for `answer`;
+ * the row itself when it has no such bubble. A long answer below never pushes the Reply out of view.
+ */
+function revealTarget(row: HTMLElement, part: MessagePart): HTMLElement {
+  const bubble = part === "reply" ? ':scope > .chat-bubble[data-from="user"]' : ':scope > .chat-bubble:not([data-from="user"])';
+  return row.querySelector<HTMLElement>(bubble) ?? row;
 }
 
 /** The controls J and K move between: the phase 6 cards' toggles, and the phase 5 event lines' subjects. */
@@ -274,6 +293,11 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
   /** How many times a wanted card was scrolled to: a Load earlier's restore stands aside if one ran after it measured. */
   const cardScrolls = useRef(0);
   const [, setHashTick] = useState(0);
+  // `#/chat?reply=<id>` / `?answer=<id>` (the charter card's Go to the reply and View): the row to reveal.
+  const wantedMessage = messageFromHash(hash);
+  /** The message route already revealed (or given up on); cleared off the route and by a repeated hashchange. */
+  const handledMessage = useRef<string | null>(null);
+  const [lit, setLit] = useState<{ readonly id: number; readonly part: MessagePart } | null>(null);
   useEffect(() => {
     // The same link followed again dispatches a hashchange with no new hash (`rehashIfCurrent`): scroll again.
     // A browser never fires one with `oldURL === newURL` itself, so a navigation that did change the hash
@@ -282,6 +306,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
       if (event.oldURL !== event.newURL) return;
       handledHash.current = null;
       missingHash.current = null;
+      handledMessage.current = null;
       setHashTick((n) => n + 1);
     };
     window.addEventListener("hashchange", onHashChange);
@@ -291,7 +316,8 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
   const isWright = agent === WRIGHT;
   const name = nameOf(roster, agent);
   const entry = roster?.find((a) => a.id === agent);
-  const chip = chipFor(agentAvatarState(entry, approvals));
+  // A running session wins the title row; pending approvals ride along as the meta (`titleChipFor`).
+  const chip = titleChipFor(entry, approvals);
   // Two agents of the same name: the header shows which one this thread is with.
   const idShown = sharedNames(roster ?? []).has(agent);
   const data: ThreadResponse | undefined = thread?.data;
@@ -448,6 +474,45 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
     });
   };
 
+  // Reveal the wanted message row once per hash value: Load earlier page by page until it is rendered (the single-flight
+  // guard holds one page at a time; a refused page stops the walk and shows its refusal), then scroll to it as the
+  // playbook card's effect does (`atEnd` false, and a page's position restore stands aside) and light it briefly.
+  // A row the thread cannot show (the kernel says the thread is gone, or the cursor ran out) is marked unfound: the
+  // link becomes words. A row newer than every loaded one is not older than the pages but not read yet (a Reply just
+  // sent, its refetch in flight; message ids only grow): wait for the next read, never mark it.
+  useLayoutEffect(() => {
+    if (wantedMessage === undefined) {
+      handledMessage.current = null;
+      return;
+    }
+    if (handledMessage.current === hash) return;
+    if (data === undefined) {
+      if (thread?.error?.kind !== "refused" || thread.error.status !== 404) return;
+      handledMessage.current = hash;
+      markMessageUnfound(api, wantedMessage.id);
+      return;
+    }
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-message="${wantedMessage.id}"]`);
+    if (row === null || row === undefined) {
+      if (!items.some((item) => item.type === "message" && item.id > wantedMessage.id)) return;
+      if (cursor === null) {
+        handledMessage.current = hash;
+        markMessageUnfound(api, wantedMessage.id);
+      } else if (pageError === "") void loadEarlier();
+      return;
+    }
+    handledMessage.current = hash;
+    atEnd.current = false;
+    revealTarget(row, wantedMessage.part).scrollIntoView({ block: "center" });
+    cardScrolls.current += 1;
+    setLit({ id: wantedMessage.id, part: wantedMessage.part });
+  });
+  useEffect(() => {
+    if (lit === null) return;
+    const timer = window.setTimeout(() => setLit(null), REVEAL_LIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [lit]);
+
   // Cards: each playbook once, after its newest created/updated event; each trigger once, after its newest registered or fired event.
   const playbookList = playbooks?.data?.playbooks;
   const playbooksAnswered = playbookList !== undefined || playbooks?.error !== undefined;
@@ -527,7 +592,15 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
       return (
         <>
           {continuity.header(row, firstRows.has(row.id))}
-          <MessageView item={row} agent={agent} roster={roster} replyLabel={continuity.replyLabel(row)} note={continuity.note(row)} actions={continuity.actions(row)} />
+          <MessageView
+            item={row}
+            agent={agent}
+            roster={roster}
+            replyLabel={continuity.replyLabel(row)}
+            note={continuity.note(row)}
+            actions={continuity.actions(row)}
+            lit={lit?.id === row.id ? lit.part : undefined}
+          />
         </>
       );
     }
@@ -638,7 +711,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
           with {name}
         </span>
         {idShown ? <span className="chat-with-id" data-testid="thread-id">{agent}</span> : null}
-        <StatusDot state={chip.dot} label={chip.word} />
+        <StatusDot state={chip.dot} label={chip.word} {...(chip.meta === undefined ? {} : { meta: chip.meta })} />
         <span className="chat-spacer" />
         {isWright ? null : (
           <Button variant="ghost" size="row" onClick={() => navigate("#/team")}>

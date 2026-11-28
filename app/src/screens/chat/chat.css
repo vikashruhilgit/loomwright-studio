@@ -517,6 +517,63 @@
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
 }
+/* Go to the reply and View: links (they only navigate, to `#/chat?reply=<id>` / `?answer=<id>`). */
+.charter-ask-link {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+.charter-ask-link:hover {
+  color: var(--accent-hover);
+}
+.charter-ask-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+/* The row a Go to the reply or View link scrolled to: an accent-soft wash behind it whose opacity fades once
+   (Thread.tsx clears `data-highlight` after the same 1.6s). Opacity only, never movement. */
+.chat-message[data-highlight] {
+  position: relative;
+  isolation: isolate;
+}
+.chat-message[data-highlight]::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--space-1)) calc(-1 * var(--space-2));
+  z-index: -1;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  pointer-events: none;
+  animation: chat-reveal 1.6s var(--ease-standard) 1 both;
+}
+@keyframes chat-reveal {
+  0% {
+    opacity: 0;
+  }
+  15%,
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes chat-reveal-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+/* Reduced motion: the wash shows at once, holds, then fades in `duration-instant` at most. */
+@media (prefers-reduced-motion: reduce) {
+  .chat-message[data-highlight]::before {
+    animation: chat-reveal-out var(--duration-instant) linear 1.4s 1 both;
+  }
+}
 .charter-wsq {
   display: flex;
   flex-direction: column;

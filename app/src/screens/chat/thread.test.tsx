@@ -2,12 +2,13 @@
 // Chat's thread: message states, the reply bubble, event cards, the inline
 // approval at the end, inert untrusted text, paging back, routing, and the
 // `#/chat?playbook=<id>` route that scrolls to a playbook's card.
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MEMORY_ALWAYS_REFUSED, MEMORY_PROPOSAL_ACTION } from "../approvals/MemoryProposalCard";
 import { MERGE_ALWAYS_REFUSED, MERGE_APPROVAL_ACTION } from "../approvals/subject";
 import { ALWAYS_INELIGIBLE } from "./cards";
-import { playbookCardHash, playbookFromHash } from "./model";
+import { GO_TO_REPLY, WRIGHT_ANSWERED, WorkspaceQuestion, askText, rememberSentReply, sentReplyFor } from "./CharterAsk";
+import { messageUnfound, playbookCardHash, playbookFromHash } from "./model";
 import { WRIGHT_EMPTY } from "./Thread";
 import { ok } from "../../store/fake-bridge";
 import { agent, approval, eventItem, kit, message, playbook, renderChat, resetChat, thread, trigger, go } from "./testkit";
@@ -1007,4 +1008,300 @@ describe("#/chat?playbook=<id>: scroll to the playbook's card", () => {
     expect(calls).toHaveLength(1);
     expect(scroller.pins).toContain(600);
   });
+});
+
+describe("the title row: a running session reads working, pending approvals ride along as the meta", () => {
+  /** The title row's StatusDot: its mark's state, its word, and its meta (the `· N` caption) when shown. */
+  function titleChip(container: HTMLElement): { readonly state: string | null; readonly word: string | null; readonly meta: string | null } {
+    const row = container.querySelector(".chat-titlerow") as HTMLElement;
+    return {
+      state: row.querySelector(".status-dot")?.getAttribute("data-state") ?? null,
+      word: row.querySelector(".status-label")?.textContent ?? null,
+      meta: row.querySelector(".status-meta")?.textContent ?? null,
+    };
+  }
+
+  it("AC1: Wright with a session running and nothing pending reads working, with no meta", async () => {
+    const k = kit({ roster: [agent("wright", { sessions_running: 1 }), agent("pim")], threads: { wright: thread([]) } });
+    const view = await renderChat(k);
+    await waitFor(() => expect(titleChip(view.container)).toEqual({ state: "working", word: "working", meta: null }));
+  });
+
+  it("AC2: Wright with a session running and one approval pending reads working · 1 waiting on you, never waiting on you alone", async () => {
+    const k = kit({ roster: [agent("wright", { sessions_running: 1 }), agent("pim")], threads: { wright: thread([]) }, approvals: [approval(7)] });
+    const view = await renderChat(k);
+    await waitFor(() => expect(titleChip(view.container)).toEqual({ state: "working", word: "working", meta: "· 1 waiting on you" }));
+  });
+
+  it("AC3: no session running and two approvals pending reads waiting on you · 2", async () => {
+    const k = kit({ threads: { wright: thread([]) }, approvals: [approval(7), approval(8)] });
+    const view = await renderChat(k);
+    await waitFor(() => expect(titleChip(view.container)).toEqual({ state: "waiting", word: "waiting on you", meta: "· 2" }));
+  });
+
+  it("AC9: a specialist's title row reads from its own entry and its own approvals", async () => {
+    const k = kit({
+      roster: [agent("wright"), agent("pim", { sessions_running: 1 })],
+      threads: { wright: thread([]), pim: thread([]) },
+      approvals: [approval(7, { requesting_agent: "pim" }), approval(8)],
+    });
+    const view = await renderChat(k, "#/chat/pim");
+    await screen.findByText("with Pim");
+    await waitFor(() => expect(titleChip(view.container)).toEqual({ state: "working", word: "working", meta: "· 1 waiting on you" }));
+  });
+});
+
+describe("the charter card's Ask or change: Go to the reply, then Wright answered · View", () => {
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (original === undefined) delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    else Object.defineProperty(Element.prototype, "scrollIntoView", original);
+  });
+
+  /** Stub `scrollIntoView` (jsdom has none), recording the element each call was made on. */
+  function stubScroll(): Element[] {
+    const calls: Element[] = [];
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: vi.fn(function (this: Element) {
+        calls.push(this);
+      }),
+    });
+    return calls;
+  }
+
+  const SESSION = 31;
+  const FIGURES = { id: 4, agent: "wright", title: "Mason's charter", renamed: false, messages: 1, latest_reply_tokens: null, summary_estimated_tokens: null };
+
+  function charter(id: number, session = SESSION) {
+    return approval(id, {
+      action: "kernel_agent_create",
+      payload: { tool: "mcp__kernel__kernel_agent_create", input: { charter: { id: "mason" } } },
+      requesting_session: session,
+      display: 'Create crew member mason ("Mason", crab crew-teal), proposed by Wright',
+    });
+  }
+
+  const drafting = { ...message(4, { session_id: SESSION, text: "Draft me a crew member for acme/widgets.", reply_text: "Here's Mason's charter." }), thread_id: 4 };
+
+  /** The Reply `POST /ask` made (the kit answers `message_id` 100), in the drafting thread, in `status`. */
+  function reply(overrides: Parameters<typeof message>[1] = {}) {
+    return { ...message(100, { text: askText(9, "add comment replies"), status: "queued", reply_text: null, ...overrides }), thread_id: 4 };
+  }
+
+  function charterKit(): Kit {
+    const pending = [charter(9)];
+    return kit({ threads: { wright: thread([drafting], { pending_approvals: pending, threads: [FIGURES] }) }, approvals: [...pending] });
+  }
+
+  async function send(k: Kit): Promise<HTMLElement> {
+    const c = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
+    // The kernel's next read holds the Reply's row, queued.
+    k.state.threads.wright = thread([drafting, reply()], { pending_approvals: [charter(9)], threads: [FIGURES] });
+    await act(async () => {
+      fireEvent.change(within(c).getByRole("textbox", { name: "Ask or change" }), { target: { value: "add comment replies" } });
+    });
+    await act(async () => {
+      fireEvent.click(within(c).getByRole("button", { name: "Send" }));
+    });
+    await waitFor(() => expect(k.posted("POST /ask")).toHaveLength(1));
+    return c;
+  }
+
+  async function follow(link: HTMLElement): Promise<void> {
+    await act(async () => {
+      link.focus();
+      fireEvent.click(link);
+    });
+  }
+
+  it("AC5: after a send the line keeps its sentence and adds Go to the reply, which scrolls to the Reply row and lights it", async () => {
+    const calls = stubScroll();
+    const k = charterKit();
+    const view = await renderChat(k);
+    const c = await send(k);
+    const outcome = within(c).getByTestId("charter-ask-outcome");
+    await waitFor(() => expect(outcome.textContent).toContain("Wright is working on it"));
+    expect(outcome.textContent).toContain("Sent to Wright in “Mason's charter”");
+    const link = within(c).getByRole("link", { name: GO_TO_REPLY });
+    expect(link.getAttribute("href")).toBe("#/chat?reply=100");
+    expect(outcome.textContent).not.toContain(WRIGHT_ANSWERED);
+
+    await follow(link);
+    // The Reply row's own turn: the owner's bubble in the `data-message` row `POST /ask` named.
+    const row = view.container.querySelector('[data-message="100"]');
+    const turn = row?.querySelector(':scope > .chat-bubble[data-from="user"]');
+    expect(turn).toBeTruthy();
+    await waitFor(() => expect(calls).toEqual([turn]));
+    expect(row?.getAttribute("data-highlight")).toBe("reply");
+    expect(window.location.hash).toBe("#/chat?reply=100");
+
+    // Followed again (the same hash, no hashchange of its own): it scrolls again.
+    await follow(within(c).getByRole("link", { name: GO_TO_REPLY }));
+    await waitFor(() => expect(calls).toHaveLength(2));
+  });
+
+  it("AC5: the link survives the card remounting, and a new version drafted in that Reply keeps it", async () => {
+    const k = charterKit();
+    await renderChat(k);
+    await send(k);
+    await screen.findByRole("link", { name: GO_TO_REPLY });
+
+    // The thread switches away and back: the card remounts, its own state gone.
+    await go("#/chat/pim");
+    await go("#/chat");
+    const again = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
+    expect((await within(again).findByRole("link", { name: GO_TO_REPLY })).getAttribute("href")).toBe("#/chat?reply=100");
+    expect(within(again).getByTestId("charter-ask-outcome").textContent).toContain("Sent to Wright in “Mason's charter”");
+
+    // Wright answers the Reply with v2 (approval 10), drafted in the Reply's own session: the new card keeps the line.
+    const v2 = charter(10, 32);
+    k.state.threads.wright = thread([drafting, reply({ session_id: 32 })], { pending_approvals: [v2], threads: [FIGURES] });
+    k.state.approvals = [v2];
+    await act(async () => {
+      k.fake.emit({ type: "event", id: 2, at: new Date().toISOString(), kind: "event_done", session_id: null, task_id: null, payload: {} });
+    });
+    const replaced = await screen.findByRole("region", { name: "Drafted crew member, approval 10" });
+    expect((await within(replaced).findByRole("link", { name: GO_TO_REPLY })).getAttribute("href")).toBe("#/chat?reply=100");
+  });
+
+  it("AC6 + AC10: Wright answered · View appears only once the row is replied; failed and parked say so and keep the link", async () => {
+    const calls = stubScroll();
+    const k = charterKit();
+    const view = await renderChat(k);
+    const c = await send(k);
+    const outcome = within(c).getByTestId("charter-ask-outcome");
+    await waitFor(() => expect(outcome.textContent).toContain("Wright is working on it"));
+
+    let frame = 10;
+    const refetch = async (row: ReturnType<typeof reply>): Promise<void> => {
+      k.state.threads.wright = thread([drafting, row], { pending_approvals: [charter(9)], threads: [FIGURES] });
+      frame += 1;
+      await act(async () => {
+        k.fake.emit({ type: "event", id: frame, at: new Date().toISOString(), kind: "event_done", session_id: null, task_id: null, payload: {} });
+      });
+    };
+
+    await refetch(reply({ status: "failed", detail: "the session crashed" }));
+    await waitFor(() => expect(outcome.textContent).toContain("Failed: the session crashed"));
+    expect(outcome.textContent).not.toContain(WRIGHT_ANSWERED);
+    expect(within(c).getByRole("link", { name: GO_TO_REPLY })).toBeTruthy();
+
+    await refetch(reply({ status: "parked", detail: "at cap" }));
+    await waitFor(() => expect(outcome.textContent).toContain("Paused: retry time unknown"));
+    expect(outcome.textContent).not.toContain(WRIGHT_ANSWERED);
+    expect(within(c).getByRole("link", { name: GO_TO_REPLY })).toBeTruthy();
+
+    await refetch(reply({ status: "running" }));
+    await waitFor(() => expect(outcome.textContent).toContain("Wright is working on it"));
+    expect(outcome.textContent).not.toContain(WRIGHT_ANSWERED);
+
+    await refetch(reply({ status: "replied", reply_text: "Added comment replies as a new job." }));
+    await waitFor(() => expect(within(c).getByTestId("charter-ask-reply").textContent).toBe(`${WRIGHT_ANSWERED} · View`));
+    expect(outcome.textContent).not.toContain("Wright is working on it");
+    const viewLink = within(c).getByRole("link", { name: "View" });
+    expect(viewLink.getAttribute("href")).toBe("#/chat?answer=100");
+    await follow(viewLink);
+    // View scrolls to the answer: the agent's bubble in the Reply's row.
+    const answer = view.container.querySelector('[data-message="100"] > .chat-bubble[data-from="wright"]');
+    expect(answer).not.toBeNull();
+    await waitFor(() => expect(calls).toEqual([answer]));
+    expect(view.container.querySelector('[data-message="100"]')?.getAttribute("data-highlight")).toBe("answer");
+  });
+
+  /** A card whose Reply (message 100) was sent earlier and now sits two pages back. */
+  function pagedKit(found: boolean): Kit {
+    const pending = [charter(9)];
+    const k = kit({
+      threads: { wright: thread([message(300, { text: "newest" })], { next_before: "c1", pending_approvals: pending, threads: [FIGURES] }) },
+      pages: {
+        "wright c1": thread([message(250, { text: "middle" })], { next_before: "c2" }),
+        "wright c2": thread(found ? [drafting, reply({ status: "replied" })] : [message(150, { text: "oldest" })], { next_before: null }),
+      },
+      approvals: [...pending],
+    });
+    rememberSentReply(k.fake.bridge, 9, { agent: "wright", message: 100, title: "Mason's charter" });
+    return k;
+  }
+
+  it("AC8: a Reply older than the loaded pages: Go to the reply loads earlier page by page until the row is found, then scrolls", async () => {
+    const calls = stubScroll();
+    const k = pagedKit(true);
+    const view = await renderChat(k);
+    const c = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
+    await follow(await within(c).findByRole("link", { name: GO_TO_REPLY }));
+    await screen.findByText("Draft me a crew member for acme/widgets.");
+    const turn = view.container.querySelector('[data-message="100"] > .chat-bubble[data-from="user"]');
+    expect(turn).toBeTruthy();
+    await waitFor(() => expect(calls).toEqual([turn]));
+    expect(k.fake.requestsTo("GET /threads/:agent").map((r) => r.req.query?.before).filter((b) => b !== undefined)).toEqual(["c1", "c2"]);
+  });
+
+  it("AC8: a Reply the cursor runs out before: the link becomes Wright answers in “<thread title>”", async () => {
+    const calls = stubScroll();
+    const k = pagedKit(false);
+    await renderChat(k);
+    const c = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
+    await follow(await within(c).findByRole("link", { name: GO_TO_REPLY }));
+    await screen.findByText("oldest");
+    await waitFor(() => expect(within(c).getByTestId("charter-ask-reply").textContent).toBe("Wright answers in “Mason's charter”."));
+    expect(within(c).queryByRole("link", { name: GO_TO_REPLY })).toBeNull();
+    expect(calls).toEqual([]);
+  });
+  it("AC8: a refused page stops the walk and shows its refusal; the link stays, and nothing is marked unfound", async () => {
+    stubScroll();
+    const k = pagedKit(true);
+    k.fake.route("GET /threads/:agent", (req) =>
+      req.query?.before === "c1" ? { ok: false, status: 500, body: { error: "db_locked", message: "database is locked" } } : { ok: true, status: 200, body: k.state.threads.wright },
+    );
+    await renderChat(k);
+    const c = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
+    await follow(await within(c).findByRole("link", { name: GO_TO_REPLY }));
+    expect((await screen.findByRole("alert")).textContent).toContain("database is locked");
+    await act(async () => undefined);
+    expect(k.fake.requestsTo("GET /threads/:agent").filter((r) => r.req.query?.before !== undefined)).toHaveLength(1);
+    expect(within(c).getByRole("link", { name: GO_TO_REPLY })).toBeTruthy();
+    expect(messageUnfound(k.fake.bridge, 100)).toBe(false);
+  });
+
+  it("AC8: a thread the kernel refuses (it is gone) marks the Reply unfound", async () => {
+    const k = kit({ roster: [agent("wright"), agent("pim")] });
+    k.fake.route("GET /threads/:agent", () => ({ ok: false, status: 404, body: { error: "no_such_agent" } }));
+    await renderChat(k, "#/chat?reply=100");
+    await waitFor(() => expect(messageUnfound(k.fake.bridge, 100)).toBe(true));
+  });
+
+  it("AC5: a send from the workspace question is the card's Reply too", async () => {
+    const k = charterKit();
+    k.fake.route("GET /workspaces", () => ({ ok: true, status: 200, body: { workspaces: [] } }));
+    render(<WorkspaceQuestion api={k.fake.bridge} approval={charter(9)} member="mason" repos={["acme/widgets"]} onClose={() => undefined} />);
+    await act(async () => undefined);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Clone it for me" }));
+    });
+    await waitFor(() => expect(k.posted("POST /ask")).toHaveLength(1));
+    await waitFor(() => expect(sentReplyFor(k.fake.bridge, 9, undefined)).toEqual({ agent: "wright", message: 100, title: "Mason's charter" }));
+  });
+  it("AC8: a Reply followed before its refetch lands is waited for, never marked unfound; the next read scrolls to it", async () => {
+    const calls = stubScroll();
+    const k = charterKit();
+    rememberSentReply(k.fake.bridge, 9, { agent: "wright", message: 100, title: "Mason's charter" });
+    const view = await renderChat(k);
+    const c = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
+    // The thread's read does not hold row 100 yet, and has no cursor.
+    await follow(await within(c).findByRole("link", { name: GO_TO_REPLY }));
+    await act(async () => undefined);
+    expect(messageUnfound(k.fake.bridge, 100)).toBe(false);
+    expect(calls).toEqual([]);
+    k.state.threads.wright = thread([drafting, reply()], { pending_approvals: [charter(9)], threads: [FIGURES] });
+    await act(async () => {
+      k.fake.emit({ type: "event", id: 40, at: new Date().toISOString(), kind: "event_done", session_id: null, task_id: null, payload: {} });
+    });
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toBe(view.container.querySelector('[data-message="100"] > .chat-bubble[data-from="user"]'));
+    expect(within(c).getByRole("link", { name: GO_TO_REPLY })).toBeTruthy();
+  });
+
 });
