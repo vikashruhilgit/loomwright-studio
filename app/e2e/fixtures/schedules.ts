@@ -20,8 +20,10 @@
 // The state is mutable and the fixture is a script for a spec: `holdSchedule` keeps the next schedule read
 // open (the loading state), `failSchedule` answers it 500 (the route-failure card), and `fireOnPoll` and
 // `scheduleWakeup` change the data AND append the event the kernel would (`trigger_fired`,
-// `wakeup_scheduled`), which is how the screen learns. The fixture's times are relative to the moment it is
-// made, so "today 17:00" and "in 4 minutes" hold whenever the spec runs.
+// `wakeup_scheduled`), which is how the screen learns. The fixture's times are relative to its `now`: the
+// moment it is made, or the instant `options.now` pins. "In 4 minutes" holds whenever the spec runs, but which
+// day an entry falls on does not: at 23:30, "in 5 hours" is tomorrow, under "Later". A spec that asserts the
+// Today/Later split pins `now` and freezes the window's clock at the same instant (`schedules.spec.ts`'s AC1).
 //
 // Every value here is fixture data: no real repo, account or task.
 import type { EventFrame, PlaybookListing, RouteKey, ScheduleEntry, ScheduleResponse, Trigger, TriggerFire, TriggerFiresResponse, TriggerToggleResponse } from "../../src/api/contract";
@@ -48,6 +50,8 @@ export type ScheduleState = "populated" | "empty";
 export interface SchedulesFixtureOptions {
   /** `empty`: no triggers, no wake-ups, no history. Default `populated`. */
   readonly state?: ScheduleState;
+  /** The instant (ms) every fixture time is relative to, and the time of every live change. Default: the real clock. */
+  readonly now?: number;
 }
 
 export interface RecordedToggle {
@@ -59,6 +63,8 @@ export interface RecordedToggle {
 export interface SchedulesFixture {
   /** Pass to `startFixtureKernel`. */
   readonly options: FixtureKernelOptions;
+  /** `options.now`: the pinned instant, or `undefined` when the fixture follows the real clock. */
+  readonly now: number | undefined;
   /** Every `POST /triggers/:id/on|off` the kernel received, in order. */
   readonly toggles: RecordedToggle[];
   /** Every `GET /triggers/:id/fires` query, in order (the `before` cursor of a "Load older"). */
@@ -137,10 +143,11 @@ function trigger(id: number, o: Partial<Trigger>): Trigger {
   };
 }
 
-const at = (minutes: number): string => new Date(Date.now() + minutes * MINUTE).toISOString();
+/** An ISO time `minutes` from `now` (ms). */
+type At = (minutes: number) => string;
 
 /** The fixture's triggers: the mockup's five, and a sixth `once` whose time has passed (the confirm). */
-function makeTriggers(): Trigger[] {
+function makeTriggers(at: At): Trigger[] {
   return [
     trigger(POLL_ID, {
       playbook: "review-prs",
@@ -160,7 +167,7 @@ function makeTriggers(): Trigger[] {
   ];
 }
 
-function makeWakeup(): ScheduleEntry {
+function makeWakeup(at: At): ScheduleEntry {
   return { kind: "wakeup", id: 5, at: at(60), agent: null, playbook: null, action: null, text: "PR #3 review may be ready", task_id: 7 };
 }
 
@@ -187,7 +194,7 @@ const ROTATE_REASONS: readonly (string | null)[] = ["already_done", null, null, 
 const OWNERS = "PTTPTTUPTTPTTPTUPPTPPUPPPTPPUPPPTPPPUPPPPPPUPP";
 
 /** The fires of the three triggers by id, newest first, ids interleaved as `OWNERS` says. */
-function makeFires(): Map<number, TriggerFire[]> {
+function makeFires(now: number): Map<number, TriggerFire[]> {
   const total = OWNERS.length;
   const reasons = { P: POLL_REASONS, T: WRAPUP_REASONS, U: ROTATE_REASONS } as const;
   const seen = { P: 0, T: 0, U: 0 };
@@ -203,7 +210,7 @@ function makeFires(): Map<number, TriggerFire[]> {
     seen[key] += 1;
     const id = total - index;
     // Ten minutes apart, newest first, so the id order is the time order.
-    const when = new Date(Date.now() - (index + 1) * 10 * MINUTE).toISOString();
+    const when = new Date(now - (index + 1) * 10 * MINUTE).toISOString();
     byTrigger.get(ownerOf[key])?.push(
       reason === null
         ? { id, kind: "trigger_fired", at: when, scheduled_at: when, reason: null, session_id: 100 + id }
@@ -222,9 +229,17 @@ const LAST_FIXTURE_FIRE = OWNERS.length;
 
 export function schedulesFixture(options: SchedulesFixtureOptions = {}): SchedulesFixture {
   const empty = options.state === "empty";
-  let triggers: Trigger[] = empty ? [] : makeTriggers();
-  let wakeups: ScheduleEntry[] = empty ? [] : [makeWakeup()];
-  const fires = empty ? new Map<number, TriggerFire[]>() : makeFires();
+  const pinned = options.now;
+  /** The fixture's clock: the pinned instant, else the real one. */
+  const clock = (): number => pinned ?? Date.now();
+  const made = clock();
+  const iso = (): string => new Date(clock()).toISOString();
+  /** Initial data is relative to `made`; a live change (a toggle) to the clock at that moment. */
+  const at: At = (minutes) => new Date(made + minutes * MINUTE).toISOString();
+  const later: At = (minutes) => new Date(clock() + minutes * MINUTE).toISOString();
+  let triggers: Trigger[] = empty ? [] : makeTriggers(at);
+  let wakeups: ScheduleEntry[] = empty ? [] : [makeWakeup(at)];
+  const fires = empty ? new Map<number, TriggerFire[]>() : makeFires(made);
   const toggles: RecordedToggle[] = [];
   const fireReads: { id: string; before: string | undefined }[] = [];
   let kernel: FixtureKernel | undefined;
@@ -234,7 +249,7 @@ export function schedulesFixture(options: SchedulesFixtureOptions = {}): Schedul
   let release: (() => void) | undefined;
   let failing = false;
 
-  const event = (kind: string, payload: unknown): EventFrame => ({ type: "event", id: nextEvent++, at: new Date().toISOString(), kind, session_id: null, task_id: null, payload });
+  const event = (kind: string, payload: unknown): EventFrame => ({ type: "event", id: nextEvent++, at: iso(), kind, session_id: null, task_id: null, payload });
   const refresh = (id: number, change: Partial<Trigger>): void => {
     triggers = triggers.map((t) => (t.id === id ? { ...t, ...change } : t));
   };
@@ -273,11 +288,11 @@ export function schedulesFixture(options: SchedulesFixtureOptions = {}): Schedul
     if (row === undefined) return { status: 404, body: { error: "not_found" } };
     const enabled = req.path.endsWith("/on");
     const confirmed = (req.body as { confirm?: unknown } | undefined)?.confirm === true;
-    if (enabled && row.kind === "once" && row.next_fire_at === null && Date.parse((row.spec as { at: string }).at) <= Date.now() && !confirmed) {
-      return { status: 409, body: { error: "needs_confirmation", message: "this once trigger's time has passed; turning it on fires it at once", fires_at: new Date().toISOString() } };
+    if (enabled && row.kind === "once" && row.next_fire_at === null && Date.parse((row.spec as { at: string }).at) <= clock() && !confirmed) {
+      return { status: 409, body: { error: "needs_confirmation", message: "this once trigger's time has passed; turning it on fires it at once", fires_at: iso() } };
     }
     const changed = row.enabled !== enabled;
-    refresh(id, { enabled, enabled_changed_by: "owner", enabled_changed_at: new Date().toISOString(), next_fire_at: enabled ? (row.kind === "once" ? at(0) : (row.next_fire_at ?? at(30))) : null });
+    refresh(id, { enabled, enabled_changed_by: "owner", enabled_changed_at: iso(), next_fire_at: enabled ? (row.kind === "once" ? later(0) : (row.next_fire_at ?? later(30))) : null });
     if (changed) kernel?.appendEvent(event("trigger_toggled", { trigger_id: id, enabled, by: "owner" }));
     return { status: 200, body: { trigger: triggers.find((t) => t.id === id) as Trigger, changed } satisfies TriggerToggleResponse };
   };
@@ -299,6 +314,7 @@ export function schedulesFixture(options: SchedulesFixtureOptions = {}): Schedul
 
   return {
     options: { routes },
+    now: pinned,
     toggles,
     fireReads,
     attach(started) {
@@ -320,19 +336,19 @@ export function schedulesFixture(options: SchedulesFixtureOptions = {}): Schedul
     fireOnPoll() {
       const id = nextFire;
       nextFire += 1;
-      const when = new Date().toISOString();
+      const when = iso();
       fires.set(POLL_ID, [{ id, kind: "trigger_fired", at: when, scheduled_at: when, reason: null, session_id: 100 + id }, ...(fires.get(POLL_ID) ?? [])]);
       refresh(POLL_ID, { last_fired_at: when, last_result: "fired" });
       kernel?.appendEvent(event("trigger_fired", { trigger_id: POLL_ID, scheduled_at: when }));
     },
     scheduleWakeup() {
-      wakeups = [...wakeups, { kind: "wakeup", id: 9, at: at(14 * 24 * 60), agent: null, playbook: null, action: null, text: "Check the changelog went out", task_id: 12 }];
+      wakeups = [...wakeups, { kind: "wakeup", id: 9, at: later(14 * 24 * 60), agent: null, playbook: null, action: null, text: "Check the changelog went out", task_id: 12 }];
       kernel?.appendEvent(event("wakeup_scheduled", { wakeup_id: 9, task_id: 12 }));
     },
     toggleElsewhere(id) {
       const row = triggers.find((t) => t.id === id);
       if (row === undefined) return;
-      refresh(id, { enabled: !row.enabled, next_fire_at: row.enabled ? null : (row.next_fire_at ?? at(30)) });
+      refresh(id, { enabled: !row.enabled, next_fire_at: row.enabled ? null : (row.next_fire_at ?? later(30)) });
       kernel?.appendEvent(event("trigger_toggled", { trigger_id: id, enabled: !row.enabled, by: "owner" }));
     },
     triggers: () => triggers.map((t) => ({ ...t })),
