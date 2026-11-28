@@ -33,3 +33,5 @@
 - Approval 56, a duplicate push from finished session 226, still pending.
 - Session 228's question, unanswered.
 - Stranded Supervisor `studio-resume-002` in the sandbox (close via Loomwright's `close-stranded-run.sh` before the next run).
+
+## Status: done_with_escalation — ABANDONED (no Studio work needed: fixed upstream in loomwright#958 (in the installed Loomwright 18.1.2), the owner's candidate 1)
