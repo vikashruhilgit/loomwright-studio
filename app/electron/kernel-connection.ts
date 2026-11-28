@@ -46,6 +46,19 @@ const KEYCHAIN_READ_TIMEOUT_MS = 10_000;
 /** One API call's deadline. */
 export const REQUEST_TIMEOUT_MS = 10_000;
 
+/**
+ * The deadline of the few calls the kernel answers only after slow work it must finish, each step under its own kernel
+ * timeout (`kernel/src/loomwright/attempt-leftovers.ts`, `attempt-branch.ts`). The Discard plan (23s) runs Loomwright's
+ * janitor report (up to 120 s; 36 s in the 2026-11-28 real run) and `git ls-remote` (up to 30 s). The Discard recomputes
+ * that plan, then runs janitor `act` and a fresh report (up to 120 s each; 69 s together in the real run) and the
+ * branch deletes. A 10 s deadline would report "couldn't reach the kernel" while the kernel goes on and discards, so
+ * these get a bound above the sum of the kernel's own timeouts.
+ */
+export const LONG_REQUEST_TIMEOUT_MS = 600_000;
+
+/** The contract routes (`"<METHOD> <path>"`) that get `LONG_REQUEST_TIMEOUT_MS`. */
+export const LONG_REQUEST_ROUTES: ReadonlySet<string> = new Set(["GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard"]);
+
 const TOKEN_SHAPE = /^[0-9a-f]{64}$/;
 
 /** The data dir: `STUDIO_DATA_DIR` when set and non-empty, else `~/.loomwright-studio` (the kernel's `resolveDataDir`). */
@@ -108,6 +121,8 @@ export interface KernelConnectionDeps {
   readonly isPidAlive?: (pid: number) => boolean;
   readonly fetch?: typeof fetch;
   readonly timeoutMs?: number;
+  /** The deadline of a `LONG_REQUEST_ROUTES` call. Defaults to `LONG_REQUEST_TIMEOUT_MS`. */
+  readonly longTimeoutMs?: number;
   /** A diagnostic line (never a token, never a response body). Defaults to nothing. */
   readonly log?: (line: string) => void;
   /** The feed's socket. Defaults to `ws`. */
@@ -194,6 +209,7 @@ export function createKernelConnection(deps: KernelConnectionDeps): KernelConnec
   const isPidAlive = deps.isPidAlive ?? defaultIsPidAlive;
   const doFetch = deps.fetch ?? fetch;
   const timeoutMs = deps.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const longTimeoutMs = deps.longTimeoutMs ?? LONG_REQUEST_TIMEOUT_MS;
   const log = deps.log ?? (() => undefined);
   const openSocket =
     deps.openSocket ?? ((url: string, headers: Readonly<Record<string, string>>): FeedSocket => new WebSocket(url, { headers: { ...headers } }) as unknown as FeedSocket);
@@ -241,6 +257,7 @@ export function createKernelConnection(deps: KernelConnectionDeps): KernelConnec
     path: string,
     query: Readonly<Record<string, string>> | undefined,
     body: unknown,
+    deadlineMs: number = timeoutMs,
   ): Promise<ApiResult<unknown>> => {
     const url = new URL(`http://${API_HOST}:${where.port}${path}`);
     // The last check before the token goes out: the URL's path is the path built, never one URL parsing normalised.
@@ -262,7 +279,7 @@ export function createKernelConnection(deps: KernelConnectionDeps): KernelConnec
         method,
         headers,
         ...(text === undefined ? {} : { body: text }),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(deadlineMs),
         redirect: "error",
       });
     } catch (err) {
@@ -297,7 +314,8 @@ export function createKernelConnection(deps: KernelConnectionDeps): KernelConnec
       if (path === undefined) return { ok: false, status: 400, body: { error: "not_in_contract" } };
       const where = await locate();
       if ("state" in where) return { ok: false, status: 0, connection: where };
-      return send(where, req.method, path, req.query, req.body);
+      // `contractPath` matched `req.path` to the route segment by segment, so it is the route's own template here.
+      return send(where, req.method, path, req.query, req.body, LONG_REQUEST_ROUTES.has(`${req.method} ${req.path}`) ? longTimeoutMs : timeoutMs);
     },
 
     async openFeed(after, onFrame) {

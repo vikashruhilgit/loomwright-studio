@@ -775,6 +775,32 @@ describe("show decided", () => {
     await waitFor(() => expect(rowIds()).toEqual([2, 1]));
     expect(fake.requestsTo("GET /approvals").some((r) => r.req.query?.all === "1")).toBe(true);
   });
+
+  it("a withdrawn-for-discard approval says Withdrawn, not Denied; an owner's denial still says Denied", async () => {
+    const decided = { status: "denied", decision: "deny", decided_by: "kernel", decided_at: "2026-10-22T08:20:00.000Z" } as const;
+    const withdrawn = approval(5, { ...decided, withdrawn_for_discard: "automate-2026-11-17-001" });
+    const denied = approval(6, { ...decided, decided_by: "owner" });
+    await mount({ approvals: [], decided: [withdrawn, denied] });
+    fireEvent.click(screen.getByRole("button", { name: "Show decided" }));
+    await waitFor(() => expect([...rowIds()].sort()).toEqual([5, 6]));
+    const row = (id: number): HTMLElement => screen.getAllByRole("option").find((r) => r.getAttribute("data-key") === String(id)) as HTMLElement;
+    expect(row(5).textContent).toContain("withdrawn");
+    expect(row(5).textContent).not.toContain("denied");
+    expect(row(6).textContent).toContain("denied");
+
+    fireEvent.click(row(5));
+    await waitFor(() => expect(screen.getByTestId("approval-detail").dataset.approvalId).toBe("5"));
+    const outcome = screen.getByTestId("approval-outcome");
+    expect(outcome.textContent).toContain("withdrawn");
+    expect(outcome.textContent).toContain("Withdrawn: its attempt was discarded");
+    expect(outcome.textContent).not.toContain("Denied");
+    expect(outcome.textContent).not.toContain("denied");
+
+    fireEvent.click(row(6));
+    await waitFor(() => expect(screen.getByTestId("approval-detail").dataset.approvalId).toBe("6"));
+    expect(screen.getByTestId("approval-outcome").textContent).toContain("Denied by owner");
+    expect(screen.getByTestId("approval-outcome").textContent).not.toContain("Withdrawn");
+  });
 });
 
 describe("commands", () => {

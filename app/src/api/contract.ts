@@ -94,8 +94,9 @@ export interface ContractRoute {
  * (item 03), the MCP connectors (item 06), the repo merge policy (item 08),
  * thread summarize, summary, start-fresh and rename (item 17) and the saved
  * workspaces' list or lookup, add and remove (item 18) and a paused Loomwright
- * run's list and Resume (item 23j, origin `p8-item-23`) and its Retire (item 27b,
- * origin `p8-item-27`). Owner routes too.
+ * run's list and Resume (item 23j, origin `p8-item-23`), its Retire (item 27b,
+ * origin `p8-item-27`) and its Discard attempt plan and Discard (item 23s, origin
+ * `p8-item-23`). Owner routes too.
  */
 export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/status", origin: "phase-1" },
@@ -176,6 +177,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/automate/paused-runs/:run_id/resume", origin: "p8-item-23" },
   { method: "POST", path: "/automate/paused-runs/:run_id/reply", origin: "d42" },
   { method: "POST", path: "/automate/paused-runs/:run_id/retire", origin: "p8-item-27" },
+  { method: "GET", path: "/automate/paused-runs/:run_id/discard-plan", origin: "p8-item-23" },
+  { method: "POST", path: "/automate/paused-runs/:run_id/discard", origin: "p8-item-23" },
 ]);
 
 // ---- Shared shapes -------------------------------------------------------------
@@ -456,6 +459,12 @@ export interface Approval {
    * `kernel`; the kernel's `ApprovalView.replaced_by`). Present only then.
    */
   readonly replaced_by?: number;
+  /**
+   * Phase 8 item 23s: the run id whose failed attempt the owner discarded, when the kernel withdrew this approval for
+   * it (status `denied`, decision `deny`, decided by `kernel`; no decision message, no continuation; the kernel's
+   * `ApprovalView.withdrawn_for_discard`). Present only then. Untrusted text: render escaped.
+   */
+  readonly withdrawn_for_discard?: string;
 }
 
 export interface ApprovalsQuery {
@@ -1845,6 +1854,8 @@ export interface ContractRouteMap {
   "POST /automate/paused-runs/:run_id/resume": Route<NoQuery, PausedRunResumeBody, PausedRunResumeResponse>;
   "POST /automate/paused-runs/:run_id/reply": Route<NoQuery, PausedRunReplyBody, PausedRunReplyResponse>;
   "POST /automate/paused-runs/:run_id/retire": Route<NoQuery, PausedRunRetireBody, PausedRunRetireResponse>;
+  "GET /automate/paused-runs/:run_id/discard-plan": Route<DiscardPlanQuery, undefined, DiscardPlanResponse>;
+  "POST /automate/paused-runs/:run_id/discard": Route<NoQuery, DiscardBody, DiscardResponse>;
 }
 
 export type RouteKey = keyof ContractRouteMap;
@@ -2064,6 +2075,95 @@ export interface PausedRunRetireResponse {
   readonly checkout: string;
   /** The studio item file names (`ticket-….md`) the run file named, which no later handover carries. */
   readonly items: readonly string[];
+}
+
+// ---- Phase 8 item 23s: Discard a failed run attempt ----------------------------------------
+// `kernel/src/gui/discard-attempt.ts`. The plan says exactly what a Discard would remove (the attempt's local branch,
+// its remote branch only after a separate confirm, the run sessions' pending approvals, the janitor rows Loomwright's
+// own `act` clears one by one) and what it would not (`unsupported`, `refused`). Every `what`, `name`, `reason` and
+// `target` carries run-file, git or janitor text: untrusted data, render it escaped as text only.
+
+/** `GET …/discard-plan`'s query: the run is named by its agent and checkout, as Resume names it. */
+export interface DiscardPlanQuery {
+  readonly agent: string;
+  readonly checkout: string;
+}
+
+/** Why a branch the attempt names is never deleted (the kernel's `BranchRefusal`). */
+export type DiscardRefusal = "base_branch" | "checked_out" | "checked_out_worktree" | "pr_named" | "not_a_branch_name" | "worktrees_unreadable";
+
+/** Why a listed run can't be discarded now (the kernel's `DiscardBlock`); a pending approval is no block. */
+export type DiscardBlock = "run_live" | "resume_queued" | "continuation_queued" | "run_state_unreadable";
+
+/** A janitor row the Discard acts on through `janitor-report.sh act` (`config-restore` or `lock-reclaim`). */
+export interface DiscardLeftover {
+  readonly id: string;
+  readonly what: string;
+  readonly action: string;
+}
+
+/** Something the Discard does not clear, with its reason (`id` for a janitor row). */
+export interface DiscardUnsupported {
+  readonly what: string;
+  readonly reason: string;
+  readonly id?: string;
+}
+
+/** What a Discard would remove and what it would not (the kernel's `DiscardPlan`). */
+export interface DiscardPlan {
+  readonly run_id: string;
+  readonly agent: string;
+  readonly checkout: string;
+  /** The attempt's local branches that exist and may go (`git branch -D`). */
+  readonly local_branch: readonly string[];
+  /** The attempt branch `origin` has: deleted only with `remote: true`, after its own second confirm; else `null`. */
+  readonly remote_branch: { readonly name: string; readonly needs_separate_confirm: true } | null;
+  /** The pending approvals of this run's kernel run sessions: withdrawn, never decided. */
+  readonly approvals: readonly number[];
+  readonly leftovers: readonly DiscardLeftover[];
+  readonly unsupported: readonly DiscardUnsupported[];
+  /** The attempt's branch names that are never deleted, with their reason. */
+  readonly refused: readonly { readonly name: string; readonly reason: DiscardRefusal }[];
+  /** A hash of everything above: a POST naming another plan answers 409 `plan_changed`. */
+  readonly plan_id: string;
+}
+
+/**
+ * `GET /automate/paused-runs/:run_id/discard-plan?agent=&checkout=`: the plan and what blocks a Discard now. 404
+ * `not_found`, 409 `run_state_unreadable`. It runs janitor's report, which can take tens of seconds (the main process
+ * gives this call, and the Discard, `LONG_REQUEST_TIMEOUT_MS`).
+ */
+export interface DiscardPlanResponse extends DiscardPlan {
+  readonly blocked: DiscardBlock | null;
+}
+
+/**
+ * `POST /automate/paused-runs/:run_id/discard`: exactly these four keys. `remote: true` is sent only after the card's
+ * second confirm. Refused with 400 `invalid_run_id` / `invalid_body`, 404 `not_found` (a retired run too), or 409 a
+ * `DiscardBlock`, `discard_running` or `plan_changed`, each with nothing done. It recomputes the plan and runs
+ * janitor's act and a fresh report, so it can take minutes (105 s in the 2026-11-28 real run).
+ */
+export interface DiscardBody {
+  readonly agent: string;
+  readonly checkout: string;
+  readonly plan_id: string;
+  readonly remote: boolean;
+}
+
+/** One step's outcome: `done`, `skipped`, or `failed: <reason>`. */
+export type DiscardStepOutcome = "done" | "skipped" | `failed: ${string}`;
+
+export interface DiscardStep {
+  readonly step: "withdraw" | "janitor" | "local_branch" | "remote_branch" | "finding";
+  readonly target: string;
+  readonly outcome: DiscardStepOutcome;
+}
+
+export interface DiscardResponse {
+  readonly run_id: string;
+  readonly agent: string;
+  readonly checkout: string;
+  readonly steps: readonly DiscardStep[];
 }
 
 // ---- The bridge: what the preload exposes as `window.api` -------------------------------

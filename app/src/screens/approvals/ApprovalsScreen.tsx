@@ -150,6 +150,8 @@ function clock(iso: string | null): string {
 
 function decisionWord(a: Approval): string {
   if (a.status === "pending") return "waiting on you";
+  // 23s: the kernel withdrew it when the owner discarded its run's attempt. Stored as denied, but nobody decided it.
+  if (a.withdrawn_for_discard !== undefined) return "withdrawn";
   if (a.status === "denied") return "denied";
   return a.decision === "always" ? "always for this playbook" : "allowed once";
 }
@@ -157,6 +159,7 @@ function decisionWord(a: Approval): string {
 function decisionSentence(a: Approval): string {
   const by = a.decided_by === null ? "" : ` by ${printable(a.decided_by)}`;
   const at = a.decided_at === null ? "" : ` at ${clock(a.decided_at)}`;
+  if (a.status !== "pending" && a.withdrawn_for_discard !== undefined) return `Withdrawn: its attempt was discarded${at}.`;
   if (a.status === "denied") return `Denied${by}${at}.`;
   return `${a.decision === "always" ? "Always allowed for this playbook" : "Allowed once"}${by}${at}.`;
 }
@@ -1012,7 +1015,7 @@ function Outcome({ approval: a, message, messagesError, focusRef }: OutcomeProps
   return (
     <div className="approvals-outcome" data-testid="approval-outcome" role="status" ref={focusRef} tabIndex={-1}>
       <p className="approvals-decision">
-        <Badge tone={a.status === "denied" ? "danger" : "ok"}>{decisionWord(a)}</Badge>
+        <Badge tone={a.withdrawn_for_discard !== undefined ? "neutral" : a.status === "denied" ? "danger" : "ok"}>{decisionWord(a)}</Badge>
         <span>{decisionSentence(a)}</span>
       </p>
       {a.applied === undefined ? null : (

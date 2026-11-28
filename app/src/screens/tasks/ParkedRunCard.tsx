@@ -21,6 +21,9 @@
 //   Focus is never dropped: opening the confirm moves it to "Retire run", closing it (Keep it, or a refused retire)
 //   back to Retire, and a card that leaves the board while it holds focus reports it (`onFocusLost`), as a board card
 //   does, so the board hands focus on.
+// - Discard attempt (phase 8 item 23s): `./DiscardAttempt.tsx`, mounted in the foot when the screen wires `onDiscard`.
+//   It reads the kernel's plan, lists exactly what would go, asks a second confirm for the remote branch, and shows
+//   each step's outcome. Off on the same terms as Retire (offline, live or queued).
 //
 // Every string from the run file (the title, the pause reason, the item, the PR URL) and the checkout path is
 // untrusted: it passes through `printable` and is a text child only. The PR URL is shown as text, never an `href`
@@ -33,6 +36,8 @@ import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { Icon } from "../../components/icons";
 import { printable } from "../approvals/printable";
+import { DiscardAttempt } from "./DiscardAttempt";
+import type { DiscardCalls } from "./DiscardAttempt";
 import { clockText, table } from "./model";
 import "./ticket-pr.css";
 
@@ -188,12 +193,14 @@ export interface ParkedRunCardProps {
   readonly onReply?: (run: PausedRunView, text: string) => Promise<ApiResult<unknown>>;
   /** Sends the Retire (`retirePausedRun`) and, when the kernel answered, reads the board again. Absent: no Retire. */
   readonly onRetire?: (run: PausedRunView) => Promise<ApiResult<unknown>>;
+  /** 23s: reads the Discard plan and sends the Discard (`./DiscardAttempt.tsx`). Absent: no Discard attempt. */
+  readonly onDiscard?: DiscardCalls;
   /** Told the card's key (`parkedRunKey`) when the card leaves the DOM while it holds focus, so the board hands focus on. */
   readonly onFocusLost?: (key: string) => void;
 }
 
 /** The Parked run card: what the run is, whose and where, why it paused, and Resume (or why not). */
-export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire, onFocusLost }: ParkedRunCardProps) {
+export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire, onDiscard, onFocusLost }: ParkedRunCardProps) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [confirmRetire, setConfirmRetire] = useState(false);
@@ -367,6 +374,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
             {retireError}
           </span>
         )}
+        {onDiscard === undefined ? null : <DiscardAttempt run={run} calls={onDiscard} off={retireOff} />}
         {!replyable ? null : (
           <form
             className="parked-run-reply ticket-foot-full"
