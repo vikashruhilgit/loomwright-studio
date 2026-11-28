@@ -37,3 +37,14 @@ none
 ## Touches
 app/src/screens/tasks/DiscardAttempt.test.tsx
 app/src/screens/tasks/DiscardAttempt.tsx
+
+## More evidence (2026-11-28, added by the run coordinator of automate-2026-11-28-074140)
+
+- **A third CI failure, on a PR that does not touch the file.** Run 46191215769, attempt 1, on PR #324 (Chat 1, after `gh pr update-branch` to head `5a05c22b`, which includes main `81991d40`). `Test (app)` failed with `src/screens/tasks/DiscardAttempt.test.tsx > Keep it, and the button being off > focus is never dropped: each stage change moves it to the control that replaced the pressed one`: `AssertionError: expected 'BODY' to be 'discard-attempt-cancel'` at `DiscardAttempt.test.tsx:187:23`, right after `await openConfirm()` (lines 185–187). 3514 of 3515 tests passed. #324 changes nothing under `app/src/screens/tasks/`. It changes `app/src/components/StatusDot/*` and `app/src/screens/chat/*`.
+- **The earlier #322 failure is the same family.** Run 46178723952 (#322, 2026-11-28 ~19:00Z, `Test (app)`): `AssertionError: expected 'BODY' to be 'discard-attempt-close'`.
+- **Isolated local counts (macOS, the file alone: `npx vitest run src/screens/tasks/DiscardAttempt.test.tsx`, in a detached worktree after `npm ci`):**
+  - #324's head `5a05c22b`: 1 failure in 27 runs (1 of the first 3, then 0 of 24).
+  - main `81991d40`: 0 failures in 24 runs.
+  These counts are too small to tell whether Chat 1's changes raise the rate.
+
+**Added to this item's build (owner, via the coordinator, 2026-11-28):** besides AC1 to AC4, check whether Chat 1's changes (PR #324: the StatusDot two-ring mark and the chat focus guards) raise the flake rate. Run the AC3 loop on main both before and after #324's merge, under the same reproduction pressure, and say in the PR what the counts show.
