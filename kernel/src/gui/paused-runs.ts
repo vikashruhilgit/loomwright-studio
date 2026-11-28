@@ -13,6 +13,7 @@
 //                                               session with the owner's reply
 //   POST /automate/paused-runs/:run_id/retire   {agent, checkout} → {run_id, items}:
 //                                               record that the owner retired it
+// The Discard attempt routes (23s) are `discard-attempt.ts`'s part, built on this file's exported read helpers.
 //
 // Retire (phase 8 item 27b): the supported way to set an old paused or stranded
 // run aside, so its card goes and its unfinished items are never carried into a
@@ -72,6 +73,7 @@ import { recordRunRetired, retiredRunIds } from "../automate/retired-runs.js";
 import { MAX_RUN_FILE_BYTES, isRunId, pausedRuns, readRunState, resumeWouldDoubleDrain } from "../automate/run-state.js";
 import { MAX_BACKLOG_ITEMS, STUDIO_ITEMS_DIR, isItemName } from "../automate/tickets-to-items.js";
 import { RUN_REPLY_MAX, continuePayloadOf, lastSessionMessage, latestRunSessionOf, runLaunchOf, runReplyPrompt } from "../automate/run-sessions.js";
+import type { RunLaunch } from "../automate/run-sessions.js";
 import type { GuiPart } from "./types.js";
 
 /** The newest kernel run events read per agent when looking for a checkout's attribution. */
@@ -145,7 +147,7 @@ function sourceOf(store: Store, agent: string, checkout: string): { source: Sour
  * A queued continuation blocks a second reply and a Resume (23u): either would start a later session of the run first,
  * and the launch then skips the continuation as superseded, dropping the owner's words.
  */
-function queuedLaunchOf(store: Store, runId: string, checkout: string): "resume" | "continue" | undefined {
+export function queuedLaunchOf(store: Store, runId: string, checkout: string): "resume" | "continue" | undefined {
   const want = resolve(checkout);
   const rows = store
     .prepare<[string], { kind: string; checkout: string | null }>(
@@ -168,7 +170,7 @@ function queuedLaunchOf(store: Store, runId: string, checkout: string): "resume"
  * (`run_session_live`), and the list says `run_live` so no second Resume is
  * offered. `sessions.cwd` is a realpath, so both sides are compared resolved.
  */
-function runSessionLive(store: Store, agent: string, checkout: string): boolean {
+export function runSessionLive(store: Store, agent: string, checkout: string): boolean {
   const placeholders = TERMINAL_STATUSES.map(() => "?").join(", ");
   const cwds = store
     .prepare<unknown[], string | null>(
@@ -270,7 +272,28 @@ function newestSource(
   return best;
 }
 
-function isBodyObject(body: unknown): body is Record<string, unknown> {
+/**
+ * The checkouts (resolved) a Discard (23s, `discard-attempt.ts`) is clearing now. Its slow steps (janitor, git) run
+ * after its transaction commits and the kernel serves other requests meanwhile, so until it ends Resume and Reply
+ * answer 409 `discard_running` for that checkout: neither may start a session of a run whose branch is going, and a
+ * second Discard is refused too. In memory only: a kernel restart ends a discard with it.
+ */
+const discarding = new Set<string>();
+
+/** Marks a Discard running in `checkout` (`endDiscard` ends it); `false`, nothing marked, when one already is. */
+export function beginDiscard(checkout: string): boolean {
+  if (discarding.has(resolve(checkout))) return false;
+  discarding.add(resolve(checkout));
+  return true;
+}
+export function endDiscard(checkout: string): void {
+  discarding.delete(resolve(checkout));
+}
+export function discardRunningIn(checkout: string): boolean {
+  return discarding.has(resolve(checkout));
+}
+
+export function isBodyObject(body: unknown): body is Record<string, unknown> {
   return typeof body === "object" && body !== null && !Array.isArray(body);
 }
 
@@ -287,6 +310,7 @@ async function resumeRoute(req: ContributedRouteRequest): Promise<ContributedRou
     // Read again now: only a run the list would show as resumable is queued.
     const view = listPausedRuns(req.store).runs.find((r) => r.agent === agent && r.checkout === checkout && r.run_id === runId);
     if (view === undefined) return { status: 404, body: { error: "not_found", message: `no paused run ${runId} for ${agent} in ${checkout}` } };
+    if (discardRunningIn(checkout)) return { status: 409, body: { error: "discard_running" } };
     if (view.blocked !== null) return { status: 409, body: { error: view.blocked } };
     const source = (sourceOf(req.store, agent, checkout) as { source: Source }).source;
     const run: ResumeRunPayload = { kind: "resume", run_id: runId, ...source };
@@ -315,6 +339,7 @@ async function replyRoute(req: ContributedRouteRequest): Promise<ContributedRout
   return req.store.transaction((): ContributedRouteResponse => {
     const view = listPausedRuns(req.store).runs.find((r) => r.agent === agent && r.checkout === checkout && r.run_id === runId);
     if (view === undefined) return { status: 404, body: { error: "not_found", message: `no paused run ${runId} for ${agent} in ${checkout}` } };
+    if (discardRunningIn(checkout)) return { status: 409, body: { error: "discard_running" } };
     if (view.blocked !== null && view.blocked !== "lock_settling") return { status: 409, body: { error: view.blocked } };
     if (view.last_session === null) return { status: 409, body: { error: "no_run_session" } };
     const session = view.last_session.id;
@@ -337,7 +362,7 @@ type RetireBlock = "run_live" | "resume_queued" | "continuation_queued" | "appro
  * launch's, D47) is queued. `queuedLaunchOf` matches by run id, which such a launch never carries (the 23s limit), so
  * a retire counts it as this run's: one checkout drains one run at a time.
  */
-function unnamedContinuationQueued(store: Store, agent: string, checkout: string): boolean {
+export function unnamedContinuationQueued(store: Store, agent: string, checkout: string): boolean {
   const want = resolve(checkout);
   return store
     .prepare<[string], string | null>(
@@ -351,36 +376,55 @@ function unnamedContinuationQueued(store: Store, agent: string, checkout: string
 }
 
 /**
- * Whether a kernel run session of `agent` in `checkout` (one an `automate-run` step started, `runLaunchOf`) holds a
- * pending approval. The owner's decision on it would queue a `continue` of that session (D47), so a retired run would
- * carry on; a retire waits until the owner has decided it and the continuation has ended. A session that has not
- * ended is already `run_live`, and no ended session asks for a new approval, so nothing pending can appear after a
- * retire passes this check.
+ * The pending approvals held by a kernel run session of `agent` in `checkout` (one an `automate-run` step started,
+ * `runLaunchOf`), oldest first, each with the launch that started its session. Retire reads whether there is any
+ * (`runApprovalPending`); the Discard (23s) keeps those of its own run and withdraws them.
  */
-function runApprovalPending(store: Store, agent: string, checkout: string): boolean {
+export function runApprovals(store: Store, agent: string, checkout: string): { id: number; launch: RunLaunch }[] {
   const want = resolvedPath(checkout);
-  return store
-    .prepare<[string], { session: number; cwd: string | null }>(
-      "SELECT a.requesting_session AS session, s.cwd FROM approvals a JOIN sessions s ON s.id = a.requesting_session WHERE a.status = 'pending' AND s.agent = ?",
+  const out: { id: number; launch: RunLaunch }[] = [];
+  const rows = store
+    .prepare<[string], { id: number; session: number; cwd: string | null }>(
+      "SELECT a.id, a.requesting_session AS session, s.cwd FROM approvals a JOIN sessions s ON s.id = a.requesting_session WHERE a.status = 'pending' AND s.agent = ? ORDER BY a.id",
     )
-    .all(agent)
-    .some((r) => r.cwd !== null && resolvedPath(r.cwd) === want && runLaunchOf(store, r.session) !== undefined);
+    .all(agent);
+  for (const r of rows) {
+    if (r.cwd === null || resolvedPath(r.cwd) !== want) continue;
+    const launch = runLaunchOf(store, r.session);
+    if (launch !== undefined) out.push({ id: r.id, launch });
+  }
+  return out;
 }
 
 /**
- * Whether `runId` is live, has a launch queued, or would be continued by a pending decision, read directly rather
- * than from the list's `blocked`, which names only its first block: a run Studio never started (`no_kernel_run`) or
- * one under a stopped kill switch can be live too, and retiring a run while it drains would drop items it is building.
+ * Whether a kernel run session of `agent` in `checkout` holds a pending approval (`runApprovals`). The owner's
+ * decision on it would queue a `continue` of that session (D47), so a retired run would carry on; a retire waits
+ * until the owner has decided it and the continuation has ended. A session that has not ended is already
+ * `run_live`, and no ended session asks for a new approval, so nothing pending can appear after a retire passes
+ * this check.
  */
-function retireBlockOf(store: Store, agent: string, checkout: string, runId: string): RetireBlock | null {
+function runApprovalPending(store: Store, agent: string, checkout: string): boolean {
+  return runApprovals(store, agent, checkout).length > 0;
+}
+
+/**
+ * Whether `runId` could still run: live, a launch of it queued, or its run state unreadable, read directly rather
+ * than from the list's `blocked`, which names only its first block: a run Studio never started (`no_kernel_run`) or
+ * one under a stopped kill switch can be live too. Retire and the Discard (23s) both refuse such a run.
+ */
+export function runActivityBlockOf(store: Store, agent: string, checkout: string, runId: string): Exclude<RetireBlock, "approval_pending"> | null {
   const read = readRunState(checkout);
   if (!read.ok) return "run_state_unreadable";
   if (runSessionLive(store, agent, checkout) || resumeWouldDoubleDrain(read, runId)) return "run_live";
   const queued = queuedLaunchOf(store, runId, checkout);
   if (queued === "resume") return "resume_queued";
   if (queued === "continue" || unnamedContinuationQueued(store, agent, checkout)) return "continuation_queued";
-  if (runApprovalPending(store, agent, checkout)) return "approval_pending";
   return null;
+}
+
+/** `runActivityBlockOf`, then a pending decision that would continue the run: retiring a draining run would drop items it is building. */
+function retireBlockOf(store: Store, agent: string, checkout: string, runId: string): RetireBlock | null {
+  return runActivityBlockOf(store, agent, checkout, runId) ?? (runApprovalPending(store, agent, checkout) ? "approval_pending" : null);
 }
 
 /**

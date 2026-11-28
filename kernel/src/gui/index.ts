@@ -3,7 +3,8 @@
 // screen item edits only the sub-file it owns: item 03 `tasks.ts`, item 04
 // `playbook-history.ts`, item 05 `schedules.ts`, item 06 `memory.ts`, item 07
 // `budget-audit.ts`, item 08 `settings.ts`; phase 8 item 23j added
-// `paused-runs.ts` (the owner's Resume). A part is empty until its item
+// `paused-runs.ts` (the owner's Resume) and item 23s `discard-attempt.ts`
+// (the owner's Discard attempt). A part is empty until its item
 // fills it in. Every gui route is an owner route that needs the API token:
 // none sets `unauthenticated`. Mechanism only (invariant 1). `startKernel`
 // and `runCli` merge it through `SHIPPED_CONTRIBUTIONS`
@@ -16,6 +17,7 @@
 import { consoleContributionOf } from "../console/index.js";
 import type { FeatureContribution } from "../features/contribution.js";
 import { budgetAuditPart } from "./budget-audit.js";
+import { discardAttemptPart } from "./discard-attempt.js";
 import { memoryPart } from "./memory.js";
 import { pausedRunsPart } from "./paused-runs.js";
 import { playbookHistoryPart } from "./playbook-history.js";
@@ -28,7 +30,7 @@ import type { GuiPart } from "./types.js";
 export const GUI_NAME = "gui";
 
 /** Every part, in merge order: tools, routes, subcommands and due work keep this order. */
-export const GUI_PARTS: readonly GuiPart[] = Object.freeze([tasksPart, playbookHistoryPart, schedulesPart, memoryPart, budgetAuditPart, settingsPart, pausedRunsPart]);
+export const GUI_PARTS: readonly GuiPart[] = Object.freeze([tasksPart, playbookHistoryPart, schedulesPart, memoryPart, budgetAuditPart, settingsPart, pausedRunsPart, discardAttemptPart]);
 
 /**
  * The contribution `parts` make: `name` always, and only the non-empty keys
@@ -45,6 +47,7 @@ export function guiContributionOf(parts: readonly GuiPart[]): FeatureContributio
 export const guiContribution: FeatureContribution = guiContributionOf(GUI_PARTS);
 
 export { budgetAuditPart, budgetAuditRoutes } from "./budget-audit.js";
+export { discardAttemptPart, discardAttemptRoutes } from "./discard-attempt.js";
 export { memoryPart, memoryRoutes } from "./memory.js";
 export { playbookHistoryPart, playbookHistoryRoutes } from "./playbook-history.js";
 export { schedulesPart, schedulesRoutes } from "./schedules.js";

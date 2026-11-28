@@ -17,6 +17,11 @@
 // hold withdrew (`withdrawnNote`, phase 8 item 19b), so it never asks the
 // owner to decide a withdrawn approval.
 //
+// Withdraw on discard (phase 8 item 23s): the owner's "Discard attempt" withdraws
+// the pending approvals of the discarded attempt's run sessions the same way
+// (`withdrawForDiscard`), its event recording `withdrawn_for_discard: <run id>`.
+// It queues no `continue` either, so withdrawing never starts a session.
+//
 // This module imports only the loop's audit helper and types, so `store.ts`
 // can call it without an import cycle and the `studio` CLI can still load the
 // feature without the Agent SDK.
@@ -69,6 +74,39 @@ export function withdrawReplaced(store: Store, subject: string, newId: number, a
         at,
       );
       withdrawn.push(row.id);
+    }
+    return withdrawn;
+  });
+}
+
+/**
+ * Withdraw the pending approvals `ids` because the owner discarded run `runId`'s attempt (phase 8 item 23s): the
+ * same withdraw as `withdrawReplaced`, so each becomes `denied` with `decision: "deny"`, `decided_by: "kernel"` and
+ * `decided_at: at`, and gets one `approval_decided` event `{id, decision: "deny", by: "kernel", action,
+ * withdrawn_for_discard: <the run id>}` linked to its requesting session. It is not a decision: no decision message and no
+ * `continue` of the requesting run session is queued (`decideApproval` would queue one, which is how a denial of a
+ * superseded session's approval started stray session 229), no grant is used and nothing is approved. The
+ * `status = 'pending'` guard leaves a row decided in between as it is. Runs in one transaction (nested in a
+ * caller's, it joins it). Returns the withdrawn ids, in the order given.
+ */
+export function withdrawForDiscard(store: Store, ids: readonly number[], runId: string, at: string): number[] {
+  return store.transaction(() => {
+    const withdrawn: number[] = [];
+    for (const id of ids) {
+      const row = store.prepare<[number], { action: string; requesting_session: number | null }>("SELECT action, requesting_session FROM approvals WHERE id = ? AND status = 'pending'").get(id);
+      if (row === undefined) continue;
+      const changed = store
+        .prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'")
+        .run(WITHDRAWN_BY, at, id).changes;
+      if (changed !== 1) continue;
+      appendEvent(
+        store,
+        "approval_decided",
+        { sessionId: row.requesting_session, taskId: null },
+        { id, decision: "deny", by: WITHDRAWN_BY, action: row.action, withdrawn_for_discard: runId },
+        at,
+      );
+      withdrawn.push(id);
     }
     return withdrawn;
   });

@@ -269,4 +269,37 @@ describe("the sentences", () => {
   it("a kind that is an Object.prototype name is unknown, not a function call", () => {
     for (const kind of ["constructor", "toString", "__proto__", "hasOwnProperty"]) expect(auditSentence(kind, {}, refs())).toBe(`${kind} · no description yet`);
   });
+
+  it("automate_attempt_discarded and loomwright_finding_filed have sentences", () => {
+    const kinds = kernelKinds();
+    expect([...(kinds.get("automate_attempt_discarded") ?? [])]).toEqual(["gui/discard-attempt.ts"]);
+    expect([...(kinds.get("loomwright_finding_filed") ?? [])]).toEqual(["gui/discard-attempt.ts"]);
+    const all = {
+      checkout: "/w/studio-sandbox",
+      run_id: "automate-2026-11-17-001",
+      branch: [{ name: "feature/cheer-sh", outcome: "done" }],
+      remote_deleted: "feature/cheer-sh",
+      remote: { name: "feature/cheer-sh", outcome: "done" },
+      approvals: [56],
+      leftovers: [{ id: "cfgbak-874013cb", outcome: "done" }],
+      findings: ["/data/loomwright-findings/2026-11-28-automate-2026-11-17-001-no_sanctioned_step.md"],
+    };
+    expect(auditSentence("automate_attempt_discarded", all, refs())).toBe(
+      "You discarded the attempt of run automate-2026-11-17-001: deleted branch feature/cheer-sh; deleted feature/cheer-sh on origin; withdrew approval 56; cleared 1 Loomwright leftover; filed 1 Loomwright finding.",
+    );
+    const kept = { ...all, remote_deleted: null, remote: { name: "feature/cheer-sh", outcome: "skipped" }, approvals: [56, 57], leftovers: [{ id: "a", outcome: "failed: row_still_listed" }], findings: [] };
+    expect(auditSentence("automate_attempt_discarded", kept, refs())).toBe(
+      "You discarded the attempt of run automate-2026-11-17-001: deleted branch feature/cheer-sh; kept feature/cheer-sh on origin; withdrew approvals 56, 57; 1 Loomwright leftover was not cleared.",
+    );
+    const failed = { run_id: "r1", branch: [{ name: "feature/x", outcome: "failed: error: branch not found" }], remote: { name: "feature/x", outcome: "failed: timeout" }, remote_deleted: null };
+    expect(auditSentence("automate_attempt_discarded", failed, refs())).toBe("You discarded the attempt of run r1: could not delete branch feature/x; could not delete feature/x on origin.");
+    expect(auditSentence("automate_attempt_discarded", { run_id: "r1", branch: [], approvals: [], leftovers: [], findings: [] }, refs())).toBe("You discarded the attempt of run r1: nothing was left to remove.");
+
+    expect(auditSentence("loomwright_finding_filed", { path: "/data/loomwright-findings/f.md", run_id: "r1", kind: "no_sanctioned_step", checkout: "/w" }, refs())).toBe(
+      "The kernel filed a Loomwright finding for run r1: no sanctioned step (/data/loomwright-findings/f.md). Nothing was sent anywhere.",
+    );
+    expect(auditSentence("loomwright_finding_filed", {}, refs())).toBe("The kernel filed a Loomwright finding. Nothing was sent anywhere.");
+    // Branch names are data: markup stays literal.
+    expect(auditSentence("automate_attempt_discarded", { run_id: "r1", branch: [{ name: "<b>x</b>", outcome: "done" }] }, refs())).toBe("You discarded the attempt of run r1: deleted branch <b>x</b>.");
+  });
 });

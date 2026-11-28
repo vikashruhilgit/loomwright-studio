@@ -414,6 +414,43 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const items = count === undefined ? "tickets" : `${count} ${count === 1 ? "ticket" : "tickets"}`;
     return `A handover handed ${items} of a retired run over again; later handovers carry them while their playbook still lists them.`;
   },
+  // 23s: the owner's Discard attempt on a Parked run card (`kernel/src/gui/discard-attempt.ts`): `{checkout, run_id,
+  // branch: [{name, outcome}], remote_deleted, remote: {name, outcome}, approvals, leftovers: [{id, outcome}], findings}`.
+  automate_attempt_discarded: (p) => {
+    const f = fields(p);
+    const named = (value: unknown, key: string): { name: string; done: boolean }[] =>
+      Array.isArray(value)
+        ? (value as unknown[]).map(fields).flatMap((e) => {
+            const name = plain(e[key]);
+            return name === undefined ? [] : [{ name, done: e.outcome === "done" }];
+          })
+        : [];
+    const parts: string[] = [];
+    const branches = named(f.branch, "name");
+    const deleted = listed(branches.filter((b) => b.done).map((b) => b.name));
+    const kept = listed(branches.filter((b) => !b.done).map((b) => b.name));
+    if (deleted !== undefined) parts.push(`deleted branch ${deleted}`);
+    if (kept !== undefined) parts.push(`could not delete branch ${kept}`);
+    const remote = fields(f.remote);
+    const remoteName = plain(remote.name);
+    if (remoteName !== undefined) {
+      parts.push(typeof f.remote_deleted === "string" ? `deleted ${remoteName} on origin` : remote.outcome === "skipped" ? `kept ${remoteName} on origin` : `could not delete ${remoteName} on origin`);
+    }
+    const approvals = Array.isArray(f.approvals) ? (f.approvals as unknown[]).filter((n) => typeof n === "number" && Number.isFinite(n)) : [];
+    if (approvals.length > 0) parts.push(`withdrew ${approvals.length === 1 ? "approval" : "approvals"} ${listed(approvals) ?? ""}`.trim());
+    const leftovers = named(f.leftovers, "id");
+    const cleared = leftovers.filter((l) => l.done).length;
+    if (cleared > 0) parts.push(`cleared ${cleared} Loomwright ${cleared === 1 ? "leftover" : "leftovers"}`);
+    if (leftovers.length > cleared) parts.push(`${leftovers.length - cleared} Loomwright ${leftovers.length - cleared === 1 ? "leftover was" : "leftovers were"} not cleared`);
+    const findings = Array.isArray(f.findings) ? (f.findings as unknown[]).filter((x) => typeof x === "string").length : 0;
+    if (findings > 0) parts.push(`filed ${findings} Loomwright ${findings === 1 ? "finding" : "findings"}`);
+    return `You discarded the attempt of run ${plain(f.run_id) ?? "a run"}: ${parts.length === 0 ? "nothing was left to remove" : parts.join("; ")}.`;
+  },
+  // 23s: a Loomwright finding the Discard filed under the data dir (`fileFinding`): `{path, run_id, checkout, kind}`.
+  loomwright_finding_filed: (p) => {
+    const g = reader(p);
+    return `The kernel filed a Loomwright finding${withText(g("run_id"), " for run ")}${withText(words(g("kind")), ": ")}${paren(g("path"))}. Nothing was sent anywhere.`;
+  },
   auth_provider_chosen: (p) => {
     const g = reader(p);
     return `You chose ${g("to") ?? "an auth provider"} for every session${withText(g("from"), " (was ")}${g("from") === undefined ? "" : ")"}.`;

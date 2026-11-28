@@ -1505,7 +1505,8 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     const dir = new URL("../src/loomwright/", import.meta.url);
     const files = readdirSync(dir).filter((f) => f.endsWith(".ts"));
     const importers = files.filter((f) => /from\s+["']node:child_process["']/.test(readFileSync(new URL(f, dir), "utf8")));
-    expect(importers).toEqual(["run-lock.ts", "run-state-checkout.ts"]);
+    // 23s added the Discard's git and janitor modules, each pinned below.
+    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "run-lock.ts", "run-state-checkout.ts"]);
     const text = readFileSync(new URL("run-state-checkout.ts", dir), "utf8");
     expect(text.match(/execFileSync\(/g)).toHaveLength(1);
     expect(text).toMatch(/execFileSync\("git", \["-C", cwd, \.\.\.args\]/);
@@ -1522,5 +1523,17 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
       'run(script, ["release", "--session-id", lock.lockSessionId, "--root", checkout]',
     ]);
     expect(text).not.toMatch(/"--force-unlock"/);
+  });
+
+  it("attempt-branch.ts (23s) runs only `git -C <checkout> -c safe.bareRepository=explicit …`; attempt-leftovers.ts only `bash <install>/scripts/janitor-report.sh --json|act`, never --force-unlock", () => {
+    const branch = readFileSync(new URL("../src/loomwright/attempt-branch.ts", import.meta.url), "utf8");
+    expect(branch.match(/execFile\(/g)).toHaveLength(1);
+    expect(branch).toMatch(/execFile\(\s*"git",\s*\["-C", cwd, "-c", "safe\.bareRepository=explicit", \.\.\.args\]/);
+    const leftovers = readFileSync(new URL("../src/loomwright/attempt-leftovers.ts", import.meta.url), "utf8");
+    expect(leftovers.match(/execFile\(/g)).toHaveLength(1);
+    expect(leftovers).toMatch(/execFile\("bash", \[script, \.\.\.args\]/);
+    expect(leftovers).toMatch(/join\(loomwrightPath, "scripts", "janitor-report\.sh"\)/);
+    expect(leftovers.match(/run\(script, \[[^\]]*\]/g)).toEqual(['run(script, ["--json", "--root", checkout]', 'run(script, ["act", "--confirm", "--root", checkout, ...ids]']);
+    expect(leftovers).not.toMatch(/"--force-unlock"/);
   });
 });

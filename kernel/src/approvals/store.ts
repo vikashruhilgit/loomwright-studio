@@ -229,6 +229,12 @@ export interface ApprovalView {
    * `approval_decided` event's `replaced_by`). Present only then.
    */
   readonly replaced_by?: number;
+  /**
+   * For an approval the kernel withdrew because the owner discarded its run's
+   * attempt (`withdrawForDiscard`, phase 8 item 23s): that run's id (the
+   * `approval_decided` event's `withdrawn_for_discard`). Present only then.
+   */
+  readonly withdrawn_for_discard?: string;
 }
 
 const COLUMNS = "id, requesting_agent, requesting_session, action, payload_json, requested_at, status, decision, decided_by, decided_at, playbook";
@@ -406,21 +412,24 @@ function approvalDisplay(store: Store, id: number): string | null {
 /**
  * What the kernel did with decided approval `id`, from its `approval_decided`
  * event: only the fields that event has (`applied`, or `apply_refused` /
- * `apply_detail`; and `replaced_by` for one the kernel withdrew).
+ * `apply_detail`; and `replaced_by` or `withdrawn_for_discard` for one the kernel withdrew).
  */
-function approvalApply(store: Store, id: number): Pick<ApprovalView, "applied" | "apply_refused" | "apply_detail" | "replaced_by"> {
+function approvalApply(store: Store, id: number): Pick<ApprovalView, "applied" | "apply_refused" | "apply_detail" | "replaced_by" | "withdrawn_for_discard"> {
   const json = store
     .prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'approval_decided' AND json_extract(payload_json, '$.id') = ? ORDER BY id LIMIT 1")
     .pluck()
     .get(id);
   const decided =
-    typeof json === "string" ? (parsed(json) as { applied?: unknown; apply_refused?: unknown; apply_detail?: unknown; replaced_by?: unknown } | null) : null;
+    typeof json === "string"
+      ? (parsed(json) as { applied?: unknown; apply_refused?: unknown; apply_detail?: unknown; replaced_by?: unknown; withdrawn_for_discard?: unknown } | null)
+      : null;
   const replaced = typeof decided?.replaced_by === "number" ? { replaced_by: decided.replaced_by } : {};
-  if (typeof decided?.applied === "string") return { applied: decided.applied, ...replaced };
+  const discarded = typeof decided?.withdrawn_for_discard === "string" ? { withdrawn_for_discard: decided.withdrawn_for_discard } : {};
+  if (typeof decided?.applied === "string") return { applied: decided.applied, ...replaced, ...discarded };
   if (typeof decided?.apply_refused === "string") {
-    return { apply_refused: decided.apply_refused, ...(typeof decided.apply_detail === "string" ? { apply_detail: decided.apply_detail } : {}), ...replaced };
+    return { apply_refused: decided.apply_refused, ...(typeof decided.apply_detail === "string" ? { apply_detail: decided.apply_detail } : {}), ...replaced, ...discarded };
   }
-  return replaced;
+  return { ...replaced, ...discarded };
 }
 
 /**
@@ -428,7 +437,8 @@ function approvalApply(store: Store, id: number): Pick<ApprovalView, "applied" |
  * null) and, only when its `approval_requested` event has one, its `display`,
  * read from the store; for a decided approval the kernel applied (or refused
  * to apply), its `applied` or `apply_refused` / `apply_detail`; for one the
- * kernel withdrew on replace, its `replaced_by`.
+ * kernel withdrew on replace, its `replaced_by`; for one it withdrew on a
+ * discard, its `withdrawn_for_discard`.
  */
 export function approvalView(store: Store, row: ApprovalRow): ApprovalView {
   const { payload_json: raw, playbook: _id, ...rest } = row;
