@@ -92,6 +92,10 @@ function draw(
   return { planCalls, discardCalls };
 }
 
+// The card moves focus in a passive effect, and after an async stage change (the plan read, the POST) React runs it in
+// the scheduler task after the commit's, while `waitFor` resolves on the commit's DOM through a `setTimeout(0)` that can
+// run first. So a focus assertion after an async stage change waits for the focus the card promises
+// (`docs/evidence/discard-attempt-focus-flake.md`); one after a `fireEvent` stays synchronous (act flushes effects).
 async function openConfirm(): Promise<void> {
   fireEvent.click(screen.getByTestId("discard-attempt-open"));
   await waitFor(() => expect(screen.getByTestId("discard-attempt-confirm")).toBeTruthy());
@@ -171,7 +175,7 @@ describe("Keep it, and the button being off", () => {
   it("Keep it sends nothing and closes the confirm, focus back on Discard attempt", async () => {
     const { discardCalls } = draw();
     await openConfirm();
-    expect(document.activeElement).toBe(screen.getByTestId("discard-attempt-cancel"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("discard-attempt-cancel")));
     fireEvent.click(screen.getByTestId("discard-attempt-cancel"));
     expect(discardCalls).not.toHaveBeenCalled();
     expect(screen.queryByTestId("discard-attempt-confirm")).toBeNull();
@@ -184,7 +188,7 @@ describe("Keep it, and the button being off", () => {
     const focused = (): string | undefined => (document.activeElement as HTMLElement | null)?.dataset?.testid ?? document.activeElement?.tagName;
     screen.getByTestId("discard-attempt-open").focus();
     await openConfirm();
-    expect(focused()).toBe("discard-attempt-cancel");
+    await waitFor(() => expect(focused()).toBe("discard-attempt-cancel"));
 
     // The remote confirm: open it, then Keep it (the confirm closes too): focus goes back to Discard attempt, not to
     // the checkbox that went with the confirm.
@@ -202,13 +206,13 @@ describe("Keep it, and the button being off", () => {
     screen.getByTestId("discard-attempt-confirm-yes").focus();
     fireEvent.click(screen.getByTestId("discard-attempt-confirm-yes"));
     await waitFor(() => expect(screen.getByTestId("discard-attempt-note")).toBeTruthy());
-    expect(focused()).toBe("discard-attempt-cancel");
+    await waitFor(() => expect(focused()).toBe("discard-attempt-cancel"));
 
     // Send → the result's Close; Close → Discard attempt.
     screen.getByTestId("discard-attempt-confirm-yes").focus();
     fireEvent.click(screen.getByTestId("discard-attempt-confirm-yes"));
     await waitFor(() => expect(screen.getByTestId("discard-attempt-result")).toBeTruthy());
-    expect(focused()).toBe("discard-attempt-close");
+    await waitFor(() => expect(focused()).toBe("discard-attempt-close"));
     fireEvent.click(screen.getByTestId("discard-attempt-close"));
     expect(focused()).toBe("discard-attempt-open");
   });
