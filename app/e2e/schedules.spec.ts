@@ -21,6 +21,14 @@
 // probed on 2026-10-30: neither key does anything), so the screen is opened by its
 // hash and the keyboard walks use Tab, Enter, Space, J, K and Escape. The screen's
 // two commands are pinned in `SchedulesScreen.test.tsx` (jsdom).
+//
+// The clock: the screen splits the timeline into "Upcoming · Today" and "Later" by the
+// local day, and the fixture's times are offsets from its `now`, so with the real clock
+// "in 5 hours" lands tomorrow after 19:00 and the split depends on when CI runs. Every
+// fixture here is made at a pinned instant (`MORNING` unless a test says otherwise) and
+// the window's clock is frozen at that same instant (`page.clock.setFixedTime`) before
+// the screen opens; timers still run. AC1 runs at 10:00 and at 23:30 local time (UTC on
+// CI), the late case being the one where everything after the poll is tomorrow.
 import { mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,6 +46,16 @@ const README = join(EVIDENCE_DIR, "README.md");
 const THEMES = ["light", "dark"] as const;
 /** The mockup's states (`schedules-<state>`) and the ones this screen adds to them (the confirm, and the skipped fires' chip at the default and the minimum window size), as the file names have them. */
 const STATES = ["empty", "loading", "populated", "populated-skipped", "populated-skipped-min", "not-fired", "confirm", "error", "unreachable"] as const;
+
+/** An instant on a fixed day at `hours:minutes` local time, the timezone the screen buckets by. */
+const localTime = (hours: number, minutes: number): number => new Date(2026, 10, 27, hours, minutes).getTime();
+/** The instant every test's fixture and window clock are pinned to unless the test says otherwise. */
+const MORNING = localTime(10, 0);
+/** Late evening: the fixture's entries after the poll (in 60, 180 and 300 minutes) fall on the next day. */
+const LATE_EVENING = localTime(23, 30);
+
+/** The spec's fixture: `schedulesFixture` pinned to `MORNING` unless `options.now` says otherwise. */
+const makeFixture = (options: SchedulesFixtureOptions = {}): SchedulesFixture => schedulesFixture({ now: MORNING, ...options });
 
 /** When this run began, for the guard that the tracked evidence dir is untouched without `SCHEDULES_EVIDENCE`. */
 const RUN_START = Date.now();
@@ -65,6 +83,8 @@ async function open(fx: SchedulesFixture): Promise<Page> {
   const page = await app.firstWindow();
   page.on("pageerror", (error) => pageErrors.push(error.message));
   await expect(page.getByTestId("sidebar")).toBeVisible();
+  // The window's "now" is the fixture's, so the Today/Later split is the one the fixture's times imply.
+  if (fx.now !== undefined) await page.clock.setFixedTime(fx.now);
   await page.evaluate(() => {
     window.location.hash = "#/schedules";
   });
@@ -74,7 +94,7 @@ async function open(fx: SchedulesFixture): Promise<Page> {
 
 /** `open` for a fixture made from `options`, once the populated screen (timeline and the all-triggers history) is up. */
 async function openPopulated(options: SchedulesFixtureOptions = {}): Promise<{ readonly fx: SchedulesFixture; readonly page: Page }> {
-  const fx = schedulesFixture(options);
+  const fx = makeFixture(options);
   const page = await open(fx);
   await expect(byId(page, IDS.timeline)).toBeVisible();
   await expect(byId(page, IDS.table)).toBeVisible();
@@ -282,37 +302,61 @@ async function paneFit(page: Page): Promise<{ readonly paneScroll: number; reado
 
 // ---- AC1: the timeline ---------------------------------------------------------------------------------------
 
-test("AC1: the upcoming timeline shows the once, cron and poll triggers and the pending wake-up in the order the route sends, and a disabled trigger is not on it", async ({}, testInfo) => {
-  const { page } = await openPopulated();
-  expect(await texts(page, IDS.entryName)).toEqual([
-    "Review PRs on studio-sandbox",
-    "Wake-up #5 · task #7",
-    "Rotate the sandbox token",
-    "Friday wrap-up",
-    "Weekly changelog draft",
-  ]);
-  expect(await byId(page, IDS.entry).evaluateAll((els) => els.map((el) => el.getAttribute("data-kind")))).toEqual(["trigger", "wakeup", "trigger", "trigger", "trigger"]);
-  await expect.poll(() => texts(page, IDS.entrySpec)).toEqual([
-    "poll · every 10 min · studio-sandbox",
-    "Reason: PR #3 review may be ready",
-    expect.stringMatching(/^once · (today |\d{1,2} [A-Z][a-z]{2} )\d\d:\d\d$/) as unknown as string,
-    "cron · 0 18 * * 5 · UTC",
-    "cron · 0 9 * * 5 · UTC",
-  ]);
-  for (const off of ["Morning digest", "Archive the old sandbox"]) expect(await texts(page, IDS.entryName), `${off} is off`).not.toContain(off);
+/** The AC1 cases: the Today/Later split and the `once` trigger's spec line the fixture's times imply at each pinned instant. */
+const TIMELINE_CASES = [
+  {
+    label: "at 10:00",
+    now: MORNING,
+    today: ["Review PRs on studio-sandbox", "Wake-up #5 · task #7", "Rotate the sandbox token", "Friday wrap-up"],
+    later: ["Weekly changelog draft"],
+    once: "once · today 13:00",
+    screenshot: true,
+  },
+  {
+    // The case that failed between 19:00 and 24:00 UTC: the wake-up (in 60 min), the once (180) and the cron (300) are tomorrow.
+    label: "at 23:30",
+    now: LATE_EVENING,
+    today: ["Review PRs on studio-sandbox"],
+    later: ["Wake-up #5 · task #7", "Rotate the sandbox token", "Friday wrap-up", "Weekly changelog draft"],
+    once: "once · 28 Nov 02:30",
+    screenshot: false,
+  },
+] as const;
 
-  await expect(byId(page, IDS.triggersHeading)).toHaveText("Triggers · 6");
-  await expect(byId(page, IDS.summary)).toHaveText("5 upcoming · 4 triggers on");
-  // The list is headed "Upcoming · Today"; the weekly trigger is a week away, so it is always under "Later" in the same region.
-  await expect(byId(page, IDS.todayHeading)).toHaveText("Upcoming · Today");
-  await expect(byId(page, IDS.timeline)).toHaveCount(1);
-  await expect(byId(page, IDS.laterHeading)).toHaveText("Later");
-  await expect(page.getByRole("list", { name: "Later" }).getByTestId(IDS.entryName)).toHaveText(["Weekly changelog draft"]);
-  // The shell draws the one heading; the screen's own are h2 and below.
-  expect(await page.locator("h1").allTextContents()).toEqual(["Schedules & triggers"]);
-  await expect(page.getByRole("button", { name: /^Schedules/ })).toHaveAttribute("aria-current", "page");
-  await screenshots(page, "populated", testInfo);
-});
+for (const c of TIMELINE_CASES) {
+  test(`AC1: the upcoming timeline shows the once, cron and poll triggers and the pending wake-up in the order the route sends, and a disabled trigger is not on it (${c.label})`, async ({}, testInfo) => {
+    const { page } = await openPopulated({ now: c.now });
+    expect(await texts(page, IDS.entryName)).toEqual([
+      "Review PRs on studio-sandbox",
+      "Wake-up #5 · task #7",
+      "Rotate the sandbox token",
+      "Friday wrap-up",
+      "Weekly changelog draft",
+    ]);
+    expect(await byId(page, IDS.entry).evaluateAll((els) => els.map((el) => el.getAttribute("data-kind")))).toEqual(["trigger", "wakeup", "trigger", "trigger", "trigger"]);
+    await expect.poll(() => texts(page, IDS.entrySpec)).toEqual([
+      "poll · every 10 min · studio-sandbox",
+      "Reason: PR #3 review may be ready",
+      c.once,
+      "cron · 0 18 * * 5 · UTC",
+      "cron · 0 9 * * 5 · UTC",
+    ]);
+    for (const off of ["Morning digest", "Archive the old sandbox"]) expect(await texts(page, IDS.entryName), `${off} is off`).not.toContain(off);
+
+    await expect(byId(page, IDS.triggersHeading)).toHaveText("Triggers · 6");
+    await expect(byId(page, IDS.summary)).toHaveText("5 upcoming · 4 triggers on");
+    // The list is headed "Upcoming · Today"; what is due on the pinned day is under it, the rest under "Later" in the same region.
+    await expect(byId(page, IDS.todayHeading)).toHaveText("Upcoming · Today");
+    await expect(byId(page, IDS.timeline)).toHaveCount(1);
+    await expect(page.getByRole("list", { name: "Upcoming · Today" }).getByTestId(IDS.entryName)).toHaveText([...c.today]);
+    await expect(byId(page, IDS.laterHeading)).toHaveText("Later");
+    await expect(page.getByRole("list", { name: "Later" }).getByTestId(IDS.entryName)).toHaveText([...c.later]);
+    // The shell draws the one heading; the screen's own are h2 and below.
+    expect(await page.locator("h1").allTextContents()).toEqual(["Schedules & triggers"]);
+    await expect(page.getByRole("button", { name: /^Schedules/ })).toHaveAttribute("aria-current", "page");
+    if (c.screenshot) await screenshots(page, "populated", testInfo);
+  });
+}
 
 test("AC2 (item 16): the count line sits in the title bar beside the title, and the screen draws none of its own", async () => {
   const { page } = await openPopulated();
@@ -362,7 +406,7 @@ test("AC4 (item 16): an upcoming title and a trigger-row title wrap to at most t
 });
 
 test("the empty state: 'Nothing is scheduled.' with one action, Ask Wright to schedule something", async ({}, testInfo) => {
-  const fx = schedulesFixture({ state: "empty" });
+  const fx = makeFixture({ state: "empty" });
   const page = await open(fx);
   const empty = byId(page, IDS.empty);
   await expect(empty).toBeVisible();
@@ -375,7 +419,7 @@ test("the empty state: 'Nothing is scheduled.' with one action, Ask Wright to sc
 });
 
 test("the loading state: four skeleton rows until the schedule answers, then the screen", async ({}, testInfo) => {
-  const fx = schedulesFixture();
+  const fx = makeFixture();
   fx.holdSchedule();
   const page = await open(fx);
   const loading = byId(page, IDS.loading);
@@ -389,7 +433,7 @@ test("the loading state: four skeleton rows until the schedule answers, then the
 });
 
 test("the error state: a route-failure card that names the schedule request and its status, apart from the kernel band; Try again recovers", async ({}, testInfo) => {
-  const fx = schedulesFixture();
+  const fx = makeFixture();
   fx.failSchedule(true);
   const page = await open(fx);
   const card = byId(page, IDS.error);
