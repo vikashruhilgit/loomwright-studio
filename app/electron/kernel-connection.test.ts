@@ -7,7 +7,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { API_HOST, contractPath, createKernelConnection, resolveDataDir, tokenReaderFor } from "./kernel-connection";
+import { API_HOST, LONG_REQUEST_ROUTES, LONG_REQUEST_TIMEOUT_MS, contractPath, createKernelConnection, resolveDataDir, tokenReaderFor } from "./kernel-connection";
 import type { FeedSocket, KernelConnectionDeps } from "./kernel-connection";
 
 /** A token of the kernel's shape that appears nowhere else, so any leak of it is visible. */
@@ -281,5 +281,31 @@ describe("the fixture seam lives only in the main process's environment", () => 
     expect(resolveDataDir({}, "/Users/o")).toBe("/Users/o/.loomwright-studio");
     expect(resolveDataDir({ STUDIO_DATA_DIR: "/tmp/x" }, "/Users/o")).toBe("/tmp/x");
     expect(resolveDataDir({ STUDIO_DATA_DIR: "" }, "/Users/o")).toBe("/Users/o/.loomwright-studio");
+  });
+});
+
+describe("the per-call deadline", () => {
+  it("the Discard plan and the Discard (23s) get the long deadline; every other call keeps the short one", async () => {
+    writeApiInfo({ pid: 4242, port: 51_234 });
+    // Answers after 60 ms, or fails as fetch does when its signal's deadline passes first.
+    const slow = ((_url: URL | string, init?: RequestInit) =>
+      new Promise<Response>((resolve, reject) => {
+        const timer = setTimeout(() => resolve(jsonResponse(200, { steps: [] })), 60);
+        init?.signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(init.signal?.reason);
+        });
+      })) as typeof fetch;
+    const conn = createKernelConnection(deps({ fetch: slow, timeoutMs: 10, longTimeoutMs: 5_000 }));
+    expect(await conn.request({ method: "POST", path: "/automate/paused-runs/:run_id/retire", params: { run_id: "r1" }, body: {} })).toEqual({
+      ok: false,
+      status: 0,
+      connection: { state: "unreachable", reason: "timeout" },
+    });
+    expect(await conn.request({ method: "POST", path: "/automate/paused-runs/:run_id/discard", params: { run_id: "r1" }, body: {} })).toEqual({ ok: true, status: 200, body: { steps: [] } });
+    expect(await conn.request({ method: "GET", path: "/automate/paused-runs/:run_id/discard-plan", params: { run_id: "r1" }, query: { agent: "a", checkout: "/c" } })).toEqual({ ok: true, status: 200, body: { steps: [] } });
+    expect(LONG_REQUEST_ROUTES).toEqual(new Set(["GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard"]));
+    // Above the kernel's own worst case for a Discard: a plan (janitor 120 s, ls-remote 30 s, git reads), act and a re-read (120 s each), the deletes.
+    expect(LONG_REQUEST_TIMEOUT_MS).toBeGreaterThan(120_000 * 3 + 30_000 * 2 + 10_000 * 6);
   });
 });

@@ -46,6 +46,8 @@ import { useKernelReach, withLastKnown } from "../../shell/last-known";
 import { useLiveStore, useResource } from "../../store/react";
 import { printable } from "../approvals/printable";
 import { TaskDetail } from "./TaskDetail";
+import { discardAttempt, readDiscardPlan } from "./DiscardAttempt";
+import type { DiscardCalls } from "./DiscardAttempt";
 import { readPausedRuns, replyToRun, resumePausedRun, retirePausedRun } from "./ParkedRunCard";
 import { ticketColumnOf, waitingApprovalOf } from "./TicketPrCard";
 import { KIND_LABEL, agentText, buildBoard, cardAgent, cardOrder, refetchMark, sessionTitles, skippedText, startOfDay, startOfToday } from "./model";
@@ -248,6 +250,19 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
       if (result.status !== 0 && mounted.current) void refetch();
       return result;
     },
+    [api, refetch],
+  );
+
+  // 23s: a Parked run card's Discard attempt: the plan read, and the Discard, then the board read again.
+  const discardRun = useMemo(
+    (): DiscardCalls => ({
+      plan: (run) => readDiscardPlan(api, run),
+      discard: async (run, choice) => {
+        const result = await discardAttempt(api, run, choice);
+        if (result.status !== 0 && mounted.current) void refetch();
+        return result;
+      },
+    }),
     [api, refetch],
   );
 
@@ -476,7 +491,7 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
           {skipped}
         </p>
       )}
-      <BoardView board={board} day={startOfDay(now)} roster={roster} approvals={approvals} titles={titles} pausedRuns={pausedRuns} onResume={resumeRun} onReply={replyRun} onRetire={retireRun} offline={offline} activeKey={activeKey} onOpen={openCard} onFocused={setActiveKey} onFocusLost={onFocusLost} />
+      <BoardView board={board} day={startOfDay(now)} roster={roster} approvals={approvals} titles={titles} pausedRuns={pausedRuns} onResume={resumeRun} onReply={replyRun} onRetire={retireRun} onDiscard={discardRun} offline={offline} activeKey={activeKey} onOpen={openCard} onFocused={setActiveKey} onFocusLost={onFocusLost} />
     </TasksFrame>
   );
 }

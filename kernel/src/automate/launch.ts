@@ -84,6 +84,8 @@
 // kind) for the same crew member and checkout has not ended (Loomwright's lock
 // lags the start), and stores why. It is idempotent: ONE work step, so a
 // redelivery returns the stored result and starts no second session.
+// While the owner's Discard attempt clears the checkout (23s) it stores nothing: the launch is deferred
+// (`deferForDiscard`), parked like an admission refusal, and runs once the Discard ends.
 //
 // Declared checks (phase 8 item 25d): a `backlog`, `resume` or `review_pr` run's policy carries the checks the repo
 // declares on its base branch (`declaredChecks`, `./declared-checks.ts`), read at each launch or continuation from the
@@ -100,9 +102,9 @@
 // data and bounded, and into nothing stored. Its only effect is one start call on
 // the session manager the loop passes in, then the run's
 // `run_declared_checks` event, which cannot fail the step. The `studio` CLI loads it
-// through the brain's handler, so it imports only types, the status helpers and
-// `SessionError` in `sessions/types.ts`, the loop's `internal.ts` leaf, node
-// `path`, the agent readers, the repo-policy module (`isRepoName`,
+// through the brain's handler, so it imports only types, the status helpers,
+// `SessionError` and `AdmissionRefusedError` (the 23s Discard deferral) in `sessions/types.ts`, the loop's
+// `internal.ts` leaf, node `path`, the agent readers, the repo-policy module (`isRepoName`,
 // `loomwrightMergeFlags`, `getRepoPolicy`), the Loomwright checkout readers and this feature's files
 // (`./owner-comment.ts` among them, which brings the GitHub connector row and the brain's
 // `wrapUntrusted` and `cutChars`): never the Agent SDK, the session manager or `kernel.ts`.
@@ -116,10 +118,11 @@ import type { Store } from "../store/index.js";
 import { appendEvent, isPositiveId, messageOf } from "../loop/internal.js";
 import type { EventContext, EventSessions } from "../loop/types.js";
 import { resolvedPath } from "../protected-paths.js";
-import { SessionError, TERMINAL_STATUSES, isContinuableStatus, isTerminalStatus } from "../sessions/types.js";
+import { AdmissionRefusedError, SessionError, TERMINAL_STATUSES, isContinuableStatus, isTerminalStatus } from "../sessions/types.js";
 import type { SessionHandle, ToolPolicy } from "../sessions/types.js";
 import { isRunId, pausedRuns, readRunState, resumeWouldDoubleDrain, summarizeRuns } from "./run-state.js";
 import { deadLockOf, releaseKernelLock } from "../loomwright/run-lock.js";
+import { discardRunningIn } from "./discard-guard.js";
 import { committedReads } from "../loomwright/run-state-checkout.js";
 import { declaredCheckWords, readDeclaredChecks, unrunnableDeclaredChecks } from "./declared-checks.js";
 import type { DeclaredChecksRead } from "./declared-checks.js";
@@ -625,6 +628,24 @@ function isLoomwrightRefusal(err: unknown): err is SessionError {
   return err instanceof SessionError && err.code.startsWith("loomwright_");
 }
 
+/** How long a launch a Discard deferred waits before it asks again (23s); the Discard's own end wakes it sooner. */
+export const DISCARD_RECHECK_MS = 15_000;
+
+/**
+ * Defer the launch while the owner's Discard attempt clears its checkout (23s): an `AdmissionRefusedError` with
+ * reason `discard_running`, thrown before the start call, so the loop releases the `automate-run` step (no effect)
+ * and parks the event, unconsumed, until `DISCARD_RECHECK_MS` from now (no hot retry). The Discard's end wakes the
+ * rows it parked (`wakeDiscardDeferred`, `../gui/discard-attempt.ts`), and the redelivery runs the step once, as any
+ * parked event's does. The mark is in memory, so after a kernel restart the parked row simply runs at `not_before`.
+ */
+function deferForDiscard(): never {
+  throw new AdmissionRefusedError(
+    "discard_running",
+    new Date(Date.now() + DISCARD_RECHECK_MS).toISOString(),
+    "discard_running: the owner's Discard attempt is clearing this checkout; the launch waits for it to end",
+  );
+}
+
 /**
  * The `automate-run` step: decide whether the run may start, and start it. Every
  * refusal of ours is a return that stores why, so a redelivery replays it and
@@ -662,6 +683,11 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
   // The checkout is one of the crew member's workspaces (and a backlog run's backlog is inside it).
   const checkout = resolve(run.checkout);
   if (!(settings.workspaces ?? []).some((w) => resolve(w) === checkout)) return skip(`workspace_not_listed: ${run.checkout}`);
+  // 23s: the owner's Discard attempt is deleting this checkout's attempt branch and clearing its leftovers; no launch
+  // (scheduled, backlog, review, merge or continuation) starts a session here until it ends. Deferred, never skipped:
+  // the event is parked, not consumed (`deferForDiscard`), so a launch queued meanwhile (an approval of another run's
+  // session decided during the Discard among them) still runs once, after it. Before any effect below.
+  if (discardRunningIn(checkout)) deferForDiscard();
   const built = promptOf(store, run, checkout);
   if ("skipped" in built) return skip(built.skipped);
   const { policy: runPolicy } = built;
@@ -752,6 +778,13 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
       comment = { ...ref, outcome: read.outcome };
     }
   }
+
+  // 23s: read the Discard mark again right after the launch's only await before the start (the owner's comment read
+  // above), so a Discard the owner began meanwhile is not raced: nothing from here to the start call awaits, so this
+  // one check covers it, and the checkout's Loomwright config is not written below while the Discard clears it.
+  // Deferred as above: the one effect before this point (a dead kernel lock released) is one the redelivery repeats
+  // harmlessly, so the released step is safe to run again.
+  if (discardRunningIn(checkout)) deferForDiscard();
 
   // 23t: the repo's required checks, which the session's down-scoped token can't read from branch protection, handed to
   // the run's drain through the checkout's own Loomwright config (`required-checks.ts`, which records the outcome). It
