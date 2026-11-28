@@ -1,6 +1,7 @@
 # Chat 1 — Chat shows when Wright is working, with a clear working mark, and where an Ask or change reply lands
 
-## Status: ready
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/324
 
 **As** the owner of Loomwright Studio,
 **I want** the chat to show plainly when Wright is working, even while an approval waits on me, and to take me to Wright's answer after I use a card's Ask or change,
@@ -122,3 +123,9 @@ app/e2e/chat-charter-card.spec.ts
 docs/design/design-system/components/StatusDot
 docs/design/brand-book.md
 docs/evidence/chat-working-mark-and-reply-link.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-28T21:39:54Z
+- **Brief:** .supervisor/jobs/done/2026-11-29-chat-working-mark-and-reply-link.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/324
