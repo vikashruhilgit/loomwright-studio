@@ -1,6 +1,7 @@
 # The Discard attempt focus tests pass on every run
 
-## Status: ready
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/325
 
 **As** the owner of Loomwright Studio,
 **I want** `app/src/screens/tasks/DiscardAttempt.test.tsx`'s focus tests to give the same result on every run,
@@ -48,3 +49,9 @@ app/src/screens/tasks/DiscardAttempt.tsx
   These counts are too small to tell whether Chat 1's changes raise the rate.
 
 **Added to this item's build (owner, via the coordinator, 2026-11-28):** besides AC1 to AC4, check whether Chat 1's changes (PR #324: the StatusDot two-ring mark and the chat focus guards) raise the flake rate. Run the AC3 loop on main both before and after #324's merge, under the same reproduction pressure, and say in the PR what the counts show.
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-28T22:48:41Z
+- **Brief:** .supervisor/jobs/done/2026-11-29-discard-attempt-focus-test-deterministic.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/325
