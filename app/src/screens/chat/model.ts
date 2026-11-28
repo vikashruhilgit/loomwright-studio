@@ -73,6 +73,62 @@ export function playbookFromHash(hash: string): number | undefined {
   return Number.isSafeInteger(id) ? id : undefined;
 }
 
+/** Which part of a message row a reveal route names: the owner's turn (the Reply) or the agent's answer. */
+export type MessagePart = "reply" | "answer";
+
+/**
+ * The route to message `id`'s row in `agent`'s thread, scrolled to `part`:
+ * `#/chat?reply=<id>` (Wright's thread) or `#/chat/<agent>?answer=<id>`.
+ * `hashAgent` still reads the agent, the shell still reads Chat.
+ */
+export function messageHash(agent: string, id: number, part: MessagePart): string {
+  return `${threadHash(agent)}?${part}=${id}`;
+}
+
+const MESSAGE_ROUTE = /^#\/chat(?:\/[^/?#]+)?\?(reply|answer)=([1-9][0-9]{0,15})$/;
+
+/** The message row (and part) a `messageHash` route names, or `undefined`. */
+export function messageFromHash(hash: string): { readonly id: number; readonly part: MessagePart } | undefined {
+  const match = MESSAGE_ROUTE.exec(hash);
+  if (match === null) return undefined;
+  const id = Number(match[2]);
+  return Number.isSafeInteger(id) ? { id, part: match[1] === "answer" ? "answer" : "reply" } : undefined;
+}
+
+// Message rows a reveal looked for and could not find (the thread is gone, or its cursor ran out), per bridge
+// for the app's lifetime: the link that named one is replaced by a plain sentence (CharterAsk).
+const unfound = new WeakMap<StudioBridge, Set<number>>();
+const unfoundListeners = new Set<() => void>();
+let unfoundVersion = 0;
+
+/** The thread says message `id`'s row cannot be found: every link to it reads as words instead. */
+export function markMessageUnfound(api: StudioBridge, id: number): void {
+  let ids = unfound.get(api);
+  if (ids === undefined) {
+    ids = new Set();
+    unfound.set(api, ids);
+  }
+  if (ids.has(id)) return;
+  ids.add(id);
+  unfoundVersion += 1;
+  for (const listener of [...unfoundListeners]) listener();
+}
+
+export function messageUnfound(api: StudioBridge, id: number): boolean {
+  return unfound.get(api)?.has(id) === true;
+}
+
+export function subscribeUnfound(listener: () => void): () => void {
+  unfoundListeners.add(listener);
+  return () => {
+    unfoundListeners.delete(listener);
+  };
+}
+
+export function unfoundSnapshot(): number {
+  return unfoundVersion;
+}
+
 export function navigate(hash: string): void {
   window.location.hash = hash;
 }
@@ -114,6 +170,30 @@ export function chipFor(state: AvatarState): { readonly dot: StatusState; readon
     default:
       return { dot: "idle", word: "idle" };
   }
+}
+
+/** A thread's title-row chip: the StatusDot state, its word, and the count that makes it actionable. */
+export interface TitleChip {
+  readonly dot: StatusState;
+  readonly word: string;
+  /** StatusDot's `meta`: how many of the agent's approvals wait on the owner, when any do. */
+  readonly meta?: string;
+}
+
+/**
+ * The title row's chip for `agent`. Unlike the avatar (`agentAvatarState`, where
+ * a pending approval wins), a running session wins here: the row says the agent
+ * is working, and its pending approvals ride along as the meta
+ * ("working · 2 waiting on you"). With no session running, pending approvals
+ * read "waiting on you · 2". An agent that is off reads "off" first.
+ */
+export function titleChipFor(agent: RosterEntry | undefined, approvals: readonly Approval[] | undefined): TitleChip {
+  if (agent === undefined) return chipFor("idle");
+  if (agent.status === "off") return chipFor("danger");
+  const waiting = (approvals ?? []).filter((a) => a.status === "pending" && a.requesting_agent === agent.id).length;
+  if (agent.sessions_running > 0) return waiting > 0 ? { ...chipFor("working"), meta: `${waiting} waiting on you` } : chipFor("working");
+  if (waiting > 0) return { ...chipFor("waiting"), meta: String(waiting) };
+  return chipFor("idle");
 }
 
 // ---- thread items -------------------------------------------------------------------------
