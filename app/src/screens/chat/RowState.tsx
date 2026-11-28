@@ -1,0 +1,31 @@
+// A message row's state in the thread's own words: "<name> is working on it", "Failed: <detail>", "Paused: …".
+// One source for the thread's row (Thread.tsx's MessageView) and the charter card's line about a sent Reply
+// (CharterAsk's ReplyState), so the two never drift. The kernel's detail is a React text child only.
+import type { ReactNode } from "react";
+import type { ThreadItem } from "../../api/contract";
+import { parseRetryAt, when } from "./model";
+
+type MessageItem = Extract<ThreadItem, { readonly type: "message" }>;
+
+/** The words for `item`'s state while it has no reply (`name` is the agent working on it); `null` when replied or unknown. */
+export function RowStateText({ item, name }: { readonly item: Pick<MessageItem, "status" | "detail">; readonly name: string }): ReactNode {
+  if (item.status === "queued" || item.status === "running") return <>{name} is working on it</>;
+  if (item.status === "failed") {
+    return (
+      <>
+        Failed: <span className="chat-detail">{item.detail ?? "the kernel gave no reason"}</span>
+      </>
+    );
+  }
+  if (item.status === "parked") {
+    const retry = parseRetryAt(item.detail);
+    return retry === null ? (
+      "Paused: retry time unknown"
+    ) : (
+      <>
+        Paused: retries at <time dateTime={retry}>{when(retry)}</time>
+      </>
+    );
+  }
+  return null;
+}
