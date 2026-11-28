@@ -1,6 +1,7 @@
 // Every StatusDot state its README and preview.html show, for unit tests and
 // the component gallery. Contained and static: no portal, overlay or timer
-// (the working dot's breathing is CSS and stops under reduced motion).
+// (the working mark's two rings slide in CSS and stop, apart, under reduced
+// motion).
 import type { ReactElement } from "react";
 import { StatusDot } from "./StatusDot";
 
