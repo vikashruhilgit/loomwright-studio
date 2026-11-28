@@ -33,3 +33,9 @@ A step that needs a shell is a product gap, not an owner instruction.
 - no attempt branch, local or remote;
 - no pending approval from that attempt, with no session started by withdrawing it;
 - the next Resume reaching the driver's `run` spawn on a clean checkout.
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-28T19:55:45Z
+- **Brief:** .supervisor/jobs/done/2026-11-28-23s-discard-failed-run-attempt.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/322
