@@ -40,3 +40,9 @@ none
 ## Touches
 app/e2e/schedules.spec.ts
 app/e2e/fixtures/schedules.ts
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-28T20:25:31Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/323
