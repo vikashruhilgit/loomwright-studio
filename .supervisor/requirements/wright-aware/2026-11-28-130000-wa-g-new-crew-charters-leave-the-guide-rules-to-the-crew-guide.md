@@ -1,6 +1,7 @@
 # wa-g — New crew charters leave the guide's rules to the crew guide
 
-## Status: ready
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/326
 
 **As** the owner of Loomwright Studio,
 **I want** a newly written crew charter's `role.md` to hold only who the crew member is, and to leave the rules the kernel-built crew guide already gives,
@@ -58,3 +59,9 @@ docs/architecture/brain.md
 docs/architecture/agents.md
 docs/OPEN_QUESTIONS.md
 docs/evidence/wa-g-new-crew-charters.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-28T23:31:36Z
+- **Brief:** .supervisor/jobs/done/2026-11-29-wa-g-new-crew-charters.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/326
