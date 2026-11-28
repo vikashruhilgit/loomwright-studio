@@ -7,26 +7,31 @@ During phase 8 item 19a's Validation 2 walk, the owner could tell neither that W
 - **The line follows the Reply's row.** While the row is queued or running, the line says "Wright is working on it". A failed row reads "Failed: …" and a parked row "Paused: …", in the thread's own words, and both keep the link. Once the row is `replied`, the line reads "Wright answered · View", and View goes to `#/chat?answer=<id>`. If the row can't be found, because the thread is gone or the cursor runs out, the link becomes the plain sentence "Wright answers in “<thread title>”."
 - **Where the sent Reply is kept.** It's stored per approval outside the component, so the line survives a re-render, a remount and a new version Wright drafts while answering that Reply.
 
-The two-ring working mark itself, in StatusDot, comes from subtask 1 on a sibling branch. Subtask 1 owns `app/src/components/StatusDot/**`. This branch's tests assert the working state only through `.status-dot[data-state="working"]`, which holds both before and after that change. **All the counts below must be re-run on the integrated branch after the merge.**
+The two-ring working mark itself is in StatusDot (`app/src/components/StatusDot/**`). The chat tests assert the working state only through `.status-dot[data-state="working"]`, which holds both before and after that change.
 
 ## Validation 1: unit tests and typecheck
 
-Run by the subtask 2 worker on 2026-11-29 (macOS, Darwin 25.6.0) in its worktree on branch `feature/chat-working-mark-and-reply-link-2`, based on `e3dd5ae`. The tree did not include subtask 1's StatusDot change. The app and kernel dependencies were linked from the main checkout.
+Run on 2026-11-29 (macOS, Darwin 25.6.0) in the main checkout on the integrated branch `feature/chat-working-mark-and-reply-link` at `2ab2c4d9` (both subtasks merged onto `e3dd5ae`).
 
 | Command | Result |
 |---|---|
 | `cd app && npm run typecheck` | exit 0 (`tsc -p tsconfig.json && tsc -p tsconfig.node.json`, no errors) |
-| `cd app && npm test` | exit 0: 113 test files passed (113); 3499 tests passed (3499) |
+| `cd app && npm test` | exit 0: 113 test files passed (113); 3504 tests passed (3504) |
+
+The per-file counts below were taken by the subtask workers on their own branches:
+
+| Command | Result |
+|---|---|
 | `cd app && npx vitest run src/screens/chat/model.test.ts` | 9 passed (AC1, AC2, AC3, AC9 and AC11 for `titleChipFor` and `agentAvatarState`, plus the reveal route's parser) |
 | `cd app && npx vitest run src/screens/chat/thread.test.tsx` | 70 passed (the original 57, plus 4 title-row tests for AC1–AC3 and AC9 and 9 charter-card reply-link tests for AC5, AC6, AC8 and AC10) |
 
 ## Validation 2: end-to-end
 
-The app was built first (`cd app && npm run build`, exit 0), in the same tree as Validation 1.
+Same tree as Validation 1. The Electron harness launches the built app, so the app was rebuilt first (`cd app && npm run build`, exit 0). A first run against the previous build timed out 4 of the `chat-charter-card.spec.ts` tests; after the rebuild all passed.
 
 | Command | Result |
 |---|---|
-| `cd app && npx playwright test e2e/chat-charter-card.spec.ts e2e/components.primitives.spec.ts --workers=1` | exit 0: 12 passed (4 in `chat-charter-card.spec.ts`, including the new AC14 test, and 8 in `components.primitives.spec.ts`, unchanged) |
+| `cd app && npx playwright test e2e/chat-charter-card.spec.ts e2e/components.primitives.spec.ts --workers=1` | exit 0: 12 passed (4 in `chat-charter-card.spec.ts`, including the new AC14 test, and 8 in `components.primitives.spec.ts`, unchanged — its `AC9: under reduced motion the working dot is static` runs against the two-ring mark) |
 
 The AC14 test in `app/e2e/chat-charter-card.spec.ts` checks the following:
 
