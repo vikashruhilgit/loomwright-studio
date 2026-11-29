@@ -15,6 +15,8 @@ The test "de-admitting any element a kind's entries rely on fails the conformanc
 | 20 loaded full-suite runs on base `48131571` | 24 `yes > /dev/null` processes, 12-CPU Apple M4 Pro | **20 / 20** | `Test timed out in 5000ms.` |
 | 20 loaded full-suite runs on PR #331's first head `c91201c3` (no change to this file) | same | **20 / 20** | same |
 | 1 unloaded full-suite run on base | none | **1 / 1** | same |
+| 12 loaded full-suite runs on PR #331 head `7a141ec9` (no change to this file) | same | **12 / 12** | same, at `loomwright-conformance.test.ts:857:3`, 5262 to 7032 ms at failure |
+| 5 unloaded full-suite runs on `7a141ec9` | none | **0 / 5** | — |
 
 Required `ci` (ubuntu-latest) is green, so it fails only on slower or loaded machines. It is the one test that kept every loaded full suite red after 060000's fix.
 

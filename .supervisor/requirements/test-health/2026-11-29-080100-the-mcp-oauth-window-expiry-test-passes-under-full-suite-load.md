@@ -14,6 +14,7 @@ The test "closes the listener when the window expires, and the outcome says so" 
 |---|---|---|---|
 | 20 loaded full-suite runs on base `48131571` | 24 `yes > /dev/null` processes, 12-CPU Apple M4 Pro | **3 / 20** | `Error: open refused: window_expired` at `integrations-mcp-oauth.test.ts:91:25` (`openOk`) |
 | 20 loaded full-suite runs on PR #331's first head `c91201c3` (no change to this file) | same | **0 / 20** | — |
+| 12 loaded full-suite runs on PR #331 head `7a141ec9` (no change to this file) | same | **1 / 12** (run 10) | `Error: open refused: window_expired` at `openOk test/integrations-mcp-oauth.test.ts:91:25` |
 
 The failure is in `openOk`, before the test's own assertions: `open()` itself returned `window_expired`.
 
