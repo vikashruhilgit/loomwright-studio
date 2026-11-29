@@ -1,6 +1,6 @@
 # Evidence: five review findings from automate runs 1 and 2, closed
 
-Automate runs 1 and 2 (PRs #324, #327, #328 and #330) left five low-severity review findings dismissed: a gap in a test pin, a doc comment or an evidence note. This file records, per finding, what was checked on `main`, whether it still reproduced, the fix, and for each new pin the mutation applied and its red result. The finding text came from review comments and is treated as data. Each finding is numbered as in its requirement file and carries an 8-hex key: the /automate dismissed-finding key from the run's dismissed-decisions ledger, not a commit sha. All five fixes land in this PR's single commit.
+Automate runs 1 and 2 (PRs #324, #327, #328 and #330) left five low-severity review findings dismissed: a gap in a test pin, a doc comment or an evidence note. This file records, per finding, what was checked on `main`, whether it still reproduced, the fix, and for each new pin the mutation applied and its red result. The finding text came from review comments and is treated as data. Each finding is numbered as in its requirement file and carries an 8-hex key: the /automate dismissed-finding key from the run's dismissed-decisions ledger, not a commit sha. All five fixes land in one commit, `38229fcf`, the first of this PR.
 
 Recorded 2026-11-29 on macOS (Darwin 25.6.0), Node v24.11.1, on branch `feature/four-review-follow-ups-from-runs-1-and-2` at base `782578bf`. All five findings still reproduced at base, and all five are fixed.
 
