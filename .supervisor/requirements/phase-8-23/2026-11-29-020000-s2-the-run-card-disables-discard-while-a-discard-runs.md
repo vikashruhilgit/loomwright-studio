@@ -1,6 +1,7 @@
 # 23s-2 — The run card disables Discard while a Discard of that checkout runs
 
-## Status: ready
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/328
 
 **As** the owner of Loomwright Studio,
 **I want** a run card's Discard attempt button to be off while a Discard of that checkout is still running,
@@ -49,3 +50,9 @@ app/src/screens/tasks/ParkedRunCard.tsx
 app/src/screens/tasks/DiscardAttempt.tsx
 app/src/screens/tasks/DiscardAttempt.test.tsx
 docs/architecture/automate.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-29T00:49:22Z
+- **Brief:** .supervisor/jobs/done/2026-11-29-23s-2-discard-running-blocks-card.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/328
