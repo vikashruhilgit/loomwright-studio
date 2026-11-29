@@ -1,6 +1,7 @@
 # Every e2e spec that checks the calendar day passes at any time of day
 
-## Status: ready
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/329
 
 **As** the owner of Loomwright Studio,
 **I want** no e2e spec to depend on the time of day CI runs at,
@@ -42,3 +43,9 @@ app/e2e/fixtures/memory.ts
 app/e2e/settings-workspaces.spec.ts
 app/e2e/budget.spec.ts
 app/e2e/memory.spec.ts
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-29T01:41:53Z
+- **Brief:** .supervisor/jobs/done/2026-11-29-e2e-fixtures-pass-at-any-time-of-day.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/329
