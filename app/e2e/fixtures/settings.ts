@@ -11,8 +11,11 @@
 // open (the loading state), `failSettings` answers it 500 (the route-failure card), and `update`
 // changes the view AND appends the event the screen follows, which is how the screen learns. A
 // fixture can also carry a token-shaped extra field in the body, to show the screen never keeps it.
-// The creation times are relative to the moment the fixture is made, so "18 days left" holds
-// whenever the spec runs.
+// The creation times are relative to the fixture's `now` (the moment it is made, or the instant
+// `options.now` pins), so "18 days left" holds whenever the spec runs. A saved workspace's
+// `last_used_at` and every event are stamped with that clock too, so a spec that pins `now` and
+// freezes the window's clock at the same instant reads "Today, HH:MM" at any time of day
+// (`settings-workspaces.spec.ts`).
 //
 // Phase 8 item 17c (Settings → Threads): with `agents`, the roster and each agent's size hint are served the way the
 // kernel serves them (`kernel/src/agents/roster.ts`, `kernel/src/console/threads.ts`):
@@ -83,6 +86,8 @@ export interface SettingsFixtureOptions {
   readonly workspaces?: readonly SavedWorkspace[];
   /** The folders `POST /workspaces` refuses as not a git checkout. */
   readonly notCheckout?: readonly string[];
+  /** The instant (ms) every fixture time is relative to, and the time of every live change. Default: the real clock. */
+  readonly now?: number;
 }
 
 /** What `update` may change: the provider's state, and the kernel part's facts. */
@@ -96,6 +101,8 @@ export interface SettingsChange {
 export interface SettingsFixture {
   /** Pass to `startFixtureKernel`. */
   readonly options: FixtureKernelOptions;
+  /** `options.now`: the pinned instant, or `undefined` when the fixture follows the real clock. */
+  readonly now: number | undefined;
   /** Give the routes the started kernel, so they can append events. */
   attach(kernel: FixtureKernel): void;
   /** The next `GET /settings` is not answered until `releaseSettings`: the screen shows its loading state. */
@@ -113,11 +120,11 @@ export interface SettingsFixture {
   savedWorkspaces(): readonly SavedWorkspace[];
 }
 
-/** The provider's health, and when its token was made, for a state. */
-function providerOf(state: SettingsState): SettingsResponse["provider"] {
+/** The provider's health, and when its token was made (relative to `now`), for a state. */
+function providerOf(state: SettingsState, now: number): SettingsResponse["provider"] {
   const base = { id: "subscription-token", account: "personal subscription" };
   // A little under a whole number of days ago, so the whole days left are exact however long the spec runs.
-  const made = (days: number): string => new Date(Date.now() - days * DAY + 3_600_000).toISOString();
+  const made = (days: number): string => new Date(now - days * DAY + 3_600_000).toISOString();
   if (state === "missing") return { ...base, health: { status: "missing" } satisfies AuthHealth, token_created_at: null };
   if (state === "expiring") return { ...base, health: { status: "expiring", days: 18 } satisfies AuthHealth, token_created_at: made(347) };
   return { ...base, health: { status: "ok" } satisfies AuthHealth, token_created_at: made(100) };
@@ -190,7 +197,7 @@ const PROTECTED = ["Documents", "Desktop", "Downloads", "Library/Mobile Document
 const PROTECTED_WHY = "macOS blocks the kernel, which runs in the background, from reading anything there (D31)";
 
 /** The saved list and the three routes behind Settings → Workspaces, editing `held` in place. */
-function workspacesRoutes(held: { list: SavedWorkspace[]; nextId: number }, notCheckout: readonly string[]): Partial<Record<RouteKey, FixtureRoute>> {
+function workspacesRoutes(held: { list: SavedWorkspace[]; nextId: number }, notCheckout: readonly string[], clock: () => number): Partial<Record<RouteKey, FixtureRoute>> {
   return {
     "GET /workspaces": () => ({ status: 200, body: { workspaces: held.list } }),
     "POST /workspaces": (req) => {
@@ -202,7 +209,7 @@ function workspacesRoutes(held: { list: SavedWorkspace[]; nextId: number }, notC
       }
       if (notCheckout.includes(path)) return { status: 400, body: { error: "not_checkout", message: `${path} can't be saved: it is not a git checkout (no .git)` } };
       const repo = path.endsWith("no-remote") ? null : "o/r";
-      const now = new Date().toISOString();
+      const now = new Date(clock()).toISOString();
       const before = held.list.find((w) => w.path === path);
       const workspace: SavedWorkspace = before === undefined ? { id: held.nextId++, path, repo, added_at: now, last_used_at: now, state: "ready" } : { ...before, repo, last_used_at: now, state: "ready" };
       held.list = [workspace, ...held.list.filter((w) => w.path !== path)];
@@ -220,8 +227,11 @@ function workspacesRoutes(held: { list: SavedWorkspace[]; nextId: number }, notC
 
 export function settingsFixture(options: SettingsFixtureOptions = {}): SettingsFixture {
   const dataDir = "/Users/owner/.loomwright-studio";
+  const pinned = options.now;
+  /** The fixture's clock: the pinned instant, else the real one. */
+  const clock = (): number => pinned ?? Date.now();
   let view: SettingsResponse = {
-    provider: providerOf(options.state ?? "ok"),
+    provider: providerOf(options.state ?? "ok", clock()),
     data_dir: dataDir,
     notifier: "osascript",
     loomwright: { status: "ok", install_path: "/Users/owner/.claude/plugins/cache/atelier/loomwright/17.22.0", plugin_version: "17.22.0", contract_schema_version: 1, host_switch: true },
@@ -234,7 +244,7 @@ export function settingsFixture(options: SettingsFixtureOptions = {}): SettingsF
   let reads = 0;
   const saved = { list: [...(options.workspaces ?? [])], nextId: 1 + Math.max(0, ...(options.workspaces ?? []).map((w) => w.id)) };
 
-  const event = (kind: string, payload: unknown): EventFrame => ({ type: "event", id: nextEvent++, at: new Date().toISOString(), kind, session_id: null, task_id: null, payload });
+  const event = (kind: string, payload: unknown): EventFrame => ({ type: "event", id: nextEvent++, at: new Date(clock()).toISOString(), kind, session_id: null, task_id: null, payload });
 
   const settings = async (): Promise<FixtureAnswer> => {
     reads += 1;
@@ -255,11 +265,12 @@ export function settingsFixture(options: SettingsFixtureOptions = {}): SettingsF
     // Settings → Threads reads each crew member's detail for its size hint.
     "GET /agents/:id": detailRoute(options.agents, dataDir),
     ...(options.agents === undefined ? {} : threadsRoutes(options.agents)),
-    ...(options.workspaces === undefined ? {} : workspacesRoutes(saved, options.notCheckout ?? [])),
+    ...(options.workspaces === undefined ? {} : workspacesRoutes(saved, options.notCheckout ?? [], clock)),
   };
 
   return {
     options: { routes },
+    now: pinned,
     dataDir,
     attach(started) {
       kernel = started;
@@ -279,7 +290,7 @@ export function settingsFixture(options: SettingsFixtureOptions = {}): SettingsF
     },
     update(change, kind = "auth_token_expiring", payload = {}) {
       view = {
-        provider: change.state === undefined ? view.provider : providerOf(change.state),
+        provider: change.state === undefined ? view.provider : providerOf(change.state, clock()),
         data_dir: change.data_dir ?? view.data_dir,
         notifier: change.notifier ?? view.notifier,
         loomwright: change.loomwright ?? view.loomwright,

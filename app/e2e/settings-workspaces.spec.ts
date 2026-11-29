@@ -39,15 +39,31 @@ const IDS = {
 const PREFS_DIR_ENV = "STUDIO_APP_PREFS_DIR";
 const FAKE_OS_ENV = "STUDIO_APP_FAKE_OS";
 
-const minutesAgo = (n: number): string => new Date(Date.now() - n * 60_000).toISOString();
+// The clock: the Last used column reads "Today, 09:40" only for a time on the window's local day, and row 1 is five
+// minutes before `now`, so with the real clock it read yesterday's date from 00:00 to 00:05 and the spec depended on
+// when CI ran (`docs/evidence/e2e-time-of-day-audit.md`). Every test pins the fixture, the spec's own times and the
+// window's clock (`page.clock.setFixedTime`, before the screen opens) to one instant, `MORNING` unless the test says
+// otherwise; timers still run. AC1 runs at 10:00 and at 23:30 local time (UTC on CI).
+
+/** An instant on a fixed day at `hours:minutes` local time, the timezone the Last used column buckets by. */
+const localTime = (hours: number, minutes: number): number => new Date(2026, 10, 27, hours, minutes).getTime();
+/** The instant every test's fixture and window clock are pinned to unless the test says otherwise. */
+const MORNING = localTime(10, 0);
+/** Late evening: the latest a "Today, HH:MM" row can be checked without the run itself crossing midnight. */
+const LATE_EVENING = localTime(23, 30);
+
+/** `n` minutes before `now`, as the kernel writes a time. */
+const minutesAgo = (now: number, n: number): string => new Date(now - n * 60_000).toISOString();
 const saved = (id: number, path: string, repo: string | null, state: SavedWorkspace["state"], lastUsed: string): SavedWorkspace => ({ id, path, repo, added_at: lastUsed, last_used_at: lastUsed, state });
 
-/** Two `o/r` checkouts (one since moved) and one `o/s`, most recently used first. */
-const SAVED: readonly SavedWorkspace[] = [
-  saved(1, `${FIXTURE_HOME}/code/studio-sandbox`, "o/r", "ready", minutesAgo(5)),
+/** Two `o/r` checkouts (one since moved) and one `o/s`, most recently used first, as saved at `now`. */
+const savedAt = (now: number): readonly SavedWorkspace[] => [
+  saved(1, `${FIXTURE_HOME}/code/studio-sandbox`, "o/r", "ready", minutesAgo(now, 5)),
   saved(2, `${FIXTURE_HOME}/src/studio-sandbox-old`, "o/r", "missing", new Date(2026, 9, 2, 10, 0).toISOString()),
   saved(3, `${FIXTURE_HOME}/code/ntfs-tool`, "o/s", "ready", new Date(2026, 10, 6, 10, 0).toISOString()),
 ];
+/** The saved list at `MORNING`, the default pin. */
+const SAVED = savedAt(MORNING);
 
 let app: ElectronApplication | undefined;
 let fixture: FixtureKernel | undefined;
@@ -85,9 +101,12 @@ async function picks(): Promise<unknown[]> {
   return app.evaluate(() => (globalThis as unknown as { __picks?: unknown[] }).__picks ?? []);
 }
 
-/** Start the fixture kernel holding `workspaces`, launch the built app, open Settings and wait for the list. */
-async function open(workspaces: readonly SavedWorkspace[], notCheckout: readonly string[] = []): Promise<{ readonly fx: SettingsFixture; readonly page: Page }> {
-  const fx = settingsFixture({ workspaces, notCheckout });
+/**
+ * Start the fixture kernel holding `workspaces` with its clock pinned to `now`, launch the built app, freeze the window's
+ * clock at the same instant, open Settings and wait for the list.
+ */
+async function open(workspaces: readonly SavedWorkspace[], notCheckout: readonly string[] = [], now: number = MORNING): Promise<{ readonly fx: SettingsFixture; readonly page: Page }> {
+  const fx = settingsFixture({ workspaces, notCheckout, now });
   fixture = await startFixtureKernel(fx.options);
   fx.attach(fixture);
   prefsDir = mkdtempSync(join(tmpdir(), "studio-app-prefs-"));
@@ -95,6 +114,8 @@ async function open(workspaces: readonly SavedWorkspace[], notCheckout: readonly
   const page = await app.firstWindow();
   page.on("pageerror", (error) => pageErrors.push(error.message));
   await expect(page.getByTestId("sidebar")).toBeVisible();
+  // The window's "now" is the fixture's, so "Today" is the day the fixture's times imply.
+  if (fx.now !== undefined) await page.clock.setFixedTime(fx.now);
   await page.evaluate(() => {
     window.location.hash = "#/settings";
   });
@@ -105,28 +126,36 @@ async function open(workspaces: readonly SavedWorkspace[], notCheckout: readonly
   return { fx, page };
 }
 
-test("AC1: the saved list shows each repo, path and last used; Add folder… saves the folder the picker answers and lists it with its repo", async () => {
-  const { fx, page } = await open(SAVED);
-  await expect(byId(page, IDS.row)).toHaveCount(3);
-  await expect(byId(page, IDS.table).getByRole("columnheader")).toHaveText(["Repo", "Path", "Last used", "Remove"]);
-  await expect(byId(rowOf(page, 1), IDS.repo)).toHaveText("o/r");
-  await expect(byId(rowOf(page, 1), IDS.path)).toHaveText(`${FIXTURE_HOME}/code/studio-sandbox`);
-  await expect(byId(rowOf(page, 1), IDS.used)).toHaveText(/^Today, \d{2}:\d{2}$/);
-  await expect(byId(rowOf(page, 2), IDS.used)).toHaveText("2 Oct");
+/** The AC1 cases: the Last used text row 1 (five minutes before `now`) and the added row (saved at `now`) read at each pinned instant. */
+const AC1_CASES = [
+  { label: "at 10:00", now: MORNING, row1: "Today, 09:55", added: "Today, 10:00" },
+  { label: "at 23:30", now: LATE_EVENING, row1: "Today, 23:25", added: "Today, 23:30" },
+] as const;
 
-  const chosen = `${FIXTURE_HOME}/code/new-checkout`;
-  await scriptPicker(app as ElectronApplication, chosen);
-  await byId(page, IDS.add).click();
-  await expect(byId(page, IDS.row)).toHaveCount(4);
-  const added = byId(page, IDS.row).first();
-  await expect(byId(added, IDS.repo)).toHaveText("o/r");
-  await expect(byId(added, IDS.path)).toHaveText(chosen);
-  await expect(byId(added, IDS.used)).toHaveText(/^Today, \d{2}:\d{2}$/);
-  // The main process opened a choose-a-folder dialog with its own options, and the kernel holds the folder.
-  expect(await picks()).toEqual([{ properties: ["openDirectory"] }]);
-  expect(fx.savedWorkspaces().map((w) => w.path)).toContain(chosen);
-  await expect(byId(page, IDS.notice)).toHaveCount(0);
-});
+for (const c of AC1_CASES) {
+  test(`AC1: the saved list shows each repo, path and last used; Add folder… saves the folder the picker answers and lists it with its repo (${c.label})`, async () => {
+    const { fx, page } = await open(savedAt(c.now), [], c.now);
+    await expect(byId(page, IDS.row)).toHaveCount(3);
+    await expect(byId(page, IDS.table).getByRole("columnheader")).toHaveText(["Repo", "Path", "Last used", "Remove"]);
+    await expect(byId(rowOf(page, 1), IDS.repo)).toHaveText("o/r");
+    await expect(byId(rowOf(page, 1), IDS.path)).toHaveText(`${FIXTURE_HOME}/code/studio-sandbox`);
+    await expect(byId(rowOf(page, 1), IDS.used)).toHaveText(c.row1);
+    await expect(byId(rowOf(page, 2), IDS.used)).toHaveText("2 Oct");
+
+    const chosen = `${FIXTURE_HOME}/code/new-checkout`;
+    await scriptPicker(app as ElectronApplication, chosen);
+    await byId(page, IDS.add).click();
+    await expect(byId(page, IDS.row)).toHaveCount(4);
+    const added = byId(page, IDS.row).first();
+    await expect(byId(added, IDS.repo)).toHaveText("o/r");
+    await expect(byId(added, IDS.path)).toHaveText(chosen);
+    await expect(byId(added, IDS.used)).toHaveText(c.added);
+    // The main process opened a choose-a-folder dialog with its own options, and the kernel holds the folder.
+    expect(await picks()).toEqual([{ properties: ["openDirectory"] }]);
+    expect(fx.savedWorkspaces().map((w) => w.path)).toContain(chosen);
+    await expect(byId(page, IDS.notice)).toHaveCount(0);
+  });
+}
 
 test("AC4: a saved folder that has moved reads 'Missing' in words, never as ready", async () => {
   const { page } = await open(SAVED);
