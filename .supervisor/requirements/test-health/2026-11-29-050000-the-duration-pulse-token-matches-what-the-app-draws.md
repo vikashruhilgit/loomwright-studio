@@ -1,6 +1,7 @@
 # The `duration-pulse` design token says what the app draws now
 
-## Status: ready
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/330
 
 **As** the owner of Loomwright Studio,
 **I want** `docs/design/tokens.json` to describe only motion the app still draws,
@@ -40,3 +41,9 @@ none
 docs/design/tokens.json
 app/src/styles/tokens.css
 app/scripts/tokens.test.ts
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-29T02:15:46Z
+- **Brief:** .supervisor/jobs/done/2026-11-29-duration-pulse-token-matches-app.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/330
