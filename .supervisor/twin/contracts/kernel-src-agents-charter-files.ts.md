@@ -1,0 +1,36 @@
+SYSTEM_CONTRACT:
+  schema_version: 1
+  subsystem: "kernel/src/agents/charter-files.ts"
+  invariants:
+    - "SCOPE NOTE: partial contract derived from the diff origin/main...HEAD, which touches only renderRoleMd and its doc comment; validateCharter, createAgent, ensureAgentFiles and renderAgentSettingsJson are recorded only at the level of their module header, not re-derived."
+    - "renderRoleMd is deterministic: the same charter and connectors yield byte-identical role.md text; with connectors absent or empty the output is byte-identical to a one-argument call."
+    - "A newly rendered role.md contains exactly the sections identity/persona, '## Duties', '## Boundaries' and the closing '## What the kernel enforces'; it no longer contains '## Untrusted text' or '## Memory' sections."
+    - "The untrusted-text rule and the memory-files rule reach a crew session only from the crew guide (crewGuide in kernel/src/brain/guide.ts, its UNTRUSTED_TEXT and MEMORY sections), never from role.md, so each rule is read once per crew session."
+    - "The kernel never rewrites an existing role.md: a role.md written before this change keeps its own Untrusted text and Memory sections (files are written with exclusive create, flag 'wx', mode 0600)."
+    - "The 'What the kernel enforces' paragraph states the prose is guidance and the kernel enforces only config/agents/<id>.json (model, permission mode, tool policy, never list, limits, workspaces and, when granted, connectors by CONNECTOR_LABELS)."
+    - "A crew member exists only through a charter the owner saw (D22, invariant 9): no role presets; the kernel picks no model, limit or workspace (invariant 1)."
+    - "Create never half-creates: a taken id (off rows included) or any pre-existing target file is refused before the row, agent_created event and files are written."
+    - "The module stays CLI-safe: imports only zod, node:*, store types and leaf modules, never the Agent SDK, session manager or kernel.ts."
+  dependencies:
+    - "kernel/src/brain/guide.ts"
+    - "kernel/src/brain/settings.ts"
+    - "kernel/src/features/catalogue.ts"
+    - "kernel/src/integrations/types.ts"
+    - "kernel/src/loop/internal.ts"
+    - "kernel/src/protected-paths.ts"
+    - "kernel/src/sessions/policy.ts"
+    - "kernel/src/sessions/types.ts"
+    - "kernel/src/store/store.ts"
+    - "kernel/src/agents/memory.ts"
+    - "kernel/src/agents/registry.ts"
+    - "kernel/src/agents/settings.ts"
+    - "kernel/src/agents/types.ts"
+  behavioral_specs:
+    - "writeCharterFiles writes role.md via renderRoleMd(charter, recorded settings connectors) only when absent; charter-tools.ts previews the same renderRoleMd(charter, charter.connectors) text to the owner."
+    - "docs/architecture/agents.md shows one rendered role.md verbatim and kernel/test/agents-roster.test.ts pins it; the example no longer carries the Untrusted text or Memory sections."
+    - "kernel/test/brain-guide.test.ts and kernel/test/brain-crew-routing.test.ts assert a crew session's prompt carries the untrusted-text and memory rules once (from the crew guide) for a newly created member."
+    - "A role.md missing later is re-created from charter_json by ensureAgentFiles in the new (guide-delegated) shape; an existing one is left untouched."
+  provenance:
+    derived_from: "7b54f01a27040f8d97bee01e2b353acc30ddd79c (git diff origin/main...HEAD)"
+    written_at: "2026-11-28T23:24:41Z"
+    source: "1bf41a8a-0edc-4048-a3a8-8a1b97eb2391"
