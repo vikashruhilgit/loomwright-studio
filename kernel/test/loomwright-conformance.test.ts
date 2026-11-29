@@ -964,6 +964,18 @@ describe("no row hides a de-admitted script, prefix or tool (review iteration 3)
     expect(denied).toEqual(run({ policies: without }));
     expect(denied.n).toBeLessThan(fresh.n);
     expect(run({ memo })).toEqual(fresh);
+    // Each `hits` key component, exercised across calls: without `git branch` or `mv` a still-denied entry is denied
+    // for another reason than in the runs above (a `hits` memo keyed without the reason hands back the earlier
+    // reason's rows); without `automate-next-step.sh` (backlog only) an entry that also carries another kind is now
+    // denied under backlog with the reason another kind had (a key without the kind hands back that kind's rows).
+    for (const policies of [
+      { backlog: withoutElement("backlog", "allowedBashPrefixes", "git branch") },
+      { backlog: withoutElement("backlog", "allowedBashPrefixes", "mv") },
+      { backlog: withoutElement("backlog", "loomwrightScripts", "automate-next-step.sh") },
+    ]) {
+      expect(run({ memo, policies })).toEqual(run({ policies }));
+    }
+    expect(run({ memo })).toEqual(fresh);
     for (const other of [
       () => conformanceFailures(entries, root, new Set(src.scripts), RUN_EXCLUSIONS, undefined, { memo }),
       () => conformanceFailures(entries, join(root, "scripts"), scripts, RUN_EXCLUSIONS, undefined, { memo }),
