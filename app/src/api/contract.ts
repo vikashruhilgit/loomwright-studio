@@ -1977,8 +1977,14 @@ export interface RemoveWorkspaceResponse {
 // Run-file text (title, pause reason, item, PR) is
 // untrusted data: render it as text only.
 
-/** Why a listed paused run can't be resumed now; `null` when Resume is allowed. The same words are the 409 `error`. */
-export type PausedRunBlock = "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "agent_not_active" | "kill_switch_engaged" | "lock_settling";
+/**
+ * Why a listed paused run can't be resumed now; `null` when Resume is allowed. The same words are the 409 `error`. The
+ * kernel names the first that holds, in this order: `discard_running` (a Discard of the run's checkout is running, 23s;
+ * every run in that checkout reads it), `no_kernel_run`, `kill_switch_engaged`, `agent_not_active`,
+ * `playbook_not_live`, `run_live`, `resume_queued`, `continuation_queued`, `lock_settling`. A mirror of the kernel's
+ * `ResumeBlock` (`kernel/src/gui/paused-runs.ts`).
+ */
+export type PausedRunBlock = "discard_running" | "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "agent_not_active" | "kill_switch_engaged" | "lock_settling";
 
 /** One paused run in a crew member's workspace. */
 export interface PausedRunView {

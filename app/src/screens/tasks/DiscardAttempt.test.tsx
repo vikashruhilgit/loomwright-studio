@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
 // Discard attempt on a Parked or stranded run card (phase 8 item 23s, AC6): the plan read and its itemised, escaped
 // confirm; the remote branch's own unchecked control and second confirm before `remote: true` is sent; Keep it sends
-// nothing; each step's outcome; a 409 `plan_changed` reads the plan again; off while offline, live or queued; the
-// calls' exact paths, params, query and four-key body.
+// nothing; each step's outcome; a 409 `plan_changed` reads the plan again; off while offline, live or queued, and (with
+// Resume and Reply) while a Discard of the checkout runs; the calls' exact paths, params, query and four-key body.
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiResult, DiscardPlanResponse, DiscardResponse, PausedRunView } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { DiscardAttempt, discardAttempt, discardErrorText, readDiscardPlan, stepText, unsupportedText } from "./DiscardAttempt";
 import type { DiscardCalls, DiscardChoice } from "./DiscardAttempt";
-import { ParkedRunCard } from "./ParkedRunCard";
+import { DISCARD_RUNNING_TEXT, ParkedRunCard } from "./ParkedRunCard";
 
 const ESC = String.fromCharCode(0x1b);
 const RLO = "‮";
@@ -397,6 +397,36 @@ describe("on the Parked run card", () => {
       </ul>,
     );
     expect((screen.getByTestId("discard-attempt-open") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("while a Discard of the checkout runs (blocked: discard_running), Discard attempt, Resume and Reply are off and the card says why in plain words", () => {
+    const onResume = vi.fn(async () => ok({ queue_id: 1 }));
+    const onReply = vi.fn(async () => ok({ queue_id: 2 }));
+    const ended = { last_session: { id: 226, status: "completed", message: "Should I redo it?" } } as const;
+    const wired = calls();
+    // The control: with nothing blocking, the same run offers all three.
+    const { rerender } = render(
+      <ul>
+        <ParkedRunCard run={run(ended)} agent={AGENT} offline={false} onResume={onResume} onReply={onReply} onDiscard={wired} />
+      </ul>,
+    );
+    expect((screen.getByTestId("discard-attempt-open") as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByTestId("parked-run-resume") as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByTestId("parked-run-reply")).toBeTruthy();
+    expect(screen.queryByTestId("parked-run-blocked")).toBeNull();
+    rerender(
+      <ul>
+        <ParkedRunCard run={run({ ...ended, blocked: "discard_running" })} agent={AGENT} offline={false} onResume={onResume} onReply={onReply} onDiscard={wired} />
+      </ul>,
+    );
+    expect((screen.getByTestId("discard-attempt-open") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("parked-run-resume") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByTestId("parked-run-reply")).toBeNull();
+    expect(screen.getByTestId("parked-run-blocked").textContent).toBe(DISCARD_RUNNING_TEXT);
+    fireEvent.click(screen.getByTestId("discard-attempt-open"));
+    fireEvent.click(screen.getByTestId("parked-run-resume"));
+    expect(wired.plan).not.toHaveBeenCalled();
+    expect(onResume).not.toHaveBeenCalled();
   });
 
   it("the card's confirm lives in its foot and its Discard sends through the wired calls", async () => {

@@ -74,15 +74,21 @@ import { MAX_RUN_FILE_BYTES, isRunId, pausedRuns, readRunState, resumeWouldDoubl
 import { MAX_BACKLOG_ITEMS, STUDIO_ITEMS_DIR, isItemName } from "../automate/tickets-to-items.js";
 import { RUN_REPLY_MAX, continuePayloadOf, lastSessionMessage, latestRunSessionOf, runLaunchOf, runReplyPrompt } from "../automate/run-sessions.js";
 import type { RunLaunch } from "../automate/run-sessions.js";
-// While a Discard (23s, `discard-attempt.ts`) clears a checkout, Resume and Reply answer 409 `discard_running`.
+// While a Discard (23s, `discard-attempt.ts`) clears a checkout, Resume and Reply answer 409 `discard_running`, and
+// the list reports every run in it as `blocked: "discard_running"`.
 import { discardRunningIn } from "../automate/discard-guard.js";
 import type { GuiPart } from "./types.js";
 
 /** The newest kernel run events read per agent when looking for a checkout's attribution. */
 const SOURCE_SCAN_LIMIT = 500;
 
-/** Why a listed paused run cannot be resumed now, or `null` when it can. */
-export type ResumeBlock = "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "agent_not_active" | "kill_switch_engaged" | "lock_settling" | null;
+/**
+ * Why a listed paused run cannot be resumed now, or `null` when it can. The list names one block, the first that
+ * holds, in this order (`blockOf`): `discard_running` (a Discard of the run's checkout is running, 23s; every run in
+ * that checkout reads it), `no_kernel_run`, `kill_switch_engaged`, `agent_not_active`, `playbook_not_live`,
+ * `run_live`, `resume_queued`, `continuation_queued`, `lock_settling`.
+ */
+export type ResumeBlock = "discard_running" | "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "agent_not_active" | "kill_switch_engaged" | "lock_settling" | null;
 
 /** One paused run as `GET /automate/paused-runs` serves it. */
 export interface PausedRunView {
@@ -186,8 +192,14 @@ export function runSessionLive(store: Store, agent: string, checkout: string): b
   return cwds.some((cwd) => cwd !== null && resolvedPath(cwd) === want);
 }
 
-/** Why `run_id` in `checkout` can't be resumed now (the launch checks it all again), or `null`. */
+/**
+ * Why `run_id` in `checkout` can't be resumed now (the launch checks it all again), or `null`: the first block that
+ * holds, in `ResumeBlock`'s order. A running Discard comes first, so no other block hides it, as the Resume and Reply
+ * routes test `discardRunningIn` before `view.blocked`. The list's `blocked` is a convenience for the board; each POST
+ * keeps its own check, and no Discard path reads it (`runActivityBlockOf` stays mark-free).
+ */
 function blockOf(store: Store, agentStatus: string, live: boolean, settling: boolean, runId: string, checkout: string, source: Source | undefined): ResumeBlock {
+  if (discardRunningIn(checkout)) return "discard_running";
   if (source === undefined) return "no_kernel_run";
   if (isKillSwitchEngaged(store)) return "kill_switch_engaged";
   if (agentStatus !== "active") return "agent_not_active";

@@ -8,6 +8,8 @@
 //   - AC3: `remote: true` alone deletes the remote branch; a failed push is that step's `failed:` outcome.
 //   - AC4: a live, queued or unreadable run is refused 409 with nothing changed; an unlisted or retired run is 404.
 //   - AC5: the 23r fixture: discard with `remote: true`, then Resume reaches the `automate-run` spawn.
+//   - 23s-2: while a Discard runs, `GET /automate/paused-runs` reports every run in its checkout as `blocked:
+//     "discard_running"` (ahead of every other block), and stops once it ends.
 //   - The owner's conditions (2026-11-28): only the attempt's own branch is ever deleted (the run file's, never
 //     state.md's; never the base, `main`, a checked-out branch, one the run file names a PR for, or one a PR head
 //     on origin points at); the remote delete needs its own confirm; every delete
@@ -1047,5 +1049,53 @@ describe("the 23r fixture (AC5)", () => {
     // Loomwright's files are byte for byte as they were.
     expect(readFileSync(runFile).equals(before.run)).toBe(true);
     expect(readFileSync(join(co, ".supervisor", "state.md")).equals(before.state)).toBe(true);
+  });
+});
+
+describe("GET /automate/paused-runs while a Discard runs (23s-2)", () => {
+  const pausedRun = (): string => strandedRun().replace("## Status: running", "## Status: paused");
+
+  /** The list's `blocked` and `resume_at` per run, in the order it serves them. */
+  async function listed(): Promise<{ checkout: string; run_id: string; blocked: string | null; resume_at: string | null }[]> {
+    const route = resumeRoutes.find((r) => r.method === "GET" && r.path === "/automate/paused-runs");
+    if (route === undefined) throw new Error("no list route");
+    const res = await route.handler({ params: {}, query: {}, body: undefined, store, now: () => NOW } as never);
+    expect(res.status).toBe(200);
+    const body = res.body as { runs: { checkout: string; run_id: string; blocked: string | null; resume_at: string | null }[]; unreadable: unknown[] };
+    expect(body.unreadable).toEqual([]);
+    return body.runs.map(({ checkout, run_id, blocked, resume_at }) => ({ checkout, run_id, blocked, resume_at }));
+  }
+
+  it("every run in the checkout a Discard is clearing reads discard_running, ahead of no_kernel_run; another checkout's runs do not; the next read after it ends no longer does", async () => {
+    // Checkout `co`: two paused runs and (for now) no kernel run, so each reads `no_kernel_run` without the mark.
+    writeRun(pausedRun());
+    writeRun(pausedRun(), OTHER_RUN);
+    // A second checkout of the same crew member, with a run of the same id and a kernel run to attribute it to.
+    const co2 = join(tmp, "other-sandbox");
+    mkdirSync(join(co2, ".supervisor", "automate"), { recursive: true });
+    writeFileSync(join(co2, ".supervisor", "automate", `${RUN_ID}.md`), pausedRun());
+    const settings = agentSettingsPath(store.dataDir, "mason");
+    writeFileSync(settings, JSON.stringify({ ...JSON.parse(readFileSync(settings, "utf8")), workspaces: [co, co2] }));
+    const launch = enqueueEvent(store, {
+      kind: "message",
+      payload: { agent: "mason", [AUTOMATE_RUN_KEY]: { repo: "o/r", backlog: join(co2, ".supervisor", "requirements", "studio", "_BACKLOG.md"), checkout: co2, playbook: 5, playbook_version: 2, task: null, source_session: CALLER.id } },
+    }).id;
+    store.prepare("UPDATE event_queue SET status = 'done' WHERE id = ?").run(launch);
+    const view = (checkout: string, run_id: string, blocked: string | null) => ({ checkout, run_id, blocked, resume_at: null });
+
+    expect(await listed()).toEqual([view(co, OTHER_RUN, "no_kernel_run"), view(co, RUN_ID, "no_kernel_run"), view(co2, RUN_ID, null)]);
+    const mark = beginDiscard(co);
+    expect(mark).not.toBeNull();
+    try {
+      // Every run in `co` (one with no kernel run, which would read `no_kernel_run`), and `co2` unchanged.
+      expect(await listed()).toEqual([view(co, OTHER_RUN, "discard_running"), view(co, RUN_ID, "discard_running"), view(co2, RUN_ID, null)]);
+      // With a kernel run in `co` too: still `discard_running`, never `null`.
+      runSession(226, "completed");
+      expect(await listed()).toEqual([view(co, OTHER_RUN, "discard_running"), view(co, RUN_ID, "discard_running"), view(co2, RUN_ID, null)]);
+    } finally {
+      endDiscard(mark as string);
+    }
+    // The mark released: the next read reports what holds without it.
+    expect(await listed()).toEqual([view(co, OTHER_RUN, null), view(co, RUN_ID, null), view(co2, RUN_ID, null)]);
   });
 });

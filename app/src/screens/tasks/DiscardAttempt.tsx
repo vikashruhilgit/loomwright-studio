@@ -10,7 +10,8 @@
 //   and the result lists each step's outcome (`done`, `skipped`, `failed: <reason>`). A 409 `plan_changed` (the
 //   kernel did nothing) reads the plan again and shows the new one for a fresh confirm.
 // - Mechanism only: the kernel recomputes and re-checks everything on the POST; when to discard is the owner's click.
-//   Off while the kernel is away and while the run is live or a launch of it is queued (the card says so).
+//   Off while the kernel is away, while the run is live or a launch of it is queued, and while a Discard of its
+//   checkout is running (the card says so).
 //
 // Every string from the kernel here (branch names, janitor rows, untracked paths, reasons, step targets) carries
 // run-file, git or janitor text: untrusted data. It passes through `printable` and is a text child only.
@@ -182,7 +183,10 @@ export function stepText(step: DiscardStep): string {
 export interface DiscardAttemptProps {
   readonly run: PausedRunView;
   readonly calls: DiscardCalls;
-  /** The kernel is away, or the run is live or a launch of it is queued: the button is off. */
+  /**
+   * The kernel is away, the run is live or a launch of it is queued, or a Discard of its checkout is running (the
+   * list's `blocked: "discard_running"`; the kernel refuses a second one 409 too): the button is off.
+   */
   readonly off: boolean;
 }
 
