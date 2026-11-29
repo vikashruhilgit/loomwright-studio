@@ -113,15 +113,19 @@ describe("Resume", () => {
     expect(screen.queryByTestId("parked-run-error")).toBeNull();
   });
 
-  const BLOCKS: readonly [PausedRunBlock, string][] = [
-    ["run_live", "A run is going in this workspace"],
-    ["no_kernel_run", "Studio didn't start this run"],
-    ["resume_queued", "Resume queued"],
-    ["playbook_not_live", "Its playbook isn't live"],
-    ["agent_not_active", "Its crew member is off"],
-    ["kill_switch_engaged", "Studio is stopped"],
-    ["lock_settling", "Waiting for the stopped run's lock to clear"],
-  ];
+  // One row per `PausedRunBlock`: the `satisfies` fails `npm run typecheck` when a block has no row.
+  const BLOCK_ROWS = {
+    discard_running: "A discard in this workspace is already running",
+    run_live: "A run is going in this workspace",
+    no_kernel_run: "Studio didn't start this run",
+    resume_queued: "Resume queued",
+    continuation_queued: "Your reply or decision is queued; the run carries on from it next",
+    playbook_not_live: "Its playbook isn't live",
+    agent_not_active: "Its crew member is off",
+    kill_switch_engaged: "Studio is stopped",
+    lock_settling: "Waiting for the stopped run's lock to clear",
+  } satisfies Record<PausedRunBlock, string>;
+  const BLOCKS = Object.entries(BLOCK_ROWS) as [PausedRunBlock, string][];
 
   it("waiting on a stopped holder's run lock (D46), says when Resume opens, in local time", () => {
     const at = new Date(2026, 10, 17, 21, 17, 3);
