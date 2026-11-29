@@ -2,9 +2,11 @@
 // (`../gui/discard-attempt.ts`) holds it from before its plan read until its last step. Its slow steps (janitor, git)
 // run after its transaction commits, and the kernel serves other requests and runs its event loop meanwhile. So every
 // path that could start a session in that checkout reads the mark first: Resume and Reply answer 409
-// `discard_running` (`../gui/paused-runs.ts`), a second Discard is refused, and the `automate-run` launch is deferred
-// (`./launch.ts`: parked `discard_running`, never consumed, woken when the Discard ends), so no scheduled, backlog,
-// review or continuation launch starts a session while the attempt's branch is being deleted, and each runs once after.
+// `discard_running` (`../gui/paused-runs.ts`, whose `GET /automate/paused-runs` also reports every run in that
+// checkout as `blocked: "discard_running"`, so the board turns them off), a second Discard is refused, and the
+// `automate-run` launch is deferred (`./launch.ts`: parked `discard_running`, never consumed, woken when the Discard
+// ends), so no scheduled, backlog, review or continuation launch starts a session while the attempt's branch is being
+// deleted, and each runs once after.
 //
 // A leaf: no import but path resolution, no process (`automate-merge-check.test.ts` scans this folder). In memory
 // only, so a kernel restart ends a discard with it, which is correct: the restart ended the discard's steps too, and a

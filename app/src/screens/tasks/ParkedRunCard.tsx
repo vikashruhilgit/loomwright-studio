@@ -23,7 +23,8 @@
 //   does, so the board hands focus on.
 // - Discard attempt (phase 8 item 23s): `./DiscardAttempt.tsx`, mounted in the foot when the screen wires `onDiscard`.
 //   It reads the kernel's plan, lists exactly what would go, asks a second confirm for the remote branch, and shows
-//   each step's outcome. Off on the same terms as Retire (offline, live or queued).
+//   each step's outcome. Off on the same terms as Retire (offline, live or queued), and while a Discard of the
+//   checkout runs (`blocked: "discard_running"`, which also turns Resume and Reply off).
 //
 // Every string from the run file (the title, the pause reason, the item, the PR URL) and the checkout path is
 // untrusted: it passes through `printable` and is a text child only. The PR URL is shown as text, never an `href`
@@ -106,8 +107,15 @@ export async function replyToRun(api: StudioBridge, run: Pick<PausedRunView, "ag
 
 // ---- the words -----------------------------------------------------------------------------------
 
+/**
+ * The 409 `discard_running` (23s): Resume, Reply and a second Discard are refused while a Discard clears the checkout.
+ * Also the list's `blocked: "discard_running"` (declared before `BLOCK_WORDS`, which reads it at module load).
+ */
+export const DISCARD_RUNNING_TEXT = "A discard in this workspace is already running";
+
 /** Why Resume is off, in the owner's words. */
 const BLOCK_WORDS = table<string>({
+  discard_running: DISCARD_RUNNING_TEXT,
   no_kernel_run: "Studio didn't start this run",
   run_live: "A run is going in this workspace",
   resume_queued: "Resume queued",
@@ -122,9 +130,6 @@ const BLOCK_WORDS = table<string>({
 export function blockText(block: string): string {
   return BLOCK_WORDS[block] ?? printable(block);
 }
-
-/** The 409 `discard_running` (23s): Resume, Reply and a second Discard are refused while a Discard clears the checkout. */
-export const DISCARD_RUNNING_TEXT = "A discard in this workspace is already running";
 
 /** A Resume's or Reply's 409 in plain words: a run block, or the Discard that is clearing the checkout. */
 function refusedText(code: string): string {
@@ -382,7 +387,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
             {retireError}
           </span>
         )}
-        {onDiscard === undefined ? null : <DiscardAttempt run={run} calls={onDiscard} off={retireOff} />}
+        {onDiscard === undefined ? null : <DiscardAttempt run={run} calls={onDiscard} off={retireOff || blocked === "discard_running"} />}
         {!replyable ? null : (
           <form
             className="parked-run-reply ticket-foot-full"
