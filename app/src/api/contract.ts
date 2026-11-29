@@ -2029,8 +2029,8 @@ export interface PausedRunsResponse {
 
 /**
  * `POST /automate/paused-runs/:run_id/resume`: exactly these two keys. Refused with 400 `invalid_run_id` /
- * `invalid_body`, 404 `not_found` (no such paused run for that agent and checkout), or 409 with a `PausedRunBlock` or
- * `discard_running` (the owner's Discard of a run in that checkout is clearing it, 23s).
+ * `invalid_body`, 404 `not_found` (no such paused run for that agent and checkout), or 409 with a `PausedRunBlock`
+ * (`discard_running` among them while the owner's Discard of a run in that checkout is clearing it, 23s).
  */
 export interface PausedRunResumeBody {
   readonly agent: string;
@@ -2040,7 +2040,8 @@ export interface PausedRunResumeBody {
 /**
  * `POST /automate/paused-runs/:run_id/reply`: the owner's answer to the run's last message (1 to 4000 characters after
  * trimming). It continues that run's newest session. Refused with 400 `invalid_run_id` / `invalid_body`, 404
- * `not_found`, 409 a `PausedRunBlock` (bar `lock_settling`), `discard_running` (23s), `no_run_session` or `not_kernel_run`.
+ * `not_found`, or 409 with a `PausedRunBlock` (bar `lock_settling`; `discard_running` among them while a Discard of a run
+ * in that checkout is clearing it, 23s), `no_run_session` or `not_kernel_run`.
  */
 export interface PausedRunReplyBody {
   readonly agent: string;

@@ -131,17 +131,12 @@ export function blockText(block: string): string {
   return BLOCK_WORDS[block] ?? printable(block);
 }
 
-/** A Resume's or Reply's 409 in plain words: a run block, or the Discard that is clearing the checkout. */
-function refusedText(code: string): string {
-  return code === "discard_running" ? DISCARD_RUNNING_TEXT : blockText(code);
-}
-
 /** What a refused or failed Resume says in the card. */
 export function resumeErrorText(result: ApiResult<unknown>): string {
   if (result.ok) return "";
   if ("connection" in result) return "Couldn't reach the kernel; nothing was resumed.";
   const code = String(result.body.error);
-  if (result.status === 409) return `Couldn't resume: ${refusedText(code)}.`;
+  if (result.status === 409) return `Couldn't resume: ${blockText(code)}.`;
   if (result.status === 404) return "Couldn't resume: this run is no longer paused here.";
   const message = typeof result.body.message === "string" ? `: ${printable(result.body.message)}` : "";
   return `The kernel refused (${result.status} ${printable(code)})${message}.`;
@@ -177,7 +172,7 @@ export function replyErrorText(result: ApiResult<unknown>): string {
   if ("connection" in result) return "Couldn't reach the kernel; the reply was not sent.";
   const code = String(result.body.error);
   if (code === "no_run_session") return "Couldn't send: Studio started no session for this run to reply to.";
-  if (result.status === 409) return `Couldn't send: ${refusedText(code)}.`;
+  if (result.status === 409) return `Couldn't send: ${blockText(code)}.`;
   if (result.status === 404) return "Couldn't send: this run is no longer paused here.";
   return `The kernel refused the reply (${result.status} ${printable(code)}).`;
 }

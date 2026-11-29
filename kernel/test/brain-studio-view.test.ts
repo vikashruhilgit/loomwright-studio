@@ -1,8 +1,9 @@
 // wa-d: every prompt says what is in Studio right now (`kernel/src/brain/studio-view.ts`).
 // Reader-level cases seed a real store and call `studioView`; context-level cases call
 // `buildContext`; handler- and playbook-level cases run the event loop with the brain's
-// handler over a stub `EventSessions` (never the SDK, a model or a real process). Two
-// sources are made to fail through `vi.mock` (the approvals reader and the schedule route).
+// handler over a stub `EventSessions` (never the SDK, a model or a real process). Three
+// sources are made to fail through `vi.mock` (the approvals reader, the schedule route, and
+// `GET /budget/usage`, which can answer an agent's limits row whose `sessions_running` is null).
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -30,7 +31,12 @@ import { createPlaybook } from "../src/playbooks/index.js";
 import type { SessionHandle, StartSessionParams } from "../src/sessions/index.js";
 import { Store } from "../src/store/index.js";
 
-const faults = vi.hoisted(() => ({ approvals: undefined as Error | undefined, schedule: undefined as number | undefined }));
+const faults = vi.hoisted(() => ({
+  approvals: undefined as Error | undefined,
+  schedule: undefined as number | undefined,
+  /** An agent whose `GET /budget/usage` limits row answers `sessions_running: null`. */
+  nullRunningFor: undefined as string | undefined,
+}));
 
 vi.mock("../src/approvals/store.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/approvals/store.js")>();
@@ -50,6 +56,27 @@ vi.mock("../src/gui/schedules.js", async (importOriginal) => {
     schedulesRoutes: actual.schedulesRoutes.map((r) => ({
       ...r,
       handler: async (req: ContributedRouteRequest) => (faults.schedule === undefined ? r.handler(req) : { status: faults.schedule, body: { error: "boom" } }),
+    })),
+  };
+});
+
+vi.mock("../src/gui/budget-audit.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/gui/budget-audit.js")>();
+  /** The answer with `agent`'s own limits row carrying a non-number running count. */
+  const withNullRunning = (body: unknown, agent: string): unknown => {
+    if (typeof body !== "object" || body === null || !Array.isArray((body as { limits?: unknown }).limits)) return body;
+    const limits = (body as { limits: Record<string, unknown>[] }).limits.map((l) => (l.scope === "agent" && l.id === agent ? { ...l, sessions_running: null } : l));
+    return { ...body, limits };
+  };
+  return {
+    ...actual,
+    budgetAuditRoutes: actual.budgetAuditRoutes.map((r) => ({
+      ...r,
+      handler: async (req: ContributedRouteRequest) => {
+        const res = await r.handler(req);
+        const agent = faults.nullRunningFor;
+        return agent === undefined || r.path !== "/budget/usage" ? res : { ...res, body: withNullRunning(res.body, agent) };
+      },
     })),
   };
 });
@@ -78,6 +105,7 @@ beforeEach(() => {
   store = new Store({ dataDir });
   faults.approvals = undefined;
   faults.schedule = undefined;
+  faults.nullRunningFor = undefined;
 });
 
 afterEach(() => {
@@ -677,6 +705,17 @@ describe("the Running sessions hint past a full page (wa-h)", () => {
     store.prepare("DROP TABLE cap_state").run();
     const v = await view("mason");
     expect(group(v, "Limits (today)")[0]).toMatch(/^Limits \(today\): unavailable \(/);
+    expect(group(v, "Running sessions").at(-1)).toBe("… the source answered its own limit, so there may be more not shown");
+  });
+
+  it("a full page whose own limits row has a non-number running count keeps the may-be-more line, though every own session is listed (fail-safe)", async () => {
+    member("mason");
+    member("scout");
+    many("scout", MAX_SESSIONS_LIMIT);
+    session("mason", "running", null, "2026-11-28T09:30:00.000Z");
+    // The AC1 setup, but GET /budget/usage answers mason's limits row with `sessions_running: null`.
+    faults.nullRunningFor = "mason";
+    const v = await view("mason");
     expect(group(v, "Running sessions").at(-1)).toBe("… the source answered its own limit, so there may be more not shown");
   });
 

@@ -459,7 +459,7 @@ test("AC3: a destructive confirm ignores Escape, focuses Cancel, and returns foc
 test("AC9: under reduced motion the working dot is static", async () => {
   const dot = page.getByTestId("gallery-statusdot").locator('.status-dot[data-state="working"]').first();
   const animationName = () => dot.evaluate((el) => getComputedStyle(el).animationName);
-  // Non-vacuous: without the preference the dot breathes.
+  // Non-vacuous: without the preference the two-ring working mark animates (its rings slide through each other).
   expect(await animationName()).not.toBe("none");
   await page.emulateMedia({ reducedMotion: "reduce" });
   expect(await animationName()).toBe("none");
