@@ -3,9 +3,7 @@
   body{margin:0;padding:16px;background:var(--ground);font-family:var(--font-sans);color:var(--ink);font-size:13px;line-height:18px}
   .log{max-width:720px;border:1px solid var(--hairline);border-radius:var(--radius-md);background:var(--surface-sunken);overflow:hidden;display:flex;flex-direction:column;height:268px}
   .bar{display:flex;align-items:center;gap:10px;padding:6px 12px;background:var(--surface);border-bottom:1px solid var(--hairline);font-size:12px}
-  .dot{width:8px;height:8px;border-radius:50%;background:var(--working);animation:p var(--duration-pulse) ease-in-out infinite}
-  @keyframes p{50%{opacity:.55;transform:scale(.85)}}
-  @media (prefers-reduced-motion:reduce){.dot{animation:none}}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--working)}
   .bar b{font-weight:600}
   .bar .m{color:var(--ink-tertiary);font-variant-numeric:tabular-nums}
   .bar .sp{margin-left:auto;display:flex;gap:6px}
