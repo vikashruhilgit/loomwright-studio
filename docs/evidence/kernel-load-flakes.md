@@ -198,7 +198,8 @@ Without the setup file, the maintenance processes were in the repositories of `a
 - `loomwright-past-the-rail-probe.test.ts`: its sandbox repositories get its own `probeEnv` (`ENV_KEEP` allow-list). They are made only in the `STUDIO_LIVE=1` describe block.
 - `phase-8-26a-comment-probe.test.ts`: it clones a real GitHub repository with `daemonEnv()`, under `STUDIO_LIVE=1` only.
 - `kernel/test/fixtures/loomwright-run-files/harness.ts` `makeCheckout`: a later `git init` over its hand-written `.git/config` gets no template config. Only `automate-launch.test.ts` commits in such a checkout today, and it sets the line itself. Adding `[maintenance]\n\tauto = false` to that hand-written config would close the gap for any future caller.
-- `docs/architecture/notifications.md` says `kernel/vitest.config.ts` "runs one setup file". It now runs two. That sentence is outside Touches.
+
+**Fixed in this PR after review:** `docs/architecture/notifications.md` said `kernel/vitest.config.ts` "runs one setup file". It now names both, in order.
 
 **No git repository at all** (the match is a word in a string, a stream-JSON `subtype: "init"`, a bash prefix or an argument list): `agents-charter-needs`, `agents-charter-readiness`, `brain-studio-tools`, `budget-admission`, `console-foundation`, `console-output`, `job-needs`, `loomwright-conformance`, `phase-6-exit-live`, `phase-8-exit-live`, `playbooks-dry-run-needs`, `sessions`, `sessions-policy` and `sessions-process-group` (`.test.ts`), plus `session-fakes.ts`, `fixtures/crash-harness.mjs`, `fixtures/loomwright-18.1.2-instructions.json` and `fixtures/loomwright-probe.ts` (the helper of the probes above).
 
