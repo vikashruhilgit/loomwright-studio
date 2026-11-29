@@ -1,6 +1,7 @@
 # The conformance "de-admitting any element" sweep passes under full-suite load
 
-## Status: ready
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/333
 
 **As** the owner of Loomwright Studio,
 **I want** `loomwright-conformance.test.ts`'s de-admission sweep to finish inside its time limit when the whole kernel suite runs under load,
@@ -46,3 +47,9 @@ none
 ## Touches
 kernel/test/loomwright-conformance.test.ts
 docs/evidence/kernel-conformance-sweep-load.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-29T07:26:31Z
+- **Brief:** .supervisor/jobs/done/2026-11-29-conformance-de-admission-sweep-under-load.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/333
