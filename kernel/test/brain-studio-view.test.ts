@@ -20,6 +20,7 @@ import { MAX_RECENT_MISTAKES, MAX_STUDIO_GROUP_ITEMS, MAX_STUDIO_LINE_CHARS, MAX
 import type { StudioSelf } from "../src/brain/studio-view.js";
 import { KERNEL_TOOL_PREFIX, buildToolCatalogue } from "../src/features/catalogue.js";
 import type { ToolCatalogue } from "../src/features/catalogue.js";
+import { MAX_SESSIONS_LIMIT } from "../src/console/output.js";
 import type { ContributedRouteRequest } from "../src/features/contribution.js";
 import { EventLoop } from "../src/loop/loop.js";
 import { NO_REF, appendEvent } from "../src/loop/internal.js";
@@ -628,5 +629,61 @@ describe("the view writes nothing of its own (AC9)", () => {
     const again = footprint();
     await view("mason");
     expect(footprint()).toEqual(again);
+  });
+});
+
+// ---- wa-h: the Running sessions hint past a full page ---------------------------------------
+
+describe("the Running sessions hint past a full page (wa-h)", () => {
+  /** `n` running sessions of `agent`, in one transaction. */
+  const many = (agent: string, n: number): void => {
+    store.transaction(() => {
+      for (let i = 0; i < n; i++) session(agent, "running");
+    });
+  };
+
+  it("a crew member whose own sessions are all listed gets no may-be-more line, though Studio has a full page (AC1)", async () => {
+    member("mason");
+    member("scout");
+    many("scout", MAX_SESSIONS_LIMIT);
+    const own = session("mason", "running", null, "2026-11-28T09:30:00.000Z");
+    const v = await view("mason");
+    expect(group(v, "Running sessions")).toEqual(["Running sessions:", expect.stringMatching(new RegExp(`^- #${own} mason, running, started 2026-11-28 09:30 \\+00:00: `))]);
+  });
+
+  it("a crew member whose own session lies beyond the full page still says more may exist (AC2)", async () => {
+    member("mason");
+    member("scout");
+    session("mason", "running", null, "2026-11-28T09:30:00.000Z");
+    many("scout", MAX_SESSIONS_LIMIT);
+    const lines = group(await view("mason"), "Running sessions");
+    expect(lines.at(-1)).toBe("… the source answered its own limit, so there may be more not shown");
+  });
+
+  it("a full page with no limits row for the agent keeps the may-be-more line (fail-safe)", async () => {
+    member("scout");
+    many("scout", MAX_SESSIONS_LIMIT);
+    session("ghost", "running");
+    const lines = group(await view("ghost"), "Running sessions");
+    expect(lines.at(-1)).toBe("… the source answered its own limit, so there may be more not shown");
+  });
+
+  it("a full page whose own-count read throws keeps the may-be-more line, though every own session is listed (fail-safe)", async () => {
+    member("mason");
+    member("scout");
+    many("scout", MAX_SESSIONS_LIMIT);
+    session("mason", "running", null, "2026-11-28T09:30:00.000Z");
+    // GET /budget/usage reads cap_state; without the table that read throws.
+    store.prepare("DROP TABLE cap_state").run();
+    const v = await view("mason");
+    expect(group(v, "Limits (today)")[0]).toMatch(/^Limits \(today\): unavailable \(/);
+    expect(group(v, "Running sessions").at(-1)).toBe("… the source answered its own limit, so there may be more not shown");
+  });
+
+  it("Wright with a full page lists all of Studio's sessions and keeps the global at-least line (AC3)", async () => {
+    many("wright", MAX_SESSIONS_LIMIT);
+    const lines = group(await view("wright"), "Running sessions");
+    expect(lines).toHaveLength(1 + MAX_STUDIO_GROUP_ITEMS + 1);
+    expect(lines.at(-1)).toBe(`… and at least ${MAX_SESSIONS_LIMIT - MAX_STUDIO_GROUP_ITEMS} more not shown`);
   });
 });

@@ -344,7 +344,7 @@ One labelled line group each, in this order, an empty one saying `none`:
 | Playbooks | each playbook, its status and (for Wright) its owner |
 | Triggers | each trigger, its next fire in local time, or `off` |
 | Scheduled wakeups | the pending wakeups of `GET /schedule` (Wright only: a wakeup names no agent) |
-| Running sessions | running and starting sessions: id, agent, playbook, started, title |
+| Running sessions | running and starting sessions: id, agent, playbook, started, title. Each status is read at most `MAX_SESSIONS_LIMIT` (500) rows, newest first; with a full page Wright's group says the count is a floor, while a crew member's "may be more" hint fires only when its own running and starting sessions may lie beyond the page read, decided from its own `sessions_running` count in `GET /budget/usage` (fewer listed than that count, or the count unreadable) |
 | Approvals waiting | pending approvals: id, requesting agent, action |
 | Limits (today) | each agent's and playbook's `tokens_today / tokens_per_day` and sessions running / at once, `no limit` when unset |
 | Cap windows not allowed | every cap window whose status is not `allowed`, with its reset time |

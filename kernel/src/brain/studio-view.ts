@@ -39,7 +39,10 @@
 // each item line is cut at `MAX_STUDIO_LINE_CHARS`; if the whole section would
 // still pass `MAX_STUDIO_VIEW_CHARS` (heading and wrapper included), groups
 // are cut further from the end, each such cut stated. `buildContext` keeps the
-// section whole.
+// section whole. A source that answered its own limit makes its count a floor;
+// for a crew member's running sessions that hint fires only when its own
+// running and starting sessions may lie beyond the page read (fewer listed
+// than its own count in `GET /budget/usage`); Wright's follows the page.
 //
 // Untrusted input is data (invariant 3): every name, slug, title, trigger
 // text, action and failure detail sits inside one
@@ -348,6 +351,10 @@ async function readGroups(store: Store, s: Scope, self: StudioSelf | undefined, 
     );
   }
 
+  // One read serves the crew member's running-sessions hint, the limit lines and the cap windows.
+  let usage: Promise<Record<string, unknown>> | undefined;
+  const budget = (): Promise<Record<string, unknown>> => (usage ??= routeBody(budgetAuditRoutes, "/budget/usage", { days: "1" }, store, s.now));
+
   groups.push(
     await guarded("Running sessions", "none", max, async () => {
       const read = async (status: string) => arrayOf(await routeBody(sessionOutputRoutes, "/sessions", { status, limit: String(SESSIONS_LIMIT) }, store, s.now), "sessions", "/sessions");
@@ -355,12 +362,25 @@ async function readGroups(store: Store, s: Scope, self: StudioSelf | undefined, 
       const starting = await read("starting");
       const all = [...running, ...starting].filter((x) => s.wright || x.agent === s.agent);
       all.sort((a, b) => Number(b.id) - Number(a.id));
+      const pageFull = running.length >= SESSIONS_LIMIT || starting.length >= SESSIONS_LIMIT;
+      // A crew member's own rows lie beyond the full page only when it has more running and starting
+      // sessions than were listed (rows come newest first): its own count, from `GET /budget/usage`.
+      // Any failure to get that count keeps the hint, so a possibly cut list is never shown as complete.
+      let ownMayBeBeyond = false;
+      if (!s.wright && pageFull) {
+        try {
+          const own = arrayOf(await budget(), "limits", "/budget/usage").find((l) => l.scope === "agent" && l.id === s.agent);
+          ownMayBeBeyond = own === undefined || typeof own.sessions_running !== "number" || all.length < own.sessions_running;
+        } catch {
+          ownMayBeBeyond = true;
+        }
+      }
       return {
         items: all.map((x) => {
           const pb = typeof x.playbook === "number" ? `, playbook ${slugs?.get(x.playbook) ?? `#${x.playbook}`}` : "";
           return line(`- #${str(x.id)} ${str(x.agent, "no agent") || "no agent"}${pb}, ${str(x.status)}, started ${at(x.started)}: ${str(x.title)}`);
         }),
-        atLeast: running.length >= SESSIONS_LIMIT || starting.length >= SESSIONS_LIMIT,
+        atLeast: s.wright ? pageFull : pageFull && ownMayBeBeyond,
       };
     }),
   );
@@ -373,9 +393,6 @@ async function readGroups(store: Store, s: Scope, self: StudioSelf | undefined, 
     })),
   );
 
-  // One read serves both the limit lines and the cap windows.
-  let usage: Promise<Record<string, unknown>> | undefined;
-  const budget = (): Promise<Record<string, unknown>> => (usage ??= routeBody(budgetAuditRoutes, "/budget/usage", { days: "1" }, store, s.now));
   groups.push(
     await guarded("Limits (today)", "none", max, async () => {
       const own = new Set(slugs?.values() ?? []);
