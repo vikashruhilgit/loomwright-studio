@@ -1,6 +1,7 @@
 # The run-confinement "forged worktree entry" and automate-launch "25c" tests pass under full-suite load
 
-## Status: ready
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/331
 
 **As** the owner of Loomwright Studio,
 **I want** the kernel suite's two load-only failures found at their root and fixed,
@@ -46,3 +47,9 @@ kernel/test/run-confinement.test.ts
 kernel/test/automate-launch.test.ts
 kernel/vitest.config.ts
 docs/evidence/kernel-load-flakes.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-29T04:44:01Z
+- **Brief:** .supervisor/jobs/done/2026-11-29-fix-kernel-load-flakes.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/331
