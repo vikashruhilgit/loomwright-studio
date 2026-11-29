@@ -1160,6 +1160,9 @@ describe.skipIf(!notifierGuardInstalled())("the kernel starts the run (AC3, AC4,
     git("init", "-q", "-b", "main");
     git("config", "user.email", "t@t");
     git("config", "user.name", "t");
+    // No detached `git maintenance run --auto` after this test's commits: `ws` already has a hand-written `.git/config`
+    // (`makeCheckout`), so `git init` here re-initialises it and the run-wide template's config never lands.
+    git("config", "maintenance.auto", "false");
     writeFileSync(join(ws, ".gitignore"), ".supervisor/*\n");
     git("add", ".gitignore");
     git("commit", "-qm", "init");
@@ -1205,6 +1208,11 @@ describe.skipIf(!notifierGuardInstalled())("the kernel starts the run (AC3, AC4,
     git("init", "-q", "-b", "main");
     git("config", "user.email", "t@t");
     git("config", "user.name", "t");
+    // As in run-confinement.test.ts: no detached `git maintenance run --auto` after a commit or merge here, whose
+    // worktree-prune deletes a `.git/worktrees/<x>` entry a test is still forging (25c review iteration 2, under load).
+    // Needed here, not only in the run-wide setup: `ws` already has a hand-written `.git/config` (`makeCheckout`), so
+    // `git init` re-initialises it and the template's `maintenance.auto = false` never lands.
+    git("config", "maintenance.auto", "false");
     writeFileSync(join(ws, ".gitignore"), ".supervisor/*\n");
     for (const f of ["greeting.sh", "cheer.sh", "drum.sh"]) writeFileSync(join(ws, f), "#!/bin/bash\necho hi\n");
     git("add", ".gitignore", "greeting.sh", "cheer.sh", "drum.sh");

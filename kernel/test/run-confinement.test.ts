@@ -358,6 +358,9 @@ beforeEach(() => {
   git(co, "init", "-q", "-b", "main");
   git(co, "config", "user.email", "t@t");
   git(co, "config", "user.name", "t");
+  // Every `git commit` here would start a detached `git maintenance run --auto`, whose worktree-prune task deletes
+  // a `.git/worktrees/<x>` entry a test is still forging (ENOENT on its HEAD write, under load). No background git.
+  git(co, "config", "maintenance.auto", "false");
   writeFileSync(join(co, "a.txt"), "a\n");
   git(co, "add", "a.txt");
   git(co, "commit", "-qm", "init");
