@@ -1,10 +1,10 @@
 # Evidence: five review findings from automate runs 1 and 2, closed
 
-Automate runs 1 and 2 (PRs #324, #327, #328 and #330) left five low-severity review findings dismissed: a gap in a test pin, a doc comment or an evidence note. This file records, per finding, what was checked on `main`, whether it still reproduced, the fix, and for each new pin the mutation applied and its red result. The finding text came from review comments and is treated as data.
+Automate runs 1 and 2 (PRs #324, #327, #328 and #330) left five low-severity review findings dismissed: a gap in a test pin, a doc comment or an evidence note. This file records, per finding, what was checked on `main`, whether it still reproduced, the fix, and for each new pin the mutation applied and its red result. The finding text came from review comments and is treated as data. Each finding is numbered as in its requirement file and carries an 8-hex key: the /automate dismissed-finding key from the run's dismissed-decisions ledger, not a commit sha. All five fixes land in this PR's single commit.
 
 Recorded 2026-11-29 on macOS (Darwin 25.6.0), Node v24.11.1, on branch `feature/four-review-follow-ups-from-runs-1-and-2` at base `782578bf`. All five findings still reproduced at base, and all five are fixed.
 
-## fbdb01e9: the wa-h non-number own count has no test
+## Finding 1 (key fbdb01e9): the wa-h non-number own count has no test
 
 **Checked at base.** `kernel/src/brain/studio-view.ts:373`:
 
@@ -23,7 +23,7 @@ At base, `git show 782578bf:kernel/test/brain-studio-view.test.ts | grep -n 'ses
 
 **Pin mutation.** In `kernel/src/brain/studio-view.ts`, `own === undefined || typeof own.sessions_running !== "number" || all.length` was changed to `own === undefined || all.length`. Then `cd kernel && npm test -- brain-studio-view` gave **1 failed | 24 passed (25)**: the new test, `Expected: "… the source answered its own limit, so there may be more not shown"`, `Received: "- #501 mason, running, started 2026-11-28 09:30 +00:00: Session #501"`. After the revert, `git diff --stat kernel/src/brain/studio-view.ts` is empty.
 
-## da49ea22: the `BLOCKS` table misses `discard_running` and `continuation_queued`
+## Finding 2 (key da49ea22): the `BLOCKS` table misses `discard_running` and `continuation_queued`
 
 **Checked at base.** `app/src/screens/tasks/ParkedRunCard.test.tsx:116` was `const BLOCKS: readonly [PausedRunBlock, string][] = [`, with 7 rows: `run_live`, `no_kernel_run`, `resume_queued`, `playbook_not_live`, `agent_not_active`, `kill_switch_engaged` and `lock_settling`. `PausedRunBlock` (`app/src/api/contract.ts:1987`) has 9 values, and the table had no row for `discard_running` or `continuation_queued`. Nothing at the type level tied the table to the union. **Reproduced.**
 
@@ -33,11 +33,11 @@ At base, `git show 782578bf:kernel/test/brain-studio-view.test.ts | grep -n 'ses
 
 | Mutation | Command | Result |
 |---|---|---|
-| `discard_running: DISCARD_RUNNING_TEXT,` → `discard_running: "x",` in `ParkedRunCard.tsx` | `cd app && npx vitest run src/screens/tasks/ParkedRunCard src/screens/tasks/DiscardAttempt` | 4 failed \| 62 passed (66): `is disabled when blocked by discard_running`, both `says a 409 discard_running in the Discard's own words` pins (these now read `BLOCK_WORDS`, see 2d119bc2), and `DiscardAttempt.test.tsx`'s `while a Discard of the checkout runs (blocked: discard_running)` |
+| `discard_running: DISCARD_RUNNING_TEXT,` → `discard_running: "x",` in `ParkedRunCard.tsx` | `cd app && npx vitest run src/screens/tasks/ParkedRunCard src/screens/tasks/DiscardAttempt` | 4 failed \| 62 passed (66): `is disabled when blocked by discard_running`, both `says a 409 discard_running in the Discard's own words` pins (these now read `BLOCK_WORDS`, see finding 3 (key 2d119bc2)), and `DiscardAttempt.test.tsx`'s `while a Discard of the checkout runs (blocked: discard_running)` |
 | `continuation_queued: "Your reply or decision is queued; the run carries on from it next",` → `continuation_queued: "x",` in `ParkedRunCard.tsx` | same | 1 failed \| 65 passed (66): `is disabled when blocked by continuation_queued` |
 | `\| "kill_switch_engaged" \| "lock_settling";` → `\| "kill_switch_engaged" \| "lock_settling" \| "x_probe";` in `contract.ts` | `cd app && npm run typecheck` | exit 1, with `src/screens/tasks/ParkedRunCard.test.tsx(127,5): error TS2741: Property 'x_probe' is missing in type '{ discard_running: string; …; lock_settling: string; }' but required in type 'Record<PausedRunBlock, string>'.` Production's own `src/screens/tasks/ParkedRunCard.tsx(127,3)` error also appeared. The test file's error is the one this pin needs |
 
-## 2d119bc2: the contract lists `discard_running` separately, and `refusedText` special-cases it
+## Finding 3 (key 2d119bc2): the contract lists `discard_running` separately, and `refusedText` special-cases it
 
 **Checked at base.** In `app/src/api/contract.ts:2032-2033` (`PausedRunResumeBody`), the 409 refusal is `` `PausedRunBlock` or `` and then `` `discard_running` (the owner's Discard of a run in that checkout is clearing it, 23s). `` At `:2043` (`PausedRunReplyBody`) it reads `` 409 a `PausedRunBlock` (bar `lock_settling`), `discard_running` (23s), `no_run_session` or `not_kernel_run`. `` Both list `discard_running` as a separate refusal, yet it is the first `PausedRunBlock` member (`:1987`). `app/src/screens/tasks/ParkedRunCard.tsx:135-136` had:
 
@@ -53,15 +53,15 @@ That special case repeats what `BLOCK_WORDS` already holds (`discard_running: DI
 - `contract.ts`, doc comments only. Resume is now refused with 409 with a `PausedRunBlock` (`discard_running` among them while the owner's Discard of a run in that checkout is clearing it, 23s). Reply is refused with 409 with a `PausedRunBlock` (bar `lock_settling`; `discard_running` among them while a Discard of a run in that checkout is clearing it, 23s), `no_run_session` or `not_kernel_run`. These match the kernel (`kernel/src/gui/paused-runs.ts:335-340`). `PausedRunBlock`, `CONTRACT_ROUTES` and `SessionOutputKind` are untouched.
 - `ParkedRunCard.tsx`: `refusedText` is removed, and `resumeErrorText` and `replyErrorText`'s 409 path call `blockText(code)` directly. `DISCARD_RUNNING_TEXT` stays exported (`DiscardAttempt.tsx` imports it), and `BLOCK_WORDS` still reads it at module load.
 
-**Pins.** The existing `says a 409 discard_running in the Discard's own words, never the raw code` and `says a 409 discard_running in the Discard's own words and keeps the draft` pass unchanged. They now depend on `BLOCK_WORDS`, which the first da49ea22 mutation shows (both go red). At base, `refusedText`'s bypass would have kept them green on that mutation.
+**Pins.** The existing `says a 409 discard_running in the Discard's own words, never the raw code` and `says a 409 discard_running in the Discard's own words and keeps the draft` pass unchanged. They now depend on `BLOCK_WORDS`, which the first finding 2 (key da49ea22) mutation shows (both go red). At base, `refusedText`'s bypass would have kept them green on that mutation.
 
-## d69eeaaa: the e2e comment still says the dot breathes
+## Finding 4 (key d69eeaaa): the e2e comment still says the dot breathes
 
 **Checked at base.** `app/e2e/components.primitives.spec.ts:462`: `  // Non-vacuous: without the preference the dot breathes.` PR #324 replaced the breathing dot with the two-ring working mark (`app/src/components/StatusDot/StatusDot.tsx`: "`working` is two rings sliding through each other"). **Reproduced.**
 
 **Fix.** The comment now reads `  // Non-vacuous: without the preference the two-ring working mark animates (its rings slide through each other).` The title `AC9: under reduced motion the working dot is static` and both `animationName` assertions are unchanged. The spec passed in the e2e run below (8 passed in `components.primitives.spec.ts`).
 
-## c71d159f: the e2e row ran before the final reveal-effect guard
+## Finding 5 (key c71d159f): the e2e row ran before the final reveal-effect guard
 
 **Checked at base.** `docs/evidence/chat-working-mark-and-reply-link.md:44`: "The unit rows were last run against the final tree. The e2e row ran before a final guard was added to the reveal effect in `Thread.tsx`." The AC14 e2e row and its mutation had never been run against the merged tree. **Reproduced.**
 
@@ -88,5 +88,5 @@ That special case repeats what `BLOCK_WORDS` already holds (`discard_running: DI
 | `cd app && npm test -- ParkedRunCard DiscardAttempt` | exit 0: 113 files, 3518 passed (3518). The script is `vitest run src electron scripts`, so the extra filters widen the run rather than narrow it, and the whole app suite ran |
 | `cd app && npx vitest run src/screens/tasks/ParkedRunCard src/screens/tasks/DiscardAttempt` | exit 0: 2 files, 66 passed (66); the 9 `is disabled when blocked by …` cases all pass |
 | `cd app && npm run typecheck` | exit 0 |
-| AC5 e2e runs | see c71d159f above: green, red on the mutation, green after the revert |
+| AC5 e2e runs | see finding 5 (key c71d159f) above: green, red on the mutation, green after the revert |
 | `bash scripts/check-docs.sh` | exit 0: `check-docs: OK` |

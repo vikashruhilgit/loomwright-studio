@@ -41,7 +41,7 @@ The AC14 test in `app/e2e/chat-charter-card.spec.ts` checks the following:
 
 ## Pin mutations
 
-Each mutation was applied, the pinning file was run and failed, and the change was reverted. The unit rows stand as last run against the PR's final tree, after its review iteration 2 (Validation 1's re-run notes). The e2e row and its AC14 mutation were re-run on 2026-11-29 at base `782578bf` plus the follow-up branch `feature/four-review-follow-ups-from-runs-1-and-2`, which touches neither `Thread.tsx` nor `CharterAsk.tsx`: rebuilt, 4 passed; with the mutation, rebuilt, 1 failed with the result below; reverted, rebuilt, passed again ([record](four-review-follow-ups-runs-1-and-2.md#c71d159f-the-e2e-row-ran-before-the-final-reveal-effect-guard)).
+Each mutation was applied, the pinning file was run and failed, and the change was reverted. The unit rows stand as last run against the PR's final tree, after its review iteration 2 (Validation 1's re-run notes). The e2e row and its AC14 mutation were re-run on 2026-11-29 at base `782578bf` plus the follow-up branch `feature/four-review-follow-ups-from-runs-1-and-2`, which touches neither `Thread.tsx` nor `CharterAsk.tsx`: rebuilt, 4 passed; with the mutation, rebuilt, 1 failed with the result below; reverted, rebuilt, passed again ([record](four-review-follow-ups-runs-1-and-2.md#finding-5-key-c71d159f-the-e2e-row-ran-before-the-final-reveal-effect-guard)).
 
 | Pin | Mutation | Result |
 |---|---|---|
