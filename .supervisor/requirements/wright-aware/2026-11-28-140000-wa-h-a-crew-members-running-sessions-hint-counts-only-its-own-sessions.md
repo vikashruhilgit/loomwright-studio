@@ -1,6 +1,7 @@
 # wa-h — A crew member's "Running sessions" hint counts only its own sessions
 
-## Status: ready
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/327
 
 **As** the owner of Loomwright Studio,
 **I want** a crew member's "Studio right now" section to say its running-sessions list may be cut off only when its own list really may be,
@@ -50,3 +51,9 @@ none
 kernel/src/brain/studio-view.ts
 kernel/test/brain-studio-view.test.ts
 docs/architecture/brain.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-29T00:13:07Z
+- **Brief:** .supervisor/jobs/done/2026-11-29-wa-h-crew-running-sessions-hint.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/327
