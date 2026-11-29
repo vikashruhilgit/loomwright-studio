@@ -255,8 +255,17 @@ function admittedPolicy(kind: RunSessionKind, root: string, policy: ToolPolicy =
   return { ...policy, admittedScriptPaths: admitted.paths };
 }
 
-/** How `policy` decides `entry`; an `unparsed` entry is always denied `unparsed`. */
-function decide(entry: RawEntry, policy: ToolPolicy, root: string, scripts: ReadonlySet<string>): { decision: "allow" | "deny"; reason: string } {
+/**
+ * How `policy` decides `entry`; an `unparsed` entry is always denied `unparsed`. `command` gives a Bash entry's
+ * command (by default `bashCommandFor`; `conformanceFailures` passes its memo's copy of the same value).
+ */
+function decide(
+  entry: RawEntry,
+  policy: ToolPolicy,
+  root: string,
+  scripts: ReadonlySet<string>,
+  command: (text: string) => string = (text) => bashCommandFor(text, root, scripts),
+): { decision: "allow" | "deny"; reason: string } {
   switch (entry.type) {
     case "tool": {
       const name = TOOL_ALIASES[entry.text] ?? entry.text;
@@ -269,7 +278,7 @@ function decide(entry: RawEntry, policy: ToolPolicy, root: string, scripts: Read
     case "unparsed":
       return { decision: "deny", reason: "unparsed" };
     default:
-      return decideToolUse(policy, "Bash", { command: bashCommandFor(entry.text, root, scripts) });
+      return decideToolUse(policy, "Bash", { command: command(entry.text) });
   }
 }
 
@@ -456,12 +465,37 @@ function literalCommand(part: string, scripts: ReadonlySet<string>): string | un
 /**
  * Options for `conformanceFailures`: `policies` replaces a kind's run policy (a test de-admitting one script, prefix
  * or tool); `allowed.n` counts the admitted decisions, entries and parts alike; `onAllowed` is called with each
- * admitted entry or part (`label` names the composed entry a part came from, as a failure line does).
+ * admitted entry or part (`label` names the composed entry a part came from, as a failure line does); `memo` keeps
+ * the policy-independent work across calls (`conformanceMemo`; absent: a fresh memo for this call alone).
  */
 interface ConformanceOptions {
   readonly policies?: Partial<Record<RunSessionKind, ToolPolicy>>;
   readonly allowed?: { n: number };
   readonly onAllowed?: (entry: RawEntry, kind: RunSessionKind, label: string) => void;
+  readonly memo?: ConformanceMemo;
+}
+
+/**
+ * The part of a conformance check that reads no policy, kept for one `root`, `scripts` and `rows`: each Bash entry's
+ * command (`commands`, by text: `bashCommandFor`), each metacharacter-denied entry's literal parts (`parts`, by entry:
+ * `shellParts` of the filled text, each as `literalCommand` writes it, deduplicated, typed by `calledScript`), and the
+ * rows an (entry, kind, deny reason) matches (`hits`, by entry, then kind and reason: `rowMatches`). Each value is
+ * what `conformanceFailures` computed inline before (pure functions of those inputs alone), so a memo shared by
+ * calls that differ only in their policies (the de-admission sweep) computes it once per entry, not once per call.
+ * Every decision (`decide`, `decideToolUse` against the call's policy) and `admittedPolicy` stay per call: a memo
+ * holds no decision.
+ */
+interface ConformanceMemo {
+  readonly root: string;
+  readonly scripts: ReadonlySet<string>;
+  readonly rows: readonly RunExclusion[];
+  readonly commands: Map<string, string>;
+  readonly parts: WeakMap<RawEntry, readonly RawEntry[]>;
+  readonly hits: WeakMap<RawEntry, Map<string, readonly RunExclusion[]>>;
+}
+
+function conformanceMemo(root: string, scripts: ReadonlySet<string>, rows: readonly RunExclusion[]): ConformanceMemo {
+  return { root, scripts, rows, commands: new Map(), parts: new WeakMap(), hits: new WeakMap() };
 }
 
 function conformanceFailures(
@@ -474,8 +508,49 @@ function conformanceFailures(
 ): string[] {
   const failures: string[] = [];
   const policies = new Map<RunSessionKind, ToolPolicy>();
+  const memo = opts.memo ?? conformanceMemo(root, scripts, rows);
+  if (memo.root !== root || memo.scripts !== scripts || memo.rows !== rows) throw new Error("conformanceFailures: the memo was made for another root, script set or row set");
+  const command = (text: string): string => {
+    let c = memo.commands.get(text);
+    if (c === undefined) memo.commands.set(text, (c = bashCommandFor(text, root, scripts)));
+    return c;
+  };
+  const partsOf = (e: RawEntry): readonly RawEntry[] => {
+    let ps = memo.parts.get(e);
+    if (ps !== undefined) return ps;
+    const seen = new Set<string>();
+    const out: RawEntry[] = [];
+    for (const part of shellParts(fillPlaceholders(e.text))) {
+      const text = literalCommand(part, scripts);
+      if (text === undefined || seen.has(text)) continue;
+      seen.add(text);
+      out.push({ ...e, type: calledScript({ ...e, text }, scripts) === undefined ? "command" : "script", text });
+    }
+    memo.parts.set(e, (ps = out));
+    return ps;
+  };
+  const hitsOf = (e: RawEntry, kind: RunSessionKind, reason: string): readonly RunExclusion[] => {
+    let byKey = memo.hits.get(e);
+    if (byKey === undefined) memo.hits.set(e, (byKey = new Map()));
+    const key = `${kind}\0${reason}`;
+    let hits = byKey.get(key);
+    if (hits === undefined) byKey.set(key, (hits = rows.filter((r) => rowMatches(r, e, kind, reason, scripts))));
+    return hits;
+  };
+  // This call's decisions, by kind, then entry type and text (all `decide` reads of an entry besides the policy;
+  // `decideToolUse` is pure): an entry whose type and text an earlier entry of this call had is decided once under
+  // this call's policy. Never kept in the memo, so no decision outlives the policy it was made under.
+  const decisions = new Map<RunSessionKind, Map<string, ReturnType<typeof decide>>>();
+  const decideOnce = (e: RawEntry, kind: RunSessionKind, policy: ToolPolicy): ReturnType<typeof decide> => {
+    let byText = decisions.get(kind);
+    if (byText === undefined) decisions.set(kind, (byText = new Map()));
+    const key = `${e.type}\0${e.text}`;
+    let d = byText.get(key);
+    if (d === undefined) byText.set(key, (d = decide(e, policy, root, scripts, command)));
+    return d;
+  };
   const check = (e: RawEntry, kind: RunSessionKind, reason: string, label: string): void => {
-    const hits = rows.filter((r) => rowMatches(r, e, kind, reason, scripts));
+    const hits = hitsOf(e, kind, reason);
     for (const h of hits) used?.add(h.id);
     if (hits.length === 1) return;
     const what = `${kind}: ${label}\`${e.text.replace(/\n/g, "\\n")}\` (${e.type}) denied ${reason} at ${e.file}:${e.line}`;
@@ -485,7 +560,7 @@ function conformanceFailures(
     for (const kind of e.kinds) {
       const policy = policies.get(kind) ?? admittedPolicy(kind, root, opts.policies?.[kind]);
       policies.set(kind, policy);
-      const d = decide(e, policy, root, scripts);
+      const d = decideOnce(e, kind, policy);
       if (d.decision === "allow") {
         if (opts.allowed !== undefined) opts.allowed.n += 1;
         opts.onAllowed?.(e, kind, "");
@@ -493,14 +568,9 @@ function conformanceFailures(
       }
       check(e, kind, d.reason, "");
       if (d.reason !== "bash_shell_metacharacter" || (e.type !== "command" && e.type !== "script")) continue;
-      const seen = new Set<string>();
-      for (const part of shellParts(fillPlaceholders(e.text))) {
-        const text = literalCommand(part, scripts);
-        if (text === undefined || seen.has(text)) continue;
-        seen.add(text);
-        const p: RawEntry = { ...e, type: calledScript({ ...e, text }, scripts) === undefined ? "command" : "script", text };
-        const pd = decide(p, policy, root, scripts);
-        const label = `part of \`${e.text.replace(/\n/g, "\\n")}\`: `;
+      const label = `part of \`${e.text.replace(/\n/g, "\\n")}\`: `;
+      for (const p of partsOf(e)) {
+        const pd = decideOnce(p, kind, policy);
         if (pd.decision === "allow" && opts.allowed !== undefined) opts.allowed.n += 1;
         if (pd.decision === "allow") opts.onAllowed?.(p, kind, label);
         if (pd.decision === "deny") check(p, kind, pd.reason, label);
@@ -857,6 +927,10 @@ describe("no row hides a de-admitted script, prefix or tool (review iteration 3)
   it("de-admitting any element a kind's entries rely on fails the conformance check", () => {
     const scripts = new Set(src.scripts);
     const hidden: string[] = [];
+    // One memo for the whole sweep: its 304 de-admission calls differ only in their policies, so each entry's command,
+    // literal parts and matching rows are computed once, and every call still makes its own decisions under its own
+    // policy (docs/evidence/kernel-conformance-sweep-load.md).
+    const memo = conformanceMemo(root, scripts, RUN_EXCLUSIONS);
     for (const kind of KINDS) {
       const entries = src.entries.filter((e) => e.kinds.includes(kind)).map((e) => ({ ...e, kinds: [kind] }));
       const base = { n: 0 };
@@ -864,12 +938,39 @@ describe("no row hides a de-admitted script, prefix or tool (review iteration 3)
       for (const field of FIELDS) {
         for (const name of POLICIES[kind][field] ?? []) {
           const allowed = { n: 0 };
-          const failures = conformanceFailures(entries, root, scripts, RUN_EXCLUSIONS, undefined, { policies: { [kind]: withoutElement(kind, field, name) }, allowed });
+          const failures = conformanceFailures(entries, root, scripts, RUN_EXCLUSIONS, undefined, { policies: { [kind]: withoutElement(kind, field, name) }, allowed, memo });
           if (allowed.n < base.n && failures.length === 0) hidden.push(`${kind}: without ${field} \`${name}\`, ${base.n - allowed.n} admitted decision(s) become denials every one of which a row absorbs`);
         }
       }
     }
     expect(hidden).toEqual([]);
+  });
+
+  it("a shared memo gives every call a fresh call's results, across a de-admission, and is refused for other inputs", () => {
+    const scripts = new Set(src.scripts);
+    const entries = src.entries.filter((e) => e.kinds.includes("backlog"));
+    const memo = conformanceMemo(root, scripts, RUN_EXCLUSIONS);
+    const run = (opts: ConformanceOptions) => {
+      const used = new Set<string>();
+      const allowed = { n: 0 };
+      const admitted: string[] = [];
+      const failures = conformanceFailures(entries, root, scripts, RUN_EXCLUSIONS, used, { ...opts, allowed, onAllowed: (e, k, l) => admitted.push(`${k} ${l}${e.type} ${e.text}`) });
+      return { failures, used: [...used].sort(), n: allowed.n, admitted };
+    };
+    const without = { backlog: withoutElement("backlog", "allowedBashPrefixes", "gh pr"), resume: withoutElement("resume", "loomwrightScripts", "automate-helpers.sh") };
+    const fresh = run({});
+    expect(run({ memo })).toEqual(fresh);
+    const denied = run({ memo, policies: without });
+    expect(denied).toEqual(run({ policies: without }));
+    expect(denied.n).toBeLessThan(fresh.n);
+    expect(run({ memo })).toEqual(fresh);
+    for (const other of [
+      () => conformanceFailures(entries, root, new Set(src.scripts), RUN_EXCLUSIONS, undefined, { memo }),
+      () => conformanceFailures(entries, join(root, "scripts"), scripts, RUN_EXCLUSIONS, undefined, { memo }),
+      () => conformanceFailures(entries, root, scripts, [...RUN_EXCLUSIONS], undefined, { memo }),
+    ]) {
+      expect(other).toThrow("conformanceFailures: the memo was made for another root, script set or row set");
+    }
   });
 });
 
