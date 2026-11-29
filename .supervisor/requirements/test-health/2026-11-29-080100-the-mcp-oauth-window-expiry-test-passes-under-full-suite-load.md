@@ -1,6 +1,7 @@
 # The integrations-mcp-oauth "window expires" test passes under full-suite load
 
-## Status: ready
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/334
 
 **As** the owner of Loomwright Studio,
 **I want** the MCP OAuth window-expiry test to pass whatever the machine's load,
@@ -44,3 +45,16 @@ none
 ## Touches
 kernel/test/integrations-mcp-oauth.test.ts
 docs/evidence/kernel-mcp-oauth-window-load.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done_with_escalation
+- **Completed:** 2026-11-29T08:44:11Z
+- **Brief:** .supervisor/jobs/done/2026-11-29-mcp-oauth-window-expiry-test-under-load.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/334
+- **Owed:** watch for recurrence: the window-expiry test was not reproduced in 20 loaded full suites at 969cfd5a and was not fixed (AC1 no-reproduction branch); if it fails again, refile with that output and docs/evidence/kernel-mcp-oauth-window-load.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-29T08:44:11Z
+- **Brief:** .supervisor/jobs/done/2026-11-29-mcp-oauth-window-expiry-test-under-load.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/334
