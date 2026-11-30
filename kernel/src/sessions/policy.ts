@@ -33,6 +33,8 @@ export type ToolDecisionReason =
   | "approval_decision_blocked"
   /** `studio away …` (any form, bare or by path): an agent session reading or changing the owner's away setting. Denied whatever the policy, never an approval (D51). */
   | "away_setting_blocked"
+  /** `studio unpause` or `studio resume` (bare or by path): an agent session releasing the owner's pause. Denied whatever the policy, never an approval (D51). */
+  | "pause_release_blocked"
   /** A Bash command longer than `MAX_RAIL_COMMAND_LENGTH`, or naming more path text than `MAX_RAIL_PATH_TEXT`: the rail does not read it, so it is denied. */
   | "bash_command_too_large"
   /**
@@ -623,6 +625,7 @@ export type RailDenyReason =
   | "merge_blocked"
   | "approval_decision_blocked"
   | "away_setting_blocked"
+  | "pause_release_blocked"
   | "bash_shell_metacharacter"
   | "bash_command_too_large";
 
@@ -1041,7 +1044,10 @@ const API_MERGE_MUTATION = /mergePullRequest|enablePullRequestAutoMerge|enqueueP
  * 2c. `away_setting_blocked` (D51): the `studio` CLI's away verb, any form
  *    (`namesAwaySetting`: `studio away`, `studio away set …`, `… off`,
  *    `… keep`, bare or by path).
- * 3. `outward`: git with any later word `push` (or another word in
+ * 2d. `pause_release_blocked` (D51): the `studio` CLI releasing a pause
+ *    (`releasesPause`: `studio unpause`, `studio resume`, bare or by path).
+ *    `studio pause` only engages one and is left as it is.
+ * 3.`outward`: git with any later word `push` (or another word in
  *    `GIT_OUTWARD`, or `submit` after `p4`), or defining an alias or
  *    autocorrect (`GIT_ALIAS_CONFIG`, `--config-env`);
  *    `gh pr create|new|comment|review|edit|close`;
@@ -1108,6 +1114,7 @@ export function classifyToolCall(toolName: string, toolInput: unknown, ctx: Rail
     if (forms[0] === "merge") return { kind: "deny", reason: "merge_blocked" };
     if (decidesApproval(words)) return { kind: "deny", reason: "approval_decision_blocked" };
     if (namesAwaySetting(words)) return { kind: "deny", reason: "away_setting_blocked" };
+    if (releasesPause(words)) return { kind: "deny", reason: "pause_release_blocked" };
     // An admitted Loomwright script (item 23a): its own path word is not an outward target. Only `bash <path>`
     // with `<path>` exactly an admitted path, as `shellWords` reads it; every other word is still read.
     // 23f: a read-only program's literal path under the session's own install is not an outward target either.
@@ -1581,6 +1588,20 @@ function namesAwaySetting(words: readonly string[]): boolean {
   const [program, sub] = words.flatMap(braceExpand).filter((w) => w !== "");
   if (program === undefined || sub === undefined || !wordCouldBe(basename(program), "studio")) return false;
   return wordCouldBe(sub, "away");
+}
+
+/**
+ * Whether a Bash command's words are the `studio` CLI releasing a pause (D51):
+ * its program word is `studio` (read exactly as `decidesApproval` reads it)
+ * and the next non-empty word could be `unpause` (`POST /unpause`) or `resume`
+ * (`POST /resume`, which also releases the kill switch). Only the owner
+ * releases a pause, whatever a session's Bash prefixes; `studio pause` only
+ * engages one and is left as it is. Add-only: it denies, never allows. Pure.
+ */
+function releasesPause(words: readonly string[]): boolean {
+  const [program, sub] = words.flatMap(braceExpand).filter((w) => w !== "");
+  if (program === undefined || sub === undefined || !wordCouldBe(basename(program), "studio")) return false;
+  return wordCouldBe(sub, "unpause") || wordCouldBe(sub, "resume");
 }
 
 // ---- Command forms ----

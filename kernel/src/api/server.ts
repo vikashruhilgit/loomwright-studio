@@ -200,7 +200,7 @@ export interface StatusBody {
   readonly pause_origin?: PauseOrigin;
   /** The owner's away setting with its live state (D51, `awayState`). Present only while the setting is on. */
   readonly away?: AwayState;
-  readonly auth:readonly { readonly id: string; readonly account: string | null; readonly health: AuthHealth }[];
+  readonly auth: readonly { readonly id: string; readonly account: string | null; readonly health: AuthHealth }[];
   readonly sessions: readonly {
     readonly id: number;
     readonly agent: string | null;
@@ -489,7 +489,7 @@ export function readStatus(
     // Each only when there is something to say: the whole-body pins of an unpaused kernel with the setting off hold.
     ...(origin === null ? {} : { pause_origin: origin }),
     ...(away === undefined ? {} : { away }),
-    auth:authProviders.map((p) => ({ id: p.id, account: safeAccount(p), health: healthOf(p, at) })),
+    auth: authProviders.map((p) => ({ id: p.id, account: safeAccount(p), health: healthOf(p, at) })),
     sessions: store
       .prepare<[], StatusBody["sessions"][number]>(
         "SELECT id, agent, model, pgid, started_at, status, cwd FROM sessions WHERE status IN ('starting', 'running') ORDER BY id",

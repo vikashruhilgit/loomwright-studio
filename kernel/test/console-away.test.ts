@@ -304,6 +304,31 @@ describe("AC3: no agent session reads or changes the setting", () => {
     }
   });
 
+  it("studio unpause and studio resume, bare or by path, are allowed by a studio prefix and denied pause_release_blocked by the rail; studio pause is not", () => {
+    expect(decideToolUse(studio, "Bash", { command: "studio unpause" })).toEqual({ decision: "allow", reason: "bash_prefix_allowed" });
+    for (const command of [
+      "studio unpause",
+      "studio resume",
+      "/usr/local/bin/studio unpause",
+      "/opt/bin/studio resume",
+      "./studio resume",
+      "studio {unpause,x}",
+      "studio {resume,x}",
+      "studio 'unpause'",
+      'studio "resume"',
+      "stu''dio unpause",
+      "studio unp?use",
+      "studio res*",
+      "STUDIO Resume",
+      "studio '' unpause",
+    ]) {
+      expect(classifyToolCall("Bash", { command }, rail), command).toEqual({ kind: "deny", reason: "pause_release_blocked" });
+    }
+    for (const command of ["studio pause", "studio status", "studio approvals", "echo studio unpause", "studios resume", "{studio,x} unpause", "studio ask resume"]) {
+      expect(classifyToolCall("Bash", { command }, rail), command).toEqual({ kind: "ordinary" });
+    }
+  });
+
   it("a Bash command or file tool naming config/away*.json is denied protected_kernel_path", () => {
     expect(PROTECTED_DATA_DIRS).toEqual(["config", "app"]);
     for (const command of ["cat /data/config/away.json", "cat /data/config/away-seen.json", "rm /data/config/away*.json", "echo {} > /data/config/away.json", "studio away set 1 1 /data/config/away.json"]) {
@@ -327,6 +352,8 @@ describe("AC3: no agent session reads or changes the setting", () => {
       ["studio approvals revoke 3", { kind: "ordinary" }],
       ["studio status", { kind: "ordinary" }],
       ["studio pause", { kind: "ordinary" }],
+      ["studio unpause", { kind: "deny", reason: "pause_release_blocked" }],
+      ["studio resume", { kind: "deny", reason: "pause_release_blocked" }],
       ["ls /work", { kind: "ordinary" }],
     ];
     for (const [command, expected] of cases) expect(classifyToolCall("Bash", { command }, rail), command).toEqual(expected);
