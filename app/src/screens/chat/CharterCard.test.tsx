@@ -782,45 +782,70 @@ describe("item 21b: a ticket duty's tracker on the held card", () => {
       expect(panel.textContent).not.toContain("Read tickets");
     });
 
-    it("kind switch AC2: ClickUp's answer landing after a transition switch commits, before the effects flush, never shows under Jira", async () => {
+    it("kind switch AC2: a switch back (ClickUp, Jira, ClickUp) starts from loading with a new read, never ClickUp's earlier answer", async () => {
       const { fake, reads } = hangingConnectors();
-      let setKind: (next: McpConnectionKind) => void = () => undefined;
-      // Settles ClickUp's hung read from the commit of the switch (a layout effect), before the passive effects run,
-      // so the old effect's `live` is still true when its answer lands.
-      function SettleOnCommit({ kind }: { readonly kind: McpConnectionKind }) {
-        useLayoutEffect(() => {
-          if (kind === "jira") reads[0]?.(BOTH_CONNECTED);
-        }, [kind]);
-        return null;
-      }
-      function Host() {
-        const [kind, set] = useState<McpConnectionKind>("clickup");
-        setKind = set;
-        return (
-          <>
-            <TrackerPanel api={fake.bridge} kind={kind} member="mason" grant={undefined} onToggle={() => undefined} verb="Create" />
-            <SettleOnCommit kind={kind} />
-          </>
-        );
-      }
-      render(<Host />);
-      const panel = screen.getByTestId("charter-tracker-panel");
-      // Outside `act`, which would run the commit and the passive effects in one synchronous loop: React's own
-      // scheduler yields to the host after the commit, so the answer's microtasks run before the effects flush.
-      const actEnvironment = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
-      try {
-        startTransition(() => setKind("jira"));
-        for (let i = 0; i < 10; i += 1) await new Promise<void>((resolve) => setImmediate(resolve));
-      } finally {
-        (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = actEnvironment;
-      }
-      expect(fake.requestsTo("GET /connectors")).toHaveLength(2);
-      expectOnlyJiraLoading(panel);
-      await answer(reads[1], BOTH_CONNECTED);
-      expect(within(panel).getByText("Read issues")).toBeTruthy();
+      const { panel, switchTo } = mountPanel(fake, "clickup");
+      await answer(reads[0], BOTH_CONNECTED);
+      expect(within(panel).getByText("Read tickets")).toBeTruthy();
+      switchTo("jira");
+      // Back to ClickUp before Jira's read answers: no cache across kinds, so ClickUp's first answer is not shown again.
+      switchTo("clickup");
+      expect(panel.getAttribute("data-kind")).toBe("clickup");
+      expect(within(panel).queryAllByRole("checkbox")).toHaveLength(0);
       expect(panel.textContent).not.toContain("Read tickets");
+      expect(within(panel).getByRole("status").textContent).toBe("Reading ClickUp's tools…");
+      expect(fake.requestsTo("GET /connectors")).toHaveLength(3);
+      // Jira's superseded read answering now is dropped; ClickUp's own new read is the one shown.
+      await answer(reads[1], BOTH_CONNECTED);
+      expect(within(panel).getByRole("status").textContent).toBe("Reading ClickUp's tools…");
+      await answer(reads[2], BOTH_CONNECTED);
+      expect(within(panel).getByText("Read tickets")).toBeTruthy();
+      expect(within(panel).queryByRole("status")).toBeNull();
+      expect(panel.textContent).not.toContain("Read issues");
     });
+
+    for (const lane of ["transition", "default"] as const) {
+      it(`kind switch AC2: ClickUp's answer landing after a ${lane}-lane switch commits, before the effects flush, never shows under Jira`, async () => {
+        const { fake, reads } = hangingConnectors();
+        let setKind: (next: McpConnectionKind) => void = () => undefined;
+        // Settles ClickUp's hung read from the commit of the switch (a layout effect), before the passive effects run,
+        // so the old effect's `live` is still true when its answer lands.
+        function SettleOnCommit({ kind }: { readonly kind: McpConnectionKind }) {
+          useLayoutEffect(() => {
+            if (kind === "jira") reads[0]?.(BOTH_CONNECTED);
+          }, [kind]);
+          return null;
+        }
+        function Host() {
+          const [kind, set] = useState<McpConnectionKind>("clickup");
+          setKind = set;
+          return (
+            <>
+              <TrackerPanel api={fake.bridge} kind={kind} member="mason" grant={undefined} onToggle={() => undefined} verb="Create" />
+              <SettleOnCommit kind={kind} />
+            </>
+          );
+        }
+        render(<Host />);
+        const panel = screen.getByTestId("charter-tracker-panel");
+        // Outside `act`, which would run the commit and the passive effects in one synchronous loop: React's own
+        // scheduler yields to the host after the commit, so the answer's microtasks run before the effects flush.
+        const actEnvironment = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+        (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+        try {
+          if (lane === "transition") startTransition(() => setKind("jira"));
+          else setKind("jira");
+          for (let i = 0; i < 10; i += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+        } finally {
+          (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+        }
+        expect(fake.requestsTo("GET /connectors")).toHaveLength(2);
+        expectOnlyJiraLoading(panel);
+        await answer(reads[1], BOTH_CONNECTED);
+        expect(within(panel).getByText("Read issues")).toBeTruthy();
+        expect(panel.textContent).not.toContain("Read tickets");
+      });
+    }
 
     it("kind switch AC3: a pending ClickUp read's deadline never fires into Jira: no alert and no log line naming ClickUp after the switch", async () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
