@@ -70,3 +70,10 @@ docs/DECISIONS.md
 - Pin with tests: (1) a marked session POST leaves `away-seen.json` unchanged (on each counting route, `POST /pause` included); (2) an agent-session CLI call (the CLI run with the session env set) leaves it unchanged; (3) an app request updates it.
 - Record the choice and its cost in D51 and in the PR body: an owner who uses only the CLI is seen only through approval decisions, chat messages and pause/unpause/resume.
 - Also in the PR body: the MEDIUM 1–3 fixes from the deferred list, and the add-only `kernel/src/sessions/policy.ts` condition (no grant widened; a test pins the new deny and the unchanged existing rail decisions).
+
+<!-- loomwright:requirement-closeout -->
+## Status: done_with_escalation
+- **Completed:** 2026-11-30T22:14:11Z
+- **Brief:** .supervisor/jobs/done/2026-12-01-away-ask-then-pause.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/341
+- **Owed:** live check on the owner's install: set a short away threshold, stay away, see the kernel:away ask, then the away pause, then release it; also verify STUDIO_SESSION_ID reaches a live SDK session's Bash tool so the x-studio-session marker is sent (NEEDS VERIFICATION in docs/OPEN_QUESTIONS.md)
