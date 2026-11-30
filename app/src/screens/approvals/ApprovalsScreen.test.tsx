@@ -1079,6 +1079,32 @@ describe("Draft / Live on a held enable (D50)", () => {
     await waitFor(() => expect(approveBodies(fake)).toEqual(['{"decision":"once"}']));
   });
 
+  it("Live chosen on a good draft listing, then a refetch of GET /playbooks is refused: the last good listing is not trusted, no choice is shown and Allow once posts exactly {decision: once}", async () => {
+    const { fake, kernel } = await mountEnable([heldEnable(6)]);
+    fireEvent.click(radioOf("live"));
+    expect(radioOf("live").checked).toBe(true);
+    kernel.playbooks = null;
+    act(() => fake.emit(event("playbook_updated")));
+    await waitFor(() => expect(screen.getByTestId("enable-mode-unread")).toBeTruthy());
+    expect(screen.queryByTestId("enable-mode")).toBeNull();
+    expect(screen.queryAllByRole("radio")).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: /Allow once/ }));
+    await waitFor(() => expect(approveBodies(fake)).toEqual(['{"decision":"once"}']));
+  });
+
+  it("an ordinary refetch of a good draft listing keeps the choice while it is in flight: Live stays chosen and Allow once sends it", async () => {
+    const { fake, kernel } = await mountEnable([heldEnable(6)]);
+    fireEvent.click(radioOf("live"));
+    const before = fake.requestsTo("GET /playbooks").length;
+    kernel.playbooks = "pending";
+    act(() => fake.emit(event("playbook_updated")));
+    await waitFor(() => expect(fake.requestsTo("GET /playbooks").length).toBeGreaterThan(before));
+    expect(screen.queryByTestId("enable-mode-reading")).toBeNull();
+    expect(radioOf("live").checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /Allow once/ }));
+    await waitFor(() => expect(approveBodies(fake)).toEqual(['{"decision":"once","mode":"live"}']));
+  });
+
   it("any other approval has no Draft / Live, and its Allow once body is as before", async () => {
     const { fake } = await mount({ approvals: [approval(1)] });
     fake.route("POST /approvals/:id/approve", () => ok({ approval: { ...approval(1), status: "approved", decision: "once", decided_by: "owner", decided_at: "2026-12-01T09:00:00.000Z" } }));

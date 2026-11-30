@@ -61,16 +61,16 @@ export interface PlaybooksRead {
   readonly playbooks: readonly PlaybookListing[] | undefined;
   /** A read is in flight (or has not started). */
   readonly loading: boolean;
-  /** The last read failed. */
+  /** The last read failed (the store keeps this until a read answers `ok`, so it holds while a retry is in flight). */
   readonly failed: boolean;
 }
 
 /**
  * What the card knows of a held enable's playbook mode, from the kernel's listing (never from the payload or its
  * display). Only `draft` offers the Draft / Live choice; `live` (an earlier owner `set mode live`) says it is
- * already Live; `reading` (no answer yet, or the playbook missing while a read is in flight) and `unread` (the
- * read failed, the listing lacks the playbook, the payload names none, or the mode is neither) say the mode is
- * unknown. In every state but `draft`, Allow once sends no mode, which the kernel reads as "change no mode".
+ * already Live; `reading` (no answer yet, a retry in flight after a failed read, or the playbook missing while a
+ * read is in flight) and `unread` (the last read failed, even with an earlier good list kept, the listing lacks the
+ * playbook, the payload names none, or the mode is neither) say the mode is unknown. In every state but `draft`, Allow once sends no mode, which the kernel reads as "change no mode".
  * `undefined` for anything but a held enable.
  */
 export type HeldEnableMode = "draft" | "live" | "reading" | "unread";
@@ -79,7 +79,10 @@ export function heldEnableMode(a: Approval, read: PlaybooksRead): HeldEnableMode
   if (!isEnableApproval(a)) return undefined;
   const subject = approvalSubject(a);
   if (subject?.kind !== "playbook") return "unread";
-  if (read.playbooks === undefined) return read.failed && !read.loading ? "unread" : "reading";
+  // The store keeps the last good list beside a later read's error (and keeps the error while a retry is in flight):
+  // a failed read never trusts that list, so it offers no choice until a read answers again.
+  if (read.failed) return read.loading ? "reading" : "unread";
+  if (read.playbooks === undefined) return "reading";
   const listed = read.playbooks.find((p) => p.id === subject.id);
   if (listed === undefined) return read.loading ? "reading" : "unread";
   return listed.mode === "live" ? "live" : listed.mode === "draft" ? "draft" : "unread";

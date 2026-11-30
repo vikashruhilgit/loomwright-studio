@@ -152,6 +152,15 @@ describe("isEnableApproval / heldEnableMode", () => {
     expect(heldEnableMode(held({ tool: ENABLE, input: { idempotency_key: "k" } }), read([listing(3, "draft")]))).toBe("unread");
   });
 
+  it("a failed read never trusts the last good list the store keeps beside it: unread, or reading while a retry is in flight", () => {
+    expect(heldEnableMode(enable, read([listing(3, "draft")], { failed: true, loading: false }))).toBe("unread");
+    expect(heldEnableMode(enable, read([listing(3, "live")], { failed: true, loading: false }))).toBe("unread");
+    expect(heldEnableMode(enable, read([listing(3, "draft")], { failed: true, loading: true }))).toBe("reading");
+    // An ordinary refetch of a good list (no failure) keeps what the list says: no flicker.
+    expect(heldEnableMode(enable, read([listing(3, "draft")], { loading: true }))).toBe("draft");
+    expect(heldEnableMode(enable, read([listing(3, "live")], { loading: true }))).toBe("live");
+  });
+
   it("never reads live from the payload or anything it says: an input claiming mode live is not a live playbook", () => {
     const claims = held({ tool: ENABLE, input: { id: 3, idempotency_key: "k", mode: "live" }, cwd: "/", mode: "live" });
     expect(heldEnableMode(claims, read([listing(3, "draft")]))).toBe("draft");
