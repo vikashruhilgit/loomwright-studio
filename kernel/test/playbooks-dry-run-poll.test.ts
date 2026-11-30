@@ -789,6 +789,62 @@ describe("a poll that lists no open pull requests (AC6)", () => {
   });
 });
 
+describe("a poll has no next fire, so its dry run's next-fire dedupe preview is never refused", () => {
+  type Top = DryRunValue & { next_fires: string[]; dedupe_key: string | null; dedupe_error?: string };
+  const storedResult = (store: Store, runId: number): Record<string, unknown> =>
+    JSON.parse(store.prepare<[number], string>("SELECT result_json FROM playbook_runs WHERE id = ?").pluck().get(runId) ?? "null") as Record<string, unknown>;
+
+  /** The item-field spec a timed fire would refuse, and no spec: neither is refused for a poll's (absent) next fire. */
+  function expectNoRefusal(h: Awaited<ReturnType<typeof boot>>, id: number, result: Top, label: string): void {
+    expect(result.next_fires, label).toEqual([]);
+    expect(result.dedupe_key, label).toBeNull();
+    expect(result, label).not.toHaveProperty("dedupe_error");
+    expect(result.summary, label).toContain("Dedupe key for the next fire (preview): none.");
+    expect(storedResult(h.store, result.run_id), label).toMatchObject({ next_fires: [], dedupe_key: null });
+    expect(storedResult(h.store, result.run_id), label).not.toHaveProperty("dedupe_error");
+    const latest = latestDryRun(h.store, id, 1);
+    expect(latest?.run_id, label).toBe(result.run_id);
+    expect(latest, label).not.toHaveProperty("dedupe_error");
+    expect(latest?.summary, label).toBe(result.summary);
+  }
+
+  const specs: readonly [string, string | null][] = [
+    ["the item spec", KEY],
+    ["no spec", null],
+  ];
+
+  it("with a review session (the session path)", async () => {
+    const h = await boot();
+    for (const [label, spec] of specs) {
+      const id = await h.create();
+      if (spec === null) h.store.prepare("UPDATE playbooks SET dedupe_key_spec = NULL WHERE id = ?").run(id);
+      else expect(h.store.prepare<[number], string>("SELECT dedupe_key_spec FROM playbooks WHERE id = ?").pluck().get(id), label).toBe(spec);
+      const result = value<Top>(await h.dryRun(id, `d-${label}`));
+      expect(result.poll?.reviewed, label).not.toBeNull();
+      expectNoRefusal(h, id, result, label);
+    }
+  });
+
+  for (const [name, o] of [
+    ["a poll that finds nothing", () => ({ client: new FakeGitHubClient({ pulls: { "o/r": [] } }) })],
+    ["an incomplete preview (needs_github)", () => ({ grant: false })],
+  ] as const) {
+    it(`with no session: ${name}`, async () => {
+      const h = await boot(o());
+      for (const [label, spec] of specs) {
+        const id = await h.create();
+        if (spec === null) h.store.prepare("UPDATE playbooks SET dedupe_key_spec = NULL WHERE id = ?").run(id);
+        const sessions = h.sessionCount();
+        const result = value<Top>(await h.dryRun(id, `d-${label}`, async () => {
+          throw new Error("no session may start");
+        }));
+        expect(h.sessionCount(), label).toBe(sessions);
+        expectNoRefusal(h, id, result, label);
+      }
+    });
+  }
+});
+
 // ---- A tracker poll's preview (phase 8 item 07) --------------------------------------------
 
 describe("a ticket poll's dry run: its own connection, no GitHub, the tracker named (AC9)", () => {

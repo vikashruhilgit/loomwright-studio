@@ -77,5 +77,5 @@ Each mutation was applied on its own to `kernel/src/playbooks/dry-run.ts`, the n
 | Every evaluator error is mapped to `"dedupe_spec_invalid"` | AC4 `dedupe_zone_invalid` | `expected 'dedupe_spec_invalid' to be 'dedupe_zone_invalid'` |
 | The `refused (<error>)` summary branch is deleted | AC4 summary | the summary ends `…(preview): none.` |
 | `recordOf` does not read `dedupe_error` | AC4 readback | `latestDryRun(...).dedupe_error`: `expected undefined to be 'dedupe_spec_invalid'` |
-| The early return for a missing first fire is deleted | AC4 no next fire | `expected {…} to not have property "dedupe_error"` |
+| The early return for a missing first fire is deleted | AC4 no next fire, and the three poll pins in `kernel/test/playbooks-dry-run-poll.test.ts` (`a poll has no next fire, …`: the session path and both no-session paths) | `expected {…} to not have property "dedupe_error"` |
 | The old `<field>=<value>`, `\|`-joined format is restored over the evaluated values | the AC1 dry-run fixture and the `studio approvals` summary line | the summary ends `…(preview): playbook.id=1\|trigger.scheduled_at=…` |
