@@ -117,8 +117,8 @@ interface Kernel {
   grants: Grant[];
   messages: BrainMessage[];
   sessions: SessionSummary[];
-  /** `GET /playbooks`; `null` answers it refused. */
-  playbooks: PlaybookListing[] | null;
+  /** `GET /playbooks`; `null` answers it refused, `"pending"` never answers. */
+  playbooks: PlaybookListing[] | null | "pending";
 }
 
 let eventId = 0;
@@ -147,7 +147,13 @@ async function mount(initial: Partial<Kernel> = {}, registry: CommandRegistry = 
   fake.route("GET /approvals/grants", () => ok({ grants: [...kernel.grants] }));
   fake.route("GET /messages", () => ok({ messages: [...kernel.messages] }));
   fake.route("GET /sessions", () => ok({ sessions: [...kernel.sessions] }));
-  fake.route("GET /playbooks", () => (kernel.playbooks === null ? { ok: false, status: 500, body: { error: "internal" } } : ok({ playbooks: [...kernel.playbooks] })));
+  fake.route("GET /playbooks", () =>
+    kernel.playbooks === "pending"
+      ? new Promise<never>(() => {})
+      : kernel.playbooks === null
+        ? { ok: false, status: 500, body: { error: "internal" } }
+        : ok({ playbooks: [...kernel.playbooks] }),
+  );
   setApi(fake.bridge);
   const view = render(<ApprovalsScreen registry={registry} />);
   await waitFor(() => expect(screen.getByTestId("screen-approvals").dataset.state).not.toBe("loading"));
@@ -1023,11 +1029,63 @@ describe("Draft / Live on a held enable (D50)", () => {
     await waitFor(() => expect(approveBodies(fake)).toEqual(['{"decision":"once"}']));
   });
 
+  // The kernel's Draft is "change no mode", and an owner-set Live survives later edits: a card that can't read the
+  // playbook's mode must not preselect Draft (and say nothing is sent) over a playbook that is already live.
+  async function mountUnreadEnable(playbooks: "pending" | null | PlaybookListing[]): Promise<Mounted> {
+    const held = heldEnable(6, 3, { display: 'Enable playbook "Daily" (daily, #3) at version 2, agent wright\nmode: live (set by owner)' });
+    const mounted = await mount({ approvals: [held], playbooks });
+    mounted.fake.route("POST /approvals/:id/approve", () =>
+      ok({ approval: { ...held, status: "approved", decision: "once", decided_by: "owner", decided_at: "2026-12-01T09:00:00.000Z", applied: "The kernel enabled playbook daily." } }),
+    );
+    await waitFor(() => expect(mounted.fake.requestsTo("GET /playbooks").length).toBeGreaterThan(0));
+    return mounted;
+  }
+
+  it("while GET /playbooks is pending, a held enable of an already-live playbook shows its mode being read, no radio, and Allow once posts exactly {decision: once}", async () => {
+    const { fake } = await mountUnreadEnable("pending");
+    expect(screen.getByTestId("enable-mode-reading").textContent).toContain("Reading this playbook's mode");
+    expect(screen.queryByTestId("enable-mode")).toBeNull();
+    expect(screen.queryAllByRole("radio")).toEqual([]);
+    expect(screen.getByTestId("approval-detail").textContent).not.toContain("Nothing is sent");
+    fireEvent.click(screen.getByRole("button", { name: /Allow once/ }));
+    await waitFor(() => expect(approveBodies(fake)).toEqual(['{"decision":"once"}']));
+  });
+
+  it("with GET /playbooks refused, a held enable of an already-live playbook says its mode could not be read, no radio, and Allow once posts exactly {decision: once}", async () => {
+    const { fake } = await mountUnreadEnable(null);
+    await waitFor(() => expect(screen.getByTestId("enable-mode-unread").textContent).toContain("Couldn't read this playbook's mode"));
+    expect(screen.queryByTestId("enable-mode")).toBeNull();
+    expect(screen.queryAllByRole("radio")).toEqual([]);
+    expect(screen.getByTestId("approval-detail").textContent).not.toContain("Nothing is sent");
+    fireEvent.click(screen.getByRole("button", { name: /Allow once/ }));
+    await waitFor(() => expect(approveBodies(fake)).toEqual(['{"decision":"once"}']));
+  });
+
+  it("a listing without the held playbook (the default listing leaves out a turned-off one) offers no choice and sends no mode", async () => {
+    const { fake } = await mountUnreadEnable([playbookListing(4, "weekly")]);
+    await waitFor(() => expect(screen.getByTestId("enable-mode-unread")).toBeTruthy());
+    expect(screen.queryAllByRole("radio")).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: /Allow once/ }));
+    await waitFor(() => expect(approveBodies(fake)).toEqual(['{"decision":"once"}']));
+  });
+
+  it("Live chosen, then the playbook drops out of the listing: no choice is shown and Allow once sends no mode", async () => {
+    const { fake, kernel } = await mountEnable([heldEnable(6)]);
+    fireEvent.click(radioOf("live"));
+    kernel.playbooks = [playbookListing(4, "weekly")];
+    act(() => fake.emit(event("playbook_updated")));
+    await waitFor(() => expect(screen.getByTestId("enable-mode-unread")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /Allow once/ }));
+    await waitFor(() => expect(approveBodies(fake)).toEqual(['{"decision":"once"}']));
+  });
+
   it("any other approval has no Draft / Live, and its Allow once body is as before", async () => {
     const { fake } = await mount({ approvals: [approval(1)] });
     fake.route("POST /approvals/:id/approve", () => ok({ approval: { ...approval(1), status: "approved", decision: "once", decided_by: "owner", decided_at: "2026-12-01T09:00:00.000Z" } }));
     expect(screen.queryByTestId("enable-mode")).toBeNull();
     expect(screen.queryByTestId("enable-mode-already-live")).toBeNull();
+    expect(screen.queryByTestId("enable-mode-reading")).toBeNull();
+    expect(screen.queryByTestId("enable-mode-unread")).toBeNull();
     press("a");
     await waitFor(() => expect(approveBodies(fake)).toEqual(['{"decision":"once"}']));
   });

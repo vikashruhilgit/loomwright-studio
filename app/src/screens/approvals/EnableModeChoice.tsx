@@ -2,7 +2,11 @@
 // the owner's one decision of how the playbook runs once enabled. Draft is
 // preselected; Live is chosen only by the owner's own click or arrow key on a
 // native radio, never by default and never by anything the approval's payload
-// or display says. The screen sends `mode: "live"` with Allow once only when
+// or display says. The choice is offered only when the playbooks listing reads
+// the held playbook as `draft`: while that read is pending, failed, or lacks the
+// playbook, the card says its mode is unknown and offers no choice, because the
+// kernel's Draft is "change no mode" and an earlier owner Live survives edits.
+// The screen sends `mode: "live"` with Allow once only when
 // Live is chosen (`ApproveBody.mode`); Draft sends `{decision}` alone, as before.
 //
 // A labelled native radio group (`<fieldset>` + `<legend>`, two
@@ -40,16 +44,39 @@ export function isEnableApproval(a: Approval): boolean {
   return payloadTool(a.payload) === ENABLE_TOOL;
 }
 
+/** Said instead of the choice while the playbooks listing has not answered yet: no choice, and Allow once sends no mode. */
+export const READING_MODE = "Reading this playbook's mode… Until it is read there is no Draft / Live choice here: Allow once now enables it in whatever mode it already has (Draft, unless you set it Live earlier).";
+/** Said instead of the choice when the listing failed, or does not list the playbook: no choice, and Allow once sends no mode. */
+export const MODE_UNREAD = "Couldn't read this playbook's mode, so there is no Draft / Live choice here. Allow once enables it in whatever mode it already has (Draft, unless you set it Live earlier).";
+
+/** The screen's read of `GET /playbooks`, as the card needs it: the last answer's list and whether a read is in flight or failed. */
+export interface PlaybooksRead {
+  /** The last `ok` answer's playbooks; `undefined` until the kernel has answered. */
+  readonly playbooks: readonly PlaybookListing[] | undefined;
+  /** A read is in flight (or has not started). */
+  readonly loading: boolean;
+  /** The last read failed. */
+  readonly failed: boolean;
+}
+
 /**
- * Whether the playbook a held enable names is already `live` in the kernel's listing (an earlier owner `set mode
- * live`): then the card offers no choice and Allow once sends no mode. `false` when the listing is unread, refused
- * or lacks the playbook: the choice is shown, Draft preselected.
+ * What the card knows of a held enable's playbook mode, from the kernel's listing (never from the payload or its
+ * display). Only `draft` offers the Draft / Live choice; `live` (an earlier owner `set mode live`) says it is
+ * already Live; `reading` (no answer yet, or the playbook missing while a read is in flight) and `unread` (the
+ * read failed, the listing lacks the playbook, the payload names none, or the mode is neither) say the mode is
+ * unknown. In every state but `draft`, Allow once sends no mode, which the kernel reads as "change no mode".
+ * `undefined` for anything but a held enable.
  */
-export function heldPlaybookIsLive(a: Approval, playbooks: readonly PlaybookListing[] | undefined): boolean {
-  if (!isEnableApproval(a)) return false;
+export type HeldEnableMode = "draft" | "live" | "reading" | "unread";
+
+export function heldEnableMode(a: Approval, read: PlaybooksRead): HeldEnableMode | undefined {
+  if (!isEnableApproval(a)) return undefined;
   const subject = approvalSubject(a);
-  if (subject?.kind !== "playbook") return false;
-  return playbooks?.find((p) => p.id === subject.id)?.mode === "live";
+  if (subject?.kind !== "playbook") return "unread";
+  if (read.playbooks === undefined) return read.failed && !read.loading ? "unread" : "reading";
+  const listed = read.playbooks.find((p) => p.id === subject.id);
+  if (listed === undefined) return read.loading ? "reading" : "unread";
+  return listed.mode === "live" ? "live" : listed.mode === "draft" ? "draft" : "unread";
 }
 
 const GROUP: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-2)", margin: 0, padding: 0, border: 0 };
@@ -95,6 +122,15 @@ export function EnableModeChoice({ value = "draft", onChange, disabled = false }
         ))}
       </fieldset>
     </div>
+  );
+}
+
+/** What the card says instead of the choice while the held playbook's mode is being read, or could not be read: no choice, and Allow once sends no mode. */
+export function EnableModeUnknown({ reading }: { readonly reading: boolean }) {
+  return (
+    <p className="approvals-will" data-testid={reading ? "enable-mode-reading" : "enable-mode-unread"}>
+      {reading ? READING_MODE : MODE_UNREAD}
+    </p>
   );
 }
 

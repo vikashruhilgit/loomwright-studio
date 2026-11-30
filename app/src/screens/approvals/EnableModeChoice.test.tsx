@@ -7,7 +7,8 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Approval, PlaybookListing } from "../../api/contract";
-import { ALREADY_LIVE, DRAFT_MEANS, ENABLE_MODE_LEGEND, EnableAlreadyLive, EnableModeChoice, LIVE_MEANS, heldPlaybookIsLive, isEnableApproval } from "./EnableModeChoice";
+import { ALREADY_LIVE, DRAFT_MEANS, ENABLE_MODE_LEGEND, EnableAlreadyLive, EnableModeChoice, EnableModeUnknown, LIVE_MEANS, MODE_UNREAD, READING_MODE, heldEnableMode, isEnableApproval } from "./EnableModeChoice";
+import type { PlaybooksRead } from "./EnableModeChoice";
 
 const ENABLE = "mcp__kernel__kernel_playbook_enable";
 
@@ -110,8 +111,22 @@ describe("EnableAlreadyLive", () => {
   });
 });
 
-describe("isEnableApproval / heldPlaybookIsLive", () => {
+describe("EnableModeUnknown", () => {
+  it("while reading, and when unread, says the mode is unknown, offers no choice and claims nothing is sent", () => {
+    const { unmount } = render(<EnableModeUnknown reading />);
+    expect(screen.getByTestId("enable-mode-reading").textContent).toBe(READING_MODE);
+    expect(screen.queryAllByRole("radio")).toEqual([]);
+    unmount();
+    render(<EnableModeUnknown reading={false} />);
+    expect(screen.getByTestId("enable-mode-unread").textContent).toBe(MODE_UNREAD);
+    expect(screen.queryAllByRole("radio")).toEqual([]);
+    for (const text of [READING_MODE, MODE_UNREAD]) expect(text).not.toContain("Nothing is sent");
+  });
+});
+
+describe("isEnableApproval / heldEnableMode", () => {
   const enable = held({ tool: ENABLE, input: { id: 3, idempotency_key: "k" }, cwd: "/" });
+  const read = (playbooks: readonly PlaybookListing[] | undefined, over: Partial<PlaybooksRead> = {}): PlaybooksRead => ({ playbooks, loading: false, failed: false, ...over });
 
   it("only a payload whose tool is the enable is an enable", () => {
     expect(isEnableApproval(enable)).toBe(true);
@@ -120,17 +135,26 @@ describe("isEnableApproval / heldPlaybookIsLive", () => {
     }
   });
 
-  it("is true only when the listing has the held playbook and its mode is live", () => {
-    expect(heldPlaybookIsLive(enable, [listing(3, "live")])).toBe(true);
-    expect(heldPlaybookIsLive(enable, [listing(3, "draft")])).toBe(false);
-    expect(heldPlaybookIsLive(enable, [listing(4, "live")])).toBe(false);
-    expect(heldPlaybookIsLive(enable, undefined)).toBe(false);
-    expect(heldPlaybookIsLive(held({ tool: "Bash", input: { id: 3 } }), [listing(3, "live")])).toBe(false);
+  it("is draft or live only when the listing has the held playbook in that mode", () => {
+    expect(heldEnableMode(enable, read([listing(3, "live")]))).toBe("live");
+    expect(heldEnableMode(enable, read([listing(3, "draft")]))).toBe("draft");
+    expect(heldEnableMode(held({ tool: "Bash", input: { id: 3 } }), read([listing(3, "live")]))).toBeUndefined();
+  });
+
+  it("a listing not yet answered, failed, lacking the playbook, or naming another mode is never draft", () => {
+    expect(heldEnableMode(enable, read(undefined, { loading: true }))).toBe("reading");
+    expect(heldEnableMode(enable, read(undefined))).toBe("reading");
+    expect(heldEnableMode(enable, read(undefined, { failed: true }))).toBe("unread");
+    expect(heldEnableMode(enable, read(undefined, { failed: true, loading: true }))).toBe("reading");
+    expect(heldEnableMode(enable, read([listing(4, "draft")]))).toBe("unread");
+    expect(heldEnableMode(enable, read([listing(4, "draft")], { loading: true }))).toBe("reading");
+    expect(heldEnableMode(enable, read([listing(3, "something")]))).toBe("unread");
+    expect(heldEnableMode(held({ tool: ENABLE, input: { idempotency_key: "k" } }), read([listing(3, "draft")]))).toBe("unread");
   });
 
   it("never reads live from the payload or anything it says: an input claiming mode live is not a live playbook", () => {
     const claims = held({ tool: ENABLE, input: { id: 3, idempotency_key: "k", mode: "live" }, cwd: "/", mode: "live" });
-    expect(heldPlaybookIsLive(claims, [listing(3, "draft")])).toBe(false);
-    expect(heldPlaybookIsLive(claims, undefined)).toBe(false);
+    expect(heldEnableMode(claims, read([listing(3, "draft")]))).toBe("draft");
+    expect(heldEnableMode(claims, read(undefined, { failed: true }))).toBe("unread");
   });
 });
