@@ -1,6 +1,7 @@
-// The two reads behind Settings: `GET /settings` (the kernel's view, read on mount and on
-// demand) and the app's own preferences (`window.api.prefs`, the main process's, which
-// need no kernel).
+// The reads behind Settings: `GET /settings` (the kernel's view, read on mount and on
+// demand), the app's own preferences (`window.api.prefs`, the main process's, which
+// need no kernel), and the away setting's `GET /away` (D51, `useAwayRead`), a separate
+// read so the settings view's shape does not change.
 //
 // The kernel's answer is a `Reply` (`../schedules/model.ts`): the bridge's "kernel
 // unreachable" (status 0) stays apart from a refusal, because an unreachable kernel is
@@ -8,7 +9,7 @@
 // last `ok` view is kept until a newer one lands, so a refetch never empties the screen, and it is remembered
 // per bridge (`./lastKnown.ts`) so a screen that mounts again while the kernel is down starts from it.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AppPreferences, AppPreferencesPatch, SettingsResponse, StudioBridge } from "../../api/contract";
+import type { AppPreferences, AppPreferencesPatch, AwayResponse, SettingsResponse, StudioBridge } from "../../api/contract";
 import { NO_ANSWER_TEXT, NOT_READ, type Read, type Reply, nextRead, replyOf } from "../schedules/model";
 import { getLastView, setLastView } from "./lastKnown";
 import { type SettingsView, viewReply } from "./model";
@@ -54,6 +55,46 @@ export function useSettingsRead(api: StudioBridge): { readonly read: Read<Settin
   }, [refetch]);
 
   return { read, refetch };
+}
+
+/** `GET /away` (D51) as a reply; a thrown IPC call is a `failed` reply, never an exception. */
+export async function readAway(api: StudioBridge): Promise<Reply<AwayResponse>> {
+  try {
+    return replyOf(await api.request<AwayResponse>({ method: "GET", path: "/away" }));
+  } catch {
+    return { kind: "failed", message: NO_ANSWER_TEXT };
+  }
+}
+
+/**
+ * `GET /away`: on mount (unless `offline`), again when `offline` clears, and on demand. `latest` is the newest answer;
+ * an answer older than the latest request is dropped, and so is one landing after unmount. The section parses the
+ * body itself (`parseAway` in `./AwaySection.tsx`).
+ */
+export function useAwayRead(api: StudioBridge, offline: boolean): { readonly latest: Reply<AwayResponse> | undefined; readonly refetch: () => void } {
+  const [latest, setLatest] = useState<Reply<AwayResponse> | undefined>(undefined);
+  const generation = useRef(0);
+
+  const refetch = useCallback(() => {
+    generation.current += 1;
+    const mine = generation.current;
+    void readAway(api).then((reply) => {
+      if (generation.current === mine) setLatest(reply);
+    });
+  }, [api]);
+
+  useEffect(() => {
+    if (!offline) refetch();
+  }, [offline, refetch]);
+
+  useEffect(
+    () => () => {
+      generation.current += 1;
+    },
+    [],
+  );
+
+  return { latest, refetch };
 }
 
 /** The app's preferences one control changes. */

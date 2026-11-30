@@ -7,7 +7,8 @@
 // folders, with Add folder… (the bridge's folder picker, not a text input) and remove with Undo, disabled while offline.
 // wa-c adds "Wright's tools" between Kernel and This app (`WrightToolsSection`, words in `./tool-policy.ts`): the proposed
 // tools Wright's `config/agents/wright.json` list lacks, read-only, with the file named as plain text (no link, no Copy)
-// unless the kernel will add them itself (`upgrade_pending`).
+// unless the kernel will add them itself (`upgrade_pending`). D51 adds Away after Workspaces (`./AwaySection.tsx`): the
+// owner's off-by-default away setting, with its pause time and Keep running while an ask is pending.
 //
 // Data. `GET /settings` is read here, on mount and again when an `auth_*` or `loomwright_*`
 // event arrives on the live feed (`./model.ts` lists the kinds; throttled to one read per
@@ -25,7 +26,8 @@
 // "needs approval" or refused state is said as it is. The theme is applied by the main process
 // (`nativeTheme.themeSource`), so the tokens re-theme at once with no reload.
 //
-// There is no input, no sign-in control and no secret field on this screen (invariants 6 and 7).
+// There is no sign-in control and no secret field on this screen (invariants 6 and 7). The only inputs are Away's two
+// whole-number fields, shown once the owner turns it on.
 // Keys. Everything is reachable by Tab, Enter and Space; the ⌘K commands call the same handlers.
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { StudioBridge, ThemePreference } from "../../api/contract";
@@ -37,6 +39,7 @@ import { useLiveStore } from "../../store/react";
 import { failureDetail } from "../schedules/model";
 import { useFeedRefetch } from "../schedules/useSchedule";
 import { AuthSection, CommandsSection, KernelSection } from "./AuthSection";
+import { AwaySection } from "./AwaySection";
 import { ProviderChoice } from "./ProviderChoice";
 import { SETTINGS_OWNER, settingsCommands } from "./commands";
 import {
@@ -261,6 +264,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
         {/* Last, so its rows landing after the reads above move nothing already shown. */}
         <ThreadsSection api={api} offline={offline} />
         <WorkspacesSection api={api} offline={offline} />
+        <AwaySection api={api} offline={offline} />
       </div>
     </div>
   );

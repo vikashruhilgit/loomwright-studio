@@ -124,13 +124,13 @@ describe("the states", () => {
     expect(screen.getByText("Kept in the app's own settings, not in the kernel")).toBeTruthy();
   });
 
-  it("Workspaces (phase 8 item 18c) renders as the last region, below Threads, and reads GET /workspaces", async () => {
+  it("Workspaces (phase 8 item 18c) renders below Threads, with only Away (D51) after it, and reads GET /workspaces", async () => {
     const kernel = createKernel();
     kernel.fake.route("GET /workspaces", () => ok({ workspaces: [] }));
     await mount(kernel);
     const region = await screen.findByRole("region", { name: "Workspaces" });
     expect(region.getAttribute("data-testid")).toBe(WORKSPACES_TEST_IDS.section);
-    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-labelledby")).slice(-2)).toEqual(["settings-h-threads", "settings-h-workspaces"]);
+    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-labelledby")).slice(-3)).toEqual(["settings-h-threads", "settings-h-workspaces", "settings-h-away"]);
     await within(region).findByTestId(WORKSPACES_TEST_IDS.empty);
     expect(kernel.fake.requestsTo("GET /workspaces")).toHaveLength(1);
   });

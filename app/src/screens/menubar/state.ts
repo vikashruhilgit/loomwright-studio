@@ -54,6 +54,22 @@ export function menubarState(status: StatusBody, pendingApprovals: number): Menu
   return "idle";
 }
 
+/**
+ * Who began the current pause, read from the kernel's own `pause_origin`
+ * (D51), never inferred: `away` (the owner's away setting) or `owner` (Pause
+ * all) while `status.paused` is true and the field names one of them, else
+ * `undefined` (not paused, a kernel before D51, or a value this build does not
+ * know). An away pause is still the `paused` state, released the same way.
+ */
+export function pauseOriginOf(status: StatusBody): "owner" | "away" | undefined {
+  if (status.paused !== true) return undefined;
+  const origin: unknown = status.pause_origin;
+  return origin === "away" || origin === "owner" ? origin : undefined;
+}
+
+/** The line an away pause shows under the state (the menu bar panel, Settings → Away). */
+export const AWAY_PAUSE_LINE = "Paused by your away setting. Unpause or Resume releases it.";
+
 // ---- Deep links ---------------------------------------------------------------------
 
 /** The kernel's notification link prefix (`DEEP_LINK_PREFIX` in `kernel/src/notifications/record.ts`). */
