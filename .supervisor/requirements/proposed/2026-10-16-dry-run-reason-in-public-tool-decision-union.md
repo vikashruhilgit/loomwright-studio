@@ -18,3 +18,5 @@ Item 03 added a new `tool_decision` reason, `dry_run`, that the PreToolUse gate 
 
 - [ ] `ToolDecisionReason` includes `dry_run`; the gate's reason type is `ToolDecisionReason | "kernel_gate_error"`.
 - [ ] `cd kernel && npm run typecheck && npm test` and `bash scripts/check-docs.sh` pass.
+
+## Status: done_with_escalation — ABANDONED (duplicate: covered by proposed/2026-10-17-dry-run-and-held-refused-in-public-tool-decision-union.md, which says it replaces this draft)

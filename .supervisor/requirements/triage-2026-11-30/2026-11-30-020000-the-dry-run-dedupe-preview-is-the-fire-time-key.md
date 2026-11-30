@@ -1,8 +1,16 @@
 # One dedupe-key evaluator for the dry-run preview and the fire-time check
 
-## Status: proposed
+## Status: ready
 
 **Follow-up of:** phase 3 item 07 (Wright dry-runs a playbook and asks to enable it), job `2026-10-17-playbook-dry-run-and-enable`, and item 08 (enabled playbooks fire once per dedupe key), which were built in parallel lanes.
+
+## Triage (2026-11-30, main `86a787d7`)
+
+Promoted from `proposed/2026-10-17-one-dedupe-key-evaluator-for-dry-run-preview-and-fire.md`. Both items are on `main` and the two evaluators still differ, read from code, not yet reproduced by a test:
+- format: `previewDedupeKey` (`kernel/src/playbooks/dry-run.ts:266`) joins `<field>=<value>` with `|`; `evaluateDedupeKey` (`kernel/src/playbooks/runs.ts:165`) records `JSON.stringify` of the fields;
+- a repeated field: the preview accepts it, the fire refuses it `dedupe_spec_invalid`;
+- `date` for a `once` spec: the preview takes the spec's own offset (`nextFiresOf`), the fire takes the kernel's `timeZone`, so near midnight the two can name different days.
+The dry run's preview is what the owner approves on the enable card, so a preview that is not the fire's key misleads that approval. The poll dry run (`dry-run-poll.ts:278`) already calls `evaluateDedupeKey`.
 
 ## Problem
 
@@ -21,6 +29,18 @@ If the two ever differ (format, field order, how `date` is computed), the owner 
 
 ## Acceptance criteria
 
+- [ ] First a test that fails on today's `main` for at least one listed difference, before the change.
+
 - [ ] Exactly one function computes a dedupe key from a spec; the dry run's preview and the fire use it.
 - [ ] The pin in scope 2 is red when the two diverge.
+- [ ] A spec naming a polled item's field (`item.id`, `item.revision`) still previews that field as per item, and a spec the fire would refuse is shown as refused in the dry run, not as a key.
 - [ ] `cd kernel && npm run typecheck && npm test` and `bash scripts/check-docs.sh` pass.
+
+## Depends on
+none
+
+## Touches
+kernel/src/playbooks/dry-run.ts
+kernel/src/playbooks/runs.ts
+kernel/test/playbooks-dry-run.test.ts
+docs/architecture/dry-run.md

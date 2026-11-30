@@ -17,3 +17,5 @@ The run that started (session 213, from event 348) read a `_BACKLOG.md` that lis
 - A ticket handed over is either in the run that drains the checkout's backlog or visibly not, never silently dropped.
 - Candidates: the backlog keeps unchecked items from earlier handovers (merge, not replace), and a skipped launch records its reason where the owner sees it.
 - Kernel mechanism only. Which tickets to hand over stays playbook policy (invariant 1).
+
+## Status: done_with_escalation — ABANDONED (already shipped: PR #291 (d71599a0) made the backlog keep earlier handovers' items, tickets-to-items.ts)

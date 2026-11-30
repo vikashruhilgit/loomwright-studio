@@ -8,3 +8,5 @@
 - Wright's tools (`kernel_*`) include no resume, and the owner has no route or card action that resumes a run.
 
 **Ask.** The owner can resume a parked run from Studio without touching kernel internals, for example a Resume action on the parked run, which queues the same kernel launch (`/automate --backlog <path> --inline-phases`, safe mode) that `kernel_automate_prepare` queues. It must keep the single-drain checks (`run_live`, `run_session_live`). This is kernel mechanism; when to resume stays the owner's call. Pairs with 23i: a ticket that was dropped from a backlog also needs a way back in.
+
+## Status: done_with_escalation — ABANDONED (already shipped: PR #291 (d71599a0) added the Parked run card's Resume, gui/paused-runs.ts)
