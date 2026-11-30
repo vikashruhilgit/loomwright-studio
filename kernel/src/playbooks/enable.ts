@@ -50,7 +50,10 @@
 //   refuses `charter_gap` when a gap is open
 //   and the held call did not set `enable_anyway`, then enables it (`enablePlaybook`). A refusal is
 //   recorded on the approval and said in the agent's message; nothing is
-//   enabled.
+//   enabled. When the owner chose Live on the enable card (D50: the approve
+//   body's `mode`, on `AppliedApproval.ownerMode`, never the held input), the
+//   same write also sets `mode = 'live'`, `mode_set_by = 'owner'` at that
+//   version, after every check passed; a refused enable sets no mode.
 // - the handler, a defence path only: it runs when the gate let a call
 //   through on a one-shot grant the kernel did not spend (a composition with
 //   no applier). It finds that approval (`approval_used` in this session, for
@@ -489,6 +492,11 @@ export interface EnableApprovedParams {
   readonly catalogue?: ToolCatalogue | undefined;
   /** The held call set `enable_anyway`: the owner approved enabling it with a charter gap open. */
   readonly enableAnyway?: boolean | undefined;
+  /**
+   * `live` when the owner chose Live on the enable card (D50; `AppliedApproval.ownerMode`, never the held input):
+   * `enablePlaybook` sets the mode in the same write, after every check above passed. Absent: the mode is left as it is.
+   */
+  readonly mode?: "live" | undefined;
 }
 
 /**
@@ -536,7 +544,7 @@ export function enableApproved(store: Store, p: EnableApprovedParams): EnableToo
   if (noRepo !== undefined) throw noRepo;
   const gap = charterGap(row, playbookFit(store, row, p.catalogue), p.enableAnyway === true, false);
   if (gap !== undefined) throw gap;
-  enablePlaybook(store, { id: row.id, version: row.version, sessionId: p.sessionId, approvalId: approval.id }, p.now);
+  enablePlaybook(store, { id: row.id, version: row.version, sessionId: p.sessionId, approvalId: approval.id, ...(p.mode === "live" ? { mode: "live" as const } : {}) }, p.now);
   return { playbook: row.id, version: row.version, status: "enabled", approval_id: approval.id };
 }
 
@@ -567,6 +575,8 @@ function oneLine(text: string): string {
  */
 function applyOnApproval(a: EnableArgs, ctx: { store: Store; now: () => Date; approval: AppliedApproval; catalogue?: ToolCatalogue }): ApprovalApplyOutcome {
   const { store, approval } = ctx;
+  // D50: the owner's Live comes only from the owner's approve body (`ownerMode`), never from `a`, whose shape has no mode.
+  const live = approval.ownerMode === "live";
   try {
     const done = enableApproved(store, {
       playbookId: a.id,
@@ -576,10 +586,12 @@ function applyOnApproval(a: EnableArgs, ctx: { store: Store; now: () => Date; ap
       now: ctx.now(),
       catalogue: ctx.catalogue,
       enableAnyway: a.enable_anyway === true,
+      ...(live ? { mode: "live" as const } : {}),
     });
     const slug = getPlaybook(store, done.playbook)?.slug ?? `#${done.playbook}`;
+    const head = `The kernel enabled playbook ${slug} (#${done.playbook}) at version ${done.version} on approval ${approval.id}`;
     return {
-      applied: `The kernel enabled playbook ${slug} (#${done.playbook}) at version ${done.version} on approval ${approval.id}.`,
+      applied: live ? `${head}, in live mode: the owner chose Live, so its outward calls now go through the approval gate.` : `${head}.`,
       // `syncMirror` never throws: a failed write is left for the next resync.
       after: () => void syncMirror(store, done.playbook),
     };
@@ -628,6 +640,7 @@ const enableTool = defineTool({
     "Ask the owner to enable a draft playbook you own, or (Wright) one of a registered crew member's, at its current version. It also asks to turn back on a playbook that was turned off, the owner's off included: only the owner's approval of this new request turns it on. Its current version needs a done kernel_playbook_dry_run first; otherwise this is refused. " +
     "The kernel always holds this call for the owner, showing the playbook, its values and the dry run; end your turn. " +
     "The owner's approval enables it: the kernel applies it itself, at the version the owner saw, and tells you what it did in a new message; do not repeat the call. " +
+    "The owner picks Draft or Live on that approval card (Draft unless they pick Live); this call takes no mode and you never ask for live: when the owner wants it live, tell them to choose Live on the enable card, or later with the Draft/Live control on the playbook's page. " +
     "If it was changed since (a new version), the kernel does not enable it and it stays a draft: dry-run it again and ask again. " +
     "A crew member's playbook that names jobs its charter does not cover is refused charter_gap, nothing held: tell the owner the missing job in plain words and close the gap with the kernel_agent_update the refusal names. " +
     "enable_anyway: true only when the owner said to enable it with the gap open; the held approval then shows the open gap and that the owner is enabling it anyway. Never set it on your own. " +

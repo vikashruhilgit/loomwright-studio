@@ -903,6 +903,144 @@ describe("the #/approvals/<id> route (item 17's notification links)", () => {
   });
 });
 
+// Phase 8 item 23c (D50): the owner picks Draft or Live on the one enable card; Allow once carries `mode: "live"` only for Live.
+describe("Draft / Live on a held enable (D50)", () => {
+  /** Wright's held enable of playbook `playbookId` (the rail's payload). */
+  function heldEnable(id: number, playbookId = 3, overrides: Partial<Approval> = {}): Approval {
+    return approval(id, {
+      requesting_agent: "wright",
+      requesting_session: 12,
+      action: "kernel_playbook_enable",
+      playbook: null,
+      payload: { tool: "mcp__kernel__kernel_playbook_enable", input: { id: playbookId, idempotency_key: `k${id}` }, cwd: "/" },
+      display: `Enable playbook "Daily" (daily, #${playbookId}) at version 1, agent wright\nmode: draft`,
+      ...overrides,
+    });
+  }
+
+  /** Mount with `held` pending and playbook 3 listed in `mode`; the approve route answers it applied. */
+  async function mountEnable(held: Approval[], mode = "draft"): Promise<Mounted> {
+    const mounted = await mount({ approvals: held, playbooks: [{ ...playbookListing(3, "daily"), mode, mode_set_by: mode === "live" ? "owner" : null }, playbookListing(4, "weekly")] });
+    mounted.fake.route("POST /approvals/:id/approve", (req) => {
+      const target = held.find((a) => a.id === req.params?.id) ?? held[0];
+      return ok({ approval: { ...target, status: "approved", decision: "once", decided_by: "owner", decided_at: "2026-12-01T09:00:00.000Z", applied: "The kernel enabled playbook daily." } });
+    });
+    // The already-Live check reads the listing: wait for it before any assertion depends on it.
+    await waitFor(() => expect(mounted.fake.requestsTo("GET /playbooks").length).toBeGreaterThan(0));
+    return mounted;
+  }
+
+  const radioOf = (mode: "draft" | "live"): HTMLInputElement => screen.getByTestId(`enable-mode-${mode}`) as HTMLInputElement;
+  const approveBodies = (fake: FakeBridge): string[] => posts(fake, "POST /approvals/:id/approve").map((r) => JSON.stringify(r.body));
+
+  it("the pending enable card shows Draft / Live with Draft preselected and says what Live means", async () => {
+    await mountEnable([heldEnable(6)]);
+    expect(radioOf("draft").checked).toBe(true);
+    expect(radioOf("live").checked).toBe(false);
+    expect(screen.getByTestId("enable-mode").textContent).toContain("acts for real");
+    expect(screen.queryByTestId("enable-mode-already-live")).toBeNull();
+  });
+
+  it("choosing Live then clicking Allow once posts exactly {decision: once, mode: live}", async () => {
+    const { fake } = await mountEnable([heldEnable(6)]);
+    fireEvent.click(radioOf("live"));
+    // Choosing sends nothing.
+    expect(posts(fake, "POST /approvals/:id/approve")).toHaveLength(0);
+    expect(radioOf("live").checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /Allow once/ }));
+    await waitFor(() => expect(screen.getByTestId("approval-applied")).toBeTruthy());
+    expect(approveBodies(fake)).toEqual(['{"decision":"once","mode":"live"}']);
+  });
+
+  it("Allow once with Draft (the default) posts exactly {decision: once}; Live then back to Draft does too", async () => {
+    const { fake } = await mountEnable([heldEnable(6), heldEnable(7, 4)]);
+    fireEvent.click(screen.getByRole("button", { name: /Allow once/ }));
+    await waitFor(() => expect(approveBodies(fake)).toHaveLength(1));
+    expect(approveBodies(fake)).toEqual(['{"decision":"once"}']);
+
+    await waitFor(() => expect(screen.getByTestId("approval-applied")).toBeTruthy());
+    fireEvent.click(screen.getAllByRole("option").find((r) => r.getAttribute("data-key") === "7") as HTMLElement);
+    await waitFor(() => expect(screen.getByTestId("approval-detail").dataset.approvalId).toBe("7"));
+    fireEvent.click(radioOf("live"));
+    fireEvent.click(radioOf("draft"));
+    fireEvent.click(screen.getByRole("button", { name: /Allow once/ }));
+    await waitFor(() => expect(approveBodies(fake)).toHaveLength(2));
+    expect(approveBodies(fake)[1]).toBe('{"decision":"once"}');
+  });
+
+  it("pressing A while a Draft/Live radio has focus sends nothing; once focus leaves the group, A sends the chosen Live", async () => {
+    const { fake } = await mountEnable([heldEnable(6)]);
+    const live = radioOf("live");
+    fireEvent.click(live);
+    live.focus();
+    expect(document.activeElement).toBe(live);
+    fireEvent.keyDown(live, { key: "a" });
+    fireEvent.keyDown(live, { key: "A", shiftKey: true });
+    fireEvent.keyDown(live, { key: "d" });
+    expect(posts(fake, "POST /approvals/:id/approve")).toHaveLength(0);
+    expect(posts(fake, "POST /approvals/:id/deny")).toHaveLength(0);
+    live.blur();
+    press("a");
+    await waitFor(() => expect(approveBodies(fake)).toEqual(['{"decision":"once","mode":"live"}']));
+  });
+
+  it("each held enable has its own choice: Live on one leaves the next one at Draft", async () => {
+    await mountEnable([heldEnable(6), heldEnable(7, 4)]);
+    fireEvent.click(radioOf("live"));
+    fireEvent.click(screen.getAllByRole("option").find((r) => r.getAttribute("data-key") === "7") as HTMLElement);
+    await waitFor(() => expect(screen.getByTestId("approval-detail").dataset.approvalId).toBe("7"));
+    expect(radioOf("draft").checked).toBe(true);
+    expect(radioOf("live").checked).toBe(false);
+  });
+
+  it("nothing the payload or display says selects Live: an input and a display claiming live still preselect Draft and send no mode", async () => {
+    const claims = heldEnable(6, 3, {
+      payload: { tool: "mcp__kernel__kernel_playbook_enable", input: { id: 3, idempotency_key: "k6", mode: "live" }, cwd: "/", mode: "live" },
+      display: 'Enable playbook "Daily" (daily, #3) at version 1, LIVE, agent wright\nmode: live (set by owner)',
+    });
+    const { fake } = await mountEnable([claims]);
+    expect(radioOf("draft").checked).toBe(true);
+    expect(screen.queryByTestId("enable-mode-already-live")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Allow once/ }));
+    await waitFor(() => expect(approveBodies(fake)).toEqual(['{"decision":"once"}']));
+  });
+
+  it("a held enable whose playbook is already live shows already Live, no radio, and Allow once posts {decision: once}", async () => {
+    const { fake } = await mountEnable([heldEnable(6)], "live");
+    await waitFor(() => expect(screen.getByTestId("enable-mode-already-live").textContent).toContain("already Live"));
+    expect(screen.queryAllByRole("radio")).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: /Allow once/ }));
+    await waitFor(() => expect(approveBodies(fake)).toEqual(['{"decision":"once"}']));
+  });
+
+  it("Live chosen, then the listing reads the playbook already live (an owner set elsewhere): the card says already Live and Allow once sends no mode", async () => {
+    const { fake, kernel } = await mountEnable([heldEnable(6)]);
+    fireEvent.click(radioOf("live"));
+    kernel.playbooks = [{ ...playbookListing(3, "daily"), mode: "live", mode_set_by: "owner" }];
+    act(() => fake.emit(event("playbook_updated")));
+    await waitFor(() => expect(screen.getByTestId("enable-mode-already-live")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /Allow once/ }));
+    await waitFor(() => expect(approveBodies(fake)).toEqual(['{"decision":"once"}']));
+  });
+
+  it("any other approval has no Draft / Live, and its Allow once body is as before", async () => {
+    const { fake } = await mount({ approvals: [approval(1)] });
+    fake.route("POST /approvals/:id/approve", () => ok({ approval: { ...approval(1), status: "approved", decision: "once", decided_by: "owner", decided_at: "2026-12-01T09:00:00.000Z" } }));
+    expect(screen.queryByTestId("enable-mode")).toBeNull();
+    expect(screen.queryByTestId("enable-mode-already-live")).toBeNull();
+    press("a");
+    await waitFor(() => expect(approveBodies(fake)).toEqual(['{"decision":"once"}']));
+  });
+
+  it("a decided enable shows no choice", async () => {
+    const { fake } = await mountEnable([heldEnable(6)]);
+    fireEvent.click(screen.getByRole("button", { name: /Allow once/ }));
+    await waitFor(() => expect(screen.getByTestId("approval-applied")).toBeTruthy());
+    expect(screen.queryByTestId("enable-mode")).toBeNull();
+    expect(approveBodies(fake)).toHaveLength(1);
+  });
+});
+
 describe("what an approval is about (the source label and the link)", () => {
   /** Approval 6 of the phase 5 live run: Wright's chat session asking to enable playbook 3. */
   function enableApproval(): Approval {

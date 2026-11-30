@@ -480,11 +480,16 @@ export interface ApprovalsResponse {
  * the owner's own tracker grant, ticked on a held crew create or update (item 21b): only with `once`, a tool
  * list the kernel checks against that connection's stored list and applies in the same decision, as the owner's
  * (a tool it does not list, or any other approval, is refused `invalid_body` / `invalid_approval` and nothing
- * is decided). Absent when nothing was ticked.
+ * is decided). Absent when nothing was ticked. `mode` is the owner's Draft / Live choice on a held
+ * `kernel_playbook_enable` (D50): only with `once`; `live` enables the playbook live at the approved version,
+ * after every enable check, as the owner's (`mode_set_by = 'owner'`); `draft` changes no mode. Anything but
+ * `"draft"` / `"live"` is refused `invalid_body`; a mode with `always`, or on any other approval, `invalid_approval`,
+ * and nothing is decided. The Approvals screen sends it only when the owner chose Live.
  */
 export interface ApproveBody {
   readonly decision: "once" | "always";
   readonly owner_grant?: OwnerGrant;
+  readonly mode?: "draft" | "live";
 }
 
 /** The tracker tools the owner ticks on a held card: one MCP kind and the server's own tool names its connection lists. */
