@@ -4,14 +4,15 @@
 // drafting thread, older versions collapsed as "Replaced by v<n>", the
 // workspace question, and the Create / Deny writes (moved from cards.test.tsx).
 // Every kernel string is fake data; the clipboard and folder picker are stubs.
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiResult, Approval, McpCapability, McpConnection, SavedWorkspace, ThreadFigures } from "../../api/contract";
-import { ok } from "../../store/fake-bridge";
+import { fakeBridge, ok } from "../../store/fake-bridge";
+import type { FakeBridge } from "../../store/fake-bridge";
 import { COPY_ALL, COPY_FAILED, SHOW_DETAILS, copiedLine, totalLine } from "../approvals/CharterDisplay";
 import { printable } from "../approvals/printable";
 import { ASK_LABEL, CLONE_NOT_BUILT, NOT_LOADED, READ_FAILED, WORKSPACE_SENT, WorkspaceQuestion, askText, cloneText, folderText } from "./CharterAsk";
-import { CHOOSE_ACCESS, CHOOSE_WORKSPACE, CONNECT_TRACKER, CapabilityList, REPLACED_BY, VERSIONS_FAILED, olderVersions } from "./CharterCard";
+import { CHOOSE_ACCESS, CHOOSE_WORKSPACE, CONNECT_TRACKER, CapabilityList, REPLACED_BY, RETRY_TRACKER_READ, TRACKER_READ_DEADLINE_MS, TrackerPanel, VERSIONS_FAILED, olderVersions } from "./CharterCard";
 import { rememberSummarized } from "./continuity";
 import { T0, approval, eventFrame, kit, message, renderChat, resetChat, thread } from "./testkit";
 import type { Kit } from "./testkit";
@@ -493,6 +494,171 @@ describe("item 21b: a ticket duty's tracker on the held card", () => {
     const c = await card();
     await press(c, CHOOSE_ACCESS);
     expect((await within(c).findByTestId("charter-tracker-panel")).getAttribute("data-kind")).toBe("clickup");
+  });
+
+  // ---- Item 23d: the panel's read of GET /connectors has a deadline, a Retry and a log line ----------------------
+  describe("item 23d: a read of the connection that never answers", () => {
+    beforeEach(() => {
+      // Only the timers are faked (never microtasks), so a settled request still lands at once.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    });
+
+    afterEach(() => {
+      // Unmount on the fake clock (the panel clears its deadline timer there), then never leak fake timers into later tests.
+      cleanup();
+      vi.useRealTimers();
+    });
+
+    /** A bridge whose every `GET /connectors` read hangs until the test settles it through `reads[i]`. */
+    function hangingConnectors(): { readonly fake: FakeBridge; readonly reads: ((answer: ApiResult<unknown>) => void)[] } {
+      const fake = fakeBridge();
+      const reads: ((answer: ApiResult<unknown>) => void)[] = [];
+      fake.route("GET /connectors", () => new Promise<ApiResult<unknown>>((resolve) => reads.push(resolve)));
+      return { fake, reads };
+    }
+
+    /** `TrackerPanel` alone, over `fake`, as the card opens it for a ClickUp line. */
+    function renderPanel(fake: FakeBridge): HTMLElement {
+      render(<TrackerPanel api={fake.bridge} kind="clickup" member="mason" grant={undefined} onToggle={() => undefined} verb="Create" />);
+      return screen.getByTestId("charter-tracker-panel");
+    }
+
+    async function advance(ms: number): Promise<void> {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    }
+
+    /** Answer a hung read, and let its answer land. */
+    async function answer(read: ((answer: ApiResult<unknown>) => void) | undefined, result: ApiResult<unknown>): Promise<void> {
+      await act(async () => {
+        read?.(result);
+        for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      });
+    }
+
+    const CONNECTED = ok({ connectors: [], mcp_connections: [clickup()] });
+
+    it("AC1: a read that never settles shows the \"Couldn't read the ClickUp connection\" alert once the deadline passes", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { fake } = hangingConnectors();
+      const panel = renderPanel(fake);
+      expect(within(panel).getByRole("status").textContent).toBe("Reading ClickUp's tools…");
+      await advance(TRACKER_READ_DEADLINE_MS - 1);
+      expect(within(panel).queryByRole("alert")).toBeNull();
+      await advance(1);
+      expect(within(panel).getByRole("alert").textContent).toContain("Couldn't read the ClickUp connection");
+      expect(within(panel).queryByRole("status")).toBeNull();
+      // Never "not connected" and never a tick on a read that didn't answer.
+      expect(panel.textContent).not.toContain("isn't connected");
+      expect(within(panel).queryAllByRole("checkbox")).toHaveLength(0);
+    });
+
+    it("AC2: the deadline is past the main side's sequential worst case (keychain read 10 s, then the request 10 s)", () => {
+      expect(TRACKER_READ_DEADLINE_MS).toBeGreaterThan(10_000 + 10_000);
+    });
+
+    it("AC2: an ok answer that arrives after the deadline replaces the failure with the capability list", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { fake, reads } = hangingConnectors();
+      const panel = renderPanel(fake);
+      await advance(TRACKER_READ_DEADLINE_MS);
+      expect(within(panel).getByRole("alert")).toBeTruthy();
+      await answer(reads[0], CONNECTED);
+      expect(within(panel).queryByRole("alert")).toBeNull();
+      expect(within(panel).getByText("Read tickets")).toBeTruthy();
+      expect(fake.requestsTo("GET /connectors")).toHaveLength(1);
+    });
+
+    it("AC2: a late answer from a read that Retry replaced is dropped; the newer read's answer is the one shown", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { fake, reads } = hangingConnectors();
+      const panel = renderPanel(fake);
+      await advance(TRACKER_READ_DEADLINE_MS);
+      await act(async () => {
+        fireEvent.click(within(panel).getByRole("button", { name: RETRY_TRACKER_READ }));
+      });
+      // The superseded read fails late: it must not turn the newer read's "Reading…" into a failure.
+      await answer(reads[0], { ok: false, status: 500, body: { error: "boom" } });
+      expect(within(panel).queryByRole("alert")).toBeNull();
+      expect(within(panel).getByRole("status").textContent).toBe("Reading ClickUp's tools…");
+      await answer(reads[1], CONNECTED);
+      expect(within(panel).getByText("Read tickets")).toBeTruthy();
+    });
+
+    it("AC3: Retry, after the alert in the panel's order, reads GET /connectors again, shows Reading… again, keeps focus off the body, and a success replaces the failure", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { fake, reads } = hangingConnectors();
+      const panel = renderPanel(fake);
+      await advance(TRACKER_READ_DEADLINE_MS);
+      const alert = within(panel).getByRole("alert");
+      const retry = within(panel).getByRole("button", { name: RETRY_TRACKER_READ });
+      // A native button (Enter and Space work), after the error text, and the panel's first stop for Tab.
+      expect(retry.tagName).toBe("BUTTON");
+      expect(retry.getAttribute("type")).toBe("button");
+      expect(alert.compareDocumentPosition(retry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(panel.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')[0]).toBe(retry);
+      retry.focus();
+      expect(document.activeElement).toBe(retry);
+      await act(async () => {
+        fireEvent.click(retry);
+      });
+      expect(fake.requestsTo("GET /connectors")).toHaveLength(2);
+      expect(within(panel).getByRole("status").textContent).toBe("Reading ClickUp's tools…");
+      expect(within(panel).queryByRole("alert")).toBeNull();
+      // Retry unmounted with focus in it: focus stays in the panel, never on the body.
+      expect(document.activeElement).not.toBe(document.body);
+      expect(panel.contains(document.activeElement)).toBe(true);
+      await answer(reads[1], CONNECTED);
+      expect(within(panel).queryByRole("alert")).toBeNull();
+      expect(within(panel).getByText("Read tickets")).toBeTruthy();
+      expect(document.activeElement).not.toBe(document.body);
+    });
+
+    it("AC3: a read that fails outright offers Retry too, and Retry recovers", async () => {
+      const fake = fakeBridge();
+      let reads = 0;
+      fake.route("GET /connectors", () => {
+        reads += 1;
+        return reads === 1 ? { ok: false, status: 500, body: { error: "boom" } } : CONNECTED;
+      });
+      const panel = renderPanel(fake);
+      await act(async () => {
+        for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      });
+      expect(within(panel).getByRole("alert").textContent).toContain("Couldn't read the ClickUp connection");
+      await act(async () => {
+        fireEvent.click(within(panel).getByRole("button", { name: RETRY_TRACKER_READ }));
+      });
+      await act(async () => {
+        for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      });
+      expect(reads).toBe(2);
+      expect(within(panel).queryByRole("alert")).toBeNull();
+      expect(within(panel).getByText("Read tickets")).toBeTruthy();
+    });
+
+    it("AC4: the deadline logs exactly one console.warn naming /connectors, that it did not settle, the tracker and the deadline; a read answered in time logs nothing", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { fake } = hangingConnectors();
+      renderPanel(fake);
+      await advance(TRACKER_READ_DEADLINE_MS);
+      // Time passing after the deadline adds no second line.
+      await advance(TRACKER_READ_DEADLINE_MS * 2);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = String(warn.mock.calls[0]?.[0]);
+      for (const part of ["/connectors", "did not settle", "clickup", String(TRACKER_READ_DEADLINE_MS)]) expect(line).toContain(part);
+      cleanup();
+      warn.mockClear();
+
+      const { fake: inTime, reads } = hangingConnectors();
+      const panel = renderPanel(inTime);
+      await advance(TRACKER_READ_DEADLINE_MS - 1);
+      await answer(reads[0], CONNECTED);
+      await advance(TRACKER_READ_DEADLINE_MS * 2);
+      expect(within(panel).getByText("Read tickets")).toBeTruthy();
+      expect(warn).not.toHaveBeenCalled();
+    });
   });
 });
 
