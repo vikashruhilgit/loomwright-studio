@@ -145,6 +145,13 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
   const [notice, setNotice] = useState<Notice | undefined>(undefined);
   const mounted = useRef(true);
   const inflight = useRef(false);
+  const section = useRef<HTMLElement>(null);
+  // The test id to focus after an action whose control unmounts or is disabled mid-write (the WorkspacesSection pattern).
+  const focusNext = useRef<string | undefined>(undefined);
+  // This render's form state, so a read answer landing later compares against what the owner sees now, never a stale
+  // closure's copy.
+  const form = useRef({ away, drafting, days, hours });
+  form.current = { away, drafting, days, hours };
 
   useEffect(() => {
     mounted.current = true;
@@ -152,6 +159,18 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
       mounted.current = false;
     };
   }, []);
+
+  // Focus moves somewhere explicit after an action: the summary after Save or Keep running, the switch after Cancel or
+  // turning off, and the control that was pressed after a write fails.
+  useEffect(() => {
+    const target = focusNext.current;
+    if (target === undefined) return;
+    const el = section.current?.querySelector<HTMLElement>(`[data-testid="${target}"]`);
+    if (el !== null && el !== undefined) {
+      el.focus();
+      focusNext.current = undefined;
+    }
+  });
 
   let newest = 0;
   for (let i = eventLog.length - 1; i >= 0; i -= 1) {
@@ -166,9 +185,19 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
   const parsed = latest?.kind === "ok" ? parseAway(latest.body) : undefined;
   const readFailure = latest === undefined || latest.kind === "unreachable" ? undefined : latest.kind === "ok" ? (parsed === undefined ? "GET /away · the answer is not the away setting" : undefined) : failureDetail("GET /away", latest);
 
-  // A readable answer (or a write's) becomes the shown state; the fields follow the stored numbers.
-  const show = (next: AwayView | null): void => {
+  // A readable answer (or a write's) becomes the shown state. The fields follow the stored numbers unless the owner is
+  // mid-edit (an open draft, or numbers that differ from the shown setting): then only the summary and the pending line
+  // move, so a feed-triggered read never replaces what is being typed. `replace` (a Save or turn-off answer) always
+  // replaces the fields, which is what ends an edit.
+  const show = (next: AwayView | null, replace = false): void => {
+    const cur = form.current;
+    const editing = cur.away === null || cur.away === undefined ? cur.drafting : cur.days !== String(cur.away.afterDays) || cur.hours !== String(cur.away.waitHours);
     setAway(next);
+    if (editing && !replace) {
+      // Turned off elsewhere mid-edit: keep the form open as a draft so the typed numbers stay on screen.
+      if (next === null) setDrafting(true);
+      return;
+    }
     setDays(next === null ? "" : String(next.afterDays));
     setHours(next === null ? "" : String(next.waitHours));
     setErrors({});
@@ -179,7 +208,8 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
     if (shownKey !== undefined) show(JSON.parse(shownKey) as AwayView | null);
   }, [shownKey]);
 
-  const write = async (key: string, what: string, request: ApiRequest, label: string): Promise<boolean> => {
+  /** One owner write. `focus` is where focus goes once it succeeds; on a failure it returns to the control pressed. */
+  const write = async (key: string, what: string, request: ApiRequest, label: string, focus: { readonly ok: string; readonly fail: string }, replace: boolean): Promise<boolean> => {
     if (offline || inflight.current) return false;
     inflight.current = true;
     setBusy(key);
@@ -188,12 +218,14 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
       if (!mounted.current) return false;
       if (reply.kind !== "ok") {
         setNotice(writeFailure(what, label, reply));
+        focusNext.current = focus.fail;
         return false;
       }
       const next = parseAway(reply.body);
       setNotice(undefined);
       if (next === undefined) refetch();
-      else show(next);
+      else show(next, replace);
+      focusNext.current = focus.ok;
       return true;
     } finally {
       inflight.current = false;
@@ -209,15 +241,23 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
       return;
     }
     setErrors({});
-    void write("save", "Not saved", { method: "PUT", path: "/away", body: { after_days: draft.after_days, wait_hours: draft.wait_hours } }, "PUT /away");
+    void write("save", "Not saved", { method: "PUT", path: "/away", body: { after_days: draft.after_days, wait_hours: draft.wait_hours } }, "PUT /away", { ok: IDS.summary, fail: IDS.save }, true);
+  };
+
+  const keep = (): void => {
+    void write("keep", "Keep running didn't go through", { method: "POST", path: "/away/keep" }, "POST /away/keep", { ok: IDS.summary, fail: IDS.keep }, false);
   };
 
   const on = away !== null && away !== undefined;
   const toggle = (): void => {
-    if (on) void write("off", "Couldn't turn the away setting off", { method: "POST", path: "/away/off" }, "POST /away/off");
+    if (on) void write("off", "Couldn't turn the away setting off", { method: "POST", path: "/away/off" }, "POST /away/off", { ok: IDS.toggle, fail: IDS.toggle }, true);
     else if (drafting) {
+      // Cancel (or the switch) closes the draft: the fields go back to empty and focus lands on the switch, which stays.
       setDrafting(false);
+      setDays("");
+      setHours("");
       setErrors({});
+      focusNext.current = IDS.toggle;
     } else {
       setNotice(undefined);
       setDrafting(true);
@@ -268,7 +308,7 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
           <li>
             <span className="settings-ttext">
               <b>Ask, then pause, when I'm away</b>
-              <span className="settings-cap" data-testid={IDS.summary}>
+              <span className="settings-cap" tabIndex={-1} data-testid={IDS.summary}>
                 {on ? awaySummary(away, now) : drafting ? "Off until you press Save." : "Off. Scheduled work never pauses because you are away."}
               </span>
             </span>
@@ -312,7 +352,7 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
         {on && away.pauseAt !== null ? (
           <div className="settings-notice" data-tone="attention" role="status" data-testid={IDS.pending}>
             <span>{`Asked: scheduled work pauses ${whenLabel(away.pauseAt, now)} unless you act first.`}</span>{" "}
-            <Button size="row" variant="secondary" disabled={disabled} loading={busy === "keep"} onClick={() => void write("keep", "Keep running didn't go through", { method: "POST", path: "/away/keep" }, "POST /away/keep")} data-testid={IDS.keep}>
+            <Button size="row" variant="secondary" disabled={disabled} loading={busy === "keep"} onClick={keep} data-testid={IDS.keep}>
               Keep running
             </Button>
           </div>
@@ -322,7 +362,7 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
   }
 
   return (
-    <section className="settings-blk" aria-labelledby="settings-h-away" data-testid={IDS.section}>
+    <section ref={section} className="settings-blk" aria-labelledby="settings-h-away" data-testid={IDS.section}>
       <div className="settings-sech">
         <h2 className="settings-label" id="settings-h-away">
           Away

@@ -234,6 +234,109 @@ describe("AwaySection", () => {
     expect(screen.queryByTestId(IDS.toggle)).toBeNull();
   });
 
+  // ---- Focus after an action (the WorkspacesSection pattern: nothing lands on body) --------------------------------
+
+  it("Cancel moves focus to the switch, and a reopened draft starts empty", async () => {
+    const kernel = createKernel();
+    await mount(kernel);
+    await waitFor(() => expect(toggle().disabled).toBe(false));
+    fireEvent.click(toggle());
+    fireEvent.change(field(IDS.days), { target: { value: "5" } });
+    const cancel = screen.getByTestId(IDS.cancel);
+    cancel.focus();
+    fireEvent.click(cancel);
+    await waitFor(() => expect(document.activeElement).toBe(toggle()));
+    fireEvent.click(toggle());
+    expect(field(IDS.days).value).toBe("");
+  });
+
+  it("a successful Keep running moves focus to the summary (the Keep running button is gone)", async () => {
+    const kernel = createKernel({ after_days: 3, wait_hours: 12 }, { pauseAt: PAUSE_AT });
+    await mount(kernel);
+    await waitFor(() => expect(screen.getByTestId(IDS.keep)).toBeTruthy());
+    screen.getByTestId(IDS.keep).focus();
+    fireEvent.click(screen.getByTestId(IDS.keep));
+    await waitFor(() => expect(screen.queryByTestId(IDS.pending)).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(IDS.summary)));
+  });
+
+  it("a failed Keep running keeps focus on Keep running", async () => {
+    const kernel = createKernel({ after_days: 3, wait_hours: 12 }, { pauseAt: PAUSE_AT });
+    kernel.fake.route("POST /away/keep", () => ({ ok: false, status: 500, body: { error: "boom" } }));
+    await mount(kernel);
+    await waitFor(() => expect(screen.getByTestId(IDS.keep)).toBeTruthy());
+    fireEvent.click(screen.getByTestId(IDS.keep));
+    await waitFor(() => expect(screen.queryByTestId(IDS.notice)).not.toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(IDS.keep)));
+  });
+
+  it("Save moves focus to the summary; turning off moves it to the switch", async () => {
+    const kernel = createKernel();
+    await mount(kernel);
+    await waitFor(() => expect(toggle().disabled).toBe(false));
+    fireEvent.click(toggle());
+    fireEvent.change(field(IDS.days), { target: { value: "3" } });
+    fireEvent.change(field(IDS.hours), { target: { value: "12" } });
+    fireEvent.click(screen.getByTestId(IDS.save));
+    await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("true"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(IDS.summary)));
+    fireEvent.click(toggle());
+    await waitFor(() => expect(screen.queryByTestId(IDS.days)).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(toggle()));
+  });
+
+  // ---- A feed-triggered read never replaces what the owner is typing ------------------------------------------------
+
+  let eventId = 1;
+  const emit = (kernel: Kernel, kind: string): void => {
+    const id = eventId;
+    eventId += 1;
+    act(() => kernel.fake.emit({ type: "event", id, at: new Date(id * 1000).toISOString(), kind, session_id: null, task_id: null, payload: {} }));
+  };
+
+  it("a re-read while the owner is editing moves the summary and the pending line, not the typed numbers", async () => {
+    const kernel = createKernel({ after_days: 3, wait_hours: 12 });
+    await mount(kernel);
+    await waitFor(() => expect(field(IDS.days).value).toBe("3"));
+    fireEvent.change(field(IDS.days), { target: { value: "7" } });
+    kernel.pauseAt = PAUSE_AT;
+    kernel.setting = { after_days: 4, wait_hours: 6 };
+    emit(kernel, "away_ask_posted");
+    await waitFor(() => expect(screen.queryByTestId(IDS.pending)).not.toBeNull());
+    expect(text(IDS.summary)).toMatch(/^On: asks after 4 days without you, then pauses scheduled work 6 hours later\./);
+    expect(field(IDS.days).value).toBe("7");
+    expect(field(IDS.hours).value).toBe("12");
+  });
+
+  it("a re-read with nothing typed moves the fields to the stored numbers", async () => {
+    const kernel = createKernel({ after_days: 3, wait_hours: 12 });
+    await mount(kernel);
+    await waitFor(() => expect(field(IDS.days).value).toBe("3"));
+    kernel.setting = { after_days: 4, wait_hours: 6 };
+    emit(kernel, "away_setting_changed");
+    await waitFor(() => expect(field(IDS.days).value).toBe("4"));
+    expect(field(IDS.hours).value).toBe("6");
+  });
+
+  it("turned off elsewhere mid-edit: the typed numbers stay, as a draft Save can store", async () => {
+    const kernel = createKernel({ after_days: 3, wait_hours: 12 });
+    await mount(kernel);
+    await waitFor(() => expect(field(IDS.days).value).toBe("3"));
+    fireEvent.change(field(IDS.days), { target: { value: "2" } });
+    kernel.setting = null;
+    emit(kernel, "away_setting_changed");
+    await waitFor(() => expect(text(IDS.summary)).toBe("Off until you press Save."));
+    expect(field(IDS.days).value).toBe("2");
+    expect(field(IDS.hours).value).toBe("12");
+    fireEvent.click(screen.getByTestId(IDS.save));
+    await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("true"));
+    expect(kernel.fake.requestsTo("PUT /away")[0]?.req.body).toEqual({ after_days: 2, wait_hours: 12 });
+    // The Save answer ends the edit: a later read moves the fields again.
+    kernel.setting = { after_days: 9, wait_hours: 9 };
+    emit(kernel, "away_setting_changed");
+    await waitFor(() => expect(field(IDS.days).value).toBe("9"));
+  });
+
   it("a failed read is said, with Try again; a body that is not the setting is not shown as off", async () => {
     const kernel = createKernel();
     kernel.fake.route("GET /away", () => ok({ away: { after_days: 0 } }));
