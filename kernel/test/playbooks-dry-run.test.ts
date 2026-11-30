@@ -24,9 +24,15 @@ import { InvalidContributionError, defineTool, mergeContributions } from "../src
 import type { ContributedTool } from "../src/features/contribution.js";
 import { startKernel } from "../src/kernel.js";
 import type { Kernel, KernelDeps } from "../src/kernel.js";
+import type { LoomwrightSummary } from "../src/brain/index.js";
+import { enqueueEvent, getQueueRow, toQueuedEvent } from "../src/loop/queue.js";
+import { runStep, runStepAsync } from "../src/loop/steps.js";
+import type { EventContext } from "../src/loop/types.js";
 import { getPlaybook, mirrorPath, playbooksContribution } from "../src/playbooks/index.js";
-import { DRY_RUN_NEXT_FIRES, formatDryRunSummary, latestDryRun, nextFiresOf, previewDedupeKey } from "../src/playbooks/dry-run.js";
-import { disablePlaybook, enablePlaybook } from "../src/playbooks/store.js";
+import { DRY_RUN_NEXT_FIRES, formatDryRunSummary, latestDryRun, nextFiresOf } from "../src/playbooks/dry-run.js";
+import { handlePlaybookMessage } from "../src/playbooks/runs.js";
+import { disablePlaybook, enablePlaybook, linkedTriggerOf } from "../src/playbooks/store.js";
+import { nextCronFire } from "../src/triggers/index.js";
 import { SessionManager } from "../src/sessions/manager.js";
 import type { DryRunReport, HeldToolCheck, SessionHandle, SessionRow, SessionStatus, StartSessionParams, ToolPolicy, WouldDoEntry } from "../src/sessions/types.js";
 import { Store } from "../src/store/index.js";
@@ -369,7 +375,7 @@ describe("kernel_playbook_dry_run (AC1)", () => {
     expect(h.failures).toEqual([]);
 
     const wouldDo: WouldDoEntry[] = [{ tool: "Bash", input_summary: COMMENT, would: "held", reason: "dry_run", action: "gh pr comment" }];
-    const dedupeKey = `playbook.id=${id}|trigger.scheduled_at=${NEXT_FIRES[0]}`;
+    const dedupeKey = JSON.stringify({ "playbook.id": id, "trigger.scheduled_at": NEXT_FIRES[0] });
     expect(result).toEqual({
       run_id: 1,
       playbook: id,
@@ -1085,7 +1091,7 @@ describe("studio approvals prints the display escaped and indented", () => {
     const forged = lines.findIndex((l) => l.includes('payload: {"forged": true}'));
     expect(forged).toBeGreaterThan(display);
     expect(forged).toBeLessThan(payload);
-    expect(lines[forged]).toBe('    payload: {"forged": true}" (would run). Next fires (UTC): 2026-10-15T03:30:00.000Z, 2026-10-16T03:30:00.000Z, 2026-10-19T03:30:00.000Z. Dedupe key for the next fire (preview): playbook.id=1|trigger.scheduled_at=2026-10-15T03:30:00.000Z.');
+    expect(lines[forged]).toBe('    payload: {"forged": true}" (would run). Next fires (UTC): 2026-10-15T03:30:00.000Z, 2026-10-16T03:30:00.000Z, 2026-10-19T03:30:00.000Z. Dedupe key for the next fire (preview): {"playbook.id":1,"trigger.scheduled_at":"2026-10-15T03:30:00.000Z"}.');
     for (const line of lines.slice(display + 1, payload)) expect(line.startsWith("    "), line).toBe(true);
     // The mirror shows the same summary as one inert code span.
     const mirror = readFileSync(mirrorPath(dataDir, "daily-repo-summary"), "utf8");
@@ -1104,26 +1110,179 @@ describe("studio approvals prints the display escaped and indented", () => {
 
 // ---- The pure parts -----------------------------------------------------------------------
 
-describe("next fires and the dedupe-key preview", () => {
+describe("next fires", () => {
   const now = new Date(WED_10Z);
 
-  it("a cron spec gives three successive fires; a future once gives its instant and its own local date; a past once or no trigger gives none", () => {
+  it("a cron spec gives three successive fires; a future once gives its instant; a past once or no trigger gives none", () => {
     expect(DRY_RUN_NEXT_FIRES).toBe(3);
-    expect(nextFiresOf({ kind: "cron", spec: { cron: "0 9 * * 1-5", tz: "Asia/Kolkata" } }, now)).toEqual({ fires: NEXT_FIRES, firstDate: "2026-10-15" });
-    expect(nextFiresOf({ kind: "once", spec: { at: "2026-10-15T01:00:00+05:30" } }, now)).toEqual({ fires: ["2026-10-14T19:30:00.000Z"], firstDate: "2026-10-15" });
-    expect(nextFiresOf({ kind: "once", spec: { at: "2026-10-14T09:00:00Z" } }, now)).toEqual({ fires: [], firstDate: null });
-    expect(nextFiresOf(null, now)).toEqual({ fires: [], firstDate: null });
+    expect(nextFiresOf({ kind: "cron", spec: { cron: "0 9 * * 1-5", tz: "Asia/Kolkata" } }, now)).toEqual({ fires: NEXT_FIRES });
+    expect(nextFiresOf({ kind: "once", spec: { at: "2026-10-15T01:00:00+05:30" } }, now)).toEqual({ fires: ["2026-10-14T19:30:00.000Z"] });
+    expect(nextFiresOf({ kind: "once", spec: { at: "2026-10-14T09:00:00Z" } }, now)).toEqual({ fires: [] });
+    expect(nextFiresOf(null, now)).toEqual({ fires: [] });
+  });
+});
+
+// ---- One evaluator: the dry run's preview is the key the fire records ------------------------
+
+/** The kernel host's zone, read at test time: the fire's `date` zone (`kernel/src/brain/handler.ts`'s default). */
+const hostZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** The `YYYY-MM-DD` calendar date of instant `iso` in IANA zone `tz`. */
+function dateInZone(iso: string, tz: string): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+}
+
+const UNAVAILABLE: LoomwrightSummary = { ok: false, reason: "not_installed (test)" };
+
+/** Every field a timed fire can evaluate, `date` among them. */
+const PARITY_SPEC = ["date", "playbook.id", "playbook.version", "trigger.id", "trigger.scheduled_at"];
+
+/**
+ * Enable playbook `id` and fire it at `scheduledAt` through `handlePlaybookMessage`
+ * with the host zone, as the brain's handler does in production (no session
+ * manager: the run row is written, with its key, before any session). Returns the
+ * `playbook_runs.dedupe_key` the fire recorded.
+ */
+async function fireKey(store: Store, id: number, scheduledAt: string): Promise<string | null | undefined> {
+  const row = getPlaybook(store, id);
+  if (row === undefined) throw new Error(`no playbook ${id}`);
+  const trigger = linkedTriggerOf(store, row);
+  if (trigger === null) throw new Error(`playbook ${id} has no linked trigger`);
+  store.prepare("UPDATE playbooks SET status = 'enabled' WHERE id = ?").run(id);
+  const payload = { agent: "wright", playbook: id, version: row.version, trigger_id: trigger.id, scheduled_at: scheduledAt };
+  const queued = enqueueEvent(store, { kind: "message", payload, priority: "normal" }, clock.at).id;
+  const q = getQueueRow(store, queued);
+  if (q === undefined) throw new Error(`no queue row ${queued}`);
+  const ctx: EventContext = {
+    event: toQueuedEvent(q, "message"),
+    store,
+    runStep: (name, fn, opts) => runStep(store, `event:${queued}:${name}`, fn, opts),
+    runStepAsync: (name, fn, opts) => runStepAsync(store, `event:${queued}:${name}`, fn, opts),
+  };
+  await handlePlaybookMessage(ctx, { now: () => clock.at, timeZone: hostZone, loomwright: () => UNAVAILABLE });
+  return store.prepare<[number], string | null>("SELECT dedupe_key FROM playbook_runs WHERE playbook = ? AND kind = 'fire'").pluck().get(id);
+}
+
+describe("the dry run's dedupe-key preview is the key the fire records (one evaluator)", () => {
+  it("(a) a cron trigger whose zone puts the next fire on another date than the host's: the preview and the fired key are byte-equal", async () => {
+    const H = hostZone();
+    const now = new Date(WED_10Z);
+    // Kiritimati (UTC+14) unless the host's date there matches, then Pago Pago (UTC-11).
+    const pick = [
+      { tz: "Pacific/Kiritimati", cron: "0 1 * * *" },
+      { tz: "Pacific/Pago_Pago", cron: "0 23 * * *" },
+    ].find((c) => {
+      const next = nextCronFire(c.cron, c.tz, now)?.toISOString();
+      return next !== undefined && dateInZone(next, c.tz) !== dateInZone(next, H);
+    });
+    expect(pick, `no candidate zone differs in date from the host zone ${H}`).toBeDefined();
+    const { tz, cron } = pick as { tz: string; cron: string };
+
+    const h = await bootManager();
+    const { id } = await h.create({ trigger: { kind: "cron", spec: cron, tz }, dedupe_key: PARITY_SPEC });
+    const dry = value<DryRunValue>(await h.tool("kernel_playbook_dry_run", { id, idempotency_key: "d1" }));
+    const first = dry.next_fires[0] as string;
+    // The precondition: the case cannot silently degenerate to one date.
+    expect(dateInZone(first, tz)).not.toBe(dateInZone(first, H));
+
+    const fired = await fireKey(h.store, id, first);
+    expect(typeof fired).toBe("string");
+    expect(dry.dedupe_key).toBe(fired);
+    expect(JSON.parse(fired as string)).toMatchObject({ date: dateInZone(first, H), "trigger.scheduled_at": first });
   });
 
-  it("previewDedupeKey joins the spec's fields in order; null with no spec, no fire, or an unknown field", () => {
-    const fire = { playbookId: 3, playbookVersion: 2, triggerId: 9, scheduledAt: NEXT_FIRES[0] as string, date: "2026-10-15" };
-    expect(previewDedupeKey(JSON.stringify(["date", "playbook.id", "playbook.version", "trigger.id", "trigger.scheduled_at"]), fire)).toBe(
-      `date=2026-10-15|playbook.id=3|playbook.version=2|trigger.id=9|trigger.scheduled_at=${NEXT_FIRES[0]}`,
-    );
-    expect(previewDedupeKey(null, fire)).toBeNull();
-    expect(previewDedupeKey(JSON.stringify(["date"]), null)).toBeNull();
-    expect(previewDedupeKey(JSON.stringify(["pr.head"]), fire)).toBeNull();
-    expect(previewDedupeKey("not json", fire)).toBeNull();
+  it("(b) a once spec whose own offset's date differs from the host's date of that instant: the preview and the fired key are byte-equal", async () => {
+    const H = hostZone();
+    // UTC+14 unless the host's date of that instant matches its own date part, then UTC-11.
+    const at = ["2026-10-15T01:00:00+14:00", "2026-10-14T23:00:00-11:00"].find((a) => a.slice(0, 10) !== dateInZone(new Date(a).toISOString(), H));
+    expect(at, `no candidate offset differs in date from the host zone ${H}`).toBeDefined();
+    const instant = new Date(at as string).toISOString();
+    // The precondition.
+    expect((at as string).slice(0, 10)).not.toBe(dateInZone(instant, H));
+
+    const h = await bootManager();
+    const { id } = await h.create({ trigger: { kind: "once", spec: at }, dedupe_key: PARITY_SPEC });
+    const dry = value<DryRunValue>(await h.tool("kernel_playbook_dry_run", { id, idempotency_key: "d1" }));
+    expect(dry.next_fires).toEqual([instant]);
+
+    const fired = await fireKey(h.store, id, instant);
+    expect(typeof fired).toBe("string");
+    expect(dry.dedupe_key).toBe(fired);
+    expect(JSON.parse(fired as string)).toMatchObject({ date: dateInZone(instant, H), "trigger.scheduled_at": instant });
+  });
+});
+
+describe("a spec the fire would refuse shows as refused, never as a key", () => {
+  /** The stored spec set as is (the store refuses a repeated field on a write; an older row, or a hand edit, can still carry one). */
+  const setSpec = (store: Store, id: number, spec: string): void => {
+    store.prepare("UPDATE playbooks SET dedupe_key_spec = ? WHERE id = ?").run(spec, id);
+  };
+  const storedResult = (store: Store, runId: number): Record<string, unknown> =>
+    JSON.parse(store.prepare<[number], string>("SELECT result_json FROM playbook_runs WHERE id = ?").pluck().get(runId) ?? "null") as Record<string, unknown>;
+
+  it("a repeated field (or an item field a timed fire cannot carry): dedupe_key null, dedupe_error dedupe_spec_invalid, the summary says refused, stored and read back", async () => {
+    const h = await bootManager();
+    for (const [n, spec] of [JSON.stringify(["date", "date"]), JSON.stringify(["item.revision"])].entries()) {
+      const { id } = await h.create({}, `c${n}`);
+      setSpec(h.store, id, spec);
+      const dry = value<DryRunValue & { dedupe_error?: string }>(await h.tool("kernel_playbook_dry_run", { id, idempotency_key: `d${n}` }));
+      expect(dry.next_fires, spec).toEqual(NEXT_FIRES);
+      expect(dry.dedupe_key, spec).toBeNull();
+      expect(dry.dedupe_error, spec).toBe("dedupe_spec_invalid");
+      expect(dry.summary, spec).toContain("Dedupe key for the next fire (preview): refused (dedupe_spec_invalid).");
+      expect(storedResult(h.store, dry.run_id)).toMatchObject({ dedupe_key: null, dedupe_error: "dedupe_spec_invalid" });
+      const latest = latestDryRun(h.store, id, 1);
+      expect(latest?.dedupe_error, spec).toBe("dedupe_spec_invalid");
+      expect(latest?.summary, spec).toBe(dry.summary);
+    }
+  });
+
+  it("a zone the runtime does not know: dedupe_error dedupe_zone_invalid, named in the summary", async () => {
+    const h = await bootManager();
+    const { id } = await h.create({ dedupe_key: ["date"] });
+    const real = Intl.DateTimeFormat.prototype.resolvedOptions;
+    // The host zone as an unknown one: `evaluateDedupeKey` cannot place the date.
+    const spy = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockImplementation(function (this: Intl.DateTimeFormat) {
+      return { ...real.call(this), timeZone: "Not/A_Zone" };
+    });
+    let dry: DryRunValue & { dedupe_error?: string };
+    try {
+      dry = value<DryRunValue & { dedupe_error?: string }>(await h.tool("kernel_playbook_dry_run", { id, idempotency_key: "d1" }));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(dry.dedupe_key).toBeNull();
+    expect(dry.dedupe_error).toBe("dedupe_zone_invalid");
+    expect(dry.summary).toContain("Dedupe key for the next fire (preview): refused (dedupe_zone_invalid).");
+    expect(latestDryRun(h.store, id, 1)?.dedupe_error).toBe("dedupe_zone_invalid");
+  });
+
+  it("no spec, or no next fire (a past once): dedupe_key null and no dedupe_error, stored or read back", async () => {
+    const h = await bootManager();
+    const none = await h.create({ dedupe_key: undefined }, "c-none");
+    h.store.prepare("UPDATE playbooks SET dedupe_key_spec = NULL WHERE id = ?").run(none.id);
+    const past = await h.create({ trigger: { kind: "once", spec: "2026-10-14T11:00:00Z" }, dedupe_key: ["date"] }, "c-past");
+    clock.at = new Date("2026-10-14T12:00:00.000Z");
+    for (const [n, id] of [none.id, past.id].entries()) {
+      const dry = value<DryRunValue & { dedupe_error?: string }>(await h.tool("kernel_playbook_dry_run", { id, idempotency_key: `d${n}` }));
+      expect(dry.dedupe_key).toBeNull();
+      expect(dry).not.toHaveProperty("dedupe_error");
+      expect(dry.summary).toContain("Dedupe key for the next fire (preview): none.");
+      expect(storedResult(h.store, dry.run_id)).not.toHaveProperty("dedupe_error");
+      expect(latestDryRun(h.store, id, 1)).not.toHaveProperty("dedupe_error");
+    }
+  });
+
+  it("a stored row from before dedupe_error, or one carrying an unknown value, reads back with no refusal", async () => {
+    const h = await bootManager();
+    const { id } = await h.create();
+    const dry = value<DryRunValue>(await h.tool("kernel_playbook_dry_run", { id, idempotency_key: "d1" }));
+    const stored = storedResult(h.store, dry.run_id);
+    h.store.prepare("UPDATE playbook_runs SET result_json = ? WHERE id = ?").run(JSON.stringify({ ...stored, dedupe_error: "made_up" }), dry.run_id);
+    const latest = latestDryRun(h.store, id, 1);
+    expect(latest).not.toHaveProperty("dedupe_error");
+    expect(latest?.dedupe_key).toBe(dry.dedupe_key);
+    expect(latest?.summary).toBe(dry.summary);
   });
 });
 

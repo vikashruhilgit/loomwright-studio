@@ -177,7 +177,7 @@ export function withOwnerStepOpen(plan: PollPlan, ownerSteps: readonly string[])
 }
 
 /** The kernel host's zone, as `./drafts.ts` reads it: what the key's `date` field is evaluated in. */
-function hostTimeZone(): string {
+export function hostTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
