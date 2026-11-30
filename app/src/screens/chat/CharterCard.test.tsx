@@ -5,6 +5,7 @@
 // workspace question, and the Create / Deny writes (moved from cards.test.tsx).
 // Every kernel string is fake data; the clipboard and folder picker are stubs.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { startTransition, useLayoutEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiResult, Approval, McpCapability, McpConnection, McpConnectionKind, SavedWorkspace, ThreadFigures } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
@@ -764,6 +765,60 @@ describe("item 21b: a ticket duty's tracker on the held card", () => {
       await answer(reads[1], BOTH_CONNECTED);
       expect(within(panel).getByText("Read issues")).toBeTruthy();
       expect(within(panel).getByTestId("charter-tracker-jira-read-state").textContent).toBe("not granted");
+      expect(panel.textContent).not.toContain("Read tickets");
+    });
+
+    it("kind switch AC2: ClickUp's read answering after Jira's own read answered never replaces Jira's row", async () => {
+      const { fake, reads } = hangingConnectors();
+      const { panel, switchTo } = mountPanel(fake, "clickup");
+      switchTo("jira");
+      await answer(reads[1], BOTH_CONNECTED);
+      expect(within(panel).getByText("Read issues")).toBeTruthy();
+      // The previous kind's read answers last: the effect's cleanup dropped it, so Jira's row stays.
+      await answer(reads[0], BOTH_CONNECTED);
+      expect(panel.getAttribute("data-kind")).toBe("jira");
+      expect(within(panel).getByText("Read issues")).toBeTruthy();
+      expect(within(panel).queryByRole("status")).toBeNull();
+      expect(panel.textContent).not.toContain("Read tickets");
+    });
+
+    it("kind switch AC2: ClickUp's answer landing after a transition switch commits, before the effects flush, never shows under Jira", async () => {
+      const { fake, reads } = hangingConnectors();
+      let setKind: (next: McpConnectionKind) => void = () => undefined;
+      // Settles ClickUp's hung read from the commit of the switch (a layout effect), before the passive effects run,
+      // so the old effect's `live` is still true when its answer lands.
+      function SettleOnCommit({ kind }: { readonly kind: McpConnectionKind }) {
+        useLayoutEffect(() => {
+          if (kind === "jira") reads[0]?.(BOTH_CONNECTED);
+        }, [kind]);
+        return null;
+      }
+      function Host() {
+        const [kind, set] = useState<McpConnectionKind>("clickup");
+        setKind = set;
+        return (
+          <>
+            <TrackerPanel api={fake.bridge} kind={kind} member="mason" grant={undefined} onToggle={() => undefined} verb="Create" />
+            <SettleOnCommit kind={kind} />
+          </>
+        );
+      }
+      render(<Host />);
+      const panel = screen.getByTestId("charter-tracker-panel");
+      // Outside `act`, which would run the commit and the passive effects in one synchronous loop: React's own
+      // scheduler yields to the host after the commit, so the answer's microtasks run before the effects flush.
+      const actEnvironment = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+      try {
+        startTransition(() => setKind("jira"));
+        for (let i = 0; i < 10; i += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+      } finally {
+        (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+      }
+      expect(fake.requestsTo("GET /connectors")).toHaveLength(2);
+      expectOnlyJiraLoading(panel);
+      await answer(reads[1], BOTH_CONNECTED);
+      expect(within(panel).getByText("Read issues")).toBeTruthy();
       expect(panel.textContent).not.toContain("Read tickets");
     });
 

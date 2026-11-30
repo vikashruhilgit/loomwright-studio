@@ -114,26 +114,29 @@ export const RETRY_TRACKER_READ = "Retry";
 /**
  * A read of `GET /connectors` for `kind`'s row, made when the panel opens and again on `retry` (never "not connected"
  * on a failed read). Past `TRACKER_READ_DEADLINE_MS` an unsettled read shows as failed and logs one line naming the
- * call; its answer is still used if it arrives while the panel is open and no newer read has started. A switch to the
- * other kind (both callers re-render the same panel with a new `kind`) starts from loading in that same render, so the
- * previous kind's row, error or Retry is never drawn under the new kind's label; the previous kind's read and deadline
- * are dropped by the effect's cleanup.
+ * call; its answer is still used if it arrives while the panel is open and no newer read has started.
+ *
+ * The stored connection carries the kind it was read for, and the hook hands back only a connection read for the
+ * current `kind`: a render that finds another kind's connection stored replaces it with loading before anything is
+ * drawn. So a switch to the other kind (both callers re-render the same panel with a new `kind`) starts from loading,
+ * and an answer for the previous kind never shows under the new kind's label, whatever update lane the switch or the
+ * answer lands on (including one that lands after the switch commits but before the effect's cleanup runs). The
+ * cleanup (`live = false`) drops the previous kind's late answer so it never overwrites the new kind's read, and
+ * clears its deadline.
  */
 function useTrackerConnection(api: StudioBridge, kind: McpConnectionKind): { readonly connection: TrackerConnection; readonly retry: () => void } {
-  const [state, setState] = useState<TrackerConnection>({ status: "loading" });
+  // The connection, tagged with the kind it was read for.
+  const [state, setState] = useState<{ readonly kind: McpConnectionKind; readonly connection: TrackerConnection }>({ kind, connection: { status: "loading" } });
   const [attempt, setAttempt] = useState(0);
-  // The kind `state` was read for. Adjusted during render (not in an effect), so no frame shows the old kind's state.
-  const [readFor, setReadFor] = useState(kind);
-  if (readFor !== kind) {
-    setReadFor(kind);
-    setState({ status: "loading" });
-  }
+  // Another kind's connection is never drawn: reset it to loading during render. React discards this render's output
+  // and renders again before committing, so the one comparison covers a switch and an old-kind answer on any lane.
+  if (state.kind !== kind) setState({ kind, connection: { status: "loading" } });
   useEffect(() => {
     let live = true;
     // The read may never settle (an IPC answer that never comes): say so in the log, and show it as failed.
     const deadline = setTimeout(() => {
       console.warn(`GET /connectors did not settle within ${TRACKER_READ_DEADLINE_MS} ms (tracker ${kind}); showing it as a failed read, a late answer still lands`);
-      setState({ status: "error" });
+      setState({ kind, connection: { status: "error" } });
     }, TRACKER_READ_DEADLINE_MS);
     void (async () => {
       let answer;
@@ -144,7 +147,7 @@ function useTrackerConnection(api: StudioBridge, kind: McpConnectionKind): { rea
       }
       clearTimeout(deadline);
       if (!live) return;
-      setState(answer?.ok === true ? { status: "ok", row: (answer.body.mcp_connections ?? []).find((row) => row.kind === kind) } : { status: "error" });
+      setState({ kind, connection: answer?.ok === true ? { status: "ok", row: (answer.body.mcp_connections ?? []).find((row) => row.kind === kind) } : { status: "error" } });
     })();
     return () => {
       live = false;
@@ -152,10 +155,10 @@ function useTrackerConnection(api: StudioBridge, kind: McpConnectionKind): { rea
     };
   }, [api, kind, attempt]);
   const retry = (): void => {
-    setState({ status: "loading" });
+    setState({ kind, connection: { status: "loading" } });
     setAttempt((n) => n + 1);
   };
-  return { connection: state, retry };
+  return { connection: state.connection, retry };
 }
 
 /**
