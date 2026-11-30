@@ -60,3 +60,13 @@ app/src/screens/settings/
 app/src/screens/menubar/
 docs/architecture/pause.md
 docs/DECISIONS.md
+
+## Owner amendment (binding, Tony on the owner's behalf, 2026-12-01, after LP-SAVE-NOTE) — supersedes the brief where they differ
+
+"Seen" is strict (option B plus C's marker). This replaces the brief's "every owner POST marks seen" and its honest limit that an agent's `studio <verb>` POST counts as seen (AC3, AC10, risks row "An agent session whose Bash prefixes admit studio…"):
+- Only owner acts the kernel can attribute mark `away-seen.json`: app requests (`x-studio-client` = the app, i.e. `api`), approval decisions on the owner route, owner chat messages, and pause / unpause / resume. No other route and no other CLI POST counts.
+- The `studio` CLI sends a session marker header whenever it runs inside a kernel-started session (the kernel sets an env var in every session it starts; the CLI forwards it). The kernel NEVER counts a marked request as seen, even on the routes above: an agent's `studio pause` must not count.
+- Why (Tony): a false "away" only costs the owner one question, because it asks first; a false "present" silently defeats the safeguard. Err strict.
+- Pin with tests: (1) a marked session POST leaves `away-seen.json` unchanged (on each counting route, `POST /pause` included); (2) an agent-session CLI call (the CLI run with the session env set) leaves it unchanged; (3) an app request updates it.
+- Record the choice and its cost in D51 and in the PR body: an owner who uses only the CLI is seen only through approval decisions, chat messages and pause/unpause/resume.
+- Also in the PR body: the MEDIUM 1–3 fixes from the deferred list, and the add-only `kernel/src/sessions/policy.ts` condition (no grant widened; a test pins the new deny and the unchanged existing rail decisions).
