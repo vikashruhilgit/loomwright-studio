@@ -30,3 +30,10 @@ none
 ## Touches
 app/src/screens/chat/CharterCard.tsx
 app/src/screens/chat/CharterCard.test.tsx
+
+<!-- loomwright:requirement-closeout -->
+## Status: done_with_escalation
+- **Completed:** 2026-11-30T17:41:09Z
+- **Brief:** .supervisor/jobs/done/2026-11-30-charter-tracker-panel-deadline-retry.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/337
+- **Owed:** live reproduction of the first-open hang on a freshly launched packaged build with a held ClickUp ticket-duty charter, renderer devtools open, owner-watched: record whether the /connectors request IPC call was sent and settled (the new deadline log line tells an unsettled call from a dropped answer)
