@@ -15,13 +15,14 @@
 //
 // - `beforeHold` (narrow only; reads the store and the file): the agent is the
 //   session's, never the tool input, and must be Wright or a valid crew id;
-//   an `idempotency_key` an earlier approval of this session used for this
-//   tool is refused (`idempotency_key_used`, the charter tools' rule). The
-//   check is per session (`requesting_session`): a retry in the same session
-//   never asks twice, so that session's request is never allowed and appended
-//   twice; a repeat from another session (such as the continued session a
-//   decision starts) is not caught, is held as a new approval, and appends
-//   again if the owner allows it (docs/architecture/brain.md, honest limits);
+//   an `idempotency_key` an earlier approval of this agent used for this tool
+//   is refused (`idempotency_key_used`). Two checks: first per session
+//   (`requesting_session`, the charter tools' rule and their message), then
+//   per agent (`requesting_agent`), so a repeat from any session of the same
+//   agent (such as the continued session a decision starts) is refused before
+//   any hold too, its message saying the key was already used by this agent.
+//   No request of an agent is ever asked twice, or allowed and appended twice;
+//   another agent's same key is not affected;
 //   `file` must be exactly one of `MEMORY_PROPOSAL_FILES` (an agent proposes
 //   only to its own three files: never `role.md`, another agent's folder,
 //   `shared/` or a path); the entry and the evidence must be plain text; the
@@ -58,7 +59,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs
 import { join } from "node:path";
 import { z } from "zod";
 import type { AppliedApproval, ApprovalApplyOutcome } from "../approvals/store.js";
-import { IDEMPOTENCY_KEY_USED, IDEMPOTENCY_KEY_USED_MESSAGE, idempotencyKeyUsed } from "../approvals/used-key.js";
+import { IDEMPOTENCY_KEY_USED, IDEMPOTENCY_KEY_USED_BY_AGENT_MESSAGE, IDEMPOTENCY_KEY_USED_MESSAGE, idempotencyKeyUsed, idempotencyKeyUsedByAgent } from "../approvals/used-key.js";
 import { isValidAgentId } from "../agents/types.js";
 import { defineTool } from "../features/contribution.js";
 import type { ContributedToolContext } from "../features/contribution.js";
@@ -253,6 +254,7 @@ function proposeBeforeHold(a: ProposeArgs, ctx: ContributedToolContext): HeldToo
   const caller = agentRefusal(agent);
   if (caller !== undefined || agent === null) return holdRefusal(caller ?? refused("not_an_agent", "a session with no agent called it"));
   if (idempotencyKeyUsed(ctx.store, ctx.sessionId, MEMORY_PROPOSE_FULL_NAME, a.idempotency_key)) return holdRefusal(refused(IDEMPOTENCY_KEY_USED, IDEMPOTENCY_KEY_USED_MESSAGE));
+  if (idempotencyKeyUsedByAgent(ctx.store, agent, MEMORY_PROPOSE_FULL_NAME, a.idempotency_key)) return holdRefusal(refused(IDEMPOTENCY_KEY_USED, IDEMPOTENCY_KEY_USED_BY_AGENT_MESSAGE));
   const own = fileRefusal(a.file);
   if (own !== undefined) return holdRefusal(own);
   const text = textRefusal(a.entry, a.evidence);
