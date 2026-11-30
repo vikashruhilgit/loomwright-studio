@@ -5,6 +5,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MEMORY_ALWAYS_REFUSED, MEMORY_PROPOSAL_ACTION } from "../approvals/MemoryProposalCard";
+import { SKILL_ALWAYS_REFUSED, SKILL_PROPOSAL_ACTION } from "../approvals/SkillProposalCard";
 import { MERGE_ALWAYS_REFUSED, MERGE_APPROVAL_ACTION } from "../approvals/subject";
 import { ALWAYS_INELIGIBLE } from "./cards";
 import { GO_TO_REPLY, WRIGHT_ANSWERED, WorkspaceQuestion, askText, rememberSentReply, sentReplyFor } from "./CharterAsk";
@@ -201,6 +202,28 @@ describe("thread", () => {
       fireEvent.keyDown(within(card).getByRole("group"), { key: "A", shiftKey: true });
     });
     expect(within(card).getByRole("alert").textContent).toBe(MEMORY_ALWAYS_REFUSED);
+    expect(k.posted("POST /approvals/:id/approve")).toHaveLength(0);
+  });
+
+  it("a skill proposal from a playbook session offers no Always, and Shift+A sends nothing (D52)", async () => {
+    const skill = approval(7, {
+      action: SKILL_PROPOSAL_ACTION,
+      playbook: { id: 3, slug: "pr-review", version: 1 },
+      display: "Save the skill review-a-pr for wright (approval 7)",
+      payload: { tool: `mcp__kernel__${SKILL_PROPOSAL_ACTION}`, input: { name: "review-a-pr", body: "# Review a PR\n", evidence: "seen twice", idempotency_key: "k1" } },
+    });
+    const k = kit({ threads: { wright: thread([], { pending_approvals: [skill] }) } });
+    const view = await renderChat(k);
+    await screen.findByText("Save the skill review-a-pr for wright (approval 7)");
+    const card = view.container.querySelector('[data-approval="7"]') as HTMLElement;
+    expect(within(card).queryByRole("button", { name: /^Always/ })).toBeNull();
+    expect(within(card).getByRole("button", { name: /^Allow once/ })).toBeTruthy();
+    expect(within(card).getByRole("button", { name: /^Deny/ })).toBeTruthy();
+    // The playbook is set, so only the skill guard stops ⇧A: nothing is sent, and the card says why.
+    await act(async () => {
+      fireEvent.keyDown(within(card).getByRole("group"), { key: "A", shiftKey: true });
+    });
+    expect(within(card).getByRole("alert").textContent).toBe(SKILL_ALWAYS_REFUSED);
     expect(k.posted("POST /approvals/:id/approve")).toHaveLength(0);
   });
 
