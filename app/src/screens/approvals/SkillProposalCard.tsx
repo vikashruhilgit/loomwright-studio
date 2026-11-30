@@ -21,19 +21,15 @@ import type { Approval, StudioBridge } from "../../api/contract";
 import { DiffView } from "../../components/DiffView/DiffView";
 import { useLiveStore } from "../../store/react";
 import { isFileBody, lf, lineDiff, memoryRefetchMark } from "../memory/model";
-import { payloadTool } from "./kernel-mirror";
+import { MAX_SKILL_NAME_CHARS, SKILLS_DIR, SKILL_NAME_PATTERN, SKILL_PROPOSAL_ACTION, payloadTool, skillBodyAsWritten } from "./kernel-mirror";
 import { printable } from "./printable";
 import "./approvals.css";
 
-/** The action the rail files a skill proposal under (the kernel's `SKILL_PROPOSE_TOOL_NAME`). */
-export const SKILL_PROPOSAL_ACTION = "kernel_skill_propose";
+// The kernel's skill rules live in `kernel-mirror.ts`, pinned to the kernel source; re-exported for the screen.
+export { SKILL_PROPOSAL_ACTION, skillBodyAsWritten };
 
 /** Why `always` is never sent for a skill proposal. */
 export const SKILL_ALWAYS_REFUSED = "A skill is asked every time, so there is no standing allowance for it. Nothing was sent; allow it once or deny it.";
-
-/** The kernel's name grammar (`SKILL_NAME_PATTERN`, at most `MAX_SKILL_NAME_CHARS` = 64): anything else is refused before the hold. */
-const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const MAX_SKILL_NAME_CHARS = 64;
 
 /** What a skill proposal says. Raw text: rendered through `printable`. */
 export interface SkillProposal {
@@ -52,19 +48,14 @@ export function isSkillProposal(a: Approval): boolean {
   return a.action === SKILL_PROPOSAL_ACTION;
 }
 
-/** The body as the kernel writes it: CRLF as LF, trailing whitespace dropped, one trailing newline (`skill-propose.ts`). */
-export function skillBodyAsWritten(body: string): string {
-  return `${body.replace(/\r\n?/g, "\n").replace(/\s+$/, "")}\n`;
-}
-
 /** The proposal an approval carries, or `undefined` when it is not one or a field does not read (no card then; the payload well still shows it). */
 export function skillProposalOf(a: Approval): SkillProposal | undefined {
   if (!isSkillProposal(a) || payloadTool(a.payload) !== `mcp__kernel__${SKILL_PROPOSAL_ACTION}`) return undefined;
   const input = (a.payload as { input?: unknown }).input;
   if (typeof input !== "object" || input === null || Array.isArray(input)) return undefined;
   const { name, body, evidence } = input as Record<string, unknown>;
-  if (typeof name !== "string" || name.length > MAX_SKILL_NAME_CHARS || !SKILL_NAME.test(name) || typeof body !== "string" || typeof evidence !== "string") return undefined;
-  const file = `${a.requesting_agent}/skills/${name}.md`;
+  if (typeof name !== "string" || name.length > MAX_SKILL_NAME_CHARS || !SKILL_NAME_PATTERN.test(name) || typeof body !== "string" || typeof evidence !== "string") return undefined;
+  const file = `${a.requesting_agent}/${SKILLS_DIR}/${name}.md`;
   return { name, file, path: `memory/${file}`, body: skillBodyAsWritten(body), evidence };
 }
 

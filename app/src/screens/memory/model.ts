@@ -15,6 +15,7 @@
 // `<pre>` or a `<textarea>`, which are text.
 import type { ApiResult, EventFrame, MemoryConflictError, MemoryDeleteResponse, MemoryFileEntry, MemoryFileResponse, MemoryTreeResponse, TruncatedEventFrame } from "../../api/contract";
 import { formatHomePath } from "../../shell/home-path";
+import { isSkillPath } from "../approvals/kernel-mirror";
 import { printable } from "../approvals/printable";
 
 /** The ids the unit tests and the e2e spec target. */
@@ -308,14 +309,8 @@ export function nameInFolder(path: string): string {
   return path.slice(path.indexOf("/") + 1);
 }
 
-/**
- * Whether `path` is one of an agent's skill files, `<agent>/skills/<file>.md` (D52): the only memory file the owner
- * can delete (`DELETE /memory/file` refuses every other path). `shared` has no skills.
- */
-export function isSkillPath(path: string): boolean {
-  const parts = path.split("/");
-  return parts.length === 3 && parts[0] !== "" && parts[0] !== "shared" && parts[1] === "skills" && (parts[2] as string).length > ".md".length && (parts[2] as string).endsWith(".md");
-}
+// `isSkillPath` (D52) is the kernel's skill-path rule, kept in the approvals kernel mirror and pinned to the kernel source.
+export { isSkillPath };
 
 /**
  * The memory root as shown: `<data_dir>/memory/`, or `memory/` until `GET /settings` has answered. A root under
@@ -418,6 +413,21 @@ export function refusalLine(route: string, refusal: Refusal): string {
 export function notSavedText(refusal: Refusal): string {
   if (refusal.status === 0) return `Not saved: the kernel did not answer (${refusal.code}). Your edit is kept here; save again when it is back.`;
   return `Not saved: the kernel refused it (${refusal.status} · ${refusal.code}). Your edit is kept here.`;
+}
+
+/**
+ * Whether a failed delete may still have deleted the file: the request was sent and no answer came in time
+ * (`timeout`), or the kernel answered `2xx` with a body the screen does not recognise. Every other failure is a
+ * refusal (`4xx`/`5xx`) or a request that never reached the kernel, so nothing was deleted.
+ */
+export function deleteOutcomeUnknown(refusal: Refusal): boolean {
+  return (refusal.status === 0 && refusal.code === "timeout") || (refusal.status >= 200 && refusal.status < 300);
+}
+
+/** A delete whose outcome is unknown, in words: it may have gone through, so the list is read again. */
+export function deleteUnconfirmedText(refusal: Refusal): string {
+  if (refusal.status === 0) return "Not confirmed: the kernel did not answer in time, so the file may or may not be deleted. The list is read again.";
+  return `Not confirmed: the kernel answered (${refusal.status} · ${refusal.code}) but not as expected, so the file may or may not be deleted. The list is read again.`;
 }
 
 /** A delete that did not go through, in words: nothing was deleted, and the code is named. */

@@ -3,9 +3,24 @@
 // follow fails here instead of showing the owner a stale line:
 //
 // - `KERNEL_APPLIED_ACTIONS` and `ALWAYS_REFUSED` in `kernel/src/approvals/store.ts`;
-// - the character classes of `printable` in `kernel/src/notifications/cli.ts`.
+// - the character classes of `printable` in `kernel/src/notifications/cli.ts`;
+// - the skill rules (D52): `SKILL_NAME_PATTERN` and `MAX_SKILL_NAME_CHARS` in `kernel/src/brain/skills.ts`,
+//   `SKILL_PROPOSE_TOOL_NAME` and `writtenBody` in `kernel/src/brain/skill-propose.ts`, `SKILLS_DIR` in
+//   `kernel/src/brain/memory.ts`, and `isSkillShape` with the `.md` rule in `kernel/src/gui/memory-paths.ts`.
 import { describe, expect, it } from "vitest";
-import { ALWAYS_REFUSED, KERNEL_APPLIED_ACTIONS, alwaysRefusalFor, kernelWillLine, playbookText } from "./kernel-mirror";
+import {
+  ALWAYS_REFUSED,
+  KERNEL_APPLIED_ACTIONS,
+  MAX_SKILL_NAME_CHARS,
+  SKILLS_DIR,
+  SKILL_NAME_PATTERN,
+  SKILL_PROPOSAL_ACTION,
+  alwaysRefusalFor,
+  isSkillPath,
+  kernelWillLine,
+  playbookText,
+  skillBodyAsWritten,
+} from "./kernel-mirror";
 import { BIDI_AND_SEPARATORS, CONTROLS } from "./printable";
 import type { Approval } from "../../api/contract";
 
@@ -19,6 +34,11 @@ const here = (import.meta as unknown as { dirname: string }).dirname;
 const KERNEL = `${here}/../../../../kernel/src`;
 const approvalsStore = nodeFs.readFileSync(`${KERNEL}/approvals/store.ts`, "utf8");
 const notificationsCli = nodeFs.readFileSync(`${KERNEL}/notifications/cli.ts`, "utf8");
+const brainSkills = nodeFs.readFileSync(`${KERNEL}/brain/skills.ts`, "utf8");
+const skillPropose = nodeFs.readFileSync(`${KERNEL}/brain/skill-propose.ts`, "utf8");
+const brainMemory = nodeFs.readFileSync(`${KERNEL}/brain/memory.ts`, "utf8");
+const memoryPaths = nodeFs.readFileSync(`${KERNEL}/gui/memory-paths.ts`, "utf8");
+const appMirror = nodeFs.readFileSync(`${here}/kernel-mirror.ts`, "utf8");
 
 function approval(overrides: Partial<Approval> = {}): Approval {
   return {
@@ -62,6 +82,28 @@ describe("the kernel mirror", () => {
     const bidi = /const BIDI_AND_SEPARATORS = \/(\[[^\]]+\])\/g;/.exec(notificationsCli)?.[1];
     expect(bidi).toBe(BIDI_AND_SEPARATORS.source);
     expect(notificationsCli).toContain(`.replace(/${CONTROLS.source}/g`);
+  });
+
+  it("the skill name rule, the action and the skills folder are the kernel's", () => {
+    expect(/export const SKILL_NAME_PATTERN = \/(.+)\/;/.exec(brainSkills)?.[1]).toBe(SKILL_NAME_PATTERN.source);
+    expect(Number(/export const MAX_SKILL_NAME_CHARS = (\d+);/.exec(brainSkills)?.[1])).toBe(MAX_SKILL_NAME_CHARS);
+    expect(/export const SKILL_PROPOSE_TOOL_NAME = "([^"]*)";/.exec(skillPropose)?.[1]).toBe(SKILL_PROPOSAL_ACTION);
+    expect(/export const SKILLS_DIR = "([^"]*)";/.exec(brainMemory)?.[1]).toBe(SKILLS_DIR);
+  });
+
+  it("skillBodyAsWritten is the kernel's writtenBody, the same expression", () => {
+    const kernel = /export function writtenBody\(body: string\): string \{\s*(return [^\n]+)/.exec(skillPropose)?.[1];
+    const app = /export function skillBodyAsWritten\(body: string\): string \{\s*(return [^\n]+)/.exec(appMirror)?.[1];
+    expect(kernel, "kernel/src/brain/skill-propose.ts declares writtenBody").toBeDefined();
+    expect(app).toBe(kernel);
+    expect(skillBodyAsWritten("# a\r\nb  \r\n\n")).toBe("# a\nb\n");
+  });
+
+  it("isSkillPath follows the kernel's skill shape: three segments, skills/ second, never shared, a .md file", () => {
+    expect(memoryPaths).toContain('return segments.length === 3 && segments[1] === SKILLS_DIR && segments[0] !== "shared";');
+    expect(memoryPaths).toContain('if (!name.endsWith(".md")) return refuse(400, "not_markdown");');
+    expect(isSkillPath("wright/skills/deploy.md")).toBe(true);
+    for (const path of ["wright/lessons.md", "shared/skills/x.md", "wright/skills/.md", "wright/skills/a/b.md", "wright/skills/x.txt", "/skills/x.md"]) expect(isSkillPath(path), path).toBe(false);
   });
 });
 

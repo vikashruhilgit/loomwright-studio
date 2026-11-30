@@ -18,7 +18,8 @@
 // - Delete (D52): only an agent's skill file (`<agent>/skills/<file>.md`) has Delete. It asks first (a confirm
 //   dialog naming the file), then sends one `DELETE /memory/file` with the hash the file was opened at as
 //   `base_hash`. The row leaves the tree only after a `200`, whose toast names the backup the kernel kept beside
-//   it; a `409` shows the text on disk now and deletes nothing; any other refusal says nothing was deleted.
+//   it; a `409` shows the text on disk now and deletes nothing; a timeout or an unrecognised `2xx` says the outcome
+//   is not confirmed and reads the tree and the file again; any other refusal says nothing was deleted.
 // - Live: a `memory_updated` or `session_status` event reads the tree again. The kernel records
 //   `memory_updated` for the owner's own writes and for a memory proposal the kernel applied on
 //   the owner's Allow once (wa-f, `by: "kernel"`); an agent's own write shows when a session
@@ -67,6 +68,8 @@ import {
   OLD_MANUAL_TEXT,
   contentToSend,
   countText,
+  deleteOutcomeUnknown,
+  deleteUnconfirmedText,
   draftOnTop,
   entryOf,
   fileCount,
@@ -376,6 +379,18 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
         setDeleteError(DELETE_CONFLICT_TEXT);
       }
       announce(DELETE_CONFLICT_TEXT);
+      void refetchTree();
+      return;
+    }
+    if (deleteOutcomeUnknown(refusal)) {
+      // Sent, but no answer in time or a 2xx the screen does not recognise: the file may be gone. Say so, and read
+      // the tree (and the open file) again so what is shown is what is on disk, never a row a retry finds missing.
+      const unknown = deleteUnconfirmedText(refusal);
+      if (stillOpen) {
+        setDeleteError(unknown);
+        void refetchFile(path);
+      }
+      announce(unknown);
       void refetchTree();
       return;
     }

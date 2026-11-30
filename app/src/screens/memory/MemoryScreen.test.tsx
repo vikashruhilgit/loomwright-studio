@@ -1241,4 +1241,42 @@ describe("skills (D52)", () => {
     expect(fileButton(SKILL)).toBeTruthy();
     expect(screen.getByTestId(IDS.fileView)).toBeTruthy();
   });
+
+  it("a timeout after the request was sent is not called a no-op: it says the outcome is not confirmed and reads the tree and the file again", async () => {
+    const kernel = await start(WITH_SKILL);
+    // The kernel deleted the file, but its answer never came back in time.
+    kernel.del = (req) => {
+      const body = req.body as MemoryDeleteBody;
+      kernel.deletes.push(body);
+      kernel.files.delete(body.path);
+      return { ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } };
+    };
+    await openFile(SKILL);
+    const treeReads = reads(kernel, "GET /memory").length;
+    fireEvent.click(screen.getByTestId(IDS.delete));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: /^Delete/ }));
+    await waitFor(() => expect(text(IDS.deleteError)).toBe("Not confirmed: the kernel did not answer in time, so the file may or may not be deleted. The list is read again."));
+    expect(text(IDS.deleteError)).not.toContain("Nothing was deleted");
+    await waitFor(() => expect(fileButton(SKILL)).toBeUndefined());
+    expect(reads(kernel, "GET /memory").length).toBeGreaterThan(treeReads);
+    // The open file is read again, so the view says it is gone rather than offering a retry that answers 404.
+    await waitFor(() => expect(text(IDS.fileError)).toContain("404 · not_found"));
+  });
+
+  it("an unrecognised 2xx is not called a no-op either: not confirmed, and the tree is read again", async () => {
+    const kernel = await start(WITH_SKILL);
+    kernel.del = (req) => {
+      const body = req.body as MemoryDeleteBody;
+      kernel.deletes.push(body);
+      kernel.files.delete(body.path);
+      return ok({ path: body.path });
+    };
+    await openFile(SKILL);
+    fireEvent.click(screen.getByTestId(IDS.delete));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: /^Delete/ }));
+    await waitFor(() =>
+      expect(text(IDS.deleteError)).toBe("Not confirmed: the kernel answered (200 · invalid_response) but not as expected, so the file may or may not be deleted. The list is read again."),
+    );
+    await waitFor(() => expect(fileButton(SKILL)).toBeUndefined());
+  });
 });
