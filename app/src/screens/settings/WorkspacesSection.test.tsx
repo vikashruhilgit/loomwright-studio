@@ -7,15 +7,29 @@
 // while offline; kernel text shown literally; and no text input. The kernel's routes are covered by
 // `kernel/test/console-workspaces.test.ts`, the built app by `e2e/settings-workspaces.spec.ts`.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiRequest, ApiResult, SavedWorkspace, StudioBridge } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
 import { WORKSPACES_TEST_IDS as IDS, WorkspacesSection, lastUsedLabel, parseWorkspaces, plainSentence, stateWords, withGone } from "./WorkspacesSection";
 import type { WorkspaceRow } from "./WorkspacesSection";
 
+// The fixtures (`minutesAgo`, the fake kernel's `new Date()`) and the screen's render (`const now = new Date();`) all
+// read `Date`, and "Last used" says "Today" only on the render's local day. On the real clock a row built just before
+// local midnight and rendered just after read "D Mon" (docs/evidence/workspaces-section-midnight.md). So every test
+// runs with `Date` pinned to one LOCAL instant (built with `new Date(y, m, d, h, min, s)`, so it is that hour in any
+// timezone). Only `Date` is faked; the real timers that `waitFor` and `findBy*` use keep running. The pin is not on
+// 2 Oct, the explicit other-day row's date.
+const PINNED = new Date(2026, 10, 30, 12, 0, 0);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(PINNED);
+});
+
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
 
 const HOME = "/Users/owner";
@@ -182,10 +196,27 @@ describe("the list (AC1)", () => {
     expect(rows().map((r) => r.dataset.id)).toEqual(["1", "2"]);
     expect(cell(1, IDS.repo)).toBe("o/r");
     expect(cell(1, IDS.path)).toBe("~/code/studio-sandbox");
-    expect(cell(1, IDS.used)).toMatch(/^Today, \d{2}:\d{2}$/);
+    // One minute before the pinned 12:00, so a test that ran on the real clock (the pin gone) reads another time.
+    expect(cell(1, IDS.used)).toBe("Today, 11:59");
     expect(cell(2, IDS.used)).toBe("2 Oct");
     expect(within(rowFor(1)).queryByTestId(IDS.state)).toBeNull();
     expect(kernel.fake.requestsTo("GET /workspaces").map((r) => r.req)).toEqual([{ method: "GET", path: "/workspaces" }]);
+  });
+
+  // Around local midnight: the row used now is built and rendered at the same pinned instant, so it is "Today" at the
+  // last half-minute of a day, the first half-minute of the next, and midday. Its offset is `minutesAgo(0)`: at
+  // 00:00:30 a `minutesAgo(1)` row is 23:59:30 the day before, which correctly reads "30 Nov".
+  it.each([
+    ["23:59:30", new Date(2026, 10, 30, 23, 59, 30), "Today, 23:59"],
+    ["00:00:30", new Date(2026, 11, 1, 0, 0, 30), "Today, 00:00"],
+    ["12:00:00", new Date(2026, 10, 30, 12, 0, 0), "Today, 12:00"],
+  ] as const)("at %s local, the row used now reads 'Today'", async (_at, instant, label) => {
+    vi.setSystemTime(instant);
+    const kernel = createKernel([ws(1, `${HOME}/code/studio-sandbox`, "o/r", "ready", minutesAgo(0)), ws(2, `${HOME}/src/old`, "o/s", "ready", new Date(2026, 9, 2, 10, 0).toISOString())]);
+    await mountListed(kernel);
+    expect(cell(1, IDS.used)).toMatch(/^Today, \d{2}:\d{2}$/);
+    expect(cell(1, IDS.used)).toBe(label);
+    expect(cell(2, IDS.used)).toBe("2 Oct");
   });
 
   it("a row with no GitHub remote says so in the repo column", async () => {
