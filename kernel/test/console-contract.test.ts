@@ -100,7 +100,8 @@ function sessionOutputKindUnion(text: string): string[] {
  * routes are the seven phase 8 item 01 declares for items 03, 06 and 08, plus item 17's four
  * thread routes (summarize, summary, start-fresh, rename) and item 18's three
  * saved-workspaces routes (list or look up, add, remove), all GET or POST; `d51` routes are
- * the away setting's four (read, set (a `PUT`), off, Keep running), served by the console's away part.
+ * the away setting's four (read, set (a `PUT`), off, Keep running), served by the console's away part; the `d52`
+ * route is the owner's skill file delete (the app's one `DELETE`), served by the gui feature's memory part.
  */
 const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "GET", path: "/status", origin: "phase-1" },
@@ -158,6 +159,7 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "GET", path: "/memory", origin: "p7-item-06" },
   { method: "GET", path: "/memory/file", origin: "p7-item-06" },
   { method: "PUT", path: "/memory/file", origin: "p7-item-06" },
+  { method: "DELETE", path: "/memory/file", origin: "d52" },
   { method: "GET", path: "/budget/usage", origin: "p7-item-07" },
   { method: "GET", path: "/audit", origin: "p7-item-07" },
   { method: "GET", path: "/settings", origin: "p7-item-08" },
@@ -213,9 +215,10 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     const served = new Set([...PHASE1_ROUTES.map(key), ...merged.routes.map(key)]);
     const existing = routes.filter(isExisting);
-    // 38 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, and D51's four away routes.
-    expect(existing).toHaveLength(38);
+    // 39 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes and D52's skill file delete.
+    expect(existing).toHaveLength(39);
     expect(existing.filter((r) => r.origin === "d51").map(key)).toEqual(["GET /away", "PUT /away", "POST /away/off", "POST /away/keep"]);
+    expect(existing.filter((r) => r.origin === "d52").map(key)).toEqual(["DELETE /memory/file"]);
     const unserved = existing.filter((r) => !served.has(key(r))).map(key);
     expect(unserved).toEqual([]);
   });

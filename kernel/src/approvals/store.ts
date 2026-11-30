@@ -72,12 +72,17 @@ export const APPROVAL_AUDIT_KINDS = ["approval_requested", "approval_decided", "
  * `kernel_memory_propose` is applied by the brain feature (wa-f,
  * `../brain/memory-propose.ts`): the kernel appends the agent's proposed entry,
  * dated, to its own memory file on the owner's `once`.
+ *
+ * `kernel_skill_propose` is applied by the brain feature too (D52,
+ * `../brain/skill-propose.ts`): the kernel writes the agent's proposed skill to
+ * `memory/<agent>/skills/<name>.md` on the owner's `once`.
  */
 export const KERNEL_APPLIED_ACTIONS = [
   "mcp__kernel__kernel_playbook_enable",
   "mcp__kernel__kernel_agent_create",
   "mcp__kernel__kernel_agent_update",
   "mcp__kernel__kernel_memory_propose",
+  "mcp__kernel__kernel_skill_propose",
 ] as const;
 
 /**

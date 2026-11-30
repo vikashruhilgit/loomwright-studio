@@ -3,7 +3,9 @@
 // caller names, so every check that decides which file a path may name lives
 // here, in one place, and both routes call it. Nothing else copies it.
 //
-// A path is `<folder>/<file>` relative to `<dataDir>/memory/`. The guard runs
+// A path is `<folder>/<file>` relative to `<dataDir>/memory/`, or exactly
+// `<agent>/skills/<file>.md` (D52: an agent's skill files; `<agent>` is
+// `wright` or a valid agent id, never `shared`). The guard runs
 // its checks in a fixed order (first refusal wins):
 //
 //   1. lexical shape      not a string, empty, a NUL, a backslash, over 512 characters
@@ -27,7 +29,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { isValidAgentId } from "../agents/types.js";
-import { PLAYBOOK_MIRROR_DIR, memoryDir } from "../brain/memory.js";
+import { PLAYBOOK_MIRROR_DIR, SKILLS_DIR, memoryDir } from "../brain/memory.js";
 import { PROTECTED_DATA_DIRS, PROTECTED_DATA_FILES } from "../sessions/policy.js";
 import { UNASSIGNED_AGENT_DIR } from "../tools/handoff.js";
 
@@ -84,17 +86,23 @@ function refuse(status: 400 | 404, error: MemoryWriteRefusalCode): MemoryPathRef
 /**
  * The shape rules both a typed path and a link's real path must meet: the
  * kernel-written folders first (so a link to `_unassigned/handoffs/x.md` is
- * `path_protected`, not a depth refusal), then exactly `<folder>/<file>`, then
- * a `.md` file name, then a folder that is `shared`, `wright` or a valid agent id.
+ * `path_protected`, not a depth refusal), then exactly `<folder>/<file>` or
+ * `<agent>/skills/<file>` (never `shared/skills/…`), then a `.md` file name,
+ * then a folder that is `shared`, `wright` or a valid agent id.
  */
 function checkShape(segments: readonly string[]): { readonly ok: true } | MemoryPathRefusal {
   const folder = segments[0] ?? "";
   if (KERNEL_WRITTEN_DIRS.includes(folder)) return refuse(400, "path_protected");
-  if (segments.length !== 2) return refuse(400, "invalid_path");
-  const name = segments[1] as string;
+  if (segments.length !== 2 && !isSkillShape(segments)) return refuse(400, "invalid_path");
+  const name = segments[segments.length - 1] as string;
   if (!name.endsWith(".md")) return refuse(400, "not_markdown");
   if (folder !== "shared" && folder !== "wright" && !isValidAgentId(folder)) return refuse(400, "invalid_path");
   return { ok: true };
+}
+
+/** Exactly `<agent>/skills/<file>` (D52), where `<agent>` is never `shared`: the one three-segment shape. */
+export function isSkillShape(segments: readonly string[]): boolean {
+  return segments.length === 3 && segments[1] === SKILLS_DIR && segments[0] !== "shared";
 }
 
 /** Whether `real` is a data-dir location the kernel owns: a protected folder (and everything in it) or a protected file. */

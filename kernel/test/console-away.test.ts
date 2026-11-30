@@ -363,6 +363,53 @@ describe("AC3: no agent session reads or changes the setting", () => {
     expect(decideToolUse(none, "Bash", { command: "studio away set 1 1" })).toEqual({ decision: "deny", reason: "bash_prefix_not_allowed" });
   });
 
+  it("D52 AC10: every studio memory form, bare or by path, is allowed by a studio prefix and denied memory_delete_blocked by the rail", () => {
+    expect(decideToolUse(studio, "Bash", { command: "studio memory delete wright/skills/x.md" })).toEqual({ decision: "allow", reason: "bash_prefix_allowed" });
+    for (const command of [
+      "studio memory",
+      "studio memory delete wright/skills/x.md",
+      "studio memory list",
+      "/usr/local/bin/studio memory",
+      "/opt/bin/studio memory delete mason/skills/a.md",
+      "./studio memory",
+      "studio {memory,x} delete wright/skills/x.md",
+      "studio 'memory' delete x",
+      'studio "memory"',
+      "stu''dio memory",
+      "studio mem?ry delete x",
+      "studio mem*",
+      "STUDIO Memory delete x",
+      "studio '' memory delete x",
+    ]) {
+      expect(classifyToolCall("Bash", { command }, rail), command).toEqual({ kind: "deny", reason: "memory_delete_blocked" });
+    }
+    for (const command of ["echo studio memory", "studios memory", "{studio,x} memory", "studio ask memory", "studio messages"]) {
+      expect(classifyToolCall("Bash", { command }, rail), command).toEqual({ kind: "ordinary" });
+    }
+  });
+
+  it("D52 AC10 add-only: the existing studio rail decisions are unchanged by the memory deny", () => {
+    const cases: readonly [string, unknown][] = [
+      ["studio approve 1 once", { kind: "deny", reason: "approval_decision_blocked" }],
+      ["studio deny 2", { kind: "deny", reason: "approval_decision_blocked" }],
+      ["/usr/local/bin/studio approve 3 once", { kind: "deny", reason: "approval_decision_blocked" }],
+      ["studio away", { kind: "deny", reason: "away_setting_blocked" }],
+      ["studio away set 1 1", { kind: "deny", reason: "away_setting_blocked" }],
+      ["studio unpause", { kind: "deny", reason: "pause_release_blocked" }],
+      ["studio resume", { kind: "deny", reason: "pause_release_blocked" }],
+      ["studio status", { kind: "ordinary" }],
+      ["studio pause", { kind: "ordinary" }],
+      ["studio approvals", { kind: "ordinary" }],
+      ["studio approvals revoke 3", { kind: "ordinary" }],
+      ["studio messages", { kind: "ordinary" }],
+      ["studio ask hello", { kind: "ordinary" }],
+    ];
+    for (const [command, expected] of cases) expect(classifyToolCall("Bash", { command }, rail), command).toEqual(expected);
+    // The rail never allows: without a studio prefix the policy still refuses the command before the rail is asked.
+    const none: ToolPolicy = { allowedTools: [], allowedBashPrefixes: ["ls"] };
+    expect(decideToolUse(none, "Bash", { command: "studio memory delete wright/skills/x.md" })).toEqual({ decision: "deny", reason: "bash_prefix_not_allowed" });
+  });
+
   it("only the API server's seen hook and the away part's own routes call markOwnerSeen: no tool, handler or session path does", () => {
     const root = new URL("../src/", import.meta.url).pathname;
     const callers: string[] = [];

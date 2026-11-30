@@ -35,6 +35,8 @@ export type ToolDecisionReason =
   | "away_setting_blocked"
   /** `studio unpause` or `studio resume` (bare or by path): an agent session releasing the owner's pause. Denied whatever the policy, never an approval (D51). */
   | "pause_release_blocked"
+  /** `studio memory …` (any form, bare or by path): an agent session reaching the owner's memory routes through the CLI (the skill delete among them). Denied whatever the policy, never an approval (D52). */
+  | "memory_delete_blocked"
   /** A Bash command longer than `MAX_RAIL_COMMAND_LENGTH`, or naming more path text than `MAX_RAIL_PATH_TEXT`: the rail does not read it, so it is denied. */
   | "bash_command_too_large"
   /**
@@ -626,6 +628,7 @@ export type RailDenyReason =
   | "approval_decision_blocked"
   | "away_setting_blocked"
   | "pause_release_blocked"
+  | "memory_delete_blocked"
   | "bash_shell_metacharacter"
   | "bash_command_too_large";
 
@@ -720,6 +723,9 @@ export const PROTECTED_DATA_DIRS: readonly string[] = ["config", "app"];
  * - `mcp__kernel__kernel_memory_propose`: an entry for the agent's own
  *   lessons, preferences or people file persists and shapes every later
  *   context (wa-f), so the owner sees each one; the kernel writes it on `once`.
+ * - `mcp__kernel__kernel_skill_propose`: a skill file in the agent's own
+ *   `memory/<agent>/skills/` persists and is listed in every later guide (D52),
+ *   so the owner sees each one; the kernel writes it on `once`.
  */
 export const ALWAYS_HELD_TOOLS: readonly string[] = Object.freeze([
   "mcp__kernel__kernel_playbook_enable",
@@ -728,6 +734,7 @@ export const ALWAYS_HELD_TOOLS: readonly string[] = Object.freeze([
   "mcp__kernel__kernel_merge_approval_request",
   "AskUserQuestion",
   "mcp__kernel__kernel_memory_propose",
+  "mcp__kernel__kernel_skill_propose",
 ]);
 
 /**
@@ -1047,6 +1054,10 @@ const API_MERGE_MUTATION = /mergePullRequest|enablePullRequestAutoMerge|enqueueP
  * 2d. `pause_release_blocked` (D51): the `studio` CLI releasing a pause
  *    (`releasesPause`: `studio unpause`, `studio resume`, bare or by path).
  *    `studio pause` only engages one and is left as it is.
+ * 2e. `memory_delete_blocked` (D52): the `studio` CLI's memory verb, any form
+ *    (`namesMemoryVerb`: `studio memory`, `studio memory delete …`, any later
+ *    words, bare or by path). There is no such verb today; the deny is
+ *    add-only, so no session ever reaches the owner's skill delete through it.
  * 3.`outward`: git with any later word `push` (or another word in
  *    `GIT_OUTWARD`, or `submit` after `p4`), or defining an alias or
  *    autocorrect (`GIT_ALIAS_CONFIG`, `--config-env`);
@@ -1115,6 +1126,7 @@ export function classifyToolCall(toolName: string, toolInput: unknown, ctx: Rail
     if (decidesApproval(words)) return { kind: "deny", reason: "approval_decision_blocked" };
     if (namesAwaySetting(words)) return { kind: "deny", reason: "away_setting_blocked" };
     if (releasesPause(words)) return { kind: "deny", reason: "pause_release_blocked" };
+    if (namesMemoryVerb(words)) return { kind: "deny", reason: "memory_delete_blocked" };
     // An admitted Loomwright script (item 23a): its own path word is not an outward target. Only `bash <path>`
     // with `<path>` exactly an admitted path, as `shellWords` reads it; every other word is still read.
     // 23f: a read-only program's literal path under the session's own install is not an outward target either.
@@ -1602,6 +1614,22 @@ function releasesPause(words: readonly string[]): boolean {
   const [program, sub] = words.flatMap(braceExpand).filter((w) => w !== "");
   if (program === undefined || sub === undefined || !wordCouldBe(basename(program), "studio")) return false;
   return wordCouldBe(sub, "unpause") || wordCouldBe(sub, "resume");
+}
+
+/**
+ * Whether a Bash command's words are the `studio` CLI's memory verb (D52): its
+ * program word is `studio` (read exactly as `decidesApproval` reads it) and the
+ * next non-empty word could be `memory`, whatever follows (`studio memory`,
+ * `studio memory delete wright/skills/x.md`). The CLI registers no such verb
+ * today; the deny keeps every session away from the owner's memory routes
+ * (the skill delete among them) if one is ever added, whatever its Bash
+ * prefixes. Every `studio memory …` form is denied, not only a delete (the
+ * owner accepted the breadth, D52). Add-only: it denies, never allows. Pure.
+ */
+function namesMemoryVerb(words: readonly string[]): boolean {
+  const [program, sub] = words.flatMap(braceExpand).filter((w) => w !== "");
+  if (program === undefined || sub === undefined || !wordCouldBe(basename(program), "studio")) return false;
+  return wordCouldBe(sub, "memory");
 }
 
 // ---- Command forms ----

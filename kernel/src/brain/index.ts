@@ -25,12 +25,14 @@
 // `../console/workspaces.js`, `../gui/budget-audit.js`,
 // `../integrations/github/routes.js`, `../playbooks/store.js`,
 // `../auth/choice.js`, `../loop/internal.js`), and, for `kernel_memory_propose`
-// (`./memory-propose.ts`, wa-f), `../gui/memory-paths.js` and `../tools/handoff.js`;
+// (`./memory-propose.ts`, wa-f) and `kernel_skill_propose` (`./skill-propose.ts`,
+// D52), `../gui/memory-paths.js` and `../tools/handoff.js`;
 // none of them loads the session manager or the SDK.
 import type { FeatureContribution } from "../features/contribution.js";
 import { askSubcommand, messagesSubcommand } from "./cli.js";
 import { brainMessageHandler } from "./handler.js";
 import { memoryProposeTool } from "./memory-propose.js";
+import { skillProposeTool } from "./skill-propose.js";
 import { brainRoutes } from "./routes.js";
 import { studioTools } from "./studio-tools.js";
 
@@ -65,6 +67,10 @@ export { MEMORY_FILES, ensureMemoryFiles, memoryDir, readMemoryFile, wrightMemor
 export type { MemoryFile, MemoryRead } from "./memory.js";
 export { MAX_MEMORY_ENTRY_CHARS, MAX_MEMORY_EVIDENCE_CHARS, MEMORY_PROPOSAL_FILES, MEMORY_PROPOSE_REFUSALS, MEMORY_PROPOSE_TOOL_NAME, appendedText, memoryProposeTool, proposalDisplay } from "./memory-propose.js";
 export type { MemoryProposalFile, MemoryProposeRefusal } from "./memory-propose.js";
+export { MAX_SKILL_BODY_CHARS, SKILL_PROPOSE_REFUSALS, SKILL_PROPOSE_TOOL_NAME, skillProposalDisplay, skillProposeTool, writtenBody } from "./skill-propose.js";
+export type { SkillProposeRefusal } from "./skill-propose.js";
+export { MAX_SKILL_NAME_CHARS, SKILL_NAME_PATTERN, isSkillName, listSkills, skillRelativePath, skillsDir } from "./skills.js";
+export type { SkillLine } from "./skills.js";
 export {
   BRAIN_AGENTS,
   BRAIN_MESSAGE_STATUSES,
@@ -101,7 +107,7 @@ export type { LookupAnswer, LookupRefusal } from "./studio-tools.js";
 
 export const brainContribution: FeatureContribution = Object.freeze({
   name: "brain",
-  tools: Object.freeze([...studioTools, memoryProposeTool]),
+  tools: Object.freeze([...studioTools, memoryProposeTool, skillProposeTool]),
   routes: brainRoutes,
   subcommands: Object.freeze([askSubcommand(), messagesSubcommand()]),
   handlers: Object.freeze({ message: brainMessageHandler() }),

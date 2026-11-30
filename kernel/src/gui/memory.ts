@@ -5,6 +5,8 @@
 //   GET /memory/file?path=<path>     {path, content, content_hash}: one file's text and the hash of its bytes
 //   PUT /memory/file                 {path, content, base_hash}: the owner's edit, written only if the file
 //                                    still has the hash the owner read (else 409 `changed_since_read`)
+//   DELETE /memory/file              {path, base_hash}: the owner's delete of one skill file
+//                                    (`<agent>/skills/<file>.md` only, D52), after a 0600 backup beside it
 //
 // The routes live in one named array. Mechanism only (invariant 1). Every gui route is an
 // owner route that needs the API token: none sets `unauthenticated`. A file's text and its
@@ -17,6 +19,20 @@
 // itself) still can: the check is not atomic against it (documented in
 // `docs/architecture/brain.md`, "Honest limits"). An agent's own memory write records no event.
 //
+// `GET /memory` also lists each agent's `skills/` folder (D52), one level, after the agent's own
+// files: only when `memory/<agent>/skills` is a real directory (`lstat`, never a link), and only its
+// regular `.md` files (never a link or a deeper file), as `<agent>/skills/<file>.md`.
+//
+// The DELETE accepts only `<agent>/skills/<file>.md` (every other memory file stays non-deletable):
+// the typed path and its two folders are checked with `lstat` (a link at any is `path_protected`,
+// so a link in `skills/` never deletes the file it points to), the file is read and hashed through
+// `O_NOFOLLOW` (a mismatch is 409 `changed_since_read`), its bytes are copied to
+// `<stem>.bak-<UTC stamp>-<random hex>.md` beside it (exclusive create, mode 0600; a failed backup
+// deletes nothing), then one `memory_updated {path, by: "owner", deleted: true, backup, size,
+// content_hash}` is recorded and the typed path is unlinked last, in one savepoint, with no `await`
+// between the read and the unlink. The rail denies every `studio memory …` from a session
+// (`memory_delete_blocked`, `../sessions/policy.ts`), so only the owner reaches it.
+//
 // `GET /memory` marks Wright's `role.md` with `old_manual: true` (wa-b) when it is not the
 // current `ROLE_TEMPLATE` but still carries a heading of the old manual (`carriesOldManual`,
 // `../brain/past-templates.ts`): the file the kernel would not replace because the owner
@@ -25,17 +41,17 @@
 // The `studio` CLI loads this module, so it imports only types, the feature seam and helpers
 // that load no SDK: never the Agent SDK, the session manager or `kernel.ts`
 // (`kernel/test/feature-seams.test.ts` pins the registry's module graph).
-import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isValidAgentId } from "../agents/types.js";
-import { memoryDir } from "../brain/memory.js";
+import { SKILLS_DIR, lstatOrUndefined, memoryDir } from "../brain/memory.js";
 import { MAX_ROLE_UPGRADE_BYTES, carriesOldManual } from "../brain/past-templates.js";
 import { ROLE_TEMPLATE } from "../brain/templates.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import { writeFileAtomic } from "../tools/handoff.js";
-import { MAX_MEMORY_FILE_BYTES, MEMORY_UPDATED, resolveMemoryPath } from "./memory-paths.js";
+import { MAX_MEMORY_FILE_BYTES, MEMORY_UPDATED, isSkillShape, resolveMemoryPath } from "./memory-paths.js";
 import type { GuiPart } from "./types.js";
 
 export { MEMORY_UPDATED };
@@ -122,6 +138,19 @@ function listFiles(root: string, folder: string): FileEntry[] {
   return files;
 }
 
+/**
+ * `memory/<agent>/skills`'s regular `*.md` files (D52), by name, when it is a real directory: checked
+ * with `lstat`, so a linked `skills/` lists nothing; `listFiles` then skips every link and subfolder.
+ */
+function listSkillFiles(root: string, agent: string): FileEntry[] {
+  try {
+    if (lstatOrUndefined(join(root, agent, SKILLS_DIR))?.isDirectory() !== true) return [];
+  } catch {
+    return [];
+  }
+  return listFiles(root, `${agent}/${SKILLS_DIR}`).sort((a, b) => byText(a.path, b.path));
+}
+
 /** The position of a file name in `AGENT_FILE_ORDER`, or past the end. */
 const fileRank = (path: string): number => {
   const at = AGENT_FILE_ORDER.indexOf(path.slice(path.indexOf("/") + 1));
@@ -130,7 +159,7 @@ const fileRank = (path: string): number => {
 
 // ---- GET /memory ------------------------------------------------------------------
 
-/** `GET /memory`: every agent's files (Wright first, then by id), then the shared files. No `memory/` answers an empty tree. */
+/** `GET /memory`: every agent's files (Wright first, then by id; each agent's skill files after its own), then the shared files. No `memory/` answers an empty tree. */
 function treeHandler(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
   const root = memoryDir(req.store.dataDir);
   let folders;
@@ -145,7 +174,7 @@ function treeHandler(req: ContributedRouteRequest): Promise<ContributedRouteResp
     const name = entry.name;
     if (name !== "wright" && !isValidAgentId(name)) continue;
     const files = listFiles(root, name).sort((a, b) => fileRank(a.path) - fileRank(b.path) || byText(a.path, b.path));
-    agents.push({ agent: name, files });
+    agents.push({ agent: name, files: [...files, ...listSkillFiles(root, name)] });
   }
   agents.sort((a, b) => (a.agent === "wright" ? -1 : b.agent === "wright" ? 1 : byText(a.agent, b.agent)));
   const shared = listFiles(root, "shared").sort((a, b) => byText(a.path, b.path));
@@ -234,10 +263,105 @@ function writeHandler(req: ContributedRouteRequest): Promise<ContributedRouteRes
   });
 }
 
+// ---- DELETE /memory/file ----------------------------------------------------------
+
+interface DeleteBody {
+  readonly path: string;
+  readonly base_hash: string;
+}
+
+/** The body `{path, base_hash}` (two strings), or undefined. */
+function deleteBodyOf(body: unknown): DeleteBody | undefined {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined;
+  const { path, base_hash: baseHash } = body as Record<string, unknown>;
+  if (typeof path !== "string" || typeof baseHash !== "string") return undefined;
+  return { path, base_hash: baseHash };
+}
+
+/** Why the typed skill path cannot be deleted (a link at it or a folder above it, or not a regular file), or undefined. */
+function typedPathRefusal(root: string, segments: readonly string[]): ContributedRouteResponse | undefined {
+  let at = root;
+  for (const [i, segment] of segments.entries()) {
+    at = join(at, segment);
+    const st = lstatOrUndefined(at);
+    if (st === undefined) return refusal(404, "not_found");
+    if (st.isSymbolicLink()) return refusal(400, "path_protected");
+    if (i < segments.length - 1 ? !st.isDirectory() : !st.isFile()) return refusal(404, "not_found");
+  }
+  return undefined;
+}
+
+/** The typed file's bytes through `O_NOFOLLOW | O_NONBLOCK` (a link planted since the check fails the open), or a refusal. */
+function readTyped(path: string): Buffer | ContributedRouteResponse {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (err) {
+    return (err as { code?: unknown }).code === "ELOOP" ? refusal(400, "path_protected") : refusal(404, "not_found");
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) return refusal(404, "not_found");
+    if (st.size > MAX_MEMORY_FILE_BYTES) return refusal(400, "too_large");
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * `DELETE /memory/file`: the owner's delete of one skill file (D52). Only
+ * `<agent>/skills/<file>.md` (`isSkillShape`, after the shared guard); every
+ * refusal deletes nothing and records no event. The typed path is the one
+ * unlinked, never the guard's real target. Synchronous from the read to the
+ * unlink (no `await`). A failed backup throws (the server's 500) before
+ * anything is deleted.
+ */
+function deleteHandler(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+  const body = deleteBodyOf(req.body);
+  if (body === undefined) return Promise.resolve(refusal(400, "invalid_body"));
+  const resolved = resolveMemoryPath(req.store.dataDir, body.path);
+  if (!resolved.ok) return Promise.resolve(refusal(resolved.status, resolved.error));
+  const segments = resolved.relative.split("/");
+  if (!isSkillShape(segments)) return Promise.resolve(refusal(400, "invalid_path"));
+  const root = memoryDir(req.store.dataDir);
+  const linked = typedPathRefusal(root, segments);
+  if (linked !== undefined) return Promise.resolve(linked);
+  const [agent, , file] = segments as [string, string, string];
+  const dir = join(root, agent, SKILLS_DIR);
+  const typed = join(dir, file);
+  const current = readTyped(typed);
+  if (!Buffer.isBuffer(current)) return Promise.resolve(current);
+  const currentHash = sha256(current);
+  if (currentHash !== body.base_hash) {
+    return Promise.resolve({
+      status: 409,
+      body: {
+        error: "changed_since_read",
+        message: "the file changed after you opened it; nothing was deleted",
+        current_content: current.toString("utf8"),
+        current_hash: currentHash,
+      },
+    });
+  }
+  // The `role.bak-…` idiom of `ensureMemoryFiles`: exclusive create, mode 0600. A throw here is the 500, nothing deleted.
+  const backupName = `${file.slice(0, -".md".length)}.bak-${req.now().toISOString().replace(/[-:.]/g, "")}-${randomBytes(4).toString("hex")}.md`;
+  writeFileSync(join(dir, backupName), current, { flag: "wx", mode: 0o600 });
+  const backup = `${agent}/${SKILLS_DIR}/${backupName}`;
+  const at = req.now().toISOString();
+  // The event and the unlink in one savepoint, the unlink last: an unlink that throws rolls the event back (the backup stays).
+  req.store.transaction(() => {
+    appendEvent(req.store, MEMORY_UPDATED, NO_REF, { path: resolved.relative, by: "owner", deleted: true, backup, size: current.length, content_hash: currentHash }, at);
+    unlinkSync(typed);
+  });
+  return Promise.resolve({ status: 200, body: { path: resolved.relative, deleted: true, backup } });
+}
+
 export const memoryRoutes: readonly ContributedRoute[] = Object.freeze([
   { method: "GET", path: "/memory", handler: treeHandler },
   { method: "GET", path: "/memory/file", handler: readHandler },
   { method: "PUT", path: "/memory/file", handler: writeHandler },
+  { method: "DELETE", path: "/memory/file", handler: deleteHandler },
 ] satisfies ContributedRoute[]);
 
 export const memoryPart: GuiPart = Object.freeze({

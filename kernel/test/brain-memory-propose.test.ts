@@ -146,12 +146,16 @@ describe("kernel_memory_propose: the tool and its closed sets", () => {
     expect(memoryProposeTool.description).toContain("do not repeat the call");
   });
 
-  it("AC5: Wright's proposed list holds it, and the 31-tool list it replaces is the last past list, so wa-c's upgrade carries it to an unedited wright.json", () => {
+  it("AC5: Wright's proposed list holds it, and the 31-tool list it replaces is a past list, so wa-c's upgrade carries it to an unedited wright.json; the 32-tool list that held it is the last past list (D52)", () => {
     expect(PROPOSED_ALLOWED_TOOLS).toContain(FULL);
+    const before = PAST_PROPOSED_TOOL_LISTS.at(-2) as readonly string[];
+    expect(before).toHaveLength(31);
+    expect(before).not.toContain(FULL);
     const last = PAST_PROPOSED_TOOL_LISTS.at(-1) as readonly string[];
-    expect(last).toHaveLength(31);
-    expect(PROPOSED_ALLOWED_TOOLS.filter((t) => !last.includes(t))).toEqual([FULL]);
-    expect(proposedToolsMissing(last)).toEqual([FULL]);
+    expect(last).toHaveLength(32);
+    expect(last.at(-1)).toBe(FULL);
+    // D52 appended the skill proposal after it: both reach an unedited 31-tool list.
+    expect(proposedToolsMissing(before)).toEqual([FULL, "mcp__kernel__kernel_skill_propose"]);
   });
 });
 

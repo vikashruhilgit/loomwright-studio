@@ -1,18 +1,18 @@
 // The idempotency-key rule shared by the always-held, kernel-applied tools
-// (`kernel_agent_create`, `kernel_agent_update`, `kernel_memory_propose`): a
-// key already used for the same tool is refused before the hold
-// (`idempotency_key_used`), so a retried call never files a second approval of
-// one request, and so is never applied twice. A new key asks the owner again.
-// Two scopes:
+// (`kernel_agent_create`, `kernel_agent_update`, `kernel_memory_propose`,
+// `kernel_skill_propose`): a key already used for the same tool is refused
+// before the hold (`idempotency_key_used`), so a retried call never files a
+// second approval of one request, and so is never applied twice. A new key
+// asks the owner again. Two scopes:
 //
 // - `idempotencyKeyUsed`, per session (`requesting_session`): the charter tools'
-//   rule, and `kernel_memory_propose`'s first check. The same key from another
-//   session is not caught by it.
-// - `idempotencyKeyUsedByAgent`, per agent (`requesting_agent`):
-//   `kernel_memory_propose`'s second check, so a repeat from another session of
-//   the same agent (such as the continued session an approval's decision
-//   starts) is refused too, never held or appended again. Another agent's same
-//   key is not affected.
+//   rule, and the first check of `kernel_memory_propose` and
+//   `kernel_skill_propose`. The same key from another session is not caught by it.
+// - `idempotencyKeyUsedByAgent`, per agent (`requesting_agent`): the second
+//   check of `kernel_memory_propose` and `kernel_skill_propose`, so a repeat
+//   from another session of the same agent (such as the continued session an
+//   approval's decision starts) is refused too, never held or applied again.
+//   Another agent's same key is not affected.
 //
 // This module imports only a type, so the `studio` CLI can load every feature
 // that uses it without the Agent SDK (`kernel/test/feature-seams.test.ts`).

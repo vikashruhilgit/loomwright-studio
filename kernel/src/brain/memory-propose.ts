@@ -55,7 +55,6 @@
 // (the shared idempotency-key rule), `../gui/memory-paths.js` (the event kind), `../loop/internal.js`, `../tools/handoff.js` and its
 // siblings: none of them loads the session manager or the SDK.
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { AppliedApproval, ApprovalApplyOutcome } from "../approvals/store.js";
@@ -69,7 +68,7 @@ import type { HeldToolVerdict } from "../sessions/types.js";
 import type { Store } from "../store/store.js";
 import { writeFileAtomic } from "../tools/handoff.js";
 import { MAX_MEMORY_FILE_CHARS } from "./context.js";
-import { codedError, lstatOrUndefined, memoryDir } from "./memory.js";
+import { codedError, memoryDir, ownEntry, readOwnFileText } from "./memory.js";
 
 export const MEMORY_PROPOSE_TOOL_NAME = "kernel_memory_propose";
 /** The tool's full SDK name: what the gate holds, and what a rail payload's `tool` holds. */
@@ -150,48 +149,22 @@ function relativePathOf(agent: string, file: string): string {
   return `${agent}/${file}.md`;
 }
 
-/** `path`'s own entry, never followed: a symbolic link is refused. */
-function ownEntry(path: string): ReturnType<typeof lstatOrUndefined> {
-  const st = lstatOrUndefined(path);
-  if (st?.isSymbolicLink() === true) throw codedError("symlink_refused", `${path} is a symbolic link`);
-  return st;
-}
-
-/** The most bytes read of a memory file: past this it is over `MAX_MEMORY_FILE_CHARS` whatever it holds. */
-const MAX_READ_BYTES = MAX_MEMORY_FILE_CHARS * 4;
-
 /**
  * The agent's file as it is now: `memory/<agent>` must be a real directory
  * and the file, when present, a regular file, each checked with `lstat`
- * (`ownEntry`) before anything opens it; the file is opened with
- * `O_NOFOLLOW | O_NONBLOCK` (a link planted after the check fails the open, a
- * FIFO never blocks) and must be UTF-8 text. An absent file is empty text.
- * Throws a coded error (`symlink_refused`, `not_a_directory`, `not_a_file`,
- * `too_large`, `not_utf8`, or the open's code).
+ * (`ownEntry`) before anything opens it; the file is read by
+ * `readOwnFileText` (`./memory.ts`: opened with `O_NOFOLLOW | O_NONBLOCK`, a
+ * link planted after the check fails the open, a FIFO never blocks) and must
+ * be UTF-8 text. An absent file is empty text. Throws a coded error
+ * (`symlink_refused`, `not_a_directory`, `not_a_file`, `too_large`,
+ * `not_utf8`, or the open's code).
  */
 function readTarget(dataDir: string, agent: string, file: string): { readonly path: string; readonly text: string } {
   const dir = join(memoryDir(dataDir), agent);
   const dirStat = ownEntry(dir);
   if (dirStat === undefined || !dirStat.isDirectory()) throw codedError("not_a_directory", `${dir} is not a directory`);
   const path = join(dir, `${file}.md`);
-  const st = ownEntry(path);
-  if (st === undefined) return { path, text: "" };
-  if (!st.isFile()) throw codedError("not_a_file", `${path} is not a regular file`);
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  let bytes: Buffer;
-  try {
-    const opened = fstatSync(fd);
-    if (!opened.isFile()) throw codedError("not_a_file", `${path} is not a regular file`);
-    if (opened.size > MAX_READ_BYTES) throw codedError("too_large", `${path} is over ${MAX_MEMORY_FILE_CHARS} characters already`);
-    bytes = readFileSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-  try {
-    return { path, text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
-  } catch {
-    throw codedError("not_utf8", `${path} is not UTF-8 text, so the kernel does not rewrite it`);
-  }
+  return { path, text: readOwnFileText(path, MAX_MEMORY_FILE_CHARS) ?? "" };
 }
 
 /** A thrown read or write as a refusal: its code when it is one of ours, else `fallback` with the error's code. */

@@ -433,10 +433,11 @@ describe("approvalApplierOf: the kernel-applied actions' applier over the contri
     expect(() => approvalApplierOf([])).not.toThrow();
   });
 
-  it("the shipped composition builds: its appliers are the memory proposal's (wa-f), the enable's and the two charter tools', each a member of the set", () => {
+  it("the shipped composition builds: its appliers are the memory proposal's (wa-f), the skill proposal's (D52), the enable's and the two charter tools', each a member of the set", () => {
     const tools = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED).tools;
     expect(tools.filter((t) => t.applyOnApproval !== undefined).map((t) => `${KERNEL_MCP_SERVER_NAME}:${t.name}`)).toEqual([
       `${KERNEL_MCP_SERVER_NAME}:kernel_memory_propose`,
+      `${KERNEL_MCP_SERVER_NAME}:kernel_skill_propose`,
       `${KERNEL_MCP_SERVER_NAME}:kernel_playbook_enable`,
       `${KERNEL_MCP_SERVER_NAME}:kernel_agent_create`,
       `${KERNEL_MCP_SERVER_NAME}:kernel_agent_update`,
@@ -445,5 +446,6 @@ describe("approvalApplierOf: the kernel-applied actions' applier over the contri
     expect(KERNEL_APPLIED_ACTIONS).toContain(ENABLE);
     expect(KERNEL_APPLIED_ACTIONS).toContain("mcp__kernel__kernel_agent_create");
     expect(KERNEL_APPLIED_ACTIONS).toContain("mcp__kernel__kernel_agent_update");
+    expect(KERNEL_APPLIED_ACTIONS).toContain("mcp__kernel__kernel_skill_propose");
   });
 });
