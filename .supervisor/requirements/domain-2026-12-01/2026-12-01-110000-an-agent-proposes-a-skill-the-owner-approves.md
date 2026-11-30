@@ -61,3 +61,8 @@ app/src/screens/memory/
 docs/architecture/brain.md
 docs/architecture/approvals.md
 docs/DECISIONS.md
+
+## Owner amendment (binding, Tony on the owner's behalf, 2026-12-01, at LP-CLARIFY)
+
+- **Delete:** a narrow owner-only `DELETE /memory/file` that accepts only `memory/<agent>/skills/<name>.md`, takes the hash of the text the owner read (`409` if the file changed since) and records `memory_updated`. Other memory files stay non-deletable. Conditions: (a) no agent session may call it: an add-only rail deny for `studio memory delete` (or whatever CLI form is added) with a test, the #341 way (no grant widened; existing rail decisions pinned unchanged); (b) the delete keeps a recoverable copy, a timestamped backup next to the file with mode 0600, and `memory_updated` records the backup path, so a wrong delete can be undone.
+- **Wright's proposed tool list:** add `mcp__kernel__kernel_skill_propose` to `PROPOSED_ALLOWED_TOOLS` the wa-f way (the old list onto `PAST_PROPOSED_TOOL_LISTS`, so only an unedited list upgrades). An owner-edited list is never touched, and every call is still held for Allow once.
