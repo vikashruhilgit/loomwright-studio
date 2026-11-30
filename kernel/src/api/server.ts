@@ -17,8 +17,10 @@ import { localDay } from "../budget/index.js";
 import type { ToolCatalogue } from "../features/catalogue.js";
 import { UNAUTHENTICATED_ROUTE_PATHS, compileRoutePath, matchRoutePath } from "../features/contribution.js";
 import type { ContributedBrowserAnswer, KillSwitchView, OwnedRoute, StatusView } from "../features/contribution.js";
-import { isPaused, releasePause } from "../console/pause.js";
-import type { PauseVia } from "../console/pause.js";
+import { awayState, countsAsOwnerSeen, isAwayWrite, markOwnerSeen, seenClientOf } from "../console/away.js";
+import type { AwayState } from "../console/away.js";
+import { isPaused, pauseOrigin, releasePause } from "../console/pause.js";
+import type { PauseOrigin, ReleaseVia } from "../console/pause.js";
 import { NO_REF, appendEvent, clip, errorMessage } from "../loop/internal.js";
 import type { EventLoop } from "../loop/loop.js";
 import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
@@ -110,10 +112,12 @@ function browserReply(browser: ContributedBrowserAnswer, status: number): { read
 }
 
 /**
- * The header the `studio` CLI sends with `POST /sessions/<id>/abandon` and
- * `POST /resume` (value `cli`), recorded as the abandon's `via` (and as the
- * `via` of a pause that `POST /resume` releases); anything else is `api`.
- * The request is authenticated either way: this only labels the caller.
+ * The header the `studio` CLI sends with every request (value `cli`),
+ * recorded as the `via` of `POST /sessions/<id>/abandon` (and of a pause that
+ * `POST /resume` releases); anything else is `api`. The away setting's seen
+ * hook reads it too (D51: a CLI request counts as the owner seen only on the
+ * listed owner acts, `countsAsOwnerSeen`). The request is authenticated
+ * either way: this only labels the caller.
  */
 export const CLIENT_HEADER = "x-studio-client";
 
@@ -188,7 +192,15 @@ export interface StatusBody {
   readonly kill_switch: { readonly engaged: boolean; readonly since: string | null };
   /** Whether the owner paused new work (`POST /pause`), read from the `events` log like the kill switch. */
   readonly paused: boolean;
-  readonly auth: readonly { readonly id: string; readonly account: string | null; readonly health: AuthHealth }[];
+  /**
+   * Who began the current pause (`pauseOrigin`): `owner`, or `away` when the
+   * away setting engaged it (D51). Present only while paused (additive: an
+   * older CLI ignores it).
+   */
+  readonly pause_origin?: PauseOrigin;
+  /** The owner's away setting with its live state (D51, `awayState`). Present only while the setting is on. */
+  readonly away?: AwayState;
+  readonly auth:readonly { readonly id: string; readonly account: string | null; readonly health: AuthHealth }[];
   readonly sessions: readonly {
     readonly id: number;
     readonly agent: string | null;
@@ -464,6 +476,8 @@ export function readStatus(
     const provider = authProviders.find((p) => p.id === key);
     return (provider === undefined ? null : safeAccount(provider)) ?? key;
   };
+  const origin = pauseOrigin(store);
+  const away = awayState(store);
   return {
     kernel: {
       version: kernelVersion(),
@@ -472,7 +486,10 @@ export function readStatus(
     },
     kill_switch: killSwitchState(store),
     paused: isPaused(store),
-    auth: authProviders.map((p) => ({ id: p.id, account: safeAccount(p), health: healthOf(p, at) })),
+    // Each only when there is something to say: the whole-body pins of an unpaused kernel with the setting off hold.
+    ...(origin === null ? {} : { pause_origin: origin }),
+    ...(away === undefined ? {} : { away }),
+    auth:authProviders.map((p) => ({ id: p.id, account: safeAccount(p), health: healthOf(p, at) })),
     sessions: store
       .prepare<[], StatusBody["sessions"][number]>(
         "SELECT id, agent, model, pgid, started_at, status, cwd FROM sessions WHERE status IN ('starting', 'running') ORDER BY id",
@@ -585,6 +602,16 @@ export function readStatus(
  *   path ⇒ `405`, both closed, never upgraded. `close()` terminates every
  *   open feed socket.
  *
+ * - The away setting (D51, `../console/away.ts`): just before a 2xx answer to
+ *   an authenticated request that is not a `GET` or `HEAD`, the seen hook
+ *   (`noteOwnerSeen`) marks the owner seen at the request's arrival when
+ *   `countsAsOwnerSeen` says it is an owner act: never a request carrying the
+ *   session marker (`x-studio-session`), any of the app's, and the CLI's
+ *   (`CLIENT_HEADER` `cli`) only on its listed owner acts. A failed write
+ *   never changes the answer. A request carrying the session marker that
+ *   would change the away setting or answer its ask (`isAwayWrite`) is
+ *   refused `403 {"error":"session_refused"}` before routing, its body unread.
+ *
  * The POSTs run one at a time, in arrival order, on one queue
  * (`serialized`); a contributed route's work joins it only when the route
  * runs it through the request's `serialized`.
@@ -635,7 +662,7 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
     });
 
   // The owner chose that resume clears a pause too: one request releases both.
-  const resume = (via: PauseVia): Promise<{ engaged: false }> =>
+  const resume = (via: ReleaseVia): Promise<{ engaged: false }> =>
     serialized(async () => {
       if (killSwitchState(store).engaged) {
         releaseKillSwitch(store, now().toISOString());
@@ -678,6 +705,25 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
 
   const contributed = (options.routes ?? []).map((route) => ({ route, segments: compileRoutePath(route.path) }));
 
+  /**
+   * The away setting's seen hook (D51), called just before a 2xx answer is
+   * sent to an authenticated request that arrived at `at`: a `GET` or `HEAD`
+   * never counts; otherwise `countsAsOwnerSeen` decides by the request's
+   * client (never a marked session's; the app's on any route; the CLI's on
+   * its listed owner acts), and `markOwnerSeen` writes only while the setting
+   * is on. Fails safe: a failed write never changes the answer.
+   */
+  const noteOwnerSeen = (req: IncomingMessage, path: string, status: number, at: Date): void => {
+    if (req.method === "GET" || req.method === "HEAD" || req.method === undefined) return;
+    if (status < 200 || status > 299) return;
+    if (!countsAsOwnerSeen(req.method, path, seenClientOf(req.headers))) return;
+    try {
+      markOwnerSeen(store.dataDir, at);
+    } catch {
+      // Nothing to add: the owner's answer is the same either way.
+    }
+  };
+
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     // Headers only: the body is not touched before the caller is authenticated.
     if (!isAuthorized(req, expected)) {
@@ -686,7 +732,7 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // one of them included) is the 401, whatever its path.
       const browserUrl = browserUrlOf(req);
       if (browserUrl !== undefined) {
-        await handleContributed(req, res, browserUrl, false);
+        await handleContributed(req, res, browserUrl, undefined);
         return;
       }
       req.resume();
@@ -695,6 +741,14 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
     }
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
+    // The request's own time: the owner's seen time when it counts (D51).
+    const arrived = now();
+    if (isAwayWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // A kernel-started session's `studio` call never changes the away setting or answers its ask (D51).
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "the away setting is the owner's: a session can't change it or answer its ask" });
+      return;
+    }
     const abandonMatch = ABANDON_PATH.exec(path);
     if (abandonMatch !== null) {
       req.resume();
@@ -712,12 +766,15 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // (ignored) body is read, with the client still waiting. The socket and
       // the response only close when the connection does.
       const answer = await abandon(id, via, () => req.socket.destroyed || res.closed);
-      if (answer !== undefined) send(res, answer.status, answer.body);
+      if (answer !== undefined) {
+        noteOwnerSeen(req, path, answer.status, arrived);
+        send(res, answer.status, answer.body);
+      }
       return;
     }
     const route = Object.hasOwn(routes, path) ? routes[path] : undefined;
     if (route === undefined) {
-      await handleContributed(req, res, url, true);
+      await handleContributed(req, res, url, arrived);
       return;
     }
     req.resume();
@@ -725,7 +782,9 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       send(res, 405, { error: "method_not_allowed" }, { Allow: route.method });
       return;
     }
-    send(res, 200, await route.run(req));
+    const answered = await route.run(req);
+    noteOwnerSeen(req, path, 200, arrived);
+    send(res, 200, answered);
   };
 
   /**
@@ -750,12 +809,15 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
 
   /**
    * A contributed route (after the phase 1 routes): 404 / 405 drain the body;
-   * only a match reads it. An unauthenticated request (`authenticated` false,
-   * which only reaches here through `browserUrlOf`) matches browser routes
-   * only, never reads its body (drained with `req.resume()`, so a handler's
-   * `body` is always `undefined`) and cannot reach a 404 or 405.
+   * only a match reads it. `arrived` is an authenticated request's time (its
+   * answer may mark the owner seen, `noteOwnerSeen`); an unauthenticated one
+   * (`arrived` undefined, which only reaches here through `browserUrlOf`)
+   * matches browser routes only, never reads its body (drained with
+   * `req.resume()`, so a handler's `body` is always `undefined`), cannot reach
+   * a 404 or 405 and never marks anyone seen.
    */
-  const handleContributed = async (req: IncomingMessage, res: ServerResponse, url: URL, authenticated: boolean): Promise<void> => {
+  const handleContributed = async (req: IncomingMessage, res: ServerResponse, url: URL, arrived: Date | undefined): Promise<void> => {
+    const authenticated = arrived !== undefined;
     const parts = url.pathname.slice(1).split("/");
     const matches = contributed.flatMap(({ route, segments }) => {
       if (!authenticated && !isBrowserRoute(route)) return [];
@@ -837,6 +899,7 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       recordRouteFailure(match.route, err);
       throw err;
     }
+    if (arrived !== undefined) noteOwnerSeen(req, url.pathname, status, arrived);
     send(res, status, text, extra);
   };
 

@@ -18,9 +18,14 @@ describe("CONTRACT_ROUTES", () => {
     }
   });
 
-  it("holds a PUT only on the memory write and the two Settings auth writes (D42)", () => {
+  it("holds a PUT only on the memory write, the two Settings auth writes (D42) and the away setting's write (D51)", () => {
     const puts = CONTRACT_ROUTES.filter((r) => r.method === "PUT");
-    expect(puts.map((r) => `${r.method} ${r.path} ${r.origin}`)).toEqual(["PUT /memory/file p7-item-06", "PUT /settings/auth-provider d42", "PUT /settings/api-key d42"]);
+    expect(puts.map((r) => `${r.method} ${r.path} ${r.origin}`)).toEqual([
+      "PUT /memory/file p7-item-06",
+      "PUT /settings/auth-provider d42",
+      "PUT /settings/api-key d42",
+      "PUT /away d51",
+    ]);
   });
 
   it("is frozen", () => {

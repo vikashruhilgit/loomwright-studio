@@ -35,7 +35,7 @@ import type { LoomwrightHostSwitch } from "../loomwright/contract.js";
 import type { Store } from "../store/store.js";
 import { LoomwrightSessionError, loomwrightSessionErrorCode, readSessionLoomwright, resolveSessionLoomwright } from "./loomwright-path.js";
 import { LOOMWRIGHT_DRIVER_PROFILES, LOOMWRIGHT_RUN_ID, loomwrightScriptPaths } from "./loomwright-scripts.js";
-import { TOOL_DEFERRAL_OFF } from "./kernel-env.js";
+import { STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF } from "./kernel-env.js";
 import { GithubSessionAuth, GithubTokenUnavailableError } from "./github-session-auth.js";
 import type { MintedGithubToken } from "./github-session-auth.js";
 import { DRY_RUN_DENY_MESSAGE, classifyDryRunCall, dryRunUsage } from "./dry-run.js";
@@ -1761,7 +1761,10 @@ export class SessionManager {
   }
 
   #spawnFor(live: LiveSession, attempt: Attempt, options: SpawnOptions): SpawnedProcess {
-    const child = this.#spawn(options, {
+    // The session marker (D51), set last so an inherited value never wins: the `studio` CLI run from this
+    // session's tools forwards it, and the API never counts that request as the owner being seen.
+    const marked: SpawnOptions = { ...options, env: { ...options.env, [STUDIO_SESSION_ENV]: String(live.id) } };
+    const child = this.#spawn(marked, {
       stderrTail: attempt.stderrTail,
       onSpawn: (pgid) => {
         attempt.pgid = pgid;

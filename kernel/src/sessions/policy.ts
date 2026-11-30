@@ -31,6 +31,8 @@ export type ToolDecisionReason =
   | "merge_blocked"
   /** `studio approve …` or `studio deny …`: an agent session deciding an approval. Denied whatever the policy, never an approval (wa-f). */
   | "approval_decision_blocked"
+  /** `studio away …` (any form, bare or by path): an agent session reading or changing the owner's away setting. Denied whatever the policy, never an approval (D51). */
+  | "away_setting_blocked"
   /** A Bash command longer than `MAX_RAIL_COMMAND_LENGTH`, or naming more path text than `MAX_RAIL_PATH_TEXT`: the rail does not read it, so it is denied. */
   | "bash_command_too_large"
   /**
@@ -616,7 +618,13 @@ export type ApprovalPayload =
  * differently from what `shellWords` sees (`UNREADABLE_BASH_CHARS`), and
  * `bash_command_too_large` past its fixed size bounds.
  */
-export type RailDenyReason = "protected_kernel_path" | "merge_blocked" | "approval_decision_blocked" | "bash_shell_metacharacter" | "bash_command_too_large";
+export type RailDenyReason =
+  | "protected_kernel_path"
+  | "merge_blocked"
+  | "approval_decision_blocked"
+  | "away_setting_blocked"
+  | "bash_shell_metacharacter"
+  | "bash_command_too_large";
 
 export type ToolCallClass =
   | { readonly kind: "ordinary" }
@@ -1030,6 +1038,9 @@ const API_MERGE_MUTATION = /mergePullRequest|enablePullRequestAutoMerge|enqueueP
  *    rail cannot read (`-F field=@file`, `--input`).
  * 2b. `approval_decision_blocked` (wa-f): the `studio` CLI deciding an approval
  *    (`decidesApproval`: `studio approve …`, `studio deny …`, bare or by path).
+ * 2c. `away_setting_blocked` (D51): the `studio` CLI's away verb, any form
+ *    (`namesAwaySetting`: `studio away`, `studio away set …`, `… off`,
+ *    `… keep`, bare or by path).
  * 3. `outward`: git with any later word `push` (or another word in
  *    `GIT_OUTWARD`, or `submit` after `p4`), or defining an alias or
  *    autocorrect (`GIT_ALIAS_CONFIG`, `--config-env`);
@@ -1096,6 +1107,7 @@ export function classifyToolCall(toolName: string, toolInput: unknown, ctx: Rail
     const forms = commandForms(words);
     if (forms[0] === "merge") return { kind: "deny", reason: "merge_blocked" };
     if (decidesApproval(words)) return { kind: "deny", reason: "approval_decision_blocked" };
+    if (namesAwaySetting(words)) return { kind: "deny", reason: "away_setting_blocked" };
     // An admitted Loomwright script (item 23a): its own path word is not an outward target. Only `bash <path>`
     // with `<path>` exactly an admitted path, as `shellWords` reads it; every other word is still read.
     // 23f: a read-only program's literal path under the session's own install is not an outward target either.
@@ -1555,6 +1567,20 @@ function decidesApproval(words: readonly string[]): boolean {
   const [program, sub] = words.flatMap(braceExpand).filter((w) => w !== "");
   if (program === undefined || sub === undefined || !wordCouldBe(basename(program), "studio")) return false;
   return wordCouldBe(sub, "approve") || wordCouldBe(sub, "deny");
+}
+
+/**
+ * Whether a Bash command's words are the `studio` CLI's away verb (D51): its
+ * program word is `studio` (read exactly as `decidesApproval` reads it) and
+ * the next non-empty word could be `away`, whatever follows (`studio away`
+ * shows the setting, `set`, `off` and `keep` change it or answer its ask). The
+ * setting is the owner's alone: no session reads or changes it, whatever its
+ * Bash prefixes. Add-only: it denies, never allows. Pure.
+ */
+function namesAwaySetting(words: readonly string[]): boolean {
+  const [program, sub] = words.flatMap(braceExpand).filter((w) => w !== "");
+  if (program === undefined || sub === undefined || !wordCouldBe(basename(program), "studio")) return false;
+  return wordCouldBe(sub, "away");
 }
 
 // ---- Command forms ----
