@@ -45,3 +45,10 @@ app/src/screens/approvals/ApprovalsScreen.test.tsx
 docs/DECISIONS.md
 docs/architecture/approvals.md
 docs/architecture/playbooks.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done_with_escalation
+- **Completed:** 2026-11-30T19:53:46Z
+- **Brief:** .supervisor/jobs/done/2026-12-01-live-mode-without-a-second-round.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/339
+- **Owed:** live check: enable a ticket playbook with Live from the one enable approval card, owner-watched; confirm Draft is preselected, the dry run was required first, and the playbook runs live at the approved version with no second dry run or approval
