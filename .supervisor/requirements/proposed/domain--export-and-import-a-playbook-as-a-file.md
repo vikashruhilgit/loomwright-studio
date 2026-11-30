@@ -22,10 +22,12 @@
 - Invariant 3 / D5: an imported file is untrusted data; it passes the same validation, dry run and approval, and its fields never widen a policy.
 - Invariant 9: limits stay tokens and sessions.
 
+## Dismissal token
+domain-gap: export-and-import-a-playbook-as-a-file@DIFFERENTIATOR
+
 ## Depends on
 none
 
 ## Touches
 unknown
 
-domain-gap: export-and-import-a-playbook-as-a-file@DIFFERENTIATOR

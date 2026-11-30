@@ -26,10 +26,12 @@
 - Invariant 3: a skill is the owner-approved text of a method; its steps never override the safety kernel, and untrusted text quoted in it stays data.
 - Invariant 8 / D22 / D34: the files sit in the agent's memory folder; they are not part of the charter or the enforced settings.
 
+## Dismissal token
+domain-gap: save-a-method-as-a-skill@DIFFERENTIATOR
+
 ## Depends on
 none
 
 ## Touches
 unknown
 
-domain-gap: save-a-method-as-a-skill@DIFFERENTIATOR

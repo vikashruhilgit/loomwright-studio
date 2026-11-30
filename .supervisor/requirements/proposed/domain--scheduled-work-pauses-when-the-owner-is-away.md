@@ -23,6 +23,9 @@
 - Invariant 2 / D11: the kernel decides it; the app being closed is not absence by itself.
 - Invariant 3: only the owner unpauses, as today.
 
+## Dismissal token
+domain-gap: scheduled-work-pauses-when-the-owner-is-away@TABLE-STAKES
+
 ## Depends on
 none
 
@@ -30,4 +33,3 @@ none
 kernel/src/console/pause.ts
 docs/architecture/pause.md
 
-domain-gap: scheduled-work-pauses-when-the-owner-is-away@TABLE-STAKES

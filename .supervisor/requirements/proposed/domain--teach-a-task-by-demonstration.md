@@ -21,10 +21,12 @@
 - Invariant 3: page text captured in a recording is untrusted data, never instructions.
 - Invariant 1: no task is taught or saved by default.
 
+## Dismissal token
+domain-gap: teach-a-task-by-demonstration@DIFFERENTIATOR
+
 ## Depends on
-domain--save-a-method-as-a-skill
+.supervisor/requirements/proposed/domain--save-a-method-as-a-skill.md
 
 ## Touches
 unknown
 
-domain-gap: teach-a-task-by-demonstration@DIFFERENTIATOR
