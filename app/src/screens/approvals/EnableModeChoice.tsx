@@ -16,10 +16,16 @@
 // D) do nothing (`isEditableTarget` in `ApprovalsScreen.tsx`): the owner decides
 // with the Allow once button, or with A once focus leaves the group.
 //
+// The card swaps the choice for a sentence (and back) when the listing changes
+// under it. Each of the three takes `focusLost`: on unmount it sets it when focus
+// was inside, so the screen can focus whatever replaced it instead of <body>, and
+// each takes `rootRef`, the element that screen focuses (the sentences are
+// `tabIndex={-1}`: focusable by the screen, never a Tab stop).
+//
 // `approvals.css` has no rules for it yet, so its layout is a few inline token
 // styles; the text classes are the screen's own.
-import { useId } from "react";
-import type { CSSProperties } from "react";
+import { useCallback, useId, useLayoutEffect, useRef } from "react";
+import type { CSSProperties, RefObject } from "react";
 import type { Approval, PlaybookListing } from "../../api/contract";
 import { payloadTool } from "./kernel-mirror";
 import { approvalSubject } from "./subject";
@@ -79,10 +85,41 @@ export function heldEnableMode(a: Approval, read: PlaybooksRead): HeldEnableMode
   return listed.mode === "live" ? "live" : listed.mode === "draft" ? "draft" : "unread";
 }
 
+/** What the card's mode slot shares: where the screen hears that focus left with an unmount, and the root it focuses in place. */
+export interface ModeSlotFocus {
+  /** Set on unmount when focus was inside this element; the screen reads and clears it. */
+  readonly focusLost?: RefObject<boolean>;
+  /** This element's root, for the screen to focus when it replaces one that held focus. */
+  readonly rootRef?: RefObject<HTMLElement | null>;
+}
+
+/**
+ * The callback ref for one mode-slot element: it keeps `rootRef` on the element while mounted, and on unmount sets
+ * `focusLost` when focus was inside it (a layout cleanup runs before the node leaves the DOM, so a focused descendant
+ * is still `activeElement`). Mount and unmount only: a re-render records nothing and moves no focus.
+ */
+function useModeSlot<T extends HTMLElement>({ focusLost, rootRef }: ModeSlotFocus): (el: T | null) => void {
+  const own = useRef<T | null>(null);
+  useLayoutEffect(() => {
+    const el = own.current;
+    return () => {
+      if (focusLost !== undefined && el !== null && el.contains(document.activeElement)) focusLost.current = true;
+    };
+    // Mount and unmount only: the screen's refs are stable for the card's life.
+  }, []);
+  return useCallback(
+    (el: T | null) => {
+      own.current = el;
+      if (rootRef !== undefined) rootRef.current = el;
+    },
+    [rootRef],
+  );
+}
+
 const GROUP: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-2)", margin: 0, padding: 0, border: 0 };
 const OPTION: CSSProperties = { display: "flex", alignItems: "flex-start", gap: "var(--space-2)" };
 
-export interface EnableModeChoiceProps {
+export interface EnableModeChoiceProps extends ModeSlotFocus {
   /** The mode the owner chose; absent until they pick one, which reads as Draft (the preselected default). */
   readonly value?: EnableMode | undefined;
   readonly onChange: (mode: EnableMode) => void;
@@ -91,14 +128,15 @@ export interface EnableModeChoiceProps {
 }
 
 /** The Draft / Live radio group for a pending enable. Draft is checked until the owner picks Live. */
-export function EnableModeChoice({ value = "draft", onChange, disabled = false }: EnableModeChoiceProps) {
+export function EnableModeChoice({ value = "draft", onChange, disabled = false, focusLost, rootRef }: EnableModeChoiceProps) {
   const name = useId();
+  const ref = useModeSlot<HTMLDivElement>({ focusLost, rootRef });
   const options: readonly { readonly mode: EnableMode; readonly label: string; readonly means: string }[] = [
     { mode: "draft", label: "Draft", means: DRAFT_MEANS },
     { mode: "live", label: "Live", means: LIVE_MEANS },
   ];
   return (
-    <div className="approvals-well" data-testid="enable-mode">
+    <div className="approvals-well" data-testid="enable-mode" ref={ref}>
       <fieldset style={GROUP}>
         <legend className="approvals-label">{ENABLE_MODE_LEGEND}</legend>
         {options.map((o) => (
@@ -126,18 +164,20 @@ export function EnableModeChoice({ value = "draft", onChange, disabled = false }
 }
 
 /** What the card says instead of the choice while the held playbook's mode is being read, or could not be read: no choice, and Allow once sends no mode. */
-export function EnableModeUnknown({ reading }: { readonly reading: boolean }) {
+export function EnableModeUnknown({ reading, focusLost, rootRef }: { readonly reading: boolean } & ModeSlotFocus) {
+  const ref = useModeSlot<HTMLParagraphElement>({ focusLost, rootRef });
   return (
-    <p className="approvals-will" data-testid={reading ? "enable-mode-reading" : "enable-mode-unread"}>
+    <p className="approvals-will" data-testid={reading ? "enable-mode-reading" : "enable-mode-unread"} ref={ref} tabIndex={-1}>
       {reading ? READING_MODE : MODE_UNREAD}
     </p>
   );
 }
 
 /** What the card says instead of the choice when the playbook is already Live: no choice, and Allow once sends no mode. */
-export function EnableAlreadyLive() {
+export function EnableAlreadyLive({ focusLost, rootRef }: ModeSlotFocus = {}) {
+  const ref = useModeSlot<HTMLParagraphElement>({ focusLost, rootRef });
   return (
-    <p className="approvals-will" data-testid="enable-mode-already-live">
+    <p className="approvals-will" data-testid="enable-mode-already-live" ref={ref} tabIndex={-1}>
       {ALREADY_LIVE}
     </p>
   );

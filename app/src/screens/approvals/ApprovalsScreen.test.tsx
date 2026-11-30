@@ -1061,7 +1061,7 @@ describe("Draft / Live on a held enable (D50)", () => {
     await waitFor(() => expect(approveBodies(fake)).toEqual(['{"decision":"once"}']));
   });
 
-  it("a listing without the held playbook (the default listing leaves out a turned-off one) offers no choice and sends no mode", async () => {
+  it("a listing that lacks the held playbook offers no choice and sends no mode", async () => {
     const { fake } = await mountUnreadEnable([playbookListing(4, "weekly")]);
     await waitFor(() => expect(screen.getByTestId("enable-mode-unread")).toBeTruthy());
     expect(screen.queryAllByRole("radio")).toEqual([]);
@@ -1096,6 +1096,60 @@ describe("Draft / Live on a held enable (D50)", () => {
     await waitFor(() => expect(screen.getByTestId("approval-applied")).toBeTruthy());
     expect(screen.queryByTestId("enable-mode")).toBeNull();
     expect(approveBodies(fake)).toHaveLength(1);
+  });
+
+  // The mode slot swaps in place when the listing changes under it: focus in the slot goes to what replaced it, never <body>.
+  describe("focus when the mode slot swaps", () => {
+    const setListing = (kernel: Mounted["kernel"], fake: FakeBridge, playbooks: PlaybookListing[]): void => {
+      kernel.playbooks = playbooks;
+      act(() => fake.emit(event("playbook_updated")));
+    };
+
+    it("a focused radio, then the listing reads the playbook already live: focus goes to the already-Live sentence", async () => {
+      const { fake, kernel } = await mountEnable([heldEnable(6)]);
+      act(() => radioOf("live").focus());
+      setListing(kernel, fake, [{ ...playbookListing(3, "daily"), mode: "live", mode_set_by: "owner" }]);
+      await waitFor(() => expect(screen.getByTestId("enable-mode-already-live")).toBeTruthy());
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement).toBe(screen.getByTestId("enable-mode-already-live"));
+    });
+
+    it("a focused radio, then the playbook drops out of the listing: focus goes to the unread sentence", async () => {
+      const { fake, kernel } = await mountEnable([heldEnable(6)]);
+      act(() => radioOf("draft").focus());
+      setListing(kernel, fake, [playbookListing(4, "weekly")]);
+      await waitFor(() => expect(screen.getByTestId("enable-mode-unread")).toBeTruthy());
+      expect(document.activeElement).toBe(screen.getByTestId("enable-mode-unread"));
+    });
+
+    it("the focused sentence, then the listing reads it draft again: focus goes to the checked radio", async () => {
+      const { fake, kernel } = await mountEnable([heldEnable(6)], "live");
+      await waitFor(() => expect(screen.getByTestId("enable-mode-already-live")).toBeTruthy());
+      act(() => screen.getByTestId("enable-mode-already-live").focus());
+      setListing(kernel, fake, [{ ...playbookListing(3, "daily"), mode: "draft", mode_set_by: null }]);
+      await waitFor(() => expect(screen.getByTestId("enable-mode")).toBeTruthy());
+      expect(document.activeElement).toBe(radioOf("draft"));
+    });
+
+    it("focus outside the slot stays where it is when the slot swaps", async () => {
+      const { fake, kernel } = await mountEnable([heldEnable(6)]);
+      const allowOnce = screen.getByRole("button", { name: /Allow once/ });
+      act(() => allowOnce.focus());
+      setListing(kernel, fake, [{ ...playbookListing(3, "daily"), mode: "live", mode_set_by: "owner" }]);
+      await waitFor(() => expect(screen.getByTestId("enable-mode-already-live")).toBeTruthy());
+      expect(document.activeElement).toBe(allowOnce);
+    });
+
+    it("a focused radio, then Allow once decides it: focus goes to the outcome, as for any decision", async () => {
+      const { fake } = await mountEnable([heldEnable(6)]);
+      act(() => radioOf("live").focus());
+      fireEvent.click(radioOf("live"));
+      // Allow once by its button's handler, with focus still on the radio (the A key does nothing there).
+      fireEvent.click(screen.getByRole("button", { name: /Allow once/ }));
+      await waitFor(() => expect(screen.getByTestId("approval-applied")).toBeTruthy());
+      expect(document.activeElement).not.toBe(document.body);
+      expect(approveBodies(fake)).toEqual(['{"decision":"once","mode":"live"}']);
+    });
   });
 });
 

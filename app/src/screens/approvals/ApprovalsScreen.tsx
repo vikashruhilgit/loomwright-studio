@@ -886,6 +886,18 @@ function ApprovalDetail({
     if (wasPending.current && !pending) keepFocus(outcomeRef.current, sectionRef.current);
     wasPending.current = pending;
   }, [pending]);
+  // A held enable's mode slot swaps in place when the listing changes under it (Draft to already Live or unread, and
+  // back): the slot that held focus says so on unmount, and focus goes to what replaced it (the sentence, or the
+  // checked radio), never <body>. Only focus the owner had in the slot moves; a decision's swap is the effect above's.
+  const modeFocusLost = useRef(false);
+  const modeRootRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!modeFocusLost.current) return;
+    modeFocusLost.current = false;
+    if (!pending) return;
+    const slot = modeRootRef.current;
+    keepFocus(slot?.querySelector<HTMLElement>("input:checked") ?? slot ?? sectionRef.current, null);
+  }, [heldMode, pending]);
   const busyOn = (decision: Decision): boolean => busyDecision === decision;
   /** Every button but the busy one is disabled while any decision is in flight; the busy one stays focusable. */
   const off = (decision: Decision): boolean => disabled && !busyOn(decision);
@@ -991,11 +1003,11 @@ function ApprovalDetail({
         <div className="approvals-decide">
           {/* D50: a held enable's Draft / Live only when the listing reads it Draft; already Live, or its mode unread, says so (no choice, no mode sent). */}
           {heldMode === undefined ? null : heldMode === "draft" ? (
-            <EnableModeChoice value={enableMode} onChange={onEnableMode} disabled={disabled} />
+            <EnableModeChoice value={enableMode} onChange={onEnableMode} disabled={disabled} focusLost={modeFocusLost} rootRef={modeRootRef} />
           ) : heldMode === "live" ? (
-            <EnableAlreadyLive />
+            <EnableAlreadyLive focusLost={modeFocusLost} rootRef={modeRootRef} />
           ) : (
-            <EnableModeUnknown reading={heldMode === "reading"} />
+            <EnableModeUnknown reading={heldMode === "reading"} focusLost={modeFocusLost} rootRef={modeRootRef} />
           )}
           <div className="approvals-actions">
             <Button variant="primary" kbd="A" aria-keyshortcuts="A" loading={busyOn("once")} disabled={off("once")} onClick={() => onDecide("once")}>
