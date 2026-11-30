@@ -1,6 +1,7 @@
 # One dedupe-key evaluator for the dry-run preview and the fire-time check
 
-## Status: ready
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/336
 
 **Follow-up of:** phase 3 item 07 (Wright dry-runs a playbook and asks to enable it), job `2026-10-17-playbook-dry-run-and-enable`, and item 08 (enabled playbooks fire once per dedupe key), which were built in parallel lanes.
 
@@ -44,3 +45,9 @@ kernel/src/playbooks/dry-run.ts
 kernel/src/playbooks/runs.ts
 kernel/test/playbooks-dry-run.test.ts
 docs/architecture/dry-run.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-30T17:13:08Z
+- **Brief:** .supervisor/jobs/done/2026-11-30-dry-run-dedupe-preview-is-fire-time-key.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/336
