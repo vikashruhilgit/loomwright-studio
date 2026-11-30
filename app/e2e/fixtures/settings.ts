@@ -38,11 +38,15 @@
 //   POST /workspaces/:id/remove     forgets that row only (`404 not_found` otherwise)
 // Without `workspaces`, none of the three is routed, as before.
 //
+// D51 (Settings → Away): `GET /away` always answers the setting off (`{away: null}`), the kernel's answer on a data dir
+// where the owner never turned it on; the section's states are covered by `AwaySection.test.tsx`.
+//
 // Every value here is fixture data: no real account, token or path.
 import type {
   AgentDetailResponse,
   AgentsResponse,
   AuthHealth,
+  AwayResponse,
   EventFrame,
   LoomwrightAdapterStatus,
   NotifierKind,
@@ -264,6 +268,8 @@ export function settingsFixture(options: SettingsFixtureOptions = {}): SettingsF
     "GET /notifications": () => ({ status: 200, body: { notifications: [] } }),
     // Settings → Threads reads each crew member's detail for its size hint.
     "GET /agents/:id": detailRoute(options.agents, dataDir),
+    // Settings → Away (D51) reads the setting; off, as on a fresh data dir.
+    "GET /away": () => ({ status: 200, body: { away: null } satisfies AwayResponse }),
     ...(options.agents === undefined ? {} : threadsRoutes(options.agents)),
     ...(options.workspaces === undefined ? {} : workspacesRoutes(saved, options.notCheckout ?? [], clock)),
   };
