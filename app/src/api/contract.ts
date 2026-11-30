@@ -56,7 +56,8 @@ export type RouteOrigin =
   | "p8-item-23"
   | "p8-item-27"
   | "github-app"
-  | "d42";
+  | "d42"
+  | "d51";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -97,6 +98,9 @@ export interface ContractRoute {
  * run's list and Resume (item 23j, origin `p8-item-23`), its Retire (item 27b,
  * origin `p8-item-27`) and its Discard attempt plan and Discard (item 23s, origin
  * `p8-item-23`). Owner routes too.
+ *
+ * The away setting's four routes are `d51` (the console's away part serves
+ * them): read it, set it (the app's third `PUT`), turn it off, and Keep running.
  */
 export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/status", origin: "phase-1" },
@@ -179,6 +183,10 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/automate/paused-runs/:run_id/retire", origin: "p8-item-27" },
   { method: "GET", path: "/automate/paused-runs/:run_id/discard-plan", origin: "p8-item-23" },
   { method: "POST", path: "/automate/paused-runs/:run_id/discard", origin: "p8-item-23" },
+  { method: "GET", path: "/away", origin: "d51" },
+  { method: "PUT", path: "/away", origin: "d51" },
+  { method: "POST", path: "/away/off", origin: "d51" },
+  { method: "POST", path: "/away/keep", origin: "d51" },
 ]);
 
 // ---- Shared shapes -------------------------------------------------------------
@@ -222,12 +230,19 @@ export type LoomwrightAdapterStatus =
     }
   | { readonly status: "error"; readonly reason: string; readonly path: string; readonly message: string };
 
-/** `GET /status` (`StatusBody` in `kernel/src/api/server.ts`). Item 05 adds `paused`. */
+/** `GET /status` (`StatusBody` in `kernel/src/api/server.ts`). Item 05 adds `paused`; D51 adds `pause_origin` and `away`. */
 export interface StatusBody {
   readonly kernel: { readonly version: string; readonly uptime_s: number; readonly pid: number };
   readonly kill_switch: KillSwitchState;
   /** Item 05: whether new work is paused. Absent from a kernel before item 05. */
   readonly paused?: boolean;
+  /**
+   * D51: who began the current pause, `owner` (Pause all) or `away` (the away setting). Present only while
+   * paused; read it, never infer it. An away pause is still a pause, released the same way (unpause or resume).
+   */
+  readonly pause_origin?: PauseOrigin;
+  /** D51: the owner's away setting with its live state. Present only while the setting is on. */
+  readonly away?: AwayState;
   readonly auth: readonly { readonly id: string; readonly account: string | null; readonly health: AuthHealth }[];
   readonly sessions: readonly {
     readonly id: number;
@@ -907,6 +922,47 @@ export interface SessionControlResponse {
 
 export interface PauseResponse {
   readonly paused: boolean;
+}
+
+// ---- D51: the away setting: GET /away, PUT /away, POST /away/off, POST /away/keep ------
+// Off by default (no setting stored). When on, the kernel posts one ask (a `kernel:away`
+// notification) after `after_days` days without an owner act, then engages Pause all
+// (`pause_origin: "away"`) `wait_hours` hours after the ask unless the owner acts first.
+// Only Unpause or Resume releases it. Owner routes; a kernel-started session's request is
+// refused `403 session_refused`.
+
+/** Who began the current pause (`StatusBody.pause_origin`). */
+export type PauseOrigin = "owner" | "away";
+
+/** The owner's setting, and `PUT /away`'s body (exactly these two keys): whole numbers, at least 1. */
+export interface AwaySetting {
+  /** Ask after this many days without an owner act (1 to 3650). */
+  readonly after_days: number;
+  /** Pause this many hours after the ask (1 to 8760). */
+  readonly wait_hours: number;
+}
+
+/** The current away period's ask: when it was posted, and when Pause all lands without an owner act. */
+export interface AwayAsk {
+  readonly asked_at: IsoTime;
+  readonly pause_at: IsoTime;
+}
+
+/** The setting with its live state (`StatusBody.away`, and `AwayResponse.away` while on). */
+export interface AwayState extends AwaySetting {
+  /** When the owner was last seen (an app action, an approval decision, a chat message, a pause, unpause or resume), or `null` before the kernel recorded it. */
+  readonly seen_at: IsoTime | null;
+  /** The pending ask (posted, its pause not landed): show its `pause_at` and Keep running. `null` otherwise. */
+  readonly pending_ask: AwayAsk | null;
+}
+
+/**
+ * Every away route's success body: the state, or `away: null` when the setting is off. `PUT /away` answers
+ * `400 invalid_input` (with a `message`) for anything but two whole numbers of at least 1, storing nothing;
+ * `POST /away/keep` answers `409 away_off` while off. Keep running never releases a pause.
+ */
+export interface AwayResponse {
+  readonly away: AwayState | null;
 }
 
 // ---- Item 06: GET /threads/:agent ---------------------------------------------------------
@@ -1861,6 +1917,10 @@ export interface ContractRouteMap {
   "POST /automate/paused-runs/:run_id/retire": Route<NoQuery, PausedRunRetireBody, PausedRunRetireResponse>;
   "GET /automate/paused-runs/:run_id/discard-plan": Route<DiscardPlanQuery, undefined, DiscardPlanResponse>;
   "POST /automate/paused-runs/:run_id/discard": Route<NoQuery, DiscardBody, DiscardResponse>;
+  "GET /away": Route<NoQuery, undefined, AwayResponse>;
+  "PUT /away": Route<NoQuery, AwaySetting, AwayResponse>;
+  "POST /away/off": Route<NoQuery, undefined, AwayResponse>;
+  "POST /away/keep": Route<NoQuery, undefined, AwayResponse>;
 }
 
 export type RouteKey = keyof ContractRouteMap;

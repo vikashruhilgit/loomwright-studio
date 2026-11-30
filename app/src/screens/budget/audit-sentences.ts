@@ -185,6 +185,20 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `${numbered("approval", g("id"))} was used${withText(g("tool"), " for ")}.`;
   },
+  away_ask_posted: (p, r) => {
+    const f = fields(p);
+    const seen = timeOf(f.seen_at, r);
+    const pauseAt = timeOf(f.pause_at, r);
+    return `The away setting asked whether you are there${withText(seen, ": last seen ")}. Scheduled work pauses${withText(pauseAt, " at ")} unless you act first.`;
+  },
+  away_setting_changed: (p) => {
+    const f = fields(p);
+    if (f.after_days === null && f.wait_hours === null) return "The away setting was turned off.";
+    const days = amount(f.after_days);
+    const hours = amount(f.wait_hours);
+    if (days === undefined || hours === undefined) return "The away setting was changed.";
+    return `The away setting was set: ask after ${days} ${days === "1" ? "day" : "days"} without you, then pause scheduled work ${hours} ${hours === "1" ? "hour" : "hours"} later.`;
+  },
   budget_baseline_reset: (p) => {
     const g = reader(p);
     return `The usage baseline${withText(g("model"), " for ")} was reset${paren(words(g("reason")))}.`;
@@ -276,8 +290,10 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   notify: (p) => `A notice was raised${withText(words(reader(p)("reason")), ": ")}.`,
   observer_error: (p) => `An observer failed${withText(reader(p)("error"), ": ")}.`,
-  pause_engaged: (p) => {
+  pause_engaged: (p, r) => {
     const g = reader(p);
+    // D51: the away setting's pause (`by: "away"`) says whose it is and what releases it; the owner's reads as before.
+    if (g("by") === "away") return `New work was paused by your away setting: no owner action came after its ask${paren(withText(timeOf(fields(p).seen_at, r), "last seen ") || undefined)}. Only Unpause or Resume releases it.`;
     return `New work was paused${withText(g("by"), " by ")}${paren(g("via"))}.`;
   },
   pause_released: (p) => {

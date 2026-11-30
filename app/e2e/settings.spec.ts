@@ -776,16 +776,17 @@ test("AC9: an auth_ event with a changed view updates the screen with no reload,
 test("AC10: every switch, button, group and status has an accessible name, the sections are labelled, and there is no input or sign-in control", async () => {
   const { page } = await openPopulated();
   const root = byId(page, IDS.screen);
-  await expect(root.getByRole("switch")).toHaveCount(2);
+  // Launch at login, Notifications, and Away (D51, off: no field until the owner turns it on).
+  await expect(root.getByRole("switch")).toHaveCount(3);
   for (const name of ["Launch at login is off", "Notifications is on"]) await expect(root.getByRole("switch", { name }), name).toHaveCount(1);
   const group = root.getByRole("group", { name: "Theme" });
   await expect(group).toBeVisible();
   await expect(group.getByRole("button")).toHaveText(["System", "Light", "Dark"]);
   await expect(group.getByRole("button", { name: "System" })).toHaveAttribute("aria-pressed", "true");
   await expect(group.getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "false");
-  // Phase 8 item 17c adds Threads (`e2e/settings-threads.spec.ts` covers it) and item 18c Workspaces last (`e2e/settings-workspaces.spec.ts`).
-  for (const name of ["Auth provider", "Change it in your terminal", "Kernel", "This app", "Threads", "Workspaces"]) await expect(root.getByRole("region", { name }), name).toBeVisible();
-  await expect(root.getByRole("heading", { level: 2 })).toHaveText(["Auth provider", "Change it in your terminal", "Kernel", "This app", "Threads", "Workspaces"]);
+  // Phase 8 item 17c adds Threads (`e2e/settings-threads.spec.ts` covers it) and item 18c Workspaces (`e2e/settings-workspaces.spec.ts`); D51 adds Away last (off here; `AwaySection.test.tsx` covers its states).
+  for (const name of ["Auth provider", "Change it in your terminal", "Kernel", "This app", "Threads", "Workspaces", "Away"]) await expect(root.getByRole("region", { name }), name).toBeVisible();
+  await expect(root.getByRole("heading", { level: 2 })).toHaveText(["Auth provider", "Change it in your terminal", "Kernel", "This app", "Threads", "Workspaces", "Away"]);
   await expect(root.getByRole("button", { name: "Reveal in Finder" })).toBeVisible();
   for (const command of COMMANDS) await expect(root.getByRole("button", { name: `Copy command: ${command}` })).toHaveCount(1);
   for (const button of await root.getByRole("button").all()) await expect(button).toHaveAccessibleName(/\S/);

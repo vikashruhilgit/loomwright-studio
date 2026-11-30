@@ -16,7 +16,7 @@
 //
 // The folder picker is the bridge's `chooseFolder()` (`studio:choose-folder`): the main process opens the dialog and
 // answers a path or `null`. The renderer never reads the disk. A bridge without the member (a test fake) has no Add
-// folder. There is no text input here (Settings has none, invariants 6 and 7). Every kernel string passes through
+// folder. There is no text input here (invariants 6 and 7; Settings' only fields are Away's two numbers). Every kernel string passes through
 // `safe` and renders as a React text child.
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { ApiRequest, RemoveWorkspaceResponse, SaveWorkspaceResponse, SavedWorkspacesResponse, StudioBridge } from "../../api/contract";

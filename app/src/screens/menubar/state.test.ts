@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import type { StatusBody } from "../../api/contract";
 import {
+  AWAY_PAUSE_LINE,
   DEEP_LINK_PREFIX,
   INVALID_LINK_ROUTE,
   MENUBAR_DOTS,
@@ -14,6 +15,7 @@ import {
   navigateRouteFor,
   parseDeepLink,
   parseNavigateRoute,
+  pauseOriginOf,
 } from "./state";
 import type { MenubarState } from "./state";
 
@@ -72,6 +74,29 @@ describe("menubarState", () => {
     const states: MenubarState[] = ["idle", "working", "waiting", "cap", "paused", "killed"];
     expect(states.map((s) => MENUBAR_WORDS[s])).toEqual(["idle", "working", "waiting on you", "paused at cap", "paused", "killed"]);
     expect(states.map((s) => MENUBAR_DOTS[s])).toEqual(["idle", "working", "waiting", "paused", "paused", "failed"]);
+  });
+});
+
+describe("an away pause (D51)", () => {
+  const origin = (paused: boolean | undefined, pause_origin: unknown): StatusBody => ({ ...status(paused === undefined ? {} : { paused }), pause_origin } as unknown as StatusBody);
+
+  it("is still the paused state, with the same word and dot (no new state)", () => {
+    expect(menubarState(origin(true, "away"), 0)).toBe("paused");
+    expect(menubarState(origin(true, "away"), 3)).toBe("paused");
+    expect(MENUBAR_WORDS.paused).toBe("paused");
+  });
+
+  it("shows its origin, read from pause_origin while paused", () => {
+    expect(pauseOriginOf(origin(true, "away"))).toBe("away");
+    expect(pauseOriginOf(origin(true, "owner"))).toBe("owner");
+    expect(AWAY_PAUSE_LINE).toBe("Paused by your away setting. Unpause or Resume releases it.");
+  });
+
+  it("never infers an origin: not paused, absent, or a value this build does not know reads as none", () => {
+    expect(pauseOriginOf(origin(false, "away"))).toBeUndefined();
+    expect(pauseOriginOf(origin(undefined, "away"))).toBeUndefined();
+    expect(pauseOriginOf(status({ paused: true }))).toBeUndefined();
+    for (const odd of ["Away", "kernel", "", null, 1, { by: "away" }]) expect(pauseOriginOf(origin(true, odd)), JSON.stringify(odd)).toBeUndefined();
   });
 });
 

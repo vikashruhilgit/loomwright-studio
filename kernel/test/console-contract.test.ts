@@ -99,7 +99,8 @@ function sessionOutputKindUnion(text: string): string[] {
  * items 03-08 add (the app's one `PUT`, the memory write, among them); `p8-item-NN`
  * routes are the seven phase 8 item 01 declares for items 03, 06 and 08, plus item 17's four
  * thread routes (summarize, summary, start-fresh, rename) and item 18's three
- * saved-workspaces routes (list or look up, add, remove), all GET or POST.
+ * saved-workspaces routes (list or look up, add, remove), all GET or POST; `d51` routes are
+ * the away setting's four (read, set (a `PUT`), off, Keep running), served by the console's away part.
  */
 const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "GET", path: "/status", origin: "phase-1" },
@@ -182,6 +183,10 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "POST", path: "/automate/paused-runs/:run_id/retire", origin: "p8-item-27" },
   { method: "GET", path: "/automate/paused-runs/:run_id/discard-plan", origin: "p8-item-23" },
   { method: "POST", path: "/automate/paused-runs/:run_id/discard", origin: "p8-item-23" },
+  { method: "GET", path: "/away", origin: "d51" },
+  { method: "PUT", path: "/away", origin: "d51" },
+  { method: "POST", path: "/away/off", origin: "d51" },
+  { method: "POST", path: "/away/keep", origin: "d51" },
 ];
 
 /** A route the contract says the kernel already serves: any origin but a phase 5 item's (`item-NN`), a phase 6 item's (`p6-item-NN`), a phase 7 item's (`p7-item-NN`) or a phase 8 item's (`p8-item-NN`). */
@@ -208,8 +213,9 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     const served = new Set([...PHASE1_ROUTES.map(key), ...merged.routes.map(key)]);
     const existing = routes.filter(isExisting);
-    // 34 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, and the reply to a run's last message.
-    expect(existing).toHaveLength(34);
+    // 38 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, and D51's four away routes.
+    expect(existing).toHaveLength(38);
+    expect(existing.filter((r) => r.origin === "d51").map(key)).toEqual(["GET /away", "PUT /away", "POST /away/off", "POST /away/keep"]);
     const unserved = existing.filter((r) => !served.has(key(r))).map(key);
     expect(unserved).toEqual([]);
   });

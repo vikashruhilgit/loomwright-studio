@@ -4,7 +4,8 @@
 //
 // - the state's `StatusDot` and word (`./state.ts`, the same state model the
 //   tray reads; the tray draws that state as the MenubarGlyph, a template
-//   image, not as this dot), then "N running · N waiting on you";
+//   image, not as this dot), then "N running · N waiting on you", and, for a
+//   pause the away setting began (D51, `pauseOriginOf`), one line saying so;
 // - Approvals with the pending count (-> `#/approvals`);
 // - Pause all / Unpause, Kill switch… (the confirm, through the host) and
 //   Resume, enabled by the same rules as the ⌘K commands (`actionEnabled`);
@@ -41,7 +42,7 @@ import type { ResourceError } from "../../store/store";
 import { printable } from "../approvals/printable";
 import { actionEnabled, menubarActions, navigateQueue, useMenubarActions } from "./MenubarHost";
 import type { KernelAction, MenubarActions, NavigateQueue } from "./MenubarHost";
-import { CAP_REJECTED_STATUS, MENUBAR_DOTS, MENUBAR_WORDS, menubarState, notificationRoute } from "./state";
+import { AWAY_PAUSE_LINE, CAP_REJECTED_STATUS, MENUBAR_DOTS, MENUBAR_WORDS, menubarState, notificationRoute, pauseOriginOf } from "./state";
 import type { MenubarState } from "./state";
 import "./menubar.css";
 import { timeText } from "../../components/format";
@@ -368,6 +369,9 @@ function Panel({ api, actions, queue }: { readonly api: StudioBridge; readonly a
   }
 
   const paused = data?.paused === true;
+  // D51: an away pause is still `paused` (same dot, word and release); only its origin line is added, read from the
+  // kernel's `pause_origin` (`pauseOriginOf`), never inferred.
+  const awayPaused = data !== undefined && pauseOriginOf(data) === "away";
   const running = data?.sessions.length ?? 0;
   const reset = view === "cap" && data !== undefined ? capReset(data) : undefined;
   // Either read failing means what is shown is the last state read, not a live one.
@@ -386,6 +390,11 @@ function Panel({ api, actions, queue }: { readonly api: StudioBridge; readonly a
           <p className="menubar-meta" data-testid="menubar-meta">
             {running} running · {pending} waiting on you{reset === undefined ? "" : ` · resets ${reset}`}
           </p>
+          {awayPaused ? (
+            <p className="menubar-meta" data-testid="menubar-pause-origin">
+              {AWAY_PAUSE_LINE}
+            </p>
+          ) : null}
           {stale ? (
             <p className="menubar-meta" role="status" data-testid="menubar-stale">
               This is the last state the kernel reported; the latest read failed.

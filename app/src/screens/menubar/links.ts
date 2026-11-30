@@ -13,6 +13,9 @@
 // - `agent:<name>` -> that agent's thread (`#/chat` for Wright).
 // - `trigger:<id>` -> `#/chat`, Wright's thread, where playbook cards appear
 //   (the detail's `trigger` names no owning agent).
+// - `kernel:away` (the away setting's one ask, D51) -> `#/settings`, where
+//   its pause time and Keep running are. Agents can post only `agent:<name>`
+//   sources, so an agent cannot forge it.
 // - any other `kernel:<reason>` -> the app opens where it is, no toast.
 // - a 404, a failed read, or any other shape -> one toast, nothing else.
 //
@@ -25,6 +28,12 @@ export const APPROVAL_SOURCE = "kernel:approval";
 
 /** The kernel's approval-notification title, `Approval ${id}: ${action}`, anchored. */
 export const APPROVAL_TITLE = /^Approval ([1-9][0-9]{0,15}): /;
+
+/** The kernel's source for the away setting's ask (`AWAY_NOTIFICATION_SOURCE` in `kernel/src/console/away.ts`). */
+export const AWAY_SOURCE = "kernel:away";
+
+/** Where the away ask opens: Settings, which holds the away control (its pause time and Keep running). */
+export const AWAY_HASH = "#/settings";
 
 const TRIGGER_SOURCE = /^trigger:[1-9][0-9]{0,15}$/;
 const AGENT_PREFIX = "agent:";
@@ -75,6 +84,7 @@ export function linkTarget(result: ApiResult<unknown> | undefined): LinkTarget {
     return agent === "" ? NOTHING : { kind: "open", hash: threadHash(agent) };
   }
   if (TRIGGER_SOURCE.test(source)) return { kind: "open", hash: "#/chat" };
+  if (source === AWAY_SOURCE) return { kind: "open", hash: AWAY_HASH };
   if (source.startsWith(KERNEL_PREFIX) && source.length > KERNEL_PREFIX.length) return STAY;
   return NOTHING;
 }

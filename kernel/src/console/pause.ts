@@ -7,7 +7,11 @@
 // the kill switch's is (`../api/kill-switch.ts`), never held in memory, so no
 // restart releases it. `POST /unpause` (here) and `POST /resume` (phase 1's,
 // in `../api/server.ts`) release it. Mechanism only (invariant 1), and owner
-// only (invariant 3): no tool, handler or due work can pause or release.
+// only (invariant 3): no tool or handler can pause or release. One due work
+// may engage it: the away setting's (D51, `./away.ts`), which the owner turns
+// on, appends `pause_engaged` with `by: "away"`. Nothing but the owner's
+// `POST /unpause` and `POST /resume` ever releases it (`releasePause` takes no
+// `away` via).
 //
 // The `studio` CLI loads this module through the feature registry, so its only
 // value imports are `./types.js` and the store helper `../loop/internal.js`
@@ -26,13 +30,31 @@ import type { Store } from "../store/store.js";
 import { emptyConsolePart } from "./types.js";
 import type { ConsolePart } from "./types.js";
 
-/** Appended by every `POST /pause` (payload `{by: "owner", via}`). */
+/**
+ * Appended by every `POST /pause` (payload `{by: "owner", via}`), and by the
+ * away setting's due work (payload `{by: "away", via: "away", seen_at, ask_id}`, D51).
+ */
 export const PAUSE_ENGAGED = "pause_engaged";
 /** Appended by a `POST /unpause` or `POST /resume` that found the kernel paused (payload `{by: "owner", via}`). */
 export const PAUSE_RELEASED = "pause_released";
 
-/** Who carried the owner's request: the `studio` CLI, or any other API caller (the app). */
-export type PauseVia = "cli" | "api";
+/**
+ * Who carried a pause: the owner's `studio` CLI, any other API caller (the
+ * app), or the away setting's due work (`away`, an engage only: D51).
+ */
+export type PauseVia = "cli" | "api" | "away";
+
+/** Who may release a pause: the owner, through the CLI or any other API caller. Never `away`. */
+export type ReleaseVia = Exclude<PauseVia, "away">;
+
+/** Who began the current pause: the owner (`POST /pause`) or the away setting (D51). */
+export type PauseOrigin = "owner" | "away";
+
+/** What an away pause records beside `by: "away"`: the seen time of its period and the `away_ask_posted` event it follows. */
+export interface AwayPauseCause {
+  readonly seen_at: string;
+  readonly ask_id: number;
+}
 
 export interface PauseState {
   readonly paused: boolean;
@@ -68,9 +90,41 @@ export function isPaused(store: Store): boolean {
   return pauseState(store).paused;
 }
 
-/** Append `pause_engaged`. Pausing a paused kernel appends again: every call is audited. */
-export function engagePause(store: Store, at: string, via: PauseVia): void {
-  appendEvent(store, PAUSE_ENGAGED, NO_REF, { by: "owner", via }, at);
+/**
+ * Who began the current pause, read from the `by` of its first
+ * `pause_engaged` since the last release (the event `pauseState.since` names):
+ * `away` when that payload says `by: "away"`, else `owner` (every pause before
+ * D51 says `by: "owner"`). `null` when not paused. A separate read, so
+ * `PauseState` stays exactly `{paused, since}`.
+ */
+export function pauseOrigin(store: Store): PauseOrigin | null {
+  if (!isPaused(store)) return null;
+  const lastRelease =
+    store
+      .prepare<[string], number>("SELECT id FROM events WHERE kind = ? ORDER BY id DESC LIMIT 1")
+      .pluck()
+      .get(PAUSE_RELEASED) ?? 0;
+  const by = store
+    .prepare<[string, number], unknown>(
+      "SELECT CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.by') END FROM events WHERE kind = ? AND id > ? ORDER BY id LIMIT 1",
+    )
+    .pluck()
+    .get(PAUSE_ENGAGED, lastRelease);
+  return by === "away" ? "away" : "owner";
+}
+
+/**
+ * Append `pause_engaged`. Pausing a paused kernel appends again: every call is
+ * audited. The owner's (`via` `cli` or `api`) records `{by: "owner", via}`; the
+ * away setting's (`via` `away`, with its `cause`) records `{by: "away", via:
+ * "away", seen_at, ask_id}`.
+ */
+export function engagePause(store: Store, at: string, via: ReleaseVia): void;
+export function engagePause(store: Store, at: string, via: "away", cause: AwayPauseCause): void;
+export function engagePause(store: Store, at: string, via: PauseVia, cause?: AwayPauseCause): void {
+  const payload =
+    via === "away" ? { by: "away", via, seen_at: cause?.seen_at ?? null, ask_id: cause?.ask_id ?? null } : { by: "owner", via };
+  appendEvent(store, PAUSE_ENGAGED, NO_REF, payload, at);
 }
 
 /**
@@ -80,9 +134,10 @@ export function engagePause(store: Store, at: string, via: PauseVia): void {
  * `not_before = at`, so it runs on the next tick. Without the wake, a paused
  * refusal (`retryAt: null`) would wait out the loop's `DEFAULT_PARK_MS` after
  * the release. The caller checks the kernel is paused (a no-op release
- * appends nothing). Returns how many rows it woke.
+ * appends nothing). Returns how many rows it woke. Owner only: `via` is never
+ * `away` (the away setting engages, it never releases).
  */
-export function releasePause(store: Store, at: string, via: PauseVia): number {
+export function releasePause(store: Store, at: string, via: ReleaseVia): number {
   return store.transaction((): number => {
     appendEvent(store, PAUSE_RELEASED, NO_REF, { by: "owner", via }, at);
     return store
@@ -97,8 +152,8 @@ export function releasePause(store: Store, at: string, via: PauseVia): number {
   });
 }
 
-/** `cli` when the request body says `{"via": "cli"}` (the `studio` verbs send it), else `api`. */
-function viaOf(body: unknown): PauseVia {
+/** `cli` when the request body says `{"via": "cli"}` (the `studio` verbs send it), else `api`. Never `away`. */
+function viaOf(body: unknown): ReleaseVia {
   return typeof body === "object" && body !== null && (body as { via?: unknown }).via === "cli" ? "cli" : "api";
 }
 
@@ -124,8 +179,8 @@ async function pauseRoute(req: ContributedRouteRequest, engage: boolean): Promis
   });
 }
 
-/** An error code from an API answer, printed only when it is a plain code. */
-function errorOf(body: unknown): string {
+/** An error code from an API answer, printed only when it is a plain code (the console verbs' one reader: `studio pause`, `studio away`). */
+export function errorOf(body: unknown): string {
   const error = typeof body === "object" && body !== null ? (body as { error?: unknown }).error : undefined;
   return typeof error === "string" && /^[a-z0-9_]{1,64}$/.test(error) ? error : "unknown";
 }

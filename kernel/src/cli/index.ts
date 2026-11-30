@@ -38,6 +38,7 @@ import type { StatusBody } from "../api/server.js";
 import { API_TOKEN_KEYCHAIN_SERVICE } from "../api/token.js";
 import { shown } from "../approvals/cli.js";
 import { securityCliKeychain } from "../auth/keychain.js";
+import { sessionMarkerHeaders } from "../console/away.js";
 import { PHASE1_RESERVED, PHASE1_SUBCOMMANDS, mergeContributions } from "../features/contribution.js";
 import type { CliApiClient, ContributedSubcommand, FeatureContribution, RouteMethod } from "../features/contribution.js";
 import { SHIPPED_CONTRIBUTIONS } from "../features/index.js";
@@ -72,7 +73,13 @@ export const USAGE =
   "usage: studio status [--json] | studio stop --all | studio resume | studio session abandon <id> [--yes] | " +
   "studio session stop <id> | studio session kill <id> [--yes] | studio service install|uninstall";
 
-/** Sent with an abandon and a resume so the kernel records `via: "cli"` (the API's `CLIENT_HEADER`). */
+/**
+ * Sent with every request (the API's `CLIENT_HEADER`): an abandon and a resume
+ * record `via: "cli"`, and the away setting counts a CLI request as the owner
+ * seen only on its listed owner acts (D51). Beside it, inside a kernel-started
+ * session (`STUDIO_SESSION_ENV` set), the session marker is forwarded
+ * (`sessionMarkerHeaders`), and the kernel never counts that request as seen.
+ */
 const CLIENT_HEADER = "x-studio-client";
 
 /** Where the CLI writes; `process.stdout` / `process.stderr` satisfy it. */
@@ -109,6 +116,8 @@ export interface CliDeps {
   readonly confirm?: (question: string) => Promise<boolean>;
   /** The feature contributions whose subcommands this CLI offers. Defaults to `SHIPPED_CONTRIBUTIONS`. */
   readonly contributions?: readonly FeatureContribution[];
+  /** Where the session marker is read from (`STUDIO_SESSION_ENV`, D51). Defaults to `process.env`. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 type Command =
@@ -280,11 +289,12 @@ async function releasable(
   token: string,
   fetchFn: typeof fetch,
   timeoutMs: number,
+  labels: Readonly<Record<string, string>>,
 ): Promise<{ readonly killSwitch: boolean; readonly paused: boolean } | undefined> {
   try {
     const res = await fetchFn(`http://${HOST}:${port}/status`, {
       method: "GET",
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`, ...labels },
       redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -356,9 +366,11 @@ export function formatStatus(status: StatusBody): string {
   );
   // A daemon older than item 05 does not send the field: no line.
   if (typeof status.paused === "boolean") {
+    // The origin is named only for an away pause (D51); an owner pause's line is unchanged.
+    const origin = status.pause_origin === "away" ? " (the away setting paused it: you were not seen)" : "";
     lines.push(
       status.paused
-        ? "paused: YES, no trigger fires and no session starts or resumes (studio unpause or studio resume releases it)"
+        ? `paused: YES${origin}, no trigger fires and no session starts or resumes (studio unpause or studio resume releases it)`
         : "paused: no",
     );
   }
@@ -564,9 +576,11 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
       }
       return token;
     };
+    // On every request: the CLI's label and, inside a kernel-started session, its marker (D51).
+    const labels: Readonly<Record<string, string>> = { [CLIENT_HEADER]: "cli", ...sessionMarkerHeaders(deps.env ?? process.env) };
     if (command.kind === "contributed") {
       // After the pid check, before any token read: the client reads the token on its first call.
-      const client = apiClient(port, readToken, deps.fetch ?? fetch, deps.timeoutMs ?? CLI_TIMEOUT_MS);
+      const client = apiClient(port, readToken, deps.fetch ?? fetch, deps.timeoutMs ?? CLI_TIMEOUT_MS, labels);
       const code: unknown = await command.subcommand.run(command.args, client, { stdout, stderr });
       if (typeof code === "number" && Number.isInteger(code) && code >= 0 && code <= 255) return code;
       // Never a silent 1: the value itself is not echoed (it could be anything).
@@ -591,15 +605,12 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
     // CLI_TIMEOUT_MS, and a stop or kill can queue behind a stop-all.
     const stopping = command.kind === "stop-all" || command.kind === "session-stop" || command.kind === "session-kill";
     const timeoutMs = stopping ? (deps.stopAllTimeoutMs ?? STOP_ALL_TIMEOUT_MS) : (deps.timeoutMs ?? CLI_TIMEOUT_MS);
-    const before = command.kind === "resume" ? await releasable(port, token, deps.fetch ?? fetch, timeoutMs) : undefined;
+    const before = command.kind === "resume" ? await releasable(port, token, deps.fetch ?? fetch, timeoutMs, labels) : undefined;
     let res: Response;
     try {
       res = await (deps.fetch ?? fetch)(`http://${HOST}:${port}${path}`, {
         method,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(command.kind === "abandon" || command.kind === "resume" ? { [CLIENT_HEADER]: "cli" } : {}),
-        },
+        headers: { Authorization: `Bearer ${token}`, ...labels },
         redirect: "error",
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -684,7 +695,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
  * (once) on the first request, never before; it is never printed. A request
  * that gets no answer (connection error, timeout) rejects with one line.
  */
-function apiClient(port: number, readToken: () => string, fetchFn: typeof fetch, timeoutMs: number): CliApiClient {
+function apiClient(port: number, readToken: () => string, fetchFn: typeof fetch, timeoutMs: number, labels: Readonly<Record<string, string>>): CliApiClient {
   let token: string | undefined;
   return {
     async request(method: RouteMethod, path: string, body?: unknown) {
@@ -694,7 +705,7 @@ function apiClient(port: number, readToken: () => string, fetchFn: typeof fetch,
       try {
         res = await fetchFn(`http://${HOST}:${port}${path}`, {
           method,
-          headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+          headers: { Authorization: `Bearer ${token}`, ...labels, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
           redirect: "error",
           signal: AbortSignal.timeout(timeoutMs),

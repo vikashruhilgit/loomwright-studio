@@ -1,7 +1,7 @@
 // The console feature's foundation (phase 5 item 01): one `console`
-// contribution built from six sub-file parts (`events`, `output`, `control`,
-// `pause`, `threads`, filled by items 02-06, and `workspaces`, phase 8 item
-// 18c; all six are filled now), registered
+// contribution built from seven sub-file parts (`events`, `output`, `control`,
+// `pause`, `threads`, filled by items 02-06, `workspaces`, phase 8 item
+// 18c, and `away`, D51; all seven are filled now), registered
 // eighth in `SHIPPED_CONTRIBUTIONS`, after `agents`; the part merge
 // (subcommands included) and its refusal; the closed `session_output` kind
 // set; and the session output observer the kernel wires
@@ -24,6 +24,7 @@ import {
   mergeConsoleParts,
 } from "../src/console/index.js";
 import type { ConsolePart } from "../src/console/index.js";
+import { AWAY_DUE_WORK, awayPart } from "../src/console/away.js";
 import { controlPart } from "../src/console/control.js";
 import { eventsPart } from "../src/console/events.js";
 import { SESSION_OUTPUT_KINDS, outputPart, recordSessionOutput } from "../src/console/output.js";
@@ -80,11 +81,12 @@ describe("the console contribution", () => {
     expect(consoleContribution.name).toBe("console");
   });
 
-  it("is its name, the events, output, control, pause, threads and workspaces parts' routes and the output and pause parts' subcommands: no tools, handlers or due work", () => {
-    expect(Object.keys(consoleContribution)).toEqual(["name", "routes", "subcommands"]);
+  it("is its name, the events, output, control, pause, threads, workspaces and away parts' routes, the output, pause and away parts' subcommands and the away part's one due work: no tools or handlers", () => {
+    expect(Object.keys(consoleContribution)).toEqual(["name", "routes", "subcommands", "dueWork"]);
     expect(Object.isFrozen(consoleContribution)).toBe(true);
-    expect(consoleContribution.routes).toEqual([...eventsPart.routes, ...outputPart.routes, ...controlPart.routes, ...pausePart.routes, ...threadsPart.routes, ...workspacesPart.routes]);
-    expect(consoleContribution.subcommands).toEqual([...(outputPart.subcommands ?? []), ...(pausePart.subcommands ?? [])]);
+    expect(consoleContribution.routes).toEqual([...eventsPart.routes, ...outputPart.routes, ...controlPart.routes, ...pausePart.routes, ...threadsPart.routes, ...workspacesPart.routes, ...awayPart.routes]);
+    expect(consoleContribution.subcommands).toEqual([...(outputPart.subcommands ?? []), ...(pausePart.subcommands ?? []), ...(awayPart.subcommands ?? [])]);
+    expect(consoleContribution.dueWork).toEqual([AWAY_DUE_WORK]);
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     expect(merged.contributors[7]).toBe("console");
     expect(merged.routes.filter((r) => r.owner === "console").map((r) => `${r.method} ${r.path}`)).toEqual([
@@ -103,20 +105,25 @@ describe("the console contribution", () => {
       "GET /workspaces",
       "POST /workspaces",
       "POST /workspaces/:id/remove",
+      "GET /away",
+      "PUT /away",
+      "POST /away/off",
+      "POST /away/keep",
     ]);
-    expect(merged.subcommands.filter((s) => consoleContribution.subcommands?.includes(s)).map((s) => s.name)).toEqual(["sessions", "pause", "unpause"]);
-    expect(merged.dueWork.filter((d) => d.owner === "console")).toEqual([]);
+    expect(merged.subcommands.filter((s) => consoleContribution.subcommands?.includes(s)).map((s) => s.name)).toEqual(["sessions", "pause", "unpause", "away"]);
+    expect(merged.dueWork.filter((d) => d.owner === "console")).toEqual([{ owner: "console", run: AWAY_DUE_WORK }]);
   });
 
-  it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes", () => {
-    expect(CONSOLE_PARTS).toEqual([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart]);
+  it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces, away; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes, away has its four routes, the away verb and one due work", () => {
+    expect(CONSOLE_PARTS).toEqual([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart]);
     expect(CONSOLE_PARTS[0]).toBe(eventsPart);
     expect(CONSOLE_PARTS[1]).toBe(outputPart);
     expect(CONSOLE_PARTS[2]).toBe(controlPart);
     expect(CONSOLE_PARTS[3]).toBe(pausePart);
     expect(CONSOLE_PARTS[4]).toBe(threadsPart);
     expect(CONSOLE_PARTS[5]).toBe(workspacesPart);
-    expect(CONSOLE_PARTS.map((p) => p.name)).toEqual(["events", "output", "control", "pause", "threads", "workspaces"]);
+    expect(CONSOLE_PARTS[6]).toBe(awayPart);
+    expect(CONSOLE_PARTS.map((p) => p.name)).toEqual(["events", "output", "control", "pause", "threads", "workspaces", "away"]);
     // Item 02's part: the one `GET /events` route, nothing else.
     expect(eventsPart).toEqual({ name: "events", tools: [], routes: [{ method: "GET", path: "/events", handler: expect.any(Function) }], handlers: {} });
     // Item 03's part: its routes and the `sessions` verb, nothing else.
@@ -168,12 +175,25 @@ describe("the console contribution", () => {
       { method: "POST", path: "/workspaces" },
       { method: "POST", path: "/workspaces/:id/remove" },
     ]);
+    // D51's part: exactly the four away routes, the one verb and the one due work, and nothing else: no tools or handlers.
+    expect(Object.keys(awayPart).sort()).toEqual(["dueWork", "handlers", "name", "routes", "subcommands", "tools"]);
+    expect(awayPart.name).toBe("away");
+    expect(awayPart.tools).toEqual([]);
+    expect(awayPart.handlers).toEqual({});
+    expect(awayPart.routes.map((r) => ({ method: r.method, path: r.path }))).toEqual([
+      { method: "GET", path: "/away" },
+      { method: "PUT", path: "/away" },
+      { method: "POST", path: "/away/off" },
+      { method: "POST", path: "/away/keep" },
+    ]);
+    expect(awayPart.subcommands?.map((s) => s.name)).toEqual(["away"]);
+    expect(awayPart.dueWork).toEqual([AWAY_DUE_WORK]);
     expect(mergeConsoleParts(CONSOLE_PARTS)).toEqual({
       tools: [],
-      routes: [...eventsPart.routes, ...outputPart.routes, ...controlPart.routes, ...pausePart.routes, ...threadsPart.routes, ...workspacesPart.routes],
-      subcommands: [...(outputPart.subcommands ?? []), ...(pausePart.subcommands ?? [])],
+      routes: [...eventsPart.routes, ...outputPart.routes, ...controlPart.routes, ...pausePart.routes, ...threadsPart.routes, ...workspacesPart.routes, ...awayPart.routes],
+      subcommands: [...(outputPart.subcommands ?? []), ...(pausePart.subcommands ?? []), ...(awayPart.subcommands ?? [])],
       handlers: {},
-      dueWork: [],
+      dueWork: [AWAY_DUE_WORK],
     });
   });
 
