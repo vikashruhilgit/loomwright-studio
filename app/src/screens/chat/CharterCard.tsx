@@ -114,11 +114,20 @@ export const RETRY_TRACKER_READ = "Retry";
 /**
  * A read of `GET /connectors` for `kind`'s row, made when the panel opens and again on `retry` (never "not connected"
  * on a failed read). Past `TRACKER_READ_DEADLINE_MS` an unsettled read shows as failed and logs one line naming the
- * call; its answer is still used if it arrives while the panel is open and no newer read has started.
+ * call; its answer is still used if it arrives while the panel is open and no newer read has started. A switch to the
+ * other kind (both callers re-render the same panel with a new `kind`) starts from loading in that same render, so the
+ * previous kind's row, error or Retry is never drawn under the new kind's label; the previous kind's read and deadline
+ * are dropped by the effect's cleanup.
  */
 function useTrackerConnection(api: StudioBridge, kind: McpConnectionKind): { readonly connection: TrackerConnection; readonly retry: () => void } {
   const [state, setState] = useState<TrackerConnection>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
+  // The kind `state` was read for. Adjusted during render (not in an effect), so no frame shows the old kind's state.
+  const [readFor, setReadFor] = useState(kind);
+  if (readFor !== kind) {
+    setReadFor(kind);
+    setState({ status: "loading" });
+  }
   useEffect(() => {
     let live = true;
     // The read may never settle (an IPC answer that never comes): say so in the log, and show it as failed.

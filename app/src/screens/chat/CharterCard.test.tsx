@@ -6,7 +6,7 @@
 // Every kernel string is fake data; the clipboard and folder picker are stubs.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ApiResult, Approval, McpCapability, McpConnection, SavedWorkspace, ThreadFigures } from "../../api/contract";
+import type { ApiResult, Approval, McpCapability, McpConnection, McpConnectionKind, SavedWorkspace, ThreadFigures } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
 import { COPY_ALL, COPY_FAILED, SHOW_DETAILS, copiedLine, totalLine } from "../approvals/CharterDisplay";
@@ -367,15 +367,85 @@ function clickup(extra: Partial<McpConnection> = {}): McpConnection {
   };
 }
 
+/** Jira's capabilities in words: labels that differ from ClickUp's, so a ClickUp row drawn under Jira is visible. */
+const JIRA_CAPABILITIES: readonly McpCapability[] = [
+  { id: "read", label: "Read issues", changes: false, tools: ["jira_get_issue", "jira_search"] },
+  { id: "comment", label: "Comment on issues", changes: true, tools: ["jira_add_comment"] },
+];
+
+function jira(extra: Partial<McpConnection> = {}): McpConnection {
+  return {
+    kind: "jira",
+    server_url: "https://mcp.jira.example/mcp",
+    status: "connected",
+    granted_tools: JIRA_CAPABILITIES.flatMap((c) => c.tools),
+    capabilities: JIRA_CAPABILITIES,
+    other_tools: [],
+    token_expiry: null,
+    ...extra,
+  };
+}
+
 /** A create display whose readiness block also carries one tracker line, flagged as the kernel flags it. */
 function trackerDisplay(line: string): string {
   return createDisplay({ workspaces: ["/Users/me/code/widgets"] }).replace("  covered: duty 1", `  flagged: ${line}\n  covered: duty 1`);
+}
+
+const TRACKER_JIRA_NO_ACCESS = "duty 2: Mason can't read Jira tickets yet: it has no Jira access (only you can grant it)";
+
+/** A create display with two flagged tracker lines, a ClickUp and a Jira no-access line, each with its own Choose access. */
+function twoTrackerDisplay(): string {
+  return trackerDisplay(TRACKER_NO_ACCESS).replace("  covered: duty 1", `  flagged: ${TRACKER_JIRA_NO_ACCESS}\n  covered: duty 1`);
 }
 
 function trackerKit(line: string, connection: McpConnection | undefined = clickup()): Kit {
   const k = charterKit([charter(9, trackerDisplay(line))]);
   k.fake.route("GET /connectors", () => ok({ connectors: [], mcp_connections: connection === undefined ? [] : [connection] }));
   return k;
+}
+
+/** A bridge (`fake`, or a new one) whose every `GET /connectors` read hangs until the test settles it through `reads[i]`. */
+function hangingConnectors(fake: FakeBridge = fakeBridge()): { readonly fake: FakeBridge; readonly reads: ((answer: ApiResult<unknown>) => void)[] } {
+  const reads: ((answer: ApiResult<unknown>) => void)[] = [];
+  fake.route("GET /connectors", () => new Promise<ApiResult<unknown>>((resolve) => reads.push(resolve)));
+  return { fake, reads };
+}
+
+/** Answer a hung read, and let its answer land. */
+async function answer(read: ((answer: ApiResult<unknown>) => void) | undefined, result: ApiResult<unknown>): Promise<void> {
+  await act(async () => {
+    read?.(result);
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+  });
+}
+
+const CONNECTED = ok({ connectors: [], mcp_connections: [clickup()] });
+/** Both trackers' rows, so an answer read for the wrong kind would show the wrong row. */
+const BOTH_CONNECTED = ok({ connectors: [], mcp_connections: [clickup(), jira()] });
+const READ_REFUSED: ApiResult<unknown> = { ok: false, status: 500, body: { error: "boom" } };
+
+/**
+ * The panel just switched from ClickUp to Jira while Jira's read still hangs: Jira's loading status only. The checks
+ * that nothing of ClickUp's read is left come first, because that is what a stale panel shows (under Jira's label and
+ * `charter-tracker-jira-*` ids); the loading text is checked last.
+ */
+function expectOnlyJiraLoading(panel: HTMLElement): void {
+  expect(panel.getAttribute("data-kind")).toBe("jira");
+  expect(within(panel).queryAllByRole("checkbox")).toHaveLength(0);
+  expect(panel.querySelector('[data-testid^="charter-tracker-jira-"]')).toBeNull();
+  for (const capability of CAPABILITIES) expect(panel.textContent).not.toContain(capability.label);
+  expect(within(panel).queryByRole("alert")).toBeNull();
+  expect(within(panel).queryByRole("button", { name: RETRY_TRACKER_READ })).toBeNull();
+  expect(within(panel).getByRole("status").textContent).toBe("Reading Jira's tools…");
+}
+
+/** The Choose access control on the card's readiness line about `tracker`. */
+function chooseAccessFor(scope: HTMLElement, tracker: "ClickUp" | "Jira"): HTMLElement {
+  const line = within(scope)
+    .getAllByTestId("charter-readiness-line")
+    .find((l) => (l.textContent ?? "").includes(`can't read ${tracker} tickets`));
+  if (line === undefined) throw new Error(`no readiness line about ${tracker}`);
+  return within(line).getByRole("button", { name: CHOOSE_ACCESS });
 }
 
 describe("item 21b: a ticket duty's tracker on the held card", () => {
@@ -509,18 +579,19 @@ describe("item 21b: a ticket duty's tracker on the held card", () => {
       vi.useRealTimers();
     });
 
-    /** A bridge whose every `GET /connectors` read hangs until the test settles it through `reads[i]`. */
-    function hangingConnectors(): { readonly fake: FakeBridge; readonly reads: ((answer: ApiResult<unknown>) => void)[] } {
-      const fake = fakeBridge();
-      const reads: ((answer: ApiResult<unknown>) => void)[] = [];
-      fake.route("GET /connectors", () => new Promise<ApiResult<unknown>>((resolve) => reads.push(resolve)));
-      return { fake, reads };
+    /**
+     * `TrackerPanel` alone, over `fake`, opened for `kind`; `switchTo` re-renders the same mounted panel for another
+     * kind, as both callers do when the owner presses another tracker line's Choose access.
+     */
+    function mountPanel(fake: FakeBridge, kind: McpConnectionKind): { readonly panel: HTMLElement; readonly switchTo: (next: McpConnectionKind) => void } {
+      const panelFor = (k: McpConnectionKind) => <TrackerPanel api={fake.bridge} kind={k} member="mason" grant={undefined} onToggle={() => undefined} verb="Create" />;
+      const view = render(panelFor(kind));
+      return { panel: screen.getByTestId("charter-tracker-panel"), switchTo: (next) => view.rerender(panelFor(next)) };
     }
 
     /** `TrackerPanel` alone, over `fake`, as the card opens it for a ClickUp line. */
     function renderPanel(fake: FakeBridge): HTMLElement {
-      render(<TrackerPanel api={fake.bridge} kind="clickup" member="mason" grant={undefined} onToggle={() => undefined} verb="Create" />);
-      return screen.getByTestId("charter-tracker-panel");
+      return mountPanel(fake, "clickup").panel;
     }
 
     async function advance(ms: number): Promise<void> {
@@ -528,16 +599,6 @@ describe("item 21b: a ticket duty's tracker on the held card", () => {
         await vi.advanceTimersByTimeAsync(ms);
       });
     }
-
-    /** Answer a hung read, and let its answer land. */
-    async function answer(read: ((answer: ApiResult<unknown>) => void) | undefined, result: ApiResult<unknown>): Promise<void> {
-      await act(async () => {
-        read?.(result);
-        for (let i = 0; i < 5; i += 1) await Promise.resolve();
-      });
-    }
-
-    const CONNECTED = ok({ connectors: [], mcp_connections: [clickup()] });
 
     it("AC1: a read that never settles shows the \"Couldn't read the ClickUp connection\" alert once the deadline passes", async () => {
       vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -659,7 +720,147 @@ describe("item 21b: a ticket duty's tracker on the held card", () => {
       expect(within(panel).getByText("Read tickets")).toBeTruthy();
       expect(warn).not.toHaveBeenCalled();
     });
+
+    // ---- A switch to the other tracker kind on the same mounted panel (ClickUp ↔ Jira) ----------------------------
+
+    it("kind switch AC1: after ClickUp's read answered, the same panel switched to Jira with Jira's read hung shows only Jira's loading status: no checkbox, no ClickUp capability, no alert, no Retry", async () => {
+      const { fake, reads } = hangingConnectors();
+      const { panel, switchTo } = mountPanel(fake, "clickup");
+      await answer(reads[0], CONNECTED);
+      expect(within(panel).getAllByRole("checkbox").length).toBeGreaterThan(0);
+      switchTo("jira");
+      // The same mounted panel, never a remount.
+      expect(screen.getByTestId("charter-tracker-panel")).toBe(panel);
+      expectOnlyJiraLoading(panel);
+      expect(fake.requestsTo("GET /connectors")).toHaveLength(2);
+    });
+
+    it("kind switch AC1: after ClickUp's read failed, the switched panel shows no ClickUp alert or Retry under Jira's label while Jira's read hangs", async () => {
+      const { fake, reads } = hangingConnectors();
+      const { panel, switchTo } = mountPanel(fake, "clickup");
+      await answer(reads[0], READ_REFUSED);
+      expect(within(panel).getByRole("alert")).toBeTruthy();
+      switchTo("jira");
+      expectOnlyJiraLoading(panel);
+    });
+
+    it("kind switch AC1: after ClickUp's read hit the deadline, the switched panel shows no alert or Retry under Jira's label while Jira's read hangs", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { fake } = hangingConnectors();
+      const { panel, switchTo } = mountPanel(fake, "clickup");
+      await advance(TRACKER_READ_DEADLINE_MS);
+      expect(within(panel).getByRole("button", { name: RETRY_TRACKER_READ })).toBeTruthy();
+      switchTo("jira");
+      expectOnlyJiraLoading(panel);
+    });
+
+    it("kind switch AC2: ClickUp's read answering after the switch is dropped; the panel stays loading until Jira's own read answers, then shows Jira's row", async () => {
+      const { fake, reads } = hangingConnectors();
+      const { panel, switchTo } = mountPanel(fake, "clickup");
+      switchTo("jira");
+      // The previous kind's read answers late, with both rows: neither may land.
+      await answer(reads[0], BOTH_CONNECTED);
+      expectOnlyJiraLoading(panel);
+      await answer(reads[1], BOTH_CONNECTED);
+      expect(within(panel).getByText("Read issues")).toBeTruthy();
+      expect(within(panel).getByTestId("charter-tracker-jira-read-state").textContent).toBe("not granted");
+      expect(panel.textContent).not.toContain("Read tickets");
+    });
+
+    it("kind switch AC3: a pending ClickUp read's deadline never fires into Jira: no alert and no log line naming ClickUp after the switch", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { fake } = hangingConnectors();
+      const { panel, switchTo } = mountPanel(fake, "clickup");
+      await advance(TRACKER_READ_DEADLINE_MS / 2);
+      switchTo("jira");
+      // Past where ClickUp's deadline would have fired.
+      await advance(TRACKER_READ_DEADLINE_MS / 2 + 1);
+      expect(within(panel).queryByRole("alert")).toBeNull();
+      expect(warn.mock.calls.map((call) => String(call[0])).filter((line) => line.includes("clickup"))).toEqual([]);
+      expect(within(panel).getByRole("status").textContent).toBe("Reading Jira's tools…");
+    });
+
+    it("kind switch AC3: after Retry on ClickUp, the retried read's deadline never fires into Jira either", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { fake } = hangingConnectors();
+      const { panel, switchTo } = mountPanel(fake, "clickup");
+      await advance(TRACKER_READ_DEADLINE_MS);
+      await act(async () => {
+        fireEvent.click(within(panel).getByRole("button", { name: RETRY_TRACKER_READ }));
+      });
+      warn.mockClear();
+      await advance(TRACKER_READ_DEADLINE_MS / 2);
+      switchTo("jira");
+      await advance(TRACKER_READ_DEADLINE_MS / 2 + 1);
+      expect(within(panel).queryByRole("alert")).toBeNull();
+      expect(warn).not.toHaveBeenCalled();
+      expect(within(panel).getByRole("status").textContent).toBe("Reading Jira's tools…");
+    });
+
+    it("kind switch AC3: Jira gets its own full deadline from the switch, its log line naming Jira", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { fake } = hangingConnectors();
+      const { panel, switchTo } = mountPanel(fake, "clickup");
+      await advance(TRACKER_READ_DEADLINE_MS / 2);
+      switchTo("jira");
+      await advance(TRACKER_READ_DEADLINE_MS - 1);
+      expect(within(panel).queryByRole("alert")).toBeNull();
+      expect(within(panel).getByRole("status").textContent).toBe("Reading Jira's tools…");
+      expect(warn).not.toHaveBeenCalled();
+      await advance(1);
+      expect(within(panel).getByRole("alert").textContent).toContain("Couldn't read the Jira connection");
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]?.[0])).toContain("(tracker jira)");
+    });
+
+    it("kind switch AC3: Retry on Jira re-reads for Jira only: the answer's Jira row shows, never ClickUp's", async () => {
+      const { fake, reads } = hangingConnectors();
+      const { panel, switchTo } = mountPanel(fake, "clickup");
+      await answer(reads[0], CONNECTED);
+      switchTo("jira");
+      await answer(reads[1], READ_REFUSED);
+      expect(within(panel).getByRole("alert").textContent).toContain("Couldn't read the Jira connection");
+      await act(async () => {
+        fireEvent.click(within(panel).getByRole("button", { name: RETRY_TRACKER_READ }));
+      });
+      expect(fake.requestsTo("GET /connectors")).toHaveLength(3);
+      await answer(reads[2], BOTH_CONNECTED);
+      expect(panel.getAttribute("data-kind")).toBe("jira");
+      expect(within(panel).getByText("Read issues")).toBeTruthy();
+      expect(panel.textContent).not.toContain("Read tickets");
+    });
   });
+
+  // ---- A switch between the two tracker lines on the Chat card ----------------------------------------------------
+
+  for (const first of [
+    { name: "answered", result: CONNECTED },
+    { name: "failed", result: READ_REFUSED },
+  ] as const) {
+    it(`kind switch AC1 (Chat card): ClickUp's read ${first.name}, then Jira's Choose access with Jira's read hung shows only Jira's loading status`, async () => {
+      const k = charterKit([charter(9, twoTrackerDisplay())]);
+      const { reads } = hangingConnectors(k.fake);
+      try {
+        await renderChat(k);
+        const c = await card();
+        await act(async () => {
+          fireEvent.click(chooseAccessFor(c, "ClickUp"));
+        });
+        const panel = within(c).getByTestId("charter-tracker-panel");
+        await answer(reads[0], first.result);
+        expect(within(panel).queryByRole("status")).toBeNull();
+        await act(async () => {
+          fireEvent.click(chooseAccessFor(c, "Jira"));
+        });
+        expect(within(c).getByTestId("charter-tracker-panel")).toBe(panel);
+        expectOnlyJiraLoading(panel);
+      } finally {
+        // Never leave a hung read pending past this test: unmount (its answer is then dropped), then settle every read.
+        cleanup();
+        for (const read of reads) read(READ_REFUSED);
+      }
+    });
+  }
 });
 
 describe("the workspace question", () => {

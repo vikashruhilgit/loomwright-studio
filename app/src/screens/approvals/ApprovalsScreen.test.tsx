@@ -7,7 +7,7 @@
 // (Allow once and Deny only).
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ApiRequest, Approval, BrainMessage, EventFrame, Grant, PlaybookListing, SessionSummary, StudioBridge } from "../../api/contract";
+import type { ApiRequest, ApiResult, Approval, BrainMessage, EventFrame, Grant, PlaybookListing, SessionSummary, StudioBridge } from "../../api/contract";
 import { installKeyboardMap } from "../../commands/keyboard";
 import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
@@ -17,6 +17,7 @@ import { APPROVAL_COMMANDS, ApprovalsScreen, EMPTY_TITLE, MERGE_ALWAYS_REFUSED }
 import { screen as approvalsScreen } from "./index";
 import { alwaysRefusalFor } from "./kernel-mirror";
 import { NOT_LOADED_HERE, READ_FAILED } from "../chat/CharterAsk";
+import { CHOOSE_ACCESS, RETRY_TRACKER_READ } from "../chat/CharterCard";
 import { NOT_IN_REQUEST } from "./MergeApprovalCard";
 import { MERGE_APPROVAL_ACTION, mergeApprovalOf } from "./subject";
 
@@ -1433,6 +1434,76 @@ describe("the charter card (phase 8 item 18d)", () => {
     await waitFor(() => expect(screen.queryByTestId("approval-detail")).not.toBeNull());
     expect(screen.queryByRole("textbox", { name: "Ask or change" })).toBeNull();
   });
+
+  // ---- The tracker panel switched between the two tracker lines (ClickUp ↔ Jira) ----
+  /** `DISPLAY` with a readiness block carrying a ClickUp and a Jira no-access line, as the kernel flags them. */
+  const TWO_TRACKERS = DISPLAY.replace(
+    "\njob: Read a PR",
+    [
+      "",
+      "readiness: checked by the kernel before you see it",
+      "  flagged: duty 1: Mason can't read ClickUp tickets yet: it has no ClickUp access (only you can grant it)",
+      "  flagged: duty 2: Mason can't read Jira tickets yet: it has no Jira access (only you can grant it)",
+      "job: Read a PR",
+    ].join("\n"),
+  );
+  const CLICKUP_ROW = {
+    kind: "clickup",
+    server_url: "https://mcp.clickup.example/mcp",
+    status: "connected",
+    granted_tools: ["clickup_get_task"],
+    capabilities: [{ id: "read", label: "Read tickets", changes: false, tools: ["clickup_get_task"] }],
+    other_tools: [],
+    token_expiry: null,
+  };
+  const REFUSED: ApiResult<unknown> = { ok: false, status: 500, body: { error: "boom" } };
+
+  /** The Choose access control on the detail's readiness line about `tracker`. */
+  const chooseAccessFor = (tracker: "ClickUp" | "Jira"): HTMLElement => {
+    const line = screen.getAllByTestId("charter-readiness-line").find((l) => (l.textContent ?? "").includes(`can't read ${tracker} tickets`));
+    if (line === undefined) throw new Error(`no readiness line about ${tracker}`);
+    return within(line).getByRole("button", { name: CHOOSE_ACCESS });
+  };
+
+  for (const first of [
+    { name: "answered", result: ok({ connectors: [], mcp_connections: [CLICKUP_ROW] }) },
+    { name: "failed", result: REFUSED },
+  ] as const) {
+    it(`kind switch AC1: ClickUp's read ${first.name}, then the Jira line's Choose access with Jira's read hung shows only Jira's loading status`, async () => {
+      const m = await mount({ approvals: [held({ display: TWO_TRACKERS })] });
+      // Every GET /connectors read hangs until this test answers it.
+      const reads: ((answer: ApiResult<unknown>) => void)[] = [];
+      m.fake.route("GET /connectors", () => new Promise<ApiResult<unknown>>((resolve) => reads.push(resolve)));
+      try {
+        await act(async () => {
+          fireEvent.click(chooseAccessFor("ClickUp"));
+        });
+        const panel = screen.getByTestId("charter-tracker-panel");
+        await act(async () => {
+          reads[0]?.(first.result);
+          for (let i = 0; i < 5; i += 1) await Promise.resolve();
+        });
+        expect(within(panel).queryByRole("status")).toBeNull();
+        await act(async () => {
+          fireEvent.click(chooseAccessFor("Jira"));
+        });
+        // The same mounted panel, now for Jira: nothing of ClickUp's read is left, only Jira's loading status.
+        expect(screen.getByTestId("charter-tracker-panel")).toBe(panel);
+        expect(panel.getAttribute("data-kind")).toBe("jira");
+        expect(within(panel).queryAllByRole("checkbox")).toHaveLength(0);
+        expect(panel.querySelector('[data-testid^="charter-tracker-jira-"]')).toBeNull();
+        expect(panel.textContent).not.toContain("Read tickets");
+        expect(within(panel).queryByRole("alert")).toBeNull();
+        expect(within(panel).queryByRole("button", { name: RETRY_TRACKER_READ })).toBeNull();
+        expect(within(panel).getByRole("status").textContent).toBe("Reading Jira's tools…");
+        expect(m.fake.requestsTo("GET /connectors")).toHaveLength(2);
+      } finally {
+        // Never leave a hung read pending past this test: unmount (its answer is then dropped), then settle every read.
+        m.unmount();
+        for (const read of reads) read(REFUSED);
+      }
+    });
+  }
 });
 
 // ---- wa-f: a memory proposal --------------------------------------------------------------------
