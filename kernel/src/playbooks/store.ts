@@ -76,7 +76,8 @@ export const CLEAR_VALUE = "none";
  * member's session called a drafting tool (Wright drafts a crew member's
  * playbooks). `agent_off`: the crew member a playbook is for is `off`.
  * `live_mode_owner_only`: Wright or a crew member gave `mode` `live` on a
- * create or an update; only the owner's `set` can make a playbook live.
+ * create or an update; only the owner makes a playbook live: Live on its
+ * enable approval card (D50, `enablePlaybook`) or the owner's `set`.
  * `live_needs_enable`: the owner's `set` of `mode` `live` on a playbook that is
  * not `enabled` (an enable needs a done dry run at that version, so `enabled`
  * is the evidence of both).
@@ -292,7 +293,7 @@ export function checkPolicyValue(field: PlaybookPolicyField, value: unknown, all
       return value;
     case "mode":
       if (!isOneOf(PLAYBOOK_MODES, value)) throw invalid(`mode must be one of ${PLAYBOOK_MODES.join(", ")} (got ${shown(value)})`);
-      if (value === "live" && !allowClear) throw new PlaybookError("live_mode_owner_only", "live_mode_owner_only: only the owner can set mode live (studio playbooks set <id> mode live); an agent proposes draft");
+      if (value === "live" && !allowClear) throw new PlaybookError("live_mode_owner_only", "live_mode_owner_only: only the owner can set mode live (the owner picks Live on the playbook's enable approval card, or with the Draft/Live control on its playbook page); an agent proposes draft");
       return value;
     case "merge_requirement":
       if (parseMergeRequirement(value) === null) {
@@ -820,6 +821,11 @@ export interface EnablePlaybookParams {
   readonly sessionId: number | null;
   /** The owner's approval the enable runs on. */
   readonly approvalId: number;
+  /**
+   * `live` when the owner chose Live on the enable card (D50): the same write also sets `mode = 'live'`,
+   * `mode_set_by = 'owner'`. Absent: the mode is left as it is (Draft on the card, or the handler's defence path).
+   */
+  readonly mode?: "live";
 }
 
 /**
@@ -828,6 +834,9 @@ export interface EnablePlaybookParams {
  * `disabled` (turned off, the owner's off included: item 23g) at that version,
  * and one `playbook_enabled` event `{playbook_id, version, approval_id, by:
  * "owner"}` (the owner approved it; the agent's retry only carried it out).
+ * With `mode: "live"` (the owner's Live on the enable card, D50) the same
+ * transaction sets `mode = 'live'` and `mode_set_by = 'owner'` at that version
+ * and the event adds `mode: "live"`; the version's snapshot is left as it was.
  * Makes no version. Throws `PlaybookError`: `not_found`; `invalid_input` naming
  * why otherwise (`version changed` when the row moved on, or a status other
  * than `draft` or `disabled`). Callers check ownership, and that no off came
@@ -844,9 +853,18 @@ export function enablePlaybook(store: Store, params: EnablePlaybookParams, now: 
     // A draft, or a playbook that was turned off (item 23g: the owner's own once-approval turns it back on).
     if (row.status !== "draft" && row.status !== "disabled") throw invalid(`playbook ${row.id} is ${row.status}: only a draft or a turned-off playbook is enabled`);
     store.prepare("UPDATE playbooks SET status = 'enabled', updated_at = ? WHERE id = ? AND version = ? AND status IN ('draft', 'disabled')").run(at, row.id, params.version);
+    const live = params.mode === "live";
+    // D50: the owner's Live, in the enable's own write and transaction, at the same version (no new version).
+    if (live) store.prepare("UPDATE playbooks SET mode = ?, mode_set_by = ? WHERE id = ? AND version = ? AND status = 'enabled'").run("live", OWNER, row.id, params.version);
     // A changed limit takes effect at an enable too (an owner `set` makes a draft that an enable puts back).
     const woken = wakeLimitHeld(store, row.id, at);
-    appendEvent(store, "playbook_enabled", refOf(params.sessionId), { playbook_id: row.id, version: params.version, approval_id: params.approvalId, by: OWNER, ...(woken > 0 ? { woke_limit_held: woken } : {}) }, at);
+    appendEvent(
+      store,
+      "playbook_enabled",
+      refOf(params.sessionId),
+      { playbook_id: row.id, version: params.version, approval_id: params.approvalId, by: OWNER, ...(live ? { mode: "live" } : {}), ...(woken > 0 ? { woke_limit_held: woken } : {}) },
+      at,
+    );
     const after = readRow(store, row.id) as PlaybookRow;
     return { playbook: after, trigger: linkedTriggerOf(store, after), changed: true };
   });

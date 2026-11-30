@@ -27,6 +27,12 @@
 //   duty's tracker the member can't read yet (phase 8 item 21b) offers Choose access:
 //   the tracker's capabilities in words, whose ticks ride on Allow once as
 //   `owner_grant` (the same panel as Chat's card; nothing is ticked for the owner).
+// - A pending playbook enable (`kernel_playbook_enable`) offers Draft / Live
+//   (`EnableModeChoice`, D50), Draft preselected per approval; Allow once sends
+//   `mode: "live"` only when the owner chose Live. The choice is offered only
+//   when the playbooks listing reads the playbook as Draft: already Live, it says
+//   so; while the listing is unread, failed or lacks it, it says the mode is
+//   unknown. Neither offers a choice, and Allow once then sends no mode.
 // - Decisions: Allow once (A), Always for this playbook (⇧A) and Deny (D),
 //   each a registered command (so the ⌘K palette lists it). After a decision:
 //   the kernel's applied or refused line, then the message the agent gets
@@ -69,6 +75,8 @@ import { alwaysRefusalFor, kernelWillLine, playbookText } from "./kernel-mirror"
 import { CharterAsk } from "../chat/CharterAsk";
 import { TrackerPanel, trackerFix } from "../chat/CharterCard";
 import { CharterDisplay } from "./CharterDisplay";
+import { EnableAlreadyLive, EnableModeChoice, EnableModeUnknown, heldEnableMode } from "./EnableModeChoice";
+import type { EnableMode, HeldEnableMode, PlaybooksRead } from "./EnableModeChoice";
 import { nextOwnerGrant, trackerLine } from "./charterBlocks";
 import { MergeApprovalCard } from "./MergeApprovalCard";
 import { MEMORY_ALWAYS_REFUSED, MemoryProposalCard, isMemoryProposal, memoryProposalOf } from "./MemoryProposalCard";
@@ -256,6 +264,21 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
       return next;
     });
   }, []);
+  /** The Draft / Live the owner chose on a held enable, by approval (absent: Draft). Sent as `mode: "live"` with Allow once only when Live. */
+  const [enableModes, setEnableModes] = useState<ReadonlyMap<number, EnableMode>>(new Map());
+  const enableModesRef = useRef(enableModes);
+  enableModesRef.current = enableModes;
+  /** The playbooks read as the card and decide() see it: only a held enable the listing reads as Draft offers (and sends) a choice. */
+  const playbooksRead: PlaybooksRead = {
+    playbooks: playbooks?.data?.playbooks,
+    loading: playbooks === undefined || playbooks.loading,
+    failed: playbooks?.error !== undefined,
+  };
+  const playbooksReadRef = useRef(playbooksRead);
+  playbooksReadRef.current = playbooksRead;
+  const chooseEnableMode = useCallback((id: number, mode: EnableMode) => {
+    setEnableModes((current) => new Map(current).set(id, mode));
+  }, []);
   const [revokeTarget, setRevokeTarget] = useState<Grant | null>(null);
   /** The grants with a revoke in flight. Each grant's revoke is independent; only a second one for the same grant waits. */
   const [revokeBusy, setRevokeBusy] = useState<ReadonlySet<number>>(new Set());
@@ -380,10 +403,18 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
       inFlight.current.add(approval.id);
       setBusy({ id: approval.id, decision });
       const ownerGrant = decision === "once" && isCharterApproval(approval) ? ownerGrantsRef.current.get(approval.id) : undefined;
+      // D50: the owner's Live rides on Allow once of a held enable the listing reads as Draft only; Draft (the default),
+      // an already-Live playbook and a mode still being read or unreadable send no mode.
+      const chosen = decision === "once" && heldEnableMode(approval, playbooksReadRef.current) === "draft" ? enableModesRef.current.get(approval.id) : undefined;
       const req: ApiRequest =
         decision === "deny"
           ? { method: "POST", path: "/approvals/:id/deny", params: { id: approval.id } }
-          : { method: "POST", path: "/approvals/:id/approve", params: { id: approval.id }, body: ownerGrant === undefined ? { decision } : { decision, owner_grant: ownerGrant } };
+          : {
+              method: "POST",
+              path: "/approvals/:id/approve",
+              params: { id: approval.id },
+              body: { ...(ownerGrant === undefined ? { decision } : { decision, owner_grant: ownerGrant }), ...(chosen === "live" ? { mode: chosen } : {}) },
+            };
       const result = await send<ApprovalDecisionResponse>(api, req);
       inFlight.current.delete(approval.id);
       if (!mounted.current) return;
@@ -735,6 +766,9 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
               disabled={busy !== null || dialogOpen}
               ownerGrant={ownerGrants.get(selected.id)}
               onTick={(kind, capability, on) => tickCapability(selected.id, kind, capability, on)}
+              heldMode={heldEnableMode(selected, playbooksRead)}
+              enableMode={enableModes.get(selected.id)}
+              onEnableMode={(mode) => chooseEnableMode(selected.id, mode)}
               onDecide={(decision) => void decide(selected, decision)}
             />
           )}
@@ -767,6 +801,11 @@ interface ApprovalDetailProps {
   /** What the owner ticked on this held charter, sent with Allow once. */
   readonly ownerGrant: OwnerGrant | undefined;
   readonly onTick: (kind: McpConnectionKind, capability: McpCapability, on: boolean) => void;
+  /** On a held enable, what the listing says of its playbook's mode (`undefined` for any other approval): only `draft` offers the choice. */
+  readonly heldMode: HeldEnableMode | undefined;
+  /** On a held enable, the Draft / Live the owner chose (`undefined` until they pick: Draft), sent with Allow once. */
+  readonly enableMode: EnableMode | undefined;
+  readonly onEnableMode: (mode: EnableMode) => void;
   readonly onDecide: (decision: Decision) => void;
 }
 
@@ -804,7 +843,24 @@ function charterMember(a: Approval): string {
   return subject?.kind === "member" ? subject.id : "the crew member";
 }
 
-function ApprovalDetail({ api, focusLost, approval: a, sessions, playbooks, message, messagesError, notice, busyDecision, disabled, ownerGrant, onTick, onDecide }: ApprovalDetailProps) {
+function ApprovalDetail({
+  api,
+  focusLost,
+  approval: a,
+  sessions,
+  playbooks,
+  message,
+  messagesError,
+  notice,
+  busyDecision,
+  disabled,
+  ownerGrant,
+  onTick,
+  heldMode,
+  enableMode,
+  onEnableMode,
+  onDecide,
+}: ApprovalDetailProps) {
   const titleId = useId();
   const [trackerOpen, setTrackerOpen] = useState<McpConnectionKind | null>(null);
   const reasonId = useId();
@@ -830,6 +886,18 @@ function ApprovalDetail({ api, focusLost, approval: a, sessions, playbooks, mess
     if (wasPending.current && !pending) keepFocus(outcomeRef.current, sectionRef.current);
     wasPending.current = pending;
   }, [pending]);
+  // A held enable's mode slot swaps in place when the listing changes under it (Draft to already Live or unread, and
+  // back): the slot that held focus says so on unmount, and focus goes to what replaced it (the sentence, or the
+  // checked radio), never <body>. Only focus the owner had in the slot moves; a decision's swap is the effect above's.
+  const modeFocusLost = useRef(false);
+  const modeRootRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!modeFocusLost.current) return;
+    modeFocusLost.current = false;
+    if (!pending) return;
+    const slot = modeRootRef.current;
+    keepFocus(slot?.querySelector<HTMLElement>("input:checked") ?? slot ?? sectionRef.current, null);
+  }, [heldMode, pending]);
   const busyOn = (decision: Decision): boolean => busyDecision === decision;
   /** Every button but the busy one is disabled while any decision is in flight; the busy one stays focusable. */
   const off = (decision: Decision): boolean => disabled && !busyOn(decision);
@@ -933,6 +1001,14 @@ function ApprovalDetail({ api, focusLost, approval: a, sessions, playbooks, mess
 
       {pending ? (
         <div className="approvals-decide">
+          {/* D50: a held enable's Draft / Live only when the listing reads it Draft; already Live, or its mode unread, says so (no choice, no mode sent). */}
+          {heldMode === undefined ? null : heldMode === "draft" ? (
+            <EnableModeChoice value={enableMode} onChange={onEnableMode} disabled={disabled} focusLost={modeFocusLost} rootRef={modeRootRef} />
+          ) : heldMode === "live" ? (
+            <EnableAlreadyLive focusLost={modeFocusLost} rootRef={modeRootRef} />
+          ) : (
+            <EnableModeUnknown reading={heldMode === "reading"} focusLost={modeFocusLost} rootRef={modeRootRef} />
+          )}
           <div className="approvals-actions">
             <Button variant="primary" kbd="A" aria-keyshortcuts="A" loading={busyOn("once")} disabled={off("once")} onClick={() => onDecide("once")}>
               Allow once

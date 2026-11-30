@@ -2,9 +2,10 @@
 // every route): what `studio approvals` / `approve` / `deny` call.
 //
 //   GET  /approvals[?all=1]           {approvals: [...]}: pending first (oldest first); all=1 adds decided ones (newest first)
-//   POST /approvals/:id/approve       body {decision: "once" | "always", owner_grant?: {kind: "jira" | "clickup", tools: [...]}};
+//   POST /approvals/:id/approve       body {decision: "once" | "always", owner_grant?: {kind: "jira" | "clickup", tools: [...]}, mode?: "draft" | "live"};
 //                                     "always" only for a rail approval from a playbook session; owner_grant only with "once", for
-//                                     a held kernel_agent_create / kernel_agent_update (item 21b)
+//                                     a held kernel_agent_create / kernel_agent_update (item 21b); mode only with "once", for a held
+//                                     kernel_playbook_enable (D50: the owner's Draft / Live choice on the enable card)
 //   POST /approvals/:id/deny
 //   GET  /approvals/grants            {grants: [...]}: every standing grant not revoked (oldest first)
 //   POST /approvals/grants/:id/revoke {grant}: the grant, now revoked
@@ -16,10 +17,14 @@
 // `owner_grant` is the owner's own tracker grant, ticked on the held card: only this
 // route reads it (Wright's charter can never carry one, `charter-files.ts`), the kernel
 // checks every tool against the connection's stored tool list and applies it inside the
-// decision, recorded as the owner's. Refusals write nothing:
-// `400 invalid_id` / `invalid_body` (a malformed `decision`, or an `owner_grant` that is not
-// `{kind, tools}` of a jira or clickup tool list) / `invalid_approval` (an `owner_grant` the
-// kernel refuses: a tool the connection does not list, or an approval it can't ride on),
+// decision, recorded as the owner's. `mode` is the owner's Draft / Live choice on a held
+// enable (D50): only this route reads it (the enable tool's shape has none), and the kernel
+// applies Live inside the decision, after every enable check, as the owner's (`mode_set_by`).
+// Refusals write nothing:
+// `400 invalid_id` / `invalid_body` (a malformed `decision`, an `owner_grant` that is not
+// `{kind, tools}` of a jira or clickup tool list, or a `mode` that is not "draft" or "live") /
+// `invalid_approval` (an `owner_grant` or `mode` the kernel refuses: a tool the connection does
+// not list, an approval it can't ride on, or a `mode` with "always"),
 // `404 no_such_approval`,
 // `409 approval_not_pending` (with the current `status`),
 // `409 always_not_supported` (with a message saying which condition failed),
@@ -27,8 +32,8 @@
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { parseConnectorsGrant } from "../agents/settings.js";
 import { isMcpKind } from "../integrations/mcp/rows.js";
-import { ApprovalError, OWNER, approvalView, decideApproval, getApproval, listApprovals, listGrants, revokeGrant } from "./store.js";
-import type { ApprovalDecision, OwnerGrant } from "./store.js";
+import { ApprovalError, OWNER, approvalView, decideApproval, getApproval, isOwnerMode, listApprovals, listGrants, revokeGrant } from "./store.js";
+import type { ApprovalDecision, OwnerGrant, OwnerMode } from "./store.js";
 
 const ID = /^[1-9]\d{0,15}$/;
 
@@ -50,6 +55,13 @@ function decisionOf(req: ContributedRouteRequest, approve: boolean): ApprovalDec
   if (!approve) return "deny";
   const decision = (body as { decision?: unknown } | undefined)?.decision;
   return decision === "once" || decision === "always" ? decision : undefined;
+}
+
+/** The owner's `mode` an approve body carries (D50): none when absent, a message when it is not exactly `"draft"` or `"live"`. */
+function ownerModeOf(body: unknown): { readonly mode?: OwnerMode } | { readonly message: string } {
+  const raw = (body as { mode?: unknown } | undefined)?.mode;
+  if (raw === undefined) return {};
+  return isOwnerMode(raw) ? { mode: raw } : { message: 'mode must be "draft" or "live"' };
 }
 
 /** The `owner_grant` an approve body carries: none when absent, a message when it is not `{kind, tools}` of a jira or clickup tool list. */
@@ -77,8 +89,17 @@ function decide(approve: boolean): (req: ContributedRouteRequest) => Promise<Con
     // Only an approve reads an owner_grant; a malformed one decides nothing.
     const owner = approve ? ownerGrantOf(req.body) : {};
     if ("message" in owner) return { status: 400, body: { error: "invalid_body", message: owner.message } };
+    // Likewise only an approve reads the owner's mode (D50); a deny reads none.
+    const chosen = approve ? ownerModeOf(req.body) : {};
+    if ("message" in chosen) return { status: 400, body: { error: "invalid_body", message: chosen.message } };
     try {
-      const input = { id, decision, by: OWNER, ...(owner.grant === undefined ? {} : { ownerGrant: owner.grant }) };
+      const input = {
+        id,
+        decision,
+        by: OWNER,
+        ...(owner.grant === undefined ? {} : { ownerGrant: owner.grant }),
+        ...(chosen.mode === undefined ? {} : { ownerMode: chosen.mode }),
+      };
       return { status: 200, body: { approval: approvalView(req.store, decideApproval(req.store, input, req.now(), req.approvalApplier)) } };
     } catch (err) {
       if (!(err instanceof ApprovalError)) throw err;

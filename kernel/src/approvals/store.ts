@@ -97,6 +97,23 @@ export interface OwnerGrant {
   readonly tools: readonly string[];
 }
 
+/**
+ * The held action an owner may approve with a mode (phase 8 item 23c, D50): the playbook enable. The owner's
+ * Draft / Live choice on the enable card rides on the `once` approval and is applied by the enable's own applier,
+ * in the decision's transaction, as the owner's (`mode_set_by = 'owner'`), never as part of Wright's request (the
+ * tool's shape has no `mode`). A subset of `KERNEL_APPLIED_ACTIONS`.
+ */
+export const OWNER_MODE_ACTIONS = ["mcp__kernel__kernel_playbook_enable"] as const;
+
+/** The modes the owner may approve an enable with: `draft` (no mode change, as before D50) or `live`. */
+export const OWNER_MODES = ["draft", "live"] as const;
+export type OwnerMode = (typeof OWNER_MODES)[number];
+
+/** Whether `value` is one of `OWNER_MODES`. */
+export function isOwnerMode(value: unknown): value is OwnerMode {
+  return (OWNER_MODES as readonly unknown[]).includes(value);
+}
+
 /** The approval a kernel applier runs on. */
 export interface AppliedApproval {
   readonly id: number;
@@ -110,6 +127,11 @@ export interface AppliedApproval {
   readonly requestedEventId: number;
   /** The owner's own tracker grant, checked against the connection's stored tool list; present only on a `kernel_agent_create` / `kernel_agent_update` the owner approved with ticks. */
   readonly ownerGrant?: OwnerGrant;
+  /**
+   * The owner's Draft / Live choice on a held `kernel_playbook_enable` (D50), checked by `decideApproval` before
+   * any write; present only when the owner's approve body carried one. Never read from the held input.
+   */
+  readonly ownerMode?: OwnerMode;
 }
 
 /**
@@ -464,6 +486,12 @@ export interface DecisionInput {
   readonly by: string;
   /** The tracker tools the owner ticked (item 21b): only a `once` approval of a held crew create or update takes one, else the decision is refused `invalid_approval` and nothing is written. */
   readonly ownerGrant?: OwnerGrant;
+  /**
+   * The owner's Draft / Live choice (D50): only a `once` approval of a held `kernel_playbook_enable` with a kernel
+   * applier takes one, else the decision is refused `invalid_approval` (checked before `always`'s own refusal)
+   * and nothing is written.
+   */
+  readonly ownerMode?: OwnerMode;
 }
 
 /** The agent the decision's message is addressed to: the requesting session's agent (`null` for a session with none). */
@@ -596,6 +624,19 @@ function ownerGrantProblem(store: Store, decision: ApprovalDecision, tool: strin
   return `the ${grant.kind} connection does not list ${unlisted.length === 1 ? `the tool ${JSON.stringify(clip(unlisted[0] as string, 64))}` : `${unlisted.length} of the tools named`}, so it can't be granted`;
 }
 
+/**
+ * Why the owner's `mode` can't ride on this decision, or `undefined` when it can (D50): it is `draft` or `live`,
+ * the decision is `once`, the held call is the rail's `mcp__kernel__kernel_playbook_enable` (`OWNER_MODE_ACTIONS`)
+ * and the kernel gave an applier (otherwise nothing would apply the choice and it would be silently dropped).
+ */
+function ownerModeProblem(decision: ApprovalDecision, tool: string | undefined, applier: ApprovalApplier | undefined, mode: unknown): string | undefined {
+  if (!isOwnerMode(mode)) return 'mode must be "draft" or "live"';
+  if (decision !== "once") return "a mode goes only with a once approval";
+  if (tool === undefined || !(OWNER_MODE_ACTIONS as readonly string[]).includes(tool)) return "a mode is only for the approval of a held playbook enable";
+  if (applier === undefined) return "a mode needs the kernel's applier, which this decision has none of";
+  return undefined;
+}
+
 /** The decision's message text (Design 2's table): what happened, and whether the agent repeats the call. */
 function decisionText(row: ApprovalRow, decision: ApprovalDecision, source: unknown, record: ApplyRecord | undefined): string {
   const head = `${decision === "deny" ? "denied" : "approved"} approval ${row.id}: ${row.action}`;
@@ -631,9 +672,16 @@ function decisionText(row: ApprovalRow, decision: ApprovalDecision, source: unkn
  * string `tool` gets `approved approval <id>: <action>` alone; a deny,
  * `denied approval <id>: <action>. Nothing was done; do not repeat the call.`
  *
+ * The owner's `ownerMode` (D50) rides to the enable's applier on
+ * `AppliedApproval.ownerMode`; the `approval_decided` event adds `mode: "live"`
+ * only when the owner chose Live and the enable was applied.
+ *
  * Throws `ApprovalError`, writing nothing: `no_such_approval`,
- * `approval_not_pending`, then, for `always`, `always_not_supported` (its
- * message says which condition `alwaysRefusal` found failing).
+ * `approval_not_pending`, then `invalid_approval` for an `ownerMode` that is not
+ * a `once` on a held enable with an applier (`ownerModeProblem`), then, for
+ * `always`, `always_not_supported` (its message says which condition
+ * `alwaysRefusal` found failing), then `invalid_approval` for an `ownerGrant`
+ * the kernel refuses (`ownerGrantProblem`).
  */
 export function decideApproval(store: Store, input: DecisionInput, now: Date, applier?: ApprovalApplier): ApprovalRow {
   const { id, decision, by } = input;
@@ -646,14 +694,20 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
     const row = getApproval(store, id);
     if (row === undefined) throw new ApprovalError("no_such_approval", `no approval ${id}`);
     if (row.status !== "pending") throw new ApprovalError("approval_not_pending", `approval ${id} is not pending (it is ${row.status})`);
+    // Read only: the held call, so the owner's mode and owner_grant are checked before a single write (a refusal decides nothing).
+    const requested = requestedEvent(store, id);
+    const source = requested?.payload.source;
+    const rail = source === "rail" ? railCallOf(parsed(row.payload_json)) : undefined;
+    // D50: the owner's mode is checked before `always`'s own refusal, so a mode with `always` is invalid_approval, never always_not_supported.
+    const ownerMode = input.ownerMode;
+    if (ownerMode !== undefined) {
+      const problem = ownerModeProblem(decision, rail?.tool, applier, ownerMode);
+      if (problem !== undefined) throw new ApprovalError("invalid_approval", problem);
+    }
     if (decision === "always") {
       const refused = alwaysRefusal(store, row);
       if (refused !== undefined) throw new ApprovalError("always_not_supported", refused);
     }
-    // Read only: the held call, so an owner_grant is checked before a single write (a refusal decides nothing).
-    const requested = requestedEvent(store, id);
-    const source = requested?.payload.source;
-    const rail = source === "rail" ? railCallOf(parsed(row.payload_json)) : undefined;
     const ownerGrant = input.ownerGrant === undefined ? undefined : ({ kind: input.ownerGrant.kind, tools: [...new Set(input.ownerGrant.tools)] } satisfies OwnerGrant);
     if (ownerGrant !== undefined) {
       const problem = ownerGrantProblem(store, decision, rail?.tool, applier, ownerGrant);
@@ -674,6 +728,7 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
         subjectVersion: typeof event.subject_version === "number" ? event.subject_version : null,
         requestedEventId: requested.eventId,
         ...(ownerGrant === undefined ? {} : { ownerGrant }),
+        ...(ownerMode === undefined ? {} : { ownerMode }),
       };
       const outcome = applyHeld(store, applier, rail.tool, rail.call.input, approval, now);
       // The grant is spent by the kernel on every attempt, so no later agent call can use it.
@@ -687,7 +742,9 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
     }
     // The owner's tick is recorded only when the applier applied the decision (a refused apply wrote nothing, grant included).
     const granted = ownerGrant !== undefined && record !== undefined && "applied" in record ? { owner_grant: { kind: ownerGrant.kind, tools: ownerGrant.tools } } : {};
-    appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision, by, action: row.action, ...record, ...granted }, at);
+    // D50: the owner's Live is recorded only when the enable was applied; Draft (no mode change) records nothing, as before.
+    const live = ownerMode === "live" && record !== undefined && "applied" in record ? { mode: "live" } : {};
+    appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision, by, action: row.action, ...record, ...granted, ...live }, at);
     // 23o: a decision on a kernel run session's held call continues THAT session (`../automate/launch.ts`, kind
     // `continue`), so its Supervisor carries on from the held step; it never wakes the crew member's own thread, whose
     // session would try the run's call itself. Any other requester gets the decision as a message, as before.
