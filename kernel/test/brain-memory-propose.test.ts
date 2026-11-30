@@ -263,8 +263,8 @@ describe("AC3: a deny reaches the agent as today; a revised proposal withdraws t
   });
 });
 
-describe("a reused idempotency_key is refused before the hold (the charter tools' rule)", () => {
-  it("a retry with the key of an approved proposal holds nothing and appends nothing; a new key is held; another session's same key is held", async () => {
+describe("a reused idempotency_key is refused before the hold (per session, then per agent)", () => {
+  it("a retry with the key of an approved proposal holds nothing and appends nothing; a new key is held; another session of the same agent is refused, holding and appending nothing", async () => {
     const h = await boot();
     const s = await h.session("wright");
     const path = memoryPath("wright", "lessons");
@@ -286,10 +286,32 @@ describe("a reused idempotency_key is refused before the hold (the charter tools
     expect((await s.propose(proposal({ idempotency_key: "k2" }))).permissionDecisionReason).toMatch(/held as approval 2/);
     expect((await s.propose(proposal({ entry: "Revised.", idempotency_key: "k2" }))).permissionDecisionReason).toMatch(/^kernel_memory_propose: idempotency_key_used: /);
     expect(getApproval(h.store, 2)).toMatchObject({ status: "pending" });
-    // Per session: another session's call with the same key is held.
+    // Per agent: a second session of the same agent (such as the continued session a decision starts) repeating
+    // the allowed key k1 is refused before any hold: nothing held, the file byte for byte unchanged, one memory_updated.
+    const onceBytes = bytesOf(path);
     const other = await h.session("wright");
-    expect((await other.propose()).permissionDecisionReason).toMatch(/held as approval 3/);
+    const repeated = await other.propose();
+    expect(repeated.permissionDecision).toBe("deny");
+    expect(repeated.permissionDecisionReason).toMatch(/^kernel_memory_propose: idempotency_key_used: /);
+    expect(repeated.permissionDecisionReason).not.toContain("in this session");
+    expect(repeated.permissionDecisionReason).toContain("already used for a request by this agent");
+    expect(h.approvalCount()).toBe(2);
+    expect(bytesOf(path).equals(onceBytes)).toBe(true);
+    expect(h.memoryEvents()).toHaveLength(1);
+    // That session's new key still asks the owner.
+    expect((await other.propose(proposal({ idempotency_key: "k3" }))).permissionDecisionReason).toMatch(/held as approval 3/);
     expect(MEMORY_PROPOSE_REFUSALS).toContain("idempotency_key_used");
+  });
+
+  it("another agent is not affected: crew member mason's proposal with the key Wright used is held", async () => {
+    const h = await boot();
+    const wright = await h.session("wright");
+    expect((await wright.propose()).permissionDecisionReason).toMatch(/held as approval 1/);
+    h.decide(1);
+    mkdirSync(join(dataDir, "memory", "mason"), { recursive: true });
+    const mason = await h.session("mason");
+    expect((await mason.propose()).permissionDecisionReason).toMatch(/held as approval 2/);
+    expect(listApprovals(h.store)).toMatchObject([{ id: 2, status: "pending", requesting_agent: "mason" }]);
   });
 });
 
