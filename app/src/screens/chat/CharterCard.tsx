@@ -13,6 +13,8 @@
 //   what the owner ticks rides on Create (or Approve) as `owner_grant`, granted in
 //   the same approval as the owner's own. Nothing is ticked for the owner; a
 //   tracker that isn't connected offers Connect (Integrations) and nothing else.
+//   A read of the connection that hasn't answered by `TRACKER_READ_DEADLINE_MS`
+//   shows as failed, with Retry (item 23d).
 // - The Ask or change box (`CharterAsk`) posts the owner's words as a Reply
 //   into the thread the charter was drafted in.
 // - Versions: when Wright holds a newer charter call for the same member, the
@@ -97,11 +99,33 @@ export { CapabilityList };
 /** The tracker's connection as `GET /connectors` answers it: reading, read (the row, or none), or a failed read. */
 type TrackerConnection = { readonly status: "loading" } | { readonly status: "error" } | { readonly status: "ok"; readonly row: McpConnection | undefined };
 
-/** One read of `GET /connectors` for `kind`'s row, made when the panel opens (never "not connected" on a failed read). */
-function useTrackerConnection(api: StudioBridge, kind: McpConnectionKind): TrackerConnection {
+/**
+ * How long the tracker panel waits for `GET /connectors` before it shows the read as failed, with Retry (item 23d).
+ * The main process bounds the call itself, in two steps run one after the other (`app/electron/kernel-connection.ts`,
+ * not importable here): the keychain token read (10 s) and then the request (10 s), so a slow but healthy answer can
+ * take about 20 s. 30 s is past that worst case, so only a request that never settles reaches it; a late answer
+ * still replaces the failure while the panel is open.
+ */
+export const TRACKER_READ_DEADLINE_MS = 30_000;
+
+/** The error state's control that reads `GET /connectors` again. */
+export const RETRY_TRACKER_READ = "Retry";
+
+/**
+ * A read of `GET /connectors` for `kind`'s row, made when the panel opens and again on `retry` (never "not connected"
+ * on a failed read). Past `TRACKER_READ_DEADLINE_MS` an unsettled read shows as failed and logs one line naming the
+ * call; its answer is still used if it arrives while the panel is open and no newer read has started.
+ */
+function useTrackerConnection(api: StudioBridge, kind: McpConnectionKind): { readonly connection: TrackerConnection; readonly retry: () => void } {
   const [state, setState] = useState<TrackerConnection>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
+    // The read may never settle (an IPC answer that never comes): say so in the log, and show it as failed.
+    const deadline = setTimeout(() => {
+      console.warn(`GET /connectors did not settle within ${TRACKER_READ_DEADLINE_MS} ms (tracker ${kind}); showing it as a failed read, a late answer still lands`);
+      setState({ status: "error" });
+    }, TRACKER_READ_DEADLINE_MS);
     void (async () => {
       let answer;
       try {
@@ -109,14 +133,20 @@ function useTrackerConnection(api: StudioBridge, kind: McpConnectionKind): Track
       } catch {
         answer = undefined;
       }
+      clearTimeout(deadline);
       if (!live) return;
       setState(answer?.ok === true ? { status: "ok", row: (answer.body.mcp_connections ?? []).find((row) => row.kind === kind) } : { status: "error" });
     })();
     return () => {
       live = false;
+      clearTimeout(deadline);
     };
-  }, [api, kind]);
-  return state;
+  }, [api, kind, attempt]);
+  const retry = (): void => {
+    setState({ status: "loading" });
+    setAttempt((n) => n + 1);
+  };
+  return { connection: state, retry };
 }
 
 /**
@@ -161,14 +191,29 @@ export interface TrackerPanelProps {
  */
 export function TrackerPanel({ api, kind, member, grant, onToggle, verb, disabled = false }: TrackerPanelProps) {
   const label = MCP_KIND_LABELS[kind];
-  const connection = useTrackerConnection(api, kind);
+  const { connection, retry } = useTrackerConnection(api, kind);
+  const panelRef = useRef<HTMLDivElement>(null);
   const row = connection.status === "ok" ? connection.row : undefined;
   const connected = row !== undefined && (row.status === "connected" || row.status === "expiring");
+  const onRetry = (): void => {
+    // Retry unmounts with focus in it: keep focus on the panel itself, which stays through every state.
+    panelRef.current?.focus();
+    retry();
+  };
   let body;
   if (connection.status === "loading") {
     body = <p className="charter-wsq-note" role="status">Reading {label}'s tools…</p>;
   } else if (connection.status === "error") {
-    body = <p className="chat-card-refusal" role="alert">Couldn't read the {label} connection, so its access can't be chosen here. {verb} still works; grant it in Team afterwards.</p>;
+    body = (
+      <>
+        <p className="chat-card-refusal" role="alert">Couldn't read the {label} connection, so its access can't be chosen here. {verb} still works; grant it in Team afterwards.</p>
+        <div>
+          <Button variant="secondary" size="row" onClick={onRetry}>
+            {RETRY_TRACKER_READ}
+          </Button>
+        </div>
+      </>
+    );
   } else if (!connected) {
     body = (
       <p className="charter-wsq-note">
@@ -201,7 +246,7 @@ export function TrackerPanel({ api, kind, member, grant, onToggle, verb, disable
     );
   }
   return (
-    <div className="charter-wsq" data-testid="charter-tracker-panel" data-kind={kind}>
+    <div className="charter-wsq" data-testid="charter-tracker-panel" data-kind={kind} ref={panelRef} tabIndex={-1}>
       {body}
     </div>
   );
