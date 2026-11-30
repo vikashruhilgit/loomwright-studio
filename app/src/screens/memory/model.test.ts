@@ -15,6 +15,8 @@ import {
   fileCount,
   fileLabel,
   fileName,
+  isSkillPath,
+  nameInFolder,
   fileOrder,
   folderOf,
   fullPath,
@@ -283,6 +285,16 @@ describe("the tree", () => {
     expect(fileName("mason/lessons.md")).toBe("lessons.md");
     expect(folderOf("mason/lessons.md")).toBe("mason");
     expect(folderOf("lessons.md")).toBe("");
+  });
+
+  it("names a skill file under its agent (D52), and only <agent>/skills/<file>.md is a skill", () => {
+    expect(folderOf("wright/skills/deploy.md")).toBe("wright");
+    expect(fileName("wright/skills/deploy.md")).toBe("deploy.md");
+    expect(nameInFolder("wright/skills/deploy.md")).toBe("skills/deploy.md");
+    expect(nameInFolder("mason/lessons.md")).toBe("lessons.md");
+    expect(isSkillPath("wright/skills/deploy.md")).toBe(true);
+    for (const path of ["wright/lessons.md", "shared/skills/x.md", "wright/skills/.md", "wright/skills/a/b.md", "wright/skills/x.txt", "/skills/x.md"]) expect(isSkillPath(path), path).toBe(false);
+    expect(helpText("wright/skills/lessons.md")).toMatch(/never grants a tool/);
   });
 
   it("shows the memory root under the data folder, and just memory/ until Settings has answered", () => {

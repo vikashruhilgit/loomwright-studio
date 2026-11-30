@@ -13,7 +13,7 @@
 // shown, and every component renders a value as a React text child, never as markup. A
 // file's text is shown as written (it is the thing the owner is reading and editing), in a
 // `<pre>` or a `<textarea>`, which are text.
-import type { ApiResult, EventFrame, MemoryConflictError, MemoryFileEntry, MemoryFileResponse, MemoryTreeResponse, TruncatedEventFrame } from "../../api/contract";
+import type { ApiResult, EventFrame, MemoryConflictError, MemoryDeleteResponse, MemoryFileEntry, MemoryFileResponse, MemoryTreeResponse, TruncatedEventFrame } from "../../api/contract";
 import { formatHomePath } from "../../shell/home-path";
 import { printable } from "../approvals/printable";
 
@@ -59,6 +59,8 @@ export const MEMORY_TEST_IDS = {
   backToEditing: "memory-back-to-editing",
   live: "memory-live",
   oldManual: "memory-old-manual",
+  delete: "memory-delete",
+  deleteError: "memory-delete-error",
 } as const;
 
 /** The feed kinds that make the screen read the tree again: an owner's write, and a session ending (when agents write their lessons). */
@@ -295,10 +297,24 @@ export function fileName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
-/** The folder of a path (`mason/lessons.md` is `mason`). */
+/** The folder of a path (`mason/lessons.md` is `mason`, and `mason/skills/deploy.md` too). */
 export function folderOf(path: string): string {
   const at = path.indexOf("/");
   return at < 0 ? "" : path.slice(0, at);
+}
+
+/** A path below its folder, as the tree names it: `lessons.md`, or `skills/deploy.md` for a skill (D52). */
+export function nameInFolder(path: string): string {
+  return path.slice(path.indexOf("/") + 1);
+}
+
+/**
+ * Whether `path` is one of an agent's skill files, `<agent>/skills/<file>.md` (D52): the only memory file the owner
+ * can delete (`DELETE /memory/file` refuses every other path). `shared` has no skills.
+ */
+export function isSkillPath(path: string): boolean {
+  const parts = path.split("/");
+  return parts.length === 3 && parts[0] !== "" && parts[0] !== "shared" && parts[1] === "skills" && (parts[2] as string).length > ".md".length && (parts[2] as string).endsWith(".md");
 }
 
 /**
@@ -355,6 +371,7 @@ export function countText(count: number): string {
 
 /** What the file view says under the contents, by file (the mockup's three notes). */
 export function helpText(path: string): string {
+  if (isSkillPath(path)) return "A skill: a method the agent saved with your approval. It never grants a tool or a permission. Delete keeps a copy beside it, so a wrong delete can be undone.";
   const name = fileName(path);
   if (name === "lessons.md") return "Agents write lessons during sessions. If one writes while you edit, your save is refused and you see both versions.";
   if (name === "role.md") return "The charter the agent reads. The settings the kernel enforces are not here: they live in config/agents/<id>.json, which Team owns.";
@@ -401,6 +418,21 @@ export function refusalLine(route: string, refusal: Refusal): string {
 export function notSavedText(refusal: Refusal): string {
   if (refusal.status === 0) return `Not saved: the kernel did not answer (${refusal.code}). Your edit is kept here; save again when it is back.`;
   return `Not saved: the kernel refused it (${refusal.status} · ${refusal.code}). Your edit is kept here.`;
+}
+
+/** A delete that did not go through, in words: nothing was deleted, and the code is named. */
+export function notDeletedText(refusal: Refusal): string {
+  if (refusal.status === 0) return `Not deleted: the kernel did not answer (${refusal.code}). Nothing was deleted.`;
+  return `Not deleted: the kernel refused it (${refusal.status} · ${refusal.code}). Nothing was deleted.`;
+}
+
+/** What a `409` delete says: the file changed since it was opened, so nothing was deleted; the text on disk now is shown. */
+export const DELETE_CONFLICT_TEXT = "Not deleted: the file changed since you opened it. Nothing was deleted; the text on disk now is shown. Read it, then delete again if you still want to.";
+
+/** `DELETE /memory/file`'s `200` body, when it names the backup the owner restores from. */
+export function isDeleteBody(body: unknown): body is MemoryDeleteResponse {
+  const d = body as Partial<MemoryDeleteResponse> | null;
+  return typeof d === "object" && d !== null && typeof d.path === "string" && d.deleted === true && typeof d.backup === "string";
 }
 
 // ---- checking a body -----------------------------------------------------------------------------------------

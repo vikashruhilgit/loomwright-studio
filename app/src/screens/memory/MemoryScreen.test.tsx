@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ApiRequest, ApiResult, MemoryFileEntry, MemoryTreeResponse, MemoryWriteBody, StatusBody } from "../../api/contract";
+import type { ApiRequest, ApiResult, MemoryDeleteBody, MemoryFileEntry, MemoryTreeResponse, MemoryWriteBody, StatusBody } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
 import { Titlebar } from "../../shell/Titlebar";
@@ -62,9 +62,12 @@ interface Kernel {
   files: Map<string, string>;
   /** Every body `PUT /memory/file` received. */
   readonly puts: MemoryWriteBody[];
+  /** Every body `DELETE /memory/file` received. */
+  readonly deletes: MemoryDeleteBody[];
   tree: (req: ApiRequest) => Answer;
   file: (req: ApiRequest) => Answer;
   put: (req: ApiRequest) => Answer;
+  del: (req: ApiRequest) => Answer;
   settings: (req: ApiRequest) => Answer;
 }
 
@@ -98,6 +101,7 @@ function createKernel(initial?: Record<string, string>): Kernel {
       ),
     ),
     puts: [],
+    deletes: [],
     tree: () => ok(treeOf(kernel.files)),
     file: (req) => {
       const path = req.query?.path ?? "";
@@ -113,12 +117,24 @@ function createKernel(initial?: Record<string, string>): Kernel {
       kernel.files.set(body.path, body.content);
       return ok({ path: body.path, content_hash: sha(body.content), size: Buffer.byteLength(body.content), modified: new Date().toISOString() });
     },
+    // The kernel's delete: a skill file only, checked against the hash read, a backup kept beside it.
+    del: (req) => {
+      const body = req.body as MemoryDeleteBody;
+      kernel.deletes.push(body);
+      if (!/^[^/]+\/skills\/[^/]+\.md$/.test(body.path) || body.path.startsWith("shared/")) return refused(400, { error: "invalid_path" });
+      const current = kernel.files.get(body.path);
+      if (current === undefined) return refused(404, { error: "not_found" });
+      if (sha(current) !== body.base_hash) return refused(409, { error: "changed_since_read", current_content: current, current_hash: sha(current) });
+      kernel.files.delete(body.path);
+      return ok({ path: body.path, deleted: true, backup: body.path.replace(/\.md$/, ".bak-20261201T100000000Z-0a1b2c3d.md") });
+    },
     settings: () => ok({ provider: { id: "x", account: "x", health: { status: "ok" }, token_created_at: null }, data_dir: DATA_DIR, notifier: "none", loomwright: {} }),
   };
   fake.route("GET /status", () => ok(STATUS));
   fake.route("GET /memory", (req) => kernel.tree(req));
   fake.route("GET /memory/file", (req) => kernel.file(req));
   fake.route("PUT /memory/file", (req) => kernel.put(req));
+  fake.route("DELETE /memory/file", (req) => kernel.del(req));
   fake.route("GET /settings", (req) => kernel.settings(req));
   return kernel;
 }
@@ -1118,5 +1134,111 @@ describe("accessibility and untrusted text", () => {
     await openFile(PATH);
     expect(screen.getByTestId(IDS.contents).textContent).toBe("");
     expect(screen.getByTestId(IDS.fileView).textContent).toContain("This file is empty.");
+  });
+});
+
+// ---- D52: an agent's skills (open, edit, delete) -----------------------------------------------------------------
+
+describe("skills (D52)", () => {
+  const SKILL = "wright/skills/review-a-pr.md";
+  const SKILL_TEXT = "# Review a PR\n\nRead the diff first.\n";
+  const WITH_SKILL = {
+    "wright/role.md": "# Wright\n\nLead agent.\n",
+    "wright/lessons.md": "# Lessons\n",
+    [SKILL]: SKILL_TEXT,
+    "shared/README.md": "# Shared memory\n",
+  };
+  const toastText = async (): Promise<string> =>
+    waitFor(() => {
+      const el = document.querySelector(".toast-text");
+      expect(el).not.toBeNull();
+      return el?.textContent ?? "";
+    });
+
+  it("lists a skill under its agent, after the agent's own files, as skills/<file>.md; opens it; Edit and Save go through PUT /memory/file", async () => {
+    const kernel = await start(WITH_SKILL);
+    const wright = screen.getByRole("group", { name: "Wright files" });
+    const rows = within(wright).getAllByTestId(IDS.fileButton);
+    expect(rows.map((b) => b.getAttribute("data-path"))).toEqual(["wright/role.md", "wright/lessons.md", SKILL]);
+    expect(rows[2]?.querySelector(".memory-file-name")?.textContent).toBe("skills/review-a-pr.md");
+    await openFile(SKILL);
+    expect(reads(kernel, "GET /memory/file").map((r) => r.query)).toContainEqual({ path: SKILL });
+    expect(screen.getByTestId(IDS.contents).textContent).toBe(SKILL_TEXT);
+    expect(text(IDS.fileView)).toContain("It never grants a tool or a permission.");
+    fireEvent.click(screen.getByTestId(IDS.edit));
+    await screen.findByTestId(IDS.editor);
+    type(`${SKILL_TEXT}Run the tests.\n`);
+    fireEvent.click(screen.getByTestId(IDS.save));
+    await screen.findByTestId(IDS.fileView);
+    expect(kernel.puts).toEqual([{ path: SKILL, content: `${SKILL_TEXT}Run the tests.\n`, base_hash: sha(SKILL_TEXT) }]);
+  });
+
+  it("offers Delete on a skill file only", async () => {
+    await start(WITH_SKILL);
+    await openFile("wright/lessons.md");
+    expect(screen.queryByTestId(IDS.delete)).toBeNull();
+    fireEvent.click(fileButton(SKILL));
+    await waitFor(() => expect(screen.getByTestId(IDS.contents).textContent).toBe(SKILL_TEXT));
+    expect(screen.getByTestId(IDS.delete)).toBeTruthy();
+  });
+
+  it("Delete asks to confirm: Cancel sends nothing; Delete sends DELETE /memory/file with the opened hash, and the row leaves only after the 200, with the backup in the toast", async () => {
+    const kernel = await start(WITH_SKILL);
+    await openFile(SKILL);
+    fireEvent.click(screen.getByTestId(IDS.delete));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).toContain("Delete this skill?");
+    expect(dialog.textContent).toContain(`memory/${SKILL}`);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await act(async () => undefined);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(reads(kernel, "DELETE /memory/file")).toHaveLength(0);
+    expect(fileButton(SKILL)).toBeTruthy();
+
+    // Held: the row stays while the kernel has not answered.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const original = kernel.del;
+    kernel.del = (req) => gate.then(() => original(req));
+    fireEvent.click(screen.getByTestId(IDS.delete));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: /^Delete/ }));
+    await waitFor(() => expect(reads(kernel, "DELETE /memory/file")).toHaveLength(1));
+    expect(fileButton(SKILL)).toBeTruthy();
+    expect(screen.getByTestId(IDS.fileView)).toBeTruthy();
+    // No edit starts on a file whose delete is on its way.
+    expect(enabled(IDS.edit)).toBe(false);
+    release();
+    await waitFor(() => expect(fileButton(SKILL)).toBeUndefined());
+    expect(kernel.deletes).toEqual([{ path: SKILL, base_hash: sha(SKILL_TEXT) }]);
+    expect(screen.queryByTestId(IDS.fileView)).toBeNull();
+    expect(await toastText()).toBe(`Deleted memory/${SKILL}. A copy is kept at memory/wright/skills/review-a-pr.bak-20261201T100000000Z-0a1b2c3d.md.`);
+  });
+
+  it("a 409 deletes nothing: the row stays and the text on disk now is shown", async () => {
+    const kernel = await start(WITH_SKILL);
+    await openFile(SKILL);
+    const disk = `${SKILL_TEXT}An agent's line.\n`;
+    kernel.files.set(SKILL, disk);
+    fireEvent.click(screen.getByTestId(IDS.delete));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: /^Delete/ }));
+    await waitFor(() => expect(text(IDS.deleteError)).toMatch(/^Not deleted: the file changed since you opened it\./));
+    expect(kernel.deletes).toEqual([{ path: SKILL, base_hash: sha(SKILL_TEXT) }]);
+    expect(kernel.files.get(SKILL)).toBe(disk);
+    expect(fileButton(SKILL)).toBeTruthy();
+    expect(screen.getByTestId(IDS.contents).textContent).toBe(disk);
+    expect(text(IDS.fileVersion)).toBe(sha(disk).slice(0, 8));
+  });
+
+  it("any other refusal deletes nothing and names the code", async () => {
+    const kernel = await start(WITH_SKILL);
+    kernel.del = () => refused(400, { error: "path_protected" });
+    await openFile(SKILL);
+    fireEvent.click(screen.getByTestId(IDS.delete));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: /^Delete/ }));
+    await waitFor(() => expect(text(IDS.deleteError)).toBe("Not deleted: the kernel refused it (400 · path_protected). Nothing was deleted."));
+    expect(fileButton(SKILL)).toBeTruthy();
+    expect(screen.getByTestId(IDS.fileView)).toBeTruthy();
   });
 });

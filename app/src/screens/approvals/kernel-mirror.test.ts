@@ -38,7 +38,7 @@ function approval(overrides: Partial<Approval> = {}): Approval {
 }
 
 describe("the kernel mirror", () => {
-  it("KERNEL_APPLIED_ACTIONS names exactly the kernel's four tools", () => {
+  it("KERNEL_APPLIED_ACTIONS names exactly the kernel's five tools", () => {
     const block = /export const KERNEL_APPLIED_ACTIONS = \[([\s\S]*?)\] as const;/.exec(approvalsStore)?.[1];
     expect(block, "kernel/src/approvals/store.ts declares KERNEL_APPLIED_ACTIONS").toBeDefined();
     const kernelNames = [...(block ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
@@ -47,6 +47,7 @@ describe("the kernel mirror", () => {
       "mcp__kernel__kernel_agent_create",
       "mcp__kernel__kernel_agent_update",
       "mcp__kernel__kernel_memory_propose",
+      "mcp__kernel__kernel_skill_propose",
     ]);
     expect(Object.keys(KERNEL_APPLIED_ACTIONS).sort()).toEqual([...kernelNames].sort());
   });
@@ -69,6 +70,7 @@ describe("what the screen derives from it", () => {
     expect(kernelWillLine(approval())).toBe("The kernel creates this crew member when you allow it.");
     expect(kernelWillLine(approval({ payload: { tool: "mcp__kernel__kernel_playbook_enable" } }))).toBe("The kernel enables this playbook when you allow it.");
     expect(kernelWillLine(approval({ payload: { tool: "mcp__kernel__kernel_agent_update" } }))).toMatch(/changes this crew member/);
+    expect(kernelWillLine(approval({ payload: { tool: "mcp__kernel__kernel_skill_propose" } }))).toMatch(/saves this skill/);
     expect(kernelWillLine(approval({ payload: { tool: "Bash", command: "ls" } }))).toBeUndefined();
     expect(kernelWillLine(approval({ payload: { tool: "toString" } }))).toBeUndefined();
     expect(kernelWillLine(approval({ payload: "mcp__kernel__kernel_agent_create" }))).toBeUndefined();
