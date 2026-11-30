@@ -160,7 +160,9 @@ function localDate(iso: string, timeZone: string): string | undefined {
  * `dedupe_spec_invalid`; a zone the runtime does not know is
  * `dedupe_zone_invalid`. A spec naming an item field for an event that
  * carries no item is `dedupe_spec_invalid` too: a key that silently left the
- * field out would dedupe every fire as one.
+ * field out would dedupe every fire as one. The one evaluator: the dry run's
+ * previews (`./dry-run.ts` for the next fire, `./dry-run-poll.ts` per polled
+ * item) call it too, so what the owner approves is what a fire checks.
  */
 export function evaluateDedupeKey(spec: string, input: DedupeKeyInput, timeZone: string): DedupeKeyResult {
   let fields: unknown;

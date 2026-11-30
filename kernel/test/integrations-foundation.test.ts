@@ -33,14 +33,14 @@ import { DB_FILENAME, Store, migrations } from "../src/store/index.js";
 import type { Migration } from "../src/store/index.js";
 import { startKernel } from "../src/kernel.js";
 import type { Kernel } from "../src/kernel.js";
-import { previewDedupeKey } from "../src/playbooks/dry-run.js";
+import { defaultWrightSettingsJson, wrightSettingsPath } from "../src/brain/index.js";
 import { playbooksContribution } from "../src/playbooks/index.js";
 import { evaluateDedupeKey } from "../src/playbooks/runs.js";
 import { PlaybookError, createPlaybook, disablePlaybook, enablePlaybook, getPlaybook, setPlaybookPolicy, updatePlaybook } from "../src/playbooks/store.js";
 import { DEDUPE_KEY_FIELDS, PLAYBOOK_MODES } from "../src/playbooks/types.js";
 import { SessionManager } from "../src/sessions/manager.js";
 import { decideToolUse } from "../src/sessions/policy.js";
-import type { ToolPolicy } from "../src/sessions/types.js";
+import type { SessionHandle, StartSessionParams, ToolPolicy } from "../src/sessions/types.js";
 import { checkAfterMigrating, checkBeforeMigrating } from "../src/store/integrity.js";
 import { phase6Foundation } from "../src/store/migrations/017_phase_6_foundation.js";
 import { connectorPermissionsSource } from "../src/store/migrations/018_connector_permissions_source.js";
@@ -752,9 +752,26 @@ describe("the item dedupe fields (AC4)", () => {
     expect(DEDUPE_KEY_FIELDS.slice(-2)).toEqual(["item.id", "item.revision"]);
   });
 
-  it("the dry-run preview shows each as <per item>", () => {
-    const fire = { playbookId: 3, playbookVersion: 2, triggerId: 9, scheduledAt: "2026-10-27T09:00:00.000Z", date: "2026-10-27" };
-    expect(previewDedupeKey(JSON.stringify(["item.id", "trigger.id", "item.revision"]), fire)).toBe("item.id=<per item>|trigger.id=9|item.revision=<per item>");
+  it("a timed playbook's dry run shows a spec naming item.id as refused (dedupe_spec_invalid), as its fire would refuse it; never a key with a placeholder", async () => {
+    const store = open();
+    const file = wrightSettingsPath(tmp);
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, `${JSON.stringify({ ...(JSON.parse(defaultWrightSettingsJson()) as Record<string, unknown>), model: "claude-haiku-4-5" }, null, 2)}\n`);
+    const { playbook } = createPlaybook(store, { agent: "wright", name: "Review", intent: "review PRs", trigger: CRON, model: "claude-sonnet-4-5", dedupe_key: ["item.id", "trigger.id"] }, NOW);
+    // A stand-in dry-run session that does nothing and completes.
+    const startSession = async (params: StartSessionParams): Promise<SessionHandle> => {
+      const sid = Number(store.prepare("INSERT INTO sessions (agent, status, model) VALUES (?, 'completed', ?)").run(params.agent, params.model).lastInsertRowid);
+      const done = Promise.resolve("completed" as const);
+      return { id: sid, sdkSessionId: `stand-in-${sid}`, pgid: undefined, done, result: done.then(() => null), dryRun: done.then(() => ({ wouldDo: [], finalText: null, usage: {} })) };
+    };
+    const sessions = { stopSession: async () => "stopped", getSession: (id: number) => (id === 1 ? { id, agent: "wright" } : undefined), startSession } as unknown as KernelToolContext["sessions"];
+    const found = (playbooksContribution.tools ?? []).find((t) => t.name === "kernel_playbook_dry_run") as ContributedTool;
+    const r = await contributedToolHandler(found, { store, sessions, sessionId: 1, now: () => NOW })({ id: playbook.id, idempotency_key: "d1" });
+    const dry = JSON.parse(textOf(r)) as { dedupe_key: string | null; dedupe_error?: string; summary: string };
+    expect(dry.dedupe_key).toBeNull();
+    expect(dry.dedupe_error).toBe("dedupe_spec_invalid");
+    expect(dry.summary).toContain("Dedupe key for the next fire (preview): refused (dedupe_spec_invalid).");
+    expect(dry.summary).not.toContain("<per item>");
   });
 
   it("evaluateDedupeKey refuses a spec naming either field while the fire carries no item: dedupe_spec_invalid, never a key without it", () => {
