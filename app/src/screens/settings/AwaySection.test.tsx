@@ -285,6 +285,61 @@ describe("AwaySection", () => {
     await waitFor(() => expect(document.activeElement).toBe(toggle()));
   });
 
+  // A disabled button refuses focus: a focus move whose target the kernel dropping disabled (or a cleared ask removed)
+  // falls back to the summary instead of landing on <body>.
+  it("Cancel after the kernel drops: the switch is disabled, so focus falls back to the summary", async () => {
+    const kernel = createKernel();
+    const view = await mount(kernel);
+    await waitFor(() => expect(toggle().disabled).toBe(false));
+    fireEvent.click(toggle());
+    view.rerender(<AwaySection api={kernel.fake.bridge} offline />);
+    expect(toggle().disabled).toBe(true);
+    const cancel = screen.getByTestId(IDS.cancel);
+    cancel.focus();
+    fireEvent.click(cancel);
+    expect(screen.queryByTestId(IDS.days)).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(screen.getByTestId(IDS.summary));
+  });
+
+  it("a failed Keep running that answers after the kernel drops: Keep running is disabled, so focus falls back to the summary", async () => {
+    const kernel = createKernel({ after_days: 3, wait_hours: 12 }, { pauseAt: PAUSE_AT });
+    let answer: (r: ApiResult<unknown>) => void = () => undefined;
+    kernel.fake.route("POST /away/keep", () => new Promise<ApiResult<unknown>>((resolve) => (answer = resolve)));
+    const view = await mount(kernel);
+    await waitFor(() => expect(screen.getByTestId(IDS.keep)).toBeTruthy());
+    screen.getByTestId(IDS.keep).focus();
+    fireEvent.click(screen.getByTestId(IDS.keep));
+    await waitFor(() => expect(kernel.fake.requestsTo("POST /away/keep")).toHaveLength(1));
+    view.rerender(<AwaySection api={kernel.fake.bridge} offline />);
+    await act(async () => {
+      answer({ ok: false, status: 500, body: { error: "boom" } });
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.queryByTestId(IDS.notice)).not.toBeNull());
+    expect((screen.getByTestId(IDS.keep) as HTMLButtonElement).disabled).toBe(true);
+    expect(document.activeElement).toBe(screen.getByTestId(IDS.summary));
+  });
+
+  it("a focus move is one attempt: a later unrelated render does not move focus", async () => {
+    const kernel = createKernel({ after_days: 3, wait_hours: 12 });
+    const view = await mount(kernel);
+    await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("true"));
+    fireEvent.click(toggle());
+    await waitFor(() => expect(document.activeElement).toBe(toggle()));
+    fireEvent.click(toggle());
+    fireEvent.change(field(IDS.days), { target: { value: "4" } });
+    field(IDS.days).focus();
+    const reads = kernel.fake.requestsTo("GET /away").length;
+    emit(kernel, "away_setting_changed");
+    await waitFor(() => expect(kernel.fake.requestsTo("GET /away").length).toBeGreaterThan(reads));
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    view.rerender(<AwaySection api={kernel.fake.bridge} offline={false} />);
+    expect(document.activeElement).toBe(field(IDS.days));
+  });
+
   // ---- A feed-triggered read never replaces what the owner is typing ------------------------------------------------
 
   let eventId = 1;

@@ -161,15 +161,25 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
   }, []);
 
   // Focus moves somewhere explicit after an action: the summary after Save or Keep running, the switch after Cancel or
-  // turning off, and the control that was pressed after a write fails.
+  // turning off, and the control that was pressed after a write fails. Any of those targets can be gone or disabled by
+  // the time this runs (the kernel dropped, so the switch, Save and Keep running are disabled; the pending ask cleared,
+  // so Keep running is gone), and a disabled button refuses focus, which would leave it on <body>. So a target that is
+  // absent or disabled, or where focus did not land, falls back to the summary (tabIndex -1, never disabled, present whenever a control is). One
+  // attempt per action: the target is cleared either way, so a later unrelated render never moves focus.
   useEffect(() => {
     const target = focusNext.current;
     if (target === undefined) return;
-    const el = section.current?.querySelector<HTMLElement>(`[data-testid="${target}"]`);
-    if (el !== null && el !== undefined) {
+    focusNext.current = undefined;
+    const root = section.current;
+    if (root === null) return;
+    const landed = (id: string): boolean => {
+      const el = root.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+      // A disabled control is not a destination even if it still holds focus from before it was disabled.
+      if (el === null || el.matches(":disabled")) return false;
       el.focus();
-      focusNext.current = undefined;
-    }
+      return document.activeElement === el;
+    };
+    if (!landed(target) && target !== IDS.summary) landed(IDS.summary);
   });
 
   let newest = 0;
