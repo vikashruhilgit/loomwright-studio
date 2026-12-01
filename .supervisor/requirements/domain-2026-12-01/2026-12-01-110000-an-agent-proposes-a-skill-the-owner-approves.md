@@ -66,3 +66,10 @@ docs/DECISIONS.md
 
 - **Delete:** a narrow owner-only `DELETE /memory/file` that accepts only `memory/<agent>/skills/<name>.md`, takes the hash of the text the owner read (`409` if the file changed since) and records `memory_updated`. Other memory files stay non-deletable. Conditions: (a) no agent session may call it: an add-only rail deny for `studio memory delete` (or whatever CLI form is added) with a test, the #341 way (no grant widened; existing rail decisions pinned unchanged); (b) the delete keeps a recoverable copy, a timestamped backup next to the file with mode 0600, and `memory_updated` records the backup path, so a wrong delete can be undone.
 - **Wright's proposed tool list:** add `mcp__kernel__kernel_skill_propose` to `PROPOSED_ALLOWED_TOOLS` the wa-f way (the old list onto `PAST_PROPOSED_TOOL_LISTS`, so only an unedited list upgrades). An owner-edited list is never touched, and every call is still held for Allow once.
+
+<!-- loomwright:requirement-closeout -->
+## Status: done_with_escalation
+- **Completed:** 2026-12-01T00:05:36Z
+- **Brief:** .supervisor/jobs/done/2026-12-01-agent-proposes-a-skill-owner-approves.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/342
+- **Owed:** live check on the owner's install: Wright proposes a skill after a task that worked, the owner approves it (Allow once), the file appears under Memory → skills, the next session's guide lists it, and a delete leaves the 0600 backup named in the audit
