@@ -12,6 +12,7 @@ import { POLICY_FIELDS, PolicyEditor, modePolicyRow, policyRows, provenance } fr
 import type { PolicyField } from "../../components/PlaybookPolicy/PlaybookPolicy";
 import type { ResourceName } from "../../store/resources";
 import { MEMORY_ALWAYS_REFUSED, isMemoryProposal } from "../approvals/MemoryProposalCard";
+import { SKILL_ALWAYS_REFUSED, isSkillProposal } from "../approvals/SkillProposalCard";
 import { MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, isMergeApproval } from "../approvals/subject";
 import { Refusal, approvalChanges, useCardAction } from "./cardActions";
 import { focusLost, navigate, rehashIfCurrent, triggerSchedule, triggerState, when, write } from "./model";
@@ -43,6 +44,7 @@ export function ApprovalCard({ api, approval, agent, playbooks }: ApprovalCardPr
   const link = approvalLink(approval, playbooks);
   const merge = isMergeApproval(approval);
   const memory = isMemoryProposal(approval);
+  const skill = isSkillProposal(approval);
   const decide = (decision: "once" | "always"): void =>
     act(decision, async () => {
       const outcome = await write(api, "/approvals/:id/approve", params, { decision }, changes);
@@ -61,8 +63,8 @@ export function ApprovalCard({ api, approval, agent, playbooks }: ApprovalCardPr
           reason: approvalSourceText(approval),
         }}
         onAllowOnce={() => decide("once")}
-        // A merge or a memory proposal is asked every time, as on the Approvals screen: no Always button, and ⇧A sends nothing.
-        offerAlways={!merge && !memory}
+        // A merge, a memory proposal or a skill proposal is asked every time, as on the Approvals screen: no Always button, and ⇧A sends nothing.
+        offerAlways={!merge && !memory && !skill}
         onAlways={() => {
           if (merge) {
             setRefusal(MERGE_ALWAYS_REFUSED);
@@ -70,6 +72,10 @@ export function ApprovalCard({ api, approval, agent, playbooks }: ApprovalCardPr
           }
           if (memory) {
             setRefusal(MEMORY_ALWAYS_REFUSED);
+            return;
+          }
+          if (skill) {
+            setRefusal(SKILL_ALWAYS_REFUSED);
             return;
           }
           // The app sees only this part of the kernel's `alwaysRefusal`; the kernel's 409 covers the rest.

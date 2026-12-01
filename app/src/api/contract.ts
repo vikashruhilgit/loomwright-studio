@@ -18,8 +18,8 @@
 // lists them as not yet served until their item lands. They add the app's one
 // `PUT` (the memory write), which the kernel already accepts.
 
-/** An HTTP method the API serves. */
-export type HttpMethod = "GET" | "POST" | "PUT";
+/** An HTTP method the API serves. `DELETE` is only the owner's skill file delete (`DELETE /memory/file`, D52). */
+export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 
 /**
  * Where a route comes from: the phase that built it (existing at the phase 5
@@ -57,7 +57,8 @@ export type RouteOrigin =
   | "p8-item-27"
   | "github-app"
   | "d42"
-  | "d51";
+  | "d51"
+  | "d52";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -158,6 +159,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/memory", origin: "p7-item-06" },
   { method: "GET", path: "/memory/file", origin: "p7-item-06" },
   { method: "PUT", path: "/memory/file", origin: "p7-item-06" },
+  { method: "DELETE", path: "/memory/file", origin: "d52" },
   { method: "GET", path: "/budget/usage", origin: "p7-item-07" },
   { method: "GET", path: "/audit", origin: "p7-item-07" },
   { method: "GET", path: "/settings", origin: "p7-item-08" },
@@ -1408,6 +1410,10 @@ export interface TriggerFiresResponse {
 
 /** One markdown file under `<dataDir>/memory/`. `path` is relative to `memory/` (`wright/role.md`), shown to the owner (invariant 8). */
 export interface MemoryFileEntry {
+  /**
+   * `<folder>/<file>.md`, or `<agent>/skills/<file>.md` for one of an agent's skill files (D52), listed in that
+   * agent's `files` after its own files. Never `shared/skills/…`.
+   */
   readonly path: string;
   /** Bytes. */
   readonly size: number;
@@ -1481,6 +1487,30 @@ export interface MemoryConflictError extends ApiError {
   /** The text on disk now: untrusted. */
   readonly current_content: string;
   readonly current_hash: string;
+}
+
+// ---- D52: DELETE /memory/file (an agent's skill file only) ----------------------------------
+
+/**
+ * `DELETE /memory/file`: the owner's delete of one skill file, `<agent>/skills/<file>.md` only (every other
+ * memory file, and `shared/skills/…`, is refused `invalid_path`), with the hash of the text the owner read.
+ * Refused with a `MemoryWriteRefusal` (a link at the typed path or a folder above it is `path_protected`;
+ * `changed_since_read` is the `409` `MemoryConflictError`); every refusal deletes nothing.
+ */
+export interface MemoryDeleteBody {
+  readonly path: string;
+  readonly base_hash: string;
+}
+
+/**
+ * `200`: the file's bytes were copied to `backup` beside it (mode 0600), one `memory_updated` event records
+ * `deleted: true` and `backup`, and the file is gone. `backup` is relative to `memory/`
+ * (`wright/skills/x.bak-<UTC stamp>-<hex>.md`): the owner restores a wrong delete from it.
+ */
+export interface MemoryDeleteResponse {
+  readonly path: string;
+  readonly deleted: true;
+  readonly backup: string;
 }
 
 // ---- Phase 7 item 07: GET /budget/usage and GET /audit -----------------------------------
@@ -1892,6 +1922,7 @@ export interface ContractRouteMap {
   "GET /memory": Route<NoQuery, undefined, MemoryTreeResponse>;
   "GET /memory/file": Route<MemoryFileQuery, undefined, MemoryFileResponse>;
   "PUT /memory/file": Route<NoQuery, MemoryWriteBody, MemoryWriteResponse>;
+  "DELETE /memory/file": Route<NoQuery, MemoryDeleteBody, MemoryDeleteResponse>;
   "GET /budget/usage": Route<BudgetUsageQuery, undefined, BudgetUsageResponse>;
   "GET /audit": Route<AuditQuery, undefined, AuditResponse>;
   "GET /settings": Route<NoQuery, undefined, SettingsResponse>;

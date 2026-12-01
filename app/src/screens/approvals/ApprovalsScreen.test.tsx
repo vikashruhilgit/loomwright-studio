@@ -1810,3 +1810,42 @@ describe("a memory proposal (wa-f) mounts its card and offers Allow once and Den
     expect(screen.getByTestId("approval-notice").textContent).toMatch(/^A memory entry is asked every time/);
   });
 });
+
+// ---- D52: a skill proposal --------------------------------------------------------------------
+
+describe("a skill proposal (D52) mounts its card and offers Allow once and Deny only", () => {
+  /** A held `kernel_skill_propose` from a crew member's playbook session (so the app's own playbook check would allow Always). */
+  const skillApproval = (id: number): Approval =>
+    approval(id, {
+      requesting_agent: "mason",
+      action: "kernel_skill_propose",
+      payload: { tool: "mcp__kernel__kernel_skill_propose", input: { name: "review-a-pr", body: "# Review a PR\n\nRead the diff first.", evidence: "session 4 <b>worked</b>", idempotency_key: "k" }, cwd: "/" },
+    });
+
+  it("draws the card, with no 'Always for this playbook' button; Shift+A sends nothing", async () => {
+    const skill = skillApproval(1);
+    expect(alwaysRefusalFor(skill)).toBeUndefined();
+    const { fake, registry } = await mount({ approvals: [skill] });
+    expect(screen.getByTestId("skill-card")).toBeTruthy();
+    expect(screen.getByTestId("skill-path").textContent).toBe("memory/mason/skills/review-a-pr.md");
+    // Read live: no file at the path (the fake answers 404 not_found), so it is a new skill.
+    await waitFor(() => expect(screen.getByTestId("skill-current").textContent).toBe("A new skill: no file is saved there now."));
+    expect(fake.requestsTo("GET /memory/file").map((r) => r.req.query)).toContainEqual({ path: "mason/skills/review-a-pr.md" });
+    expect(screen.getByRole("button", { name: /^Allow once/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Deny/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Always/ })).toBeNull();
+    expect(screen.queryByTestId("always-reason")).toBeNull();
+    expect(registry.get(APPROVAL_COMMANDS.approveAlways)?.enabled?.()).toBe(false);
+    press("A", { shiftKey: true });
+    await act(async () => undefined);
+    expect(fake.requests.filter((r) => r.req.method === "POST")).toEqual([]);
+    expect(screen.getByTestId("approval-notice").textContent).toMatch(/^A skill is asked every time/);
+  });
+
+  it("Allow once sends the existing owner route with decision once", async () => {
+    const { fake } = await mount({ approvals: [skillApproval(1)] });
+    fireEvent.click(screen.getByRole("button", { name: /^Allow once/ }));
+    await waitFor(() => expect(posts(fake, "POST /approvals/:id/approve")).toHaveLength(1));
+    expect(posts(fake, "POST /approvals/:id/approve")[0]?.body).toEqual({ decision: "once" });
+  });
+});

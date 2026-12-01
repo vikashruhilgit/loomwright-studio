@@ -10,9 +10,9 @@ describe("CONTRACT_ROUTES", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it("holds only GET, POST and PUT routes on absolute paths, with `:param` segments", () => {
+  it("holds only GET, POST, PUT and DELETE routes on absolute paths, with `:param` segments", () => {
     for (const route of CONTRACT_ROUTES) {
-      expect(["GET", "POST", "PUT"]).toContain(route.method);
+      expect(["GET", "POST", "PUT", "DELETE"]).toContain(route.method);
       // A static segment is kebab-case; a `:param` may use `_` (the kernel declares `:run_id`).
       expect(route.path).toMatch(/^(\/(:[a-z][a-z0-9_]*|[a-z][a-z0-9-]*))+$/);
     }
@@ -26,6 +26,11 @@ describe("CONTRACT_ROUTES", () => {
       "PUT /settings/api-key d42",
       "PUT /away d51",
     ]);
+  });
+
+  it("holds a DELETE only on the owner's skill file delete (D52)", () => {
+    const deletes = CONTRACT_ROUTES.filter((r) => r.method === "DELETE");
+    expect(deletes.map((r) => `${r.method} ${r.path} ${r.origin}`)).toEqual(["DELETE /memory/file d52"]);
   });
 
   it("is frozen", () => {

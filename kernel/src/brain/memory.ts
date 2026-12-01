@@ -23,7 +23,7 @@
 // `../tools/handoff.ts` (itself `node:*` only): the `studio` CLI loads this
 // module.
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { UNASSIGNED_AGENT_DIR } from "../tools/handoff.js";
 import { MAX_ROLE_UPGRADE_BYTES, PAST_ROLE_TEMPLATE_HASHES, roleUpgradeRegistration } from "./past-templates.js";
@@ -41,6 +41,14 @@ export const PLAYBOOK_MIRROR_DIR = "playbooks";
  * `../agents/types.ts`, is this list).
  */
 export const KERNEL_MEMORY_DIRS = Object.freeze(["wright", "shared", UNASSIGNED_AGENT_DIR, PLAYBOOK_MIRROR_DIR] as const);
+
+/**
+ * The skills folder's name inside an agent's memory folder (D52):
+ * `memory/<agent>/skills/<name>.md`, written only by the kernel on the
+ * owner's approval of a `kernel_skill_propose` (`./skill-propose.ts`). No
+ * template, seed or migration creates it (`ensureMemoryFiles` never does).
+ */
+export const SKILLS_DIR = "skills";
 
 /** `<dataDir>/memory`. */
 export function memoryDir(dataDir: string): string {
@@ -301,7 +309,7 @@ export function threadSummaryRelativePath(agent: string, thread: number): string
   return `${agent}/threads/${thread}.md`;
 }
 
-/** An error with a Node-style `code`, for the refusals below (and wa-f's applier, `./memory-propose.ts`). */
+/** An error with a Node-style `code`, for the refusals below (and the proposal appliers, `./memory-propose.ts` and `./skill-propose.ts`). */
 export function codedError(code: string, message: string): Error {
   return Object.assign(new Error(message), { code });
 }
@@ -342,6 +350,49 @@ export function lstatOrUndefined(path: string): ReturnType<typeof lstatSync> | u
   } catch (err) {
     if (hasCode(err, "ENOENT")) return undefined;
     throw err;
+  }
+}
+
+/**
+ * `path`'s own entry, never followed: a symbolic link throws `symlink_refused`;
+ * absent is undefined. The proposal appliers (wa-f's `./memory-propose.ts`,
+ * D52's `./skill-propose.ts`) check every folder and file with it before
+ * anything opens or writes one.
+ */
+export function ownEntry(path: string): ReturnType<typeof lstatOrUndefined> {
+  const st = lstatOrUndefined(path);
+  if (st?.isSymbolicLink() === true) throw codedError("symlink_refused", `${path} is a symbolic link`);
+  return st;
+}
+
+/**
+ * A memory file's text for a proposal applier, never through a link: `path`
+ * is checked with `lstat` (`ownEntry`: a link throws `symlink_refused`), and
+ * absent is undefined; a node that is not a regular file throws `not_a_file`.
+ * It is opened with `O_NOFOLLOW | O_NONBLOCK` (a link planted after the check
+ * fails the open, a FIFO never blocks), checked again with `fstat`, refused
+ * past `maxChars * 4` bytes (`too_large`: over `maxChars` characters whatever
+ * it holds) and must be UTF-8 text (`not_utf8`). Any other error is the open's
+ * or the read's, thrown.
+ */
+export function readOwnFileText(path: string, maxChars: number): string | undefined {
+  const st = ownEntry(path);
+  if (st === undefined) return undefined;
+  if (!st.isFile()) throw codedError("not_a_file", `${path} is not a regular file`);
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let bytes: Buffer;
+  try {
+    const opened = fstatSync(fd);
+    if (!opened.isFile()) throw codedError("not_a_file", `${path} is not a regular file`);
+    if (opened.size > maxChars * 4) throw codedError("too_large", `${path} is over ${maxChars} characters already`);
+    bytes = readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw codedError("not_utf8", `${path} is not UTF-8 text, so the kernel does not rewrite it`);
   }
 }
 

@@ -76,8 +76,11 @@ export const PROPOSED_ALLOWED_TOOLS: readonly string[] = Object.freeze([
   "mcp__kernel__kernel_approval_list",
   "mcp__kernel__kernel_budget_usage",
   "mcp__kernel__kernel_settings_get",
-  // wa-f: the always-held memory proposal (job `general`). The 31-tool list before it is the last of `PAST_PROPOSED_TOOL_LISTS`.
+  // wa-f: the always-held memory proposal (job `general`). The 31-tool list before it is the last of
+  // `PAST_PROPOSED_TOOL_LISTS` but one, and the 32-tool list before the skill proposal is the last of it.
   "mcp__kernel__kernel_memory_propose",
+  // D52: the always-held skill proposal (job `general`).
+  "mcp__kernel__kernel_skill_propose",
 ]);
 
 /** The file written on a fresh data dir: no model (the owner picks one), the proposed tool policy. */

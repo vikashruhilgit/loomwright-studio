@@ -1,7 +1,9 @@
-// The two kernel facts the Approvals screen needs and the contract does not
-// carry, mirrored from `kernel/src/approvals/store.ts`. The app has no other
-// copy of them; `kernel-mirror.test.ts` reads the kernel file and fails if
-// either drifts.
+// The kernel facts the app needs and the contract does not carry: the two the
+// Approvals screen reads from `kernel/src/approvals/store.ts`, and the skill
+// rules (D52) the skill card and the Memory screen read from
+// `kernel/src/brain/skills.ts`, `kernel/src/brain/skill-propose.ts` and
+// `kernel/src/gui/memory-paths.ts`. The app has no other copy of them;
+// `kernel-mirror.test.ts` reads the kernel files and fails if any drifts.
 import type { Approval } from "../../api/contract";
 import { printable } from "./printable";
 
@@ -15,6 +17,7 @@ export const KERNEL_APPLIED_ACTIONS = {
   mcp__kernel__kernel_agent_create: "The kernel creates this crew member when you allow it.",
   mcp__kernel__kernel_agent_update: "The kernel changes this crew member's charter when you allow it.",
   mcp__kernel__kernel_memory_propose: "The kernel adds this entry, dated, to the agent's memory file when you allow it.",
+  mcp__kernel__kernel_skill_propose: "The kernel saves this skill to the agent's skills folder when you allow it, replacing the whole file if one is there.",
 } as const satisfies Readonly<Record<string, string>>;
 
 /**
@@ -24,6 +27,33 @@ export const KERNEL_APPLIED_ACTIONS = {
  * contract's `Approval` cannot tell apart: it has no `source` field.
  */
 export const ALWAYS_REFUSED = "always needs an approval the rail held from a playbook session";
+
+/** The action the rail files a skill proposal under (the kernel's `SKILL_PROPOSE_TOOL_NAME`, `skill-propose.ts`). */
+export const SKILL_PROPOSAL_ACTION = "kernel_skill_propose";
+
+/** A skill name's grammar (the kernel's `SKILL_NAME_PATTERN`, `skills.ts`): anything else is refused before the hold. */
+export const SKILL_NAME_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/** A skill name's most characters (the kernel's `MAX_SKILL_NAME_CHARS`, `skills.ts`). */
+export const MAX_SKILL_NAME_CHARS = 64;
+
+/** The folder under an agent's memory folder that holds its skills (the kernel's `SKILLS_DIR`, `brain/memory.ts`). */
+export const SKILLS_DIR = "skills";
+
+/** The body as the kernel writes it (`writtenBody`, `skill-propose.ts`): CRLF as LF, trailing whitespace dropped, one trailing newline. */
+export function skillBodyAsWritten(body: string): string {
+  return `${body.replace(/\r\n?/g, "\n").replace(/\s+$/, "")}\n`;
+}
+
+/**
+ * Whether `path` is one of an agent's skill files, `<agent>/skills/<file>.md` (D52, the kernel's `isSkillShape` in
+ * `gui/memory-paths.ts` plus its `.md` rule): the only memory file the owner can delete (`DELETE /memory/file`
+ * refuses every other path). `shared` has no skills.
+ */
+export function isSkillPath(path: string): boolean {
+  const parts = path.split("/");
+  return parts.length === 3 && parts[0] !== "" && parts[0] !== "shared" && parts[1] === SKILLS_DIR && (parts[2] as string).length > ".md".length && (parts[2] as string).endsWith(".md");
+}
 
 /** The payload's `tool`, when it is a string. */
 export function payloadTool(payload: unknown): string | undefined {

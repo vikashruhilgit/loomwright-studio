@@ -278,6 +278,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   loop_error: (p) => `The event loop hit an error${withText(reader(p)("error"), ": ")}.`,
   memory_updated: (p) => {
     const g = reader(p);
+    // The owner's skill delete (D52) records `deleted: true` and the backup the kernel kept, so a wrong delete can be undone.
+    if (fields(p).deleted === true) return `${g("path") ?? "A memory file"} was deleted${withText(g("by"), " by ")}${withText(g("backup"), "; a copy is kept at memory/")}.`;
     return `${g("path") ?? "A memory file"} was updated${withText(g("by"), " by ")}.`;
   },
   notification_created: (p) => {

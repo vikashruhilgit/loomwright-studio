@@ -1,5 +1,6 @@
 // Phase 7 item 06: the `gui` feature's `memory` part. `GET /memory`,
-// `GET /memory/file` and `PUT /memory/file` against a real store and a real
+// `GET /memory/file`, `PUT /memory/file` and (D52) `DELETE /memory/file` for an
+// agent's skill files only, against a real store and a real
 // data dir, through a real API server (so the query string, the JSON body and
 // the 1 MiB body cap are as in the daemon). Never the SDK or a model.
 //
@@ -9,7 +10,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startApiServer } from "../src/api/index.js";
 import type { ApiServer } from "../src/api/index.js";
 import { PHASE1_RESERVED, SHIPPED_CONTRIBUTIONS, mergeContributions } from "../src/features/index.js";
@@ -19,6 +20,19 @@ import { MAX_MEMORY_FILE_BYTES, MAX_MEMORY_PATH_LENGTH, MEMORY_WRITE_REFUSALS, r
 import { loopEnv } from "./loop-helpers.js";
 import type { LoopEnv } from "./loop-helpers.js";
 import { stubProvider, unexpectedAbandon } from "./session-fakes.js";
+
+/** D52: an injected `writeFileSync` failure for the paths `match` accepts (the delete's backup); inert unless set. */
+const fault = vi.hoisted(() => ({ current: undefined as { match: (path: string) => boolean; code: string } | undefined }));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const writeFileSync = ((path: unknown, ...rest: unknown[]) => {
+    const f = fault.current;
+    if (f !== undefined && f.match(String(path))) throw Object.assign(new Error(`injected ${f.code}`), { code: f.code });
+    return (actual.writeFileSync as (...a: unknown[]) => void)(path, ...rest);
+  }) as typeof actual.writeFileSync;
+  return { ...actual, writeFileSync, default: { ...actual, writeFileSync } };
+});
 
 const TOKEN = "0123456789abcdef".repeat(4);
 const NOW = "2026-10-30T10:00:00.000Z";
@@ -96,6 +110,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  fault.current = undefined;
   await server.close();
   env.cleanup();
   rmSync(outside, { recursive: true, force: true });
@@ -115,13 +130,13 @@ const getFile = (path: string) => call("GET", `/memory/file?path=${encodeURIComp
 const putFile = (body: unknown) => call("PUT", "/memory/file", body);
 
 describe("the memory part (phase 7 item 06)", () => {
-  it("is the fourth gui part and holds exactly GET /memory, GET /memory/file and PUT /memory/file, none unauthenticated", () => {
+  it("is the fourth gui part and holds exactly GET /memory, GET /memory/file, PUT /memory/file and DELETE /memory/file (D52), none unauthenticated", () => {
     expect(GUI_PARTS[3]).toBe(memoryPart);
     expect(memoryPartDirect).toBe(memoryPart);
     expect(memoryPart.name).toBe("memory");
     expect(memoryPart.routes).toBe(memoryRoutes);
     expect(Object.isFrozen(memoryRoutes)).toBe(true);
-    expect(memoryRoutes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /memory", "GET /memory/file", "PUT /memory/file"]);
+    expect(memoryRoutes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /memory", "GET /memory/file", "PUT /memory/file", "DELETE /memory/file"]);
     expect(memoryRoutes.filter((r) => r.unauthenticated === true)).toEqual([]);
   });
 
@@ -132,8 +147,8 @@ describe("the memory part (phase 7 item 06)", () => {
   });
 
   it("needs the API token on every route", async () => {
-    for (const [method, path] of [["GET", "/memory"], ["GET", "/memory/file?path=wright/role.md"], ["PUT", "/memory/file"]] as const) {
-      const res = await fetch(`http://127.0.0.1:${server.port}${path}`, { method, ...(method === "PUT" ? { body: "{}", headers: { "Content-Type": "application/json" } } : {}) });
+    for (const [method, path] of [["GET", "/memory"], ["GET", "/memory/file?path=wright/role.md"], ["PUT", "/memory/file"], ["DELETE", "/memory/file"]] as const) {
+      const res = await fetch(`http://127.0.0.1:${server.port}${path}`, { method, ...(method === "PUT" || method === "DELETE" ? { body: "{}", headers: { "Content-Type": "application/json" } } : {}) });
       expect(res.status).toBe(401);
     }
   });
@@ -496,5 +511,169 @@ describe("PUT /memory/file", () => {
     const wrote = await putFile({ path: "shared/about-me.md", content, base_hash: sha("about me\n") });
     expect(wrote.status).toBe(200);
     expect((await getFile("shared/about-me.md")).body.content).toBe(content);
+  });
+});
+
+// ---- D52: an agent's skill files ---------------------------------------------------------------
+
+const deleteFile = (body: unknown) => call("DELETE", "/memory/file", body);
+
+describe("D52 AC11: GET /memory lists each agent's skills/ files", () => {
+  it("after the agent's own files, by name; never a linked skills/ folder, a linked file or a deeper file; shared/ gets no skills listing", async () => {
+    seed();
+    put(memory("wright", "skills", "zeta.md"), "# Zeta\n");
+    put(memory("wright", "skills", "alpha.md"), "# Alpha\n");
+    put(memory("wright", "skills", "deeper", "x.md"), "deeper\n");
+    put(memory("wright", "skills", "notes.txt"), "not markdown\n");
+    symlinkSync(memory("wright", "skills", "alpha.md"), memory("wright", "skills", "linked.md"));
+    put(memory("wright", "zz-own.md"), "own\n");
+    put(memory("shared", "skills", "x.md"), "shared skill\n");
+    // mason's skills/ is a link to wright's: never listed.
+    symlinkSync(memory("wright", "skills"), memory("mason", "skills"));
+    const { status, body } = await getTree();
+    expect(status).toBe(200);
+    const names = (agent: string): string[] => body.agents.find((a: { agent: string }) => a.agent === agent).files.map((f: { path: string }) => f.path);
+    expect(names("wright")).toEqual([
+      "wright/role.md",
+      "wright/preferences.md",
+      "wright/people.md",
+      "wright/lessons.md",
+      "wright/zz-own.md",
+      "wright/skills/alpha.md",
+      "wright/skills/zeta.md",
+    ]);
+    expect(names("mason")).toEqual(["mason/role.md", "mason/preferences.md", "mason/people.md", "mason/lessons.md"]);
+    expect(body.shared.map((f: { path: string }) => f.path)).toEqual(["shared/README.md", "shared/about-me.md"]);
+    expect(body.agents[0].files[5]).toEqual({ path: "wright/skills/alpha.md", size: Buffer.byteLength("# Alpha\n"), modified: expect.any(String) });
+  });
+
+  it("opens and edits a skill file through GET and PUT /memory/file; shared/skills/x.md is invalid_path for GET and PUT", async () => {
+    seed();
+    put(memory("wright", "skills", "x.md"), "# X\n");
+    const read = await getFile("wright/skills/x.md");
+    expect(read).toEqual({ status: 200, body: { path: "wright/skills/x.md", content: "# X\n", content_hash: sha("# X\n") } });
+    expect((await putFile({ path: "wright/skills/x.md", content: "# X2\n", base_hash: sha("# X\n") })).status).toBe(200);
+    expect(readFileSync(memory("wright", "skills", "x.md"), "utf8")).toBe("# X2\n");
+    put(memory("shared", "skills", "x.md"), "shared skill\n");
+    const before = snapshot();
+    expect(await getFile("shared/skills/x.md")).toEqual({ status: 400, body: { error: "invalid_path" } });
+    expect(await putFile({ path: "shared/skills/x.md", content: "y", base_hash: sha("shared skill\n") })).toEqual({ status: 400, body: { error: "invalid_path" } });
+    // Any other three-segment path stays a depth refusal.
+    expect(await getFile("wright/threads/x.md")).toEqual({ status: 400, body: { error: "invalid_path" } });
+    expect(await getFile("wright/skills/deeper/x.md")).toEqual({ status: 400, body: { error: "invalid_path" } });
+    expect(snapshot()).toEqual(before);
+  });
+});
+
+describe("D52 AC11: DELETE /memory/file deletes a skill file only, after a 0600 backup", () => {
+  it("with the right base_hash: a backup with the original bytes, mode 0600, the file gone, one memory_updated with deleted and backup", async () => {
+    seed();
+    const text = "# X\n\nThe owner's skill.\n";
+    put(memory("wright", "skills", "x.md"), text);
+    const answer = await deleteFile({ path: "wright/skills/x.md", base_hash: sha(text) });
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual({ path: "wright/skills/x.md", deleted: true, backup: expect.stringMatching(/^wright\/skills\/x\.bak-\d{8}T\d{9}Z-[0-9a-f]{8}\.md$/) });
+    const backup = memory(...(answer.body.backup as string).split("/"));
+    expect(readFileSync(backup, "utf8")).toBe(text);
+    expect(statSync(backup).mode & 0o777).toBe(0o600);
+    expect(existsSync(memory("wright", "skills", "x.md"))).toBe(false);
+    const rows = updates();
+    expect(rows).toHaveLength(1);
+    expect(JSON.parse(rows[0]?.payload_json as string)).toEqual({ path: "wright/skills/x.md", by: "owner", deleted: true, backup: answer.body.backup, size: Buffer.byteLength(text), content_hash: sha(text) });
+    expect(rows[0]).toMatchObject({ actor: "kernel", task_id: null, session_id: null });
+    // The backup is listed on the Memory screen, and its name is never a skill name.
+    const tree = await getTree();
+    expect(tree.body.agents[0].files.map((f: { path: string }) => f.path)).toContain(answer.body.backup);
+  });
+
+  it("a crew member's skill is deleted the same way", async () => {
+    seed();
+    put(memory("mason", "skills", "deploy.md"), "deploy\n");
+    expect((await deleteFile({ path: "mason/skills/deploy.md", base_hash: sha("deploy\n") })).status).toBe(200);
+    expect(existsSync(memory("mason", "skills", "deploy.md"))).toBe(false);
+  });
+
+  it("a stale base_hash is 409 changed_since_read with the disk text: nothing deleted, no backup, no event", async () => {
+    seed();
+    put(memory("wright", "skills", "x.md"), "now\n");
+    const before = snapshot();
+    expect(await deleteFile({ path: "wright/skills/x.md", base_hash: sha("then\n") })).toEqual({
+      status: 409,
+      body: { error: "changed_since_read", message: "the file changed after you opened it; nothing was deleted", current_content: "now\n", current_hash: sha("now\n") },
+    });
+    expect(snapshot()).toEqual(before);
+    expect(updates()).toEqual([]);
+  });
+
+  it.each([
+    ["wright/lessons.md", "invalid_path"],
+    ["shared/README.md", "invalid_path"],
+    ["shared/skills/x.md", "invalid_path"],
+    ["mason/role.md", "invalid_path"],
+    ["wright/skills/deeper/x.md", "invalid_path"],
+    ["wright/threads/x.md", "invalid_path"],
+    ["_unassigned/handoffs/x.md", "path_protected"],
+    ["/etc/x.md", "path_outside_memory"],
+    ["wright/skills/x.txt", "not_markdown"],
+    ["wright/skills/absent.md", "not_found"],
+  ])("%s is refused %s: nothing deleted, no event", async (path, error) => {
+    seed();
+    put(memory("wright", "skills", "x.md"), "x\n");
+    put(memory("wright", "skills", "x.txt"), "x\n");
+    put(memory("wright", "skills", "deeper", "x.md"), "x\n");
+    put(memory("wright", "threads", "x.md"), "x\n");
+    put(memory("shared", "skills", "x.md"), "x\n");
+    const before = snapshot();
+    const current = existsSync(memory(...path.split("/"))) ? sha(readFileSync(memory(...path.split("/")))) : "x";
+    const answer = await deleteFile({ path, base_hash: current });
+    expect(answer.body).toEqual({ error });
+    expect(snapshot()).toEqual(before);
+    expect(updates()).toEqual([]);
+  });
+
+  it.each([
+    ["a JSON string", '"wright/skills/x.md"'],
+    ["an empty object", {}],
+    ["no base_hash", { path: "wright/skills/x.md" }],
+    ["a numeric path", { path: 1, base_hash: "x" }],
+  ])("refuses %s as invalid_body and deletes nothing", async (_name, body) => {
+    seed();
+    put(memory("wright", "skills", "x.md"), "x\n");
+    const before = snapshot();
+    expect(await deleteFile(body)).toEqual({ status: 400, body: { error: "invalid_body" } });
+    expect(snapshot()).toEqual(before);
+    expect(updates()).toEqual([]);
+  });
+
+  it("a link at wright/skills/a.md pointing to wright/skills/b.md is refused path_protected: both files and the link unchanged", async () => {
+    seed();
+    put(memory("wright", "skills", "b.md"), "b\n");
+    symlinkSync(memory("wright", "skills", "b.md"), memory("wright", "skills", "a.md"));
+    const before = snapshot();
+    expect(await deleteFile({ path: "wright/skills/a.md", base_hash: sha("b\n") })).toEqual({ status: 400, body: { error: "path_protected" } });
+    expect(snapshot()).toEqual(before);
+    expect(lstatSync(memory("wright", "skills", "a.md")).isSymbolicLink()).toBe(true);
+    expect(readFileSync(memory("wright", "skills", "b.md"), "utf8")).toBe("b\n");
+    expect(updates()).toEqual([]);
+  });
+
+  it("a linked skills/ folder (mason/skills -> wright/skills) is refused path_protected: the target file stays", async () => {
+    seed();
+    put(memory("wright", "skills", "x.md"), "x\n");
+    symlinkSync(memory("wright", "skills"), memory("mason", "skills"));
+    const before = snapshot();
+    expect(await deleteFile({ path: "mason/skills/x.md", base_hash: sha("x\n") })).toEqual({ status: 400, body: { error: "path_protected" } });
+    expect(snapshot()).toEqual(before);
+    expect(updates()).toEqual([]);
+  });
+
+  it("a failed backup deletes nothing: the server's 500, the file byte for byte, no backup and no memory_updated", async () => {
+    seed();
+    put(memory("wright", "skills", "x.md"), "keep\n");
+    const before = snapshot();
+    fault.current = { match: (path) => path.includes(".bak-"), code: "ENOSPC" };
+    expect(await deleteFile({ path: "wright/skills/x.md", base_hash: sha("keep\n") })).toEqual({ status: 500, body: { error: "internal_error" } });
+    expect(snapshot()).toEqual(before);
+    expect(updates()).toEqual([]);
   });
 });

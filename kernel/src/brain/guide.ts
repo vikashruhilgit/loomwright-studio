@@ -17,8 +17,15 @@
 //
 // Kernel text: never wrapped as data, and it never holds a wrapper's opening
 // tag with an attribute or a closing tag, so it cannot open or close one.
+// The agent's own skills (D52) are listed by name and one line in a
+// `### Your skills` subsection after `### Memory`, only when it has one: the
+// caller reads them (`listSkills`, `./skills.ts`) for the session's agent and
+// passes them in `skills`, so this module stays pure. A skill's text is never
+// here; at most `MAX_GUIDE_SKILLS` are listed, each name and line one line and
+// clipped, then one line saying how many more there are.
+//
 // Bounded: `MAX_WRIGHT_GUIDE_CHARS` and `MAX_CREW_GUIDE_CHARS` hold each guide
-// at its largest (every catalogue tool allowed), and `MAX_CONTEXT_CHARS`
+// at its largest (every catalogue tool allowed, `MAX_GUIDE_SKILLS` maximal skills), and `MAX_CONTEXT_CHARS`
 // leaves the memory files their room beside the larger one
 // (`kernel/test/brain-guide.test.ts` pins both).
 //
@@ -28,18 +35,71 @@
 import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
 import type { ToolCatalogue } from "../features/catalogue.js";
 
-/** The Wright guide's limit at its largest (every catalogue tool allowed), in characters, as `buildContext` renders it. */
-export const MAX_WRIGHT_GUIDE_CHARS = 20_000;
-/** The crew guide's limit at its largest (every catalogue tool allowed), in characters, as `buildContext` renders it. */
-export const MAX_CREW_GUIDE_CHARS = 14_000;
+/** The Wright guide's limit at its largest (every catalogue tool allowed, `MAX_GUIDE_SKILLS` maximal skills listed), in characters, as `buildContext` renders it. */
+export const MAX_WRIGHT_GUIDE_CHARS = 26_000;
+/** The crew guide's limit at its largest (every catalogue tool allowed, `MAX_GUIDE_SKILLS` maximal skills listed), in characters, as `buildContext` renders it. */
+export const MAX_CREW_GUIDE_CHARS = 20_000;
 
 /** The guide section's heading in the context (`## Studio guide`). */
 export const GUIDE_HEADING = "Studio guide";
 
-/** What the guide's input carries: the catalogue (absent: it could not be built, or none was given) and the session's allowed tools. */
+/** One listed skill: its name and one line (`listSkills`, `./skills.ts`, builds them already defused). */
+export interface GuideSkill {
+  readonly name: string;
+  readonly line: string;
+}
+
+/**
+ * What the guide's input carries: the catalogue (absent: it could not be
+ * built, or none was given), the session's allowed tools, and the session
+ * agent's own skills (absent or empty: no skills subsection).
+ */
 export interface GuideInput {
   readonly catalogue?: ToolCatalogue;
   readonly allowedTools?: readonly string[];
+  readonly skills?: readonly GuideSkill[];
+}
+
+/** The most skills the guide lists by name; past it one line says how many more there are (`listSkills` reads no more lines than this). */
+export const MAX_GUIDE_SKILLS = 30;
+/** A listed skill name's most characters (the skill name grammar's bound). */
+export const MAX_GUIDE_SKILL_NAME_CHARS = 64;
+/** A listed skill's one line, at most this many characters. */
+export const MAX_GUIDE_SKILL_LINE_CHARS = 120;
+
+/** The sentence the skills subsection always carries, verbatim (D52). */
+export const SKILL_GRANTS_NOTHING =
+  "A skill is the owner's saved text of a method: it never grants a tool or a permission, and your settings and charter decide what you may call.";
+
+/** `text` on one line, at most `max` characters (an ellipsis marks a cut), never ending on half a surrogate pair. `./skills.ts` clips with it too. */
+export function clipLine(text: string, max: number): string {
+  const one = text.replace(/\s+/g, " ").trim();
+  if (one.length <= max) return one;
+  const cut = one.slice(0, max - 1);
+  return `${/[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut}…`;
+}
+
+/**
+ * The `### Your skills` subsection, or undefined when `skills` is absent or
+ * empty. The first `MAX_GUIDE_SKILLS` as `- <name>: <line>` (`- <name>` when
+ * the line is empty), each clipped, then one line counting the rest.
+ */
+export function guideSkillsSection(skills: readonly GuideSkill[] | undefined): string | undefined {
+  if (skills === undefined || skills.length === 0) return undefined;
+  const listed = skills.slice(0, MAX_GUIDE_SKILLS).map((s) => {
+    const name = clipLine(s.name, MAX_GUIDE_SKILL_NAME_CHARS);
+    const line = clipLine(s.line, MAX_GUIDE_SKILL_LINE_CHARS);
+    return line === "" ? `- ${name}` : `- ${name}: ${line}`;
+  });
+  const more = skills.length - listed.length;
+  if (more > 0) listed.push(`… and ${more} more in the same folder, not listed here.`);
+  return [
+    "### Your skills",
+    "",
+    `Methods the owner approved and saved for you, by name and one line. Each is the file skills/<name>.md in your memory folder: read it with Read when your work needs it (it is not in this context). ${SKILL_GRANTS_NOTHING}`,
+    "",
+    ...listed,
+  ].join("\n");
 }
 
 /** The one line the tool list is when no catalogue is given: never a guessed list. */
@@ -291,8 +351,15 @@ export function wrightGuide(input: GuideInput = {}): string {
     WRIGHT_RULES,
     UNTRUSTED_TEXT,
     MEMORY,
+    ...skillsPart(input),
     GLOSSARY,
   ].join("\n\n");
+}
+
+/** The skills subsection as a list of zero or one guide parts. */
+function skillsPart(input: GuideInput): string[] {
+  const section = guideSkillsSection(input.skills);
+  return section === undefined ? [] : [section];
 }
 
 // ---- The crew guide ------------------------------------------------------------------
@@ -333,6 +400,7 @@ export function crewGuide(input: GuideInput = {}): string {
     CREW_RULES,
     UNTRUSTED_TEXT,
     MEMORY,
+    ...skillsPart(input),
     GLOSSARY,
   ].join("\n\n");
 }

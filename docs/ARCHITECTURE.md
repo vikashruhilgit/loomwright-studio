@@ -274,6 +274,7 @@ Phase 7 adds GUI v2: the Tasks, Playbooks, Schedules, Memory, Budget & audit and
 | `p7-item-04` | `GET /playbooks/:id/runs`, `GET /playbooks/:id/versions` |
 | `p7-item-05` | `GET /schedule`, `GET /triggers/:id/fires` |
 | `p7-item-06` | `GET /memory`, `GET /memory/file`, `PUT /memory/file` |
+| `d52` | `DELETE /memory/file`: added later by D52, served by the memory part. The owner's delete of an agent's skill file (`<agent>/skills/<file>.md` only), after a 0600 backup beside it; `HttpMethod` gains `DELETE` for it alone ([brain: skill proposals](architecture/brain.md#skill-proposals-d52)) |
 | `p7-item-07` | `GET /budget/usage`, `GET /audit` |
 | `p7-item-08` | `GET /settings` |
 

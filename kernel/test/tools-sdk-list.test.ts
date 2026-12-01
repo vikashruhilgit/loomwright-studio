@@ -167,6 +167,8 @@ const CLOSED_VALUE_SETS: Readonly<Record<string, readonly ClosedValueSet[]>> = {
   kernel_settings_get: [],
   // wa-f: a memory proposal names one of the agent's own three files (a literal here, so a change to the kernel's set fails).
   kernel_memory_propose: [{ path: "file", enum: ["lessons", "preferences", "people"] }],
+  // D52: a skill proposal has no closed set; its name grammar and bounds are pinned in `brain-skill-propose.test.ts`.
+  kernel_skill_propose: [],
 };
 
 type Json = Record<string, unknown>;
@@ -234,9 +236,9 @@ afterEach(() => {
 });
 
 describe("the shipped kernel tools list through the Agent SDK", () => {
-  it("(a) every name of kernelToolNames is listed (42 in all), each with an object input schema", async () => {
+  it("(a) every name of kernelToolNames is listed (43 in all), each with an object input schema", async () => {
     const expected = kernelToolNames(SHIPPED);
-    expect(expected).toHaveLength(42);
+    expect(expected).toHaveLength(43);
     const listed = await listKernelTools(SHIPPED);
     expect(listed.map((t) => t.name).sort()).toEqual([...expected].sort());
     for (const t of listed) expect((t.inputSchema as { type?: unknown }).type, t.name).toBe("object");
@@ -302,8 +304,8 @@ describe("the shipped kernel tools list through the Agent SDK", () => {
     expect(() => LISTING_CTX.store.dataDir).toThrow("tool listing only");
     expect(() => LISTING_CTX.sessions.getSession(1)).toThrow("tool listing only");
     expect(() => LISTING_CTX.sessions.stopSession(1)).toThrow("tool listing only");
-    expect(kernelToolDefinitions(LISTING_CTX, SHIPPED)).toHaveLength(42);
-    await expect(listKernelTools(SHIPPED)).resolves.toHaveLength(42);
+    expect(kernelToolDefinitions(LISTING_CTX, SHIPPED)).toHaveLength(43);
+    await expect(listKernelTools(SHIPPED)).resolves.toHaveLength(43);
   });
 });
 

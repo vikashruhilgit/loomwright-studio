@@ -86,6 +86,7 @@ import type { LoomwrightSummary } from "../brain/context.js";
 import { GUIDE_HEADING, studioGuide } from "../brain/guide.js";
 import { cutChars, ensureMemoryFiles, readMemoryFile, wrightMemoryDir } from "../brain/memory.js";
 import { readWrightSettings } from "../brain/settings.js";
+import { listSkills } from "../brain/skills.js";
 import { studioView, wrightSelf } from "../brain/studio-view.js";
 import type { ToolCatalogue } from "../features/catalogue.js";
 import type { CliApiClient, CliSubcommandOutput, ContributedRoute, ContributedRouteRequest } from "../features/contribution.js";
@@ -559,7 +560,7 @@ function crewCutNote(name: string, n: number, atLeast: boolean, why: string): st
  * for an item's run, the same item block, then the member's OWN memory files (`memory/<agent>/role.md`, `preferences.md`,
  * `people.md`, `lessons.md`, each cut at `MAX_MEMORY_FILE_CHARS`; a missing or
  * unreadable one is noted) with the crew Studio guide right after `role.md`
- * (`studioGuide(<member>, {catalogue, allowedTools})`, as `buildContext` places
+ * (`studioGuide(<member>, {catalogue, allowedTools, skills})`, the member's own skills only, as `buildContext` places
  * it), then the member's own "Studio right now" section when given (`studio`),
  * then `## Now` with the local time and the
  * kernel-built line (`Playbook <slug> fired for <scheduled_at>.` or `… run now
@@ -588,7 +589,7 @@ export function crewPlaybookPrompt(input: CrewPlaybookPromptInput): string {
   });
   const render = (name: string, body: string): string => `## ${name}\n\n${body}\n`;
   // Kernel text kept whole, as `buildContext` keeps it: the guide (right after role.md) and the Studio section (before `## Now`).
-  const guide = render(GUIDE_HEADING, studioGuide(input.agent, { ...(input.catalogue === undefined ? {} : { catalogue: input.catalogue }), ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }) }));
+  const guide = render(GUIDE_HEADING, studioGuide(input.agent, { ...(input.catalogue === undefined ? {} : { catalogue: input.catalogue }), ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }), skills: listSkills(input.dataDir, input.agent) }));
   const studio = input.studio ?? "";
   const budget = MAX_CONTEXT_CHARS - heading.length - instruction.length - item.length - tail.length - CREW_NOTE_RESERVE - guide.length - 1 - (studio === "" ? 0 : studio.length + 1);
   const kept: string[] = [];

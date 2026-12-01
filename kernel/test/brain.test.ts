@@ -318,12 +318,12 @@ async function tickBrain(store: Store, sessions: EventSessions | undefined, now 
 // ---- The contribution --------------------------------------------------------------
 
 describe("the brain contribution", () => {
-  it("ships the six Studio lookup tools (wa-e) and kernel_memory_propose (wa-f), the message handler, POST /ask, GET /messages/:id, GET /messages, studio ask and studio messages, and nothing else", () => {
+  it("ships the six Studio lookup tools (wa-e), kernel_memory_propose (wa-f) and kernel_skill_propose (D52), the message handler, POST /ask, GET /messages/:id, GET /messages, studio ask and studio messages, and nothing else", () => {
     expect(SHIPPED_CONTRIBUTIONS).toContain(brainContribution);
     expect(Object.isFrozen(brainContribution)).toBe(true);
     expect(Object.keys(brainContribution)).toEqual(["name", "tools", "routes", "subcommands", "handlers"]);
     const merged = mergeContributions([brainContribution], PHASE1_RESERVED);
-    expect(merged.tools.map((t) => t.name)).toEqual(["kernel_session_list", "kernel_session_get", "kernel_event_list", "kernel_approval_list", "kernel_budget_usage", "kernel_settings_get", "kernel_memory_propose"]);
+    expect(merged.tools.map((t) => t.name)).toEqual(["kernel_session_list", "kernel_session_get", "kernel_event_list", "kernel_approval_list", "kernel_budget_usage", "kernel_settings_get", "kernel_memory_propose", "kernel_skill_propose"]);
     expect(merged.routes.map((r) => `${r.owner} ${r.method} ${r.path}`)).toEqual(["brain POST /ask", "brain GET /messages/:id", "brain GET /messages"]);
     expect(merged.subcommands.map((s) => [s.name, s.help])).toEqual([
       ["ask", ASK_HELP],
@@ -847,8 +847,8 @@ describe("the context a session gets (AC4, AC7)", () => {
     const all = buildContext({ dataDir, source: "trigger:3", text: "t".repeat(9_000), loomwright: { ok: true, summary: "s".repeat(4_000) }, now: new Date(), timeZone: "UTC", history });
     expect(all.length).toBeLessThanOrEqual(MAX_CONTEXT_CHARS);
     expect(all).toMatch(/… truncated: memory\/wright\/role\.md, at least \d+ chars cut \(file limit 8000\)/);
-    expect(all).toMatch(/… truncated: memory\/wright\/lessons\.md, \d+ chars cut \(context limit 88000\)/);
-    expect(all).toMatch(/… truncated: the Loomwright summary, 4000 chars cut \(context limit 88000\)/);
+    expect(all).toMatch(/… truncated: memory\/wright\/lessons\.md, \d+ chars cut \(context limit 94000\)/);
+    expect(all).toMatch(/… truncated: the Loomwright summary, 4000 chars cut \(context limit 94000\)/);
     // The guide is kept whole beside the cut memory.
     expect(all).toContain(NO_CATALOGUE_GUIDE);
     expect(all).toContain("… truncated: the message, 1000 chars cut (message limit 8000)");

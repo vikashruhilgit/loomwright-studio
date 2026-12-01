@@ -440,7 +440,7 @@ describe("the section's bounds (AC4)", () => {
   });
 
   it("buildContext keeps the section whole: with an oversized history the memory is cut and the section is not", async () => {
-    expect(MAX_CONTEXT_CHARS).toBe(88_000);
+    expect(MAX_CONTEXT_CHARS).toBe(94_000);
     ensureMemoryFiles(dataDir);
     for (const f of ["role", "preferences", "people", "lessons"]) writeFileSync(join(dataDir, "memory", "wright", `${f}.md`), "m".repeat(MAX_MEMORY_FILE_CHARS));
     for (let i = 0; i < 40; i++) playbook(`pb-${i}-${"s".repeat(150)}`, "wright", "enabled");
@@ -451,7 +451,7 @@ describe("the section's bounds (AC4)", () => {
     const history = [{ heading: "History", body: "h".repeat(MAX_CONTEXT_CHARS - plain.length + 4 * MAX_MEMORY_FILE_CHARS - 5_000 - MAX_MESSAGE_CHARS - NOTE_RESERVE) }];
     const tight = buildContext({ ...base, history });
     expect(tight.length).toBeLessThanOrEqual(MAX_CONTEXT_CHARS);
-    expect(tight).toMatch(/… truncated: memory\/wright\/\w+\.md, \d+ chars cut \(context limit 88000\)/);
+    expect(tight).toMatch(/… truncated: memory\/wright\/\w+\.md, \d+ chars cut \(context limit 94000\)/);
     expect(tight).toContain(studio);
     expect(tight.indexOf(studio)).toBeLessThan(tight.indexOf("## Now\n"));
     // Without a studio input the context is what it was.

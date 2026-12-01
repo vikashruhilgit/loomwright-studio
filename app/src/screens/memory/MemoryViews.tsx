@@ -32,10 +32,12 @@ import {
   groupsOf,
   helpText,
   isDirty,
+  isSkillPath,
   lf,
   lineDiff,
   memoryRoot,
   modifiedText,
+  nameInFolder,
   refusalLine,
   sizeText,
   versionOf,
@@ -243,7 +245,7 @@ export function MemoryTree({ tree, dataDir, home, openPath, tabPath, offline, no
                 }}
               >
                 <Icon name="file" className="memory-file-icon" />
-                <span className="memory-file-name">{printable(fileName(file.path))}</span>
+                <span className="memory-file-name">{printable(nameInFolder(file.path))}</span>
                 <span className="memory-file-size">{sizeText(file.size)}</span>
               </button>
             );
@@ -281,7 +283,7 @@ export function MemoryOverview({
             <FolderMark folder={group.folder} label={group.label} roster={roster} />
             <span className="memory-box-text">
               <b>{group.label}</b>
-              <span className="memory-cap">{group.files.map((f) => printable(fileName(f.path)).replace(/\.md$/, "")).join(", ")}</span>
+              <span className="memory-cap">{group.files.map((f) => printable(nameInFolder(f.path)).replace(/\.md$/, "")).join(", ")}</span>
             </span>
             <span className="memory-cap">{countText(group.files.length)}</span>
           </li>
@@ -308,9 +310,15 @@ interface FileViewProps {
   readonly editRef: Ref<HTMLButtonElement>;
   readonly onEdit: () => void;
   readonly onRetry: () => void;
+  /** A skill file's Delete (D52), which asks first; no other file has one. */
+  readonly onDelete?: () => void;
+  /** A delete is on its way to the kernel. */
+  readonly deleting?: boolean;
+  /** Why the last delete did not go through, in words; nothing was deleted. */
+  readonly deleteError?: string;
 }
 
-export function FileView({ path, dataDir, home, entry, file, readError, offline, now, editRef, onEdit, onRetry }: FileViewProps) {
+export function FileView({ path, dataDir, home, entry, file, readError, offline, now, editRef, onEdit, onRetry, onDelete, deleting = false, deleteError }: FileViewProps) {
   const folder = folderOf(path);
   const size = entry === undefined ? (file === undefined ? undefined : bytesOf(file.content)) : entry.size;
   return (
@@ -321,10 +329,20 @@ export function FileView({ path, dataDir, home, entry, file, readError, offline,
         </h2>
         <Badge>{folder === "shared" ? "Shared" : printable(folder)}</Badge>
         <span className="memory-spacer" />
-        <Button variant="primary" size="row" data-testid={IDS.edit} ref={editRef} disabled={offline || file === undefined} onClick={onEdit}>
+        <Button variant="primary" size="row" data-testid={IDS.edit} ref={editRef} disabled={offline || file === undefined || deleting} onClick={onEdit}>
           Edit
         </Button>
+        {onDelete === undefined || !isSkillPath(path) ? null : (
+          <Button variant="secondary" size="row" data-testid={IDS.delete} disabled={offline || file === undefined} loading={deleting} onClick={onDelete}>
+            Delete
+          </Button>
+        )}
       </div>
+      {deleteError === undefined ? null : (
+        <p className="memory-note" data-tone="danger" role="alert" data-testid={IDS.deleteError}>
+          {deleteError}
+        </p>
+      )}
       <dl className="memory-kv">
         <dt>Path</dt>
         <dd className="memory-mono" data-testid={IDS.filePath}>

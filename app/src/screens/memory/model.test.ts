@@ -10,11 +10,15 @@ import {
   carryOver,
   contentToSend,
   countText,
+  deleteOutcomeUnknown,
+  deleteUnconfirmedText,
   draftOnTop,
   entryOf,
   fileCount,
   fileLabel,
   fileName,
+  isSkillPath,
+  nameInFolder,
   fileOrder,
   folderOf,
   fullPath,
@@ -283,6 +287,25 @@ describe("the tree", () => {
     expect(fileName("mason/lessons.md")).toBe("lessons.md");
     expect(folderOf("mason/lessons.md")).toBe("mason");
     expect(folderOf("lessons.md")).toBe("");
+  });
+
+  it("names a skill file under its agent (D52), and only <agent>/skills/<file>.md is a skill", () => {
+    expect(folderOf("wright/skills/deploy.md")).toBe("wright");
+    expect(fileName("wright/skills/deploy.md")).toBe("deploy.md");
+    expect(nameInFolder("wright/skills/deploy.md")).toBe("skills/deploy.md");
+    expect(nameInFolder("mason/lessons.md")).toBe("lessons.md");
+    expect(isSkillPath("wright/skills/deploy.md")).toBe(true);
+    for (const path of ["wright/lessons.md", "shared/skills/x.md", "wright/skills/.md", "wright/skills/a/b.md", "wright/skills/x.txt", "/skills/x.md"]) expect(isSkillPath(path), path).toBe(false);
+    expect(helpText("wright/skills/lessons.md")).toMatch(/never grants a tool/);
+  });
+
+  it("calls a delete's outcome unknown only after a timeout or an unrecognised 2xx; every other failure deleted nothing", () => {
+    expect(deleteOutcomeUnknown({ status: 0, code: "timeout" })).toBe(true);
+    expect(deleteOutcomeUnknown({ status: 200, code: "invalid_response" })).toBe(true);
+    for (const refusal of [{ status: 0, code: "connection_failed" }, { status: 0, code: "daemon_not_running" }, { status: 400, code: "invalid_path" }, { status: 404, code: "not_found" }, { status: 500, code: "internal" }])
+      expect(deleteOutcomeUnknown(refusal), refusal.code).toBe(false);
+    expect(deleteUnconfirmedText({ status: 0, code: "timeout" })).toMatch(/^Not confirmed: the kernel did not answer in time/);
+    expect(deleteUnconfirmedText({ status: 200, code: "invalid_response" })).toMatch(/^Not confirmed: the kernel answered \(200 · invalid_response\)/);
   });
 
   it("shows the memory root under the data folder, and just memory/ until Settings has answered", () => {

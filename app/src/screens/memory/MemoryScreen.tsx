@@ -15,6 +15,11 @@
 // - The draft is this component's state, so no refetch, feed event or outage replaces it. A
 //   file view that is not being edited reads its file again when the feed says memory changed;
 //   an editor never does.
+// - Delete (D52): only an agent's skill file (`<agent>/skills/<file>.md`) has Delete. It asks first (a confirm
+//   dialog naming the file), then sends one `DELETE /memory/file` with the hash the file was opened at as
+//   `base_hash`. The row leaves the tree only after a `200`, whose toast names the backup the kernel kept beside
+//   it; a `409` shows the text on disk now and deletes nothing; a timeout or an unrecognised `2xx` says the outcome
+//   is not confirmed and reads the tree and the file again; any other refusal says nothing was deleted.
 // - Live: a `memory_updated` or `session_status` event reads the tree again. The kernel records
 //   `memory_updated` for the owner's own writes and for a memory proposal the kernel applied on
 //   the owner's Allow once (wa-f, `by: "kernel"`); an agent's own write shows when a session
@@ -33,33 +38,52 @@
 //
 // `index.tsx` hands this screen the bridge, so no store hook runs without one.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ApiResult, MemoryConflictError, MemoryFileResponse, MemoryTreeResponse, MemoryWriteBody, MemoryWriteResponse, SettingsResponse, StudioBridge } from "../../api/contract";
+import type {
+  ApiResult,
+  MemoryConflictError,
+  MemoryDeleteBody,
+  MemoryDeleteResponse,
+  MemoryFileResponse,
+  MemoryTreeResponse,
+  MemoryWriteBody,
+  MemoryWriteResponse,
+  SettingsResponse,
+  StudioBridge,
+} from "../../api/contract";
 import { isComposingKey, isEditableTarget } from "../../commands/keyboard";
 import { commandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
+import { Dialog } from "../../components/Dialog/Dialog";
 import { ToastStack } from "../../components/Toast/Toast";
 import type { ToastItem } from "../../components/Toast/Toast";
 import { useLiveStore, useResource } from "../../store/react";
 import { useKernelReach, withLastKnown } from "../../shell/last-known";
 import { useHomeDir } from "../../shell/useHomeDir";
+import { printable } from "../approvals/printable";
 import { useMemoryCommands } from "./commands";
 import { heldDataDir, heldTree, holdDataDir, holdTree, setMemorySubtitle } from "./held";
 import {
+  DELETE_CONFLICT_TEXT,
   MEMORY_TEST_IDS as IDS,
   OLD_MANUAL_TEXT,
   contentToSend,
   countText,
+  deleteOutcomeUnknown,
+  deleteUnconfirmedText,
   draftOnTop,
   entryOf,
   fileCount,
   fileOrder,
   hasOldManual,
   isConflictBody,
+  isDeleteBody,
   isDirty,
   isFileBody,
+  isSkillPath,
   isTreeBody,
   memoryRefetchMark,
   modifiedText,
+  notDeletedText,
   notSavedText,
   openDraft,
   refusalLine,
@@ -90,6 +114,7 @@ const readTree = (api: StudioBridge) => call<MemoryTreeResponse>(api, { method: 
 const readFile = (api: StudioBridge, path: string) => call<MemoryFileResponse>(api, { method: "GET", path: "/memory/file", query: { path } }, isFileBody);
 const readSettings = (api: StudioBridge) => call<SettingsResponse>(api, { method: "GET", path: "/settings" }, (b) => typeof (b as Partial<SettingsResponse> | null)?.data_dir === "string");
 const writeFile = (api: StudioBridge, body: MemoryWriteBody) => call<MemoryWriteResponse>(api, { method: "PUT", path: "/memory/file", body }, (b) => typeof b === "object" && b !== null);
+const deleteFile = (api: StudioBridge, body: MemoryDeleteBody) => call<MemoryDeleteResponse>(api, { method: "DELETE", path: "/memory/file", body }, isDeleteBody);
 
 // ---- the screen -----------------------------------------------------------------------------------------------------
 
@@ -119,6 +144,10 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
   const [openedAt, setOpenedAt] = useState(() => Date.now());
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | undefined>();
+  /** The file a Delete asked about (its path and the hash it was opened at), while the confirm is open. */
+  const [deleteAsk, setDeleteAsk] = useState<{ readonly path: string; readonly hash: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | undefined>();
   const [toasts, setToasts] = useState<readonly ToastItem[]>([]);
   const [announcement, setAnnouncement] = useState("");
   const [activePath, setActivePath] = useState<string | null>(null);
@@ -127,6 +156,7 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
   const fileSeq = useRef(0);
   const toastSeq = useRef(0);
   const saveInFlight = useRef(false);
+  const deleteInFlight = useRef(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const editRef = useRef<HTMLButtonElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -168,8 +198,10 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
   }, [api, connection.state, dataDir]);
 
   const draft$ = useRef(draft);
+  const openPath$ = useRef(openPath);
   useLayoutEffect(() => {
     draft$.current = draft;
+    openPath$.current = openPath;
   });
 
   /** One read of the open file. A draft is never replaced: while one exists the read is dropped. */
@@ -213,6 +245,7 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
     fileSeq.current += 1;
     setFile(undefined);
     setFileError(undefined);
+    setDeleteError(undefined);
     setOpenPath(path);
   }, []);
   const closeFile = useCallback((): void => {
@@ -223,7 +256,7 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
     setFileError(undefined);
   }, [openPath]);
   const startEdit = useCallback((): void => {
-    if (file === undefined || offline || draft$.current !== undefined) return;
+    if (file === undefined || offline || draft$.current !== undefined || deleteInFlight.current) return;
     setDraft(openDraft(file));
     setConflict(undefined);
     setSaveError(undefined);
@@ -298,6 +331,72 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
       setSaveError(text);
       announce(text);
     }
+  };
+
+  // ---- delete (a skill file only, D52) -------------------------------------------------------------------------
+
+  /** Delete asks first: the confirm names the file and remembers the version the owner is reading. */
+  const askDelete = (): void => {
+    if (file === undefined || offline || deleteInFlight.current || !isSkillPath(file.path)) return;
+    setDeleteError(undefined);
+    setDeleteAsk({ path: file.path, hash: file.content_hash });
+  };
+
+  const confirmDelete = async (path: string, hash: string): Promise<void> => {
+    if (deleteInFlight.current) return;
+    deleteInFlight.current = true;
+    setDeleting(true);
+    setDeleteError(undefined);
+    const result = await deleteFile(api, { path, base_hash: hash });
+    deleteInFlight.current = false;
+    if (!mounted.current) return;
+    setDeleting(false);
+    // The view is the deleted file's only while it is still the one open (Edit is off while a delete is on its way).
+    const stillOpen = openPath$.current === path;
+    if (result.ok) {
+      // Only now does the row leave: the file view closes, focus goes to the tree, and the tree is read again.
+      if (stillOpen) {
+        fileSeq.current += 1;
+        setOpenPath(null);
+        setFile(undefined);
+        setFileError(undefined);
+        focusAfter.current = `[data-testid="${IDS.fileButton}"]`;
+      }
+      setTree((last) => (last === undefined ? last : { agents: last.agents.map((a) => ({ ...a, files: a.files.filter((f) => f.path !== path) })), shared: last.shared }));
+      const text = `Deleted memory/${printable(path)}. A copy is kept at memory/${printable(result.body.backup)}.`;
+      pushToast({ status: { state: "ok", verified: { at: modifiedText(new Date().toISOString()) } }, title: `Deleted memory/${printable(path)}.`, body: `A copy is kept at memory/${printable(result.body.backup)}.` });
+      announce(text);
+      void refetchTree();
+      return;
+    }
+    const refusal = refusalOf(result) as Refusal;
+    if (result.status === 409 && isConflictBody(result.body)) {
+      // Changed since it was opened: nothing was deleted, and the text on disk now is what the view shows.
+      if (stillOpen) {
+        fileSeq.current += 1;
+        setFile({ path, content: result.body.current_content, content_hash: result.body.current_hash });
+        setFileError(undefined);
+        setDeleteError(DELETE_CONFLICT_TEXT);
+      }
+      announce(DELETE_CONFLICT_TEXT);
+      void refetchTree();
+      return;
+    }
+    if (deleteOutcomeUnknown(refusal)) {
+      // Sent, but no answer in time or a 2xx the screen does not recognise: the file may be gone. Say so, and read
+      // the tree (and the open file) again so what is shown is what is on disk, never a row a retry finds missing.
+      const unknown = deleteUnconfirmedText(refusal);
+      if (stillOpen) {
+        setDeleteError(unknown);
+        void refetchFile(path);
+      }
+      announce(unknown);
+      void refetchTree();
+      return;
+    }
+    const text = notDeletedText(refusal);
+    if (stillOpen) setDeleteError(text);
+    announce(text);
   };
 
   const copyMine = async (): Promise<void> => {
@@ -490,12 +589,38 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
                 editRef={editRef}
                 onEdit={startEdit}
                 onRetry={() => void refetchFile(openPath)}
+                onDelete={isSkillPath(openPath) ? askDelete : undefined}
+                deleting={deleting}
+                deleteError={deleteError}
               />
             </>
           )}
         </div>
       </div>
       {toastStack}
+      {deleteAsk === null ? null : (
+        <Dialog
+          kind="confirm"
+          title="Delete this skill?"
+          description={
+            <>
+              memory/{printable(deleteAsk.path)} is deleted. The kernel keeps a copy beside it first, so it can be restored. Nothing is deleted if the file changed since you opened it.
+            </>
+          }
+          action={{
+            label: "Delete",
+            onAction: () => {
+              const ask = deleteAsk;
+              setDeleteAsk(null);
+              void confirmDelete(ask.path, ask.hash);
+            },
+          }}
+          onCancel={() => {
+            setDeleteAsk(null);
+            focusAfter.current = `[data-testid="${IDS.delete}"]`;
+          }}
+        />
+      )}
     </MemoryFrame>
   );
 }

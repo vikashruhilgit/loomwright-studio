@@ -38,7 +38,9 @@
 // Loomwright that is absent or broken (one "Loomwright isn't available" line
 // instead). Imports only `node:*`, its siblings, the Loomwright adapter's pure
 // modules, the triggers feature's time formatter, `../agents/charter-files.js`
-// (the crew memory file list; SDK-free) and, type only, `../features/catalogue.js`
+// (the crew memory file list; SDK-free), `./skills.ts` (the session agent's
+// own skills for the guide; it imports `defuseWrapperTags` back, at call time
+// only) and, type only, `../features/catalogue.js`
 // (the CLI-safe catalogue: its graph is SDK-free; `./guide.ts` imports it at
 // runtime): the `studio` CLI loads this module.
 import { readdirSync } from "node:fs";
@@ -51,6 +53,7 @@ import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
 import { formatZoned } from "../triggers/cron.js";
 import { GUIDE_HEADING, studioGuide } from "./guide.js";
 import { MEMORY_FILES, cutChars, memoryDir, readMemoryFile } from "./memory.js";
+import { listSkills } from "./skills.js";
 
 /** Each memory file's limit in the context, in characters. */
 export const MAX_MEMORY_FILE_CHARS = 8_000;
@@ -64,7 +67,7 @@ export const MAX_MANIFEST_CHARS = 4_000;
  * wrappers), the four memory files, the manifest summary, the note reserve
  * and the headings (`kernel/test/brain-guide.test.ts` pins the sum).
  */
-export const MAX_CONTEXT_CHARS = 88_000;
+export const MAX_CONTEXT_CHARS = 94_000;
 
 /** Kept free for the truncation notes when the whole-context limit cuts the memory sections. */
 export const NOTE_RESERVE = 1_000;
@@ -245,11 +248,11 @@ function memorySections(dataDir: string, agent: string): Section[] {
   return [...CREW_MEMORY_FILES.map((f) => memorySection(dataDir, `${agent}/${f}`, (name) => name)), ...sharedSections(dataDir)];
 }
 
-/** The guide as a context section: kernel text, never wrapped. */
+/** The guide as a context section: kernel text, never wrapped. It lists the session agent's own skills only (`listSkills`, D52). */
 function guideSection(agent: string, input: ContextInput): Section {
   return {
     heading: GUIDE_HEADING,
-    body: studioGuide(agent, { ...(input.catalogue === undefined ? {} : { catalogue: input.catalogue }), ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }) }),
+    body: studioGuide(agent, { ...(input.catalogue === undefined ? {} : { catalogue: input.catalogue }), ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }), skills: listSkills(input.dataDir, agent) }),
     name: "the Studio guide",
   };
 }

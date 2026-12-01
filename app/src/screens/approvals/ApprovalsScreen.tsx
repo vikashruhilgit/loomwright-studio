@@ -20,6 +20,10 @@
 // - A memory proposal (`kernel_memory_propose`, wa-f) is drawn by `MemoryProposalCard`
 //   (the file, the entry, the evidence as untrusted text) and, like a merge, offers
 //   only Allow once and Deny.
+// - A skill proposal (`kernel_skill_propose`, D52) is drawn by `SkillProposalCard`
+//   (new or replace, read live, with a line diff against the file saved now; the
+//   body and evidence as untrusted text) and, like a memory proposal, offers only
+//   Allow once and Deny.
 // - A held charter create or update whose display has the kernel's plain block
 //   (the granted kernel tools by job) is drawn by `CharterDisplay`: that block
 //   first, the raw lines beneath in "Kernel tool names, as enforced". Any
@@ -80,6 +84,7 @@ import type { EnableMode, HeldEnableMode, PlaybooksRead } from "./EnableModeChoi
 import { nextOwnerGrant, trackerLine } from "./charterBlocks";
 import { MergeApprovalCard } from "./MergeApprovalCard";
 import { MEMORY_ALWAYS_REFUSED, MemoryProposalCard, isMemoryProposal, memoryProposalOf } from "./MemoryProposalCard";
+import { SKILL_ALWAYS_REFUSED, SkillProposalCard, isSkillProposal, skillProposalOf } from "./SkillProposalCard";
 import { payloadText, printable } from "./printable";
 import { IN_CHAT, MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, approvalSubject, charterDisplayParts, isCharterApproval, isMergeApproval, mergeApprovalOf } from "./subject";
 import "./approvals.css";
@@ -392,6 +397,11 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
         setNotice(approval.id, { tone: "attention", text: MEMORY_ALWAYS_REFUSED });
         return;
       }
+      // A skill is asked every time too (D52: an always-held tool).
+      if (decision === "always" && isSkillProposal(approval)) {
+        setNotice(approval.id, { tone: "attention", text: SKILL_ALWAYS_REFUSED });
+        return;
+      }
       if (decision === "always") {
         // The one refusal the app can tell before asking: nothing is sent.
         const refused = alwaysRefusalFor(approval);
@@ -514,7 +524,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
         keywords: ["approve", "always", "grant"],
         enabled: () => {
           const { selected: current, canDecide: can } = latest.current;
-          return can && current !== undefined && alwaysRefusalFor(current) === undefined && !isMergeApproval(current) && !isMemoryProposal(current);
+          return can && current !== undefined && alwaysRefusalFor(current) === undefined && !isMergeApproval(current) && !isMemoryProposal(current) && !isSkillProposal(current);
         },
         run: run("always"),
       },
@@ -868,8 +878,9 @@ function ApprovalDetail({
   const link = approvalLink(a, playbooks);
   const merge = mergeApprovalOf(a);
   const memory = memoryProposalOf(a);
-  // A merge or a memory proposal is asked every time: no Always button (wa-f adds the memory proposal).
-  const noAlways = isMergeApproval(a) || isMemoryProposal(a);
+  const skill = skillProposalOf(a);
+  // A merge or a memory proposal is asked every time: no Always button (wa-f adds the memory proposal, D52 the skill).
+  const noAlways = isMergeApproval(a) || isMemoryProposal(a) || isSkillProposal(a);
   // A held charter's display in plain words first; `undefined` (any other display, or one with no plain block) keeps the `<pre>`.
   const charter = a.display !== undefined && isCharterApproval(a) ? charterDisplayParts(a.display) : undefined;
   // A merge approval has no Always button, so no reason for one being off.
@@ -946,6 +957,7 @@ function ApprovalDetail({
 
       {merge === undefined ? null : <MergeApprovalCard merge={merge} />}
       {memory === undefined ? null : <MemoryProposalCard proposal={memory} />}
+      {skill === undefined ? null : <SkillProposalCard key={a.id} api={api} proposal={skill} live={pending} />}
 
       {a.display === undefined ? null : charter !== undefined ? (
         // Keyed by approval, so the details' open state never carries over to another approval. A pending one carries
