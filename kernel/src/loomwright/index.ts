@@ -27,6 +27,7 @@ export {
   defaultInstalledPluginsPath,
   loomwrightAdapterStatus,
   resolveLoomwrightInstall,
+  userSettingsPathFor,
 } from "./active-install.js";
 export type {
   LoomwrightAdapterStatus,

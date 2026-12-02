@@ -2620,6 +2620,7 @@ describe("Loomwright install, contract and host mode (D32)", () => {
       no_host_switch: "loomwright_no_host_switch",
       installed_plugins_missing: "loomwright_not_found",
       installed_plugins_unreadable: "loomwright_not_found",
+      plugin_settings_unreadable: "loomwright_not_found",
       not_installed: "loomwright_not_found",
       ambiguous_install: "loomwright_not_found",
       install_path_invalid: "loomwright_not_found",
