@@ -1,0 +1,868 @@
+// The Loomwright cockpit's actions (lc-2, D53, AC6-AC10): what the owner, Wright or a signal may start in a saved
+// workspace, in the mode the owner chose for it.
+//
+// What is an action (AC6). Every command the resolved contract lists and every guarded action it declares
+// (`resolveCockpitContract`, `./cockpit-contract.ts`) is one; Studio adds none (`cockpitActionsOf`). An action the
+// contract no longer lists is inert: a start answers `action_unknown` and nothing runs, and its stored mode row is
+// kept (nothing here deletes a mode row; only removing the workspace does, `deleteLoomwrightCockpitRows`).
+//
+// Who sets a mode (AC7). Only the owner, through `setCockpitMode`, which the owner console route calls
+// (`set_by = 'owner'`). This module contributes no tool and no `studio` subcommand, and it is the one kernel module
+// that writes `loomwright_action_modes` (tested).
+//
+// How a start runs (AC8). The effective mode is the owner's stored mode (no row: `manual`), except that an action
+// marked `manual_only` or `never_from_host`, or one that is the fix of a setup module whose input is secret, is
+// always `manual`:
+// - `manual`: nothing runs and no row is written; the answer is one plain-words step (never a kernel id or a CLI
+//   line) and the names of any non-secret inputs it needs.
+// - `ask`: one approval card holds the run (`requestApproval` with no session, agent `wright`), naming the project,
+//   the action, its args, its effect class and what it changes; the run row waits `awaiting_approval`.
+//   `settleCockpitApproval` starts it only on the owner's `once`; any other decision ends it `denied`.
+// - `auto`: it starts now, with no card.
+// A `signal` start takes its args from the signal's own `resolve` and is deduped on the signal id and the report
+// fingerprint: a run (of any status) already recorded for that pair answers that run and starts nothing, so a run
+// starts only on a changed report state.
+//
+// What runs (AC9). A command is a kernel-launched session `/loomwright:<command> <args>`, agent `wright`, cwd the
+// workspace, under the frozen policy for its effect class (`cockpitCommandPolicy`, `./action-policy.ts`), with
+// Wright's own model and permission mode (the owner's settings, read at each start through `deps.wrightSettings`).
+// The session manager's admission (budget, cap), Stop / Kill, the rail and the approval gate all apply to it, and its
+// tokens count against Wright. A guarded action runs its script by exact install path from the kernel:
+// `janitor-act` through `actJanitor` as-is (`./attempt-leftovers.ts`, which confirms each acted row by a fresh
+// `--json` read), after a fresh read refuses any picked row janitor would `force-unlock`; any other guarded action
+// through `deps.guardedRunner`, each row then confirmed by a fresh report read (`deps.reportRowIds`; none given: the
+// rows are `unconfirmed`, never `done`).
+//
+// Fixed exceptions, in every mode that runs (AC10): an arg that would merge (`--merge-parked`, `--auto-merge`,
+// `auto-merge`, `--trust-unprotected`, `gate-eval`) is refused `merge_refused` (a cockpit start never reaches a
+// merge; Loomwright's own gate stays the kernel's merge check's), `--force-unlock` / `force-unlock` is refused
+// `force_unlock_refused`, an arg naming a path in the kernel's data dir is refused `protected_kernel_path`, and an
+// `exclusive` command is refused `run_live` while the workspace's Loomwright run state reads live or a cockpit run of
+// an exclusive command there has not ended, `run_state_unreadable` while it cannot be read (single drain, invariant
+// 4). Nothing runs while the kill switch is engaged (`kill_switch`). Inside a session the rail still denies a direct
+// `gh pr merge` (`merge_blocked`) under every cockpit policy. A refused start is recorded as a `refused` row.
+//
+// Every run is a `loomwright_action_runs` row with a status from `LOOMWRIGHT_ACTION_RUN_STATUSES`; its `args` column
+// is the JSON envelope `{source: "cockpit", kind, args, input, signal?}` (so the row is marked `source: cockpit`), and
+// a command's session gets one `loomwright_action_started` event (`source: "cockpit"`) when it starts and one
+// `loomwright_action_ended` when it ends. `deps.onRunEnd` is told each run that ends (readiness re-runs after a fix).
+// A kernel that stopped mid-run leaves a `running` row: `reconcileCockpitRuns` closes it from its session's row, or
+// as `failed` when no session was recorded and this process is not running it (invariant 2: at most the step is lost).
+//
+// Untrusted input is data (invariant 3): args and inputs are checked against a closed character set, never run as a
+// shell line (a guarded script gets them as argv words, a command as words of a kernel-built prompt), and a report's
+// text reaches an outcome only clipped to one line.
+//
+// Mechanism only (invariant 1): every mode is the owner's; this module ships none. It imports no Agent SDK and no
+// session manager (the start function is injected, `deps.sessions`), so the CLI-safe console part may import it.
+import { lstatSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, isAbsolute, join, resolve } from "node:path";
+import { requestApproval, getApproval } from "../approvals/store.js";
+import { readActiveRunState } from "../automate/retired-runs.js";
+import { summarizeRuns } from "../automate/run-state.js";
+import type { RunStateRead } from "../automate/run-state.js";
+import { isKillSwitchEngaged } from "../api/kill-switch.js";
+import { appendEvent, errorMessage } from "../loop/internal.js";
+import type { EventSessions } from "../loop/types.js";
+import { isInsidePath, isInsideResolved } from "../protected-paths.js";
+import { isTerminalStatus } from "../sessions/types.js";
+import type { AllowedPermissionMode, SessionHandle, SessionStatus } from "../sessions/types.js";
+import { readLoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
+import type { LoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
+import type { Store } from "../store/store.js";
+import { cockpitCommandPolicy } from "./action-policy.js";
+import { actJanitor, readJanitor, runJanitorScript } from "./attempt-leftovers.js";
+import type { JanitorRunner } from "./attempt-leftovers.js";
+import type { CockpitEffect, CockpitSource, ResolvedCockpitContract } from "./cockpit-contract.js";
+
+// ---- Closed sets ------------------------------------------------------------------------------------------------
+
+/**
+ * `loomwright_action_runs.status`, closed in code (migration 27 leaves it free TEXT):
+ * - `awaiting_approval`: an Ask card holds it;
+ * - `running`: its session or script runs;
+ * - `done` / `failed`: it ended (a command's session `completed` / any other end; a guarded action's rows);
+ * - `denied`: the owner decided its card other than `once`;
+ * - `refused`: a fixed exception, the kill switch or single drain refused it before anything ran;
+ * - `inert`: its card was approved after the contract dropped the action, so nothing ran.
+ */
+export const LOOMWRIGHT_ACTION_RUN_STATUSES = Object.freeze(["awaiting_approval", "running", "done", "failed", "denied", "refused", "inert"] as const);
+export type LoomwrightActionRunStatus = (typeof LOOMWRIGHT_ACTION_RUN_STATUSES)[number];
+
+/** Who starts an action (`loomwright_action_runs.started_by`, closed in SQL). */
+export const LOOMWRIGHT_ACTION_STARTERS = Object.freeze(["owner", "wright", "signal"] as const);
+export type LoomwrightActionStarter = (typeof LOOMWRIGHT_ACTION_STARTERS)[number];
+
+/** The modes, as migration 27 closes them. */
+export const LOOMWRIGHT_ACTION_MODES: readonly LoomwrightActionMode[] = Object.freeze(["manual", "ask", "auto"]);
+
+/** Why an action is always `manual`, whatever its stored mode. */
+export type ForcedManualReason = "manual_only" | "never_from_host" | "secret_input";
+
+/** The marker on every cockpit run's row envelope and session events. */
+export const COCKPIT_RUN_SOURCE = "cockpit";
+
+/** The agent every cockpit run is attributed to. */
+export const COCKPIT_RUN_AGENT = "wright";
+
+/** The session events a command run writes. */
+export const LOOMWRIGHT_ACTION_EVENTS = Object.freeze(["loomwright_action_started", "loomwright_action_ended"] as const);
+
+/** The longest stored outcome (one line). */
+export const LOOMWRIGHT_ACTION_OUTCOME_MAX = 300;
+
+/** At most this many command args, guarded row ids or named inputs in one start. */
+export const MAX_ACTION_ARGS = 32;
+
+/** One arg, row id or input value: printable, no whitespace or shell character, never an option-looking `-` first for an id or input. */
+const SAFE_WORD = /^[A-Za-z0-9._:/@=+,%-]{1,200}$/;
+
+/** Args that would reach a merge (Loomwright's driver and gate options, `automate-helpers.sh`'s merging subcommand). */
+const MERGE_WORDS: ReadonlySet<string> = new Set(["--merge-parked", "--auto-merge", "auto-merge", "--trust-unprotected", "gate-eval"]);
+
+/** Args that would break the run lock. */
+const FORCE_UNLOCK_WORDS: ReadonlySet<string> = new Set(["--force-unlock", "force-unlock"]);
+
+/** The guarded action `actJanitor` runs as-is (Design decision 1). */
+const JANITOR_ACT = Object.freeze({ name: "janitor-act", script: "scripts/janitor-report.sh" });
+
+/** The janitor row action the cockpit never acts on. */
+const FORCE_UNLOCK_ROW = "force-unlock";
+
+// ---- The action list (AC6) --------------------------------------------------------------------------------------
+
+/** One cockpit action, derived from the resolved contract. */
+export interface CockpitActionDef {
+  readonly name: string;
+  readonly kind: "command" | "action";
+  /** As declared; `null` when nothing says (it then runs as `outward`, the strongest). */
+  readonly effect: CockpitEffect | null;
+  readonly exclusive: boolean;
+  readonly interactive: boolean;
+  readonly manual_only: boolean;
+  readonly never_from_host: boolean;
+  /** It is the `fix` of a setup module whose input is secret: only the owner can enter it. */
+  readonly secret_input: boolean;
+  /** The named inputs the owner fills (a guarded action's `needs_input`; a command takes none). */
+  readonly needs_input: readonly string[];
+  readonly source: CockpitSource | null;
+  /** A guarded action's install-relative script, args template and report; `null` for a command. */
+  readonly script: string | null;
+  readonly args_template: readonly string[];
+  readonly report: string | null;
+  readonly refuses: string | null;
+}
+
+/**
+ * Every cockpit action of `contract`, in contract order: each command, then each guarded action. Studio adds none.
+ * A guarded action whose name repeats a command's is left out (the command keeps the name; a start addresses one
+ * action by name). Pure.
+ */
+export function cockpitActionsOf(contract: ResolvedCockpitContract): CockpitActionDef[] {
+  const secretFixes = new Set((contract.setup?.modules ?? []).filter((m) => m.input_is_secret && m.fix !== null).map((m) => m.fix as string));
+  const out: CockpitActionDef[] = contract.commands.map((c) => ({
+    name: c.name,
+    kind: "command",
+    effect: c.effect,
+    exclusive: c.exclusive === true,
+    interactive: c.interactive === true,
+    manual_only: false,
+    never_from_host: false,
+    secret_input: secretFixes.has(c.name),
+    needs_input: [],
+    source: c.source,
+    script: null,
+    args_template: [],
+    report: null,
+    refuses: null,
+  }));
+  const names = new Set(out.map((a) => a.name));
+  for (const a of contract.actions) {
+    if (names.has(a.name)) continue;
+    names.add(a.name);
+    out.push({
+      name: a.name,
+      kind: "action",
+      effect: a.effect,
+      exclusive: false,
+      interactive: false,
+      manual_only: a.manual_only,
+      never_from_host: a.never_from_host,
+      secret_input: secretFixes.has(a.name),
+      needs_input: [...a.needs_input],
+      source: a.source,
+      script: a.script,
+      args_template: [...a.args],
+      report: a.report,
+      refuses: a.refuses,
+    });
+  }
+  return out;
+}
+
+/** Why `action` is always `manual`, or `null` when its stored mode applies. Pure. */
+export function forcedManualReason(action: CockpitActionDef): ForcedManualReason | null {
+  if (action.manual_only) return "manual_only";
+  if (action.never_from_host) return "never_from_host";
+  if (action.secret_input) return "secret_input";
+  return null;
+}
+
+// ---- Modes (AC6, AC7) -------------------------------------------------------------------------------------------
+
+/** One action's mode for a workspace: the stored mode (`stored` false: no row, so `manual`), and what applies. */
+export interface CockpitModeRow {
+  readonly action: string;
+  readonly mode: LoomwrightActionMode;
+  readonly stored: boolean;
+  readonly set_at: string | null;
+  /** Set when the action is always `manual` whatever `mode` says. */
+  readonly forced_manual: ForcedManualReason | null;
+}
+
+/** Every cockpit action's mode for `workspaceId`, in `cockpitActionsOf` order. A dropped action's stored row is kept, not listed. */
+export function cockpitModesOf(store: Store, contract: ResolvedCockpitContract, workspaceId: number): CockpitModeRow[] {
+  const stored = new Map(
+    store
+      .prepare<[number], { action: string; mode: LoomwrightActionMode; set_at: string }>("SELECT action, mode, set_at FROM loomwright_action_modes WHERE workspace_id = ?")
+      .all(workspaceId)
+      .map((r) => [r.action, r] as const),
+  );
+  return cockpitActionsOf(contract).map((a) => {
+    const row = stored.get(a.name);
+    return { action: a.name, mode: row?.mode ?? readLoomwrightActionMode(store, workspaceId, a.name), stored: row !== undefined, set_at: row?.set_at ?? null, forced_manual: forcedManualReason(a) };
+  });
+}
+
+/** A refusal with a code and one sentence. */
+export interface CockpitRefusal {
+  readonly ok: false;
+  readonly error: string;
+  readonly message: string;
+}
+
+const refusal = (error: string, message: string): CockpitRefusal => ({ ok: false, error, message });
+
+/**
+ * The owner sets one action's mode (`PUT /loomwright/workspaces/:id/modes`, the only caller; `set_by = 'owner'`).
+ * `body` is `{action, mode}`: an action `contract` does not list is `action_unknown`, anything else malformed
+ * `invalid_input`; nothing is written then. Answers every action's mode after the write.
+ */
+export function setCockpitMode(
+  store: Store,
+  contract: ResolvedCockpitContract,
+  workspaceId: number,
+  body: unknown,
+  now: Date,
+): { readonly ok: true; readonly modes: CockpitModeRow[] } | CockpitRefusal {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return refusal("invalid_input", "the body must be {action, mode}");
+  const { action, mode } = body as { action?: unknown; mode?: unknown };
+  if (typeof action !== "string" || action === "") return refusal("invalid_input", "action must be a non-empty string");
+  if (typeof mode !== "string" || !(LOOMWRIGHT_ACTION_MODES as readonly string[]).includes(mode)) return refusal("invalid_input", "mode must be manual, ask or auto");
+  if (!cockpitActionsOf(contract).some((a) => a.name === action)) return refusal("action_unknown", "the installed Loomwright does not list this action");
+  store
+    .prepare(
+      `INSERT INTO loomwright_action_modes (workspace_id, action, mode, set_at, set_by) VALUES (?, ?, ?, ?, 'owner')
+       ON CONFLICT (workspace_id, action) DO UPDATE SET mode = excluded.mode, set_at = excluded.set_at, set_by = 'owner'`,
+    )
+    .run(workspaceId, action, mode, now.toISOString());
+  return { ok: true, modes: cockpitModesOf(store, contract, workspaceId) };
+}
+
+// ---- Runs -------------------------------------------------------------------------------------------------------
+
+/** One `loomwright_action_runs` row. */
+export interface LoomwrightActionRunRow {
+  readonly id: number;
+  readonly workspace_id: number;
+  readonly action: string;
+  /** The JSON envelope `{source: "cockpit", kind, args, input, signal?}`. */
+  readonly args: string | null;
+  readonly started_by: LoomwrightActionStarter;
+  readonly mode_at_start: LoomwrightActionMode;
+  readonly approval_id: number | null;
+  readonly session_id: number | null;
+  readonly status: LoomwrightActionRunStatus;
+  readonly outcome: string | null;
+  readonly started_at: string;
+  readonly finished_at: string | null;
+}
+
+const RUN_COLUMNS = "id, workspace_id, action, args, started_by, mode_at_start, approval_id, session_id, status, outcome, started_at, finished_at";
+
+/** Action run `id`, or `undefined`. */
+export function getCockpitRun(store: Store, id: number): LoomwrightActionRunRow | undefined {
+  return store.prepare<[number], LoomwrightActionRunRow>(`SELECT ${RUN_COLUMNS} FROM loomwright_action_runs WHERE id = ?`).get(id);
+}
+
+/** What a run's row records about how it started. */
+interface RunEnvelope {
+  readonly source: typeof COCKPIT_RUN_SOURCE;
+  readonly kind: CockpitActionDef["kind"];
+  readonly args: readonly string[];
+  readonly input: Readonly<Record<string, string>>;
+  readonly signal?: { readonly id: string; readonly fingerprint: string };
+}
+
+function envelopeOf(json: string | null): RunEnvelope | undefined {
+  if (json === null) return undefined;
+  try {
+    const v = JSON.parse(json) as Partial<RunEnvelope> | null;
+    if (v === null || typeof v !== "object" || v.source !== COCKPIT_RUN_SOURCE || !Array.isArray(v.args) || typeof v.input !== "object" || v.input === null) return undefined;
+    return v as RunEnvelope;
+  } catch {
+    return undefined;
+  }
+}
+
+/** One line, no control characters, at most `LOOMWRIGHT_ACTION_OUTCOME_MAX` characters. */
+function line(text: string): string {
+  const one = text.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim();
+  return one.length > LOOMWRIGHT_ACTION_OUTCOME_MAX ? `${one.slice(0, LOOMWRIGHT_ACTION_OUTCOME_MAX - 1)}…` : one;
+}
+
+function insertRun(store: Store, r: { workspaceId: number; action: string; envelope: RunEnvelope; startedBy: LoomwrightActionStarter; mode: LoomwrightActionMode; status: LoomwrightActionRunStatus; outcome?: string; approvalId?: number; at: string; finished?: boolean }): number {
+  return Number(
+    store
+      .prepare(
+        "INSERT INTO loomwright_action_runs (workspace_id, action, args, started_by, mode_at_start, approval_id, session_id, status, outcome, started_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)",
+      )
+      .run(r.workspaceId, r.action, JSON.stringify(r.envelope), r.startedBy, r.mode, r.approvalId ?? null, r.status, r.outcome === undefined ? null : line(r.outcome), r.at, r.finished === true ? r.at : null).lastInsertRowid,
+  );
+}
+
+// ---- Deps -------------------------------------------------------------------------------------------------------
+
+/** A saved workspace and the cockpit its install resolves to. */
+export interface CockpitTarget {
+  readonly workspace: { readonly id: number; readonly path: string };
+  /** The Loomwright install the cockpit was resolved from (absolute). */
+  readonly installPath: string;
+  readonly contract: ResolvedCockpitContract;
+}
+
+/** A fresh read of a report's row ids (a guarded action's confirmation), or why it can't be read. */
+export type ReportRowsRead = { readonly ok: true; readonly ids: ReadonlySet<string> } | { readonly ok: false; readonly why: string };
+
+/** What the engine is given (Design decision 2): the kernel composes it once from its session manager and settings. */
+export interface CockpitActionDeps {
+  readonly store: Store;
+  readonly now: () => Date;
+  /** The workspace and its resolved cockpit, or why there is none (`workspace_unknown`, an install that does not resolve). */
+  readonly targetOf: (workspaceId: number) => CockpitTarget | { readonly error: string; readonly message: string };
+  /** The session manager's start and read (type only: never imported here). */
+  readonly sessions: Pick<EventSessions, "startSession" | "getSession">;
+  /** Wright's model and permission mode, read at each command start (the owner's settings); `undefined` starts nothing. */
+  readonly wrightSettings: () => { readonly model: string; readonly permissionMode: AllowedPermissionMode } | undefined;
+  /** Loomwright's run state in a checkout. Default: `readActiveRunState` (retired runs left out). */
+  readonly readRunState?: (checkout: string) => RunStateRead;
+  /** Whether the kill switch is engaged. Default: `isKillSwitchEngaged(store)`. */
+  readonly killSwitchEngaged?: () => boolean;
+  /** Runs janitor for `janitor-act` (`actJanitor`'s runner). Default: `runJanitorScript`. */
+  readonly janitorRunner?: JanitorRunner;
+  /** Runs any other guarded action's script by exact path. Default: `runJanitorScript` (`bash <script> <args>`). */
+  readonly guardedRunner?: JanitorRunner;
+  /** A fresh read of `report`'s row ids in the workspace, for a guarded action's confirmation. Absent: rows are `unconfirmed`. */
+  readonly reportRowIds?: (target: CockpitTarget, report: string) => Promise<ReportRowsRead>;
+  /** Told each run that ends (`done`, `failed`, `denied`, `inert`); a throw is ignored. */
+  readonly onRunEnd?: (run: LoomwrightActionRunRow) => void;
+}
+
+/** The runs this process is running (a guarded script, or a command whose session is not recorded yet), per store. */
+const inFlight = new WeakMap<Store, Set<number>>();
+
+function flights(store: Store): Set<number> {
+  let set = inFlight.get(store);
+  if (set === undefined) {
+    set = new Set();
+    inFlight.set(store, set);
+  }
+  return set;
+}
+
+// ---- Start (AC8) ------------------------------------------------------------------------------------------------
+
+/** One start: who, which action, and its args (a command's words) and named inputs (a guarded action's fields, `ids`). */
+export interface CockpitStartRequest {
+  readonly workspaceId: number;
+  readonly action: string;
+  readonly startedBy: LoomwrightActionStarter;
+  /** A command's args; ignored for a `signal` start (the signal's own `resolve.args` are used). */
+  readonly args?: readonly string[];
+  /** Named inputs by field: `ids` (comma or space separated row ids) and each `needs_input` field. Never a secret. */
+  readonly input?: Readonly<Record<string, string>>;
+  /** For a `signal` start: the signal and the fingerprint of the report state it fired on. */
+  readonly signal?: { readonly id: string; readonly fingerprint: string };
+}
+
+/** What a start did. `done` settles when the run it started ends (immediately for a card, a refusal or a dedupe). */
+export type CockpitStartResult =
+  | { readonly ok: true; readonly mode: "manual"; readonly run: null; readonly step: string; readonly inputs: readonly string[]; readonly forced_manual: ForcedManualReason | null }
+  | {
+      readonly ok: true;
+      readonly mode: "ask" | "auto";
+      readonly run: LoomwrightActionRunRow;
+      readonly step: null;
+      /** True when a signal start found a run for the same signal and report state: nothing new started. */
+      readonly deduped: boolean;
+      readonly done: Promise<LoomwrightActionRunRow>;
+    }
+  | (CockpitRefusal & { readonly run?: LoomwrightActionRunRow });
+
+const projectOf = (path: string): string => basename(path) || path;
+
+/** The plain-words step for a manual action. */
+function manualStep(action: CockpitActionDef, project: string, forced: ForcedManualReason | null): string {
+  const what = action.kind === "command" ? `Loomwright's ${action.name} command` : `Loomwright's ${action.name} action`;
+  const why =
+    forced === "manual_only"
+      ? "Loomwright marks it as one only you run"
+      : forced === "never_from_host"
+        ? "Loomwright says it must never run from Studio"
+        : forced === "secret_input"
+          ? "it needs a secret only you can enter"
+          : "its mode is manual";
+  const how = forced === null ? " To have Studio run it, set its mode to Ask or Auto." : "";
+  return `Studio does not run ${what} in ${project} because ${why}. Run it yourself in that project when you are ready.${how}`;
+}
+
+/** The row ids in an `ids` input (comma or whitespace separated). */
+function idsOf(raw: string | undefined): string[] {
+  return raw === undefined ? [] : raw.split(/[\s,]+/).filter((s) => s !== "");
+}
+
+/** The words a start runs with, or why its input is invalid. */
+function wordsOf(action: CockpitActionDef, req: CockpitStartRequest, signalArgs: readonly string[] | undefined): { args: string[]; input: Record<string, string>; ids: string[] } | string {
+  const input: Record<string, string> = Object.create(null) as Record<string, string>;
+  const given = req.input ?? {};
+  if (typeof given !== "object" || given === null || Array.isArray(given)) return "input must be an object of strings";
+  const keys = Object.keys(given);
+  if (keys.length > MAX_ACTION_ARGS) return `at most ${MAX_ACTION_ARGS} inputs`;
+  for (const k of keys) {
+    const v = (given as Record<string, unknown>)[k];
+    if (k !== "ids" && !action.needs_input.includes(k)) return `this action takes no input ${JSON.stringify(k.slice(0, 40))}`;
+    if (typeof v !== "string") return `input ${k} must be a string`;
+    input[k] = v;
+  }
+  if (action.kind === "command") {
+    const given = signalArgs ?? req.args ?? [];
+    // A route body's `args` is untrusted: a string would spread into characters.
+    if (!Array.isArray(given)) return "args must be an array of words";
+    const args = [...(given as readonly unknown[])] as string[];
+    if (args.length > MAX_ACTION_ARGS) return `at most ${MAX_ACTION_ARGS} args`;
+    for (const a of args) if (typeof a !== "string" || !SAFE_WORD.test(a)) return "each arg must be one word of letters, digits and ._:/@=+,%-";
+    if (keys.length > 0) return "a command takes args, not inputs";
+    return { args, input, ids: [] };
+  }
+  const missing = action.needs_input.find((n) => input[n] === undefined);
+  if (missing !== undefined) return `input ${missing} is required`;
+  const ids = idsOf(input.ids);
+  if (ids.length > MAX_ACTION_ARGS) return `at most ${MAX_ACTION_ARGS} row ids`;
+  for (const id of [...ids, ...action.needs_input.map((n) => input[n] as string)]) {
+    if (!SAFE_WORD.test(id) || id.startsWith("-")) return "each row id and input must be one word of letters, digits and ._:/@=+,%- not starting with -";
+  }
+  if (action.args_template.includes("<ids>") && ids.length === 0) return "pick at least one row (input ids)";
+  // Expand the template: `<ids>` is the picked ids, `<name>` the input of that name; any other word as written.
+  const args = action.args_template.flatMap((w) => {
+    if (w === "<ids>") return ids;
+    const m = /^<([^<>]+)>$/.exec(w);
+    return m !== null && Object.hasOwn(input, m[1] as string) ? [input[m[1] as string] as string] : [w];
+  });
+  return { args, input, ids };
+}
+
+/** Why `args` hit a fixed exception, or `undefined`. `cwd` resolves a relative path word. Reads the file system (symlinks). */
+function fixedException(store: Store, args: readonly string[], cwd: string): { error: string; message: string } | undefined {
+  for (const word of args) {
+    const parts = [word, ...word.split("=")];
+    if (parts.some((p) => MERGE_WORDS.has(p))) return { error: "merge_refused", message: "a cockpit action never merges; Loomwright's own merge gate runs only through the kernel's merge check" };
+    if (parts.some((p) => FORCE_UNLOCK_WORDS.has(p))) return { error: "force_unlock_refused", message: "a cockpit action never breaks the run lock" };
+  }
+  const dataDir = store.dataDir;
+  for (const word of args) {
+    for (const p of [word, ...word.split("=").slice(1)]) {
+      if (!(p.includes("/") || p.startsWith("~"))) continue;
+      const path = p.startsWith("~") ? join(homedir(), p.slice(1)) : isAbsolute(p) ? p : resolve(cwd, p);
+      if (isInsidePath(path, dataDir)) return { error: "protected_kernel_path", message: "a cockpit action never names a file in the kernel's data folder" };
+    }
+  }
+  return undefined;
+}
+
+/** Why an exclusive action may not start now (single drain), or `undefined`. Pass `selfRun` to ignore that run's own row. */
+function singleDrainRefusal(deps: CockpitActionDeps, target: CockpitTarget, selfRun?: number): { error: string; message: string } | undefined {
+  const read = (deps.readRunState ?? ((checkout: string) => readActiveRunState(deps.store, checkout)))(target.workspace.path);
+  if (!read.ok) return { error: "run_state_unreadable", message: `Loomwright's run state in this workspace can't be read (${line(read.reason)}), so an exclusive action does not start` };
+  if (summarizeRuns(read).state === "live") return { error: "run_live", message: "a Loomwright run is live in this workspace; an exclusive action waits until it ends" };
+  const exclusive = cockpitActionsOf(target.contract).filter((a) => a.exclusive).map((a) => a.name);
+  const running = deps.store
+    .prepare<[number, number, string], number>(
+      "SELECT id FROM loomwright_action_runs WHERE workspace_id = ? AND status = 'running' AND id <> ? AND action IN (SELECT value FROM json_each(?)) LIMIT 1",
+    )
+    .pluck()
+    .get(target.workspace.id, selfRun ?? 0, JSON.stringify(exclusive));
+  if (running !== undefined) return { error: "run_live", message: `a cockpit run of an exclusive action is still running in this workspace (run ${running})` };
+  return undefined;
+}
+
+/** The kill switch, the fixed exceptions and (for an exclusive action) single drain, in that order. */
+function runRefusal(deps: CockpitActionDeps, target: CockpitTarget, action: CockpitActionDef, args: readonly string[], selfRun?: number): { error: string; message: string } | undefined {
+  if ((deps.killSwitchEngaged ?? (() => isKillSwitchEngaged(deps.store)))()) return { error: "kill_switch", message: "the kill switch is engaged; nothing starts until the owner releases it" };
+  const fixed = fixedException(deps.store, args, target.workspace.path);
+  if (fixed !== undefined) return fixed;
+  if (action.exclusive) return singleDrainRefusal(deps, target, selfRun);
+  return undefined;
+}
+
+/** What running `action` changes, in one sentence for the card. */
+function changesOf(action: CockpitActionDef, project: string): string {
+  const effect = action.effect ?? "outward";
+  const base =
+    effect === "read"
+      ? `It only reads ${project}; it changes nothing.`
+      : effect === "local-write"
+        ? `It may change files in ${project} on this Mac; it pushes nothing.`
+        : `It may push branches and open or update pull requests for ${project} on GitHub; it never merges.`;
+  return action.refuses === null ? base : `${base} Loomwright says it ${action.refuses}.`;
+}
+
+/** The card's text: project, action, args, effect class and what it changes. */
+function cardDisplay(action: CockpitActionDef, project: string, args: readonly string[], ids: readonly string[]): string {
+  return [
+    `Project: ${project}`,
+    `Action: ${action.kind === "command" ? `Loomwright command ${action.name}` : `Loomwright action ${action.name}`}`,
+    `Args: ${args.length === 0 ? "none" : args.join(" ")}`,
+    ...(ids.length === 0 ? [] : [`Rows: ${ids.join(", ")}`]),
+    `Effect: ${action.effect ?? "outward (not declared, so the strongest)"}`,
+    `What it changes: ${changesOf(action, project)}`,
+  ].join("\n");
+}
+
+const settled = (row: LoomwrightActionRunRow): Promise<LoomwrightActionRunRow> => Promise.resolve(row);
+
+/**
+ * Start `req.action` in its workspace, in its mode (AC8). Never throws for a refusal: it answers `{ok: false}`
+ * (`workspace_unknown` and the like from `targetOf`, `action_unknown`, `invalid_input`, and, with a `refused` row,
+ * `kill_switch`, `merge_refused`, `force_unlock_refused`, `protected_kernel_path`, `run_live`, `run_state_unreadable`).
+ */
+export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitStartRequest): Promise<CockpitStartResult> {
+  if (!(LOOMWRIGHT_ACTION_STARTERS as readonly string[]).includes(req.startedBy)) return refusal("invalid_input", "startedBy must be owner, wright or signal");
+  const target = deps.targetOf(req.workspaceId);
+  if ("error" in target) return refusal(target.error, target.message);
+  // Resolved against the contract, never against stored mode rows: a dropped action is inert whatever is stored.
+  const action = cockpitActionsOf(target.contract).find((a) => a.name === req.action);
+  if (action === undefined) return refusal("action_unknown", "the installed Loomwright does not list this action, so it does nothing");
+
+  let signalArgs: readonly string[] | undefined;
+  if (req.startedBy === "signal") {
+    const sig = req.signal;
+    if (sig === undefined || typeof sig.id !== "string" || typeof sig.fingerprint !== "string" || sig.fingerprint === "" || sig.fingerprint.length > 200) {
+      return refusal("invalid_input", "a signal start names its signal and the report fingerprint");
+    }
+    const declared = target.contract.signals.find((s) => s.id === sig.id);
+    const resolvesTo = declared === undefined ? undefined : "action" in declared.resolve ? declared.resolve.action : declared.resolve.command;
+    if (declared === undefined || resolvesTo !== action.name) return refusal("invalid_input", "the contract has no such signal for this action");
+    signalArgs = action.kind === "command" ? declared.resolve.args : undefined;
+  } else if (req.signal !== undefined) {
+    return refusal("invalid_input", "only a signal start names a signal");
+  }
+
+  const words = wordsOf(action, req, signalArgs);
+  if (typeof words === "string") return refusal("invalid_input", words);
+
+  const project = projectOf(target.workspace.path);
+  const forced = forcedManualReason(action);
+  const mode: LoomwrightActionMode = forced !== null ? "manual" : readLoomwrightActionMode(deps.store, target.workspace.id, action.name);
+  if (mode === "manual") {
+    return { ok: true, mode, run: null, step: manualStep(action, project, forced), inputs: forced === "secret_input" ? [] : [...action.needs_input], forced_manual: forced };
+  }
+
+  const envelope: RunEnvelope = {
+    source: COCKPIT_RUN_SOURCE,
+    kind: action.kind,
+    args: words.args,
+    input: { ...words.input },
+    ...(req.startedBy === "signal" && req.signal !== undefined ? { signal: { id: req.signal.id, fingerprint: req.signal.fingerprint } } : {}),
+  };
+  const at = deps.now().toISOString();
+  const store = deps.store;
+
+  // Dedupe a signal on its id and the report fingerprint: any run already recorded for that pair is the answer.
+  if (envelope.signal !== undefined) {
+    const prior = store
+      .prepare<[number, string, string, string], number>(
+        `SELECT id FROM loomwright_action_runs WHERE workspace_id = ? AND action = ? AND started_by = 'signal'
+           AND json_extract(args, '$.signal.id') = ? AND json_extract(args, '$.signal.fingerprint') = ? ORDER BY id LIMIT 1`,
+      )
+      .pluck()
+      .get(target.workspace.id, action.name, envelope.signal.id, envelope.signal.fingerprint);
+    if (prior !== undefined) {
+      const row = getCockpitRun(store, prior) as LoomwrightActionRunRow;
+      return { ok: true, mode, run: row, step: null, deduped: true, done: settled(row) };
+    }
+  }
+
+  // Refusals and the card / the running row are decided and written in one transaction, so two starts of an
+  // exclusive action can't both pass single drain.
+  type Opened = { kind: "refused"; row: LoomwrightActionRunRow; error: string; message: string } | { kind: "card"; row: LoomwrightActionRunRow } | { kind: "run"; id: number };
+  const opened = store.transaction((): Opened => {
+    const refused = runRefusal(deps, target, action, words.args);
+    if (refused !== undefined) {
+      const id = insertRun(store, { workspaceId: target.workspace.id, action: action.name, envelope, startedBy: req.startedBy, mode, status: "refused", outcome: `${refused.error}: ${refused.message}`, at, finished: true });
+      return { kind: "refused", row: getCockpitRun(store, id) as LoomwrightActionRunRow, ...refused };
+    }
+    if (mode === "ask") {
+      const approval = requestApproval(
+        store,
+        {
+          agent: COCKPIT_RUN_AGENT,
+          sessionId: null,
+          action: line(`Loomwright ${action.name} in ${project}`).slice(0, 200),
+          payload: { source: COCKPIT_RUN_SOURCE, workspace_id: target.workspace.id, project, action: action.name, kind: action.kind, args: words.args, rows: words.ids, effect: action.effect ?? "outward", changes: changesOf(action, project) },
+          source: "tool",
+          display: cardDisplay(action, project, words.args, words.ids),
+        },
+        deps.now(),
+      );
+      const id = insertRun(store, { workspaceId: target.workspace.id, action: action.name, envelope, startedBy: req.startedBy, mode, status: "awaiting_approval", approvalId: approval.id, at });
+      return { kind: "card", row: getCockpitRun(store, id) as LoomwrightActionRunRow };
+    }
+    return { kind: "run", id: insertRun(store, { workspaceId: target.workspace.id, action: action.name, envelope, startedBy: req.startedBy, mode, status: "running", at }) };
+  });
+  if (opened.kind === "refused") return { ...refusal(opened.error, opened.message), run: opened.row };
+  if (opened.kind === "card") return { ok: true, mode: "ask", run: opened.row, step: null, deduped: false, done: settled(opened.row) };
+  const done = launch(deps, target, action, opened.id, envelope);
+  return { ok: true, mode: "auto", run: getCockpitRun(store, opened.id) as LoomwrightActionRunRow, step: null, deduped: false, done };
+}
+
+// ---- Ask: the owner's decision (AC8) ----------------------------------------------------------------------------
+
+/**
+ * Continue the Ask run `runId` once its card is decided: still `pending` → nothing (the run keeps waiting); approved
+ * `once` → the action is resolved again (dropped since: `inert`), the kill switch and fixed exceptions are checked
+ * again (`refused`), then it starts; any other decision → `denied`, nothing runs. Idempotent: only an
+ * `awaiting_approval` row moves, claimed in one transaction. Answers the row as it is after, or `undefined` for no such run.
+ */
+export async function settleCockpitApproval(deps: CockpitActionDeps, runId: number): Promise<{ row: LoomwrightActionRunRow; done: Promise<LoomwrightActionRunRow> } | undefined> {
+  const store = deps.store;
+  const row = getCockpitRun(store, runId);
+  if (row === undefined) return undefined;
+  if (row.status !== "awaiting_approval" || row.approval_id === null) return { row, done: settled(row) };
+  const approval = getApproval(store, row.approval_id);
+  if (approval !== undefined && approval.status === "pending") return { row, done: settled(row) };
+  const at = deps.now().toISOString();
+  const close = (status: LoomwrightActionRunStatus, outcome: string): { row: LoomwrightActionRunRow; done: Promise<LoomwrightActionRunRow> } => {
+    const changed = store
+      .prepare("UPDATE loomwright_action_runs SET status = ?, outcome = ?, finished_at = ? WHERE id = ? AND status = 'awaiting_approval'")
+      .run(status, line(outcome), at, runId).changes;
+    const after = getCockpitRun(store, runId) as LoomwrightActionRunRow;
+    if (changed === 1) notifyEnd(deps, after);
+    return { row: after, done: settled(after) };
+  };
+  // Only the owner's `once` starts the run; a deny, a missing card or any other decision ends it.
+  if (approval === undefined || approval.status !== "approved" || approval.decision !== "once") {
+    return close("denied", approval === undefined ? "its approval card is gone; nothing ran" : "the owner denied it; nothing ran");
+  }
+  const target = deps.targetOf(row.workspace_id);
+  if ("error" in target) return close("inert", `${target.error}: ${target.message}`);
+  const action = cockpitActionsOf(target.contract).find((a) => a.name === row.action);
+  const envelope = envelopeOf(row.args);
+  if (action === undefined || envelope === undefined || envelope.kind !== action.kind) return close("inert", "action_unknown: the installed Loomwright no longer lists this action; nothing ran");
+  const claimed = store.transaction((): { error: string; message: string } | "claimed" | "gone" => {
+    const refused = runRefusal(deps, target, action, envelope.args, runId);
+    if (refused !== undefined) return refused;
+    const changed = store.prepare("UPDATE loomwright_action_runs SET status = 'running' WHERE id = ? AND status = 'awaiting_approval'").run(runId).changes;
+    return changed === 1 ? "claimed" : "gone";
+  });
+  if (claimed === "gone") {
+    const now = getCockpitRun(store, runId) as LoomwrightActionRunRow;
+    return { row: now, done: settled(now) };
+  }
+  if (claimed !== "claimed") {
+    const changed = store
+      .prepare("UPDATE loomwright_action_runs SET status = 'refused', outcome = ?, finished_at = ? WHERE id = ? AND status = 'awaiting_approval'")
+      .run(line(`${claimed.error}: ${claimed.message}`), at, runId).changes;
+    const after = getCockpitRun(store, runId) as LoomwrightActionRunRow;
+    if (changed === 1) notifyEnd(deps, after);
+    return { row: after, done: settled(after) };
+  }
+  const done = launch(deps, target, action, runId, envelope);
+  return { row: getCockpitRun(store, runId) as LoomwrightActionRunRow, done };
+}
+
+/** `settleCockpitApproval` for every `awaiting_approval` run whose card is no longer pending (oldest first). */
+export async function settleCockpitApprovals(deps: CockpitActionDeps): Promise<LoomwrightActionRunRow[]> {
+  const ids = deps.store
+    .prepare<[], number>(
+      `SELECT r.id FROM loomwright_action_runs r LEFT JOIN approvals a ON a.id = r.approval_id
+        WHERE r.status = 'awaiting_approval' AND (a.id IS NULL OR a.status <> 'pending') ORDER BY r.id`,
+    )
+    .pluck()
+    .all();
+  const out: LoomwrightActionRunRow[] = [];
+  for (const id of ids) {
+    const s = await settleCockpitApproval(deps, id);
+    if (s !== undefined) out.push(s.row);
+  }
+  return out;
+}
+
+// ---- Running (AC9) ----------------------------------------------------------------------------------------------
+
+function notifyEnd(deps: CockpitActionDeps, row: LoomwrightActionRunRow): void {
+  try {
+    deps.onRunEnd?.(row);
+  } catch {
+    // A follow-up (readiness) never fails the run's record.
+  }
+}
+
+/** Close running run `id` with `status` and `outcome`; answers the row. Only a `running` row moves. */
+function finish(deps: CockpitActionDeps, id: number, status: "done" | "failed", outcome: string): LoomwrightActionRunRow {
+  const changed = deps.store
+    .prepare("UPDATE loomwright_action_runs SET status = ?, outcome = ?, finished_at = ? WHERE id = ? AND status = 'running'")
+    .run(status, line(outcome), deps.now().toISOString(), id).changes;
+  const row = getCockpitRun(deps.store, id) as LoomwrightActionRunRow;
+  if (changed === 1) notifyEnd(deps, row);
+  return row;
+}
+
+/** Run `running` row `id`: a command's session or a guarded action's script. Never rejects. */
+function launch(deps: CockpitActionDeps, target: CockpitTarget, action: CockpitActionDef, id: number, envelope: RunEnvelope): Promise<LoomwrightActionRunRow> {
+  const set = flights(deps.store);
+  set.add(id);
+  const run = action.kind === "command" ? runCommand(deps, target, action, id, envelope) : runGuarded(deps, target, action, id, envelope);
+  return run
+    .catch((err: unknown) => finish(deps, id, "failed", `kernel_error: ${errorMessage(err)}`))
+    .finally(() => set.delete(id));
+}
+
+/** The prompt a command run starts with: `/loomwright:<command> <args>`, kernel-built from checked words. */
+export function cockpitCommandPrompt(command: string, args: readonly string[]): string {
+  return [`/loomwright:${command}`, ...args].join(" ");
+}
+
+const SESSION_OUTCOME: Partial<Record<SessionStatus, string>> = { stopped: "the session was stopped", "failed:auth": "the session could not authenticate" };
+
+async function runCommand(deps: CockpitActionDeps, target: CockpitTarget, action: CockpitActionDef, id: number, envelope: RunEnvelope): Promise<LoomwrightActionRunRow> {
+  const settings = deps.wrightSettings();
+  if (settings === undefined) return finish(deps, id, "failed", "wright_settings_unreadable: Wright's model and permission mode can't be read, so no session started");
+  let handle: SessionHandle;
+  try {
+    handle = await deps.sessions.startSession({
+      agent: COCKPIT_RUN_AGENT,
+      prompt: cockpitCommandPrompt(action.name, envelope.args),
+      model: settings.model,
+      permissionMode: settings.permissionMode,
+      cwd: target.workspace.path,
+      policy: cockpitCommandPolicy(action.effect, action.name),
+    });
+  } catch (err) {
+    // An admission refusal (budget, cap), a Loomwright refusal (no install, unreadable scripts) or any other: no session.
+    const code = typeof (err as { code?: unknown }).code === "string" ? `${(err as { code: string }).code}: ` : "";
+    return finish(deps, id, "failed", `session_not_started: ${code}${errorMessage(err)}`);
+  }
+  const at = deps.now().toISOString();
+  deps.store.transaction(() => {
+    deps.store.prepare("UPDATE loomwright_action_runs SET session_id = ? WHERE id = ?").run(handle.id, id);
+    appendEvent(deps.store, "loomwright_action_started", { sessionId: handle.id, taskId: null }, { source: COCKPIT_RUN_SOURCE, run_id: id, workspace_id: target.workspace.id, action: action.name }, at);
+  });
+  const status = await handle.done;
+  return closeFromSession(deps, id, handle.id, status, status === "completed" ? await handle.result : null);
+}
+
+/** Close command run `id` from its session's end `status`. */
+function closeFromSession(deps: CockpitActionDeps, id: number, sessionId: number, status: SessionStatus, result: string | null): LoomwrightActionRunRow {
+  const ok = status === "completed";
+  const outcome = ok ? (result === null || result.trim() === "" ? "the session completed" : `completed: ${result}`) : (SESSION_OUTCOME[status] ?? `the session ended ${status}`);
+  const row = finish(deps, id, ok ? "done" : "failed", outcome);
+  try {
+    appendEvent(deps.store, "loomwright_action_ended", { sessionId, taskId: null }, { source: COCKPIT_RUN_SOURCE, run_id: id, status: row.status }, deps.now().toISOString());
+  } catch {
+    // The run's row is the record; a lost event never fails it.
+  }
+  return row;
+}
+
+/** The absolute path of guarded `script` under `installPath` when it is a regular file inside the install, else `undefined`. */
+function scriptPathOf(installPath: string, script: string): string | undefined {
+  if (!isAbsolute(installPath)) return undefined;
+  const path = resolve(installPath, script);
+  if (!isInsideResolved(path, installPath)) return undefined;
+  try {
+    return lstatSync(path).isFile() ? path : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** One line for a set of row outcomes: `done N`, then each failure. */
+function rowsOutcome(rows: readonly { id: string; outcome: string }[]): { status: "done" | "failed"; outcome: string } {
+  const failed = rows.filter((r) => r.outcome !== "done");
+  const done = rows.length - failed.length;
+  if (failed.length === 0) return { status: "done", outcome: `done ${done} of ${rows.length} rows` };
+  return { status: "failed", outcome: `done ${done} of ${rows.length} rows; ${failed.map((r) => `${r.id}: ${r.outcome}`).join("; ")}` };
+}
+
+async function runGuarded(deps: CockpitActionDeps, target: CockpitTarget, action: CockpitActionDef, id: number, envelope: RunEnvelope): Promise<LoomwrightActionRunRow> {
+  const script = action.script === null ? undefined : scriptPathOf(target.installPath, action.script);
+  if (script === undefined) return finish(deps, id, "failed", "script_unavailable: the action's script is not a file inside the Loomwright install");
+  const checkout = target.workspace.path;
+  const ids = idsOf(envelope.input.ids);
+  if (action.name === JANITOR_ACT.name && action.script === JANITOR_ACT.script) {
+    // actJanitor as-is (Design decision 1); first a fresh read, so a picked row janitor would force-unlock, or one it
+    // no longer lists, is never handed to `act`.
+    const runner = deps.janitorRunner ?? runJanitorScript;
+    const before = await readJanitor(script, checkout, runner);
+    if (!before.ok) return finish(deps, id, "failed", `janitor_unreadable: ${before.why}`);
+    const listed = new Map(before.rows.map((r) => [r.id, r.action] as const));
+    const refused = ids.filter((r) => listed.get(r) === FORCE_UNLOCK_ROW || !listed.has(r)).map((r) => ({ id: r, outcome: listed.has(r) ? "failed: force_unlock_refused" : "failed: not_listed" }));
+    const act = ids.filter((r) => !refused.some((x) => x.id === r));
+    const acted = await actJanitor(script, checkout, act, runner);
+    const all = [...acted, ...refused].sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+    const { status, outcome } = rowsOutcome(all);
+    return finish(deps, id, status, outcome);
+  }
+  const runner = deps.guardedRunner ?? runJanitorScript;
+  try {
+    await runner(script, envelope.args, checkout);
+  } catch (err) {
+    const why = (err as { killed?: unknown }).killed === true ? "timeout" : errorMessage(err);
+    return finish(deps, id, "failed", `script_failed: ${why}`);
+  }
+  if (ids.length === 0) return finish(deps, id, "done", "the script ran; it acts on no rows");
+  if (action.report === null || deps.reportRowIds === undefined) return finish(deps, id, "failed", `unconfirmed: no fresh report read confirms rows ${ids.join(", ")}`);
+  const fresh = await deps.reportRowIds(target, action.report);
+  const rows = ids.map((r) => ({ id: r, outcome: !fresh.ok ? `failed: report_unreadable: ${fresh.why}` : fresh.ids.has(r) ? "failed: row_still_listed" : "done" }));
+  const { status, outcome } = rowsOutcome(rows);
+  return finish(deps, id, status, outcome);
+}
+
+// ---- After a restart (invariant 2) ------------------------------------------------------------------------------
+
+/**
+ * Close the `running` runs no live work stands behind: one whose session ended (from its row: `completed` → `done`,
+ * any other end → `failed`), and one with no session recorded that this process is not running (the kernel stopped
+ * before it ended → `failed`). A run whose session is still live, or that this process runs, is left as it is.
+ * Answers the rows it closed.
+ */
+export function reconcileCockpitRuns(deps: CockpitActionDeps): LoomwrightActionRunRow[] {
+  const running = deps.store.prepare<[], { id: number; session_id: number | null }>("SELECT id, session_id FROM loomwright_action_runs WHERE status = 'running' ORDER BY id").all();
+  const mine = flights(deps.store);
+  const closed: LoomwrightActionRunRow[] = [];
+  for (const r of running) {
+    if (mine.has(r.id)) continue;
+    if (r.session_id === null) {
+      closed.push(finish(deps, r.id, "failed", "interrupted: the kernel stopped before the run ended"));
+      continue;
+    }
+    const session = deps.sessions.getSession(r.session_id);
+    if (session === undefined) {
+      closed.push(finish(deps, r.id, "failed", "the run's session is gone"));
+      continue;
+    }
+    if (isTerminalStatus(session.status)) closed.push(closeFromSession(deps, r.id, r.session_id, session.status as SessionStatus, null));
+  }
+  return closed;
+}
