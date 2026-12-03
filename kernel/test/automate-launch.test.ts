@@ -1518,8 +1518,9 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     const dir = new URL("../src/loomwright/", import.meta.url);
     const files = readdirSync(dir).filter((f) => f.endsWith(".ts"));
     const importers = files.filter((f) => /from\s+["']node:child_process["']/.test(readFileSync(new URL(f, dir), "utf8")));
-    // 23s added the Discard's git and janitor modules, and 28c the Retire's close of a run for Loomwright, each pinned below.
-    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts"]);
+    // 23s added the Discard's git and janitor modules, 28c the Retire's close of a run for Loomwright, and lc-2 the
+    // cockpit's read-only report runner, each pinned below.
+    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts"]);
     const text = readFileSync(new URL("run-state-checkout.ts", dir), "utf8");
     expect(text.match(/execFileSync\(/g)).toHaveLength(1);
     expect(text).toMatch(/execFileSync\("git", \["-C", cwd, \.\.\.args\]/);
@@ -1562,5 +1563,14 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     expect(leftovers).toMatch(/join\(loomwrightPath, "scripts", "janitor-report\.sh"\)/);
     expect(leftovers.match(/run\(script, \[[^\]]*\]/g)).toEqual(['run(script, ["--json", "--root", checkout]', 'run(script, ["act", "--confirm", "--root", checkout, ...ids]']);
     expect(leftovers).not.toMatch(/"--force-unlock"/);
+  });
+
+  it("reports.ts (lc-2, D53) runs only `bash <install>/<report script> <args>`, the script admitted by isInsideResolved, never --force-unlock", () => {
+    const text = readFileSync(new URL("../src/loomwright/reports.ts", import.meta.url), "utf8");
+    expect(text.match(/execFile\(/g)).toHaveLength(1);
+    expect(text).toMatch(/execFile\(\s*"bash",\s*\[script, \.\.\.args\]/);
+    expect(text).toMatch(/const script = resolve\(install\.installPath, report\.script\);\s*if \(!isInsideResolved\(script, install\.installPath\)\)/);
+    expect(text.match(/\(deps\.run \?\? runReportScript\)\([^,]+, [^,]+, [^,]+,/g)).toEqual(["(deps.run ?? runReportScript)(script, report.args, workspace.path,"]);
+    expect(text).not.toMatch(/"--force-unlock"|--auto-merge|writeFileSync|renameSync|unlinkSync|rmSync/);
   });
 });
