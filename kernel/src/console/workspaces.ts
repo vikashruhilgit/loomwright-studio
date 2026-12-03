@@ -26,12 +26,20 @@
 //       protected_folder (inside a macOS-protected folder, D31; the message
 //       is `protectedFolderRefusal`), not_checkout (missing, or not a git
 //       checkout) or unreadable (a read failed)
+//       Once saved, the Loomwright cockpit's readiness check (lc-2,
+//       `../loomwright/readiness.ts`) starts in the background: the answer
+//       never waits for it and never fails because of it.
 //   POST /workspaces/:id/remove
 //       200 {removed: id}: deletes that row and, in the same transaction,
 //       its Loomwright cockpit rows (migration 27: the id is reused after a
-//       delete, so a later folder must not inherit them); 404 not_found for
-//       an id that is not a positive integer or names no row. It never reads
-//       or writes any crew member's settings file (`config/agents/*.json`).
+//       delete, so a later folder must not inherit them); then, after that
+//       commits, drops its refresh schedule entry
+//       (`config/loomwright-schedules.json`; a failed write never fails the
+//       remove: a later folder under the id has another path, which the
+//       schedule reader ignores) and its in-memory readiness result. 404
+//       not_found for an id that is not a positive integer or names no row.
+//       It never reads or writes any crew member's settings file
+//       (`config/agents/*.json`).
 //
 // Owner-only: the three routes are console routes behind the API's bearer
 // token, which no session holds; `studio.db` is a protected data file a
@@ -43,13 +51,17 @@
 // Mechanism only (invariant 1): which folders are listed is the owner's. The
 // `studio` CLI loads this part through the feature registry, so its value
 // imports are CLI-safe leaf modules (`../automate/checkout.js`,
-// `../protected-paths.js`, `../store/migrations/027_loomwright_cockpit.js`):
-// never the Agent SDK, the session manager or `kernel.ts`
+// `../protected-paths.js`, `../store/migrations/027_loomwright_cockpit.js`,
+// and the cockpit's `../loomwright/readiness.js` and
+// `../loomwright/reports.js`): never the Agent SDK, the session manager or
+// `kernel.ts`
 // (`kernel/test/feature-seams.test.ts` pins the module graph).
 import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
 import { readWorkspaceRepos } from "../automate/checkout.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
+import { dropReadiness, kickReadiness } from "../loomwright/readiness.js";
+import { dropReportSchedule } from "../loomwright/reports.js";
 import { isProtectedPath, protectedFolderRefusal, resolvedPath } from "../protected-paths.js";
 import { deleteLoomwrightCockpitRows } from "../store/migrations/027_loomwright_cockpit.js";
 import type { Store } from "../store/store.js";
@@ -114,6 +126,12 @@ function allRows(store: Store): SavedWorkspaceRow[] {
 /** Every saved workspace, most recently used first, each folder re-read now. */
 export function listSavedWorkspaces(store: Store): SavedWorkspace[] {
   return allRows(store).map((row) => ({ ...row, state: readState(row.path).state }));
+}
+
+/** Saved workspace `id`, its folder re-read now, or `undefined` when no row has that id. */
+export function getSavedWorkspace(store: Store, id: number): SavedWorkspace | undefined {
+  const row = store.prepare<[number], SavedWorkspaceRow>(`SELECT ${COLUMNS} FROM saved_workspaces WHERE id = ?`).get(id);
+  return row === undefined ? undefined : { ...row, state: readState(row.path).state };
 }
 
 /**
@@ -216,6 +234,9 @@ async function removeRoute(req: ContributedRouteRequest): Promise<ContributedRou
   if (!POSITIVE_INT.test(raw) || !Number.isSafeInteger(id) || !removeSavedWorkspace(req.store, id)) {
     return { status: 404, body: { error: "not_found", message: `no saved workspace ${JSON.stringify(raw.slice(0, 32))}` } };
   }
+  // After the row delete committed; neither throws.
+  dropReportSchedule(req.store.dataDir, id);
+  dropReadiness(req.store, id);
   return { status: 200, body: { removed: id } };
 }
 
@@ -227,7 +248,10 @@ export function workspacesPartWith(options: WorkspacesPartOptions = {}): Console
     const body = req.body;
     if (typeof body !== "object" || body === null || Array.isArray(body)) return refused("invalid_input", "the body must be a JSON object {path}");
     const saved = saveWorkspace(req.store, (body as { path?: unknown }).path, req.now(), homeDirOf());
-    return saved.ok ? { status: 200, body: saved.answer } : saved.response;
+    if (!saved.ok) return saved.response;
+    // The readiness check runs in the background: never awaited, and it never fails the save (AC11).
+    kickReadiness(req.store, saved.answer.workspace);
+    return { status: 200, body: saved.answer };
   };
   const routes: readonly ContributedRoute[] = Object.freeze([
     { method: "GET", path: "/workspaces", handler: listOrLookup },

@@ -52,7 +52,7 @@ export type RequiredChecksSkip = "no_detection" | "not_protected" | "no_required
 /** Skips that are no news (nothing to hand over, or already handed over): not recorded. */
 export const QUIET_SKIPS: ReadonlySet<RequiredChecksSkip> = new Set(["no_detection", "not_protected", "no_required_checks", "unchanged"]);
 
-type Detected =
+export type Detected =
   | { readonly checks: readonly string[] }
   /** The detection says plainly that there is nothing to require: the kernel's own list goes. */
   | { readonly reason: "not_protected" | "no_required_checks"; readonly definite: true }
@@ -60,7 +60,7 @@ type Detected =
   | { readonly reason: "no_detection" | "not_protected" | "no_required_checks"; readonly definite: false };
 
 /** The detected required checks for `repo`, or why there are none to hand over. */
-function detectedChecks(store: Store, repo: string): Detected {
+export function detectedChecks(store: Store, repo: string): Detected {
   const raw = store.prepare<[string], string | null>("SELECT detected_json FROM repo_policies WHERE repo = ?").pluck().get(repo);
   if (raw === undefined || raw === null) return { reason: "no_detection", definite: false };
   let detection: unknown;

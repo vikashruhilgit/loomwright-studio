@@ -25,6 +25,7 @@ import type { AuthProvider, AuthProviderDeps, BaseEnv } from "./auth/types.js";
 import { registerRoleUpgradeAudit } from "./brain/past-templates.js";
 import { Budget } from "./budget/index.js";
 import type { AgentLimitsLookup } from "./budget/index.js";
+import { registerLoomwrightCockpit } from "./console/loomwright.js";
 import { recordSessionOutput } from "./console/output.js";
 import { isPaused } from "./console/pause.js";
 import { PHASE1_RESERVED, mergeContributions } from "./features/contribution.js";
@@ -437,6 +438,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
   let sessions: SessionManager | undefined;
   let loop: EventLoop | undefined;
   let api: ApiServer | undefined;
+  // lc-2: the Loomwright cockpit engine registered over this store (Design decision 2); dropped before the store closes.
+  let unregisterCockpit: (() => void) | undefined;
   // D42 (23u): set while an auth-switch restart is under way; admission refuses `restarting` until then.
   let restartingUntil: Date | undefined;
   const onRestartRequested = options.onRestartRequested;
@@ -454,6 +457,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     if (loop !== undefined) await step(() => (loop as EventLoop).stop());
     if (sessions !== undefined) await step(() => (sessions as SessionManager).stopAll({ mode: "shutdown" }));
     await step(() => removeApiInfoIfOurs(apiInfoPath, pid));
+    if (unregisterCockpit !== undefined) await step(() => (unregisterCockpit as () => void)());
     // Before the store closes, so no sink outlives its store.
     await step(() => unregisterProposedToolsAudit());
     await step(() => unregisterRoleUpgradeAudit());
@@ -531,6 +535,27 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     sessions = manager;
     await manager.reapOrphans();
 
+    // The session manager's own Loomwright install settings: the due work, the cockpit and `/status` resolve one install.
+    const loomwrightSettings = { configured: options.sessions?.loomwrightPath, installedPluginsPath: options.sessions?.installedPluginsPath };
+    // lc-2 (Design decision 2): the Loomwright cockpit's engine, built once from this one session manager and these
+    // install settings, registered per store for the CLI-safe console part's routes and due work. After the reap, so a
+    // cockpit run whose session the reap closed is closed too (`reconcileCockpitRuns`).
+    unregisterCockpit = registerLoomwrightCockpit(store, {
+      now,
+      loomwright: loomwrightSettings,
+      sessions: manager,
+      baseEnv: env,
+      // Wright's own model and permission mode (the owner's settings), read at each cockpit command start.
+      wrightSettings: () => {
+        try {
+          const r = readAgentSettings(dataDir, WRIGHT_ID);
+          return r.ok ? { model: r.settings.model, permissionMode: r.settings.permissionMode } : undefined;
+        } catch {
+          return undefined;
+        }
+      },
+    });
+
     // The daemon passes no handler of its own (invariant 1): a queued event is
     // `event_unhandled` unless a contribution handles its kind (the brain
     // contribution handles `message`). Handlers get the manager as `ctx.sessions`.
@@ -542,7 +567,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         handlers: { ...options.handlers, ...contributions.handlers },
         dueWork: contributions.dueWork,
         sessions: manager,
-        loomwright: { configured: options.sessions?.loomwrightPath, installedPluginsPath: options.sessions?.installedPluginsPath },
+        loomwright: loomwrightSettings,
         ...githubOf,
         // The one catalogue, for the brain's Studio guide; null (it could not be built) passes none, and the guide says so.
         ...(toolCatalogue === null ? {} : { catalogue: toolCatalogue }),

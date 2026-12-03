@@ -1,15 +1,15 @@
 // The console feature's foundation (phase 5 item 01): one `console`
 // contribution built from eight sub-file parts (`events`, `output`, `control`,
 // `pause`, `threads`, filled by items 02-06, `workspaces`, phase 8 item
-// 18c, `away`, D51, and `loomwright`, lc-1's cockpit route stubs; all eight
-// are filled now), registered
+// 18c, `away`, D51, and `loomwright`, lc-1's cockpit routes built by lc-2;
+// all eight are filled now), registered
 // eighth in `SHIPPED_CONTRIBUTIONS`, after `agents`; the part merge
 // (subcommands included) and its refusal; the closed `session_output` kind
 // set; and the session output observer the kernel wires
 // (`recordSessionOutput`, item 03's recorder; its behaviour is pinned in
 // `console-output.test.ts`). A temp data dir, an in-memory Keychain, the fake
 // spawner/query and stub auth: never the real SDK, a model or the Keychain.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,7 +31,7 @@ import type { ConsolePart } from "../src/console/index.js";
 import { AWAY_DUE_WORK, awayPart } from "../src/console/away.js";
 import { controlPart } from "../src/console/control.js";
 import { eventsPart } from "../src/console/events.js";
-import { LOOMWRIGHT_COCKPIT_ROUTES, loomwrightPart } from "../src/console/loomwright.js";
+import { LOOMWRIGHT_COCKPIT_ROUTES, LOOMWRIGHT_DUE_WORK, loomwrightPart, registerLoomwrightCockpit } from "../src/console/loomwright.js";
 import { SESSION_OUTPUT_KINDS, outputPart, recordSessionOutput } from "../src/console/output.js";
 import { pausePart } from "../src/console/pause.js";
 import { threadsPart } from "../src/console/threads.js";
@@ -86,12 +86,12 @@ describe("the console contribution", () => {
     expect(consoleContribution.name).toBe("console");
   });
 
-  it("is its name, the events, output, control, pause, threads, workspaces, away and loomwright parts' routes, the output, pause and away parts' subcommands and the away part's one due work: no tools or handlers", () => {
+  it("is its name, the events, output, control, pause, threads, workspaces, away and loomwright parts' routes, the output, pause and away parts' subcommands and the away and loomwright parts' due work: no tools or handlers", () => {
     expect(Object.keys(consoleContribution)).toEqual(["name", "routes", "subcommands", "dueWork"]);
     expect(Object.isFrozen(consoleContribution)).toBe(true);
     expect(consoleContribution.routes).toEqual([...eventsPart.routes, ...outputPart.routes, ...controlPart.routes, ...pausePart.routes, ...threadsPart.routes, ...workspacesPart.routes, ...awayPart.routes, ...loomwrightPart.routes]);
     expect(consoleContribution.subcommands).toEqual([...(outputPart.subcommands ?? []), ...(pausePart.subcommands ?? []), ...(awayPart.subcommands ?? [])]);
-    expect(consoleContribution.dueWork).toEqual([AWAY_DUE_WORK]);
+    expect(consoleContribution.dueWork).toEqual([AWAY_DUE_WORK, LOOMWRIGHT_DUE_WORK]);
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     expect(merged.contributors[7]).toBe("console");
     expect(merged.routes.filter((r) => r.owner === "console").map((r) => `${r.method} ${r.path}`)).toEqual([
@@ -121,12 +121,19 @@ describe("the console contribution", () => {
       "PUT /loomwright/workspaces/:id/modes",
       "POST /loomwright/workspaces/:id/actions/:action/start",
       "GET /loomwright/action-runs/:id",
+      "PUT /loomwright/workspaces/:id/schedule",
+      "POST /loomwright/workspaces/:id/readiness",
+      "POST /loomwright/action-runs/:id/stop",
+      "POST /loomwright/action-runs/:id/kill",
     ]);
     expect(merged.subcommands.filter((s) => consoleContribution.subcommands?.includes(s)).map((s) => s.name)).toEqual(["sessions", "pause", "unpause", "away"]);
-    expect(merged.dueWork.filter((d) => d.owner === "console")).toEqual([{ owner: "console", run: AWAY_DUE_WORK }]);
+    expect(merged.dueWork.filter((d) => d.owner === "console")).toEqual([
+      { owner: "console", run: AWAY_DUE_WORK },
+      { owner: "console", run: LOOMWRIGHT_DUE_WORK },
+    ]);
   });
 
-  it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces, away, loomwright; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes, away has its four routes, the away verb and one due work, loomwright has the seven cockpit routes", () => {
+  it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces, away, loomwright; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes, away has its four routes, the away verb and one due work, loomwright has the eleven cockpit routes and one due work", () => {
     expect(CONSOLE_PARTS).toEqual([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart]);
     expect(CONSOLE_PARTS[0]).toBe(eventsPart);
     expect(CONSOLE_PARTS[1]).toBe(outputPart);
@@ -201,8 +208,10 @@ describe("the console contribution", () => {
     ]);
     expect(awayPart.subcommands?.map((s) => s.name)).toEqual(["away"]);
     expect(awayPart.dueWork).toEqual([AWAY_DUE_WORK]);
-    // lc-1's part: exactly the seven cockpit routes, and nothing else: no tools, handlers, subcommands or due work.
-    expect(Object.keys(loomwrightPart).sort()).toEqual(["handlers", "name", "routes", "tools"]);
+    // lc-1's part, built by lc-2: exactly the eleven cockpit routes and one due work, and nothing else: no tools, handlers or subcommands.
+    expect(Object.keys(loomwrightPart).sort()).toEqual(["dueWork", "handlers", "name", "routes", "tools"]);
+    expect(loomwrightPart.dueWork).toEqual([LOOMWRIGHT_DUE_WORK]);
+    expect(loomwrightPart.subcommands).toBeUndefined();
     expect(loomwrightPart.name).toBe("loomwright");
     expect(loomwrightPart.tools).toEqual([]);
     expect(loomwrightPart.handlers).toEqual({});
@@ -212,7 +221,7 @@ describe("the console contribution", () => {
       routes: [...eventsPart.routes, ...outputPart.routes, ...controlPart.routes, ...pausePart.routes, ...threadsPart.routes, ...workspacesPart.routes, ...awayPart.routes, ...loomwrightPart.routes],
       subcommands: [...(outputPart.subcommands ?? []), ...(pausePart.subcommands ?? []), ...(awayPart.subcommands ?? [])],
       handlers: {},
-      dueWork: [AWAY_DUE_WORK],
+      dueWork: [AWAY_DUE_WORK, LOOMWRIGHT_DUE_WORK],
     });
   });
 
@@ -260,19 +269,19 @@ describe("the console contribution", () => {
   });
 });
 
-describe("the loomwright part's cockpit route stubs (lc-1)", () => {
+describe("the loomwright part's cockpit routes (lc-1 declared, lc-2 built)", () => {
   const TOKEN = "0123456789abcdef".repeat(4);
   const servers: ApiServer[] = [];
+  const unregister: (() => void)[] = [];
   afterEach(async () => {
+    for (const u of unregister.splice(0)) u();
     for (const s of servers.splice(0)) await s.close();
   });
 
   /** `path` with each `:param` filled in, as the app would call it. */
-  const concrete = (path: string): string => path.replace(":id", "7").replace(":action", "janitor-act");
+  const concrete = (path: string, id: number): string => path.replace(":id", String(id)).replace(":action", "janitor-act");
 
-  it("each of the seven routes answers 501 {error: not_built, message} with the bearer token, and 401 without it, writing nothing", async () => {
-    const store = new Store({ dataDir: join(tmp, "data") });
-    stores.push(store);
+  async function serve(store: Store): Promise<(method: string, path: string, auth: boolean) => Promise<{ status: number; text: string }>> {
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     expect(merged.routes.filter((r) => r.path.startsWith("/loomwright/")).map((r) => [r.owner, r.method, r.path, r.unauthenticated])).toEqual(
       LOOMWRIGHT_COCKPIT_ROUTES.map((r) => ["console", r.method, r.path, undefined]),
@@ -287,9 +296,9 @@ describe("the loomwright part's cockpit route stubs (lc-1)", () => {
       routes: merged.routes,
     });
     servers.push(server);
-    const call = (method: string, path: string, auth: boolean): Promise<{ status: number; text: string }> =>
+    return (method, path, auth) =>
       new Promise((resolve, reject) => {
-        const body = method === "GET" ? "" : "{}";
+        const body = method === "GET" ? "" : method === "PUT" && path.endsWith("/schedule") ? '{"interval_minutes":null}' : "{}";
         const headers: Record<string, string> = method === "GET" ? {} : { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(body)) };
         if (auth) headers["Authorization"] = `Bearer ${TOKEN}`;
         const req = request({ host: "127.0.0.1", port: server.port, method, path, headers }, (res) => {
@@ -300,17 +309,68 @@ describe("the loomwright part's cockpit route stubs (lc-1)", () => {
         req.on("error", reject);
         req.end(body);
       });
+  }
+
+  it("with no engine registered (the studio CLI) each of the eleven routes answers 503 {error: cockpit_unavailable, message} with the bearer token, and 401 without it, writing nothing", async () => {
+    const store = new Store({ dataDir: join(tmp, "data") });
+    stores.push(store);
+    const call = await serve(store);
     const eventsBefore = store.prepare("SELECT count(*) FROM events").pluck().get();
     for (const { method, path } of LOOMWRIGHT_COCKPIT_ROUTES) {
-      expect((await call(method, concrete(path), false)).status, `${method} ${path} without the token`).toBe(401);
-      const answer = await call(method, concrete(path), true);
-      expect(answer.status, `${method} ${path}`).toBe(501);
-      expect(JSON.parse(answer.text), `${method} ${path}`).toEqual({ error: "not_built", message: `${method} ${path} is not built yet` });
+      expect((await call(method, concrete(path, 7), false)).status, `${method} ${path} without the token`).toBe(401);
+      const answer = await call(method, concrete(path, 7), true);
+      expect(answer.status, `${method} ${path}`).toBe(503);
+      expect(JSON.parse(answer.text), `${method} ${path}`).toEqual({ error: "cockpit_unavailable", message: "the Loomwright cockpit runs only inside the kernel daemon" });
     }
     for (const table of ["loomwright_report_results", "loomwright_action_modes", "loomwright_action_runs"]) {
       expect(store.prepare(`SELECT count(*) FROM ${table}`).pluck().get(), table).toBe(0);
     }
     expect(store.prepare("SELECT count(*) FROM events").pluck().get()).toBe(eventsBefore);
+  });
+
+  it("with the engine registered each of the eleven routes answers its built shape: never 501 not_built, never 503", async () => {
+    // Pin: restoring `notBuilt` as any one route's handler in kernel/src/console/loomwright.ts fails here.
+    const store = new Store({ dataDir: join(tmp, "data") });
+    stores.push(store);
+    const ws = join(tmp, "ws");
+    mkdirSync(ws);
+    const id = store.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, NULL, 't', 't') RETURNING id").pluck().get(ws) as number;
+    const contract = { plugin_name: "loomwright", plugin_version: "18.3.0", contract_schema_version: 1, agents: [], commands: [{ name: "backlog", description: "b" }], skills: [], result_schemas: [], hooks: [], host_switch: { env: "LOOMWRIGHT_HOST_MODE", state_dir_env: "LOOMWRIGHT_HOST_STATE_DIR", effect: "e" } };
+    unregister.push(
+      registerLoomwrightCockpit(store, {
+        now: () => new Date("2026-12-03T10:00:00.000Z"),
+        sessions: { startSession: async () => Promise.reject(new Error("no session in this test")), getSession: () => undefined },
+        wrightSettings: () => undefined,
+        baseEnv: {},
+        resolveInstall: () => ({ installPath: join(tmp, "install"), contract: contract as never }),
+        reportRunner: async () => "{}",
+        setupRunner: async () => "",
+        gh: async () => "{}",
+        readRunState: () => ({ ok: true, runs: [], lock: { held: false, pid: null } }),
+        killSwitchEngaged: () => false,
+      }),
+    );
+    const call = await serve(store);
+    const answers: Record<string, { status: number; body: Record<string, unknown> }> = {};
+    for (const { method, path } of LOOMWRIGHT_COCKPIT_ROUTES) {
+      const answer = await call(method, concrete(path, id).replace("/action-runs/" + String(id), "/action-runs/1"), true);
+      answers[`${method} ${path}`] = { status: answer.status, body: JSON.parse(answer.text) as Record<string, unknown> };
+      expect(answer.status, `${method} ${path}`).not.toBe(501);
+      expect(answer.status, `${method} ${path}`).not.toBe(503);
+      expect(answer.text, `${method} ${path}`).not.toContain("not_built");
+    }
+    expect(answers["GET /loomwright/overview"]).toMatchObject({ status: 200, body: { workspaces: [{ workspace_id: id, path: ws }] } });
+    expect(answers["GET /loomwright/workspaces/:id"]).toMatchObject({ status: 200, body: { workspace_id: id, bodies: {} } });
+    // The folder is no git checkout, so it reads `missing` and a refresh is refused, not run.
+    expect(answers["POST /loomwright/workspaces/:id/refresh"]).toMatchObject({ status: 409, body: { error: "workspace_unavailable" } });
+    expect(answers["GET /loomwright/workspaces/:id/modes"]).toMatchObject({ status: 409, body: { error: "workspace_unavailable" } });
+    expect(answers["PUT /loomwright/workspaces/:id/modes"]).toMatchObject({ status: 409, body: { error: "workspace_unavailable" } });
+    expect(answers["POST /loomwright/workspaces/:id/actions/:action/start"]).toMatchObject({ status: 409, body: { error: "workspace_unavailable" } });
+    expect(answers["GET /loomwright/action-runs/:id"]).toMatchObject({ status: 404, body: { error: "not_found" } });
+    expect(answers["PUT /loomwright/workspaces/:id/schedule"]).toEqual({ status: 200, body: { workspace_id: id, schedule: null } });
+    expect(answers["POST /loomwright/workspaces/:id/readiness"]).toMatchObject({ status: 200, body: { workspace_id: id, joined: false } });
+    expect(answers["POST /loomwright/action-runs/:id/stop"]).toMatchObject({ status: 404, body: { error: "not_found" } });
+    expect(answers["POST /loomwright/action-runs/:id/kill"]).toMatchObject({ status: 404, body: { error: "not_found" } });
   });
 });
 

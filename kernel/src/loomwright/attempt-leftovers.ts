@@ -58,15 +58,53 @@ const MAX_STATE_BYTES = 1024 * 1024;
 /** The Supervisor statuses after which nothing goes on (Loomwright's `state-management` schema). */
 export const TERMINAL_SUPERVISOR_STATUSES: readonly string[] = Object.freeze(["completed", "completed_with_escalation", "failed"]);
 
-/** Runs a Loomwright script; injectable for tests. Resolves stdout, rejects on a non-zero exit or a timeout. */
-export type JanitorRunner = (script: string, args: readonly string[], cwd: string) => Promise<string>;
+/**
+ * How long a stopped script (its `signal` aborted) has to end after its SIGTERM before it is sent SIGKILL. The
+ * session manager's Stop has the same shape: a graceful end, then the kill.
+ */
+export const SCRIPT_STOP_GRACE_MS = 5_000;
 
-/** The real runner: `bash <script> <args>` in `cwd`, with `JANITOR_TIMEOUT_MS`. */
-export const runJanitorScript: JanitorRunner = (script, args, cwd) =>
+/**
+ * Runs a Loomwright script; injectable for tests. Resolves stdout, rejects on a non-zero exit or a timeout. Two
+ * optional signals (lc-2's cockpit passes both so the kill switch and the owner's per-run Stop and Kill can end a
+ * guarded script): an aborted `signal` stops it (SIGTERM, then SIGKILL after `SCRIPT_STOP_GRACE_MS`), an aborted
+ * `killSignal` kills it at once (SIGKILL, cutting a stop's grace short). Either rejects with `name: "AbortError"`, as
+ * `execFile` does.
+ */
+export type JanitorRunner = (script: string, args: readonly string[], cwd: string, signal?: AbortSignal, killSignal?: AbortSignal) => Promise<string>;
+
+const abortError = (): Error => Object.assign(new Error("The operation was aborted"), { name: "AbortError", code: "ABORT_ERR" });
+
+/**
+ * The real runner: `bash <script> <args>` in `cwd`, with `JANITOR_TIMEOUT_MS`. `signal` sends the script's `bash`
+ * SIGTERM and, if it has not ended `SCRIPT_STOP_GRACE_MS` later, SIGKILL; `killSignal` sends SIGKILL at once.
+ */
+export const runJanitorScript: JanitorRunner = (script, args, cwd, signal, killSignal) =>
   new Promise((done, fail) => {
-    execFile("bash", [script, ...args], { cwd, encoding: "utf8", timeout: JANITOR_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) =>
-      err === null ? done(stdout) : fail(Object.assign(err, { stderr })),
-    );
+    if (signal?.aborted === true || killSignal?.aborted === true) {
+      fail(abortError());
+      return;
+    }
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const child = execFile("bash", [script, ...args], { cwd, encoding: "utf8", timeout: JANITOR_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (grace !== undefined) clearTimeout(grace);
+      signal?.removeEventListener("abort", onStop);
+      killSignal?.removeEventListener("abort", onKill);
+      if (signal?.aborted === true || killSignal?.aborted === true) fail(Object.assign(abortError(), { stderr }));
+      else if (err === null) done(stdout);
+      else fail(Object.assign(err, { stderr }));
+    });
+    const onKill = (): void => {
+      if (grace !== undefined) clearTimeout(grace);
+      child.kill("SIGKILL");
+    };
+    const onStop = (): void => {
+      child.kill("SIGTERM");
+      grace = setTimeout(onKill, SCRIPT_STOP_GRACE_MS);
+      grace.unref?.();
+    };
+    signal?.addEventListener("abort", onStop, { once: true });
+    killSignal?.addEventListener("abort", onKill, { once: true });
   });
 
 /** One janitor row, as the Discard reads it. */
