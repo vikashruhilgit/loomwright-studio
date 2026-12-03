@@ -14,10 +14,10 @@
 // away (the owner's away setting, D51: `GET /away`, `PUT /away`,
 // `POST /away/off` and `POST /away/keep`, the `studio away` subcommand and
 // its one due work, which asks and then engages the pause) and loomwright
-// (the Loomwright cockpit's seven `/loomwright/…` routes, each answering
-// `501 not_built` until lc-2 builds it),
-// so the contribution is its name, those routes, those subcommands and that
-// due work: no tools or handlers (the app's live feed
+// (the Loomwright cockpit's nine `/loomwright/…` routes, declared by lc-1 and
+// built by lc-2, and its one due work),
+// so the contribution is its name, those routes, those subcommands and those
+// two due works: no tools or handlers (the app's live feed
 // socket is
 // `handleEventFeed` in `../api/feed.ts`, and the session manager's output
 // observer is `recordSessionOutput` in `./output.ts`, which keeps each

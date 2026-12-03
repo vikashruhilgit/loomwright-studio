@@ -452,6 +452,8 @@ describe("each report outcome is recorded with a one-line reason; the last good 
     expect(parseReportOutput('{"a":1}\n\n{"a":2}')).toEqual({ ok: true, body: [{ a: 1 }, { a: 2 }] });
     expect(parseReportOutput('{"a":1}\nnope')).toEqual({ ok: false, reason: "output is not JSON" });
     expect(parseReportOutput('{"error":{"code":7}}')).toEqual({ ok: false, reason: 'report error: {"code":7}' });
+    // lc-2 probe: 18.3.0's build-feature-scorecard.sh --json prints `"error": null` on a good run.
+    expect(parseReportOutput('{"schema_version":1,"status":"ok","error":null,"features":[]}')).toEqual({ ok: true, body: { schema_version: 1, status: "ok", error: null, features: [] } });
   });
 });
 

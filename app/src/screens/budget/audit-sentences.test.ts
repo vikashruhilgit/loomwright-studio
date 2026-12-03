@@ -316,6 +316,11 @@ describe("the sentences", () => {
       "The kernel filed a Loomwright finding for run r1: no sanctioned step (/data/loomwright-findings/f.md). Nothing was sent anywhere.",
     );
     expect(auditSentence("loomwright_finding_filed", {}, refs())).toBe("The kernel filed a Loomwright finding. Nothing was sent anywhere.");
+    // lc-2: a cockpit action run's command session.
+    expect(auditSentence("loomwright_action_started", { source: "cockpit", run_id: 4, workspace_id: 2, action: "janitor-act" }, refs())).toBe("A Loomwright cockpit action janitor-act started as run 4 in workspace 2.");
+    expect(auditSentence("loomwright_action_started", {}, refs())).toBe("A Loomwright cockpit action started.");
+    expect(auditSentence("loomwright_action_ended", { source: "cockpit", run_id: 4, status: "done" }, refs())).toBe("A Loomwright cockpit action run 4 ended: done.");
+    expect(auditSentence("loomwright_action_ended", {}, refs())).toBe("A Loomwright cockpit action run ended.");
     // Branch names are data: markup stays literal.
     expect(auditSentence("automate_attempt_discarded", { run_id: "r1", branch: [{ name: "<b>x</b>", outcome: "done" }] }, refs())).toBe("You discarded the attempt of run r1: deleted branch <b>x</b>.");
   });

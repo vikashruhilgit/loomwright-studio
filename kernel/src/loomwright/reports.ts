@@ -149,8 +149,9 @@ export function reportResultPath(workspaceId: number, report: string): string {
 
 /**
  * A report's stdout as one JSON value, or why it can't be read: a JSON document; else JSONL (every non-empty line a
- * JSON value) as the array of its lines; else unreadable. A top-level object with an `error` key (Loomwright's "no
- * `jq`" answer, for one) is unreadable with that error as the reason. Pure.
+ * JSON value) as the array of its lines; else unreadable. A top-level object with a non-null `error` (Loomwright's "no
+ * `jq`" answer, for one) is unreadable with that error as the reason; `"error": null` is no error (18.3.0's
+ * `build-feature-scorecard.sh --json` prints it on every good run: the lc-2 host-mode probe). Pure.
  */
 export function parseReportOutput(out: string): { readonly ok: true; readonly body: unknown } | { readonly ok: false; readonly reason: string } {
   if (out.trim() === "") return { ok: false, reason: "empty output" };
@@ -169,7 +170,7 @@ export function parseReportOutput(out: string): { readonly ok: true; readonly bo
     }
     body = parsed;
   }
-  if (typeof body === "object" && body !== null && !Array.isArray(body) && Object.hasOwn(body, "error")) {
+  if (typeof body === "object" && body !== null && !Array.isArray(body) && Object.hasOwn(body, "error") && (body as Record<string, unknown>).error !== null) {
     const error = (body as Record<string, unknown>).error;
     return { ok: false, reason: `report error: ${typeof error === "string" ? error : JSON.stringify(error) ?? "error"}` };
   }
