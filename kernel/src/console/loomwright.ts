@@ -1,4 +1,4 @@
-// The console's Loomwright cockpit part (lc-1 seams, lc-2 engine): the cockpit's nine owner routes and one due work,
+// The console's Loomwright cockpit part (lc-1 seams, lc-2 engine): the cockpit's eleven owner routes and one due work,
 // over the engine modules `../loomwright/reports.ts`, `../loomwright/actions.ts` and `../loomwright/readiness.ts`.
 //
 //   GET  /loomwright/overview                             every saved workspace: reports (status, age), signal hits,
@@ -9,6 +9,8 @@
 //   PUT  /loomwright/workspaces/:id/modes                 the owner sets one action's mode ({action, mode})
 //   POST /loomwright/workspaces/:id/actions/:action/start start an action in its mode ({args?, input?}), as the owner
 //   GET  /loomwright/action-runs/:id                      one action run
+//   POST /loomwright/action-runs/:id/stop                 the owner's Stop of one guarded run (SIGTERM, then SIGKILL)
+//   POST /loomwright/action-runs/:id/kill                 the owner's Kill of one guarded run (SIGKILL now)
 //   PUT  /loomwright/workspaces/:id/schedule              the owner sets or clears the refresh interval ({interval_minutes})
 //   POST /loomwright/workspaces/:id/readiness             re-run the readiness check (served on the two reads above)
 //
@@ -21,8 +23,9 @@
 // The due work, each loop tick: continue every Ask run whose card the owner decided (`settleCockpitApprovals`: only
 // `once` starts it); the owner's scheduled refreshes (`runDueReportRefreshes`: off by default, nothing while the kill
 // switch is engaged); and, while the kill switch is not engaged, a `signal` start of each signal that holds on a
-// workspace's latest good report bodies (`startCockpitAction`, deduped on signal id + report fingerprint, in the mode
-// the owner set: `manual`, the default, runs nothing).
+// workspace's latest good report bodies (`startCockpitAction`, deduped on signal id + report fingerprint within one
+// hit episode, in the mode the owner set: `manual`, the default, runs nothing), and the end of the hit episode of each
+// signal a fresh body reads clear (`endSignalEpisode`).
 //
 // Owner-only: console routes sit behind the API's bearer token, which no session holds, and this part contributes no
 // tool and no `studio` subcommand, so no session, charter or Wright draft reaches a mode or a schedule.
@@ -35,7 +38,7 @@ import type { ContributedRoute, ContributedRouteRequest, ContributedRouteRespons
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import type { DueWorkContext, EventSessions, LoomwrightInstallSettings } from "../loop/types.js";
 import { resolveLoomwrightInstall } from "../loomwright/active-install.js";
-import { cockpitModesOf, getCockpitRun, reconcileCockpitRuns, setCockpitMode, settleCockpitApprovals, startCockpitAction } from "../loomwright/actions.js";
+import { cockpitModesOf, endSignalEpisode, getCockpitRun, reconcileCockpitRuns, setCockpitMode, settleCockpitApprovals, startCockpitAction, stopCockpitRun } from "../loomwright/actions.js";
 import type { CockpitActionDeps, CockpitTarget, GuardedRunner } from "../loomwright/actions.js";
 import { resolveCockpitContract } from "../loomwright/cockpit-contract.js";
 import type { ResolvedCockpitContract } from "../loomwright/cockpit-contract.js";
@@ -61,6 +64,8 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "GET", path: "/loomwright/action-runs/:id" },
   { method: "PUT", path: "/loomwright/workspaces/:id/schedule" },
   { method: "POST", path: "/loomwright/workspaces/:id/readiness" },
+  { method: "POST", path: "/loomwright/action-runs/:id/stop" },
+  { method: "POST", path: "/loomwright/action-runs/:id/kill" },
 ]);
 
 // ---- The engine registry (Design decision 2) --------------------------------------------------------------------
@@ -338,6 +343,22 @@ const runRoute = withEngine((engine, req) => {
   return run === undefined ? notFound("action run", req.params.id) : { status: 200, body: { run } };
 });
 
+/**
+ * The owner's per-run Stop (`stop`) or Kill (`kill`) of a guarded run (`stopCockpitRun`); answers `{run}` once it has
+ * ended. A command run answers `409 session_run` with its `session_id` (its session has the session manager's own Stop
+ * and Kill), an ended run `409 not_running`, a run this kernel does not run `409 not_live`, an unknown id `404`.
+ */
+function stopRunRoute(mode: "stop" | "kill"): ContributedRoute["handler"] {
+  return withEngine(async (engine, req) => {
+    const id = idParam(req.params.id);
+    if (id === undefined) return notFound("action run", req.params.id);
+    const stopped = await stopCockpitRun(engine.actions, id, mode);
+    if (stopped.ok) return { status: 200, body: { run: stopped.run } };
+    const { ok: _ok, error, message, ...extra } = stopped;
+    return refusal(error, message, extra);
+  });
+}
+
 /** The owner sets or clears the refresh interval (whole minutes, at least 5; null: off). */
 const scheduleRoute = withEngine((engine, req) => {
   const ws = workspaceParam(req);
@@ -369,6 +390,8 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "GET /loomwright/action-runs/:id": runRoute,
   "PUT /loomwright/workspaces/:id/schedule": scheduleRoute,
   "POST /loomwright/workspaces/:id/readiness": readinessRoute,
+  "POST /loomwright/action-runs/:id/stop": stopRunRoute("stop"),
+  "POST /loomwright/action-runs/:id/kill": stopRunRoute("kill"),
 });
 
 const routes: readonly ContributedRoute[] = Object.freeze(
@@ -398,6 +421,8 @@ async function startSignalActions(engine: Engine, workspaces: readonly SavedWork
     if (cockpit === null) continue;
     const view = workspaceReportsView(engine.store, ws, cockpit, engine.deps.now());
     for (const s of view.signals) {
+      // A fresh body that reads the signal as not holding ends its hit episode: the next hit is a new one.
+      if (!s.stale && (s.state === "clear" || s.state === "no_field")) endSignalEpisode(engine.store, ws.id, s.id, engine.deps.now());
       if (s.state !== "hit" || s.stale || s.fingerprint === null) continue;
       const action = "action" in s.resolve ? s.resolve.action : s.resolve.command;
       const started = await startCockpitAction(engine.actions, { workspaceId: ws.id, action, startedBy: "signal", signal: { id: s.id, fingerprint: s.fingerprint } });
@@ -419,5 +444,5 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
 /** The loomwright part's one due work. */
 export const LOOMWRIGHT_DUE_WORK: DueWorkFn = cockpitDueWork;
 
-/** The `loomwright` console part: the nine cockpit routes and one due work; no tools, handlers or subcommands. */
+/** The `loomwright` console part: the eleven cockpit routes and one due work; no tools, handlers or subcommands. */
 export const loomwrightPart: ConsolePart = Object.freeze({ ...emptyConsolePart("loomwright"), routes, dueWork: Object.freeze([LOOMWRIGHT_DUE_WORK]) });

@@ -107,6 +107,29 @@ export function cockpitCommandPolicy(effect: CockpitEffect | null, command: stri
   return command === REVIEW_PR_COMMAND ? REVIEW_PR_RUN_POLICY : AUTOMATE_RUN_POLICY;
 }
 
+/**
+ * The Loomwright scripts a command cannot run without, read by hand from the 18.3.0 install
+ * (`grep -ohE 'scripts/[A-Za-z0-9_.-]+\.sh' commands/<name>.md`), for the commands whose needs a cockpit policy leaves
+ * out on purpose (the list above). `janitor` (commands/janitor.md) reads and acts only through `janitor-report.sh`,
+ * which calls `proc-registry.sh`; both are left out of every cockpit policy (force-unlock rows, `eval`), so a session
+ * of it is denied its first script call and can never complete.
+ */
+export const COCKPIT_COMMAND_SCRIPT_NEEDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  janitor: Object.freeze(["janitor-report.sh", "proc-registry.sh"]),
+});
+
+/**
+ * The scripts command `command` needs (`COCKPIT_COMMAND_SCRIPT_NEEDS`) that its policy (`cockpitCommandPolicy(effect,
+ * command)`) does not admit; empty when it admits them all or nothing is recorded. A non-empty answer means a session
+ * of it cannot complete, so the engine never starts one (`policy_blocked`, `./actions.ts`). Admitting the scripts in
+ * the policy, or Loomwright declaring a guarded action the kernel runs itself, empties it. Pure.
+ */
+export function cockpitBlockedScripts(effect: CockpitEffect | null, command: string): readonly string[] {
+  if (!Object.hasOwn(COCKPIT_COMMAND_SCRIPT_NEEDS, command)) return [];
+  const admitted = cockpitCommandPolicy(effect, command).loomwrightScripts ?? [];
+  return (COCKPIT_COMMAND_SCRIPT_NEEDS[command] ?? []).filter((s) => !admitted.includes(s));
+}
+
 /** Every policy `cockpitCommandPolicy` can answer, plus the re-exported merge policy (each pinned by the tests). */
 export const COCKPIT_POLICIES: Readonly<Record<string, ToolPolicy>> = Object.freeze({
   read: COCKPIT_READ_POLICY,

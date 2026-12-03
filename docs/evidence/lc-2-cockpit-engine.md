@@ -7,7 +7,7 @@ Everything here was observed on 2026-12-03 against the active Loomwright 18.3.0 
 Verdict:
 
 - **AC1: observed.** One part is `owner-pending`: `setup-providers.sh check` can spend tokens, so it was not run.
-- **AC14: partly observed.** The probe, the refresh with its overview counts, and the readiness check's `missing` then `ok` were observed. Three steps need the owner and are recorded `owner-pending` with their exact steps: the Ask run of a janitor row, `/loomwright:backlog` in Auto, and the base branch fixed through the cockpit's own setup action. None of them is claimed done.
+- **AC14: partly observed.** The probe, the refresh with its overview counts, and the readiness check's `missing` then `ok` were observed. Two steps need the owner and are recorded `owner-pending` with their exact steps: `/loomwright:backlog` in Auto, and the base branch fixed through the cockpit's own setup action. One step, the Ask run of a janitor row, is **unreachable under the 18.3.0 pin** and is not claimed done; the section below says why and what unblocks it.
 
 ## AC1: the host-mode probe
 
@@ -114,16 +114,21 @@ The re-run after a fix action's end, which is the automatic path, is pinned by `
 3. Start the fix in its mode (Manual answers a plain step; Ask or Auto starts the `setup base-branch` run). This spends tokens.
 4. When the run ends, readiness runs again by itself. Record here that `base_branch` reads `ok` and that `GET /loomwright/action-runs/:id` shows the run `done`.
 
-### One janitor row in Ask (`owner-pending`)
+### One janitor row in Ask (unreachable under the 18.3.0 pin)
 
-This needs a running kernel, a session and the owner's `once` decision.
+AC14 asks for one janitor row run in Ask: a card, approved once, and the row gone on the next read. This build cannot reach it under Loomwright 18.3.0, and the earlier recipe here could not have succeeded. Both paths to it are closed:
 
-Under the 18.3.0 pin, the `janitor-act` script action (`janitor-report.sh act --confirm <ids>`) is `manual_only`. Its mode is forced Manual whatever is stored: a start answers a plain step and runs nothing (pinned in `loomwright-actions.test.ts`). The Ask path for one janitor row therefore goes through the `janitor` command, which runs as a session. The owner should confirm that this is the walk they want. If it is not, the open question is whether Loomwright's contract should drop `manual_only` for `janitor-act`.
+- **The guarded action.** `janitor-act` (`janitor-report.sh act --confirm <ids>`) is `manual_only` in the 18.3.0 pin, so its mode is forced Manual whatever is stored: a start answers a plain step and runs nothing (pinned in `loomwright-actions.test.ts`). That is also where the pinned `janitor-actionable` signal resolves.
+- **The `janitor` command.** It would run as a session under the `local-write` cockpit policy. That policy leaves out `janitor-report.sh` (its `act` runs any picked row, a `force-unlock` row included) and `proc-registry.sh` (it runs `eval`), and every other cockpit policy leaves them out too. `commands/janitor.md` in 18.3.0 names only those two scripts (and its own test script), so the session would be denied its first script call and could never complete. The pinned `backlog-stale-runs` signal resolves to this command.
 
-1. With the kernel running and the clone saved (janitor reported `actionable: 1` above), set `janitor` to Ask: `PUT /loomwright/workspaces/:id/modes` with `{"action": "janitor", "mode": "ask"}`, or the cockpit's mode control.
-2. Start it for the one actionable row: `POST /loomwright/workspaces/:id/actions/janitor/start` with `{"args": ["<row id>"]}`. The answer is the `awaiting_approval` run and one approval card.
-3. On the Approvals screen, approve the card `once`. The run starts as a kernel session and ends `done` (`GET /loomwright/action-runs/:id`).
-4. Refresh the reports. Record here that the row is gone from janitor's next result (`summary.actionable` 0) and that `git status` of the clone shows only what janitor's `act` was meant to change.
+The engine now fails closed on this instead of starting a doomed session. A command whose policy leaves out a script it cannot run without is always Manual, with `forced_manual: "policy_blocked"` in `GET /loomwright/workspaces/:id/modes` and in the start's answer, whose step names the missing scripts (`cockpitBlockedScripts` in `kernel/src/loomwright/action-policy.ts`). So an owner start of `janitor` in Ask or Auto, and the `backlog-stale-runs` signal's start, run nothing: no session, no card, no row. `loomwright-actions.test.ts` pins this ("policy_blocked: …").
+
+What unblocks it, each a Loomwright change outside this PR:
+
+1. Loomwright drops `manual_only` for `janitor-act`. The kernel already runs it through `actJanitor` row by row and refuses a `force-unlock` row. Then the Ask walk is: set `janitor-act` to Ask, start it with `{"input": {"ids": "<row id>"}}`, approve the card `once`, and record that the run ends `done` and the row is gone from janitor's next result (`summary.actionable` 0).
+2. Or Loomwright admits a read-only `janitor-report.sh --json` for the command (a separate read entry point the cockpit policy could list) and keeps `act` in the kernel's guarded action. Then `janitor` no longer reads `policy_blocked`, and the Ask walk goes through the command.
+
+Until one of them ships in a pinned or contract-declared version, this AC14 step stays unreachable and is not owner-pending.
 
 ### `/loomwright:backlog` in Auto (`owner-pending`)
 

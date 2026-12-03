@@ -7,6 +7,7 @@
 // Injected runners and a hand-built contract over a temp install dir, a temp data dir and a real `Store`; the real
 // runner (`runReportScript`) only runs tiny bash scripts written to the temp dir. Never the SDK, a model, the network
 // or a real Loomwright install.
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -555,6 +556,16 @@ describe("evaluateSignals judges each signal's JSON pointer and op against its r
   it("a hit carries its stale flag and its signal fingerprint (a signal start dedupes on id + fingerprint)", () => {
     const [hit] = evaluateSignals([sig("/n", "gt", 0)], body({ n: 1 }, true));
     expect(hit).toMatchObject({ state: "hit", stale: true, fingerprint: signalFingerprint(sig("/n", "gt", 0), 1, "hit"), resolve: { command: "janitor", args: [] } });
+  });
+
+  it("the fingerprint is sha256 of the key-sorted JSON of what the signal evaluates (canonicalJson): byte-identical to the text a hand sort gives", () => {
+    // Pin: the fingerprint moved from a local copy to the approvals store's canonicalJson; a changed byte here would
+    // re-start every recorded signal run's dedupe pair.
+    const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
+    const s = { id: "s", field: "/n", op: "gt" as const, value: 0 };
+    expect(signalFingerprint(s, { b: [2, { d: 4, c: 3 }], a: 1 }, "hit")).toBe(sha('{"actual":{"at":{"a":1,"b":[2,{"c":3,"d":4}]}},"field":"/n","id":"s","op":"gt","state":"hit","value":0}'));
+    expect(signalFingerprint(s, undefined, "no_field")).toBe(sha('{"actual":{"absent":true},"field":"/n","id":"s","op":"gt","state":"no_field","value":0}'));
+    expect(signalFingerprint({ ...s, op: "non_empty", value: null }, null, "clear")).toBe(sha('{"actual":{"at":null},"field":"/n","id":"s","op":"non_empty","state":"clear","value":null}'));
   });
 
   it("the fingerprint is the signal and its field's value, not the whole body: a generated_at change keeps it", () => {

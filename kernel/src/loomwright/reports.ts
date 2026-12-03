@@ -30,13 +30,15 @@
 // `attempt-leftovers.ts` `JanitorRunner` idiom, so the console part (CLI-safe) and the kernel register one set. This
 // module's value imports are CLI-safe leaves: `node:*`, the Loomwright adapter (`./active-install.js`,
 // `./cockpit-contract.js`, `./bounded-read.js`), `../protected-paths.js`, `../auth/credential-env.js`,
-// `../automate/text-rules.js`, `../api/kill-switch.js`, `../tools/handoff.js` and the migration's constant: never the
-// Agent SDK, the session manager or `kernel.ts` (`kernel/test/feature-seams.test.ts` pins the console graph).
+// `../automate/text-rules.js`, `../api/kill-switch.js`, `../approvals/store.js` (`canonicalJson`), `../tools/handoff.js`
+// and the migration's constant: never the Agent SDK, the session manager or `kernel.ts`
+// (`kernel/test/feature-seams.test.ts` pins the console graph).
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
+import { canonicalJson } from "../approvals/store.js";
 import { stripCredentialEnv } from "../auth/credential-env.js";
 import type { BaseEnv, ChildEnv } from "../auth/types.js";
 import { UNSAFE_BODY_CHARS, oneLine } from "../automate/text-rules.js";
@@ -649,27 +651,15 @@ export function evaluateSignals(signals: readonly CockpitSignal[], bodies: Reado
   });
 }
 
-/** `value` as JSON with object keys sorted, so equal values give equal text whatever their key order. Pure. */
-function sortedJson(value: unknown): string {
-  return (
-    JSON.stringify(value, (_key, v: unknown) => {
-      if (typeof v !== "object" || v === null || Array.isArray(v)) return v;
-      // A null-prototype accumulator: an untrusted `__proto__` key is copied as data.
-      const sorted: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-      for (const k of Object.keys(v).sort()) sorted[k] = (v as Record<string, unknown>)[k];
-      return sorted;
-    }) ?? "undefined"
-  );
-}
-
 /**
  * A signal's fingerprint: sha256 of the signal's id, field, op and value, the value its field reads in the body and
- * the op's result. Only what the signal evaluates goes in, so a body that changes elsewhere (janitor's `generated_at`,
- * another row) keeps the fingerprint and a signal start dedupes on it. Pure.
+ * the op's result, as `canonicalJson` (`../approvals/store.ts`: keys sorted, so key order never changes it). Only what
+ * the signal evaluates goes in, so a body that changes elsewhere (janitor's `generated_at`, another row) keeps the
+ * fingerprint and a signal start dedupes on it within one hit episode (`endSignalEpisode`, `./actions.ts`). Pure.
  */
 export function signalFingerprint(signal: Pick<CockpitSignal, "id" | "field" | "op" | "value">, actual: unknown, state: SignalEvaluation["state"]): string {
   return createHash("sha256")
-    .update(sortedJson({ id: signal.id, field: signal.field, op: signal.op, value: signal.value, actual: actual === undefined ? { absent: true } : { at: actual }, state }))
+    .update(canonicalJson({ id: signal.id, field: signal.field, op: signal.op, value: signal.value, actual: actual === undefined ? { absent: true } : { at: actual }, state }))
     .digest("hex");
 }
 

@@ -13,11 +13,13 @@ import type { RunStateRead } from "../src/automate/run-state.js";
 import { loomwrightPart } from "../src/console/loomwright.js";
 import {
   AUTOMATE_RUN_POLICY,
+  COCKPIT_COMMAND_SCRIPT_NEEDS,
   COCKPIT_LOCAL_WRITE_POLICY,
   COCKPIT_POLICIES,
   COCKPIT_READ_POLICY,
   MERGE_PARKED_RUN_POLICY,
   REVIEW_PR_RUN_POLICY,
+  cockpitBlockedScripts,
   cockpitCommandPolicy,
 } from "../src/loomwright/action-policy.js";
 import {
@@ -25,14 +27,17 @@ import {
   cockpitActionsOf,
   cockpitCommandPrompt,
   cockpitModesOf,
+  endSignalEpisode,
   getCockpitRun,
   reconcileCockpitRuns,
   setCockpitMode,
   settleCockpitApproval,
   settleCockpitApprovals,
   startCockpitAction,
+  stopCockpitRun,
 } from "../src/loomwright/actions.js";
 import type { CockpitActionDeps, CockpitStartRequest, CockpitTarget, GuardedRunner, LoomwrightActionRunRow } from "../src/loomwright/actions.js";
+import { runJanitorScript } from "../src/loomwright/attempt-leftovers.js";
 import type { JanitorRunner } from "../src/loomwright/attempt-leftovers.js";
 import { PINNED_COCKPIT_CONTRACTS, resolveCockpitContract } from "../src/loomwright/cockpit-contract.js";
 import type { CockpitAction, ResolvedCockpitContract } from "../src/loomwright/cockpit-contract.js";
@@ -211,7 +216,7 @@ describe("AC7: the owner route is the only mode writer; no tool and no studio su
     expect(store.prepare("SELECT count(*) FROM loomwright_action_modes").pluck().get()).toBe(1);
     const modes = cockpitModesOf(store, pinned(), WS);
     expect(modes.find((m) => m.action === "backlog")).toEqual({ action: "backlog", mode: "auto", stored: true, set_at: T0.toISOString(), forced_manual: null });
-    expect(modes.find((m) => m.action === "janitor")).toEqual({ action: "janitor", mode: "manual", stored: false, set_at: null, forced_manual: null });
+    expect(modes.find((m) => m.action === "janitor")).toEqual({ action: "janitor", mode: "manual", stored: false, set_at: null, forced_manual: "policy_blocked" });
     expect(modes.find((m) => m.action === "janitor-act")?.forced_manual).toBe("manual_only");
   });
 });
@@ -756,5 +761,226 @@ describe("approvals store: a kernel-held card with no requesting session", () =>
     // `always` is refused: the card is no rail hold.
     const other = requestApproval(store, { agent: "wright", sessionId: null, action: "x", payload: {}, source: "tool" }, T0);
     expect(() => decideApproval(store, { id: other.id, decision: "always", by: "owner" }, T0)).toThrow(/always/);
+  });
+});
+
+// ---- Review fixes: a doomed command, signal episodes, per-run Stop and Kill --------------------------------------
+
+/** A runner that runs until its stop or kill signal aborts (then rejects as execFile does), recording each call. */
+function abortableRunner(): { runner: GuardedRunner; calls: string[][]; stops: (AbortSignal | undefined)[]; kills: (AbortSignal | undefined)[] } {
+  const calls: string[][] = [];
+  const stops: (AbortSignal | undefined)[] = [];
+  const kills: (AbortSignal | undefined)[] = [];
+  const runner: GuardedRunner = (_script, args, _cwd, stop, kill) => {
+    calls.push([...args]);
+    stops.push(stop);
+    kills.push(kill);
+    return new Promise((_done, fail) => {
+      const end = (): void => fail(Object.assign(new Error("The operation was aborted"), { name: "AbortError", code: "ABORT_ERR" }));
+      stop?.addEventListener("abort", end);
+      kill?.addEventListener("abort", end);
+    });
+  };
+  return { runner, calls, stops, kills };
+}
+
+/** A declared guarded action with no rows to pick, and a contract signal that resolves to it. */
+function signalledGuarded(): ResolvedCockpitContract {
+  return declared([{ name: "lane-remove", script: "scripts/lane-remove.sh", report: null, args: [] }], {
+    signals: [{ id: "lanes-left", report: "lanes", field: "/n", op: "gt", value: 0, severity: "attention", resolve: { action: "lane-remove", args: [] }, explain: "Lanes are left.", source: "contract" }],
+  });
+}
+
+describe("policy_blocked: a command its session policy can never complete is always manual (AC14 janitor)", () => {
+  it("18.3.0's janitor needs janitor-report.sh and proc-registry.sh, which no cockpit policy admits", () => {
+    for (const [command, needs] of Object.entries(COCKPIT_COMMAND_SCRIPT_NEEDS)) {
+      for (const [name, policy] of Object.entries(COCKPIT_POLICIES)) {
+        for (const script of needs) expect(policy.loomwrightScripts ?? [], `${command} ${name} ${script}`).not.toContain(script);
+      }
+    }
+    expect(cockpitBlockedScripts("local-write", "janitor")).toEqual(["janitor-report.sh", "proc-registry.sh"]);
+    expect(cockpitBlockedScripts(null, "janitor")).toEqual(["janitor-report.sh", "proc-registry.sh"]);
+    expect(cockpitBlockedScripts("local-write", "handoff")).toEqual([]);
+    expect(cockpitActionsOf(pinned()).find((a) => a.name === "janitor")).toMatchObject({ kind: "command", blocked_scripts: ["janitor-report.sh", "proc-registry.sh"] });
+  });
+
+  it("an owner start and the backlog-stale-runs signal start of janitor, in Ask or Auto, answer a plain step naming the scripts; no session, no card, no row", async () => {
+    // Pin: deleting the policy_blocked check starts a janitor session the policy denies its first script call.
+    const e = env();
+    for (const mode of ["auto", "ask"] as const) {
+      setMode("janitor", mode);
+      const owner = await start(e, { action: "janitor" });
+      expect(owner).toMatchObject({ ok: true, mode: "manual", run: null, forced_manual: "policy_blocked" });
+      if (!owner.ok || owner.mode !== "manual") throw new Error("expected manual");
+      expect(owner.step).toContain("janitor-report.sh, proc-registry.sh");
+      const sig = await start(e, { action: "janitor", startedBy: "signal", signal: { id: "backlog-stale-runs", fingerprint: "fp-1" } });
+      expect(sig).toMatchObject({ ok: true, mode: "manual", run: null, forced_manual: "policy_blocked" });
+    }
+    expect(cockpitModesOf(store, pinned(), WS).find((m) => m.action === "janitor")).toMatchObject({ mode: "ask", stored: true, forced_manual: "policy_blocked" });
+    expect(e.fake.sessions.startSession).not.toHaveBeenCalled();
+    expect(runRows()).toEqual([]);
+    expect(store.prepare("SELECT count(*) FROM approvals").pluck().get()).toBe(0);
+  });
+});
+
+describe("signal dedupe is bounded by the hit episode", () => {
+  it("hit -> clear -> hit at the same fingerprint starts a second run; a clear while the run is live still dedupes; within an episode the same value dedupes", async () => {
+    // Pin: dropping the episode clause from SIGNAL_DEDUPE_SQL dedupes the re-hit against the first run forever.
+    const e = env();
+    setMode("backlog", "auto");
+    const sig = () => start(e, { action: "backlog", startedBy: "signal", signal: { id: "backlog-follow-up", fingerprint: "fp-1" } });
+    const first = await sig();
+    if (!first.ok || first.mode === "manual") throw new Error(JSON.stringify(first));
+    await vi.waitFor(() => expect(e.fake.started).toHaveLength(1));
+    // The signal read clear while the run was live: the live run still answers a start (no second session).
+    expect(endSignalEpisode(store, WS, "backlog-follow-up", T0)).toBe(1);
+    expect(await sig()).toMatchObject({ ok: true, deduped: true, run: { id: first.run.id } });
+    e.fake.end(100, "completed");
+    expect(await first.done).toMatchObject({ status: "done" });
+    // The next hit, at the same value, is a new episode.
+    const second = await sig();
+    expect(second).toMatchObject({ ok: true, mode: "auto", deduped: false });
+    if (!second.ok || second.mode === "manual") throw new Error("second");
+    await vi.waitFor(() => expect(e.fake.started).toHaveLength(2));
+    expect(await sig()).toMatchObject({ ok: true, deduped: true, run: { id: second.run.id } });
+    // Ending an episode marks only the runs not yet marked, and only this signal's in this workspace.
+    expect(endSignalEpisode(store, WS, "backlog-follow-up", T0)).toBe(1);
+    expect(endSignalEpisode(store, WS, "backlog-follow-up", T0)).toBe(0);
+    expect(endSignalEpisode(store, WS, "backlog-unknown", T0)).toBe(0);
+    expect(endSignalEpisode(store, WS + 1, "backlog-follow-up", T0)).toBe(0);
+    expect(runRows().map((r) => JSON.parse(r.args as string).signal)).toEqual([
+      { id: "backlog-follow-up", fingerprint: "fp-1", episode_ended_at: T0.toISOString() },
+      { id: "backlog-follow-up", fingerprint: "fp-1", episode_ended_at: T0.toISOString() },
+    ]);
+  });
+
+  it("a guarded run the kill switch ended does not consume its fingerprint; one the owner stopped does", async () => {
+    // Pin: dropping the kill_switch clause from SIGNAL_DEDUPE_SQL dedupes the re-hit against the switch-ended run.
+    let engaged = false;
+    const contract = signalledGuarded();
+    const hang = abortableRunner();
+    const e = env({ guardedRunner: hang.runner, killSwitchEngaged: () => engaged, killSwitchPollMs: 5 }, contract);
+    setMode("lane-remove", "auto", contract);
+    const sig = () => start(e, { action: "lane-remove", startedBy: "signal", signal: { id: "lanes-left", fingerprint: "fp-1" } });
+    const first = await sig();
+    if (!first.ok || first.mode === "manual") throw new Error(JSON.stringify(first));
+    await vi.waitFor(() => expect(hang.calls).toHaveLength(1));
+    engaged = true;
+    expect((await first.done).outcome).toMatch(/^kill_switch: /);
+    engaged = false;
+    const again = await sig();
+    expect(again).toMatchObject({ ok: true, mode: "auto", deduped: false });
+    if (!again.ok || again.mode === "manual") throw new Error("again");
+    await vi.waitFor(() => expect(hang.calls).toHaveLength(2));
+    const stopped = await stopCockpitRun(e.deps, again.run.id, "stop");
+    expect(stopped).toMatchObject({ ok: true, run: { status: "failed" } });
+    // The owner's Stop is a decision about this run: the same pair dedupes on it.
+    expect(await sig()).toMatchObject({ ok: true, deduped: true, run: { id: again.run.id } });
+    expect(hang.calls).toHaveLength(2);
+  });
+
+  it("a command session the kill switch stopped ends kill_switch: and does not consume its fingerprint", async () => {
+    let engaged = false;
+    const e = env({ killSwitchEngaged: () => engaged });
+    setMode("backlog", "auto");
+    const sig = () => start(e, { action: "backlog", startedBy: "signal", signal: { id: "backlog-follow-up", fingerprint: "fp-1" } });
+    const first = await sig();
+    if (!first.ok || first.mode === "manual") throw new Error(JSON.stringify(first));
+    await vi.waitFor(() => expect(e.fake.started).toHaveLength(1));
+    engaged = true;
+    e.fake.end(100, "stopped");
+    expect(await first.done).toMatchObject({ status: "failed", outcome: "kill_switch: the kill switch was engaged; the session was stopped" });
+    engaged = false;
+    expect(await sig()).toMatchObject({ ok: true, mode: "auto", deduped: false });
+    await vi.waitFor(() => expect(e.fake.started).toHaveLength(2));
+  });
+});
+
+describe("the owner's per-run Stop and Kill of a guarded script", () => {
+  it("Stop aborts the run's stop signal only; the run ends failed owner_stop: and no later step starts", async () => {
+    const contract = declared([{}]);
+    const hang = abortableRunner();
+    const e = env({ janitorRunner: hang.runner }, contract);
+    setMode("janitor-act", "auto", contract);
+    const r = await start(e, { action: "janitor-act", input: { ids: "r1" } });
+    if (!r.ok || r.mode !== "auto") throw new Error(JSON.stringify(r));
+    await vi.waitFor(() => expect(hang.calls).toHaveLength(1));
+    const stopped = await stopCockpitRun(e.deps, r.run.id, "stop");
+    expect(stopped).toMatchObject({ ok: true, run: { id: r.run.id, status: "failed" } });
+    if (!stopped.ok) throw new Error("stopped");
+    expect(stopped.run.outcome).toMatch(/^owner_stop: the owner stopped the run; /);
+    expect(hang.stops[0]?.aborted).toBe(true);
+    expect(hang.kills[0]?.aborted).toBe(false);
+    // The act step never started after the stop.
+    expect(hang.calls).toEqual([["--json", "--root", workspace]]);
+    expect(e.ended.map((x) => x.id)).toEqual([r.run.id]);
+    // Once ended, a second Stop is refused and changes nothing.
+    expect(await stopCockpitRun(e.deps, r.run.id, "kill")).toMatchObject({ ok: false, error: "not_running", run: { status: "failed" } });
+  });
+
+  it("Kill aborts both signals (SIGKILL at once); the run ends failed owner_kill:", async () => {
+    const contract = declared([{ name: "lane-remove", script: "scripts/lane-remove.sh", report: null, args: [] }]);
+    const hang = abortableRunner();
+    const e = env({ guardedRunner: hang.runner }, contract);
+    setMode("lane-remove", "auto", contract);
+    const r = await start(e, { action: "lane-remove" });
+    if (!r.ok || r.mode !== "auto") throw new Error(JSON.stringify(r));
+    await vi.waitFor(() => expect(hang.calls).toHaveLength(1));
+    const killed = await stopCockpitRun(e.deps, r.run.id, "kill");
+    if (!killed.ok) throw new Error(JSON.stringify(killed));
+    expect(killed.run.outcome).toMatch(/^owner_kill: the owner killed the run; script_failed: ended/);
+    expect(hang.stops[0]?.aborted).toBe(true);
+    expect(hang.kills[0]?.aborted).toBe(true);
+  });
+
+  it("refuses an unknown run, a command run (its session has Stop and Kill), a card-held run and a running row this process does not run, changing nothing", async () => {
+    const e = env();
+    expect(await stopCockpitRun(e.deps, 999, "stop")).toMatchObject({ ok: false, error: "not_found" });
+    setMode("backlog", "auto");
+    const cmd = await start(e, { action: "backlog" });
+    if (!cmd.ok || cmd.mode !== "auto") throw new Error("auto");
+    await vi.waitFor(() => expect(getCockpitRun(store, cmd.run.id)?.session_id).toBe(100));
+    expect(await stopCockpitRun(e.deps, cmd.run.id, "kill")).toMatchObject({ ok: false, error: "session_run", session_id: 100, run: { status: "running" } });
+    setMode("handoff", "ask");
+    const card = await start(e, { action: "handoff" });
+    if (!card.ok || card.mode === "manual") throw new Error("card");
+    expect(await stopCockpitRun(e.deps, card.run.id, "stop")).toMatchObject({ ok: false, error: "not_running", run: { status: "awaiting_approval" } });
+    const orphan = Number(
+      store
+        .prepare("INSERT INTO loomwright_action_runs (workspace_id, action, args, started_by, mode_at_start, status, started_at) VALUES (?, 'lane-remove', ?, 'owner', 'auto', 'running', ?)")
+        .run(WS, JSON.stringify({ source: "cockpit", kind: "action", args: [], input: {} }), T0.toISOString()).lastInsertRowid,
+    );
+    expect(await stopCockpitRun(e.deps, orphan, "stop")).toMatchObject({ ok: false, error: "not_live" });
+    expect(getCockpitRun(store, orphan)).toMatchObject({ status: "running", outcome: null });
+    expect(await stopCockpitRun(e.deps, orphan, "pause" as "stop")).toMatchObject({ ok: false, error: "invalid_input" });
+  });
+
+  it("the real runner: Stop sends SIGTERM; a script that ignores it lives through the grace until Kill sends SIGKILL", async () => {
+    const spin = join(tmp, "spin.sh");
+    writeFileSync(spin, "while :; do :; done\n");
+    const stop1 = new AbortController();
+    const plain = runJanitorScript(spin, [], tmp, stop1.signal);
+    setTimeout(() => stop1.abort(), 150);
+    await expect(plain).rejects.toMatchObject({ name: "AbortError" });
+
+    const stubborn = join(tmp, "stubborn.sh");
+    writeFileSync(stubborn, "trap '' TERM\nwhile :; do :; done\n");
+    const stop2 = new AbortController();
+    const kill2 = new AbortController();
+    let settled = false;
+    const held = runJanitorScript(stubborn, [], tmp, stop2.signal, kill2.signal);
+    held.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    await new Promise((r) => setTimeout(r, 200));
+    stop2.abort();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(settled).toBe(false);
+    kill2.abort();
+    await expect(held).rejects.toMatchObject({ name: "AbortError" });
+
+    // An already-ended run's signal starts nothing.
+    await expect(runJanitorScript(spin, [], tmp, stop1.signal)).rejects.toMatchObject({ name: "AbortError" });
   });
 });

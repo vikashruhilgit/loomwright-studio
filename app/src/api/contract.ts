@@ -109,8 +109,9 @@ export interface ContractRoute {
  * The Loomwright cockpit's seven routes are `lc-1` (the console's loomwright part
  * serves them): the overview, one workspace, its refresh, its action modes (read,
  * and set: the app's fifth `PUT`), an action's start, and one action run. The cockpit
- * engine (lc-2) builds them and adds two, origin `lc-2`: the owner's refresh schedule
- * (the app's sixth `PUT`) and a readiness re-run. With no engine registered (the
+ * engine (lc-2) builds them and adds four, origin `lc-2`: the owner's refresh schedule
+ * (the app's sixth `PUT`), a readiness re-run, and the owner's per-run Stop and Kill of a
+ * guarded action run. With no engine registered (the
  * `studio` CLI) each answers `503 {error: "cockpit_unavailable", message}`
  * (`LoomwrightCockpitUnavailableError`). Owner routes too.
  */
@@ -209,6 +210,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/action-runs/:id", origin: "lc-1" },
   { method: "PUT", path: "/loomwright/workspaces/:id/schedule", origin: "lc-2" },
   { method: "POST", path: "/loomwright/workspaces/:id/readiness", origin: "lc-2" },
+  { method: "POST", path: "/loomwright/action-runs/:id/stop", origin: "lc-2" },
+  { method: "POST", path: "/loomwright/action-runs/:id/kill", origin: "lc-2" },
 ]);
 
 // ---- Shared shapes -------------------------------------------------------------
@@ -1986,6 +1989,8 @@ export interface ContractRouteMap {
   "GET /loomwright/action-runs/:id": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
   "PUT /loomwright/workspaces/:id/schedule": Route<NoQuery, LoomwrightScheduleSetBody, LoomwrightScheduleResponse>;
   "POST /loomwright/workspaces/:id/readiness": Route<NoQuery, undefined, LoomwrightReadinessRunResponse>;
+  "POST /loomwright/action-runs/:id/stop": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
+  "POST /loomwright/action-runs/:id/kill": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
 }
 
 export type RouteKey = keyof ContractRouteMap;
@@ -2331,8 +2336,9 @@ export interface DiscardResponse {
 
 // ---- lc-1: the Loomwright cockpit's seams -------------------------------------------------
 // `kernel/src/console/loomwright.ts`. lc-1 declared seven routes so the cockpit engine (lc-2) and
-// screen (lc-3) code against one shape; lc-2 builds them and adds two (`PUT …/schedule`,
-// `POST …/readiness`, origin `lc-2`). With no engine registered (the `studio` CLI) each answers
+// screen (lc-3) code against one shape; lc-2 builds them and adds four (`PUT …/schedule`,
+// `POST …/readiness`, `POST /loomwright/action-runs/:id/stop` and `…/kill`, origin `lc-2`). With
+// no engine registered (the `studio` CLI) each answers
 // `503 LoomwrightCockpitUnavailableError`. `:id` on `/loomwright/workspaces/:id…` is a saved
 // workspace's id (`SavedWorkspace.id`); on `/loomwright/action-runs/:id` it is an action run's id.
 // Every report body, reason, evidence line, signal explanation and outcome is Loomwright or report
@@ -2379,8 +2385,12 @@ export type LoomwrightSignalSeverity = "info" | "attention" | "blocked";
  */
 export type LoomwrightActionRunStatus = "awaiting_approval" | "running" | "done" | "failed" | "denied" | "refused" | "inert";
 
-/** Why an action is always `manual`, whatever its stored mode. */
-export type LoomwrightForcedManual = "manual_only" | "never_from_host" | "secret_input";
+/**
+ * Why an action is always `manual`, whatever its stored mode (`ForcedManualReason` in
+ * `kernel/src/loomwright/actions.ts`). `policy_blocked`: a command whose session policy leaves out a script it cannot
+ * run without (18.3.0's `janitor`), so Studio never starts a session of it.
+ */
+export type LoomwrightForcedManual = "manual_only" | "never_from_host" | "secret_input" | "policy_blocked";
 
 /** One report's latest run for a workspace; `status` null when it has never run. */
 export interface LoomwrightReportState {
@@ -2567,7 +2577,12 @@ export type LoomwrightActionStartResponse =
       readonly deduped: boolean;
     };
 
-/** `GET /loomwright/action-runs/:id`. */
+/**
+ * `GET /loomwright/action-runs/:id`, and `POST /loomwright/action-runs/:id/stop` / `kill` (the owner's per-run Stop or
+ * Kill of a guarded script, answered once the run has ended). Stop and Kill refuse a command run `409 session_run`
+ * (with its `session_id`: stop its session instead), an ended run `409 not_running`, a run this kernel does not run
+ * `409 not_live`.
+ */
 export interface LoomwrightActionRunResponse {
   readonly run: LoomwrightActionRun;
 }

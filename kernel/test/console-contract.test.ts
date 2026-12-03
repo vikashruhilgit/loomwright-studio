@@ -204,6 +204,8 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "GET", path: "/loomwright/action-runs/:id", origin: "lc-1" },
   { method: "PUT", path: "/loomwright/workspaces/:id/schedule", origin: "lc-2" },
   { method: "POST", path: "/loomwright/workspaces/:id/readiness", origin: "lc-2" },
+  { method: "POST", path: "/loomwright/action-runs/:id/stop", origin: "lc-2" },
+  { method: "POST", path: "/loomwright/action-runs/:id/kill", origin: "lc-2" },
 ];
 
 /** A route the contract says the kernel already serves: any origin but a phase 5 item's (`item-NN`), a phase 6 item's (`p6-item-NN`), a phase 7 item's (`p7-item-NN`) or a phase 8 item's (`p8-item-NN`). */
@@ -230,8 +232,8 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     const served = new Set([...PHASE1_ROUTES.map(key), ...merged.routes.map(key)]);
     const existing = routes.filter(isExisting);
-    // 48 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes, D52's skill file delete, lc-1's seven Loomwright cockpit routes and lc-2's two.
-    expect(existing).toHaveLength(48);
+    // 50 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes, D52's skill file delete, lc-1's seven Loomwright cockpit routes and lc-2's four.
+    expect(existing).toHaveLength(50);
     expect(existing.filter((r) => r.origin === "d51").map(key)).toEqual(["GET /away", "PUT /away", "POST /away/off", "POST /away/keep"]);
     expect(existing.filter((r) => r.origin === "d52").map(key)).toEqual(["DELETE /memory/file"]);
     const unserved = existing.filter((r) => !served.has(key(r))).map(key);
@@ -328,14 +330,14 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     expect(merged.routes.filter((r) => r.owner === "console" && servedByLoomwright.has(key(r))).map(key).slice(0, 7)).toEqual(lc1);
   });
 
-  it("lc-2's two routes are the cockpit engine's schedule write (its one PUT) and readiness re-run, each served by the console's loomwright part; the part serves exactly the nine", () => {
+  it("lc-2's four routes are the cockpit engine's schedule write (its one PUT), readiness re-run and per-run Stop and Kill, each served by the console's loomwright part; the part serves exactly the eleven", () => {
     const lc2 = routes.filter((r) => r.origin === "lc-2").map(key);
-    expect(lc2).toEqual(["PUT /loomwright/workspaces/:id/schedule", "POST /loomwright/workspaces/:id/readiness"]);
+    expect(lc2).toEqual(["PUT /loomwright/workspaces/:id/schedule", "POST /loomwright/workspaces/:id/readiness", "POST /loomwright/action-runs/:id/stop", "POST /loomwright/action-runs/:id/kill"]);
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     const servedByLoomwright = new Set(loomwrightPart.routes.map(key));
     expect(lc2.filter((k) => servedByLoomwright.has(k))).toEqual(lc2);
     const cockpit = routes.filter((r) => r.origin === "lc-1" || r.origin === "lc-2").map(key);
-    expect(cockpit).toHaveLength(9);
+    expect(cockpit).toHaveLength(11);
     expect(LOOMWRIGHT_COCKPIT_ROUTES.map(key)).toEqual(cockpit);
     expect(merged.routes.filter((r) => r.owner === "console" && servedByLoomwright.has(key(r))).map(key)).toEqual(cockpit);
   });

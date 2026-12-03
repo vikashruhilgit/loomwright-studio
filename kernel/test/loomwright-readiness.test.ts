@@ -614,6 +614,41 @@ describe("the loomwright part's due work", () => {
     expect(store.prepare("SELECT action, started_by, status FROM loomwright_action_runs").all()).toEqual([{ action: "backlog", started_by: "signal", status: "running" }]);
   });
 
+  it("a signal that goes hit -> clear -> hit at the same value starts a second run: a fresh clear body ends its episode", async () => {
+    // Pin: dropping the due work's endSignalEpisode call dedupes the re-hit against the first run forever.
+    let followUp = 3;
+    let clock = T0.getTime();
+    const now = (): Date => new Date(clock);
+    const run: ReportRunner = async (script) => {
+      const name = script.split("/").pop() as string;
+      if (name === "automate-helpers.sh") return JSON.stringify({ totals: { unknown: 0, follow_up: followUp }, stale_runs: [] });
+      return "{}";
+    };
+    const fake = register({ reportRunner: run, now });
+    const ws = saveRow();
+    const ctx = { store, now };
+    await route("PUT", "/loomwright/workspaces/:id/modes")(req({ id: String(ws.id) }, { action: "backlog", mode: "auto" }));
+    const refreshBacklog = async (): Promise<void> => {
+      clock += 60_000;
+      expect((await route("POST", "/loomwright/workspaces/:id/refresh")(req({ id: String(ws.id) }, { reports: ["backlog"] }))).status).toBe(200);
+      await vi.waitFor(() => expect(store.prepare("SELECT finished_at FROM loomwright_report_results WHERE report = 'backlog'").pluck().get()).toBe(now().toISOString()));
+      await LOOMWRIGHT_DUE_WORK(ctx);
+    };
+    await refreshBacklog();
+    expect(fake.started).toHaveLength(1);
+    fake.end(500, "completed");
+    await vi.waitFor(() => expect(store.prepare("SELECT status FROM loomwright_action_runs").pluck().get()).toBe("done"));
+    // A new body at the same value: one episode, deduped.
+    await refreshBacklog();
+    expect(fake.started).toHaveLength(1);
+    followUp = 0;
+    await refreshBacklog();
+    expect(fake.started).toHaveLength(1);
+    followUp = 3;
+    await refreshBacklog();
+    expect(fake.started.map((p) => p.prompt)).toEqual(["/loomwright:backlog --state follow_up", "/loomwright:backlog --state follow_up"]);
+  });
+
   it("while the kill switch is engaged it starts no signal action", async () => {
     const fake = register({ killSwitchEngaged: undefined });
     const ws = saveRow();
