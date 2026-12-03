@@ -2905,7 +2905,8 @@ describe("Loomwright install, contract and host mode (D32)", () => {
     expect(await resumed.done).toBe("completed");
     expect(calls.map((c) => c.options.env)).toEqual([
       { PATH: "/usr/bin", ANTHROPIC_API_KEY: SECRET, LOOMWRIGHT_HOST_MODE: "1", LOOMWRIGHT_HOST_STATE_DIR: stateDirOf(handle.id), ENABLE_TOOL_SEARCH: "false" },
-      { PATH: "/usr/bin", ANTHROPIC_API_KEY: SECRET, LOOMWRIGHT_HOST_MODE: "1", LOOMWRIGHT_HOST_STATE_DIR: stateDirOf(id), ENABLE_TOOL_SEARCH: "false" },
+      // 28i: the resumed row is on the started session's SDK conversation (both `SID`), so it uses that conversation's dir.
+      { PATH: "/usr/bin", ANTHROPIC_API_KEY: SECRET, LOOMWRIGHT_HOST_MODE: "1", LOOMWRIGHT_HOST_STATE_DIR: stateDirOf(handle.id), ENABLE_TOOL_SEARCH: "false" },
     ]);
     expect(seen).toEqual([{ PATH: "/usr/bin" }, { PATH: "/usr/bin" }]);
     expect(refusals(store)).toEqual([]);
