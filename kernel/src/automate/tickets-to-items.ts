@@ -510,7 +510,10 @@ export function writeTicketItems(checkout: string, repo: string, tickets: readon
     renderBacklog(
       repo,
       names.map((n) => `${STUDIO_ITEMS_DIR}/${n}`),
-      invocation,
+      // 28f: the document names the backlog relative to the checkout (the run's cwd), like its checklist: Loomwright's
+      // meta-branch scrub refuses a home path, so the absolute path failed every branch-mode push of this file. The
+      // kernel still starts the run with the absolute path (`invocation`, what the rail checks).
+      automateInvocation(`${STUDIO_ITEMS_DIR}/${BACKLOG_FILE}`),
     ),
   );
   return { backlog, invocation, items, carried: kept.filter((n) => !handed.has(n)).map(rel), dropped, unverified };
