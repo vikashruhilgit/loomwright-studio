@@ -871,6 +871,45 @@ export interface PastTheRail {
 
 /** What admitted scripts run past the rail (read from 18.1.2, cited lines re-read from 18.3.0 on 2026-12-03; the probe of 25h observes them). */
 export const PAST_THE_RAIL: readonly PastTheRail[] = Object.freeze([
+  // 28j: the PR claim's own GitHub writes, read off 18.3.0's adapter (not probed on the wire; 25h's probe predates it).
+  // The session admits `adapters/pr-claim.sh` allow-only, and these run inside it; in claim scope only (an owner in
+  // LOOMWRIGHT_CLAIM_OWNERS, by default vikashruhilgit), else the script exits before any GitHub call (line 339).
+  {
+    id: "claim-take-comment",
+    script: "scripts/adapters/orca/pr-claim.sh",
+    line: 536,
+    anchor: 'gh_api -X POST "repos/$SLUG/issues/$PRNUM/comments"',
+    runs: "a POST of the claim's marker comment (holder and lease) on the PR, with `gh api`",
+    condition: "`take` with no live claim of ours (`cmd_take`, from line 521); stale markers it finds are deleted (line 534)",
+    kinds: [...AUTOMATE, ...REVIEW],
+  },
+  {
+    id: "claim-take-label",
+    script: "scripts/adapters/orca/pr-claim.sh",
+    line: 553,
+    anchor: 'gh_api -X POST "repos/$SLUG/issues/$PRNUM/labels"',
+    runs: "adds the claim label to the PR, with `gh api`",
+    condition: "`take` once the claim is won",
+    kinds: [...AUTOMATE, ...REVIEW],
+  },
+  {
+    id: "claim-renew-patch",
+    script: "scripts/adapters/orca/pr-claim.sh",
+    line: 513,
+    anchor: 'gh_api -X PATCH "repos/$SLUG/issues/comments/$W_ID"',
+    runs: "a PATCH of our own marker comment with the new lease, with `gh api`",
+    condition: "`renew` / `renew-if-due` of a claim we hold (`cmd_renew`, from line 562)",
+    kinds: [...AUTOMATE, ...REVIEW],
+  },
+  {
+    id: "claim-release-delete",
+    script: "scripts/adapters/orca/pr-claim.sh",
+    line: 475,
+    anchor: 'gh_api -X DELETE "repos/$SLUG/issues/comments/$1"',
+    runs: "a DELETE of a marker comment, with `gh api` (`delete_comment`)",
+    condition: "`release` of our claim (`cmd_release`, from line 617), `assert` clearing a stale one (line 597), and `take` (lines 534, 543, 548)",
+    kinds: [...AUTOMATE, ...REVIEW],
+  },
   {
     id: "rh-gh-pr-comment",
     script: "scripts/review-heal-next-step.sh",
