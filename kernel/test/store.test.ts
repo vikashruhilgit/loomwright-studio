@@ -1850,6 +1850,16 @@ describe("migration 27: loomwright_cockpit", () => {
     expect(failure(() => run.run("kernel", "ask", T0))).toBe("SQLITE_CONSTRAINT_CHECK");
     expect(failure(() => run.run("owner", "sometimes", T0))).toBe("SQLITE_CONSTRAINT_CHECK");
     expect(store.prepare("SELECT id FROM loomwright_action_runs ORDER BY id").pluck().all()).toEqual([1, 2, 3]);
+
+    // AUTOINCREMENT: a deleted top id is never re-issued, including across a reopen.
+    store.prepare("DELETE FROM loomwright_action_runs WHERE id = 3").run();
+    expect(Number(run.run("owner", "ask", T0).lastInsertRowid)).toBe(4);
+    store.prepare("DELETE FROM loomwright_action_runs WHERE id = 4").run();
+    store.close();
+    const reopened = open();
+    const again = reopened.prepare("INSERT INTO loomwright_action_runs (workspace_id, action, started_by, mode_at_start, status, started_at) VALUES (1, 'janitor-act', 'owner', 'ask', 'queued', ?)");
+    expect(Number(again.run(T0).lastInsertRowid)).toBe(5);
+    expect(reopened.prepare<[string], string>("SELECT sql FROM sqlite_master WHERE name = ?").pluck().get("loomwright_action_runs")).toMatch(/id\s+INTEGER PRIMARY KEY AUTOINCREMENT,/);
   });
 
   it("an action with no stored mode reads as manual; a stored mode reads as stored, for that workspace only", () => {

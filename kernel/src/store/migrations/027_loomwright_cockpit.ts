@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS loomwright_action_modes (
 );
 
 CREATE TABLE IF NOT EXISTS loomwright_action_runs (
-  id            INTEGER PRIMARY KEY,
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
   workspace_id  INTEGER NOT NULL,
   action        TEXT NOT NULL,
   args          TEXT,
@@ -80,7 +80,16 @@ CREATE TABLE IF NOT EXISTS loomwright_action_runs (
  *   text), who started it (`owner`, `wright` or `signal`), the mode it started
  *   in, the `approval_id` of an Ask card and the `session_id` of a command run
  *   (each null when none), `status` and the one-line `outcome` (closed in
- *   code by lc-2, not in SQL), and its times.
+ *   code by lc-2, not in SQL), and its times. Its `id` is `INTEGER PRIMARY
+ *   KEY AUTOINCREMENT`, the only cockpit key a caller holds (a start
+ *   response, the `GET /loomwright/action-runs/:id` poll, a thread message,
+ *   an outward-action record): removing a workspace deletes its runs, and a
+ *   plain `INTEGER PRIMARY KEY` would then hand a deleted top id to another
+ *   workspace's next run, so a stale run id would resolve to someone else's
+ *   run. AUTOINCREMENT never re-issues an id (SQLite keeps the high-water
+ *   mark in its internal `sqlite_sequence` table, which the integrity check
+ *   and the table listings skip as a `sqlite_` object). The other two tables
+ *   are keyed on `(workspace_id, …)` and carry no id of their own.
  *
  * Mechanism only (invariant 1): every mode is the owner's; the kernel ships
  * none. Does not touch `events` or its triggers. Creates no SQL trigger: the

@@ -282,6 +282,27 @@ describe("POST /workspaces/:id/remove (AC3)", () => {
     expect(readLoomwrightActionMode(store, keep.id, "lane-remove")).toBe("auto");
   });
 
+  it("never re-issues a removed workspace's top action-run id to another workspace's next run", async () => {
+    const a = saved(await add(checkout(join(tmp, "a"), ["https://github.com/o/a.git"]))).workspace;
+    const other = saved(await add(checkout(join(tmp, "o"), ["https://github.com/o/o.git"]), T2)).workspace;
+    const startRun = (workspaceId: number): number =>
+      Number(
+        store
+          .prepare("INSERT INTO loomwright_action_runs (workspace_id, action, started_by, mode_at_start, status, started_at) VALUES (?, 'lane-remove', 'owner', 'ask', 'queued', ?)")
+          .run(workspaceId, T1.toISOString()).lastInsertRowid,
+      );
+    const first = startRun(a.id);
+    const stale = startRun(other.id); // the top run id, held by a caller
+    expect(stale).toBeGreaterThan(first);
+
+    expect((await remove(String(other.id))).status).toBe(200);
+    expect(store.prepare("SELECT count(*) FROM loomwright_action_runs WHERE id = ?").pluck().get(stale)).toBe(0);
+    const next = startRun(a.id);
+    expect(next).toBeGreaterThan(stale);
+    // The stale id resolves to nothing, never to workspace a's run.
+    expect(store.prepare("SELECT workspace_id FROM loomwright_action_runs WHERE id = ?").get(stale)).toBeUndefined();
+  });
+
   it("removing a workspace with no cockpit rows still removes it", async () => {
     const row = saved(await add(checkout(join(tmp, "r"), ["https://github.com/o/r.git"]))).workspace;
     expect(await remove(String(row.id))).toEqual({ status: 200, body: { removed: row.id } });

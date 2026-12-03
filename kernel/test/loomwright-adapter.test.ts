@@ -119,7 +119,7 @@ function expectedFixtureContract(): LoomwrightContract {
     ],
     host_switch: { env: "LOOMWRIGHT_HOST_MODE", state_dir_env: "LOOMWRIGHT_HOST_STATE_DIR", effect: raw.host_switch.effect },
     // 17.2.0 declares no cockpit field (lc-1): every section undeclared, nothing dropped.
-    cockpit: { reports: null, actions: null, setup: null, signals: null, dropped: [] },
+    cockpit: { reports: null, actions: null, setup: null, signals: null, command_effects_declared: false, dropped: [] },
   };
 }
 

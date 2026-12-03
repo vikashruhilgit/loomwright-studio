@@ -444,8 +444,9 @@ describe("migration 17: phase_6_foundation (AC1)", () => {
       // (saved_workspaces, its own tests in console-workspaces.test.ts) its one table and the index of its UNIQUE path,
       // and migration 25 (playbook_target_repo, its own tests in playbooks-target-repo.test.ts) playbooks.target_repo only,
       // and migration 26 (auth_provider_rejection, tested in auth.test.ts and sessions.test.ts) auth_providers.rejected_at / rejected_fingerprint only,
-      // and migration 27 (loomwright_cockpit, its own tests in store.test.ts) its three loomwright_* tables and their primary-key indexes.
-      const phase8 = (o: { name: string }): boolean => /repo_policies|pr_tracks|mcp_connections|brain_threads|brain_message_threads|saved_workspaces|loomwright_(report_results|action_modes|action_runs)/.test(o.name);
+      // and migration 27 (loomwright_cockpit, its own tests in store.test.ts) its three loomwright_* tables and their primary-key indexes,
+      // plus SQLite's internal sqlite_sequence (loomwright_action_runs.id is the store's first AUTOINCREMENT key).
+      const phase8 = (o: { name: string }): boolean => /repo_policies|pr_tracks|mcp_connections|brain_threads|brain_message_threads|saved_workspaces|loomwright_(report_results|action_modes|action_runs)|^sqlite_sequence$/.test(o.name);
       const after = objectsOf(db).filter((o) => !phase8(o));
       expect(after.filter((o) => named(o) && !altered(o))).toEqual(before.objects.filter((o) => !altered(o)));
       expect(after.filter((o) => !named(o)).map((o) => [o.type, o.name])).toEqual([

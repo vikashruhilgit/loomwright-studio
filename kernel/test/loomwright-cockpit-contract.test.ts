@@ -51,7 +51,7 @@ describe("18.3.0 with no cockpit fields resolves from the pinned table", () => {
   it("six reports, the janitor-act action, every command's effect and four signals, each source pinned", () => {
     const sink = quiet();
     const contract = readLoomwrightContract(install(contract1830()), sink);
-    expect(contract.cockpit).toEqual({ reports: null, actions: null, setup: null, signals: null, dropped: [] });
+    expect(contract.cockpit).toEqual({ reports: null, actions: null, setup: null, signals: null, command_effects_declared: false, dropped: [] });
     expect(sink.lines).toEqual([]);
     const cockpit = resolveCockpitContract(contract);
 
@@ -251,6 +251,36 @@ describe("a declared section comes from the contract alone, never merged with th
     expect(contract.cockpit?.dropped).toEqual(["reports: must be an array"]);
     expect(resolveCockpitContract(contract).reports).toEqual([]);
   });
+
+  it("a wrong-typed command effect or exclusive at 18.3.0 still declares the command effects: source contract, effect null, never the pinned value", () => {
+    for (const [field, value] of [["effect", 42], ["effect", "network"], ["effect", null], ["exclusive", "yes"]] as const) {
+      const c = contract1830();
+      const cmds = c.commands as Record<string, unknown>[];
+      // `automate` is pinned outward + exclusive; `interactive` alone never declares the section.
+      const automate = cmds.find((cmd) => cmd.name === "automate")!;
+      automate[field] = value;
+      automate.interactive = true;
+      const sink = quiet();
+      const contract = readLoomwrightContract(install(c), sink);
+      const note = field === "effect" ? "commands[1].effect: must be one of read, local-write, outward" : "commands[1].exclusive: must be a boolean";
+      expect(contract.cockpit?.dropped, `${field}=${String(value)}`).toEqual([note]);
+      expect(sink.lines).toHaveLength(1);
+      expect(contract.cockpit?.command_effects_declared).toBe(true);
+      // The wrong-typed value is not on the entry, and no other key is added.
+      expect(Object.keys(contract.commands[1]!).sort()).toEqual(["description", "interactive", "name"]);
+      const cockpit = resolveCockpitContract(contract);
+      expect(cockpit.commands[1]).toEqual({ name: "automate", effect: null, exclusive: null, interactive: true, source: "contract" });
+      expect(cockpit.commands.every((cmd) => cmd.source === "contract" && cmd.effect === null && cmd.exclusive === null)).toBe(true);
+    }
+  });
+
+  it("a command declaring only `interactive` leaves the command effects undeclared: pinned effect and exclusive, contract interactive", () => {
+    const c = contract1830();
+    (c.commands as Record<string, unknown>[])[1]!.interactive = true;
+    const contract = readLoomwrightContract(install(c), quiet());
+    expect(contract.cockpit?.command_effects_declared).toBe(false);
+    expect(resolveCockpitContract(contract).commands[1]).toEqual({ name: "automate", effect: "outward", exclusive: true, interactive: true, source: "pinned" });
+  });
 });
 
 describe("wrong-typed entries and fields, and escaping scripts, are dropped with a warning, never thrown", () => {
@@ -370,6 +400,6 @@ describe("wrong-typed entries and fields, and escaping scripts, are dropped with
   it("a contract without cockpit fields parses as before: a command entry gets no new key", () => {
     const contract = readLoomwrightContract(install("valid"), quiet());
     for (const c of contract.commands) expect(Object.keys(c).sort(), c.name).toEqual(["description", "name"]);
-    expect(contract.cockpit).toEqual({ reports: null, actions: null, setup: null, signals: null, dropped: [] });
+    expect(contract.cockpit).toEqual({ reports: null, actions: null, setup: null, signals: null, command_effects_declared: false, dropped: [] });
   });
 });

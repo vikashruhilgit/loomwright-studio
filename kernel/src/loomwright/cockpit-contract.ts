@@ -11,6 +11,7 @@
 //
 // `resolveCockpitContract` picks each section's source: a section the contract declares (its key present, even with
 // a value of the wrong type, which reads as declared and empty) comes from the contract alone (`source: "contract"`);
+// the command effects are declared when any command carries an `effect` or `exclusive` key, well typed or not;
 // otherwise from `PINNED_COCKPIT_CONTRACTS` for the install's exact version (`source: "pinned"`); otherwise it is
 // empty. Sections are never merged.
 //
@@ -123,6 +124,13 @@ export interface LoomwrightCockpitFields {
   readonly actions: readonly CockpitAction[] | null;
   readonly setup: CockpitSetup | null;
   readonly signals: readonly CockpitSignal[] | null;
+  /**
+   * Whether the command-effects section is declared: any `commands[]` entry carries an `effect` or `exclusive` key,
+   * well typed or not. A wrong-typed value is dropped (noted, never on the entry) but still declares the section, so
+   * every command resolves from the contract (`effect` / `exclusive` null where it gives none), never the pinned row.
+   * Kept here, not on the command entries, so an entry without the fields keeps exactly its keys.
+   */
+  readonly command_effects_declared: boolean;
   readonly dropped: readonly string[];
 }
 
@@ -371,11 +379,14 @@ export function parseCommandCockpitFields(entry: Raw, where: string, drop: DropN
 
 /**
  * The contract's top-level cockpit sections (`reports`, `actions`, `setup`, `signals`) for the install at
- * `installPath`. Never throws; every dropped entry or field goes to `drop`, and the returned `dropped` is empty
+ * `installPath`, and whether the command-effects section is declared (`command_effects_declared`). Never throws; every dropped entry or field goes to `drop`, and the returned `dropped` is empty
  * (`parseLoomwrightContract` fills it with every note, the commands' included).
  */
 export function parseCockpitSections(raw: Raw, installPath: string, drop: DropNote): Omit<LoomwrightCockpitFields, "dropped"> {
+  const commands = raw.commands;
   return {
+    command_effects_declared:
+      Array.isArray(commands) && commands.some((entry: unknown) => isObject(entry) && (Object.hasOwn(entry, "effect") || Object.hasOwn(entry, "exclusive"))),
     reports: section<CockpitReport>(raw, "reports", drop, (r) => r.name, (e, w) => parseReport(e, w, installPath, drop)),
     actions: section<CockpitAction>(raw, "actions", drop, (a) => a.name, (e, w) => parseAction(e, w, installPath, drop)),
     setup: parseSetup(raw, drop),
@@ -522,7 +533,14 @@ export interface CockpitContractInput {
   readonly cockpit?: LoomwrightCockpitFields;
 }
 
-const NOTHING_DECLARED: LoomwrightCockpitFields = Object.freeze({ reports: null, actions: null, setup: null, signals: null, dropped: Object.freeze([]) });
+const NOTHING_DECLARED: LoomwrightCockpitFields = Object.freeze({
+  reports: null,
+  actions: null,
+  setup: null,
+  signals: null,
+  command_effects_declared: false,
+  dropped: Object.freeze([]),
+});
 
 const copyReport = (r: CockpitReport, source: CockpitSource): Sourced<CockpitReport> => ({ ...r, args: [...r.args], source });
 const copyAction = (a: CockpitAction, source: CockpitSource): Sourced<CockpitAction> => ({ ...a, args: [...a.args], needs_input: [...a.needs_input], source });
@@ -532,7 +550,9 @@ const copySignal = (s: CockpitSignal, source: CockpitSource): Sourced<CockpitSig
  * The cockpit for `contract`: per section, the contract's own entries when it declares the section (every entry
  * `source: "contract"`, nothing merged from the pinned table), else the pinned row for its exact `plugin_version`
  * (every entry `source: "pinned"`), else empty (`setup: null`). The command effects are declared when any command
- * carries `effect` or `exclusive`.
+ * carries an `effect` or `exclusive` key, well typed or not (`cockpit.command_effects_declared`; a contract built by
+ * hand without `cockpit` declares them by carrying either field): then every command is `source: "contract"`, with
+ * `effect` / `exclusive` null where the contract gives no well-typed value, never the pinned one.
  */
 export function resolveCockpitContract(contract: CockpitContractInput): ResolvedCockpitContract {
   const version = contract.plugin_version;
@@ -540,7 +560,7 @@ export function resolveCockpitContract(contract: CockpitContractInput): Resolved
   const pinned = Object.hasOwn(PINNED_COCKPIT_CONTRACTS, version) ? PINNED_COCKPIT_CONTRACTS[version] : undefined;
   const cockpit = contract.cockpit ?? NOTHING_DECLARED;
 
-  const declaresCommands = contract.commands.some((c) => c.effect !== undefined || c.exclusive !== undefined);
+  const declaresCommands = cockpit.command_effects_declared || contract.commands.some((c) => c.effect !== undefined || c.exclusive !== undefined);
   const commands = contract.commands.map((c): ResolvedCommandEffect => {
     if (declaresCommands) {
       return { name: c.name, effect: c.effect ?? null, exclusive: c.exclusive ?? null, interactive: c.interactive ?? null, source: "contract" };
