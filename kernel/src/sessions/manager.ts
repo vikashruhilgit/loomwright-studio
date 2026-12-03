@@ -35,7 +35,7 @@ import type { LoomwrightHostSwitch } from "../loomwright/contract.js";
 import type { Store } from "../store/store.js";
 import { LoomwrightSessionError, loomwrightSessionErrorCode, readSessionLoomwright, resolveSessionLoomwright } from "./loomwright-path.js";
 import { LOOMWRIGHT_DRIVER_PROFILES, LOOMWRIGHT_RUN_ID, loomwrightScriptPaths } from "./loomwright-scripts.js";
-import { STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF } from "./kernel-env.js";
+import { CLAIM_HOLDER_ENV, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, isClaimHolder } from "./kernel-env.js";
 import { GithubSessionAuth, GithubTokenUnavailableError } from "./github-session-auth.js";
 import type { MintedGithubToken } from "./github-session-auth.js";
 import { DRY_RUN_DENY_MESSAGE, classifyDryRunCall, dryRunUsage } from "./dry-run.js";
@@ -502,6 +502,8 @@ interface ResumeContext {
   readonly playbook: number | null;
   /** The live, write-granted session's GitHub env additions (`GithubSessionAuth.install`); `{}` for any other session. Every retry attempt launches with it. */
   readonly githubEnv: ChildEnv;
+  /** Loomwright's PR claim holder (28g, `ResumeSessionParams.claimHolder`), or `undefined`. Every retry attempt launches with it. */
+  readonly claimHolder: string | undefined;
 }
 
 /**
@@ -614,7 +616,12 @@ function pathEntryExists(path: string): boolean {
   }
 }
 
-/** The Loomwright host-mode state dirs live here, under the Studio data dir: `<dataDir>/loomwright-state/session-<id>`. */
+/**
+ * The Loomwright host-mode state dirs live here, under the Studio data dir: `<dataDir>/loomwright-state/session-<root>`,
+ * one per SDK conversation, named for its first session (phase 8 item 28i): a continuation (`continueFrom`) and every
+ * resume attempt use the dir of the first row on their SDK session id, so Loomwright's host state (`state.md`, its
+ * logs and gate files) carries across an approval's continuation instead of starting empty.
+ */
 export const LOOMWRIGHT_STATE_DIR = "loomwright-state";
 
 /** The two variable names the contract's host switch gives the kernel to set. */
@@ -670,6 +677,23 @@ function hostSwitchCollisionError(installPath: string, collision: { readonly nam
 /** The launch env: the auth-built env plus the contract's host switch on, with its state dir. */
 function withHostSwitch(env: ChildEnv, hostSwitch: LoomwrightHostSwitch, stateDir: string): ChildEnv {
   return { ...env, [hostSwitch.env]: "1", [hostSwitch.state_dir_env]: stateDir };
+}
+
+/**
+ * The env with Loomwright's PR claim holder (28g): `holder` set, or, with none, the
+ * name dropped, so a holder inherited from the daemon's environment never reaches a
+ * session the kernel gave none. Spread after the auth and GitHub env, so neither wins.
+ */
+function withClaimHolder(env: ChildEnv, holder: string | undefined): ChildEnv {
+  const { [CLAIM_HOLDER_ENV]: _inherited, ...rest } = env;
+  return holder === undefined ? rest : { ...rest, [CLAIM_HOLDER_ENV]: holder };
+}
+
+/** A start's or resume's `claimHolder`: absent, or one Loomwright accepts (`invalid_params` otherwise). */
+function checkClaimHolder(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (!isClaimHolder(value)) throw new SessionError("invalid_params", "claimHolder must start with loomwright@ and match Loomwright's holder rule");
+  return value;
 }
 
 function userMessage(prompt: string): SDKUserMessage {
@@ -862,7 +886,7 @@ export class SessionManager {
    * auth failure while building the env spawns nothing: the row is inserted as `failed:auth` with one `notify` event, and
    * the error is rethrown. The session runs in Loomwright's host mode: its env
    * gets the contract's `host_switch.env=1` and `host_switch.state_dir_env` set
-   * to `<dataDir>/loomwright-state/session-<id>`, created (mode 0700) before
+   * to `<dataDir>/loomwright-state/session-<root>` (the first session on its SDK conversation, 28i: a continuation shares it), created (mode 0700) before
    * the spawn. A `dryRun: true` start writes one `session_dry_run` event with
    * its row and runs as a dry run (`#gate`, `SessionHandle.dryRun`). The row
    * (the `failed:auth` one too) records the cwd's realpath (`resolvedPath`) in
@@ -896,6 +920,7 @@ export class SessionManager {
     if (!isNonEmptyString(params.model)) throw new SessionError("invalid_params", "model is required (no default: the CLI default is Opus, Q1)");
     if (!isNonEmptyString(params.agent)) throw new SessionError("invalid_params", "agent is required");
     if (!isNonEmptyString(params.cwd)) throw new SessionError("invalid_params", "cwd is required");
+    const claimHolder = checkClaimHolder(params.claimHolder);
     this.#refuseProtectedCwd(params.cwd, null);
     if (!isNonEmptyString(params.prompt)) throw new SessionError("invalid_params", "prompt is required");
     if (params.task !== undefined && !Number.isInteger(params.task)) throw new SessionError("invalid_params", "task must be an integer id");
@@ -974,7 +999,7 @@ export class SessionManager {
         model: params.model,
         permissionMode,
         cwd: params.cwd,
-        env: withHostSwitch({ ...env, ...githubEnv }, loomwright.hostSwitch, stateDir),
+        env: withHostSwitch(withClaimHolder({ ...env, ...githubEnv }, claimHolder), loomwright.hostSwitch, stateDir),
         loomwrightPath,
         closeInputOnResult: params.closeInputOnResult ?? true,
         sessionOptions: from === undefined ? { sessionId: sdkSessionId } : { resume: sdkSessionId },
@@ -1172,7 +1197,7 @@ export class SessionManager {
    * refused the same way (`loomwright_not_found`, detail
    * `install_path_invalid`). Every launch attempt
    * rebuilds the host-mode env from that contract and re-creates the same
-   * state dir (`<dataDir>/loomwright-state/session-<id>`).
+   * state dir (`<dataDir>/loomwright-state/session-<root>`, the first session on its SDK conversation, 28i).
    *
    * The `admission` check (item 06) runs after the row checks and before the
    * group check: a refusal throws `AdmissionRefusedError` and leaves the row's
@@ -1206,6 +1231,7 @@ export class SessionManager {
   async resumeSession(id: number, params: ResumeSessionParams): Promise<SessionHandle> {
     const permissionMode = checkPermissionMode(params.permissionMode);
     if (!isNonEmptyString(params.cwd)) throw new SessionError("invalid_params", "cwd is required");
+    const claimHolder = checkClaimHolder(params.claimHolder);
     // Before admission and the group check: the row is not touched, only the refusal is logged.
     this.#refuseProtectedCwd(params.cwd, this.getSession(id) === undefined ? null : id);
     if (params.prompt !== undefined && !isNonEmptyString(params.prompt)) throw new SessionError("invalid_params", "prompt must be non-empty");
@@ -1297,6 +1323,7 @@ export class SessionManager {
       taskId: row.task_id,
       playbook,
       githubEnv,
+      claimHolder,
     };
 
     let first: Attempt;
@@ -1842,7 +1869,7 @@ export class SessionManager {
       model: ctx.model,
       permissionMode: ctx.permissionMode,
       cwd: ctx.cwd,
-      env: withHostSwitch({ ...env, ...ctx.githubEnv }, ctx.hostSwitch, stateDir),
+      env: withHostSwitch(withClaimHolder({ ...env, ...ctx.githubEnv }, ctx.claimHolder), ctx.hostSwitch, stateDir),
       loomwrightPath: ctx.loomwrightPath,
       closeInputOnResult: ctx.closeInputOnResult,
       sessionOptions: { resume: ctx.sdkSessionId },
@@ -2705,11 +2732,31 @@ export class SessionManager {
     }
   }
 
-  /** Create (mode 0700) and return session `id`'s host-mode state dir, `<dataDir>/loomwright-state/session-<id>`. */
+  /**
+   * Create (mode 0700) and return session `id`'s host-mode state dir: `<dataDir>/loomwright-state/session-<root>`, where
+   * `<root>` is the first session row on `id`'s SDK conversation (28i). A fresh session is its own root; a continuation
+   * and a resume share the dir of the conversation's first session, because Loomwright keeps a run's host-mode state
+   * there (`state.md` with the Supervisor's session and branch, its logs, the FINALIZE gate file) and the run goes on
+   * in the same conversation. Seen live 2026-12-03: approval 73's continuation (session 284 of session 283's
+   * conversation) got an empty dir, so Loomwright's publish guard read the repo's seed `state.md` (branch `main`) and
+   * denied the Supervisor's approved push (`automate_run_unrun`). One CLI per conversation (`#continuableRow`) keeps
+   * two live sessions off one dir.
+   */
   #makeLoomwrightStateDir(id: number): string {
-    const dir = join(this.#store.dataDir, LOOMWRIGHT_STATE_DIR, `session-${id}`);
+    const dir = join(this.#store.dataDir, LOOMWRIGHT_STATE_DIR, `session-${this.#conversationRootOf(id)}`);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     return dir;
+  }
+
+  /** The first session row on `id`'s SDK conversation (`id` itself when it has no SDK session id or is the first). */
+  #conversationRootOf(id: number): number {
+    const row = this.#store
+      .prepare<[number], { root: number | null }>(
+        "SELECT MIN(o.id) AS root FROM sessions s JOIN sessions o ON o.sdk_session_id = s.sdk_session_id WHERE s.id = ? AND s.sdk_session_id IS NOT NULL",
+      )
+      .get(id);
+    const root = row?.root;
+    return typeof root === "number" && Number.isSafeInteger(root) && root > 0 && root <= id ? root : id;
   }
 
   /** Append an event; a store failure is swallowed (nothing more can be done). */

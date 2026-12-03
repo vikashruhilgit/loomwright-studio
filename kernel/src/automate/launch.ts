@@ -104,10 +104,11 @@
 // `run_declared_checks` event, which cannot fail the step. The `studio` CLI loads it
 // through the brain's handler, so it imports only types, the status helpers,
 // `SessionError` and `AdmissionRefusedError` (the 23s Discard deferral) in `sessions/types.ts`, the loop's
-// `internal.ts` leaf, node `path`, the agent readers, the repo-policy module (`isRepoName`,
+// `internal.ts` leaf, node `path` and `os` (the host name), `sessions/kernel-env.ts`'s claim holder (28g), the agent readers, the repo-policy module (`isRepoName`,
 // `loomwrightMergeFlags`, `getRepoPolicy`), the Loomwright checkout readers and this feature's files
 // (`./owner-comment.ts` among them, which brings the GitHub connector row and the brain's
 // `wrapUntrusted` and `cutChars`): never the Agent SDK, the session manager or `kernel.ts`.
+import { hostname } from "node:os";
 import { resolve, sep } from "node:path";
 import { getAgent } from "../agents/registry.js";
 import { readAgentSettings } from "../agents/settings.js";
@@ -120,6 +121,7 @@ import type { EventContext, EventSessions } from "../loop/types.js";
 import { resolvedPath } from "../protected-paths.js";
 import { AdmissionRefusedError, SessionError, TERMINAL_STATUSES, isContinuableStatus, isTerminalStatus } from "../sessions/types.js";
 import type { SessionHandle, ToolPolicy } from "../sessions/types.js";
+import { studioClaimHolder } from "../sessions/kernel-env.js";
 import { isRunId, pausedRuns, resumeWouldDoubleDrain, summarizeRuns } from "./run-state.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { deadLockOf, releaseKernelLock } from "../loomwright/run-lock.js";
@@ -816,9 +818,11 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
   // under v1, continued on v2, interrupted, resumed after v3: it recorded v1), unless the newer version's model is its own.
   const { version, model } = runVersionOf(store, run.playbook, pb, caller, resumed);
   const playbookVersion = version === null || version === undefined ? {} : { playbookVersion: version };
+  // 28g: Loomwright's PR claim holder, which its --inline-phases drain needs in the session's own env (`studioClaimHolder`).
+  const claimHolder = studioClaimHolder(run.repo, hostname());
   try {
     handle = resumeInterrupted && continuation !== undefined
-      ? await sessions.resumeSession(continuation.session, { prompt, permissionMode: settings.permissionMode, cwd: checkout, policy, playbook: run.playbook, ...playbookVersion })
+      ? await sessions.resumeSession(continuation.session, { prompt, permissionMode: settings.permissionMode, cwd: checkout, policy, playbook: run.playbook, ...playbookVersion, claimHolder })
       : await sessions.startSession({
       agent: run.agent,
       prompt,
@@ -828,6 +832,7 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
       policy,
       playbook: run.playbook,
       ...playbookVersion,
+      claimHolder,
       ...(caller.task_id === null || caller.task_id === undefined ? {} : { task: caller.task_id }),
       ...(continuation === undefined ? {} : { continueFrom: continuation.session }),
     });

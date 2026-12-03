@@ -544,7 +544,7 @@ async function retireRoute(req: ContributedRouteRequest): Promise<ContributedRou
   const mark = beginCheckoutWork(checkout, "retire");
   if (mark === null) return { status: 409, body: { error: checkoutWorkBlockIn(checkout) ?? "retire_running" } };
   try {
-    const checked = req.store.transaction((): ContributedRouteResponse | { items: string[]; install: string | null } => {
+    const checked = req.store.transaction((): ContributedRouteResponse | { items: string[]; install: string | null; repo: string | null } => {
       // Read again now, as Resume does: only a run the list shows is retired.
       const view = listPausedRuns(req.store).runs.find((r) => r.agent === agent && r.checkout === checkout && r.run_id === runId);
       if (view === undefined) return { status: 404, body: { error: "not_found", message: `no paused run ${runId} for ${agent} in ${checkout}` } };
@@ -553,11 +553,11 @@ async function retireRoute(req: ContributedRouteRequest): Promise<ContributedRou
       const items = runFileItems(checkout, runId);
       if (items === undefined) return { status: 409, body: { error: "run_file_unreadable" } };
       if (items.length > MAX_BACKLOG_ITEMS) return { status: 409, body: { error: "too_many_items", message: `the run file names ${items.length} items, over ${MAX_BACKLOG_ITEMS}` } };
-      return { items, install: newestLoomwrightPath(req.store, checkout) };
+      return { items, install: newestLoomwrightPath(req.store, checkout), repo: view.repo };
     });
     if ("status" in checked) return checked;
     // Outside any transaction: Loomwright's own scripts, slow (the driver took ~50 s on the owner's sandbox).
-    const loomwright = await closeRunForLoomwright(checked.install, checkout, runId);
+    const loomwright = await closeRunForLoomwright(checked.install, checkout, runId, checked.repo);
     const record = recordRunRetired(req.store, { checkout, run_id: runId, items: checked.items, loomwright }, req.now().toISOString());
     return {
       status: 200,

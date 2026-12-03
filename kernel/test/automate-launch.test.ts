@@ -29,10 +29,11 @@
 import { NO_DECLARED_CHECKS_NOTE, runSystemPrompt, TICKET_RUN_SYSTEM_NOTE } from "../src/sessions/policy.js";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import type { Options, SDKMessage, SDKUserMessage, HookCallback, HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { studioClaimHolder } from "../src/sessions/kernel-env.js";
 import { agentMemoryDir, agentSettingsPath } from "../src/agents/index.js";
 import { createAgent } from "../src/agents/charter-files.js";
 import { readAgentSettings } from "../src/agents/settings.js";
@@ -331,6 +332,8 @@ describe("handleAutomateRun starts one run session (AC3)", () => {
           },
           playbook: 5,
           playbookVersion: 2,
+          // 28g: Loomwright's PR claim holder for the repo on this machine.
+          claimHolder: studioClaimHolder(REPO, hostname()),
           task: 7,
         },
       ]);
@@ -355,6 +358,8 @@ describe("handleAutomateRun starts one run session (AC3)", () => {
       // An enabled playbook's run runs under the enabled version even when the calling session recorded none.
       expect(params.playbookVersion).toBe(2);
       expect(params.playbook).toBe(5);
+      // 28g: Loomwright's PR claim holder for the repo on this machine, which its --inline-phases drain needs in the session's env.
+      expect(params.claimHolder).toBe(studioClaimHolder(REPO, hostname()));
     } finally {
       u.store.close();
     }
@@ -1533,7 +1538,7 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     expect(text).not.toMatch(/"--force-unlock"/);
   });
 
-  it("run-close.ts (28c) runs only `bash <install>/scripts/automate-helpers.sh queue-checkoff … abandoned` and `automate-next-step.sh --resume … --run … --session-id …`", () => {
+  it("run-close.ts (28c) runs only `bash <install>/scripts/automate-helpers.sh queue-checkoff … abandoned` and `automate-next-step.sh --resume … --run … --session-id … --inline-phases`", () => {
     const text = readFileSync(new URL("../src/loomwright/run-close.ts", import.meta.url), "utf8");
     expect(text.match(/execFile\(/g)).toHaveLength(1);
     expect(text).toMatch(/execFile\("bash", \[script, \.\.\.args\]/);
@@ -1541,7 +1546,8 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     expect(text).toMatch(/join\(loomwrightPath, "scripts", "automate-next-step\.sh"\)/);
     expect(text.match(/run\(scripts\.\w+, \[[^\]]*\]/g)).toEqual([
       'run(scripts.helpers, ["queue-checkoff", runFile, item, RETIRE_REASON, "abandoned"]',
-      'run(scripts.nextStep, ["--resume", automateDir, "--run", runId, "--session-id", `studio-retire-${runId}`]',
+      // 28h: the close resumes in the phase mode every Studio run is launched in.
+      'run(scripts.nextStep, ["--resume", automateDir, "--run", runId, "--session-id", `studio-retire-${runId}`, "--inline-phases"]',
     ]);
     expect(text).not.toMatch(/"--force-unlock"|--auto-merge|writeFileSync|renameSync|unlinkSync|rmSync/);
   });

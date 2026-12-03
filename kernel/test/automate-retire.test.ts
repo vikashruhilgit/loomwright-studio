@@ -16,6 +16,7 @@
 // their argv and cwd and answer canned output), no network, never the SDK or a model.
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { hostname } from "node:os";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { beginDiscard, endDiscard } from "../src/automate/discard-guard.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
@@ -25,7 +26,8 @@ import { BACKLOG_FILE, STUDIO_ITEMS_DIR, itemFileName } from "../src/automate/ti
 import type { ContributedRouteResponse } from "../src/features/contribution.js";
 import { discardAttemptRoutes } from "../src/gui/discard-attempt.js";
 import { listPausedRuns, resumeRoutes } from "../src/gui/paused-runs.js";
-import { RETIRE_REASON, parseNextStep, uncheckedQueueItems } from "../src/loomwright/run-close.js";
+import { RETIRE_REASON, parseNextStep, recordedClaimHolder, uncheckedQueueItems } from "../src/loomwright/run-close.js";
+import { studioClaimHolder } from "../src/sessions/kernel-env.js";
 import { enqueueEvent } from "../src/loop/index.js";
 import { toolEnv, writeRunLock } from "./fixtures/loomwright-run-files/harness.js";
 import type { ToolEnv } from "./fixtures/loomwright-run-files/harness.js";
@@ -272,6 +274,7 @@ describe("Retire closes the run for Loomwright through its abandon path (28c)", 
         "#!/usr/bin/env bash",
         `LW=${JSON.stringify(lw)}`,
         log("automate-next-step.sh"),
+        'printf \'%s\\n\' "${LOOMWRIGHT_CLAIM_HOLDER:-unset}" >> "$LW/holder.log"',
         '[ -f "$LW/next.sleep" ] && sleep "$(cat "$LW/next.sleep")"',
         'if [ -f "$LW/next.done" ]; then f="$2/$4.md"; awk \'/^## Status:/{print "## Status: done"; next} {print}\' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; fi',
         'cat "$LW/next.out" 2>/dev/null',
@@ -296,7 +299,8 @@ describe("Retire closes the run for Loomwright through its abandon path (28c)", 
   const automateDir = (): string => join(env.checkout, ".supervisor", "automate");
   const cwd = (): string => realpathSync(env.checkout);
   const checkoff = (item: string): string[] => ["automate-helpers.sh", cwd(), "queue-checkoff", runPath(), item, RETIRE_REASON, "abandoned"];
-  const driver = (): string[] => ["automate-next-step.sh", cwd(), "--resume", automateDir(), "--run", RUN_ID, "--session-id", `studio-retire-${RUN_ID}`];
+  const driver = (): string[] => ["automate-next-step.sh", cwd(), "--resume", automateDir(), "--run", RUN_ID, "--session-id", `studio-retire-${RUN_ID}`, "--inline-phases"];
+  const holders = (): string[] => (existsSync(join(lw, "holder.log")) ? readFileSync(join(lw, "holder.log"), "utf8").trim().split("\n") : []);
   const lastPayload = (): Record<string, unknown> => retiredRows().at(-1)?.payload as Record<string, unknown>;
 
   beforeEach(() => {
@@ -310,6 +314,8 @@ describe("Retire closes the run for Loomwright through its abandon path (28c)", 
     set("next.done", "");
     const res = await retire();
     expect(calls()).toEqual([checkoff(Q21), checkoff(Q12), driver()]);
+    // 28h: a run file recording no holder: the driver runs with the repo's holder, the one PICK would record.
+    expect(holders()).toEqual([studioClaimHolder("o/r", hostname())]);
     const loomwright = { abandoned: [Q21, Q12], close: { outcome: "done", do: "done", status: "done" } };
     // `items` is every studio item the run file names (27b), the one already checked off included.
     const items = [itemFileName("o/r#7"), NAME_21, NAME_12];
@@ -322,6 +328,18 @@ describe("Retire closes the run for Loomwright through its abandon path (28c)", 
     expect(text).toContain("## Status: done");
     expect(listPausedRuns(env.store).runs).toEqual([]);
     expect(await retire()).toMatchObject({ status: 404, body: { error: "not_found" } });
+  });
+
+  it("28h: the driver runs with the holder the run file records, and recordedClaimHolder reads only a valid one in ## Run Config", async () => {
+    const recorded = "loomwright@host/20261124-133823";
+    writeRun(RUN.replace("## Queue", `## Run Config\n- claim_holder: ${recorded}\n## Queue`));
+    set("next.out", `${DONE_LINE}\n`);
+    set("next.done", "");
+    await retire();
+    expect(holders()).toEqual([recorded]);
+    expect(recordedClaimHolder(`## Run Config\n- claim_holder: ${recorded}\n`)).toBe(recorded);
+    expect(recordedClaimHolder("## Run Config\n- claim_holder: someone@h/x\n")).toBeUndefined();
+    expect(recordedClaimHolder(`## Progress\n- claim_holder: ${recorded}\n`)).toBeUndefined();
   });
 
   it("parked: the driver pauses the run (trail_pr_open); the retire is recorded and the answer says Loomwright did not close it", async () => {
