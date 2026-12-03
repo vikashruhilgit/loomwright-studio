@@ -28,6 +28,8 @@ No item was picked and no PR was opened.
 
 ## Probes (run against `scripts/adapters/pr-claim.sh`, 18.3.0)
 
+Two paths, one script. `scripts/adapters/pr-claim.sh` is Loomwright's vendor-neutral entry point, the one `automate-next-step.sh` calls (`NS_CLAIM_SH`, line 1382). It `exec`s the adapter that implements the claim, `scripts/adapters/orca/pr-claim.sh`, adding and rewriting nothing, and the rule above lives in that adapter. Probe through the entry point, as Loomwright does. Read the rule in the adapter.
+
 | Probe | Answer |
 |---|---|
 | `holder --holder loomwright@MacBook-Pro/studio-vikashruhilgit-studio-sandbox` (the holder `studioClaimHolder` builds for the sandbox) | prints it, exit 0 |
