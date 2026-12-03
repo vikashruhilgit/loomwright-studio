@@ -1,27 +1,55 @@
-// The console's Loomwright cockpit part (lc-1): the cockpit's seven owner
-// routes, declared now so the app (`app/src/api/contract.ts`, origin `lc-1`)
-// and the cockpit engine (lc-2) code against one shape. Each answers
-// `501 {error: "not_built", message}` until lc-2 fills it in:
+// The console's Loomwright cockpit part (lc-1 seams, lc-2 engine): the cockpit's nine owner routes and one due work,
+// over the engine modules `../loomwright/reports.ts`, `../loomwright/actions.ts` and `../loomwright/readiness.ts`.
 //
-//   GET  /loomwright/overview                             every saved workspace's reports and signals
-//   GET  /loomwright/workspaces/:id                       one workspace's cached report bodies
-//   POST /loomwright/workspaces/:id/refresh               run that workspace's reports now
+//   GET  /loomwright/overview                             every saved workspace: reports (status, age), signal hits,
+//                                                         schedule, readiness
+//   GET  /loomwright/workspaces/:id                       the same row plus each report's cached body (untrusted data)
+//   POST /loomwright/workspaces/:id/refresh               run its reports now ({reports?}): started / joined / skipped
 //   GET  /loomwright/workspaces/:id/modes                 each action's mode (absent: manual)
-//   PUT  /loomwright/workspaces/:id/modes                 the owner sets an action's mode
-//   POST /loomwright/workspaces/:id/actions/:action/start start an action in its mode
-//   GET  /loomwright/action-runs/:id                      one action run's state
+//   PUT  /loomwright/workspaces/:id/modes                 the owner sets one action's mode ({action, mode})
+//   POST /loomwright/workspaces/:id/actions/:action/start start an action in its mode ({args?, input?}), as the owner
+//   GET  /loomwright/action-runs/:id                      one action run
+//   PUT  /loomwright/workspaces/:id/schedule              the owner sets or clears the refresh interval ({interval_minutes})
+//   POST /loomwright/workspaces/:id/readiness             re-run the readiness check (served on the two reads above)
 //
-// Owner-only: console routes sit behind the API's bearer token, which no
-// session holds, and this part contributes no tool and no `studio`
-// subcommand, so no session, charter or Wright draft reaches a mode.
+// The engine (Design decision 2). The routes and the due work need the kernel's one session manager and its
+// Loomwright install settings, which a route request and the due-work context do not carry, and this part must stay
+// CLI-safe. So `kernel.ts` builds the deps once and registers them per store (`registerLoomwrightCockpit`, a
+// module-level `WeakMap<Store, …>`); the routes and the due work read them back. With nothing registered (the `studio`
+// CLI) every route answers `503 cockpit_unavailable` and the due work does nothing.
 //
-// Mechanism only (invariant 1). The `studio` CLI loads this part through the
-// feature registry, so it imports only types and `./types.js`: never the
-// Agent SDK, the session manager or `kernel.ts`
+// The due work, each loop tick: continue every Ask run whose card the owner decided (`settleCockpitApprovals`: only
+// `once` starts it); the owner's scheduled refreshes (`runDueReportRefreshes`: off by default, nothing while the kill
+// switch is engaged); and, while the kill switch is not engaged, a `signal` start of each signal that holds on a
+// workspace's latest good report bodies (`startCockpitAction`, deduped on signal id + report fingerprint, in the mode
+// the owner set: `manual`, the default, runs nothing).
+//
+// Owner-only: console routes sit behind the API's bearer token, which no session holds, and this part contributes no
+// tool and no `studio` subcommand, so no session, charter or Wright draft reaches a mode or a schedule.
+//
+// Mechanism only (invariant 1). Value imports are CLI-safe: `./types.js`, `./workspaces.js` and the Loomwright engine
+// modules; the session manager is a type only (`EventSessions`), never the Agent SDK, the session manager or `kernel.ts`
 // (`kernel/test/feature-seams.test.ts` pins the module graph).
-import type { ContributedRoute, ContributedRouteResponse } from "../features/contribution.js";
+import type { BaseEnv } from "../auth/types.js";
+import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse, DueWorkFn } from "../features/contribution.js";
+import { isKillSwitchEngaged } from "../api/kill-switch.js";
+import type { DueWorkContext, EventSessions, LoomwrightInstallSettings } from "../loop/types.js";
+import { resolveLoomwrightInstall } from "../loomwright/active-install.js";
+import { cockpitModesOf, getCockpitRun, reconcileCockpitRuns, setCockpitMode, settleCockpitApprovals, startCockpitAction } from "../loomwright/actions.js";
+import type { CockpitActionDeps, CockpitTarget } from "../loomwright/actions.js";
+import type { JanitorRunner } from "../loomwright/attempt-leftovers.js";
+import { resolveCockpitContract } from "../loomwright/cockpit-contract.js";
+import type { ResolvedCockpitContract } from "../loomwright/cockpit-contract.js";
+import { readinessFixActions, readinessOf, registerReadiness, startReadiness } from "../loomwright/readiness.js";
+import type { GhRunner, ReadinessDeps } from "../loomwright/readiness.js";
+import { cachedReportBodies, parseReportScheduleInput, refreshReports, runDueReportRefreshes, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
+import type { ReportInstall, ReportRunner, ReportsDeps } from "../loomwright/reports.js";
+import type { RunStateRead } from "../automate/run-state.js";
+import type { Store } from "../store/store.js";
 import { emptyConsolePart } from "./types.js";
 import type { ConsolePart } from "./types.js";
+import { getSavedWorkspace, listSavedWorkspaces } from "./workspaces.js";
+import type { SavedWorkspace } from "./workspaces.js";
 
 /** Every cockpit route, in the contract's order: method and declared path. */
 export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedRoute["method"]; readonly path: string }[] = Object.freeze([
@@ -32,16 +60,365 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "PUT", path: "/loomwright/workspaces/:id/modes" },
   { method: "POST", path: "/loomwright/workspaces/:id/actions/:action/start" },
   { method: "GET", path: "/loomwright/action-runs/:id" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/schedule" },
+  { method: "POST", path: "/loomwright/workspaces/:id/readiness" },
 ]);
 
-/** The answer every cockpit route gives until lc-2 builds it. */
-function notBuilt(method: string, path: string): ContributedRouteResponse {
-  return { status: 501, body: { error: "not_built", message: `${method} ${path} is not built yet` } };
+// ---- The engine registry (Design decision 2) --------------------------------------------------------------------
+
+/** What `kernel.ts` builds once from its session manager and install settings. Every field after `wrightSettings` is a seam for tests. */
+export interface LoomwrightCockpitDeps {
+  /** The kernel clock. */
+  readonly now: () => Date;
+  /** The kernel's Loomwright install settings (the session manager's own). */
+  readonly loomwright?: LoomwrightInstallSettings;
+  /** The session manager's start and read (type only). */
+  readonly sessions: Pick<EventSessions, "startSession" | "getSession">;
+  /** Wright's model and permission mode, read at each command start; `undefined` starts nothing. */
+  readonly wrightSettings: CockpitActionDeps["wrightSettings"];
+  /** The environment report, setup and `gh` subprocesses are built from (credentials stripped); default `process.env`. */
+  readonly baseEnv?: BaseEnv;
+  /** The home dir the D31 folders are under; default `os.homedir()`. */
+  readonly homeDir?: () => string;
+  readonly resolveInstall?: (workspacePath: string) => ReportInstall;
+  readonly reportRunner?: ReportRunner;
+  readonly setupRunner?: ReportRunner;
+  readonly gh?: GhRunner;
+  readonly readRepos?: ReadinessDeps["readRepos"];
+  readonly janitorRunner?: JanitorRunner;
+  readonly guardedRunner?: JanitorRunner;
+  readonly readRunState?: (checkout: string) => RunStateRead;
+  readonly killSwitchEngaged?: () => boolean;
 }
 
+/** The engine deps composed for one store. */
+interface Engine {
+  readonly store: Store;
+  readonly deps: LoomwrightCockpitDeps;
+  readonly reports: ReportsDeps;
+  readonly actions: CockpitActionDeps;
+  readonly resolveInstall: (workspacePath: string) => ReportInstall;
+  /** Per workspace, the report rows' state the signals were last evaluated on (re-evaluated only when it changes). */
+  readonly signalsSeen: Map<number, string>;
+}
+
+const ENGINES = new WeakMap<Store, Engine>();
+
+/**
+ * Register the cockpit engine for `store` (the kernel does, once, after its session manager reaped orphans), close
+ * any `running` cockpit run a stopped kernel left behind (`reconcileCockpitRuns`), and answer the unregister (the
+ * kernel calls it before the store closes). A second registration replaces the first.
+ */
+export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitDeps): () => void {
+  const resolveInstall =
+    deps.resolveInstall ??
+    ((workspacePath: string): ReportInstall => {
+      const { installPath, contract } = resolveLoomwrightInstall({ ...deps.loomwright, projectPath: workspacePath });
+      return { installPath, contract };
+    });
+  const killSwitchEngaged = deps.killSwitchEngaged ?? (() => isKillSwitchEngaged(store));
+  const reports: ReportsDeps = {
+    store,
+    now: deps.now,
+    resolveInstall,
+    ...(deps.loomwright === undefined ? {} : { loomwright: deps.loomwright }),
+    ...(deps.reportRunner === undefined ? {} : { run: deps.reportRunner }),
+    ...(deps.baseEnv === undefined ? {} : { baseEnv: deps.baseEnv }),
+  };
+  const targetOf = (workspaceId: number): CockpitTarget | { readonly error: string; readonly message: string } => {
+    const ws = getSavedWorkspace(store, workspaceId);
+    if (ws === undefined) return { error: "workspace_unknown", message: `no saved workspace ${workspaceId}` };
+    if (ws.state !== "ready") return { error: "workspace_unavailable", message: `${ws.path} reads ${ws.state}` };
+    try {
+      const install = resolveInstall(ws.path);
+      return { workspace: { id: ws.id, path: ws.path }, installPath: install.installPath, contract: resolveCockpitContract(install.contract) };
+    } catch (err) {
+      return { error: "loomwright_unavailable", message: `no Loomwright install resolves for ${ws.path}: ${err instanceof Error ? err.message : String(err)}` };
+    }
+  };
+  const actions: CockpitActionDeps = {
+    store,
+    now: deps.now,
+    targetOf,
+    sessions: deps.sessions,
+    wrightSettings: deps.wrightSettings,
+    killSwitchEngaged,
+    ...(deps.readRunState === undefined ? {} : { readRunState: deps.readRunState }),
+    ...(deps.janitorRunner === undefined ? {} : { janitorRunner: deps.janitorRunner }),
+    ...(deps.guardedRunner === undefined ? {} : { guardedRunner: deps.guardedRunner }),
+    // AC12: a run of an action the workspace's last readiness offered as a fix ends → readiness runs again.
+    onRunEnd: (run) => {
+      const ws = getSavedWorkspace(store, run.workspace_id);
+      if (ws === undefined) return;
+      if (readinessFixActions(readinessOf(store, ws).result).has(run.action)) startReadiness(store, ws)?.done.catch(() => undefined);
+    },
+  };
+  const unregisterReadiness = registerReadiness({
+    store,
+    now: deps.now,
+    resolveInstall,
+    killSwitchEngaged,
+    refresh: (ws, names) => refreshReports(reports, ws, names),
+    ...(deps.loomwright === undefined ? {} : { loomwright: deps.loomwright }),
+    ...(deps.homeDir === undefined ? {} : { homeDir: deps.homeDir }),
+    ...(deps.readRepos === undefined ? {} : { readRepos: deps.readRepos }),
+    ...(deps.gh === undefined ? {} : { gh: deps.gh }),
+    ...(deps.setupRunner === undefined ? {} : { runScript: deps.setupRunner }),
+    ...(deps.baseEnv === undefined ? {} : { baseEnv: deps.baseEnv }),
+  });
+  const engine: Engine = { store, deps, reports, actions, resolveInstall, signalsSeen: new Map() };
+  ENGINES.set(store, engine);
+  try {
+    reconcileCockpitRuns(actions);
+  } catch {
+    // A run left `running` is closed at the next registration; it never stops the kernel starting.
+  }
+  return () => {
+    if (ENGINES.get(store) === engine) ENGINES.delete(store);
+    unregisterReadiness();
+  };
+}
+
+// ---- Answers ----------------------------------------------------------------------------------------------------
+
+const UNAVAILABLE: ContributedRouteResponse = Object.freeze({
+  status: 503,
+  body: Object.freeze({ error: "cockpit_unavailable", message: "the Loomwright cockpit runs only inside the kernel daemon" }),
+});
+
+const BAD_REQUEST: ReadonlySet<string> = new Set(["invalid_input", "unknown_report"]);
+const NOT_FOUND: ReadonlySet<string> = new Set(["not_found", "workspace_unknown", "action_unknown"]);
+
+/** A refusal's HTTP status: 400 for a bad request, 404 for an unknown thing, 409 for every state that refuses now. */
+function refusal(error: string, message: string, extra: Record<string, unknown> = {}): ContributedRouteResponse {
+  const status = BAD_REQUEST.has(error) ? 400 : NOT_FOUND.has(error) ? 404 : 409;
+  return { status, body: { error, message, ...extra } };
+}
+
+const POSITIVE_INT = /^[1-9][0-9]{0,15}$/;
+
+function idParam(raw: string | undefined): number | undefined {
+  const text = raw ?? "";
+  const id = Number(text);
+  return POSITIVE_INT.test(text) && Number.isSafeInteger(id) ? id : undefined;
+}
+
+const notFound = (what: string, raw: string | undefined): ContributedRouteResponse =>
+  refusal("not_found", `no ${what} ${JSON.stringify((raw ?? "").slice(0, 32))}`);
+
+/** The saved workspace `:id` names, or the 404. */
+function workspaceParam(req: ContributedRouteRequest): SavedWorkspace | ContributedRouteResponse {
+  const id = idParam(req.params.id);
+  const ws = id === undefined ? undefined : getSavedWorkspace(req.store, id);
+  return ws ?? notFound("saved workspace", req.params.id);
+}
+
+const isResponse = (v: SavedWorkspace | ContributedRouteResponse): v is ContributedRouteResponse => "status" in v && "body" in v;
+
+/** A route over the registered engine: `503 cockpit_unavailable` without one. */
+function withEngine(handler: (engine: Engine, req: ContributedRouteRequest) => Promise<ContributedRouteResponse> | ContributedRouteResponse): ContributedRoute["handler"] {
+  return async (req) => {
+    const engine = ENGINES.get(req.store);
+    return engine === undefined ? UNAVAILABLE : handler(engine, req);
+  };
+}
+
+/** `workspace`'s resolved cockpit, or why none (`null` contract). */
+function cockpitOf(engine: Engine, ws: SavedWorkspace): { readonly cockpit: ResolvedCockpitContract | null; readonly loomwright: Record<string, unknown> } {
+  if (ws.state !== "ready") return { cockpit: null, loomwright: { error: "workspace_unavailable", message: `${ws.path} reads ${ws.state}` } };
+  try {
+    const install = engine.resolveInstall(ws.path);
+    const cockpit = resolveCockpitContract(install.contract);
+    return { cockpit, loomwright: { plugin_version: cockpit.plugin_version } };
+  } catch (err) {
+    return { cockpit: null, loomwright: { error: "loomwright_unavailable", message: `no Loomwright install resolves for ${ws.path}: ${err instanceof Error ? err.message : String(err)}` } };
+  }
+}
+
+/** One workspace as the overview shows it: its reports, the signals that hold, its schedule and readiness. */
+function overviewRow(engine: Engine, ws: SavedWorkspace): Record<string, unknown> {
+  const { cockpit, loomwright } = cockpitOf(engine, ws);
+  const view = workspaceReportsView(engine.store, ws, cockpit, engine.deps.now());
+  const sourceOf = (id: string) => cockpit?.signals.find((s) => s.id === id)?.source ?? null;
+  return {
+    workspace_id: ws.id,
+    path: ws.path,
+    repo: ws.repo,
+    state: ws.state,
+    loomwright,
+    reports: view.reports,
+    signals: view.signals.filter((s) => s.state === "hit").map((s) => ({ ...s, source: sourceOf(s.id) })),
+    schedule: view.schedule,
+    readiness: readinessOf(engine.store, ws),
+  };
+}
+
+// ---- Routes -----------------------------------------------------------------------------------------------------
+
+const overviewRoute = withEngine((engine, req) => ({ status: 200, body: { workspaces: listSavedWorkspaces(req.store).map((ws) => overviewRow(engine, ws)) } }));
+
+const workspaceRoute = withEngine((engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const bodies: Record<string, unknown> = {};
+  const stale: Record<string, boolean> = {};
+  for (const b of cachedReportBodies(engine.store, ws)) {
+    // Own data properties only: a report name is never a prototype key.
+    Object.defineProperty(bodies, b.report, { value: b.body, enumerable: true, writable: true, configurable: true });
+    Object.defineProperty(stale, b.report, { value: b.stale, enumerable: true, writable: true, configurable: true });
+  }
+  return { status: 200, body: { ...overviewRow(engine, ws), bodies, stale_bodies: stale } };
+});
+
+const refreshRoute = withEngine((engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const body = req.body ?? {};
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return refusal("invalid_input", "the body must be a JSON object {reports?}");
+  const names = (body as { reports?: unknown }).reports;
+  if (names !== undefined && (!Array.isArray(names) || names.length > 64 || !names.every((n) => typeof n === "string"))) {
+    return refusal("invalid_input", "reports must be an array of report names");
+  }
+  if (ws.state !== "ready") return refusal("workspace_unavailable", `${ws.path} reads ${ws.state}`);
+  if ((engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)))()) return refusal("kill_switch", "the kill switch is engaged; nothing starts until the owner releases it");
+  const answer = refreshReports(engine.reports, ws, names as readonly string[] | undefined);
+  if (!answer.ok) return refusal(answer.error, answer.message);
+  answer.done.catch(() => undefined);
+  return { status: 200, body: { workspace_id: ws.id, started: answer.started, joined: answer.joined, skipped: answer.skipped } };
+});
+
+/** The workspace's resolved cockpit for the modes routes, or the refusal. */
+function modesTarget(engine: Engine, req: ContributedRouteRequest): CockpitTarget | ContributedRouteResponse {
+  const id = idParam(req.params.id);
+  if (id === undefined) return notFound("saved workspace", req.params.id);
+  const target = engine.actions.targetOf(id);
+  if ("error" in target) return target.error === "workspace_unknown" ? notFound("saved workspace", req.params.id) : refusal(target.error, target.message);
+  return target;
+}
+
+const modesRoute = withEngine((engine, req) => {
+  const target = modesTarget(engine, req);
+  if ("status" in target) return target;
+  return { status: 200, body: { workspace_id: target.workspace.id, modes: cockpitModesOf(engine.store, target.contract, target.workspace.id) } };
+});
+
+/** The only writer of a mode (AC7): the owner's route, `set_by = 'owner'`. */
+const setModeRoute = withEngine((engine, req) => {
+  const target = modesTarget(engine, req);
+  if ("status" in target) return target;
+  const set = setCockpitMode(engine.store, target.contract, target.workspace.id, req.body, engine.deps.now());
+  if (!set.ok) return refusal(set.error, set.message);
+  return { status: 200, body: { workspace_id: target.workspace.id, modes: set.modes } };
+});
+
+const startRoute = withEngine(async (engine, req) => {
+  const id = idParam(req.params.id);
+  if (id === undefined) return notFound("saved workspace", req.params.id);
+  const body = req.body ?? {};
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return refusal("invalid_input", "the body must be a JSON object {args?, input?}");
+  const { args, input } = body as { args?: unknown; input?: unknown };
+  const started = await startCockpitAction(engine.actions, {
+    workspaceId: id,
+    action: req.params.action ?? "",
+    startedBy: "owner",
+    ...(args === undefined ? {} : { args: args as readonly string[] }),
+    ...(input === undefined ? {} : { input: input as Readonly<Record<string, string>> }),
+  });
+  if (!started.ok) {
+    if (started.error === "workspace_unknown") return notFound("saved workspace", req.params.id);
+    return refusal(started.error, started.message, started.run === undefined ? {} : { run: started.run });
+  }
+  if (started.mode === "manual") return { status: 200, body: { mode: "manual", run: null, step: started.step, inputs: started.inputs, forced_manual: started.forced_manual } };
+  started.done.catch(() => undefined);
+  return { status: 200, body: { mode: started.mode, run: started.run, step: null, deduped: started.deduped } };
+});
+
+const runRoute = withEngine((engine, req) => {
+  const id = idParam(req.params.id);
+  const run = id === undefined ? undefined : getCockpitRun(engine.store, id);
+  return run === undefined ? notFound("action run", req.params.id) : { status: 200, body: { run } };
+});
+
+/** The owner sets or clears the refresh interval (whole minutes, at least 5; null: off). */
+const scheduleRoute = withEngine((engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const input = parseReportScheduleInput(req.body);
+  if (!input.ok) return refusal("invalid_input", input.message);
+  const set = setReportSchedule(engine.store.dataDir, ws, input.interval_minutes, engine.deps.now());
+  if (!set.ok) return refusal(set.error, set.message);
+  return { status: 200, body: { workspace_id: ws.id, schedule: set.schedule } };
+});
+
+/** Re-run readiness on demand; the result is served on the overview and the workspace read when it ends. */
+const readinessRoute = withEngine((engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const started = startReadiness(engine.store, ws);
+  if (started === undefined) return UNAVAILABLE;
+  started.done.catch(() => undefined);
+  return { status: 200, body: { workspace_id: ws.id, joined: started.joined, readiness: readinessOf(engine.store, ws) } };
+});
+
+const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.freeze({
+  "GET /loomwright/overview": overviewRoute,
+  "GET /loomwright/workspaces/:id": workspaceRoute,
+  "POST /loomwright/workspaces/:id/refresh": refreshRoute,
+  "GET /loomwright/workspaces/:id/modes": modesRoute,
+  "PUT /loomwright/workspaces/:id/modes": setModeRoute,
+  "POST /loomwright/workspaces/:id/actions/:action/start": startRoute,
+  "GET /loomwright/action-runs/:id": runRoute,
+  "PUT /loomwright/workspaces/:id/schedule": scheduleRoute,
+  "POST /loomwright/workspaces/:id/readiness": readinessRoute,
+});
+
 const routes: readonly ContributedRoute[] = Object.freeze(
-  LOOMWRIGHT_COCKPIT_ROUTES.map(({ method, path }) => Object.freeze({ method, path, handler: async () => notBuilt(method, path) })),
+  LOOMWRIGHT_COCKPIT_ROUTES.map(({ method, path }) => Object.freeze({ method, path, handler: HANDLERS[`${method} ${path}`] as ContributedRoute["handler"] })),
 );
 
-/** The `loomwright` console part: the seven cockpit routes, each `501 not_built`; no tools, handlers, subcommands or due work. */
-export const loomwrightPart: ConsolePart = Object.freeze({ ...emptyConsolePart("loomwright"), routes });
+// ---- Due work -----------------------------------------------------------------------------------------------------
+
+/** The state of `workspaceId`'s report rows the signals read (any finished run changes it). */
+function rowsState(store: Store, workspaceId: number): string {
+  return (
+    store
+      .prepare<[number], string | null>("SELECT group_concat(report || ':' || status || ':' || coalesce(finished_at, ''), '|') FROM (SELECT report, status, finished_at FROM loomwright_report_results WHERE workspace_id = ? ORDER BY report)")
+      .pluck()
+      .get(workspaceId) ?? ""
+  );
+}
+
+/** A `signal` start for each signal that holds on a ready workspace whose report rows changed since the last look. */
+async function startSignalActions(engine: Engine, workspaces: readonly SavedWorkspace[]): Promise<void> {
+  for (const ws of workspaces) {
+    if (ws.state !== "ready") continue;
+    const seen = rowsState(engine.store, ws.id);
+    if (engine.signalsSeen.get(ws.id) === seen) continue;
+    engine.signalsSeen.set(ws.id, seen);
+    const { cockpit } = cockpitOf(engine, ws);
+    if (cockpit === null) continue;
+    const view = workspaceReportsView(engine.store, ws, cockpit, engine.deps.now());
+    for (const s of view.signals) {
+      if (s.state !== "hit" || s.stale || s.fingerprint === null) continue;
+      const action = "action" in s.resolve ? s.resolve.action : s.resolve.command;
+      const started = await startCockpitAction(engine.actions, { workspaceId: ws.id, action, startedBy: "signal", signal: { id: s.id, fingerprint: s.fingerprint } });
+      if (started.ok && started.mode !== "manual") started.done.catch(() => undefined);
+    }
+  }
+}
+
+/** The cockpit's due work: settle decided Ask cards, the owner's scheduled refreshes, then signal starts. */
+async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
+  const engine = ENGINES.get(ctx.store);
+  if (engine === undefined) return;
+  await settleCockpitApprovals(engine.actions);
+  runDueReportRefreshes({ ...engine.reports, listWorkspaces: listSavedWorkspaces });
+  if ((engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)))()) return;
+  await startSignalActions(engine, listSavedWorkspaces(engine.store));
+}
+
+/** The loomwright part's one due work. */
+export const LOOMWRIGHT_DUE_WORK: DueWorkFn = cockpitDueWork;
+
+/** The `loomwright` console part: the nine cockpit routes and one due work; no tools, handlers or subcommands. */
+export const loomwrightPart: ConsolePart = Object.freeze({ ...emptyConsolePart("loomwright"), routes, dueWork: Object.freeze([LOOMWRIGHT_DUE_WORK]) });
