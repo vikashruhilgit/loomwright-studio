@@ -35,7 +35,7 @@ import type { LoomwrightHostSwitch } from "../loomwright/contract.js";
 import type { Store } from "../store/store.js";
 import { LoomwrightSessionError, loomwrightSessionErrorCode, readSessionLoomwright, resolveSessionLoomwright } from "./loomwright-path.js";
 import { LOOMWRIGHT_DRIVER_PROFILES, LOOMWRIGHT_RUN_ID, loomwrightScriptPaths } from "./loomwright-scripts.js";
-import { STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF } from "./kernel-env.js";
+import { CLAIM_HOLDER_ENV, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, isClaimHolder } from "./kernel-env.js";
 import { GithubSessionAuth, GithubTokenUnavailableError } from "./github-session-auth.js";
 import type { MintedGithubToken } from "./github-session-auth.js";
 import { DRY_RUN_DENY_MESSAGE, classifyDryRunCall, dryRunUsage } from "./dry-run.js";
@@ -502,6 +502,8 @@ interface ResumeContext {
   readonly playbook: number | null;
   /** The live, write-granted session's GitHub env additions (`GithubSessionAuth.install`); `{}` for any other session. Every retry attempt launches with it. */
   readonly githubEnv: ChildEnv;
+  /** Loomwright's PR claim holder (28g, `ResumeSessionParams.claimHolder`), or `undefined`. Every retry attempt launches with it. */
+  readonly claimHolder: string | undefined;
 }
 
 /**
@@ -670,6 +672,23 @@ function hostSwitchCollisionError(installPath: string, collision: { readonly nam
 /** The launch env: the auth-built env plus the contract's host switch on, with its state dir. */
 function withHostSwitch(env: ChildEnv, hostSwitch: LoomwrightHostSwitch, stateDir: string): ChildEnv {
   return { ...env, [hostSwitch.env]: "1", [hostSwitch.state_dir_env]: stateDir };
+}
+
+/**
+ * The env with Loomwright's PR claim holder (28g): `holder` set, or, with none, the
+ * name dropped, so a holder inherited from the daemon's environment never reaches a
+ * session the kernel gave none. Spread after the auth and GitHub env, so neither wins.
+ */
+function withClaimHolder(env: ChildEnv, holder: string | undefined): ChildEnv {
+  const { [CLAIM_HOLDER_ENV]: _inherited, ...rest } = env;
+  return holder === undefined ? rest : { ...rest, [CLAIM_HOLDER_ENV]: holder };
+}
+
+/** A start's or resume's `claimHolder`: absent, or one Loomwright accepts (`invalid_params` otherwise). */
+function checkClaimHolder(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (!isClaimHolder(value)) throw new SessionError("invalid_params", "claimHolder must start with loomwright@ and match Loomwright's holder rule");
+  return value;
 }
 
 function userMessage(prompt: string): SDKUserMessage {
@@ -896,6 +915,7 @@ export class SessionManager {
     if (!isNonEmptyString(params.model)) throw new SessionError("invalid_params", "model is required (no default: the CLI default is Opus, Q1)");
     if (!isNonEmptyString(params.agent)) throw new SessionError("invalid_params", "agent is required");
     if (!isNonEmptyString(params.cwd)) throw new SessionError("invalid_params", "cwd is required");
+    const claimHolder = checkClaimHolder(params.claimHolder);
     this.#refuseProtectedCwd(params.cwd, null);
     if (!isNonEmptyString(params.prompt)) throw new SessionError("invalid_params", "prompt is required");
     if (params.task !== undefined && !Number.isInteger(params.task)) throw new SessionError("invalid_params", "task must be an integer id");
@@ -974,7 +994,7 @@ export class SessionManager {
         model: params.model,
         permissionMode,
         cwd: params.cwd,
-        env: withHostSwitch({ ...env, ...githubEnv }, loomwright.hostSwitch, stateDir),
+        env: withHostSwitch(withClaimHolder({ ...env, ...githubEnv }, claimHolder), loomwright.hostSwitch, stateDir),
         loomwrightPath,
         closeInputOnResult: params.closeInputOnResult ?? true,
         sessionOptions: from === undefined ? { sessionId: sdkSessionId } : { resume: sdkSessionId },
@@ -1206,6 +1226,7 @@ export class SessionManager {
   async resumeSession(id: number, params: ResumeSessionParams): Promise<SessionHandle> {
     const permissionMode = checkPermissionMode(params.permissionMode);
     if (!isNonEmptyString(params.cwd)) throw new SessionError("invalid_params", "cwd is required");
+    const claimHolder = checkClaimHolder(params.claimHolder);
     // Before admission and the group check: the row is not touched, only the refusal is logged.
     this.#refuseProtectedCwd(params.cwd, this.getSession(id) === undefined ? null : id);
     if (params.prompt !== undefined && !isNonEmptyString(params.prompt)) throw new SessionError("invalid_params", "prompt must be non-empty");
@@ -1297,6 +1318,7 @@ export class SessionManager {
       taskId: row.task_id,
       playbook,
       githubEnv,
+      claimHolder,
     };
 
     let first: Attempt;
@@ -1842,7 +1864,7 @@ export class SessionManager {
       model: ctx.model,
       permissionMode: ctx.permissionMode,
       cwd: ctx.cwd,
-      env: withHostSwitch({ ...env, ...ctx.githubEnv }, ctx.hostSwitch, stateDir),
+      env: withHostSwitch(withClaimHolder({ ...env, ...ctx.githubEnv }, ctx.claimHolder), ctx.hostSwitch, stateDir),
       loomwrightPath: ctx.loomwrightPath,
       closeInputOnResult: ctx.closeInputOnResult,
       sessionOptions: { resume: ctx.sdkSessionId },

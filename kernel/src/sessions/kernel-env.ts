@@ -39,13 +39,60 @@ export const GITHUB_SESSION_ENV_NAMES: readonly string[] = Object.freeze(["GH_CO
  */
 export const STUDIO_SESSION_ENV = "STUDIO_SESSION_ID";
 
+/**
+ * Loomwright's PR claim holder (phase 8 item 28g). Loomwright 18.2.0 added a PR
+ * claim: in its claim scope (a repo whose owner is in `LOOMWRIGHT_CLAIM_OWNERS`,
+ * by default `vikashruhilgit`) an `/automate --inline-phases` run stops at PICK
+ * with `claim_holder_not_in_session` unless the session's environment carries
+ * this name, because its drain writes PRs from that session and the claim guard
+ * admits only the holder it finds there (`scripts/automate-next-step.sh`'s
+ * header; the holder is read once at PICK and recorded as the run's
+ * `- claim_holder:`). A session cannot set its own environment, so the kernel,
+ * which starts the session, sets it, only for the `/automate` run sessions it
+ * launches (`automate/launch.ts`) and on every attempt of their resumes.
+ */
+export const CLAIM_HOLDER_ENV = "LOOMWRIGHT_CLAIM_HOLDER";
+
+/**
+ * Loomwright's holder rule, read off 18.3.0's `scripts/adapters/orca/pr-claim.sh` (`valid_holder`, lines 204-207, and the
+ * `loomwright@*` check, lines 269-273) and probed against that script (docs/evidence/phase-8-28g-claim-holder.md): at most
+ * 100 characters of `[A-Za-z0-9._:@/+-]`, starting `loomwright@`. Pinned to that version: a later Loomwright that
+ * changes the rule needs the probe re-run.
+ */
+const CLAIM_HOLDER_RE = /^loomwright@[A-Za-z0-9._:@/+-]{1,89}$/;
+
+/** Whether `value` is a holder Loomwright accepts. */
+export function isClaimHolder(value: unknown): value is string {
+  return typeof value === "string" && CLAIM_HOLDER_RE.test(value);
+}
+
+/** One holder part: the characters Loomwright allows in a label, anything else as `-`. */
+function holderPart(text: string): string {
+  return text.replace(/[^A-Za-z0-9._-]/g, "-");
+}
+
+/**
+ * The holder the kernel gives every `/automate` run session for `repo` on this
+ * machine: `loomwright@<short host>/studio-<owner>-<repo>`, the shape Loomwright
+ * itself generates (`loomwright@<hostname -s>/<label>`). One holder per repo, not
+ * per run: the run id is Loomwright's and unknown before the session starts, and a
+ * resumed or merge session of the same run must carry the holder its run file
+ * recorded at PICK. One drain per checkout at a time (invariant 4) keeps two Studio
+ * runs from sharing it; a run the owner starts in a terminal holds its own.
+ * Truncated to Loomwright's 100 characters.
+ */
+export function studioClaimHolder(repo: string, hostname: string): string {
+  const host = holderPart(hostname.split(".")[0] ?? "") || "localhost";
+  return `loomwright@${host}/studio-${holderPart(repo.replace("/", "-"))}`.slice(0, 100);
+}
+
 /** The prefix of the git config-from-env family the kernel sets in a live, write-granted session. */
 const GIT_CONFIG_ENV_PREFIX = "GIT_CONFIG_";
 
 /** Every name the kernel may set in a session's environment. A contract may never name one. */
-const KERNEL_SESSION_ENV_NAMES: ReadonlySet<string> = new Set([...Object.keys(TOOL_DEFERRAL_OFF), ...GITHUB_SESSION_ENV_NAMES, STUDIO_SESSION_ENV]);
+const KERNEL_SESSION_ENV_NAMES: ReadonlySet<string> = new Set([...Object.keys(TOOL_DEFERRAL_OFF), ...GITHUB_SESSION_ENV_NAMES, STUDIO_SESSION_ENV, CLAIM_HOLDER_ENV]);
 
-/** Whether the kernel may set `name` in a session's environment (the tool deferral switch and the session marker everywhere, the GitHub names in a live, write-granted session). */
+/** Whether the kernel may set `name` in a session's environment (the tool deferral switch and the session marker everywhere, the GitHub names in a live, write-granted session, the claim holder in an `/automate` run session). */
 export function isKernelSessionEnvVar(name: string): boolean {
   return KERNEL_SESSION_ENV_NAMES.has(name) || name.startsWith(GIT_CONFIG_ENV_PREFIX);
 }

@@ -13,9 +13,10 @@
 import { runContinuationPrompt } from "../src/automate/run-sessions.js";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { studioClaimHolder } from "../src/sessions/kernel-env.js";
 import { agentSettingsPath } from "../src/agents/index.js";
 import { AUTOMATE_RUN_KEY, AUTOMATE_RUN_POLICY, handleAutomateRun, resumeRunPrompt } from "../src/automate/launch.js";
 import { listPausedRuns, resumeRoutes } from "../src/gui/paused-runs.js";
@@ -240,6 +241,8 @@ describe("handleAutomateRun starts a resume run (23j)", () => {
         },
         playbook: 5,
         playbookVersion: 2,
+        // 28g: the same holder every run session of the repo carries, so a resume matches the run's recorded one.
+        claimHolder: studioClaimHolder("o/r", hostname()),
       },
     ]);
     expect(getWorkStep(store, `event:${queue_id}:automate-run`)?.result).toEqual({ session_id: 301 });
@@ -640,6 +643,9 @@ describe("an approval held by a run session continues that session (23o)", () =>
     expect(resumes).toHaveLength(1);
     const prompt = JSON.parse(queued(id)?.payload_json ?? "{}")[AUTOMATE_RUN_KEY]?.prompt;
     expect(resumes[0]).toMatchObject({ id: 301, params: { cwd: checkout, prompt, policy: starts[0]?.policy, playbook: starts[0]?.playbook } });
+    // 28g: the continuation carries the holder its start did, the one the run file recorded at PICK.
+    expect(resumes[0]?.params.claimHolder).toBe(starts[0]?.claimHolder);
+    expect(resumes[0]?.params.claimHolder).toMatch(/^loomwright@/);
     expect(getWorkStep(store, `event:${event?.id}:automate-run`)?.result).toEqual({ session_id: 301 });
   });
 
