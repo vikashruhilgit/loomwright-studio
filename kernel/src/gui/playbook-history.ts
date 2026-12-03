@@ -13,6 +13,7 @@
 // interpreted. A request is checked in this order: the id (400 `invalid_id`),
 // the query (400 `invalid_query`), then the playbook (404 `not_found`).
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
+import { deferredReasonOf } from "../playbooks/deferral.js";
 import { getPlaybook, listPlaybookVersions } from "../playbooks/store.js";
 import type { GuiPart } from "./types.js";
 
@@ -51,10 +52,15 @@ interface RunRow {
   readonly session_id: number | null;
   readonly started_at: string;
   readonly ended_at: string | null;
+  readonly result_json: string | null;
 }
 
-/** Exactly the contract's `PlaybookRun`: `result_json` and `dedupe_key` are not exposed. */
+/**
+ * Exactly the contract's `PlaybookRun`: `result_json` and `dedupe_key` are not
+ * exposed; a `deferred` run (28d) adds only its `deferred_reason`.
+ */
 function runOf(r: RunRow) {
+  const deferredReason = deferredReasonOf(r.status, r.result_json);
   return {
     id: r.id,
     playbook: r.playbook,
@@ -67,6 +73,7 @@ function runOf(r: RunRow) {
     session: r.session_id,
     started: r.started_at,
     ended: r.ended_at,
+    ...(deferredReason === undefined ? {} : { deferred_reason: deferredReason }),
   };
 }
 
@@ -94,7 +101,7 @@ async function runsOf(req: ContributedRouteRequest): Promise<ContributedRouteRes
   if (getPlaybook(req.store, id) === undefined) return notFound;
 
   // One row past the page says whether another page exists.
-  const columns = "id, playbook, version, kind, status, item_ref, item_revision, tokens, session_id, started_at, ended_at";
+  const columns = "id, playbook, version, kind, status, item_ref, item_revision, tokens, session_id, started_at, ended_at, result_json";
   const rows =
     before === undefined
       ? req.store.prepare<[number, number], RunRow>(`SELECT ${columns} FROM playbook_runs WHERE playbook = ? ORDER BY id DESC LIMIT ?`).all(id, limit + 1)

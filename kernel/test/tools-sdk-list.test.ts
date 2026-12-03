@@ -134,6 +134,7 @@ const CLOSED_VALUE_SETS: Readonly<Record<string, readonly ClosedValueSet[]>> = {
   kernel_automate_state: [],
   kernel_automate_merge_check: [],
   kernel_merge_approval_request: [{ path: "ci", enum: MERGE_APPROVAL_CI_CLAIMS }],
+  kernel_run_defer: [],
   // The owner-aware comment routing (phase 8 item 10): the triaged comment a fix names (item 26a), by its kind (the
   // comment source's three kinds, `GitHubPrComment["kind"]`) and its positive id.
   kernel_pr_route: [
@@ -236,9 +237,9 @@ afterEach(() => {
 });
 
 describe("the shipped kernel tools list through the Agent SDK", () => {
-  it("(a) every name of kernelToolNames is listed (43 in all), each with an object input schema", async () => {
+  it("(a) every name of kernelToolNames is listed (44 in all), each with an object input schema", async () => {
     const expected = kernelToolNames(SHIPPED);
-    expect(expected).toHaveLength(43);
+    expect(expected).toHaveLength(44);
     const listed = await listKernelTools(SHIPPED);
     expect(listed.map((t) => t.name).sort()).toEqual([...expected].sort());
     for (const t of listed) expect((t.inputSchema as { type?: unknown }).type, t.name).toBe("object");
@@ -304,8 +305,8 @@ describe("the shipped kernel tools list through the Agent SDK", () => {
     expect(() => LISTING_CTX.store.dataDir).toThrow("tool listing only");
     expect(() => LISTING_CTX.sessions.getSession(1)).toThrow("tool listing only");
     expect(() => LISTING_CTX.sessions.stopSession(1)).toThrow("tool listing only");
-    expect(kernelToolDefinitions(LISTING_CTX, SHIPPED)).toHaveLength(43);
-    await expect(listKernelTools(SHIPPED)).resolves.toHaveLength(43);
+    expect(kernelToolDefinitions(LISTING_CTX, SHIPPED)).toHaveLength(44);
+    await expect(listKernelTools(SHIPPED)).resolves.toHaveLength(44);
   });
 });
 

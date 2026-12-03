@@ -67,6 +67,8 @@ const RUN_COLUMNS = table<ColumnId>({
   failed: "done",
   skipped_duplicate: "done",
   skipped_not_enabled: "done",
+  // 28d: the session started nothing and the next poll wakes the item again; the run itself is over.
+  deferred: "done",
 });
 
 /**
@@ -384,6 +386,11 @@ export function factsOf(item: TaskBoardItem, now: number, session?: SessionSumma
   } else if (item.kind === "playbook_run") {
     add("Playbook", `${cardTitle(item)}${item.playbook === null ? "" : ` (#${item.playbook})`}`);
     add("Status", stateText(item), toneOf(item.kind, item.state));
+    // 28d: a deferred run started nothing; the reason is its session's text (data, shown printable).
+    if (run?.status === "deferred") {
+      const why = typeof run.deferred_reason === "string" && run.deferred_reason !== "" ? `${printable(run.deferred_reason)} · ` : "";
+      add("Deferred", `${why}the next poll wakes it again`);
+    }
     add("Run kind", run === undefined ? null : printable(run.kind));
     add("Version", run === undefined ? null : `v${run.version}`);
     add("Tokens", item.tokens === null ? null : tokensText(item.tokens));

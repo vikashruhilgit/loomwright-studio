@@ -104,6 +104,7 @@ describe("columnOf: the state -> column table, row by row", () => {
     ["playbook_run", "failed", "done"],
     ["playbook_run", "skipped_duplicate", "done"],
     ["playbook_run", "skipped_not_enabled", "done"],
+    ["playbook_run", "deferred", "done"],
     ["session", "failed:auth", "wait"],
     ["session", "starting", "work"],
     ["session", "running", "work"],

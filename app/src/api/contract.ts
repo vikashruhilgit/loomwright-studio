@@ -1310,6 +1310,11 @@ export interface PlaybookRun {
   readonly session: number | null;
   readonly started: IsoTime;
   readonly ended: IsoTime | null;
+  /**
+   * Only on a `deferred` run (phase 8 item 28d): the reason its session gave `kernel_run_defer`. Stored text from an
+   * agent: data, shown as text, never interpreted. Absent on every other run (and from a kernel older than 28d).
+   */
+  readonly deferred_reason?: string;
 }
 
 export interface PlaybookRunsQuery {

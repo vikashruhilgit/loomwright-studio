@@ -16,8 +16,16 @@
 //   kernel_automate_state(repo)                         read-only: `live` | `parked` | `idle`, from Loomwright's run files
 //   kernel_automate_merge_check(repo, pr)               `go` (queues the kernel's merge run) | `wait` | `park`
 //   kernel_merge_approval_request(repo, pr, head_sha, ci, ready_at, policy?)   always held; a record only
+//   kernel_run_defer(reason, idempotency_key?)          the session starts nothing for its item; the next poll wakes it again
 //
-// All four are `requiresConnector: "github"` and `requiresConnectorLevel: "write"`
+// `kernel_run_defer` (phase 8 item 28d) is the one exception to what follows:
+// it needs no connector and reads no checkout. It is for a playbook run session
+// that carries an item (`not_a_playbook_session`, `not_a_playbook_run`,
+// `run_has_no_item`, `run_not_running` otherwise) and records one `run_deferred`
+// event (`../playbooks/deferral.ts`); the run then ends `deferred`, not `done`,
+// so the dedupe check ignores it. Which playbooks defer, and when, is theirs.
+//
+// The other four are `requiresConnector: "github"` and `requiresConnectorLevel: "write"`
 // (listed only to a session whose agent holds `github: write`) and refuse, in the
 // handler, a session that is not a live playbook's real run: no playbook
 // (`not_a_playbook_session`), a dry run (`dry_run_session`), a playbook not `live`
@@ -50,8 +58,8 @@
 // kept unchecked (`unverified`) beside `carried`.
 //
 // The `studio` CLI loads this module through the feature registry, so it imports
-// only types, the feature seam, zod, the repo-policy module, the loop's queue and
-// this feature's files: never the Agent SDK, the session manager or `kernel.ts`.
+// only types, the feature seam, zod, the repo-policy module, the loop's queue, the
+// playbooks feature's deferral leaf (`../playbooks/deferral.ts`) and this feature's files: never the Agent SDK, the session manager or `kernel.ts`.
 import { z } from "zod";
 import type { ConsolePart } from "../console/types.js";
 import { defineTool } from "../features/contribution.js";
@@ -65,18 +73,23 @@ import type { CarryCheckDeps } from "./carry-check.js";
 import { checkoutOf } from "./checkout.js";
 import { AUTOMATE_RUN_KEY, type AutomateRunPayload, type MergeParkedRunPayload } from "./launch.js";
 import { mergeCheck } from "./merge-check.js";
+import { MAX_DEFER_REASON, deferralCount, recordDeferral, runOfSession } from "../playbooks/deferral.js";
 import { recordHandedAgain, retiredItemNames } from "./retired-runs.js";
 import { readRunState, summarizeRuns } from "./run-state.js";
 import { ONE_SAFE_LINE } from "./text-rules.js";
 import { MAX_BODY, MAX_LINK, MAX_REF, MAX_TICKETS, MAX_TITLE, earlierCandidates, itemFileName, writeTicketItems } from "./tickets-to-items.js";
 
-/** The four tool names, in the order the part lists them. */
+/** The five tool names, in the order the part lists them. */
 export const AUTOMATE_RUNNER_TOOL_NAMES = Object.freeze([
   "kernel_automate_prepare",
   "kernel_automate_state",
   "kernel_automate_merge_check",
   "kernel_merge_approval_request",
+  "kernel_run_defer",
 ] as const);
+
+/** The defer tool's name (phase 8 item 28d): the one runner tool that needs no connector. */
+export const RUN_DEFER_TOOL_NAME = "kernel_run_defer";
 
 /** The merge approval's tool name (its full SDK name is `mcp__kernel__<name>`). */
 export const MERGE_APPROVAL_TOOL_NAME = "kernel_merge_approval_request";
@@ -90,6 +103,9 @@ export const AUTOMATE_REFUSALS = Object.freeze([
   "run_state_unreadable",
   "invalid_input",
   "unsafe_path",
+  "not_a_playbook_run",
+  "run_has_no_item",
+  "run_not_running",
 ] as const);
 
 /** One of `AUTOMATE_REFUSALS`. */
@@ -230,7 +246,7 @@ export function createAutomateRunnerTools(deps: AutomateRunnerDeps = {}): readon
     name: "kernel_automate_state",
     job: "automate_tickets",
     description:
-      "Read-only. Loomwright's /automate state for your workspace that is a clone of the repo: live (with the run id; start no run), parked (the parked items with their reason and PR) or idle. Read from the run files in .supervisor/automate/, found by their title.",
+      "Read-only. Loomwright's /automate state for your workspace that is a clone of the repo: live (with the run id; start no run), parked (the parked items with their reason and PR) or idle. Read from the run files in .supervisor/automate/, found by their title. When it answers live, start nothing and call kernel_run_defer with the reason, so the next poll wakes this ticket again: a run whose session just ends is counted as done, and the ticket is skipped from then on.",
     shape: { repo: repoShape },
     requiresConnector: "github",
     requiresConnectorLevel: "write",
@@ -312,10 +328,51 @@ export function createAutomateRunnerTools(deps: AutomateRunnerDeps = {}): readon
     },
   });
 
-  return Object.freeze([prepare, state, check, approval]);
+  const defer = defineTool({
+    name: RUN_DEFER_TOOL_NAME,
+    job: "automate_tickets",
+    description:
+      "Say that this playbook run starts nothing for its item now (for example because kernel_automate_state answered live), so the playbook's next poll wakes the item again. Without it, a run whose session ends is counted as done and the item is skipped from then on. Give a short one-line reason; the owner sees it on the run. When your session then ends, its run ends deferred, not done. Only for a playbook run that carries an item. Call it once, then end your turn; a repeat returns the first deferral.",
+    shape: {
+      reason: z
+        .string()
+        .min(1)
+        .max(MAX_DEFER_REASON)
+        .regex(ONE_SAFE_LINE, "must be one line with no control, line-separator or bidi character")
+        .describe("Why nothing was started for the item now, in a few words (for example: a /automate run is live)."),
+      idempotency_key: z.string().min(1).max(200).optional(),
+    },
+    handler(args, ctx) {
+      const row = ctx.sessions.getSession(ctx.sessionId);
+      if (row === undefined || row.playbook === null) {
+        throw refuse("not_a_playbook_session", "kernel_run_defer is for a playbook run's own session, not a chat or a plain agent session");
+      }
+      const run = runOfSession(ctx.store, ctx.sessionId);
+      if (run === undefined) {
+        throw refuse("not_a_playbook_run", `session ${ctx.sessionId} runs no fired or run-now run of playbook ${row.playbook}; a dry run or a kernel run session defers nothing`);
+      }
+      if (run.item_ref === null) throw refuse("run_has_no_item",`run ${run.id} carries no polled item, so there is nothing for a later poll to wake again`);
+      if (run.status !== "running") throw refuse("run_not_running", `run ${run.id} already ended ${run.status}`);
+      const { deferral, recorded } = recordDeferral(ctx.store, { sessionId: ctx.sessionId, run, reason: args.reason, idempotencyKey: args.idempotency_key ?? null }, ctx.now());
+      // The count the run records when it ends deferred: the item's earlier deferred runs under this playbook, plus this one.
+      const deferrals = deferralCount(ctx.store, run.playbook, run.item_ref) + 1;
+      const sameCall = recorded || (args.idempotency_key !== undefined && deferral.idempotency_key === args.idempotency_key);
+      return {
+        deferred: true,
+        run_id: run.id,
+        item: run.item_ref,
+        reason: deferral.reason,
+        deferrals,
+        ...(sameCall ? {} : { already_deferred: true }),
+        note: `When this session ends, run ${run.id} ends deferred, not done: the dedupe check ignores it, so the playbook's next poll queues ${run.item_ref} again. Start nothing for it now, and end your turn.`,
+      };
+    },
+  });
+
+  return Object.freeze([prepare, state, check, approval, defer]);
 }
 
-/** The runner part: the four tools (`requiresConnector: "github"`, write level), no route, handler, due work or subcommand. */
+/** The runner part: the five tools (the first four `requiresConnector: "github"`, write level), no route, handler, due work or subcommand. */
 export const runnerPart: ConsolePart = Object.freeze({
   name: "runner",
   tools: createAutomateRunnerTools(),

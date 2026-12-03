@@ -22,7 +22,8 @@
 // The `studio` CLI loads it, so it imports only types, the feature seam and
 // helpers that load no SDK (`../console/events.js`, `../approvals/store.js`, the
 // automate tracker's closed sets and approvals wording, the repo-policy reader,
-// the session titles of `../brain/titles.js`):
+// the session titles of `../brain/titles.js`, a deferred run's reason from
+// `../playbooks/deferral.js`):
 // never the Agent SDK, the session manager or `kernel.ts`
 // (`kernel/test/feature-seams.test.ts` pins the registry's module graph).
 import { approvalView } from "../approvals/store.js";
@@ -35,6 +36,7 @@ import { eventFrameOf } from "../console/events.js";
 import type { EventRow } from "../console/events.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { getRepoPolicy } from "../integrations/github/repo-policy.js";
+import { deferredReasonOf } from "../playbooks/deferral.js";
 import { GITHUB_CI_STATES, type GitHubCiState } from "../integrations/types.js";
 import { positiveIntegerOf } from "./query.js";
 import type { Store } from "../store/index.js";
@@ -442,11 +444,18 @@ const SESSION_SUMMARY = `SELECT s.id AS id, s.agent AS agent, s.status AS status
        s.cwd AS cwd, s.playbook AS playbook
   FROM sessions s`;
 
-/** A run as the contract's `PlaybookRun`, in its field order. */
+/** A run as the contract's `PlaybookRun`, in its field order, then its `result_json` (read for `runView`, never served). */
 const RUN_VIEW = `SELECT r.id AS id, r.playbook AS playbook, r.version AS version, r.kind AS kind, r.status AS status,
        r.item_ref AS item_ref, r.item_revision AS item_revision, r.tokens AS tokens, r.session_id AS session,
-       r.started_at AS started, r.ended_at AS ended
+       r.started_at AS started, r.ended_at AS ended, r.result_json AS result_json
   FROM playbook_runs r`;
+
+/** A `RUN_VIEW` row as served: `result_json` dropped; a `deferred` run (28d) adds only its `deferred_reason`. */
+function runView(row: Record<string, unknown> & { readonly status: string; readonly result_json: string | null }): Record<string, unknown> {
+  const { result_json: resultJson, ...run } = row;
+  const reason = deferredReasonOf(row.status, resultJson);
+  return reason === undefined ? run : { ...run, deferred_reason: reason };
+}
 
 const APPROVAL_COLUMNS = "id, requesting_agent, requesting_session, action, payload_json, requested_at, status, decision, decided_by, decided_at, playbook";
 
@@ -500,10 +509,12 @@ function historyHandler(req: ContributedRouteRequest): Promise<ContributedRouteR
     .reverse()
     .map(eventFrameOf);
 
-  const runs =
+  type RunViewRow = Record<string, unknown> & { readonly status: string; readonly result_json: string | null };
+  const runs = (
     kind === "playbook_run"
-      ? store.prepare<[number], unknown>(`${RUN_VIEW} WHERE r.id = ?`).all(id)
-      : store.prepare<[string], unknown>(`${RUN_VIEW} WHERE r.session_id IN (SELECT value FROM json_each(?)) ORDER BY r.id DESC`).all(sessionIds);
+      ? store.prepare<[number], RunViewRow>(`${RUN_VIEW} WHERE r.id = ?`).all(id)
+      : store.prepare<[string], RunViewRow>(`${RUN_VIEW} WHERE r.session_id IN (SELECT value FROM json_each(?)) ORDER BY r.id DESC`).all(sessionIds)
+  ).map(runView);
 
   const approvals = store
     .prepare<[string], ApprovalRow>(

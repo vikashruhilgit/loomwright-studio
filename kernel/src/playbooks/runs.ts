@@ -61,7 +61,8 @@
 //      again): the row (still `running` with no session) moves to the stored
 //      skip or `failed`, or gets the `session_id`; the delivery that started
 //      the session adds a listener on `handle.done` (never awaited) that ends
-//      the row `done` or `failed` with the session's counted tokens.
+//      the row `done` or `failed` with the session's counted tokens (or
+//      `deferred`, when the session called `kernel_run_defer`: `./deferral.ts`).
 // The kernel owns the session's lifecycle (invariant 2): nothing here awaits
 // or stops it.
 //
@@ -74,7 +75,7 @@
 // SDK-free) (never `../brain/index.js` or `handler.js`: no runtime cycle), the agents
 // feature's leaf modules (`../agents/registry.js`, `settings.js`,
 // `memory.js`, `types.js`: never its index), `../notifications/record.js`
-// and this feature's files (`./items.js`, `./store.js`, `./types.js`); never
+// and this feature's files (`./deferral.js`, `./items.js`, `./store.js`, `./types.js`); never
 // the Agent SDK or the session manager.
 import { agentMemoryDir, ensureAgentMemoryFiles } from "../agents/memory.js";
 import { getAgent, isRoutable } from "../agents/registry.js";
@@ -99,6 +100,7 @@ import type { Store } from "../store/store.js";
 import { wallClock } from "../triggers/cron.js";
 import { appendItemSkipped, isGithubItem, itemPromptBlock, needsGithub, needsTracker, notifyNeedsGithub, notifyNeedsTracker, runItemOf } from "./items.js";
 import type { RunItem } from "./items.js";
+import { deferralCount, deferralOf } from "./deferral.js";
 import { getPlaybook } from "./store.js";
 import { DEDUPE_KEY_FIELDS, PLAYBOOK_RUN_KINDS } from "./types.js";
 import type { DedupeKeyField, PlaybookPart, PlaybookPriority, PlaybookRunKind, PlaybookVerb } from "./types.js";
@@ -110,9 +112,13 @@ import type { DedupeKeyField, PlaybookPart, PlaybookPriority, PlaybookRunKind, P
  * (`needs_github`), or a crew member's ticket item's run whose member lacked
  * that tracker's read grant (`needs_tracker`): terminal, and never a duplicate, so the next poll's
  * message for the item is checked afresh (it runs once what was missing is there). (An admission-parked run is another thing: it
- * stays `running`, with `parked` in its `result_json`.)
+ * stays `running`, with `parked` in its `result_json`.) `deferred` (phase 8
+ * item 28d) is an item's run whose session called `kernel_run_defer` and then
+ * ended `completed` (or `stopped` after its own stop request): terminal,
+ * `result_json` `{reason, deferrals}`, and never a duplicate, so the next
+ * poll's message for the item runs again (`./deferral.ts`).
  */
-export const PLAYBOOK_RUN_STATUSES = Object.freeze(["running", "done", "failed", "skipped_duplicate", "skipped_not_enabled", "parked"] as const);
+export const PLAYBOOK_RUN_STATUSES = Object.freeze(["running", "done", "failed", "skipped_duplicate", "skipped_not_enabled", "parked", "deferred"] as const);
 export type PlaybookRunStatus = (typeof PLAYBOOK_RUN_STATUSES)[number];
 
 /** A playbook event's `sourceRef`: the queue keeps one row per playbook and instant. */
@@ -278,16 +284,28 @@ function stopRequested(store: Store, sessionId: number): boolean {
 /**
  * End run `runId` when its session ends: `done` for `completed`, or `stopped`
  * after the session's own `kernel_request_stop`; `failed` (`session_<status>`)
- * otherwise. Only a row still `running` moves. Never awaited and never throws:
- * the store may be closed by then (the row then stays `running`).
+ * otherwise. A session that called `kernel_run_defer` and ended either of the
+ * first two ways ends the run `deferred` instead (`{reason, deferrals}`: the
+ * item's deferred runs under this playbook, this one included), which the
+ * dedupe check never counts. Only a row still `running` moves. Never awaited
+ * and never throws: the store may be closed by then (the row then stays `running`).
  */
 function attachEnding(store: Store, runId: number, handle: SessionHandle, now: () => Date): void {
   void handle.done
     .then((status: SessionStatus) => {
       const done = status === "completed" || (status === "stopped" && stopRequested(store, handle.id));
+      const deferral = done ? deferralOf(store, handle.id) : undefined;
+      let ending: PlaybookRunStatus = done ? "done" : "failed";
+      let result: Record<string, unknown> | null = done ? null : { error: `session_${status}` };
+      if (deferral !== undefined) {
+        const itemRef = store.prepare<[number], { playbook: number; item_ref: string | null }>("SELECT playbook, item_ref FROM playbook_runs WHERE id = ?").get(runId);
+        const earlier = itemRef?.item_ref == null ? 0 : deferralCount(store, itemRef.playbook, itemRef.item_ref);
+        ending = "deferred";
+        result = { reason: deferral.reason, deferrals: earlier + 1 };
+      }
       store
         .prepare("UPDATE playbook_runs SET status = ?, result_json = ?, tokens = ?, ended_at = ? WHERE id = ? AND status = 'running'")
-        .run(checkStatus(done ? "done" : "failed"), done ? null : JSON.stringify({ error: `session_${status}` }), sessionTokens(store, handle.id), now().toISOString(), runId);
+        .run(checkStatus(ending), result === null ? null : JSON.stringify(result), sessionTokens(store, handle.id), now().toISOString(), runId);
     })
     .catch(() => {
       // The store is closed or the write failed: nothing else to do.
@@ -360,7 +378,7 @@ export function versionModelOf(store: Store, id: number, version: number): strin
 /** What the `playbook-run` step stored: the run row and `start`, or the terminal status it wrote. */
 interface RunDecision {
   readonly run_id: number;
-  readonly outcome: "start" | Exclude<PlaybookRunStatus, "running" | "done">;
+  readonly outcome: "start" | Exclude<PlaybookRunStatus, "running" | "done" | "deferred">;
   /** The snapshot's values the later steps need (set only for `start`). */
   readonly slug?: string;
   readonly intent?: string;
@@ -432,7 +450,7 @@ function notifyAgentOff(store: Store, e: PlaybookEvent, slug: string, now: Date)
  * writes its row); a throw (a store fault) rolls the whole step back.
  */
 function decideRun(store: Store, e: PlaybookEvent, timeZone: string, now: Date): RunDecision {
-  const row = (status: Exclude<PlaybookRunStatus, "running" | "done">, result: Record<string, unknown> | null, dedupeKey: string | null = null): RunDecision => ({
+  const row = (status: Exclude<PlaybookRunStatus, "running" | "done" | "deferred">, result: Record<string, unknown> | null, dedupeKey: string | null = null): RunDecision => ({
     run_id: insertRun(store, { playbook: e.playbook, version: e.version, kind: e.kind, status, dedupeKey, result, item: e.item }, now),
     outcome: status,
   });

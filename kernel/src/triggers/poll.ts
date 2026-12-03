@@ -52,7 +52,9 @@
 //
 // Imports: its own `fire-shared.ts` (never `store.ts` at runtime, so the two
 // form no cycle), `../loop/*`, `../api/kill-switch.js`,
-// `../notifications/record.js`, `../integrations/types.js` type-only, the
+// `../notifications/record.js`, the playbooks feature's deferral leaf
+// (`../playbooks/deferral.js`, a `poll_item_queued` carries the item's
+// `deferrals` count when it has one), `../integrations/types.js` type-only, the
 // source files, and from the integrations feature `mcpConnectorGate`
 // (`../integrations/mcp/connector.js`) and the default ticket reader
 // (`../integrations/mcp/trackers.js`): the MCP SDK client may load in this
@@ -68,6 +70,7 @@ import { enqueueEvent } from "../loop/queue.js";
 import type { EnqueueParams } from "../loop/queue.js";
 import { getWorkStep, runStep } from "../loop/steps.js";
 import { InvalidNotificationError, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
+import { deferralCount } from "../playbooks/deferral.js";
 import type { Store } from "../store/store.js";
 import { TriggerError, fireStepKey, inKillSwitchWindow, inPauseWindow, killSwitchWindows, linkedPlaybook, pauseWindows } from "./fire-shared.js";
 import type { LinkedPlaybook } from "./fire-shared.js";
@@ -566,7 +569,15 @@ function recordInstant(store: Store, id: number, scheduledAt: string, spec: Poll
       },
       now,
     );
-    appendEvent(store, "poll_item_queued", ref, { trigger_id: id, playbook_id: playbook.id, item_ref: item.ref, revision: item.revision, queue_id: queued.id }, at);
+    // 28d: how many times this item's run was deferred under this playbook, carried only when it was (the kernel caps nothing).
+    const deferrals = deferralCount(store, playbook.id, item.ref);
+    appendEvent(
+      store,
+      "poll_item_queued",
+      ref,
+      { trigger_id: id, playbook_id: playbook.id, item_ref: item.ref, revision: item.revision, queue_id: queued.id, ...(deferrals > 0 ? { deferrals } : {}) },
+      at,
+    );
   }
   const capped = fetched.found > fetched.items.length;
   store.prepare("UPDATE triggers SET last_fired_at = ?, last_result = 'fired', next_fire_at = ? WHERE id = ?").run(at, next, id);

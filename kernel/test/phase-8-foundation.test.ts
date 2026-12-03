@@ -523,9 +523,11 @@ describe("the automate feature (phase_8_foundation)", () => {
     expect(AUTOMATE_PARTS.map((p) => p.name)).toEqual(["runner", "tracker", "routing"]);
     expect(Object.isFrozen(AUTOMATE_PARTS)).toBe(true);
     expect(AUTOMATE_PARTS[0]).toBe(runnerPart);
-    // The runner part: exactly its four tools, in this order, each listed only to a write-granted agent; no route, handler, due work or subcommand.
-    expect(runnerPart.tools.map((t) => t.name)).toEqual(["kernel_automate_prepare", "kernel_automate_state", "kernel_automate_merge_check", "kernel_merge_approval_request"]);
-    for (const tool of runnerPart.tools) {
+    // The runner part: exactly its four tools, in this order, each listed only to a write-granted agent, then 28d's
+    // kernel_run_defer, which needs no connector; no route, handler, due work or subcommand.
+    expect(runnerPart.tools.map((t) => t.name)).toEqual(["kernel_automate_prepare", "kernel_automate_state", "kernel_automate_merge_check", "kernel_merge_approval_request", "kernel_run_defer"]);
+    expect(runnerPart.tools.at(-1)?.requiresConnector).toBeUndefined();
+    for (const tool of runnerPart.tools.slice(0, 4)) {
       expect(tool.requiresConnector, tool.name).toBe("github");
       expect(tool.requiresConnectorLevel, tool.name).toBe("write");
     }
@@ -563,6 +565,7 @@ describe("the automate feature (phase_8_foundation)", () => {
       "kernel_automate_state",
       "kernel_automate_merge_check",
       "kernel_merge_approval_request",
+      "kernel_run_defer",
       "kernel_pr_route",
     ]);
     const routeKeys = (m: typeof withIt): string[] => m.routes.map((r) => `${r.owner} ${r.method} ${r.path}`);

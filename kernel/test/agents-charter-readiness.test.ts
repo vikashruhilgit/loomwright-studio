@@ -964,7 +964,7 @@ describe("19a: a readiness duty line quotes a word-bounded excerpt of the duty, 
     }
   });
 
-  it("AC1 and AC6: approval 21's 10-duty charter is held; each duty line names its number and quotes its excerpt, the head fits with at least 1,200 characters to spare, and role.md keeps every duty's full text", async () => {
+  it("AC1 and AC6: approval 21's 10-duty charter is held; each duty line names its number and quotes its excerpt, the head fits with at least 1,000 characters to spare, and role.md keeps every duty's full text", async () => {
     const lengths = LONG_DUTIES.map((d) => d.text.length);
     expect(lengths.reduce((a, b) => a + b, 0) / lengths.length).toBeGreaterThanOrEqual(180);
     expect(Math.min(...lengths)).toBeGreaterThan(READINESS_DUTY_EXCERPT_MAX);
@@ -980,7 +980,8 @@ describe("19a: a readiness duty line quotes a word-bounded excerpt of the duty, 
       noSourceLine(1),
       noSourceLine(2),
     ]);
-    expect(MAX_APPROVAL_DISPLAY - head.length).toBeGreaterThanOrEqual(1200);
+    // 1,000, not 1,200, since 28d added kernel_run_defer to Hand tickets to /automate: every line of the head that names the job's tools grew.
+    expect(MAX_APPROVAL_DISPLAY - head.length).toBeGreaterThanOrEqual(1000);
     // AC6: the head quotes no duty whole; role.md, in the stored display, has every duty's full text.
     const roleMd = display.slice(display.indexOf(`\nmemory/${A21}/role.md:\n`));
     expect(display.endsWith(renderRoleMd(validated(approval21()), ["github"]).trimEnd())).toBe(true);

@@ -328,7 +328,9 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   poll_item_queued: (p) => {
     const g = reader(p);
-    return `A poll found ${g("item_ref") ?? "an item"}${withText(g("revision"), " at ")} and queued a run for it.`;
+    const deferrals = g("deferrals");
+    const deferred = deferrals === undefined ? "" : ` (deferred ${deferrals === "1" ? "once" : `${deferrals} times`} before)`;
+    return `A poll found ${g("item_ref") ?? "an item"}${withText(g("revision"), " at ")} and queued a run for it${deferred}.`;
   },
   poll_item_skipped: (p) => {
     const g = reader(p);
@@ -345,6 +347,10 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   route_failed: (p) => {
     const g = reader(p);
     return `A route${withText(g("method"), " ")}${withText(g("path"), " ")}${withText(g("contributor"), " from ")} failed${withText(g("error"), ": ")}.`;
+  },
+  run_deferred: (p, r) => {
+    const g = reader(p);
+    return `${sessionNo(r)} started nothing for ${g("item_ref") ?? "its item"} and deferred${withText(g("run_id"), " run ")}${withText(g("reason"), ": ")}. The next poll wakes it again.`;
   },
   session_dry_run: (p, r) => `${sessionNo(r)} started as a dry run${fields(p).forceDraft === true ? " (drafts only)" : ""}.`,
   session_group_command_changed: (p, r) => `${sessionNo(r)}'s recorded process group${withText(reader(p)("pgid"), " ")} changed its command.`,

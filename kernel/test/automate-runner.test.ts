@@ -485,17 +485,25 @@ describe("AC3: kernel_automate_state reads Loomwright's run files by their title
 // ---- AC7 ------------------------------------------------------------------------------
 
 describe("AC7: the tools are listed only to a github: write agent and refused outside a live playbook's real run", () => {
-  it("are four tools, in order, each github + write level; the shipped registry lists them, and toolsForConnectors offers them only with the write grant", () => {
+  // 28d: `kernel_run_defer` is the runner's fifth tool and needs no connector (it reads no GitHub and no checkout).
+  const GITHUB_TOOLS = AUTOMATE_RUNNER_TOOL_NAMES.filter((n) => n !== "kernel_run_defer");
+
+  it("are four github + write level tools in order, then kernel_run_defer with none; the shipped registry lists them, and toolsForConnectors offers the four only with the write grant", () => {
     expect(tools.map((t) => t.name)).toEqual([...AUTOMATE_RUNNER_TOOL_NAMES]);
     expect(runnerPart.tools.map((t) => t.name)).toEqual([...AUTOMATE_RUNNER_TOOL_NAMES]);
+    expect(GITHUB_TOOLS).toHaveLength(4);
     const shipped = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED).tools;
-    const names = (list: readonly { name: string }[]): string[] => list.map((t) => t.name).filter((n) => (AUTOMATE_RUNNER_TOOL_NAMES as readonly string[]).includes(n));
-    expect(names(shipped)).toEqual([...AUTOMATE_RUNNER_TOOL_NAMES]);
+    const names = (list: readonly { name: string }[]): string[] => list.map((t) => t.name).filter((n) => (GITHUB_TOOLS as readonly string[]).includes(n));
+    expect(shipped.map((t) => t.name).filter((n) => (AUTOMATE_RUNNER_TOOL_NAMES as readonly string[]).includes(n))).toEqual([...AUTOMATE_RUNNER_TOOL_NAMES]);
     for (const t of tools) {
+      if (t.name === "kernel_run_defer") {
+        expect(t.requiresConnector, t.name).toBeUndefined();
+        continue;
+      }
       expect(t.requiresConnector, t.name).toBe("github");
       expect(t.requiresConnectorLevel, t.name).toBe("write");
     }
-    expect(names(toolsForConnectors(shipped, ["github"], true))).toEqual([...AUTOMATE_RUNNER_TOOL_NAMES]);
+    expect(names(toolsForConnectors(shipped, ["github"], true))).toEqual([...GITHUB_TOOLS]);
     // The read grant alone, no GitHub grant, and no connector at all list none of them.
     expect(names(toolsForConnectors(shipped, ["github"], false))).toEqual([]);
     expect(names(toolsForConnectors(shipped, [], true))).toEqual([]);

@@ -14,7 +14,7 @@ Like every feature module, nothing it loads may import the Agent SDK, the sessio
 
 ## The runner tools
 
-Four kernel tools, all `requiresConnector: "github"` and `requiresConnectorLevel: "write"`, so a session lists them only when its agent holds `github: write` (`toolsForConnectors`). They are built in `kernel/src/automate/runner.ts`.
+Five kernel tools, built in `kernel/src/automate/runner.ts`. The first four are `requiresConnector: "github"` and `requiresConnectorLevel: "write"`, so a session lists them only when its agent holds `github: write` (`toolsForConnectors`). The fifth, `kernel_run_defer` (phase 8 item 28d), needs no connector: it touches neither GitHub nor the checkout.
 
 | Tool | Does |
 |---|---|
@@ -22,6 +22,9 @@ Four kernel tools, all `requiresConnector: "github"` and `requiresConnectorLevel
 | `kernel_automate_state(repo)` | Read-only. `live` (with the run id), `parked` (items with reason and PR) or `idle` |
 | `kernel_automate_merge_check(repo, pr)` | `go` with p14's invocation (for display) and one queued kernel event that starts the merge (D45), or `wait` / `park` with the reason and nothing queued |
 | `kernel_merge_approval_request(repo, pr, head_sha, ci, ready_at, policy?)` | Always held; a record of the owner's approval to merge one PR at one head |
+| `kernel_run_defer(reason, idempotency_key?)` | The run session starts nothing for its item now (for example `kernel_automate_state` answered `live`). Records one `run_deferred` event; when the session ends `completed` (or `stopped` on its own request) the run ends `deferred`, not `done`, so the dedupe check ignores it and the next poll queues the item again. Refused by name outside a playbook run that carries an item. See [playbook runs](playbook-runs.md) |
+
+**A live run and a ticket (28d).** On the 2026-12-03 walk, ticket sessions that found a run `live` started nothing, as the playbook said, and ended `completed`; their runs ended `done`, and the next poll skipped the ticket as a duplicate for good. `kernel_automate_state`'s description and Wright's guide now say: when it answers `live`, call `kernel_run_defer` with the reason, so the next poll wakes the ticket again. The tool is in the `automate_tickets` job, so a charter that holds the job's other tools is flagged by charter readiness until the owner approves a change that adds it. Which playbooks defer, and how often, is the playbook's policy; the kernel only counts (`deferrals` on the run and on the poll's `poll_item_queued`) and caps nothing.
 
 The descriptions of `kernel_automate_merge_check` and `kernel_pr_route` no longer begin "Read-only.", because each queues a kernel launch on its `go` or fix answer: each says it reads only and queues the kernel's run, and its purpose line in the catalogue carries no `(read only)` label. Neither tool writes to GitHub, the checkout or a run file, and the queued event is the only thing either adds. The kernel then starts the session, never the tool.
 
