@@ -1,0 +1,27 @@
+{
+  "plugin_name": "loomwright",
+  "plugin_version": "18.3.0",
+  "contract_schema_version": 1,
+  "agents": [],
+  "commands": [
+    { "name": "backlog", "description": "One read-only board of every requirement item's real state" },
+    { "name": "janitor", "description": "One read-only report of everything the plugin left running" },
+    { "name": "supervisor", "description": "Autonomously manage development workflow" }
+  ],
+  "skills": [],
+  "result_schemas": [],
+  "hooks": [],
+  "host_switch": {
+    "env": "LOOMWRIGHT_HOST_MODE",
+    "state_dir_env": "LOOMWRIGHT_HOST_STATE_DIR",
+    "effect": "Hooks write their state under the state dir instead of the working tree."
+  },
+  "reports": [
+    {
+      "name": "backlog",
+      "script": "scripts/automate-helpers.sh",
+      "args": ["backlog", "--json", "--offline"],
+      "host_mode_safe": true
+    }
+  ]
+}

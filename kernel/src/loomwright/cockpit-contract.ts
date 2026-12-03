@@ -1,0 +1,566 @@
+// The cockpit fields of Loomwright's contract (lc-1, D53): what each command changes, the read-only reports and
+// guarded actions an install declares, how its setup is checked, and which signals say what to run when.
+// `docs/architecture/loomwright-contract-v2.md` documents every field.
+//
+// Every field is optional, and none ever throws: unlike the rest of `contract.ts` (where a bad required field is a
+// `LoomwrightContractError`), a wrong-typed entry or field is dropped and noted, so an install with a newer or odd
+// contract never stops the kernel. Each value is built field by field, never spread from the raw JSON, so unknown
+// fields are dropped too. A `script` must be install-relative: an absolute one, one with a `..` segment, or one
+// that `isInsideResolved` (the kernel's one admission containment check, which follows symlinks) does not place
+// inside the install is dropped.
+//
+// `resolveCockpitContract` picks each section's source: a section the contract declares comes from the contract
+// alone (`source: "contract"`); otherwise from `PINNED_COCKPIT_CONTRACTS` for the install's exact version
+// (`source: "pinned"`); otherwise it is empty. Sections are never merged.
+//
+// Imports only `node:*` and `../protected-paths.js` (itself node-only), so `contract.ts`, which the `studio` CLI
+// loads, may import it.
+import { isAbsolute, resolve } from "node:path";
+import { isInsideResolved } from "../protected-paths.js";
+
+/** Where a resolved cockpit entry came from. */
+export type CockpitSource = "contract" | "pinned";
+
+/** What running a command or an action changes. */
+export const COCKPIT_EFFECTS = ["read", "local-write", "outward"] as const;
+export type CockpitEffect = (typeof COCKPIT_EFFECTS)[number];
+
+/** How urgent a signal is. */
+export const SIGNAL_SEVERITIES = ["info", "attention", "blocked"] as const;
+export type SignalSeverity = (typeof SIGNAL_SEVERITIES)[number];
+
+/** A signal's comparison. `empty` / `non_empty` take no `value`; `gt`, `gte`, `lt` and `lte` take a number. */
+export const SIGNAL_OPS = ["eq", "ne", "gt", "gte", "lt", "lte", "empty", "non_empty"] as const;
+export type SignalOp = (typeof SIGNAL_OPS)[number];
+
+const VALUELESS_OPS: ReadonlySet<string> = new Set(["empty", "non_empty"]);
+const NUMERIC_OPS: ReadonlySet<string> = new Set(["gt", "gte", "lt", "lte"]);
+
+/** A JSON pointer (RFC 6901): empty, or `/`-separated tokens where `~` appears only as `~0` or `~1`. */
+const JSON_POINTER = /^(?:\/(?:[^~/]|~[01])*)*$/;
+
+/** A command's optional cockpit fields; a field the contract omits (or mistypes) is absent. */
+export interface CommandCockpitFields {
+  readonly effect?: CockpitEffect;
+  /** One run per checkout. */
+  readonly exclusive?: boolean;
+  readonly interactive?: boolean;
+}
+
+/** A read-only report: a script under the install that prints JSON. */
+export interface CockpitReport {
+  readonly name: string;
+  /** Install-relative. */
+  readonly script: string;
+  readonly args: readonly string[];
+  readonly schema_version: number | null;
+  readonly typical_seconds: number | null;
+  /** Whether it may run with the host switch on; `"unknown"` when the source does not say. */
+  readonly host_mode_safe: boolean | "unknown";
+  readonly scope: string | null;
+}
+
+/** A guarded action: a script under the install that acts on rows of a report. */
+export interface CockpitAction {
+  readonly name: string;
+  /** The report whose row ids it takes. */
+  readonly report: string | null;
+  /** Install-relative. */
+  readonly script: string;
+  /** A template: `<ids>` is the picked row ids, any other `<name>` the `needs_input` field of that name. */
+  readonly args: readonly string[];
+  /** `null` when the source does not say: a caller treats that as the strongest effect. */
+  readonly effect: CockpitEffect | null;
+  readonly manual_only: boolean;
+  readonly never_from_host: boolean;
+  /** The input fields the owner must fill. */
+  readonly needs_input: readonly string[];
+  /** One line: what it refuses to do. */
+  readonly refuses: string | null;
+}
+
+export interface CockpitSetupModule {
+  readonly name: string;
+  /** What fixes it (a command or an action name), as the contract writes it. */
+  readonly fix: string | null;
+  readonly needs_owner_input: boolean;
+  readonly input_is_secret: boolean;
+}
+
+export interface CockpitSetup {
+  /** The status report. */
+  readonly report: string | null;
+  readonly modules: readonly CockpitSetupModule[];
+}
+
+/** What a signal suggests running: an action or a command, with its args. */
+export type CockpitSignalResolve =
+  | { readonly action: string; readonly args: readonly string[] }
+  | { readonly command: string; readonly args: readonly string[] };
+
+export interface CockpitSignal {
+  readonly id: string;
+  readonly report: string;
+  /** A JSON pointer into the report's output. */
+  readonly field: string;
+  readonly op: SignalOp;
+  /** `null` for `empty` / `non_empty`. */
+  readonly value: string | number | boolean | null;
+  readonly severity: SignalSeverity;
+  readonly resolve: CockpitSignalResolve;
+  readonly explain: string | null;
+}
+
+/**
+ * The contract's cockpit sections as parsed: `null` is a section the contract does not declare (its key absent, or
+ * a value of the wrong type, which is dropped). `dropped` notes every entry or field dropped, in contract order.
+ */
+export interface LoomwrightCockpitFields {
+  readonly reports: readonly CockpitReport[] | null;
+  readonly actions: readonly CockpitAction[] | null;
+  readonly setup: CockpitSetup | null;
+  readonly signals: readonly CockpitSignal[] | null;
+  readonly dropped: readonly string[];
+}
+
+type Raw = Readonly<Record<string, unknown>>;
+
+/** Called with one note per dropped entry or field (`<where>: <why>`). */
+export type DropNote = (note: string) => void;
+
+function isObject(value: unknown): value is Raw {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+function oneLine(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+function isOneOf<T extends string>(list: readonly T[], value: unknown): value is T {
+  return typeof value === "string" && (list as readonly string[]).includes(value);
+}
+
+/** Reads one entry's optional fields: an absent field gives `fallback`, a wrong-typed one is noted and gives it too. */
+class FieldReader {
+  constructor(
+    private readonly entry: Raw,
+    private readonly where: string,
+    private readonly drop: DropNote,
+  ) {}
+
+  private read<T>(field: string, fallback: T, ok: (v: unknown) => boolean, must: string, map: (v: unknown) => T): T {
+    const value = this.entry[field];
+    if (value === undefined) return fallback;
+    if (ok(value)) return map(value);
+    this.drop(`${this.where}.${field}: must be ${must}`);
+    return fallback;
+  }
+
+  string(field: string): string | null {
+    return this.read<string | null>(field, null, isNonEmptyString, "a non-empty string", (v) => oneLine(v as string));
+  }
+
+  boolean(field: string, fallback: boolean): boolean {
+    return this.read(field, fallback, (v) => typeof v === "boolean", "a boolean", (v) => v as boolean);
+  }
+
+  integer(field: string): number | null {
+    return this.read<number | null>(field, null, (v) => typeof v === "number" && Number.isInteger(v) && v >= 0, "a non-negative integer", (v) => v as number);
+  }
+
+  strings(field: string): string[] {
+    return this.read(field, [], (v) => Array.isArray(v) && v.every((s) => typeof s === "string"), "an array of strings", (v) => [...(v as string[])]);
+  }
+
+  effect(field: string): CockpitEffect | null {
+    return this.read<CockpitEffect | null>(field, null, (v) => isOneOf(COCKPIT_EFFECTS, v), `one of ${COCKPIT_EFFECTS.join(", ")}`, (v) => v as CockpitEffect);
+  }
+}
+
+/** Why `script` may not be run from the install at `installPath`, or `undefined` when it may. */
+function scriptProblem(script: unknown, installPath: string): string | undefined {
+  if (!isNonEmptyString(script)) return "must be a non-empty string";
+  // A NUL or other control character can't name a file a process can run (spawn refuses a NUL).
+  if (/[\u0000-\u001f\u007f]/.test(script)) return "must not contain a control character";
+  if (isAbsolute(script)) return "must be install-relative, not absolute";
+  if (script.split(/[\\/]/).includes("..")) return "must not contain a .. segment";
+  if (!isInsideResolved(resolve(installPath, script), installPath)) return "must stay inside the install (symlinks followed)";
+  return undefined;
+}
+
+/**
+ * The entries of section `field`, or `null` when it is absent or not an array (dropped). Each raw entry goes through
+ * `parse` (which returns `undefined` for an entry it drops); a later entry repeating an earlier one's `key` is dropped.
+ */
+function section<T>(raw: Raw, field: string, drop: DropNote, key: (t: T) => string, parse: (entry: Raw, where: string) => T | undefined): T[] | null {
+  const value = raw[field];
+  if (value === undefined) return null;
+  if (!Array.isArray(value)) {
+    drop(`${field}: must be an array`);
+    return null;
+  }
+  const out: T[] = [];
+  const seen = new Set<string>();
+  value.forEach((entry: unknown, i) => {
+    const where = `${field}[${i}]`;
+    if (!isObject(entry)) {
+      drop(`${where}: must be an object`);
+      return;
+    }
+    const parsed = parse(entry, where);
+    if (parsed === undefined) return;
+    if (seen.has(key(parsed))) {
+      drop(`${where}: repeats ${JSON.stringify(key(parsed))}`);
+      return;
+    }
+    seen.add(key(parsed));
+    out.push(parsed);
+  });
+  return out;
+}
+
+/** A required name-like field, or `undefined` (noted) when it is missing or wrong-typed. */
+function required(entry: Raw, where: string, field: string, drop: DropNote): string | undefined {
+  const value = entry[field];
+  if (isNonEmptyString(value)) return value.trim();
+  drop(`${where}.${field}: must be a non-empty string`);
+  return undefined;
+}
+
+function requiredScript(entry: Raw, where: string, installPath: string, drop: DropNote): string | undefined {
+  const problem = scriptProblem(entry.script, installPath);
+  if (problem === undefined) return entry.script as string;
+  drop(`${where}.script: ${problem}`);
+  return undefined;
+}
+
+function parseReport(entry: Raw, where: string, installPath: string, drop: DropNote): CockpitReport | undefined {
+  const name = required(entry, where, "name", drop);
+  if (name === undefined) return undefined;
+  const script = requiredScript(entry, where, installPath, drop);
+  if (script === undefined) return undefined;
+  const f = new FieldReader(entry, where, drop);
+  let hostModeSafe: boolean | "unknown" = "unknown";
+  if (typeof entry.host_mode_safe === "boolean" || entry.host_mode_safe === "unknown") hostModeSafe = entry.host_mode_safe;
+  else if (entry.host_mode_safe !== undefined) drop(`${where}.host_mode_safe: must be a boolean or "unknown"`);
+  return {
+    name,
+    script,
+    args: f.strings("args"),
+    schema_version: f.integer("schema_version"),
+    typical_seconds: f.integer("typical_seconds"),
+    host_mode_safe: hostModeSafe,
+    scope: f.string("scope"),
+  };
+}
+
+function parseAction(entry: Raw, where: string, installPath: string, drop: DropNote): CockpitAction | undefined {
+  const name = required(entry, where, "name", drop);
+  if (name === undefined) return undefined;
+  const script = requiredScript(entry, where, installPath, drop);
+  if (script === undefined) return undefined;
+  const f = new FieldReader(entry, where, drop);
+  return {
+    name,
+    report: f.string("report"),
+    script,
+    args: f.strings("args"),
+    effect: f.effect("effect"),
+    manual_only: f.boolean("manual_only", false),
+    never_from_host: f.boolean("never_from_host", false),
+    needs_input: f.strings("needs_input"),
+    refuses: f.string("refuses"),
+  };
+}
+
+function parseSetup(raw: Raw, drop: DropNote): CockpitSetup | null {
+  const value = raw.setup;
+  if (value === undefined) return null;
+  if (!isObject(value)) {
+    drop("setup: must be an object");
+    return null;
+  }
+  const report = new FieldReader(value, "setup", drop).string("report");
+  const modules =
+    section<CockpitSetupModule>(value, "modules", (note) => drop(`setup.${note}`), (m) => m.name, (entry, where) => {
+      const name = required(entry, where, "name", (note) => drop(`setup.${note}`));
+      if (name === undefined) return undefined;
+      const f = new FieldReader(entry, `setup.${where}`, drop);
+      return { name, fix: f.string("fix"), needs_owner_input: f.boolean("needs_owner_input", false), input_is_secret: f.boolean("input_is_secret", false) };
+    }) ?? [];
+  return { report, modules };
+}
+
+function parseSignal(entry: Raw, where: string, drop: DropNote): CockpitSignal | undefined {
+  const id = required(entry, where, "id", drop);
+  if (id === undefined) return undefined;
+  const report = required(entry, where, "report", drop);
+  if (report === undefined) return undefined;
+  const field = entry.field;
+  if (typeof field !== "string" || !JSON_POINTER.test(field)) {
+    drop(`${where}.field: must be a JSON pointer`);
+    return undefined;
+  }
+  const op = entry.op;
+  if (!isOneOf(SIGNAL_OPS, op)) {
+    drop(`${where}.op: must be one of ${SIGNAL_OPS.join(", ")}`);
+    return undefined;
+  }
+  let value: string | number | boolean | null = null;
+  if (!VALUELESS_OPS.has(op)) {
+    const v = entry.value;
+    const ok = NUMERIC_OPS.has(op) ? typeof v === "number" && Number.isFinite(v) : typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v));
+    if (!ok) {
+      drop(`${where}.value: must be ${NUMERIC_OPS.has(op) ? "a number" : "a string, number or boolean"} for op ${op}`);
+      return undefined;
+    }
+    value = v as string | number | boolean;
+  }
+  const severity = entry.severity;
+  if (!isOneOf(SIGNAL_SEVERITIES, severity)) {
+    drop(`${where}.severity: must be one of ${SIGNAL_SEVERITIES.join(", ")}`);
+    return undefined;
+  }
+  const rawResolve = entry.resolve;
+  const target = isObject(rawResolve) ? (isNonEmptyString(rawResolve.action) ? "action" : isNonEmptyString(rawResolve.command) ? "command" : undefined) : undefined;
+  const args = isObject(rawResolve) ? (rawResolve.args ?? []) : [];
+  if (
+    !isObject(rawResolve) ||
+    target === undefined ||
+    (rawResolve.action !== undefined && rawResolve.command !== undefined) ||
+    !Array.isArray(args) ||
+    !args.every((a) => typeof a === "string")
+  ) {
+    drop(`${where}.resolve: must be {action, args} or {command, args} with string args`);
+    return undefined;
+  }
+  const name = (rawResolve[target] as string).trim();
+  const resolveTo: CockpitSignalResolve = target === "action" ? { action: name, args: [...args] } : { command: name, args: [...args] };
+  return { id, report, field, op, value, severity, resolve: resolveTo, explain: new FieldReader(entry, where, drop).string("explain") };
+}
+
+/**
+ * A command entry's optional cockpit fields, built field by field (an absent field adds no key). `where` names the
+ * entry in drop notes (`commands[3]`).
+ */
+export function parseCommandCockpitFields(entry: Raw, where: string, drop: DropNote): CommandCockpitFields {
+  const effect = entry.effect === undefined ? undefined : (new FieldReader(entry, where, drop).effect("effect") ?? undefined);
+  const flag = (field: string): boolean | undefined => {
+    const value = entry[field];
+    if (value === undefined || typeof value === "boolean") return value;
+    drop(`${where}.${field}: must be a boolean`);
+    return undefined;
+  };
+  const exclusive = flag("exclusive");
+  const interactive = flag("interactive");
+  return {
+    ...(effect === undefined ? {} : { effect }),
+    ...(exclusive === undefined ? {} : { exclusive }),
+    ...(interactive === undefined ? {} : { interactive }),
+  };
+}
+
+/**
+ * The contract's top-level cockpit sections (`reports`, `actions`, `setup`, `signals`) for the install at
+ * `installPath`. Never throws; every dropped entry or field goes to `drop`, and the returned `dropped` is empty
+ * (`parseLoomwrightContract` fills it with every note, the commands' included).
+ */
+export function parseCockpitSections(raw: Raw, installPath: string, drop: DropNote): Omit<LoomwrightCockpitFields, "dropped"> {
+  return {
+    reports: section<CockpitReport>(raw, "reports", drop, (r) => r.name, (e, w) => parseReport(e, w, installPath, drop)),
+    actions: section<CockpitAction>(raw, "actions", drop, (a) => a.name, (e, w) => parseAction(e, w, installPath, drop)),
+    setup: parseSetup(raw, drop),
+    signals: section<CockpitSignal>(raw, "signals", drop, (s) => s.id, (e, w) => parseSignal(e, w, drop)),
+  };
+}
+
+/** The default warn sink: one line on stderr (the kernel's `warn` dependency idiom). */
+export const defaultCockpitWarn = (line: string): void => void process.stderr.write(`${line}\n`);
+
+// ---- The pinned table -------------------------------------------------------------------------------------------
+
+/** The cockpit of a Loomwright version whose contract declares none, read by hand from that install. */
+export interface PinnedCockpitContract {
+  readonly commands: Readonly<Record<string, { readonly effect: CockpitEffect; readonly exclusive: boolean }>>;
+  readonly reports: readonly CockpitReport[];
+  readonly actions: readonly CockpitAction[];
+  readonly setup: CockpitSetup | null;
+  readonly signals: readonly CockpitSignal[];
+}
+
+const report = (name: string, script: string, args: readonly string[]): CockpitReport =>
+  Object.freeze({ name, script, args: Object.freeze([...args]), schema_version: null, typical_seconds: null, host_mode_safe: "unknown" as const, scope: null });
+
+const signal = (id: string, reportName: string, field: string, op: SignalOp, value: number | null, explain: string, resolveTo: CockpitSignalResolve): CockpitSignal =>
+  Object.freeze({ id, report: reportName, field, op, value, severity: "attention" as const, resolve: resolveTo, explain });
+
+/**
+ * The cockpit by exact Loomwright version, for installs whose contract declares no cockpit fields. Read by hand from
+ * the install (`/Users/<name>/.claude/plugins/cache/atelier/loomwright/<version>/`); paths below are install-relative.
+ * Each command's `effect` is the STRONGEST effect any documented path of it has (a branch-mode publish that pushes
+ * is `outward`); `exclusive` is true where the command doc takes the run lock. The contract supersedes a row as soon
+ * as it declares the section (Loomwright PR A/B).
+ */
+export const PINNED_COCKPIT_CONTRACTS: Readonly<Record<string, PinnedCockpitContract>> = Object.freeze({
+  "18.3.0": Object.freeze<PinnedCockpitContract>({
+    commands: Object.freeze<PinnedCockpitContract["commands"]>({
+      // commands/agent-help.md:2 "List all available agent commands and usage examples".
+      "agent-help": { effect: "read", exclusive: false },
+      // commands/automate.md:2 "drive each item ... to a reviewed PR (opt-in trusted auto-merge)"; :107 "run lock".
+      automate: { effect: "outward", exclusive: true },
+      // commands/autonomous.md:2 "loop by default with stacked PRs"; :116 "acquire run lock".
+      autonomous: { effect: "outward", exclusive: true },
+      // commands/backlog.md:66 `--verify` stamps, in branch mode `meta-sync.sh push`.
+      backlog: { effect: "outward", exclusive: false },
+      // commands/capability-check.md:26,35 `--save` writes .supervisor/capability/, `--update-baseline` rewrites docs/CAPABILITY_BASELINE.json.
+      "capability-check": { effect: "local-write", exclusive: false },
+      // commands/code-reviewer.md:2 "Review code changes" (reports only).
+      "code-reviewer": { effect: "read", exclusive: false },
+      // commands/dreaming.md:5 "the TWO remote-affecting actions" (rules / memory delivery PRs).
+      dreaming: { effect: "outward", exclusive: false },
+      // commands/handoff.md:5 "writes only a derived digest".
+      handoff: { effect: "local-write", exclusive: false },
+      // commands/insights.md:5 "writes only a derived report".
+      insights: { effect: "local-write", exclusive: false },
+      // commands/janitor.md:5 acts on the picked rows (`act --confirm`); "never merges, never pushes".
+      janitor: { effect: "local-write", exclusive: false },
+      // commands/launch-pad.md:2 "save to jobs folder".
+      "launch-pad": { effect: "local-write", exclusive: false },
+      // commands/obsidian.md:5 "WRITES only into an external Obsidian vault".
+      obsidian: { effect: "local-write", exclusive: false },
+      // commands/orchestrator.md:119 branch-mode `meta-publish` "pushes exactly that path".
+      orchestrator: { effect: "outward", exclusive: false },
+      // commands/pr-postmortem.md:2 "append one fail-safe trend line to .supervisor/postmortem/".
+      "pr-postmortem": { effect: "local-write", exclusive: false },
+      // commands/product-owner.md:294 "Publish (branch mode)" through `meta-publish`.
+      "product-owner": { effect: "outward", exclusive: false },
+      // commands/propose.md:5 "writes only derived drafts".
+      propose: { effect: "local-write", exclusive: false },
+      // commands/red-team-reviewer.md:43 "the agent has no Write tool".
+      "red-team-reviewer": { effect: "read", exclusive: false },
+      // commands/review-pr.md:38 "push to the PR branch".
+      "review-pr": { effect: "outward", exclusive: false },
+      // commands/rules.md:5 `add` / `retract` write `.agent/rules/*.json` on confirmation.
+      rules: { effect: "local-write", exclusive: false },
+      // commands/setup.md:294 writes user-scope config (`egress.json`, settings).
+      setup: { effect: "local-write", exclusive: false },
+      // commands/supervisor.md:2 "to PR creation"; :54 "Run the run-lock acquire first".
+      supervisor: { effect: "outward", exclusive: true },
+      // commands/telemetry.md:174 "NEVER call `gh issue create` ... posting is the hook's job" (writes consent only).
+      telemetry: { effect: "local-write", exclusive: false },
+    }),
+    reports: Object.freeze([
+      report("backlog", "scripts/automate-helpers.sh", ["backlog", "--json"]),
+      report("janitor", "scripts/janitor-report.sh", ["--json"]),
+      report("feature-scorecard", "scripts/build-feature-scorecard.sh", ["--json"]),
+      report("curation-status", "scripts/curation-status.sh", ["status", "--json"]),
+      report("machine-load", "scripts/machine-load.sh", ["--json"]),
+      report("loop-evidence", "scripts/build-loop-evidence.sh", ["--jsonl"]),
+    ]),
+    actions: Object.freeze([
+      // commands/janitor.md:5 "Only after the owner answers the `JAN-ACT` question does it run `act --confirm` on
+      // exactly the picked rows ... never merges, never pushes"; scripts/janitor-report.sh:9 the `act` usage.
+      Object.freeze({
+        name: "janitor-act",
+        report: "janitor",
+        script: "scripts/janitor-report.sh",
+        args: Object.freeze(["act", "--confirm", "<ids>"]),
+        effect: "local-write" as const,
+        manual_only: true,
+        never_from_host: false,
+        needs_input: Object.freeze([]),
+        refuses: "acts only on the picked row ids; never merges or pushes",
+      }),
+    ]),
+    setup: null,
+    signals: Object.freeze([
+      signal("janitor-actionable", "janitor", "/summary/actionable", "gt", 0, "Janitor lists leftovers it can clear.", { action: "janitor-act", args: [] }),
+      signal("backlog-stale-runs", "backlog", "/stale_runs", "non_empty", null, "A run file is unfinished but its item has moved on.", { command: "janitor", args: [] }),
+      signal("backlog-unknown", "backlog", "/totals/unknown", "gt", 0, "Some items have no readable state.", { command: "backlog", args: ["--unknown"] }),
+      signal("backlog-follow-up", "backlog", "/totals/follow_up", "gt", 0, "Follow-up drafts are waiting for a decision.", { command: "backlog", args: ["--state", "follow_up"] }),
+    ]),
+  }),
+});
+
+// ---- Resolution ---------------------------------------------------------------------------------------------------
+
+/** A command's resolved effect: `effect` / `exclusive` / `interactive` are `null` and `source` is `null` when nothing says. */
+export interface ResolvedCommandEffect {
+  readonly name: string;
+  readonly effect: CockpitEffect | null;
+  readonly exclusive: boolean | null;
+  readonly interactive: boolean | null;
+  readonly source: CockpitSource | null;
+}
+
+type Sourced<T> = T & { readonly source: CockpitSource };
+
+/** The cockpit Studio reads for one install: each section from the contract, the pinned table or nothing. */
+export interface ResolvedCockpitContract {
+  readonly plugin_version: string;
+  readonly commands: readonly ResolvedCommandEffect[];
+  readonly reports: readonly Sourced<CockpitReport>[];
+  readonly actions: readonly Sourced<CockpitAction>[];
+  readonly setup: (Omit<CockpitSetup, "modules"> & { readonly modules: readonly Sourced<CockpitSetupModule>[]; readonly source: CockpitSource }) | null;
+  readonly signals: readonly Sourced<CockpitSignal>[];
+}
+
+/** The slice of a parsed contract resolution reads (a `LoomwrightContract` is one). */
+export interface CockpitContractInput {
+  readonly plugin_version: string;
+  readonly commands: readonly ({ readonly name: string } & CommandCockpitFields)[];
+  /** Absent (a contract built by hand) reads as no section declared. */
+  readonly cockpit?: LoomwrightCockpitFields;
+}
+
+const NOTHING_DECLARED: LoomwrightCockpitFields = Object.freeze({ reports: null, actions: null, setup: null, signals: null, dropped: Object.freeze([]) });
+
+const copyReport = (r: CockpitReport, source: CockpitSource): Sourced<CockpitReport> => ({ ...r, args: [...r.args], source });
+const copyAction = (a: CockpitAction, source: CockpitSource): Sourced<CockpitAction> => ({ ...a, args: [...a.args], needs_input: [...a.needs_input], source });
+const copySignal = (s: CockpitSignal, source: CockpitSource): Sourced<CockpitSignal> => ({ ...s, resolve: { ...s.resolve, args: [...s.resolve.args] }, source });
+
+/**
+ * The cockpit for `contract`: per section, the contract's own entries when it declares the section (every entry
+ * `source: "contract"`, nothing merged from the pinned table), else the pinned row for its exact `plugin_version`
+ * (every entry `source: "pinned"`), else empty (`setup: null`). The command effects are declared when any command
+ * carries `effect` or `exclusive`.
+ */
+export function resolveCockpitContract(contract: CockpitContractInput): ResolvedCockpitContract {
+  const version = contract.plugin_version;
+  // `Object.hasOwn`: a version string like `__proto__` or `constructor` never reads the prototype.
+  const pinned = Object.hasOwn(PINNED_COCKPIT_CONTRACTS, version) ? PINNED_COCKPIT_CONTRACTS[version] : undefined;
+  const cockpit = contract.cockpit ?? NOTHING_DECLARED;
+
+  const declaresCommands = contract.commands.some((c) => c.effect !== undefined || c.exclusive !== undefined);
+  const commands = contract.commands.map((c): ResolvedCommandEffect => {
+    if (declaresCommands) {
+      return { name: c.name, effect: c.effect ?? null, exclusive: c.exclusive ?? null, interactive: c.interactive ?? null, source: "contract" };
+    }
+    const row = pinned !== undefined && Object.hasOwn(pinned.commands, c.name) ? pinned.commands[c.name] : undefined;
+    return row === undefined
+      ? { name: c.name, effect: null, exclusive: null, interactive: c.interactive ?? null, source: null }
+      : { name: c.name, effect: row.effect, exclusive: row.exclusive, interactive: c.interactive ?? null, source: "pinned" };
+  });
+
+  const pick = <T, U>(declared: readonly T[] | null, fromPin: readonly T[] | undefined, copy: (t: T, s: CockpitSource) => U): U[] =>
+    declared !== null ? declared.map((t) => copy(t, "contract")) : (fromPin ?? []).map((t) => copy(t, "pinned"));
+
+  const setupFrom = (s: CockpitSetup, source: CockpitSource): ResolvedCockpitContract["setup"] => ({
+    report: s.report,
+    modules: s.modules.map((m) => ({ ...m, source })),
+    source,
+  });
+
+  return {
+    plugin_version: version,
+    commands,
+    reports: pick(cockpit.reports, pinned?.reports, copyReport),
+    actions: pick(cockpit.actions, pinned?.actions, copyAction),
+    setup: cockpit.setup !== null ? setupFrom(cockpit.setup, "contract") : pinned?.setup ? setupFrom(pinned.setup, "pinned") : null,
+    signals: pick(cockpit.signals, pinned?.signals, copySignal),
+  };
+}
