@@ -32,13 +32,14 @@ import {
   settleCockpitApprovals,
   startCockpitAction,
 } from "../src/loomwright/actions.js";
-import type { CockpitActionDeps, CockpitStartRequest, CockpitTarget, LoomwrightActionRunRow } from "../src/loomwright/actions.js";
+import type { CockpitActionDeps, CockpitStartRequest, CockpitTarget, GuardedRunner, LoomwrightActionRunRow } from "../src/loomwright/actions.js";
 import type { JanitorRunner } from "../src/loomwright/attempt-leftovers.js";
 import { PINNED_COCKPIT_CONTRACTS, resolveCockpitContract } from "../src/loomwright/cockpit-contract.js";
 import type { CockpitAction, ResolvedCockpitContract } from "../src/loomwright/cockpit-contract.js";
 import { ALWAYS_HELD_TOOLS, classifyToolCall, decideToolUse } from "../src/sessions/policy.js";
-import type { SessionHandle, SessionRow, SessionStatus, StartSessionParams, ToolPolicy } from "../src/sessions/types.js";
+import type { SessionRow, ToolPolicy } from "../src/sessions/types.js";
 import { Store } from "../src/store/store.js";
+import { fakeEventSessions } from "./session-fakes.js";
 
 const T0 = new Date("2026-12-03T10:00:00.000Z");
 const WS = 7;
@@ -91,33 +92,9 @@ function declared(actions: Partial<CockpitAction>[], extra: Partial<ResolvedCock
   };
 }
 
-/** A fake session manager: each start answers a handle whose end the test controls. */
-function fakeSessions() {
-  const started: StartSessionParams[] = [];
-  const rows = new Map<number, SessionRow>();
-  const ends = new Map<number, (status: SessionStatus) => void>();
-  let next = 100;
-  const sessions = {
-    startSession: vi.fn(async (params: StartSessionParams): Promise<SessionHandle> => {
-      started.push(params);
-      const id = next++;
-      rows.set(id, { id, agent: params.agent, status: "running" } as unknown as SessionRow);
-      let end!: (s: SessionStatus) => void;
-      const done = new Promise<SessionStatus>((r) => (end = r));
-      ends.set(id, (s) => {
-        rows.set(id, { ...(rows.get(id) as SessionRow), status: s });
-        end(s);
-      });
-      return { id, sdkSessionId: `sdk-${id}`, pgid: undefined, done, result: done.then((s) => (s === "completed" ? "Backlog read." : null)) };
-    }),
-    getSession: (id: number) => rows.get(id),
-  };
-  return { sessions, started, rows, end: (id: number, s: SessionStatus) => ends.get(id)?.(s) };
-}
-
 interface Env {
   deps: CockpitActionDeps;
-  fake: ReturnType<typeof fakeSessions>;
+  fake: ReturnType<typeof fakeEventSessions>;
   ended: LoomwrightActionRunRow[];
   setContract: (c: ResolvedCockpitContract) => void;
   setRunState: (r: RunStateRead) => void;
@@ -128,7 +105,7 @@ const LIVE: RunStateRead = { ok: true, runs: [{ run_id: "run-1", title: "t", sta
 const UNREADABLE: RunStateRead = { ok: false, reason: "run_folder_unreadable" };
 
 function env(overrides: Partial<CockpitActionDeps> = {}, contract: ResolvedCockpitContract = pinned()): Env {
-  const fake = fakeSessions();
+  const fake = fakeEventSessions({ firstId: 100, result: "Backlog read." });
   const ended: LoomwrightActionRunRow[] = [];
   let current = contract;
   let runState = IDLE;
@@ -305,8 +282,9 @@ describe("AC8: manual, ask and auto", () => {
     expect((await settleCockpitApproval(e.deps, r.run.id))?.row.status).toBe("awaiting_approval");
     expect(await settleCockpitApprovals(e.deps)).toEqual([]);
     expect(e.fake.sessions.startSession).not.toHaveBeenCalled();
-    // The owner's once starts it.
+    // The owner's once starts it; the decision itself queues nothing for Wright (the kernel starts the run).
     decideApproval(store, { id: r.run.approval_id as number, decision: "once", by: "owner" }, T0);
+    expect(store.prepare("SELECT count(*) FROM event_queue WHERE kind = 'message'").pluck().get()).toBe(0);
     const settled = await settleCockpitApprovals(e.deps);
     expect(settled.map((s) => s.status)).toEqual(["running"]);
     expect(e.fake.started.map((p) => p.prompt)).toEqual(["/loomwright:backlog --state follow_up"]);
@@ -401,6 +379,23 @@ describe("AC8: manual, ask and auto", () => {
       { id: "backlog-follow-up", fingerprint: "fp-1" },
       { id: "backlog-follow-up", fingerprint: "fp-2" },
     ]);
+  });
+
+  it("a refused signal run does not consume its fingerprint: the same pair starts once the refusal clears", async () => {
+    // Pin: deduping on a refused row too leaves the signal refused forever after one kill-switch (or single-drain) refusal.
+    let engaged = true;
+    const e = env({ killSwitchEngaged: () => engaged });
+    setMode("backlog", "auto");
+    const sig = () => start(e, { action: "backlog", startedBy: "signal", signal: { id: "backlog-follow-up", fingerprint: "fp-1" } });
+    expect(await sig()).toMatchObject({ ok: false, error: "kill_switch", run: { status: "refused" } });
+    expect(await sig()).toMatchObject({ ok: false, error: "kill_switch" });
+    engaged = false;
+    const started = await sig();
+    expect(started).toMatchObject({ ok: true, mode: "auto", deduped: false });
+    await vi.waitFor(() => expect(e.fake.started).toHaveLength(1));
+    // Every other status still dedupes: the running row answers the next start.
+    expect(await sig()).toMatchObject({ ok: true, deduped: true });
+    expect(runRows().map((r) => r.status)).toEqual(["refused", "refused", "running"]);
   });
 
   it("a signal start names a contract signal that resolves to the action; anything else is invalid_input", async () => {
@@ -532,6 +527,55 @@ function gate(policy: ToolPolicy, command: string): { decision: string; reason: 
   if (rail.kind === "outward") return { decision: "held", reason: rail.action };
   return p;
 }
+
+describe("AC10: the kill switch ends a guarded script mid-run", () => {
+  /** A runner that runs until its signal aborts (then rejects as execFile does), recording each call. */
+  function hangingRunner(): { runner: GuardedRunner; calls: string[][]; signals: (AbortSignal | undefined)[] } {
+    const calls: string[][] = [];
+    const signals: (AbortSignal | undefined)[] = [];
+    const runner: GuardedRunner = (_script, args, _cwd, signal) => {
+      calls.push([...args]);
+      signals.push(signal);
+      return new Promise((_done, fail) => signal?.addEventListener("abort", () => fail(Object.assign(new Error("The operation was aborted"), { name: "AbortError", code: "ABORT_ERR" }))));
+    };
+    return { runner, calls, signals };
+  }
+
+  it("a guarded action's script gets an abort signal; engaging the kill switch ends it and the run fails kill_switch", async () => {
+    // Pin: checking the kill switch only before the start leaves this run running forever (r.done never settles).
+    let engaged = false;
+    const contract = declared([{ name: "lane-remove", script: "scripts/lane-remove.sh", report: "lanes", args: ["<ids>"] }]);
+    const hang = hangingRunner();
+    const e = env({ guardedRunner: hang.runner, killSwitchEngaged: () => engaged, killSwitchPollMs: 5 }, contract);
+    setMode("lane-remove", "auto", contract);
+    const r = await start(e, { action: "lane-remove", input: { ids: "a" } });
+    if (!r.ok || r.mode !== "auto") throw new Error(JSON.stringify(r));
+    await vi.waitFor(() => expect(hang.calls).toHaveLength(1));
+    expect(getCockpitRun(store, r.run.id)?.status).toBe("running");
+    engaged = true;
+    const done = await r.done;
+    expect(done.status).toBe("failed");
+    expect(done.outcome).toMatch(/^kill_switch: the kill switch was engaged while the script ran, so it was ended; script_failed: ended/);
+    expect(hang.signals[0]?.aborted).toBe(true);
+    expect(e.ended.map((x) => x.id)).toEqual([r.run.id]);
+  });
+
+  it("janitor-act: the kill switch ends the read in flight and no act step starts after it", async () => {
+    let engaged = false;
+    const contract = declared([{}]);
+    const hang = hangingRunner();
+    const e = env({ janitorRunner: hang.runner, killSwitchEngaged: () => engaged, killSwitchPollMs: 5 }, contract);
+    setMode("janitor-act", "auto", contract);
+    const r = await start(e, { action: "janitor-act", input: { ids: "r1" } });
+    if (!r.ok || r.mode !== "auto") throw new Error(JSON.stringify(r));
+    await vi.waitFor(() => expect(hang.calls).toHaveLength(1));
+    engaged = true;
+    const done = await r.done;
+    expect(done.status).toBe("failed");
+    expect(done.outcome).toMatch(/^kill_switch: /);
+    expect(hang.calls).toEqual([["--json", "--root", workspace]]);
+  });
+});
 
 describe("AC9/AC10: the per-effect-class policies", () => {
   it("cockpitCommandPolicy picks read, local-write, or the existing outward run policy unchanged (null: outward)", () => {
@@ -694,15 +738,21 @@ describe("after a restart: reconcileCockpitRuns closes runs no live work stands 
 // ---- The approvals store's null-session card --------------------------------------------------------------------
 
 describe("approvals store: a kernel-held card with no requesting session", () => {
-  it("records, notifies and decides with requesting_session null; the decision's message goes to the card's agent", () => {
+  it("records, notifies and decides with requesting_session null; a cockpit card's decision queues no message (no Wright turn)", () => {
+    // Pin: queueing the decision's message for a kernel-held cockpit card wakes Wright for a turn; the queue check fails.
     const row = requestApproval(store, { agent: "wright", sessionId: null, action: "Loomwright backlog in my-project", payload: { source: "cockpit" }, source: "tool" }, T0);
     expect(row).toMatchObject({ requesting_session: null, requesting_agent: "wright", playbook: null, status: "pending" });
     expect(store.prepare("SELECT body FROM notifications ORDER BY id DESC LIMIT 1").pluck().get()).toContain("held by the kernel, no session");
     expect(store.prepare("SELECT session_id FROM events WHERE kind = 'approval_requested'").pluck().get()).toBeNull();
     const decided = decideApproval(store, { id: row.id, decision: "once", by: "owner" }, T0);
     expect(decided).toMatchObject({ status: "approved", decision: "once" });
-    const message = store.prepare("SELECT payload_json FROM event_queue WHERE source_ref = ?").pluck().get(`approval:${row.id}`) as string;
-    expect(JSON.parse(message)).toEqual({ text: `approved approval ${row.id}: Loomwright backlog in my-project`, agent: "wright", approval_id: row.id });
+    expect(store.prepare("SELECT count(*) FROM event_queue WHERE source_ref = ?").pluck().get(`approval:${row.id}`)).toBe(0);
+    expect(store.prepare("SELECT count(*) FROM events WHERE kind = 'approval_decided'").pluck().get()).toBe(1);
+    // A null-session card not marked cockpit still gets its message, to the card's agent, as before.
+    const plain = requestApproval(store, { agent: "wright", sessionId: null, action: "y", payload: { source: "elsewhere" }, source: "tool" }, T0);
+    decideApproval(store, { id: plain.id, decision: "deny", by: "owner" }, T0);
+    const message = store.prepare("SELECT payload_json FROM event_queue WHERE source_ref = ?").pluck().get(`approval:${plain.id}`) as string;
+    expect(JSON.parse(message)).toMatchObject({ agent: "wright", approval_id: plain.id });
     // `always` is refused: the card is no rail hold.
     const other = requestApproval(store, { agent: "wright", sessionId: null, action: "x", payload: {}, source: "tool" }, T0);
     expect(() => decideApproval(store, { id: other.id, decision: "always", by: "owner" }, T0)).toThrow(/always/);

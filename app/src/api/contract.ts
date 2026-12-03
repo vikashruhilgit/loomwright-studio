@@ -2422,7 +2422,7 @@ export interface LoomwrightSignalHit {
   readonly state: "hit";
   /** The body it read is an earlier good one (its report's last run failed). */
   readonly stale: boolean;
-  /** The sha256 of the body it read: a signal start dedupes on `id` + this. */
+  /** The sha256 of the signal and the value its field read (not the whole body): a signal start dedupes on `id` + this. */
   readonly fingerprint: string | null;
 }
 

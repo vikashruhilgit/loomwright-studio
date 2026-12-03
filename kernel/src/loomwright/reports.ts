@@ -567,14 +567,16 @@ export interface SignalEvaluation {
   readonly state: "hit" | "clear" | "no_result" | "no_field";
   /** The body the signal read is an earlier good one (its report's last run failed). */
   readonly stale: boolean;
-  /** The fingerprint of the body read (sha256), `null` with no body: a signal start dedupes on `id` + this. */
+  /**
+   * `signalFingerprint`: sha256 of the signal and the value its field reads (not the whole body), `null` with no
+   * body. A signal start dedupes on `id` + this, so only a change in the evaluated field starts a run again.
+   */
   readonly fingerprint: string | null;
 }
 
-/** A body for `evaluateSignals`: the parsed value, its fingerprint, and whether it is stale. */
+/** A body for `evaluateSignals`: the parsed value and whether it is stale. */
 export interface SignalBody {
   readonly body: unknown;
-  readonly fingerprint: string;
   readonly stale: boolean;
 }
 
@@ -641,8 +643,34 @@ export function evaluateSignals(signals: readonly CockpitSignal[], bodies: Reado
     const found = bodies.get(signal.report);
     const base = { id: signal.id, report: signal.report, severity: signal.severity, explain: signal.explain, resolve: signal.resolve };
     if (found === undefined) return { ...base, state: "no_result", stale: false, fingerprint: null };
-    return { ...base, state: judge(signal, readJsonPointer(found.body, signal.field)), stale: found.stale, fingerprint: found.fingerprint };
+    const actual = readJsonPointer(found.body, signal.field);
+    const state = judge(signal, actual);
+    return { ...base, state, stale: found.stale, fingerprint: signalFingerprint(signal, actual, state) };
   });
+}
+
+/** `value` as JSON with object keys sorted, so equal values give equal text whatever their key order. Pure. */
+function sortedJson(value: unknown): string {
+  return (
+    JSON.stringify(value, (_key, v: unknown) => {
+      if (typeof v !== "object" || v === null || Array.isArray(v)) return v;
+      // A null-prototype accumulator: an untrusted `__proto__` key is copied as data.
+      const sorted: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+      for (const k of Object.keys(v).sort()) sorted[k] = (v as Record<string, unknown>)[k];
+      return sorted;
+    }) ?? "undefined"
+  );
+}
+
+/**
+ * A signal's fingerprint: sha256 of the signal's id, field, op and value, the value its field reads in the body and
+ * the op's result. Only what the signal evaluates goes in, so a body that changes elsewhere (janitor's `generated_at`,
+ * another row) keeps the fingerprint and a signal start dedupes on it. Pure.
+ */
+export function signalFingerprint(signal: Pick<CockpitSignal, "id" | "field" | "op" | "value">, actual: unknown, state: SignalEvaluation["state"]): string {
+  return createHash("sha256")
+    .update(sortedJson({ id: signal.id, field: signal.field, op: signal.op, value: signal.value, actual: actual === undefined ? { absent: true } : { at: actual }, state }))
+    .digest("hex");
 }
 
 /** One workspace's reports and signals, as `GET /loomwright/overview` shows them. */
@@ -663,7 +691,7 @@ function readWorkspace(store: Store, workspace: ReportWorkspace, cockpit: Resolv
     const row = rows.get(name);
     const cached = row === undefined ? undefined : readCachedReportBody(store.dataDir, row);
     const stale = cached !== undefined && row !== undefined && row.status !== "ok";
-    if (cached !== undefined) bodies.set(name, { body: cached.body, fingerprint: cached.fingerprint, stale });
+    if (cached !== undefined) bodies.set(name, { body: cached.body, stale });
     const finished = row?.finished_at ?? null;
     const age = finished === null ? null : Math.max(0, Math.floor((now.getTime() - Date.parse(finished)) / 1000));
     return {

@@ -23,8 +23,8 @@ import { PINNED_SETUP_STATUS, READINESS_CHECKS, READINESS_STATES, readinessOf, r
 import type { GhRunner, ReadinessCheck, ReadinessDeps, ReadinessResult } from "../src/loomwright/readiness.js";
 import { LOOMWRIGHT_SCHEDULES_FILE, refreshReports } from "../src/loomwright/reports.js";
 import type { RefreshAnswer, ReportInstall, ReportRunner, ReportsDeps, ReportWorkspace } from "../src/loomwright/reports.js";
-import type { SessionHandle, SessionRow, SessionStatus, StartSessionParams } from "../src/sessions/types.js";
 import { Store } from "../src/store/store.js";
+import { fakeEventSessions } from "./session-fakes.js";
 
 const T0 = new Date("2026-12-03T10:00:00.000Z");
 const HOST = { env: "LOOMWRIGHT_HOST_MODE", state_dir_env: "LOOMWRIGHT_HOST_STATE_DIR", effect: "host mode" };
@@ -399,35 +399,8 @@ describe("the checkout is never changed", () => {
 
 // ---- The wiring: registry, kick-off, re-runs, routes, due work ---------------------------------------------------
 
-/** A fake session manager whose sessions the test ends. */
-function fakeSessions() {
-  const rows = new Map<number, SessionRow>();
-  const ends = new Map<number, (s: SessionStatus) => void>();
-  const started: StartSessionParams[] = [];
-  let next = 500;
-  return {
-    started,
-    end: (id: number, s: SessionStatus) => ends.get(id)?.(s),
-    sessions: {
-      startSession: vi.fn(async (params: StartSessionParams): Promise<SessionHandle> => {
-        started.push(params);
-        const id = next++;
-        rows.set(id, { id, agent: params.agent, status: "running" } as unknown as SessionRow);
-        let end!: (s: SessionStatus) => void;
-        const done = new Promise<SessionStatus>((r) => (end = r));
-        ends.set(id, (s) => {
-          rows.set(id, { ...(rows.get(id) as SessionRow), status: s });
-          end(s);
-        });
-        return { id, sdkSessionId: `sdk-${id}`, pgid: undefined, done, result: done.then(() => "done") };
-      }),
-      getSession: (id: number) => rows.get(id),
-    },
-  };
-}
-
-function register(over: Partial<LoomwrightCockpitDeps> = {}): ReturnType<typeof fakeSessions> {
-  const fake = fakeSessions();
+function register(over: Partial<LoomwrightCockpitDeps> = {}): ReturnType<typeof fakeEventSessions> {
+  const fake = fakeEventSessions({ firstId: 500 });
   unregister.push(
     registerLoomwrightCockpit(store, {
       now: () => T0,

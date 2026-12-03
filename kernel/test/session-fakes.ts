@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { HookCallback, HookInput, Options, SDKMessage, SDKUserMessage, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
 import type { AuthProvider } from "../src/auth/index.js";
-import type { CancelTimer, QueryFn, QueryHandle, SessionManagerDeps, SpawnFn, StartSessionParams } from "../src/sessions/index.js";
+import { vi } from "vitest";
+import type { CancelTimer, QueryFn, QueryHandle, SessionHandle, SessionManagerDeps, SessionRow, SessionStatus, SpawnFn, StartSessionParams } from "../src/sessions/index.js";
 import { contractFixturePath } from "./fixtures/loomwright/helpers.js";
 
 export class FakeChild extends EventEmitter {
@@ -166,6 +167,35 @@ export function fakeSessions(o: FakeSessionsOptions = {}) {
   /** Every recorded group is gone. */
   const allGroupsGone = (): boolean => [...children.keys()].every((pgid) => !isGroupAlive(pgid));
   return { deps, calls, children, killed, isGroupAlive, allGroupsGone };
+}
+
+/**
+ * A fake session manager's start and read (`EventSessions`' `startSession` / `getSession`), for code that is given a
+ * session manager rather than building one (the Loomwright cockpit): each start answers a handle whose end the test
+ * controls with `end(id, status)`. Ids count up from `firstId`; a `completed` session's result is `result`.
+ */
+export function fakeEventSessions(o: { readonly firstId?: number; readonly result?: string } = {}) {
+  const started: StartSessionParams[] = [];
+  const rows = new Map<number, SessionRow>();
+  const ends = new Map<number, (status: SessionStatus) => void>();
+  let next = o.firstId ?? 100;
+  const result = o.result ?? "done";
+  const sessions = {
+    startSession: vi.fn(async (params: StartSessionParams): Promise<SessionHandle> => {
+      started.push(params);
+      const id = next++;
+      rows.set(id, { id, agent: params.agent, status: "running" } as unknown as SessionRow);
+      let end!: (s: SessionStatus) => void;
+      const done = new Promise<SessionStatus>((r) => (end = r));
+      ends.set(id, (s) => {
+        rows.set(id, { ...(rows.get(id) as SessionRow), status: s });
+        end(s);
+      });
+      return { id, sdkSessionId: `sdk-${id}`, pgid: undefined, done, result: done.then((s) => (s === "completed" ? result : null)) };
+    }),
+    getSession: (id: number) => rows.get(id),
+  };
+  return { sessions, started, rows, end: (id: number, s: SessionStatus) => ends.get(id)?.(s) };
 }
 
 /** A scheduler that runs callbacks on the next macrotask (bounded waits and kill rounds pass at once). */

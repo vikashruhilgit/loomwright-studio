@@ -26,6 +26,7 @@ import {
   cachedReportBodies,
   dropReportSchedule,
   evaluateSignals,
+  signalFingerprint,
   isHostModeUnsafe,
   parseReportOutput,
   parseReportScheduleInput,
@@ -511,7 +512,7 @@ describe("evaluateSignals judges each signal's JSON pointer and op against its r
     resolve: { command: "janitor", args: [] },
     explain: null,
   });
-  const body = (b: unknown, stale = false): ReadonlyMap<string, SignalBody> => new Map([["r", { body: b, fingerprint: "f", stale }]]);
+  const body = (b: unknown, stale = false): ReadonlyMap<string, SignalBody> => new Map([["r", { body: b, stale }]]);
   const state = (s: CockpitSignal, b: unknown): string => evaluateSignals([s], body(b))[0]!.state;
 
   it("each op", () => {
@@ -551,9 +552,23 @@ describe("evaluateSignals judges each signal's JSON pointer and op against its r
     expect(readJsonPointer({}, "/__proto__")).toBeUndefined();
   });
 
-  it("a hit carries its stale flag and the body's fingerprint (a signal start dedupes on id + fingerprint)", () => {
+  it("a hit carries its stale flag and its signal fingerprint (a signal start dedupes on id + fingerprint)", () => {
     const [hit] = evaluateSignals([sig("/n", "gt", 0)], body({ n: 1 }, true));
-    expect(hit).toMatchObject({ state: "hit", stale: true, fingerprint: "f", resolve: { command: "janitor", args: [] } });
+    expect(hit).toMatchObject({ state: "hit", stale: true, fingerprint: signalFingerprint(sig("/n", "gt", 0), 1, "hit"), resolve: { command: "janitor", args: [] } });
+  });
+
+  it("the fingerprint is the signal and its field's value, not the whole body: a generated_at change keeps it", () => {
+    // Pin: fingerprinting the whole body gives the two janitor bodies below two fingerprints, so a signal start runs twice.
+    const s = sig("/summary/actionable", "gt", 0);
+    const fp = (b: unknown): string | null => evaluateSignals([s], body(b))[0]!.fingerprint;
+    const first = fp({ generated_at: "2026-12-03T10:00:00Z", summary: { actionable: 2 }, groups: [] });
+    expect(fp({ generated_at: "2026-12-03T11:00:00Z", summary: { actionable: 2 }, groups: [{ rows: [] }] })).toBe(first);
+    expect(fp({ summary: { actionable: 3 } })).not.toBe(first);
+    // Key order inside the field's value does not matter; another signal on the same body has its own fingerprint.
+    const obj = sig("/o", "non_empty", null);
+    expect(evaluateSignals([obj], body({ o: { a: 1, b: 2 } }))[0]!.fingerprint).toBe(evaluateSignals([obj], body({ o: { b: 2, a: 1 } }))[0]!.fingerprint);
+    expect(evaluateSignals([sig("/summary/actionable", "gte", 1)], body({ summary: { actionable: 2 } }))[0]!.fingerprint).not.toBe(first);
+    expect(first).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it("the overview's signals: the pinned janitor-actionable signal hits on the last good janitor body", async () => {

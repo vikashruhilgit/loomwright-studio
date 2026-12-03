@@ -58,13 +58,17 @@ const MAX_STATE_BYTES = 1024 * 1024;
 /** The Supervisor statuses after which nothing goes on (Loomwright's `state-management` schema). */
 export const TERMINAL_SUPERVISOR_STATUSES: readonly string[] = Object.freeze(["completed", "completed_with_escalation", "failed"]);
 
-/** Runs a Loomwright script; injectable for tests. Resolves stdout, rejects on a non-zero exit or a timeout. */
-export type JanitorRunner = (script: string, args: readonly string[], cwd: string) => Promise<string>;
+/**
+ * Runs a Loomwright script; injectable for tests. Resolves stdout, rejects on a non-zero exit or a timeout. An
+ * aborted `signal` (optional; lc-2's cockpit passes one so the kill switch can end a guarded script) ends the script
+ * and rejects with `name: "AbortError"`, as `execFile` does.
+ */
+export type JanitorRunner = (script: string, args: readonly string[], cwd: string, signal?: AbortSignal) => Promise<string>;
 
-/** The real runner: `bash <script> <args>` in `cwd`, with `JANITOR_TIMEOUT_MS`. */
-export const runJanitorScript: JanitorRunner = (script, args, cwd) =>
+/** The real runner: `bash <script> <args>` in `cwd`, with `JANITOR_TIMEOUT_MS`; `signal` sends the script SIGTERM. */
+export const runJanitorScript: JanitorRunner = (script, args, cwd, signal) =>
   new Promise((done, fail) => {
-    execFile("bash", [script, ...args], { cwd, encoding: "utf8", timeout: JANITOR_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) =>
+    execFile("bash", [script, ...args], { cwd, encoding: "utf8", timeout: JANITOR_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, ...(signal === undefined ? {} : { signal }) }, (err, stdout, stderr) =>
       err === null ? done(stdout) : fail(Object.assign(err, { stderr })),
     );
   });

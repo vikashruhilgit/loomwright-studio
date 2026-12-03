@@ -36,8 +36,7 @@ import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import type { DueWorkContext, EventSessions, LoomwrightInstallSettings } from "../loop/types.js";
 import { resolveLoomwrightInstall } from "../loomwright/active-install.js";
 import { cockpitModesOf, getCockpitRun, reconcileCockpitRuns, setCockpitMode, settleCockpitApprovals, startCockpitAction } from "../loomwright/actions.js";
-import type { CockpitActionDeps, CockpitTarget } from "../loomwright/actions.js";
-import type { JanitorRunner } from "../loomwright/attempt-leftovers.js";
+import type { CockpitActionDeps, CockpitTarget, GuardedRunner } from "../loomwright/actions.js";
 import { resolveCockpitContract } from "../loomwright/cockpit-contract.js";
 import type { ResolvedCockpitContract } from "../loomwright/cockpit-contract.js";
 import { readinessFixActions, readinessOf, registerReadiness, startReadiness } from "../loomwright/readiness.js";
@@ -85,8 +84,8 @@ export interface LoomwrightCockpitDeps {
   readonly setupRunner?: ReportRunner;
   readonly gh?: GhRunner;
   readonly readRepos?: ReadinessDeps["readRepos"];
-  readonly janitorRunner?: JanitorRunner;
-  readonly guardedRunner?: JanitorRunner;
+  readonly janitorRunner?: GuardedRunner;
+  readonly guardedRunner?: GuardedRunner;
   readonly readRunState?: (checkout: string) => RunStateRead;
   readonly killSwitchEngaged?: () => boolean;
 }

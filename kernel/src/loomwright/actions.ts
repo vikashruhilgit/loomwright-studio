@@ -19,9 +19,10 @@
 //   the action, its args, its effect class and what it changes; the run row waits `awaiting_approval`.
 //   `settleCockpitApproval` starts it only on the owner's `once`; any other decision ends it `denied`.
 // - `auto`: it starts now, with no card.
-// A `signal` start takes its args from the signal's own `resolve` and is deduped on the signal id and the report
-// fingerprint: a run (of any status) already recorded for that pair answers that run and starts nothing, so a run
-// starts only on a changed report state.
+// A `signal` start takes its args from the signal's own `resolve` and is deduped on the signal id and the signal's
+// fingerprint (`signalFingerprint`, `./reports.ts`: the value its field reads, not the whole body): a run of any status
+// but `refused` already recorded for that pair answers that run and starts nothing, so a run starts only when the
+// evaluated field changes. A `refused` run consumes nothing: the same pair starts once the refusal clears.
 //
 // What runs (AC9). A command is a kernel-launched session `/loomwright:<command> <args>`, agent `wright`, cwd the
 // workspace, under the frozen policy for its effect class (`cockpitCommandPolicy`, `./action-policy.ts`), with
@@ -39,7 +40,10 @@
 // `force_unlock_refused`, an arg naming a path in the kernel's data dir is refused `protected_kernel_path`, and an
 // `exclusive` command is refused `run_live` while the workspace's Loomwright run state reads live or a cockpit run of
 // an exclusive command there has not ended, `run_state_unreadable` while it cannot be read (single drain, invariant
-// 4). Nothing runs while the kill switch is engaged (`kill_switch`). Inside a session the rail still denies a direct
+// 4). Nothing starts while the kill switch is engaged (`kill_switch`). A running command is the session manager's, so
+// the kill switch's stop-all, Stop and Kill end it. A running guarded script reads the switch every
+// `GUARDED_KILL_SWITCH_POLL_MS` and is ended once it engages (`runGuarded`); it has no per-run Stop (see
+// docs/architecture/loomwright-cockpit.md). Inside a session the rail still denies a direct
 // `gh pr merge` (`merge_blocked`) under every cockpit policy. A refused start is recorded as a `refused` row.
 //
 // Every run is a `loomwright_action_runs` row with a status from `LOOMWRIGHT_ACTION_RUN_STATUSES`; its `args` column
@@ -58,7 +62,7 @@
 import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { requestApproval, getApproval } from "../approvals/store.js";
+import { KERNEL_HELD_CARD_SOURCE, requestApproval, getApproval } from "../approvals/store.js";
 import { readActiveRunState } from "../automate/retired-runs.js";
 import { summarizeRuns } from "../automate/run-state.js";
 import type { RunStateRead } from "../automate/run-state.js";
@@ -100,8 +104,11 @@ export const LOOMWRIGHT_ACTION_MODES: readonly LoomwrightActionMode[] = Object.f
 /** Why an action is always `manual`, whatever its stored mode. */
 export type ForcedManualReason = "manual_only" | "never_from_host" | "secret_input";
 
-/** The marker on every cockpit run's row envelope and session events. */
-export const COCKPIT_RUN_SOURCE = "cockpit";
+/**
+ * The marker on every cockpit run's row envelope, session events and Ask card payload. It is the approvals store's
+ * `KERNEL_HELD_CARD_SOURCE`, so deciding a cockpit card queues no message (no Wright turn): the kernel starts the run.
+ */
+export const COCKPIT_RUN_SOURCE = KERNEL_HELD_CARD_SOURCE;
 
 /** The agent every cockpit run is attributed to. */
 export const COCKPIT_RUN_AGENT = "wright";
@@ -129,6 +136,9 @@ const JANITOR_ACT = Object.freeze({ name: "janitor-act", script: "scripts/janito
 
 /** The janitor row action the cockpit never acts on. */
 const FORCE_UNLOCK_ROW = "force-unlock";
+
+/** How often a running guarded script reads the kill switch (it is ended within this of the switch engaging). */
+export const GUARDED_KILL_SWITCH_POLL_MS = 1_000;
 
 // ---- The action list (AC6) --------------------------------------------------------------------------------------
 
@@ -359,15 +369,23 @@ export interface CockpitActionDeps {
   readonly readRunState?: (checkout: string) => RunStateRead;
   /** Whether the kill switch is engaged. Default: `isKillSwitchEngaged(store)`. */
   readonly killSwitchEngaged?: () => boolean;
-  /** Runs janitor for `janitor-act` (`actJanitor`'s runner). Default: `runJanitorScript`. */
-  readonly janitorRunner?: JanitorRunner;
-  /** Runs any other guarded action's script by exact path. Default: `runJanitorScript` (`bash <script> <args>`). */
-  readonly guardedRunner?: JanitorRunner;
+  /** Runs janitor for `janitor-act` (`actJanitor`'s runner, given the run's abort signal). Default: `runJanitorScript`. */
+  readonly janitorRunner?: GuardedRunner;
+  /** Runs any other guarded action's script by exact path, given the run's abort signal. Default: `runJanitorScript`. */
+  readonly guardedRunner?: GuardedRunner;
+  /** How often a running guarded script reads the kill switch. Default: `GUARDED_KILL_SWITCH_POLL_MS`. */
+  readonly killSwitchPollMs?: number;
   /** A fresh read of `report`'s row ids in the workspace, for a guarded action's confirmation. Absent: rows are `unconfirmed`. */
   readonly reportRowIds?: (target: CockpitTarget, report: string) => Promise<ReportRowsRead>;
   /** Told each run that ends (`done`, `failed`, `denied`, `inert`); a throw is ignored. */
   readonly onRunEnd?: (run: LoomwrightActionRunRow) => void;
 }
+
+/**
+ * Runs a guarded script: `JanitorRunner` (`./attempt-leftovers.ts`), given the run's abort signal, which ends the
+ * script when the kill switch engages mid-run. Default: `runJanitorScript` (`bash <script> <args>`, 120 s timeout).
+ */
+export type GuardedRunner = JanitorRunner;
 
 /** The runs this process is running (a guarded script, or a command whose session is not recorded yet), per store. */
 const inFlight = new WeakMap<Store, Set<number>>();
@@ -392,7 +410,7 @@ export interface CockpitStartRequest {
   readonly args?: readonly string[];
   /** Named inputs by field: `ids` (comma or space separated row ids) and each `needs_input` field. Never a secret. */
   readonly input?: Readonly<Record<string, string>>;
-  /** For a `signal` start: the signal and the fingerprint of the report state it fired on. */
+  /** For a `signal` start: the signal and its fingerprint (`signalFingerprint`: the evaluated field, not the whole body). */
   readonly signal?: { readonly id: string; readonly fingerprint: string };
 }
 
@@ -506,9 +524,12 @@ function singleDrainRefusal(deps: CockpitActionDeps, target: CockpitTarget, self
   return undefined;
 }
 
+/** The kill switch's read: `deps.killSwitchEngaged`, or the real switch in the store. */
+const killSwitchOf = (deps: CockpitActionDeps): (() => boolean) => deps.killSwitchEngaged ?? (() => isKillSwitchEngaged(deps.store));
+
 /** The kill switch, the fixed exceptions and (for an exclusive action) single drain, in that order. */
 function runRefusal(deps: CockpitActionDeps, target: CockpitTarget, action: CockpitActionDef, args: readonly string[], selfRun?: number): { error: string; message: string } | undefined {
-  if ((deps.killSwitchEngaged ?? (() => isKillSwitchEngaged(deps.store)))()) return { error: "kill_switch", message: "the kill switch is engaged; nothing starts until the owner releases it" };
+  if (killSwitchOf(deps)()) return { error: "kill_switch", message: "the kill switch is engaged; nothing starts until the owner releases it" };
   const fixed = fixedException(deps.store, args, target.workspace.path);
   if (fixed !== undefined) return fixed;
   if (action.exclusive) return singleDrainRefusal(deps, target, selfRun);
@@ -588,11 +609,13 @@ export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitSt
   const at = deps.now().toISOString();
   const store = deps.store;
 
-  // Dedupe a signal on its id and the report fingerprint: any run already recorded for that pair is the answer.
+  // Dedupe a signal on its id and fingerprint: a run already recorded for that pair is the answer, unless it was
+  // `refused` (kill switch, single drain, a fixed exception): nothing ran, so the signal may start once that clears.
+  // No await comes between this read and the transaction below, so no other start interleaves.
   if (envelope.signal !== undefined) {
     const prior = store
       .prepare<[number, string, string, string], number>(
-        `SELECT id FROM loomwright_action_runs WHERE workspace_id = ? AND action = ? AND started_by = 'signal'
+        `SELECT id FROM loomwright_action_runs WHERE workspace_id = ? AND action = ? AND started_by = 'signal' AND status <> 'refused'
            AND json_extract(args, '$.signal.id') = ? AND json_extract(args, '$.signal.fingerprint') = ? ORDER BY id LIMIT 1`,
       )
       .pluck()
@@ -805,38 +828,78 @@ function rowsOutcome(rows: readonly { id: string; outcome: string }[]): { status
   return { status: "failed", outcome: `done ${done} of ${rows.length} rows; ${failed.map((r) => `${r.id}: ${r.outcome}`).join("; ")}` };
 }
 
+/**
+ * Run guarded action `id`'s script, ended if the kill switch engages meanwhile: while it runs, the switch is read every
+ * `killSwitchPollMs` and, once engaged, the run's abort signal ends the script in flight (SIGTERM to its `bash`) and
+ * refuses any later step (janitor-act's act or confirming read), so the run ends `failed` with `kill_switch` first
+ * (unless every step had already succeeded).
+ */
 async function runGuarded(deps: CockpitActionDeps, target: CockpitTarget, action: CockpitActionDef, id: number, envelope: RunEnvelope): Promise<LoomwrightActionRunRow> {
+  const abort = new AbortController();
+  const engaged = killSwitchOf(deps);
+  const poll = setInterval(() => {
+    try {
+      if (engaged()) abort.abort();
+    } catch {
+      // An unreadable switch is read again on the next tick.
+    }
+  }, deps.killSwitchPollMs ?? GUARDED_KILL_SWITCH_POLL_MS);
+  poll.unref?.();
+  // Each step gets the run's signal; once aborted, no further step starts.
+  const bound =
+    (runner: GuardedRunner): JanitorRunner =>
+    (script, args, cwd) =>
+      abort.signal.aborted ? Promise.reject(Object.assign(new Error("the kill switch was engaged"), { name: "AbortError" })) : runner(script, args, cwd, abort.signal);
+  let ended: { status: "done" | "failed"; outcome: string };
+  try {
+    ended = await guardedSteps(deps, target, action, envelope, bound);
+  } finally {
+    clearInterval(poll);
+  }
+  // A run whose every step had already succeeded when the switch engaged is `done` as it is; any other aborted run
+  // says the switch ended it.
+  if (abort.signal.aborted && ended.status === "failed") return finish(deps, id, "failed", `kill_switch: the kill switch was engaged while the script ran, so it was ended; ${ended.outcome}`);
+  return finish(deps, id, ended.status, ended.outcome);
+}
+
+/** A guarded action's steps, each run through `bound` (the run's abort signal); answers how the run ends. */
+async function guardedSteps(
+  deps: CockpitActionDeps,
+  target: CockpitTarget,
+  action: CockpitActionDef,
+  envelope: RunEnvelope,
+  bound: (runner: GuardedRunner) => JanitorRunner,
+): Promise<{ status: "done" | "failed"; outcome: string }> {
   const script = action.script === null ? undefined : scriptPathOf(target.installPath, action.script);
-  if (script === undefined) return finish(deps, id, "failed", "script_unavailable: the action's script is not a file inside the Loomwright install");
+  if (script === undefined) return { status: "failed", outcome: "script_unavailable: the action's script is not a file inside the Loomwright install" };
   const checkout = target.workspace.path;
   const ids = idsOf(envelope.input.ids);
   if (action.name === JANITOR_ACT.name && action.script === JANITOR_ACT.script) {
     // actJanitor as-is (Design decision 1); first a fresh read, so a picked row janitor would force-unlock, or one it
     // no longer lists, is never handed to `act`.
-    const runner = deps.janitorRunner ?? runJanitorScript;
+    const runner = bound(deps.janitorRunner ?? runJanitorScript);
     const before = await readJanitor(script, checkout, runner);
-    if (!before.ok) return finish(deps, id, "failed", `janitor_unreadable: ${before.why}`);
+    if (!before.ok) return { status: "failed", outcome: `janitor_unreadable: ${before.why}` };
     const listed = new Map(before.rows.map((r) => [r.id, r.action] as const));
     const refused = ids.filter((r) => listed.get(r) === FORCE_UNLOCK_ROW || !listed.has(r)).map((r) => ({ id: r, outcome: listed.has(r) ? "failed: force_unlock_refused" : "failed: not_listed" }));
     const act = ids.filter((r) => !refused.some((x) => x.id === r));
     const acted = await actJanitor(script, checkout, act, runner);
     const all = [...acted, ...refused].sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
-    const { status, outcome } = rowsOutcome(all);
-    return finish(deps, id, status, outcome);
+    return rowsOutcome(all);
   }
-  const runner = deps.guardedRunner ?? runJanitorScript;
+  const runner = bound(deps.guardedRunner ?? runJanitorScript);
   try {
     await runner(script, envelope.args, checkout);
   } catch (err) {
-    const why = (err as { killed?: unknown }).killed === true ? "timeout" : errorMessage(err);
-    return finish(deps, id, "failed", `script_failed: ${why}`);
+    const e = err as { name?: unknown; killed?: unknown };
+    const why = e.name === "AbortError" ? "ended" : e.killed === true ? "timeout" : errorMessage(err);
+    return { status: "failed", outcome: `script_failed: ${why}` };
   }
-  if (ids.length === 0) return finish(deps, id, "done", "the script ran; it acts on no rows");
-  if (action.report === null || deps.reportRowIds === undefined) return finish(deps, id, "failed", `unconfirmed: no fresh report read confirms rows ${ids.join(", ")}`);
+  if (ids.length === 0) return { status: "done", outcome: "the script ran; it acts on no rows" };
+  if (action.report === null || deps.reportRowIds === undefined) return { status: "failed", outcome: `unconfirmed: no fresh report read confirms rows ${ids.join(", ")}` };
   const fresh = await deps.reportRowIds(target, action.report);
   const rows = ids.map((r) => ({ id: r, outcome: !fresh.ok ? `failed: report_unreadable: ${fresh.why}` : fresh.ids.has(r) ? "failed: row_still_listed" : "done" }));
-  const { status, outcome } = rowsOutcome(rows);
-  return finish(deps, id, status, outcome);
+  return rowsOutcome(rows);
 }
 
 // ---- After a restart (invariant 2) ------------------------------------------------------------------------------
