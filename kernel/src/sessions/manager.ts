@@ -616,7 +616,12 @@ function pathEntryExists(path: string): boolean {
   }
 }
 
-/** The Loomwright host-mode state dirs live here, under the Studio data dir: `<dataDir>/loomwright-state/session-<id>`. */
+/**
+ * The Loomwright host-mode state dirs live here, under the Studio data dir: `<dataDir>/loomwright-state/session-<root>`,
+ * one per SDK conversation, named for its first session (phase 8 item 28i): a continuation (`continueFrom`) and every
+ * resume attempt use the dir of the first row on their SDK session id, so Loomwright's host state (`state.md`, its
+ * logs and gate files) carries across an approval's continuation instead of starting empty.
+ */
 export const LOOMWRIGHT_STATE_DIR = "loomwright-state";
 
 /** The two variable names the contract's host switch gives the kernel to set. */
@@ -881,7 +886,7 @@ export class SessionManager {
    * auth failure while building the env spawns nothing: the row is inserted as `failed:auth` with one `notify` event, and
    * the error is rethrown. The session runs in Loomwright's host mode: its env
    * gets the contract's `host_switch.env=1` and `host_switch.state_dir_env` set
-   * to `<dataDir>/loomwright-state/session-<id>`, created (mode 0700) before
+   * to `<dataDir>/loomwright-state/session-<root>` (the first session on its SDK conversation, 28i: a continuation shares it), created (mode 0700) before
    * the spawn. A `dryRun: true` start writes one `session_dry_run` event with
    * its row and runs as a dry run (`#gate`, `SessionHandle.dryRun`). The row
    * (the `failed:auth` one too) records the cwd's realpath (`resolvedPath`) in
@@ -1192,7 +1197,7 @@ export class SessionManager {
    * refused the same way (`loomwright_not_found`, detail
    * `install_path_invalid`). Every launch attempt
    * rebuilds the host-mode env from that contract and re-creates the same
-   * state dir (`<dataDir>/loomwright-state/session-<id>`).
+   * state dir (`<dataDir>/loomwright-state/session-<root>`, the first session on its SDK conversation, 28i).
    *
    * The `admission` check (item 06) runs after the row checks and before the
    * group check: a refusal throws `AdmissionRefusedError` and leaves the row's
@@ -2727,11 +2732,31 @@ export class SessionManager {
     }
   }
 
-  /** Create (mode 0700) and return session `id`'s host-mode state dir, `<dataDir>/loomwright-state/session-<id>`. */
+  /**
+   * Create (mode 0700) and return session `id`'s host-mode state dir: `<dataDir>/loomwright-state/session-<root>`, where
+   * `<root>` is the first session row on `id`'s SDK conversation (28i). A fresh session is its own root; a continuation
+   * and a resume share the dir of the conversation's first session, because Loomwright keeps a run's host-mode state
+   * there (`state.md` with the Supervisor's session and branch, its logs, the FINALIZE gate file) and the run goes on
+   * in the same conversation. Seen live 2026-12-03: approval 73's continuation (session 284 of session 283's
+   * conversation) got an empty dir, so Loomwright's publish guard read the repo's seed `state.md` (branch `main`) and
+   * denied the Supervisor's approved push (`automate_run_unrun`). One CLI per conversation (`#continuableRow`) keeps
+   * two live sessions off one dir.
+   */
   #makeLoomwrightStateDir(id: number): string {
-    const dir = join(this.#store.dataDir, LOOMWRIGHT_STATE_DIR, `session-${id}`);
+    const dir = join(this.#store.dataDir, LOOMWRIGHT_STATE_DIR, `session-${this.#conversationRootOf(id)}`);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     return dir;
+  }
+
+  /** The first session row on `id`'s SDK conversation (`id` itself when it has no SDK session id or is the first). */
+  #conversationRootOf(id: number): number {
+    const row = this.#store
+      .prepare<[number], { root: number | null }>(
+        "SELECT MIN(o.id) AS root FROM sessions s JOIN sessions o ON o.sdk_session_id = s.sdk_session_id WHERE s.id = ? AND s.sdk_session_id IS NOT NULL",
+      )
+      .get(id);
+    const root = row?.root;
+    return typeof root === "number" && Number.isSafeInteger(root) && root > 0 && root <= id ? root : id;
   }
 
   /** Append an event; a store failure is swallowed (nothing more can be done). */

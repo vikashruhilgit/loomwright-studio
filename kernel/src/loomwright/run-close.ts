@@ -11,13 +11,22 @@
 //    reader cannot pass on exactly (a control character, too long, too many lines) stops everything before any script
 //    runs, and a checkoff that fails stops before the driver: the driver would otherwise pick the item left.
 // 2. Once the queue reads no unchecked line, Loomwright's driver runs once:
-//    `automate-next-step.sh --resume <checkout>/.supervisor/automate --run <run_id> --session-id studio-retire-<run_id>`.
+//    `automate-next-step.sh --resume <checkout>/.supervisor/automate --run <run_id> --session-id studio-retire-<run_id>
+//    --inline-phases`, with `LOOMWRIGHT_CLAIM_HOLDER` in its environment (28h, below).
 //    It prints one JSON object on its last stdout line: `{"do":"done","step":"terminate",…,"status":"done"}` when it
 //    closed the run (observed on the owner's sandbox 2026-12-03, ~50 s), `{"do":"park",…,"pause_reason":"…"}` when it
 //    paused it instead (for example `trail_pr_open`), or it exits non-zero with a `next-step: <reason>` line.
 // 3. `done` is believed only when the run file then reads `## Status: done` (read again here), or is gone.
 //
 // The outcome is one of `done`, `parked`, `failed` or `unsupported` (no install recorded, or its scripts missing).
+// 28h: the driver resumes in the phase mode every Studio run is launched in (`--inline-phases`, `automateInvocation`),
+// with the run's PR claim holder. Without the flag, a run whose first PICK stopped before Loomwright persisted its
+// inline mode (`flag_inline_phases`) resumes as fresh phases, whose `phase-check` needs `claude` on the kernel's PATH:
+// seen live 2026-12-03, run `20261203-163153` parked `phase_relay_unavailable` instead of closing. Under the flag,
+// Loomwright's claim guard admits only the holder in the environment, so the close sets the run's recorded
+// `- claim_holder:` (Loomwright's own record, used only when `isClaimHolder` accepts it), else the repo's
+// `studioClaimHolder` (28g), the holder a run without one records at PICK.
+//
 // Every value read from the scripts is untrusted data: bounded output, a token shape for `do`, `status` and
 // `pause_reason`, one short cleaned line for a reason, never interpreted and never put into a prompt.
 //
@@ -26,7 +35,9 @@
 // other session that long.
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { CLAIM_HOLDER_ENV, isClaimHolder, studioClaimHolder } from "../sessions/kernel-env.js";
 import { oneReason } from "./attempt-branch.js";
 
 /** The reason every queue-checkoff writes after `# abandoned:`. */
@@ -59,13 +70,13 @@ export interface ScriptResult {
   readonly tooLarge: boolean;
 }
 
-/** Runs a Loomwright script; injectable for tests. */
-export type CloseRunner = (script: string, args: readonly string[], cwd: string) => Promise<ScriptResult>;
+/** Runs a Loomwright script with `env` added to the kernel's environment; injectable for tests. */
+export type CloseRunner = (script: string, args: readonly string[], cwd: string, env?: Readonly<Record<string, string>>) => Promise<ScriptResult>;
 
-/** The real runner: `bash <script> <args>` in `cwd`, no shell, `CLOSE_TIMEOUT_MS`, output bounded. */
-export const runCloseScript: CloseRunner = (script, args, cwd) =>
+/** The real runner: `bash <script> <args>` in `cwd`, no shell, `CLOSE_TIMEOUT_MS`, output bounded, the kernel's env plus `env`. */
+export const runCloseScript: CloseRunner = (script, args, cwd, env = {}) =>
   new Promise((done) => {
-    execFile("bash", [script, ...args], { cwd, encoding: "utf8", timeout: CLOSE_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES }, (err, stdout, stderr) => {
+    execFile("bash", [script, ...args], { cwd, encoding: "utf8", timeout: CLOSE_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, env: { ...process.env, ...env } }, (err, stdout, stderr) => {
       if (err === null) return done({ code: 0, stdout, stderr, timedOut: false, tooLarge: false });
       const e = err as { code?: unknown; killed?: unknown; signal?: unknown };
       const tooLarge = e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
@@ -138,6 +149,22 @@ export function uncheckedQueueItems(text: string): { items: string[]; unusable: 
   return { items, unusable };
 }
 
+/** The `- claim_holder:` the run file's `## Run Config` records (Loomwright writes it at PICK), when `isClaimHolder` accepts it. Pure. */
+export function recordedClaimHolder(text: string): string | undefined {
+  let inConfig = false;
+  for (const line of text.split("\n")) {
+    if (line.startsWith("## ")) {
+      inConfig = line.trimEnd() === "## Run Config";
+      continue;
+    }
+    if (inConfig && line.startsWith("- claim_holder: ")) {
+      const holder = line.slice("- claim_holder: ".length).trim();
+      return isClaimHolder(holder) ? holder : undefined;
+    }
+  }
+  return undefined;
+}
+
 /** The `## Status:` word of a run file's text (lower case), or `null`. Pure. */
 function statusOf(text: string): string | null {
   const line = text.split("\n").find((l) => l.startsWith("## Status:"));
@@ -185,9 +212,10 @@ export function parseNextStep(res: ScriptResult): RunClose {
 
 /**
  * Closes `runId` in `checkout` for Loomwright through its abandon path (see the file comment), with the install at
- * `loomwrightPath` (the newest kernel run session's in the checkout, or `null` when none is recorded). Never throws.
+ * `loomwrightPath` (the newest kernel run session's in the checkout, or `null` when none is recorded). `repo`
+ * (`owner/name`, or `null` when unknown) names the claim holder when the run file records none. Never throws.
  */
-export async function closeRunForLoomwright(loomwrightPath: string | null, checkout: string, runId: string, run: CloseRunner = runCloseScript): Promise<LoomwrightRetire> {
+export async function closeRunForLoomwright(loomwrightPath: string | null, checkout: string, runId: string, repo: string | null, run: CloseRunner = runCloseScript): Promise<LoomwrightRetire> {
   if (loomwrightPath === null) return { abandoned: [], close: { outcome: "unsupported", reason: "no_install: no Loomwright install is recorded for a kernel run session in this checkout" } };
   const scripts = automateScriptsOf(loomwrightPath);
   if (scripts === undefined) return { abandoned: [], close: { outcome: "unsupported", reason: "scripts_missing: the recorded Loomwright install has no automate-helpers.sh or automate-next-step.sh" } };
@@ -209,7 +237,11 @@ export async function closeRunForLoomwright(loomwrightPath: string | null, check
   const left = uncheckedQueueItems(after);
   if (left.items.length + left.unusable > 0) return { abandoned, close: { outcome: "failed", reason: `queue_items_left: ${left.items.length + left.unusable} unchecked after the checkoffs; the driver was not run` } };
 
-  const close = parseNextStep(await run(scripts.nextStep, ["--resume", automateDir, "--run", runId, "--session-id", `studio-retire-${runId}`], checkout));
+  // 28h: the run's own holder, else the repo's (what a run without one records at PICK); with neither, none is set.
+  const holder = recordedClaimHolder(after) ?? (repo === null ? undefined : studioClaimHolder(repo, hostname()));
+  const close = parseNextStep(
+    await run(scripts.nextStep, ["--resume", automateDir, "--run", runId, "--session-id", `studio-retire-${runId}`, "--inline-phases"], checkout, holder === undefined ? {} : { [CLAIM_HOLDER_ENV]: holder }),
+  );
   if (close.outcome !== "done") return { abandoned, close };
   // A run file Loomwright moved away after closing it no longer lists the run either, so only a file still there must read done.
   const final = existsSync(runFile) ? readRunFile(runFile) : "## Status: done";
