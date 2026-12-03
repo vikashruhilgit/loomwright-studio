@@ -259,6 +259,9 @@ const AUTOMATE_SCRIPTS: readonly string[] = Object.freeze([
   "automate-dismissed.sh", "automate-helpers.sh", "automate-next-step.sh", "classify-risk.sh", "fix-floor.sh",
   "guard-lane-wait-armed.sh", "lane-policy.sh", "meta-sync.sh", "progress-line-match.sh", "read-token-ledger.sh",
   "resolve-base-branch.sh", "review-heal-next-step.sh", "rules-gate-verdict.sh", "run-lock.sh",
+  // 28j: Loomwright 18.2.0's PR claim (the drain's fix worker asserts it before each push) and the structural guard's
+  // restore, each allow-only (`LOOMWRIGHT_ALLOWED_SUBCOMMANDS`).
+  "adapters/pr-claim.sh", "guard-backstop.sh",
 ]);
 
 /**
@@ -326,6 +329,8 @@ const INLINE_PHASE_SCRIPTS: readonly string[] = Object.freeze([
   "verify-provides.sh", "exec-acceptance-hash.sh", "module-shape-facts.sh",
   "read-lessons.sh", "read-orientation.sh", "read-postmortem.sh", "read-project-memory.sh", "read-rules.sh", "read-system-contract.sh",
   "twin-graph.sh", "build-repo-map.sh", "build-context-digest.sh", "build-insights.sh",
+  // 28j: Loomwright 18.3.0's Execute Manager links each worker worktree to the run root (allow-only).
+  "run-root.sh",
 ]);
 
 /** A `/automate --inline-phases` run's scripts: the engine's and its inline phases' (23k). */
@@ -367,6 +372,8 @@ const REVIEW_PR_RUN_SCRIPTS: readonly string[] = Object.freeze([
   "review-heal-next-step.sh", "rules-gate-verdict.sh", "wait-for-checks.sh", "wrap-external-text.sh",
   // 23q: the drain runs it before each push; the session gate admits it only while the project has no bump script.
   "release-refold.sh",
+  // 28j: the default `/review-pr` loop's PR claim calls and the structural guard's restore, each allow-only.
+  "adapters/pr-claim.sh", "guard-backstop.sh",
 ]);
 
 /**

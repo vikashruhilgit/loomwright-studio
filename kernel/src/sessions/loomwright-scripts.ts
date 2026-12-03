@@ -140,8 +140,12 @@ const LANE_FORWARDED_SUBCOMMANDS: readonly string[] = [
 export const LOOMWRIGHT_DENIED_SUBCOMMANDS: Readonly<Record<string, DeniedSubcommands>> = Object.freeze({
   "automate-helpers.sh": Object.freeze({
     anyPosition: false,
-    subcommands: Object.freeze(["gate-eval", "trail-pr", "closeout", "closeout-others", "finalize-empty", "wave-build", ...LANE_FORWARDED_SUBCOMMANDS]),
+    // 28j: `meta-publish` (Loomwright 18.2.0, `automate-helpers.d/meta.sh`) runs `meta-sync.sh push`, past that denial.
+    subcommands: Object.freeze(["gate-eval", "trail-pr", "closeout", "closeout-others", "finalize-empty", "wave-build", "meta-publish", ...LANE_FORWARDED_SUBCOMMANDS]),
   }),
+  // 28j: `release --parked` hands the PR's claim to Orca's merge bot and messages it (Loomwright 18.2.0,
+  // `adapters/orca/pr-claim.sh` PARK): a merge actor past the kernel, so never the session's own call.
+  "pr-claim.sh": Object.freeze({ anyPosition: true, subcommands: Object.freeze(["--parked"]) }),
   "meta-sync.sh": Object.freeze({ anyPosition: true, subcommands: Object.freeze(["push"]) }),
   // `--force-unlock` breaks the run lock unconditionally: Loomwright's own header calls it a human-only escape hatch,
   // and a session passing it would break `/automate`'s single-drain ownership (invariant 4). run-lock.sh reads its
@@ -173,6 +177,20 @@ export const LOOMWRIGHT_DENIED_SUBCOMMANDS: Readonly<Record<string, DeniedSubcom
 export const LOOMWRIGHT_ALLOWED_SUBCOMMANDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   "automate-lanes.sh": Object.freeze(["scope-outside"]),
   "gate-auto.sh": Object.freeze(["decide", "record", "list"]),
+  // 28j (Loomwright 18.2.0's PR claim, `scripts/adapters/pr-claim.sh`): the claim calls the default `/review-pr`
+  // loop and the drain's fix worker make from the session (review-heal SKILL.md:103, review-heal-next-step.sh:977).
+  // Each reads the claim, or takes, renews, asserts or releases this session's own lease comment on the PR, the
+  // calls the drivers already make as their children; none merges or pushes. `release --parked` is refused above.
+  "pr-claim.sh": Object.freeze(["scope", "holder", "session-check", "take", "renew", "renew-if-due", "assert", "release"]),
+  // 28j (Loomwright 18.3.0's Execute Manager, agents/execute-manager.md:107,120): `mark` links a new worker
+  // worktree to the run root (one file in its `.git/worktrees/<name>/`); the other three only read.
+  "run-root.sh": Object.freeze(["mark", "resolve", "repo-main", "repo-run-roots"]),
+  // 28j (Loomwright 18.2.0's structural guard, #1056): the one command that clears a latched session, which puts the
+  // protected files' arm-time bytes back; the hook itself runs as Loomwright's own PostToolUse hook. Read off the
+  // 18.3.0 script, not seen live: the hook's block reason hands the session `bash <dir>/guard-backstop.sh restore …`
+  // (`bs_restore_cmd`, lines 875-877; `bs_word` keeps it prefix-matchable, lines 693-695), and while latched the
+  // guard admits only that command. No instruction file names it, so the fixture holds no entry for it.
+  "guard-backstop.sh": Object.freeze(["restore"]),
 });
 
 /**
