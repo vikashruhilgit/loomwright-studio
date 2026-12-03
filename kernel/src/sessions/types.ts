@@ -239,6 +239,14 @@ export interface StartSessionParams {
    * integer when given; absent ⇒ a fresh conversation.
    */
   readonly continueFrom?: number;
+  /**
+   * Loomwright's PR claim holder for this session (phase 8 item 28g), set as
+   * `LOOMWRIGHT_CLAIM_HOLDER` in its environment (`kernel-env.ts`); only an
+   * `/automate` run session's launch passes one. It must start `loomwright@`
+   * and match Loomwright's holder rule (`invalid_params` otherwise). Absent ⇒ the
+   * session's environment carries no holder, an inherited one included.
+   */
+  readonly claimHolder?: string;
 }
 
 export interface ResumeSessionParams {
@@ -263,6 +271,8 @@ export interface ResumeSessionParams {
    * this resume of a real session a dry run too (that resume only).
    */
   readonly dryRun?: boolean;
+  /** As `StartSessionParams.claimHolder`: every attempt of this resume carries it. Absent ⇒ none. */
+  readonly claimHolder?: string;
 }
 
 /** Resume is retryable, up to this many attempts in total (AC6). */

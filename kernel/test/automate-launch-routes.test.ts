@@ -20,8 +20,10 @@
 // tool half calls the real tools through the tool server's handler over `FakeGitHubClient`; the manager half
 // is a real `SessionManager` over the fake spawner. Never the real SDK, a model, a network or a real Loomwright.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { studioClaimHolder } from "../src/sessions/kernel-env.js";
 import { agentSettingsPath } from "../src/agents/index.js";
 import {
   AUTOMATE_RUN_KEY,
@@ -353,6 +355,8 @@ describe("handleAutomateRun starts the review-pr and merge-parked sessions", () 
         },
         playbook: pb,
         playbookVersion: 1, // the version the owner enabled, not the calling session's v2 (approval 62, 2026-11-18)
+        // 28g: every run session of the repo carries the same PR claim holder (a review-pr drain writes the PR too).
+        claimHolder: studioClaimHolder(REPO, hostname()),
         task: 9,
       },
     ]);
