@@ -2,21 +2,34 @@
 
 Story: `2026-12-03-170000-lc-1-studio-reads-the-loomwright-cockpit-contract-and-has-its-seams`, acceptance criterion AC10.
 
-AC10 asks for three observed checks. Two were observed on the seams branch (subtask 2) on 2026-12-03, at base commit `58eaf5f0` plus that branch's uncommitted work. The third, the capabilities check, needs the contract reader from subtask 1, which lives on a sibling branch. It is **pending integration**: it gets captured once both subtasks are merged into one tree.
+AC10 asks for three observed checks. Checks 2 and 3 were observed on the seams branch (subtask 2) on 2026-12-03, at base commit `58eaf5f0` plus that branch's work. Check 1 needs the contract reader from subtask 1, so it was observed on the integrated feature branch (both subtasks merged, commit `62a9828f`) on 2026-12-03. All three were observed.
 
-There is no verdict line yet. It goes above this output only after all three checks have been observed.
+Verdict: PASS for 2026-12-03-170000-lc-1-studio-reads-the-loomwright-cockpit-contract-and-has-its-seams Validation 2
 
-## Check 1: `loomwrightCapabilities` against the real 18.3.0 install (pending integration)
+## Check 1: `loomwrightCapabilities` against the real 18.3.0 install
 
-Not observed yet. The code for this check (`kernel/src/loomwright/**`, subtask 1) is not on the branch these checks ran on. After integration, the check is:
+The kernel was built from the integrated branch into a scratch dir (`node scripts/build.mjs --out-dir <scratch>/kdist`). A probe script (not committed) imported `readLoomwrightContract` and `loomwrightCapabilities` from that build and ran them against the active 18.3.0 install, read only. It printed the result with the home directory replaced by `/Users/<name>`:
 
 ```
-loomwrightCapabilities(readLoomwrightContract(<the real 18.3.0 install>))
+$ node caps.mjs <scratch>/kdist
+# loomwrightCapabilities(readLoomwrightContract(install), install)
 # install: /Users/<name>/.claude/plugins/cache/atelier/loomwright/18.3.0
-# expect: the six reports and the four signals, each with source "pinned"
 ```
 
-Its command and output go here once both subtasks are in one tree.
+Output:
+
+```
+plugin_version: 18.3.0 | install_path: /Users/<name>/.claude/plugins/cache/atelier/loomwright/18.3.0
+keys: install_path, plugin_version, contract_schema_version, agents, commands, skills, result_schemas, hooks_by_host_mode, host_switch, command_effects, reports, actions, setup_modules, signals
+reports: [{"name":"backlog","source":"pinned"},{"name":"janitor","source":"pinned"},{"name":"feature-scorecard","source":"pinned"},{"name":"curation-status","source":"pinned"},{"name":"machine-load","source":"pinned"},{"name":"loop-evidence","source":"pinned"}]
+actions: [{"name":"janitor-act","source":"pinned"}]
+signals: [{"id":"janitor-actionable","source":"pinned"},{"id":"backlog-stale-runs","source":"pinned"},{"id":"backlog-unknown","source":"pinned"},{"id":"backlog-follow-up","source":"pinned"}]
+setup_modules: []
+command_effects: 22 entries, sources: pinned
+command_effects sample: [{"name":"agent-help","effect":"read","exclusive":false,"source":"pinned"},{"name":"automate","effect":"outward","exclusive":true,"source":"pinned"},{"name":"autonomous","effect":"outward","exclusive":true,"source":"pinned"}]
+```
+
+The six reports and the four signals each carry `source: "pinned"`. No report or action entry carries a `script` or `args`.
 
 ## Check 2: `GET /loomwright/overview` on a kernel built from this branch answers `501 not_built`
 
