@@ -886,7 +886,7 @@ export class SessionManager {
    * auth failure while building the env spawns nothing: the row is inserted as `failed:auth` with one `notify` event, and
    * the error is rethrown. The session runs in Loomwright's host mode: its env
    * gets the contract's `host_switch.env=1` and `host_switch.state_dir_env` set
-   * to `<dataDir>/loomwright-state/session-<id>`, created (mode 0700) before
+   * to `<dataDir>/loomwright-state/session-<root>` (the first session on its SDK conversation, 28i: a continuation shares it), created (mode 0700) before
    * the spawn. A `dryRun: true` start writes one `session_dry_run` event with
    * its row and runs as a dry run (`#gate`, `SessionHandle.dryRun`). The row
    * (the `failed:auth` one too) records the cwd's realpath (`resolvedPath`) in
@@ -1197,7 +1197,7 @@ export class SessionManager {
    * refused the same way (`loomwright_not_found`, detail
    * `install_path_invalid`). Every launch attempt
    * rebuilds the host-mode env from that contract and re-creates the same
-   * state dir (`<dataDir>/loomwright-state/session-<id>`).
+   * state dir (`<dataDir>/loomwright-state/session-<root>`, the first session on its SDK conversation, 28i).
    *
    * The `admission` check (item 06) runs after the row checks and before the
    * group check: a refusal throws `AdmissionRefusedError` and leaves the row's
