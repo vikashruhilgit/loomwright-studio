@@ -617,7 +617,7 @@ function pathEntryExists(path: string): boolean {
 }
 
 /**
- * The Loomwright host-mode state dirs live here, under the Studio data dir: `<dataDir>/loomwright-state/session-<id>`,
+ * The Loomwright host-mode state dirs live here, under the Studio data dir: `<dataDir>/loomwright-state/session-<root>`,
  * one per SDK conversation, named for its first session (phase 8 item 28i): a continuation (`continueFrom`) and every
  * resume attempt use the dir of the first row on their SDK session id, so Loomwright's host state (`state.md`, its
  * logs and gate files) carries across an approval's continuation instead of starting empty.
