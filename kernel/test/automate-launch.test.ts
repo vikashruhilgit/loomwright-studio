@@ -1538,7 +1538,7 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     expect(text).not.toMatch(/"--force-unlock"/);
   });
 
-  it("run-close.ts (28c) runs only `bash <install>/scripts/automate-helpers.sh queue-checkoff … abandoned` and `automate-next-step.sh --resume … --run … --session-id …`", () => {
+  it("run-close.ts (28c) runs only `bash <install>/scripts/automate-helpers.sh queue-checkoff … abandoned` and `automate-next-step.sh --resume … --run … --session-id … --inline-phases`", () => {
     const text = readFileSync(new URL("../src/loomwright/run-close.ts", import.meta.url), "utf8");
     expect(text.match(/execFile\(/g)).toHaveLength(1);
     expect(text).toMatch(/execFile\("bash", \[script, \.\.\.args\]/);
@@ -1546,7 +1546,8 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     expect(text).toMatch(/join\(loomwrightPath, "scripts", "automate-next-step\.sh"\)/);
     expect(text.match(/run\(scripts\.\w+, \[[^\]]*\]/g)).toEqual([
       'run(scripts.helpers, ["queue-checkoff", runFile, item, RETIRE_REASON, "abandoned"]',
-      'run(scripts.nextStep, ["--resume", automateDir, "--run", runId, "--session-id", `studio-retire-${runId}`]',
+      // 28h: the close resumes in the phase mode every Studio run is launched in.
+      'run(scripts.nextStep, ["--resume", automateDir, "--run", runId, "--session-id", `studio-retire-${runId}`, "--inline-phases"]',
     ]);
     expect(text).not.toMatch(/"--force-unlock"|--auto-merge|writeFileSync|renameSync|unlinkSync|rmSync/);
   });
