@@ -93,4 +93,11 @@ app/src/api/contract.ts
 kernel/test/console-contract.test.ts
 app/src/screens/loomwright
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/348
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-03T12:44:23Z
+- **Brief:** .supervisor/jobs/done/2026-12-03-lc-1-loomwright-cockpit-contract-seams.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/348
