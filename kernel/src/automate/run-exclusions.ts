@@ -24,7 +24,8 @@
 // command as text to match (Loomwright's counter-examples and gate-eval's line), so the scan instead asserts that it
 // imports types only and exports frozen data with no function; the process, network and merge-call patterns still apply.
 //
-// Read from Loomwright 18.1.2 on 2026-11-21 (the committed fixture `test/fixtures/loomwright-18.1.2-instructions.json`).
+// Read from Loomwright 18.1.2 on 2026-11-21; re-checked against 18.3.0 on 2026-12-03 (the committed fixture
+// `test/fixtures/loomwright-18.3.0-instructions.json`).
 import type { ToolDecisionReason } from "../sessions/policy.js";
 
 /** The kernel run session kinds the conformance test checks: `launch.ts`'s four kinds, with `merge_parked` both plain and trusted. */
@@ -269,6 +270,20 @@ export const RUN_EXCLUSIONS: readonly RunExclusion[] = Object.freeze([
     reason: "LOOMWRIGHT_DENIED_SUBCOMMANDS: `meta-sync.sh push` pushes the metadata branch past the approval gate (branch mode only).",
     consequence: "consequence if denied: branch-mode metadata is not pushed by the session.",
   },
+  {
+    id: "helpers-meta-publish",
+    match: {
+      type: "script",
+      deny: NOT_LISTED,
+      scripts: ["automate-helpers.sh"],
+      text: "^(bash \"\\$\\{CLAUDE_PLUGIN_ROOT\\}/scripts/)?automate-helpers\\.sh\"? meta-publish\\b",
+      files: ["agents/orchestrator.md", "skills/automate-loop/branch-mode.md"],
+    },
+    kinds: AUTOMATE,
+    reason_class: "refused subcommand or driver option",
+    reason: "LOOMWRIGHT_DENIED_SUBCOMMANDS (28j): `meta-publish` (18.3.0 `automate-helpers.d/meta.sh:5`) runs `meta-sync.sh push --paths-from`, the metadata-branch push past the approval gate; the orchestrator's publish-on-write (agents/orchestrator.md:45) and branch-mode.md:8 name it. Studio sessions never publish requirement files themselves.",
+    consequence: "consequence if denied: a plan or requirement file the session writes stays in the checkout, unpushed; the driver's own trail push carries run history in branch mode.",
+  },
 
   // ---- Gaps: scripts the instructions call that a kind's policy does not admit (25c) ----
   {
@@ -365,6 +380,22 @@ export const RUN_EXCLUSIONS: readonly RunExclusion[] = Object.freeze([
     kinds: [...AUTOMATE, ...MERGE],
     reason_class: "advisory, never instructed",
     reason: "the helper catalog's calling convention `bash \"${CLAUDE_PLUGIN_ROOT}/scripts/automate-helpers.sh <subcommand> [args…]\"` (one quoted word, a synopsis): each subcommand the catalog lists is an entry decided on its own.",
+    consequence: "consequence if denied: none.",
+  },
+  {
+    id: "review-heal-pr-claim-alias",
+    match: { type: "command", deny: NOT_LISTED, text: "^bash sample$", files: ["skills/review-heal/SKILL.md"] },
+    kinds: [...AUTOMATE, ...REVIEW],
+    reason_class: "advisory, never instructed",
+    reason: "the PR-claim alias definition at review-heal SKILL.md:103 (18.3.0): \"`pr-claim.sh` here is `bash \\\"${CLAUDE_PLUGIN_ROOT}/scripts/adapters/pr-claim.sh\\\"`\", the script with no subcommand; each `pr-claim.sh <subcommand>` call the file then makes is an entry decided on its own.",
+    consequence: "consequence if denied: none.",
+  },
+  {
+    id: "helpers-run-root-mention",
+    match: { type: "script", deny: NOT_LISTED, scripts: ["run-root.sh"], text: "^run-root\\.sh$", files: ["skills/automate-loop/helpers.md"] },
+    kinds: [...AUTOMATE, ...MERGE],
+    reason_class: "advisory, never instructed",
+    reason: "a reference, not a call: helpers.md:38 (18.3.0, the `sweep` row) names \"`run-root.sh`'s `lw_run_root <checkout>`\" as where the run root's worktree log lives; the real calls (`run-root.sh mark …`) are admitted by subcommand.",
     consequence: "consequence if denied: none.",
   },
   {
@@ -527,6 +558,14 @@ export const RUN_EXCLUSIONS: readonly RunExclusion[] = Object.freeze([
     reason_class: "shell composition",
     reason: "a part that only feeds or guards another: `printf '%s' \"$BLOCK_TEXT\" |` feeding the Launch Pad validator, `$( [ \"$x\" = true ] && printf -- '--flag' )` building a postmortem flag, and `|| true` after a best-effort `gh pr close`.",
     consequence: "consequence if denied: none of its own; the session passes the value or flag itself (the call it feeds is decided, and has its own row where denied).",
+  },
+  {
+    id: "meta-publish-path-list",
+    match: { type: "command", deny: NOT_LISTED, text: "^(mktemp|printf '%s\\\\n' sample)$", files: ["agents/orchestrator.md"] },
+    kinds: AUTOMATE,
+    reason_class: "shell composition",
+    reason: "a part that only feeds another: orchestrator.md:45 (18.3.0) builds `meta-publish`'s path list with `lf=\"$(mktemp)\"; printf '%s\\n' <path> > \"$lf\"`; the call it feeds is refused (row helpers-meta-publish).",
+    consequence: "consequence if denied: none of its own; the call it feeds is denied on purpose.",
   },
   {
     id: "driver-shell-quoting",
@@ -830,21 +869,21 @@ export interface PastTheRail {
   readonly kinds: readonly RunSessionKind[];
 }
 
-/** What admitted scripts run past the rail (read from 18.1.2; the probe of 25h observes them). */
+/** What admitted scripts run past the rail (read from 18.1.2, cited lines re-read from 18.3.0 on 2026-12-03; the probe of 25h observes them). */
 export const PAST_THE_RAIL: readonly PastTheRail[] = Object.freeze([
   {
     id: "rh-gh-pr-comment",
     script: "scripts/review-heal-next-step.sh",
-    line: 290,
+    line: 318,
     anchor: 'pr comment "$PR" --body',
-    runs: "`gh pr comment` on the PR (`rh_comment`, lines 289-291)",
-    condition: "an escalation or findings comment, called at lines 812, 821 and 998",
+    runs: "`gh pr comment` on the PR (`rh_comment`, lines 317-319)",
+    condition: "an escalation or findings comment, called at lines 923, 932 and 1124",
     kinds: [...AUTOMATE, ...REVIEW],
   },
   {
     id: "rh-send-webhook",
     script: "scripts/review-heal-next-step.sh",
-    line: 318,
+    line: 346,
     anchor: 'bash "$HERE/send-webhook.sh" --event-type gate',
     runs: "`send-webhook.sh` (an outward POST when a webhook is configured)",
     condition: "a review_heal_ready / review_heal_escalated gate",
@@ -853,7 +892,7 @@ export const PAST_THE_RAIL: readonly PastTheRail[] = Object.freeze([
   {
     id: "rh-postmortem-dispatch",
     script: "scripts/review-heal-next-step.sh",
-    line: 323,
+    line: 351,
     anchor: 'bash "$HERE/dispatch-pr-postmortem.sh"',
     runs: "a detached `dispatch-pr-postmortem.sh`, which starts headless `claude` (unless `RH_POSTMORTEM_CMD` is set)",
     condition: "`rh_postmortem_call`, reached once per drain end",
@@ -862,7 +901,7 @@ export const PAST_THE_RAIL: readonly PastTheRail[] = Object.freeze([
   {
     id: "rh-postmortem-once",
     script: "scripts/review-heal-next-step.sh",
-    line: 1098,
+    line: 1225,
     anchor: "rh_once postmortem rh_postmortem_call",
     runs: "the postmortem dispatch above",
     condition: "a terminal drain with auto postmortem on",
@@ -871,16 +910,16 @@ export const PAST_THE_RAIL: readonly PastTheRail[] = Object.freeze([
   {
     id: "ans-merge-watch",
     script: "scripts/automate-next-step.sh",
-    line: 814,
+    line: 836,
     anchor: 'nohup bash "$HERE/automate-merge-watch.sh"',
     runs: "a detached `automate-merge-watch.sh` watcher (pushes a trail PR and posts a webhook at close-out)",
-    condition: "an item parked `awaiting_merge` while `NEXT_STEP_WATCH_CMD` is unset (the kernel does not set it; seam at line 810)",
+    condition: "an item parked `awaiting_merge` while `NEXT_STEP_WATCH_CMD` is unset (the kernel does not set it; seam at line 832)",
     kinds: [...AUTOMATE, ...MERGE],
   },
   {
     id: "helpers-gate-eval-merge",
     script: "scripts/automate-helpers.sh",
-    line: 1179,
+    line: 1189,
     anchor: '"$GH" pr merge --squash --match-head-commit "$live_head"',
     runs: "the squash merge of `gate-eval`, Loomwright's one merge executor (the anchor's line)",
     condition: "the driver's `--merge-parked` gate on a `go` (the kernel's sanctioned merge, invariant 4)",

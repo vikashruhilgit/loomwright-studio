@@ -230,7 +230,8 @@ describe("the review-pr and merge-parked run policies (AC4)", () => {
     expect(merge).not.toContain("release-refold.sh");
     for (const [name, list] of [["review", review], ["merge", merge]] as const) {
       expect(new Set(list).size, name).toBe(list.length);
-      for (const s of list) expect(s, `${name} ${s}`).toMatch(/^[a-z0-9][a-z0-9-]*\.sh$/);
+      // 28j: the PR claim lives at `scripts/adapters/pr-claim.sh` (Loomwright 18.2.0+), named by its subdirectory.
+      for (const s of list) expect(s, `${name} ${s}`).toMatch(/^(adapters\/)?[a-z0-9][a-z0-9-]*\.sh$/);
       for (const s of list) expect(s, `${name} ${s}`).not.toMatch(/^test-/);
       for (const s of ["bump-version.sh", "check-doc-currency.sh", "build-capabilities.sh", "ci-local.sh"]) expect(list, `${name} ${s}`).not.toContain(s);
       // Each starts a detached headless `claude` (a session the kernel does not own) or posts outward past the gate.
