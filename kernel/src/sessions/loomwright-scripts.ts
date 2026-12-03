@@ -186,7 +186,10 @@ export const LOOMWRIGHT_ALLOWED_SUBCOMMANDS: Readonly<Record<string, readonly st
   // worktree to the run root (one file in its `.git/worktrees/<name>/`); the other three only read.
   "run-root.sh": Object.freeze(["mark", "resolve", "repo-main", "repo-run-roots"]),
   // 28j (Loomwright 18.2.0's structural guard, #1056): the one command that clears a latched session, which puts the
-  // protected files' arm-time bytes back; the hook itself runs as Loomwright's own PostToolUse hook.
+  // protected files' arm-time bytes back; the hook itself runs as Loomwright's own PostToolUse hook. Read off the
+  // 18.3.0 script, not seen live: the hook's block reason hands the session `bash <dir>/guard-backstop.sh restore …`
+  // (`bs_restore_cmd`, lines 875-877; `bs_word` keeps it prefix-matchable, lines 693-695), and while latched the
+  // guard admits only that command. No instruction file names it, so the fixture holds no entry for it.
   "guard-backstop.sh": Object.freeze(["restore"]),
 });
 
