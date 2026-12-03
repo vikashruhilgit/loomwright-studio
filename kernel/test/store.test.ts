@@ -34,6 +34,7 @@ import { playbookJobs } from "../src/store/migrations/023_playbook_jobs.js";
 import { savedWorkspaces } from "../src/store/migrations/024_saved_workspaces.js";
 import { playbookTargetRepo } from "../src/store/migrations/025_playbook_target_repo.js";
 import { authProviderRejection } from "../src/store/migrations/026_auth_provider_rejection.js";
+import { LOOMWRIGHT_REPORT_REASON_MAX, loomwrightCockpit, readLoomwrightActionMode } from "../src/store/migrations/027_loomwright_cockpit.js";
 import { BudgetAdmission } from "../src/budget/index.js";
 import { availableProviderIds } from "../src/auth/index.js";
 
@@ -262,7 +263,7 @@ describe("migrations", () => {
     expect(store.appliedMigrations().map((m) => [m.version, m.name])).toEqual([[1, "initial"]]);
   });
 
-  it("the default list adds auth_providers (migration 2), sessions.loomwright_path (migration 3), sessions.leader_started_at (migration 4), sessions.kill_incomplete_at (migration 5), the budget/cap_state details (migration 6), event_queue and the work_steps details (migration 7), the events explicit-id guard (migration 8), the cap keys on the provider id (migration 9), session_groups (migration 10), the phase 2 tables triggers, notifications, approvals and loomwright_contract_seen (migration 11), brain_messages (migration 12), the playbooks tables playbooks, playbook_versions, playbook_runs with sessions.playbook / playbook_version, approvals.playbook and event_queue.priority (migration 13) and the agents table with brain_messages.from_agent / depth / reply_to / workspace (migration 14) and sessions.cwd (migration 15) and session_output (migration 16) and the phase 6 tables connectors and draft_outputs with playbooks.mode / mode_set_by and playbook_runs.item_ref / item_revision (migration 17) and connectors.permissions_source / permissions_declared_at (migration 18) and connectors.method / app_slug / installation_id (migration 19) and the phase 8 tables repo_policies, pr_tracks and mcp_connections (migration 20) and playbooks.merge_requirement / merge_requirement_set_by (migration 21) and the thread tables (migration 22) and playbooks.jobs_json (migration 23) and saved_workspaces (migration 24) and playbooks.target_repo (migration 25)", () => {
+  it("the default list adds auth_providers (migration 2), sessions.loomwright_path (migration 3), sessions.leader_started_at (migration 4), sessions.kill_incomplete_at (migration 5), the budget/cap_state details (migration 6), event_queue and the work_steps details (migration 7), the events explicit-id guard (migration 8), the cap keys on the provider id (migration 9), session_groups (migration 10), the phase 2 tables triggers, notifications, approvals and loomwright_contract_seen (migration 11), brain_messages (migration 12), the playbooks tables playbooks, playbook_versions, playbook_runs with sessions.playbook / playbook_version, approvals.playbook and event_queue.priority (migration 13) and the agents table with brain_messages.from_agent / depth / reply_to / workspace (migration 14) and sessions.cwd (migration 15) and session_output (migration 16) and the phase 6 tables connectors and draft_outputs with playbooks.mode / mode_set_by and playbook_runs.item_ref / item_revision (migration 17) and connectors.permissions_source / permissions_declared_at (migration 18) and connectors.method / app_slug / installation_id (migration 19) and the phase 8 tables repo_policies, pr_tracks and mcp_connections (migration 20) and playbooks.merge_requirement / merge_requirement_set_by (migration 21) and the thread tables (migration 22) and playbooks.jobs_json (migration 23) and saved_workspaces (migration 24) and playbooks.target_repo (migration 25) and auth_providers.rejected_at / rejected_fingerprint (migration 26) and the three loomwright cockpit tables (migration 27)", () => {
     const store = open();
     expect(tableNames(store)).toEqual(
       [
@@ -288,6 +289,9 @@ describe("migrations", () => {
         "brain_threads",
         "brain_message_threads",
         "saved_workspaces",
+        "loomwright_report_results",
+        "loomwright_action_modes",
+        "loomwright_action_runs",
       ].sort(),
     );
     for (const later of ["hooks_installed"]) {
@@ -320,6 +324,7 @@ describe("migrations", () => {
       [24, "saved_workspaces"],
       [25, "playbook_target_repo"],
       [26, "auth_provider_rejection"],
+      [27, "loomwright_cockpit"],
     ]);
     expect(columns(store, "auth_providers")).toEqual(["id", "account", "token_created_at", "updated_at", "rejected_at", "rejected_fingerprint"]);
     expect(columns(store, "session_groups")).toEqual([
@@ -652,7 +657,7 @@ describe("events (append-only audit log)", () => {
     v7.close();
 
     const store = open();
-    expect(store.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
+    expect(store.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]);
     expect(store.prepare(ROWS).raw().all()).toEqual(before);
   });
 });
@@ -700,7 +705,7 @@ describe("migration 9: cap keys on the provider id", () => {
     const before = inspect(tmp, (db) => db.prepare(EVENTS).raw().all());
 
     const store = open();
-    expect(store.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
+    expect(store.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]);
     expect(store.prepare(CAP_ROWS).all()).toEqual([
       { account: "subscription-token", rate_limit_type: "five_hour", status: "rejected", resets_at: RESET, reset_source: "event", notified_resets_at: RESET, warned_resets_at: null },
       { account: "subscription-token", rate_limit_type: "seven_day", status: "allowed", resets_at: null, reset_source: "event", notified_resets_at: null, warned_resets_at: null },
@@ -879,7 +884,7 @@ describe("migration 9: cap keys on the provider id", () => {
     cap(first, "subscription-token", "five_hour", "rejected", "2026-10-02T16:20:00.000Z");
     first.close();
     const store = open();
-    expect(store.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
+    expect(store.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]);
     expect(store.prepare("SELECT account, status FROM cap_state").all()).toEqual([{ account: "subscription-token", status: "rejected" }]);
   });
 });
@@ -1002,7 +1007,7 @@ describe("migration 11: the phase 2 tables", () => {
       });
     const before = snap();
     const reopened = open();
-    expect(reopened.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
+    expect(reopened.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]);
     reopened.close();
     expect(snap()).toEqual(before);
 
@@ -1010,7 +1015,7 @@ describe("migration 11: the phase 2 tables", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 11");
     db.close();
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
+    expect(rerun.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]);
     rerun.close();
     expect(snap()).toEqual(before);
   });
@@ -1024,7 +1029,7 @@ describe("migration 12: brain_messages", () => {
     v11.close();
 
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([26, "auth_provider_rejection"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([27, "loomwright_cockpit"]);
     expect(store.prepare("SELECT count(*) FROM event_queue").pluck().get()).toBe(1);
     expect(store.prepare("SELECT count(*) FROM notifications").pluck().get()).toBe(1);
     expect(columns(store, "brain_messages")).toEqual([
@@ -1259,7 +1264,7 @@ describe("migration 13: playbooks", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 13");
     db.close();
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([26, "auth_provider_rejection"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([27, "loomwright_cockpit"]);
     rerun.close();
     expect(snap()).toEqual(before);
   });
@@ -1455,7 +1460,7 @@ describe("migration 14: agents", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 14");
     db.close();
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([26, "auth_provider_rejection"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([27, "loomwright_cockpit"]);
     rerun.close();
     expect(snap()).toEqual(before);
   });
@@ -1671,7 +1676,7 @@ describe("migration 21: playbook_merge_requirement", () => {
     v20.close();
 
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([26, "auth_provider_rejection"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([27, "loomwright_cockpit"]);
     // Migration 23 (playbook_jobs) adds jobs_json after them.
     expect(columns(store, "playbooks")).toEqual([...before, ...NEW, "jobs_json", "target_repo"]);
     expect(store.prepare("SELECT slug, mode, mode_set_by, merge_requirement, merge_requirement_set_by FROM playbooks").all()).toEqual([
@@ -1704,7 +1709,7 @@ describe("migration 21: playbook_merge_requirement", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 21");
     db.close();
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([26, "auth_provider_rejection"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([27, "loomwright_cockpit"]);
     expect(columns(rerun, "playbooks").filter((c) => NEW.includes(c))).toEqual(NEW);
     rerun.close();
     expect(snap()).toEqual(before);
@@ -1715,10 +1720,11 @@ describe("migration 23: playbook_jobs", () => {
   const V22 = migrations.slice(0, 22);
 
   it("is version 23, named playbook_jobs, directly below 24 (saved_workspaces) and 25 (playbook_target_repo, the last migration)", () => {
-    expect(migrations.at(-4)).toBe(playbookJobs);
-    expect(migrations.at(-3)).toBe(savedWorkspaces);
-    expect(migrations.at(-2)).toBe(playbookTargetRepo);
-    expect(migrations.at(-1)).toBe(authProviderRejection);
+    expect(migrations.at(-5)).toBe(playbookJobs);
+    expect(migrations.at(-4)).toBe(savedWorkspaces);
+    expect(migrations.at(-3)).toBe(playbookTargetRepo);
+    expect(migrations.at(-2)).toBe(authProviderRejection);
+    expect(migrations.at(-1)).toBe(loomwrightCockpit);
     expect([playbookJobs.version, playbookJobs.name]).toEqual([23, "playbook_jobs"]);
   });
 
@@ -1730,7 +1736,7 @@ describe("migration 23: playbook_jobs", () => {
     v22.close();
 
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([26, "auth_provider_rejection"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([27, "loomwright_cockpit"]);
     expect(columns(store, "playbooks")).toEqual([...before, "jobs_json", "target_repo"]);
     expect(columns(store, "playbooks")).not.toContain("jobs_set_by");
     expect(store.prepare("SELECT slug, merge_requirement, merge_requirement_set_by, jobs_json FROM playbooks").all()).toEqual([
@@ -1760,8 +1766,136 @@ describe("migration 23: playbook_jobs", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 23");
     db.close();
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([26, "auth_provider_rejection"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([27, "loomwright_cockpit"]);
     expect(columns(rerun, "playbooks").filter((c) => c === "jobs_json")).toEqual(["jobs_json"]);
+    rerun.close();
+    expect(snap()).toEqual(before);
+  });
+});
+
+describe("migration 27: loomwright_cockpit", () => {
+  const V26 = migrations.slice(0, 26);
+  const COCKPIT_TABLES = ["loomwright_action_modes", "loomwright_action_runs", "loomwright_report_results"];
+  const T0 = "2026-12-03T10:00:00.000Z";
+  /** The SQLite error code of running `fn`, or null when it ran. */
+  const failure = (fn: () => unknown): string | null => {
+    try {
+      fn();
+      return null;
+    } catch (err) {
+      return (err as { code?: string }).code ?? String(err);
+    }
+  };
+
+  it("is version 27, named loomwright_cockpit, the last migration, directly above 26 (auth_provider_rejection)", () => {
+    expect([loomwrightCockpit.version, loomwrightCockpit.name]).toEqual([27, "loomwright_cockpit"]);
+    expect(migrations.at(-1)).toBe(loomwrightCockpit);
+    expect(migrations.at(-2)).toBe(authProviderRejection);
+    expect(migrations.map((m) => m.version)).toEqual(Array.from({ length: 27 }, (_, i) => i + 1));
+  });
+
+  it("creates the three cockpit tables with exactly their columns and keys, no SQL trigger, and leaves events alone", () => {
+    const store = open();
+    expect(tableNames(store).filter((t) => t.startsWith("loomwright_") && t !== "loomwright_contract_seen")).toEqual(COCKPIT_TABLES);
+    expect(columns(store, "loomwright_report_results")).toEqual(["workspace_id", "report", "source", "plugin_version", "started_at", "finished_at", "status", "reason", "result_path"]);
+    expect(columns(store, "loomwright_action_modes")).toEqual(["workspace_id", "action", "mode", "set_at", "set_by"]);
+    expect(columns(store, "loomwright_action_runs")).toEqual([
+      "id",
+      "workspace_id",
+      "action",
+      "args",
+      "started_by",
+      "mode_at_start",
+      "approval_id",
+      "session_id",
+      "status",
+      "outcome",
+      "started_at",
+      "finished_at",
+    ]);
+    const pk = (table: string): string[] =>
+      store
+        .prepare<[string], string>("SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk")
+        .pluck()
+        .all(table);
+    expect(pk("loomwright_report_results")).toEqual(["workspace_id", "report"]);
+    expect(pk("loomwright_action_modes")).toEqual(["workspace_id", "action"]);
+    expect(pk("loomwright_action_runs")).toEqual(["id"]);
+    for (const table of COCKPIT_TABLES) {
+      expect(store.prepare("SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ?").pluck().get(table), table).toBe(0);
+      const sql = store.prepare<[string], string>("SELECT sql FROM sqlite_master WHERE name = ?").pluck().get(table) ?? "";
+      expect(sql, table).not.toMatch(/REFERENCES|events/i);
+    }
+    expect(store.prepare("SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND tbl_name <> 'events'").pluck().get()).toBe(0);
+  });
+
+  it("closes the status, mode, set_by, started_by and source values in SQL and refuses an unclipped reason", () => {
+    const store = open();
+    const report = store.prepare("INSERT INTO loomwright_report_results (workspace_id, report, source, plugin_version, started_at, status, reason) VALUES (1, ?, ?, '18.3.0', ?, ?, ?)");
+    for (const status of ["ok", "failed", "timeout", "unreadable"]) expect(failure(() => report.run(`r-${status}`, "pinned", T0, status, null)), status).toBeNull();
+    expect(failure(() => report.run("r-contract", "contract", T0, "ok", "x".repeat(LOOMWRIGHT_REPORT_REASON_MAX)))).toBeNull();
+    expect(failure(() => report.run("r-bad-status", "pinned", T0, "running", null))).toBe("SQLITE_CONSTRAINT_CHECK");
+    expect(failure(() => report.run("r-bad-source", "merged", T0, "ok", null))).toBe("SQLITE_CONSTRAINT_CHECK");
+    expect(failure(() => report.run("r-long", "pinned", T0, "failed", "x".repeat(LOOMWRIGHT_REPORT_REASON_MAX + 1)))).toBe("SQLITE_CONSTRAINT_CHECK");
+    expect(failure(() => report.run("r-ok", "pinned", T0, "ok", null))).toBe("SQLITE_CONSTRAINT_PRIMARYKEY");
+
+    const mode = store.prepare("INSERT INTO loomwright_action_modes (workspace_id, action, mode, set_at, set_by) VALUES (1, ?, ?, ?, ?)");
+    for (const m of ["manual", "ask", "auto"]) expect(failure(() => mode.run(`a-${m}`, m, T0, "owner")), m).toBeNull();
+    expect(failure(() => mode.run("a-bad", "always", T0, "owner"))).toBe("SQLITE_CONSTRAINT_CHECK");
+    expect(failure(() => mode.run("a-wright", "auto", T0, "wright"))).toBe("SQLITE_CONSTRAINT_CHECK");
+    expect(failure(() => mode.run("a-manual", "ask", T0, "owner"))).toBe("SQLITE_CONSTRAINT_PRIMARYKEY");
+
+    const run = store.prepare("INSERT INTO loomwright_action_runs (workspace_id, action, args, started_by, mode_at_start, status, started_at) VALUES (1, 'janitor-act', '[]', ?, ?, 'queued', ?)");
+    for (const by of ["owner", "wright", "signal"]) expect(failure(() => run.run(by, "ask", T0)), by).toBeNull();
+    expect(failure(() => run.run("kernel", "ask", T0))).toBe("SQLITE_CONSTRAINT_CHECK");
+    expect(failure(() => run.run("owner", "sometimes", T0))).toBe("SQLITE_CONSTRAINT_CHECK");
+    expect(store.prepare("SELECT id FROM loomwright_action_runs ORDER BY id").pluck().all()).toEqual([1, 2, 3]);
+  });
+
+  it("an action with no stored mode reads as manual; a stored mode reads as stored, for that workspace only", () => {
+    const store = open();
+    expect(readLoomwrightActionMode(store, 1, "janitor-act")).toBe("manual");
+    store.prepare("INSERT INTO loomwright_action_modes (workspace_id, action, mode, set_at, set_by) VALUES (1, 'janitor-act', 'auto', ?, 'owner')").run(T0);
+    expect(readLoomwrightActionMode(store, 1, "janitor-act")).toBe("auto");
+    expect(readLoomwrightActionMode(store, 2, "janitor-act")).toBe("manual");
+    expect(readLoomwrightActionMode(store, 1, "automate")).toBe("manual");
+  });
+
+  it("upgrades a v26 store: the three tables are added, every other table and row stays, and the integrity check passes", () => {
+    const v26 = open({ migrations: V26 });
+    v26.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES ('/w/a', 'o/r', ?, ?)").run(T0, T0);
+    for (const table of COCKPIT_TABLES) expect(tableNames(v26)).not.toContain(table);
+    const beforeTables = tableNames(v26);
+    v26.close();
+
+    const store = open();
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([27, "loomwright_cockpit"]);
+    expect(tableNames(store)).toEqual([...beforeTables, ...COCKPIT_TABLES].sort());
+    expect(store.prepare("SELECT path, repo FROM saved_workspaces").all()).toEqual([{ path: "/w/a", repo: "o/r" }]);
+    for (const table of COCKPIT_TABLES) expect(store.prepare(`SELECT count(*) FROM ${table}`).pluck().get(), table).toBe(0);
+    store.close();
+    inspect(tmp, (db) => expect(() => checkAfterMigrating(db, tmp, migrations)).not.toThrow());
+  });
+
+  it("is safe to re-run: with its record deleted, migration 27 runs again as a no-op and every row and object stays", () => {
+    const first = open();
+    first.prepare("INSERT INTO loomwright_action_modes (workspace_id, action, mode, set_at, set_by) VALUES (1, 'janitor-act', 'ask', ?, 'owner')").run(T0);
+    first.prepare("INSERT INTO loomwright_report_results (workspace_id, report, source, plugin_version, started_at, status) VALUES (1, 'janitor', 'pinned', '18.3.0', ?, 'ok')").run(T0);
+    first.prepare("INSERT INTO loomwright_action_runs (workspace_id, action, started_by, mode_at_start, status, started_at) VALUES (1, 'janitor-act', 'owner', 'ask', 'queued', ?)").run(T0);
+    first.close();
+    const snap = (): unknown =>
+      inspect(tmp, (db) => {
+        const tables = tableNames(db).filter((t) => t !== "schema_migrations");
+        return { rows: rows(db, tables), objects: schema(db).objects };
+      });
+    const before = snap();
+
+    const db = new Database(join(tmp, DB_FILENAME));
+    db.exec("DELETE FROM schema_migrations WHERE version = 27");
+    db.close();
+    const rerun = open();
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([27, "loomwright_cockpit"]);
+    expect(readLoomwrightActionMode(rerun, 1, "janitor-act")).toBe("ask");
     rerun.close();
     expect(snap()).toEqual(before);
   });
@@ -1905,7 +2039,7 @@ describe("Store: integrity check at open", () => {
       open().close();
       tamper("DELETE FROM schema_migrations WHERE version = 1; DROP TRIGGER events_no_update;");
       expect(refusal(StoreIntegrityError).problems).toEqual([
-        "schema_migrations records versions 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, not a contiguous run from 1",
+        "schema_migrations records versions 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, not a contiguous run from 1",
         "trigger events_no_update is missing",
       ]);
     });
@@ -1914,7 +2048,7 @@ describe("Store: integrity check at open", () => {
       open().close();
       tamper("DELETE FROM schema_migrations WHERE version = 3");
       expect(refusal(StoreIntegrityError).problems).toEqual([
-        "schema_migrations records versions 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, not a contiguous run from 1",
+        "schema_migrations records versions 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, not a contiguous run from 1",
       ]);
     });
 
@@ -1943,7 +2077,7 @@ describe("Store: integrity check at open", () => {
       open().close();
       tamper("DELETE FROM schema_migrations WHERE version >= 8; DROP TRIGGER events_no_explicit_id;");
       const store = open();
-      expect(store.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
+      expect(store.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]);
       expect(() => store.prepare("INSERT INTO events (id, kind) VALUES (5, 'x')").run()).toThrow(/append-only/);
     });
   });
@@ -1954,7 +2088,7 @@ describe("Store: integrity check at open", () => {
     const err = refusal(StoreSchemaTooNewError);
     expect(err.code).toBe("STORE_SCHEMA_TOO_NEW");
     expect(err.unknownVersions).toEqual([99]);
-    expect(err.knownVersion).toBe(26);
+    expect(err.knownVersion).toBe(27);
     expect(err.message).toContain("99");
     inspect(tmp, (db) =>
       expect(db.prepare("SELECT version FROM schema_migrations ORDER BY version").pluck().all()).toEqual([

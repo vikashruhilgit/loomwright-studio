@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// The shell: the sidebar's eleven entries (Chat, Team, Approvals, Sessions,
-// Integrations, then phase 7's Tasks, Playbooks, Schedules & triggers, Memory, Budget &
-// audit and Settings, plus the Crew group), routing to each screen, the
+// The shell: the sidebar's twelve entries (Chat, Team, Approvals, Sessions,
+// Integrations, then phase 7's Tasks, lc-1's Loomwright, Playbooks, Schedules & triggers,
+// Memory, Budget & audit and Settings, plus the Crew group), routing to each screen, the
 // "kernel unreachable" band and the "kernel not installed" state with the
 // setup commands, each sidebar entry registered as a palette command, and the shell's own "Keyboard map" command.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -32,7 +32,7 @@ afterEach(() => {
 });
 
 describe("the shell", () => {
-  it("shows the sidebar's eleven entries: eleven buttons in nav order, Budget & audit with no key, and the Crew group", async () => {
+  it("shows the sidebar's twelve entries: twelve buttons in nav order, Loomwright and Budget & audit with no key, and the Crew group", async () => {
     await renderApp({ state: "connected", port: 1 });
     const sidebar = within(screen.getByTestId("sidebar"));
     expect(sidebar.getAllByRole("button").map((b) => b.textContent)).toEqual([
@@ -42,6 +42,7 @@ describe("the shell", () => {
       "Sessions⌘4",
       "Integrations⌘5",
       "Tasks⌘6",
+      "Loomwright",
       "Playbooks⌘7",
       "Schedules & triggers⌘8",
       "Memory⌘9",
@@ -54,7 +55,7 @@ describe("the shell", () => {
   it("routes each entry to its screen, Chat first", async () => {
     await renderApp({ state: "connected", port: 1 });
     expect(screen.getByTestId("screen-chat")).toBeTruthy();
-    for (const id of ["team", "approvals", "sessions", "integrations", "tasks", "playbooks", "schedules", "memory", "budget", "settings", "chat"]) {
+    for (const id of ["team", "approvals", "sessions", "integrations", "tasks", "loomwright", "playbooks", "schedules", "memory", "budget", "settings", "chat"]) {
       const entry = SCREENS.find((s) => s.id === id);
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${entry?.nav?.label}`) }));
@@ -100,6 +101,7 @@ describe("the shell", () => {
       ["screens.sessions", "Screens", "⌘4"],
       ["screens.integrations", "Screens", "⌘5"],
       ["screens.tasks", "Screens", "⌘6"],
+      ["screens.loomwright", "Screens", undefined],
       ["screens.playbooks", "Screens", "⌘7"],
       ["screens.schedules", "Screens", "⌘8"],
       ["screens.memory", "Screens", "⌘9"],

@@ -1,0 +1,99 @@
+import type Database from "better-sqlite3";
+import type { Store } from "../store.js";
+import type { Migration } from "./types.js";
+
+/** The longest `loomwright_report_results.reason` the table takes: the writer clips a reason to it, and a longer one is refused. */
+export const LOOMWRIGHT_REPORT_REASON_MAX = 300;
+
+/** A cockpit action's mode, closed in SQL (`loomwright_action_modes.mode`, `loomwright_action_runs.mode_at_start`). */
+export type LoomwrightActionMode = "manual" | "ask" | "auto";
+
+/** What an action with no `loomwright_action_modes` row runs as: nothing runs until the owner chooses otherwise. */
+export const ABSENT_LOOMWRIGHT_ACTION_MODE: LoomwrightActionMode = "manual";
+
+const TABLES = `
+CREATE TABLE IF NOT EXISTS loomwright_report_results (
+  workspace_id   INTEGER NOT NULL,
+  report         TEXT NOT NULL,
+  source         TEXT NOT NULL CHECK (source IN ('contract', 'pinned')),
+  plugin_version TEXT NOT NULL,
+  started_at     TEXT NOT NULL,
+  finished_at    TEXT,
+  status         TEXT NOT NULL CHECK (status IN ('ok', 'failed', 'timeout', 'unreadable')),
+  reason         TEXT CHECK (reason IS NULL OR length(reason) <= ${LOOMWRIGHT_REPORT_REASON_MAX}),
+  result_path    TEXT,
+  PRIMARY KEY (workspace_id, report)
+);
+
+CREATE TABLE IF NOT EXISTS loomwright_action_modes (
+  workspace_id INTEGER NOT NULL,
+  action       TEXT NOT NULL,
+  mode         TEXT NOT NULL CHECK (mode IN ('manual', 'ask', 'auto')),
+  set_at       TEXT NOT NULL,
+  set_by       TEXT NOT NULL CHECK (set_by = 'owner'),
+  PRIMARY KEY (workspace_id, action)
+);
+
+CREATE TABLE IF NOT EXISTS loomwright_action_runs (
+  id            INTEGER PRIMARY KEY,
+  workspace_id  INTEGER NOT NULL,
+  action        TEXT NOT NULL,
+  args          TEXT,
+  started_by    TEXT NOT NULL CHECK (started_by IN ('owner', 'wright', 'signal')),
+  mode_at_start TEXT NOT NULL CHECK (mode_at_start IN ('manual', 'ask', 'auto')),
+  approval_id   INTEGER,
+  session_id    INTEGER,
+  status        TEXT NOT NULL,
+  outcome       TEXT,
+  started_at    TEXT NOT NULL,
+  finished_at   TEXT
+);
+`;
+
+/**
+ * The Loomwright cockpit's store (lc-1): the tables the cockpit engine (lc-2)
+ * fills and the cockpit screen (lc-3) reads. `workspace_id` is a saved
+ * workspace's id (`saved_workspaces.id`, migration 24), kept without a
+ * foreign key so removing a workspace never fails on its cockpit rows.
+ *
+ * - `loomwright_report_results`: one row per workspace and report (the
+ *   primary key), the latest run of that read-only report: its `source`
+ *   (`contract` or `pinned`, where the report's declaration came from), the
+ *   `plugin_version` it ran under, `started_at` / `finished_at` (ISO-8601
+ *   from the kernel clock; `finished_at` null while it runs), `status` (`ok`,
+ *   `failed`, `timeout` or `unreadable`), `reason` (one line, clipped to
+ *   `LOOMWRIGHT_REPORT_REASON_MAX` characters; null when `ok`) and
+ *   `result_path`, the last good result file (kept, not cleared, when a later
+ *   run fails, so the last good result is shown as stale, never as nothing).
+ * - `loomwright_action_modes`: the owner's mode per workspace and action
+ *   (`manual`, `ask` or `auto`), `set_at` and `set_by` (only `owner`: no
+ *   session, charter or Wright draft sets a mode). An action with no row
+ *   reads as `manual` (`ABSENT_LOOMWRIGHT_ACTION_MODE`,
+ *   `readLoomwrightActionMode`).
+ * - `loomwright_action_runs`: one row per started action: its `args` (JSON
+ *   text), who started it (`owner`, `wright` or `signal`), the mode it started
+ *   in, the `approval_id` of an Ask card and the `session_id` of a command run
+ *   (each null when none), `status` and the one-line `outcome` (closed in
+ *   code by lc-2, not in SQL), and its times.
+ *
+ * Mechanism only (invariant 1): every mode is the owner's; the kernel ships
+ * none. Does not touch `events` or its triggers. Creates no SQL trigger: the
+ * integrity check refuses any trigger the kernel does not list. Safe to
+ * re-run: `CREATE TABLE IF NOT EXISTS`.
+ */
+export const loomwrightCockpit: Migration = {
+  version: 27,
+  name: "loomwright_cockpit",
+  up: (db: Database.Database) => {
+    db.exec(TABLES);
+  },
+};
+
+/** The mode `action` runs in for `workspaceId`: the owner's stored mode, or `manual` when there is no row. */
+export function readLoomwrightActionMode(store: Pick<Store, "prepare">, workspaceId: number, action: string): LoomwrightActionMode {
+  const mode = store
+    .prepare<[number, string], LoomwrightActionMode>("SELECT mode FROM loomwright_action_modes WHERE workspace_id = ? AND action = ?")
+    .pluck()
+    .get(workspaceId, action);
+  return mode ?? ABSENT_LOOMWRIGHT_ACTION_MODE;
+}

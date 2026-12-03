@@ -1280,14 +1280,15 @@ describe("migration 26: auth_provider_rejection", () => {
       v25.close();
 
       const upgraded = new Store({ dataDir: dir });
-      expect(upgraded.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([26, "auth_provider_rejection"]);
+      expect(upgraded.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([27, "loomwright_cockpit"]);
       expect(readProviderMetadata(upgraded, "subscription-token")?.token_created_at).toBe("2026-09-29T11:38:24.000Z");
       const provider = createSubscriptionTokenProvider({ keychain: stubKeychain({ [SUBSCRIPTION_KEYCHAIN_SERVICE]: WHOLE_TOKEN }), store: upgraded, now: () => new Date("2026-11-19T00:00:00Z") });
       expect(provider.health()).toEqual({ status: "ok" });
       upgraded.close();
 
       const db = new Database(join(dir, DB_FILENAME));
-      db.exec("DELETE FROM schema_migrations WHERE version = 26");
+      // 27 (loomwright_cockpit) sits above 26: deleting 26 alone would leave a gap, so both re-run.
+      db.exec("DELETE FROM schema_migrations WHERE version >= 26");
       db.close();
       const rerun = new Store({ dataDir: dir });
       expect(rerun.prepare("SELECT name FROM pragma_table_info('auth_providers')").pluck().all()).toEqual(["id", "account", "token_created_at", "updated_at", "rejected_at", "rejected_fingerprint"]);
