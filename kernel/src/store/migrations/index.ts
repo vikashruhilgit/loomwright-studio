@@ -24,6 +24,7 @@ import { playbookJobs } from "./023_playbook_jobs.js";
 import { savedWorkspaces } from "./024_saved_workspaces.js";
 import { playbookTargetRepo } from "./025_playbook_target_repo.js";
 import { authProviderRejection } from "./026_auth_provider_rejection.js";
+import { loomwrightCockpit } from "./027_loomwright_cockpit.js";
 import type { Migration } from "./types.js";
 
 export type { Migration } from "./types.js";
@@ -56,4 +57,5 @@ export const migrations: readonly Migration[] = [
   savedWorkspaces,
   playbookTargetRepo,
   authProviderRejection,
+  loomwrightCockpit,
 ];

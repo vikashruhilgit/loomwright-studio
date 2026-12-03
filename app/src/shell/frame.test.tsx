@@ -106,7 +106,7 @@ describe("the sidebar's entries", () => {
   it("every entry has a decorative glyph, and its accessible name is its label alone (no shortcut, no glyph)", async () => {
     const nav = await renderSidebar();
     const entries = SCREENS.filter((s) => s.nav !== undefined);
-    expect(entries).toHaveLength(11);
+    expect(entries).toHaveLength(12);
     const buttons = within(nav).getAllByRole("button");
     expect(buttons).toHaveLength(entries.length);
     entries.forEach((s, index) => {
@@ -127,6 +127,7 @@ describe("the sidebar's entries", () => {
       "Sessions",
       "Integrations",
       "Tasks",
+      "Loomwright",
       "Playbooks",
       "Schedules & triggers",
       "Memory",
