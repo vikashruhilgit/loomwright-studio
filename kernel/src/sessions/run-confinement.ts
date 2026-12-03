@@ -549,14 +549,23 @@ function normalised(path: string): string {
 }
 
 /**
- * The one Loomwright install root the session's admitted scripts share (23f): each path is
- * `<install>/scripts/<name>` (absolute, `<name>` one segment), and every path must give the same `<install>`;
- * otherwise (none, a path of another shape, two roots) `undefined`, and no word is exempt. Pure.
+ * The shapes an admitted script path takes under its install (23f, 28k): `<install>/scripts/<name>` or, since
+ * Loomwright 18.2.0's PR claim (28j admits `adapters/pr-claim.sh`), `<install>/scripts/adapters/<name>`, `<name>`
+ * one segment. Any other nesting is not a shape a run policy admits, so it gives no root.
+ */
+const INSTALL_SCRIPT_PATH = /^(\/.+)\/scripts\/(?:adapters\/)?[^/]+$/;
+
+/**
+ * The one Loomwright install root the session's admitted scripts share (23f): each path is one of
+ * `INSTALL_SCRIPT_PATH`'s shapes (absolute), and every path must give the same `<install>`; otherwise (none, a
+ * path of another shape, two roots) `undefined`, and no word is exempt. Every run policy's real script list must
+ * give a root (`run-confinement.test.ts` pins it, 28k): one script of a new shape would otherwise silently drop the
+ * exemption for the whole session. Pure.
  */
 export function loomwrightInstallRoot(admittedScriptPaths: readonly string[] | undefined): string | undefined {
   let root: string | undefined;
   for (const path of admittedScriptPaths ?? []) {
-    const m = /^(\/.+)\/scripts\/[^/]+$/.exec(path);
+    const m = INSTALL_SCRIPT_PATH.exec(path);
     if (m === null) return undefined;
     const own = normalised(m[1] as string);
     if (own === "/") return undefined;
