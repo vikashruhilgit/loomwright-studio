@@ -1,7 +1,8 @@
 // The console feature's foundation (phase 5 item 01): one `console`
-// contribution built from seven sub-file parts (`events`, `output`, `control`,
+// contribution built from eight sub-file parts (`events`, `output`, `control`,
 // `pause`, `threads`, filled by items 02-06, `workspaces`, phase 8 item
-// 18c, and `away`, D51; all seven are filled now), registered
+// 18c, `away`, D51, and `loomwright`, lc-1's cockpit route stubs; all eight
+// are filled now), registered
 // eighth in `SHIPPED_CONTRIBUTIONS`, after `agents`; the part merge
 // (subcommands included) and its refusal; the closed `session_output` kind
 // set; and the session output observer the kernel wires
@@ -9,11 +10,14 @@
 // `console-output.test.ts`). A temp data dir, an in-memory Keychain, the fake
 // spawner/query and stub auth: never the real SDK, a model or the Keychain.
 import { mkdtempSync, rmSync } from "node:fs";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentsContribution } from "../src/agents/index.js";
+import { startApiServer } from "../src/api/server.js";
+import type { ApiServer } from "../src/api/server.js";
 import type { AuthProvider, KeychainReader, KeychainWriter } from "../src/auth/index.js";
 import {
   CONSOLE_PARTS,
@@ -27,6 +31,7 @@ import type { ConsolePart } from "../src/console/index.js";
 import { AWAY_DUE_WORK, awayPart } from "../src/console/away.js";
 import { controlPart } from "../src/console/control.js";
 import { eventsPart } from "../src/console/events.js";
+import { LOOMWRIGHT_COCKPIT_ROUTES, loomwrightPart } from "../src/console/loomwright.js";
 import { SESSION_OUTPUT_KINDS, outputPart, recordSessionOutput } from "../src/console/output.js";
 import { pausePart } from "../src/console/pause.js";
 import { threadsPart } from "../src/console/threads.js";
@@ -37,7 +42,7 @@ import { startKernel } from "../src/kernel.js";
 import type { Kernel } from "../src/kernel.js";
 import type { EventHandler } from "../src/loop/types.js";
 import { Store } from "../src/store/index.js";
-import { fakeSessions, makePluginDir, startParams, stubProvider } from "./session-fakes.js";
+import { fakeSessions, makePluginDir, startParams, stubProvider, unexpectedAbandon } from "./session-fakes.js";
 
 // Every call the kernel makes to the console's output observer, recorded on
 // the way through to the real function.
@@ -81,10 +86,10 @@ describe("the console contribution", () => {
     expect(consoleContribution.name).toBe("console");
   });
 
-  it("is its name, the events, output, control, pause, threads, workspaces and away parts' routes, the output, pause and away parts' subcommands and the away part's one due work: no tools or handlers", () => {
+  it("is its name, the events, output, control, pause, threads, workspaces, away and loomwright parts' routes, the output, pause and away parts' subcommands and the away part's one due work: no tools or handlers", () => {
     expect(Object.keys(consoleContribution)).toEqual(["name", "routes", "subcommands", "dueWork"]);
     expect(Object.isFrozen(consoleContribution)).toBe(true);
-    expect(consoleContribution.routes).toEqual([...eventsPart.routes, ...outputPart.routes, ...controlPart.routes, ...pausePart.routes, ...threadsPart.routes, ...workspacesPart.routes, ...awayPart.routes]);
+    expect(consoleContribution.routes).toEqual([...eventsPart.routes, ...outputPart.routes, ...controlPart.routes, ...pausePart.routes, ...threadsPart.routes, ...workspacesPart.routes, ...awayPart.routes, ...loomwrightPart.routes]);
     expect(consoleContribution.subcommands).toEqual([...(outputPart.subcommands ?? []), ...(pausePart.subcommands ?? []), ...(awayPart.subcommands ?? [])]);
     expect(consoleContribution.dueWork).toEqual([AWAY_DUE_WORK]);
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
@@ -109,13 +114,20 @@ describe("the console contribution", () => {
       "PUT /away",
       "POST /away/off",
       "POST /away/keep",
+      "GET /loomwright/overview",
+      "GET /loomwright/workspaces/:id",
+      "POST /loomwright/workspaces/:id/refresh",
+      "GET /loomwright/workspaces/:id/modes",
+      "PUT /loomwright/workspaces/:id/modes",
+      "POST /loomwright/workspaces/:id/actions/:action/start",
+      "GET /loomwright/action-runs/:id",
     ]);
     expect(merged.subcommands.filter((s) => consoleContribution.subcommands?.includes(s)).map((s) => s.name)).toEqual(["sessions", "pause", "unpause", "away"]);
     expect(merged.dueWork.filter((d) => d.owner === "console")).toEqual([{ owner: "console", run: AWAY_DUE_WORK }]);
   });
 
-  it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces, away; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes, away has its four routes, the away verb and one due work", () => {
-    expect(CONSOLE_PARTS).toEqual([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart]);
+  it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces, away, loomwright; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes, away has its four routes, the away verb and one due work, loomwright has the seven cockpit routes", () => {
+    expect(CONSOLE_PARTS).toEqual([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart]);
     expect(CONSOLE_PARTS[0]).toBe(eventsPart);
     expect(CONSOLE_PARTS[1]).toBe(outputPart);
     expect(CONSOLE_PARTS[2]).toBe(controlPart);
@@ -123,7 +135,8 @@ describe("the console contribution", () => {
     expect(CONSOLE_PARTS[4]).toBe(threadsPart);
     expect(CONSOLE_PARTS[5]).toBe(workspacesPart);
     expect(CONSOLE_PARTS[6]).toBe(awayPart);
-    expect(CONSOLE_PARTS.map((p) => p.name)).toEqual(["events", "output", "control", "pause", "threads", "workspaces", "away"]);
+    expect(CONSOLE_PARTS[7]).toBe(loomwrightPart);
+    expect(CONSOLE_PARTS.map((p) => p.name)).toEqual(["events", "output", "control", "pause", "threads", "workspaces", "away", "loomwright"]);
     // Item 02's part: the one `GET /events` route, nothing else.
     expect(eventsPart).toEqual({ name: "events", tools: [], routes: [{ method: "GET", path: "/events", handler: expect.any(Function) }], handlers: {} });
     // Item 03's part: its routes and the `sessions` verb, nothing else.
@@ -188,9 +201,15 @@ describe("the console contribution", () => {
     ]);
     expect(awayPart.subcommands?.map((s) => s.name)).toEqual(["away"]);
     expect(awayPart.dueWork).toEqual([AWAY_DUE_WORK]);
+    // lc-1's part: exactly the seven cockpit routes, and nothing else: no tools, handlers, subcommands or due work.
+    expect(Object.keys(loomwrightPart).sort()).toEqual(["handlers", "name", "routes", "tools"]);
+    expect(loomwrightPart.name).toBe("loomwright");
+    expect(loomwrightPart.tools).toEqual([]);
+    expect(loomwrightPart.handlers).toEqual({});
+    expect(loomwrightPart.routes.map((r) => ({ method: r.method, path: r.path }))).toEqual([...LOOMWRIGHT_COCKPIT_ROUTES]);
     expect(mergeConsoleParts(CONSOLE_PARTS)).toEqual({
       tools: [],
-      routes: [...eventsPart.routes, ...outputPart.routes, ...controlPart.routes, ...pausePart.routes, ...threadsPart.routes, ...workspacesPart.routes, ...awayPart.routes],
+      routes: [...eventsPart.routes, ...outputPart.routes, ...controlPart.routes, ...pausePart.routes, ...threadsPart.routes, ...workspacesPart.routes, ...awayPart.routes, ...loomwrightPart.routes],
       subcommands: [...(outputPart.subcommands ?? []), ...(pausePart.subcommands ?? []), ...(awayPart.subcommands ?? [])],
       handlers: {},
       dueWork: [AWAY_DUE_WORK],
@@ -238,6 +257,60 @@ describe("the console contribution", () => {
     }
     expect(err).toBeInstanceOf(ContributionConflictError);
     expect(err).toMatchObject({ part: "handler", conflictName: "message", owners: ["events", "threads"] });
+  });
+});
+
+describe("the loomwright part's cockpit route stubs (lc-1)", () => {
+  const TOKEN = "0123456789abcdef".repeat(4);
+  const servers: ApiServer[] = [];
+  afterEach(async () => {
+    for (const s of servers.splice(0)) await s.close();
+  });
+
+  /** `path` with each `:param` filled in, as the app would call it. */
+  const concrete = (path: string): string => path.replace(":id", "7").replace(":action", "janitor-act");
+
+  it("each of the seven routes answers 501 {error: not_built, message} with the bearer token, and 401 without it, writing nothing", async () => {
+    const store = new Store({ dataDir: join(tmp, "data") });
+    stores.push(store);
+    const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
+    expect(merged.routes.filter((r) => r.path.startsWith("/loomwright/")).map((r) => [r.owner, r.method, r.path, r.unauthenticated])).toEqual(
+      LOOMWRIGHT_COCKPIT_ROUTES.map((r) => ["console", r.method, r.path, undefined]),
+    );
+    const server = await startApiServer({
+      store,
+      sessions: { stopAll: async () => [], abandonSession: unexpectedAbandon },
+      loop: { start: () => undefined, stop: async () => undefined },
+      authProviders: [stubProvider()],
+      token: TOKEN,
+      port: 0,
+      routes: merged.routes,
+    });
+    servers.push(server);
+    const call = (method: string, path: string, auth: boolean): Promise<{ status: number; text: string }> =>
+      new Promise((resolve, reject) => {
+        const body = method === "GET" ? "" : "{}";
+        const headers: Record<string, string> = method === "GET" ? {} : { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(body)) };
+        if (auth) headers["Authorization"] = `Bearer ${TOKEN}`;
+        const req = request({ host: "127.0.0.1", port: server.port, method, path, headers }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (c: Buffer) => chunks.push(c));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }));
+        });
+        req.on("error", reject);
+        req.end(body);
+      });
+    const eventsBefore = store.prepare("SELECT count(*) FROM events").pluck().get();
+    for (const { method, path } of LOOMWRIGHT_COCKPIT_ROUTES) {
+      expect((await call(method, concrete(path), false)).status, `${method} ${path} without the token`).toBe(401);
+      const answer = await call(method, concrete(path), true);
+      expect(answer.status, `${method} ${path}`).toBe(501);
+      expect(JSON.parse(answer.text), `${method} ${path}`).toEqual({ error: "not_built", message: `${method} ${path} is not built yet` });
+    }
+    for (const table of ["loomwright_report_results", "loomwright_action_modes", "loomwright_action_runs"]) {
+      expect(store.prepare(`SELECT count(*) FROM ${table}`).pluck().get(), table).toBe(0);
+    }
+    expect(store.prepare("SELECT count(*) FROM events").pluck().get()).toBe(eventsBefore);
   });
 });
 

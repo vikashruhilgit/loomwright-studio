@@ -2,18 +2,20 @@
 // contribution built from one part per sub-file, so each phase 5 item edits
 // only the sub-file it owns: item 02 `events.ts`, item 03 `output.ts`, item
 // 04 `control.ts`, item 05 `pause.ts`, item 06 `threads.ts`, phase 8
-// item 18c `workspaces.ts` and D51's `away.ts`. Every part is empty until its
-// item fills it in. Today all seven parts are filled: events (the `GET /events` route), output
+// item 18c `workspaces.ts`, D51's `away.ts` and lc-1's `loomwright.ts`. Every
+// part is empty until its item fills it in. Today all eight parts are filled: events (the `GET /events` route), output
 // (the `GET /sessions` and `GET /sessions/:id/output` routes and the
 // `studio sessions` subcommand), control (the `POST /sessions/:id/stop` and
 // `POST /sessions/:id/kill` routes), pause (the `POST /pause` and
 // `POST /unpause` routes and the `studio pause` and `studio unpause`
 // subcommands), threads (the `GET /threads/:agent` route and phase 8 item
 // 17's four thread routes), workspaces (the owner's saved workspaces:
-// `GET /workspaces`, `POST /workspaces` and `POST /workspaces/:id/remove`)
-// and away (the owner's away setting, D51: `GET /away`, `PUT /away`,
+// `GET /workspaces`, `POST /workspaces` and `POST /workspaces/:id/remove`),
+// away (the owner's away setting, D51: `GET /away`, `PUT /away`,
 // `POST /away/off` and `POST /away/keep`, the `studio away` subcommand and
-// its one due work, which asks and then engages the pause),
+// its one due work, which asks and then engages the pause) and loomwright
+// (the Loomwright cockpit's seven `/loomwright/…` routes, each answering
+// `501 not_built` until lc-2 builds it),
 // so the contribution is its name, those routes, those subcommands and that
 // due work: no tools or handlers (the app's live feed
 // socket is
@@ -32,6 +34,7 @@ import type { EventHandler, EventKind } from "../loop/types.js";
 import { awayPart } from "./away.js";
 import { controlPart } from "./control.js";
 import { eventsPart } from "./events.js";
+import { loomwrightPart } from "./loomwright.js";
 import { outputPart } from "./output.js";
 import { pausePart } from "./pause.js";
 import { threadsPart } from "./threads.js";
@@ -42,7 +45,7 @@ import { workspacesPart } from "./workspaces.js";
 export const CONSOLE_NAME = "console";
 
 /** Every part, in merge order: tools, routes, subcommands and due work keep this order. */
-export const CONSOLE_PARTS: readonly ConsolePart[] = Object.freeze([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart]);
+export const CONSOLE_PARTS: readonly ConsolePart[] = Object.freeze([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart]);
 
 /** The parts joined: tools, routes, subcommands and due work in part order, and the handlers. */
 export interface MergedConsoleParts {
@@ -112,6 +115,7 @@ export { awayPart, markOwnerSeen } from "./away.js";
 export type { AwayAsk, AwayResponse, AwaySetting, AwayState } from "./away.js";
 export { controlPart } from "./control.js";
 export { eventsPart } from "./events.js";
+export { LOOMWRIGHT_COCKPIT_ROUTES, loomwrightPart } from "./loomwright.js";
 export {
   MAX_SESSION_OUTPUT_BYTES,
   MAX_SESSION_OUTPUT_ROWS,

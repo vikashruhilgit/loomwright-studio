@@ -7,5 +7,10 @@ Modelled on the real Loomwright 17.2.0 `capabilities.json` (`contract_schema_ver
 | `capabilities.json` | Valid. Host switch `LOOMWRIGHT_HOST_MODE` / `LOOMWRIGHT_HOST_STATE_DIR`. |
 | `capabilities-renamed-host-switch.json` | Valid. Host switch renamed to `TEST_HOST_FLAG` / `TEST_HOST_STATE`; version `17.2.0-renamed-test`. |
 | `capabilities-no-host-switch.json` | Valid, but no `host_switch`; hypothetical version `17.1.0-test` (every real contract so far, 17.0.2 and 17.2.0, has one). |
+| `capabilities-cockpit-full.json` | Valid 18.3.0 declaring every optional cockpit field ([contract v2](../../../../docs/architecture/loomwright-contract-v2.md)): command `effect`/`exclusive`/`interactive`, `reports`, `actions`, `setup`, `signals`. Resolves from the contract alone. |
+| `capabilities-cockpit-partial.json` | Valid 18.3.0 declaring only `reports`: its reports come from the contract, every other section from the pinned 18.3.0 table. |
+| `capabilities-cockpit-bad.json` | Valid 18.3.0 with wrong-typed cockpit entries and fields, and scripts that are absolute, contain `..` or escape through a symlink (`scripts/escape.sh`, which the test creates). Each is dropped with a warning; none throws. |
+
+The cockpit fixtures are hand-written: no real Loomwright contract declares cockpit fields yet (18.3.0 has only `name` and `description` per command).
 
 A 17.0.0-style install (no `capabilities.json` at all) is `writeLoomwrightInstall(dir, null)` in `helpers.ts`, which also writes fake installs and a fake `installed_plugins.json` under a temp dir. No test reads the real `~/.claude/plugins/installed_plugins.json`.

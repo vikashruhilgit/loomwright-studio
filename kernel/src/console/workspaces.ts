@@ -27,9 +27,11 @@
 //       is `protectedFolderRefusal`), not_checkout (missing, or not a git
 //       checkout) or unreadable (a read failed)
 //   POST /workspaces/:id/remove
-//       200 {removed: id}: deletes that row only; 404 not_found for an id
-//       that is not a positive integer or names no row. It never reads or
-//       writes any crew member's settings file (`config/agents/*.json`).
+//       200 {removed: id}: deletes that row and, in the same transaction,
+//       its Loomwright cockpit rows (migration 27: the id is reused after a
+//       delete, so a later folder must not inherit them); 404 not_found for
+//       an id that is not a positive integer or names no row. It never reads
+//       or writes any crew member's settings file (`config/agents/*.json`).
 //
 // Owner-only: the three routes are console routes behind the API's bearer
 // token, which no session holds; `studio.db` is a protected data file a
@@ -41,13 +43,15 @@
 // Mechanism only (invariant 1): which folders are listed is the owner's. The
 // `studio` CLI loads this part through the feature registry, so its value
 // imports are CLI-safe leaf modules (`../automate/checkout.js`,
-// `../protected-paths.js`): never the Agent SDK, the session manager or
-// `kernel.ts` (`kernel/test/feature-seams.test.ts` pins the module graph).
+// `../protected-paths.js`, `../store/migrations/027_loomwright_cockpit.js`):
+// never the Agent SDK, the session manager or `kernel.ts`
+// (`kernel/test/feature-seams.test.ts` pins the module graph).
 import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
 import { readWorkspaceRepos } from "../automate/checkout.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { isProtectedPath, protectedFolderRefusal, resolvedPath } from "../protected-paths.js";
+import { deleteLoomwrightCockpitRows } from "../store/migrations/027_loomwright_cockpit.js";
 import type { Store } from "../store/store.js";
 import { emptyConsolePart } from "./types.js";
 import type { ConsolePart } from "./types.js";
@@ -177,9 +181,17 @@ export function saveWorkspace(store: Store, rawPath: unknown, at: Date, homeDir:
   return { ok: true, answer: { workspace: { ...row, state: "ready" }, note: repo === null ? noRemoteNote(path) : null } };
 }
 
-/** Delete saved workspace `id`; whether a row was there. Touches nothing else. */
+/**
+ * Delete saved workspace `id`; whether a row was there. In the same transaction it deletes that id's Loomwright
+ * cockpit rows (`deleteLoomwrightCockpitRows`, migration 27): `saved_workspaces.id` is reused after a delete, so a
+ * later, different folder must not inherit them. Touches nothing else.
+ */
 export function removeSavedWorkspace(store: Store, id: number): boolean {
-  return store.prepare<[number]>("DELETE FROM saved_workspaces WHERE id = ?").run(id).changes > 0;
+  return store.transaction(() => {
+    const removed = store.prepare<[number]>("DELETE FROM saved_workspaces WHERE id = ?").run(id).changes > 0;
+    if (removed) deleteLoomwrightCockpitRows(store, id);
+    return removed;
+  });
 }
 
 const POSITIVE_INT = /^[1-9][0-9]{0,15}$/;

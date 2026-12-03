@@ -14,6 +14,8 @@
 //      and phase 8 items add are not checked here; each item's own test pins its
 //      route against the contract. Phase 7's twelve and phase 8's seventeen are listed
 //      below and never counted as existing (phase 8's are served by items 03, 06, 08, 17, 18, 23 and 27; pinned in "phase 8's served routes").
+//      lc-1's seven Loomwright cockpit routes count as existing: the console's loomwright part serves each
+//      (answering `501 not_built` until lc-2 builds it; pinned in "lc-1's seven routes").
 //   3. The contract's `SessionOutputKind` union carries exactly the values of
 //      `SESSION_OUTPUT_KINDS` (`kernel/src/console/output.ts`).
 //   4. The shared playbook policy editor's `POLICY_FIELDS` and `READ_ONLY_POLICY_FIELDS`
@@ -33,6 +35,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { EVENT_FEED_PATH } from "../src/api/feed.js";
 import { PR_OWNER_KINDS, PR_TRACK_STATES } from "../src/automate/tracker.js";
+import { loomwrightPart } from "../src/console/loomwright.js";
 import { SESSION_OUTPUT_KINDS } from "../src/console/output.js";
 import { PHASE1_RESERVED, PHASE1_ROUTES, SHIPPED_CONTRIBUTIONS, mergeContributions } from "../src/features/index.js";
 import { MERGE_APPROVAL_ACTION } from "../src/integrations/github/repo-policy.js";
@@ -101,7 +104,9 @@ function sessionOutputKindUnion(text: string): string[] {
  * thread routes (summarize, summary, start-fresh, rename) and item 18's three
  * saved-workspaces routes (list or look up, add, remove), all GET or POST; `d51` routes are
  * the away setting's four (read, set (a `PUT`), off, Keep running), served by the console's away part; the `d52`
- * route is the owner's skill file delete (the app's one `DELETE`), served by the gui feature's memory part.
+ * route is the owner's skill file delete (the app's one `DELETE`), served by the gui feature's memory part;
+ * the seven `lc-1` routes are the Loomwright cockpit's (overview, workspace, refresh, modes read and set (a
+ * `PUT`), action start, action run), served by the console's loomwright part as `501 not_built` stubs.
  */
 const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "GET", path: "/status", origin: "phase-1" },
@@ -189,6 +194,13 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "PUT", path: "/away", origin: "d51" },
   { method: "POST", path: "/away/off", origin: "d51" },
   { method: "POST", path: "/away/keep", origin: "d51" },
+  { method: "GET", path: "/loomwright/overview", origin: "lc-1" },
+  { method: "GET", path: "/loomwright/workspaces/:id", origin: "lc-1" },
+  { method: "POST", path: "/loomwright/workspaces/:id/refresh", origin: "lc-1" },
+  { method: "GET", path: "/loomwright/workspaces/:id/modes", origin: "lc-1" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/modes", origin: "lc-1" },
+  { method: "POST", path: "/loomwright/workspaces/:id/actions/:action/start", origin: "lc-1" },
+  { method: "GET", path: "/loomwright/action-runs/:id", origin: "lc-1" },
 ];
 
 /** A route the contract says the kernel already serves: any origin but a phase 5 item's (`item-NN`), a phase 6 item's (`p6-item-NN`), a phase 7 item's (`p7-item-NN`) or a phase 8 item's (`p8-item-NN`). */
@@ -215,8 +227,8 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     const served = new Set([...PHASE1_ROUTES.map(key), ...merged.routes.map(key)]);
     const existing = routes.filter(isExisting);
-    // 39 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes and D52's skill file delete.
-    expect(existing).toHaveLength(39);
+    // 46 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes, D52's skill file delete and lc-1's seven Loomwright cockpit routes.
+    expect(existing).toHaveLength(46);
     expect(existing.filter((r) => r.origin === "d51").map(key)).toEqual(["GET /away", "PUT /away", "POST /away/off", "POST /away/keep"]);
     expect(existing.filter((r) => r.origin === "d52").map(key)).toEqual(["DELETE /memory/file"]);
     const unserved = existing.filter((r) => !served.has(key(r))).map(key);
@@ -294,6 +306,23 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     expect(servedBy("p8-item-18")).toEqual(["GET /workspaces", "POST /workspaces", "POST /workspaces/:id/remove"]);
     expect(servedBy("p8-item-23")).toEqual(["GET /automate/paused-runs", "POST /automate/paused-runs/:run_id/resume", "GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard"]);
     expect(servedBy("p8-item-27")).toEqual(["POST /automate/paused-runs/:run_id/retire"]);
+  });
+
+  it("lc-1's seven routes are the Loomwright cockpit's, each served by the console's loomwright part, and its one PUT is the mode write", () => {
+    const lc1 = routes.filter((r) => r.origin === "lc-1").map(key);
+    expect(lc1).toEqual([
+      "GET /loomwright/overview",
+      "GET /loomwright/workspaces/:id",
+      "POST /loomwright/workspaces/:id/refresh",
+      "GET /loomwright/workspaces/:id/modes",
+      "PUT /loomwright/workspaces/:id/modes",
+      "POST /loomwright/workspaces/:id/actions/:action/start",
+      "GET /loomwright/action-runs/:id",
+    ]);
+    const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
+    const servedByLoomwright = new Set(loomwrightPart.routes.map(key));
+    expect(lc1.filter((k) => servedByLoomwright.has(k))).toEqual(lc1);
+    expect(merged.routes.filter((r) => r.owner === "console" && servedByLoomwright.has(key(r))).map(key)).toEqual(lc1);
   });
 
   it("the feed route is the path the API server upgrades", () => {

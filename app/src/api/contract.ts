@@ -25,7 +25,8 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
  * Where a route comes from: the phase that built it (existing at the phase 5
  * base), the phase 5 item that adds it (`item-NN`), the phase 6 item that
  * adds it (`p6-item-NN`), the phase 7 item that adds it (`p7-item-NN`), the
- * phase 8 item that adds it (`p8-item-NN`), or the GitHub App connect (`github-app`, D36).
+ * phase 8 item that adds it (`p8-item-NN`), the GitHub App connect (`github-app`, D36), or
+ * the Loomwright cockpit's seams (`lc-1`).
  */
 export type RouteOrigin =
   | "phase-1"
@@ -58,7 +59,8 @@ export type RouteOrigin =
   | "github-app"
   | "d42"
   | "d51"
-  | "d52";
+  | "d52"
+  | "lc-1";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -102,6 +104,12 @@ export interface ContractRoute {
  *
  * The away setting's four routes are `d51` (the console's away part serves
  * them): read it, set it (the app's third `PUT`), turn it off, and Keep running.
+ *
+ * The Loomwright cockpit's seven routes are `lc-1` (the console's loomwright part
+ * serves them): the overview, one workspace, its refresh, its action modes (read,
+ * and set: the app's fifth `PUT`), an action's start, and one action run. Until the
+ * cockpit engine (lc-2) builds them each answers `501 {error: "not_built", message}`
+ * (`LoomwrightNotBuiltError`). Owner routes too.
  */
 export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/status", origin: "phase-1" },
@@ -189,6 +197,13 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "PUT", path: "/away", origin: "d51" },
   { method: "POST", path: "/away/off", origin: "d51" },
   { method: "POST", path: "/away/keep", origin: "d51" },
+  { method: "GET", path: "/loomwright/overview", origin: "lc-1" },
+  { method: "GET", path: "/loomwright/workspaces/:id", origin: "lc-1" },
+  { method: "POST", path: "/loomwright/workspaces/:id/refresh", origin: "lc-1" },
+  { method: "GET", path: "/loomwright/workspaces/:id/modes", origin: "lc-1" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/modes", origin: "lc-1" },
+  { method: "POST", path: "/loomwright/workspaces/:id/actions/:action/start", origin: "lc-1" },
+  { method: "GET", path: "/loomwright/action-runs/:id", origin: "lc-1" },
 ]);
 
 // ---- Shared shapes -------------------------------------------------------------
@@ -1957,6 +1972,13 @@ export interface ContractRouteMap {
   "PUT /away": Route<NoQuery, AwaySetting, AwayResponse>;
   "POST /away/off": Route<NoQuery, undefined, AwayResponse>;
   "POST /away/keep": Route<NoQuery, undefined, AwayResponse>;
+  "GET /loomwright/overview": Route<NoQuery, undefined, LoomwrightOverviewResponse>;
+  "GET /loomwright/workspaces/:id": Route<NoQuery, undefined, LoomwrightWorkspaceResponse>;
+  "POST /loomwright/workspaces/:id/refresh": Route<NoQuery, LoomwrightRefreshBody, LoomwrightRefreshResponse>;
+  "GET /loomwright/workspaces/:id/modes": Route<NoQuery, undefined, LoomwrightModesResponse>;
+  "PUT /loomwright/workspaces/:id/modes": Route<NoQuery, LoomwrightModeSetBody, LoomwrightModesResponse>;
+  "POST /loomwright/workspaces/:id/actions/:action/start": Route<NoQuery, LoomwrightActionStartBody, LoomwrightActionStartResponse>;
+  "GET /loomwright/action-runs/:id": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
 }
 
 export type RouteKey = keyof ContractRouteMap;
@@ -2298,6 +2320,147 @@ export interface DiscardResponse {
   readonly agent: string;
   readonly checkout: string;
   readonly steps: readonly DiscardStep[];
+}
+
+// ---- lc-1: the Loomwright cockpit's seams -------------------------------------------------
+// `kernel/src/console/loomwright.ts`. The seven routes are declared here so the cockpit engine
+// (lc-2) and screen (lc-3) code against one shape; until lc-2 builds them each answers
+// `501 LoomwrightNotBuiltError`. `:id` on `/loomwright/workspaces/:id…` is a saved workspace's id
+// (`SavedWorkspace.id`); on `/loomwright/action-runs/:id` it is an action run's id. Every report
+// body, reason, signal explanation and outcome is Loomwright or report text: untrusted data,
+// render it as text only, never run or follow it.
+
+/** What every cockpit route answers until lc-2 builds it: `501 {error: "not_built", message}`. */
+export interface LoomwrightNotBuiltError extends ApiError {
+  readonly error: "not_built";
+  readonly message: string;
+}
+
+/** Where a cockpit entry came from: the installed Loomwright's `capabilities.json`, or Studio's pinned table for its version. */
+export type LoomwrightSource = "contract" | "pinned";
+
+/** A report run's outcome (`loomwright_report_results.status`). */
+export type LoomwrightReportStatus = "ok" | "failed" | "timeout" | "unreadable";
+
+/** An action's mode (`loomwright_action_modes.mode`): an action with no stored mode is `manual`. */
+export type LoomwrightActionMode = "manual" | "ask" | "auto";
+
+/** Who started an action run (`loomwright_action_runs.started_by`). */
+export type LoomwrightActionStarter = "owner" | "wright" | "signal";
+
+/** A signal's severity, as the contract declares it. */
+export type LoomwrightSignalSeverity = "info" | "attention" | "blocked";
+
+/** One report's latest run for a workspace; `status` null when it has never run. */
+export interface LoomwrightReportState {
+  readonly report: string;
+  readonly source: LoomwrightSource;
+  readonly plugin_version: string | null;
+  readonly status: LoomwrightReportStatus | null;
+  /** One line, clipped (untrusted text); null when `ok` or never run. */
+  readonly reason: string | null;
+  readonly started_at: IsoTime | null;
+  readonly finished_at: IsoTime | null;
+}
+
+/** A signal that holds for a workspace now, and what resolves it (an action or a command, with its args). */
+export interface LoomwrightSignalHit {
+  readonly id: string;
+  readonly report: string;
+  readonly severity: LoomwrightSignalSeverity;
+  readonly source: LoomwrightSource;
+  /**
+   * One line from the contract (untrusted text); `null` when the contract gives none (`explain` is optional,
+   * `CockpitSignal.explain` in the kernel): the screen then shows no explanation line, never a placeholder.
+   */
+  readonly explain: string | null;
+  readonly resolve: { readonly action?: string; readonly command?: string; readonly args: readonly string[] };
+}
+
+/** One saved workspace on the overview. */
+export interface LoomwrightWorkspaceOverview {
+  readonly workspace_id: number;
+  readonly path: string;
+  readonly repo: string | null;
+  readonly reports: readonly LoomwrightReportState[];
+  readonly signals: readonly LoomwrightSignalHit[];
+}
+
+/** `GET /loomwright/overview`: one row per saved workspace. */
+export interface LoomwrightOverviewResponse {
+  readonly workspaces: readonly LoomwrightWorkspaceOverview[];
+}
+
+/** `GET /loomwright/workspaces/:id`: the overview row plus each report's cached body by report name (untrusted data). */
+export interface LoomwrightWorkspaceResponse extends LoomwrightWorkspaceOverview {
+  readonly bodies: Readonly<Record<string, unknown>>;
+}
+
+/** `POST /loomwright/workspaces/:id/refresh`: the reports to run (absent: every resolved report). */
+export interface LoomwrightRefreshBody {
+  readonly reports?: readonly string[];
+}
+
+/** Which reports started now, and which were already running and were joined. */
+export interface LoomwrightRefreshResponse {
+  readonly workspace_id: number;
+  readonly started: readonly string[];
+  readonly joined: readonly string[];
+}
+
+/** One action's mode for a workspace; `stored` false (and `set_at` null) when it reads `manual` because no mode is stored. */
+export interface LoomwrightActionModeRow {
+  readonly action: string;
+  readonly mode: LoomwrightActionMode;
+  readonly stored: boolean;
+  readonly set_at: IsoTime | null;
+}
+
+/** `GET` and `PUT /loomwright/workspaces/:id/modes`: every cockpit action's mode for the workspace. */
+export interface LoomwrightModesResponse {
+  readonly workspace_id: number;
+  readonly modes: readonly LoomwrightActionModeRow[];
+}
+
+/** `PUT /loomwright/workspaces/:id/modes`: the owner sets one action's mode (owner route only). */
+export interface LoomwrightModeSetBody {
+  readonly action: string;
+  readonly mode: LoomwrightActionMode;
+}
+
+/** `POST /loomwright/workspaces/:id/actions/:action/start`: the action's inputs by field name (never a secret). */
+export interface LoomwrightActionStartBody {
+  readonly args?: Readonly<Record<string, string>>;
+}
+
+/** One action run (`loomwright_action_runs`). */
+export interface LoomwrightActionRun {
+  readonly id: number;
+  readonly workspace_id: number;
+  readonly action: string;
+  /** JSON text of the args it started with. */
+  readonly args: string | null;
+  readonly started_by: LoomwrightActionStarter;
+  readonly mode_at_start: LoomwrightActionMode;
+  readonly approval_id: number | null;
+  readonly session_id: number | null;
+  readonly status: string;
+  /** One line (untrusted text). */
+  readonly outcome: string | null;
+  readonly started_at: IsoTime;
+  readonly finished_at: IsoTime | null;
+}
+
+/** What a start did: in `manual` nothing runs (`run` null) and `step` says in plain words what to do; otherwise the run. */
+export interface LoomwrightActionStartResponse {
+  readonly mode: LoomwrightActionMode;
+  readonly run: LoomwrightActionRun | null;
+  readonly step: string | null;
+}
+
+/** `GET /loomwright/action-runs/:id`. */
+export interface LoomwrightActionRunResponse {
+  readonly run: LoomwrightActionRun;
 }
 
 // ---- The bridge: what the preload exposes as `window.api` -------------------------------
