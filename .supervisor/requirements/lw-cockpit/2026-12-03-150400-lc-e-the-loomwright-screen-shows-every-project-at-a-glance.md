@@ -55,4 +55,5 @@ app/src/screens/loomwright/loomwright.css
 app/src/screens/loomwright/LoomwrightScreen.test.tsx
 docs/evidence/lc-e-loomwright-screen.md
 
-## Status: open
+
+## Status: done_with_escalation — ABANDONED (merged by the owner into lc-3 of the lw-cockpit set)

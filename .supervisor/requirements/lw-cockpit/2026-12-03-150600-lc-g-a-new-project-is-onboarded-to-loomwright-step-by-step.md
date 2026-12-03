@@ -57,4 +57,5 @@ app/src/screens/settings/WorkspacesSection.test.tsx
 docs/architecture/loomwright-cockpit-readiness.md
 docs/evidence/lc-g-onboarding.md
 
-## Status: open
+
+## Status: done_with_escalation — ABANDONED (merged by the owner into lc-2 and lc-3 of the lw-cockpit set)

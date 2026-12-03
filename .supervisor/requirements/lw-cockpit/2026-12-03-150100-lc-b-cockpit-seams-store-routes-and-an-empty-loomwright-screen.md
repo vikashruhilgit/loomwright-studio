@@ -67,4 +67,5 @@ app/src/screens/loomwright/links.ts
 app/src/screens/loomwright/loomwright.css
 app/src/screens/loomwright/commands.ts
 
-## Status: open
+
+## Status: done_with_escalation — ABANDONED (merged by the owner into lc-1 of the lw-cockpit set)

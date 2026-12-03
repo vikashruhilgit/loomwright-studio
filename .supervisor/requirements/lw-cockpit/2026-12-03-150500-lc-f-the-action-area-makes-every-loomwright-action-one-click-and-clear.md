@@ -53,4 +53,5 @@ app/src/screens/loomwright/commands.ts
 app/src/screens/loomwright/loomwright.css
 docs/evidence/lc-f-action-area.md
 
-## Status: open
+
+## Status: done_with_escalation — ABANDONED (merged by the owner into lc-3 of the lw-cockpit set)

@@ -63,4 +63,5 @@ kernel/src/loomwright/cockpit-contract.ts
 kernel/test/loomwright-adapter.test.ts
 kernel/test/fixtures/loomwright
 
-## Status: open
+
+## Status: done_with_escalation — ABANDONED (merged by the owner into lc-1 of the lw-cockpit set)

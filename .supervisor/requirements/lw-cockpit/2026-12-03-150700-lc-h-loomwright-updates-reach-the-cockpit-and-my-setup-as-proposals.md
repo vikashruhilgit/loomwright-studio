@@ -47,4 +47,5 @@ kernel/test/loomwright-cockpit-updates.test.ts
 docs/architecture/loomwright.md
 docs/evidence/lc-h-cockpit-updates.md
 
-## Status: open
+
+## Status: done_with_escalation — ABANDONED (merged by the owner into lc-4 of the lw-cockpit set)
