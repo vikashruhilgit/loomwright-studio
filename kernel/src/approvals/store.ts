@@ -1,7 +1,10 @@
 // The `approvals` table's record (migration 11): one row per action waiting
 // for the owner, with the exact payload. Created by the kernel's PreToolUse
 // rail (a call in the fixed outward set, `source: "rail"`) or by an agent's
-// `kernel_approval_request` (`source: "tool"`); decided by the owner over the
+// `kernel_approval_request` (`source: "tool"`), or held by the kernel itself
+// with no requesting session (lc-2: a Loomwright cockpit action in Ask mode,
+// agent `wright`, `source: "tool"`, read back and started by
+// `../loomwright/actions.ts`, never applied here); decided by the owner over the
 // API (`by: "owner"`). Mechanism only (invariant 1): the payload is stored as
 // given and never interpreted (invariant 3). The value sets are closed here,
 // in code (migration 11 has no SQL CHECK).
@@ -292,7 +295,13 @@ export function canonicalJson(value: unknown): string {
 export interface ApprovalRequest {
   /** The requesting session's agent; `null` (or empty) is stored as `unknown`. */
   readonly agent: string | null;
-  readonly sessionId: number;
+  /**
+   * The requesting session, or `null` for a card the kernel itself holds with no session behind it (lc-2: a
+   * Loomwright cockpit action in Ask mode, `../loomwright/actions.ts`, which reads the decided card and starts the
+   * run itself). A null-session card records no playbook and links its events and notification to no session; the
+   * decision's message goes to the card's `agent` (`messageAgent`). A session's request is unchanged.
+   */
+  readonly sessionId: number | null;
   readonly action: string;
   readonly payload: unknown;
   readonly source: ApprovalSource;
@@ -366,9 +375,10 @@ function insertApproval(store: Store, request: ApprovalRequest, now: Date): { ro
   const agent = agentOf(request.agent);
   const at = now.toISOString();
   return store.transaction(() => {
-    const session = store
-      .prepare<[number], { playbook: number | null; playbook_version: number | null }>("SELECT playbook, playbook_version FROM sessions WHERE id = ?")
-      .get(sessionId);
+    const session =
+      sessionId === null
+        ? undefined
+        : store.prepare<[number], { playbook: number | null; playbook_version: number | null }>("SELECT playbook, playbook_version FROM sessions WHERE id = ?").get(sessionId);
     const playbook = session?.playbook ?? null;
     const id = Number(
       store
@@ -391,7 +401,7 @@ function insertApproval(store: Store, request: ApprovalRequest, now: Date): { ro
       {
         source: "kernel:approval",
         title: clip(`Approval ${id}: ${action}`, 199),
-        body: `${agent} (session ${sessionId}) asks to: ${action}\nThe exact payload: studio approvals. Decide: studio approve ${id} once, or studio deny ${id}.`,
+        body: `${agent} (${sessionId === null ? "held by the kernel, no session" : `session ${sessionId}`}) asks to: ${action}\nThe exact payload: studio approvals. Decide: studio approve ${id} once, or studio deny ${id}.`,
         sessionId,
       },
       now,
