@@ -9,9 +9,10 @@
 // that `isInsideResolved` (the kernel's one admission containment check, which follows symlinks) does not place
 // inside the install is dropped.
 //
-// `resolveCockpitContract` picks each section's source: a section the contract declares comes from the contract
-// alone (`source: "contract"`); otherwise from `PINNED_COCKPIT_CONTRACTS` for the install's exact version
-// (`source: "pinned"`); otherwise it is empty. Sections are never merged.
+// `resolveCockpitContract` picks each section's source: a section the contract declares (its key present, even with
+// a value of the wrong type, which reads as declared and empty) comes from the contract alone (`source: "contract"`);
+// otherwise from `PINNED_COCKPIT_CONTRACTS` for the install's exact version (`source: "pinned"`); otherwise it is
+// empty. Sections are never merged.
 //
 // Imports only `node:*` and `../protected-paths.js` (itself node-only), so `contract.ts`, which the `studio` CLI
 // loads, may import it.
@@ -112,8 +113,10 @@ export interface CockpitSignal {
 }
 
 /**
- * The contract's cockpit sections as parsed: `null` is a section the contract does not declare (its key absent, or
- * a value of the wrong type, which is dropped). `dropped` notes every entry or field dropped, in contract order.
+ * The contract's cockpit sections as parsed: `null` is a section the contract does not declare (its key absent). A
+ * section whose key is present with a value of the wrong type is declared and empty (`[]`, or `setup` with no report
+ * and no modules), with a `dropped` note, so the pinned table never fills it. `dropped` notes every entry or field
+ * dropped, in contract order.
  */
 export interface LoomwrightCockpitFields {
   readonly reports: readonly CockpitReport[] | null;
@@ -193,7 +196,8 @@ function scriptProblem(script: unknown, installPath: string): string | undefined
 }
 
 /**
- * The entries of section `field`, or `null` when it is absent or not an array (dropped). Each raw entry goes through
+ * The entries of section `field`: `null` when it is absent; `[]` (declared and empty, noted) when it is present but
+ * not an array, so a wrong-typed section never falls back to the pinned table. Each raw entry goes through
  * `parse` (which returns `undefined` for an entry it drops); a later entry repeating an earlier one's `key` is dropped.
  */
 function section<T>(raw: Raw, field: string, drop: DropNote, key: (t: T) => string, parse: (entry: Raw, where: string) => T | undefined): T[] | null {
@@ -201,7 +205,7 @@ function section<T>(raw: Raw, field: string, drop: DropNote, key: (t: T) => stri
   if (value === undefined) return null;
   if (!Array.isArray(value)) {
     drop(`${field}: must be an array`);
-    return null;
+    return [];
   }
   const out: T[] = [];
   const seen = new Set<string>();
@@ -281,8 +285,9 @@ function parseSetup(raw: Raw, drop: DropNote): CockpitSetup | null {
   const value = raw.setup;
   if (value === undefined) return null;
   if (!isObject(value)) {
+    // Declared (its key is present) but unreadable: empty, never the pinned row.
     drop("setup: must be an object");
-    return null;
+    return { report: null, modules: [] };
   }
   const report = new FieldReader(value, "setup", drop).string("report");
   const modules =

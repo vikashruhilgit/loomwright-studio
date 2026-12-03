@@ -224,17 +224,32 @@ describe("a declared section comes from the contract alone, never merged with th
     expect(cockpit.commands.slice(1).every((cmd) => cmd.effect === null && cmd.exclusive === null && cmd.source === "contract")).toBe(true);
   });
 
-  it("a section of the wrong type is dropped whole, so it reads as undeclared (the pinned row applies)", () => {
+  it("a section of the wrong type is dropped whole but still declared: it resolves empty from the contract, never from the pinned row", () => {
     const c = contract1830();
     c.reports = "scripts/automate-helpers.sh";
+    c.signals = {};
     c.setup = ["not", "an", "object"];
     const sink = quiet();
     const contract = readLoomwrightContract(install(c), sink);
-    expect(contract.cockpit?.dropped).toEqual(["reports: must be an array", "setup: must be an object"]);
-    expect(sink.lines).toHaveLength(2);
+    expect(contract.cockpit?.dropped).toEqual(["reports: must be an array", "setup: must be an object", "signals: must be an array"]);
+    expect(sink.lines).toHaveLength(3);
+    expect(contract.cockpit?.reports).toEqual([]);
+    expect(contract.cockpit?.signals).toEqual([]);
     const cockpit = resolveCockpitContract(contract);
-    expect(cockpit.reports.map((r) => r.source)).toEqual(Array(6).fill("pinned"));
-    expect(cockpit.setup).toBeNull();
+    expect(cockpit.reports).toEqual([]);
+    expect(cockpit.signals).toEqual([]);
+    expect(cockpit.setup).toEqual({ report: null, modules: [], source: "contract" });
+    // The section the contract leaves out still comes from the pinned row.
+    expect(cockpit.actions.map((a) => [a.name, a.source])).toEqual([["janitor-act", "pinned"]]);
+  });
+
+  it("a wrong-typed reports object with an 18.3.0 plugin_version yields zero reports and a dropped note, not the pinned six", () => {
+    const c = contract1830();
+    c.reports = {};
+    const sink = quiet();
+    const contract = readLoomwrightContract(install(c), sink);
+    expect(contract.cockpit?.dropped).toEqual(["reports: must be an array"]);
+    expect(resolveCockpitContract(contract).reports).toEqual([]);
   });
 });
 

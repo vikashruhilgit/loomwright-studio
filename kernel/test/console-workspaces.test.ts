@@ -26,7 +26,7 @@ import { migrations } from "../src/store/migrations/index.js";
 import { savedWorkspaces } from "../src/store/migrations/024_saved_workspaces.js";
 import { playbookTargetRepo } from "../src/store/migrations/025_playbook_target_repo.js";
 import { authProviderRejection } from "../src/store/migrations/026_auth_provider_rejection.js";
-import { loomwrightCockpit } from "../src/store/migrations/027_loomwright_cockpit.js";
+import { LOOMWRIGHT_COCKPIT_TABLES, loomwrightCockpit, readLoomwrightActionMode } from "../src/store/migrations/027_loomwright_cockpit.js";
 import { DB_FILENAME, Store } from "../src/store/store.js";
 import { stubProvider, unexpectedAbandon } from "./session-fakes.js";
 
@@ -247,6 +247,45 @@ describe("POST /workspaces/:id/remove (AC3)", () => {
     expect(sha256(settings)).toBe(before);
     // Gone: a second remove is 404.
     expect((await remove(String(row.id))).status).toBe(404);
+  });
+
+  it("deletes the workspace's Loomwright cockpit rows with it, so a different folder that reuses the id reads manual and inherits nothing", async () => {
+    const a = saved(await add(checkout(join(tmp, "a"), ["https://github.com/o/a.git"]))).workspace;
+    const other = saved(await add(checkout(join(tmp, "o"), ["https://github.com/o/o.git"]), T2)).workspace;
+    const seed = (id: number): void => {
+      store.prepare("INSERT INTO loomwright_action_modes (workspace_id, action, mode, set_at, set_by) VALUES (?, 'lane-remove', 'auto', ?, 'owner')").run(id, T1.toISOString());
+      store
+        .prepare("INSERT INTO loomwright_report_results (workspace_id, report, source, plugin_version, started_at, status) VALUES (?, 'janitor', 'pinned', '18.3.0', ?, 'ok')")
+        .run(id, T1.toISOString());
+      store
+        .prepare("INSERT INTO loomwright_action_runs (workspace_id, action, started_by, mode_at_start, status, started_at) VALUES (?, 'lane-remove', 'owner', 'auto', 'done', ?)")
+        .run(id, T1.toISOString());
+    };
+    seed(a.id);
+    seed(other.id);
+    const count = (table: string, id: number): number => store.prepare<[number], number>(`SELECT count(*) FROM ${table} WHERE workspace_id = ?`).pluck().get(id) as number;
+
+    // Remove the highest id so SQLite hands it out again.
+    const top = Math.max(a.id, other.id);
+    const keep = top === a.id ? other : a;
+    expect(readLoomwrightActionMode(store, top, "lane-remove")).toBe("auto");
+    expect((await remove(String(top))).status).toBe(200);
+    for (const table of LOOMWRIGHT_COCKPIT_TABLES) {
+      expect(count(table, top), table).toBe(0);
+      expect(count(table, keep.id), table).toBe(1);
+    }
+
+    const b = saved(await add(checkout(join(tmp, "b"), ["https://github.com/o/b.git"]), T2)).workspace;
+    expect(b.id).toBe(top);
+    expect(b.repo).toBe("o/b");
+    expect(readLoomwrightActionMode(store, b.id, "lane-remove")).toBe("manual");
+    expect(readLoomwrightActionMode(store, keep.id, "lane-remove")).toBe("auto");
+  });
+
+  it("removing a workspace with no cockpit rows still removes it", async () => {
+    const row = saved(await add(checkout(join(tmp, "r"), ["https://github.com/o/r.git"]))).workspace;
+    expect(await remove(String(row.id))).toEqual({ status: 200, body: { removed: row.id } });
+    expect(rowCount()).toBe(0);
   });
 
   it("answers 404 not_found for an id that is not a positive integer or names no row, and removes nothing", async () => {

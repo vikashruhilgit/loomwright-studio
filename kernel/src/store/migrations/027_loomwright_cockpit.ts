@@ -54,7 +54,13 @@ CREATE TABLE IF NOT EXISTS loomwright_action_runs (
  * The Loomwright cockpit's store (lc-1): the tables the cockpit engine (lc-2)
  * fills and the cockpit screen (lc-3) reads. `workspace_id` is a saved
  * workspace's id (`saved_workspaces.id`, migration 24), kept without a
- * foreign key so removing a workspace never fails on its cockpit rows.
+ * foreign key so removing a workspace never fails on its cockpit rows. That
+ * id is a plain `INTEGER PRIMARY KEY`, which SQLite reuses after a delete, so
+ * `removeSavedWorkspace` deletes the workspace's rows from all three tables
+ * (`deleteLoomwrightCockpitRows`) in the same transaction as the workspace:
+ * a later, different folder that gets the same id never inherits a removed
+ * workspace's modes (an `auto` mode would skip the approval path), cached
+ * reports or action runs.
  *
  * - `loomwright_report_results`: one row per workspace and report (the
  *   primary key), the latest run of that read-only report: its `source`
@@ -96,4 +102,15 @@ export function readLoomwrightActionMode(store: Pick<Store, "prepare">, workspac
     .pluck()
     .get(workspaceId, action);
   return mode ?? ABSENT_LOOMWRIGHT_ACTION_MODE;
+}
+
+/** The cockpit tables keyed on `workspace_id`, each cleared for a workspace when it is removed. */
+export const LOOMWRIGHT_COCKPIT_TABLES = Object.freeze(["loomwright_report_results", "loomwright_action_modes", "loomwright_action_runs"] as const);
+
+/**
+ * Delete every cockpit row of `workspaceId` (all of `LOOMWRIGHT_COCKPIT_TABLES`). Called by `removeSavedWorkspace`
+ * inside the transaction that deletes the workspace; a workspace with no cockpit rows deletes nothing.
+ */
+export function deleteLoomwrightCockpitRows(store: Pick<Store, "prepare">, workspaceId: number): void {
+  for (const table of LOOMWRIGHT_COCKPIT_TABLES) store.prepare<[number]>(`DELETE FROM ${table} WHERE workspace_id = ?`).run(workspaceId);
 }

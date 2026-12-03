@@ -107,7 +107,7 @@ export interface ContractRoute {
  *
  * The Loomwright cockpit's seven routes are `lc-1` (the console's loomwright part
  * serves them): the overview, one workspace, its refresh, its action modes (read,
- * and set: the app's fourth `PUT`), an action's start, and one action run. Until the
+ * and set: the app's fifth `PUT`), an action's start, and one action run. Until the
  * cockpit engine (lc-2) builds them each answers `501 {error: "not_built", message}`
  * (`LoomwrightNotBuiltError`). Owner routes too.
  */
@@ -2369,8 +2369,11 @@ export interface LoomwrightSignalHit {
   readonly report: string;
   readonly severity: LoomwrightSignalSeverity;
   readonly source: LoomwrightSource;
-  /** One line from the contract (untrusted text). */
-  readonly explain: string;
+  /**
+   * One line from the contract (untrusted text); `null` when the contract gives none (`explain` is optional,
+   * `CockpitSignal.explain` in the kernel): the screen then shows no explanation line, never a placeholder.
+   */
+  readonly explain: string | null;
   readonly resolve: { readonly action?: string; readonly command?: string; readonly args: readonly string[] };
 }
 
