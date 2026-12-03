@@ -53,7 +53,12 @@ export const STUDIO_SESSION_ENV = "STUDIO_SESSION_ID";
  */
 export const CLAIM_HOLDER_ENV = "LOOMWRIGHT_CLAIM_HOLDER";
 
-/** Loomwright's holder rule (`scripts/adapters/orca/pr-claim.sh`, HOLDER_RE ^[A-Za-z0-9._:@/+-]{1,100}$, starting `loomwright@`). */
+/**
+ * Loomwright's holder rule, read off 18.3.0's `scripts/adapters/orca/pr-claim.sh` (`valid_holder`, lines 204-207, and the
+ * `loomwright@*` check, lines 269-273) and probed against that script (docs/evidence/phase-8-28g-claim-holder.md): at most
+ * 100 characters of `[A-Za-z0-9._:@/+-]`, starting `loomwright@`. Pinned to that version: a later Loomwright that
+ * changes the rule needs the probe re-run.
+ */
 const CLAIM_HOLDER_RE = /^loomwright@[A-Za-z0-9._:@/+-]{1,89}$/;
 
 /** Whether `value` is a holder Loomwright accepts. */

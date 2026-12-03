@@ -373,6 +373,8 @@ describe("handleAutomateRun starts the review-pr and merge-parked sessions", () 
     await loopOver(r.sessions).tick();
     expect(r.starts).toHaveLength(1);
     expect(r.starts[0]).toMatchObject({ agent: "mason", prompt: MERGE_PROMPT, model: PLAYBOOK_MODEL, cwd: env.checkout, playbook: pb, playbookVersion: 1 });
+    // 28g: a merge session carries the repo's holder too, the one its run file recorded at PICK.
+    expect(r.starts[0]?.claimHolder).toBe(studioClaimHolder(REPO, hostname()));
     expect(r.starts[0]?.policy).toEqual({
       allowedTools: [...MERGE_PARKED_RUN_POLICY.allowedTools],
       allowedBashPrefixes: [...MERGE_PARKED_RUN_POLICY.allowedBashPrefixes],
