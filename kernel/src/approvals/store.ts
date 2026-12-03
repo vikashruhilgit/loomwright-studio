@@ -1,7 +1,10 @@
 // The `approvals` table's record (migration 11): one row per action waiting
 // for the owner, with the exact payload. Created by the kernel's PreToolUse
 // rail (a call in the fixed outward set, `source: "rail"`) or by an agent's
-// `kernel_approval_request` (`source: "tool"`); decided by the owner over the
+// `kernel_approval_request` (`source: "tool"`), or held by the kernel itself
+// with no requesting session (lc-2: a Loomwright cockpit action in Ask mode,
+// agent `wright`, `source: "tool"`, read back and started by
+// `../loomwright/actions.ts`, never applied here); decided by the owner over the
 // API (`by: "owner"`). Mechanism only (invariant 1): the payload is stored as
 // given and never interpreted (invariant 3). The value sets are closed here,
 // in code (migration 11 has no SQL CHECK).
@@ -292,7 +295,15 @@ export function canonicalJson(value: unknown): string {
 export interface ApprovalRequest {
   /** The requesting session's agent; `null` (or empty) is stored as `unknown`. */
   readonly agent: string | null;
-  readonly sessionId: number;
+  /**
+   * The requesting session, or `null` for a card the kernel itself holds with no session behind it (lc-2: a
+   * Loomwright cockpit action in Ask mode, `../loomwright/actions.ts`, which reads the decided card and starts the
+   * run itself). A null-session card records no playbook and links its events and notification to no session. Its
+   * decision queues a message to the card's `agent` (`messageAgent`), except a kernel-held card
+   * (`isKernelHeldCard`: null session and payload `source` `KERNEL_HELD_CARD_SOURCE`), whose decision queues none,
+   * since the kernel starts the run and no agent turn should follow. A session's request is unchanged.
+   */
+  readonly sessionId: number | null;
   readonly action: string;
   readonly payload: unknown;
   readonly source: ApprovalSource;
@@ -366,9 +377,10 @@ function insertApproval(store: Store, request: ApprovalRequest, now: Date): { ro
   const agent = agentOf(request.agent);
   const at = now.toISOString();
   return store.transaction(() => {
-    const session = store
-      .prepare<[number], { playbook: number | null; playbook_version: number | null }>("SELECT playbook, playbook_version FROM sessions WHERE id = ?")
-      .get(sessionId);
+    const session =
+      sessionId === null
+        ? undefined
+        : store.prepare<[number], { playbook: number | null; playbook_version: number | null }>("SELECT playbook, playbook_version FROM sessions WHERE id = ?").get(sessionId);
     const playbook = session?.playbook ?? null;
     const id = Number(
       store
@@ -391,7 +403,7 @@ function insertApproval(store: Store, request: ApprovalRequest, now: Date): { ro
       {
         source: "kernel:approval",
         title: clip(`Approval ${id}: ${action}`, 199),
-        body: `${agent} (session ${sessionId}) asks to: ${action}\nThe exact payload: studio approvals. Decide: studio approve ${id} once, or studio deny ${id}.`,
+        body: `${agent} (${sessionId === null ? "held by the kernel, no session" : `session ${sessionId}`}) asks to: ${action}\nThe exact payload: studio approvals. Decide: studio approve ${id} once, or studio deny ${id}.`,
         sessionId,
       },
       now,
@@ -642,6 +654,23 @@ function ownerModeProblem(decision: ApprovalDecision, tool: string | undefined, 
   return undefined;
 }
 
+/**
+ * The payload `source` of a card the kernel holds itself (lc-2: a Loomwright cockpit Ask card, whose run
+ * `../loomwright/actions.ts` starts from the decided card; that module's `COCKPIT_RUN_SOURCE` is this value).
+ */
+export const KERNEL_HELD_CARD_SOURCE = "cockpit" as const;
+
+/**
+ * Whether `row` is a card the kernel holds itself: no requesting session (only the kernel can request one) and the
+ * payload marked `source: KERNEL_HELD_CARD_SOURCE`. Its decision queues no message: the kernel acts on it, so no
+ * agent turn follows (and none could read it as leave to act itself).
+ */
+function isKernelHeldCard(row: ApprovalRow): boolean {
+  if (row.requesting_session !== null) return false;
+  const payload = parsed(row.payload_json);
+  return typeof payload === "object" && payload !== null && (payload as { source?: unknown }).source === KERNEL_HELD_CARD_SOURCE;
+}
+
 /** The decision's message text (Design 2's table): what happened, and whether the agent repeats the call. */
 function decisionText(row: ApprovalRow, decision: ApprovalDecision, source: unknown, record: ApplyRecord | undefined): string {
   const head = `${decision === "deny" ? "denied" : "approved"} approval ${row.id}: ${row.action}`;
@@ -657,8 +686,9 @@ function decisionText(row: ApprovalRow, decision: ApprovalDecision, source: unkn
  * or `deny` (denied). In one transaction: the row (`decided_by`,
  * `decided_at`), one `approval_decided` event (`{id, decision, by, action}`)
  * and one queued `message` event `{text, agent, approval_id}`
- * (`sourceRef: approval:<id>`). Returns the decided row. An `always` row is a
- * standing grant (`holdOrUseGrant`).
+ * (`sourceRef: approval:<id>`); a kernel-held card (`isKernelHeldCard`) gets
+ * no message. Returns the decided row. An `always` row is a standing grant
+ * (`holdOrUseGrant`).
  *
  * A `once` on a rail approval whose payload's `tool` is in
  * `KERNEL_APPLIED_ACTIONS`, with an `applier` given, is applied by the kernel
@@ -752,7 +782,9 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
     appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision, by, action: row.action, ...record, ...granted, ...live }, at);
     // 23o: a decision on a kernel run session's held call continues THAT session (`../automate/launch.ts`, kind
     // `continue`), so its Supervisor carries on from the held step; it never wakes the crew member's own thread, whose
-    // session would try the run's call itself. Any other requester gets the decision as a message, as before.
+    // session would try the run's call itself. lc-2: a kernel-held card (no session) queues nothing: the kernel reads
+    // the decided card and starts the run itself. Any other requester gets the decision as a message, as before.
+    if (isKernelHeldCard(row)) return getApproval(store, id) as ApprovalRow;
     const text = decisionText(row, decision, source, record);
     const launch = row.requesting_session === null ? undefined : runLaunchOf(store, row.requesting_session);
     const payload =

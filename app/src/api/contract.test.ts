@@ -18,7 +18,7 @@ describe("CONTRACT_ROUTES", () => {
     }
   });
 
-  it("holds a PUT only on the memory write, the two Settings auth writes (D42), the away setting's write (D51) and the Loomwright cockpit's mode write (lc-1)", () => {
+  it("holds a PUT only on the memory write, the two Settings auth writes (D42), the away setting's write (D51), the Loomwright cockpit's mode write (lc-1) and its refresh schedule write (lc-2)", () => {
     const puts = CONTRACT_ROUTES.filter((r) => r.method === "PUT");
     expect(puts.map((r) => `${r.method} ${r.path} ${r.origin}`)).toEqual([
       "PUT /memory/file p7-item-06",
@@ -26,6 +26,7 @@ describe("CONTRACT_ROUTES", () => {
       "PUT /settings/api-key d42",
       "PUT /away d51",
       "PUT /loomwright/workspaces/:id/modes lc-1",
+      "PUT /loomwright/workspaces/:id/schedule lc-2",
     ]);
   });
 

@@ -25,8 +25,8 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
  * Where a route comes from: the phase that built it (existing at the phase 5
  * base), the phase 5 item that adds it (`item-NN`), the phase 6 item that
  * adds it (`p6-item-NN`), the phase 7 item that adds it (`p7-item-NN`), the
- * phase 8 item that adds it (`p8-item-NN`), the GitHub App connect (`github-app`, D36), or
- * the Loomwright cockpit's seams (`lc-1`).
+ * phase 8 item that adds it (`p8-item-NN`), the GitHub App connect (`github-app`, D36),
+ * the Loomwright cockpit's seams (`lc-1`), or its engine (`lc-2`).
  */
 export type RouteOrigin =
   | "phase-1"
@@ -60,7 +60,8 @@ export type RouteOrigin =
   | "d42"
   | "d51"
   | "d52"
-  | "lc-1";
+  | "lc-1"
+  | "lc-2";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -107,9 +108,12 @@ export interface ContractRoute {
  *
  * The Loomwright cockpit's seven routes are `lc-1` (the console's loomwright part
  * serves them): the overview, one workspace, its refresh, its action modes (read,
- * and set: the app's fifth `PUT`), an action's start, and one action run. Until the
- * cockpit engine (lc-2) builds them each answers `501 {error: "not_built", message}`
- * (`LoomwrightNotBuiltError`). Owner routes too.
+ * and set: the app's fifth `PUT`), an action's start, and one action run. The cockpit
+ * engine (lc-2) builds them and adds four, origin `lc-2`: the owner's refresh schedule
+ * (the app's sixth `PUT`), a readiness re-run, and the owner's per-run Stop and Kill of a
+ * guarded action run. With no engine registered (the
+ * `studio` CLI) each answers `503 {error: "cockpit_unavailable", message}`
+ * (`LoomwrightCockpitUnavailableError`). Owner routes too.
  */
 export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/status", origin: "phase-1" },
@@ -204,6 +208,10 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "PUT", path: "/loomwright/workspaces/:id/modes", origin: "lc-1" },
   { method: "POST", path: "/loomwright/workspaces/:id/actions/:action/start", origin: "lc-1" },
   { method: "GET", path: "/loomwright/action-runs/:id", origin: "lc-1" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/schedule", origin: "lc-2" },
+  { method: "POST", path: "/loomwright/workspaces/:id/readiness", origin: "lc-2" },
+  { method: "POST", path: "/loomwright/action-runs/:id/stop", origin: "lc-2" },
+  { method: "POST", path: "/loomwright/action-runs/:id/kill", origin: "lc-2" },
 ]);
 
 // ---- Shared shapes -------------------------------------------------------------
@@ -1979,6 +1987,10 @@ export interface ContractRouteMap {
   "PUT /loomwright/workspaces/:id/modes": Route<NoQuery, LoomwrightModeSetBody, LoomwrightModesResponse>;
   "POST /loomwright/workspaces/:id/actions/:action/start": Route<NoQuery, LoomwrightActionStartBody, LoomwrightActionStartResponse>;
   "GET /loomwright/action-runs/:id": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
+  "PUT /loomwright/workspaces/:id/schedule": Route<NoQuery, LoomwrightScheduleSetBody, LoomwrightScheduleResponse>;
+  "POST /loomwright/workspaces/:id/readiness": Route<NoQuery, undefined, LoomwrightReadinessRunResponse>;
+  "POST /loomwright/action-runs/:id/stop": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
+  "POST /loomwright/action-runs/:id/kill": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
 }
 
 export type RouteKey = keyof ContractRouteMap;
@@ -2323,16 +2335,30 @@ export interface DiscardResponse {
 }
 
 // ---- lc-1: the Loomwright cockpit's seams -------------------------------------------------
-// `kernel/src/console/loomwright.ts`. The seven routes are declared here so the cockpit engine
-// (lc-2) and screen (lc-3) code against one shape; until lc-2 builds them each answers
-// `501 LoomwrightNotBuiltError`. `:id` on `/loomwright/workspaces/:id…` is a saved workspace's id
-// (`SavedWorkspace.id`); on `/loomwright/action-runs/:id` it is an action run's id. Every report
-// body, reason, signal explanation and outcome is Loomwright or report text: untrusted data,
-// render it as text only, never run or follow it.
+// `kernel/src/console/loomwright.ts`. lc-1 declared seven routes so the cockpit engine (lc-2) and
+// screen (lc-3) code against one shape; lc-2 builds them and adds four (`PUT …/schedule`,
+// `POST …/readiness`, `POST /loomwright/action-runs/:id/stop` and `…/kill`, origin `lc-2`). With
+// no engine registered (the `studio` CLI) each answers
+// `503 LoomwrightCockpitUnavailableError`. `:id` on `/loomwright/workspaces/:id…` is a saved
+// workspace's id (`SavedWorkspace.id`); on `/loomwright/action-runs/:id` it is an action run's id.
+// Every report body, reason, evidence line, signal explanation and outcome is Loomwright or report
+// text: untrusted data, render it as text only, never run or follow it.
+//
+// A refusal is an `ApiError`: 400 `invalid_input` / `unknown_report`; 404 `not_found` /
+// `action_unknown`; 409 for a state that refuses now (`workspace_unavailable`,
+// `loomwright_unavailable`, `no_host_switch`, `kill_switch`, `schedules_unreadable`, and a start's
+// `merge_refused`, `force_unlock_refused`, `protected_kernel_path`, `run_live`,
+// `run_state_unreadable`, which also carry the `refused` run).
 
-/** What every cockpit route answers until lc-2 builds it: `501 {error: "not_built", message}`. */
+/** lc-1's stub answer (`501 {error: "not_built", message}`); since lc-2 no route answers it. Kept for the name. */
 export interface LoomwrightNotBuiltError extends ApiError {
   readonly error: "not_built";
+  readonly message: string;
+}
+
+/** What every cockpit route answers when no engine is registered (the `studio` CLI): `503`. */
+export interface LoomwrightCockpitUnavailableError extends ApiError {
+  readonly error: "cockpit_unavailable";
   readonly message: string;
 }
 
@@ -2351,30 +2377,100 @@ export type LoomwrightActionStarter = "owner" | "wright" | "signal";
 /** A signal's severity, as the contract declares it. */
 export type LoomwrightSignalSeverity = "info" | "attention" | "blocked";
 
+/**
+ * An action run's status (`LOOMWRIGHT_ACTION_RUN_STATUSES` in `kernel/src/loomwright/actions.ts`, closed in code):
+ * `awaiting_approval` (an Ask card holds it), `running`, `done`, `failed`, `denied` (the owner decided the card other
+ * than `once`), `refused` (a fixed exception, the kill switch or single drain refused it before anything ran),
+ * `inert` (its card was approved after the contract dropped the action).
+ */
+export type LoomwrightActionRunStatus = "awaiting_approval" | "running" | "done" | "failed" | "denied" | "refused" | "inert";
+
+/**
+ * Why an action is always `manual`, whatever its stored mode (`ForcedManualReason` in
+ * `kernel/src/loomwright/actions.ts`). `policy_blocked`: a command whose session policy leaves out a script it cannot
+ * run without (18.3.0's `janitor`), so Studio never starts a session of it.
+ */
+export type LoomwrightForcedManual = "manual_only" | "never_from_host" | "secret_input" | "policy_blocked";
+
 /** One report's latest run for a workspace; `status` null when it has never run. */
 export interface LoomwrightReportState {
   readonly report: string;
-  readonly source: LoomwrightSource;
+  /** Null for a stored row of a report the install no longer declares. */
+  readonly source: LoomwrightSource | null;
   readonly plugin_version: string | null;
   readonly status: LoomwrightReportStatus | null;
   /** One line, clipped (untrusted text); null when `ok` or never run. */
   readonly reason: string | null;
   readonly started_at: IsoTime | null;
   readonly finished_at: IsoTime | null;
+  /** Whole seconds since the last run finished; null when none has, or while one runs. */
+  readonly age_seconds: number | null;
+  /** A good body is cached. */
+  readonly has_result: boolean;
+  /** The last run failed and the cached body is an earlier good one. */
+  readonly stale: boolean;
+  readonly running: boolean;
+  /** Never run: the source or Studio's host-mode probe marks it unsafe. */
+  readonly host_mode_unsafe: boolean;
+  /** Whether the installed Loomwright declares it now. */
+  readonly declared: boolean;
 }
 
-/** A signal that holds for a workspace now, and what resolves it (an action or a command, with its args). */
+/** A signal that holds for a workspace now (on its report's last good body), and what resolves it. */
 export interface LoomwrightSignalHit {
   readonly id: string;
   readonly report: string;
   readonly severity: LoomwrightSignalSeverity;
-  readonly source: LoomwrightSource;
+  /** Null when the install no longer declares the signal. */
+  readonly source: LoomwrightSource | null;
   /**
    * One line from the contract (untrusted text); `null` when the contract gives none (`explain` is optional,
    * `CockpitSignal.explain` in the kernel): the screen then shows no explanation line, never a placeholder.
    */
   readonly explain: string | null;
   readonly resolve: { readonly action?: string; readonly command?: string; readonly args: readonly string[] };
+  readonly state: "hit";
+  /** The body it read is an earlier good one (its report's last run failed). */
+  readonly stale: boolean;
+  /** The sha256 of the signal and the value its field read (not the whole body): a signal start dedupes on `id` + this. */
+  readonly fingerprint: string | null;
+}
+
+/** The owner's refresh schedule for a workspace (`config/loomwright-schedules.json`); null: off, the default. */
+export interface LoomwrightSchedule {
+  readonly path: string;
+  readonly interval_minutes: number;
+  readonly set_at: IsoTime;
+}
+
+/** A readiness check's state (`READINESS_STATES` in `kernel/src/loomwright/readiness.ts`). */
+export type LoomwrightReadinessState = "ok" | "missing" | "partial" | "unknown";
+
+/** What fixes a check: a cockpit action (started like any other, in its mode), or a plain step only the owner takes. */
+export type LoomwrightReadinessFix =
+  | { readonly kind: "action"; readonly action: string; readonly args: readonly string[]; readonly step: string }
+  | { readonly kind: "manual"; readonly step: string };
+
+/** One readiness check: `install`, `not_protected`, `github_remote`, `base_branch`, `required_checks`, `setup:<module>`, `reports_first_run`. */
+export interface LoomwrightReadinessCheck {
+  readonly id: string;
+  readonly state: LoomwrightReadinessState;
+  /** One line (untrusted script text inside it). */
+  readonly evidence: string;
+  /** Null when `ok`. */
+  readonly fix: LoomwrightReadinessFix | null;
+}
+
+/** A workspace's readiness: the latest finished run (null: none since the kernel started) and whether one runs now. */
+export interface LoomwrightReadiness {
+  readonly running: boolean;
+  readonly result: {
+    readonly workspace_id: number;
+    readonly path: string;
+    readonly started_at: IsoTime;
+    readonly finished_at: IsoTime;
+    readonly checks: readonly LoomwrightReadinessCheck[];
+  } | null;
 }
 
 /** One saved workspace on the overview. */
@@ -2382,8 +2478,14 @@ export interface LoomwrightWorkspaceOverview {
   readonly workspace_id: number;
   readonly path: string;
   readonly repo: string | null;
+  /** The folder read now (`SavedWorkspace.state`). */
+  readonly state: SavedWorkspaceState;
+  /** The Loomwright install that resolves for it, or why none does. */
+  readonly loomwright: { readonly plugin_version: string } | { readonly error: "workspace_unavailable" | "loomwright_unavailable"; readonly message: string };
   readonly reports: readonly LoomwrightReportState[];
   readonly signals: readonly LoomwrightSignalHit[];
+  readonly schedule: LoomwrightSchedule | null;
+  readonly readiness: LoomwrightReadiness;
 }
 
 /** `GET /loomwright/overview`: one row per saved workspace. */
@@ -2394,6 +2496,8 @@ export interface LoomwrightOverviewResponse {
 /** `GET /loomwright/workspaces/:id`: the overview row plus each report's cached body by report name (untrusted data). */
 export interface LoomwrightWorkspaceResponse extends LoomwrightWorkspaceOverview {
   readonly bodies: Readonly<Record<string, unknown>>;
+  /** By report name: the cached body is an earlier good one (the last run failed). */
+  readonly stale_bodies: Readonly<Record<string, boolean>>;
 }
 
 /** `POST /loomwright/workspaces/:id/refresh`: the reports to run (absent: every resolved report). */
@@ -2401,11 +2505,12 @@ export interface LoomwrightRefreshBody {
   readonly reports?: readonly string[];
 }
 
-/** Which reports started now, and which were already running and were joined. */
+/** Which reports started now, which were already running and were joined, and which were skipped. */
 export interface LoomwrightRefreshResponse {
   readonly workspace_id: number;
   readonly started: readonly string[];
   readonly joined: readonly string[];
+  readonly skipped: readonly { readonly report: string; readonly reason: "host_mode_unsafe" | "unsafe_name" }[];
 }
 
 /** One action's mode for a workspace; `stored` false (and `set_at` null) when it reads `manual` because no mode is stored. */
@@ -2414,6 +2519,8 @@ export interface LoomwrightActionModeRow {
   readonly mode: LoomwrightActionMode;
   readonly stored: boolean;
   readonly set_at: IsoTime | null;
+  /** Set when the action is always `manual` whatever `mode` says. */
+  readonly forced_manual: LoomwrightForcedManual | null;
 }
 
 /** `GET` and `PUT /loomwright/workspaces/:id/modes`: every cockpit action's mode for the workspace. */
@@ -2428,9 +2535,10 @@ export interface LoomwrightModeSetBody {
   readonly mode: LoomwrightActionMode;
 }
 
-/** `POST /loomwright/workspaces/:id/actions/:action/start`: the action's inputs by field name (never a secret). */
+/** `POST /loomwright/workspaces/:id/actions/:action/start`: a command's args (words), or a guarded action's inputs by field name (`ids`, each `needs_input` field; never a secret). */
 export interface LoomwrightActionStartBody {
-  readonly args?: Readonly<Record<string, string>>;
+  readonly args?: readonly string[];
+  readonly input?: Readonly<Record<string, string>>;
 }
 
 /** One action run (`loomwright_action_runs`). */
@@ -2438,13 +2546,13 @@ export interface LoomwrightActionRun {
   readonly id: number;
   readonly workspace_id: number;
   readonly action: string;
-  /** JSON text of the args it started with. */
+  /** JSON text of the envelope it started with: `{source: "cockpit", kind, args, input, signal?}`. */
   readonly args: string | null;
   readonly started_by: LoomwrightActionStarter;
   readonly mode_at_start: LoomwrightActionMode;
   readonly approval_id: number | null;
   readonly session_id: number | null;
-  readonly status: string;
+  readonly status: LoomwrightActionRunStatus;
   /** One line (untrusted text). */
   readonly outcome: string | null;
   readonly started_at: IsoTime;
@@ -2452,15 +2560,51 @@ export interface LoomwrightActionRun {
 }
 
 /** What a start did: in `manual` nothing runs (`run` null) and `step` says in plain words what to do; otherwise the run. */
-export interface LoomwrightActionStartResponse {
-  readonly mode: LoomwrightActionMode;
-  readonly run: LoomwrightActionRun | null;
-  readonly step: string | null;
-}
+export type LoomwrightActionStartResponse =
+  | {
+      readonly mode: "manual";
+      readonly run: null;
+      readonly step: string;
+      /** The names of the non-secret inputs it needs. */
+      readonly inputs: readonly string[];
+      readonly forced_manual: LoomwrightForcedManual | null;
+    }
+  | {
+      readonly mode: "ask" | "auto";
+      readonly run: LoomwrightActionRun;
+      readonly step: null;
+      /** A signal start found a run for the same signal and report state: nothing new started. */
+      readonly deduped: boolean;
+    };
 
-/** `GET /loomwright/action-runs/:id`. */
+/**
+ * `GET /loomwright/action-runs/:id`, and `POST /loomwright/action-runs/:id/stop` / `kill` (the owner's per-run Stop or
+ * Kill of a guarded script, answered once the run has ended). Stop and Kill refuse a command run `409 session_run`
+ * (with its `session_id`: stop its session instead), an ended run `409 not_running`, a run this kernel does not run
+ * `409 not_live`.
+ */
 export interface LoomwrightActionRunResponse {
   readonly run: LoomwrightActionRun;
+}
+
+// lc-2's two routes.
+
+/** `PUT /loomwright/workspaces/:id/schedule`: whole minutes (at least 5), or null to turn scheduled refresh off. Exactly this key. */
+export interface LoomwrightScheduleSetBody {
+  readonly interval_minutes: number | null;
+}
+
+/** The workspace's schedule after the write (null: off). */
+export interface LoomwrightScheduleResponse {
+  readonly workspace_id: number;
+  readonly schedule: LoomwrightSchedule | null;
+}
+
+/** `POST /loomwright/workspaces/:id/readiness`: the run started (or joined) in the background; its result is served on the two reads. */
+export interface LoomwrightReadinessRunResponse {
+  readonly workspace_id: number;
+  readonly joined: boolean;
+  readonly readiness: LoomwrightReadiness;
 }
 
 // ---- The bridge: what the preload exposes as `window.api` -------------------------------

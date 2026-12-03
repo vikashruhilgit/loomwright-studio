@@ -483,6 +483,16 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `The kernel filed a Loomwright finding${withText(g("run_id"), " for run ")}${withText(words(g("kind")), ": ")}${paren(g("path"))}. Nothing was sent anywhere.`;
   },
+  // lc-2: a cockpit action run's command session started (`loomwright/actions.ts`): `{source, run_id, workspace_id, action}`.
+  loomwright_action_started: (p) => {
+    const g = reader(p);
+    return `A Loomwright cockpit action${withText(g("action"), " ")} started${withText(g("run_id"), " as run ")}${withText(g("workspace_id"), " in workspace ")}.`;
+  },
+  // lc-2: that run ended, from its session's end: `{source, run_id, status}`.
+  loomwright_action_ended: (p) => {
+    const g = reader(p);
+    return `A Loomwright cockpit action run${withText(g("run_id"), " ")} ended${withText(words(g("status")), ": ")}.`;
+  },
   auth_provider_chosen: (p) => {
     const g = reader(p);
     return `You chose ${g("to") ?? "an auth provider"} for every session${withText(g("from"), " (was ")}${g("from") === undefined ? "" : ")"}.`;
