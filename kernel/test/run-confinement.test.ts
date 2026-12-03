@@ -9,7 +9,8 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AUTOMATE_RUN_POLICY } from "../src/automate/launch.js";
+import { AUTOMATE_RUN_POLICY, MERGE_PARKED_RUN_POLICY, MERGE_PARKED_TRUSTED_RUN_POLICY, REVIEW_PR_RUN_POLICY } from "../src/automate/launch.js";
+import { COCKPIT_LOCAL_WRITE_POLICY, COCKPIT_READ_POLICY } from "../src/loomwright/action-policy.js";
 import { checkoutConfinement, confinementRoots, isLocalBranch, physicalPath, refTracksRunState, writeTargetInGitConfig, writeTargetInGitDir } from "../src/loomwright/run-state-checkout.js";
 import { isInsideResolved } from "../src/protected-paths.js";
 import { decideToolUse, runGateView } from "../src/sessions/policy.js";
@@ -306,9 +307,32 @@ describe("23f: the session's own Loomwright install root", () => {
     expect(loomwrightInstallRoot(undefined)).toBeUndefined();
   });
 
+  it("28k: an adapters/ script shares the root, so the exemption survives it", () => {
+    const withAdapter = [...paths, `${install}/scripts/adapters/pr-claim.sh`];
+    expect(loomwrightInstallRoot(withAdapter)).toBe(install);
+    // The live 28j regression: `wc -l` on the install's command files read as `settings_write`.
+    expect([...installReadWords(words(`wc -l ${install}/commands/launch-pad.md ${install}/commands/supervisor.md`), withAdapter, "/Users/o")]).toEqual([2, 3]);
+  });
+
+  // 28k: each run policy's REAL script list, as the session manager admits it, must give the install root. A
+  // hand-made list cannot catch a script of a new shape being added to a policy (28j's `adapters/pr-claim.sh` did).
+  it.each([
+    ["AUTOMATE_RUN_POLICY", AUTOMATE_RUN_POLICY],
+    ["REVIEW_PR_RUN_POLICY", REVIEW_PR_RUN_POLICY],
+    ["MERGE_PARKED_RUN_POLICY", MERGE_PARKED_RUN_POLICY],
+    ["MERGE_PARKED_TRUSTED_RUN_POLICY", MERGE_PARKED_TRUSTED_RUN_POLICY],
+    ["COCKPIT_READ_POLICY", COCKPIT_READ_POLICY],
+    ["COCKPIT_LOCAL_WRITE_POLICY", COCKPIT_LOCAL_WRITE_POLICY],
+  ] as const)("28k: %s's real script list gives the install root", (_name, policy) => {
+    const names = policy.loomwrightScripts ?? [];
+    expect(names.length).toBeGreaterThan(0);
+    expect(loomwrightInstallRoot(names.map((n) => join(install, "scripts", n)))).toBe(install);
+  });
+
   it("admittedScriptPaths under two roots, or of another shape, give no root (no exemption)", () => {
     expect(loomwrightInstallRoot([...paths, "/Users/o/.claude/plugins/cache/atelier/loomwright/17.38.0/scripts/x.sh"])).toBeUndefined();
     expect(loomwrightInstallRoot([`${install}/scripts/sub/x.sh`])).toBeUndefined();
+    expect(loomwrightInstallRoot([`${install}/scripts/adapters/orca/pr-claim.sh`])).toBeUndefined();
     expect(loomwrightInstallRoot(["relative/scripts/x.sh"])).toBeUndefined();
     expect(loomwrightInstallRoot(["/scripts/x.sh"])).toBeUndefined();
   });
