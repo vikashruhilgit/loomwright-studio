@@ -23,6 +23,7 @@ import type {
   ApiResult,
   EventFrame,
   PausedRunView,
+  PlaybookRun,
   RosterEntry,
   SessionOutputRow,
   SessionSummary,
@@ -110,6 +111,8 @@ interface Kernel {
   events: Map<string, EventFrame[]>;
   /** What `GET /tasks` answers as `skipped`; `null` (the default) for none counted. */
   skipped?: TasksResponse["skipped"];
+  /** The runs a card's history answers, by `kind:id`; none by default. */
+  runs?: Map<string, PlaybookRun[]>;
 }
 
 function board(): TaskBoardItem[] {
@@ -136,7 +139,7 @@ function history(kernel: Kernel, req: ApiRequest): ApiResult<unknown> {
   const body: TaskHistoryResponse = {
     item,
     events: kernel.events.get(`${kind}:${id}`) ?? [],
-    runs: [],
+    runs: kernel.runs?.get(`${kind}:${id}`) ?? [],
     sessions: kernel.sessions.filter((s) => sessionIds.includes(s.id)),
     approvals: [],
   };
@@ -703,6 +706,28 @@ describe("the open card", () => {
     });
     expect(screen.getByTestId("screen-tasks").dataset.state).toBe("populated");
     expect(document.activeElement).toBe(cardEl("playbook_run:18"));
+  });
+
+  it("28d: a deferred run's card sits in Done with its state word, and its detail's run row reads deferred with the reason", async () => {
+    const deferredCard = card("playbook_run", 21, "deferred", { title: "GitHub tickets", playbook: 3, item_ref: "github:o/r#49", ended: stamp(6), updated: stamp(6) });
+    const run: PlaybookRun = {
+      id: 21, playbook: 3, version: 1, kind: "fire", status: "deferred", item_ref: "github:o/r#49", item_revision: null, tokens: 120, session: null,
+      started: stamp(8), ended: stamp(6), deferred_reason: "a /automate run is live",
+    };
+    await mount({ items: [...board(), deferredCard], runs: new Map([["playbook_run:21", [run]]]) });
+    expect(within(column("done")).getByTestId("task-card-playbook_run:21").textContent).toContain("deferred");
+    await openCard("playbook_run:21");
+    await waitFor(() => expect(screen.getByTestId("task-detail").textContent).toContain("a /automate run is live · the next poll wakes it again"));
+  });
+
+  it("28d: a task card whose session's run was deferred lists that run as deferred, with the reason", async () => {
+    const run: PlaybookRun = {
+      id: 22, playbook: 3, version: 1, kind: "fire", status: "deferred", item_ref: "github:o/r#49", item_revision: null, tokens: 120, session: null,
+      started: stamp(8), ended: stamp(6), deferred_reason: "a /automate run is live",
+    };
+    await mount({ runs: new Map([["task:9", [run]]]) });
+    await openCard("task:9");
+    await waitFor(() => expect(screen.getByTestId("task-run-deferred").textContent).toBe("Deferred, the next poll wakes it again: a /automate run is live"));
   });
 
   it("says a card is gone when the kernel answers 404, and Back still works", async () => {

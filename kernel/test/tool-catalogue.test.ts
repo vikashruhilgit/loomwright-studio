@@ -51,7 +51,7 @@ const CATALOGUE: ToolCatalogue = buildToolCatalogue(SHIPPED_TOOLS, LOOMWRIGHT_CO
 
 /** The four jobs of the phase 8 walk, with the approved mockup's labels (`docs/design/mockups/chat-threads.html`, `const JOBS`). */
 const WALK_JOBS = {
-  automate_tickets: ["Hand tickets to /automate", ["kernel_automate_prepare", "kernel_automate_state"]],
+  automate_tickets: ["Hand tickets to /automate", ["kernel_automate_prepare", "kernel_automate_state", "kernel_run_defer"]],
   triage_pr_comments: ["Triage PR comments", ["kernel_github_pr_reply", "kernel_github_pr_comment", "kernel_github_pr_request_reviewers", "kernel_pr_route"]],
   ask_for_merge: ["Ask for a merge", ["kernel_automate_merge_check", "kernel_merge_approval_request"]],
   read_pr: ["Read a PR", ["kernel_github_pr_get", "kernel_github_pr_diff", "kernel_github_pr_files", "kernel_github_pr_comments"]],
@@ -194,7 +194,7 @@ describe("allowedToolsForJobs: the one deterministic form of the drafting instru
 
   it("AC6: it reads the catalogue it is given: a job whose grant was removed, or that the catalogue lacks, lists nothing for it", () => {
     const without = buildToolCatalogue(SHIPPED_TOOLS.filter((t) => t.name !== "kernel_automate_prepare"));
-    expect(allowedToolsForJobs(without, ["automate_tickets"])).toEqual(full(["kernel_automate_state"]));
+    expect(allowedToolsForJobs(without, ["automate_tickets"])).toEqual(full(["kernel_automate_state", "kernel_run_defer"]));
     const noMerge = buildToolCatalogue(SHIPPED_TOOLS.filter((t) => t.job !== "ask_for_merge"));
     expect(allowedToolsForJobs(noMerge, ["ask_for_merge"])).toEqual([]);
   });

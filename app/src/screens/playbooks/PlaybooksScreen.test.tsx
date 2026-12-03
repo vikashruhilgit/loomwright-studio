@@ -368,6 +368,15 @@ describe("AC4: every field, who set it, and 'not set'", () => {
     expect(within(screen.getByTestId(IDS.runs)).getByTestId(IDS.run).textContent).toContain("not counted yet");
   });
 
+  it("28d: a deferred run reads deferred in the detail, with the reason its session gave", async () => {
+    const base = standard();
+    await mountLoaded({ ...base, runs: { 1: [], 2: [run(13, 2, { kind: "fire", status: "deferred", deferred_reason: "a /automate run is live" })] } });
+    await openDetail("Weekly changelog");
+    const row = within(screen.getByTestId(IDS.runs)).getByTestId(IDS.run);
+    expect(within(row).getByText("deferred")).toBeTruthy();
+    expect(within(row).getByTestId("pb-run-deferred").textContent).toBe("Deferred, the next poll wakes it again: a /automate run is live");
+  });
+
   it("the detail shows the same fields, the trigger and the tokens counted, with the run status in words beside each dot", async () => {
     await mountLoaded();
     await openDetail("Review PRs");

@@ -22,6 +22,7 @@ import { Button } from "../../components/Button/Button";
 import { StreamingLog } from "../../components/StreamingLog/StreamingLog";
 import { Crumb } from "../../shell/Crumb";
 import { printable } from "../approvals/printable";
+import { runDeferredText } from "../playbooks/model";
 import { elapsedText, statusLine, statusView } from "../sessions/model";
 import { historyLine } from "./history";
 import { KIND_LABEL, agentText, cardTitle, factsOf, sessionTitles, toneOf } from "./model";
@@ -52,10 +53,17 @@ export interface TaskDetailProps {
 const KIND_WORD: Readonly<Record<TaskBoardItem["kind"], string>> = { task: "task", playbook_run: "playbook run", session: "session" };
 
 function RunRow({ run }: { readonly run: PlaybookRun }) {
+  const deferred = runDeferredText(run);
   return (
     <li className="tasks-side-row">
       <span>
         Run #{run.id} · {printable(run.kind)}
+        {deferred === "" ? null : (
+          <>
+            {" · "}
+            <span data-testid="task-run-deferred">{deferred}</span>
+          </>
+        )}
       </span>
       <Badge tone={toneOf("playbook_run", run.status)}>{printable(run.status)}</Badge>
     </li>

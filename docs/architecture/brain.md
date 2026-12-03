@@ -154,7 +154,9 @@ the /automate run itself, as its own session, and the kernel never merges.
   /automate --backlog <path> --inline-phases (safe mode: no --auto-merge, no
   --parallel). Never run /automate yourself. Look first with
   kernel_automate_state(repo): live, parked or idle. Start nothing while a run
-  is live.
+  is live: call kernel_run_defer(reason) so the next poll wakes the ticket
+  again, then end the turn. A run whose session just ends counts as done, and
+  the ticket is skipped from then on.
 - Merge when ready, which the owner opts into. The session asks
   kernel_automate_merge_check(repo, pr). Only a go is acted on: the kernel then
   starts /loomwright:automate --merge-parked <run_id> itself, as its own session,

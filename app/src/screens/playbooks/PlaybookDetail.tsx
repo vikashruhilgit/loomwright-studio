@@ -34,6 +34,7 @@ import {
   modeCaption,
   modeSavedText,
   wentOffline,
+  runDeferredText,
   runItemText,
   runKindWord,
   runTokensText,
@@ -137,6 +138,11 @@ function RunsSection({ runs }: { readonly runs: Read<readonly PlaybookRun[]> }) 
               </span>
               <span className="pb-cap pb-tn">{`${runTokensText(run)} · version ${run.version}`}</span>
               {runItemText(run) === "" ? null : <span className="pb-cap">{runItemText(run)}</span>}
+              {runDeferredText(run) === "" ? null : (
+                <span className="pb-cap" data-testid="pb-run-deferred">
+                  {runDeferredText(run)}
+                </span>
+              )}
             </li>
           ))}
         </ul>

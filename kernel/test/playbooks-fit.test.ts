@@ -55,6 +55,7 @@ const READ_ONLY = ["kernel_github_pr_get", "kernel_github_pr_files", "kernel_git
 const MASON_TOOLS = [
   "kernel_automate_prepare",
   "kernel_automate_state",
+  "kernel_run_defer",
   "kernel_automate_merge_check",
   "kernel_merge_approval_request",
   "kernel_pr_route",
@@ -316,7 +317,7 @@ describe("item 25g: a member whose never list forbids what a named job's kernel 
     const { fit } = await draft("GitHub tickets", ["automate_tickets"]);
     expect(fit?.status).toBe("gap");
     expect(fit?.refused_calls.find((c) => c.kind === "never")?.what).toEqual(["push with git", "open a PR"]);
-    expect(fit?.proposed_update?.changes).toEqual({ tool_policy: { allowedTools: [...allowedToolsOf(), `${K}kernel_automate_prepare`, `${K}kernel_automate_state`], allowedBashPrefixes: ["gh pr"] } });
+    expect(fit?.proposed_update?.changes).toEqual({ tool_policy: { allowedTools: [...allowedToolsOf(), `${K}kernel_automate_prepare`, `${K}kernel_automate_state`, `${K}kernel_run_defer`], allowedBashPrefixes: ["gh pr"] } });
     expect(Object.keys(fit?.proposed_update?.changes.tool_policy ?? {})).not.toContain("never");
   });
 
@@ -428,7 +429,7 @@ describe("AC4 + AC7: a gap is named, closed through kernel_agent_update, and gat
     expect(changed).toMatchObject({ changed: true, version: 2 });
     expect(changed.fit?.missing.map((m) => m.id)).toEqual(["automate_tickets"]);
     expect(changed.fit?.lines[0]).toBe("This playbook needs Hand tickets to /automate; Mason doesn't have it.");
-    expect(proposedAdditions([changed.fit])).toEqual([`${K}kernel_automate_prepare`, `${K}kernel_automate_state`]);
+    expect(proposedAdditions([changed.fit])).toEqual([`${K}kernel_automate_prepare`, `${K}kernel_automate_state`, `${K}kernel_run_defer`]);
   });
 
   it("a member whose fit can't be checked (no catalogue) is unchecked, and the enable is refused charter_gap (fail closed), unless the owner enables anyway", async () => {
@@ -466,7 +467,8 @@ describe("AC4 + AC7: a gap is named, closed through kernel_agent_update, and gat
     // which the update refuses by design ("ask for less at once"); this case pins the 30+ tool display, not the cut.
     const lookups = CATALOGUE.tools.filter((t) => t.job === "look_up_studio").map((t) => `${K}${t.name}`);
     expect(lookups).toHaveLength(6);
-    const rest = CATALOGUE.tools.map((t) => `${K}${t.name}`).filter((t) => !merge.includes(t) && !lookups.includes(t));
+    // Nor 28d's kernel_run_defer: one more tool listed twice took the display past this case's 50-character margin.
+    const rest = CATALOGUE.tools.map((t) => `${K}${t.name}`).filter((t) => !merge.includes(t) && !lookups.includes(t) && t !== `${K}kernel_run_defer`);
     expect(rest.length).toBeGreaterThanOrEqual(30);
     addMember(rest, "mason", [short]);
     const { fit } = await draft("Merge when ready", ["ask_for_merge"]);

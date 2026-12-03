@@ -19,6 +19,7 @@ import {
   newestRelevantEventId,
   pendingEnableApproval,
   readError,
+  runDeferredText,
   runItemText,
   runKindWord,
   runStatusWord,
@@ -254,6 +255,15 @@ describe("runs", () => {
     expect(runTone("done")).toBe("ok");
     expect(runTone("failed")).toBe("danger");
     expect(runTone("exotic")).toBe("idle");
+  });
+
+  it("28d: a deferred run reads deferred, with its reason as safe text; any other run has no deferred line", () => {
+    expect(runStatusWord("deferred")).toBe("deferred");
+    expect(runTone("deferred")).toBe("idle");
+    expect(runDeferredText({ status: "deferred", deferred_reason: "a /automate run is live" })).toBe("Deferred, the next poll wakes it again: a /automate run is live");
+    expect(runDeferredText({ status: "deferred" })).toBe("Deferred, the next poll wakes it again");
+    expect(runDeferredText({ status: "deferred", deferred_reason: "live‮ evil" })).not.toContain("‮");
+    expect(runDeferredText({ status: "done", deferred_reason: "ignored" })).toBe("");
   });
 
   it("shows a run's tokens as counted, and 'not counted yet' while it has none", () => {

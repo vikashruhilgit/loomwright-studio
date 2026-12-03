@@ -287,6 +287,7 @@ const RUN_STATUSES: Readonly<Record<string, string>> = {
   parked: "parked",
   skipped_duplicate: "skipped: already done",
   skipped_not_enabled: "skipped: not on",
+  deferred: "deferred",
 };
 
 /** A run kind in words; an unknown kind is shown as the kernel sent it. */
@@ -323,6 +324,16 @@ export function tokensOfRuns(runs: readonly Pick<PlaybookRun, "tokens">[]): { re
     else counted += run.tokens;
   }
   return { counted, runs: runs.length, pending };
+}
+
+/**
+ * A deferred run's line (phase 8 item 28d): its session started nothing and the next poll wakes the item again,
+ * with the reason it gave; "" for any other run. The reason is an agent's text: shown safe, never interpreted.
+ */
+export function runDeferredText(run: Pick<PlaybookRun, "status" | "deferred_reason">): string {
+  if (run.status !== "deferred") return "";
+  const why = typeof run.deferred_reason === "string" && run.deferred_reason !== "" ? `: ${safe(run.deferred_reason)}` : "";
+  return `Deferred, the next poll wakes it again${why}`;
 }
 
 /** A run's item (a PR and its revision), when it has one; the revision shortened to 7 characters. */
