@@ -96,4 +96,11 @@ kernel/test/loomwright-readiness.test.ts
 docs/architecture/loomwright-cockpit.md
 docs/evidence/lc-2-cockpit-engine.md
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/353
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-03T17:00:56Z
+- **Brief:** .supervisor/jobs/done/2026-12-03-lc-2-loomwright-cockpit-engine.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/353
