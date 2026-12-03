@@ -25,7 +25,8 @@
 import { resolve } from "node:path";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
-import { isRunId } from "./run-state.js";
+import { isRunId, readRunState } from "./run-state.js";
+import type { RunStateRead } from "./run-state.js";
 import { MAX_BACKLOG_ITEMS, isItemName } from "./tickets-to-items.js";
 
 /** The event kind of a retired run (its one writer is `recordRunRetired`). */
@@ -93,6 +94,21 @@ function retiredRecords(store: Store, checkout: string): RunRetired[] {
 /** The ids of the runs retired in `checkout`. Reads only. */
 export function retiredRunIds(store: Store, checkout: string): Set<string> {
   return new Set(retiredRecords(store, checkout).map((r) => r.run_id));
+}
+
+/**
+ * `readRunState(checkout)` without the runs the owner retired (28c): a retired run is never `live`, never `parked`
+ * and never resumed, whatever its run file still reads. The run lock is kept as read: a live holder is a run
+ * running now, retired or not, so it still blocks a second drain. Every kernel reader that decides on the run
+ * state (the crew's `kernel_automate_state`, the launch's single-drain check, the merge check, PR routing) goes
+ * through this, so they cannot disagree about a retired run. Reads only.
+ */
+export function readActiveRunState(store: Store, checkout: string): RunStateRead {
+  const read = readRunState(checkout);
+  if (!read.ok) return read;
+  const retired = retiredRunIds(store, checkout);
+  if (retired.size === 0) return read;
+  return { ...read, runs: read.runs.filter((r) => !retired.has(r.run_id)) };
 }
 
 /**

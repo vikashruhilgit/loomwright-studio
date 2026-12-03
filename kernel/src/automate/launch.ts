@@ -120,7 +120,8 @@ import type { EventContext, EventSessions } from "../loop/types.js";
 import { resolvedPath } from "../protected-paths.js";
 import { AdmissionRefusedError, SessionError, TERMINAL_STATUSES, isContinuableStatus, isTerminalStatus } from "../sessions/types.js";
 import type { SessionHandle, ToolPolicy } from "../sessions/types.js";
-import { isRunId, pausedRuns, readRunState, resumeWouldDoubleDrain, summarizeRuns } from "./run-state.js";
+import { isRunId, pausedRuns, resumeWouldDoubleDrain, summarizeRuns } from "./run-state.js";
+import { readActiveRunState } from "./retired-runs.js";
 import { deadLockOf, releaseKernelLock } from "../loomwright/run-lock.js";
 import { discardRunningIn } from "./discard-guard.js";
 import { committedReads } from "../loomwright/run-state-checkout.js";
@@ -736,7 +737,7 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
   }
 
   // Single drain: Loomwright's run state is the authority, and an unreadable one reads as live.
-  const state = readRunState(checkout);
+  const state = readActiveRunState(store, checkout);
   if (!state.ok) return skip(`run_state_unreadable: ${state.reason}`);
   if (continuation !== undefined) {
     // The run file still reads `running` (the session ended its turn mid-item, holding the approval): that is this
