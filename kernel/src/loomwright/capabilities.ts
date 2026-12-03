@@ -2,12 +2,22 @@
 // tool (for the calling session's own install) and a bounded manifest summary
 // for Wright's context. Both are built field by field from the parsed
 // contract, so nothing a hook does (its script, matcher, writes) and nothing
-// about how the contract was built (`generated_by`) ever reaches a model.
+// about how the contract was built (`generated_by`) ever reaches a model. The
+// cockpit keys (lc-1) carry names, ids, effects and sources only: never a
+// report's or an action's `script` or `args`.
 // Imports only its siblings and the feature seam's `defineTool` (the `studio`
 // CLI loads this module, so never the Agent SDK).
 import { defineTool } from "../features/contribution.js";
+import { resolveCockpitContract } from "./cockpit-contract.js";
+import type { CockpitEffect, CockpitSource } from "./cockpit-contract.js";
 import { readLoomwrightContract } from "./contract.js";
 import type { LoomwrightContract, LoomwrightContractEntry } from "./contract.js";
+
+/** A cockpit entry as the tool shows it: its name and where it came from. */
+export interface CockpitEntryName {
+  readonly name: string;
+  readonly source: CockpitSource;
+}
 
 /** The tool's output: exactly these fields. The only path in it is `install_path`. */
 export interface LoomwrightCapabilities {
@@ -21,10 +31,24 @@ export interface LoomwrightCapabilities {
   /** How many hooks each `host_mode` value covers (`redirects`, `skips`, `unaffected`, …), keys sorted. */
   readonly hooks_by_host_mode: Readonly<Record<string, number>>;
   readonly host_switch: { readonly env: string; readonly state_dir_env: string } | null;
+  /** One per command: what it changes and whether it is one run per checkout (`null` when unknown, `source` too). */
+  readonly command_effects: readonly {
+    readonly name: string;
+    readonly effect: CockpitEffect | null;
+    readonly exclusive: boolean | null;
+    readonly source: CockpitSource | null;
+  }[];
+  readonly reports: readonly CockpitEntryName[];
+  readonly actions: readonly CockpitEntryName[];
+  readonly setup_modules: readonly CockpitEntryName[];
+  readonly signals: readonly { readonly id: string; readonly source: CockpitSource }[];
 }
 
 const entries = (list: readonly LoomwrightContractEntry[]): LoomwrightContractEntry[] =>
   list.map((e) => ({ name: e.name, description: e.description }));
+
+const names = (list: readonly { readonly name: string; readonly source: CockpitSource }[]): CockpitEntryName[] =>
+  list.map((e) => ({ name: e.name, source: e.source }));
 
 /** The capabilities of the Loomwright at `installPath` whose parsed contract is `contract`. */
 export function loomwrightCapabilities(contract: LoomwrightContract, installPath: string): LoomwrightCapabilities {
@@ -33,6 +57,7 @@ export function loomwrightCapabilities(contract: LoomwrightContract, installPath
   // `Object.fromEntries` defines own properties, so a `__proto__` host mode is a key, never a prototype.
   const hooksByHostMode = Object.fromEntries([...counts.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   const hostSwitch = contract.host_switch;
+  const cockpit = resolveCockpitContract(contract);
   return {
     install_path: installPath,
     plugin_version: contract.plugin_version,
@@ -43,6 +68,11 @@ export function loomwrightCapabilities(contract: LoomwrightContract, installPath
     result_schemas: contract.result_schemas.map((s) => ({ name: s.name, schema_version: s.schema_version })),
     hooks_by_host_mode: hooksByHostMode,
     host_switch: hostSwitch === null ? null : { env: hostSwitch.env, state_dir_env: hostSwitch.state_dir_env },
+    command_effects: cockpit.commands.map((c) => ({ name: c.name, effect: c.effect, exclusive: c.exclusive, source: c.source })),
+    reports: names(cockpit.reports),
+    actions: names(cockpit.actions),
+    setup_modules: names(cockpit.setup?.modules ?? []),
+    signals: cockpit.signals.map((s) => ({ id: s.id, source: s.source })),
   };
 }
 
@@ -55,7 +85,8 @@ export function loomwrightCapabilities(contract: LoomwrightContract, installPath
 export const capabilitiesTool = defineTool({
   name: "kernel_loomwright_capabilities",
   job: "general",
-  description: "What the Loomwright this session runs with can do: version, contract schema, agents, commands, skills, result schemas, hook counts.",
+  description:
+    "What the Loomwright this session runs with can do: version, contract schema, agents, commands, skills, result schemas, hook counts, and its cockpit: each command's effect, report, action, setup module and signal names with their source.",
   shape: {},
   handler: (_args, ctx) => {
     const installPath = ctx.sessions.getSession(ctx.sessionId)?.loomwright_path;

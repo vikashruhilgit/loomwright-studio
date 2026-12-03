@@ -1,0 +1,47 @@
+{
+  "plugin_name": "loomwright",
+  "plugin_version": "18.3.0",
+  "contract_schema_version": 1,
+  "agents": [],
+  "commands": [
+    { "name": "backlog", "description": "Board", "effect": "delete", "exclusive": "yes", "interactive": 1 },
+    { "name": "janitor", "description": "Report", "effect": "local-write" }
+  ],
+  "skills": [],
+  "result_schemas": [],
+  "hooks": [],
+  "host_switch": {
+    "env": "LOOMWRIGHT_HOST_MODE",
+    "state_dir_env": "LOOMWRIGHT_HOST_STATE_DIR",
+    "effect": "Hooks write their state under the state dir instead of the working tree."
+  },
+  "reports": [
+    { "name": "good", "script": "scripts/good.sh", "args": ["--json"], "typical_seconds": "slow", "host_mode_safe": "maybe" },
+    "not an object",
+    { "script": "scripts/nameless.sh" },
+    { "name": "absolute", "script": "/usr/bin/env" },
+    { "name": "dotdot-inside", "script": "scripts/../scripts/good.sh" },
+    { "name": "dotdot-outside", "script": "../outside.sh" },
+    { "name": "symlink-escape", "script": "scripts/escape.sh" },
+    { "name": "good", "script": "scripts/good.sh" }
+  ],
+  "actions": [
+    { "name": "act", "script": "scripts/good.sh", "args": "act --confirm", "effect": "destroy", "manual_only": "true", "needs_input": [1] },
+    { "name": "no-script" }
+  ],
+  "setup": {
+    "report": 42,
+    "modules": [
+      { "name": "memory", "needs_owner_input": "no" },
+      { "fix": "setup" }
+    ]
+  },
+  "signals": [
+    { "id": "bad-op", "report": "good", "field": "/x", "op": "between", "severity": "info", "resolve": { "command": "backlog" } },
+    { "id": "bad-pointer", "report": "good", "field": "x", "op": "non_empty", "severity": "info", "resolve": { "command": "backlog" } },
+    { "id": "bad-value", "report": "good", "field": "/x", "op": "gt", "value": "0", "severity": "info", "resolve": { "command": "backlog" } },
+    { "id": "bad-severity", "report": "good", "field": "/x", "op": "non_empty", "severity": "urgent", "resolve": { "command": "backlog" } },
+    { "id": "bad-resolve", "report": "good", "field": "/x", "op": "non_empty", "severity": "info", "resolve": { "action": "a", "command": "b" } },
+    { "id": "ok", "report": "good", "field": "/x~1y", "op": "non_empty", "severity": "blocked", "resolve": { "command": "backlog" } }
+  ]
+}

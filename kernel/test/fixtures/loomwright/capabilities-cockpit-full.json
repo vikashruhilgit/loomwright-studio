@@ -1,0 +1,99 @@
+{
+  "plugin_name": "loomwright",
+  "plugin_version": "18.3.0",
+  "contract_schema_version": 1,
+  "agents": [],
+  "commands": [
+    {
+      "name": "backlog",
+      "description": "One read-only board of every requirement item's real state",
+      "effect": "read",
+      "exclusive": false,
+      "interactive": false
+    },
+    {
+      "name": "automate",
+      "description": "Generic automation engine",
+      "effect": "outward",
+      "exclusive": true,
+      "interactive": true
+    },
+    {
+      "name": "janitor",
+      "description": "One read-only report of everything the plugin left running",
+      "effect": "local-write",
+      "exclusive": false
+    }
+  ],
+  "skills": [],
+  "result_schemas": [],
+  "hooks": [],
+  "host_switch": {
+    "env": "LOOMWRIGHT_HOST_MODE",
+    "state_dir_env": "LOOMWRIGHT_HOST_STATE_DIR",
+    "effect": "Hooks write their state under the state dir instead of the working tree."
+  },
+  "reports": [
+    {
+      "name": "backlog",
+      "script": "scripts/automate-helpers.sh",
+      "args": ["backlog", "--json", "--offline"],
+      "schema_version": 1,
+      "typical_seconds": 4,
+      "host_mode_safe": true,
+      "scope": "checkout"
+    },
+    {
+      "name": "setup-status",
+      "script": "scripts/setup-status.sh",
+      "args": ["--json"],
+      "schema_version": 1,
+      "typical_seconds": 2,
+      "host_mode_safe": true,
+      "scope": "machine"
+    }
+  ],
+  "actions": [
+    {
+      "name": "lane-remove",
+      "report": "backlog",
+      "script": "scripts/automate-helpers.sh",
+      "args": ["lane-remove", "<ids>"],
+      "effect": "local-write",
+      "manual_only": true,
+      "never_from_host": true,
+      "needs_input": ["reason"],
+      "refuses": "a lane whose PR is still open",
+      "future_action_field": "dropped"
+    }
+  ],
+  "setup": {
+    "report": "setup-status",
+    "modules": [
+      { "name": "memory", "fix": "setup", "needs_owner_input": false, "input_is_secret": false },
+      { "name": "webhook", "fix": "setup", "needs_owner_input": true, "input_is_secret": true }
+    ]
+  },
+  "signals": [
+    {
+      "id": "backlog-unknown",
+      "report": "backlog",
+      "field": "/totals/unknown",
+      "op": "gt",
+      "value": 0,
+      "severity": "attention",
+      "resolve": { "command": "backlog", "args": ["--unknown"] },
+      "explain": "Some items have no readable state."
+    },
+    {
+      "id": "setup-webhook-missing",
+      "report": "setup-status",
+      "field": "/modules/webhook/configured",
+      "op": "eq",
+      "value": false,
+      "severity": "info",
+      "resolve": { "action": "lane-remove", "args": [] },
+      "explain": "No webhook is configured."
+    }
+  ]
+}

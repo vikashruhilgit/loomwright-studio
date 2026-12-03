@@ -17,6 +17,12 @@ export const CONTRACT_FIXTURES = {
   renamedHostSwitch: "capabilities-renamed-host-switch.json",
   /** Valid, no `host_switch` (hypothetical version `17.1.0-test`; every real contract so far has one): readable, but `requireHostSwitch` refuses it. */
   noHostSwitch: "capabilities-no-host-switch.json",
+  /** 18.3.0 declaring every cockpit section (lc-1): it resolves from the contract alone. */
+  cockpitFull: "capabilities-cockpit-full.json",
+  /** 18.3.0 declaring only `reports` (lc-1): the other sections resolve from the pinned table. */
+  cockpitPartial: "capabilities-cockpit-partial.json",
+  /** 18.3.0 with wrong-typed cockpit entries and fields and escaping scripts (lc-1): each is dropped, never thrown. */
+  cockpitBad: "capabilities-cockpit-bad.json",
 } as const;
 
 export type ContractFixture = keyof typeof CONTRACT_FIXTURES;

@@ -118,6 +118,8 @@ function expectedFixtureContract(): LoomwrightContract {
       { event: "Stop", host_mode: "unaffected" },
     ],
     host_switch: { env: "LOOMWRIGHT_HOST_MODE", state_dir_env: "LOOMWRIGHT_HOST_STATE_DIR", effect: raw.host_switch.effect },
+    // 17.2.0 declares no cockpit field (lc-1): every section undeclared, nothing dropped.
+    cockpit: { reports: null, actions: null, setup: null, signals: null, dropped: [] },
   };
 }
 
@@ -144,6 +146,7 @@ describe("readLoomwrightContract", () => {
       "result_schemas",
       "hooks",
       "host_switch",
+      "cockpit",
     ]);
     expect(MIN_CONTRACT_SCHEMA_VERSION).toBe(1);
   });
@@ -699,12 +702,22 @@ function expectedCapabilities(installPath: string) {
     result_schemas: c.result_schemas,
     hooks_by_host_mode: { redirects: 3, skips: 1, unaffected: 2 },
     host_switch: { env: "LOOMWRIGHT_HOST_MODE", state_dir_env: "LOOMWRIGHT_HOST_STATE_DIR" },
+    // lc-1: 17.2.0 has no pinned cockpit row and declares none, so every command's effect is unknown and the lists are empty.
+    command_effects: c.commands.map((cmd) => ({ name: cmd.name, effect: null, exclusive: null, source: null })),
+    reports: [],
+    actions: [],
+    setup_modules: [],
+    signals: [],
   };
 }
 
-/** No hook script, scripts, writes or matcher, no generated_by, no host-switch effect, no path but the install's. */
+/**
+ * No hook script, scripts, writes or matcher, no generated_by, no host-switch effect, no path but the install's.
+ * (A command's cockpit `effect` is a key now, lc-1, so the host switch's effect is checked by its text.)
+ */
 function expectOnlyInstallPath(text: string, installPath: string): void {
-  for (const leak of ['"script"', '"scripts"', '"writes"', '"matcher"', '"generated_by"', '"effect"', '"hooks"', "scripts/", ".supervisor", "settings.local.json", "build-capabilities"]) {
+  const hostSwitchEffect = (fixtureContract().host_switch as { effect: string }).effect;
+  for (const leak of ['"script"', '"scripts"', '"args"', '"writes"', '"matcher"', '"generated_by"', hostSwitchEffect, '"hooks"', "scripts/", ".supervisor", "settings.local.json", "build-capabilities"]) {
     expect(text, leak).not.toContain(leak);
   }
   expect(text.split(installPath).join("<install>")).not.toMatch(/\/[A-Za-z0-9._-]+\//);
@@ -726,6 +739,11 @@ describe("loomwrightCapabilities and kernel_loomwright_capabilities (AC8)", () =
       "result_schemas",
       "hooks_by_host_mode",
       "host_switch",
+      "command_effects",
+      "reports",
+      "actions",
+      "setup_modules",
+      "signals",
     ]);
     // Commands carry their description; agents and skills have none in the contract (null).
     expect(caps.commands.every((c) => typeof c.description === "string")).toBe(true);
