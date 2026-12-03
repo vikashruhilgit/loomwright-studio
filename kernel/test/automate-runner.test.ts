@@ -120,7 +120,12 @@ describe("AC2: kernel_automate_prepare", () => {
     expect(plan).toContain("## Status: done (index document — nothing to implement)");
     expect(plan.split("\n").filter((l) => l.startsWith("- [ ] "))).toEqual(TICKETS.map((t) => `- [ ] ${STUDIO_ITEMS_DIR}/${itemFileName(t.ref)}`));
     expect(plan.indexOf("## Checklist")).toBeGreaterThan(plan.indexOf("## Run"));
-    expect(plan).toContain(`/automate --backlog ${backlog} --inline-phases`);
+    // 28f: the document's Run line names the backlog relative to the checkout, never the absolute path: Loomwright's
+    // meta-branch scrub refuses a home path (`home_path`), so an absolute one failed every branch-mode push.
+    expect(plan).toContain(`/automate --backlog ${STUDIO_ITEMS_DIR}/_BACKLOG.md --inline-phases`);
+    expect(plan).not.toContain(env.checkout);
+    // The answer's invocation (what the kernel starts) still names the absolute path the rail checks.
+    expect(out["invocation"]).toBe(`/automate --backlog ${backlog} --inline-phases`);
   });
 
   it("quotes a hostile body as data: no line of it can start a heading, a Status stamp, a checklist line or a fence", async () => {

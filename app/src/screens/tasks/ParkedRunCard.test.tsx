@@ -116,6 +116,7 @@ describe("Resume", () => {
   // One row per `PausedRunBlock`: the `satisfies` fails `npm run typecheck` when a block has no row.
   const BLOCK_ROWS = {
     discard_running: "A discard in this workspace is already running",
+    retire_running: "A retire in this workspace is still closing its run",
     run_live: "A run is going in this workspace",
     no_kernel_run: "Studio didn't start this run",
     resume_queued: "Resume queued",
@@ -334,7 +335,7 @@ describe("Retire (27b)", () => {
     expect(screen.queryByTestId("parked-run-retire-error")).toBeNull();
   });
 
-  it.each(["run_live", "resume_queued", "continuation_queued"] as const)("Retire disabled while the run is %s", (block) => {
+  it.each(["run_live", "resume_queued", "continuation_queued", "discard_running", "retire_running"] as const)("Retire disabled while the run is %s", (block) => {
     const onRetire = drawWithRetire(run({ blocked: block }));
     expect(retireButton().disabled).toBe(true);
     fireEvent.click(retireButton());

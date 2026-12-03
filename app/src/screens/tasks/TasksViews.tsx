@@ -292,6 +292,10 @@ interface BoardViewProps {
   readonly onRetire?: (run: PausedRunView) => Promise<ApiResult<unknown>>;
   /** A Parked run card's Discard attempt (23s; `TasksScreen.tsx` wires the plan read and the Discard). Absent: no Discard. */
   readonly onDiscard?: DiscardCalls;
+  /** 28c: the kernel's words after a Retire Loomwright did not close (already `printable`), shown atop the Parked column. */
+  readonly parkNote?: string;
+  /** Dismisses `parkNote`. */
+  readonly onDismissParkNote?: () => void;
   readonly offline: boolean;
   readonly activeKey: string | null;
   readonly onOpen: (card: BoardCard) => void;
@@ -301,7 +305,7 @@ interface BoardViewProps {
 
 const NO_RESUME = async (): Promise<ApiResult<unknown>> => ({ ok: false, status: 0, connection: { state: "unreachable", reason: "connection_failed" } });
 
-export function BoardView({ board, day, roster, approvals, titles, pausedRuns = [], onResume = NO_RESUME, onReply, onRetire, onDiscard, offline, activeKey, onOpen, onFocused, onFocusLost }: BoardViewProps) {
+export function BoardView({ board, day, roster, approvals, titles, pausedRuns = [], onResume = NO_RESUME, onReply, onRetire, onDiscard, parkNote, onDismissParkNote, offline, activeKey, onOpen, onFocused, onFocusLost }: BoardViewProps) {
   const idBase = useId();
   const order = cardOrder(board);
   const tabKey = order.some((c) => c.key === activeKey) ? activeKey : (order[0]?.key ?? null);
@@ -326,6 +330,16 @@ export function BoardView({ board, day, roster, approvals, titles, pausedRuns = 
                 </h2>
                 <Badge>{String(cards.length + runs.length)}</Badge>
               </div>
+              {column.id !== "park" || parkNote === undefined ? null : (
+                <p className="tasks-park-note" role="status" data-tone="warn" data-testid="parked-run-retire-note">
+                  {parkNote}
+                  {onDismissParkNote === undefined ? null : (
+                    <Button variant="ghost" size="row" data-testid="parked-run-retire-note-dismiss" onClick={onDismissParkNote}>
+                      Dismiss
+                    </Button>
+                  )}
+                </p>
+              )}
               {cards.length + runs.length === 0 ? (
                 <p className="tasks-none">{column.none}</p>
               ) : (

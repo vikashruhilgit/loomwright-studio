@@ -276,6 +276,17 @@ describe("the sentences", () => {
     for (const kind of ["constructor", "toString", "__proto__", "hasOwnProperty"]) expect(auditSentence(kind, {}, refs())).toBe(`${kind} · no description yet`);
   });
 
+  it("automate_run_retired says whether Loomwright closed the run (28c), and reads a record from before 28c as before", () => {
+    const base = { checkout: "/w/s", run_id: "r1", items: ["ticket-a.md"] };
+    const old = "You retired run r1 (1 item): it is no longer listed, and no later handover carries its items.";
+    expect(auditSentence("automate_run_retired", base, refs())).toBe(old);
+    expect(auditSentence("automate_run_retired", { ...base, loomwright: { abandoned: ["a"], close: { outcome: "done" } } }, refs())).toBe(`${old} Loomwright closed its run file.`);
+    expect(auditSentence("automate_run_retired", { ...base, loomwright: { abandoned: [], close: { outcome: "parked", pause_reason: "trail_pr_open" } } }, refs())).toBe(
+      `${old} Loomwright did not close its run file (parked).`,
+    );
+    expect(auditSentence("automate_run_retired", { ...base, loomwright: { close: { outcome: "<b>odd</b>" } } }, refs())).toBe(old);
+  });
+
   it("automate_attempt_discarded and loomwright_finding_filed have sentences", () => {
     const kinds = kernelKinds();
     expect([...(kinds.get("automate_attempt_discarded") ?? [])]).toEqual(["gui/discard-attempt.ts"]);

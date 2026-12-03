@@ -58,7 +58,8 @@ import type { Store } from "../store/store.js";
 import { remoteRepos } from "./checkout.js";
 import { githubClientOf, identityOf, ownerOf, parkedItemOf, pullUrlOf } from "./routing.js";
 import type { OwnerIdentity, PrGitHubClient } from "./routing.js";
-import { parsePullUrl, readRunState } from "./run-state.js";
+import { parsePullUrl } from "./run-state.js";
+import { readActiveRunState } from "./retired-runs.js";
 import type { CurrentItem, RunFile, RunStateRead } from "./run-state.js";
 import { STUDIO_ITEMS_DIR, readItemSource } from "./tickets-to-items.js";
 
@@ -158,7 +159,7 @@ function checkoutsOf(store: Store): Checkout[] {
       if (seen.has(workspace)) continue;
       seen.add(workspace);
       const repos = remoteRepos(workspace);
-      if (repos.length > 0) found.push({ agent: agent.id, workspace, repos, read: readRunState(workspace) });
+      if (repos.length > 0) found.push({ agent: agent.id, workspace, repos, read: readActiveRunState(store, workspace) });
     }
   }
   return found;

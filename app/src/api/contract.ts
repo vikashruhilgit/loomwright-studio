@@ -2080,12 +2080,12 @@ export interface RemoveWorkspaceResponse {
 
 /**
  * Why a listed paused run can't be resumed now; `null` when Resume is allowed. The same words are the 409 `error`. The
- * kernel names the first that holds, in this order: `discard_running` (a Discard of the run's checkout is running, 23s;
- * every run in that checkout reads it), `no_kernel_run`, `kill_switch_engaged`, `agent_not_active`,
- * `playbook_not_live`, `run_live`, `resume_queued`, `continuation_queued`, `lock_settling`. A mirror of the kernel's
- * `ResumeBlock` (`kernel/src/gui/paused-runs.ts`).
+ * kernel names the first that holds, in this order: `discard_running` or `retire_running` (a Discard of the run's
+ * checkout, 23s, or a Retire of a run in it, 28c, is running; every run in that checkout reads it), `no_kernel_run`,
+ * `kill_switch_engaged`, `agent_not_active`, `playbook_not_live`, `run_live`, `resume_queued`, `continuation_queued`,
+ * `lock_settling`. A mirror of the kernel's `ResumeBlock` (`kernel/src/gui/paused-runs.ts`).
  */
-export type PausedRunBlock = "discard_running" | "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "agent_not_active" | "kill_switch_engaged" | "lock_settling";
+export type PausedRunBlock = "discard_running" | "retire_running" | "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "agent_not_active" | "kill_switch_engaged" | "lock_settling";
 
 /** One paused run in a crew member's workspace. */
 export interface PausedRunView {
@@ -2167,11 +2167,15 @@ export interface PausedRunResumeResponse {
 }
 
 /**
- * `POST /automate/paused-runs/:run_id/retire` (phase 8 item 27b): exactly these two keys. The kernel records that the
- * owner retired the run (one `automate_run_retired` event); it is no longer listed or resumable, and no later handover
- * carries its unfinished items. The run file is never written, moved or deleted. Refused with 400 `invalid_run_id` /
- * `invalid_body`, 404 `not_found`, or 409 `run_live`, `resume_queued`, `continuation_queued`, `approval_pending`, `run_state_unreadable`,
- * `run_file_unreadable` or `too_many_items`. Any other `PausedRunBlock` does not stop a retire.
+ * `POST /automate/paused-runs/:run_id/retire` (phase 8 items 27b, 28c): exactly these two keys. The kernel closes the
+ * run for Loomwright through Loomwright's own abandon path (each unchecked queue item checked off `abandoned` by
+ * Loomwright's `queue-checkoff`, then Loomwright's driver once; the kernel never writes the run file itself), then
+ * records that the owner retired the run (one `automate_run_retired` event, with that outcome); it is no longer listed
+ * or resumable, and no later handover carries its unfinished items. The retire is recorded whatever Loomwright did;
+ * `note` says plainly when Loomwright did not close the run. It can take a minute (Loomwright's driver is slow).
+ * Refused with 400 `invalid_run_id` / `invalid_body`, 404 `not_found`, or 409 `discard_running`, `retire_running`,
+ * `run_live`, `resume_queued`, `continuation_queued`, `approval_pending`, `run_state_unreadable`,
+ * `run_file_unreadable` or `too_many_items`, each with nothing run. Any other `PausedRunBlock` does not stop a retire.
  */
 export interface PausedRunRetireBody {
   readonly agent: string;
@@ -2184,6 +2188,22 @@ export interface PausedRunRetireResponse {
   readonly checkout: string;
   /** The studio item file names (`ticket-….md`) the run file named, which no later handover carries. */
   readonly items: readonly string[];
+  /** 28c: what closing the run for Loomwright did (`kernel/src/loomwright/run-close.ts`). Script-derived text: untrusted. */
+  readonly loomwright: {
+    /** The queue items Loomwright checked off as abandoned. */
+    readonly abandoned: readonly string[];
+    readonly close: {
+      readonly outcome: "done" | "parked" | "failed" | "unsupported";
+      readonly do?: string;
+      readonly status?: string;
+      readonly pause_reason?: string;
+      readonly reason?: string;
+    };
+  };
+  /** True only when Loomwright reached `done`: its run file no longer reads unfinished. */
+  readonly loomwright_closed: boolean;
+  /** The kernel's plain words when Loomwright did not close the run (its next `/automate` start will ask about it), else `null`. */
+  readonly note: string | null;
 }
 
 // ---- Phase 8 item 23s: Discard a failed run attempt ----------------------------------------

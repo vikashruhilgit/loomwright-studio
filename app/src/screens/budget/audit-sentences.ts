@@ -424,12 +424,20 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `You replied to ${sessionNo(r).toLowerCase()}${withText(g("run_id"), ", run ")}; the run carries on from where it stopped.`;
   },
-  // 27b: the owner's Retire on a Parked run card (`kernel/src/automate/retired-runs.ts`): `{checkout, run_id, items}`.
+  // 27b: the owner's Retire on a Parked run card (`kernel/src/automate/retired-runs.ts`): `{checkout, run_id, items}`,
+  // and since 28c `loomwright: {abandoned, close: {outcome, …}}` (absent on older records).
   automate_run_retired: (p) => {
     const f = fields(p);
     const count = Array.isArray(f.items) ? f.items.length : undefined;
     const items = count === undefined ? "" : ` (${count} ${count === 1 ? "item" : "items"})`;
-    return `You retired run ${plain(f.run_id) ?? "a run"}${items}: it is no longer listed, and no later handover carries its items.`;
+    const outcome = fields(fields(f.loomwright).close).outcome;
+    const lw =
+      outcome === "done"
+        ? " Loomwright closed its run file."
+        : outcome === "parked" || outcome === "failed" || outcome === "unsupported"
+          ? ` Loomwright did not close its run file (${outcome}).`
+          : "";
+    return `You retired run ${plain(f.run_id) ?? "a run"}${items}: it is no longer listed, and no later handover carries its items.${lw}`;
   },
   // 27b: a handover handed a retired run's ticket over again (`recordHandedAgain`): `{checkout, items}`.
   automate_retired_item_handed_again: (p) => {
