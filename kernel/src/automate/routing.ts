@@ -64,7 +64,8 @@ import { AUTOMATE_RUN_KEY, pullUrlOf, type ReviewPrRunPayload } from "./launch.j
 import { FIX_COMMENT_KINDS, commentUrlOf, identityOf, readOwnerComment } from "./owner-comment.js";
 import type { FixCommentKind, FixCommentOutcome, OwnerIdentity } from "./owner-comment.js";
 import { liveSession } from "./runner.js";
-import { parsePullUrl, readRunState, summarizeRuns } from "./run-state.js";
+import { parsePullUrl, summarizeRuns } from "./run-state.js";
+import { readActiveRunState } from "./retired-runs.js";
 import type { ParkedItem, RunStateRead } from "./run-state.js";
 import type { PrOwnerKind } from "./tracker.js";
 
@@ -285,7 +286,7 @@ export function createRoutingTools(deps: RoutingDeps = {}): readonly Contributed
         const reason: PrRouteReason = err instanceof Error && err.message.startsWith("no_workspace") ? "no_workspace" : "unreadable";
         return replyOnly(repo, pr, "other", `${FAILED_NOTE[reason]} Reply or answer only and push nothing; suggest any fix in the reply. ${FRESH}`, reason);
       }
-      const read = readRunState(checkout);
+      const read = readActiveRunState(ctx.store, checkout);
       if (!read.ok) {
         return replyOnly(repo, pr, "other", `${FAILED_NOTE.run_state_unreadable} Reply or answer only and push nothing; suggest any fix in the reply. ${FRESH}`, "run_state_unreadable");
       }

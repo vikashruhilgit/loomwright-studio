@@ -8,16 +8,24 @@
 //   - AC4 (the retire route): a later `kernel_automate_prepare` drops the retired
 //     run's unfinished items `run_retired`, even after the run file is deleted.
 //
-// A temp store and checkout, no network, never the SDK or a model.
-import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+//   - 28c: Retire also closes the run for Loomwright through its own abandon path
+//     (queue-checkoff … abandoned per unchecked queue item, then the driver once),
+//     recording the outcome on the event; refusals run nothing.
+//
+// A temp store and checkout, a stand-in Loomwright install (bash scripts that log
+// their argv and cwd and answer canned output), no network, never the SDK or a model.
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beginDiscard, endDiscard } from "../src/automate/discard-guard.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
 import { RUN_RETIRED_EVENT } from "../src/automate/retired-runs.js";
 import { createAutomateRunnerTools } from "../src/automate/runner.js";
 import { BACKLOG_FILE, STUDIO_ITEMS_DIR, itemFileName } from "../src/automate/tickets-to-items.js";
 import type { ContributedRouteResponse } from "../src/features/contribution.js";
+import { discardAttemptRoutes } from "../src/gui/discard-attempt.js";
 import { listPausedRuns, resumeRoutes } from "../src/gui/paused-runs.js";
+import { RETIRE_REASON, parseNextStep, uncheckedQueueItems } from "../src/loomwright/run-close.js";
 import { enqueueEvent } from "../src/loop/index.js";
 import { toolEnv, writeRunLock } from "./fixtures/loomwright-run-files/harness.js";
 import type { ToolEnv } from "./fixtures/loomwright-run-files/harness.js";
@@ -89,8 +97,13 @@ describe("POST /automate/paused-runs/:run_id/retire (27b)", () => {
   it("records one automate_run_retired event with the run file's studio items, and answers them", async () => {
     queueSourceLaunch();
     const res = await retire();
-    expect(res).toEqual({ status: 200, body: { run_id: RUN_ID, agent: "mason", checkout: env.checkout, items: [NAME_21, NAME_12] } });
-    expect(retiredRows()).toEqual([{ at: "2026-11-25T09:00:00.000Z", payload: { checkout: env.checkout, run_id: RUN_ID, items: [NAME_21, NAME_12] } }]);
+    // 28c: no kernel run session recorded a Loomwright install here, so nothing closes the run for Loomwright, and the answer says so.
+    const loomwright = { abandoned: [], close: { outcome: "unsupported", reason: "no_install: no Loomwright install is recorded for a kernel run session in this checkout" } };
+    expect(res).toEqual({
+      status: 200,
+      body: { run_id: RUN_ID, agent: "mason", checkout: env.checkout, items: [NAME_21, NAME_12], loomwright, loomwright_closed: false, note: expect.stringContaining("could not close it for Loomwright") },
+    });
+    expect(retiredRows()).toEqual([{ at: "2026-11-25T09:00:00.000Z", payload: { checkout: env.checkout, run_id: RUN_ID, items: [NAME_21, NAME_12], loomwright } }]);
   });
 
   it("retired run not listed: GET /automate/paused-runs no longer shows it, while another paused run in the checkout stays", async () => {
@@ -125,6 +138,28 @@ describe("POST /automate/paused-runs/:run_id/retire (27b)", () => {
   it("a block that only stops a Resume does not stop a retire: a run Studio never started is retired", async () => {
     expect(listPausedRuns(env.store).runs[0]?.blocked).toBe("no_kernel_run");
     expect((await retire()).status).toBe(200);
+  });
+
+  it("28c: another run already retired, whose file still reads running, does not make this one live", async () => {
+    const stranded = "automate-2026-11-19-001";
+    writeRun(OLD_RUN.replace("## Status: paused", "## Status: running"), stranded);
+    // The stranded run blocks this one while it is not retired: two run files, one still running.
+    expect(await retire()).toEqual({ status: 409, body: { error: "run_live" } });
+    expect((await retire(undefined, stranded)).status).toBe(200);
+    expect((await retire()).status).toBe(200);
+    expect(listPausedRuns(env.store).runs).toEqual([]);
+  });
+
+  it("28c: the paused-runs list does not block a Resume on another run that is retired but still reads running", async () => {
+    queueSourceLaunch();
+    const stranded = "automate-2026-11-19-001";
+    writeRun(OLD_RUN.replace("## Status: paused", "## Status: running"), stranded);
+    // Before the retire, the stranded run is listed too, and each blocks the other's Resume as a second drain.
+    expect(listPausedRuns(env.store).runs.find((r) => r.run_id === RUN_ID)?.blocked).toBe("run_live");
+    expect((await retire(undefined, stranded)).status).toBe(200);
+    const runs = listPausedRuns(env.store).runs;
+    expect(runs.map((r) => r.run_id)).toEqual([RUN_ID]);
+    expect(runs[0]?.blocked).toBeNull();
   });
 
   it("refuses 409 a run that is live (a live lock holder), even one Studio never started, and records nothing", async () => {
@@ -193,6 +228,239 @@ describe("POST /automate/paused-runs/:run_id/retire (27b)", () => {
     writeRun("# Automate Run: early\n## Status: paused\n## Current\n- item: null | status: null | pr: null | branch: null\n- pause_reason: trail_pr_open\n");
     expect(await retire()).toMatchObject({ status: 200, body: { items: [] } });
     expect(listPausedRuns(env.store).runs).toEqual([]);
+  });
+});
+
+describe("Retire closes the run for Loomwright through its abandon path (28c)", () => {
+  /** The queue's unchecked items, as Loomwright's queue-checkoff matches them (the text after `- [ ] `). */
+  const Q21 = rel(NAME_21);
+  const Q12 = rel(NAME_12);
+  const DONE_ITEM = rel(itemFileName("o/r#7"));
+  /** The run file with one item already checked off (skipped earlier): it is never passed again. */
+  const RUN = OLD_RUN.replace("## Queue\n", `## Queue\n- [x] ${DONE_ITEM}  # skipped: closed upstream\n`);
+  const DONE_LINE = JSON.stringify({ do: "done", step: "terminate", run_id: RUN_ID, status: "done", remaining: 0 });
+  const PARK_LINE = JSON.stringify({ do: "park", step: "park", run_id: RUN_ID, pause_reason: "trail_pr_open", status: "paused" });
+
+  let lw: string;
+
+  /**
+   * A stand-in Loomwright install: `automate-helpers.sh` and `automate-next-step.sh` log `<script>\t<cwd>\t<args…>`
+   * to calls.log. queue-checkoff flips the line as Loomwright does (unless `helpers.noop`), or fails with
+   * `helpers.fail`'s text; the driver sleeps `next.sleep` seconds, prints `next.out`, writes `## Status: done` with
+   * `next.done`, and exits `next.exit` (printing `next.err` to stderr).
+   */
+  function fakeInstall(): void {
+    lw = join(env.root, "loomwright-18.3.0");
+    mkdirSync(join(lw, "scripts"), { recursive: true });
+    const log = (name: string) => `{ printf '%s\\t%s' ${name} "$(pwd -P)"; for a in "$@"; do printf '\\t%s' "$a"; done; printf '\\n'; } >> "$LW/calls.log"`;
+    writeFileSync(
+      join(lw, "scripts", "automate-helpers.sh"),
+      [
+        "#!/usr/bin/env bash",
+        `LW=${JSON.stringify(lw)}`,
+        log("automate-helpers.sh"),
+        'if [ -f "$LW/helpers.fail" ]; then cat "$LW/helpers.fail" >&2; exit 1; fi',
+        '[ -f "$LW/helpers.noop" ] && exit 0',
+        'out="$2"; tmp="$out.tmp"',
+        'AH_ITEM="$3" AH_REASON="$4" AH_MARK="$5" awk \'BEGIN{i=ENVIRON["AH_ITEM"];r=ENVIRON["AH_REASON"];m=ENVIRON["AH_MARK"]} { if ($0 ~ /^- \\[ \\] / && substr($0,7)==i) { print "- [x] " i "  # " m ": " r; next } print }\' "$out" > "$tmp" && mv "$tmp" "$out"',
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(lw, "scripts", "automate-next-step.sh"),
+      [
+        "#!/usr/bin/env bash",
+        `LW=${JSON.stringify(lw)}`,
+        log("automate-next-step.sh"),
+        '[ -f "$LW/next.sleep" ] && sleep "$(cat "$LW/next.sleep")"',
+        'if [ -f "$LW/next.done" ]; then f="$2/$4.md"; awk \'/^## Status:/{print "## Status: done"; next} {print}\' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; fi',
+        'cat "$LW/next.out" 2>/dev/null',
+        '[ -f "$LW/next.err" ] && cat "$LW/next.err" >&2',
+        'exit "$(cat "$LW/next.exit" 2>/dev/null || echo 0)"',
+        "",
+      ].join("\n"),
+    );
+  }
+
+  /** A kernel run session in the checkout that recorded `lw` as its Loomwright install. */
+  function runSessionWithInstall(): void {
+    const run = { kind: "resume", run_id: RUN_ID, repo: "o/r", checkout: env.checkout, playbook: live.playbook, playbook_version: 1, task: null, source_session: 99 };
+    const q = enqueueEvent(env.store, { kind: "message", payload: { agent: "mason", [AUTOMATE_RUN_KEY]: run } }).id;
+    env.store.prepare("UPDATE event_queue SET status = 'done' WHERE id = ?").run(q);
+    const session = Number(env.store.prepare("INSERT INTO sessions (agent, status, cwd, loomwright_path) VALUES ('mason', 'completed', ?, ?)").run(env.checkout, lw).lastInsertRowid);
+    env.store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run(`event:${q}:automate-run`, JSON.stringify({ session_id: session }));
+  }
+
+  const set = (name: string, text: string): void => writeFileSync(join(lw, name), text);
+  const calls = (): string[][] => (existsSync(join(lw, "calls.log")) ? readFileSync(join(lw, "calls.log"), "utf8").trim().split("\n").map((l) => l.split("\t")) : []);
+  const automateDir = (): string => join(env.checkout, ".supervisor", "automate");
+  const cwd = (): string => realpathSync(env.checkout);
+  const checkoff = (item: string): string[] => ["automate-helpers.sh", cwd(), "queue-checkoff", runPath(), item, RETIRE_REASON, "abandoned"];
+  const driver = (): string[] => ["automate-next-step.sh", cwd(), "--resume", automateDir(), "--run", RUN_ID, "--session-id", `studio-retire-${RUN_ID}`];
+  const lastPayload = (): Record<string, unknown> => retiredRows().at(-1)?.payload as Record<string, unknown>;
+
+  beforeEach(() => {
+    fakeInstall();
+    runSessionWithInstall();
+    writeRun(RUN);
+  });
+
+  it("done: each unchecked item is checked off through queue-checkoff, then the driver runs once; the event records done", async () => {
+    set("next.out", `some progress line\n${DONE_LINE}\n`);
+    set("next.done", "");
+    const res = await retire();
+    expect(calls()).toEqual([checkoff(Q21), checkoff(Q12), driver()]);
+    const loomwright = { abandoned: [Q21, Q12], close: { outcome: "done", do: "done", status: "done" } };
+    // `items` is every studio item the run file names (27b), the one already checked off included.
+    const items = [itemFileName("o/r#7"), NAME_21, NAME_12];
+    expect(res).toEqual({ status: 200, body: { run_id: RUN_ID, agent: "mason", checkout: env.checkout, items, loomwright, loomwright_closed: true, note: null } });
+    expect(retiredRows()).toEqual([{ at: "2026-11-25T09:00:00.000Z", payload: { checkout: env.checkout, run_id: RUN_ID, items, loomwright } }]);
+    // Loomwright (the stand-in) wrote its own file: every queue line checked, the run done.
+    const text = readFileSync(runPath(), "utf8");
+    expect(text).toContain(`- [x] ${Q21}  # abandoned: ${RETIRE_REASON}`);
+    expect(text).toContain(`- [x] ${DONE_ITEM}  # skipped: closed upstream`);
+    expect(text).toContain("## Status: done");
+    expect(listPausedRuns(env.store).runs).toEqual([]);
+    expect(await retire()).toMatchObject({ status: 404, body: { error: "not_found" } });
+  });
+
+  it("parked: the driver pauses the run (trail_pr_open); the retire is recorded and the answer says Loomwright did not close it", async () => {
+    set("next.out", `${PARK_LINE}\n`);
+    const res = await retire();
+    expect(calls()).toEqual([checkoff(Q21), checkoff(Q12), driver()]);
+    const close = { outcome: "parked", do: "park", status: "paused", pause_reason: "trail_pr_open" };
+    expect(res).toMatchObject({ status: 200, body: { loomwright: { abandoned: [Q21, Q12], close }, loomwright_closed: false } });
+    const note = (res.body as { note: string }).note;
+    expect(note).toContain("Loomwright did not close it");
+    expect(note).toContain("trail_pr_open");
+    expect(note).toContain("run file is still open");
+    expect(lastPayload()["loomwright"]).toEqual({ abandoned: [Q21, Q12], close });
+    // The kernel treats it as gone all the same.
+    expect(listPausedRuns(env.store).runs).toEqual([]);
+  });
+
+  it("driver failure: a non-zero exit with its next-step line is recorded failed with that reason, and the retire stands", async () => {
+    set("next.err", "next-step: run_lock_held (held by automate:other)\nmore detail\n");
+    set("next.exit", "2");
+    const res = await retire();
+    expect(calls().map((c) => c[0])).toEqual(["automate-helpers.sh", "automate-helpers.sh", "automate-next-step.sh"]);
+    const close = { outcome: "failed", reason: "next_step: run_lock_held (held by automate:other)" };
+    expect(res).toMatchObject({ status: 200, body: { loomwright: { abandoned: [Q21, Q12], close }, loomwright_closed: false } });
+    expect((res.body as { note: string }).note).toContain("closing it for Loomwright failed (next_step: run_lock_held (held by automate:other))");
+    expect(lastPayload()["loomwright"]).toEqual({ abandoned: [Q21, Q12], close });
+    expect(listPausedRuns(env.store).runs).toEqual([]);
+  });
+
+  it("a driver that answers done while the run file does not read done is recorded failed (claims are checked)", async () => {
+    set("next.out", `${DONE_LINE}\n`);
+    const res = await retire();
+    expect(res).toMatchObject({ status: 200, body: { loomwright_closed: false, loomwright: { close: { outcome: "failed", do: "done", reason: expect.stringContaining("run_file_not_done") } } } });
+  });
+
+  it("a failing queue-checkoff stops before the driver: the driver would pick the item left", async () => {
+    set("helpers.fail", "automate-helpers: queue-checkoff: refused — not a run file\n");
+    const res = await retire();
+    expect(calls()).toEqual([checkoff(Q21)]);
+    expect(res).toMatchObject({
+      status: 200,
+      body: { loomwright: { abandoned: [], close: { outcome: "failed", reason: "queue_checkoff_failed: automate-helpers: queue-checkoff: refused — not a run file" } }, loomwright_closed: false },
+    });
+  });
+
+  it("the kernel never writes the run file: with a queue-checkoff that changes nothing, the file is byte-identical and the driver is not run", async () => {
+    set("helpers.noop", "");
+    set("next.out", `${DONE_LINE}\n`);
+    const before = { bytes: readFileSync(runPath()), mtime: statSync(runPath()).mtimeMs, names: readdirSync(automateDir()).sort() };
+    const res = await retire();
+    expect(calls()).toEqual([checkoff(Q21), checkoff(Q12)]);
+    expect(res).toMatchObject({ status: 200, body: { loomwright: { abandoned: [Q21, Q12], close: { outcome: "failed", reason: expect.stringContaining("queue_items_left: 2") } } } });
+    expect(readFileSync(runPath()).equals(before.bytes)).toBe(true);
+    expect(statSync(runPath()).mtimeMs).toBe(before.mtime);
+    expect(readdirSync(automateDir()).sort()).toEqual(before.names);
+  });
+
+  it("a queue line that can't be passed on exactly (a carriage return) runs nothing", async () => {
+    writeRun(RUN.replace(`- [ ] ${Q12}\n`, `- [ ] ${Q12}\r\n`));
+    const res = await retire();
+    expect(calls()).toEqual([]);
+    expect(res).toMatchObject({ status: 200, body: { loomwright: { abandoned: [], close: { outcome: "failed", reason: expect.stringContaining("queue_unusable: 1") } } } });
+  });
+
+  it("no install recorded, or its scripts missing: unsupported, nothing run, and the answer says so", async () => {
+    env.store.prepare("UPDATE sessions SET loomwright_path = NULL").run();
+    const res = await retire();
+    expect(calls()).toEqual([]);
+    expect(res).toMatchObject({ status: 200, body: { loomwright: { abandoned: [], close: { outcome: "unsupported", reason: expect.stringContaining("no_install") } }, loomwright_closed: false } });
+    expect((res.body as { note: string }).note).toContain("run file is still open");
+
+    writeRun(RUN, "automate-2026-11-21-001");
+    env.store.prepare("UPDATE sessions SET loomwright_path = ?").run(lw);
+    rmSync(join(lw, "scripts", "automate-next-step.sh"));
+    const missing = await retire(undefined, "automate-2026-11-21-001");
+    expect(calls()).toEqual([]);
+    expect(missing).toMatchObject({ status: 200, body: { loomwright: { close: { outcome: "unsupported", reason: expect.stringContaining("scripts_missing") } } } });
+  });
+
+  it("refusals run nothing: a live run, a queued resume and a bad body leave no Loomwright call and no record", async () => {
+    writeRunLock(env.checkout, process.pid);
+    expect(await retire()).toEqual({ status: 409, body: { error: "run_live" } });
+    rmSync(join(env.checkout, ".supervisor", "run.lock"), { recursive: true });
+    expect((await post("resume", { agent: "mason", checkout: env.checkout })).status).toBe(200);
+    expect(await retire()).toEqual({ status: 409, body: { error: "resume_queued" } });
+    expect(await retire({ agent: "mason" })).toMatchObject({ status: 400 });
+    expect(await retire({ agent: "mason", checkout: env.checkout }, "automate-2026-11-20-002")).toMatchObject({ status: 404 });
+    expect(calls()).toEqual([]);
+    expect(retiredRows()).toEqual([]);
+  });
+
+  it("a Retire while a Discard clears the checkout answers 409 discard_running and runs nothing", async () => {
+    const mark = beginDiscard(env.checkout);
+    try {
+      expect(await retire()).toEqual({ status: 409, body: { error: "discard_running" } });
+    } finally {
+      if (mark !== null) endDiscard(mark);
+    }
+    expect(calls()).toEqual([]);
+    expect(retiredRows()).toEqual([]);
+  });
+
+  it("while Loomwright's scripts run, a second Retire, a Resume and a Discard answer 409 retire_running and the list says so; after it, 404", async () => {
+    set("next.sleep", "1");
+    set("next.out", `${DONE_LINE}\n`);
+    set("next.done", "");
+    const first = retire();
+    // The first retire holds the checkout's mark from before its checks.
+    expect(await retire()).toEqual({ status: 409, body: { error: "retire_running" } });
+    expect(await post("resume", { agent: "mason", checkout: env.checkout })).toEqual({ status: 409, body: { error: "retire_running" } });
+    expect(listPausedRuns(env.store).runs[0]?.blocked).toBe("retire_running");
+    const discard = discardAttemptRoutes.find((r) => r.method === "POST");
+    const answer = await discard?.handler({ params: { run_id: RUN_ID }, query: {}, body: { agent: "mason", checkout: env.checkout, plan_id: "x", remote: false }, store: env.store, now: () => new Date() } as never);
+    expect(answer).toEqual({ status: 409, body: { error: "retire_running" } });
+    expect((await first).status).toBe(200);
+    expect(calls().filter((c) => c[0] === "automate-next-step.sh")).toHaveLength(1);
+    expect(retiredRows()).toHaveLength(1);
+    expect(await retire()).toMatchObject({ status: 404, body: { error: "not_found" } });
+  });
+});
+
+describe("the Loomwright close's parsers (28c)", () => {
+  const ok = (stdout: string, code: number | null = 0) => ({ code, stdout, stderr: "", timedOut: false, tooLarge: false });
+  const DONE_JSON = '{"do":"done","status":"done"}';
+
+  it("parseNextStep keeps only token-shaped fields, and reads anything else as failed", () => {
+    expect(parseNextStep(ok('{"do":"done","status":"done","run_id":"x"}\n'))).toEqual({ outcome: "done", do: "done", status: "done" });
+    expect(parseNextStep(ok('{"do":"park","pause_reason":"trail_pr_open; rm -rf /"}'))).toEqual({ outcome: "parked", do: "park" });
+    expect(parseNextStep(ok('{"do":"run","step":"pick"}'))).toEqual({ outcome: "failed", do: "run", reason: "not_closed: the driver answered do run" });
+    expect(parseNextStep(ok("not json"))).toMatchObject({ outcome: "failed", reason: expect.stringContaining("unreadable_output") });
+    expect(parseNextStep(ok(""))).toMatchObject({ outcome: "failed" });
+    expect(parseNextStep({ ...ok(""), code: null, timedOut: true })).toEqual({ outcome: "failed", reason: "timeout" });
+    expect(parseNextStep({ ...ok(""), code: null, tooLarge: true })).toEqual({ outcome: "failed", reason: "output_too_large" });
+    expect(parseNextStep({ ...ok(DONE_JSON), code: 1 })).toEqual({ outcome: "failed", reason: "exit 1" });
+  });
+
+  it("uncheckedQueueItems reads only ## Queue's unchecked lines, exactly", () => {
+    const text = "# Automate Run: x\n## Queue\n- [ ] a b.md\n- [x] c.md  # skipped: y\n- [ ] \n- [ ] d\r\n## Current\n- [ ] not-queue\n";
+    expect(uncheckedQueueItems(text)).toEqual({ items: ["a b.md"], unusable: 2 });
   });
 });
 

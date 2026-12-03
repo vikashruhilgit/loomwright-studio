@@ -163,6 +163,9 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
   const [data, setData] = useState<TasksResponse | undefined>(() => getLastBoard(api));
   const [readError, setReadError] = useState<ReadError | undefined>();
   const [pausedRuns, setPausedRuns] = useState<readonly PausedRunView[]>([]);
+  // 28c: the kernel's plain words after a Retire Loomwright did not close; the retired run's card has gone, so the
+  // Parked column shows them until the owner dismisses them or retires another run.
+  const [retireNote, setRetireNote] = useState<string | undefined>();
   const [open, setOpen] = useState<OpenTarget | null>(null);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [confirmKill, setConfirmKill] = useState(false);
@@ -243,15 +246,18 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
     [api, refetch],
   );
 
-  // 27b: a Parked run card's Retire, then the board read again so a retired run's card goes.
+  // 27b: a Parked run card's Retire, then the board read again so a retired run's card goes. 28c: when Loomwright did
+  // not close the run, the kernel's `note` is kept for the Parked column.
   const retireRun = useCallback(
     async (run: PausedRunView): Promise<ApiResult<unknown>> => {
       const result = await retirePausedRun(api, run);
+      if (mounted.current && result.ok) setRetireNote(typeof result.body.note === "string" && result.body.note !== "" ? printable(result.body.note) : undefined);
       if (result.status !== 0 && mounted.current) void refetch();
       return result;
     },
     [api, refetch],
   );
+  const dismissRetireNote = useCallback((): void => setRetireNote(undefined), []);
 
   // 23s: a Parked run card's Discard attempt: the plan read, and the Discard, then the board read again.
   const discardRun = useMemo(
@@ -491,7 +497,7 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
           {skipped}
         </p>
       )}
-      <BoardView board={board} day={startOfDay(now)} roster={roster} approvals={approvals} titles={titles} pausedRuns={pausedRuns} onResume={resumeRun} onReply={replyRun} onRetire={retireRun} onDiscard={discardRun} offline={offline} activeKey={activeKey} onOpen={openCard} onFocused={setActiveKey} onFocusLost={onFocusLost} />
+      <BoardView board={board} day={startOfDay(now)} roster={roster} approvals={approvals} titles={titles} pausedRuns={pausedRuns} onResume={resumeRun} onReply={replyRun} onRetire={retireRun} onDiscard={discardRun} {...(retireNote === undefined ? {} : { parkNote: retireNote, onDismissParkNote: dismissRetireNote })} offline={offline} activeKey={activeKey} onOpen={openCard} onFocused={setActiveKey} onFocusLost={onFocusLost} />
     </TasksFrame>
   );
 }

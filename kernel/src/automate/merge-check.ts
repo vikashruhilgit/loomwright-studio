@@ -37,7 +37,8 @@
 import { MERGE_APPROVAL_ACTION, getRepoPolicy, loomwrightMergeFlags, policyMet } from "../integrations/github/repo-policy.js";
 import type { PolicyMetDeps, PolicyNotMetReason } from "../integrations/github/repo-policy.js";
 import { mergeParkedRunPrompt } from "./launch.js";
-import { parsePullUrl, readRunState, summarizeRuns } from "./run-state.js";
+import { parsePullUrl, summarizeRuns } from "./run-state.js";
+import { readActiveRunState } from "./retired-runs.js";
 import type { ParkedItem } from "./run-state.js";
 
 /** The three answers: `go` (the kernel starts the invocation), `wait` (ask again later) and `park` (a person has to act). */
@@ -155,7 +156,7 @@ export async function mergeCheck(input: MergeCheckInput, deps: PolicyMetDeps): P
   try {
     const { repo, pr } = input;
     if (getRepoPolicy(deps.store, repo).kind === null) return fromPolicy("no_policy");
-    const read = readRunState(input.checkout);
+    const read = readActiveRunState(deps.store, input.checkout);
     if (!read.ok) return wait("run_state_unreadable", `Loomwright's run state could not be read (${read.reason})`);
     const summary = summarizeRuns(read);
     if (summary.state === "live") return wait("run_live", "an /automate run is live in this checkout; its drain owns the pull request");

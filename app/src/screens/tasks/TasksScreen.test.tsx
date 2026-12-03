@@ -1393,6 +1393,49 @@ describe("a paused run", () => {
     await waitFor(() => expect(screen.getByTestId("parked-run-error").textContent).toBe("Couldn't resume: Studio is stopped."));
   });
 
+  it("28c: a Retire Loomwright did not close leaves the kernel's note atop the Parked column after the card goes, until dismissed", async () => {
+    let runs = [pausedRun()];
+    const { fake } = await mount();
+    fake.route(PAUSED, () => ok({ runs, unreadable: [] }));
+    const note = "Studio retired the run, but Loomwright did not close it: it paused the run (trail_pr_open). Loomwright's run file is still open.";
+    fake.route("POST /automate/paused-runs/:run_id/retire", () => {
+      runs = [];
+      return ok({ run_id: "run-1", agent: "mason", checkout: "/work/sandbox", items: [], loomwright: { abandoned: [], close: { outcome: "parked", do: "park", pause_reason: "trail_pr_open" } }, loomwright_closed: false, note });
+    });
+    await act(async () => {
+      fake.emit(event("task_updated", null, 9));
+    });
+    await waitFor(() => expect(screen.getByTestId("parked-run-retire")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("parked-run-retire"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("parked-run-retire-confirm-yes"));
+    });
+    await waitFor(() => expect(screen.queryByTestId("parked-run-run-1")).toBeNull());
+    expect(within(column("park")).getByTestId("parked-run-retire-note").textContent).toContain(note);
+    fireEvent.click(screen.getByTestId("parked-run-retire-note-dismiss"));
+    expect(screen.queryByTestId("parked-run-retire-note")).toBeNull();
+  });
+
+  it("28c: a Retire Loomwright closed shows no note", async () => {
+    let runs = [pausedRun()];
+    const { fake } = await mount();
+    fake.route(PAUSED, () => ok({ runs, unreadable: [] }));
+    fake.route("POST /automate/paused-runs/:run_id/retire", () => {
+      runs = [];
+      return ok({ run_id: "run-1", agent: "mason", checkout: "/work/sandbox", items: [], loomwright: { abandoned: [], close: { outcome: "done", do: "done", status: "done" } }, loomwright_closed: true, note: null });
+    });
+    await act(async () => {
+      fake.emit(event("task_updated", null, 9));
+    });
+    await waitFor(() => expect(screen.getByTestId("parked-run-retire")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("parked-run-retire"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("parked-run-retire-confirm-yes"));
+    });
+    await waitFor(() => expect(screen.queryByTestId("parked-run-run-1")).toBeNull());
+    expect(screen.queryByTestId("parked-run-retire-note")).toBeNull();
+  });
+
   it("keeps the card when a later read fails, with Resume off while the kernel is away", async () => {
     const { fake } = await mount();
     fake.route(PAUSED, () => ok({ runs: [pausedRun()], unreadable: [] }));

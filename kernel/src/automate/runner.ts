@@ -65,8 +65,8 @@ import type { CarryCheckDeps } from "./carry-check.js";
 import { checkoutOf } from "./checkout.js";
 import { AUTOMATE_RUN_KEY, type AutomateRunPayload, type MergeParkedRunPayload } from "./launch.js";
 import { mergeCheck } from "./merge-check.js";
-import { recordHandedAgain, retiredItemNames } from "./retired-runs.js";
-import { readRunState, summarizeRuns } from "./run-state.js";
+import { readActiveRunState, recordHandedAgain, retiredItemNames } from "./retired-runs.js";
+import { summarizeRuns } from "./run-state.js";
 import { ONE_SAFE_LINE } from "./text-rules.js";
 import { MAX_BODY, MAX_LINK, MAX_REF, MAX_TICKETS, MAX_TITLE, earlierCandidates, itemFileName, writeTicketItems } from "./tickets-to-items.js";
 
@@ -236,7 +236,7 @@ export function createAutomateRunnerTools(deps: AutomateRunnerDeps = {}): readon
     requiresConnectorLevel: "write",
     handler(args, ctx) {
       const session = liveSession(ctx);
-      const read = readRunState(checkoutOf(ctx, session.agent, args.repo));
+      const read = readActiveRunState(ctx.store, checkoutOf(ctx, session.agent, args.repo));
       if (!read.ok) throw refuse("run_state_unreadable", `Loomwright's run state could not be read (${read.reason}); treat it as live and start nothing`);
       return { repo: args.repo, ...summarizeRuns(read) };
     },

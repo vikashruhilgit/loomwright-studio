@@ -70,8 +70,8 @@ import {
 import type { BranchRefusal, StepOutcome } from "../loomwright/attempt-branch.js";
 import { actJanitor, janitorScriptOf, readJanitor, readSupervisorState, sortJanitorRows, supervisorRunOpen } from "../loomwright/attempt-leftovers.js";
 import type { Leftover, Unsupported } from "../loomwright/attempt-leftovers.js";
-import { beginDiscard, endDiscard } from "../automate/discard-guard.js";
-import { isBodyObject, listPausedRuns, runActivityBlockOf, runApprovals } from "./paused-runs.js";
+import { beginDiscard, checkoutWorkBlockIn, endDiscard } from "../automate/discard-guard.js";
+import { isBodyObject, listPausedRuns, newestLoomwrightPath, runActivityBlockOf, runApprovals, wakeDiscardDeferred } from "./paused-runs.js";
 import type { GuiPart } from "./types.js";
 
 /** The event kind of one Discard (its one writer is `discardRoute`). */
@@ -124,20 +124,6 @@ export interface DiscardStep {
 
 /** Why no plan: the run is not listed for that agent and checkout, or its run state can't be read. */
 type PlanError = { readonly error: "not_found" | "run_state_unreadable" };
-
-/** The `loomwright_path` of the newest kernel run session in `checkout` (one an `automate-run` step started), or `null`. */
-function newestLoomwrightPath(store: Store, checkout: string): string | null {
-  const want = resolvedPath(checkout);
-  const rows = store
-    .prepare<[], { cwd: string | null; loomwright_path: string }>(
-      `SELECT s.cwd, s.loomwright_path FROM sessions s WHERE s.loomwright_path IS NOT NULL AND s.id IN (
-         SELECT CASE WHEN json_valid(w.result_json) THEN json_extract(w.result_json, '$.session_id') END
-         FROM work_steps w WHERE w.key LIKE 'event:%:automate-run' AND w.status = 'done' AND w.result_json IS NOT NULL)
-       ORDER BY s.id DESC`,
-    )
-    .all();
-  return rows.find((r) => r.cwd !== null && resolvedPath(r.cwd) === want)?.loomwright_path ?? null;
-}
 
 /** The pending approvals of `runId`'s kernel run sessions in `checkout`: a launch naming a run id must name this one; a backlog launch (none) counts by checkout. */
 function discardApprovals(store: Store, agent: string, checkout: string, runId: string): number[] {
@@ -329,8 +315,8 @@ interface DiscardBody {
 /**
  * `POST /automate/paused-runs/:run_id/discard {agent, checkout, plan_id, remote}` (AC2-AC4): 200 `{run_id, agent,
  * checkout, steps}`, or why not: 400 `invalid_run_id` / `invalid_body`; 404 `not_found` (not listed, a retired run
- * included); 409 `run_live`, `resume_queued`, `continuation_queued`, `run_state_unreadable`, `discard_running` or
- * `plan_changed`, each with nothing deleted, withdrawn, acted on or written.
+ * included); 409 `run_live`, `resume_queued`, `continuation_queued`, `run_state_unreadable`, `discard_running`,
+ * `retire_running` (a Retire of a run in the checkout is closing it, 28c) or `plan_changed`, each with nothing deleted, withdrawn, acted on or written.
  */
 async function discardRoute(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
   const runId = req.params.run_id ?? "";
@@ -350,7 +336,8 @@ async function discardRoute(req: ContributedRouteRequest): Promise<ContributedRo
   const { agent, checkout } = body;
   const pushRemote = body.remote === true;
   const mark = beginDiscard(checkout);
-  if (mark === null) return { status: 409, body: { error: "discard_running" } };
+  // A Discard or a Retire (28c) already acting on the checkout: 409 with that work's code.
+  if (mark === null) return { status: 409, body: { error: checkoutWorkBlockIn(checkout) ?? "discard_running" } };
   try {
     // Outside the transaction: git, ls-remote and the janitor report are slow.
     const computed = await computePlan(req.store, agent, checkout, runId);
@@ -426,23 +413,8 @@ async function discardRoute(req: ContributedRouteRequest): Promise<ContributedRo
   }
 }
 
-/**
- * Wake every queue row a Discard deferred (23s): each `pending` row whose latest `event_parked` has `reason:
- * "discard_running"` and whose `not_before` is later than `at` gets `not_before = at`, so it runs on the next tick, as
- * `releasePause` wakes the rows a pause parked. A row of another checkout whose Discard still runs is parked again by
- * its launch (the mark is per checkout). Returns how many rows it woke.
- */
-export function wakeDiscardDeferred(store: Store, at: string): number {
-  return store
-    .prepare<[string, string]>(
-      `UPDATE event_queue SET not_before = ?
-        WHERE status = 'pending' AND not_before IS NOT NULL AND not_before > ?
-          AND (SELECT json_extract(e.payload_json, '$.reason') FROM events e
-                WHERE e.kind = 'event_parked' AND json_valid(e.payload_json) AND json_extract(e.payload_json, '$.queue_id') = event_queue.id
-                ORDER BY e.id DESC LIMIT 1) = 'discard_running'`,
-    )
-    .run(at, at).changes;
-}
+// The wake (shared with the Retire, 28c) lives beside the routes that hold the owner-work mark; re-exported here.
+export { wakeDiscardDeferred };
 
 export const discardAttemptRoutes: readonly ContributedRoute[] = Object.freeze([
   { method: "GET", path: "/automate/paused-runs/:run_id/discard-plan", handler: planRoute },

@@ -15,9 +15,12 @@
 //   start a new session that asks the same question again.
 // - Retire (phase 8 item 27b): `POST /automate/paused-runs/:run_id/retire` with the body exactly `{agent, checkout}`,
 //   after one confirm in the card. The kernel records that the owner set the run aside: it is no longer listed or
-//   resumable, and no later handover carries its unfinished items. Loomwright's run file is left exactly as it is. Off
-//   while the kernel is away and while the run is live or a resume or continuation is queued (the kernel refuses
-//   those with a 409, shown in the card); any other block (for example a run Studio didn't start) does not stop it.
+//   resumable, and no later handover carries its unfinished items. Since 28c the kernel also closes the run for
+//   Loomwright through Loomwright's own abandon path; when Loomwright did not close it, the answer's `note` says so and
+//   the screen shows it in the Parked column after the card has gone (`TasksScreen.tsx`). Off while the kernel is away
+//   and while the run is live, a resume or continuation is queued, or a Discard or Retire is acting on the workspace
+//   (the kernel refuses those with a 409, shown in the card); any other block (for example a run Studio didn't start)
+//   does not stop it.
 //   Focus is never dropped: opening the confirm moves it to "Retire run", closing it (Keep it, or a refused retire)
 //   back to Retire, and a card that leaves the board while it holds focus reports it (`onFocusLost`), as a board card
 //   does, so the board hands focus on.
@@ -116,6 +119,7 @@ export const DISCARD_RUNNING_TEXT = "A discard in this workspace is already runn
 /** Why Resume is off, in the owner's words. */
 const BLOCK_WORDS = table<string>({
   discard_running: DISCARD_RUNNING_TEXT,
+  retire_running: "A retire in this workspace is still closing its run",
   no_kernel_run: "Studio didn't start this run",
   run_live: "A run is going in this workspace",
   resume_queued: "Resume queued",
@@ -142,8 +146,8 @@ export function resumeErrorText(result: ApiResult<unknown>): string {
   return `The kernel refused (${result.status} ${printable(code)})${message}.`;
 }
 
-/** The blocks that also stop a Retire: the run is live, or a launch of it is queued. */
-const RETIRE_BLOCKS: ReadonlySet<PausedRunBlock> = new Set<PausedRunBlock>(["run_live", "resume_queued", "continuation_queued"]);
+/** The blocks that also stop a Retire: the run is live, a launch of it is queued, or a Discard or Retire is acting on its workspace (28c). */
+const RETIRE_BLOCKS: ReadonlySet<PausedRunBlock> = new Set<PausedRunBlock>(["run_live", "resume_queued", "continuation_queued", "discard_running", "retire_running"]);
 
 /** Whether the list says the run can't be retired now (the kernel checks again on the POST). */
 export function retireBlocked(run: Pick<PausedRunView, "blocked">): boolean {
@@ -367,7 +371,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
         {onRetire === undefined || !confirmRetire ? null : (
           <>
             <span className="ticket-foot-note ticket-foot-full" data-testid="parked-run-retire-confirm">
-              Retire this run? Studio stops showing it and never hands its unfinished items to a later run. Loomwright's run file is left as it is.
+              Retire this run? Studio stops showing it, never hands its unfinished items to a later run, and asks Loomwright to close it, marking its unfinished items abandoned. This can take a minute.
             </span>
             <Button variant="danger" size="row" disabled={retireOff} loading={retiring} ref={confirmYesRef} data-testid="parked-run-retire-confirm-yes" onClick={() => void retire()}>
               Retire run

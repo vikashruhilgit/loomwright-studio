@@ -19,6 +19,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_TRACKED_PER_PASS, PR_OWNER_KINDS, PR_TRACK_STATES, approvalsWordOf, createTrackerDueWork, trackerPart } from "../src/automate/tracker.js";
+import { recordRunRetired } from "../src/automate/retired-runs.js";
 import { itemFileName, renderItem } from "../src/automate/tickets-to-items.js";
 import type { DueWorkContext } from "../src/loop/types.js";
 import type { GitHubPull, GitHubPullMergeState } from "../src/integrations/types.js";
@@ -537,6 +538,23 @@ describe("when the tracker reads GitHub", () => {
 });
 
 // ---- Fail closed ----------------------------------------------------------------------------------------------
+
+describe("28c: a run the owner retired no longer owns its PR", () => {
+  it("a retired run whose file still reads running is not automate_live on the next pass", async () => {
+    const item = writeItem("PROJ-1", "Add the greeting");
+    const fake = fakeWith([pull()]);
+    const work = createTrackerDueWork({ client: () => fake });
+    writeRun({ item });
+    fire();
+    await tick(work);
+    expect(tracks()[0]).toMatchObject({ number: 7, owner_kind: "automate_live" });
+    recordRunRetired(env.store, { checkout: env.checkout, run_id: RUN_ID, items: [] }, "2026-11-09T10:30:00.000Z");
+    fire();
+    await tick(work);
+    expect(tracks()[0]?.owner_kind).not.toBe("automate_live");
+    expect(tracks()[0]?.owner_kind).not.toBe("automate_parked");
+  });
+});
 
 describe("a read that fails changes nothing", () => {
   it("writes nothing and appends nothing when the pull or its merge state cannot be read", async () => {
