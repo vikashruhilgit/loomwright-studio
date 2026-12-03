@@ -22,6 +22,7 @@ export function loomwrightSessionErrorCode(reason: LoomwrightContractErrorReason
   switch (reason) {
     case "installed_plugins_missing":
     case "installed_plugins_unreadable":
+    case "plugin_settings_unreadable":
     case "not_installed":
     case "ambiguous_install":
     case "install_path_invalid":

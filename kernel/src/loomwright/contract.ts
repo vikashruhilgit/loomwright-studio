@@ -106,8 +106,8 @@ export function hostSwitchNameProblem(name: string): string | undefined {
  *
  * - `contract_*`: the install's `capabilities.json` (`readLoomwrightContract`).
  * - `no_host_switch`: a valid contract without `host_switch` (`requireHostSwitch`).
- * - `installed_plugins_*`, `not_installed`, `ambiguous_install`,
- *   `install_path_invalid`: finding the active install
+ * - `installed_plugins_*`, `plugin_settings_unreadable`, `not_installed`,
+ *   `ambiguous_install`, `install_path_invalid`: finding the active install
  *   (`resolveLoomwrightInstall` in `active-install.ts`).
  */
 export const LOOMWRIGHT_CONTRACT_ERROR_REASONS = [
@@ -119,6 +119,7 @@ export const LOOMWRIGHT_CONTRACT_ERROR_REASONS = [
   "no_host_switch",
   "installed_plugins_missing",
   "installed_plugins_unreadable",
+  "plugin_settings_unreadable",
   "not_installed",
   "ambiguous_install",
   "install_path_invalid",

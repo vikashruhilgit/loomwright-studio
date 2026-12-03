@@ -14,6 +14,7 @@ import type { ContributedToolContext } from "../src/features/index.js";
 import { startKernel } from "../src/kernel.js";
 import type { Kernel } from "../src/kernel.js";
 import {
+  userSettingsPathFor,
   LOOMWRIGHT_ADAPTER_STATUS_REASONS,
   LOOMWRIGHT_CONTRACT_ERROR_REASONS,
   LoomwrightContractError,
@@ -33,6 +34,7 @@ import {
 } from "../src/loomwright/index.js";
 import type { LoomwrightContract } from "../src/loomwright/index.js";
 import { hostSwitchNameProblem } from "../src/loomwright/contract.js";
+import { loomwrightSessionErrorCode } from "../src/sessions/index.js";
 import type { Store } from "../src/store/index.js";
 import { contributedToolHandler } from "../src/tools/server.js";
 import type { KernelToolResult } from "../src/tools/server.js";
@@ -511,6 +513,100 @@ describe("resolveLoomwrightInstall", () => {
     expect(resolveLoomwrightInstall({ installedPluginsPath: file, projectPath: repo }).installPath).toBe(dirs["3.0.0"]);
   });
 
+  /** Write a Claude Code settings file holding `settings` (or raw text). */
+  function writeSettings(path: string, settings: unknown): string {
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, typeof settings === "string" ? settings : JSON.stringify(settings));
+    return path;
+  }
+  const userSettings = (): string => join(tmp, "claude", "settings.json");
+
+  it("28a: an install enabledPlugins disables is never a candidate (the 2026-12-02 walk shape: atelier on, atelier-local off)", () => {
+    const dirs = cache("18.3.0", "18.1.2");
+    const file = pluginsFile();
+    writeInstalledPlugins(file, {
+      "loomwright@atelier": [userEntry(dirs["18.3.0"] as string, "18.3.0")],
+      "loomwright@atelier-local": [userEntry(dirs["18.1.2"] as string, "18.1.2")],
+    });
+    expect(userSettingsPathFor(file)).toBe(userSettings());
+    // No settings file: both count, as before 28a.
+    expect(refusal(() => resolveLoomwrightInstall({ installedPluginsPath: file })).reason).toBe("ambiguous_install");
+    writeSettings(userSettings(), { enabledPlugins: { "loomwright@atelier": true, "loomwright@atelier-local": false, "other@x": { any: "shape" } } });
+    const r = resolveLoomwrightInstall({ installedPluginsPath: file });
+    expect(r.installPath).toBe(dirs["18.3.0"]);
+    expect(r.contract.plugin_version).toBeDefined();
+    expect(loomwrightAdapterStatus({ installedPluginsPath: file })).toMatchObject({ status: "ok", install_path: dirs["18.3.0"] });
+    // A key the settings never name stays a candidate.
+    writeSettings(userSettings(), { enabledPlugins: { "loomwright@atelier-local": false } });
+    expect(resolveLoomwrightInstall({ installedPluginsPath: file }).installPath).toBe(dirs["18.3.0"]);
+    // No enabledPlugins at all: nothing is disabled.
+    writeSettings(userSettings(), { theme: "dark" });
+    expect(refusal(() => resolveLoomwrightInstall({ installedPluginsPath: file })).reason).toBe("ambiguous_install");
+  });
+
+  it("28a: every applying install disabled is not_installed, naming what was skipped", () => {
+    const dirs = cache("18.3.0", "18.1.2");
+    const file = pluginsFile();
+    writeInstalledPlugins(file, {
+      "loomwright@atelier": [userEntry(dirs["18.3.0"] as string, "18.3.0")],
+      "loomwright@atelier-local": [userEntry(dirs["18.1.2"] as string, "18.1.2")],
+    });
+    writeSettings(userSettings(), { enabledPlugins: { "loomwright@atelier": false, "loomwright@atelier-local": false } });
+    const err = refusal(() => resolveLoomwrightInstall({ installedPluginsPath: file }));
+    expect(err.reason).toBe("not_installed");
+    expect(err.path).toBe(file);
+    expect(err.message).toContain("skipped as disabled in enabledPlugins");
+    expect(err.message).toContain(`loomwright@atelier user ${dirs["18.3.0"]}`);
+    expect(err.message).toContain(`loomwright@atelier-local user ${dirs["18.1.2"]}`);
+  });
+
+  it("28a: the project's settings override the user's, local over shared, for the session's project only", () => {
+    const dirs = cache("18.3.0", "18.1.2");
+    const file = pluginsFile();
+    const repo = join(tmp, "repo");
+    writeInstalledPlugins(file, {
+      "loomwright@atelier": [userEntry(dirs["18.3.0"] as string, "18.3.0")],
+      "loomwright@atelier-local": [userEntry(dirs["18.1.2"] as string, "18.1.2")],
+    });
+    writeSettings(userSettings(), { enabledPlugins: { "loomwright@atelier": true, "loomwright@atelier-local": false } });
+    // The shared project settings flip both.
+    writeSettings(join(repo, ".claude", "settings.json"), { enabledPlugins: { "loomwright@atelier": false, "loomwright@atelier-local": true } });
+    expect(resolveLoomwrightInstall({ installedPluginsPath: file, projectPath: repo }).installPath).toBe(dirs["18.1.2"]);
+    // Without the project, the user settings decide.
+    expect(resolveLoomwrightInstall({ installedPluginsPath: file }).installPath).toBe(dirs["18.3.0"]);
+    // The local project settings beat the shared ones.
+    writeSettings(join(repo, ".claude", "settings.local.json"), { enabledPlugins: { "loomwright@atelier": true, "loomwright@atelier-local": false } });
+    expect(resolveLoomwrightInstall({ installedPluginsPath: file, projectPath: repo }).installPath).toBe(dirs["18.3.0"]);
+  });
+
+  it("28a: a settings file the resolver cannot read fails closed as plugin_settings_unreadable; a missing one is fine", () => {
+    const dirs = cache("18.3.0");
+    const file = pluginsFile();
+    writeInstalledPlugins(file, { "loomwright@atelier": [userEntry(dirs["18.3.0"] as string, "18.3.0")] });
+    expect(resolveLoomwrightInstall({ installedPluginsPath: file }).installPath).toBe(dirs["18.3.0"]);
+    for (const [label, body, fragment] of [
+      ["not JSON", "{ nope", "not JSON"],
+      ["not an object", "[]", "not a JSON object"],
+      ["enabledPlugins not an object", { enabledPlugins: ["loomwright@atelier"] }, "enabledPlugins is not an object"],
+      ["a non-boolean loomwright value", { enabledPlugins: { "loomwright@atelier": "false" } }, `enabledPlugins["loomwright@atelier"] is not a boolean`],
+    ] as const) {
+      writeSettings(userSettings(), body);
+      const err = refusal(() => resolveLoomwrightInstall({ installedPluginsPath: file }));
+      expect(err.reason, label).toBe("plugin_settings_unreadable");
+      expect(err.path, label).toBe(userSettings());
+      expect(err.message, label).toContain(fragment);
+    }
+    // A broken project settings file fails closed too.
+    rmSync(userSettings());
+    const repo = join(tmp, "repo");
+    writeSettings(join(repo, ".claude", "settings.local.json"), "{ nope");
+    expect(refusal(() => resolveLoomwrightInstall({ installedPluginsPath: file, projectPath: repo })).path).toBe(join(repo, ".claude", "settings.local.json"));
+    // And the session side maps it to loomwright_not_found.
+    expect(loomwrightSessionErrorCode("plugin_settings_unreadable")).toBe("loomwright_not_found");
+    // A configured path never reads settings at all.
+    expect(resolveLoomwrightInstall({ configured: dirs["18.3.0"], installedPluginsPath: file, projectPath: repo }).source).toBe("configured");
+  });
+
   it("a winner whose installPath is not a directory is install_path_invalid", () => {
     const file = pluginsFile();
     const gone = join(tmp, "cache", "atelier", "loomwright", "17.2.0");
@@ -792,6 +888,7 @@ describe("LoomwrightContractErrorReason (closed enumeration)", () => {
       "no_host_switch",
       "installed_plugins_missing",
       "installed_plugins_unreadable",
+      "plugin_settings_unreadable",
       "not_installed",
       "ambiguous_install",
       "install_path_invalid",

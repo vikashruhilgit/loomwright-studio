@@ -10,7 +10,7 @@
 // than being guessed at. Imports only `node:*` (the `studio` CLI loads it).
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { readBounded } from "./bounded-read.js";
 import { LOOMWRIGHT_CONTRACT_ERROR_REASONS, LoomwrightContractError, parseLoomwrightContract, readLoomwrightContractText } from "./contract.js";
 import type { LoomwrightContract, LoomwrightContractErrorReason } from "./contract.js";
@@ -19,6 +19,19 @@ import type { LoomwrightContract, LoomwrightContractErrorReason } from "./contra
 export function defaultInstalledPluginsPath(home: string = homedir()): string {
   return join(home, ".claude", "plugins", "installed_plugins.json");
 }
+
+/**
+ * Claude Code's user settings, which sit beside the `plugins` folder that
+ * holds `installed_plugins.json` (`~/.claude/settings.json` for the default
+ * file). Derived from the file, so a test that injects the file injects its
+ * settings too.
+ */
+export function userSettingsPathFor(installedPluginsFile: string): string {
+  return join(dirname(dirname(resolve(installedPluginsFile))), "settings.json");
+}
+
+/** A settings file over this size is refused as `plugin_settings_unreadable`. */
+const MAX_SETTINGS_BYTES = 4 * 1024 * 1024;
 
 /** An `installed_plugins.json` over this size is refused as `installed_plugins_unreadable`. */
 const MAX_INSTALLED_PLUGINS_BYTES = 4 * 1024 * 1024;
@@ -75,6 +88,37 @@ function isObject(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/**
+ * The `loomwright@…` values in one settings file's `enabledPlugins`; `null`
+ * when the file is missing. Fails closed (`plugin_settings_unreadable`) on a
+ * file it cannot read or a shape it does not know. Other plugins' values are
+ * not looked at.
+ */
+function readLoomwrightEnabled(file: string): ReadonlyMap<string, boolean> | null {
+  const unreadable = (what: string): LoomwrightContractError =>
+    new LoomwrightContractError("plugin_settings_unreadable", file, `${file}: ${what}`);
+  const read = readBounded(file, MAX_SETTINGS_BYTES);
+  if (read.kind === "missing") return null;
+  if (read.kind === "too_large") throw unreadable(`over ${MAX_SETTINGS_BYTES} bytes`);
+  if (read.kind === "error") throw unreadable(`unreadable (${read.detail})`);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(read.text);
+  } catch {
+    throw unreadable("not JSON");
+  }
+  if (!isObject(raw)) throw unreadable("not a JSON object");
+  const out = new Map<string, boolean>();
+  if (raw.enabledPlugins === undefined) return out;
+  if (!isObject(raw.enabledPlugins)) throw unreadable("enabledPlugins is not an object");
+  for (const [key, value] of Object.entries(raw.enabledPlugins)) {
+    if (!LOOMWRIGHT_KEY.test(key)) continue;
+    if (typeof value !== "boolean") throw unreadable(`enabledPlugins["${key}"] is not a boolean`);
+    out.set(key, value);
+  }
+  return out;
+}
+
 function isDirectory(path: string): boolean {
   try {
     return statSync(path).isDirectory();
@@ -92,10 +136,15 @@ function isDirectory(path: string): boolean {
  * every `loomwright@<marketplace>` key whose scope is `user`, or `project` /
  * `local` with a `projectPath` equal to `projectPath`; the highest scope
  * present wins (local > project > user), and two candidates at that scope are
- * `ambiguous_install` (never a guess). Throws `LoomwrightContractError`:
+ * `ambiguous_install` (never a guess). An entry whose key Claude Code's
+ * `enabledPlugins` sets to `false` is not a candidate (28a): the value comes
+ * from the first settings file that names the key, highest first (with a
+ * `projectPath`: its local project settings, then its shared project
+ * settings; then the user settings beside the `plugins` folder), and a key no
+ * file names stays a candidate. Throws `LoomwrightContractError`:
  * `installed_plugins_missing`, `installed_plugins_unreadable`,
- * `not_installed`, `ambiguous_install`, `install_path_invalid`, or any
- * `readLoomwrightContract` reason.
+ * `plugin_settings_unreadable`, `not_installed`, `ambiguous_install`,
+ * `install_path_invalid`, or any `readLoomwrightContract` reason.
  */
 export function resolveLoomwrightInstall(options: ResolveLoomwrightInstallOptions = {}): LoomwrightInstall {
   const { installPath, contract, source, scope } = resolveLoomwrightInstallWithText(options);
@@ -159,8 +208,34 @@ export function resolveLoomwrightInstallWithText(options: ResolveLoomwrightInsta
     });
   }
 
+  // Claude Code's own on/off switch (28a): a disabled install never loads, so
+  // it is never a candidate. Settings are read only when an install applies,
+  // highest precedence first.
+  const disabled: Candidate[] = [];
+  if (candidates.length > 0) {
+    const layers = [
+      ...(project === undefined ? [] : [join(project, ".claude", "settings.local.json"), join(project, ".claude", "settings.json")]),
+      userSettingsPathFor(file),
+    ].map(readLoomwrightEnabled);
+    const enabled = (key: string): boolean => {
+      for (const layer of layers) {
+        const value = layer?.get(key);
+        if (value !== undefined) return value;
+      }
+      return true;
+    };
+    const kept = candidates.filter((c) => enabled(c.key));
+    disabled.push(...candidates.filter((c) => !enabled(c.key)));
+    candidates.splice(0, candidates.length, ...kept);
+  }
+
   if (candidates.length === 0) {
-    throw new LoomwrightContractError("not_installed", file, `no loomwright@<marketplace> install applies in ${file}, and no Loomwright path is configured`);
+    const skipped = disabled.length === 0 ? "" : ` (skipped as disabled in enabledPlugins: ${disabled.map((c) => `${c.key} ${c.scope} ${c.installPath}`).join("; ")})`;
+    throw new LoomwrightContractError(
+      "not_installed",
+      file,
+      `no enabled loomwright@<marketplace> install applies in ${file}, and no Loomwright path is configured${skipped}`,
+    );
   }
   // Highest scope present wins: `SCOPE_PRECEDENCE` is ordered highest first.
   const top = SCOPE_PRECEDENCE.find((s) => candidates.some((c) => c.scope === s)) as Scope;
