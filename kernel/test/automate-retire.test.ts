@@ -127,6 +127,16 @@ describe("POST /automate/paused-runs/:run_id/retire (27b)", () => {
     expect((await retire()).status).toBe(200);
   });
 
+  it("28c: another run already retired, whose file still reads running, does not make this one live", async () => {
+    const stranded = "automate-2026-11-19-001";
+    writeRun(OLD_RUN.replace("## Status: paused", "## Status: running"), stranded);
+    // The stranded run blocks this one while it is not retired: two run files, one still running.
+    expect(await retire()).toEqual({ status: 409, body: { error: "run_live" } });
+    expect((await retire(undefined, stranded)).status).toBe(200);
+    expect((await retire()).status).toBe(200);
+    expect(listPausedRuns(env.store).runs).toEqual([]);
+  });
+
   it("refuses 409 a run that is live (a live lock holder), even one Studio never started, and records nothing", async () => {
     writeRunLock(env.checkout, process.pid);
     // The list names its first block (`no_kernel_run`), but the run is live all the same.

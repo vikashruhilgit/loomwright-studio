@@ -69,7 +69,7 @@ import { TERMINAL_STATUSES } from "../sessions/types.js";
 import type { Store } from "../store/index.js";
 import { AUTOMATE_RUN_KEY, pausedPlaybook, type ResumeRunPayload } from "../automate/launch.js";
 import { deadLockOf } from "../loomwright/run-lock.js";
-import { recordRunRetired, retiredRunIds } from "../automate/retired-runs.js";
+import { readActiveRunState, recordRunRetired, retiredRunIds } from "../automate/retired-runs.js";
 import { MAX_RUN_FILE_BYTES, isRunId, pausedRuns, readRunState, resumeWouldDoubleDrain } from "../automate/run-state.js";
 import { MAX_BACKLOG_ITEMS, STUDIO_ITEMS_DIR, isItemName } from "../automate/tickets-to-items.js";
 import { RUN_REPLY_MAX, continuePayloadOf, lastSessionMessage, latestRunSessionOf, runLaunchOf, runReplyPrompt } from "../automate/run-sessions.js";
@@ -406,7 +406,8 @@ function runApprovalPending(store: Store, agent: string, checkout: string): bool
  * one under a stopped kill switch can be live too. Retire and the Discard (23s) both refuse such a run.
  */
 export function runActivityBlockOf(store: Store, agent: string, checkout: string, runId: string): Exclude<RetireBlock, "approval_pending"> | null {
-  const read = readRunState(checkout);
+  // 28c: another run the owner retired is not a second drain, whatever its file still reads.
+  const read = readActiveRunState(store, checkout);
   if (!read.ok) return "run_state_unreadable";
   if (runSessionLive(store, agent, checkout) || resumeWouldDoubleDrain(read, runId)) return "run_live";
   const queued = queuedLaunchOf(store, runId, checkout);

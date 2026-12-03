@@ -100,8 +100,9 @@ export function retiredRunIds(store: Store, checkout: string): Set<string> {
  * `readRunState(checkout)` without the runs the owner retired (28c): a retired run is never `live`, never `parked`
  * and never resumed, whatever its run file still reads. The run lock is kept as read: a live holder is a run
  * running now, retired or not, so it still blocks a second drain. Every kernel reader that decides on the run
- * state (the crew's `kernel_automate_state`, the launch's single-drain check, the merge check, PR routing) goes
- * through this, so they cannot disagree about a retired run. Reads only.
+ * state (the crew's `kernel_automate_state`, the launch's single-drain check, the merge check, PR routing, the PR
+ * tracker's owner, the Retire/Resume block check) goes through this, so they cannot disagree about a retired run.
+ * Discard reads one run's own file raw on purpose: it acts on that run's recorded branch. Reads only.
  */
 export function readActiveRunState(store: Store, checkout: string): RunStateRead {
   const read = readRunState(checkout);
