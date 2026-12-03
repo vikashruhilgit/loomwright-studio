@@ -22,4 +22,9 @@
 kernel/src/automate/tickets-to-items.ts
 kernel/test/automate-runner.test.ts
 
-## Status: open
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-03T10:44:53Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/346

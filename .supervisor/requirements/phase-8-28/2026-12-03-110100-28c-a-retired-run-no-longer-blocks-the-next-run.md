@@ -44,4 +44,9 @@ kernel/src/loomwright/contract.ts
 kernel/test/automate-run-state.test.ts
 docs/architecture/automate.md
 
-## Status: open
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-03T10:44:44Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/344

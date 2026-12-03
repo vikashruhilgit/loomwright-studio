@@ -47,4 +47,9 @@ kernel/src/brain/guide.ts
 kernel/test/playbook-runs.test.ts
 docs/architecture/automate.md
 
-## Status: open
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-03T10:44:48Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/345

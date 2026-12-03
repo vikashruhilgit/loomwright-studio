@@ -45,4 +45,9 @@ kernel/src/sessions/loomwright-path.ts
 kernel/test/loomwright-adapter.test.ts
 docs/architecture/loomwright.md
 
-## Status: open
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-03T10:44:41Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/343
