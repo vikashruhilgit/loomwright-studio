@@ -154,7 +154,7 @@ const FILE_SETS: Readonly<Record<RunSessionKind, readonly SetFile[]>> = {
 };
 
 /**
- * Tool names as Loomwright writes them → the name the session's tool call carries. Loomwright 18.1.2 says `Task(`
+ * Tool names as Loomwright writes them → the name the session's tool call carries. Loomwright (18.1.2 to 18.3.0) says `Task(`
  * for a subagent; the Agent SDK's tool is `Agent` (`@anthropic-ai/claude-agent-sdk` 0.3.284 `sdk.d.ts:36`,
  * "a custom subagent that can be invoked via the Agent tool"), which `RUN_TOOLS` grants. An unmapped name is
  * decided as written.

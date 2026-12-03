@@ -1540,6 +1540,42 @@ describe("25c: the run policy's new shapes (decideToolUse)", () => {
     expect(decideToolUse({ allowedTools: [], allowedBashPrefixes: ["tail"] }, "Monitor", { command: "tail -f x", description: "d", timeout_ms: 1 })).toEqual({ decision: "deny", reason: "tool_not_allowed" });
   });
 
+  it("28j: Loomwright 18.3.0's pr-claim.sh, run-root.sh and guard-backstop.sh allow-only; release --parked and meta-publish refused", () => {
+    const lw = "/Users/o/.claude/plugins/cache/atelier/loomwright/18.3.0/scripts";
+    const p: ToolPolicy = { ...RUN, admittedScriptPaths: ["adapters/pr-claim.sh", "run-root.sh", "guard-backstop.sh", "automate-helpers.sh"].map((s) => `${lw}/${s}`) };
+    const pr = "https://github.com/o/r/pull/7";
+    for (const command of [
+      `bash ${lw}/adapters/pr-claim.sh scope ${pr}`,
+      `bash ${lw}/adapters/pr-claim.sh holder --run-id 20261203-172835`,
+      `bash ${lw}/adapters/pr-claim.sh session-check loomwright@h/studio-o-r`,
+      `bash ${lw}/adapters/pr-claim.sh take ${pr}`,
+      `bash ${lw}/adapters/pr-claim.sh renew-if-due ${pr}`,
+      `bash ${lw}/adapters/pr-claim.sh assert ${pr}`,
+      `bash ${lw}/adapters/pr-claim.sh release ${pr}`,
+      `bash ${lw}/run-root.sh mark ../r-1 .`,
+      `bash ${lw}/run-root.sh resolve .`,
+      `bash ${lw}/guard-backstop.sh restore /p sid /p`,
+    ]) {
+      expect(decideToolUse(p, "Bash", { command }), command).toEqual(ALLOW);
+    }
+    for (const command of [
+      // The Orca merge-bot handoff, at any position.
+      `bash ${lw}/adapters/pr-claim.sh release ${pr} --parked`,
+      `bash ${lw}/adapters/pr-claim.sh release --parked ${pr}`,
+      // Not on the allow list (a pr-claim maintenance query, a guard-backstop hook form, run-root's sourced form).
+      `bash ${lw}/adapters/pr-claim.sh seams`,
+      `bash ${lw}/adapters/pr-claim.sh`,
+      `bash ${lw}/guard-backstop.sh`,
+      `bash ${lw}/run-root.sh lw_run_root .`,
+      // meta-publish pushes the metadata branch past the gate.
+      `bash ${lw}/automate-helpers.sh meta-publish --paths-from /tmp/l`,
+      // The claim script only from its admitted path.
+      `bash ${lw}/pr-claim.sh assert ${pr}`,
+    ]) {
+      expect(decideToolUse(p, "Bash", { command }), command).toEqual(NOT_LISTED);
+    }
+  });
+
   it("the four scripts by exact install path: gate-auto.sh decide|record|list, phase45-ci-read.sh, reconcile-jobs.sh, automate-lanes.sh scope-outside", () => {
     const lw = "/Users/o/.claude/plugins/cache/atelier/loomwright/18.1.2/scripts";
     const p: ToolPolicy = { ...RUN, admittedScriptPaths: ["gate-auto.sh", "phase45-ci-read.sh", "reconcile-jobs.sh", "automate-lanes.sh"].map((s) => `${lw}/${s}`) };

@@ -124,7 +124,8 @@ describe("AUTOMATE_RUN_POLICY (AC4)", () => {
     expect(Object.isFrozen(scripts)).toBe(true);
     expect(scripts).toEqual(expect.arrayContaining(["automate-helpers.sh", "automate-next-step.sh", "review-heal-next-step.sh"]));
     expect(new Set(scripts).size).toBe(scripts.length);
-    for (const name of scripts) expect(name, name).toMatch(/^[a-z0-9][a-z0-9-]*\.sh$/);
+    // 28j: Loomwright 18.2.0+ keeps the PR claim at `scripts/adapters/pr-claim.sh`, the one script named by its subdirectory.
+    for (const name of scripts) expect(name, name).toMatch(/^(adapters\/)?[a-z0-9][a-z0-9-]*\.sh$/);
     for (const name of scripts) expect(name, name).not.toMatch(/^test-/);
     for (const name of ["bump-version.sh", "check-doc-currency.sh", "build-capabilities.sh", "ci-local.sh"]) expect(scripts, name).not.toContain(name);
     // 23q: FINALIZE runs release-refold.sh before any push (session 224 parked release_refold_refused without it).
