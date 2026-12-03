@@ -69,8 +69,8 @@ import { TERMINAL_STATUSES } from "../sessions/types.js";
 import type { Store } from "../store/index.js";
 import { AUTOMATE_RUN_KEY, pausedPlaybook, type ResumeRunPayload } from "../automate/launch.js";
 import { deadLockOf } from "../loomwright/run-lock.js";
-import { readActiveRunState, recordRunRetired, retiredRunIds } from "../automate/retired-runs.js";
-import { MAX_RUN_FILE_BYTES, isRunId, pausedRuns, readRunState, resumeWouldDoubleDrain } from "../automate/run-state.js";
+import { readActiveRunState, recordRunRetired } from "../automate/retired-runs.js";
+import { MAX_RUN_FILE_BYTES, isRunId, pausedRuns, resumeWouldDoubleDrain } from "../automate/run-state.js";
 import { MAX_BACKLOG_ITEMS, STUDIO_ITEMS_DIR, isItemName } from "../automate/tickets-to-items.js";
 import { RUN_REPLY_MAX, continuePayloadOf, lastSessionMessage, latestRunSessionOf, runLaunchOf, runReplyPrompt } from "../automate/run-sessions.js";
 import type { RunLaunch } from "../automate/run-sessions.js";
@@ -241,15 +241,15 @@ export function listPausedRuns(store: Store): { runs: PausedRunView[]; unreadabl
   for (const { checkout, members } of byCheckout.values()) {
     const owner = newestSource(store, members, checkout) ?? { member: members[0] as { agent: string; status: string }, source: undefined };
     const { agent, status } = owner.member;
-    const read = readRunState(checkout);
+    // 27b and 28c: a run the owner retired is set aside: never listed (so never resumed or replied to), and never a
+    // second drain that blocks another run's Resume, whatever its file still reads.
+    const read = readActiveRunState(store, checkout);
     if (!read.ok) {
       unreadable.push({ agent, checkout, reason: read.reason });
       continue;
     }
     const sessionLive = runSessionLive(store, agent, checkout);
-    const retired = retiredRunIds(store, checkout);
-    // 27b: a run the owner retired is set aside: never listed, so never resumed or replied to.
-    const listed = pausedRuns(read).filter((r) => !retired.has(r.run_id));
+    const listed = pausedRuns(read);
     // D46: a dead holder's lock that is not the kernel's own waits out Loomwright's reclaim age (read only here).
     const dead = listed.length === 0 ? ({ kind: "none" } as const) : deadLockOf(store, checkout);
     const settling = dead.kind === "foreign" && (dead.reclaimAt === null || Date.now() / 1000 < dead.reclaimAt);

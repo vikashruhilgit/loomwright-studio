@@ -137,6 +137,18 @@ describe("POST /automate/paused-runs/:run_id/retire (27b)", () => {
     expect(listPausedRuns(env.store).runs).toEqual([]);
   });
 
+  it("28c: the paused-runs list does not block a Resume on another run that is retired but still reads running", async () => {
+    queueSourceLaunch();
+    const stranded = "automate-2026-11-19-001";
+    writeRun(OLD_RUN.replace("## Status: paused", "## Status: running"), stranded);
+    // Before the retire, the stranded run is listed too, and each blocks the other's Resume as a second drain.
+    expect(listPausedRuns(env.store).runs.find((r) => r.run_id === RUN_ID)?.blocked).toBe("run_live");
+    expect((await retire(undefined, stranded)).status).toBe(200);
+    const runs = listPausedRuns(env.store).runs;
+    expect(runs.map((r) => r.run_id)).toEqual([RUN_ID]);
+    expect(runs[0]?.blocked).toBeNull();
+  });
+
   it("refuses 409 a run that is live (a live lock holder), even one Studio never started, and records nothing", async () => {
     writeRunLock(env.checkout, process.pid);
     // The list names its first block (`no_kernel_run`), but the run is live all the same.
