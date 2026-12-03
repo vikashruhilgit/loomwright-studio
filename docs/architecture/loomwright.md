@@ -18,6 +18,8 @@ A session keeps the Loomwright it started with: the row's `loomwright_path` reco
 
 ## The contract
 
+The optional cockpit fields (each command's `effect`, `exclusive` and `interactive`, and `reports`, `actions`, `setup` and `signals`), how they are parsed (dropped and warned, never an error) and the pinned 18.3.0 table used when a contract declares none are in [Loomwright contract v2](loomwright-contract-v2.md) (lc-1, D53).
+
 `readLoomwrightContract(installPath)` reads `<installPath>/capabilities.json` (at most 4 MiB) and validates it field by field. Required: `plugin_name` (must be `"loomwright"`), `plugin_version` (a non-empty string), `contract_schema_version` (an integer of at least `MIN_CONTRACT_SCHEMA_VERSION`, 1), and the arrays `agents`, `commands`, `skills`, `result_schemas` (entries with a non-empty `name`) and `hooks` (entries with string `event` and `host_mode`). Read when present: an entry's `description`, a result schema's `schema_version`, and `host_switch` (`env` and `state_dir_env`, two distinct upper-case variable names, and `effect`). Neither name may be a credential or billing-routing variable the kernel strips (`isCredentialEnvVar`: any `ANTHROPIC_*`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CONFIG_DIR`, ...) or a variable the kernel itself sets in every session's environment (`isKernelSessionEnvVar` in `kernel/src/sessions/kernel-env.ts`: `ENABLE_TOOL_SEARCH`, whose kernel value would silently replace the switch's), or a process-control variable: one whose value an interpreter, loader, shell or tool reads as a path, code or a behaviour switch. The kernel sets the switch to the relative value `1` in the repo's `cwd`, so `BASH_ENV=1` would run `./1` and `PYTHONPATH=1` would import from `./1`. The contract is data and may never undo the kernel's credential isolation or turn repo content into code (invariant 3). The refused groups (the `PROCESS_CONTROL_ENV` table in `kernel/src/loomwright/contract.ts`, one comment per group):
 
 - **Exact names.** Paths and identity: `PATH`, `HOME`, `SHELL`, `USER`, `LOGNAME`, `PWD`, `TMPDIR`, `CDPATH`. Shell startup and behaviour: `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `IFS`, `PROMPT_COMMAND`, `ZDOTDIR`, `GLOBIGNORE`. Locale, time zone and terminal: `LANG`, `TZ`, `TERM`. The CLI's shell and env-file hooks: `CLAUDE_ENV_FILE`, `CLAUDE_CODE_SHELL`, `CLAUDE_CODE_SHELL_PREFIX`.
@@ -99,11 +101,16 @@ The `loomwright` feature contributes one kernel tool, `kernel_loomwright_capabil
   "skills": [{ "name": "…", "description": "…" }],
   "result_schemas": [{ "name": "…", "schema_version": 2 }],
   "hooks_by_host_mode": { "redirects": 35, "skips": 1, "unaffected": 12 },
-  "host_switch": { "env": "LOOMWRIGHT_HOST_MODE", "state_dir_env": "LOOMWRIGHT_HOST_STATE_DIR" }
+  "host_switch": { "env": "LOOMWRIGHT_HOST_MODE", "state_dir_env": "LOOMWRIGHT_HOST_STATE_DIR" },
+  "command_effects": [{ "name": "propose", "effect": "local-write", "exclusive": false, "source": "pinned" }],
+  "reports": [{ "name": "backlog", "source": "pinned" }],
+  "actions": [{ "name": "janitor-act", "source": "pinned" }],
+  "setup_modules": [],
+  "signals": [{ "id": "backlog-unknown", "source": "pinned" }]
 }
 ```
 
-No hook script, matcher or writes, and no `generated_by`: the only path in the output is the install path. A session with no row or no recorded install gets an `isError` result. `loomwrightManifestSummary(contract)` is the same information as bounded text (names and one-line descriptions, at most 4000 characters, ending in `(truncated)` when cut). It is exported for Wright's context; nothing calls it yet.
+The last five keys are the resolved cockpit ([contract v2](loomwright-contract-v2.md#resolution-contract-else-the-pinned-table-else-nothing)): `command_effects` has one entry per command, with `effect`, `exclusive` and `source` `null` when neither the contract nor the pinned table says; `reports`, `actions` and `setup_modules` list names and `signals` ids, each with its `source` (`contract` or `pinned`). The `commands` entries stay `{name, description}`. No hook script, matcher or writes, no `generated_by`, and no report's or action's `script` or `args`: the only path in the output is the install path. A session with no row or no recorded install gets an `isError` result. `loomwrightManifestSummary(contract)` is the same information as bounded text (names and one-line descriptions, at most 4000 characters, ending in `(truncated)` when cut). It is exported for Wright's context; nothing calls it yet.
 
 ## `/status`
 

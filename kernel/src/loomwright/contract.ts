@@ -7,13 +7,17 @@
 // raw JSON, so unknown fields at every level are dropped, never an error (a
 // newer Loomwright may add fields). A missing, unreadable, malformed or
 // too-old contract is a `LoomwrightContractError` naming the install and the
-// reason. Imports only `node:*`, the dependency-free credential list and the
-// dependency-free list of the kernel's own session variables (the `studio`
-// CLI loads this module).
+// reason. The optional cockpit fields (`cockpit-contract.ts`) never throw: a
+// wrong-typed one is dropped and noted. Imports only `node:*`, the
+// dependency-free credential list, the dependency-free list of the kernel's
+// own session variables and the node-only cockpit parser (the `studio` CLI
+// loads this module).
 import { join } from "node:path";
 import { isCredentialEnvVar } from "../auth/credential-env.js";
 import { isKernelSessionEnvVar } from "../sessions/kernel-env.js";
 import { readBounded } from "./bounded-read.js";
+import { defaultCockpitWarn, parseCockpitSections, parseCommandCockpitFields } from "./cockpit-contract.js";
+import type { CommandCockpitFields, LoomwrightCockpitFields } from "./cockpit-contract.js";
 
 /** The contract file's name inside a Loomwright install. */
 export const CONTRACT_FILE = "capabilities.json";
@@ -158,9 +162,11 @@ export interface LoomwrightCommandNeedsDeclaration {
 /**
  * An agent, command or skill: its name and its one-line description (`null`
  * when the contract has none). A command that declares `needs` carries them; an
- * entry without a (valid) `needs` has no such key at all.
+ * entry without a (valid) `needs` has no such key at all. Likewise a command's
+ * cockpit fields (`effect`, `exclusive`, `interactive`): each is a key only
+ * when the contract declares it well typed.
  */
-export interface LoomwrightContractEntry {
+export interface LoomwrightContractEntry extends CommandCockpitFields {
   readonly name: string;
   readonly description: string | null;
   readonly needs?: LoomwrightCommandNeedsDeclaration;
@@ -199,6 +205,17 @@ export interface LoomwrightContract {
   readonly hooks: readonly LoomwrightContractHook[];
   /** `null` when the contract has none (an older Loomwright): `requireHostSwitch` refuses it. */
   readonly host_switch: LoomwrightHostSwitch | null;
+  /**
+   * The optional cockpit sections as declared (`null` = not declared) and every dropped entry or field.
+   * `parseLoomwrightContract` always sets it; only a contract built by hand (a test) may lack it, which reads as
+   * no section declared.
+   */
+  readonly cockpit?: LoomwrightCockpitFields;
+}
+
+export interface ContractParseOptions {
+  /** Gets one line per dropped cockpit entry or field. Default: stderr. */
+  readonly warn?: (line: string) => void;
 }
 
 type Raw = Readonly<Record<string, unknown>>;
@@ -252,10 +269,12 @@ function parseCommandNeeds(value: unknown): LoomwrightCommandNeedsDeclaration | 
  * field (`contract_invalid`, naming the field; also a host-switch name that
  * `hostSwitchNameProblem` refuses), or older than
  * `MIN_CONTRACT_SCHEMA_VERSION` (`contract_schema_too_old`). A contract
- * without `host_switch` is valid here (`host_switch: null`).
+ * without `host_switch` is valid here (`host_switch: null`). A wrong-typed
+ * cockpit entry or field is never an error: it is dropped, noted in
+ * `cockpit.dropped` and warned (`options.warn`).
  */
-export function readLoomwrightContract(installPath: string): LoomwrightContract {
-  return parseLoomwrightContract(readLoomwrightContractText(installPath), installPath);
+export function readLoomwrightContract(installPath: string, options: ContractParseOptions = {}): LoomwrightContract {
+  return parseLoomwrightContract(readLoomwrightContractText(installPath), installPath, options);
 }
 
 function contractError(installPath: string, reason: LoomwrightContractErrorReason, what: string): LoomwrightContractError {
@@ -278,9 +297,11 @@ export function readLoomwrightContractText(installPath: string): string {
 /**
  * Validate `text`, the contract of the install at `installPath`, exactly as
  * `readLoomwrightContract` validates the file: the same `contract_not_json`,
- * `contract_invalid` and `contract_schema_too_old` errors and messages.
+ * `contract_invalid` and `contract_schema_too_old` errors and messages. The
+ * drop warnings go out only once the contract has parsed (a refused contract
+ * warns nothing).
  */
-export function parseLoomwrightContract(text: string, installPath: string): LoomwrightContract {
+export function parseLoomwrightContract(text: string, installPath: string, options: ContractParseOptions = {}): LoomwrightContract {
   const fail = (reason: LoomwrightContractErrorReason, what: string): LoomwrightContractError => contractError(installPath, reason, what);
 
   let raw: unknown;
@@ -307,11 +328,14 @@ export function parseLoomwrightContract(text: string, installPath: string): Loom
     if (!Array.isArray(value)) throw invalid(field, "must be an array");
     return value;
   };
-  const entries = (field: string, withNeeds = false): LoomwrightContractEntry[] =>
+  const dropped: string[] = [];
+  const drop = (note: string): void => void dropped.push(note);
+  const entries = (field: string, isCommand = false): LoomwrightContractEntry[] =>
     list(field).map((entry, i) => {
       if (!isObject(entry) || !isNonEmptyString(entry.name)) throw invalid(`${field}[${i}].name`, "must be a non-empty string");
-      const needs = withNeeds ? parseCommandNeeds(entry.needs) : undefined;
-      return { name: entry.name, description: oneLine(entry.description), ...(needs === undefined ? {} : { needs }) };
+      const needs = isCommand ? parseCommandNeeds(entry.needs) : undefined;
+      const cockpitFields = isCommand ? parseCommandCockpitFields(entry, `${field}[${i}]`, drop) : {};
+      return { name: entry.name, description: oneLine(entry.description), ...(needs === undefined ? {} : { needs }), ...cockpitFields };
     });
 
   const agents = entries("agents");
@@ -344,6 +368,10 @@ export function parseLoomwrightContract(text: string, installPath: string): Loom
     hostSwitch = { env, state_dir_env: stateDirEnv, effect };
   }
 
+  const sections = parseCockpitSections(raw, installPath, drop);
+  const warn = options.warn ?? defaultCockpitWarn;
+  for (const note of dropped) warn(`Loomwright at ${installPath}: ${CONTRACT_FILE} cockpit field dropped: ${note}`);
+
   return {
     plugin_name: "loomwright",
     plugin_version: pluginVersion,
@@ -354,6 +382,7 @@ export function parseLoomwrightContract(text: string, installPath: string): Loom
     result_schemas: resultSchemas,
     hooks,
     host_switch: hostSwitch,
+    cockpit: { ...sections, dropped },
   };
 }
 

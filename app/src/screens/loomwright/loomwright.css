@@ -1,0 +1,61 @@
+/* The Loomwright screen's skeleton (lc-1). Colour comes only from tokens.css custom properties (contrast.test.ts
+   fails on a literal colour). Focus keeps the shell's ring (`:focus-visible` in app.css): nothing here removes it. */
+
+.loomwright {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--ink);
+}
+.loomwright-pad {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 960px;
+  padding: var(--space-5);
+}
+.loomwright-project {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.loomwright-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--hairline);
+}
+.loomwright-tab {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  color: var(--ink-secondary);
+  text-decoration: none;
+  font-family: var(--type-body-family);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+}
+.loomwright-tab:hover {
+  color: var(--ink);
+}
+.loomwright-tab[aria-current="page"] {
+  color: var(--ink);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+/* The Actions area sits apart from the five tabs, at the strip's end. */
+.loomwright-tab-actions {
+  margin-left: auto;
+}
+.loomwright-panel {
+  min-width: 0;
+}
+.loomwright-not-built {
+  margin: 0;
+  color: var(--ink-secondary);
+}
