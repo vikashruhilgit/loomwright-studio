@@ -123,6 +123,20 @@
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
 }
+/* 28c: a Retire Loomwright did not close: the kernel's plain words, atop the Parked column. */
+.tasks-park-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--parked);
+  border-radius: var(--radius-md);
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
 .tasks-cards {
   display: flex;
   flex-direction: column;

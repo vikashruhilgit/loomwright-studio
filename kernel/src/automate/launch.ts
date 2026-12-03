@@ -643,7 +643,7 @@ function deferForDiscard(): never {
   throw new AdmissionRefusedError(
     "discard_running",
     new Date(Date.now() + DISCARD_RECHECK_MS).toISOString(),
-    "discard_running: the owner's Discard attempt is clearing this checkout; the launch waits for it to end",
+    "discard_running: the owner's Discard attempt or Retire is acting on this checkout; the launch waits for it to end",
   );
 }
 

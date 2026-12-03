@@ -5,10 +5,13 @@
 //
 // The record is one `automate_run_retired` row in the append-only `events` table
 // (`events_no_update`), holding the checkout, the run id and the studio item file
-// names the run file named when it was retired. The kernel never edits, moves or
-// deletes Loomwright's run file (invariant 4): retiring is the kernel's memory,
-// not Loomwright's state. The owner's Retire route writes it; the handover and
-// the paused-runs list read it.
+// names the run file named when it was retired, and (28c) what closing the run for
+// Loomwright did: `loomwright: {abandoned, close}` (`../loomwright/run-close.ts`).
+// The kernel never edits, moves or deletes Loomwright's run file itself (invariant
+// 4): the close runs Loomwright's own scripts. The owner's Retire route writes it;
+// the handover and the paused-runs list read it. An event written before 28c has
+// no `loomwright` field, and every reader here reads only `checkout`, `run_id` and
+// `items`, so old and new records read alike.
 //
 // A retire applies only to the lines written before it. A ticket handed over again
 // after its run was retired is the playbook's live work again: the handover that
@@ -25,6 +28,7 @@
 import { resolve } from "node:path";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
+import type { LoomwrightRetire } from "../loomwright/run-close.js";
 import { isRunId, readRunState } from "./run-state.js";
 import type { RunStateRead } from "./run-state.js";
 import { MAX_BACKLOG_ITEMS, isItemName } from "./tickets-to-items.js";
@@ -42,14 +46,29 @@ export interface RunRetired {
   readonly run_id: string;
   /** The studio item file names (`ticket-….md`) the run file named, each once. */
   readonly items: readonly string[];
+  /** 28c: what closing the run for Loomwright did (absent on a record written before 28c). */
+  readonly loomwright?: LoomwrightRetire;
+}
+
+/** The close outcomes a record may hold. */
+const CLOSE_OUTCOMES: readonly string[] = Object.freeze(["done", "parked", "failed", "unsupported"]);
+
+/** Whether `lw` is a `LoomwrightRetire` of bounded size (strings at most 1024 characters, at most `MAX_BACKLOG_ITEMS` abandoned items). */
+function validLoomwright(lw: LoomwrightRetire): boolean {
+  const short = (v: unknown): boolean => v === undefined || (typeof v === "string" && v.length <= 1024);
+  if (typeof lw !== "object" || lw === null || !Array.isArray(lw.abandoned) || lw.abandoned.length > MAX_BACKLOG_ITEMS) return false;
+  if (!lw.abandoned.every((i) => typeof i === "string" && i.length <= 1024)) return false;
+  const c = lw.close as unknown as Record<string, unknown> | null;
+  if (typeof c !== "object" || c === null || !CLOSE_OUTCOMES.includes(c["outcome"] as string)) return false;
+  return ["do", "status", "pause_reason", "reason"].every((k) => short(c[k]));
 }
 
 /**
  * Records `retired` as one `automate_run_retired` event at `at`. Throws
  * `RangeError` `invalid_input: …`, before anything is written, for an empty
  * checkout, a run id that is not one (`isRunId`), an item that is not an item
- * file name, or more than `MAX_BACKLOG_ITEMS` distinct items. Repeated items are
- * kept once, in order.
+ * file name, more than `MAX_BACKLOG_ITEMS` distinct items, or a `loomwright` close
+ * outcome of another shape. Repeated items are kept once, in order.
  */
 export function recordRunRetired(store: Store, retired: RunRetired, at: string): RunRetired {
   if (typeof retired.checkout !== "string" || retired.checkout === "") throw new RangeError("invalid_input: a retired run needs its checkout");
@@ -58,7 +77,8 @@ export function recordRunRetired(store: Store, retired: RunRetired, at: string):
   const bad = items.find((name) => !isItemName(name));
   if (bad !== undefined) throw new RangeError(`invalid_input: ${JSON.stringify(String(bad).slice(0, 80))} is not a studio item file name`);
   if (items.length > MAX_BACKLOG_ITEMS) throw new RangeError(`invalid_input: a retired run names at most ${MAX_BACKLOG_ITEMS} items (got ${items.length})`);
-  const record: RunRetired = { checkout: retired.checkout, run_id: retired.run_id, items };
+  if (retired.loomwright !== undefined && !validLoomwright(retired.loomwright)) throw new RangeError("invalid_input: the Loomwright close outcome is not one this record holds");
+  const record: RunRetired = { checkout: retired.checkout, run_id: retired.run_id, items, ...(retired.loomwright === undefined ? {} : { loomwright: retired.loomwright }) };
   appendEvent(store, RUN_RETIRED_EVENT, NO_REF, { ...record }, at);
   return record;
 }

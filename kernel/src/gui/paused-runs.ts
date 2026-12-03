@@ -11,8 +11,11 @@
 //   POST /automate/paused-runs/:run_id/reply    {agent, checkout, text} → {queue_id,
 //                                               session}: continue the run's newest
 //                                               session with the owner's reply
-//   POST /automate/paused-runs/:run_id/retire   {agent, checkout} → {run_id, items}:
-//                                               record that the owner retired it
+//   POST /automate/paused-runs/:run_id/retire   {agent, checkout} → {run_id, items,
+//                                               loomwright, loomwright_closed, note}:
+//                                               close it for Loomwright through its
+//                                               own abandon path, and record that
+//                                               the owner retired it
 // The Discard attempt routes (23s) are `discard-attempt.ts`'s part, built on this file's exported read helpers.
 //
 // Retire (phase 8 item 27b): the supported way to set an old paused or stranded
@@ -21,11 +24,27 @@
 // `run_retired`). It appends one `automate_run_retired` event to the kernel's own
 // append-only `events` table (`../automate/retired-runs.ts`) with the studio item
 // names the run file names at that moment, so the record holds even after the
-// file is moved or removed. It reads the run file and never writes, moves or
-// deletes it (invariant 4: the file is Loomwright's). A retired run is no longer
-// listed, so Resume and Reply answer 404 for it. Honest limit: Loomwright still
-// reads the file as an unfinished run, so its next start asks its own AUT-RESUME
-// question, which the owner answers in Approvals.
+// file is moved or removed. The kernel never writes, moves or deletes the run file
+// itself (invariant 4: the file is Loomwright's). A retired run is no longer
+// listed, so Resume, Reply and a second Retire answer 404 for it.
+//
+// 28c: Retire also closes the run for Loomwright, through Loomwright's own
+// documented abandon path only (`../loomwright/run-close.ts`): `queue-checkoff …
+// abandoned` for each unchecked queue item, then its driver `automate-next-step.sh
+// --resume` once, which terminates a run with nothing left (`## Status: done`).
+// Before 28c the file kept reading unfinished, so Loomwright's next start asked
+// AUT-RESUME (or failed closed where it can't ask). Order: the checkout's owner-work
+// mark (`beginCheckoutWork(…, "retire")`) first, so a second Retire or a Discard
+// answers 409 and Resume, Reply and every launch in the checkout wait; then one
+// short transaction makes every existing check and reads the items and the install;
+// then, outside any transaction, Loomwright's scripts run (the driver took ~50 s on
+// the owner's sandbox); then the one `automate_run_retired` event is appended with
+// their outcome. The record comes last because the `events` table is append-only
+// and the outcome belongs on the one record; the mark keeps the window safe, and a
+// kernel stopped mid-way records nothing, so the run is still listed and the owner
+// can Retire it again (each Loomwright step is idempotent). The retire is recorded
+// whatever Loomwright's outcome, and the answer says plainly (`note`) when
+// Loomwright did not close the run.
 //
 // Reply: a run session can end its turn on a question to the owner (live: session
 // 235 asked "redo, reopen or drop?" after the owner closed its PR). A Resume starts
@@ -74,9 +93,11 @@ import { MAX_RUN_FILE_BYTES, isRunId, pausedRuns, resumeWouldDoubleDrain } from 
 import { MAX_BACKLOG_ITEMS, STUDIO_ITEMS_DIR, isItemName } from "../automate/tickets-to-items.js";
 import { RUN_REPLY_MAX, continuePayloadOf, lastSessionMessage, latestRunSessionOf, runLaunchOf, runReplyPrompt } from "../automate/run-sessions.js";
 import type { RunLaunch } from "../automate/run-sessions.js";
-// While a Discard (23s, `discard-attempt.ts`) clears a checkout, Resume and Reply answer 409 `discard_running`, and
-// the list reports every run in it as `blocked: "discard_running"`.
-import { discardRunningIn } from "../automate/discard-guard.js";
+// While a Discard (23s, `discard-attempt.ts`) clears a checkout, or a Retire (28c) closes a run in it, Resume and Reply
+// answer 409 `discard_running` or `retire_running`, and the list reports every run in it as blocked so.
+import { beginCheckoutWork, checkoutWorkBlockIn, endDiscard } from "../automate/discard-guard.js";
+import { closeRunForLoomwright } from "../loomwright/run-close.js";
+import type { LoomwrightRetire } from "../loomwright/run-close.js";
 import type { GuiPart } from "./types.js";
 
 /** The newest kernel run events read per agent when looking for a checkout's attribution. */
@@ -84,11 +105,11 @@ const SOURCE_SCAN_LIMIT = 500;
 
 /**
  * Why a listed paused run cannot be resumed now, or `null` when it can. The list names one block, the first that
- * holds, in this order (`blockOf`): `discard_running` (a Discard of the run's checkout is running, 23s; every run in
- * that checkout reads it), `no_kernel_run`, `kill_switch_engaged`, `agent_not_active`, `playbook_not_live`,
+ * holds, in this order (`blockOf`): `discard_running` or `retire_running` (a Discard of the run's checkout, 23s, or a
+ * Retire of a run in it, 28c, is running; every run in that checkout reads it), `no_kernel_run`, `kill_switch_engaged`, `agent_not_active`, `playbook_not_live`,
  * `run_live`, `resume_queued`, `continuation_queued`, `lock_settling`.
  */
-export type ResumeBlock = "discard_running" | "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "agent_not_active" | "kill_switch_engaged" | "lock_settling" | null;
+export type ResumeBlock = "discard_running" | "retire_running" | "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "agent_not_active" | "kill_switch_engaged" | "lock_settling" | null;
 
 /** One paused run as `GET /automate/paused-runs` serves it. */
 export interface PausedRunView {
@@ -195,11 +216,12 @@ export function runSessionLive(store: Store, agent: string, checkout: string): b
 /**
  * Why `run_id` in `checkout` can't be resumed now (the launch checks it all again), or `null`: the first block that
  * holds, in `ResumeBlock`'s order. A running Discard comes first, so no other block hides it, as the Resume and Reply
- * routes test `discardRunningIn` before `view.blocked`. The list's `blocked` is a convenience for the board; each POST
+ * routes test `checkoutWorkBlockIn` before `view.blocked`. The list's `blocked` is a convenience for the board; each POST
  * keeps its own check, and no Discard path reads it (`runActivityBlockOf` stays mark-free).
  */
 function blockOf(store: Store, agentStatus: string, live: boolean, settling: boolean, runId: string, checkout: string, source: Source | undefined): ResumeBlock {
-  if (discardRunningIn(checkout)) return "discard_running";
+  const work = checkoutWorkBlockIn(checkout);
+  if (work !== undefined) return work;
   if (source === undefined) return "no_kernel_run";
   if (isKillSwitchEngaged(store)) return "kill_switch_engaged";
   if (agentStatus !== "active") return "agent_not_active";
@@ -303,7 +325,8 @@ async function resumeRoute(req: ContributedRouteRequest): Promise<ContributedRou
     // Read again now: only a run the list would show as resumable is queued.
     const view = listPausedRuns(req.store).runs.find((r) => r.agent === agent && r.checkout === checkout && r.run_id === runId);
     if (view === undefined) return { status: 404, body: { error: "not_found", message: `no paused run ${runId} for ${agent} in ${checkout}` } };
-    if (discardRunningIn(checkout)) return { status: 409, body: { error: "discard_running" } };
+    const work = checkoutWorkBlockIn(checkout);
+    if (work !== undefined) return { status: 409, body: { error: work } };
     if (view.blocked !== null) return { status: 409, body: { error: view.blocked } };
     const source = (sourceOf(req.store, agent, checkout) as { source: Source }).source;
     const run: ResumeRunPayload = { kind: "resume", run_id: runId, ...source };
@@ -332,7 +355,8 @@ async function replyRoute(req: ContributedRouteRequest): Promise<ContributedRout
   return req.store.transaction((): ContributedRouteResponse => {
     const view = listPausedRuns(req.store).runs.find((r) => r.agent === agent && r.checkout === checkout && r.run_id === runId);
     if (view === undefined) return { status: 404, body: { error: "not_found", message: `no paused run ${runId} for ${agent} in ${checkout}` } };
-    if (discardRunningIn(checkout)) return { status: 409, body: { error: "discard_running" } };
+    const work = checkoutWorkBlockIn(checkout);
+    if (work !== undefined) return { status: 409, body: { error: work } };
     if (view.blocked !== null && view.blocked !== "lock_settling") return { status: 409, body: { error: view.blocked } };
     if (view.last_session === null) return { status: 409, body: { error: "no_run_session" } };
     const session = view.last_session.id;
@@ -445,13 +469,68 @@ function runFileItems(checkout: string, runId: string): string[] | undefined {
   return names;
 }
 
+/** The `loomwright_path` of the newest kernel run session in `checkout` (one an `automate-run` step started), or `null`. */
+export function newestLoomwrightPath(store: Store, checkout: string): string | null {
+  const want = resolvedPath(checkout);
+  const rows = store
+    .prepare<[], { cwd: string | null; loomwright_path: string }>(
+      `SELECT s.cwd, s.loomwright_path FROM sessions s WHERE s.loomwright_path IS NOT NULL AND s.id IN (
+         SELECT CASE WHEN json_valid(w.result_json) THEN json_extract(w.result_json, '$.session_id') END
+         FROM work_steps w WHERE w.key LIKE 'event:%:automate-run' AND w.status = 'done' AND w.result_json IS NOT NULL)
+       ORDER BY s.id DESC`,
+    )
+    .all();
+  return rows.find((r) => r.cwd !== null && resolvedPath(r.cwd) === want)?.loomwright_path ?? null;
+}
+
 /**
- * `POST /automate/paused-runs/:run_id/retire {agent, checkout}` (27b): 200 `{run_id, agent, checkout, items}` after
- * one `automate_run_retired` event, or why not. 400 `invalid_run_id` / `invalid_body`; 404 `not_found` (not listed
- * for that agent and checkout, a run already retired included); 409 `run_live`, `resume_queued`,
- * `continuation_queued` or `approval_pending` (a held call of a run session in the checkout), `run_state_unreadable` or `run_file_unreadable` (it changed since the list read it), or
- * `too_many_items`. Any other block (no kernel run, a playbook or crew member off, the kill switch, a settling lock)
- * does not stop a retire: it starts nothing.
+ * Wake every queue row owner work on a checkout deferred (a Discard, 23s, or a Retire, 28c): each `pending` row whose
+ * latest `event_parked` has `reason: "discard_running"` and whose `not_before` is later than `at` gets `not_before =
+ * at`, so it runs on the next tick, as `releasePause` wakes the rows a pause parked. A row of another checkout whose
+ * work still runs is parked again by its launch (the mark is per checkout). Returns how many rows it woke.
+ */
+export function wakeDiscardDeferred(store: Store, at: string): number {
+  return store
+    .prepare<[string, string]>(
+      `UPDATE event_queue SET not_before = ?
+        WHERE status = 'pending' AND not_before IS NOT NULL AND not_before > ?
+          AND (SELECT json_extract(e.payload_json, '$.reason') FROM events e
+                WHERE e.kind = 'event_parked' AND json_valid(e.payload_json) AND json_extract(e.payload_json, '$.queue_id') = event_queue.id
+                ORDER BY e.id DESC LIMIT 1) = 'discard_running'`,
+    )
+    .run(at, at).changes;
+}
+
+/**
+ * The plain words a retire answers when Loomwright did not close the run, or `null` when it did. Only kernel words and
+ * `close`'s token fields and short cleaned reason, never raw script output.
+ */
+export function retireNote(lw: LoomwrightRetire): string | null {
+  const still = "Loomwright's run file is still open, so Loomwright's next /automate start in this workspace will ask about it (or refuse to start where it can't ask).";
+  const { close } = lw;
+  switch (close.outcome) {
+    case "done":
+      return null;
+    case "parked":
+      return `Studio retired the run, but Loomwright did not close it: it paused the run (${close.pause_reason ?? "no reason given"}). ${still}`;
+    case "unsupported":
+      return `Studio retired the run, but could not close it for Loomwright (${close.reason ?? "unsupported"}). ${still}`;
+    case "failed":
+      return `Studio retired the run, but closing it for Loomwright failed (${close.reason ?? "no reason given"}). ${still}`;
+  }
+}
+
+/**
+ * `POST /automate/paused-runs/:run_id/retire {agent, checkout}` (27b, 28c): 200 `{run_id, agent, checkout, items,
+ * loomwright, loomwright_closed, note}` after closing the run for Loomwright (`loomwright: {abandoned, close}`,
+ * `../loomwright/run-close.ts`) and one `automate_run_retired` event holding that outcome, or why not. The retire is
+ * recorded whatever the close's outcome; `loomwright_closed` is true only when Loomwright reached `done`, and `note`
+ * says plainly otherwise (`null` when it did). 400 `invalid_run_id` / `invalid_body`; 404 `not_found` (not listed for
+ * that agent and checkout, a run already retired included); 409 `discard_running` or `retire_running` (owner work on
+ * the checkout is running), `run_live`, `resume_queued`, `continuation_queued` or `approval_pending` (a held call of a
+ * run session in the checkout), `run_state_unreadable` or `run_file_unreadable` (it changed since the list read it),
+ * or `too_many_items`: each with no Loomwright script run and nothing recorded. Any other block (no kernel run, a
+ * playbook or crew member off, the kill switch, a settling lock) does not stop a retire: it starts no session.
  */
 async function retireRoute(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
   const runId = req.params.run_id ?? "";
@@ -461,18 +540,38 @@ async function retireRoute(req: ContributedRouteRequest): Promise<ContributedRou
     return { status: 400, body: { error: "invalid_body", message: "the body is {agent, checkout}" } };
   }
   const { agent, checkout } = body as { agent: string; checkout: string };
-  return req.store.transaction((): ContributedRouteResponse => {
-    // Read again now, as Resume does: only a run the list shows is retired.
-    const view = listPausedRuns(req.store).runs.find((r) => r.agent === agent && r.checkout === checkout && r.run_id === runId);
-    if (view === undefined) return { status: 404, body: { error: "not_found", message: `no paused run ${runId} for ${agent} in ${checkout}` } };
-    const block = retireBlockOf(req.store, agent, checkout, runId);
-    if (block !== null) return { status: 409, body: { error: block } };
-    const items = runFileItems(checkout, runId);
-    if (items === undefined) return { status: 409, body: { error: "run_file_unreadable" } };
-    if (items.length > MAX_BACKLOG_ITEMS) return { status: 409, body: { error: "too_many_items", message: `the run file names ${items.length} items, over ${MAX_BACKLOG_ITEMS}` } };
-    const record = recordRunRetired(req.store, { checkout, run_id: runId, items }, req.now().toISOString());
-    return { status: 200, body: { run_id: runId, agent, checkout, items: record.items } };
-  });
+  // The mark first: a second click, a Discard, Resume, Reply and every launch in the checkout wait for this retire.
+  const mark = beginCheckoutWork(checkout, "retire");
+  if (mark === null) return { status: 409, body: { error: checkoutWorkBlockIn(checkout) ?? "retire_running" } };
+  try {
+    const checked = req.store.transaction((): ContributedRouteResponse | { items: string[]; install: string | null } => {
+      // Read again now, as Resume does: only a run the list shows is retired.
+      const view = listPausedRuns(req.store).runs.find((r) => r.agent === agent && r.checkout === checkout && r.run_id === runId);
+      if (view === undefined) return { status: 404, body: { error: "not_found", message: `no paused run ${runId} for ${agent} in ${checkout}` } };
+      const block = retireBlockOf(req.store, agent, checkout, runId);
+      if (block !== null) return { status: 409, body: { error: block } };
+      const items = runFileItems(checkout, runId);
+      if (items === undefined) return { status: 409, body: { error: "run_file_unreadable" } };
+      if (items.length > MAX_BACKLOG_ITEMS) return { status: 409, body: { error: "too_many_items", message: `the run file names ${items.length} items, over ${MAX_BACKLOG_ITEMS}` } };
+      return { items, install: newestLoomwrightPath(req.store, checkout) };
+    });
+    if ("status" in checked) return checked;
+    // Outside any transaction: Loomwright's own scripts, slow (the driver took ~50 s on the owner's sandbox).
+    const loomwright = await closeRunForLoomwright(checked.install, checkout, runId);
+    const record = recordRunRetired(req.store, { checkout, run_id: runId, items: checked.items, loomwright }, req.now().toISOString());
+    return {
+      status: 200,
+      body: { run_id: runId, agent, checkout, items: record.items, loomwright, loomwright_closed: loomwright.close.outcome === "done", note: retireNote(loomwright) },
+    };
+  } finally {
+    endDiscard(mark);
+    // Wake the launches the retire deferred; a failure here leaves them to their own short `not_before`.
+    try {
+      wakeDiscardDeferred(req.store, req.now().toISOString());
+    } catch {
+      // The parked rows still run at `not_before`: never mask the retire's answer.
+    }
+  }
 }
 
 export const resumeRoutes: readonly ContributedRoute[] = Object.freeze([

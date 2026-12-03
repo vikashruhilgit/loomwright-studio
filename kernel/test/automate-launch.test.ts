@@ -1513,8 +1513,8 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     const dir = new URL("../src/loomwright/", import.meta.url);
     const files = readdirSync(dir).filter((f) => f.endsWith(".ts"));
     const importers = files.filter((f) => /from\s+["']node:child_process["']/.test(readFileSync(new URL(f, dir), "utf8")));
-    // 23s added the Discard's git and janitor modules, each pinned below.
-    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "run-lock.ts", "run-state-checkout.ts"]);
+    // 23s added the Discard's git and janitor modules, and 28c the Retire's close of a run for Loomwright, each pinned below.
+    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts"]);
     const text = readFileSync(new URL("run-state-checkout.ts", dir), "utf8");
     expect(text.match(/execFileSync\(/g)).toHaveLength(1);
     expect(text).toMatch(/execFileSync\("git", \["-C", cwd, \.\.\.args\]/);
@@ -1531,6 +1531,19 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
       'run(script, ["release", "--session-id", lock.lockSessionId, "--root", checkout]',
     ]);
     expect(text).not.toMatch(/"--force-unlock"/);
+  });
+
+  it("run-close.ts (28c) runs only `bash <install>/scripts/automate-helpers.sh queue-checkoff … abandoned` and `automate-next-step.sh --resume … --run … --session-id …`", () => {
+    const text = readFileSync(new URL("../src/loomwright/run-close.ts", import.meta.url), "utf8");
+    expect(text.match(/execFile\(/g)).toHaveLength(1);
+    expect(text).toMatch(/execFile\("bash", \[script, \.\.\.args\]/);
+    expect(text).toMatch(/join\(loomwrightPath, "scripts", "automate-helpers\.sh"\)/);
+    expect(text).toMatch(/join\(loomwrightPath, "scripts", "automate-next-step\.sh"\)/);
+    expect(text.match(/run\(scripts\.\w+, \[[^\]]*\]/g)).toEqual([
+      'run(scripts.helpers, ["queue-checkoff", runFile, item, RETIRE_REASON, "abandoned"]',
+      'run(scripts.nextStep, ["--resume", automateDir, "--run", runId, "--session-id", `studio-retire-${runId}`]',
+    ]);
+    expect(text).not.toMatch(/"--force-unlock"|--auto-merge|writeFileSync|renameSync|unlinkSync|rmSync/);
   });
 
   it("attempt-branch.ts (23s) runs only `git -C <checkout> -c safe.bareRepository=explicit …`; attempt-leftovers.ts only `bash <install>/scripts/janitor-report.sh --json|act`, never --force-unlock", () => {
