@@ -7,6 +7,7 @@
 // child only. A body is unversioned in shape, so each field is read on its own (`isRecord`); a body this build can't
 // read is "not understood", never a crash or an empty table.
 import type {
+  LoomwrightBacklogPlan,
   LoomwrightActionMode,
   LoomwrightCatalogueEntry,
   LoomwrightEffect,
@@ -408,6 +409,63 @@ export function readBacklog(body: unknown): BacklogView {
   }
   const itemCount = count(body.item_count) ?? [...byState.values()].reduce((n, l) => n + l.length, 0);
   return { kind: "ok", groups, totals, itemCount, followUp: totalOf.get("follow_up") ?? null, unknown: totalOf.get("unknown") ?? null, staleRuns };
+}
+
+// ---- lc-7: the Automate runs tab's Backlogs section ----------------------------------------------------------------
+
+/** Board states that need no more work: done, abandoned, or merged and waiting only for its stamp. */
+export const SETTLED_STATES: ReadonlySet<string> = new Set(["done", "abandoned", "merged_unstamped"]);
+
+/** A requirement path as the board names its item: `.supervisor/requirements/<rest>.md` → `<rest>`; else the path. */
+export function boardKey(path: string): string {
+  const rest = path.startsWith(".supervisor/requirements/") ? path.slice(".supervisor/requirements/".length) : path;
+  return rest.endsWith(".md") ? rest.slice(0, -".md".length) : rest;
+}
+
+/** Each board item's state by its item name, or null when the backlog report's body is absent or not understood. */
+export function boardStates(body: unknown): ReadonlyMap<string, string> | null {
+  const view = readBacklog(body);
+  if (view.kind !== "ok") return null;
+  const states = new Map<string, string>();
+  for (const group of view.groups) for (const item of group.items) states.set(item.item, group.state);
+  return states;
+}
+
+export interface PlanView {
+  /** Each checklist item with the board's state, or null when the board has no row for it (or no board was read). */
+  readonly items: readonly { readonly path: string; readonly state: string | null; readonly pending: boolean }[];
+  /** Items per board state, in the board's order (`not on the board` last). */
+  readonly counts: readonly (readonly [string, number])[];
+  /**
+   * Items still needing work: a board state that is not settled; with no board row, one no run checked off and the
+   * plan's checklist leaves unchecked.
+   */
+  readonly pending: number;
+  /**
+   * It has pending items and no run worked on it. A plan doc's own `done (index document …)` stamp does not count:
+   * Loomwright stamps every plan doc so (the doc itself is no work item), so the stamp says nothing about its items.
+   */
+  readonly neverRun: boolean;
+}
+
+/** A plan doc joined to the board's states (`boardStates`); the board is the authority, the checklist mark a fallback. */
+export function planView(plan: LoomwrightBacklogPlan, states: ReadonlyMap<string, string> | null): PlanView {
+  const items = plan.items.map((i) => {
+    const state = states?.get(boardKey(i.path)) ?? null;
+    // With no board row (a moved or deleted file), the newest run's check-off, then the plan's own mark.
+    const ran = i.run_check ?? null;
+    return { path: i.path, state, pending: state !== null ? !SETTLED_STATES.has(state) : ran !== null && ran !== "open" ? false : !i.checked };
+  });
+  const tally = new Map<string, number>();
+  for (const i of items) tally.set(i.state ?? "not on the board", (tally.get(i.state ?? "not on the board") ?? 0) + 1);
+  const order = [...BACKLOG_STATE_ORDER, "not on the board"];
+  const counts = [...tally.entries()].sort((a, b) => {
+    const ia = order.indexOf(a[0]);
+    const ib = order.indexOf(b[0]);
+    return (ia < 0 ? order.length - 1 : ia) - (ib < 0 ? order.length - 1 : ib);
+  });
+  const pending = items.filter((i) => i.pending).length;
+  return { items, counts, pending, neverRun: pending > 0 && plan.runs.length === 0 };
 }
 
 export interface JanitorRow {

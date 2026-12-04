@@ -2715,10 +2715,14 @@ export interface LoomwrightRunItem {
   readonly brief: string | null;
 }
 
+/** Where a run file or plan doc was read (lc-7): the checkout's own files, or its Loomwright meta branch. */
+export type LoomwrightRunOrigin = "checkout" | "meta";
+
 /** One run file of the page (lc-6): a run as read, or a row saying why it can't be read. */
 export type LoomwrightAutomateRun =
   | {
       readonly kind: "run";
+      readonly origin: LoomwrightRunOrigin;
       readonly run_id: string;
       readonly title: string;
       /** The run file's `## Status:` (kept open: render an unknown word as text). */
@@ -2731,7 +2735,23 @@ export type LoomwrightAutomateRun =
       readonly first_at: string | null;
       readonly last_at: string | null;
     }
-  | { readonly kind: "problem"; readonly run_id: string; readonly error: string; readonly message: string };
+  | { readonly kind: "problem"; readonly origin: LoomwrightRunOrigin; readonly run_id: string; readonly error: string; readonly message: string };
+
+/** lc-7: one `_BACKLOG*.md` plan doc: its checklist and the runs that worked on it. Text is untrusted. */
+export interface LoomwrightBacklogPlan {
+  readonly path: string;
+  readonly origin: LoomwrightRunOrigin;
+  readonly title: string;
+  readonly status: string | null;
+  /** Its status says it is an index document. */
+  readonly index: boolean;
+  /** Each checklist item's path and the plan's own check mark (the board's state is the authority). */
+  readonly items: readonly { readonly path: string; readonly checked: boolean; readonly run_check?: LoomwrightRunItemCheck | null }[];
+  readonly runs: readonly { readonly run_id: string; readonly status: string; readonly origin: LoomwrightRunOrigin }[];
+}
+
+/** lc-7: the meta branch the page read: none, the one read (and its commit), or why it can't be read. */
+export type LoomwrightMetaState = null | { readonly branch: string; readonly commit: string } | { readonly branch: string; readonly error: string };
 
 /** One page of a workspace's `/automate` runs, newest first. */
 export interface LoomwrightAutomateRunsResponse {
@@ -2741,6 +2761,10 @@ export interface LoomwrightAutomateRunsResponse {
   readonly offset: number;
   readonly limit: number;
   readonly runs: readonly LoomwrightAutomateRun[];
+  /** lc-7: the checkout's meta branch, when it names one. */
+  readonly meta: LoomwrightMetaState;
+  /** lc-7: every plan doc, newest first (the same on every page). */
+  readonly plans: readonly LoomwrightBacklogPlan[];
 }
 
 export interface LoomwrightActionRunResponse {
