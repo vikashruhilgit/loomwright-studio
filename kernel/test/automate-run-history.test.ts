@@ -260,6 +260,25 @@ describe("GET /loomwright/workspaces/:id/automate-runs", () => {
     expect(older.body).toMatchObject({ total: 2, offset: 1, runs: [{ run_id: "automate-2026-11-30-080000", status: "paused" }] });
   });
 
+  it("lc-8: searches every run before the page is cut, by id, title, item path, reason and PR number, all terms", async () => {
+    write("ws/.supervisor/automate/automate-2026-11-30-080000.md", PAUSED);
+    write("ws/.supervisor/automate/automate-2026-12-01-100000.md", PARALLEL_DONE);
+    const ids = async (q: string, limit = "50") => {
+      const answer = await call({ q, limit });
+      const body = answer.body as { total: number; runs: { run_id: string }[] };
+      return [body.total, body.runs.map((r) => r.run_id)];
+    };
+    expect(await ids("b-second")).toEqual([1, ["automate-2026-12-01-100000"]]);
+    expect(await ids("#31")).toEqual([1, ["automate-2026-11-30-080000"]]);
+    expect(await ids("SEPARATE session")).toEqual([1, ["automate-2026-11-30-080000"]]);
+    expect(await ids("automate-2026")).toEqual([2, ["automate-2026-12-01-100000", "automate-2026-11-30-080000"]]);
+    expect(await ids("paused set")).toEqual([0, []]);
+    // A page of one still counts every match, so the second match is a page away, not lost.
+    expect(await ids("automate-2026", "1")).toEqual([2, ["automate-2026-12-01-100000"]]);
+    expect(await ids("   ")).toEqual([2, ["automate-2026-12-01-100000", "automate-2026-11-30-080000"]]);
+    expect(await call({ q: "x".repeat(201) })).toMatchObject({ status: 400, body: { error: "invalid_input" } });
+  });
+
   it("refuses a bad page, an unknown workspace and a folder that reads missing, writing nothing", async () => {
     for (const query of [{ limit: "0" }, { offset: "0", limit: "0" }, { limit: String(RUN_HISTORY_MAX_LIMIT + 1) }, { offset: "-1" }, { offset: "1e3" }, { limit: "abc" }] as Record<string, string>[]) {
       expect(await call(query), JSON.stringify(query)).toMatchObject({ status: 400, body: { error: "invalid_input" } });

@@ -2694,6 +2694,8 @@ export type LoomwrightActionStartResponse =
 export interface LoomwrightAutomateRunsQuery {
   readonly offset?: string;
   readonly limit?: string;
+  /** lc-8: search every run (plain text, all terms, at most 200 characters); `total` then counts the matches. */
+  readonly q?: string;
 }
 
 /** How a run's Queue line reads: not checked off, checked off, or checked off with the owner's reason. */

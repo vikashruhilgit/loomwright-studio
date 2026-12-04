@@ -411,6 +411,25 @@ export function readBacklog(body: unknown): BacklogView {
   return { kind: "ok", groups, totals, itemCount, followUp: totalOf.get("follow_up") ?? null, unknown: totalOf.get("unknown") ?? null, staleRuns };
 }
 
+// ---- lc-8: search ----------------------------------------------------------------------------------------------------
+
+/** A search box's text as lower-cased terms; empty when there is nothing to search for. */
+export function searchTerms(query: string): readonly string[] {
+  return query.toLowerCase().split(/\s+/).filter((t) => t !== "");
+}
+
+/** Whether every term appears in at least one of `texts` (case-insensitive); no terms matches everything. */
+export function matchesSearch(terms: readonly string[], ...texts: readonly (string | null | undefined)[]): boolean {
+  if (terms.length === 0) return true;
+  const text = texts.filter((t): t is string => typeof t === "string").join(" ").toLowerCase();
+  return terms.every((t) => text.includes(t));
+}
+
+/** The line a filtered tab shows when nothing matches. */
+export function noMatchWords(query: string): string {
+  return `Nothing on this tab matches "${safe(query.trim())}".`;
+}
+
 // ---- lc-7: the Automate runs tab's Backlogs section ----------------------------------------------------------------
 
 /** Board states that need no more work: done, abandoned, or merged and waiting only for its stamp. */

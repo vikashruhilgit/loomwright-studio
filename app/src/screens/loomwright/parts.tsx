@@ -4,8 +4,17 @@
 import type { LoomwrightReportState, LoomwrightSignalHit, LoomwrightSignalSeverity } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { safe } from "../settings/model";
-import { type ReportView, linkArgs, reportView } from "./model";
+import { type ReportView, linkArgs, noMatchWords, reportView } from "./model";
 import { actionLink } from "./route";
+
+/** lc-8: the line a filtered list shows when nothing matches the search. */
+export function NoMatch({ query }: { readonly query: string }) {
+  return (
+    <p className="loomwright-note" data-testid="loomwright-search-none">
+      {noMatchWords(query)}
+    </p>
+  );
+}
 
 /** One plain line: why an area has nothing to show, or a state. */
 export function Note({ testId, children }: { readonly testId?: string; readonly children: string }) {

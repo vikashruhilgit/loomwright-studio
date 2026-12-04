@@ -16,7 +16,8 @@
 //   POST /loomwright/workspaces/:id/readiness             re-run the readiness check (served on the two reads above)
 //   GET  /loomwright/workspaces/:id/automate-runs         lc-6, read only: one page of its `/automate` runs, newest
 //                                                         first, with each run's items ({offset?, limit?} in the query);
-//                                                         lc-7: its meta branch's runs too, and every backlog plan doc
+//                                                         lc-7: its meta branch's runs too, and every backlog plan doc;
+//                                                         lc-8: `?q=` searches every run before the page is cut
 //
 // The engine (Design decision 2). The routes and the due work need the kernel's one session manager and its
 // Loomwright install settings, which a route request and the due-work context do not carry, and this part must stay
@@ -59,7 +60,7 @@ import type { CockpitToolBody } from "../loomwright/cockpit-tools.js";
 import { cachedReportBodies, parseReportScheduleInput, readJsonPointer, refreshReports, runDueReportRefreshes, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
 import type { ReportInstall, ReportRunner, ReportsDeps, ServedReportBody } from "../loomwright/reports.js";
 import type { RunStateRead } from "../automate/run-state.js";
-import { RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory } from "../automate/run-history.js";
+import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory } from "../automate/run-history.js";
 import { readMetaBranch } from "../loomwright/run-state-checkout.js";
 import type { Store } from "../store/store.js";
 import { emptyConsolePart } from "./types.js";
@@ -487,10 +488,13 @@ const automateRunsRoute = withEngine((_engine, req) => {
   if (offset === undefined || limit === undefined) {
     return refusal("invalid_input", `offset must be a whole number up to ${MAX_RUN_OFFSET} and limit one from 1 to ${RUN_HISTORY_MAX_LIMIT}`);
   }
+  // lc-8: a search over every run, matched as plain text (never run or interpolated).
+  const query = req.query.q ?? "";
+  if (query.length > MAX_RUN_QUERY) return refusal("invalid_input", `q must be at most ${MAX_RUN_QUERY} characters`);
   if (ws.state !== "ready") return refusal("workspace_unavailable", `${ws.path} reads ${ws.state}`);
   // lc-7: a checkout in Loomwright's branch mode keeps its run history on its meta branch, read through git (never
   // fetched, never checked out); `run-state.ts`, which says whether a run is live, never reads it.
-  const read = readAutomateHistory(ws.path, offset, limit, readMetaBranch(ws.path));
+  const read = readAutomateHistory(ws.path, offset, limit, readMetaBranch(ws.path), query);
   if (!read.ok) return refusal("run_state_unreadable", `Loomwright's run files in ${ws.path} can't be read (${read.reason})`);
   return { status: 200, body: { workspace_id: ws.id, ...read.page, meta: read.meta, plans: read.plans } };
 });

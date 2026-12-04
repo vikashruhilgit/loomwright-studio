@@ -3,17 +3,23 @@
 // action's last run, newest first). Run ids, outcomes and agent names are untrusted text, shown as text.
 import { safe } from "../settings/model";
 import { RUN_STATUS_WORDS } from "./ActionCard";
-import { Note } from "./parts";
-import { runningView, timeText } from "./model";
+import { NoMatch, Note } from "./parts";
+import { matchesSearch, runningView, searchTerms, timeText } from "./model";
 import type { TabProps } from "./ProjectTabs";
 
-export function RunsTab({ data }: TabProps) {
-  const view = runningView(data.running);
+export function RunsTab({ data, query = "" }: TabProps) {
+  const terms = searchTerms(query);
+  const all = runningView(data.running);
+  // lc-8: a search keeps the live runs, lanes, sessions and recent cockpit runs that match it.
+  const view = { ...all, runs: all.runs.filter((id) => matchesSearch(terms, id)), lanes: all.lanes.filter((id) => matchesSearch(terms, id)), sessions: all.sessions.filter((s) => matchesSearch(terms, s)) };
   const recent = data.actions
     .flatMap((a) => (a.last_run === null ? [] : [a.last_run]))
+    .filter((run) => matchesSearch(terms, run.action, run.status, RUN_STATUS_WORDS[run.status], run.outcome))
     .sort((a, b) => (a.started_at < b.started_at ? 1 : a.started_at > b.started_at ? -1 : b.id - a.id));
+  const nothing = terms.length > 0 && view.runs.length + view.lanes.length + view.sessions.length + recent.length === 0;
   return (
     <div className="loomwright-area" data-testid="loomwright-runs">
+      {nothing ? <NoMatch query={query} /> : null}
       <section className="loomwright-group" aria-label="Live">
         <h3 className="loomwright-label">Live now</h3>
         {view.problem !== null ? (
@@ -37,7 +43,7 @@ export function RunsTab({ data }: TabProps) {
       </section>
       <section className="loomwright-group" aria-label="Recent">
         <h3 className="loomwright-label">Recent cockpit runs</h3>
-        {recent.length === 0 ? (
+        {recent.length === 0 && terms.length > 0 ? null : recent.length === 0 ? (
           <Note testId="loomwright-runs-none">No cockpit action has run in this workspace yet.</Note>
         ) : (
           <ul className="loomwright-items">

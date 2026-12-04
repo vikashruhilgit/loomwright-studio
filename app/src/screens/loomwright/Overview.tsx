@@ -7,14 +7,16 @@
 //
 // Refresh (per row) and Refresh all send `POST /loomwright/workspaces/:id/refresh`; the screen reads the overview again
 // while a report runs. Every kernel and report string renders as a React text child.
+import { useState } from "react";
 import type { LoomwrightOverviewResponse, LoomwrightWorkspaceOverview } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
+import { TextField } from "../../components/Input/Input";
 import { type Read, failureDetail } from "../schedules/model";
 import { safe } from "../settings/model";
 import { anyRunning } from "./cockpit-api";
-import { agoText, attentionCounts, lastRefresh, loomwrightProblem, pluginVersion, readinessText, runningText, runningView, sortOverview, timeText } from "./model";
-import { Note, ReportLine, SignalList } from "./parts";
+import { agoText, attentionCounts, lastRefresh, loomwrightProblem, matchesSearch, pluginVersion, readinessText, runningText, runningView, searchTerms, sortOverview, timeText } from "./model";
+import { NoMatch, Note, ReportLine, SignalList } from "./parts";
 import { workspaceLink } from "./route";
 
 /** A workspace's name: its repo, else the last folder of its path. */
@@ -126,6 +128,9 @@ export interface OverviewProps {
 export function Overview({ read, refreshing, offline, onRefresh, onRefreshAll, notice }: OverviewProps) {
   const body = read.lastOk;
   const latest = read.latest;
+  // lc-8: a search keeps the saved workspaces whose repo or path matches it.
+  const [query, setQuery] = useState("");
+  const terms = searchTerms(query);
   let content;
   if (body === undefined) {
     if (isUnavailable(read)) content = <Note testId="loomwright-overview-state">This kernel runs no Loomwright cockpit, so there is nothing to show.</Note>;
@@ -134,10 +139,12 @@ export function Overview({ read, refreshing, offline, onRefresh, onRefreshAll, n
     else if (latest.kind !== "ok") content = <Note testId="loomwright-overview-state">{`Couldn't read the overview: ${failureDetail("GET /loomwright/overview", latest)}.`}</Note>;
   } else if (body.workspaces.length === 0) {
     content = <Note testId="loomwright-overview-state">No saved workspaces yet. Save one in Settings → Workspaces.</Note>;
+  } else if (!body.workspaces.some((row) => matchesSearch(terms, row.repo, row.path))) {
+    content = <NoMatch query={query} />;
   } else {
     content = (
       <ol className="loomwright-rows" aria-label="Workspaces">
-        {sortOverview(body.workspaces).map((row) => (
+        {sortOverview(body.workspaces.filter((row) => matchesSearch(terms, row.repo, row.path))).map((row) => (
           <li key={row.workspace_id} className="loomwright-row" data-testid="loomwright-row" data-id={row.workspace_id}>
             <WorkspaceSummary row={row} refreshing={refreshing.has(row.workspace_id)} offline={offline} onRefresh={() => onRefresh(row.workspace_id)} linked />
           </li>
@@ -155,6 +162,22 @@ export function Overview({ read, refreshing, offline, onRefresh, onRefreshAll, n
           Refresh all
         </Button>
       </div>
+      {body === undefined || body.workspaces.length < 2 ? null : (
+        <div className="loomwright-search" data-testid="loomwright-search">
+          <TextField
+            variant="search"
+            label="Search workspaces"
+            placeholder="Search workspaces"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setQuery("");
+            }}
+            maxLength={200}
+            data-testid="loomwright-search-input"
+          />
+        </div>
+      )}
       {stale ? <Note testId="loomwright-overview-stale">The kernel did not answer the last read; what is shown is the one before it.</Note> : null}
       {notice === undefined ? null : (
         <p className="loomwright-problem" role="alert" data-testid="loomwright-notice">

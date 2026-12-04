@@ -15,13 +15,16 @@ import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
 import { readAutomateRuns, replyProblem, usePolledRead } from "./cockpit-api";
-import { boardStates, planView, stateWords, timeText } from "./model";
+import { boardStates, matchesSearch, planView, searchTerms, stateWords, timeText } from "./model";
 import type { PlanView } from "./model";
 import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 
 /** Runs per page. */
 export const AUTOMATE_RUNS_PAGE = 50;
+
+/** lc-8: how long typing must pause before the kernel is asked to search again (ms). */
+export const SEARCH_DEBOUNCE_MS = 250;
 
 const STATUS_TONE: Readonly<Record<string, BadgeTone>> = { running: "accent", paused: "attention", done: "ok" };
 const STATUS_WORDS: Readonly<Record<string, string>> = { running: "Running", paused: "Paused", done: "Done" };
@@ -165,10 +168,13 @@ function PlanRow({ workspace, plan, view, open, toggle }: { readonly workspace: 
   );
 }
 
-function BacklogsSection({ workspace, plans, board }: { readonly workspace: number; readonly plans: readonly LoomwrightBacklogPlan[]; readonly board: unknown }) {
+function BacklogsSection({ workspace, plans: allPlans, board, query }: { readonly workspace: number; readonly plans: readonly LoomwrightBacklogPlan[]; readonly board: unknown; readonly query: string }) {
   const [all, setAll] = useState(false);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const states = boardStates(board);
+  // lc-8: a search keeps the plans whose path, title or item paths match it.
+  const terms = searchTerms(query);
+  const plans = allPlans.filter((p) => matchesSearch(terms, p.path, p.title, ...p.items.map((i) => i.path)));
   const views = plans.map((plan) => ({ plan, view: planView(plan, states) }));
   const open = views.filter((v) => v.view.pending > 0);
   const shown = all ? views : open;
@@ -181,7 +187,7 @@ function BacklogsSection({ workspace, plans, board }: { readonly workspace: numb
   return (
     <section className="loomwright-group" aria-label="Backlogs" data-testid="loomwright-backlogs">
       <h3 className="loomwright-label" data-testid="loomwright-backlogs-state">
-        {plans.length === 0 ? "Backlogs: no plan doc in this workspace." : `Backlogs: ${open.length} of ${plans.length} with work still to do${views.some((v) => v.view.neverRun) ? `${PLAN_SUMMARY_SEP}${views.filter((v) => v.view.neverRun).length} never run` : ""}`}
+        {plans.length === 0 ? (terms.length > 0 ? "Backlogs: none match." : "Backlogs: no plan doc in this workspace.") : `Backlogs: ${open.length} of ${plans.length}${terms.length > 0 ? " matching" : ""} with work still to do${views.some((v) => v.view.neverRun) ? `${PLAN_SUMMARY_SEP}${views.filter((v) => v.view.neverRun).length} never run` : ""}`}
       </h3>
       {states === null && plans.length > 0 ? <Note testId="loomwright-backlogs-no-board">{"The backlog report hasn't been read, so items show each plan's own check marks."}</Note> : null}
       {shown.length === 0 ? null : (
@@ -207,16 +213,27 @@ function metaWords(meta: LoomwrightMetaState): string | null {
   return `Includes runs read from ${safe(meta.branch)} at ${safe(meta.commit.slice(0, 8))} (as last fetched).`;
 }
 
-export function AutomateRunsTab({ api, workspace, data, args, pollMs }: TabProps) {
+export function AutomateRunsTab({ api, workspace, data, args, pollMs, query = "" }: TabProps) {
   const [offset, setOffset] = useState(0);
+  // lc-8: the kernel searches every run, so the query goes to it, after typing pauses; a new search starts at page one.
+  const [searched, setSearched] = useState(query.trim());
+  useEffect(() => {
+    const next = query.trim();
+    if (next === searched) return undefined;
+    const timer = setTimeout(() => {
+      setSearched(next);
+      setOffset(0);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [query, searched]);
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set(args.run === undefined ? [] : [args.run]));
   // A plan's run link changes `?run=` while the tab stays mounted: open that run too.
   useEffect(() => {
     if (args.run !== undefined) setOpened((prev) => (prev.has(args.run as string) ? prev : new Set([...prev, args.run as string])));
   }, [args.run]);
   const { read } = usePolledRead(
-    `${workspace}:${offset}`,
-    () => readAutomateRuns(api, workspace, offset, AUTOMATE_RUNS_PAGE),
+    `${workspace}:${offset}:${searched}`,
+    () => readAutomateRuns(api, workspace, offset, AUTOMATE_RUNS_PAGE, searched),
     // Only this checkout's own running run changes under us; a meta copy reading `running` never does.
     (body) => body.runs.some((r) => r.kind === "run" && r.status === "running" && r.origin === "checkout"),
     pollMs,
@@ -237,10 +254,14 @@ export function AutomateRunsTab({ api, workspace, data, args, pollMs }: TabProps
   return (
     <div className="loomwright-area" data-testid="loomwright-automate-runs">
       <p className="loomwright-label" data-testid="loomwright-automate-runs-state">
-        {page.total === 0 ? "No /automate run has run in this workspace yet." : `${page.total} ${page.total === 1 ? "run" : "runs"} · showing ${page.offset + 1} to ${last}, newest first`}
+        {page.total === 0
+          ? searched === ""
+            ? "No /automate run has run in this workspace yet."
+            : `No run matches "${safe(searched)}".`
+          : `${page.total} ${page.total === 1 ? "run" : "runs"}${searched === "" ? "" : " match"} · showing ${page.offset + 1} to ${last}, newest first`}
       </p>
       {metaWords(page.meta) === null ? null : <Note testId="loomwright-automate-meta">{metaWords(page.meta) as string}</Note>}
-      <BacklogsSection workspace={workspace} plans={page.plans} board={data.bodies.backlog} />
+      <BacklogsSection workspace={workspace} plans={page.plans} board={data.bodies.backlog} query={query} />
       <h3 className="loomwright-label">Runs</h3>
       {latest !== undefined && latest.kind !== "ok" ? <Note testId="loomwright-automate-runs-stale">{`The last read failed (${replyProblem("GET /loomwright/workspaces/:id/automate-runs", latest)}); this is the earlier good one.`}</Note> : null}
       <ul className="loomwright-items" aria-label="Automate runs">

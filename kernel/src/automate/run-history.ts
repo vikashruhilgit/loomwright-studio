@@ -655,13 +655,36 @@ export type AutomateHistoryRead =
   | { readonly ok: true; readonly page: RunHistoryPage; readonly meta: MetaRunState; readonly plans: readonly BacklogPlan[] }
   | { readonly ok: false; readonly reason: string };
 
-/** Collects `checkout`'s runs once (and its meta branch's), then answers one page of them and every plan doc. */
-export function readAutomateHistory(checkout: string, offset = 0, limit = RUN_HISTORY_DEFAULT_LIMIT, meta?: MetaRunRead): AutomateHistoryRead {
+/** The longest search a read takes (lc-8). */
+export const MAX_RUN_QUERY = 200;
+
+/** A row's searchable text (lc-8): what the tab shows of it, lower-cased. */
+function runText(row: RunHistoryRow): string {
+  if (row.kind === "problem") return `${row.run_id} ${row.error} ${row.message}`.toLowerCase();
+  const parts: string[] = [row.run_id, row.title, row.status, row.pause_reason ?? "", row.source?.value ?? "", row.origin];
+  for (const i of row.items) parts.push(i.path, i.check, i.reason ?? "", i.branch ?? "", i.current_status ?? "", ...i.prs.map((pr) => `#${pr.number}`));
+  return parts.join(" ").toLowerCase();
+}
+
+/** Whether `row` holds every space-separated term of `query` (case-insensitive); an empty query holds for every row. */
+export function runMatches(row: RunHistoryRow, query: string): boolean {
+  const terms = query.toLowerCase().split(/\s+/).filter((t) => t !== "");
+  if (terms.length === 0) return true;
+  const text = runText(row);
+  return terms.every((t) => text.includes(t));
+}
+
+/**
+ * Collects `checkout`'s runs once (and its meta branch's), then answers one page of those matching `query` (lc-8: every
+ * run is searched, not only the page) and every plan doc. `total` counts the matching runs.
+ */
+export function readAutomateHistory(checkout: string, offset = 0, limit = RUN_HISTORY_DEFAULT_LIMIT, meta?: MetaRunRead, query = ""): AutomateHistoryRead {
   const all = collectRuns(checkout, meta);
   if (!all.ok) return all;
+  const rows = query.trim() === "" ? all.rows : all.rows.filter((r) => runMatches(r, query));
   return {
     ok: true,
-    page: { total: all.rows.length, offset, limit, runs: withBriefs(checkout, all.rows.slice(offset, offset + limit), meta) },
+    page: { total: rows.length, offset, limit, runs: withBriefs(checkout, rows.slice(offset, offset + limit), meta) },
     meta: all.meta,
     plans: readBacklogPlans(checkout, all.rows, meta),
   };

@@ -7,8 +7,8 @@ import type { LoomwrightCatalogueEntry, StudioBridge } from "../../api/contract"
 import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
 import { RunOutcome, useActionStart } from "./ActionCard";
-import { Note } from "./parts";
-import { type JanitorRow, changeText, janitorRowRun, readJanitor, reportAbsence, reportNamed } from "./model";
+import { NoMatch, Note } from "./parts";
+import { type JanitorRow, changeText, janitorRowRun, matchesSearch, readJanitor, reportAbsence, reportNamed, searchTerms } from "./model";
 import type { TabProps } from "./ProjectTabs";
 
 interface RowRunProps {
@@ -35,7 +35,7 @@ function RowRun({ api, workspace, entry, row, pollMs, onEnded }: RowRunProps) {
   );
 }
 
-export function CleanupTab({ api, workspace, data, pollMs, reload }: TabProps) {
+export function CleanupTab({ api, workspace, data, pollMs, reload, query = "" }: TabProps) {
   const report = reportNamed(data.reports, "janitor");
   const body = data.bodies.janitor;
   const absence = reportAbsence(report, body, "janitor");
@@ -43,11 +43,18 @@ export function CleanupTab({ api, workspace, data, pollMs, reload }: TabProps) {
   const view = readJanitor(body);
   if (view.kind !== "ok") return <Note testId="loomwright-cleanup-absent">This janitor report's shape is not understood, so nothing is shown from it.</Note>;
   const actor = data.actions.find((a) => a.kind === "action" && a.report === "janitor");
+  // lc-8: a search keeps the janitor rows that match it, and the groups that still hold one.
+  const terms = searchTerms(query);
+  const groups =
+    terms.length === 0
+      ? view.groups
+      : view.groups.map((g) => ({ ...g, rows: g.rows.filter((r) => matchesSearch(terms, r.id, r.what, r.action, r.state, r.reason, g.title)) })).filter((g) => g.rows.length > 0);
   return (
     <div className="loomwright-area" data-testid="loomwright-cleanup">
       <p className="loomwright-label">{view.actionable === null ? "Janitor's rows" : `${view.actionable} ${view.actionable === 1 ? "row" : "rows"} janitor can clear`}</p>
       {actor === undefined ? <Note testId="loomwright-cleanup-no-action">This Loomwright declares no action that acts on janitor rows, so no row can be run from here.</Note> : null}
-      {view.groups.map((group, gi) => (
+      {terms.length > 0 && groups.length === 0 ? <NoMatch query={query} /> : null}
+      {groups.map((group, gi) => (
         <section key={`${group.group}-${gi}`} className="loomwright-group" aria-label={group.title} data-testid="loomwright-janitor-group" data-group={group.group}>
           <h3 className="loomwright-label">{`${group.title} (${group.rows.length})`}</h3>
           {group.notes.map((n, ni) => (
