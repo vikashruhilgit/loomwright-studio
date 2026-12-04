@@ -76,4 +76,11 @@ kernel/test/loomwright-version-note.test.ts
 kernel/test/loomwright-cockpit-updates.test.ts
 docs/evidence/lc-4-wright-and-updates.md
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/357
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-04T04:18:01Z
+- **Brief:** .supervisor/jobs/done/2026-12-03-lc-4-wright-loomwright-and-updates.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/357
