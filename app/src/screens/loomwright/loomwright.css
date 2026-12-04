@@ -1,5 +1,6 @@
-/* The Loomwright screen's skeleton (lc-1). Colour comes only from tokens.css custom properties (contrast.test.ts
-   fails on a literal colour). Focus keeps the shell's ring (`:focus-visible` in app.css): nothing here removes it. */
+/* The Loomwright screen (lc-1 skeleton, built by lc-3). Colour comes only from tokens.css custom properties, so it
+   follows the light and dark themes (no literal colour anywhere here). Focus keeps the shell's ring (`:focus-visible`
+   in app.css): nothing here removes it. Built from existing tokens and components only; no cockpit mockup exists. */
 
 .loomwright {
   display: flex;
@@ -55,7 +56,248 @@
 .loomwright-panel {
   min-width: 0;
 }
-.loomwright-not-built {
+.loomwright-note {
   margin: 0;
   color: var(--ink-secondary);
+}
+.loomwright-quiet {
+  color: var(--ink-secondary);
+}
+.loomwright-problem {
+  margin: 0;
+  color: var(--danger);
+}
+.loomwright-mono {
+  font-family: var(--type-mono-family);
+  font-size: var(--type-mono-size);
+  line-height: var(--type-mono-line);
+  overflow-wrap: anywhere;
+}
+.loomwright-link {
+  color: var(--accent);
+}
+.loomwright-label {
+  margin: 0;
+  font-family: var(--type-label-family);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  font-weight: var(--type-label-weight);
+  letter-spacing: var(--type-label-tracking);
+  color: var(--ink-secondary);
+}
+.loomwright-crumbs,
+.loomwright-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.loomwright-bar > :last-child {
+  margin-left: auto;
+}
+.loomwright-overview,
+.loomwright-area {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.loomwright-rows,
+.loomwright-items,
+.loomwright-reports,
+.loomwright-signals,
+.loomwright-totals {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.loomwright-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.loomwright-row,
+.loomwright-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.loomwright-card[data-selected="true"] {
+  border-color: var(--accent);
+}
+.loomwright-row-head,
+.loomwright-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.loomwright-row-head > :last-child {
+  margin-left: auto;
+}
+.loomwright-row-name,
+.loomwright-card-name {
+  margin: 0;
+  font-family: var(--type-title-2-family);
+  font-size: var(--type-title-2-size);
+  line-height: var(--type-title-2-line);
+  font-weight: var(--type-title-2-weight);
+  overflow-wrap: anywhere;
+}
+.loomwright-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+.loomwright-facts dt {
+  font-family: var(--type-caption-family);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  color: var(--ink-secondary);
+}
+.loomwright-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.loomwright-reports,
+.loomwright-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  font-family: var(--type-caption-family);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  color: var(--ink-secondary);
+}
+.loomwright-report[data-tone="danger"] {
+  color: var(--danger);
+}
+.loomwright-signals {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.loomwright-signal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.loomwright-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.loomwright-group-toggle {
+  align-self: flex-start;
+  min-height: var(--row-height);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.loomwright-group-toggle[aria-expanded="true"] {
+  background: var(--surface-sunken);
+}
+.loomwright-items {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--hairline);
+}
+.loomwright-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--hairline);
+  min-width: 0;
+}
+.loomwright-item-evidence {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+.loomwright-row-run {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  flex-basis: 100%;
+}
+.loomwright-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--space-3);
+}
+.loomwright-card-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.loomwright-modes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.loomwright-modes .loomwright-label {
+  padding: 0;
+}
+.loomwright-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.loomwright-modes:disabled .loomwright-mode {
+  color: var(--ink-disabled);
+}
+.loomwright-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.loomwright-outcome,
+.loomwright-step {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.loomwright-outcome[data-kind="manual"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+}
+.loomwright-body {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--ink);
+  font-family: var(--type-mono-small-family);
+  font-size: var(--type-mono-small-size);
+  line-height: var(--type-mono-small-line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Settings → Workspaces places this cell beside a row's path (`WorkspaceReadiness.tsx`). */
+.loomwright-readiness-link {
+  color: var(--accent);
+  white-space: nowrap;
 }

@@ -1,0 +1,104 @@
+// The Loomwright screen's calls to the kernel (lc-3): typed calls over `StudioBridge.request` to lc-2's cockpit
+// routes, and one hook that reads a route and reads it again while something on it is running (a report, a
+// readiness run). Screen-local, as `settings/WorkspacesSection.tsx` keeps its own reads; the shared store holds no
+// cockpit resource (the kernel emits no cockpit feed event to refetch on).
+//
+// Writes are only the owner's routes: `POST …/refresh`, `PUT …/modes {action, mode}`, `POST …/actions/:action/start`.
+// Nothing here decides policy: a mode, a start's outcome and single drain are the kernel's answers, shown as given.
+import { useCallback, useEffect, useRef, useState } from "react";
+import type {
+  ApiRequest,
+  LoomwrightActionMode,
+  LoomwrightActionRunResponse,
+  LoomwrightActionStartBody,
+  LoomwrightActionStartResponse,
+  LoomwrightModesResponse,
+  LoomwrightOverviewResponse,
+  LoomwrightRefreshResponse,
+  LoomwrightReportState,
+  LoomwrightWorkspaceResponse,
+  StudioBridge,
+} from "../../api/contract";
+import { type Read, type Reply, NOT_READ, failureDetail, nextRead, replyOf } from "../schedules/model";
+
+/** How often a read is repeated while something on it runs (ms). */
+export const POLL_MS = 2000;
+
+/** One call; a thrown IPC call is a `failed` reply, never a throw. */
+export async function send<R>(api: StudioBridge, request: ApiRequest): Promise<Reply<R>> {
+  try {
+    return replyOf(await api.request<R>(request));
+  } catch {
+    return replyOf<R>(undefined);
+  }
+}
+
+export const readOverview = (api: StudioBridge): Promise<Reply<LoomwrightOverviewResponse>> => send(api, { method: "GET", path: "/loomwright/overview" });
+
+export const readWorkspace = (api: StudioBridge, id: number): Promise<Reply<LoomwrightWorkspaceResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id", params: { id } });
+
+export const refreshWorkspace = (api: StudioBridge, id: number): Promise<Reply<LoomwrightRefreshResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/workspaces/:id/refresh", params: { id }, body: {} });
+
+/** The only write a mode control makes. */
+export const setMode = (api: StudioBridge, id: number, action: string, mode: LoomwrightActionMode): Promise<Reply<LoomwrightModesResponse>> =>
+  send(api, { method: "PUT", path: "/loomwright/workspaces/:id/modes", params: { id }, body: { action, mode } });
+
+export const startAction = (api: StudioBridge, id: number, action: string, body: LoomwrightActionStartBody): Promise<Reply<LoomwrightActionStartResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/workspaces/:id/actions/:action/start", params: { id, action }, body });
+
+export const readActionRun = (api: StudioBridge, run: number): Promise<Reply<LoomwrightActionRunResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/action-runs/:id", params: { id: run } });
+
+/** A failed reply in words for a one-line notice. */
+export function replyProblem(request: string, reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>): string {
+  return reply.kind === "unreachable" ? "the kernel could not be reached" : failureDetail(request, reply);
+}
+
+/** Whether a row or a workspace read has something running that a later read will change. */
+export function anyRunning(body: { readonly reports: readonly Pick<LoomwrightReportState, "running">[]; readonly readiness: { readonly running: boolean } }): boolean {
+  return body.reports.some((r) => r.running) || body.readiness.running;
+}
+
+export interface PolledRead<R> {
+  /** The newest answer and the newest good one (kept while a later one fails). */
+  readonly read: Read<R>;
+  /** Read again now. */
+  readonly reload: () => void;
+}
+
+/**
+ * Reads with `load` on mount and whenever `key` changes, and again every `pollMs` while `busy(body)` holds. A read
+ * that lands after `key` changed (or after unmount) is dropped. `load` and `busy` are read when called, never captured.
+ * An empty `key` reads nothing (the route is not on show).
+ */
+export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, busy: (body: R) => boolean, pollMs: number): PolledRead<R> {
+  const [read, setRead] = useState<Read<R>>(NOT_READ);
+  const [tick, setTick] = useState(0);
+  const latest = useRef({ load, busy });
+  latest.current = { load, busy };
+  const reload = useCallback(() => setTick((t) => t + 1), []);
+
+  useEffect(() => {
+    setRead(NOT_READ);
+  }, [key]);
+
+  useEffect(() => {
+    if (key === "") return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void (async () => {
+      const reply = await latest.current.load();
+      if (!live) return;
+      setRead((prev) => nextRead(prev, reply));
+      if (reply.kind === "ok" && latest.current.busy(reply.body)) timer = setTimeout(() => setTick((t) => t + 1), pollMs);
+    })();
+    return () => {
+      live = false;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [key, tick, pollMs]);
+
+  return { read, reload };
+}
