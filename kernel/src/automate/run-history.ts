@@ -758,17 +758,17 @@ export function readBacklogPlans(checkout: string, rows: readonly RunHistoryRow[
   plans.push(...folderPlans(checkout, meta));
   const runs = rows.filter((r): r is RunHistoryRun => r.kind === "run");
   const base = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
-  const shown = plans.slice(0, MAX_PLANS * 2);
-  const statuses = itemStatuses(checkout, [...new Set(shown.flatMap((p) => p.items.map((i) => i.path)))], meta);
-  return plans
+  // Sort and cut first, then read item statuses for exactly the plans answered (never a pre-sort slice).
+  const answered = plans
     .sort((a, b) => {
       const ka = timeKey(base(a.path));
       const kb = timeKey(base(b.path));
       if (ka !== kb) return ka < kb ? 1 : -1;
       return a.path < b.path ? 1 : a.path > b.path ? -1 : 0;
     })
-    .slice(0, MAX_PLANS)
-    .map((plan) => {
+    .slice(0, MAX_PLANS);
+  const statuses = itemStatuses(checkout, [...new Set(answered.flatMap((p) => p.items.map((i) => i.path)))], meta);
+  return answered.map((plan) => {
       const items = new Set(plan.items.map((i) => i.path));
       // `runs` is newest first, so the first run that queued an item has its latest check-off.
       const runCheck = (path: string): RunItemCheck | null => {
