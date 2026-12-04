@@ -1,0 +1,188 @@
+// The Loomwright screen's pure logic (lc-3, `model.ts`): the overview's sort and counts, a failed report's reason
+// (never a count), effect words, the change text, ages, what is running, and the defensive reads of the backlog and
+// janitor bodies (shapes taken from a real 18.3.0 run of each report, trimmed).
+import { describe, expect, it } from "vitest";
+import {
+  EFFECT_WORDS,
+  ageText,
+  agoText,
+  attentionCounts,
+  bodyText,
+  changeText,
+  effectWords,
+  effectiveMode,
+  janitorRowRun,
+  linkArgs,
+  readBacklog,
+  readJanitor,
+  readinessText,
+  reportAbsence,
+  reportCount,
+  reportView,
+  routeArgs,
+  runningText,
+  runningView,
+  sortOverview,
+  staleWords,
+  unavailableWords,
+} from "./model";
+import { BACKLOG_BODY, JANITOR_BODY, entry, report, row, signal } from "./test-fixtures";
+
+describe("the overview's sort and counts", () => {
+  it("puts a blocked row before an attention row, and both before the rest, keeping the kernel's order inside a band", () => {
+    const quiet = row(1);
+    const attention = row(2, { signals: [signal("s", { severity: "attention" })] });
+    const blocked = row(3, { signals: [signal("s", { severity: "info" }), signal("t", { severity: "blocked" })] });
+    const attention2 = row(4, { signals: [signal("s", { severity: "attention" })] });
+    expect(sortOverview([quiet, attention, blocked, attention2]).map((r) => r.workspace_id)).toEqual([3, 2, 4, 1]);
+  });
+
+  it("counts signal hits by severity", () => {
+    expect(attentionCounts([signal("a", { severity: "blocked" }), signal("b", { severity: "info" }), signal("c", { severity: "info" })])).toEqual({ blocked: 1, attention: 0, info: 2 });
+  });
+
+  it("reads readiness as 'N of M ready', and null with no result", () => {
+    expect(readinessText(row(1).readiness)).toBe("5 of 8 ready");
+    expect(readinessText({ running: true, result: null })).toBeNull();
+  });
+});
+
+describe("a report's line", () => {
+  it("a failed, timed-out or unreadable report has no count and shows its reason", () => {
+    for (const status of ["failed", "timeout", "unreadable"] as const) {
+      const r = report("backlog", { status, reason: "exit 1: no requirements", has_result: false });
+      expect(reportCount(r, [])).toBeNull();
+      const view = reportView(r, []);
+      expect(view.kind).toBe("failed");
+      expect(view.text).toContain("exit 1: no requirements");
+      expect(view.text).not.toMatch(/\b0\b/);
+    }
+  });
+
+  it("an ok report counts the hits on it, and a stale one gives its age as the failed refresh's, never the body's", () => {
+    const r = report("janitor", { stale: true, age_seconds: 7200 });
+    expect(reportView(r, [signal("a"), signal("b", { report: "backlog" })]).text).toBe("janitor: 1 signal (stale: the last refresh failed 2 h ago)");
+    expect(reportView(report("janitor", { age_seconds: 7200 }), [signal("a")]).text).toBe("janitor: 1 signal, 2 h ago");
+  });
+
+  it("a failed report that keeps an earlier good result says so with the failed refresh's age", () => {
+    const r = report("backlog", { status: "failed", reason: "exit 1", stale: true, has_result: true, age_seconds: 600 });
+    expect(reportView(r, []).text).toBe("backlog failed: exit 1 (stale: the last refresh failed 10 min ago; an earlier good result is kept)");
+    expect(staleWords({ age_seconds: null })).toBe("the last refresh failed");
+  });
+
+  it("an age under a minute reads 'just now', never 'just now ago'", () => {
+    expect(staleWords({ age_seconds: 0 })).toBe("the last refresh failed just now");
+    expect(staleWords({ age_seconds: 59 })).toBe("the last refresh failed just now");
+    expect(reportView(report("janitor", { age_seconds: 30 }), [signal("a")]).text).toBe("janitor: 1 signal, just now");
+    expect(reportView(report("janitor", { stale: true, age_seconds: 5 }), [signal("a")]).text).toBe("janitor: 1 signal (stale: the last refresh failed just now)");
+  });
+
+  it("a report the install does not declare, or with no result, says so in one line", () => {
+    expect(reportAbsence(undefined, undefined, "backlog")).toBe("This Loomwright does not declare a backlog report.");
+    expect(reportAbsence(report("backlog", { declared: false }), {}, "backlog")).toBe("This Loomwright does not declare a backlog report.");
+    expect(reportAbsence(report("backlog", { has_result: false, status: null }), undefined, "backlog")).toBe("The backlog report has no result yet. Refresh runs it.");
+    expect(reportAbsence(report("backlog"), {}, "backlog")).toBeNull();
+  });
+});
+
+describe("effects, modes and the change text", () => {
+  it("has exactly three effect words, and an undeclared effect reads as outward", () => {
+    expect(Object.values(EFFECT_WORDS)).toEqual(["Reads only", "Changes this checkout", "Pushes or opens PRs"]);
+    expect(effectWords(null)).toBe("Pushes or opens PRs");
+    expect(effectWords("local-write")).toBe("Changes this checkout");
+  });
+
+  it("runs a forced action as Manual whatever its stored mode", () => {
+    expect(effectiveMode({ mode: "auto", forced_manual: "manual_only" })).toBe("manual");
+    expect(effectiveMode({ mode: "ask", forced_manual: null })).toBe("ask");
+  });
+
+  it("builds the change text from the kernel's sentence, the args, and a janitor row's what and action", () => {
+    const e = entry("backlog", { changes: "It only reads repo; it changes nothing." });
+    expect(changeText(e, [])).toBe("It only reads repo; it changes nothing.");
+    expect(changeText(e, ["--state", "follow_up"])).toBe("It only reads repo; it changes nothing. With args: --state follow_up.");
+    expect(changeText(e, [], { id: "reg-1", what: "pid 10", action: "reap" })).toBe("It only reads repo; it changes nothing. On row reg-1: pid 10 (reap).");
+  });
+
+  it("names the live run when single drain refuses", () => {
+    expect(unavailableWords(entry("automate", { unavailable: { error: "run_live", message: "run automate-1 is live" } }))).toBe("Unavailable while a Loomwright run is live: run automate-1 is live");
+    expect(unavailableWords(entry("automate"))).toBeNull();
+  });
+
+  it("carries a word list as one args field and reads it back", () => {
+    expect(linkArgs(["--state", "follow_up"])).toEqual({ args: "--state follow_up" });
+    expect(linkArgs([])).toEqual({});
+    expect(routeArgs({ args: "--state  follow_up", ids: "r1" })).toEqual({ words: ["--state", "follow_up"], input: { ids: "r1" } });
+  });
+});
+
+describe("ages and what is running", () => {
+  it("writes ages short", () => {
+    expect([ageText(5), ageText(300), ageText(7200), ageText(200_000)]).toEqual(["just now", "5 min", "2 h", "2 d"]);
+  });
+
+  it("writes how long ago without doubling 'ago' on 'just now'", () => {
+    expect([agoText(0), agoText(59), agoText(60), agoText(7200)]).toEqual(["just now", "just now", "1 min ago", "2 h ago"]);
+  });
+
+  it("tells runs from lanes by the -L<n> suffix, and lists the kernel sessions", () => {
+    const view = runningView({ loomwright: { state: "live", run_ids: ["automate-1", "automate-1-L2"] }, sessions: [{ id: 7, agent: "wright", status: "running" }] });
+    expect(view.runs).toEqual(["automate-1"]);
+    expect(view.lanes).toEqual(["automate-1-L2"]);
+    expect(runningText(view)).toBe("run automate-1; lane automate-1-L2; session 7 (wright, running)");
+    expect(runningText(runningView({ loomwright: { state: "idle", run_ids: [] }, sessions: [] }))).toBe("Nothing running");
+    expect(runningText(runningView({ loomwright: { error: "run_state_unreadable", message: "bad file" }, sessions: [] }))).toBe("Run state can't be read: bad file");
+  });
+});
+
+describe("report bodies", () => {
+  it("groups the backlog by state in a fixed order, with totals, follow-up and unknown counts and the stale runs", () => {
+    const view = readBacklog(BACKLOG_BODY);
+    if (view.kind !== "ok") throw new Error("not read");
+    expect(view.groups.map((g) => [g.state, g.total, g.items.length])).toEqual([
+      ["open", 2, 2],
+      ["follow_up", 1, 1],
+      ["done", 2, 2],
+      ["abandoned", 1, 1],
+    ]);
+    expect(view.itemCount).toBe(6);
+    expect(view.followUp).toBe(1);
+    expect(view.unknown).toBe(0);
+    expect(view.staleRuns).toEqual([{ runFile: ".supervisor/automate/automate-1-L2.md", item: "a/three", reason: "its item reads done" }]);
+    expect(view.groups.find((g) => g.state === "done")?.items[0]?.pr).toBe("#12");
+  });
+
+  it("reads a body it does not understand as not understood, never a crash", () => {
+    for (const body of [null, "text", [], { totals: 3 }, { groups: "x" }]) {
+      expect(readBacklog(body).kind).toBe("not_understood");
+    }
+    expect(readJanitor({ summary: {} }).kind).toBe("not_understood");
+  });
+
+  it("reads janitor groups and rows, a group with null rows included", () => {
+    const view = readJanitor(JANITOR_BODY);
+    if (view.kind !== "ok") throw new Error("not read");
+    expect(view.actionable).toBe(1);
+    expect(view.groups.map((g) => [g.title, g.rows.length])).toEqual([
+      ["Processes", 2],
+      ["Run locks", 1],
+      ["Empty", 0],
+    ]);
+  });
+
+  it("gives a row with an action its own Run, and a 'none' row or a force-unlock row its reason", () => {
+    const view = readJanitor(JANITOR_BODY);
+    if (view.kind !== "ok") throw new Error("not read");
+    const rows = view.groups.flatMap((g) => g.rows);
+    expect(rows.map((r) => janitorRowRun(r).kind)).toEqual(["run", "reason", "reason"]);
+    expect(janitorRowRun(rows[1] as (typeof rows)[number])).toEqual({ kind: "reason", text: "running within its cap" });
+    expect(janitorRowRun(rows[2] as (typeof rows)[number])).toMatchObject({ kind: "reason", text: expect.stringContaining("never breaks the run lock") });
+  });
+
+  it("shows a body as escaped text: control characters written out, newlines kept, a long body clipped", () => {
+    expect(bodyText({ a: "x\u001b[31my" })).toBe('{\n  "a": "x\\u001b[31my"\n}');
+    expect(bodyText("a\u0007b\nc")).toBe("a\\x07b\nc");
+    expect(bodyText("x".repeat(20), 5)).toBe("xxxxx\n… (15 more characters)");
+  });
+});

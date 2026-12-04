@@ -1,6 +1,83 @@
-// The Loomwright screen's Backlog tab (lc-1 skeleton): the project's Loomwright backlog, built by lc-3. One "not built yet" line until then.
-import { NotBuiltYet } from "./NotBuiltYet";
+// The Loomwright screen's Backlog tab (lc-3, AC2): the workspace's backlog report body (`/loomwright:backlog --json`)
+// grouped by state with totals, the follow-up and unknown counts, and the stale runs. Done and Abandoned start
+// collapsed, and a collapsed group renders its count only (a board can hold hundreds of items). A report the install
+// does not declare, or with no result, says so in one line; a body this build can't read says so too.
+import { useState } from "react";
+import { Note } from "./parts";
+import { BACKLOG_COLLAPSED, readBacklog, reportAbsence, reportNamed, staleWords, stateWords } from "./model";
+import type { TabProps } from "./ProjectTabs";
 
-export function BacklogTab() {
-  return <NotBuiltYet id="backlog" name="Backlog" />;
+export function BacklogTab({ data }: TabProps) {
+  const report = reportNamed(data.reports, "backlog");
+  const body = data.bodies.backlog;
+  const [open, setOpen] = useState<ReadonlySet<string> | null>(null);
+  const absence = reportAbsence(report, body, "backlog");
+  if (absence !== null) return <Note testId="loomwright-backlog-absent">{absence}</Note>;
+  const view = readBacklog(body);
+  if (view.kind !== "ok") return <Note testId="loomwright-backlog-absent">This backlog report's shape is not understood, so nothing is shown from it.</Note>;
+  const opened = open ?? new Set(view.groups.map((g) => g.state).filter((s) => !BACKLOG_COLLAPSED.has(s)));
+  const toggle = (state: string): void => {
+    const next = new Set(opened);
+    if (next.has(state)) next.delete(state);
+    else next.add(state);
+    setOpen(next);
+  };
+  const stale = data.stale_bodies.backlog === true || report?.stale === true;
+  return (
+    <div className="loomwright-area" data-testid="loomwright-backlog">
+      <p className="loomwright-label" data-testid="loomwright-backlog-totals">
+        {[
+          `${view.itemCount} items`,
+          `${view.followUp ?? "?"} follow up`,
+          `${view.unknown ?? "?"} unknown`,
+          `${view.staleRuns.length} stale ${view.staleRuns.length === 1 ? "run" : "runs"}`,
+        ].join(" · ")}
+      </p>
+      {stale ? <Note testId="loomwright-backlog-stale">{`Stale: ${staleWords(report)}; this is an earlier good result.`}</Note> : null}
+      <ul className="loomwright-totals" aria-label="Totals by state">
+        {view.totals.map(([state, n]) => (
+          <li key={state} data-testid="loomwright-backlog-total" data-state={state}>
+            {`${stateWords(state)} ${n}`}
+          </li>
+        ))}
+      </ul>
+      {view.groups.map((group) => {
+        const isOpen = opened.has(group.state);
+        const listId = `loomwright-backlog-${group.state}`;
+        return (
+          <section key={group.state} className="loomwright-group" data-testid="loomwright-backlog-group" data-state={group.state}>
+            <button type="button" className="loomwright-group-toggle" aria-expanded={isOpen} aria-controls={listId} onClick={() => toggle(group.state)}>
+              {`${stateWords(group.state)} (${group.total})`}
+            </button>
+            {isOpen ? (
+              <ul className="loomwright-items" id={listId}>
+                {group.items.map((item, index) => (
+                  <li key={`${item.item}-${index}`} className="loomwright-item" data-testid="loomwright-backlog-item">
+                    <span className="loomwright-mono">{item.item}</span>
+                    {item.pr === null ? null : <span className="loomwright-quiet">{` · PR ${item.pr}`}</span>}
+                    {item.evidence === "" ? null : <span className="loomwright-quiet loomwright-item-evidence">{item.evidence}</span>}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </section>
+        );
+      })}
+      <section className="loomwright-group" aria-label="Stale runs">
+        <h3 className="loomwright-label">Stale runs</h3>
+        {view.staleRuns.length === 0 ? (
+          <Note>No stale runs.</Note>
+        ) : (
+          <ul className="loomwright-items">
+            {view.staleRuns.map((run, index) => (
+              <li key={`${run.runFile}-${index}`} className="loomwright-item" data-testid="loomwright-stale-run">
+                <span className="loomwright-mono">{run.runFile}</span>
+                <span className="loomwright-quiet loomwright-item-evidence">{run.reason}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
 }

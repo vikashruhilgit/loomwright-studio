@@ -1,21 +1,40 @@
-// One saved workspace's cockpit (lc-1 skeleton): the tab strip (Backlog, Runs, Cleanup, Setup, Insights) and the
-// Actions area, each its own component, and the one on show below it. Each entry is a link to its own route
-// (`workspaceLink`), so the strip is plain navigation: Tab moves between entries, Enter follows one, and the
-// browser's Back returns to the last one. The marked entry carries `aria-current="page"`.
+// One saved workspace's cockpit: the tab strip (Backlog, Runs, Cleanup, Setup, Insights) and the Actions area, each
+// its own component, and the one on show below it. Each entry is a link to its own route (`workspaceLink`), so the
+// strip is plain navigation: Tab moves between entries, Enter follows one, and the browser's Back returns to the last
+// one. The marked entry carries `aria-current="page"`. Every entry takes the same props (`TabProps`): the workspace
+// read (`GET /loomwright/workspaces/:id`), how to read it again, and the deep link's action and args.
 import type { ComponentType } from "react";
+import type { LoomwrightWorkspaceResponse, StudioBridge } from "../../api/contract";
 import { ActionsArea } from "./ActionsArea";
 import { BacklogTab } from "./BacklogTab";
 import { CleanupTab } from "./CleanupTab";
 import { InsightsTab } from "./InsightsTab";
+import { Note } from "./parts";
 import { RunsTab } from "./RunsTab";
 import { SetupTab } from "./SetupTab";
 import { workspaceLink } from "./route";
 import type { LoomwrightTab } from "./route";
 
+/** What every tab and the Actions area are given. */
+export interface TabProps {
+  readonly api: StudioBridge;
+  /** The saved workspace's id. */
+  readonly workspace: number;
+  /** The workspace read (never undefined: `ProjectTabs` shows the read's state until there is one). */
+  readonly data: LoomwrightWorkspaceResponse;
+  /** Read the workspace again (after a mode change or a run's end). */
+  readonly reload: () => void;
+  /** The deep link's `?action=` (Actions area). */
+  readonly action: string | null;
+  /** The deep link's other fields. */
+  readonly args: Readonly<Record<string, string>>;
+  readonly pollMs: number;
+}
+
 interface TabEntry {
   readonly id: LoomwrightTab;
   readonly label: string;
-  readonly Component: ComponentType;
+  readonly Component: ComponentType<TabProps>;
 }
 
 /** The five project tabs, then the Actions area: the strip's entries, in order. */
@@ -28,14 +47,16 @@ export const PROJECT_TABS: readonly TabEntry[] = Object.freeze([
   { id: "actions", label: "Actions", Component: ActionsArea },
 ]);
 
-export interface ProjectTabsProps {
-  /** The saved workspace's id. */
-  readonly workspace: number;
+export interface ProjectTabsProps extends Omit<TabProps, "data"> {
   /** The entry on show. */
   readonly tab: LoomwrightTab;
+  /** The workspace read so far; undefined until one lands. */
+  readonly data: LoomwrightWorkspaceResponse | undefined;
+  /** Why there is no read, in words (shown in the panel until one lands). */
+  readonly state: string;
 }
 
-export function ProjectTabs({ workspace, tab }: ProjectTabsProps) {
+export function ProjectTabs({ tab, data, state, ...props }: ProjectTabsProps) {
   const current = PROJECT_TABS.find((t) => t.id === tab) ?? (PROJECT_TABS[0] as TabEntry);
   return (
     <div className="loomwright-project" data-testid="loomwright-project">
@@ -43,7 +64,7 @@ export function ProjectTabs({ workspace, tab }: ProjectTabsProps) {
         {PROJECT_TABS.map((t) => (
           <a
             key={t.id}
-            href={workspaceLink(workspace, t.id)}
+            href={workspaceLink(props.workspace, t.id)}
             className={t.id === "actions" ? "loomwright-tab loomwright-tab-actions" : "loomwright-tab"}
             aria-current={t.id === current.id ? "page" : undefined}
           >
@@ -52,7 +73,7 @@ export function ProjectTabs({ workspace, tab }: ProjectTabsProps) {
         ))}
       </nav>
       <section className="loomwright-panel" aria-label={current.label} data-testid={`loomwright-panel-${current.id}`}>
-        <current.Component />
+        {data === undefined ? <Note testId="loomwright-panel-state">{state}</Note> : <current.Component {...props} data={data} />}
       </section>
     </div>
   );

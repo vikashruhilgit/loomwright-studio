@@ -1,10 +1,21 @@
-// The Loomwright screen (lc-1 skeleton): the overview at `#/loomwright`, and one saved workspace's project tabs at
-// `#/loomwright/<workspace id>[/<tab>][?action=<name>]` (`./route.ts`). It reads the hash itself, so a deep link
-// (`actionLink`) opens the right tab; the cockpit's data and actions come with lc-2 and lc-3.
-import { useEffect, useState } from "react";
-import { NotBuiltYet } from "./NotBuiltYet";
+// The Loomwright screen (lc-3): the overview at `#/loomwright`, and one saved workspace's page at
+// `#/loomwright/<workspace id>[/<tab>][?action=<name>…]` (`./route.ts`): its facts, then its project tabs. It reads
+// the hash itself, so a deep link (`actionLink`) opens the right tab and card.
+//
+// Data comes from lc-2's routes only (`./cockpit-api.ts`): the overview (`GET /loomwright/overview`) or the workspace
+// read (`GET /loomwright/workspaces/:id`), each read again every `pollMs` while a report or a readiness run is running.
+// Refresh sends `POST /loomwright/workspaces/:id/refresh` (Refresh all: once per saved workspace). The four palette
+// commands (`./commands.ts`) are registered while the screen is mounted and call the same handlers as the controls.
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { LoomwrightOverviewResponse, LoomwrightWorkspaceResponse, StudioBridge } from "../../api/contract";
+import { commandRegistry } from "../../commands/registry";
+import type { CommandRegistry } from "../../commands/registry";
+import { failureDetail } from "../schedules/model";
+import { POLL_MS, anyRunning, readOverview, readWorkspace, refreshWorkspace, replyProblem, usePolledRead } from "./cockpit-api";
+import { useLoomwrightCommands } from "./commands";
+import { Overview, WorkspaceSummary, workspaceName } from "./Overview";
 import { ProjectTabs } from "./ProjectTabs";
-import { parseLoomwrightHash } from "./route";
+import { parseLoomwrightHash, workspaceLink } from "./route";
 
 /** `window.location.hash`, kept current. */
 function useHash(): string {
@@ -17,17 +28,130 @@ function useHash(): string {
   return hash;
 }
 
-export function LoomwrightScreen() {
+/** Navigate to `hash`, and tell the screen at once (a test's or the palette's navigation fires no event in some hosts). */
+function go(hash: string): void {
+  if (window.location.hash !== hash) window.location.hash = hash;
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+}
+
+export interface LoomwrightScreenProps {
+  readonly api: StudioBridge;
+  /** Defaults to the app's one registry. */
+  readonly registry?: CommandRegistry;
+  /** How often a read repeats while something on it runs (ms). */
+  readonly pollMs?: number;
+}
+
+export function LoomwrightScreen({ api, registry = commandRegistry, pollMs = POLL_MS }: LoomwrightScreenProps) {
   const route = parseLoomwrightHash(useHash());
-  return (
-    <section className="loomwright" data-testid="screen-loomwright" data-route={route.kind} aria-label="Loomwright">
-      <div className="loomwright-pad">
-        {route.kind === "overview" ? (
-          <NotBuiltYet id="overview" name="The Loomwright overview" />
-        ) : (
-          <ProjectTabs workspace={route.workspace} tab={route.tab} />
+  const workspace = route.kind === "workspace" ? route.workspace : null;
+  const overview = usePolledRead<LoomwrightOverviewResponse>(workspace === null ? "overview" : "", () => readOverview(api), anyOverviewRunning, pollMs);
+  const page = usePolledRead<LoomwrightWorkspaceResponse>(workspace === null ? "" : `workspace:${workspace}`, () => readWorkspace(api, workspace ?? 0), anyRunning, pollMs);
+  const [refreshing, setRefreshing] = useState<ReadonlySet<number>>(new Set());
+  const [notice, setNotice] = useState<string | undefined>(undefined);
+  const root = useRef<HTMLElement>(null);
+  const focusNext = useRef<string | undefined>(undefined);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const offline = (workspace === null ? overview.read.latest : page.read.latest)?.kind === "unreachable";
+
+  const refresh = useCallback(
+    async (ids: readonly number[]): Promise<void> => {
+      const fresh = ids.filter((id) => !refreshing.has(id));
+      if (fresh.length === 0) return;
+      setRefreshing((prev) => new Set([...prev, ...fresh]));
+      const replies = await Promise.all(fresh.map(async (id) => ({ id, reply: await refreshWorkspace(api, id) })));
+      if (!mounted.current) return;
+      setRefreshing((prev) => new Set([...prev].filter((id) => !fresh.includes(id))));
+      const failed = replies.flatMap(({ id, reply }) => (reply.kind === "ok" ? [] : [`workspace ${id}: ${replyProblem("POST /loomwright/workspaces/:id/refresh", reply)}`]));
+      setNotice(failed.length === 0 ? undefined : `Refresh failed for ${failed.join("; ")}.`);
+      overview.reload();
+      page.reload();
+    },
+    [api, refreshing, overview, page],
+  );
+
+  const refreshAll = (): void => void refresh((overview.read.lastOk?.workspaces ?? []).map((w) => w.workspace_id));
+  const refreshHere = (): void => {
+    if (workspace === null) refreshAll();
+    else void refresh([workspace]);
+  };
+  const openActions = (focus: "run" | "mode"): void => {
+    if (workspace === null) return;
+    focusNext.current = focus === "run" ? '[data-role="run"]:not(:disabled)' : '[data-role="mode"]:not(:disabled)';
+    go(workspaceLink(workspace, "actions"));
+  };
+
+  useLoomwrightCommands(
+    registry,
+    { workspace, offline },
+    { open: () => go("#/loomwright"), refresh: refreshHere, runAction: () => openActions("run"), setMode: () => openActions("mode") },
+  );
+
+  // The palette's Run and Set mode land on the Actions tab with focus on the first card's control, once it renders.
+  useEffect(() => {
+    const target = focusNext.current;
+    if (target === undefined) return;
+    const el = root.current?.querySelector<HTMLElement>(target);
+    if (el !== null && el !== undefined) {
+      el.focus();
+      focusNext.current = undefined;
+    }
+  });
+
+  let content;
+  if (route.kind === "overview") {
+    content = <Overview read={overview.read} refreshing={refreshing} offline={offline} onRefresh={(id) => void refresh([id])} onRefreshAll={refreshAll} notice={notice} />;
+  } else {
+    const data = page.read.lastOk;
+    const latest = page.read.latest;
+    const state =
+      latest === undefined
+        ? "Reading this workspace…"
+        : latest.kind === "unreachable"
+          ? "Unknown until the kernel answers."
+          : latest.kind === "ok"
+            ? ""
+            : latest.kind === "refused" && latest.status === 404
+              ? "No saved workspace has this id. It may have been removed in Settings → Workspaces."
+              : `Couldn't read this workspace: ${failureDetail(`GET /loomwright/workspaces/${route.workspace}`, latest)}.`;
+    content = (
+      <>
+        <nav className="loomwright-crumbs" aria-label="Loomwright">
+          <a className="loomwright-link" href="#/loomwright">
+            All workspaces
+          </a>
+          {data === undefined ? null : <span className="loomwright-quiet">{` / ${workspaceName(data)}`}</span>}
+        </nav>
+        {data === undefined ? null : (
+          <div className="loomwright-row" data-testid="loomwright-page-head">
+            <WorkspaceSummary row={data} refreshing={refreshing.has(route.workspace)} offline={offline} onRefresh={() => void refresh([route.workspace])} linked={false} />
+          </div>
         )}
-      </div>
+        {notice === undefined ? null : (
+          <p className="loomwright-problem" role="alert" data-testid="loomwright-notice">
+            {notice}
+          </p>
+        )}
+        <ProjectTabs api={api} workspace={route.workspace} tab={route.tab} data={data} state={state} reload={page.reload} action={route.action} args={route.args} pollMs={pollMs} />
+      </>
+    );
+  }
+
+  return (
+    <section ref={root} className="loomwright" data-testid="screen-loomwright" data-route={route.kind} aria-label="Loomwright">
+      <div className="loomwright-pad">{content}</div>
     </section>
   );
+}
+
+function anyOverviewRunning(body: LoomwrightOverviewResponse): boolean {
+  return body.workspaces.some(anyRunning);
 }

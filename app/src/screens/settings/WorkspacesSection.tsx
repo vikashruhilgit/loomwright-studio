@@ -17,12 +17,14 @@
 // The folder picker is the bridge's `chooseFolder()` (`studio:choose-folder`): the main process opens the dialog and
 // answers a path or `null`. The renderer never reads the disk. A bridge without the member (a test fake) has no Add
 // folder. There is no text input here (invariants 6 and 7; Settings' only fields are Away's two numbers). Every kernel string passes through
-// `safe` and renders as a React text child.
+// `safe` and renders as a React text child. Each row's Loomwright readiness ("N of M ready", a link to its Setup tab) is
+// the cockpit's own cell (`../loomwright/WorkspaceReadiness.tsx`), placed here; this section reads no cockpit route itself.
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { ApiRequest, RemoveWorkspaceResponse, SaveWorkspaceResponse, SavedWorkspacesResponse, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { formatHomePath } from "../../shell/home-path";
+import { WorkspaceReadiness } from "../loomwright/WorkspaceReadiness";
 import { useHomeDir } from "../../shell/useHomeDir";
 import { type Reply, failureDetail, replyOf, timelineTime } from "../schedules/model";
 import { isRecord, safe } from "./model";
@@ -428,6 +430,7 @@ export function WorkspacesSection({ api, offline }: WorkspacesSectionProps) {
                             <Badge tone="attention">{words}</Badge>
                           </span>
                         )}
+                        <WorkspaceReadiness api={api} workspace={row.id} offline={offline} />
                       </span>
                     </td>
                     <td className="settings-tn" data-testid={IDS.used}>

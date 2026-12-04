@@ -561,7 +561,7 @@ function fixedException(store: Store, args: readonly string[], cwd: string): { e
 }
 
 /** Why an exclusive action may not start now (single drain), or `undefined`. Pass `selfRun` to ignore that run's own row. */
-function singleDrainRefusal(deps: CockpitActionDeps, target: CockpitTarget, selfRun?: number): { error: string; message: string } | undefined {
+export function singleDrainRefusal(deps: CockpitActionDeps, target: CockpitTarget, selfRun?: number): { error: string; message: string } | undefined {
   const read = (deps.readRunState ?? ((checkout: string) => readActiveRunState(deps.store, checkout)))(target.workspace.path);
   if (!read.ok) return { error: "run_state_unreadable", message: `Loomwright's run state in this workspace can't be read (${line(read.reason)}), so an exclusive action does not start` };
   if (summarizeRuns(read).state === "live") return { error: "run_live", message: "a Loomwright run is live in this workspace; an exclusive action waits until it ends" };
@@ -589,7 +589,7 @@ function runRefusal(deps: CockpitActionDeps, target: CockpitTarget, action: Cock
 }
 
 /** What running `action` changes, in one sentence for the card. */
-function changesOf(action: CockpitActionDef, project: string): string {
+export function changesOf(action: CockpitActionDef, project: string): string {
   const effect = action.effect ?? "outward";
   const base =
     effect === "read"

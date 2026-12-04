@@ -1,0 +1,59 @@
+// Small pieces the Loomwright screen's areas share (lc-3): a one-line note, a signal hit with its explain line and
+// its link, and a report's status line. Every contract string renders as a React text child; the only link is
+// `actionLink`'s Studio route, every part of it URL-encoded.
+import type { LoomwrightReportState, LoomwrightSignalHit, LoomwrightSignalSeverity } from "../../api/contract";
+import { Badge, type BadgeTone } from "../../components/Badge/Badge";
+import { safe } from "../settings/model";
+import { type ReportView, linkArgs, reportView } from "./model";
+import { actionLink } from "./route";
+
+/** One plain line: why an area has nothing to show, or a state. */
+export function Note({ testId, children }: { readonly testId?: string; readonly children: string }) {
+  return (
+    <p className="loomwright-note" data-testid={testId}>
+      {children}
+    </p>
+  );
+}
+
+const SEVERITY_TONE: Readonly<Record<LoomwrightSignalSeverity, BadgeTone>> = { blocked: "danger", attention: "attention", info: "neutral" };
+
+/** The signal hits of one workspace: severity, its explain line (none when `explain` is null) and a link to the action in `resolve`. */
+export function SignalList({ workspace, signals }: { readonly workspace: number; readonly signals: readonly LoomwrightSignalHit[] }) {
+  if (signals.length === 0) return null;
+  return (
+    <ul className="loomwright-signals" aria-label="Signals">
+      {signals.map((s) => {
+        const target = s.resolve.action ?? s.resolve.command;
+        return (
+          <li key={s.id} className="loomwright-signal" data-testid="loomwright-signal" data-signal={s.id}>
+            <Badge tone={SEVERITY_TONE[s.severity] ?? "neutral"}>{safe(s.severity)}</Badge>
+            {s.explain === null ? null : (
+              <span className="loomwright-signal-explain" data-testid="loomwright-explain">
+                {safe(s.explain)}
+              </span>
+            )}
+            {s.stale ? <span className="loomwright-quiet"> (on an earlier good result)</span> : null}
+            {target === undefined ? null : (
+              <a className="loomwright-link" href={actionLink(workspace, target, linkArgs(s.resolve.args))} data-testid="loomwright-signal-link">
+                {`Open ${safe(target)}`}
+              </a>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+const VIEW_TONE: Readonly<Record<ReportView["kind"], string>> = { failed: "danger", running: "working", never: "quiet", ok: "plain" };
+
+/** One report's state in a line: its count of signals and age, "running", or its failure reason (never a 0). */
+export function ReportLine({ report, signals }: { readonly report: LoomwrightReportState; readonly signals: readonly LoomwrightSignalHit[] }) {
+  const view = reportView(report, signals);
+  return (
+    <li className="loomwright-report" data-tone={VIEW_TONE[view.kind]} data-testid="loomwright-report" data-report={report.report} data-kind={view.kind}>
+      {view.text}
+    </li>
+  );
+}
