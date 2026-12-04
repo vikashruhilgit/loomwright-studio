@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The Loomwright screen (lc-1's skeleton, built by lc-3): the screen definition the shell discovers (a "Loomwright"
 // sidebar entry after Tasks, no shortcut, a glyph), the overview at `#/loomwright`, and a workspace's page: its facts
-// and ProjectTabs (the five tabs and the Actions area, each its own component, chosen by the hash), its Refresh, and
+// and ProjectTabs (the six tabs and the Actions area, each its own component, chosen by the hash), its Refresh, and
 // the four palette commands registered while the screen is mounted, each reaching the screen's own handler.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
