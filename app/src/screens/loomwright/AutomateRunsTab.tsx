@@ -243,7 +243,8 @@ function BacklogsSection({ workspace, plans: allPlans, board, query }: { readonl
   const plans = allPlans.filter((p) => matchesSearch(terms, p.path, p.title, ...p.items.map((i) => i.path)));
   const views = plans.map((plan) => ({ plan, view: planView(plan, states) }));
   const open = views.filter((v) => v.view.pending > 0);
-  const shown = all ? views : open;
+  // While searching, every matching plan shows, settled ones too: a search must never hide its own match.
+  const shown = all || terms.length > 0 ? views : open;
   const toggle = (path: string): void => {
     const next = new Set(opened);
     if (next.has(path)) next.delete(path);
@@ -263,7 +264,7 @@ function BacklogsSection({ workspace, plans: allPlans, board, query }: { readonl
           ))}
         </ul>
       )}
-      {plans.length > open.length ? (
+      {plans.length > open.length && terms.length === 0 ? (
         <button type="button" className="loomwright-link" data-testid="loomwright-backlogs-all" onClick={() => setAll(!all)}>
           {all ? "Show only backlogs with work to do" : `Show all ${plans.length} backlogs`}
         </button>
