@@ -153,8 +153,8 @@ const mode = (path: string): number => statSync(path).mode & 0o777;
 // ---- The audit kinds -------------------------------------------------------------------
 
 describe("AGENT_AUDIT_KINDS", () => {
-  it("pins the roster's five audit kinds", () => {
-    expect(AGENT_AUDIT_KINDS).toEqual(["agent_created", "agent_renamed", "agent_settings_set", "agent_status_changed", "agent_updated"]);
+  it("pins the roster's seven audit kinds (hk-1 adds agent_archived and agent_restored)", () => {
+    expect(AGENT_AUDIT_KINDS).toEqual(["agent_created", "agent_renamed", "agent_settings_set", "agent_status_changed", "agent_updated", "agent_archived", "agent_restored"]);
   });
 });
 
@@ -786,7 +786,7 @@ describe("stored text is printed escaped (AC7)", () => {
       .run("Red\u001b[31m \u202eevil", JSON.stringify(charter("mason", { duties: ["Clear\u001b[2J the screen"] })));
     const list = await studio("agents", "list");
     expect(list.code).toBe(0);
-    expect(list.stdout.split("\n")[1]).toBe('mason "Red\\x1b[31m \\u202eevil" crab crew-teal: active; settings settings_missing; tokens today 0 (no limit); sessions 0 (no limit); created by owner');
+    expect(list.stdout.split("\n")[1]).toBe('mason "Red\\x1b[31m \\u202eevil" crab crew-teal: active; unused, never used; settings settings_missing; tokens today 0 (no limit); sessions 0 (no limit); created by owner');
     const show = await studio("agents", "show", "mason");
     expect(show.code).toBe(0);
     expect(show.stdout).toContain('mason "Red\\x1b[31m \\u202eevil"');
@@ -819,17 +819,18 @@ describe("studio agents list | show (AC8)", () => {
     budget.run(today, "ada", 1000, 500, 100, 999);
     budget.run("2000-01-01", "ada", 7, 0, 0, 0);
     budget.run(today, "wright", 42, 0, 0, 0);
-    const session = env.store.prepare<[string, string]>("INSERT INTO sessions (agent, status) VALUES (?, ?)");
-    for (const [agent, status] of [["ada", "running"], ["ada", "starting"], ["ada", "completed"], ["zed", "failed"]] as const) session.run(agent, status);
+    const at = env.now().toISOString();
+    const session = env.store.prepare<[string, string, string]>("INSERT INTO sessions (agent, status, started_at) VALUES (?, ?, ?)");
+    for (const [agent, status] of [["ada", "running"], ["ada", "starting"], ["ada", "completed"], ["zed", "failed"]] as const) session.run(agent, status, at);
     expect(agentCountedTokens(env.store, "ada", today)).toBe(1600);
     const r = await studio("agents", "list");
     expect(r).toEqual({
       code: 0,
       stdout:
         [
-          'wright "Wright" whale accent: active; model claude-opus-5; tokens today 42 (no limit); sessions 0 (no limit); created by -',
-          'ada "Ada" crab crew-teal: active; model claude-sonnet-5; tokens today 1600/200000; sessions 2/3; created by owner',
-          'zed "Zed" crab crew-teal: active; model claude-sonnet-5; tokens today 0 (no limit); sessions 0 (no limit); created by owner',
+          'wright "Wright" whale accent: active; unused, never used; model claude-opus-5; tokens today 42 (no limit); sessions 0 (no limit); created by -',
+          `ada "Ada" crab crew-teal: active; in use, last used ${at}; model claude-sonnet-5; tokens today 1600/200000; sessions 2/3; created by owner`,
+          `zed "Zed" crab crew-teal: active; in use, last used ${at}; model claude-sonnet-5; tokens today 0 (no limit); sessions 0 (no limit); created by owner`,
         ].join("\n") + "\n",
       stderr: "",
     });
@@ -850,6 +851,8 @@ describe("studio agents list | show (AC8)", () => {
       sessions_running: 2,
       sessions_at_once: 3,
       connectors: [],
+      archived_at: null,
+      usage: { state: "in_use", last_used_at: at },
     });
     // Wright's wright.json holds no grant: [] (null only when the file is absent or does not read ok).
     expect(body.agents[0]?.connectors).toEqual([]);
@@ -857,7 +860,7 @@ describe("studio agents list | show (AC8)", () => {
 
   it("no wright.json: Wright's model is not set and the listing never creates the file; no members says how to add one", async () => {
     const r = await studio("agents", "list");
-    expect(r.stdout).toBe('wright "Wright" whale accent: active; model not set; tokens today 0 (no limit); sessions 0 (no limit); created by -\nno crew members (studio agents create --from <file> adds one)\n');
+    expect(r.stdout).toBe('wright "Wright" whale accent: active; unused, never used; model not set; tokens today 0 (no limit); sessions 0 (no limit); created by -\nno crew members (studio agents create --from <file> adds one)\n');
     expect(existsSync(agentSettingsPath(env.dataDir, "wright"))).toBe(false);
   });
 
@@ -868,7 +871,7 @@ describe("studio agents list | show (AC8)", () => {
     const r = await studio("agents", "show", "mason");
     expect(r.code).toBe(0);
     const lines = r.stdout.split("\n");
-    expect(lines[0]).toMatch(/^mason "Mason" crab crew-teal: active; model claude-sonnet-5; tokens today 0\/200000; sessions 0\/1; created by owner$/);
+    expect(lines[0]).toMatch(/^mason "Mason" crab crew-teal: active; unused, never used; model claude-sonnet-5; tokens today 0\/200000; sessions 0\/1; created by owner$/);
     expect(lines[1]).toBe(`  settings: ${paths.settings} (edit it to change tool_policy, never or workspaces)`);
     expect(r.stdout).toContain('    "model": "claude-sonnet-5",\n');
     expect(r.stdout).toContain("  never: git_push, gh_pr_create\n");

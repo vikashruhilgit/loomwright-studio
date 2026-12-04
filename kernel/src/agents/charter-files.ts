@@ -43,7 +43,7 @@ import { AGENT_CREATED_BY, AVATAR_HUES, AVATAR_SHAPES, RESERVED_AGENT_IDS, isVal
 import type { AgentCreatedBy, AvatarHue, AvatarShape } from "./types.js";
 
 /** The roster's audit kinds (`events.kind`), the per-feature list every roster `appendEvent` uses a member of. */
-export const AGENT_AUDIT_KINDS = ["agent_created", "agent_renamed", "agent_settings_set", "agent_status_changed", "agent_updated"] as const;
+export const AGENT_AUDIT_KINDS = ["agent_created", "agent_renamed", "agent_settings_set", "agent_status_changed", "agent_updated", "agent_archived", "agent_restored"] as const;
 export type AgentAuditKind = (typeof AGENT_AUDIT_KINDS)[number];
 
 /** The largest charter file `studio agents create --from` reads. */

@@ -25,6 +25,8 @@ export interface AgentRow {
   readonly charter_json: string;
   readonly created_at: string;
   readonly updated_at: string;
+  /** When the owner archived it (migration 29, hk-1); null when it is not archived. */
+  readonly archived_at: string | null;
 }
 
 /** The registered crew member `id`, or undefined (always for an invalid or reserved id: Wright has no row). */
@@ -33,18 +35,26 @@ export function getAgent(store: Store, id: string): AgentRow | undefined {
   return store.prepare<[string], AgentRow>("SELECT * FROM agents WHERE id = ?").get(id);
 }
 
-/** Every registered crew member, `active` and `off`, ordered by `created_at`, then `id`. */
-export function listAgents(store: Store): AgentRow[] {
-  return store.prepare<[], AgentRow>("SELECT * FROM agents ORDER BY created_at, id").all();
+/**
+ * Every registered crew member, `active` and `off`, ordered by `created_at`,
+ * then `id`. Archived ones (hk-1) are included unless `archived` is
+ * `"exclude"`: every list the owner or Wright reads excludes them; a sweep
+ * that must see every row (a tracker, parked runs) keeps the default.
+ */
+export function listAgents(store: Store, options: { readonly archived?: "include" | "exclude" } = {}): AgentRow[] {
+  const where = options.archived === "exclude" ? "WHERE archived_at IS NULL " : "";
+  return store.prepare<[], AgentRow>(`SELECT * FROM agents ${where}ORDER BY created_at, id`).all();
 }
 
 /**
  * Whether a message may be routed to `id`: true for `wright`, true for a
- * registered crew member whose `status` is `active`, false otherwise (an
- * `off` member, an unknown id, an invalid or reserved id).
+ * registered crew member whose `status` is `active` and that is not archived,
+ * false otherwise (an `off` or archived member, an unknown id, an invalid or
+ * reserved id). Archiving also turns a member off, so the second condition is
+ * a defence for a row edited by hand.
  */
 export function isRoutable(store: Store, id: string): boolean {
   if (id === "wright") return true;
   if (!isValidAgentId(id)) return false;
-  return store.prepare<[string], 1>("SELECT 1 FROM agents WHERE id = ? AND status = 'active'").pluck().get(id) !== undefined;
+  return store.prepare<[string], 1>("SELECT 1 FROM agents WHERE id = ? AND status = 'active' AND archived_at IS NULL").pluck().get(id) !== undefined;
 }

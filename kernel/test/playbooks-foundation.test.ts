@@ -118,22 +118,34 @@ describe("the playbooks contribution (AC4)", () => {
       "kernel_playbook_dry_run",
       "kernel_playbook_enable",
     ]);
-    expect(merged.routes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /playbooks", "GET /playbooks/:ref", "POST /playbooks/:id/set", "POST /playbooks/:id/off", "POST /playbooks/:id/run"]);
+    expect(merged.routes.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /playbooks",
+      "GET /playbooks/:ref",
+      "POST /playbooks/:id/set",
+      "POST /playbooks/:id/off",
+      "POST /playbooks/:id/archive",
+      "POST /playbooks/:id/restore",
+      "POST /playbooks/:id/run",
+    ]);
     expect(merged.subcommands.map((s) => [s.name, s.help])).toEqual([["playbooks", PLAYBOOKS_HELP]]);
     expect(merged.handlers).toEqual({});
     expect(merged.dueWork.map((d) => d.owner)).toEqual(["playbooks"]);
     expect(merged.dueWork.map((d) => d.run)).toEqual([...(draftsPart.dueWork ?? [])]);
   });
 
-  it("the subcommand has the drafts part's four verbs and the runs part's run on one help line (at most 200 characters), each verb's own help unchanged", () => {
-    expect(PLAYBOOKS_HELP).toBe("studio playbooks <verb> | list [--all] [--json] | show <id|slug> [--json] | set <id> <field> <value> | off <id> | run <id>");
+  it("the subcommand has the drafts part's six verbs and the runs part's run on one help line (at most 200 characters), each verb's own help", () => {
+    expect(PLAYBOOKS_HELP).toBe(
+      "studio playbooks <verb> | list [--all] [--archived] [--json] | show <id|slug> [--json] | set <id> <field> <value> | off <id> | archive <id> | restore <id> | run <id>",
+    );
     expect(PLAYBOOKS_HELP.length).toBeLessThanOrEqual(200);
-    expect(mergePlaybookParts(PLAYBOOK_PARTS).verbs.map((v) => v.name)).toEqual(["list", "show", "set", "off", "run"]);
+    expect(mergePlaybookParts(PLAYBOOK_PARTS).verbs.map((v) => v.name)).toEqual(["list", "show", "set", "off", "archive", "restore", "run"]);
     expect(mergePlaybookParts(PLAYBOOK_PARTS).verbs.map((v) => v.help)).toEqual([
-      "studio playbooks list [--all] [--json]",
+      "studio playbooks list [--all] [--archived] [--json]",
       "studio playbooks show <id|slug> [--json]",
       "studio playbooks set <id> <field> <value>",
       "studio playbooks off <id>",
+      "studio playbooks archive <id>",
+      "studio playbooks restore <id>",
       "studio playbooks run <id>",
     ]);
   });
@@ -151,8 +163,8 @@ describe("the playbooks contribution (AC4)", () => {
       dueWork: draftsPart.dueWork?.length,
     }).toEqual({
       tools: ["kernel_playbook_create", "kernel_playbook_update", "kernel_playbook_list", "kernel_playbook_disable"],
-      routes: ["GET /playbooks", "GET /playbooks/:ref", "POST /playbooks/:id/set", "POST /playbooks/:id/off"],
-      verbs: ["list", "show", "set", "off"],
+      routes: ["GET /playbooks", "GET /playbooks/:ref", "POST /playbooks/:id/set", "POST /playbooks/:id/off", "POST /playbooks/:id/archive", "POST /playbooks/:id/restore"],
+      verbs: ["list", "show", "set", "off", "archive", "restore"],
       handlers: {},
       dueWork: 1,
     });

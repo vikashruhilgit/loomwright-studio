@@ -1157,7 +1157,7 @@ function parsedSettings(bytes: Buffer | null): unknown {
 }
 
 /**
- * Wright first, then every registered member (active and off) in id order.
+ * Wright first, then every registered member (active and off, not archived: hk-1) in id order.
  * Wright's settings are read only when `wright.json` exists (a list never
  * creates it), and it has no `sha256`: no tool writes Wright's file. The
  * settings reader may itself rewrite it once (wa-c: an unedited proposed tool
@@ -1180,7 +1180,7 @@ export function charterList(store: Store): { agents: CharterListEntry[] } {
     settings: parsedSettings(wrightBytes),
     settings_error: wrightRead === undefined || wrightRead.ok ? null : wrightRead.error,
   };
-  const members = listAgents(store).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const members = listAgents(store, { archived: "exclude" }).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return {
     agents: [
       wright,

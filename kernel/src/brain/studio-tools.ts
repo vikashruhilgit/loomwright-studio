@@ -768,7 +768,7 @@ const settings = defineTool({
     lookup(ctx, async (caller) => {
       const scope = scopeOf(caller, agentFilter(a.agent));
       if (scope.refused !== undefined) return answer(scope, { field: "agents", rows: [], total: 0, limit: MAX_LOOKUP_ITEMS }, { studio: null });
-      const ids = scope.agent !== undefined ? [scope.agent] : [WRIGHT, ...listAgents(ctx.store).map((r) => r.id)];
+      const ids = scope.agent !== undefined ? [scope.agent] : [WRIGHT, ...listAgents(ctx.store, { archived: "exclude" }).map((r) => r.id)];
       const agents = ids.map((id) => agentSettingsLine(ctx.store.dataDir, id));
       const studio = scope.wright ? await studioWide(ctx) : null;
       const extra = scope.wright ? { studio } : { studio, studio_note: "the workspaces, connectors and auth provider are Studio-wide: shown to Wright only" };
