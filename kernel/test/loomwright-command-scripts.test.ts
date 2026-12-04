@@ -1,0 +1,80 @@
+// lc-5 (AC2): every script a pinned Loomwright command's file names is accounted for. A cockpit session that is
+// denied a script it needs reports `done` having changed nothing (18.3.0's `setup` did, live, on 2026-12-04), so a
+// script named in `commands/<name>.md` must be admitted by the command's cockpit policy, listed as deliberately left
+// out (`COCKPIT_COMMAND_SCRIPT_NEEDS` / `COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS`), a test script (`test-*.sh`), or in
+// `NEEDS_A_RULING` below. The fixture is every `<name>.sh` each command file names, bare or under `scripts/`.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS, COCKPIT_COMMAND_SCRIPT_NEEDS, cockpitCommandPolicy } from "../src/loomwright/action-policy.js";
+import { PINNED_COCKPIT_CONTRACTS } from "../src/loomwright/cockpit-contract.js";
+import type { CockpitEffect } from "../src/loomwright/cockpit-contract.js";
+
+const FIXTURE = JSON.parse(readFileSync(join(__dirname, "fixtures", "loomwright", "command-scripts-18.3.0.json"), "utf8")) as {
+  plugin_version: string;
+  commands: Record<string, string[]>;
+};
+
+/**
+ * Scripts 18.3.0's command files name that no cockpit policy admits and nothing lists, found when this test was written
+ * (2026-12-04). Each needs a ruling: admit it, list it as left out (the command or module then answers a Manual step),
+ * or record that the file only mentions it. Shrink this list; never grow it to make a new gap pass.
+ */
+const NEEDS_A_RULING: Readonly<Record<string, readonly string[]>> = {
+  "automate": ["setup-memory.sh"],
+  "autonomous": ["send-webhook.sh"],
+  "backlog": ["backlog.sh", "setup-memory.sh"],
+  "capability-check": ["resolve-routing.sh"],
+  "code-reviewer": ["check-command-sync.sh", "resolve-routing.sh"],
+  "dreaming": ["add-orientation.sh", "add-rule.sh", "curation-status.sh", "harvest-conventions.sh", "resolve-routing.sh", "write-agent-memory.sh", "write-lessons.sh", "write-project-memory.sh"],
+  "handoff": ["read-lessons.sh"],
+  "insights": ["run-eval.sh"],
+  "janitor": ["automate-helpers.sh", "ci-slot.sh", "retention-sweep.sh", "run-lock.sh"],
+  "launch-pad": ["automate-lanes.sh", "gate-auto.sh"],
+  "orchestrator": ["setup-memory.sh"],
+  "pr-postmortem": ["automate-helpers.sh"],
+  "product-owner": ["propose-product.sh", "read-product.sh", "resolve-routing.sh", "setup-memory.sh"],
+  "propose": ["automate-helpers.sh"],
+  "red-team-reviewer": ["resolve-routing.sh"],
+  "review-pr": ["pr-claim.sh"],
+  "rules": ["add-orientation.sh", "curate-postmortem.sh", "exec-acceptance-lib.sh", "harvest-conventions.sh", "prove-rule-check.sh", "rules-check.sh", "run-ground-truth.sh", "validate-entry.sh", "worker-rule-selfcheck.sh", "write-agent-memory.sh", "write-lessons.sh"],
+  "supervisor": ["dispatch-pr-review.sh", "lens-run.sh", "resolve-routing.sh"],
+  "telemetry": ["send-telemetry-core.sh", "send-telemetry.sh", "setup-memory.sh"],
+};
+
+function gapsOf(name: string, effect: CockpitEffect | null): string[] {
+  const admitted = new Set(cockpitCommandPolicy(effect, name).loomwrightScripts ?? []);
+  const listed = new Set([...(COCKPIT_COMMAND_SCRIPT_NEEDS[name] ?? []), ...Object.values(COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS[name] ?? {}).flat()]);
+  return (FIXTURE.commands[name] ?? []).filter((s) => !s.startsWith("test-") && !admitted.has(s) && !listed.has(s));
+}
+
+describe("lc-5: every script a pinned command names is admitted, left out on purpose, or awaiting a ruling", () => {
+  const pinned = PINNED_COCKPIT_CONTRACTS["18.3.0"]!.commands as Record<string, { effect: CockpitEffect | null }>;
+
+  it("the fixture is 18.3.0's and covers every pinned command", () => {
+    expect(FIXTURE.plugin_version).toBe("18.3.0");
+    for (const name of Object.keys(pinned)) expect(FIXTURE.commands, name).toHaveProperty(name);
+  });
+
+  it("no pinned command names a script outside its policy, its left-out lists and NEEDS_A_RULING", () => {
+    // Pin: a script a command file names that nothing accounts for (a new Loomwright script, or one dropped from
+    // NEEDS_A_RULING without a ruling) fails here. That setup's project-only modules are admitted is pinned in
+    // loomwright-actions.test.ts ("lc-5: setup's modules run their own scripts").
+    for (const [name, c] of Object.entries(pinned)) {
+      const unexplained = gapsOf(name, c.effect).filter((s) => !(NEEDS_A_RULING[name] ?? []).includes(s));
+      expect(unexplained, `${name} names scripts its cockpit session would be denied`).toEqual([]);
+    }
+  });
+
+  it("NEEDS_A_RULING holds only live gaps, so a fixed one must leave the list", () => {
+    for (const [name, scripts] of Object.entries(NEEDS_A_RULING)) {
+      const gaps = gapsOf(name, pinned[name]?.effect ?? null);
+      for (const s of scripts) expect(gaps, `${name} ${s} is no longer a gap: remove it`).toContain(s);
+    }
+  });
+
+  it("setup has no gap: its project-only modules are admitted and the rest are left out per module", () => {
+    expect(gapsOf("setup", pinned.setup?.effect ?? null)).toEqual([]);
+    expect(NEEDS_A_RULING).not.toHaveProperty("setup");
+  });
+});

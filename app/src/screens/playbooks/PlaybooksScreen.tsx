@@ -4,7 +4,8 @@
 //
 // Data: the live store's `playbooks`, `triggers`, `approvals` and `agents` resources, plus
 // screen-local reads (`./useHistory.ts`): each playbook's newest run and the tokens counted
-// today for the list, and the open playbook's runs and versions. No resource is added to
+// today for the list, and the open playbook's runs and versions. hk-1 adds one store resource,
+// `archivedPlaybooks` (`?archived=1`), read only while "Show archived" is on; no other is added to
 // the store. The title bar's count line and slug are `./subtitle.tsx`. A feed
 // event of a kind this screen shows (`playbook_*`, `session_*`, `event_*`) refreshes
 // them in place: every read keeps the last answer until a newer one lands, so rows keep
@@ -23,7 +24,7 @@
 // untrusted data: a React text child, never markup.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import type { PlaybookChangeResponse, PlaybookListing, PlaybookRunResponse, StudioBridge, Trigger } from "../../api/contract";
+import type { PlaybookChangeResponse, PlaybookListing, PlaybookRunResponse, StudioBridge, Trigger, UsageWindow } from "../../api/contract";
 import { getBridge } from "../../api/bridge";
 import { isComposingKey, isEditableTarget } from "../../commands/keyboard";
 import { commandRegistry } from "../../commands/registry";
@@ -31,6 +32,7 @@ import type { CommandRegistry } from "../../commands/registry";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { Icon } from "../../components/icons";
+import { UsageBadge, windowText } from "../../components/UsageBadge";
 import type { KernelPolicyField } from "../../components/PlaybookPolicy/PlaybookPolicy";
 import { KernelBand } from "../../shell/KernelStates";
 import { useKernelReach } from "../../shell/last-known";
@@ -101,9 +103,20 @@ interface ListProps {
   readonly actions: PlaybookActions;
   readonly triggerOf: (playbook: PlaybookListing) => Trigger | undefined;
   readonly onOpen: (playbook: PlaybookListing) => void;
+  /** hk-1: the window each row's usage state reads against, for its tooltip. */
+  readonly usageWindow?: UsageWindow | undefined;
 }
 
-function PlaybookTable({ playbooks, lastRuns, tokensToday, offline, actions, triggerOf, onOpen }: ListProps) {
+/** hk-1: an Archive or Restore answer above the list (done, or the kernel's refusal). */
+function ArchiveNotice({ notice }: { readonly notice: Notice }) {
+  return (
+    <p className="pb-notice" data-tone={notice.tone} role={notice.tone === "danger" ? "alert" : "status"} data-testid="pb-archive-notice">
+      {notice.text}
+    </p>
+  );
+}
+
+function PlaybookTable({ playbooks, lastRuns, tokensToday, offline, actions, triggerOf, onOpen, usageWindow }: ListProps) {
   return (
     <div className="pb-tablewrap">
       <table className="pb-table" data-testid={IDS.list}>
@@ -143,6 +156,7 @@ function PlaybookTable({ playbooks, lastRuns, tokensToday, offline, actions, tri
                     <span className="pb-intent">{safeBlock(playbook.intent)}</span>
                   </button>
                   {state === "draft" ? <Badge tone="attention">draft · waiting on you</Badge> : null}
+                  <UsageBadge usage={playbook.usage} window={usageWindow} testId="pb-row-usage" />
                 </td>
                 <td>
                   <span className="pb-cap">
@@ -280,7 +294,9 @@ interface Tagged {
 
 function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly registry: CommandRegistry }) {
   const snapshot = useLiveStore(api);
-  const playbooksRead = useResource("playbooks", api);
+  // hk-1: the kernel leaves archived playbooks out unless asked; "Show archived" reads the resource that has them.
+  const [showArchived, setShowArchived] = useState(false);
+  const playbooksRead = useResource(showArchived ? "archivedPlaybooks" : "playbooks", api);
   const triggersRead = useResource("triggers", api);
   const approvalsRead = useResource("approvals", api);
   const agentsRead = useResource("agents", api);
@@ -292,6 +308,7 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
   const eventId = newestRelevantEventId(snapshot.eventLog);
 
   const playbooks = playbooksRead?.data?.playbooks;
+  const usageWindow = playbooksRead?.data?.usage_window;
   const triggers = triggersRead?.data?.triggers;
   const approvals = approvalsRead?.data?.approvals;
   const roster = agentsRead?.data?.agents;
@@ -312,6 +329,9 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
   const [turnOn, setTurnOn] = useState<number | undefined>(undefined);
   const [offNotice, setOffNotice] = useState<Tagged | undefined>(undefined);
   const [runNotice, setRunNotice] = useState<Tagged | undefined>(undefined);
+  // hk-1: Archive / Restore's answer. A refusal stays on the playbook's card; a done archive goes back to the list
+  // (an archived playbook leaves it unless archived ones are shown), so its notice is shown there too.
+  const [archiveNotice, setArchiveNotice] = useState<Tagged | undefined>(undefined);
   // The playbook whose card has its Live confirm open: nothing is sent while it is.
   const [liveAsk, setLiveAsk] = useState<number | undefined>(undefined);
   const [pending, setPending] = useState<string | null>(null);
@@ -407,7 +427,29 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
     });
   };
 
-  const actions: PlaybookActions = { offline, pending, turnOff, revealTurnOn: (p) => setTurnOn(p.id), runNow, editInEnglish };
+  const archive = (playbook: PlaybookListing, to: "archive" | "restore"): void => {
+    void guarded(`archive:${playbook.id}`, async () => {
+      const outcome = await write<PlaybookChangeResponse>(api, to === "archive" ? "/playbooks/:id/archive" : "/playbooks/:id/restore", { id: playbook.id }, undefined, [
+        "playbooks",
+        "archivedPlaybooks",
+        "triggers",
+      ]);
+      if (!outcome.ok) {
+        setArchiveNotice({ id: playbook.id, notice: { tone: "danger", text: `${to === "archive" ? "Archive" : "Restore"}: ${outcome.text}` } });
+        return;
+      }
+      const name = safe(playbook.name);
+      const text = !outcome.body.changed
+        ? `${name} was ${to === "archive" ? "already archived" : "not archived"}.`
+        : to === "archive"
+          ? `${name} was archived: turned off, its versions and runs kept.`
+          : `${name} was restored. It is still off.`;
+      setArchiveNotice({ id: playbook.id, notice: { tone: "ok", text } });
+      if (to === "archive" && !showArchived) show({ kind: "list" }, `[data-testid="${IDS.list}"]`);
+    });
+  };
+
+  const actions: PlaybookActions = { offline, pending, turnOff, revealTurnOn: (p) => setTurnOn(p.id), runNow, editInEnglish, archive };
 
   usePlaybooksCommands(
     registry,
@@ -465,6 +507,8 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
           onCancelLive={() => setLiveAsk(undefined)}
           onSet={setField}
           onAskDryRunEnable={askDryRunEnable}
+          archiveNotice={archiveNotice?.id === current.id ? archiveNotice.notice : undefined}
+          usageWindow={usageWindow}
         />
       );
     } else if (view.kind === "edit") {
@@ -489,7 +533,12 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
     }
   } else if (playbooks.length === 0) {
     state = offline ? "unreachable" : "empty";
-    body = <EmptyState offline={offline} onAsk={askWright} />;
+    body = (
+      <>
+        {archiveNotice === undefined ? null : <ArchiveNotice notice={archiveNotice.notice} />}
+        <EmptyState offline={offline} onAsk={askWright} />
+      </>
+    );
   } else {
     const drafts = draftsOf(playbooks);
     state = offline ? "unreachable" : drafts.length > 0 ? "waiting" : "populated";
@@ -497,7 +546,8 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
     body = (
       <>
         <WaitingBand drafts={drafts} onReview={open} />
-        <PlaybookTable playbooks={playbooks} lastRuns={lastRuns} tokensToday={tokensToday} offline={offline} actions={actions} triggerOf={triggerOf} onOpen={open} />
+        {archiveNotice === undefined ? null : <ArchiveNotice notice={archiveNotice.notice} />}
+        <PlaybookTable playbooks={playbooks} lastRuns={lastRuns} tokensToday={tokensToday} offline={offline} actions={actions} triggerOf={triggerOf} onOpen={open} usageWindow={usageWindow} />
         {offNotice === undefined ? null : (
           <p className="pb-notice" data-tone={offNotice.notice.tone} role="alert" data-testid={IDS.notice}>
             {offNotice.notice.text}
@@ -509,15 +559,22 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
   }
 
   const showToolbar = view.kind === "list" && playbooks !== undefined && playbooks.length > 0;
+  // hk-1: the toggle shows whenever the list has answered, also when it is empty (every playbook may be archived).
+  const showToggle = view.kind === "list" && playbooks !== undefined;
   return (
     <div className="playbooks" ref={rootRef} data-testid={IDS.screen} data-state={state} data-offline={offline ? "true" : undefined}>
       {offline && !reach.shellBand ? <KernelBand testId={IDS.kernelBand} /> : null}
-      {view.kind === "list" && showToolbar ? (
+      {showToggle ? (
         <div className="pb-tbar">
+          <label className="pb-archived-toggle" title={windowText(usageWindow)}>
+            <input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} data-testid="pb-show-archived" /> Show archived
+          </label>
           <span className="pb-spacer" />
-          <Button variant="secondary" size="standalone" data-testid={IDS.askWright} icon={<Icon name="chat" className="pb-glyph" />} disabled={offline} title={offline ? "Needs the kernel" : undefined} onClick={askWright}>
-            Ask Wright for a playbook
-          </Button>
+          {showToolbar ? (
+            <Button variant="secondary" size="standalone" data-testid={IDS.askWright} icon={<Icon name="chat" className="pb-glyph" />} disabled={offline} title={offline ? "Needs the kernel" : undefined} onClick={askWright}>
+              Ask Wright for a playbook
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {body}

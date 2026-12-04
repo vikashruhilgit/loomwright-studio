@@ -19,7 +19,9 @@ import {
   COCKPIT_READ_POLICY,
   MERGE_PARKED_RUN_POLICY,
   REVIEW_PR_RUN_POLICY,
+  COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS,
   cockpitBlockedScripts,
+  cockpitBlockedScriptsForStart,
   cockpitCommandPolicy,
 } from "../src/loomwright/action-policy.js";
 import {
@@ -43,6 +45,7 @@ import { PINNED_COCKPIT_CONTRACTS, resolveCockpitContract } from "../src/loomwri
 import type { CockpitAction, ResolvedCockpitContract } from "../src/loomwright/cockpit-contract.js";
 import { ALWAYS_HELD_TOOLS, classifyToolCall, decideToolUse } from "../src/sessions/policy.js";
 import type { SessionRow, ToolPolicy } from "../src/sessions/types.js";
+import { appendEvent } from "../src/loop/internal.js";
 import { Store } from "../src/store/store.js";
 import { fakeEventSessions } from "./session-fakes.js";
 
@@ -820,6 +823,83 @@ describe("policy_blocked: a command its session policy can never complete is alw
     expect(e.fake.sessions.startSession).not.toHaveBeenCalled();
     expect(runRows()).toEqual([]);
     expect(store.prepare("SELECT count(*) FROM approvals").pluck().get()).toBe(0);
+  });
+});
+
+describe("lc-5: setup's modules run their own scripts; the rest answer a Manual step", () => {
+  it("base-branch, providers and rules are admitted under local-write; statusline, memory, webhook and observability are not; no module means every module", () => {
+    expect(cockpitBlockedScripts("local-write", "setup")).toEqual([]);
+    expect(cockpitBlockedScriptsForStart("local-write", "setup", ["base-branch"])).toEqual([]);
+    expect(cockpitBlockedScriptsForStart("local-write", "setup", ["providers-routing"])).toEqual([]);
+    expect(cockpitBlockedScriptsForStart("local-write", "setup", ["rules"])).toEqual([]);
+    expect(cockpitBlockedScriptsForStart("local-write", "setup", ["statusline"])).toEqual(["setup-statusline.sh"]);
+    expect(cockpitBlockedScriptsForStart("local-write", "setup", ["memory"])).toEqual(["setup-memory.sh"]);
+    expect(cockpitBlockedScriptsForStart("local-write", "setup", [])).toEqual(["setup-statusline.sh", "setup-memory.sh", "send-webhook.sh", "set-otel-resource-attrs.sh"]);
+    // An untrusted first arg never reaches a prototype member: it reads as an unknown module (every module's needs).
+    expect(cockpitBlockedScriptsForStart("local-write", "setup", ["__proto__"])).toEqual(["setup-statusline.sh", "setup-memory.sh", "send-webhook.sh", "set-otel-resource-attrs.sh"]);
+    expect(cockpitBlockedScriptsForStart("local-write", "janitor", ["base-branch"])).toEqual(["janitor-report.sh", "proc-registry.sh"]);
+    for (const script of COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS.setup!["base-branch"]!) expect(COCKPIT_LOCAL_WRITE_POLICY.loomwrightScripts).toContain(script);
+  });
+
+  it("a setup base-branch start in Ask raises a card; a setup statusline start in Ask or Auto answers a plain step naming its script, with no session, card or row", async () => {
+    // Pin: dropping the per-start check starts a statusline session the policy denies its first script call.
+    const e = env();
+    for (const mode of ["auto", "ask"] as const) {
+      setMode("setup", mode);
+      const r = await start(e, { action: "setup", args: ["statusline"] });
+      expect(r).toMatchObject({ ok: true, mode: "manual", run: null, forced_manual: "policy_blocked" });
+      if (!r.ok || r.mode !== "manual") throw new Error("expected manual");
+      expect(r.step).toContain("setup-statusline.sh");
+    }
+    expect(e.fake.sessions.startSession).not.toHaveBeenCalled();
+    expect(runRows()).toEqual([]);
+    // The setup action itself is not forced manual: its mode control still works.
+    expect(cockpitModesOf(store, pinned(), WS).find((m) => m.action === "setup")).toMatchObject({ mode: "ask", forced_manual: null });
+    const card = await start(e, { action: "setup", args: ["base-branch"] });
+    expect(card).toMatchObject({ ok: true, mode: "ask", run: { status: "awaiting_approval" } });
+  });
+});
+
+describe("lc-5: a run whose session was denied tool calls says so", () => {
+  it("a completed session with a denied call ends done with a blocked: outcome naming tool and reason, never the command", async () => {
+    // Pin: without the marker this run reads as a plain done although its session changed nothing.
+    const e = env();
+    setMode("backlog", "auto");
+    const r = await start(e, { action: "backlog" });
+    if (!r.ok || r.mode === "manual") throw new Error(JSON.stringify(r));
+    await vi.waitFor(() => expect(e.fake.started).toHaveLength(1));
+    appendEvent(store, "tool_decision", { sessionId: 100, taskId: null }, { tool: "Bash", decision: "deny", reason: "bash_prefix_not_allowed", command: "bash /secret/path/setup-base-branch.sh status" }, T0.toISOString());
+    appendEvent(store, "tool_decision", { sessionId: 100, taskId: null }, { tool: "Bash", decision: "allow", reason: "allowed" }, T0.toISOString());
+    e.fake.end(100, "completed");
+    const done = await r.done;
+    expect(done.status).toBe("done");
+    expect(done.outcome).toMatch(/^blocked: 1 tool call was denied \(Bash: bash_prefix_not_allowed\); completed: /);
+    expect(done.outcome).not.toContain("/secret/path");
+  });
+
+  it("an approval hold is not a refusal: a held call later approved, a dry run and a draft deny never mark a run blocked", async () => {
+    // Pin: counting every deny marks each approved outward write or AskUserQuestion run blocked although it changed what it was approved to change.
+    const e = env();
+    setMode("backlog", "auto");
+    const r = await start(e, { action: "backlog" });
+    if (!r.ok || r.mode === "manual") throw new Error(JSON.stringify(r));
+    await vi.waitFor(() => expect(e.fake.started).toHaveLength(1));
+    for (const reason of ["approval_required", "dry_run", "draft_mode"]) {
+      appendEvent(store, "tool_decision", { sessionId: 100, taskId: null }, { tool: "AskUserQuestion", decision: "deny", reason }, T0.toISOString());
+    }
+    appendEvent(store, "tool_decision", { sessionId: 100, taskId: null }, { tool: "AskUserQuestion", decision: "allow", reason: "approval_granted" }, T0.toISOString());
+    e.fake.end(100, "completed");
+    expect((await r.done).outcome).toMatch(/^completed: /);
+  });
+
+  it("a session with no denied calls keeps its plain outcome", async () => {
+    const e = env();
+    setMode("backlog", "auto");
+    const r = await start(e, { action: "backlog" });
+    if (!r.ok || r.mode === "manual") throw new Error(JSON.stringify(r));
+    await vi.waitFor(() => expect(e.fake.started).toHaveLength(1));
+    e.fake.end(100, "completed");
+    expect((await r.done).outcome).toMatch(/^completed: /);
   });
 });
 

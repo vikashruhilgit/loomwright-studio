@@ -684,3 +684,13 @@
   padding: var(--space-3);
   color: var(--ink-tertiary);
 }
+/* hk-1: "Show archived", at the toolbar's start. */
+.pb-archived-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  cursor: pointer;
+}

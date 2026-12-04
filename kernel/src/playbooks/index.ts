@@ -167,6 +167,7 @@ export {
   PLAYBOOK_CHANGE_FIELDS,
   PLAYBOOK_POLICY_FIELDS,
   PlaybookError,
+  archivePlaybook,
   checkPolicyValue,
   createPlaybook,
   disablePlaybook,
@@ -176,11 +177,13 @@ export {
   listPlaybooks,
   parseOwnerPolicyValue,
   refuseIfOwnerTurnedOff,
+  restorePlaybook,
   setPlaybookPolicy,
   slugBase,
   updatePlaybook,
 } from "./store.js";
 export type {
+  ArchivePlaybookParams,
   CreatePlaybookParams,
   DisablePlaybookParams,
   ListPlaybooksParams,

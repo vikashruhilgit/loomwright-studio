@@ -87,6 +87,15 @@ export function turnAgent(api: StudioBridge, id: string, to: "on" | "off"): Prom
   return call<AgentChangeResponse>(api, { method: "POST", path: to === "on" ? "/agents/:id/on" : "/agents/:id/off", params: { id } });
 }
 
+/**
+ * `POST /agents/:id/archive` or `/restore` (hk-1). Archive turns the member off and takes it out of the lists;
+ * the kernel refuses it (`in_use_by_playbook`, `live_session`, `reserved`) with a reason naming what uses it.
+ * Restore brings it back, still off.
+ */
+export function archiveAgent(api: StudioBridge, id: string, to: "archive" | "restore"): Promise<CallOutcome<AgentChangeResponse>> {
+  return call<AgentChangeResponse>(api, { method: "POST", path: to === "archive" ? "/agents/:id/archive" : "/agents/:id/restore", params: { id } });
+}
+
 /** `POST /ask` to Wright (no `agent`: Wright). */
 export function askWright(api: StudioBridge, text: string): Promise<CallOutcome<AskResponse>> {
   return call<AskResponse>(api, { method: "POST", path: "/ask", body: { text } });

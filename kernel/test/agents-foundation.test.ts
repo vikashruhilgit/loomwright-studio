@@ -106,6 +106,8 @@ const ROSTER_ROUTES = [
   ["POST", "/agents/:id/set"],
   ["POST", "/agents/:id/off"],
   ["POST", "/agents/:id/on"],
+  ["POST", "/agents/:id/archive"],
+  ["POST", "/agents/:id/restore"],
 ];
 
 const emptyPart = (name: string, extra: Partial<AgentPart> = {}): AgentPart => ({ name, tools: [], routes: [], verbs: [], handlers: {}, ...extra });
@@ -148,10 +150,10 @@ describe("the agents contribution (AC3)", () => {
     expect(merged.dueWork).toEqual([]);
     expect(merged.subcommands.map((s) => [s.name, s.help])).toEqual([["agents", AGENTS_HELP]]);
     expect(AGENTS_HELP).toBe(
-      "studio agents <verb> | list [--json] | show <id> [--json] | create --from <file> | rename <id> <display name> | set <id> <field> <value> | off <id> | on <id>",
+      "studio agents <verb> | list [--archived] [--json] | show <id> [--json] | create --from <file> | rename <id> <display name> | set <id> <field> <value> | off <id> | on <id> | archive <id> | restore <id>",
     );
     expect(AGENTS_HELP.length).toBeLessThanOrEqual(200);
-    expect(mergeAgentParts(AGENT_PARTS).verbs.map((v) => v.name)).toEqual(["list", "show", "create", "rename", "set", "off", "on"]);
+    expect(mergeAgentParts(AGENT_PARTS).verbs.map((v) => v.name)).toEqual(["list", "show", "create", "rename", "set", "off", "on", "archive", "restore"]);
   });
 
   it("is built from three frozen parts, in order: roster (item 02, filled), delegate (item 06, filled) and charter-tools (item 07, filled)", () => {
@@ -159,14 +161,14 @@ describe("the agents contribution (AC3)", () => {
     expect(AGENT_PARTS.map((p) => p.name)).toEqual(["roster", "delegate", "charter-tools"]);
     expect(Object.isFrozen(AGENT_PARTS)).toBe(true);
     for (const part of AGENT_PARTS) expect(Object.isFrozen(part), part.name).toBe(true);
-    // Item 02's roster part: the /agents routes and the seven verbs, no tool.
+    // Item 02's roster part: the /agents routes and the nine verbs (hk-1 adds archive and restore), no tool.
     expect({
       tools: rosterPart.tools,
       routes: rosterPart.routes.map((r) => [r.method, r.path]),
       verbs: rosterPart.verbs.map((v) => v.name),
       handlers: rosterPart.handlers,
       dueWork: rosterPart.dueWork ?? [],
-    }).toEqual({ tools: [], routes: ROSTER_ROUTES, verbs: ["list", "show", "create", "rename", "set", "off", "on"], handlers: {}, dueWork: [] });
+    }).toEqual({ tools: [], routes: ROSTER_ROUTES, verbs: ["list", "show", "create", "rename", "set", "off", "on", "archive", "restore"], handlers: {}, dueWork: [] });
     // Item 06's delegate part: exactly the tool kernel_agent_message, nothing else.
     expect(Object.isFrozen(delegatePart.tools)).toBe(true);
     expect({ tools: delegatePart.tools.map((t) => t.name), routes: delegatePart.routes, verbs: delegatePart.verbs, handlers: delegatePart.handlers, dueWork: delegatePart.dueWork ?? [] }).toEqual({
