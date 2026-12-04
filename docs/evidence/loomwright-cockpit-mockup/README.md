@@ -234,7 +234,7 @@ Every field the mockup shows, with the route and response field it comes from (`
 | Ask: run, approval card link | the same start → `run.id`, `run.status`, `run.approval_id`; then `GET /loomwright/action-runs/:id` |
 | Auto: run, "started 14:21 by you · Auto", session link, outcome | `run.id`, `.started_at`, `.started_by`, `.mode_at_start`, `.session_id`, `.status`, `.outcome`; polled by `GET /loomwright/action-runs/:id` |
 | Stop, Kill (guarded run) | `POST /loomwright/action-runs/:id/stop` / `kill` → `run` (outcome `owner_stop: …` / `owner_kill: …`). Served; the built screen does not call them |
-| "Stop asks it to end and waits up to 5 s" | **gap**: static copy of `SCRIPT_STOP_GRACE_MS` (`actions.ts`); no route serves the grace period |
+| "Stop asks it to end and waits up to 5 s" | **gap**: static copy of `SCRIPT_STOP_GRACE_MS` (`kernel/src/loomwright/attempt-leftovers.ts`); no route serves the grace period |
 | A command run stops from its session | the stop route's `409 session_run` with `session_id`; the session's own `POST /sessions/:id/stop` / `kill` |
 | Refused before anything ran, its run | the start's `409` `error` (`merge_refused`, `force_unlock_refused`, `protected_kernel_path`, `run_live`, `run_state_unreadable`, `kill_switch`), `message`, and the `refused` run |
 | Mode not changed | a failed `PUT …/modes` reply (`replyProblem`, app) |
