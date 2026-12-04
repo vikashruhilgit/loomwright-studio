@@ -4,6 +4,8 @@ Requirement `2026-12-03-170300-lc-4-wright-uses-loomwright-and-loomwright-update
 
 Verdict: NOT PASS for 2026-12-03-170300-lc-4-wright-uses-loomwright-and-loomwright-updates-reach-me-as-proposals Validation 2. Check 3 passed. Check 1 passed only in part, and no chat ran with a model. Check 2 cannot pass under Loomwright 18.3.0.
 
+**Update 2026-12-04 (live chat):** check 1 now passes with a real model. See §"Check 1, live (2026-12-04)". The verdict line above is kept because check 2 still cannot pass under 18.3.0.
+
 | # | Check | Result |
 |---|---|---|
 | 1 | Asked "what needs attention in loomwright-studio?", Wright names janitor's actionable count and the follow-up drafts, with their ages | **Partly observed; one part fails.** Wright's live session got the `### Loomwright` guide section, and both tools are in its tool list. `kernel_loomwright_state` gave every report's age, the follow-up count (370) and the `janitor-actionable` signal hit. **Janitor's actionable count (2) was not in either answer.** The tool cuts each report summary at 2,000 characters, and janitor 18.3.0 writes `summary` last in a body of about 30,000 characters. The chat itself was **not run**, because no model or API key was available (see below). |
@@ -110,6 +112,21 @@ So this half of check 1 fails on this build, whatever model runs it. Two possibl
 - Or put the compared value on the signal hit in the overview.
 
 Either fix needs a test that pins a janitor body longer than 2,000 characters.
+
+## Check 1, live (2026-12-04)
+
+This was the owner's real kernel and app, built from `main` at `2bbcfe6` and running on the API key. `vikashruhilgit/loomwright-studio` (a fresh clone at `7682520a` under `~/studio-work`) and `studio-sandbox` were saved, and all 12 reports had just refreshed `ok`. `studio ask "what needs attention in loomwright-studio?"` started Wright session 304 (`claude-opus-5-5`, completed, $0.36 by the SDK's figure). From its reply, abridged:
+
+```
+Here's what needs your attention in loomwright-studio. All its reports ran about 4 minutes ago and none are stale. Nothing is running right now.
+…
+2. 374 follow-up drafts are waiting for a decision (backlog report). …
+3. Janitor found 1 leftover it can clear. The action is janitor-act. It only clears the rows you pick, and it re-checks each one first.
+…
+Separately, studio-sandbox has a janitor signal of its own: 2 leftovers it can clear.
+```
+
+**Passed.** Wright named janitor's actionable count (1) and the follow-up drafts (374), and gave the reports' age ("about 4 minutes ago"). The part the earlier walk failed on, janitor's count, now reaches Wright through `kernel_loomwright_state`, so the review-iteration-1 fix is confirmed live. It gave ages per report, not per draft. Asked earlier the same day, before loomwright-studio was saved, Wright said so and named the only saved workspace; it guessed nothing.
 
 ## Check 2: a cleanup ask with janitor-act set to Ask (run A, same kernel)
 

@@ -7,7 +7,7 @@ Everything here was observed on 2026-12-03 against the active Loomwright 18.3.0 
 Verdict:
 
 - **AC1: observed.** `setup-providers.sh check`, `owner-pending` on 2026-12-03, was run on 2026-12-04 (see below).
-- **AC14: partly observed.** The probe, the refresh with its overview counts, and the readiness check's `missing` then `ok` were observed. Two steps need the owner and are recorded `owner-pending` with their exact steps: `/loomwright:backlog` in Auto, and the base branch fixed through the cockpit's own setup action. One step, the Ask run of a janitor row, is **unreachable under the 18.3.0 pin** and is not claimed done; the section below says why and what unblocks it.
+- **AC14: partly observed.** The probe, the refresh with its overview counts, and the readiness check's `missing` then `ok` were observed. The two `owner-pending` steps were walked live on 2026-12-04. `/loomwright:backlog` in Auto passed. The base branch fixed through the cockpit's own setup action **failed**: the run reports `done`, but its session is denied the setup script, so nothing changes (filed as lc-5). One step, the Ask run of a janitor row, is **unreachable under the 18.3.0 pin** and is not claimed done; the section below says why and what unblocks it.
 
 ## AC1: the host-mode probe
 
@@ -102,7 +102,7 @@ The overview showed janitor's actionable count (1) and backlog's follow-up count
 
 **Found by an earlier walk and fixed here.** The first walk, on a build before the fix, read `reports_first_run` as `4 of 6 reports ran ok; …; janitor has not run`. The cause was the check's refresh condition: it refreshed only when no report row existed. Five reports had finished, so it never waited for janitor, which was still on its 50 s first run. The check now waits for every report that never ran or is running now: it joins a running one and never starts it twice. `kernel/test/loomwright-readiness.test.ts` pins this with a deterministic test, where janitor finishes only after readiness has asked to wait. The test fails under each of two mutations: dropping the "running now" clause, and not awaiting the refresh. The two walks above are on the fixed build.
 
-### Base branch: `missing`, then `ok` (observed; the cockpit's own fix is `owner-pending`)
+### Base branch: `missing`, then `ok` (observed by hand; the cockpit's own fix FAILS, 2026-12-04)
 
 `base_branch` read `missing` on the fresh clone, with the fix `{kind: "action", action: "setup", args: ["base-branch"]}`. Loomwright's own setup script then set it by hand, and an on-demand re-run read `ok`:
 
@@ -118,6 +118,16 @@ The re-run after a fix action's end, which is the automatic path, is pinned by `
 2. In the cockpit, open that workspace's readiness. `base_branch` reads `missing` with the fix "Run Loomwright's setup for base-branch in this project."
 3. Start the fix in its mode (Manual answers a plain step; Ask or Auto starts the `setup base-branch` run). This spends tokens.
 4. When the run ends, readiness runs again by itself. Record here that `base_branch` reads `ok` and that `GET /loomwright/action-runs/:id` shows the run `done`.
+
+**Walked 2026-12-04: the cockpit's fix does not work.** Kernel and app were built from `main` at `2bbcfe6`, with a fresh clone at `7682520a` under `~/studio-work` saved as a workspace. Readiness read `base_branch` `missing` with "Open setup", and the link opened the `setup` card with `base-branch` in Args. With `setup` in Ask, Run raised approval card 80 (`Loomwright setup in loomwright-studio`, effect `local-write`), and the owner approved it once. Run 1 then ended with status `done`, session 305 (`claude-opus-5-5`, $0.44), but the session changed nothing:
+
+```
+completed: I couldn't check your base branch, and nothing was changed. A permission rule in this session blocks the setup script from running. The command `bash …/setup-base-branch.sh status` was refused with `bash_prefix_not_allowed`.
+```
+
+`.supervisor/config.json` was still absent afterwards, and readiness still read "5 of 11 ready".
+
+**Cause.** `setup` is a `local-write` command, but `COCKPIT_LOCAL_WRITE_SCRIPTS` (`kernel/src/loomwright/action-policy.ts`) admits none of its scripts. The comment there says "`capability-check` and `setup` name none". It came from `grep -ohE 'scripts/[A-Za-z0-9_.-]+\.sh' commands/<name>.md`, but 18.3.0's `commands/setup.md` names its scripts bare: `setup-base-branch.sh`, `setup-memory.sh`, `setup-routing.sh`, `setup-statusline.sh`, `seed-rules.sh`, `add-rule.sh`, `send-webhook.sh`, `set-otel-resource-attrs.sh`. The "a policy that leaves out a needed script is forced Manual" guard (`COCKPIT_COMMAND_SCRIPT_NEEDS`) lists only `janitor`. So `setup` is neither admitted nor forced Manual: every readiness "Open setup" fix leads to a run that spends tokens, changes nothing and reports `done`. It is filed as `.supervisor/requirements/lw-cockpit/2026-12-04-120000-lc-5-the-cockpit-setup-fix-can-run-its-setup-scripts.md`.
 
 ### One janitor row in Ask (unreachable under the 18.3.0 pin)
 
@@ -135,13 +145,15 @@ What unblocks it, each a Loomwright change outside this PR:
 
 Until one of them ships in a pinned or contract-declared version, this AC14 step stays unreachable and is not owner-pending.
 
-### `/loomwright:backlog` in Auto (`owner-pending`)
+### `/loomwright:backlog` in Auto (observed 2026-12-04)
 
 This spends tokens.
 
 1. With the kernel running, set the `backlog` command to Auto for the workspace: `PUT /loomwright/workspaces/:id/modes` with `{"action": "backlog", "mode": "auto"}`.
 2. Start it from the cockpit: `POST /loomwright/workspaces/:id/actions/backlog/start`.
 3. Record here the run row (`GET /loomwright/action-runs/:id`, status `done`), its kernel session (the `loomwright_action_started` and `loomwright_action_ended` events, `source: "cockpit"`) and the session's tokens.
+
+**Observed 2026-12-04** on the same build and workspace. The owner set `backlog` to Auto through the card's confirmation (`set_by` `owner`) and pressed Run. Run 2 ran with no args, `started_by owner`, `mode_at_start auto`, no approval. It ended `done` in session 306 (`claude-opus-5-5`, 07:33:53 to 07:37:08 UTC, $0.38 by the SDK's figure; tokens: 10 input, 1,657 output, 59,759 cache-create, 228,708 cache-read). Events 60918 `loomwright_action_started` (`run_id 2`, `action backlog`) and 60963 `loomwright_action_ended` (`status done`) both carry `source: "cockpit"`. Its outcome reports 640 items (232 done, 23 abandoned, 6 open, 5 proposed, 374 follow-up), the same as the report. The screenshot is `docs/evidence/lc-3-loomwright-screen/backlog-auto.png`.
 
 ## Reproducing
 
