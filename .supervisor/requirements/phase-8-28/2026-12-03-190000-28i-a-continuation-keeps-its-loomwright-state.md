@@ -34,3 +34,9 @@ kernel/test/sessions.test.ts
 docs/architecture/loomwright.md
 
 ## Status: pending
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-04T09:32:30Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/349

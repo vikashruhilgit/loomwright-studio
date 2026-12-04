@@ -27,3 +27,9 @@ kernel/test/run-confinement.test.ts
 docs/evidence/phase-8-28k-install-root-adapters.md
 
 ## Status: pending
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-04T09:32:35Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/355

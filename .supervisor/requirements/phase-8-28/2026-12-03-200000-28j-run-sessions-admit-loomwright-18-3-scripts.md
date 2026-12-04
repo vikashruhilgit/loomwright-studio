@@ -35,3 +35,9 @@ kernel/test/fixtures/loomwright-18.3.0-instructions.json
 kernel/test/loomwright-conformance.test.ts
 
 ## Status: pending
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-04T09:32:33Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/352
