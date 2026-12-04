@@ -421,85 +421,97 @@ const signal = (id: string, reportName: string, field: string, op: SignalOp, val
  * is `outward`); `exclusive` is true where the command doc takes the run lock. The contract supersedes a row as soon
  * as it declares the section (Loomwright PR A/B).
  */
-export const PINNED_COCKPIT_CONTRACTS: Readonly<Record<string, PinnedCockpitContract>> = Object.freeze({
-  "18.3.0": Object.freeze<PinnedCockpitContract>({
-    commands: Object.freeze<PinnedCockpitContract["commands"]>({
-      // commands/agent-help.md:2 "List all available agent commands and usage examples".
-      "agent-help": { effect: "read", exclusive: false },
-      // commands/automate.md:2 "drive each item ... to a reviewed PR (opt-in trusted auto-merge)"; :107 "run lock".
-      automate: { effect: "outward", exclusive: true },
-      // commands/autonomous.md:2 "loop by default with stacked PRs"; :116 "acquire run lock".
-      autonomous: { effect: "outward", exclusive: true },
-      // commands/backlog.md:66 `--verify` stamps, in branch mode `meta-sync.sh push`.
-      backlog: { effect: "outward", exclusive: false },
-      // commands/capability-check.md:26,35 `--save` writes .supervisor/capability/, `--update-baseline` rewrites docs/CAPABILITY_BASELINE.json.
-      "capability-check": { effect: "local-write", exclusive: false },
-      // commands/code-reviewer.md:2 "Review code changes" (reports only).
-      "code-reviewer": { effect: "read", exclusive: false },
-      // commands/dreaming.md:5 "the TWO remote-affecting actions" (rules / memory delivery PRs).
-      dreaming: { effect: "outward", exclusive: false },
-      // commands/handoff.md:5 "writes only a derived digest".
-      handoff: { effect: "local-write", exclusive: false },
-      // commands/insights.md:5 "writes only a derived report".
-      insights: { effect: "local-write", exclusive: false },
-      // commands/janitor.md:5 acts on the picked rows (`act --confirm`); "never merges, never pushes".
-      janitor: { effect: "local-write", exclusive: false },
-      // commands/launch-pad.md:2 "save to jobs folder".
-      "launch-pad": { effect: "local-write", exclusive: false },
-      // commands/obsidian.md:5 "WRITES only into an external Obsidian vault".
-      obsidian: { effect: "local-write", exclusive: false },
-      // commands/orchestrator.md:119 branch-mode `meta-publish` "pushes exactly that path".
-      orchestrator: { effect: "outward", exclusive: false },
-      // commands/pr-postmortem.md:2 "append one fail-safe trend line to .supervisor/postmortem/".
-      "pr-postmortem": { effect: "local-write", exclusive: false },
-      // commands/product-owner.md:294 "Publish (branch mode)" through `meta-publish`.
-      "product-owner": { effect: "outward", exclusive: false },
-      // commands/propose.md:5 "writes only derived drafts".
-      propose: { effect: "local-write", exclusive: false },
-      // commands/red-team-reviewer.md:43 "the agent has no Write tool".
-      "red-team-reviewer": { effect: "read", exclusive: false },
-      // commands/review-pr.md:38 "push to the PR branch".
-      "review-pr": { effect: "outward", exclusive: false },
-      // commands/rules.md:5 `add` / `retract` write `.agent/rules/*.json` on confirmation.
-      rules: { effect: "local-write", exclusive: false },
-      // commands/setup.md:294 writes user-scope config (`egress.json`, settings).
-      setup: { effect: "local-write", exclusive: false },
-      // commands/supervisor.md:2 "to PR creation"; :54 "Run the run-lock acquire first".
-      supervisor: { effect: "outward", exclusive: true },
-      // commands/telemetry.md:174 "NEVER call `gh issue create` ... posting is the hook's job" (writes consent only).
-      telemetry: { effect: "local-write", exclusive: false },
-    }),
-    reports: Object.freeze([
-      report("backlog", "scripts/automate-helpers.sh", ["backlog", "--json"]),
-      report("janitor", "scripts/janitor-report.sh", ["--json"]),
-      report("feature-scorecard", "scripts/build-feature-scorecard.sh", ["--json"]),
-      report("curation-status", "scripts/curation-status.sh", ["status", "--json"]),
-      report("machine-load", "scripts/machine-load.sh", ["--json"]),
-      report("loop-evidence", "scripts/build-loop-evidence.sh", ["--jsonl"]),
-    ]),
-    actions: Object.freeze([
-      // commands/janitor.md:5 "Only after the owner answers the `JAN-ACT` question does it run `act --confirm` on
-      // exactly the picked rows ... never merges, never pushes"; scripts/janitor-report.sh:9 the `act` usage.
-      Object.freeze({
-        name: "janitor-act",
-        report: "janitor",
-        script: "scripts/janitor-report.sh",
-        args: Object.freeze(["act", "--confirm", "<ids>"]),
-        effect: "local-write" as const,
-        manual_only: true,
-        never_from_host: false,
-        needs_input: Object.freeze([]),
-        refuses: "acts only on the picked row ids; never merges or pushes",
-      }),
-    ]),
-    setup: null,
-    signals: Object.freeze([
-      signal("janitor-actionable", "janitor", "/summary/actionable", "gt", 0, "Janitor lists leftovers it can clear.", { action: "janitor-act", args: [] }),
-      signal("backlog-stale-runs", "backlog", "/stale_runs", "non_empty", null, "A run file is unfinished but its item has moved on.", { command: "janitor", args: [] }),
-      signal("backlog-unknown", "backlog", "/totals/unknown", "gt", 0, "Some items have no readable state.", { command: "backlog", args: ["--unknown"] }),
-      signal("backlog-follow-up", "backlog", "/totals/follow_up", "gt", 0, "Follow-up drafts are waiting for a decision.", { command: "backlog", args: ["--state", "follow_up"] }),
-    ]),
+/**
+ * 18.3.0's cockpit, read by hand from that install. Line numbers cited below are 18.3.0's. 18.7.1 reuses it unchanged
+ * (`PINNED_COCKPIT_CONTRACTS`); the evidence is `docs/evidence/pin-loomwright-18.7.1.md`.
+ */
+const COCKPIT_18_3_0 = Object.freeze<PinnedCockpitContract>({
+  commands: Object.freeze<PinnedCockpitContract["commands"]>({
+    // commands/agent-help.md:2 "List all available agent commands and usage examples".
+    "agent-help": { effect: "read", exclusive: false },
+    // commands/automate.md:2 "drive each item ... to a reviewed PR (opt-in trusted auto-merge)"; :107 "run lock".
+    automate: { effect: "outward", exclusive: true },
+    // commands/autonomous.md:2 "loop by default with stacked PRs"; :116 "acquire run lock".
+    autonomous: { effect: "outward", exclusive: true },
+    // commands/backlog.md:66 `--verify` stamps, in branch mode `meta-sync.sh push`.
+    backlog: { effect: "outward", exclusive: false },
+    // commands/capability-check.md:26,35 `--save` writes .supervisor/capability/, `--update-baseline` rewrites docs/CAPABILITY_BASELINE.json.
+    "capability-check": { effect: "local-write", exclusive: false },
+    // commands/code-reviewer.md:2 "Review code changes" (reports only).
+    "code-reviewer": { effect: "read", exclusive: false },
+    // commands/dreaming.md:5 "the TWO remote-affecting actions" (rules / memory delivery PRs).
+    dreaming: { effect: "outward", exclusive: false },
+    // commands/handoff.md:5 "writes only a derived digest".
+    handoff: { effect: "local-write", exclusive: false },
+    // commands/insights.md:5 "writes only a derived report".
+    insights: { effect: "local-write", exclusive: false },
+    // commands/janitor.md:5 acts on the picked rows (`act --confirm`); "never merges, never pushes".
+    janitor: { effect: "local-write", exclusive: false },
+    // commands/launch-pad.md:2 "save to jobs folder".
+    "launch-pad": { effect: "local-write", exclusive: false },
+    // commands/obsidian.md:5 "WRITES only into an external Obsidian vault".
+    obsidian: { effect: "local-write", exclusive: false },
+    // commands/orchestrator.md:119 branch-mode `meta-publish` "pushes exactly that path".
+    orchestrator: { effect: "outward", exclusive: false },
+    // commands/pr-postmortem.md:2 "append one fail-safe trend line to .supervisor/postmortem/".
+    "pr-postmortem": { effect: "local-write", exclusive: false },
+    // commands/product-owner.md:294 "Publish (branch mode)" through `meta-publish`.
+    "product-owner": { effect: "outward", exclusive: false },
+    // commands/propose.md:5 "writes only derived drafts".
+    propose: { effect: "local-write", exclusive: false },
+    // commands/red-team-reviewer.md:43 "the agent has no Write tool".
+    "red-team-reviewer": { effect: "read", exclusive: false },
+    // commands/review-pr.md:38 "push to the PR branch".
+    "review-pr": { effect: "outward", exclusive: false },
+    // commands/rules.md:5 `add` / `retract` write `.agent/rules/*.json` on confirmation.
+    rules: { effect: "local-write", exclusive: false },
+    // commands/setup.md:294 writes user-scope config (`egress.json`, settings).
+    setup: { effect: "local-write", exclusive: false },
+    // commands/supervisor.md:2 "to PR creation"; :54 "Run the run-lock acquire first".
+    supervisor: { effect: "outward", exclusive: true },
+    // commands/telemetry.md:174 "NEVER call `gh issue create` ... posting is the hook's job" (writes consent only).
+    telemetry: { effect: "local-write", exclusive: false },
   }),
+  reports: Object.freeze([
+    report("backlog", "scripts/automate-helpers.sh", ["backlog", "--json"]),
+    report("janitor", "scripts/janitor-report.sh", ["--json"]),
+    report("feature-scorecard", "scripts/build-feature-scorecard.sh", ["--json"]),
+    report("curation-status", "scripts/curation-status.sh", ["status", "--json"]),
+    report("machine-load", "scripts/machine-load.sh", ["--json"]),
+    report("loop-evidence", "scripts/build-loop-evidence.sh", ["--jsonl"]),
+  ]),
+  actions: Object.freeze([
+    // commands/janitor.md:5 "Only after the owner answers the `JAN-ACT` question does it run `act --confirm` on
+    // exactly the picked rows ... never merges, never pushes"; scripts/janitor-report.sh:9 the `act` usage.
+    Object.freeze({
+      name: "janitor-act",
+      report: "janitor",
+      script: "scripts/janitor-report.sh",
+      args: Object.freeze(["act", "--confirm", "<ids>"]),
+      effect: "local-write" as const,
+      manual_only: true,
+      never_from_host: false,
+      needs_input: Object.freeze([]),
+      refuses: "acts only on the picked row ids; never merges or pushes",
+    }),
+  ]),
+  setup: null,
+  signals: Object.freeze([
+    signal("janitor-actionable", "janitor", "/summary/actionable", "gt", 0, "Janitor lists leftovers it can clear.", { action: "janitor-act", args: [] }),
+    signal("backlog-stale-runs", "backlog", "/stale_runs", "non_empty", null, "A run file is unfinished but its item has moved on.", { command: "janitor", args: [] }),
+    signal("backlog-unknown", "backlog", "/totals/unknown", "gt", 0, "Some items have no readable state.", { command: "backlog", args: ["--unknown"] }),
+    signal("backlog-follow-up", "backlog", "/totals/follow_up", "gt", 0, "Follow-up drafts are waiting for a decision.", { command: "backlog", args: ["--state", "follow_up"] }),
+  ]),
+});
+
+export const PINNED_COCKPIT_CONTRACTS: Readonly<Record<string, PinnedCockpitContract>> = Object.freeze({
+  "18.3.0": COCKPIT_18_3_0,
+  // 18.7.1 (2026-12-05) declares no cockpit either (`capabilities.json` `cockpit: null`). Checked against 18.3.0: the same
+  // 22 commands, with no change to any effect or run lock; the six report scripts, janitor-report.sh (the action),
+  // the setup status scripts and adapters/pr-claim.sh byte-identical; each report's JSON shape the same, run on a
+  // real workspace with `git status --porcelain --ignored` unchanged; the signals' fields present; every command
+  // names the same scripts (`test/fixtures/loomwright/command-scripts-18.7.1.json`).
+  "18.7.1": COCKPIT_18_3_0,
 });
 
 // ---- Resolution ---------------------------------------------------------------------------------------------------

@@ -188,25 +188,29 @@ function configCellJudge(key: string): PinnedSetupStatus["judge"] {
  * has no single setup status). Read from each script's header in the install; each was run by the lc-2 host-mode
  * probe with and without the host switch, and left `git status --porcelain` (and `--ignored`) unchanged.
  */
+const SETUP_STATUS_18_3_0 = Object.freeze<PinnedSetupStatus[]>([
+  // setup-base-branch.sh:17 "status  read-only for the config"; prints `config .base_branch: <cell>`.
+  { module: "base-branch", script: "scripts/setup-base-branch.sh", args: ["status"], skip: null, judge: configCellJudge("base_branch") },
+  // setup-memory.sh `check` (report.sh:324): `Memory readiness: configured | not configured | partial … | gated … | unknown …`.
+  { module: "memory", script: "scripts/setup-memory.sh", args: ["check"], skip: null, judge: verdictJudge("Memory readiness:") },
+  // setup-routing.sh:35 "status  Read-only"; prints `config .routing: <cell>` (absent: every seat uses Claude).
+  { module: "providers-routing", script: "scripts/setup-routing.sh", args: ["status"], skip: null, judge: configCellJudge("routing") },
+  // setup-statusline.sh:49 "check  read-only ... Writes nothing"; `Statusline readiness: configured | not configured | foreign … | unknown …`.
+  { module: "statusline", script: "scripts/setup-statusline.sh", args: ["check"], skip: null, judge: verdictJudge("Statusline readiness:") },
+  // setup-providers.sh `check` runs each provider CLI's headless smoke: it can spend tokens, so readiness never runs it.
+  {
+    module: "providers",
+    script: null,
+    args: [],
+    skip: "not run: setup-providers.sh check starts each provider's CLI headless to test it, which can spend tokens",
+    judge: () => ({ state: "unknown" as const, evidence: "not run" }),
+  },
+]);
+
 export const PINNED_SETUP_STATUS: Readonly<Record<string, readonly PinnedSetupStatus[]>> = Object.freeze({
-  "18.3.0": Object.freeze<PinnedSetupStatus[]>([
-    // setup-base-branch.sh:17 "status  read-only for the config"; prints `config .base_branch: <cell>`.
-    { module: "base-branch", script: "scripts/setup-base-branch.sh", args: ["status"], skip: null, judge: configCellJudge("base_branch") },
-    // setup-memory.sh `check` (report.sh:324): `Memory readiness: configured | not configured | partial … | gated … | unknown …`.
-    { module: "memory", script: "scripts/setup-memory.sh", args: ["check"], skip: null, judge: verdictJudge("Memory readiness:") },
-    // setup-routing.sh:35 "status  Read-only"; prints `config .routing: <cell>` (absent: every seat uses Claude).
-    { module: "providers-routing", script: "scripts/setup-routing.sh", args: ["status"], skip: null, judge: configCellJudge("routing") },
-    // setup-statusline.sh:49 "check  read-only ... Writes nothing"; `Statusline readiness: configured | not configured | foreign … | unknown …`.
-    { module: "statusline", script: "scripts/setup-statusline.sh", args: ["check"], skip: null, judge: verdictJudge("Statusline readiness:") },
-    // setup-providers.sh `check` runs each provider CLI's headless smoke: it can spend tokens, so readiness never runs it.
-    {
-      module: "providers",
-      script: null,
-      args: [],
-      skip: "not run: setup-providers.sh check starts each provider's CLI headless to test it, which can spend tokens",
-      judge: () => ({ state: "unknown" as const, evidence: "not run" }),
-    },
-  ]),
+  "18.3.0": SETUP_STATUS_18_3_0,
+  // 18.7.1: every setup-*.sh above is byte-identical to 18.3.0's (`docs/evidence/pin-loomwright-18.7.1.md`).
+  "18.7.1": SETUP_STATUS_18_3_0,
 });
 
 // ---- The checks -------------------------------------------------------------------------------------------------
