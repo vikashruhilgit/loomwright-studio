@@ -13,7 +13,7 @@ import { Button } from "../../components/Button/Button";
 import { type Read, failureDetail } from "../schedules/model";
 import { safe } from "../settings/model";
 import { anyRunning } from "./cockpit-api";
-import { ageText, attentionCounts, lastRefresh, loomwrightProblem, pluginVersion, readinessText, runningText, runningView, sortOverview, timeText } from "./model";
+import { agoText, attentionCounts, lastRefresh, loomwrightProblem, pluginVersion, readinessText, runningText, runningView, sortOverview, timeText } from "./model";
 import { Note, ReportLine, SignalList } from "./parts";
 import { workspaceLink } from "./route";
 
@@ -28,7 +28,7 @@ export function workspaceName(row: Pick<LoomwrightWorkspaceOverview, "repo" | "p
 export function refreshedText(row: Pick<LoomwrightWorkspaceOverview, "reports">): string {
   const last = lastRefresh(row.reports);
   if (last === null) return "Never refreshed";
-  return `Refreshed ${timeText(last.at)}${last.ageSeconds === null ? "" : ` (${ageText(last.ageSeconds)} ago)`}`;
+  return `Refreshed ${timeText(last.at)}${last.ageSeconds === null ? "" : ` (${agoText(last.ageSeconds)})`}`;
 }
 
 /** The signal hits by severity, only the ones there are ("1 blocked · 2 attention"), or "No signals". */

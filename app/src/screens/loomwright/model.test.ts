@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   EFFECT_WORDS,
   ageText,
+  agoText,
   attentionCounts,
   bodyText,
   changeText,
@@ -70,6 +71,13 @@ describe("a report's line", () => {
     expect(staleWords({ age_seconds: null })).toBe("the last refresh failed");
   });
 
+  it("an age under a minute reads 'just now', never 'just now ago'", () => {
+    expect(staleWords({ age_seconds: 0 })).toBe("the last refresh failed just now");
+    expect(staleWords({ age_seconds: 59 })).toBe("the last refresh failed just now");
+    expect(reportView(report("janitor", { age_seconds: 30 }), [signal("a")]).text).toBe("janitor: 1 signal, just now");
+    expect(reportView(report("janitor", { stale: true, age_seconds: 5 }), [signal("a")]).text).toBe("janitor: 1 signal (stale: the last refresh failed just now)");
+  });
+
   it("a report the install does not declare, or with no result, says so in one line", () => {
     expect(reportAbsence(undefined, undefined, "backlog")).toBe("This Loomwright does not declare a backlog report.");
     expect(reportAbsence(report("backlog", { declared: false }), {}, "backlog")).toBe("This Loomwright does not declare a backlog report.");
@@ -112,6 +120,10 @@ describe("effects, modes and the change text", () => {
 describe("ages and what is running", () => {
   it("writes ages short", () => {
     expect([ageText(5), ageText(300), ageText(7200), ageText(200_000)]).toEqual(["just now", "5 min", "2 h", "2 d"]);
+  });
+
+  it("writes how long ago without doubling 'ago' on 'just now'", () => {
+    expect([agoText(0), agoText(59), agoText(60), agoText(7200)]).toEqual(["just now", "just now", "1 min ago", "2 h ago"]);
   });
 
   it("tells runs from lanes by the -L<n> suffix, and lists the kernel sessions", () => {

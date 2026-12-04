@@ -130,6 +130,15 @@ export function ageText(seconds: number): string {
   return `${Math.floor(seconds / 86_400)} d`;
 }
 
+/**
+ * An age as words that read after a verb: "just now", "4 min ago". Every caller that says how long ago something
+ * happened goes through this, never `${ageText(s)} ago`, which reads "just now ago" under a minute.
+ */
+export function agoText(seconds: number): string {
+  const age = ageText(seconds);
+  return age === "just now" ? age : `${age} ago`;
+}
+
 /** An ISO time as local "HH:MM, D Mon"; the text as it came when it does not parse. */
 export function timeText(iso: string): string {
   const at = new Date(iso);
@@ -224,7 +233,7 @@ export type ReportView =
  * ago the failed refresh finished, never how old the kept body is; the words say so rather than call it the body's age.
  */
 export function staleWords(report: Pick<LoomwrightReportState, "age_seconds"> | undefined): string {
-  return report?.age_seconds == null ? "the last refresh failed" : `the last refresh failed ${ageText(report.age_seconds)} ago`;
+  return report?.age_seconds == null ? "the last refresh failed" : `the last refresh failed ${agoText(report.age_seconds)}`;
 }
 
 export function reportView(report: LoomwrightReportState, signals: readonly Pick<LoomwrightSignalHit, "report">[]): ReportView {
@@ -234,7 +243,7 @@ export function reportView(report: LoomwrightReportState, signals: readonly Pick
   const count = reportCount(report, signals);
   if (count !== null) {
     // A stale body's `age_seconds` is the failed refresh's, so it is worded as that, never as the body's age.
-    const age = report.stale || report.age_seconds === null ? "" : `, ${ageText(report.age_seconds)} ago`;
+    const age = report.stale || report.age_seconds === null ? "" : `, ${agoText(report.age_seconds)}`;
     const stale = report.stale ? ` (stale: ${staleWords(report)})` : "";
     return { kind: "ok", text: `${name}: ${count} ${count === 1 ? "signal" : "signals"}${age}${stale}`, stale: report.stale };
   }
