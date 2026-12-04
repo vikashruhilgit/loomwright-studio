@@ -51,7 +51,13 @@ kernel/src/sessions/loomwright-scripts.ts
 kernel/src/automate/launch.ts
 kernel/src/automate/run-exclusions.ts
 kernel/src/loomwright/run-close.ts
-kernel/src/playbooks
-kernel/test
+kernel/src/playbooks/types.ts
+kernel/src/playbooks/store.ts
+kernel/src/playbooks/drafts.ts
+kernel/test/sessions-claim-holder.test.ts
+kernel/test/sessions-policy.test.ts
+kernel/test/automate-retire.test.ts
+kernel/test/loomwright-conformance.test.ts
+kernel/test/fixtures
 docs/architecture/automate.md
 docs/OPEN_QUESTIONS.md
