@@ -75,3 +75,9 @@ docs/ARCHITECTURE.md
 docs/evidence/lc-9-folder-backlogs-and-run-details.md
 
 ## Status: pending
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-04T14:09:32Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/371

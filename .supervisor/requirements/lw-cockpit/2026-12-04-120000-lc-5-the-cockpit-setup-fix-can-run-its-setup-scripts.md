@@ -45,3 +45,9 @@ docs/architecture/loomwright-cockpit.md
 docs/evidence/
 
 ## Status: pending
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-04T14:08:49Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/366

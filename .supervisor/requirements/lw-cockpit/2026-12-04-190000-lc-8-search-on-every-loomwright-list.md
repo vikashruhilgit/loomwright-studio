@@ -73,3 +73,9 @@ app/src/screens/loomwright/loomwright.css
 app/src/screens/loomwright/Search.test.tsx
 
 ## Status: pending
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-04T14:09:18Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/370
