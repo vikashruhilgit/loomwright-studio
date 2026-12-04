@@ -466,6 +466,8 @@ export interface PlanView {
    * checklist leaves unchecked.
    */
   readonly pending: number;
+  /** Items in a waiting state (`WAITING_STATES`): not work a run takes now, and not settled either. */
+  readonly waiting: number;
   /**
    * It has pending items and no run worked on it. A plan doc's own `done (index document …)` stamp does not count:
    * Loomwright stamps every plan doc so (the doc itself is no work item), so the stamp says nothing about its items.
@@ -495,7 +497,8 @@ export function planView(plan: LoomwrightBacklogPlan, states: ReadonlyMap<string
     return (ia < 0 ? order.length - 1 : ia) - (ib < 0 ? order.length - 1 : ib);
   });
   const pending = items.filter((i) => i.pending).length;
-  return { items, counts, pending, neverRun: pending > 0 && plan.runs.length === 0 };
+  const waiting = items.filter((i) => i.state !== null && WAITING_STATES.has(i.state)).length;
+  return { items, counts, pending, waiting, neverRun: pending > 0 && plan.runs.length === 0 };
 }
 
 export interface JanitorRow {

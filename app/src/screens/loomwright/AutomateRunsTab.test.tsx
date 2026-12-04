@@ -307,6 +307,30 @@ describe("AutomateRunsTab, lc-9", () => {
     expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Never run · 1 still to do · 1 proposed · 2 parked · 1 follow up · 1 brief shipped · read from the meta branch");
   });
 
+  it("badges a plan Waiting, not Settled, when nothing is left to run but parked work remains", async () => {
+    const folder: LoomwrightBacklogPlan = {
+      kind: "folder",
+      path: `${RQ}/provider-routing`,
+      origin: "meta",
+      title: "provider-routing",
+      status: null,
+      index: false,
+      items: [
+        { path: `${RQ}/provider-routing/01-a.md`, checked: false, run_check: null, status: "done" },
+        { path: `${RQ}/provider-routing/02-b.md`, checked: false, run_check: null, status: "parked" },
+      ],
+      runs: [{ run_id: "automate-2026-11-28-074140", status: "done", origin: "meta" }],
+    };
+    mount(() => page([DONE], { plans: [folder] }), {}, withBoard([]));
+    // Nothing to run, so it is hidden with the settled plans until the owner shows all.
+    expect((await screen.findByTestId("loomwright-backlogs-state")).textContent).toBe("Backlogs: 0 of 1 with work still to do");
+    fireEvent.click(screen.getByTestId("loomwright-backlogs-all"));
+    const row = screen.getByTestId("loomwright-plan");
+    expect(row.getAttribute("data-pending")).toBe("0");
+    expect(within(row).getByRole("button").textContent).toContain("Waiting");
+    expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Nothing left to do · 1 parked · 1 done · 1 run · read from the meta branch");
+  });
+
   it("takes the board first, then a run's done check-off, then the item's own stamp", async () => {
     const p: LoomwrightBacklogPlan = {
       ...PAUTH,
