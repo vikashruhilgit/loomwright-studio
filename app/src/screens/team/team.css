@@ -451,3 +451,14 @@
   display: list-item;
   cursor: pointer;
 }
+/* hk-1: "Show archived" sits beside New crew member. */
+.team-archived-toggle {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  cursor: pointer;
+}

@@ -131,6 +131,16 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `A session ${g("kind") ?? "start"}${forAgent(r, g("agent"))} was refused: ${words(g("reason")) ?? "no reason recorded"}${withText(timeOf(fields(p).retry_at, r), ". Retry ")}.`;
   },
+  // hk-1: `{id, old_status, by}`; archive turns the member off and keeps every row and file.
+  agent_archived: (p, r) => {
+    const g = reader(p);
+    return `${agentOf(r, g("id"), "An agent")} was archived${withText(g("by"), " by ")}: turned off, its history kept.`;
+  },
+  // hk-1: `{id, archived_at, by}`; it comes back off.
+  agent_restored: (p, r) => {
+    const g = reader(p);
+    return `${agentOf(r, g("id"), "An agent")} was restored${withText(g("by"), " by ")}. It is still off.`;
+  },
   agent_created: (p, r) => {
     const g = reader(p);
     return `${agentOf(r, g("id"), "An agent")} was created${withText(g("by"), " by ")}.`;
@@ -313,6 +323,16 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   playbook_dry_run: (p, r) => {
     const g = reader(p);
     return `Dry run of playbook ${playbookOf(p, r) ?? "unknown"}${withText(g("version"), " v")} ${g("status") ?? "was recorded"}.`;
+  },
+  // hk-1: `{playbook_id, old_status, by}`.
+  playbook_archived: (p, r) => {
+    const g = reader(p);
+    return `Playbook ${playbookOf(p, r) ?? "unknown"} was archived${withText(g("by"), " by ")}: turned off, its versions and runs kept.`;
+  },
+  // hk-1: `{playbook_id, archived_at, by}`.
+  playbook_restored: (p, r) => {
+    const g = reader(p);
+    return `Playbook ${playbookOf(p, r) ?? "unknown"} was restored${withText(g("by"), " by ")}. It is still off.`;
   },
   playbook_enabled: (p, r) => {
     const g = reader(p);
@@ -550,6 +570,12 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   trigger_updated: (p) => {
     const g = reader(p);
     return `Trigger${withText(g("trigger_id"), " ")} was updated${paren(g("kind"))}.`;
+  },
+  // hk-1: `{old, new}`, each a number of days (`old` null when the window was the proposed default).
+  usage_window_set: (p) => {
+    const f = fields(p);
+    const days = typeof f.new === "number" && Number.isInteger(f.new) ? String(f.new) : undefined;
+    return days === undefined ? "The usage window was changed." : `The usage window was set to ${days} ${days === "1" ? "day" : "days"}.`;
   },
   wakeup_scheduled: (p, r) => {
     const g = reader(p);

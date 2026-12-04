@@ -26,6 +26,13 @@ export interface PlaybookActions {
   readonly revealTurnOn: (playbook: PlaybookListing) => void;
   readonly runNow: (playbook: PlaybookListing) => void;
   readonly editInEnglish: (playbook: PlaybookListing) => void;
+  /** hk-1: `POST /playbooks/:id/archive` or `/restore`. Absent where a view offers neither. */
+  readonly archive?: (playbook: PlaybookListing, to: "archive" | "restore") => void;
+}
+
+/** hk-1: whether the kernel says the owner archived it. An archived playbook never runs and is not turned on from here. */
+export function isArchived(playbook: { readonly archived_at?: string | null }): boolean {
+  return typeof playbook.archived_at === "string";
 }
 
 /** `compact`: plain caption text that wraps (the list's narrow cells); otherwise a Badge. */
@@ -84,7 +91,9 @@ export function PlaybookSwitch({ playbook, actions }: PlaybookSwitchProps) {
       aria-checked={on}
       aria-label={switchName(playbook)}
       aria-busy={busy ? "true" : undefined}
-      disabled={actions.offline || (actions.pending !== null && !busy)}
+      // hk-1: an archived playbook is restored before anything turns it on, so its switch reveals nothing.
+      disabled={actions.offline || (actions.pending !== null && !busy) || isArchived(playbook)}
+      title={isArchived(playbook) ? "Archived: restore it first" : undefined}
       data-testid={IDS.switch}
       data-playbook={playbook.id}
       onClick={() => (on ? actions.turnOff(playbook) : actions.revealTurnOn(playbook))}

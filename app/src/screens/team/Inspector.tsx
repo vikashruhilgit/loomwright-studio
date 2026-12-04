@@ -9,7 +9,9 @@
 //   "Kernel tool names, as enforced", the kernel-enforced lists read from its
 //   settings file (allowed tools, Bash prefixes) and its `never` list unchanged; then model, limits,
 //   workspaces and the memory files as plain paths. Rename, Set a field, Off
-//   and On call `POST /agents/:id/rename|set|off|on`.
+//   and On call `POST /agents/:id/rename|set|off|on`. hk-1: Archive calls
+//   `POST /agents/:id/archive` (its refusal shown here with its reason); an
+//   archived member shows Restore (`/restore`) instead of Turn on.
 // - Wright: only the `WrightSetField` fields are offered (`POST
 //   /agents/wright/set`, item 07). Its permission mode and tool policy are
 //   shown read-only with "edit wright.json". `GET /agents/wright` is never
@@ -38,7 +40,8 @@ import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { formatTokens } from "../../components/Card/Card";
 import { SelectField, TextField } from "../../components/Input/Input";
-import { setAgentField, turnAgent } from "./actions";
+import { UsageBadge } from "../../components/UsageBadge";
+import { archiveAgent, setAgentField, turnAgent } from "./actions";
 import { Connectors, type GithubLevel, changeCapabilityGrant, changeGithubGrant, changeMcpGrant, githubLevel, mcpGrantRows } from "./Connectors";
 import {
   CLEAR_VALUE,
@@ -98,6 +101,11 @@ export interface InspectorProps {
   readonly onClose: () => void;
   /** Move focus to the Set a field control on open (the ⌘K "Set a field" command). */
   readonly focusSet?: boolean;
+  /**
+   * hk-1: an archive or restore succeeded. The member may leave the roster the screen shows (and this inspector
+   * with it), so the screen shows the words, not this inspector. A refusal stays here, in place.
+   */
+  readonly onArchived?: (text: string) => void;
 }
 
 type Notice = { readonly kind: "ok" | "error"; readonly text: string } | undefined;
@@ -318,8 +326,9 @@ function SetField({
   );
 }
 
-export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, onWrightSet, onRename, onClose, focusSet = false }: InspectorProps) {
+export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, onWrightSet, onRename, onClose, focusSet = false, onArchived }: InspectorProps) {
   const lead = isWright(agent);
+  const archived = typeof agent.archived_at === "string";
   const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const selectRef = useRef<HTMLSelectElement>(null);
@@ -363,6 +372,21 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
       const outcome = await turnAgent(api, agent.id, to);
       if (!outcome.ok) setNotice({ kind: "error", text: outcome.message });
       else setNotice({ kind: "ok", text: outcome.body.changed ? `Turned ${to}.` : `Already ${to}.` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // hk-1: Archive or Restore. The kernel's refusal (Wright, an enabled playbook uses it, a live session) is shown
+  // here with its reason; a success goes to the screen, since an archived member leaves the default roster.
+  const onArchive = async (to: "archive" | "restore") => {
+    setBusy(true);
+    setNotice(undefined);
+    try {
+      const outcome = await archiveAgent(api, agent.id, to);
+      if (!outcome.ok) setNotice({ kind: "error", text: outcome.message });
+      else if (!outcome.body.changed) setNotice({ kind: "ok", text: to === "archive" ? "Already archived." : "Not archived." });
+      else onArchived?.(to === "archive" ? `${agent.display_name} was archived: turned off, its history kept.` : `${agent.display_name} was restored. It is still off.`);
     } finally {
       setBusy(false);
     }
@@ -434,7 +458,8 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
           <h2 className="team-insp-name" id={headingId} ref={headingRef} tabIndex={-1}>
             {agent.display_name}
           </h2>
-          <div className="team-insp-kind">{lead ? "Lead agent" : `Crew member · ${agent.status}`}</div>
+          <div className="team-insp-kind">{lead ? "Lead agent" : `Crew member · ${agent.status}${archived ? " · archived" : ""}`}</div>
+          <UsageBadge usage={agent.usage} testId="team-insp-usage" />
         </div>
         {lead ? null : (
           <Button size="row" variant="ghost" onClick={onRename}>
@@ -546,7 +571,12 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
         <a className="btn team-link" data-variant="secondary" data-size="row" href={threadHash(agent.id)}>
           <span className="btn-label">Open thread</span>
         </a>
-        {lead ? null : agent.status === "off" ? (
+        {lead ? null : archived ? (
+          // hk-1: an archived member is never turned on from here; it is restored first, and comes back off.
+          <Button size="row" variant="secondary" loading={busy} onClick={() => void onArchive("restore")}>
+            Restore
+          </Button>
+        ) : agent.status === "off" ? (
           <Button size="row" variant="secondary" loading={busy} onClick={() => void onTurn("on")}>
             Turn on
           </Button>
@@ -555,6 +585,11 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
             Turn off
           </Button>
         ) : null}
+        {lead || archived ? null : (
+          <Button size="row" variant="ghost" loading={busy} onClick={() => void onArchive("archive")}>
+            Archive
+          </Button>
+        )}
       </div>
     </aside>
   );

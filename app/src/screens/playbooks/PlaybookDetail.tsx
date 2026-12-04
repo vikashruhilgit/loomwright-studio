@@ -1,11 +1,12 @@
 // One playbook (phase 7 item 04): its intent, every policy value with who set it,
 // its trigger, the On switch, its tokens and its recent runs, and the actions:
 // Edit in English, Edit fields, Version history and Run now, and the Mode control (Draft or
-// Live; Live asks first and only on an enabled playbook). Every value is the
+// Live; Live asks first and only on an enabled playbook), and (hk-1) Archive or Restore with the
+// usage state beside the title. Every value is the
 // kernel's own answer (the live store and the screen's two reads); nothing here is
 // predicted or defaulted, and an unset value reads "not set".
 import { useState } from "react";
-import type { Approval, PlaybookChangeResponse, PlaybookListing, PlaybookRun, RosterEntry, Trigger } from "../../api/contract";
+import type { Approval, PlaybookChangeResponse, PlaybookListing, PlaybookRun, RosterEntry, Trigger, UsageWindow } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
 import type { AvatarState } from "../../components/Avatar/Avatar";
 import { Badge } from "../../components/Badge/Badge";
@@ -14,6 +15,7 @@ import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { Icon } from "../../components/icons";
 import type { KernelPolicyField } from "../../components/PlaybookPolicy/PlaybookPolicy";
+import { UsageBadge } from "../../components/UsageBadge";
 import { navigate, when } from "../chat/model";
 import type { WriteOutcome } from "../chat/model";
 import {
@@ -49,7 +51,7 @@ import {
   valueOrNotSet,
 } from "./model";
 import type { Read } from "./useHistory";
-import { type Notice, type PlaybookActions, PlaybookCrumb, PlaybookSwitch, RunStatus, SetBy, Skeleton, TurnOnNote } from "./parts";
+import { type Notice, type PlaybookActions, PlaybookCrumb, PlaybookSwitch, RunStatus, SetBy, Skeleton, TurnOnNote, isArchived } from "./parts";
 
 const STATE_TONE: Readonly<Record<string, BadgeTone>> = { on: "ok", draft: "attention", off: "neutral" };
 
@@ -84,6 +86,10 @@ export interface PlaybookDetailProps {
   readonly onSet: (playbook: PlaybookListing, field: KernelPolicyField, value: string) => Promise<WriteOutcome<PlaybookChangeResponse> | undefined>;
   /** Put the dry-run-and-enable line in Wright's composer and open his thread. Sends nothing. */
   readonly onAskDryRunEnable: (playbook: PlaybookListing) => void;
+  /** hk-1: Archive or Restore's answer (done, or the kernel's refusal with its reason). */
+  readonly archiveNotice?: Notice | undefined;
+  /** hk-1: the window the usage state reads against, for its tooltip. */
+  readonly usageWindow?: UsageWindow | undefined;
 }
 
 /**
@@ -295,7 +301,10 @@ export function PlaybookDetail({
   onCancelLive,
   onSet,
   onAskDryRunEnable,
+  archiveNotice,
+  usageWindow,
 }: PlaybookDetailProps) {
+  const archived = isArchived(playbook);
   const state = stateOf(playbook);
   const on = isOn(playbook);
   const nextFire = playbook.next_fire_at ?? trigger?.next_fire_at ?? null;
@@ -309,6 +318,7 @@ export function PlaybookDetail({
           <Badge tone={STATE_TONE[state] ?? "neutral"}>{state === "on" ? "on" : state === "draft" ? "draft" : "off"}</Badge>
           <Badge>{`v${playbook.version}`}</Badge>
           {playbook.mode_set_by === null ? null : <Badge>{safe(playbook.mode)}</Badge>}
+          <UsageBadge usage={playbook.usage} window={usageWindow} testId="pb-detail-usage" />
         </div>
         <div className="pb-actions">
           <Button variant="primary" size="standalone" data-testid={IDS.editEnglish} icon={<Icon name="chat" className="pb-glyph" />} disabled={actions.offline} onClick={() => actions.editInEnglish(playbook)}>
@@ -330,7 +340,24 @@ export function PlaybookDetail({
           >
             Run now
           </Button>
+          {actions.archive === undefined ? null : (
+            <Button
+              variant="ghost"
+              size="standalone"
+              data-testid={archived ? "pb-restore" : "pb-archive"}
+              loading={actions.pending === `archive:${playbook.id}`}
+              disabled={actions.offline || (actions.pending !== null && actions.pending !== `archive:${playbook.id}`)}
+              onClick={() => actions.archive?.(playbook, archived ? "restore" : "archive")}
+            >
+              {archived ? "Restore" : "Archive"}
+            </Button>
+          )}
         </div>
+        {archiveNotice === undefined ? null : (
+          <p className="pb-notice" data-tone={archiveNotice.tone} role={archiveNotice.tone === "danger" ? "alert" : "status"} data-testid="pb-archive-notice">
+            {archiveNotice.text}
+          </p>
+        )}
         <p className="pb-status-line" role="status" data-tone={runNotice?.tone} data-testid={IDS.runNowStatus}>
           {runNotice?.text ?? (on ? "" : "Run now needs the playbook on.")}
         </p>
