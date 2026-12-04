@@ -1,4 +1,4 @@
-// One saved workspace's cockpit: the tab strip (Backlog, Runs, Cleanup, Setup, Insights) and the Actions area, each
+// One saved workspace's cockpit: the tab strip (Backlog, Runs, Automate runs, Cleanup, Setup, Insights) and the Actions area, each
 // its own component, and the one on show below it. Each entry is a link to its own route (`workspaceLink`), so the
 // strip is plain navigation: Tab moves between entries, Enter follows one, and the browser's Back returns to the last
 // one. The marked entry carries `aria-current="page"`. Every entry takes the same props (`TabProps`): the workspace
@@ -6,6 +6,7 @@
 import type { ComponentType } from "react";
 import type { LoomwrightWorkspaceResponse, StudioBridge } from "../../api/contract";
 import { ActionsArea } from "./ActionsArea";
+import { AutomateRunsTab } from "./AutomateRunsTab";
 import { BacklogTab } from "./BacklogTab";
 import { CleanupTab } from "./CleanupTab";
 import { InsightsTab } from "./InsightsTab";
@@ -37,10 +38,11 @@ interface TabEntry {
   readonly Component: ComponentType<TabProps>;
 }
 
-/** The five project tabs, then the Actions area: the strip's entries, in order. */
+/** The six project tabs, then the Actions area: the strip's entries, in order. */
 export const PROJECT_TABS: readonly TabEntry[] = Object.freeze([
   { id: "backlog", label: "Backlog", Component: BacklogTab },
   { id: "runs", label: "Runs", Component: RunsTab },
+  { id: "automate-runs", label: "Automate runs", Component: AutomateRunsTab },
   { id: "cleanup", label: "Cleanup", Component: CleanupTab },
   { id: "setup", label: "Setup", Component: SetupTab },
   { id: "insights", label: "Insights", Component: InsightsTab },

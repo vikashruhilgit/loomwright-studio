@@ -62,6 +62,7 @@ export type RouteOrigin =
   | "d52"
   | "lc-1"
   | "lc-2"
+  | "lc-6"
   | "hk-1";
 
 export interface ContractRoute {
@@ -221,6 +222,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/loomwright/workspaces/:id/readiness", origin: "lc-2" },
   { method: "POST", path: "/loomwright/action-runs/:id/stop", origin: "lc-2" },
   { method: "POST", path: "/loomwright/action-runs/:id/kill", origin: "lc-2" },
+  { method: "GET", path: "/loomwright/workspaces/:id/automate-runs", origin: "lc-6" },
 ]);
 
 // ---- Shared shapes -------------------------------------------------------------
@@ -2032,6 +2034,7 @@ export interface ContractRouteMap {
   "POST /loomwright/workspaces/:id/readiness": Route<NoQuery, undefined, LoomwrightReadinessRunResponse>;
   "POST /loomwright/action-runs/:id/stop": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
   "POST /loomwright/action-runs/:id/kill": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
+  "GET /loomwright/workspaces/:id/automate-runs": Route<LoomwrightAutomateRunsQuery, undefined, LoomwrightAutomateRunsResponse>;
 }
 
 export type RouteKey = keyof ContractRouteMap;
@@ -2687,6 +2690,59 @@ export type LoomwrightActionStartResponse =
  * (with its `session_id`: stop its session instead), an ended run `409 not_running`, a run this kernel does not run
  * `409 not_live`.
  */
+/** `GET /loomwright/workspaces/:id/automate-runs` (lc-6): which page (offset from 0; limit 1 to 200, default 50). */
+export interface LoomwrightAutomateRunsQuery {
+  readonly offset?: string;
+  readonly limit?: string;
+}
+
+/** How a run's Queue line reads: not checked off, checked off, or checked off with the owner's reason. */
+export type LoomwrightRunItemCheck = "open" | "done" | "skipped" | "abandoned";
+
+/** One Queue item of a run (lc-6). Paths, reasons, branches and statuses are untrusted text from the run file. */
+export interface LoomwrightRunItem {
+  readonly path: string;
+  readonly check: LoomwrightRunItemCheck;
+  /** The `# skipped:` / `# abandoned:` reason, else null. */
+  readonly reason: string | null;
+  /** The item `## Current` names. */
+  readonly current: boolean;
+  readonly current_status: string | null;
+  readonly branch: string | null;
+  /** Plain GitHub pull URLs only: the item's own PRs first, then the wave PRs that carried its lane. */
+  readonly prs: readonly { readonly url: string; readonly number: number; readonly kind: "item" | "wave" }[];
+  /** The job brief the item's done stamp records, else null ("no job recorded"). */
+  readonly brief: string | null;
+}
+
+/** One run file of the page (lc-6): a run as read, or a row saying why it can't be read. */
+export type LoomwrightAutomateRun =
+  | {
+      readonly kind: "run";
+      readonly run_id: string;
+      readonly title: string;
+      /** The run file's `## Status:` (kept open: render an unknown word as text). */
+      readonly status: string;
+      readonly pause_reason: string | null;
+      readonly source: { readonly kind: "backlog" | "folder" | "prompt" | "other"; readonly value: string } | null;
+      readonly parallel: number | null;
+      readonly items: readonly LoomwrightRunItem[];
+      readonly checked: number;
+      readonly first_at: string | null;
+      readonly last_at: string | null;
+    }
+  | { readonly kind: "problem"; readonly run_id: string; readonly error: string; readonly message: string };
+
+/** One page of a workspace's `/automate` runs, newest first. */
+export interface LoomwrightAutomateRunsResponse {
+  readonly workspace_id: number;
+  /** Run files in the checkout, on every page together. */
+  readonly total: number;
+  readonly offset: number;
+  readonly limit: number;
+  readonly runs: readonly LoomwrightAutomateRun[];
+}
+
 export interface LoomwrightActionRunResponse {
   readonly run: LoomwrightActionRun;
 }

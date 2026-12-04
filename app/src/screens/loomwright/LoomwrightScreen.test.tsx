@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The Loomwright screen (lc-1's skeleton, built by lc-3): the screen definition the shell discovers (a "Loomwright"
 // sidebar entry after Tasks, no shortcut, a glyph), the overview at `#/loomwright`, and a workspace's page: its facts
-// and ProjectTabs (the five tabs and the Actions area, each its own component, chosen by the hash), its Refresh, and
+// and ProjectTabs (the six tabs and the Actions area, each its own component, chosen by the hash), its Refresh, and
 // the four palette commands registered while the screen is mounted, each reaching the screen's own handler.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -52,15 +52,16 @@ describe("the Loomwright screen definition", () => {
 });
 
 describe("ProjectTabs", () => {
-  it("shows the five tabs and the Actions area, in order, each a link to its route", () => {
-    expect(PROJECT_TABS.map((t) => t.label)).toEqual(["Backlog", "Runs", "Cleanup", "Setup", "Insights", "Actions"]);
+  it("shows the six tabs and the Actions area, in order, each a link to its route", () => {
+    expect(PROJECT_TABS.map((t) => t.label)).toEqual(["Backlog", "Runs", "Automate runs", "Cleanup", "Setup", "Insights", "Actions"]);
     render(<ProjectTabs api={fakeBridge().bridge} workspace={5} tab="backlog" data={undefined} state="" reload={() => undefined} action={null} args={{}} pollMs={10} />);
     const strip = screen.getByRole("navigation", { name: "Project" });
     const links = within(strip).getAllByRole("link");
-    expect(links.map((a) => a.textContent)).toEqual(["Backlog", "Runs", "Cleanup", "Setup", "Insights", "Actions"]);
+    expect(links.map((a) => a.textContent)).toEqual(["Backlog", "Runs", "Automate runs", "Cleanup", "Setup", "Insights", "Actions"]);
     expect(links.map((a) => a.getAttribute("href"))).toEqual([
       "#/loomwright/5/backlog",
       "#/loomwright/5/runs",
+      "#/loomwright/5/automate-runs",
       "#/loomwright/5/cleanup",
       "#/loomwright/5/setup",
       "#/loomwright/5/insights",
@@ -72,6 +73,7 @@ describe("ProjectTabs", () => {
     const expected: Record<string, string> = {
       backlog: "loomwright-backlog",
       runs: "loomwright-runs",
+      "automate-runs": "loomwright-automate-runs-state",
       cleanup: "loomwright-cleanup",
       setup: "loomwright-setup",
       insights: "loomwright-insights-none",

@@ -159,7 +159,15 @@ function isGitHubPage(parsed: URL): boolean {
   if (parsed.hostname !== GITHUB_HOST || parsed.port !== "" || parsed.search !== "") return false;
   if (parsed.pathname === INSTALLATIONS_PATH || parsed.pathname === BILLING_PLANS_PATH) return true;
   if (parsed.pathname.startsWith(APP_PAGE_PREFIX) && SLUG.test(parsed.pathname.slice(APP_PAGE_PREFIX.length))) return true;
-  return isRepoSettings(parsed.pathname);
+  return isRepoSettings(parsed.pathname) || isPullRequest(parsed.pathname);
+}
+
+/** lc-6: `/<owner>/<repo>/pull/<number>`, a PR a run file names: four segments, owner and repo strict names, a plain number. */
+function isPullRequest(pathname: string): boolean {
+  const [empty, owner, repo, pull, number, ...more] = pathname.split("/");
+  if (empty !== "" || more.length > 0 || pull !== "pull" || owner === undefined || repo === undefined || number === undefined) return false;
+  if (owner === RESERVED_OWNER || !OWNER.test(owner) || repo === "." || repo === ".." || !REPO.test(repo)) return false;
+  return /^[1-9][0-9]{0,9}$/.test(number);
 }
 
 /** `/<owner>/<repo>/settings`: exactly three segments, the last `settings`, owner and repo each a strict name. */
