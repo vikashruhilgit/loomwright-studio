@@ -2742,8 +2742,8 @@ export type LoomwrightAutomateRun =
     }
   | { readonly kind: "problem"; readonly origin: LoomwrightRunOrigin; readonly run_id: string; readonly error: string; readonly message: string };
 
-/** lc-9: what an item file's own last `## Status:` line says. */
-export type LoomwrightItemStatus = "done" | "abandoned" | "open";
+/** lc-9: what an item file's own `## Status:` stamps say, named as Loomwright's `/backlog` names them (`ItemStatus` in `kernel/src/automate/run-history.ts`). */
+export type LoomwrightItemStatus = "done" | "abandoned" | "parked" | "proposed" | "brief_shipped" | "open" | "unknown";
 
 /** lc-9: one run's details: the run, its config and `## Current` lines, and its Progress timeline. Text is untrusted. */
 export interface LoomwrightRunDetailResponse {
