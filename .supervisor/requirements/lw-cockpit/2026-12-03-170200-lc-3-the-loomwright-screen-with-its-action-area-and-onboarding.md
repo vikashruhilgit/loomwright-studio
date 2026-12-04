@@ -80,4 +80,11 @@ app/src/screens/settings/WorkspacesSection.tsx
 app/src/screens/settings/WorkspacesSection.test.tsx
 docs/evidence/lc-3-loomwright-screen.md
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/356
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-04T03:34:16Z
+- **Brief:** .supervisor/jobs/done/2026-12-03-lc-3-loomwright-screen.md
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/356
