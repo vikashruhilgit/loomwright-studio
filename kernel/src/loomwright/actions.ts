@@ -83,7 +83,7 @@ import type { AllowedPermissionMode, SessionHandle, SessionStatus } from "../ses
 import { readLoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
 import type { LoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
 import type { Store } from "../store/store.js";
-import { cockpitBlockedScripts, cockpitCommandPolicy } from "./action-policy.js";
+import { cockpitBlockedScripts, cockpitBlockedScriptsForStart, cockpitCommandPolicy } from "./action-policy.js";
 import { actJanitor, readJanitor, runJanitorScript } from "./attempt-leftovers.js";
 import type { JanitorRunner } from "./attempt-leftovers.js";
 import type { CockpitEffect, CockpitSource, ResolvedCockpitContract } from "./cockpit-contract.js";
@@ -481,7 +481,7 @@ export type CockpitStartResult =
 const projectOf = (path: string): string => basename(path) || path;
 
 /** The plain-words step for a manual action. */
-function manualStep(action: CockpitActionDef, project: string, forced: ForcedManualReason | null): string {
+function manualStep(action: CockpitActionDef, project: string, forced: ForcedManualReason | null, blocked: readonly string[] = action.blocked_scripts): string {
   const what = action.kind === "command" ? `Loomwright's ${action.name} command` : `Loomwright's ${action.name} action`;
   const why =
     forced === "manual_only"
@@ -491,7 +491,7 @@ function manualStep(action: CockpitActionDef, project: string, forced: ForcedMan
         : forced === "secret_input"
           ? "it needs a secret only you can enter"
           : forced === "policy_blocked"
-            ? `Studio's session for it is not allowed the Loomwright scripts it needs (${action.blocked_scripts.join(", ")}), so it could not finish`
+            ? `Studio's session for it is not allowed the Loomwright scripts it needs (${blocked.join(", ")}), so it could not finish`
             : "its mode is manual";
   const how = forced === null ? " To have Studio run it, set its mode to Ask or Auto." : "";
   return `Studio does not run ${what} in ${project} because ${why}. Run it yourself in that project when you are ready.${how}`;
@@ -680,10 +680,14 @@ export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitSt
   if (typeof words === "string") return refusal("invalid_input", words);
 
   const project = projectOf(target.workspace.path);
-  const forced = forcedManualReason(action);
+  // A module-taking command (`setup`) is checked per start too (lc-5): `setup statusline` needs a script no cockpit
+  // policy admits, so it answers a Manual step instead of starting a session that is denied its first script call.
+  const startBlocked = action.kind === "command" ? cockpitBlockedScriptsForStart(action.effect, action.name, words.args) : [];
+  const forced = forcedManualReason(action) ?? (startBlocked.length > 0 ? "policy_blocked" : null);
   const mode: LoomwrightActionMode = forced !== null ? "manual" : readLoomwrightActionMode(deps.store, target.workspace.id, action.name);
   if (mode === "manual") {
-    return { ok: true, mode, run: null, step: manualStep(action, project, forced), inputs: forced === "secret_input" ? [] : [...action.needs_input], forced_manual: forced };
+    const blocked = startBlocked.length > 0 ? startBlocked : action.blocked_scripts;
+    return { ok: true, mode, run: null, step: manualStep(action, project, forced, blocked), inputs: forced === "secret_input" ? [] : [...action.needs_input], forced_manual: forced };
   }
 
   const envelope: RunEnvelope = {
@@ -951,12 +955,34 @@ async function runCommand(deps: CockpitActionDeps, target: CockpitTarget, action
   return closeFromSession(deps, id, handle.id, status, status === "completed" ? await handle.result : null);
 }
 
+/** How many of session `sessionId`'s tool calls the rail denied, and each distinct `tool: reason` (at most 3). */
+function deniedCallsOf(deps: CockpitActionDeps, sessionId: number): { readonly count: number; readonly kinds: readonly string[] } {
+  try {
+    const rows = deps.store
+      .prepare<[number], { tool: string | null; reason: string | null }>(
+        "SELECT json_extract(payload_json, '$.tool') AS tool, json_extract(payload_json, '$.reason') AS reason FROM events WHERE session_id = ? AND kind = 'tool_decision' AND json_extract(payload_json, '$.decision') = 'deny' ORDER BY id",
+      )
+      .all(sessionId);
+    const kinds = [...new Set(rows.map((r) => `${r.tool ?? "tool"}: ${r.reason ?? "denied"}`))].slice(0, 3);
+    return { count: rows.length, kinds };
+  } catch {
+    // The outcome is still written without the marker; a read failure never fails the run's close.
+    return { count: 0, kinds: [] };
+  }
+}
+
 /** Close command run `id` from its session's end `status`. */
 function closeFromSession(deps: CockpitActionDeps, id: number, sessionId: number, status: SessionStatus, result: string | null): LoomwrightActionRunRow {
   const ok = status === "completed";
   let outcome = ok ? (result === null || result.trim() === "" ? "the session completed" : `completed: ${result}`) : (SESSION_OUTCOME[status] ?? `the session ended ${status}`);
   // The kill switch engages before it stops every session (`POST /stop-all`), so a session stopped while it is engaged
   // was ended by it: marked `kill_switch:` so a signal run it ended does not consume its fingerprint.
+  // A session that was denied tool calls may report `completed` having changed nothing (lc-5: `setup` once was denied
+  // its script and still read as a plain `done`). Its outcome then carries `blocked:`, naming the tool and the rail's
+  // reason for each kind of denial, never the command text (it can carry paths). Written before the kill-switch mark,
+  // which must stay the outcome's first word (`SIGNAL_DEDUPE_SQL` reads it as a prefix).
+  const denied = deniedCallsOf(deps, sessionId);
+  if (denied.count > 0) outcome = `blocked: ${denied.count} tool call${denied.count === 1 ? " was" : "s were"} denied (${denied.kinds.join(", ")}); ${outcome}`;
   if (status === "stopped" && readsEngaged(deps)) outcome = `kill_switch: the kill switch was engaged; ${outcome}`;
   const row = finish(deps, id, ok ? "done" : "failed", outcome);
   try {

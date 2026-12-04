@@ -68,8 +68,11 @@ const LOCAL_WRITE_BASH_PREFIXES: readonly string[] = Object.freeze([
 
 /**
  * The Loomwright scripts a `local-write` command may run (18.3.0: `handoff`, `insights`, `launch-pad`, `obsidian`,
- * `pr-postmortem`, `propose`, `rules`, `telemetry`; `capability-check` and `setup` name none): the read scripts plus
- * the local builders and writers.
+ * `pr-postmortem`, `propose`, `rules`, `telemetry`, and the `setup` modules that write only inside the project:
+ * `base-branch` and `providers` (`.supervisor/config.json`), `rules` (`.agent/rules/`); `capability-check` names none):
+ * the read scripts plus the local builders and writers. Every script a command's file names is either here, in
+ * `COCKPIT_COMMAND_SCRIPT_NEEDS` / `COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS` (left out on purpose), or in the test's
+ * doc-only list; `kernel/test/loomwright-command-scripts.test.ts` fails on a script none of them names (lc-5).
  */
 export const COCKPIT_LOCAL_WRITE_SCRIPTS: readonly string[] = Object.freeze([
   ...COCKPIT_READ_SCRIPTS,
@@ -78,6 +81,7 @@ export const COCKPIT_LOCAL_WRITE_SCRIPTS: readonly string[] = Object.freeze([
   "pr-postmortem-gather.sh", "propose-common.sh", "propose-domain.sh", "propose-from-verify.sh", "propose-product.sh",
   "propose-scorecard.sh", "propose-work.sh", "build-floor.sh", "read-product.sh", "add-rule.sh", "audit-rules.sh",
   "rules-audit-line.sh", "resolve-egress-config.sh",
+  "setup-base-branch.sh", "setup-routing.sh", "seed-rules.sh",
 ]);
 
 /** A `read` cockpit command's session policy. Frozen; never read from or written into a charter or settings file. */
@@ -117,6 +121,48 @@ export function cockpitCommandPolicy(effect: CockpitEffect | null, command: stri
 export const COCKPIT_COMMAND_SCRIPT_NEEDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   janitor: Object.freeze(["janitor-report.sh", "proc-registry.sh"]),
 });
+
+/**
+ * Per module, the scripts a module-taking command needs, keyed by the module word its first arg names (lc-5). 18.3.0's
+ * `commands/setup.md` names its scripts bare (`setup-base-branch.sh`, not `scripts/setup-base-branch.sh`), which a
+ * `scripts/`-path grep misses: that is how `setup` once read as needing none, and every readiness fix ran a session
+ * denied its first script call. The modules left out of every cockpit policy on purpose: `statusline` writes the
+ * host's user-scope settings (outside the project), `memory` runs git and the metadata branch, `webhook` sends
+ * outward, `observability` writes telemetry wiring. A start of one of those answers a Manual step (`policy_blocked`).
+ * A start naming no module, or one not listed here, runs the whole dashboard and so needs every module's scripts.
+ */
+export const COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = Object.freeze({
+  setup: Object.freeze({
+    "base-branch": Object.freeze(["setup-base-branch.sh"]),
+    providers: Object.freeze(["setup-routing.sh"]),
+    rules: Object.freeze(["seed-rules.sh", "add-rule.sh"]),
+    statusline: Object.freeze(["setup-statusline.sh"]),
+    memory: Object.freeze(["setup-memory.sh"]),
+    webhook: Object.freeze(["send-webhook.sh"]),
+    observability: Object.freeze(["set-otel-resource-attrs.sh"]),
+  }),
+});
+
+/** Readiness names some modules by their checklist id; the module word `setup` takes for each. */
+const SETUP_MODULE_ALIASES: Readonly<Record<string, string>> = Object.freeze({ "providers-routing": "providers", routing: "providers" });
+
+/**
+ * The scripts a start of command `command` with `args` needs that its policy does not admit: the command-wide needs
+ * (`cockpitBlockedScripts`) plus, for a module-taking command, the needs of the module its first arg names, or of
+ * every module when it names none or an unknown one. Empty means a session of it can complete. Pure.
+ */
+export function cockpitBlockedScriptsForStart(effect: CockpitEffect | null, command: string, args: readonly string[]): readonly string[] {
+  const blocked = new Set(cockpitBlockedScripts(effect, command));
+  const modules = Object.hasOwn(COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS, command) ? COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS[command] : undefined;
+  if (modules !== undefined) {
+    const admitted = cockpitCommandPolicy(effect, command).loomwrightScripts ?? [];
+    const first = args[0];
+    const word = first === undefined ? undefined : Object.hasOwn(SETUP_MODULE_ALIASES, first) ? SETUP_MODULE_ALIASES[first] : first;
+    const needs = word !== undefined && Object.hasOwn(modules, word) ? (modules[word] ?? []) : Object.values(modules).flat();
+    for (const s of needs) if (!admitted.includes(s)) blocked.add(s);
+  }
+  return [...blocked];
+}
 
 /**
  * The scripts command `command` needs (`COCKPIT_COMMAND_SCRIPT_NEEDS`) that its policy (`cockpitCommandPolicy(effect,
