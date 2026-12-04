@@ -34,3 +34,7 @@ The kernel was built from this branch and the service reinstalled. The installed
 - A folder backlog's items are its direct `*.md` files (not starting with `_`). A folder that holds plan docs in its subfolders is judged per folder.
 - An item that is genuinely unstamped, never checked off by a run and absent from the board reads as still to do. Some of Loomwright's older folders hold such items, for example `automate-followups` (6) and `parallel-automate` (5).
 - The timeline keeps the newest 1000 Progress lines.
+
+## Erratum (2026-12-04, PR #372)
+
+The "22 with work still to do" count above was too high. Studio's item reader then knew only `done`, `pending`, `ready` and `brief-shipped`. It counted `parked` items, `00-*` overviews and `operator-run/` hand-run tasks as still to do, which also explains the `automate-followups` (6) and `parallel-automate` (5) counts under Limits. With the reader matched to Loomwright 18.3.0's `item-state` (#372), the same meta branch reads 9 with work. `archive-approved` still reads 15 to do. The `*/operator-run` folders are no longer listed.
