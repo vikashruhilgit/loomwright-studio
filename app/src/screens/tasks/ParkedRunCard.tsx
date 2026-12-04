@@ -262,7 +262,8 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
       setReplyNote({ ok: true, text: "Sent. The run carries on from where it stopped." });
     } else setReplyNote({ ok: false, text: replyErrorText(result) });
   };
-  const title = run.title.trim() === "" ? `Run ${printable(run.run_id)}` : printable(run.title);
+  const untitled = run.title.trim() === "";
+  const title = untitled ? `Run ${printable(run.run_id)}` : printable(run.title);
   const where = printable(run.repo ?? run.checkout);
   const blocked = run.blocked;
 
@@ -301,6 +302,12 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
         <span className="tasks-card-title" data-testid="parked-run-title">
           {title}
         </span>
+        {/* 28n: the run's own id under its title (the title is the run file's, shared by every run of one backlog), so the run named in a message or a log is findable here. */}
+        {untitled ? null : (
+          <span className="tasks-card-meta parked-run-text" data-testid="parked-run-id">
+            {`Run ${printable(run.run_id)}`}
+          </span>
+        )}
         <span className="tasks-card-why" data-testid="parked-run-reason">
           {run.stranded
             ? "Stopped mid-item: its session ended while the run was going"
