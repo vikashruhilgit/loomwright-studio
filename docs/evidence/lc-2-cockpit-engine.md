@@ -2,7 +2,7 @@
 
 Story: `2026-12-03-lc-2-loomwright-cockpit-engine`, acceptance criteria AC1 (the host-mode probe) and AC14 (the live walk).
 
-Everything here was observed on 2026-12-03 against the active Loomwright 18.3.0 install (`/Users/<name>/.claude/plugins/cache/atelier/loomwright/18.3.0`). The checkouts were fresh clones of `vikashruhilgit/loomwright-studio` at `b040e7b`, made under the session scratch dir in `/private/tmp`, which is outside the folders macOS protects (D31). No step spent Claude tokens. No step touched a `vendsy/*` repo. Every script ran under a bounded timeout. The home directory is written `/Users/<name>` and the scratch dir `<scratch>`.
+Everything here was observed on 2026-12-03 against the active Loomwright 18.3.0 install (`/Users/<name>/.claude/plugins/cache/atelier/loomwright/18.3.0`). The checkouts were fresh clones of `vikashruhilgit/loomwright-studio` at `b040e7b`, made under the session scratch dir in `/private/tmp`, which is outside the folders macOS protects (D31). The one exception is the `setup-providers.sh check` run under AC1, observed on 2026-12-04 on a fresh clone at `2bbcfe6` under `~/studio-work` (also outside the protected folders), as its own paragraph says. No step spent Claude tokens. No step touched a `vendsy/*` repo. Every script ran under a bounded timeout. The home directory is written `/Users/<name>` and the scratch dir `<scratch>`.
 
 Verdict:
 
