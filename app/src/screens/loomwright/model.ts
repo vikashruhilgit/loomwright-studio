@@ -1,0 +1,472 @@
+// The Loomwright screen's pure logic (lc-3): the overview's sort and counts, ages, effect words, the change text a
+// card shows, the backlog's grouping and the defensive reads of report bodies. Nothing here renders or fetches, so
+// every case is a plain test (`model.test.ts`).
+//
+// Every report body, reason, evidence line, explain line and outcome is Loomwright or report text: untrusted data.
+// Each string read here passes through `safe` (inert, single line) and the components render it as a React text
+// child only. A body is unversioned in shape, so each field is read on its own (`isRecord`); a body this build can't
+// read is "not understood", never a crash or an empty table.
+import type {
+  LoomwrightActionMode,
+  LoomwrightCatalogueEntry,
+  LoomwrightEffect,
+  LoomwrightForcedManual,
+  LoomwrightReadiness,
+  LoomwrightReadinessCheck,
+  LoomwrightReportState,
+  LoomwrightSignalHit,
+  LoomwrightSignalSeverity,
+  LoomwrightWorkspaceOverview,
+  LoomwrightWorkspaceRunning,
+} from "../../api/contract";
+import { dateText } from "../../components/format";
+import { printable } from "../approvals/printable";
+import { isRecord, safe } from "../settings/model";
+
+// ---- Effects, modes and why an action is unavailable ------------------------------------------------------------
+
+/** The three effect words, and nothing else: `null` (not declared) reads as the strongest, `outward`. */
+export const EFFECT_WORDS: Readonly<Record<LoomwrightEffect, string>> = Object.freeze({
+  read: "Reads only",
+  "local-write": "Changes this checkout",
+  outward: "Pushes or opens PRs",
+});
+
+/** The effect an entry runs with: as declared, `outward` when nothing says. */
+export function effectOf(effect: LoomwrightEffect | null): LoomwrightEffect {
+  return effect ?? "outward";
+}
+
+export function effectWords(effect: LoomwrightEffect | null): string {
+  return EFFECT_WORDS[effectOf(effect)];
+}
+
+export const MODE_WORDS: Readonly<Record<LoomwrightActionMode, string>> = Object.freeze({ manual: "Manual", ask: "Ask", auto: "Auto" });
+
+export const MODES: readonly LoomwrightActionMode[] = Object.freeze(["manual", "ask", "auto"]);
+
+/** The mode a start runs in: `manual` whenever the kernel forces it, else the stored mode. */
+export function effectiveMode(entry: Pick<LoomwrightCatalogueEntry, "mode" | "forced_manual">): LoomwrightActionMode {
+  return entry.forced_manual === null ? entry.mode : "manual";
+}
+
+/** Why an action is always Manual, in words. */
+export function forcedManualWords(reason: LoomwrightForcedManual): string {
+  switch (reason) {
+    case "manual_only":
+      return "Always Manual: Loomwright marks it as one only you run.";
+    case "never_from_host":
+      return "Always Manual: Loomwright says it must never run from Studio.";
+    case "secret_input":
+      return "Always Manual: it needs a secret only you can enter.";
+    case "policy_blocked":
+      return "Always Manual: Studio's session for it is not allowed the Loomwright scripts it needs, so it could not finish.";
+  }
+}
+
+/** Where a secret input is set: never in Studio. */
+export const SECRET_INPUT_WORDS =
+  "It needs a secret only you can enter. Set it yourself in a terminal in this project, with Loomwright's own setup. Studio never asks for it and offers no field for it.";
+
+/** Why a start would be refused now (single drain), in words; null when it would not. */
+export function unavailableWords(entry: Pick<LoomwrightCatalogueEntry, "unavailable">): string | null {
+  if (entry.unavailable === null) return null;
+  const message = safe(entry.unavailable.message);
+  return entry.unavailable.error === "run_live" ? `Unavailable while a Loomwright run is live: ${message}` : `Unavailable: the run state can't be read (${message}).`;
+}
+
+// ---- What a card will change --------------------------------------------------------------------------------------
+
+/** A janitor row a card or Cleanup acts on: the parts its change text names. */
+export interface ChangeRow {
+  readonly id: string;
+  readonly what: string;
+  readonly action: string;
+}
+
+/**
+ * What running `entry` changes, for the current args: the kernel's own sentence (`changes`, from `changesOf`, the
+ * same text its Ask approval card shows), then the args and, for a janitor row, the row's `what` and `action`. It is
+ * built from what the card holds; nothing is run to find it (no dry run).
+ */
+export function changeText(entry: Pick<LoomwrightCatalogueEntry, "changes">, args: readonly string[], row?: ChangeRow): string {
+  const parts = [safe(entry.changes)];
+  if (args.length > 0) parts.push(`With args: ${args.map(safe).join(" ")}.`);
+  if (row !== undefined) parts.push(`On row ${safe(row.id)}: ${safe(row.what)} (${safe(row.action)}).`);
+  return parts.join(" ");
+}
+
+/** A field's words: split on whitespace, empties dropped. */
+export function wordsOf(text: string): string[] {
+  return text.split(/\s+/).filter((w) => w !== "");
+}
+
+/**
+ * A deep link's query (`actionLink`'s args) as a card's starting values. A signal's or a fix's `args` is a word list,
+ * carried as one space-joined `args` field (`linkArgs`); every other field is a guarded action's input by name.
+ */
+export function routeArgs(args: Readonly<Record<string, string>>): { readonly words: string[]; readonly input: Readonly<Record<string, string>> } {
+  const input: [string, string][] = [];
+  let words: string[] = [];
+  for (const [key, value] of Object.entries(args)) {
+    if (key === "args") words = wordsOf(value);
+    else input.push([key, value]);
+  }
+  return { words, input: Object.fromEntries(input) };
+}
+
+/** A word list as `actionLink`'s args: one space-joined `args` field, or none. */
+export function linkArgs(words: readonly string[]): Record<string, string> {
+  return words.length === 0 ? {} : { args: words.join(" ") };
+}
+
+// ---- Ages and times ---------------------------------------------------------------------------------------------
+
+/** Whole seconds as a short age: "just now", "4 min", "3 h", "2 d". */
+export function ageText(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min`;
+  if (seconds < 86_400) return `${Math.floor(seconds / 3600)} h`;
+  return `${Math.floor(seconds / 86_400)} d`;
+}
+
+/** An ISO time as local "HH:MM, D Mon"; the text as it came when it does not parse. */
+export function timeText(iso: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return safe(iso);
+  const hh = String(at.getHours()).padStart(2, "0");
+  const mm = String(at.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}, ${at.getDate()} ${dateText(at, { month: "short" }, "en-GB")}`;
+}
+
+/** The workspace's last refresh: the newest finished report run, and its age; null when none has finished. */
+export function lastRefresh(reports: readonly LoomwrightReportState[]): { readonly at: string; readonly ageSeconds: number | null } | null {
+  let best: LoomwrightReportState | null = null;
+  for (const r of reports) {
+    if (r.finished_at === null) continue;
+    if (best === null || (best.finished_at as string) < r.finished_at) best = r;
+  }
+  return best === null ? null : { at: best.finished_at as string, ageSeconds: best.age_seconds };
+}
+
+// ---- The overview -----------------------------------------------------------------------------------------------
+
+/** Whether a row's Loomwright install resolved; its reason when it did not. */
+export function loomwrightProblem(row: Pick<LoomwrightWorkspaceOverview, "loomwright">): string | null {
+  return "error" in row.loomwright ? safe(row.loomwright.message) : null;
+}
+
+/** The plugin version a row's reports come from; null when the install did not resolve. */
+export function pluginVersion(row: Pick<LoomwrightWorkspaceOverview, "loomwright">): string | null {
+  return "plugin_version" in row.loomwright ? safe(row.loomwright.plugin_version) : null;
+}
+
+/** Signal hits by severity. */
+export interface AttentionCounts {
+  readonly blocked: number;
+  readonly attention: number;
+  readonly info: number;
+}
+
+export function attentionCounts(signals: readonly Pick<LoomwrightSignalHit, "severity">[]): AttentionCounts {
+  const counts: Record<LoomwrightSignalSeverity, number> = { blocked: 0, attention: 0, info: 0 };
+  for (const s of signals) if (s.severity in counts) counts[s.severity] += 1;
+  return counts;
+}
+
+/** A row's place in the sort: `blocked` first, then `attention`, then the rest. */
+export function overviewRank(row: Pick<LoomwrightWorkspaceOverview, "signals">): number {
+  const counts = attentionCounts(row.signals);
+  if (counts.blocked > 0) return 0;
+  if (counts.attention > 0) return 1;
+  return 2;
+}
+
+/** The overview's rows: `blocked` first, then `attention`, then the rest, each band in the kernel's order. */
+export function sortOverview<T extends Pick<LoomwrightWorkspaceOverview, "signals">>(rows: readonly T[]): T[] {
+  return rows
+    .map((row, index) => ({ row, index, rank: overviewRank(row) }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((r) => r.row);
+}
+
+/** A failed report run: its outcome is one of these, and it shows its reason, never a count. */
+export function reportFailed(report: Pick<LoomwrightReportState, "status">): boolean {
+  return report.status === "failed" || report.status === "timeout" || report.status === "unreadable";
+}
+
+/** A report's failure in words: "backlog failed: <reason>". */
+export function reportFailure(report: Pick<LoomwrightReportState, "report" | "status" | "reason">): string {
+  const word = report.status === "timeout" ? "timed out" : report.status === "unreadable" ? "answered something unreadable" : "failed";
+  return `${safe(report.report)} ${word}: ${report.reason === null ? "no reason recorded" : safe(report.reason)}`;
+}
+
+/**
+ * The signal hits a report's last good body carries now, or null when there is no count to show: the report failed
+ * (its reason shows instead), never ran, or runs now. A failed report never reads 0.
+ */
+export function reportCount(report: LoomwrightReportState, signals: readonly Pick<LoomwrightSignalHit, "report">[]): number | null {
+  if (reportFailed(report)) return null;
+  if (report.status === null || !report.has_result) return null;
+  return signals.filter((s) => s.report === report.report).length;
+}
+
+/** One report on an overview row, in words. */
+export type ReportView =
+  | { readonly kind: "failed"; readonly text: string }
+  | { readonly kind: "running"; readonly text: string }
+  | { readonly kind: "never"; readonly text: string }
+  | { readonly kind: "ok"; readonly text: string; readonly stale: boolean };
+
+export function reportView(report: LoomwrightReportState, signals: readonly Pick<LoomwrightSignalHit, "report">[]): ReportView {
+  const name = safe(report.report);
+  if (report.running) return { kind: "running", text: `${name}: running` };
+  // The count decides first: a failed report has none (`reportCount` is null), so it can only ever show its reason.
+  const count = reportCount(report, signals);
+  if (count !== null) {
+    const age = report.age_seconds === null ? "" : `, ${ageText(report.age_seconds)} ago`;
+    const stale = report.stale ? " (stale)" : "";
+    return { kind: "ok", text: `${name}: ${count} ${count === 1 ? "signal" : "signals"}${age}${stale}`, stale: report.stale };
+  }
+  if (reportFailed(report)) {
+    const stale = report.stale && report.has_result ? " (an earlier good result is kept)" : "";
+    return { kind: "failed", text: `${reportFailure(report)}${stale}` };
+  }
+  if (report.host_mode_unsafe) return { kind: "never", text: `${name}: not run (unsafe with the host switch on)` };
+  return { kind: "never", text: `${name}: no result yet` };
+}
+
+/** "5 of 8 ready", from the latest readiness result's checks; null when there is no result yet. */
+export function readinessCount(readiness: LoomwrightReadiness): { readonly ready: number; readonly total: number } | null {
+  if (readiness.result === null) return null;
+  const checks = readiness.result.checks;
+  return { ready: checks.filter((c) => c.state === "ok").length, total: checks.length };
+}
+
+export function readinessText(readiness: LoomwrightReadiness): string | null {
+  const count = readinessCount(readiness);
+  return count === null ? null : `${count.ready} of ${count.total} ready`;
+}
+
+/** What runs in a workspace now, in words: its live Loomwright runs and lanes, and the kernel sessions in it. */
+export interface RunningView {
+  readonly problem: string | null;
+  readonly state: "live" | "parked" | "idle" | null;
+  readonly runs: readonly string[];
+  readonly lanes: readonly string[];
+  readonly sessions: readonly string[];
+}
+
+const LANE = /-L[0-9]+$/;
+
+export function runningView(running: LoomwrightWorkspaceRunning | undefined): RunningView {
+  if (running === undefined) return { problem: null, state: null, runs: [], lanes: [], sessions: [] };
+  const sessions = running.sessions.map((s) => `session ${s.id} (${safe(s.agent)}, ${safe(s.status)})`);
+  if ("error" in running.loomwright) return { problem: safe(running.loomwright.message), state: null, runs: [], lanes: [], sessions };
+  const ids = running.loomwright.run_ids.map(safe);
+  return { problem: null, state: running.loomwright.state, runs: ids.filter((id) => !LANE.test(id)), lanes: ids.filter((id) => LANE.test(id)), sessions };
+}
+
+/** One line for "running now". */
+export function runningText(view: RunningView): string {
+  if (view.problem !== null) {
+    const sessions = view.sessions.length === 0 ? "" : `; ${view.sessions.join(", ")}`;
+    return `Run state can't be read: ${view.problem}${sessions}`;
+  }
+  const parts: string[] = [];
+  if (view.runs.length > 0) parts.push(`${view.runs.length === 1 ? "run" : "runs"} ${view.runs.join(", ")}`);
+  if (view.lanes.length > 0) parts.push(`${view.lanes.length === 1 ? "lane" : "lanes"} ${view.lanes.join(", ")}`);
+  parts.push(...view.sessions);
+  if (parts.length === 0) return view.state === "parked" ? "Nothing running (a run is parked)" : "Nothing running";
+  return parts.join("; ");
+}
+
+/** A report state by name, or undefined. */
+export function reportNamed(reports: readonly LoomwrightReportState[], name: string): LoomwrightReportState | undefined {
+  return reports.find((r) => r.report === name);
+}
+
+/**
+ * Why a report's tab has nothing to show, in one line, or null when it has a body: the install does not declare it,
+ * it has no good result yet, or its body is missing.
+ */
+export function reportAbsence(report: LoomwrightReportState | undefined, body: unknown, label: string): string | null {
+  if (report === undefined || !report.declared) return `This Loomwright does not declare a ${label} report.`;
+  if (report.running && !report.has_result) return `The ${label} report is running; its first result is not in yet.`;
+  if (reportFailed(report) && !report.has_result) return `No ${label} result: ${reportFailure(report)}.`;
+  if (!report.has_result || body === undefined || body === null) return `The ${label} report has no result yet. Refresh runs it.`;
+  return null;
+}
+
+// ---- Report bodies ------------------------------------------------------------------------------------------------
+
+const text = (value: unknown): string => (typeof value === "string" ? safe(value) : "");
+const textOrNull = (value: unknown): string | null => (typeof value === "string" && value !== "" ? safe(value) : null);
+const count = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null);
+
+/** The backlog states in the order the tab lists them; any other state the body names follows, in its own order. */
+export const BACKLOG_STATE_ORDER: readonly string[] = Object.freeze([
+  "in_flight",
+  "pr_open",
+  "conflict",
+  "open",
+  "proposed",
+  "parked",
+  "follow_up",
+  "brief_shipped",
+  "merged_unstamped",
+  "unknown",
+  "done",
+  "abandoned",
+]);
+
+/** The groups that start collapsed (a board can hold hundreds of them). */
+export const BACKLOG_COLLAPSED: ReadonlySet<string> = new Set(["done", "abandoned"]);
+
+export interface BacklogItem {
+  readonly item: string;
+  readonly state: string;
+  readonly evidence: string;
+  readonly pr: string | null;
+}
+
+export interface BacklogGroup {
+  readonly state: string;
+  readonly total: number;
+  readonly items: readonly BacklogItem[];
+}
+
+export interface StaleRun {
+  readonly runFile: string;
+  readonly item: string;
+  readonly reason: string;
+}
+
+export type BacklogView =
+  | {
+      readonly kind: "ok";
+      readonly groups: readonly BacklogGroup[];
+      readonly totals: readonly (readonly [string, number])[];
+      readonly itemCount: number;
+      readonly followUp: number | null;
+      readonly unknown: number | null;
+      readonly staleRuns: readonly StaleRun[];
+    }
+  | { readonly kind: "not_understood" };
+
+/** A state's words: `follow_up` → "follow up". */
+export function stateWords(state: string): string {
+  return safe(state).replace(/_/g, " ");
+}
+
+/** The backlog report's body (`/loomwright:backlog --json`), grouped by state with its totals; read field by field. */
+export function readBacklog(body: unknown): BacklogView {
+  if (!isRecord(body) || !isRecord(body.totals)) return { kind: "not_understood" };
+  const totals: [string, number][] = [];
+  for (const [key, value] of Object.entries(body.totals)) {
+    const n = count(value);
+    if (n !== null) totals.push([safe(key), n]);
+  }
+  const byState = new Map<string, BacklogItem[]>();
+  for (const raw of Array.isArray(body.items) ? (body.items as unknown[]) : []) {
+    if (!isRecord(raw)) continue;
+    const state = text(raw.state) || "unknown";
+    const pr = typeof raw.pr === "number" ? `#${raw.pr}` : textOrNull(raw.pr);
+    const item: BacklogItem = { item: text(raw.item) || text(raw.path), state, evidence: text(raw.evidence), pr };
+    const list = byState.get(state);
+    if (list === undefined) byState.set(state, [item]);
+    else list.push(item);
+  }
+  const totalOf = new Map(totals);
+  const states = [...new Set([...BACKLOG_STATE_ORDER.filter((s) => byState.has(s) || (totalOf.get(s) ?? 0) > 0), ...byState.keys(), ...totals.filter(([, n]) => n > 0).map(([k]) => k)])];
+  const groups = states.map((state) => {
+    const items = byState.get(state) ?? [];
+    return { state, total: totalOf.get(state) ?? items.length, items };
+  });
+  const staleRuns: StaleRun[] = [];
+  for (const raw of Array.isArray(body.stale_runs) ? (body.stale_runs as unknown[]) : []) {
+    if (isRecord(raw)) staleRuns.push({ runFile: text(raw.run_file), item: text(raw.item), reason: text(raw.reason) });
+  }
+  const itemCount = count(body.item_count) ?? [...byState.values()].reduce((n, l) => n + l.length, 0);
+  return { kind: "ok", groups, totals, itemCount, followUp: totalOf.get("follow_up") ?? null, unknown: totalOf.get("unknown") ?? null, staleRuns };
+}
+
+export interface JanitorRow {
+  readonly id: string;
+  readonly what: string;
+  readonly action: string;
+  readonly reason: string;
+  readonly state: string;
+  readonly evidence: string;
+}
+
+export interface JanitorGroup {
+  readonly group: string;
+  readonly title: string;
+  readonly notes: readonly string[];
+  readonly rows: readonly JanitorRow[];
+}
+
+export type JanitorView = { readonly kind: "ok"; readonly groups: readonly JanitorGroup[]; readonly actionable: number | null } | { readonly kind: "not_understood" };
+
+/** The janitor report's body (`janitor-report.sh --json`): its groups and each row's action and reason. */
+export function readJanitor(body: unknown): JanitorView {
+  if (!isRecord(body) || !Array.isArray(body.groups)) return { kind: "not_understood" };
+  const groups: JanitorGroup[] = [];
+  for (const raw of body.groups as unknown[]) {
+    if (!isRecord(raw)) continue;
+    const rows: JanitorRow[] = [];
+    for (const r of Array.isArray(raw.rows) ? (raw.rows as unknown[]) : []) {
+      if (!isRecord(r) || typeof r.id !== "string" || r.id === "") continue;
+      rows.push({ id: safe(r.id), what: text(r.what), action: text(r.action) || "none", reason: text(r.reason), state: text(r.state), evidence: text(r.evidence) });
+    }
+    const notes = Array.isArray(raw.notes) ? (raw.notes as unknown[]).filter((n): n is string => typeof n === "string").map(safe) : [];
+    groups.push({ group: text(raw.group), title: text(raw.title) || text(raw.group) || "Other", notes, rows });
+  }
+  const actionable = isRecord(body.summary) ? count(body.summary.actionable) : null;
+  return { kind: "ok", groups, actionable };
+}
+
+/** The row actions a cockpit start never takes (the kernel's fixed exception refuses them: `force_unlock_refused`). */
+export const FIXED_EXCEPTION_ROW_ACTIONS: ReadonlySet<string> = new Set(["force-unlock"]);
+
+/** Whether a janitor row gets its own Run, or the reason it shows instead. */
+export function janitorRowRun(row: JanitorRow): { readonly kind: "run" } | { readonly kind: "reason"; readonly text: string } {
+  if (row.action === "none") return { kind: "reason", text: row.reason === "" ? "Nothing to do for this row." : row.reason };
+  if (FIXED_EXCEPTION_ROW_ACTIONS.has(row.action)) return { kind: "reason", text: `Studio never runs ${row.action}: a cockpit action never breaks the run lock. ${row.reason}`.trim() };
+  return { kind: "run" };
+}
+
+/** The checks in the kernel's order, and its progress. */
+export function readinessChecks(readiness: LoomwrightReadiness): readonly LoomwrightReadinessCheck[] {
+  return readiness.result?.checks ?? [];
+}
+
+/** A check's state in words. */
+export function checkStateWords(state: LoomwrightReadinessCheck["state"]): string {
+  switch (state) {
+    case "ok":
+      return "Ready";
+    case "missing":
+      return "Missing";
+    case "partial":
+      return "Partly ready";
+    case "unknown":
+      return "Unknown";
+  }
+}
+
+/** The reports the backlog and Cleanup tabs already show; Insights shows the rest. */
+export const TAB_REPORTS: ReadonlySet<string> = new Set(["backlog", "janitor"]);
+
+/** A body as indented text for Insights (a body is data: shown, never run). Clipped so a large body stays cheap. */
+export function bodyText(body: unknown, limit = 4000): string {
+  let out: string;
+  try {
+    out = typeof body === "string" ? body : (JSON.stringify(body, null, 2) ?? "");
+  } catch {
+    out = "";
+  }
+  const clipped = out.length > limit ? `${out.slice(0, limit)}\n… (${out.length - limit} more characters)` : out;
+  return printable(clipped, true);
+}

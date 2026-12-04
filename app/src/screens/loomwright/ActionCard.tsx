@@ -1,0 +1,379 @@
+// One cockpit action as a card (lc-3, AC4–AC6): its name and plain description from the contract (a guarded action
+// with none shows its `refuses` line), an effect badge ("Reads only" / "Changes this checkout" / "Pushes or opens PRs";
+// `outward` when nothing says), what it will change for the current args (the kernel's `changes` sentence, the same
+// one its Ask approval card shows, plus the args; no dry run), its Manual / Ask / Auto control, its last run, and
+// why it is unavailable when it is (its forced-Manual reason in words, or single drain naming the live run).
+//
+// Writes: a mode change is `PUT /loomwright/workspaces/:id/modes {action, mode}` and nothing else; a change to Auto on
+// an `outward` (or undeclared) action asks once first, and Cancel writes nothing. Run is
+// `POST …/actions/:action/start`: in Manual nothing runs and the kernel's step shows, with one field per non-secret
+// input; in Ask the card links to its approval card; in Auto the run starts at once. In Ask and Auto the run is read
+// again (`GET /loomwright/action-runs/:id`) while it is `running` or `awaiting_approval`, and its progress and outcome
+// show on the card. The mode is the kernel's: Studio never decides it, and every card comes from the workspace read's
+// `actions` alone, so an action only the contract names is a card too (Manual until the owner says otherwise).
+//
+// Every contract and kernel string (description, refuses, changes, step, outcome, message) renders as a React text
+// child; no link is built from one. The only links are Studio routes built from numeric ids.
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import type { LoomwrightActionMode, LoomwrightActionRun, LoomwrightActionStartBody, LoomwrightCatalogueEntry, LoomwrightForcedManual, StudioBridge } from "../../api/contract";
+import { Badge } from "../../components/Badge/Badge";
+import { Button } from "../../components/Button/Button";
+import { Dialog } from "../../components/Dialog/Dialog";
+import { TextField } from "../../components/Input/Input";
+import { approvalHash } from "../menubar/links";
+import { isRecord, safe } from "../settings/model";
+import { readActionRun, replyProblem, setMode, startAction } from "./cockpit-api";
+import {
+  type ChangeRow,
+  MODES,
+  MODE_WORDS,
+  SECRET_INPUT_WORDS,
+  changeText,
+  effectOf,
+  effectWords,
+  effectiveMode,
+  forcedManualWords,
+  timeText,
+  unavailableWords,
+  wordsOf,
+} from "./model";
+
+/** What a start answered, as a card shows it. */
+export type StartOutcome =
+  | { readonly kind: "manual"; readonly step: string; readonly inputs: readonly string[]; readonly forced: LoomwrightForcedManual | null }
+  | { readonly kind: "run"; readonly mode: "ask" | "auto"; readonly run: LoomwrightActionRun }
+  | { readonly kind: "refused"; readonly text: string }
+  | { readonly kind: "failed"; readonly text: string };
+
+/** A run that a later read will change. */
+const LIVE_STATUSES: ReadonlySet<string> = new Set(["running", "awaiting_approval"]);
+
+export const RUN_STATUS_WORDS: Readonly<Record<string, string>> = Object.freeze({
+  awaiting_approval: "Waiting for your approval",
+  running: "Running",
+  done: "Done",
+  failed: "Failed",
+  denied: "Denied",
+  refused: "Refused before anything ran",
+  inert: "Not run: the contract no longer lists it",
+});
+
+const statusWords = (status: string): string => RUN_STATUS_WORDS[status] ?? safe(status);
+
+/**
+ * Start an action and follow its run: `start(body)` sends one `POST …/start`, and while the run is `running` or
+ * `awaiting_approval` it is read again every `pollMs`. `onEnded` is called once the run settles, so the page can
+ * read the workspace again (its last run, single drain).
+ */
+export function useActionStart(api: StudioBridge, workspace: number, action: string, pollMs: number, onEnded: () => void) {
+  const [outcome, setOutcome] = useState<StartOutcome | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  // Each read of a live run bumps this, so the next read is scheduled even when the status did not change.
+  const [polls, setPolls] = useState(0);
+  const inflight = useRef(false);
+  const mounted = useRef(true);
+  const ended = useRef(onEnded);
+  ended.current = onEnded;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const start = useCallback(
+    async (body: LoomwrightActionStartBody): Promise<void> => {
+      // One start per press: a second press while one is in flight sends nothing.
+      if (inflight.current) return;
+      inflight.current = true;
+      setBusy(true);
+      try {
+        const reply = await startAction(api, workspace, action, body);
+        if (!mounted.current) return;
+        if (reply.kind === "ok") {
+          const answer = reply.body;
+          if (answer.mode === "manual") setOutcome({ kind: "manual", step: safe(answer.step), inputs: answer.inputs.map(safe), forced: answer.forced_manual });
+          else {
+            setOutcome({ kind: "run", mode: answer.mode, run: answer.run });
+            if (!LIVE_STATUSES.has(answer.run.status)) ended.current();
+          }
+          return;
+        }
+        if (reply.kind === "refused") {
+          const refusedRun = isRecord(reply.body) && isRecord(reply.body.refused) ? reply.body.refused : undefined;
+          const outcomeText = refusedRun !== undefined && typeof refusedRun.outcome === "string" ? ` (${safe(refusedRun.outcome)})` : "";
+          setOutcome({ kind: "refused", text: `Refused: ${safe(reply.message ?? reply.error)}${outcomeText}` });
+          ended.current();
+          return;
+        }
+        setOutcome({ kind: "failed", text: `Couldn't start it: ${replyProblem(`POST /loomwright/workspaces/${workspace}/actions/${action}/start`, reply)}.` });
+      } finally {
+        inflight.current = false;
+        if (mounted.current) setBusy(false);
+      }
+    },
+    [api, workspace, action],
+  );
+
+  const runId = outcome?.kind === "run" ? outcome.run.id : null;
+  const runStatus = outcome?.kind === "run" ? outcome.run.status : null;
+  useEffect(() => {
+    if (runId === null || runStatus === null || !LIVE_STATUSES.has(runStatus)) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      void (async () => {
+        const reply = await readActionRun(api, runId);
+        if (!live || !mounted.current) return;
+        if (reply.kind === "ok") {
+          setOutcome((prev) => (prev?.kind === "run" && prev.run.id === runId ? { ...prev, run: reply.body.run } : prev));
+          if (!LIVE_STATUSES.has(reply.body.run.status)) ended.current();
+        }
+        setPolls((n) => n + 1);
+      })();
+    }, pollMs);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [api, runId, runStatus, pollMs, polls]);
+
+  return { outcome, busy, start };
+}
+
+/** A run's id, status, outcome and the links it has: its approval card in Ask, the Sessions screen when it has a session. */
+function RunLine({ run, mode }: { readonly run: LoomwrightActionRun; readonly mode: "ask" | "auto" | null }) {
+  return (
+    <span className="loomwright-run-line">
+      <span data-testid="loomwright-run-status">{`Run ${run.id}: ${statusWords(run.status)}`}</span>
+      {run.outcome === null ? null : <span className="loomwright-quiet">{` · ${safe(run.outcome)}`}</span>}
+      {mode === "ask" && run.approval_id !== null ? (
+        <>
+          {" · "}
+          <a href={approvalHash(run.approval_id)} data-testid="loomwright-approval-link">
+            {`Open approval card ${run.approval_id}`}
+          </a>
+        </>
+      ) : null}
+      {run.session_id === null ? null : (
+        <>
+          {" · "}
+          <a href="#/sessions" data-testid="loomwright-session-link">{`Session ${run.session_id} (Sessions)`}</a>
+        </>
+      )}
+    </span>
+  );
+}
+
+/** What a start answered, on the card (and on a Cleanup row). */
+export function RunOutcome({ outcome }: { readonly outcome: StartOutcome | undefined }) {
+  if (outcome === undefined) return null;
+  switch (outcome.kind) {
+    case "manual":
+      return (
+        <div className="loomwright-outcome" data-testid="loomwright-outcome" data-kind="manual">
+          <p className="loomwright-step" data-testid="loomwright-step">
+            {outcome.step}
+          </p>
+          {outcome.forced === "secret_input" ? (
+            <p className="loomwright-quiet" data-testid="loomwright-secret">
+              {SECRET_INPUT_WORDS}
+            </p>
+          ) : null}
+        </div>
+      );
+    case "run":
+      return (
+        <div className="loomwright-outcome" data-testid="loomwright-outcome" data-kind={outcome.mode} role="status">
+          <RunLine run={outcome.run} mode={outcome.mode} />
+        </div>
+      );
+    case "refused":
+    case "failed":
+      return (
+        <p className="loomwright-outcome loomwright-problem" data-testid="loomwright-outcome" data-kind={outcome.kind} role="status">
+          {outcome.text}
+        </p>
+      );
+  }
+}
+
+/** A card's starting values, from a deep link (`actionLink`): words for a command, inputs by name for a guarded action. */
+export interface CardStart {
+  readonly words: readonly string[];
+  readonly input: Readonly<Record<string, string>>;
+}
+
+export interface ActionCardProps {
+  readonly api: StudioBridge;
+  readonly workspace: number;
+  readonly entry: LoomwrightCatalogueEntry;
+  /** Starting args and inputs (a deep link's). */
+  readonly initial?: CardStart;
+  /** The deep link named this card: it is marked and takes focus once. */
+  readonly selected?: boolean;
+  /** A janitor row this card acts on: its change text names the row. */
+  readonly row?: ChangeRow;
+  readonly pollMs: number;
+  /** The kernel's state for it changed (a mode set, a run ended): read the workspace again. */
+  readonly onChanged: () => void;
+}
+
+export function ActionCard({ api, workspace, entry, initial, selected = false, row, pollMs, onChanged }: ActionCardProps) {
+  const id = useId();
+  const [mode, setLocalMode] = useState<LoomwrightActionMode>(entry.mode);
+  const [pending, setPending] = useState<LoomwrightActionMode | null>(null);
+  const [modeBusy, setModeBusy] = useState(false);
+  const [notice, setNotice] = useState<string | undefined>(undefined);
+  const [argsText, setArgsText] = useState(() => (initial?.words ?? []).join(" "));
+  const [input, setInput] = useState<Readonly<Record<string, string>>>(() => initial?.input ?? {});
+  const card = useRef<HTMLElement>(null);
+  const { outcome, busy, start } = useActionStart(api, workspace, entry.name, pollMs, onChanged);
+
+  useEffect(() => setLocalMode(entry.mode), [entry.mode]);
+  useEffect(() => {
+    if (selected) card.current?.focus();
+  }, [selected]);
+
+  const shown = { ...entry, mode };
+  const effective = effectiveMode(shown);
+  const forced = entry.forced_manual;
+  const unavailable = unavailableWords(entry);
+  const secret = forced === "secret_input" || entry.secret_input;
+  const name = safe(entry.name);
+  // The named inputs a start takes: a guarded action's rows (`ids`, when it acts on a report) and each named input;
+  // a Manual answer's `inputs` too. Never a secret one: a secret is only ever entered by the owner, outside Studio.
+  const manualInputs = outcome?.kind === "manual" ? outcome.inputs : [];
+  const fields = secret ? [] : [...new Set([...(entry.kind === "action" && entry.report !== null ? ["ids"] : []), ...entry.needs_input, ...manualInputs])];
+  const words = entry.kind === "command" ? wordsOf(argsText) : [];
+
+  const writeMode = async (next: LoomwrightActionMode): Promise<void> => {
+    setPending(null);
+    if (modeBusy) return;
+    setModeBusy(true);
+    const reply = await setMode(api, workspace, entry.name, next);
+    setModeBusy(false);
+    if (reply.kind !== "ok") {
+      setNotice(`Mode not changed: ${replyProblem("PUT /loomwright/workspaces/:id/modes", reply)}.`);
+      return;
+    }
+    const answered = reply.body.modes.find((m) => m.action === entry.name);
+    setLocalMode(answered?.mode ?? next);
+    setNotice(undefined);
+    onChanged();
+  };
+
+  const choose = (next: LoomwrightActionMode): void => {
+    if (next === mode || forced !== null) return;
+    // Auto on an action that can push or open PRs (`outward`, or no effect declared) is confirmed once first.
+    if (next === "auto" && effectOf(entry.effect) === "outward") setPending(next);
+    else void writeMode(next);
+  };
+
+  const run = (): void => {
+    const body: LoomwrightActionStartBody =
+      entry.kind === "command" ? { args: words } : { input: Object.fromEntries(Object.entries(input).filter(([k, v]) => v.trim() !== "" && fields.includes(k))) };
+    void start(body);
+  };
+
+  const description = entry.description !== null ? safe(entry.description) : entry.refuses !== null ? `Loomwright says it ${safe(entry.refuses)}.` : null;
+  const runDisabled = unavailable !== null && effective !== "manual";
+
+  return (
+    <article
+      ref={card}
+      tabIndex={-1}
+      className="loomwright-card"
+      data-testid="loomwright-card"
+      data-action={entry.name}
+      data-selected={selected ? "true" : undefined}
+      aria-labelledby={`${id}-name`}
+    >
+      <header className="loomwright-card-head">
+        <h3 className="loomwright-card-name" id={`${id}-name`}>
+          {name}
+        </h3>
+        <span data-testid="loomwright-effect" data-effect={effectOf(entry.effect)}>
+          <Badge>{effectWords(entry.effect)}</Badge>
+        </span>
+      </header>
+      {description === null ? null : (
+        <p className="loomwright-card-text" data-testid="loomwright-description">
+          {description}
+        </p>
+      )}
+      <p className="loomwright-card-text loomwright-quiet" data-testid="loomwright-changes">
+        {changeText(entry, words, row)}
+      </p>
+      <fieldset className="loomwright-modes" disabled={forced !== null || modeBusy}>
+        <legend className="loomwright-label">{`Mode for ${name}`}</legend>
+        {MODES.map((m) => (
+          <label key={m} className="loomwright-mode">
+            <input type="radio" name={`${id}-mode`} value={m} checked={effective === m} disabled={forced !== null || modeBusy} data-role="mode" onChange={() => choose(m)} />
+            {MODE_WORDS[m]}
+          </label>
+        ))}
+      </fieldset>
+      {forced === null ? null : (
+        <p className="loomwright-quiet" data-testid="loomwright-forced">
+          {forcedManualWords(forced)}
+        </p>
+      )}
+      {unavailable === null ? null : (
+        <p className="loomwright-problem" data-testid="loomwright-unavailable">
+          {unavailable}
+        </p>
+      )}
+      {secret ? (
+        <p className="loomwright-quiet" data-testid="loomwright-secret-note">
+          {SECRET_INPUT_WORDS}
+        </p>
+      ) : null}
+      {entry.kind === "command" && !secret ? <TextField label="Args" value={argsText} onChange={(e) => setArgsText(e.currentTarget.value)} spellCheck={false} data-testid="loomwright-args" /> : null}
+      {fields.map((field) => (
+        <TextField
+          key={field}
+          label={field === "ids" ? "Row ids" : safe(field)}
+          value={input[field] ?? ""}
+          onChange={(e) => {
+            const value = e.currentTarget.value;
+            setInput((prev) => ({ ...prev, [field]: value }));
+          }}
+          spellCheck={false}
+          data-testid="loomwright-input"
+          data-field={field}
+        />
+      ))}
+      <div className="loomwright-card-actions">
+        <Button size="row" variant="secondary" loading={busy} disabled={runDisabled} onClick={run} data-role="run" data-testid="loomwright-run">
+          {`Run ${name}`}
+        </Button>
+        <span className="loomwright-quiet">{`Runs as ${MODE_WORDS[effective]}`}</span>
+      </div>
+      <RunOutcome outcome={outcome} />
+      <p className="loomwright-quiet" data-testid="loomwright-last-run">
+        {entry.last_run === null ? "Never run here." : null}
+        {entry.last_run === null ? null : (
+          <>
+            {`Last run ${timeText(entry.last_run.started_at)}: `}
+            <RunLine run={entry.last_run} mode={null} />
+          </>
+        )}
+      </p>
+      {notice === undefined ? null : (
+        <p className="loomwright-problem" role="alert" data-testid="loomwright-card-notice">
+          {notice}
+        </p>
+      )}
+      {pending === null ? null : (
+        <Dialog
+          kind="decision"
+          title={`Let ${name} run on its own?`}
+          description={`In Auto, ${name} starts as soon as you or a signal asks, with no approval card first. ${safe(entry.changes)}`}
+          action={{ label: "Set to Auto", onAction: () => void writeMode("auto") }}
+          onCancel={() => setPending(null)}
+        />
+      )}
+    </article>
+  );
+}

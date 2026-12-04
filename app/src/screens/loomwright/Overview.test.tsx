@@ -1,0 +1,164 @@
+// @vitest-environment jsdom
+// The Loomwright overview (lc-3, AC1, AC3 and AC11) on the screen, against a scripted bridge (`fake-bridge.ts`)
+// answering lc-2's routes: one row per saved workspace with its facts, the sort, a failed report's reason (never a
+// 0), a workspace whose Loomwright does not resolve, each signal's explain line and link, the per-row and "Refresh all"
+// refreshes (`POST …/refresh`) with a running report read again, and untrusted text rendered as text only.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { LoomwrightOverviewResponse, LoomwrightWorkspaceOverview } from "../../api/contract";
+import { createCommandRegistry } from "../../commands/registry";
+import { fakeBridge, ok } from "../../store/fake-bridge";
+import type { FakeBridge } from "../../store/fake-bridge";
+import { LoomwrightScreen } from "./LoomwrightScreen";
+import { report, row, signal } from "./test-fixtures";
+
+beforeEach(() => {
+  window.location.hash = "#/loomwright";
+});
+
+afterEach(() => {
+  cleanup();
+  window.location.hash = "";
+});
+
+function kernel(rows: () => readonly LoomwrightWorkspaceOverview[]): FakeBridge {
+  const fake = fakeBridge();
+  fake.route("GET /loomwright/overview", () => ok<LoomwrightOverviewResponse>({ workspaces: rows() }));
+  fake.route("POST /loomwright/workspaces/:id/refresh", (req) => ok({ workspace_id: Number(req.params?.id), started: ["backlog"], joined: [], skipped: [] }));
+  return fake;
+}
+
+async function open(fake: FakeBridge): Promise<HTMLElement[]> {
+  render(<LoomwrightScreen api={fake.bridge} registry={createCommandRegistry()} pollMs={10} />);
+  return screen.findAllByTestId("loomwright-row");
+}
+
+describe("the overview", () => {
+  it("shows one row per saved workspace with its name, repo, Loomwright version, refresh time and age, running now, readiness and attention", async () => {
+    const fake = kernel(() => [
+      row(1, { running: { loomwright: { state: "live", run_ids: ["automate-9", "automate-9-L2"] }, sessions: [{ id: 4, agent: "wright", status: "running" }] } }),
+      row(2, { repo: null, path: "/Users/owner/code/other", signals: [signal("a", { severity: "info" })] }),
+    ]);
+    const rows = await open(fake);
+    expect(rows).toHaveLength(2);
+    const first = within(rows[0] as HTMLElement);
+    expect(first.getByRole("heading", { level: 2 }).textContent).toBe("owner/repo-1");
+    expect(first.getByRole("link", { name: "owner/repo-1" }).getAttribute("href")).toBe("#/loomwright/1/backlog");
+    expect(first.getByTestId("loomwright-path").textContent).toBe("owner/repo-1 · /Users/owner/code/repo-1");
+    expect(first.getByTestId("loomwright-version").textContent).toBe("Reports from Loomwright 18.3.0");
+    expect(first.getByTestId("loomwright-refreshed").textContent).toMatch(/^Refreshed \d\d:\d\d, 3 Dec \(5 min ago\)$/);
+    expect(first.getByTestId("loomwright-running").textContent).toBe("run automate-9; lane automate-9-L2; session 4 (wright, running)");
+    expect(first.getByTestId("loomwright-readiness").textContent).toBe("5 of 8 ready");
+    expect(first.getByTestId("loomwright-attention").textContent).toBe("No signals");
+    const second = within(rows[1] as HTMLElement);
+    expect(second.getByRole("heading", { level: 2 }).textContent).toBe("other");
+    expect(second.getByTestId("loomwright-path").textContent).toBe("/Users/owner/code/other · no GitHub remote");
+    expect(second.getByTestId("loomwright-attention").textContent).toBe("1 info");
+  });
+
+  it("sorts blocked rows first, then attention, then the rest", async () => {
+    const fake = kernel(() => [row(1), row(2, { signals: [signal("a", { severity: "attention" })] }), row(3, { signals: [signal("b", { severity: "blocked" })] })]);
+    const rows = await open(fake);
+    expect(rows.map((r) => r.getAttribute("data-id"))).toEqual(["3", "2", "1"]);
+    expect(within(rows[0] as HTMLElement).getByTestId("loomwright-attention").textContent).toBe("1 blocked");
+  });
+
+  it("a failed report shows its reason and no 0; a missing report says it has no result", async () => {
+    const fake = kernel(() => [
+      row(1, {
+        reports: [report("backlog", { status: "failed", reason: "exit 1: backlog: no .supervisor/requirements/ under the root", has_result: false, age_seconds: 60 }), report("janitor", { status: null, has_result: false, finished_at: null, age_seconds: null })],
+      }),
+    ]);
+    const [only] = await open(fake);
+    const backlog = within(only as HTMLElement)
+      .getAllByTestId("loomwright-report")
+      .find((el) => el.getAttribute("data-report") === "backlog") as HTMLElement;
+    expect(backlog.textContent).toBe("backlog failed: exit 1: backlog: no .supervisor/requirements/ under the root");
+    expect(backlog.getAttribute("data-kind")).toBe("failed");
+    expect(backlog.textContent).not.toMatch(/\b0\b/);
+    const janitor = within(only as HTMLElement)
+      .getAllByTestId("loomwright-report")
+      .find((el) => el.getAttribute("data-report") === "janitor") as HTMLElement;
+    expect(janitor.textContent).toBe("janitor: no result yet");
+  });
+
+  it("a workspace whose Loomwright does not resolve shows the reason, never a count", async () => {
+    const fake = kernel(() => [row(1, { loomwright: { error: "loomwright_unavailable", message: "no Loomwright install resolves for this folder" }, reports: [], signals: [] })]);
+    const [only] = await open(fake);
+    const r = within(only as HTMLElement);
+    expect(r.getByTestId("loomwright-version").textContent).toBe("no Loomwright install resolves for this folder");
+    expect(r.getByTestId("loomwright-attention").textContent).toBe("no Loomwright install resolves for this folder");
+    expect(r.getByTestId("loomwright-attention").textContent).not.toMatch(/\b0\b/);
+  });
+
+  it("each signal carries its explain line (none when null) and a link to the action in resolve, built by actionLink", async () => {
+    const fake = kernel(() => [
+      row(1, {
+        signals: [
+          signal("janitor-actionable"),
+          signal("backlog-follow-up", { report: "backlog", explain: null, resolve: { command: "backlog", args: ["--state", "follow_up"] } }),
+        ],
+      }),
+    ]);
+    const [only] = await open(fake);
+    const hits = within(only as HTMLElement).getAllByTestId("loomwright-signal");
+    expect(within(hits[0] as HTMLElement).getByTestId("loomwright-explain").textContent).toBe("Janitor lists leftovers it can clear.");
+    expect(within(hits[0] as HTMLElement).getByRole("link").getAttribute("href")).toBe("#/loomwright/1/actions?action=janitor-act");
+    expect(within(hits[1] as HTMLElement).queryByTestId("loomwright-explain")).toBeNull();
+    expect(within(hits[1] as HTMLElement).getByRole("link", { name: "Open backlog" }).getAttribute("href")).toBe("#/loomwright/1/actions?action=backlog&args=--state%20follow_up");
+  });
+
+  it("Refresh sends POST …/refresh for its row, Refresh all for each row, and a running report is read again until it ends", async () => {
+    let running = true;
+    const fake = kernel(() => [row(1, { reports: [report("backlog", { running })] }), row(2)]);
+    const rows = await open(fake);
+    await act(async () => {
+      fireEvent.click(within(rows[1] as HTMLElement).getByRole("button", { name: "Refresh owner/repo-2" }));
+    });
+    await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/refresh").map((r) => r.req.params)).toEqual([{ id: 2 }]));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("loomwright-refresh-all"));
+    });
+    await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/refresh").map((r) => r.req.params)).toEqual([{ id: 2 }, { id: 1 }, { id: 2 }]));
+    expect(within(rows[0] as HTMLElement).getByTestId("loomwright-refreshed").textContent).toContain("reports running");
+    const reads = fake.requestsTo("GET /loomwright/overview").length;
+    await waitFor(() => expect(fake.requestsTo("GET /loomwright/overview").length).toBeGreaterThan(reads + 1));
+    running = false;
+    await waitFor(() => expect(screen.getAllByTestId("loomwright-refreshed")[0]?.textContent).not.toContain("reports running"));
+    const settled = fake.requestsTo("GET /loomwright/overview").length;
+    await new Promise((r) => setTimeout(r, 60));
+    expect(fake.requestsTo("GET /loomwright/overview").length).toBe(settled);
+  });
+
+  it("says the kernel runs no cockpit when the overview answers 503 cockpit_unavailable", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/overview", () => ({ ok: false, status: 503, body: { error: "cockpit_unavailable", message: "no engine" } }));
+    render(<LoomwrightScreen api={fake.bridge} registry={createCommandRegistry()} pollMs={10} />);
+    expect((await screen.findByTestId("loomwright-overview-state")).textContent).toBe("This kernel runs no Loomwright cockpit, so there is nothing to show.");
+  });
+});
+
+describe("untrusted text", () => {
+  it("a reason holding markup and a URL renders as text: no img element, no link built from it", async () => {
+    const evil = '<img src=x onerror="alert(1)"> see https://evil.example/x';
+    const fake = kernel(() => [
+      row(1, {
+        repo: '<b>o/r</b>',
+        reports: [report("backlog", { status: "failed", reason: evil, has_result: false })],
+        signals: [signal("s", { explain: evil })],
+        running: { loomwright: { error: "run_state_unreadable", message: evil }, sessions: [] },
+      }),
+      row(2, { loomwright: { error: "workspace_unavailable", message: evil }, reports: [], signals: [] }),
+    ]);
+    const rows = await open(fake);
+    expect(rows).toHaveLength(2);
+    const el = screen.getByTestId("loomwright-overview");
+    expect(el.querySelector("img")).toBeNull();
+    expect(el.querySelector("b")).toBeNull();
+    for (const r of rows) expect(r.textContent).toContain(evil);
+    expect(within(rows[1] as HTMLElement).getByTestId("loomwright-version").textContent).toBe(evil);
+    const hrefs = [...el.querySelectorAll("a[href]")].map((a) => a.getAttribute("href") ?? "");
+    expect(hrefs.every((h) => h.startsWith("#/loomwright/"))).toBe(true);
+    expect(hrefs.some((h) => h.includes("evil"))).toBe(false);
+  });
+});

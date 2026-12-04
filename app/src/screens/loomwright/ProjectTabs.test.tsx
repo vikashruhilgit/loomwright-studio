@@ -1,0 +1,169 @@
+// @vitest-environment jsdom
+// A workspace's five project tabs (lc-3, AC2 and AC7) on the workspace read (`GET /loomwright/workspaces/:id`):
+// Backlog grouped by state with totals, follow-up and unknown counts and stale runs, Done and Abandoned collapsed;
+// Runs with live runs, lanes, sessions and recent cockpit runs; Cleanup's janitor rows, each with its own Run or its
+// reason (a `none` row, a `force-unlock` fixed exception); Setup's checks in order with progress and fixes; Insights'
+// other reports or one line. A report the install does not declare says so in one line, never an empty table.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { LoomwrightWorkspaceResponse } from "../../api/contract";
+import { fakeBridge, ok } from "../../store/fake-bridge";
+import type { FakeBridge } from "../../store/fake-bridge";
+import { ProjectTabs } from "./ProjectTabs";
+import type { LoomwrightTab } from "./route";
+import { JANITOR_ACT, check, report, run, workspace } from "./test-fixtures";
+
+afterEach(() => {
+  cleanup();
+});
+
+function show(tab: LoomwrightTab, data: LoomwrightWorkspaceResponse, fake: FakeBridge = fakeBridge()): HTMLElement {
+  render(<ProjectTabs api={fake.bridge} workspace={1} tab={tab} data={data} state="" reload={() => undefined} action={null} args={{}} pollMs={10} />);
+  return screen.getByTestId(`loomwright-panel-${tab}`);
+}
+
+describe("Backlog", () => {
+  it("groups by state with totals, the follow-up and unknown counts and stale runs; Done and Abandoned start collapsed", () => {
+    const panel = within(show("backlog", workspace(1)));
+    expect(panel.getByTestId("loomwright-backlog-totals").textContent).toBe("6 items · 1 follow up · 0 unknown · 1 stale run");
+    const groups = panel.getAllByTestId("loomwright-backlog-group");
+    expect(groups.map((g) => g.getAttribute("data-state"))).toEqual(["open", "follow_up", "done", "abandoned"]);
+    const toggles = groups.map((g) => within(g).getByRole("button"));
+    expect(toggles.map((b) => [b.textContent, b.getAttribute("aria-expanded")])).toEqual([
+      ["open (2)", "true"],
+      ["follow up (1)", "true"],
+      ["done (2)", "false"],
+      ["abandoned (1)", "false"],
+    ]);
+    expect(within(groups[2] as HTMLElement).queryAllByTestId("loomwright-backlog-item")).toHaveLength(0);
+    fireEvent.click(toggles[2] as HTMLElement);
+    expect(within(groups[2] as HTMLElement).getAllByTestId("loomwright-backlog-item").map((i) => i.textContent)).toEqual(["a/three · PR #12merged", "a/four · PR #13merged"]);
+    expect(panel.getByTestId("loomwright-stale-run").textContent).toBe(".supervisor/automate/automate-1-L2.mdits item reads done");
+  });
+
+  it("a backlog report the install does not declare, or with no body, says so in one line", () => {
+    const undeclared = within(show("backlog", workspace(1, { reports: [report("janitor")], bodies: {} })));
+    expect(undeclared.getByTestId("loomwright-backlog-absent").textContent).toBe("This Loomwright does not declare a backlog report.");
+    expect(undeclared.queryByRole("list")).toBeNull();
+    cleanup();
+    const failed = within(show("backlog", workspace(1, { reports: [report("backlog", { status: "failed", reason: "exit 1", has_result: false })], bodies: {} })));
+    expect(failed.getByTestId("loomwright-backlog-absent").textContent).toBe("No backlog result: backlog failed: exit 1.");
+    cleanup();
+    const odd = within(show("backlog", workspace(1, { bodies: { backlog: { totally: "else" } } })));
+    expect(odd.getByTestId("loomwright-backlog-absent").textContent).toBe("This backlog report's shape is not understood, so nothing is shown from it.");
+  });
+
+  it("a stale backlog body is labelled with its age", () => {
+    const panel = within(show("backlog", workspace(1, { reports: [report("backlog", { stale: true, status: "failed", age_seconds: 3600 })], stale_bodies: { backlog: true } })));
+    expect(panel.getByTestId("loomwright-backlog-stale").textContent).toBe("Stale: the last refresh failed; this is the earlier good result, 1 h old.");
+  });
+});
+
+describe("Runs", () => {
+  it("shows the live runs, lanes and sessions, and recent cockpit runs newest first", () => {
+    const data = workspace(1, {
+      running: { loomwright: { state: "live", run_ids: ["automate-1", "automate-1-L2"] }, sessions: [{ id: 3, agent: "wright", status: "running" }] },
+      actions: [
+        { ...workspace(1).actions[0], last_run: run(1, { started_at: "2026-12-03T10:00:00Z", status: "done", outcome: "ok" }) } as LoomwrightWorkspaceResponse["actions"][number],
+        JANITOR_ACT({ last_run: run(2, { action: "janitor-act", started_at: "2026-12-03T11:00:00Z", status: "failed", outcome: "failed: row_still_listed" }) }),
+      ],
+    });
+    const panel = within(show("runs", data));
+    expect(panel.getByTestId("loomwright-runs-state").textContent).toBe("A Loomwright run is live.");
+    expect(panel.getByTestId("loomwright-live-run").textContent).toBe("Run automate-1");
+    expect(panel.getByTestId("loomwright-live-lane").textContent).toBe("Lane automate-1-L2");
+    expect(panel.getByTestId("loomwright-live-session").textContent).toBe("session 3 (wright, running)");
+    expect(panel.getAllByTestId("loomwright-recent-run").map((r) => r.textContent?.split(" · ")[0])).toEqual(["janitor-act", "backlog"]);
+  });
+});
+
+describe("Cleanup", () => {
+  it("shows janitor rows by group with each row's action and reason; a row with an action has its own Run, 'none' and force-unlock rows their reason", () => {
+    const panel = within(show("cleanup", workspace(1)));
+    expect(panel.getAllByTestId("loomwright-janitor-group").map((g) => g.getAttribute("data-group"))).toEqual(["processes", "locks", "empty"]);
+    const rows = panel.getAllByTestId("loomwright-janitor-row");
+    expect(rows.map((r) => [r.getAttribute("data-id"), r.getAttribute("data-action"), within(r).queryByTestId("loomwright-row-run") !== null])).toEqual([
+      ["reg-1", "reap", true],
+      ["reg-2", "none", false],
+      ["lock-1", "force-unlock", false],
+    ]);
+    expect(within(rows[1] as HTMLElement).getByTestId("loomwright-row-reason").textContent).toBe("running within its cap");
+    expect(within(rows[2] as HTMLElement).getByTestId("loomwright-row-reason").textContent).toContain("never breaks the run lock");
+    expect(within(rows[0] as HTMLElement).getByTestId("loomwright-row-changes").textContent).toContain("On row reg-1: lane process pid 10 (reap).");
+  });
+
+  it("a row's Run starts the guarded action with that row's id, and its answer shows under the row", async () => {
+    const fake = fakeBridge();
+    fake.route("POST /loomwright/workspaces/:id/actions/:action/start", () =>
+      ok({ mode: "manual", run: null, step: "Studio does not run Loomwright's janitor-act action in repo-1 because Loomwright marks it as one only you run.", inputs: [], forced_manual: "manual_only" }),
+    );
+    const panel = within(show("cleanup", workspace(1), fake));
+    await act(async () => {
+      fireEvent.click(panel.getByRole("button", { name: "Run janitor-act on reg-1" }));
+    });
+    await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/actions/:action/start")).toHaveLength(1));
+    const sent = fake.requestsTo("POST /loomwright/workspaces/:id/actions/:action/start")[0]?.req;
+    expect(sent?.params).toEqual({ id: 1, action: "janitor-act" });
+    expect(sent?.body).toEqual({ input: { ids: "reg-1" } });
+    expect((await panel.findByTestId("loomwright-step")).textContent).toContain("marks it as one only you run");
+  });
+
+  it("with no action that acts on janitor rows, no row has a Run", () => {
+    const panel = within(show("cleanup", workspace(1, { actions: [] })));
+    expect(panel.getByTestId("loomwright-cleanup-no-action")).toBeTruthy();
+    expect(panel.queryAllByTestId("loomwright-row-run")).toHaveLength(0);
+  });
+});
+
+describe("Setup", () => {
+  it("shows the checks in order with progress; an action fix links to its card, a manual fix shows its step", () => {
+    const base = workspace(1);
+    const data = workspace(1, {
+      readiness: {
+        running: false,
+        result: {
+          ...(base.readiness.result as NonNullable<LoomwrightWorkspaceResponse["readiness"]["result"]>),
+          checks: [
+            check("install", "ok"),
+            check("base_branch", "missing", { evidence: "no .supervisor/config.json", fix: { kind: "action", action: "setup", args: ["base-branch"], step: "Run Loomwright's setup for base-branch in this project." } }),
+            check("github_remote", "partial", { fix: { kind: "manual", step: "Add a GitHub remote." } }),
+          ],
+        },
+      },
+    });
+    const panel = within(show("setup", data));
+    expect(panel.getByTestId("loomwright-setup-progress").textContent).toBe("1 of 3 ready");
+    expect(panel.getAllByTestId("loomwright-check").map((c) => c.getAttribute("data-check"))).toEqual(["install", "base_branch", "github_remote"]);
+    expect(panel.getByTestId("loomwright-fix-link").getAttribute("href")).toBe("#/loomwright/1/actions?action=setup&args=base-branch");
+    expect(panel.getByTestId("loomwright-fix-step").textContent).toBe("Add a GitHub remote.");
+  });
+
+  it("says so in one line when readiness has no result", () => {
+    const panel = within(show("setup", workspace(1, { readiness: { running: false, result: null } })));
+    expect(panel.getByTestId("loomwright-setup-none").textContent).toBe("Readiness has not been checked since the kernel started.");
+  });
+});
+
+describe("Insights", () => {
+  it("shows each other declared report with its body as text, or one line when this Loomwright has none", () => {
+    const data = workspace(1, {
+      reports: [report("backlog"), report("janitor"), report("feature-scorecard"), report("machine-load", { declared: false })],
+      bodies: { ...workspace(1).bodies, "feature-scorecard": { status: "ok", features: ["<b>x</b>"] } },
+    });
+    const panel = within(show("insights", data));
+    const sections = panel.getAllByTestId("loomwright-insight");
+    expect(sections.map((s) => s.getAttribute("data-report"))).toEqual(["feature-scorecard"]);
+    expect(sections[0]?.querySelector("pre")?.textContent).toContain('"<b>x</b>"');
+    expect(sections[0]?.querySelector("b")).toBeNull();
+    cleanup();
+    const none = within(show("insights", workspace(1)));
+    expect(none.getByTestId("loomwright-insights-none").textContent).toBe("This Loomwright declares no other reports.");
+  });
+});
+
+describe("the panel before a read lands", () => {
+  it("shows the read's state in one line", () => {
+    render(<ProjectTabs api={fakeBridge().bridge} workspace={1} tab="runs" data={undefined} state="Reading this workspace…" reload={() => undefined} action={null} args={{}} pollMs={10} />);
+    expect(screen.getByTestId("loomwright-panel-state").textContent).toBe("Reading this workspace…");
+  });
+});

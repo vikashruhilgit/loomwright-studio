@@ -503,3 +503,18 @@ describe("the states", () => {
     await waitFor(() => expect(kernel.fake.requestsTo("GET /workspaces").length).toBe(before + 1));
   });
 });
+
+describe("Loomwright readiness (lc-3 AC9)", () => {
+  it("a row with a cockpit readiness result shows 'N of M ready' as a link to that workspace's Setup tab", async () => {
+    const kernel = createKernel([ws(1, `${HOME}/code/a`, "o/r"), ws(2, `${HOME}/code/b`, "o/r")]);
+    const checks = (ready: number, total: number) => Array.from({ length: total }, (_, i) => ({ id: `c${i}`, state: i < ready ? "ok" : "missing", evidence: "", fix: null }));
+    const readiness = (id: number, result: boolean) => ({ running: false, result: result ? { workspace_id: id, path: "", started_at: "", finished_at: "", checks: checks(5, 8) } : null });
+    kernel.fake.route("GET /loomwright/overview", () => ok({ workspaces: [{ workspace_id: 1, readiness: readiness(1, true) }, { workspace_id: 2, readiness: readiness(2, false) }] }));
+    await mountListed(kernel);
+    const link = await within(rowFor(1)).findByTestId("workspace-readiness");
+    expect(link.textContent).toBe("5 of 8 ready");
+    expect(link.getAttribute("href")).toBe("#/loomwright/1/setup");
+    expect(within(rowFor(2)).queryByTestId("workspace-readiness")).toBeNull();
+    expect(cell(1, IDS.path)).toBe("~/code/a");
+  });
+});

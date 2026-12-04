@@ -1,15 +1,29 @@
 // @vitest-environment jsdom
-// The Loomwright screen's skeleton (lc-1): the screen definition the shell discovers (a "Loomwright" sidebar entry
-// after Tasks, no shortcut, a glyph), the overview at `#/loomwright`, and a workspace's ProjectTabs: the five tabs
-// and the Actions area, each its own component showing one "not built yet" line, chosen by the hash.
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+// The Loomwright screen (lc-1's skeleton, built by lc-3): the screen definition the shell discovers (a "Loomwright"
+// sidebar entry after Tasks, no shortcut, a glyph), the overview at `#/loomwright`, and a workspace's page: its facts
+// and ProjectTabs (the five tabs and the Actions area, each its own component, chosen by the hash), its Refresh, and
+// the four palette commands registered while the screen is mounted, each reaching the screen's own handler.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SCREENS, screenForHash } from "../../App";
+import { createCommandRegistry } from "../../commands/registry";
 import { NAV_GLYPHS } from "../../shell/Sidebar";
+import { fakeBridge, ok } from "../../store/fake-bridge";
+import type { FakeBridge } from "../../store/fake-bridge";
+import { LOOMWRIGHT_COMMANDS } from "./commands";
 import { screen as loomwrightScreen } from "./index";
 import { LoomwrightScreen } from "./LoomwrightScreen";
 import { PROJECT_TABS, ProjectTabs } from "./ProjectTabs";
 import { actionLink } from "./route";
+import { row, workspace } from "./test-fixtures";
+
+function kernel(): FakeBridge {
+  const fake = fakeBridge();
+  fake.route("GET /loomwright/overview", () => ok({ workspaces: [row(5)] }));
+  fake.route("GET /loomwright/workspaces/:id", (req) => ok(workspace(Number(req.params?.id))));
+  fake.route("POST /loomwright/workspaces/:id/refresh", (req) => ok({ workspace_id: Number(req.params?.id), started: [], joined: [], skipped: [] }));
+  return fake;
+}
 
 beforeEach(() => {
   window.location.hash = "";
@@ -40,7 +54,7 @@ describe("the Loomwright screen definition", () => {
 describe("ProjectTabs", () => {
   it("shows the five tabs and the Actions area, in order, each a link to its route", () => {
     expect(PROJECT_TABS.map((t) => t.label)).toEqual(["Backlog", "Runs", "Cleanup", "Setup", "Insights", "Actions"]);
-    render(<ProjectTabs workspace={5} tab="backlog" />);
+    render(<ProjectTabs api={fakeBridge().bridge} workspace={5} tab="backlog" data={undefined} state="" reload={() => undefined} action={null} args={{}} pollMs={10} />);
     const strip = screen.getByRole("navigation", { name: "Project" });
     const links = within(strip).getAllByRole("link");
     expect(links.map((a) => a.textContent)).toEqual(["Backlog", "Runs", "Cleanup", "Setup", "Insights", "Actions"]);
@@ -54,20 +68,19 @@ describe("ProjectTabs", () => {
     ]);
   });
 
-  it("each entry, on show, marks its link and shows its own component's one 'not built yet' line", () => {
+  it("each entry, on show, marks its link and shows its own component in the panel", () => {
     const expected: Record<string, string> = {
-      backlog: "Backlog is not built yet.",
-      runs: "Runs is not built yet.",
-      cleanup: "Cleanup is not built yet.",
-      setup: "Setup is not built yet.",
-      insights: "Insights is not built yet.",
-      actions: "The Actions area is not built yet.",
+      backlog: "loomwright-backlog",
+      runs: "loomwright-runs",
+      cleanup: "loomwright-cleanup",
+      setup: "loomwright-setup",
+      insights: "loomwright-insights-none",
+      actions: "loomwright-actions",
     };
     for (const tab of PROJECT_TABS) {
-      const { unmount } = render(<ProjectTabs workspace={5} tab={tab.id} />);
+      const { unmount } = render(<ProjectTabs api={fakeBridge().bridge} workspace={5} tab={tab.id} data={workspace(5)} state="" reload={() => undefined} action={null} args={{}} pollMs={10} />);
       const panel = screen.getByTestId(`loomwright-panel-${tab.id}`);
-      expect(within(panel).getByTestId(`loomwright-${tab.id}`).textContent, tab.id).toBe(expected[tab.id]);
-      expect(panel.querySelectorAll("p")).toHaveLength(1);
+      expect(within(panel).getByTestId(expected[tab.id] as string), tab.id).toBeTruthy();
       expect(screen.getByRole("link", { current: "page" }).textContent, tab.id).toBe(tab.label);
       unmount();
     }
@@ -75,26 +88,66 @@ describe("ProjectTabs", () => {
 });
 
 describe("LoomwrightScreen", () => {
-  it("at #/loomwright shows the overview's one 'not built yet' line and no project tabs", () => {
+  it("at #/loomwright shows the overview and no project tabs", async () => {
     window.location.hash = "#/loomwright";
-    render(<LoomwrightScreen />);
+    render(<LoomwrightScreen api={kernel().bridge} registry={createCommandRegistry()} pollMs={10} />);
     const root = screen.getByTestId("screen-loomwright");
     expect(root.getAttribute("data-route")).toBe("overview");
-    expect(screen.getByTestId("loomwright-overview").textContent).toBe("The Loomwright overview is not built yet.");
+    expect(await screen.findAllByTestId("loomwright-row")).toHaveLength(1);
     expect(screen.queryByRole("navigation", { name: "Project" })).toBeNull();
     expect(root.querySelector("h1")).toBeNull();
   });
 
-  it("follows the hash: a deep link opens the workspace's Actions area, and a hash change moves to another tab", async () => {
+  it("follows the hash: a deep link opens the workspace's Actions area on its card, and a hash change moves to another tab", async () => {
     window.location.hash = actionLink(5, "janitor-act", { ids: "r1" });
-    render(<LoomwrightScreen />);
+    render(<LoomwrightScreen api={kernel().bridge} registry={createCommandRegistry()} pollMs={10} />);
     expect(screen.getByTestId("screen-loomwright").getAttribute("data-route")).toBe("workspace");
-    expect(screen.getByTestId("loomwright-panel-actions")).toBeTruthy();
+    const panel = screen.getByTestId("loomwright-panel-actions");
+    const marked = await waitFor(() => within(panel).getAllByTestId("loomwright-card").find((c) => c.getAttribute("data-selected") === "true") as HTMLElement);
+    expect(marked.getAttribute("data-action")).toBe("janitor-act");
+    expect((within(marked).getByLabelText("Row ids") as HTMLInputElement).value).toBe("r1");
     await act(async () => {
       window.location.hash = "#/loomwright/5/cleanup";
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
     expect(screen.getByTestId("loomwright-panel-cleanup")).toBeTruthy();
     expect(screen.getByRole("link", { current: "page" }).textContent).toBe("Cleanup");
+  });
+
+  it("a workspace page shows its facts, and its Refresh sends POST …/refresh for it", async () => {
+    window.location.hash = "#/loomwright/5/backlog";
+    const fake = kernel();
+    render(<LoomwrightScreen api={fake.bridge} registry={createCommandRegistry()} pollMs={10} />);
+    const head = await screen.findByTestId("loomwright-page-head");
+    expect(within(head).getByTestId("loomwright-readiness").textContent).toBe("5 of 8 ready");
+    await act(async () => {
+      fireEvent.click(within(head).getByRole("button", { name: "Refresh owner/repo-5" }));
+    });
+    await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/refresh").map((r) => r.req.params)).toEqual([{ id: 5 }]));
+  });
+
+  it("registers the four palette commands while mounted, each reaching the screen's own handler, and drops them on unmount", async () => {
+    window.location.hash = "#/loomwright/5/backlog";
+    const fake = kernel();
+    const registry = createCommandRegistry();
+    const { unmount } = render(<LoomwrightScreen api={fake.bridge} registry={registry} pollMs={10} />);
+    expect(registry.list().map((c) => c.title)).toEqual(Object.values(LOOMWRIGHT_COMMANDS).map((c) => c.title));
+    await screen.findByTestId("loomwright-page-head");
+    await act(async () => {
+      await registry.get(LOOMWRIGHT_COMMANDS.refresh.id)?.run();
+    });
+    await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/refresh").map((r) => r.req.params)).toEqual([{ id: 5 }]));
+    await act(async () => {
+      await registry.get(LOOMWRIGHT_COMMANDS.run.id)?.run();
+    });
+    expect(window.location.hash).toBe("#/loomwright/5/actions");
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-role")).toBe("run"));
+    await act(async () => {
+      await registry.get(LOOMWRIGHT_COMMANDS.open.id)?.run();
+    });
+    expect(window.location.hash).toBe("#/loomwright");
+    expect(screen.getByTestId("screen-loomwright").getAttribute("data-route")).toBe("overview");
+    unmount();
+    expect(registry.list()).toHaveLength(0);
   });
 });
