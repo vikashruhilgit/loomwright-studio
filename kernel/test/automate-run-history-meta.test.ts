@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { collectRuns, itemStatusOf, parsePlanDoc, readAutomateHistory, readRunDetail } from "../src/automate/run-history.js";
+import { collectRuns, itemStatusOf, ownItemStatus, parsePlanDoc, readAutomateHistory, readRunDetail } from "../src/automate/run-history.js";
 import type { MetaRunRead, RunHistoryRun } from "../src/automate/run-history.js";
 import { readRunState, summarizeRuns } from "../src/automate/run-state.js";
 import { isMetaBranchName, metaBranchOf, readMetaBranch } from "../src/loomwright/run-state-checkout.js";
@@ -213,13 +213,69 @@ describe("parsePlanDoc", () => {
 });
 
 describe("lc-9: folder backlogs and each item's own status", () => {
-  it("reads an item file's last status line: done, abandoned, open, or nothing", () => {
+  it("reads an item file's stamps as Loomwright's /backlog does", () => {
     expect(itemStatusOf("## Status: pending\n\n## Status: done\n- **Brief:** x")).toBe("done");
     expect(itemStatusOf("## Status: done_with_escalation — ABANDONED (superseded)")).toBe("abandoned");
     expect(itemStatusOf("## Status: done_with_escalation\n- owed: x")).toBe("done");
+    expect(itemStatusOf("## Status: done (PR #3, merge abc)")).toBe("done");
     expect(itemStatusOf("## Status: ready")).toBe("open");
-    expect(itemStatusOf("## Status: proposed")).toBeNull();
+    expect(itemStatusOf("## Status: pending — after 03")).toBe("open");
+    expect(itemStatusOf("## Status: pending-review")).toBe("unknown");
+    // The FIRST line decides when nothing is done: a later pending does not reopen a parked item.
+    expect(itemStatusOf("## Status: parked (owner has no Copilot access)\n\n## Status: pending")).toBe("parked");
+    expect(itemStatusOf("## Status: brief-shipped\n- **Brief:** x")).toBe("brief_shipped");
+    expect(itemStatusOf("## Status: proposed")).toBe("proposed");
+    expect(itemStatusOf("## Status: operator-run")).toBe("unknown");
     expect(itemStatusOf("# no status")).toBeNull();
+    // A done stamp quoted inside a closed code fence is an example, not a stamp; an unclosed fence still counts.
+    expect(itemStatusOf("## Status: pending\n```\n## Status: done\n```\n")).toBe("open");
+    expect(itemStatusOf("## Status: pending\n```\n## Status: done\n")).toBe("done");
+  });
+
+  it("reads a parked item's merge or split target, in Loomwright's parse", () => {
+    expect(ownItemStatus("## Status: parked (merged with 07 into `08-x.md`)")).toEqual({ parkedInto: "08-x.md" });
+    // Loomwright (18.3.0 to 18.7.1) needs a word between `(merged` and `into`, so this form is not followed there (nor here).
+    expect(ownItemStatus("## Status: parked (merged into `08-x.md`)")).toEqual({ status: "parked" });
+    expect(ownItemStatus("## Status: parked (split 2026-11-02 into 39e-a, 39f-b)")).toEqual({ parkedInto: "39e-a" });
+    expect(ownItemStatus("## Status: parked (merged with 07 into 11-y)")).toEqual({ parkedInto: "11-y" });
+    expect(ownItemStatus("## Status: parked (owner has no access)")).toEqual({ status: "parked" });
+  });
+
+  it("follows a parked item to its target, says parked when the target is gone, and unknown on a cycle", () => {
+    repo({
+      ...META,
+      ".supervisor/requirements/msf/01-a.md": "# a\n## Status: parked (merged with 07 into `08-b`)\n",
+      ".supervisor/requirements/msf/08-b.md": "# b\n## Status: pending\n\n## Status: done\n",
+      ".supervisor/requirements/msf/02-c.md": "# c\n## Status: parked (split 2026-11-02 into msf/09-gone)\n",
+      ".supervisor/requirements/msf/03-d.md": "# d\n## Status: parked (merged with x into 04-e)\n",
+      ".supervisor/requirements/msf/04-e.md": "# e\n## Status: parked (merged with y into 03-d)\n",
+      ".supervisor/requirements/msf/05-f.md": "# f\n## Status: parked (merged with z into `other/10-g.md`)\n",
+      ".supervisor/requirements/other/10-g.md": "# g\n## Status: ready\n",
+    });
+    const read = readAutomateHistory(ws, 0, 50, readMetaBranch(ws));
+    const msf = read.ok ? read.plans.find((p) => p.path === ".supervisor/requirements/msf") : undefined;
+    expect(msf?.items.map((i) => [i.path.slice(i.path.lastIndexOf("/") + 1), i.status])).toEqual([
+      ["01-a.md", "done"],
+      ["02-c.md", "parked"],
+      ["03-d.md", "unknown"],
+      ["04-e.md", "unknown"],
+      ["05-f.md", "open"],
+      ["08-b.md", "done"],
+    ]);
+  });
+
+  it("leaves out what Loomwright never counts as an item: overviews, notes, READMEs and operator-run work", () => {
+    repo({
+      ...META,
+      ".supervisor/requirements/twin/00-overview.md": "# overview\n",
+      ".supervisor/requirements/twin/01-a.md": "# a\n## Status: pending\n",
+      ".supervisor/requirements/twin/README.md": "# readme\n",
+      ".supervisor/requirements/twin/operator-run/01-walk.md": "# walk\n## Status: pending\n",
+      ".supervisor/requirements/operator-run/02-x.md": "# x\n## Status: pending\n",
+    });
+    const read = readAutomateHistory(ws, 0, 50, readMetaBranch(ws));
+    const folders = read.ok ? read.plans.filter((p) => p.kind === "folder") : [];
+    expect(folders.map((p) => [p.path, p.items.map((i) => i.path.slice(i.path.lastIndexOf("/") + 1))])).toEqual([[".supervisor/requirements/twin", ["01-a.md"]]]);
   });
 
   it("lists a folder with no plan doc as a folder backlog (never proposed/), its items' own status from the meta branch", () => {

@@ -144,12 +144,16 @@ export interface BacklogPlanItem {
   readonly checked: boolean;
   /** How the newest run that queued it checked it off (`done`, `skipped`, `abandoned`, or `open`), else null. */
   readonly run_check?: RunItemCheck | null;
-  /** lc-9: the item file's own last `## Status:` (checkout first, else the meta branch), else null (no file, no line). */
+  /** lc-9: the item file's own status (checkout first, else the meta branch; `itemStatusOf`), else null (no file, no line). */
   readonly status?: ItemStatus | null;
 }
 
-/** lc-9: what an item file's own last `## Status:` line says: settled (`done`, `abandoned`) or still `open`. */
-export type ItemStatus = "done" | "abandoned" | "open";
+/**
+ * What an item file's own `## Status:` stamps say, named as Loomwright's `/backlog` names them (`itemStatusOf`): the
+ * stamp-only part of its closed state set. Merge evidence, conflicts and live claims need runs, lanes and PRs, which
+ * the board report carries.
+ */
+export type ItemStatus = "done" | "abandoned" | "parked" | "proposed" | "brief_shipped" | "open" | "unknown";
 
 /** One `_BACKLOG*.md` plan doc (lc-7), or a requirement folder with none (lc-9): its items and the runs on it. */
 export interface BacklogPlan {
@@ -603,22 +607,106 @@ function checkoutPlans(checkout: string): Omit<BacklogPlan, "runs">[] {
 }
 
 /**
- * lc-9: what a requirement file's own last `## Status:` line says. Loomwright's close-out writes `done`, a done with
- * escalation, or `done_with_escalation — ABANDONED (…)`; `pending`, `ready` and `brief-shipped` are still open. Any
- * other word (or no line) says nothing: `null`.
+ * An item file's own stamps, read as Loomwright 18.7.1's one status reader reads them (`automate-helpers.d/backlog.sh`,
+ * the stamp step of its precedence, and `status-stamp.sh`). Lines inside a closed code fence are examples, never stamps. `kernel/test/automate-item-status-parity.test.ts` runs that
+ * reader over the same files and fails when the two disagree, so a rule Loomwright changes shows up there.
+ *   - A `done` / `done_with_escalation` stamp on ANY line outside a closed code fence ⇒ `done`, or `abandoned` when the
+ *     last `## Status: done…` line is `done_with_escalation … ABANDONED`.
+ *   - A FIRST status line `parked (merged … into X)` / `parked (split … into X)` ⇒ X's own status (`parkedInto`); any
+ *     other `parked` ⇒ `parked`. Loomwright (18.3.0 to 18.7.1) needs a word between `(merged` and `into`: `parked (merged into X)`
+ *     reads `parked` there, so it does here. A first line `proposed` ⇒ `proposed`.
+ *   - A first line `brief-shipped` ⇒ `brief_shipped`; `pending` / `ready` ⇒ `open`; any other line ⇒ `unknown`.
+ *   - No status line at all ⇒ null: the file says nothing.
  */
-export function itemStatusOf(text: string): ItemStatus | null {
-  let last: string | null = null;
-  for (const line of text.split(/\r?\n/)) if (line.startsWith("## Status:")) last = line.slice("## Status:".length).trim();
-  if (last === null) return null;
-  if (/^done_with_escalation\b.*\bABANDONED\b/.test(last)) return "abandoned";
-  if (/^done(?:\b|_)/.test(last)) return "done";
-  if (/^(pending|ready|brief-shipped)\b/.test(last)) return "open";
-  return null;
+export type OwnItemStatus = { readonly status: ItemStatus | null } | { readonly parkedInto: string };
+
+const DONE_STAMP = /^## Status:[\t\n\v\f\r ]*done(_with_escalation)?\b/;
+const FIRST_LINE = (word: string): RegExp => new RegExp(`^## Status:[\\t\\n\\v\\f\\r ]*${word}([^A-Za-z0-9_-]|$)`);
+const PARKED_LINE = FIRST_LINE("parked");
+const PROPOSED_LINE = FIRST_LINE("proposed");
+const SHIPPED_LINE = FIRST_LINE("brief-shipped");
+const OPEN_LINE = FIRST_LINE("(pending|ready)");
+
+/** The lines outside closed ``` / ~~~ fences, in order; a fence that never closes keeps its lines (`status_unfenced`). */
+function unfenced(lines: readonly string[]): string[] {
+  const out: string[] = [];
+  let inFence = false;
+  let held: string[] = [];
+  for (const line of lines) {
+    if (line.startsWith("```") || line.startsWith("~~~")) {
+      held = [];
+      inFence = !inFence;
+    } else if (inFence) held.push(line);
+    else out.push(line);
+  }
+  return inFence ? [...out, ...held] : out;
 }
 
-/** Item statuses by blob id or `f:<path>:<mtime>:<size>`, so a repeated read parses only what changed. */
-const STATUSES = new Map<string, ItemStatus | null>();
+/** The X of a first line `parked (merged … into X)` / `parked (split … into X)`, else "" (`_bl_classify`'s parse). */
+function parkedTarget(first: string): string {
+  // Bash's `*"(merged "*" into "*` needs " into " AFTER "(merged ": the space ending "(merged " can't be reused, so
+  // `parked (merged into X)` is not followed there (it reads `parked`), and must not be here.
+  const after = (open: string): boolean => {
+    const i = first.indexOf(open);
+    return i >= 0 && first.indexOf(" into ", i + open.length) >= 0;
+  };
+  if (!after("(merged ") && !after("(split ")) return "";
+  const x = first.slice(first.indexOf(" into ") + " into ".length);
+  if (x.startsWith("`")) {
+    const rest = x.slice(1);
+    const close = rest.indexOf("`");
+    return close < 0 ? rest : rest.slice(0, close);
+  }
+  const word = x.split(" ")[0] ?? "";
+  return word.split(/[),;]/)[0] ?? "";
+}
+
+/** An item file's own stamps (see `OwnItemStatus`). */
+export function ownItemStatus(text: string): OwnItemStatus {
+  const lines = text.split("\n").map((l) => l.replace(/\r$/, ""));
+  // Every rule reads only lines outside closed fences: a quoted example never decides the state (Loomwright 18.7.1,
+  // `backlog.sh` + `_rs_first_status_open`; 18.3.0 still read `first` and `lastDone` from fenced lines). Fixtures a/28-30.
+  const kept = unfenced(lines);
+  let first: string | null = null;
+  let lastDone: string | null = null;
+  for (const line of kept) {
+    if (!line.startsWith("## Status:")) continue;
+    if (first === null) first = line;
+    if (/^## Status:[\t ]*done/.test(line)) lastDone = line;
+  }
+  if (first === null) return { status: null };
+  if (kept.some((l) => DONE_STAMP.test(l))) return { status: lastDone !== null && /done_with_escalation.* ABANDONED/.test(lastDone) ? "abandoned" : "done" };
+  if (PARKED_LINE.test(first)) {
+    const target = parkedTarget(first);
+    return target === "" ? { status: "parked" } : { parkedInto: target };
+  }
+  if (PROPOSED_LINE.test(first)) return { status: "proposed" };
+  if (SHIPPED_LINE.test(first)) return { status: "brief_shipped" };
+  if (OPEN_LINE.test(first)) return { status: "open" };
+  return { status: "unknown" };
+}
+
+/** An item file's own status with no other file to read: a parked item's target is not followed (`parked`). */
+export function itemStatusOf(text: string): ItemStatus | null {
+  const own = ownItemStatus(text);
+  return "status" in own ? own.status : "parked";
+}
+
+/** The most parked hops followed before an item reads `unknown`, as Loomwright's reader. */
+const MAX_PARKED_HOPS = 8;
+
+/** Own statuses by blob id or `f:<path>:<mtime>:<size>`, so a repeated read parses only what changed. */
+const STATUSES = new Map<string, OwnItemStatus | null>();
+
+/**
+ * The file names Loomwright leaves out of its item set (`_rs_skip_path`): `00-*` overviews, `_*` notes, `README*`, and
+ * everything under an `operator-run/` folder (work the owner runs by hand). `*-plan.md` directly under
+ * `.supervisor/requirements/` is skipped there too; folder backlogs never list that folder.
+ */
+export function isNotAnItem(path: string): boolean {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  return name.startsWith("00-") || name.startsWith("_") || name.startsWith("README") || path.includes("/operator-run/");
+}
 
 /** Whether a requirements folder (repo path) is Loomwright's drafts folder, which is never a backlog. */
 const isDraftsFolder = (dir: string): boolean => dir === ".supervisor/requirements/proposed" || dir.startsWith(".supervisor/requirements/proposed/");
@@ -649,7 +737,7 @@ function folderPlans(checkout: string, meta: MetaRunRead | undefined): Omit<Back
     const at = dirs.get(dir) ?? { files: [], plan: false, origin };
     if (at.origin !== origin && origin === "meta") return; // the checkout's folder wins
     if (name.startsWith("_BACKLOG")) at.plan = true;
-    else if (!name.startsWith("_") && !at.files.includes(path)) at.files.push(path);
+    else if (!isNotAnItem(path) && !at.files.includes(path)) at.files.push(path);
     dirs.set(dir, at);
   };
   const walk = (rel: string, depth: number): void => {
@@ -682,47 +770,85 @@ function folderPlans(checkout: string, meta: MetaRunRead | undefined): Omit<Back
   return [...dirs.entries()].filter(([, d]) => !d.plan && d.files.length > 0).map(([dir, d]) => folderPlan(dir, d.files, d.origin));
 }
 
-/** lc-9: each path's own status, from the checkout's file, else the meta branch's (one batch for what isn't cached). */
+/**
+ * lc-9: each path's own status, from the checkout's file, else the meta branch's (one batch for what isn't cached). A
+ * parked item reads the status of the item it was merged or split into, followed as Loomwright follows it.
+ */
 function itemStatuses(checkout: string, paths: readonly string[], meta: MetaRunRead | undefined): Map<string, ItemStatus | null> {
-  const out = new Map<string, ItemStatus | null>();
   const metaIds = new Map<string, string>();
   if (meta !== undefined && meta.ok) for (const e of meta.meta.requirements) if (e.size <= MAX_REQUIREMENT_BYTES) metaIds.set(e.path, e.id);
-  const unread: string[] = [];
-  for (const path of paths) {
-    if (!insidePath(path)) continue;
-    try {
-      const st = lstatSync(join(checkout, path));
-      if (st.isFile() && st.size <= MAX_REQUIREMENT_BYTES) {
-        const key = `f:${checkout}/${path}:${st.mtimeMs}:${st.size}`;
-        let status = STATUSES.get(key);
-        if (status === undefined) {
-          const text = requirementText(checkout, path);
-          status = remember(STATUSES, key, text === undefined ? null : itemStatusOf(text));
+  const own = new Map<string, OwnItemStatus | null>();
+  /** Reads the own statuses of `wanted`: cached, the checkout's file, else one batch from the meta branch. */
+  const load = (wanted: readonly string[]): void => {
+    const unread: string[] = [];
+    for (const path of wanted) {
+      if (own.has(path) || !insidePath(path)) continue;
+      try {
+        const st = lstatSync(join(checkout, path));
+        if (st.isFile() && st.size <= MAX_REQUIREMENT_BYTES) {
+          const key = `f:${checkout}/${path}:${st.mtimeMs}:${st.size}`;
+          let status = STATUSES.get(key);
+          if (status === undefined) {
+            const text = requirementText(checkout, path);
+            status = remember(STATUSES, key, text === undefined ? null : ownItemStatus(text));
+          }
+          own.set(path, status);
+          continue;
         }
-        out.set(path, status);
-        continue;
+      } catch {
+        // not in the checkout: the meta branch's copy, below
       }
-    } catch {
-      // not in the checkout: the meta branch's copy, below
+      const id = metaIds.get(path);
+      if (id === undefined) continue;
+      const cached = STATUSES.get(`b:${id}`);
+      if (cached !== undefined) own.set(path, cached);
+      else unread.push(path);
     }
-    const id = metaIds.get(path);
-    if (id === undefined) continue;
-    const cached = STATUSES.get(`b:${id}`);
-    if (cached !== undefined) out.set(path, cached);
-    else unread.push(path);
-  }
-  if (unread.length > 0 && meta !== undefined && meta.ok) {
+    if (unread.length > 0 && meta !== undefined && meta.ok) {
+      try {
+        const texts = meta.meta.read(unread.map((p) => metaIds.get(p) as string), MAX_REQUIREMENT_BYTES);
+        for (const path of unread) {
+          const id = metaIds.get(path) as string;
+          const text = texts.get(id);
+          own.set(path, remember(STATUSES, `b:${id}`, text === undefined ? null : ownItemStatus(text)));
+        }
+      } catch {
+        // The meta branch can't be read now: those items show no status of their own.
+      }
+    }
+  };
+  /** Whether `path` is a file of the checkout or the meta branch. */
+  const exists = (path: string): boolean => {
+    if (!insidePath(path)) return false;
+    if (metaIds.has(path)) return true;
     try {
-      const texts = meta.meta.read(unread.map((p) => metaIds.get(p) as string), MAX_REQUIREMENT_BYTES);
-      for (const path of unread) {
-        const id = metaIds.get(path) as string;
-        const text = texts.get(id);
-        out.set(path, remember(STATUSES, `b:${id}`, text === undefined ? null : itemStatusOf(text)));
-      }
+      return lstatSync(join(checkout, path)).isFile();
     } catch {
-      // The meta branch can't be read now: those items show no status of their own.
+      return false;
     }
-  }
+  };
+  /** A parked item's target, where Loomwright looks for it: under the requirements tree, the item's folder, the root. */
+  const target = (x: string, from: string): string | null => {
+    const dir = from.slice(0, from.lastIndexOf("/"));
+    for (const base of [`.supervisor/requirements/${x}`, `${dir}/${x}`, x]) {
+      if (exists(base)) return base;
+      if (exists(`${base}.md`)) return `${base}.md`;
+    }
+    return null;
+  };
+  const resolve = (path: string, chain: readonly string[]): ItemStatus | null => {
+    const status = own.get(path) ?? null;
+    if (status === null) return null;
+    if ("status" in status) return status.status;
+    const next = target(status.parkedInto, path);
+    if (next === null) return "parked";
+    if (chain.includes(next) || chain.length >= MAX_PARKED_HOPS) return "unknown";
+    load([next]);
+    return resolve(next, [...chain, path]);
+  };
+  load(paths);
+  const out = new Map<string, ItemStatus | null>();
+  for (const path of paths) if (own.has(path)) out.set(path, resolve(path, []));
   return out;
 }
 

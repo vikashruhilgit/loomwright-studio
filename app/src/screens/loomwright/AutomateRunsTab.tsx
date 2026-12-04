@@ -196,6 +196,14 @@ function planSummary(plan: LoomwrightBacklogPlan, view: PlanView): string {
   return [view.pending === 0 ? "Nothing left to do" : `${view.pending} still to do`, counts, runs].join(PLAN_SUMMARY_SEP);
 }
 
+/** A plan's badge: never run, open, waiting (nothing to run, but parked, proposed or follow-up items remain), or settled. */
+function planBadge(view: PlanView): { readonly tone: "attention" | "accent" | "neutral" | "ok"; readonly words: string } {
+  if (view.neverRun) return { tone: "attention", words: "Never run" };
+  if (view.pending > 0) return { tone: "accent", words: "Open" };
+  if (view.waiting > 0) return { tone: "neutral", words: "Waiting" };
+  return { tone: "ok", words: "Settled" };
+}
+
 function PlanRow({ workspace, plan, view, open, toggle }: { readonly workspace: number; readonly plan: LoomwrightBacklogPlan; readonly view: PlanView; readonly open: boolean; readonly toggle: () => void }) {
   const listId = `loomwright-plan-${plan.path}`;
   const name = plan.path.slice(plan.path.lastIndexOf("/") + 1);
@@ -204,7 +212,7 @@ function PlanRow({ workspace, plan, view, open, toggle }: { readonly workspace: 
   return (
     <li className="loomwright-group loomwright-run" data-testid="loomwright-plan" data-plan={plan.path} data-pending={view.pending} data-never-run={view.neverRun ? "true" : undefined}>
       <button type="button" className="loomwright-group-toggle" aria-expanded={open} aria-controls={listId} onClick={toggle}>
-        <Badge tone={view.neverRun ? "attention" : view.pending > 0 ? "accent" : "ok"}>{view.neverRun ? "Never run" : view.pending > 0 ? "Open" : "Settled"}</Badge>
+        <Badge tone={planBadge(view).tone}>{planBadge(view).words}</Badge>
         <span>{plan.kind === "folder" ? ` Folder: ${safe(plan.title)}` : ` ${plan.title === "" ? safe(name) : safe(plan.title)}`}</span>
       </button>
       <p className="loomwright-quiet" data-testid="loomwright-plan-facts">

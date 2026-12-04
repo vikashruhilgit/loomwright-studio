@@ -283,6 +283,54 @@ describe("AutomateRunsTab, lc-9", () => {
     expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Never run · 2 still to do · 2 open · 1 done · read from the meta branch");
   });
 
+  it("counts parked, proposed and follow-up items by name, never as still to do, from the board or the item's own stamp", async () => {
+    const folder: LoomwrightBacklogPlan = {
+      kind: "folder",
+      path: `${RQ}/meta-sync-followups`,
+      origin: "meta",
+      title: "meta-sync-followups",
+      status: null,
+      index: false,
+      items: [
+        { path: `${RQ}/meta-sync-followups/01-a.md`, checked: false, run_check: null, status: "parked" },
+        { path: `${RQ}/meta-sync-followups/02-b.md`, checked: false, run_check: null, status: "proposed" },
+        { path: `${RQ}/meta-sync-followups/03-c.md`, checked: false, run_check: null, status: "open" },
+        { path: `${RQ}/meta-sync-followups/04-d.md`, checked: false, run_check: null, status: "brief_shipped" },
+        { path: `${RQ}/meta-sync-followups/05-e.md`, checked: false, run_check: null, status: "open" },
+      ],
+      runs: [],
+    };
+    // A board `follow_up` (a dismissed-finding draft the owner marked follow-up) is not runnable until bundled: waiting too.
+    mount(() => page([DONE], { plans: [folder] }), {}, withBoard([["meta-sync-followups/03-c", "parked"], ["meta-sync-followups/05-e", "follow_up"]]));
+    const row = await screen.findByTestId("loomwright-plan");
+    expect(row.getAttribute("data-pending")).toBe("1");
+    expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Never run · 1 still to do · 1 proposed · 2 parked · 1 follow up · 1 brief shipped · read from the meta branch");
+  });
+
+  it("badges a plan Waiting, not Settled, when nothing is left to run but parked work remains", async () => {
+    const folder: LoomwrightBacklogPlan = {
+      kind: "folder",
+      path: `${RQ}/provider-routing`,
+      origin: "meta",
+      title: "provider-routing",
+      status: null,
+      index: false,
+      items: [
+        { path: `${RQ}/provider-routing/01-a.md`, checked: false, run_check: null, status: "done" },
+        { path: `${RQ}/provider-routing/02-b.md`, checked: false, run_check: null, status: "parked" },
+      ],
+      runs: [{ run_id: "automate-2026-11-28-074140", status: "done", origin: "meta" }],
+    };
+    mount(() => page([DONE], { plans: [folder] }), {}, withBoard([]));
+    // Nothing to run, so it is hidden with the settled plans until the owner shows all.
+    expect((await screen.findByTestId("loomwright-backlogs-state")).textContent).toBe("Backlogs: 0 of 1 with work still to do");
+    fireEvent.click(screen.getByTestId("loomwright-backlogs-all"));
+    const row = screen.getByTestId("loomwright-plan");
+    expect(row.getAttribute("data-pending")).toBe("0");
+    expect(within(row).getByRole("button").textContent).toContain("Waiting");
+    expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Nothing left to do · 1 parked · 1 done · 1 run · read from the meta branch");
+  });
+
   it("takes the board first, then a run's done check-off, then the item's own stamp", async () => {
     const p: LoomwrightBacklogPlan = {
       ...PAUTH,

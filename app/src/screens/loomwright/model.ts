@@ -435,6 +435,12 @@ export function noMatchWords(query: string): string {
 /** Board states that need no more work: done, abandoned, or merged and waiting only for its stamp. */
 export const SETTLED_STATES: ReadonlySet<string> = new Set(["done", "abandoned", "merged_unstamped"]);
 
+/**
+ * Board states that are not work a run would take now: parked (waiting on something, or work the owner runs by hand),
+ * an undecided proposal, a follow-up draft. They are counted by name, never as "still to do".
+ */
+export const WAITING_STATES: ReadonlySet<string> = new Set(["parked", "proposed", "follow_up"]);
+
 /** A requirement path as the board names its item: `.supervisor/requirements/<rest>.md` → `<rest>`; else the path. */
 export function boardKey(path: string): string {
   const rest = path.startsWith(".supervisor/requirements/") ? path.slice(".supervisor/requirements/".length) : path;
@@ -456,10 +462,12 @@ export interface PlanView {
   /** Items per board state, in the board's order (`not on the board` last). */
   readonly counts: readonly (readonly [string, number])[];
   /**
-   * Items still needing work: a board state that is not settled; with no board row, one no run checked off and the
-   * plan's checklist leaves unchecked.
+   * Items still needing work: a board state that is neither settled nor waiting; with no state at all, one the plan's
+   * checklist leaves unchecked.
    */
   readonly pending: number;
+  /** Items in a waiting state (`WAITING_STATES`): not work a run takes now, and not settled either. */
+  readonly waiting: number;
   /**
    * It has pending items and no run worked on it. A plan doc's own `done (index document …)` stamp does not count:
    * Loomwright stamps every plan doc so (the doc itself is no work item), so the stamp says nothing about its items.
@@ -471,13 +479,13 @@ export interface PlanView {
 export function planView(plan: LoomwrightBacklogPlan, states: ReadonlyMap<string, string> | null): PlanView {
   const items = plan.items.map((i) => {
     // The evidence, in order (lc-9): the board's state; else a run's done or abandoned check-off; else the item
-    // file's own last status (done, abandoned, open); else the plan's own check mark. A `skipped` check-off is not
+    // file's own status (`LoomwrightItemStatus`); else the plan's own check mark. A `skipped` check-off is not
     // settled work, so it falls through to the item's own status.
     const board = states?.get(boardKey(i.path)) ?? null;
     const ran = i.run_check === "done" || i.run_check === "abandoned" ? i.run_check : null;
     const own = i.status ?? null;
     const state = board ?? ran ?? own;
-    const pending = state !== null ? !SETTLED_STATES.has(state) : !i.checked;
+    const pending = state !== null ? !SETTLED_STATES.has(state) && !WAITING_STATES.has(state) : !i.checked;
     return { path: i.path, state, pending };
   });
   const tally = new Map<string, number>();
@@ -489,7 +497,8 @@ export function planView(plan: LoomwrightBacklogPlan, states: ReadonlyMap<string
     return (ia < 0 ? order.length - 1 : ia) - (ib < 0 ? order.length - 1 : ib);
   });
   const pending = items.filter((i) => i.pending).length;
-  return { items, counts, pending, neverRun: pending > 0 && plan.runs.length === 0 };
+  const waiting = items.filter((i) => i.state !== null && WAITING_STATES.has(i.state)).length;
+  return { items, counts, pending, waiting, neverRun: pending > 0 && plan.runs.length === 0 };
 }
 
 export interface JanitorRow {

@@ -1,0 +1,131 @@
+{
+  "captured": "2026-12-05",
+  "how": "kernel/test/fixtures/loomwright/capture-item-status.sh item-status-files.json <install>; items are the files the offline board counts; the temp repo has no remote, so github reads unverified",
+  "items": {
+    "a/01-done.md": {
+      "evidence": "## Status: done",
+      "state": "done"
+    },
+    "a/02-done-under-pending.md": {
+      "evidence": "## Status: done",
+      "state": "done"
+    },
+    "a/03-done-pr-suffix.md": {
+      "evidence": "## Status: done (PR #3, merge abc1234)",
+      "state": "done"
+    },
+    "a/04-escalated.md": {
+      "evidence": "## Status: done_with_escalation",
+      "state": "done"
+    },
+    "a/05-abandoned.md": {
+      "evidence": "## Status: done_with_escalation — ABANDONED (superseded by 06)",
+      "state": "abandoned"
+    },
+    "a/06-fenced-done.md": {
+      "evidence": "## Status: pending (merged-PR lookup unverified)",
+      "state": "unknown"
+    },
+    "a/07-unclosed-fence.md": {
+      "evidence": "## Status: done",
+      "state": "done"
+    },
+    "a/08-ready.md": {
+      "evidence": "## Status: ready (merged-PR lookup unverified)",
+      "state": "unknown"
+    },
+    "a/09-pending-note.md": {
+      "evidence": "## Status: pending — after 08 (merged-PR lookup unverified)",
+      "state": "unknown"
+    },
+    "a/10-pending-review.md": {
+      "evidence": "off-enum status line: ## Status: pending-review (merged-PR lookup unverified)",
+      "state": "unknown"
+    },
+    "a/11-brief-shipped.md": {
+      "evidence": "## Status: brief-shipped (merged-PR lookup unverified)",
+      "state": "brief_shipped"
+    },
+    "a/12-proposed.md": {
+      "evidence": "## Status: proposed",
+      "state": "proposed"
+    },
+    "a/13-parked-plain.md": {
+      "evidence": "## Status: parked (owner has no Copilot access)",
+      "state": "parked"
+    },
+    "a/14-parked-into-done.md": {
+      "evidence": "## Status: parked (merged into `01-done`)",
+      "state": "parked"
+    },
+    "a/15-parked-split-missing.md": {
+      "evidence": "## Status: parked (split into a/99-gone, a/98-gone)",
+      "state": "parked"
+    },
+    "a/16-cycle-a.md": {
+      "evidence": "## Status: parked (merged into 17-cycle-b)",
+      "state": "parked"
+    },
+    "a/17-cycle-b.md": {
+      "evidence": "## Status: parked (merged into 16-cycle-a)",
+      "state": "parked"
+    },
+    "a/18-parked-cross-folder.md": {
+      "evidence": "## Status: parked (merged into `b/01-target.md`)",
+      "state": "parked"
+    },
+    "a/19-off-enum.md": {
+      "evidence": "off-enum status line: ## Status: operator-run (merged-PR lookup unverified)",
+      "state": "unknown"
+    },
+    "a/20-no-status.md": {
+      "evidence": "no status line (merged-PR lookup unverified)",
+      "state": "unknown"
+    },
+    "a/21-parked-into-parked.md": {
+      "evidence": "## Status: parked (merged into 13-parked-plain)",
+      "state": "parked"
+    },
+    "a/22-merged-with-into-done.md": {
+      "evidence": "parked into a/01-done: ## Status: done",
+      "state": "done"
+    },
+    "a/23-split-dated-cross-folder.md": {
+      "evidence": "parked into b/01-target: ## Status: ready (merged-PR lookup unverified)",
+      "state": "unknown"
+    },
+    "a/24-cycle-c.md": {
+      "evidence": "parked into a/25-cycle-d: parked chain cycle (into 24-cycle-c)",
+      "state": "unknown"
+    },
+    "a/25-cycle-d.md": {
+      "evidence": "parked into a/24-cycle-c: parked chain cycle (into 25-cycle-d)",
+      "state": "unknown"
+    },
+    "a/26-split-missing-dated.md": {
+      "evidence": "## Status: parked (split 2026-11-02 into a/99-gone) (target a/99-gone not found)",
+      "state": "parked"
+    },
+    "a/27-merged-with-into-parked.md": {
+      "evidence": "parked into a/13-parked-plain: ## Status: parked (owner has no Copilot access)",
+      "state": "parked"
+    },
+    "a/28-done-then-fenced-abandoned.md": {
+      "evidence": "## Status: done",
+      "state": "done"
+    },
+    "a/29-fenced-proposed-first.md": {
+      "evidence": "## Status: pending (merged-PR lookup unverified)",
+      "state": "unknown"
+    },
+    "a/30-fenced-parked-first.md": {
+      "evidence": "## Status: ready (merged-PR lookup unverified)",
+      "state": "unknown"
+    },
+    "b/01-target.md": {
+      "evidence": "## Status: ready (merged-PR lookup unverified)",
+      "state": "unknown"
+    }
+  },
+  "plugin_version": "18.7.1"
+}
