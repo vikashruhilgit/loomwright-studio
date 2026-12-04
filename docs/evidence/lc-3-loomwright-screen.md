@@ -81,6 +81,6 @@ So no Ask card can be raised for a janitor row. This step is not claimed done an
 
 ## Honest limits
 
-- **No mockup.** D9 says hi-fi mockups come before screen code. No cockpit mockup exists in `docs/design/mockups/`, so the screen is built only from existing tokens and `app/src/components/`. The phase 7 polish gate (light and dark, keyboard) has not been walked in the app.
+- **No mockup (D54).** D9 says hi-fi mockups come before screen code; D54 supersedes that clause for this screen only. No cockpit mockup exists in `docs/design/mockups/`, so the screen is built only from existing tokens and `app/src/components/`. The phase 7 polish gate (light and dark, keyboard) has not been walked in the app. Under D54 the screen is not done until a hi-fi mockup and that polish gate are approved.
 - **Insights is filtered by `scope`.** Each report state on the two cockpit GETs carries its declared `scope` (read only). Insights shows a report whose scope is `project`, or null (the contract doesn't say; every pinned 18.3.0 report is null), that Backlog and Cleanup don't already show. Any other scope is left out.
 - **The session link is not per-session.** A run's session links to the Sessions screen (`#/sessions`), because Studio has no per-session route yet.
