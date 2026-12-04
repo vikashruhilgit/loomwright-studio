@@ -110,6 +110,10 @@ const CLOSED_VALUE_SETS: Readonly<Record<string, readonly ClosedValueSet[]>> = {
   kernel_notify: [],
   kernel_approval_request: [],
   kernel_loomwright_capabilities: [],
+  // lc-4: Wright's two cockpit tools. No closed set: the workspace is an id, the action a contract name checked
+  // against the resolved contract, and args / input are words the engine checks (no mode or schedule field at all).
+  kernel_loomwright_state: [],
+  kernel_loomwright_action: [],
   kernel_playbook_create: playbookSets(""),
   kernel_playbook_update: playbookSets("changes."),
   kernel_playbook_list: [],
@@ -237,9 +241,9 @@ afterEach(() => {
 });
 
 describe("the shipped kernel tools list through the Agent SDK", () => {
-  it("(a) every name of kernelToolNames is listed (44 in all), each with an object input schema", async () => {
+  it("(a) every name of kernelToolNames is listed (46 in all), each with an object input schema", async () => {
     const expected = kernelToolNames(SHIPPED);
-    expect(expected).toHaveLength(44);
+    expect(expected).toHaveLength(46);
     const listed = await listKernelTools(SHIPPED);
     expect(listed.map((t) => t.name).sort()).toEqual([...expected].sort());
     for (const t of listed) expect((t.inputSchema as { type?: unknown }).type, t.name).toBe("object");
@@ -305,8 +309,8 @@ describe("the shipped kernel tools list through the Agent SDK", () => {
     expect(() => LISTING_CTX.store.dataDir).toThrow("tool listing only");
     expect(() => LISTING_CTX.sessions.getSession(1)).toThrow("tool listing only");
     expect(() => LISTING_CTX.sessions.stopSession(1)).toThrow("tool listing only");
-    expect(kernelToolDefinitions(LISTING_CTX, SHIPPED)).toHaveLength(44);
-    await expect(listKernelTools(SHIPPED)).resolves.toHaveLength(44);
+    expect(kernelToolDefinitions(LISTING_CTX, SHIPPED)).toHaveLength(46);
+    await expect(listKernelTools(SHIPPED)).resolves.toHaveLength(46);
   });
 });
 

@@ -36,7 +36,9 @@
 //
 // Never throws for a missing or unreadable memory file or shared folder, or a
 // Loomwright that is absent or broken (one "Loomwright isn't available" line
-// instead). Imports only `node:*`, its siblings, the Loomwright adapter's pure
+// instead). The contract is read once: the manifest summary and the resolved
+// cockpit Wright's guide lists in its `### Loomwright` subsection (lc-4) come
+// from the same read. Imports only `node:*`, its siblings, the Loomwright adapter's pure
 // modules, the triggers feature's time formatter, `../agents/charter-files.js`
 // (the crew memory file list; SDK-free), `./skills.ts` (the session agent's
 // own skills for the guide; it imports `defuseWrapperTags` back, at call time
@@ -49,6 +51,8 @@ import { CREW_MEMORY_FILES } from "../agents/charter-files.js";
 import type { ToolCatalogue } from "../features/catalogue.js";
 import { readLoomwrightContract } from "../loomwright/contract.js";
 import { loomwrightManifestSummary } from "../loomwright/capabilities.js";
+import { resolveCockpitContract } from "../loomwright/cockpit-contract.js";
+import type { ResolvedCockpitContract } from "../loomwright/cockpit-contract.js";
 import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
 import { formatZoned } from "../triggers/cron.js";
 import { GUIDE_HEADING, studioGuide } from "./guide.js";
@@ -72,20 +76,26 @@ export const MAX_CONTEXT_CHARS = 94_000;
 /** Kept free for the truncation notes when the whole-context limit cuts the memory sections. */
 export const NOTE_RESERVE = 1_000;
 
-/** The Loomwright part of the context: the manifest summary, or why there is none. */
-export type LoomwrightSummary = { readonly ok: true; readonly summary: string } | { readonly ok: false; readonly reason: string };
+/**
+ * The Loomwright part of the context: the manifest summary, or why there is none. `cockpit` (lc-4) is the same
+ * contract's resolved cockpit, read in the same read: Wright's guide builds its `### Loomwright` subsection from it.
+ * Absent: no subsection (a summary built by hand, as before lc-4).
+ */
+export type LoomwrightSummary = { readonly ok: true; readonly summary: string; readonly cockpit?: ResolvedCockpitContract } | { readonly ok: false; readonly reason: string };
 
 /**
- * The manifest summary of the install `status` names. `status` absent (no
- * adapter to ask), an error status, or a contract that fails to read gives
- * `{ok: false, reason}`. Never throws.
+ * The manifest summary of the install `status` names, and its resolved
+ * cockpit (`resolveCockpitContract`, from the same one read of the contract).
+ * `status` absent (no adapter to ask), an error status, or a contract that
+ * fails to read gives `{ok: false, reason}`. Never throws.
  */
 export function loomwrightSummaryOf(status: (() => LoomwrightAdapterStatus) | undefined): LoomwrightSummary {
   if (status === undefined) return { ok: false, reason: "the kernel has no Loomwright adapter to ask" };
   try {
     const s = status();
     if (s.status !== "ok") return { ok: false, reason: `${s.reason} (${oneLine(s.message)})` };
-    return { ok: true, summary: loomwrightManifestSummary(readLoomwrightContract(s.install_path), { maxChars: MAX_MANIFEST_CHARS }) };
+    const contract = readLoomwrightContract(s.install_path);
+    return { ok: true, summary: loomwrightManifestSummary(contract, { maxChars: MAX_MANIFEST_CHARS }), cockpit: resolveCockpitContract(contract) };
   } catch (err) {
     return { ok: false, reason: oneLine(err instanceof Error ? err.message : String(err)) };
   }
@@ -248,11 +258,21 @@ function memorySections(dataDir: string, agent: string): Section[] {
   return [...CREW_MEMORY_FILES.map((f) => memorySection(dataDir, `${agent}/${f}`, (name) => name)), ...sharedSections(dataDir)];
 }
 
-/** The guide as a context section: kernel text, never wrapped. It lists the session agent's own skills only (`listSkills`, D52). */
+/**
+ * The guide as a context section: kernel text, never wrapped. It lists the session agent's own skills only
+ * (`listSkills`, D52), and carries the active Loomwright's resolved cockpit when there is one (Wright's guide turns it
+ * into its `### Loomwright` subsection; the crew guide ignores it). An absent or broken Loomwright gives none.
+ */
 function guideSection(agent: string, input: ContextInput): Section {
+  const cockpit = input.loomwright.ok ? input.loomwright.cockpit : undefined;
   return {
     heading: GUIDE_HEADING,
-    body: studioGuide(agent, { ...(input.catalogue === undefined ? {} : { catalogue: input.catalogue }), ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }), skills: listSkills(input.dataDir, agent) }),
+    body: studioGuide(agent, {
+      ...(input.catalogue === undefined ? {} : { catalogue: input.catalogue }),
+      ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
+      skills: listSkills(input.dataDir, agent),
+      ...(cockpit === undefined ? {} : { loomwright: cockpit }),
+    }),
     name: "the Studio guide",
   };
 }

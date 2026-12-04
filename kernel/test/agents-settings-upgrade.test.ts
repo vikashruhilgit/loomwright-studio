@@ -57,7 +57,7 @@ vi.mock("node:fs", async (importOriginal) => {
 
 const T0 = "2026-11-28T10:00:00.000Z";
 const MODEL = "claude-test-model";
-const [LIST_15, LIST_21, LIST_25, LIST_31, LIST_32] = PAST_PROPOSED_TOOL_LISTS as [readonly string[], readonly string[], readonly string[], readonly string[], readonly string[]];
+const [LIST_15, LIST_21, LIST_25, LIST_31, LIST_32, LIST_33] = PAST_PROPOSED_TOOL_LISTS as [readonly string[], readonly string[], readonly string[], readonly string[], readonly string[], readonly string[]];
 
 let env: LoopEnv;
 let unregister: (() => void) | undefined;
@@ -123,8 +123,8 @@ function shuffledWithDuplicate(list: readonly string[]): string[] {
 }
 
 describe("the recorded past lists", () => {
-  it("are the 15-, 21-, 25-, 31- and 32-tool lists, each a subset of the next and of PROPOSED_ALLOWED_TOOLS (no upgrade can remove a tool)", () => {
-    expect(PAST_PROPOSED_TOOL_LISTS.map((l) => l.length)).toEqual([15, 21, 25, 31, 32]);
+  it("are the 15-, 21-, 25-, 31-, 32- and 33-tool lists, each a subset of the next and of PROPOSED_ALLOWED_TOOLS (no upgrade can remove a tool)", () => {
+    expect(PAST_PROPOSED_TOOL_LISTS.map((l) => l.length)).toEqual([15, 21, 25, 31, 32, 33]);
     for (const [i, list] of PAST_PROPOSED_TOOL_LISTS.entries()) {
       expect(list.filter((t) => !PROPOSED_ALLOWED_TOOLS.includes(t)), `list ${i}`).toEqual([]);
       const next = PAST_PROPOSED_TOOL_LISTS[i + 1];
@@ -157,6 +157,8 @@ describe("AC1: an unedited proposed list upgrades, with a backup and one event",
     ["31", LIST_31],
     // D52: the list before the skill proposal was appended.
     ["32", LIST_32],
+    // lc-4: the list before Wright's two Loomwright cockpit tools were appended.
+    ["33", LIST_33],
   ])("past %s-tool list (shuffled and with a duplicate) upgrades to the current list, with a backup and one event (none when it already is the current list)", (_n, list) => {
     register();
     const old = writeWright(proposed(shuffledWithDuplicate(list)));

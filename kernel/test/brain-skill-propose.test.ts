@@ -183,17 +183,23 @@ describe("kernel_skill_propose: the tool and its closed sets", () => {
 // ---- AC12: Wright's proposed list ----------------------------------------------------------
 
 describe("AC12 (owner Q2): Wright's proposed list, the wa-f way", () => {
-  it("a fresh data dir's wright.json ends with the skill proposal; the 32-tool list before it is the last past list", () => {
+  it("a fresh data dir's wright.json holds the skill proposal right after the 32-tool list before it, which is a past list; the 33-tool list ending in it is one too (lc-4)", () => {
+    // lc-4 appended Wright's two cockpit tools after it: they are the list's last two.
+    const LC4 = ["mcp__kernel__kernel_loomwright_state", "mcp__kernel__kernel_loomwright_action"];
     const written = JSON.parse(defaultWrightSettingsJson()) as { tool_policy: { allowedTools: string[] } };
-    expect(written.tool_policy.allowedTools.at(-1)).toBe(FULL);
-    expect(PROPOSED_ALLOWED_TOOLS.at(-1)).toBe(FULL);
-    const last = PAST_PROPOSED_TOOL_LISTS.at(-1) as readonly string[];
-    expect(last).toHaveLength(32);
-    expect(PROPOSED_ALLOWED_TOOLS.filter((t) => !last.includes(t))).toEqual([FULL]);
-    expect(proposedToolsMissing(last)).toEqual([FULL]);
+    expect(written.tool_policy.allowedTools.slice(-3)).toEqual([FULL, ...LC4]);
+    expect(PROPOSED_ALLOWED_TOOLS.slice(-3)).toEqual([FULL, ...LC4]);
+    // Read from the start (oldest first): the 32-tool list is the fifth.
+    const before = PAST_PROPOSED_TOOL_LISTS[4] as readonly string[];
+    expect(before).toHaveLength(32);
+    expect(PROPOSED_ALLOWED_TOOLS.filter((t) => !before.includes(t))).toEqual([FULL, ...LC4]);
+    expect(proposedToolsMissing(before)).toEqual([FULL, ...LC4]);
+    const held = PAST_PROPOSED_TOOL_LISTS[5] as readonly string[];
+    expect(held).toHaveLength(33);
+    expect(held.at(-1)).toBe(FULL);
     // On disk too: the file readWrightSettings creates holds it.
     expect(readWrightSettings(dataDir)).toMatchObject({ ok: false, error: "model_unset" });
-    expect((JSON.parse(readFileSync(wrightSettingsPath(dataDir), "utf8")) as { tool_policy: { allowedTools: string[] } }).tool_policy.allowedTools.at(-1)).toBe(FULL);
+    expect((JSON.parse(readFileSync(wrightSettingsPath(dataDir), "utf8")) as { tool_policy: { allowedTools: string[] } }).tool_policy.allowedTools.slice(-3)).toEqual([FULL, ...LC4]);
   });
 
   it("Wright's call is still held (the list only lets it ask)", async () => {
