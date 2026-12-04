@@ -193,13 +193,15 @@ Each verb calls only its route on the loopback API (bearer token). A refusal is 
 
 | Verb | Route | Answer |
 |---|---|---|
-| `studio agents list [--json]` | `GET /agents` | `200 {agents}`: Wright first, then every member, `active` and `off`, in id order |
+| `studio agents list [--archived] [--json]` | `GET /agents[?archived=1]` | `200 {agents, usage_window}`: Wright first, then every member, `active` and `off`, in id order; archived members only with `archived=1` ([Archive and the usage state](#archive-and-the-usage-state)); each entry carries `archived_at` and `usage: {state, last_used_at}` |
 | `studio agents show <id> [--json]` | `GET /agents/:id` | `200 {agent, settings: {file, content, error}, never, workspaces, memory: {dir, files: [{name, path, present}]}, charter: {persona, duties, boundaries}, jobs, tracker_access}` (`jobs`: the granted kernel tools grouped by catalogue job, `[{job, label, tools}]` in the held card's order with the tools the catalogue lacks last as `job: null`, "Other tools"; `null` when the settings file was refused or the kernel has no catalogue. `tracker_access`: one `{duty, source, status, line}` per ticket duty, from [the readiness check](#the-readiness-check)'s tracker rule over the member's stored grant and the connections as they are now, `status` one of `granted`, `no_access`, `not_connected`, `no_source`, `source` null for `no_source`; `[]` for a member with no ticket duty; `null` when the settings file was refused) |
 | `studio agents create --from <file>` | `POST /agents` body: the charter | `201 {agent, files, files_error}`; `400 agent_id_invalid` / `charter_invalid` with `field`; `409 id_taken` with `field`; `409 files_exist` with `file` |
 | `studio agents rename <id> <display name>` | `POST /agents/:id/rename` body `{display_name}` | `200 {agent, changed}`; `400 invalid_input` with `field: display_name` |
 | `studio agents set <id> <field> <value>` | `POST /agents/:id/set` body `{field, value}` | `200 {agent, field, old, new, changed}` (`agent` is the member's row, or Wright's roster entry); `400 invalid_input` naming the field; `409 settings_missing` / `settings_invalid` / `model_unset` / `settings_changed` with the `file`; `409 reserved` for a field Wright's `set` does not take |
 | `studio agents off <id>` | `POST /agents/:id/off` | `200 {agent, changed}` |
-| `studio agents on <id>` | `POST /agents/:id/on` | `200 {agent, changed}` |
+| `studio agents on <id>` | `POST /agents/:id/on` | `200 {agent, changed}`; `409 archived` while archived |
+| `studio agents archive <id>` | `POST /agents/:id/archive` | `200 {agent, changed}`; `409 reserved` (Wright), `409 in_use_by_playbook` with `playbooks`, `409 live_session` with `sessions` |
+| `studio agents restore <id>` | `POST /agents/:id/restore` | `200 {agent, changed}` (still `off`) |
 
 Every route that names an id answers `400 agent_id_invalid` for an id that breaks the grammar or is reserved and `404 not_found` for an unregistered one. For `wright`, `show`, `rename`, `off` and `on` are refused `409 reserved`: Wright is not a crew member, and the owner edits `config/agents/wright.json` directly. `set` takes five scalar fields and the connectors grant for `wright` ([Wright's settable fields](#wrights-settable-fields)) and refuses every other one `409 reserved`. This is intentionally distinct from create's `agent_id_invalid`: Wright exists, while a create names an id no crew member may take.
 
@@ -344,6 +346,15 @@ The owner's one list of repo folders (phase 8 item 18c), kept by the kernel so a
 
 Honest limits: `repo` is the remote at save time, so after a remote changes the listing shows the old name while the lookup follows the new one (it reads remotes fresh). Undo in Settings re-saves the same path, so the row's id changes and its last used becomes now. The add route refuses a protected folder but not the data dir; a member's settings reader still refuses the data dir when the folder is listed there.
 
+## Archive and the usage state
+
+hk-1 (proposed as D55 in its PR). **Archive is a flag, never a delete.** Migration 29 adds `agents.archived_at` (nullable, no default). `POST /agents/:id/archive` sets it and turns the member `off` in one transaction with one `agent_archived` event; no row, settings file, memory file, session, approval or event is removed, and `GET /agents/:id` still answers. `POST /agents/:id/restore` clears it with one `agent_restored` event and leaves the member `off`: only the owner's `on` turns it back on.
+
+- **It never runs.** Every run path already refuses an `off` member (the brain, delegation, playbook fires and dry runs, `/automate` launches). `on` refuses an archived member `409 archived`, so it stays off until restored, and `isRoutable` also requires `archived_at IS NULL`, a defence for a row edited by hand.
+- **Refusals, writing nothing.** Wright (`409 reserved`); a member an `enabled` playbook belongs to (`409 in_use_by_playbook`, naming each playbook and listing their ids in `playbooks`); a member with a `starting` or `running` session (`409 live_session`, naming them in `sessions`). The checks run inside the write's transaction.
+- **Out of the lists.** `GET /agents` (and so the app's sidebar and Team), Wright's `kernel_agent_list`, its Studio view and its settings lookup leave archived members out (`listAgents(store, {archived: "exclude"})`). `?archived=1` and `studio agents list --archived` include them. Sweeps that must see every row (the tracker, parked runs) still do.
+- **The usage state.** Each roster entry carries `usage: {state, last_used_at}`, `last_used_at` being the newest session's start (or creation). `state` is `archived`; else `unused` (no session ever); else, against the window, `in_use` (on, recent), `idle` (on, not recent), `off` (off, recent) or `stale` (off, not recent). Wright is always on. The window is the owner's setting (`config/usage.json`, `PUT /usage-window {days}`, `studio usage-window set <days>`); until the owner sets one the kernel uses 14 days and says so (`usage_window.set_by: "default"`). The state is display only: nothing archives, turns off or skips anything because of it (`kernel/src/console/usage-state.ts`).
+
 ## Events
 
 Audit events (actor `kernel`, no session or task), one per change, each a member of `AGENT_AUDIT_KINDS`. A change that changes nothing writes none.
@@ -353,6 +364,8 @@ Audit events (actor `kernel`, no session or task), one per change, each a member
 - `agent_settings_set`: `{id, field, old, new}` (`null` for unset; `connectors`' `old` and `new` are the list, an object form or `null`); for Wright, `{id: "wright", field, old, new, by: "owner"}`
 - `agent_status_changed`: `{id, old, new, by: "owner"}`
 - `agent_updated`: `{id, fields, approval_id, by: "kernel"}` (Wright's approved update: the fields it changed, `limits.<key>` for a limit)
+- `agent_archived`: `{id, old_status, by: "owner"}` (hk-1)
+- `agent_restored`: `{id, archived_at, by: "owner"}` (hk-1)
 
 ## Honest limits
 
