@@ -75,6 +75,7 @@ import { readActiveRunState } from "../automate/retired-runs.js";
 import { summarizeRuns } from "../automate/run-state.js";
 import type { RunStateRead } from "../automate/run-state.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
+import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
 import { appendEvent, errorMessage } from "../loop/internal.js";
 import type { EventSessions } from "../loop/types.js";
 import { isInsidePath, isInsideResolved } from "../protected-paths.js";
@@ -955,14 +956,20 @@ async function runCommand(deps: CockpitActionDeps, target: CockpitTarget, action
   return closeFromSession(deps, id, handle.id, status, status === "completed" ? await handle.result : null);
 }
 
-/** How many of session `sessionId`'s tool calls the rail denied, and each distinct `tool: reason` (at most 3). */
+/**
+ * How many of session `sessionId`'s tool calls the rail refused, and each distinct `tool: reason` (at most 3). A hold
+ * is not a refusal: `approval_required` (a held call the owner then approves and the session retries), `dry_run` and
+ * `draft_mode` are recorded as `deny` too, and are left out exactly as `NOT_MISTAKE_DENY_REASONS` leaves them out of
+ * the Studio view, so an approved outward write or an AskUserQuestion never marks a run `blocked:`.
+ */
 function deniedCallsOf(deps: CockpitActionDeps, sessionId: number): { readonly count: number; readonly kinds: readonly string[] } {
   try {
+    const holds = NOT_MISTAKE_DENY_REASONS.map(() => "?").join(", ");
     const rows = deps.store
-      .prepare<[number], { tool: string | null; reason: string | null }>(
-        "SELECT json_extract(payload_json, '$.tool') AS tool, json_extract(payload_json, '$.reason') AS reason FROM events WHERE session_id = ? AND kind = 'tool_decision' AND json_extract(payload_json, '$.decision') = 'deny' ORDER BY id",
+      .prepare<(number | string)[], { tool: string | null; reason: string | null }>(
+        `SELECT json_extract(payload_json, '$.tool') AS tool, json_extract(payload_json, '$.reason') AS reason FROM events WHERE session_id = ? AND kind = 'tool_decision' AND json_extract(payload_json, '$.decision') = 'deny' AND COALESCE(json_extract(payload_json, '$.reason'), '') NOT IN (${holds}) ORDER BY id`,
       )
-      .all(sessionId);
+      .all(sessionId, ...NOT_MISTAKE_DENY_REASONS);
     const kinds = [...new Set(rows.map((r) => `${r.tool ?? "tool"}: ${r.reason ?? "denied"}`))].slice(0, 3);
     return { count: rows.length, kinds };
   } catch {

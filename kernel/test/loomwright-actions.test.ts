@@ -877,6 +877,21 @@ describe("lc-5: a run whose session was denied tool calls says so", () => {
     expect(done.outcome).not.toContain("/secret/path");
   });
 
+  it("an approval hold is not a refusal: a held call later approved, a dry run and a draft deny never mark a run blocked", async () => {
+    // Pin: counting every deny marks each approved outward write or AskUserQuestion run blocked although it changed what it was approved to change.
+    const e = env();
+    setMode("backlog", "auto");
+    const r = await start(e, { action: "backlog" });
+    if (!r.ok || r.mode === "manual") throw new Error(JSON.stringify(r));
+    await vi.waitFor(() => expect(e.fake.started).toHaveLength(1));
+    for (const reason of ["approval_required", "dry_run", "draft_mode"]) {
+      appendEvent(store, "tool_decision", { sessionId: 100, taskId: null }, { tool: "AskUserQuestion", decision: "deny", reason }, T0.toISOString());
+    }
+    appendEvent(store, "tool_decision", { sessionId: 100, taskId: null }, { tool: "AskUserQuestion", decision: "allow", reason: "approval_granted" }, T0.toISOString());
+    e.fake.end(100, "completed");
+    expect((await r.done).outcome).toMatch(/^completed: /);
+  });
+
   it("a session with no denied calls keeps its plain outcome", async () => {
     const e = env();
     setMode("backlog", "auto");
