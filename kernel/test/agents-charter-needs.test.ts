@@ -28,7 +28,7 @@ import type { ReadinessGrant, ReadinessResult } from "../src/agents/charter-read
 import { createDisplay } from "../src/agents/charter-tools.js";
 import { validateCharter } from "../src/agents/index.js";
 import type { Charter } from "../src/agents/index.js";
-import { TOOL_JOBS, buildToolCatalogue } from "../src/features/catalogue.js";
+import { TOOL_JOBS, WRIGHT_ONLY_TOOLS, buildToolCatalogue } from "../src/features/catalogue.js";
 import type { ToolCatalogue, ToolJob } from "../src/features/catalogue.js";
 import { PHASE1_RESERVED, SHIPPED_CONTRIBUTIONS, mergeContributions } from "../src/features/index.js";
 import { LOOMWRIGHT_COMMAND_NEEDS, commandNeedsTable } from "../src/features/job-needs.js";
@@ -54,9 +54,9 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-/** The full names of `job`'s catalogue tools. */
+/** The full names of `job`'s crew-grantable catalogue tools (never a Wright-only one, lc-4). */
 function toolsOf(job: ToolJob): string[] {
-  const tools = CATALOGUE.jobs.find((j) => j.id === job)?.tools.map((t) => `${K}${t.name}`) ?? [];
+  const tools = CATALOGUE.jobs.find((j) => j.id === job)?.tools.filter((t) => !WRIGHT_ONLY_TOOLS.has(t.name)).map((t) => `${K}${t.name}`) ?? [];
   if (tools.length === 0) throw new Error(`the shipped catalogue has no tool for ${job}`);
   return tools;
 }

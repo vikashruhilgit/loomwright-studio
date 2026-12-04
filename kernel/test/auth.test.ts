@@ -1280,7 +1280,7 @@ describe("migration 26: auth_provider_rejection", () => {
       v25.close();
 
       const upgraded = new Store({ dataDir: dir });
-      expect(upgraded.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([27, "loomwright_cockpit"]);
+      expect(upgraded.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([28, "loomwright_mode_reset"]);
       expect(readProviderMetadata(upgraded, "subscription-token")?.token_created_at).toBe("2026-09-29T11:38:24.000Z");
       const provider = createSubscriptionTokenProvider({ keychain: stubKeychain({ [SUBSCRIPTION_KEYCHAIN_SERVICE]: WHOLE_TOKEN }), store: upgraded, now: () => new Date("2026-11-19T00:00:00Z") });
       expect(provider.health()).toEqual({ status: "ok" });

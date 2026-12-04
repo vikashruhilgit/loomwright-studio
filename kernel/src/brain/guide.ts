@@ -58,6 +58,26 @@ export interface GuideInput {
   readonly catalogue?: ToolCatalogue;
   readonly allowedTools?: readonly string[];
   readonly skills?: readonly GuideSkill[];
+  /**
+   * The active Loomwright's resolved cockpit (`resolveCockpitContract`, read once by `./context.ts`): Wright's guide
+   * gets a `### Loomwright` subsection from it. Absent (no Loomwright, or a broken one): no subsection. The crew guide
+   * never carries it.
+   */
+  readonly loomwright?: GuideLoomwright;
+}
+
+/**
+ * The part of a resolved cockpit (`ResolvedCockpitContract`, `../loomwright/cockpit-contract.ts`, fits it as is) the
+ * Loomwright subsection reads: names, effects and signal targets only, never a description, an explanation or a
+ * script, so no plugin-authored prose reaches this kernel text.
+ */
+export interface GuideLoomwright {
+  readonly plugin_version: string;
+  readonly commands: readonly { readonly name: string; readonly effect: "read" | "local-write" | "outward" | null }[];
+  readonly signals: readonly {
+    readonly id: string;
+    readonly resolve: { readonly action: string; readonly args: readonly string[] } | { readonly command: string; readonly args: readonly string[] };
+  }[];
 }
 
 /** The most skills the guide lists by name; past it one line says how many more there are (`listSkills` reads no more lines than this). */
@@ -345,17 +365,102 @@ The tool itself pushes nothing: it queues the kernel's start of that command,
 and the answer says when nothing was started and why. Every push stays held for
 the owner.`;
 
-/** Wright's Studio guide (the section body `buildContext` renders under `## Studio guide`). */
+// ---- Wright's Loomwright subsection (lc-4) -----------------------------------------------------------------
+
+/**
+ * The `### Loomwright` subsection's own limit, in characters, its heading included. `wrightGuide` gives it less when
+ * the rest of the guide leaves less under `MAX_WRIGHT_GUIDE_CHARS` (never more), so the whole guide stays within its
+ * limit whatever the contract declares (`kernel/test/brain-guide.test.ts` pins both, the guide at its largest
+ * included). Its fixed text always appears; the command and signal lines get the rest, and one last line counts what
+ * is not shown.
+ */
+export const MAX_LOOMWRIGHT_GUIDE_CHARS = 2_500;
+
+/** A name the subsection shows as written: plain letters, digits and `._:-`, at most 64. Anything else is counted, never shown. */
+const GUIDE_NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+/** A signal's arg the subsection shows: one plain word, at most 64. */
+const GUIDE_ARG = /^[A-Za-z0-9._:/@=+,%-]{1,64}$/;
+
+/** The subsection's first lines: its heading and what each effect means. */
+const LOOMWRIGHT_GUIDE_HEAD = `### Loomwright
+
+Each /loomwright:<command>'s effect (read only reads; local-write writes files on this Mac; outward, or unknown, may push or open pull requests), then what to run when you see a signal:`;
+
+/** The rules the subsection always carries, verbatim (AC1, AC5, AC10): modes, the project state, playbook updates. */
+export const LOOMWRIGHT_GUIDE_RULES = `Modes are the owner's: Manual (the default) returns the owner's steps and runs nothing; Ask creates an approval card; Auto starts the run. You never set a mode or a schedule.
+
+Asked about a project's Loomwright state, answer from kernel_loomwright_state with each report's age, and offer a refresh when a report is stale. Start an action only with kernel_loomwright_action.
+
+On "Ask Wright to update this playbook", propose a new version with kernel_playbook_update and offer kernel_playbook_dry_run; the owner approves or discards it.`;
+
+/** The last list line when some commands or signals are not shown. */
+function guideMoreLine(commands: number, signals: number): string {
+  return `- … ${commands} more commands and ${signals} more signals: kernel_loomwright_capabilities lists them`;
+}
+
+/** Each line's length plus its newline. */
+const linesLength = (lines: readonly string[]): number => lines.reduce((n, l) => n + l.length + 1, 0);
+
+/** The longest prefix of `lines` whose `linesLength` is at most `room`. */
+function prefixWithin(lines: readonly string[], room: number): string[] {
+  const kept: string[] = [];
+  let used = 0;
+  for (const line of lines) {
+    if (used + line.length + 1 > room) break;
+    kept.push(line);
+    used += line.length + 1;
+  }
+  return kept;
+}
+
+/**
+ * Wright's `### Loomwright` subsection for `cockpit`, at most `max` characters (default and ceiling
+ * `MAX_LOOMWRIGHT_GUIDE_CHARS`) once `max` holds its fixed text: `LOOMWRIGHT_GUIDE_HEAD`, each command and its effect
+ * on one line, each signal as "when you see <id>, the action is <action> <args>", then `LOOMWRIGHT_GUIDE_RULES`.
+ * Only plain names and args are shown (`GUIDE_NAME`, `GUIDE_ARG`): a command or signal with any other is counted in
+ * the last line, never shown. When not every line fits, commands and signals share the room half each (what one does
+ * not use goes to the other) and one last line counts the rest. Kernel text: no description, explanation or script
+ * from the plugin ever reaches it.
+ */
+export function loomwrightGuideSection(cockpit: GuideLoomwright, max: number = MAX_LOOMWRIGHT_GUIDE_CHARS): string {
+  const commands = cockpit.commands.filter((c) => GUIDE_NAME.test(c.name)).map((c) => `- ${c.name}: ${c.effect ?? "unknown"}`);
+  const plain = cockpit.signals.filter((s) => {
+    const target = "action" in s.resolve ? s.resolve.action : s.resolve.command;
+    return GUIDE_NAME.test(s.id) && GUIDE_NAME.test(target) && s.resolve.args.every((a) => GUIDE_ARG.test(a));
+  });
+  const signals = plain.map((s) => {
+    const target = "action" in s.resolve ? s.resolve.action : `/loomwright:${s.resolve.command}`;
+    return `- when you see ${s.id}, the action is ${[target, ...s.resolve.args].join(" ")}`;
+  });
+  const hidden = { commands: cockpit.commands.length - commands.length, signals: cockpit.signals.length - signals.length };
+  // The head and the list are one part, the rules the next: "\n" after the head, "\n\n" before the rules.
+  const room = Math.min(max, MAX_LOOMWRIGHT_GUIDE_CHARS) - LOOMWRIGHT_GUIDE_HEAD.length - LOOMWRIGHT_GUIDE_RULES.length - 2;
+  let lines = [...commands, ...signals];
+  if (hidden.commands + hidden.signals > 0 || linesLength(lines) > room) {
+    const listRoom = room - (guideMoreLine(cockpit.commands.length, cockpit.signals.length).length + 1);
+    const half = Math.floor(listRoom / 2);
+    const keptCommands = prefixWithin(commands, half + Math.max(0, half - linesLength(signals)));
+    const keptSignals = prefixWithin(signals, listRoom - linesLength(keptCommands));
+    lines = [...keptCommands, ...keptSignals, guideMoreLine(cockpit.commands.length - keptCommands.length, cockpit.signals.length - keptSignals.length)];
+  }
+  return [`${LOOMWRIGHT_GUIDE_HEAD}\n${lines.join("\n")}`, LOOMWRIGHT_GUIDE_RULES].join("\n\n");
+}
+
+/** What `buildContext` adds around the guide's body (`## Studio guide`, a blank line, and the closing newline). */
+const GUIDE_RENDER_OVERHEAD = `## ${GUIDE_HEADING}\n\n\n`.length;
+
+/**
+ * Wright's Studio guide (the section body `buildContext` renders under `## Studio guide`). With `input.loomwright`
+ * its `### Loomwright` subsection follows the rules, given the room the rest of the guide leaves under
+ * `MAX_WRIGHT_GUIDE_CHARS` (at most `MAX_LOOMWRIGHT_GUIDE_CHARS`); without it the guide is exactly what it was.
+ */
 export function wrightGuide(input: GuideInput = {}): string {
-  return [
-    WRIGHT_INTRO,
-    `### How you act\n\nYou change things only through the kernel tools this session allows. ${TOOL_LIST_LEAD}\n\n${guideToolLines(input).join("\n")}\n\n${WRIGHT_ACT_TAIL}`,
-    WRIGHT_RULES,
-    UNTRUSTED_TEXT,
-    MEMORY,
-    ...skillsPart(input),
-    GLOSSARY,
-  ].join("\n\n");
+  const before = [WRIGHT_INTRO, `### How you act\n\nYou change things only through the kernel tools this session allows. ${TOOL_LIST_LEAD}\n\n${guideToolLines(input).join("\n")}\n\n${WRIGHT_ACT_TAIL}`, WRIGHT_RULES];
+  const after = [UNTRUSTED_TEXT, MEMORY, ...skillsPart(input), GLOSSARY];
+  const base = [...before, ...after].join("\n\n");
+  if (input.loomwright === undefined) return base;
+  const room = MAX_WRIGHT_GUIDE_CHARS - GUIDE_RENDER_OVERHEAD - base.length - 2;
+  return [...before, loomwrightGuideSection(input.loomwright, room), ...after].join("\n\n");
 }
 
 /** The skills subsection as a list of zero or one guide parts. */

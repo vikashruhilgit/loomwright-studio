@@ -9,6 +9,18 @@
 // and creates one notification (`kernel:loomwright_version`). Breaking signals
 // come first in both.
 //
+// The cockpit fields (lc-4) are diffed too (`./cockpit-updates.ts`): reports,
+// actions, setup modules and signals added, removed or changed, a command's
+// changed effect or `exclusive` and a removed report or action as Breaking
+// lines, and a section's first sighting in the contract (it was Studio's
+// pinned table). The one notification also lists what the update proposes
+// (the workspaces whose readiness checklist changed, each with its Setup link,
+// and the playbooks whose step text names a removed or changed command or
+// flag) and the one thing it applies by itself: an Auto mode of an action
+// whose effect became broader, or that changed or returned so the owner's
+// Auto no longer covers it (`reconsent`, `./cockpit-updates.ts`), goes back to
+// Ask, in the same transaction.
+//
 // Mechanism only (invariant 1): the note reports, it decides nothing. The
 // contract is data (invariant 3): both versions are diffed field by field and
 // nothing is spread from the raw JSON (unknown fields are ignored), a plugin
@@ -19,7 +31,7 @@
 // Crash safety (invariant 2): the note is written before the row and never
 // over an existing file. A retry after a crash between the two finds its own
 // note by the provenance marker on the note's first line and reuses it. The
-// row and the notification commit in one transaction.
+// row, the Auto-to-Ask reset and the notification commit in one transaction.
 //
 // Imports only `node:*`, its siblings, `../notifications/record.js` (and,
 // through it, `../loop/internal.js`) and type-level kernel modules: never the
@@ -31,6 +43,9 @@ import type { DueWorkContext, LoomwrightInstallSettings } from "../loop/types.js
 import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
 import type { Store } from "../store/store.js";
 import { resolveLoomwrightInstallWithText } from "./active-install.js";
+import { applyCockpitUpdate, diffCockpitSections, isEmptyPlan, planCockpitUpdate } from "./cockpit-updates.js";
+import type { AppliedModeReset, CockpitEntrySection, CockpitInstallPaths, CockpitSectionsDiff, CockpitSourceSection, CockpitUpdatePlan, ConsentChangeReason } from "./cockpit-updates.js";
+import type { CockpitEffect } from "./cockpit-contract.js";
 import { CONTRACT_FILE, LoomwrightContractError } from "./contract.js";
 import type { LoomwrightContractErrorReason } from "./contract.js";
 
@@ -74,6 +89,9 @@ const GROUP_LABEL: Readonly<Record<ContractEntryGroup, string>> = {
   skill: "Skill",
   result_schema: "Result schema",
 };
+
+/** The install paths `diffLoomwrightContracts` checks scripts against when the caller gives none: a root no install uses. */
+const NO_INSTALL_PATHS: CockpitInstallPaths = Object.freeze({ from: "/nonexistent-loomwright-install", to: "/nonexistent-loomwright-install" });
 
 /** An entry added or removed: its group, name and one-line description (`null` when it has none). */
 export interface ContractDiffEntry {
@@ -124,13 +142,22 @@ export interface HostSwitchChange {
   readonly to: HostSwitchNames | null;
 }
 
-/** The breaking signals, in the note's order. */
-export const BREAKING_KINDS = ["command_removed", "agent_removed", "host_switch_changed", "schema_above_known"] as const;
+/** The breaking signals, in the note's order. The last four are the cockpit's (lc-4, `./cockpit-updates.ts`). */
+export const BREAKING_KINDS = [
+  "command_removed",
+  "agent_removed",
+  "host_switch_changed",
+  "schema_above_known",
+  "command_effect_changed",
+  "command_exclusive_changed",
+  "report_removed",
+  "action_removed",
+] as const;
 export type BreakingKind = (typeof BREAKING_KINDS)[number];
 
 export interface BreakingSignal {
   readonly kind: BreakingKind;
-  /** The removed command or agent; `null` for the other kinds. */
+  /** The removed command, agent, report or action, or the command whose effect or `exclusive` changed; `null` for the other kinds. */
   readonly name: string | null;
   readonly description: string | null;
 }
@@ -151,6 +178,8 @@ export interface LoomwrightContractDiff {
   readonly hooks: readonly HookChange[];
   readonly host_switch: HostSwitchChange | null;
   readonly contract_schema_version: { readonly from: number | null; readonly to: number | null } | null;
+  /** The cockpit fields' changes (`diffCockpitSections`). */
+  readonly cockpit: CockpitSectionsDiff;
   readonly breaking: readonly BreakingSignal[];
 }
 
@@ -303,15 +332,21 @@ function hostSwitchChange(from: HostSwitchView | null, to: HostSwitchView | null
  * removed, `host_mode` changed, `writes` changed as a set); the host switch
  * (`env`, `state_dir_env`, `effect`, or presence); `contract_schema_version`.
  *
- * Breaking: a removed command or agent, any host-switch change, and a
+ * The cockpit fields too (`diffCockpitSections`, with the scripts checked
+ * against `paths`; without them, against a root no install uses, so every
+ * install-relative script without a `..` reads as inside).
+ *
+ * Breaking: a removed command or agent, any host-switch change, a
  * `contract_schema_version` that crosses `KNOWN_CONTRACT_SCHEMA_VERSION`: the
- * new one is above it and the old one is not. A change between two versions
- * above it, or back down to it, is not flagged again; the Changed section
- * still reports it. Only a diff can flag it, so the baseline observation
- * (never diffed) is not flagged even when above it; a later change down to it
- * and back up is a crossing.
+ * new one is above it and the old one is not, a command whose resolved
+ * `effect` or `exclusive` changed, and a removed report or guarded action. A
+ * schema change between two versions above it, or back down to it, is not
+ * flagged again; the Changed section still reports it. Only a diff can flag
+ * it, so the baseline observation (never diffed) is not flagged even when
+ * above it; a later change down to it and back up is a crossing. A schema
+ * version that stays the same is never a line.
  */
-export function diffLoomwrightContracts(oldText: string, newText: string): LoomwrightContractDiff {
+export function diffLoomwrightContracts(oldText: string, newText: string, paths: CockpitInstallPaths = NO_INSTALL_PATHS): LoomwrightContractDiff {
   const from = viewOf(oldText);
   const to = viewOf(newText);
   const added: ContractDiffEntry[] = [];
@@ -349,6 +384,13 @@ export function diffLoomwrightContracts(oldText: string, newText: string): Loomw
   const crossesKnown = schemaTo !== null && schemaTo > KNOWN_CONTRACT_SCHEMA_VERSION && (schemaFrom === null || schemaFrom <= KNOWN_CONTRACT_SCHEMA_VERSION);
   if (crossesKnown) breaking.push({ kind: "schema_above_known", name: null, description: null });
 
+  const cockpit = diffCockpitSections(oldText, newText, paths);
+  for (const c of cockpit.command_effects) if (c.effect !== null) breaking.push({ kind: "command_effect_changed", name: c.name, description: null });
+  for (const c of cockpit.command_effects) if (c.exclusive !== null) breaking.push({ kind: "command_exclusive_changed", name: c.name, description: null });
+  for (const [section, kind] of [["report", "report_removed"], ["action", "action_removed"]] as const) {
+    for (const e of cockpit.removed) if (e.section === section) breaking.push({ kind, name: e.name, description: null });
+  }
+
   return {
     from: from.version,
     to: to.version,
@@ -359,6 +401,7 @@ export function diffLoomwrightContracts(oldText: string, newText: string): Loomw
     hooks: hookChanges(from.hooks, to.hooks),
     host_switch: hostSwitch,
     contract_schema_version: schemaFrom === schemaTo ? null : { from: schemaFrom, to: schemaTo },
+    cockpit,
     breaking,
   };
 }
@@ -375,6 +418,8 @@ export interface VersionNoteMeta {
   readonly toInstallPath: string;
   /** When the change was seen (ISO). */
   readonly at: string;
+  /** What the update proposes and resets (`planCockpitUpdate`); absent or empty: no Proposals section. */
+  readonly plan?: CockpitUpdatePlan;
 }
 
 // Every string the contract supplies (names, descriptions, plugin versions,
@@ -440,8 +485,29 @@ function versionLabel(v: ContractVersion): string {
   return `Loomwright ${version === null ? "(unknown)" : codeSpan(version)} (contract ${v.contract_schema_version ?? "unknown"})`;
 }
 
+/** An effect as the note shows it: `null` (nothing says) runs as the strongest. */
+function effectText(effect: CockpitEffect | null): string {
+  return effect === null ? "(unknown, runs as `outward`)" : code(effect);
+}
+
+function flagText(value: boolean | null): string {
+  return value === null ? "(unknown)" : code(String(value));
+}
+
 function breakingLine(signal: BreakingSignal, diff: LoomwrightContractDiff): string {
   switch (signal.kind) {
+    case "command_effect_changed": {
+      const change = diff.cockpit.command_effects.find((c) => c.name === signal.name)?.effect ?? null;
+      return `- Command ${code(signal.name)} effect changed: ${effectText(change?.from ?? null)} → ${effectText(change?.to ?? null)}`;
+    }
+    case "command_exclusive_changed": {
+      const change = diff.cockpit.command_effects.find((c) => c.name === signal.name)?.exclusive ?? null;
+      return `- Command ${code(signal.name)} exclusive (one run per checkout) changed: ${flagText(change?.from ?? null)} → ${flagText(change?.to ?? null)}`;
+    }
+    case "report_removed":
+      return `- Report removed: ${code(signal.name)}. The cockpit no longer runs or shows it.`;
+    case "action_removed":
+      return `- Action removed: ${code(signal.name)}. A start of it now does nothing; its stored mode is kept.`;
     case "command_removed":
       return `- Command removed: ${described(signal.name ?? "", signal.description)}`;
     case "agent_removed":
@@ -474,14 +540,59 @@ function hookLine(h: HookChange): string {
   }
 }
 
-/** The Changed section's lines: hooks, result-schema versions, the contract schema version (never description changes). */
+const COCKPIT_LABEL: Readonly<Record<CockpitEntrySection, string>> = {
+  report: "Report",
+  action: "Action",
+  setup_module: "Setup module",
+  signal: "Signal",
+};
+
+const SOURCE_LABEL: Readonly<Record<CockpitSourceSection, string>> = {
+  commands: "Command effects",
+  reports: "Reports",
+  actions: "Actions",
+  setup: "Setup",
+  signals: "Signals",
+};
+
+/**
+ * The Changed section's lines: hooks, result-schema versions, the contract schema version, then the cockpit's
+ * changed entries (field names only, never values), the setup status report, and each section whose source moved
+ * from Studio's pinned table to the contract (its first sighting). Never description changes; a command's changed
+ * effect or `exclusive` is a Breaking line instead.
+ */
 function changedLines(diff: LoomwrightContractDiff): string[] {
+  const c = diff.cockpit;
   return [
     ...diff.hooks.map(hookLine),
     ...diff.result_schema_versions.map((s) => `- Result schema ${code(s.name)} schema version: ${s.from ?? "none"} → ${s.to ?? "none"}`),
     ...(diff.contract_schema_version === null
       ? []
       : [`- Contract schema version: ${diff.contract_schema_version.from ?? "unknown"} → ${diff.contract_schema_version.to ?? "unknown"}`]),
+    ...c.changed.map((e) => `- ${COCKPIT_LABEL[e.section]} ${code(e.name)} changed: ${e.fields.join(", ")}`),
+    ...(c.setup_report === null ? [] : [`- Setup status report: ${code(c.setup_report.from)} → ${code(c.setup_report.to)}`]),
+    ...c.sources_to_contract.map((s) => `- ${SOURCE_LABEL[s]} now come from the contract (first sighting; until now Studio's pinned table for ${versionLabel(diff.from)})`),
+  ];
+}
+
+/** Why an Auto mode does not carry over to a changed action, in the note's and the notification's words. */
+const CONSENT_REASON_TEXT: Readonly<Record<ConsentChangeReason, string>> = Object.freeze({
+  returned: "it is back in the contract after being removed (an Auto choice never carries over a removal)",
+  kind_changed: "it changed between a command and a guarded action",
+  exclusive_dropped: "it no longer runs one at a time per checkout",
+  guard_lifted: "it is no longer always Manual",
+  run_changed: "its script or args changed",
+});
+
+/** The note's Proposals section: nothing here is applied but the Auto-to-Ask reset (`applyCockpitUpdate`). */
+function proposalLines(plan: CockpitUpdatePlan): string[] {
+  return [
+    ...plan.broadened.map((a) => `- Action ${code(a)}: its effect became broader, so any Auto mode for it goes back to Ask.`),
+    ...plan.reconsent
+      .filter((c) => c.held_auto)
+      .map((c) => `- Action ${code(c.name)}: ${c.reasons.map((r) => CONSENT_REASON_TEXT[r]).join("; ")}, so any Auto mode for it goes back to Ask.`),
+    ...plan.checklists.map((w) => `- Workspace ${code(w.path)}: its setup checklist changed. Setup: ${code(w.setup_link)}`),
+    ...plan.playbooks.map((p) => `- Playbook ${code(p.name)} (${code(p.slug)}) names ${p.names.map((n) => code(n)).join(", ")}. Ask Wright to update this playbook.`),
   ];
 }
 
@@ -492,8 +603,10 @@ function section(heading: string, lines: readonly string[]): string[] {
 /**
  * The note's markdown. Its first line is `meta.marker`; then the heading, the
  * two versions, and the sections in this order: Breaking (only when there is
- * a breaking signal), Added, Removed, Changed (hooks, result-schema versions,
- * the contract schema version), Description changes (last). Each entry shows
+ * a breaking signal), Added, Removed (each with the cockpit's entries after
+ * the contract's), Changed (hooks, result-schema versions, the contract
+ * schema version, the cockpit's), Proposals (only when `meta.plan` proposes
+ * or resets something), Description changes (last). Each entry shows
  * its name and one-line description, or `(no description)`. A hook is shown by
  * its event and change kind with counts of write paths, never its script,
  * matcher or paths. Every contract-supplied string is an inert code span and
@@ -511,10 +624,12 @@ export function renderVersionNote(diff: LoomwrightContractDiff, meta: VersionNot
     "",
     `Built only from the two versions' \`${CONTRACT_FILE}\` contracts.`,
   ];
+  const cockpitEntry = (e: { readonly section: CockpitEntrySection; readonly name: string }): string => `- ${COCKPIT_LABEL[e.section]} ${code(e.name)}`;
   if (diff.breaking.length > 0) lines.push(...section("Breaking", diff.breaking.map((b) => breakingLine(b, diff))));
-  lines.push(...section("Added", diff.added.map((e) => `- ${GROUP_LABEL[e.group]} ${described(e.name, e.description)}`)));
-  lines.push(...section("Removed", diff.removed.map((e) => `- ${GROUP_LABEL[e.group]} ${described(e.name, e.description)}`)));
+  lines.push(...section("Added", [...diff.added.map((e) => `- ${GROUP_LABEL[e.group]} ${described(e.name, e.description)}`), ...diff.cockpit.added.map(cockpitEntry)]));
+  lines.push(...section("Removed", [...diff.removed.map((e) => `- ${GROUP_LABEL[e.group]} ${described(e.name, e.description)}`), ...diff.cockpit.removed.map(cockpitEntry)]));
   lines.push(...section("Changed", changedLines(diff)));
+  if (meta.plan !== undefined && !isEmptyPlan(meta.plan)) lines.push(...section("Proposals", proposalLines(meta.plan)));
   lines.push(
     ...section(
       "Description changes",
@@ -525,9 +640,10 @@ export function renderVersionNote(diff: LoomwrightContractDiff, meta: VersionNot
 }
 
 /**
- * The counts a notification carries: breaking signals, additions, removals,
- * and the lines of the note's Changed section (hooks, result-schema versions,
- * the contract schema version). Description changes are never counted.
+ * The counts a notification carries: breaking signals, additions and removals
+ * (the contract's entries and the cockpit's), and the lines of the note's
+ * Changed section (hooks, result-schema versions, the contract schema version,
+ * the cockpit's). Description changes are never counted.
  */
 export function versionNoteCounts(diff: LoomwrightContractDiff): {
   readonly breaking: number;
@@ -535,20 +651,85 @@ export function versionNoteCounts(diff: LoomwrightContractDiff): {
   readonly removed: number;
   readonly changed: number;
 } {
-  return { breaking: diff.breaking.length, added: diff.added.length, removed: diff.removed.length, changed: changedLines(diff).length };
+  return {
+    breaking: diff.breaking.length,
+    added: diff.added.length + diff.cockpit.added.length,
+    removed: diff.removed.length + diff.cockpit.removed.length,
+    changed: changedLines(diff).length,
+  };
+}
+
+/** One line of the notification body is cut to this many characters. */
+const MAX_BODY_LINE = 300;
+
+/** The line under each playbook the notification lists (AC8). */
+export const ASK_WRIGHT_LINE = "Ask Wright to update this playbook";
+
+/**
+ * The notification's lines after the counts line: the modes the update set back to Ask (`resets`), the workspaces
+ * whose checklist changed (each with its Setup link) and the playbooks that name a removed or changed command or flag
+ * (each followed by `ASK_WRIGHT_LINE`). Plain text: every value is collapsed to one line, never markdown.
+ */
+function proposalBodyLines(plan: CockpitUpdatePlan, resets: readonly AppliedModeReset[]): string[] {
+  const out: string[] = [];
+  const one = (text: string): string => oneLine(text) ?? "(none)";
+  const where = (r: AppliedModeReset): string => (r.path === null ? `workspace ${r.workspace_id}` : one(r.path));
+  const broadened = new Set(plan.broadened);
+  const broader = resets.filter((r) => broadened.has(r.action));
+  if (broader.length > 0) {
+    out.push("Set back to Ask, because the action's effect became broader:");
+    for (const r of broader) out.push(`- ${one(r.action)} in ${where(r)}`);
+  }
+  const reasons = new Map(plan.reconsent.map((c) => [c.name, c.reasons] as const));
+  const changed = resets.filter((r) => !broadened.has(r.action));
+  if (changed.length > 0) {
+    out.push("Set back to Ask, because the action changed since the Auto choice:");
+    for (const r of changed) out.push(`- ${one(r.action)} in ${where(r)}: ${(reasons.get(r.action) ?? []).map((x) => CONSENT_REASON_TEXT[x]).join("; ")}`);
+  }
+  if (plan.checklists.length > 0) {
+    out.push("Setup checklist changed (review it; nothing was changed):");
+    for (const w of plan.checklists) out.push(`- ${one(w.path)}: ${w.setup_link}`);
+  }
+  if (plan.playbooks.length > 0) {
+    out.push("Playbooks that name a command or flag this update removed or changed (nothing was changed):");
+    for (const p of plan.playbooks) {
+      out.push(`- ${one(p.name)} (${one(p.slug)}) names ${p.names.map(one).join(", ")}`);
+      out.push(`  ${ASK_WRIGHT_LINE}`);
+    }
+  }
+  return out.map((l) => clipText(l, MAX_BODY_LINE));
 }
 
 /**
- * The notification body: `[<b> breaking, ]<a> added, <r> removed[, <c> changed]. Note: <path>`.
- * The changed clause appears only when the note's Changed section is non-empty.
+ * The notification body: `[<b> breaking, ]<a> added, <r> removed[, <c> changed]. Note: <path>`, then the proposal
+ * lines when `plan` proposes something or `resets` is non-empty. The changed clause appears only when the note's
+ * Changed section is non-empty. Within `MAX_NOTIFICATION_BODY`: lines that do not fit are replaced by one
+ * `… <n> more (see the note)` line.
  */
-export function versionNoteBody(diff: LoomwrightContractDiff, notePath: string): string {
+export function versionNoteBody(diff: LoomwrightContractDiff, notePath: string, plan?: CockpitUpdatePlan, resets: readonly AppliedModeReset[] = []): string {
   const counts = versionNoteCounts(diff);
-  return clipText(
+  const head = clipText(
     `${counts.breaking > 0 ? `${counts.breaking} breaking, ` : ""}${counts.added} added, ${counts.removed} removed` +
       `${counts.changed > 0 ? `, ${counts.changed} changed` : ""}. Note: ${notePath}`,
     MAX_NOTIFICATION_BODY,
   );
+  const rest = plan === undefined ? [] : proposalBodyLines(plan, resets);
+  const lines = [head];
+  let length = head.length;
+  for (let i = 0; i < rest.length; i++) {
+    const line = rest[i] as string;
+    const left = rest.length - i - 1;
+    // Keep room for the "more" line unless this is the last line.
+    const reserve = left > 0 ? `\n… ${left} more (see the note)`.length : 0;
+    if (length + 1 + line.length + reserve > MAX_NOTIFICATION_BODY) {
+      const more = `… ${rest.length - i} more (see the note)`;
+      if (length + 1 + more.length <= MAX_NOTIFICATION_BODY) lines.push(more);
+      break;
+    }
+    lines.push(line);
+    length += 1 + line.length;
+  }
+  return lines.join("\n");
 }
 
 // ---- The note file ---------------------------------------------------------
@@ -760,8 +941,10 @@ function notifyNoContract(store: Store, err: LoomwrightContractError, now: Date)
  * and returns it (`resolveLoomwrightInstallWithText`), so the stored
  * `contract_json` is exactly the validated bytes. Then, against the latest
  * row (highest `id`): none ⇒ baseline; same triple ⇒ nothing; only the
- * install path differs ⇒ recorded silently; otherwise the note is written,
- * then the row and one notification commit together.
+ * install path differs ⇒ recorded silently; otherwise the update's proposals
+ * are planned (read-only, `planCockpitUpdate`), the note is written, then the
+ * row, the Auto-to-Ask reset of each broadened or `reconsent` action (`applyCockpitUpdate`)
+ * and one notification commit together.
  *
  * A `contract_*` refusal: no note, no row, and one notification naming the
  * install, unless the same one exists. Any other refusal (no install found):
@@ -795,12 +978,18 @@ export function checkLoomwrightVersion(ctx: DueWorkContext, settings: Loomwright
   if (sameVersion && latest.install_path === observed.install_path) return { kind: "unchanged" };
   if (sameVersion) return { kind: "recorded", row_id: store.transaction(() => recordSeen(store, observed, text, at)) };
 
-  const diff = diffLoomwrightContracts(latest.contract_json, text);
+  const diff = diffLoomwrightContracts(latest.contract_json, text, { from: latest.install_path, to: observed.install_path });
+  // Read-only: which workspaces and playbooks the update concerns, and which actions' Auto modes it resets.
+  const plan = planCockpitUpdate(
+    store,
+    diff.cockpit,
+    diff.removed.filter((e) => e.group === "command").map((e) => e.name),
+  );
   const from = oneLine(latest.plugin_version) ?? "(unknown)";
   const to = oneLine(observed.plugin_version) ?? "(unknown)";
   const title = clipText(`Loomwright ${isDowngrade(latest.plugin_version, observed.plugin_version) ? "downgrade " : ""}${from} → ${to}`, MAX_NOTIFICATION_TITLE);
   const marker = versionNoteMarker(latest.id, observed);
-  const content = renderVersionNote(diff, { title, marker, fromInstallPath: latest.install_path, toInstallPath: observed.install_path, at });
+  const content = renderVersionNote(diff, { title, marker, fromInstallPath: latest.install_path, toInstallPath: observed.install_path, at, plan });
   const notePath = writeVersionNote(
     join(store.dataDir, VERSION_NOTES_DIR),
     `${safeVersionComponent(latest.plugin_version)}-to-${safeVersionComponent(observed.plugin_version)}`,
@@ -808,9 +997,11 @@ export function checkLoomwrightVersion(ctx: DueWorkContext, settings: Loomwright
     marker,
   );
 
-  const body = versionNoteBody(diff, notePath);
   return store.transaction((): VersionCheckOutcome => {
     const rowId = recordSeen(store, observed, text, at);
+    // The one change an update applies by itself, committed with the notification that says so (AC9).
+    const resets = applyCockpitUpdate(store, plan, now);
+    const body = versionNoteBody(diff, notePath, plan, resets);
     const notification = recordNotification(store, { source: VERSION_NOTE_SOURCE, title, body }, now);
     return { kind: "noted", row_id: rowId, note_path: notePath, notification_id: notification.id };
   });

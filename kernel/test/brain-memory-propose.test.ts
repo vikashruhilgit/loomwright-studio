@@ -146,16 +146,17 @@ describe("kernel_memory_propose: the tool and its closed sets", () => {
     expect(memoryProposeTool.description).toContain("do not repeat the call");
   });
 
-  it("AC5: Wright's proposed list holds it, and the 31-tool list it replaces is a past list, so wa-c's upgrade carries it to an unedited wright.json; the 32-tool list that held it is the last past list (D52)", () => {
+  it("AC5: Wright's proposed list holds it, and the 31-tool list it replaces is a past list, so wa-c's upgrade carries it to an unedited wright.json; the 32-tool list that held it is a past list too (D52)", () => {
     expect(PROPOSED_ALLOWED_TOOLS).toContain(FULL);
-    const before = PAST_PROPOSED_TOOL_LISTS.at(-2) as readonly string[];
+    // Read from the start (oldest first): later proposals append past lists after these.
+    const before = PAST_PROPOSED_TOOL_LISTS[3] as readonly string[];
     expect(before).toHaveLength(31);
     expect(before).not.toContain(FULL);
-    const last = PAST_PROPOSED_TOOL_LISTS.at(-1) as readonly string[];
-    expect(last).toHaveLength(32);
-    expect(last.at(-1)).toBe(FULL);
-    // D52 appended the skill proposal after it: both reach an unedited 31-tool list.
-    expect(proposedToolsMissing(before)).toEqual([FULL, "mcp__kernel__kernel_skill_propose"]);
+    const held = PAST_PROPOSED_TOOL_LISTS[4] as readonly string[];
+    expect(held).toHaveLength(32);
+    expect(held.at(-1)).toBe(FULL);
+    // D52 appended the skill proposal after it, and lc-4 the two cockpit tools: all reach an unedited 31-tool list.
+    expect(proposedToolsMissing(before)).toEqual([FULL, "mcp__kernel__kernel_skill_propose", "mcp__kernel__kernel_loomwright_state", "mcp__kernel__kernel_loomwright_action"]);
   });
 });
 

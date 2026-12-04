@@ -39,7 +39,7 @@ import {
   charterReadiness,
 } from "../src/agents/charter-readiness.js";
 import { decideApproval, listApprovals } from "../src/approvals/index.js";
-import { DISPLAY_ADDED, DISPLAY_CATALOGUE_UNAVAILABLE, DISPLAY_GAINS_TOOLS, DISPLAY_NOT_IN_CATALOGUE, TOOL_JOBS, buildToolCatalogue, jobDisplayLines } from "../src/features/catalogue.js";
+import { DISPLAY_ADDED, DISPLAY_CATALOGUE_UNAVAILABLE, DISPLAY_GAINS_TOOLS, DISPLAY_NOT_IN_CATALOGUE, TOOL_JOBS, WRIGHT_ONLY_TOOLS, buildToolCatalogue, jobDisplayLines } from "../src/features/catalogue.js";
 import type { ToolJob } from "../src/features/catalogue.js";
 import { PHASE1_RESERVED, SHIPPED_CONTRIBUTIONS, defineTool, mergeContributions } from "../src/features/index.js";
 import type { ContributedTool } from "../src/features/index.js";
@@ -979,8 +979,12 @@ describe("kernel_agent_update (AC5, AC6)", () => {
 //     - <purpose>       one per granted tool of that job (its description's first sentence)
 // A charter that grants no kernel tool has none (every pin above is unchanged).
 
-/** The shipped tools as the daemon merges them, and their catalogue (what `startKernel`'s hold sees). */
-const SHIPPED_TOOLS: readonly ContributedTool[] = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED).tools;
+/**
+ * The shipped tools a crew charter can list, as the daemon merges them, and their catalogue (what `startKernel`'s hold
+ * sees of a crew grant): every shipped tool but the Wright-only ones (lc-4, `WRIGHT_ONLY_TOOLS`), which
+ * `validateCharter` refuses in any charter.
+ */
+const SHIPPED_TOOLS: readonly ContributedTool[] = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED).tools.filter((t) => !WRIGHT_ONLY_TOOLS.has(t.name));
 
 /** The walk charter's kernel tools (`MASON_TOOLS`, `kernel/test/phase-8-exit.test.ts`). */
 const WALK_KERNEL_TOOLS = [

@@ -26,6 +26,7 @@ import {
   TOOL_JOBS,
   TOOL_JOB_IDS,
   ToolCatalogueError,
+  WRIGHT_ONLY_TOOLS,
   allowedToolsForJobs,
   buildToolCatalogue,
   catalogueText,
@@ -278,7 +279,22 @@ describe("the catalogue in Wright's drafting context (AC2, AC9)", () => {
     expect(lines).toContain("- kernel_github_pr_get: Read one pull request's metadata and description from GitHub (read-only). [needs the github connector grant]");
     expect(lines).toContain("- kernel_task_get: Get one task by id.");
     for (const j of CATALOGUE.jobs) expect(job(j.id), j.id).toBeGreaterThan(4);
-    for (const t of CATALOGUE.tools) expect(lines.some((l) => l.startsWith(`- ${t.name}: ${t.purpose}`)), t.name).toBe(true);
+    // Every crew-grantable tool; never a Wright-only one (lc-4, AC4: pinned below).
+    for (const t of CATALOGUE.tools) expect(lines.some((l) => l.startsWith(`- ${t.name}: ${t.purpose}`)), t.name).toBe(!WRIGHT_ONLY_TOOLS.has(t.name));
+  });
+
+  it("lc-4 AC4: the two Wright-only cockpit tools are catalogued (job general) but never crew-grantable: in neither catalogueText nor allowedToolsForJobs", () => {
+    const names = ["kernel_loomwright_state", "kernel_loomwright_action"];
+    expect([...WRIGHT_ONLY_TOOLS]).toEqual(names);
+    expect(Object.isFrozen(WRIGHT_ONLY_TOOLS)).toBe(true);
+    for (const name of names) {
+      // The catalogue describes every registered tool exactly once, these included.
+      expect(CATALOGUE.tools.filter((t) => t.name === name).map((t) => t.job), name).toEqual(["general"]);
+      expect(catalogueText(CATALOGUE), name).not.toContain(name);
+      for (const job of TOOL_JOB_IDS) expect(allowedToolsForJobs(CATALOGUE, [job]), `${name} ${job}`).not.toContain(`mcp__kernel__${name}`);
+    }
+    expect(allowedToolsForJobs(CATALOGUE, ["general"])).toContain("mcp__kernel__kernel_loomwright_capabilities");
+    expect(allowedToolsForJobs(CATALOGUE, [...TOOL_JOB_IDS]).filter((t) => names.some((n) => t.endsWith(n)))).toEqual([]);
   });
 
   it("the composition's unfiltered catalogue reaches a session whose own grants narrow its tools: Wright with no GitHub grant still sees the walk jobs", () => {
@@ -408,7 +424,7 @@ describe("the catalogue text lists each job's declared needs (item 20c, AC5)", (
       const kinds = block.map((l) => (l.startsWith("- ") ? "tool" : l.startsWith("  needs: ") ? "needs" : l.startsWith("  reaches ") ? "reaches" : "other"));
       expect(kinds.filter((k) => k === "other"), j.id).toEqual([]);
       expect(kinds.filter((k) => k === "needs"), j.id).toHaveLength(1);
-      expect(kinds.indexOf("needs"), j.id).toBe(j.tools.length);
+      expect(kinds.indexOf("needs"), j.id).toBe(j.tools.filter((t) => !WRIGHT_ONLY_TOOLS.has(t.name)).length);
     }
   });
 
