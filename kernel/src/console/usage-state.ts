@@ -9,7 +9,7 @@
 // The state is display only. Nothing in the kernel archives, turns off, skips
 // or schedules anything because of it: it changes what the owner sees, never
 // what runs. That is why a shown default is acceptable here, where a policy
-// default would not be (see the PR's proposed D55).
+// default would not be. Whether to keep it is an open owner decision (PR #367).
 //
 // A leaf: it imports only `node:*`, so the agents and playbooks features (and
 // the `studio` CLI, which loads them) may import it without pulling in the
