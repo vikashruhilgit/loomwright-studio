@@ -123,6 +123,34 @@ describe("every other scheme and every non-string", () => {
   });
 });
 
+describe("a pull request page (lc-6: the Automate runs tab's PR links)", () => {
+  const allowed = ["https://github.com/acme/widgets/pull/348", "https://github.com/Some-Org1/my.repo_x-1/pull/1"];
+  it.each(allowed)("allows %s", (url) => {
+    expect(isAllowedExternal(url, PORT)).toBe(true);
+  });
+
+  const refused: [string, string][] = [
+    ["a PR's files tab", "https://github.com/acme/widgets/pull/348/files"],
+    ["a trailing slash", "https://github.com/acme/widgets/pull/348/"],
+    ["a query", "https://github.com/acme/widgets/pull/348?x=1"],
+    ["a fragment", "https://github.com/acme/widgets/pull/348#x"],
+    ["a number with a leading zero", "https://github.com/acme/widgets/pull/0348"],
+    ["no number", "https://github.com/acme/widgets/pull/"],
+    ["a word for the number", "https://github.com/acme/widgets/pull/new"],
+    ["the pulls list", "https://github.com/acme/widgets/pulls"],
+    ["an issue", "https://github.com/acme/widgets/issues/348"],
+    ["settings as the owner", "https://github.com/settings/widgets/pull/1"],
+    ["a bad owner name", "https://github.com/-acme/widgets/pull/1"],
+    ["a repo of dot-dot", "https://github.com/acme/../pull/1"],
+    ["another host", "https://example.com/acme/widgets/pull/1"],
+    ["plain http", "http://github.com/acme/widgets/pull/1"],
+    ["userinfo", "https://user@github.com/acme/widgets/pull/1"],
+  ];
+  it.each(refused)("refuses %s", (_name, url) => {
+    expect(isAllowedExternal(url, PORT)).toBe(false);
+  });
+});
+
 describe("the policy-card GitHub pages", () => {
   const allowed = ["https://github.com/acme/widgets/settings", "https://github.com/a/b/settings", "https://github.com/Some-Org1/my.repo_x-1/settings", "https://github.com/settings/billing/plans"];
   it.each(allowed)("allows %s", (url) => {

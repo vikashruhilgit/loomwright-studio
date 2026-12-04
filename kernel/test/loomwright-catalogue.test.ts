@@ -469,7 +469,7 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
     }
   });
 
-  it("the reads write nothing, and the route list is unchanged (no new route)", async () => {
+  it("the reads write nothing, and lc-3 added no route (the twelfth is lc-6's run list)", async () => {
     register();
     const id = saveRow(checkout(join(tmp, "widgets")));
     insertRun("automate", "running", { workspaceId: id });
@@ -477,7 +477,8 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
     await route("GET", "/loomwright/workspaces/:id")(req({ id: String(id) }));
     await route("GET", "/loomwright/overview")(req({}));
     expect(writeCounts()).toEqual(before);
-    expect(LOOMWRIGHT_COCKPIT_ROUTES).toHaveLength(11);
+    expect(LOOMWRIGHT_COCKPIT_ROUTES).toHaveLength(12);
+    expect(LOOMWRIGHT_COCKPIT_ROUTES.at(-1)).toEqual({ method: "GET", path: "/loomwright/workspaces/:id/automate-runs" });
     expect(loomwrightPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual(LOOMWRIGHT_COCKPIT_ROUTES.map((r) => `${r.method} ${r.path}`));
   });
 });

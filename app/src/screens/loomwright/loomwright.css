@@ -76,6 +76,23 @@
 .loomwright-link {
   color: var(--accent);
 }
+/* lc-6: a link that opens through the app's allowlist is a button that looks like the link beside it. */
+button.loomwright-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+button.loomwright-link + button.loomwright-link {
+  margin-left: var(--space-2);
+}
+button.loomwright-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .loomwright-label {
   margin: 0;
   font-family: var(--type-label-family);
@@ -194,6 +211,18 @@
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
+}
+/* lc-6: one /automate run on the Automate runs tab: its header, facts and items read as one block. */
+.loomwright-run {
+  gap: var(--space-1);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.loomwright-run > p {
+  margin: 0;
+}
+.loomwright-run > .loomwright-items {
+  margin-top: var(--space-2);
 }
 .loomwright-group-toggle {
   align-self: flex-start;
