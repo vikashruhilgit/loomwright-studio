@@ -39,13 +39,14 @@ import { outputPart } from "./output.js";
 import { pausePart } from "./pause.js";
 import { threadsPart } from "./threads.js";
 import type { ConsolePart } from "./types.js";
+import { usagePart } from "./usage.js";
 import { workspacesPart } from "./workspaces.js";
 
 /** The contribution's name. */
 export const CONSOLE_NAME = "console";
 
 /** Every part, in merge order: tools, routes, subcommands and due work keep this order. */
-export const CONSOLE_PARTS: readonly ConsolePart[] = Object.freeze([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart]);
+export const CONSOLE_PARTS: readonly ConsolePart[] = Object.freeze([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart]);
 
 /** The parts joined: tools, routes, subcommands and due work in part order, and the handlers. */
 export interface MergedConsoleParts {
@@ -130,6 +131,7 @@ export type { SessionOutputKind, SessionOutputRecorder, SessionOutputRecorderDep
 export { pausePart } from "./pause.js";
 export { threadsPart } from "./threads.js";
 export { emptyConsolePart } from "./types.js";
+export { USAGE_WINDOW_SET, usagePart } from "./usage.js";
 export type { ConsolePart } from "./types.js";
 export { lookupSavedWorkspaces, workspacesPart } from "./workspaces.js";
 export type { SavedWorkspace, SavedWorkspaceState } from "./workspaces.js";

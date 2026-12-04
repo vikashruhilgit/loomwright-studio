@@ -316,7 +316,7 @@ async function readGroups(store: Store, s: Scope, self: StudioSelf | undefined, 
   const at = (iso: unknown): string => timeOf(iso, s.timeZone);
 
   if (s.wright) {
-    groups.push(await guarded("Crew", "none", max, () => ({ items: listAgents(store).map((a) => line(`- ${a.id} (${a.display_name}): ${a.status === "active" ? "on" : "off"}`)) })));
+    groups.push(await guarded("Crew", "none", max, () => ({ items: listAgents(store, { archived: "exclude" }).map((a) => line(`- ${a.id} (${a.display_name}): ${a.status === "active" ? "on" : "off"}`)) })));
   }
 
   // The agent's playbooks (every one for Wright), also to name a session's playbook and scope the limit lines.

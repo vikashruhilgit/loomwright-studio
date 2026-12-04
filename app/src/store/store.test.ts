@@ -253,8 +253,10 @@ describe("refetch by kind, throttled (AC1)", () => {
   it("routes the kernel's real kinds by prefix, first match wins", () => {
     expect(resourcesForKind("approval_requested")).toEqual(["approvals", "grants"]);
     expect(resourcesForKind("agent_message_queued")).toEqual(["messages"]);
-    expect(resourcesForKind("agent_created")).toEqual(["agents"]);
-    expect(resourcesForKind("playbook_updated")).toEqual(["playbooks", "triggers"]);
+    expect(resourcesForKind("agent_created")).toEqual(["agents", "archivedAgents"]);
+    expect(resourcesForKind("agent_archived")).toEqual(["agents", "archivedAgents"]);
+    expect(resourcesForKind("playbook_updated")).toEqual(["playbooks", "archivedPlaybooks", "triggers"]);
+    expect(resourcesForKind("playbook_archived")).toEqual(["playbooks", "archivedPlaybooks", "triggers"]);
     expect(resourcesForKind("trigger_fired")).toEqual(["triggers"]);
     expect(resourcesForKind("wakeup_scheduled")).toEqual(["triggers", "status"]);
     expect(resourcesForKind("notification_created")).toEqual(["notifications"]);

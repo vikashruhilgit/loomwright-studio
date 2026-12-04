@@ -48,7 +48,7 @@ import type { MergeRequirementKind, PlaybookPriority, PolicySetter } from "./typ
  * per change: this store's, then the dry run's (`./dry-run.ts`) and the
  * owner-approved enable's (`enablePlaybook`).
  */
-export const PLAYBOOK_AUDIT_KINDS = ["playbook_created", "playbook_updated", "playbook_disabled", "playbook_dry_run", "playbook_enabled"] as const;
+export const PLAYBOOK_AUDIT_KINDS = ["playbook_created", "playbook_updated", "playbook_disabled", "playbook_dry_run", "playbook_enabled", "playbook_archived", "playbook_restored"] as const;
 
 /** The policy fields a playbook change names (`playbook_updated.fields`) and the owner's `set` takes. */
 export const PLAYBOOK_POLICY_FIELDS = ["dedupe_key", "priority", "model", "token_limit", "mode", "merge_requirement"] as const;
@@ -82,7 +82,7 @@ export const CLEAR_VALUE = "none";
  * not `enabled` (an enable needs a done dry run at that version, so `enabled`
  * is the evidence of both).
  */
-export type PlaybookErrorCode = "invalid_input" | "not_found" | "not_owner" | "owner_off" | "crew_cannot_draft" | "agent_off" | "live_mode_owner_only" | "live_needs_enable";
+export type PlaybookErrorCode = "invalid_input" | "not_found" | "not_owner" | "owner_off" | "crew_cannot_draft" | "agent_off" | "live_mode_owner_only" | "live_needs_enable" | "archived" | "live_run";
 
 export class PlaybookError extends Error {
   readonly code: PlaybookErrorCode;
@@ -128,6 +128,8 @@ export interface PlaybookRow {
   readonly jobs_json: string | null;
   /** The `owner/name` repository its pull requests go to (migration 25); null: it names none. */
   readonly target_repo: string | null;
+  /** When the owner archived it (migration 29, hk-1); null when it is not archived. */
+  readonly archived_at: string | null;
 }
 
 /** A playbook as listed: its row, its linked trigger's id and next fire (null when it has none). */
@@ -368,15 +370,18 @@ export function linkedTriggerOf(store: Store, row: Pick<PlaybookRow, "slug" | "o
 export interface ListPlaybooksParams {
   /** Include `disabled` playbooks (default: `draft` and `enabled` only). */
   readonly all?: boolean;
+  /** Include archived playbooks (hk-1; default: left out, `all` or not). */
+  readonly archived?: boolean;
   /** Only this agent's playbooks (default: every agent's). */
   readonly agent?: string;
 }
 
-/** Playbooks in id order, each with its linked trigger's id and next fire. */
+/** Playbooks in id order, each with its linked trigger's id and next fire. Archived ones only when `params.archived` (hk-1). */
 export function listPlaybooks(store: Store, params: ListPlaybooksParams = {}): PlaybookListing[] {
   const where: string[] = [];
   const args: unknown[] = [];
   if (params.all !== true) where.push("status <> 'disabled'");
+  if (params.archived !== true) where.push("archived_at IS NULL");
   if (params.agent !== undefined) {
     where.push("owning_agent = ?");
     args.push(params.agent);
@@ -465,10 +470,18 @@ function ownerOff(id: number): PlaybookError {
  * first result predates the owner's off. The enable request does not (item
  * 23g): it is always held, and the owner's approval is what turns an
  * owner-off playbook back on (`enable.ts`, `draftOf` and `enableApproved`).
+ * An archived playbook (hk-1) throws `PlaybookError("archived")` first, so no
+ * agent path changes, disables or dry-runs it.
  */
 export function refuseIfOwnerTurnedOff(store: Store, id: number): void {
   const row = readRow(store, id);
+  if (row !== undefined && row.archived_at !== null) throw archivedError(id);
   if (row !== undefined && ownerTurnedOff(store, row)) throw ownerOff(id);
+}
+
+/** The refusal for any change that would run or enable an archived playbook (hk-1). */
+export function archivedError(id: number): PlaybookError {
+  return new PlaybookError("archived", `archived: playbook ${id} is archived by the owner; it never runs. The owner restores it first (it comes back off)`);
 }
 
 // ---- Writes ----------------------------------------------------------------
@@ -866,7 +879,11 @@ export function enablePlaybook(store: Store, params: EnablePlaybookParams, now: 
     }
     // A draft, or a playbook that was turned off (item 23g: the owner's own once-approval turns it back on).
     if (row.status !== "draft" && row.status !== "disabled") throw invalid(`playbook ${row.id} is ${row.status}: only a draft or a turned-off playbook is enabled`);
-    store.prepare("UPDATE playbooks SET status = 'enabled', updated_at = ? WHERE id = ? AND version = ? AND status IN ('draft', 'disabled')").run(at, row.id, params.version);
+    // hk-1: an archived playbook never runs, so it is never enabled (the owner restores it first).
+    if (row.archived_at !== null) throw archivedError(row.id);
+    store
+      .prepare("UPDATE playbooks SET status = 'enabled', updated_at = ? WHERE id = ? AND version = ? AND status IN ('draft', 'disabled') AND archived_at IS NULL")
+      .run(at, row.id, params.version);
     const live = params.mode === "live";
     // D50: the owner's Live, in the enable's own write and transaction, at the same version (no new version).
     if (live) store.prepare("UPDATE playbooks SET mode = ?, mode_set_by = ? WHERE id = ? AND version = ? AND status = 'enabled'").run("live", OWNER, row.id, params.version);
@@ -926,6 +943,62 @@ export function disablePlaybook(store: Store, params: DisablePlaybookParams, now
     }
     store.prepare("UPDATE playbooks SET status = 'disabled', updated_at = ? WHERE id = ?").run(at, row.id);
     appendEvent(store, "playbook_disabled", refOf(params.sessionId), { playbook_id: row.id, by: params.by }, at);
+    const after = readRow(store, row.id) as PlaybookRow;
+    return { playbook: after, trigger: linkedTriggerOf(store, after), changed: true };
+  });
+}
+
+export interface ArchivePlaybookParams {
+  readonly id: number;
+}
+
+/**
+ * Archive playbook `id` (hk-1), the owner's only: in one transaction, turn it
+ * off as the owner's off when it is not already (the same write and
+ * `playbook_disabled {by: "owner"}` event `disablePlaybook` makes, so it is
+ * final for agents), set `archived_at`, and append `playbook_archived
+ * {playbook_id, old_status, by: "owner"}`. Makes no version and removes
+ * nothing. Already archived: `changed: false`. Throws `PlaybookError`:
+ * `not_found`; `live_run` when a run of it is `running`, naming them.
+ */
+export function archivePlaybook(store: Store, params: ArchivePlaybookParams, now: Date): PlaybookChange {
+  const at = now.toISOString();
+  return store.transaction((): PlaybookChange => {
+    const row = readRow(store, params.id);
+    if (row === undefined) throw new PlaybookError("not_found", `no playbook ${params.id}`);
+    if (row.archived_at !== null) return { playbook: row, trigger: linkedTriggerOf(store, row), changed: false };
+    const live = store.prepare<[number], number>("SELECT id FROM playbook_runs WHERE playbook = ? AND status = 'running' ORDER BY id").pluck().all(row.id);
+    if (live.length > 0) {
+      const runs = live.slice(0, 5).map((r) => `run ${r}`).join(", ") + (live.length > 5 ? ` and ${live.length - 5} more` : "");
+      throw new PlaybookError("live_run", `playbook ${row.id} has a live run (${runs}): stop it or let it end first`);
+    }
+    // Off as the owner's off, unless it already is (`disablePlaybook`'s rule: an agent's off is overwritten by the owner's).
+    if (!(row.status === "disabled" && lastDisabledBy(store, row.id) === OWNER)) {
+      store.prepare("UPDATE playbooks SET status = 'disabled', updated_at = ? WHERE id = ?").run(at, row.id);
+      appendEvent(store, "playbook_disabled", refOf(null), { playbook_id: row.id, by: OWNER }, at);
+    }
+    store.prepare("UPDATE playbooks SET archived_at = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL").run(at, at, row.id);
+    appendEvent(store, "playbook_archived", refOf(null), { playbook_id: row.id, old_status: row.status, by: OWNER }, at);
+    const after = readRow(store, row.id) as PlaybookRow;
+    return { playbook: after, trigger: linkedTriggerOf(store, after), changed: true };
+  });
+}
+
+/**
+ * Restore archived playbook `id` (hk-1), the owner's only: clear `archived_at`
+ * and append `playbook_restored {playbook_id, archived_at, by: "owner"}`, in
+ * one transaction. It stays `disabled` (the owner's off): only the owner's
+ * enable approval turns it on. Not archived: `changed: false`. Throws
+ * `PlaybookError("not_found")`.
+ */
+export function restorePlaybook(store: Store, params: ArchivePlaybookParams, now: Date): PlaybookChange {
+  const at = now.toISOString();
+  return store.transaction((): PlaybookChange => {
+    const row = readRow(store, params.id);
+    if (row === undefined) throw new PlaybookError("not_found", `no playbook ${params.id}`);
+    if (row.archived_at === null) return { playbook: row, trigger: linkedTriggerOf(store, row), changed: false };
+    store.prepare("UPDATE playbooks SET archived_at = NULL, updated_at = ? WHERE id = ?").run(at, row.id);
+    appendEvent(store, "playbook_restored", refOf(null), { playbook_id: row.id, archived_at: row.archived_at, by: OWNER }, at);
     const after = readRow(store, row.id) as PlaybookRow;
     return { playbook: after, trigger: linkedTriggerOf(store, after), changed: true };
   });

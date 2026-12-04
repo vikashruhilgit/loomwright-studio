@@ -369,7 +369,7 @@ describe("Wright's roster entry reports its limits (AC8)", () => {
   it("GET /agents reports tokens_per_day and sessions_at_once from wright.json; list shows them", async () => {
     writeWright();
     expect(await wrightListed()).toMatchObject({ id: "wright", model: "claude-opus-5", settings_error: null, tokens_per_day: 100000, sessions_at_once: 2 });
-    expect((await studio("agents", "list")).stdout.split("\n")[0]).toBe('wright "Wright" whale accent: active; model claude-opus-5; tokens today 0/100000; sessions 0/2; created by -');
+    expect((await studio("agents", "list")).stdout.split("\n")[0]).toBe('wright "Wright" whale accent: active; unused, never used; model claude-opus-5; tokens today 0/100000; sessions 0/2; created by -');
   });
 
   it("a model_unset file's limits count; unset is null; an absent file is null and is not created", async () => {

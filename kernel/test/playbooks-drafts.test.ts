@@ -153,7 +153,7 @@ async function tickPlaybooks(): Promise<void> {
 describe("kernel_playbook_create (AC1, AC2, AC5)", () => {
   it("stores a draft at version 1, every given policy value proposed by Wright, one version snapshot, playbook_created, and a mirror marking each value (proposed) (AC1)", async () => {
     expect(PLAYBOOK_TOOL_NAMES).toEqual(["kernel_playbook_create", "kernel_playbook_update", "kernel_playbook_list", "kernel_playbook_disable"]);
-    expect(PLAYBOOK_AUDIT_KINDS).toEqual(["playbook_created", "playbook_updated", "playbook_disabled", "playbook_dry_run", "playbook_enabled"]);
+    expect(PLAYBOOK_AUDIT_KINDS).toEqual(["playbook_created", "playbook_updated", "playbook_disabled", "playbook_dry_run", "playbook_enabled", "playbook_archived", "playbook_restored"]);
     const created = value<Created>(await create());
     expect(created).toEqual({
       id: 1,
@@ -867,10 +867,10 @@ describe("the owner: studio playbooks list | show | set | off and the /playbooks
     paths = [];
     const list = studio();
     expect(await list.run("playbooks", "list")).toBe(0);
-    expect(list.stdout()).toBe(`#${a.id} daily-repo-summary "Daily repo summary": draft, version 1, agent wright; trigger #${a.trigger_id}, next fire 2026-10-15 09:00 +05:30\n`);
+    expect(list.stdout()).toBe(`#${a.id} daily-repo-summary "Daily repo summary": draft, version 1, agent wright; unused, never used; trigger #${a.trigger_id}, next fire 2026-10-15 09:00 +05:30\n`);
     const all = studio();
     expect(await all.run("playbooks", "list", "--all")).toBe(0);
-    expect(all.stdout()).toContain(`#${b.id} weekly-digest "Weekly ? digest": disabled, version 1, agent wright; trigger #${b.trigger_id}, next fire 2026-10-14 17:00 +05:30\n`);
+    expect(all.stdout()).toContain(`#${b.id} weekly-digest "Weekly ? digest": disabled, version 1, agent wright; unused, never used; trigger #${b.trigger_id}, next fire 2026-10-14 17:00 +05:30\n`);
     expect(all.stdout()).not.toContain("\u202e");
     const json = studio();
     expect(await json.run("playbooks", "list", "--json", "--all")).toBe(0);
@@ -885,6 +885,7 @@ describe("the owner: studio playbooks list | show | set | off and the /playbooks
     expect(show.stdout()).toBe(
       [
         `#${a.id} daily-repo-summary "Daily repo summary": draft, version 2, agent wright`,
+        "  usage: unused, never used",
         `  intent: "${DAILY.intent}"`,
         `  trigger #${a.trigger_id}: cron "0 9 * * 1-5" in Asia/Kolkata; on; next fire 2026-10-15 09:00 +05:30`,
         "  dedupe key: playbook.id,trigger.scheduled_at (proposed)",
@@ -908,6 +909,7 @@ describe("the owner: studio playbooks list | show | set | off and the /playbooks
         { version: 2, created_at: "2026-10-14T10:05:00.000Z" },
       ],
       trigger: expect.objectContaining({ id: a.trigger_id, playbook: "daily-repo-summary" }),
+      usage: { state: "unused", last_used_at: null },
     });
     const showJson = studio();
     expect(await showJson.run("playbooks", "show", String(a.id), "--json")).toBe(0);

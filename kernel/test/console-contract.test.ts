@@ -132,6 +132,8 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "POST", path: "/playbooks/:id/set", origin: "playbooks" },
   { method: "POST", path: "/playbooks/:id/off", origin: "playbooks" },
   { method: "POST", path: "/playbooks/:id/run", origin: "playbooks" },
+  { method: "POST", path: "/playbooks/:id/archive", origin: "hk-1" },
+  { method: "POST", path: "/playbooks/:id/restore", origin: "hk-1" },
   { method: "GET", path: "/agents", origin: "agents" },
   { method: "GET", path: "/agents/:id", origin: "agents" },
   { method: "POST", path: "/agents", origin: "agents" },
@@ -139,6 +141,8 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "POST", path: "/agents/:id/set", origin: "agents" },
   { method: "POST", path: "/agents/:id/off", origin: "agents" },
   { method: "POST", path: "/agents/:id/on", origin: "agents" },
+  { method: "POST", path: "/agents/:id/archive", origin: "hk-1" },
+  { method: "POST", path: "/agents/:id/restore", origin: "hk-1" },
   { method: "GET", path: "/events", origin: "item-02" },
   { method: "GET", path: "/events/stream", origin: "item-02" },
   { method: "GET", path: "/sessions", origin: "item-03" },
@@ -232,8 +236,9 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     const served = new Set([...PHASE1_ROUTES.map(key), ...merged.routes.map(key)]);
     const existing = routes.filter(isExisting);
-    // 50 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes, D52's skill file delete, lc-1's seven Loomwright cockpit routes and lc-2's four.
-    expect(existing).toHaveLength(50);
+    // 54 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes, D52's skill file delete, lc-1's seven Loomwright cockpit routes, lc-2's four and hk-1's four archive and restore routes.
+    expect(existing).toHaveLength(54);
+    expect(existing.filter((r) => r.origin === "hk-1").map(key)).toEqual(["POST /playbooks/:id/archive", "POST /playbooks/:id/restore", "POST /agents/:id/archive", "POST /agents/:id/restore"]);
     expect(existing.filter((r) => r.origin === "d51").map(key)).toEqual(["GET /away", "PUT /away", "POST /away/off", "POST /away/keep"]);
     expect(existing.filter((r) => r.origin === "d52").map(key)).toEqual(["DELETE /memory/file"]);
     const unserved = existing.filter((r) => !served.has(key(r))).map(key);

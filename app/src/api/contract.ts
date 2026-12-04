@@ -61,7 +61,8 @@ export type RouteOrigin =
   | "d51"
   | "d52"
   | "lc-1"
-  | "lc-2";
+  | "lc-2"
+  | "hk-1";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -114,6 +115,10 @@ export interface ContractRoute {
  * guarded action run. With no engine registered (the
  * `studio` CLI) each answers `503 {error: "cockpit_unavailable", message}`
  * (`LoomwrightCockpitUnavailableError`). Owner routes too.
+ *
+ * The archive's four routes are `hk-1`: archive and restore a playbook (the
+ * playbooks feature serves them) and a crew member (the agents feature). No
+ * agent tool calls them. Owner routes too.
  */
 export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/status", origin: "phase-1" },
@@ -138,6 +143,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/playbooks/:id/set", origin: "playbooks" },
   { method: "POST", path: "/playbooks/:id/off", origin: "playbooks" },
   { method: "POST", path: "/playbooks/:id/run", origin: "playbooks" },
+  { method: "POST", path: "/playbooks/:id/archive", origin: "hk-1" },
+  { method: "POST", path: "/playbooks/:id/restore", origin: "hk-1" },
   { method: "GET", path: "/agents", origin: "agents" },
   { method: "GET", path: "/agents/:id", origin: "agents" },
   { method: "POST", path: "/agents", origin: "agents" },
@@ -145,6 +152,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/agents/:id/set", origin: "agents" },
   { method: "POST", path: "/agents/:id/off", origin: "agents" },
   { method: "POST", path: "/agents/:id/on", origin: "agents" },
+  { method: "POST", path: "/agents/:id/archive", origin: "hk-1" },
+  { method: "POST", path: "/agents/:id/restore", origin: "hk-1" },
   { method: "GET", path: "/events", origin: "item-02" },
   { method: "GET", path: "/events/stream", origin: "item-02" },
   { method: "GET", path: "/sessions", origin: "item-03" },
@@ -630,26 +639,52 @@ export interface Playbook {
   /** `none`, `studio_approval` or `reviews:<N>` (the kernel's `MERGE_REQUIREMENT_KINDS`; migration 21); null until set, the kernel ships no default. */
   readonly merge_requirement: string | null;
   readonly merge_requirement_set_by: string | null;
+  /** hk-1 (migration 29): when the owner archived it; null when it is not archived. Optional: a kernel before hk-1 sends none. */
+  readonly archived_at?: IsoTime | null;
+}
+
+// ---- Usage state (hk-1) --------------------------------------------------------------
+
+/** The kernel's `USAGE_STATES` (`kernel/src/console/usage-state.ts`). */
+export type UsageState = "in_use" | "idle" | "unused" | "stale" | "off" | "archived";
+
+/** One crew member's or playbook's usage: its state and its last use (null: never used). */
+export interface Usage {
+  readonly state: UsageState;
+  readonly last_used_at: IsoTime | null;
+}
+
+/** The window "recent" is read against: the owner's (`set_by: "owner"`), or the kernel's labelled proposal until the owner sets one. */
+export interface UsageWindow {
+  readonly days: number;
+  readonly set_by: "owner" | "default";
+  readonly file_error?: string;
 }
 
 export interface PlaybookListing extends Playbook {
   readonly trigger_id: number | null;
   readonly next_fire_at: IsoTime | null;
+  /** hk-1. Optional: a kernel before hk-1 sends none (shown as nothing, never as a state). */
+  readonly usage?: Usage;
 }
 
 export interface PlaybooksQuery {
   readonly all?: "1";
+  /** hk-1: include archived playbooks (left out otherwise, `all` or not). */
+  readonly archived?: "1";
 }
 
 export interface PlaybooksResponse {
   readonly playbooks: readonly PlaybookListing[];
+  readonly usage_window?: UsageWindow;
 }
 
-/** `GET /playbooks/:ref` (an id or a slug). */
+/** `GET /playbooks/:ref` (an id or a slug). Answers for an archived playbook too. */
 export interface PlaybookDetailResponse {
   readonly playbook: Playbook;
   readonly versions: readonly { readonly version: number; readonly created_at: IsoTime }[];
   readonly trigger: Trigger | null;
+  readonly usage?: Usage;
 }
 
 /** `POST /playbooks/:id/set`: both strings, the value as typed on the CLI (`none` clears). */
@@ -695,10 +730,16 @@ export interface RosterEntry {
    * grant still types; a missing value reads as unknown, never as no grant.
    */
   readonly connectors?: readonly ConnectorKind[] | null;
+  /** hk-1: when the owner archived it; null when not (always for Wright). Optional: a kernel before hk-1 sends none. */
+  readonly archived_at?: IsoTime | null;
+  /** hk-1: its usage state against the owner's window. Optional, as above. */
+  readonly usage?: Usage;
 }
 
+/** `GET /agents[?archived=1]`: archived members only with `archived=1` (hk-1). */
 export interface AgentsResponse {
   readonly agents: readonly RosterEntry[];
+  readonly usage_window?: UsageWindow;
 }
 
 /** An `agents` row. `display_name` and `charter_json` are untrusted. */

@@ -1,7 +1,9 @@
 // Team's view (phase 5 item 14): the roster as agent cards (Wright first, the whale),
 // a 320px inspector (`--inspector-width`) that shows and edits one agent
 // through the owner's routes, the New crew member charter form, and ⌘K
-// commands for every Team action.
+// commands for every Team action. hk-1 adds the usage state on each card,
+// Archive and Restore in the inspector, and a "Show archived" toggle that
+// reads `GET /agents?archived=1` (the `archivedAgents` resource) instead.
 //
 // Data comes only from the live store (`useResource`: REST plus the one event
 // feed), per crew member `GET /agents/:id` (not a store resource: fetched
@@ -19,7 +21,7 @@
 // depth; and `AgentCard` needs a numeric limit and has no sessions or status
 // slot, so the card is composed here from `CardGrid` and the `card-*` classes.
 import { type KeyboardEvent, type Ref, useCallback, useEffect, useId, useRef, useState } from "react";
-import type { RosterEntry, StudioBridge, WrightSetField } from "../../api/contract";
+import type { RosterEntry, StudioBridge, UsageWindow, WrightSetField } from "../../api/contract";
 import { commandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
 import { Avatar } from "../../components/Avatar/Avatar";
@@ -29,6 +31,7 @@ import { BUDGET_ATTENTION_PERCENT, CardGrid, budgetPercent, formatTokens } from 
 import { Dialog } from "../../components/Dialog/Dialog";
 import { TextField } from "../../components/Input/Input";
 import { StatusDot } from "../../components/StatusDot/StatusDot";
+import { UsageBadge, isUsage, windowText } from "../../components/UsageBadge";
 import type { StatusState } from "../../components/StatusDot/StatusDot";
 import { useLiveStore, useResource } from "../../store/react";
 import type { ResourceError } from "../../store/store";
@@ -204,6 +207,8 @@ interface TeamCardProps {
   readonly selected: boolean;
   readonly onOpen: () => void;
   readonly cardRef: Ref<HTMLDivElement>;
+  /** hk-1: the window the usage state reads against, for its tooltip. */
+  readonly usageWindow?: UsageWindow | undefined;
 }
 
 /**
@@ -212,7 +217,7 @@ interface TeamCardProps {
  * meter is the only divider), sessions against sessions at once, and status.
  * The whole card is the one action: Enter, Space or a click opens it.
  */
-function TeamCard({ agent, role, task, idShown, selected, onOpen, cardRef }: TeamCardProps) {
+function TeamCard({ agent, role, task, idShown, selected, onOpen, cardRef, usageWindow }: TeamCardProps) {
   const id = useId();
   const limited = agent.tokens_per_day !== null;
   const percent = limited ? budgetPercent(agent.tokens_today, agent.tokens_per_day ?? 0) : 0;
@@ -236,7 +241,7 @@ function TeamCard({ agent, role, task, idShown, selected, onOpen, cardRef }: Tea
       tabIndex={0}
       aria-current={selected ? "true" : undefined}
       aria-labelledby={`${id}-name`}
-      aria-describedby={`${idShown ? `${id}-agent-id ` : ""}${id}-role ${id}-task ${id}-budget ${id}-sessions ${id}-status`}
+      aria-describedby={`${idShown ? `${id}-agent-id ` : ""}${id}-role ${id}-task ${id}-budget ${id}-sessions ${id}-status${isUsage(agent.usage) ? ` ${id}-usage` : ""}`}
       title={role}
       onClick={onOpen}
       onKeyDown={onKeyDown}
@@ -292,6 +297,11 @@ function TeamCard({ agent, role, task, idShown, selected, onOpen, cardRef }: Tea
             {agent.status}
           </span>
         </div>
+        {isUsage(agent.usage) ? (
+          <div className="card-meta" id={`${id}-usage`}>
+            <UsageBadge usage={agent.usage} window={usageWindow} testId="team-card-usage" />
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -357,11 +367,14 @@ export interface TeamViewProps {
 type Notice = { readonly kind: "ok" | "error"; readonly text: string } | undefined;
 
 export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
-  const agents = useResource("agents", api);
+  // hk-1: archived members are left out by the kernel unless asked for; the toggle reads the other resource.
+  const [showArchived, setShowArchived] = useState(false);
+  const agents = useResource(showArchived ? "archivedAgents" : "agents", api);
   const approvals = useResource("approvals", api);
   const messages = useResource("messages", api);
   const sessions = useResource("sessions", api);
   const roster = orderRoster(agents?.data?.agents ?? []);
+  const usageWindow = agents?.data?.usage_window;
   const shared = sharedNames(roster);
   const crew = crewIds(roster);
   const details = useAgentDetails(api, crew, useRosterEventId(api));
@@ -555,6 +568,7 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
                   if (el === null) cards.current.delete(agent.id);
                   else cards.current.set(agent.id, el);
                 }}
+                usageWindow={usageWindow}
               />
             );
           })}
@@ -573,6 +587,9 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
       <div className="team-main">
         <div className="team-toolbar">
           <span className="team-count">{loading || failed !== undefined ? "" : `${roster.length} ${roster.length === 1 ? "agent" : "agents"}`}</span>
+          <label className="team-archived-toggle" title={windowText(usageWindow)}>
+            <input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} data-testid="team-show-archived" /> Show archived
+          </label>
           <Button ref={newButton} size="row" variant="secondary" onClick={newCrewMember} disabled={creating}>
             New crew member
           </Button>
@@ -597,6 +614,7 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
           onRename={() => setRenamingId(selected.id)}
           onClose={closeInspector}
           focusSet={focusSet > 0}
+          onArchived={(text) => setNotice({ kind: "ok", text })}
         />
       ) : null}
       {renaming === undefined ? null : <RenameDialog key={renaming.id} api={api} agent={renaming} onClose={() => setRenamingId(undefined)} />}

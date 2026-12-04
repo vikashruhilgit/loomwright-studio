@@ -35,9 +35,13 @@ export interface FixedResourceBodies {
   readonly approvals: ApprovalsResponse;
   readonly grants: GrantsResponse;
   readonly agents: AgentsResponse;
+  /** hk-1: the roster with archived members too (`GET /agents?archived=1`), read only while Team shows them. */
+  readonly archivedAgents: AgentsResponse;
   readonly messages: MessagesResponse;
   readonly sessions: SessionsResponse;
   readonly playbooks: PlaybooksResponse;
+  /** hk-1: every playbook, archived ones too (`GET /playbooks?all=1&archived=1`), read only while Playbooks shows them. */
+  readonly archivedPlaybooks: PlaybooksResponse;
   readonly triggers: TriggersResponse;
   readonly notifications: NotificationsResponse;
 }
@@ -58,9 +62,11 @@ export const FIXED_RESOURCES: { readonly [N in FixedResourceName]: ResourceReque
   approvals: { method: "GET", path: "/approvals" },
   grants: { method: "GET", path: "/approvals/grants" },
   agents: { method: "GET", path: "/agents" },
+  archivedAgents: { method: "GET", path: "/agents", query: { archived: "1" } },
   messages: { method: "GET", path: "/messages", query: { all: "1" } },
   sessions: { method: "GET", path: "/sessions" },
   playbooks: { method: "GET", path: "/playbooks", query: { all: "1" } },
+  archivedPlaybooks: { method: "GET", path: "/playbooks", query: { all: "1", archived: "1" } },
   triggers: { method: "GET", path: "/triggers", query: { all: "1" } },
   notifications: { method: "GET", path: "/notifications" },
 });
@@ -95,8 +101,8 @@ export function resourceRequest(name: ResourceName): ResourceRequest {
 export const KIND_ROUTES: readonly { readonly prefix: string; readonly resources: readonly FixedResourceName[] }[] = Object.freeze([
   { prefix: "approval_", resources: ["approvals", "grants"] },
   { prefix: "agent_message_", resources: ["messages"] },
-  { prefix: "agent_", resources: ["agents"] },
-  { prefix: "playbook_", resources: ["playbooks", "triggers"] },
+  { prefix: "agent_", resources: ["agents", "archivedAgents"] },
+  { prefix: "playbook_", resources: ["playbooks", "archivedPlaybooks", "triggers"] },
   { prefix: "trigger_", resources: ["triggers"] },
   // `wakeup_scheduled` also changes `GET /status`'s `wakeups`.
   { prefix: "wakeup_", resources: ["triggers", "status"] },

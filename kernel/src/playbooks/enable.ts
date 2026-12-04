@@ -125,7 +125,7 @@ function invalid(message: string): PlaybookError {
  * one-line detail.
  */
 export class EnableRefused extends Error {
-  readonly reason: "not_found" | "crew_cannot_draft" | "not_owner" | "turned_off_by_owner" | "not_draft" | "version_changed" | "no_dry_run" | "playbook_looser_than_repo" | "no_target_repo" | "target_repo_not_reachable" | "charter_gap";
+  readonly reason: "not_found" | "crew_cannot_draft" | "not_owner" | "turned_off_by_owner" | "not_draft" | "version_changed" | "no_dry_run" | "playbook_looser_than_repo" | "no_target_repo" | "target_repo_not_reachable" | "charter_gap" | "archived";
 
   constructor(reason: EnableRefused["reason"], message: string) {
     super(message);
@@ -144,6 +144,7 @@ function playbookErrorOf(err: EnableRefused): PlaybookError {
   if (err.reason === "no_target_repo") return invalid(`no_target_repo: ${err.message}`);
   if (err.reason === "target_repo_not_reachable") return invalid(`target_repo_not_reachable: ${err.message}`);
   if (err.reason === "charter_gap") return invalid(`charter_gap: ${err.message}`);
+  if (err.reason === "archived") return new PlaybookError("archived", `archived: ${err.message}`);
   return invalid(err.message);
 }
 
@@ -181,6 +182,8 @@ function draftOf(store: Store, id: number, agent: string | null): PlaybookRow {
   if (row.status !== "draft" && row.status !== "disabled") {
     throw new EnableRefused("not_draft", `playbook ${row.id} is ${row.status}: only a draft or a turned-off playbook is enabled`);
   }
+  // hk-1: an archived playbook never runs, so no enable request is held for it and no approval enables it.
+  if (row.archived_at !== null) throw new EnableRefused("archived", `playbook ${row.id} is archived; it never runs. The owner restores it first (it comes back off)`);
   return row;
 }
 

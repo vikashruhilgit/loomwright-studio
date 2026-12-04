@@ -9,8 +9,20 @@
 //           POST /agents/:id/rename    body {display_name}
 //           POST /agents/:id/set       body {field, value}: one scalar setting, or the connectors grant, in the file
 //           POST /agents/:id/off       status off (never deletes a file)
-//           POST /agents/:id/on        status active
-//   verbs   studio agents list | show | create | rename | set | off | on   (each calls only its route)
+//           POST /agents/:id/on        status active (refused `archived` while archived)
+//           POST /agents/:id/archive   hk-1: off and out of the lists; refused for Wright, a member an
+//                                      enabled playbook belongs to, or one with a live session
+//           POST /agents/:id/restore   hk-1: back in the lists, still off
+//   verbs   studio agents list [--archived] | show | create | rename | set | off | on | archive | restore
+//           (each calls only its route)
+//
+// Archive (hk-1) is a flag, never a delete: `archived_at` is set and the
+// status is turned off, and no row or file is removed, so the member's
+// sessions, approvals, settings and memory stay readable (`GET /agents/:id`
+// still answers). Every run path already refuses an `off` member; `on`
+// refuses an archived one, so an archived member never runs. `GET /agents`
+// leaves archived members out unless `?archived=1`. Each entry carries its
+// usage state (`../console/usage-state.ts`).
 //
 // The connectors grant (phase 6 item 08) is the one list field `set` takes:
 // `connectors github` writes `connectors: ["github"]`, `connectors github:write`
@@ -50,6 +62,8 @@ import { isToolJob, jobGroups } from "../features/catalogue.js";
 import type { ToolJob } from "../features/catalogue.js";
 import type { CliApiClient, CliSubcommandOutput, ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import type { ConnectorKind } from "../integrations/types.js";
+import { agentLastUsedAt, readUsageWindow, usageOf, usageText } from "../console/usage-state.js";
+import type { Usage, UsageWindow } from "../console/usage-state.js";
 import { NO_REF, appendEvent, errorMessage } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { admissionRefusalPatterns } from "../sessions/types.js";
@@ -137,6 +151,10 @@ export interface RosterEntry {
   readonly sessions_at_once: number | null;
   /** The connectors the owner granted: the file's (`[]` when none), or null when the settings file does not read ok (Wright: or is absent). */
   readonly connectors: readonly ConnectorKind[] | null;
+  /** When the owner archived it (hk-1); null when it is not (always for Wright). */
+  readonly archived_at: string | null;
+  /** Its usage state and last use, against the owner's window (hk-1). */
+  readonly usage: Usage;
 }
 
 /** True when anything is at `path`. */
@@ -160,7 +178,7 @@ function sessionsRunning(store: Store, agent: string): number {
  * delegate part apply: the file's, also when it has no model yet (the reader
  * returns them with `model_unset`); null when unset or the file is absent.
  */
-function wrightEntry(store: Store, now: Date): RosterEntry {
+function wrightEntry(store: Store, now: Date, window: UsageWindow = readUsageWindow(store.dataDir)): RosterEntry {
   const dataDir = store.dataDir;
   const read = exists(agentSettingsPath(dataDir, WRIGHT_ID)) ? readAgentSettings(dataDir, WRIGHT_ID) : undefined;
   const wrightLimits = read === undefined ? undefined : read.ok ? read.settings.limits : read.error === "model_unset" ? read.limits : undefined;
@@ -178,11 +196,13 @@ function wrightEntry(store: Store, now: Date): RosterEntry {
     sessions_running: sessionsRunning(store, WRIGHT_ID),
     sessions_at_once: wrightLimits?.sessions_at_once ?? null,
     connectors: read?.ok === true ? (read.settings.connectors ?? []) : null,
+    archived_at: null,
+    usage: usageOf({ on: true, archived: false, lastUsedAt: agentLastUsedAt(store, WRIGHT_ID) }, window, now),
   };
 }
 
 /** A member's entry: its row, then what its settings file says (the file wins over `charter_json`). */
-function memberEntry(store: Store, row: AgentRow, now: Date, homeDir: string): RosterEntry {
+function memberEntry(store: Store, row: AgentRow, now: Date, homeDir: string, window: UsageWindow = readUsageWindow(store.dataDir)): RosterEntry {
   const read = readAgentSettings(store.dataDir, row.id, { homeDir });
   return {
     id: row.id,
@@ -198,13 +218,19 @@ function memberEntry(store: Store, row: AgentRow, now: Date, homeDir: string): R
     sessions_running: sessionsRunning(store, row.id),
     sessions_at_once: read.ok ? (read.settings.limits?.sessions_at_once ?? null) : null,
     connectors: read.ok ? (read.settings.connectors ?? []) : null,
+    archived_at: row.archived_at,
+    usage: usageOf({ on: row.status === "active", archived: row.archived_at !== null, lastUsedAt: agentLastUsedAt(store, row.id) }, window, now),
   };
 }
 
-/** Wright, then every registered member (active and off) in id order. */
-export function rosterOf(store: Store, now: Date, homeDir: string = homedir()): RosterEntry[] {
-  const members = listAgents(store).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return [wrightEntry(store, now), ...members.map((row) => memberEntry(store, row, now, homeDir))];
+/**
+ * Wright, then every registered member (active and off) in id order. Archived
+ * members (hk-1) are left out unless `options.archived` is true.
+ */
+export function rosterOf(store: Store, now: Date, homeDir: string = homedir(), options: { readonly archived?: boolean } = {}): RosterEntry[] {
+  const window = readUsageWindow(store.dataDir);
+  const members = listAgents(store, { archived: options.archived === true ? "include" : "exclude" }).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return [wrightEntry(store, now, window), ...members.map((row) => memberEntry(store, row, now, homeDir, window))];
 }
 
 // ---- The owner's routes ---------------------------------------------------------
@@ -361,6 +387,8 @@ function statusRoute(status: AgentStatus): (req: ContributedRouteRequest) => Pro
     const row = memberOf(req, "it is always on; its settings are");
     if (!isRow(row)) return row;
     if (req.body !== undefined && !isBodyObject(req.body)) return refusal(400, "invalid_body", "the body must be empty or a JSON object");
+    // hk-1: an archived member never runs; it is restored (still off) before it is turned on.
+    if (status === "active" && row.archived_at !== null) return refusal(409, "archived", `${row.id} is archived: restore it first (studio agents restore ${row.id}); it comes back off`);
     if (row.status === status) return { status: 200, body: { agent: row, changed: false } };
     const at = req.now().toISOString();
     req.store.transaction(() => {
@@ -369,6 +397,71 @@ function statusRoute(status: AgentStatus): (req: ContributedRouteRequest) => Pro
     });
     return { status: 200, body: { agent: getAgent(req.store, row.id), changed: true } };
   };
+}
+
+/** The live sessions of agent `id` (`starting` or `running`), newest first. */
+function liveSessionsOf(store: Store, id: string): number[] {
+  return store.prepare<[string], number>("SELECT id FROM sessions WHERE agent = ? AND status IN ('starting', 'running') ORDER BY id DESC").pluck().all(id);
+}
+
+/** The enabled playbooks that belong to agent `id`, by id. */
+function enabledPlaybooksOf(store: Store, id: string): { id: number; slug: string }[] {
+  return store.prepare<[string], { id: number; slug: string }>("SELECT id, slug FROM playbooks WHERE owning_agent = ? AND status = 'enabled' ORDER BY id").all(id);
+}
+
+/** A list in words: at most five, then how many more. */
+function listed(items: readonly string[]): string {
+  const head = items.slice(0, 5).join(", ");
+  return items.length > 5 ? `${head} and ${items.length - 5} more` : head;
+}
+
+/**
+ * `POST /agents/:id/archive` (hk-1): turn the member off and set `archived_at`,
+ * in one transaction with one `agent_archived` event. Refused, writing
+ * nothing: Wright (`reserved`), an enabled playbook belongs to it
+ * (`in_use_by_playbook`, naming them), it has a live session (`live_session`,
+ * naming them). Already archived: `changed: false`. Never removes a row or a
+ * file. The checks run inside the transaction, so nothing is enabled or
+ * started between the check and the write.
+ */
+async function archive(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+  const row = memberOf(req, "it is the lead and is never archived; its settings are");
+  if (!isRow(row)) return row;
+  if (req.body !== undefined && !isBodyObject(req.body)) return refusal(400, "invalid_body", "the body must be empty or a JSON object");
+  const at = req.now().toISOString();
+  return req.store.transaction((): ContributedRouteResponse => {
+    const current = getAgent(req.store, row.id) as AgentRow;
+    if (current.archived_at !== null) return { status: 200, body: { agent: current, changed: false } };
+    const playbooks = enabledPlaybooksOf(req.store, row.id);
+    if (playbooks.length > 0) {
+      const them = playbooks.length === 1 ? "it" : "them";
+      const names = listed(playbooks.map((p) => `#${p.id} ${p.slug}`));
+      return refusal(409, "in_use_by_playbook", `${row.id} is used by enabled playbook${playbooks.length === 1 ? "" : "s"} ${names}: turn ${them} off or archive ${them} first`, {
+        playbooks: playbooks.map((p) => p.id),
+      });
+    }
+    const sessions = liveSessionsOf(req.store, row.id);
+    if (sessions.length > 0) {
+      return refusal(409, "live_session", `${row.id} has a live session (${listed(sessions.map((s) => `session ${s}`))}): stop it or let it end first`, { sessions });
+    }
+    req.store.prepare("UPDATE agents SET status = 'off', archived_at = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL").run(at, at, row.id);
+    appendEvent(req.store, "agent_archived" satisfies AgentAuditKind, NO_REF, { id: row.id, old_status: current.status, by: "owner" }, at);
+    return { status: 200, body: { agent: getAgent(req.store, row.id), changed: true } };
+  });
+}
+
+/** `POST /agents/:id/restore` (hk-1): clear `archived_at`, leaving the member off, with one `agent_restored` event. Not archived: `changed: false`. */
+async function restore(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+  const row = memberOf(req, "it is never archived; its settings are");
+  if (!isRow(row)) return row;
+  if (req.body !== undefined && !isBodyObject(req.body)) return refusal(400, "invalid_body", "the body must be empty or a JSON object");
+  if (row.archived_at === null) return { status: 200, body: { agent: row, changed: false } };
+  const at = req.now().toISOString();
+  req.store.transaction(() => {
+    req.store.prepare("UPDATE agents SET archived_at = NULL, updated_at = ? WHERE id = ?").run(at, row.id);
+    appendEvent(req.store, "agent_restored" satisfies AgentAuditKind, NO_REF, { id: row.id, archived_at: row.archived_at, by: "owner" }, at);
+  });
+  return { status: 200, body: { agent: getAgent(req.store, row.id), changed: true } };
 }
 
 /** A value `set` writes: a scalar, the connectors list, the connectors object form (`{github: "write", jira: [...]}`), or null (clears the key). */
@@ -569,25 +662,36 @@ async function set(req: ContributedRouteRequest): Promise<ContributedRouteRespon
 }
 
 export const rosterRoutes: readonly ContributedRoute[] = Object.freeze([
-  { method: "GET", path: "/agents", handler: async (req) => ({ status: 200, body: { agents: rosterOf(req.store, req.now()) } }) },
+  {
+    method: "GET",
+    path: "/agents",
+    handler: async (req) => ({
+      status: 200,
+      body: { agents: rosterOf(req.store, req.now(), homedir(), { archived: req.query.archived === "1" || req.query.archived === "true" }), usage_window: readUsageWindow(req.store.dataDir) },
+    }),
+  },
   { method: "GET", path: "/agents/:id", handler: show },
   { method: "POST", path: "/agents", handler: create },
   { method: "POST", path: "/agents/:id/rename", handler: rename },
   { method: "POST", path: "/agents/:id/set", handler: set },
   { method: "POST", path: "/agents/:id/off", handler: statusRoute("off") },
   { method: "POST", path: "/agents/:id/on", handler: statusRoute("active") },
+  { method: "POST", path: "/agents/:id/archive", handler: archive },
+  { method: "POST", path: "/agents/:id/restore", handler: restore },
 ]);
 
 // ---- The owner's verbs ----------------------------------------------------------
 
 export const ROSTER_VERB_HELP = Object.freeze({
-  list: "studio agents list [--json]",
+  list: "studio agents list [--archived] [--json]",
   show: "studio agents show <id> [--json]",
   create: "studio agents create --from <file>",
   rename: "studio agents rename <id> <display name>",
   set: "studio agents set <id> <field> <value>",
   off: "studio agents off <id>",
   on: "studio agents on <id>",
+  archive: "studio agents archive <id>",
+  restore: "studio agents restore <id>",
 });
 
 type EntryLike = Partial<Record<keyof RosterEntry, unknown>>;
@@ -602,12 +706,12 @@ function against(count: unknown, max: unknown): string {
   return max === null || max === undefined ? `${field(count ?? 0)} (no limit)` : `${field(count ?? 0)}/${field(max)}`;
 }
 
-/** One roster line: id, display name, avatar, status, model, today's tokens, sessions and who created it. */
+/** One roster line: id, display name, avatar, status, usage, model, today's tokens, sessions and who created it. */
 function rosterLine(e: EntryLike): string {
   const avatar = (isBodyObject(e.avatar) ? e.avatar : {}) as { shape?: unknown; hue?: unknown };
   const model = e.settings_error !== null && e.settings_error !== undefined ? `settings ${field(e.settings_error)}` : e.model === null || e.model === undefined ? "model not set" : `model ${field(e.model)}`;
   return (
-    `${field(e.id)} "${shown(String(e.display_name ?? ""))}" ${field(avatar.shape)} ${field(avatar.hue)}: ${field(e.status)}; ${model}; ` +
+    `${field(e.id)} "${shown(String(e.display_name ?? ""))}" ${field(avatar.shape)} ${field(avatar.hue)}: ${field(e.status)}; ${usageText(e.usage)}; ${model}; ` +
     `tokens today ${against(e.tokens_today, e.tokens_per_day)}; sessions ${against(e.sessions_running, e.sessions_at_once)}; created by ${field(e.created_by)}`
   );
 }
@@ -683,25 +787,33 @@ function report(res: { readonly status: number; readonly body: unknown }, method
   return 1;
 }
 
-/** `list [--json]` and `show <id> [--json]`'s flag. */
+/** `show <id> [--json]`'s flag. */
 function jsonFlag(args: readonly string[]): boolean | undefined {
   if (args.length === 0) return false;
   return args.length === 1 && args[0] === "--json" ? true : undefined;
+}
+
+/** `list [--archived] [--json]`'s flags, each at most once, in any order; undefined for anything else. */
+function listFlags(args: readonly string[]): { json: boolean; archived: boolean } | undefined {
+  const flags = new Set(args);
+  if (flags.size !== args.length || ![...flags].every((f) => f === "--json" || f === "--archived")) return undefined;
+  return { json: flags.has("--json"), archived: flags.has("--archived") };
 }
 
 const listVerb: AgentVerb = {
   name: "list",
   help: ROSTER_VERB_HELP.list,
   async run(args: readonly string[], client: CliApiClient, out: CliSubcommandOutput): Promise<number> {
-    const json = jsonFlag(args);
-    if (json === undefined) return usage(out, ROSTER_VERB_HELP.list);
-    const res = await client.request("GET", "/agents");
+    const flags = listFlags(args);
+    if (flags === undefined) return usage(out, ROSTER_VERB_HELP.list);
+    const path = flags.archived ? "/agents?archived=1" : "/agents";
+    const res = await client.request("GET", path);
     const agents = res.status === 200 && isBodyObject(res.body) ? res.body.agents : undefined;
     if (!Array.isArray(agents)) {
-      out.stderr.write(res.status === 200 ? "studio: kernel API sent an unreadable answer to GET /agents\n" : `studio: kernel API answered ${res.status} to GET /agents\n`);
+      out.stderr.write(res.status === 200 ? `studio: kernel API sent an unreadable answer to GET ${path}\n` : `studio: kernel API answered ${res.status} to GET ${path}\n`);
       return 1;
     }
-    out.stdout.write(json ? `${JSON.stringify(res.body, null, 2)}\n` : formatRoster(agents as EntryLike[]));
+    out.stdout.write(flags.json ? `${JSON.stringify(res.body, null, 2)}\n` : formatRoster(agents as EntryLike[]));
     return 0;
   },
 };
@@ -827,8 +939,26 @@ function statusVerb(name: "off" | "on"): AgentVerb {
   };
 }
 
+/** `archive <id>` / `restore <id>` (hk-1): one POST to its route, the answer as one line. */
+function archiveVerb(name: "archive" | "restore"): AgentVerb {
+  const help = ROSTER_VERB_HELP[name];
+  const done = name === "archive" ? "archived (turned off; its history is kept)" : "restored (still off: studio agents on turns it on)";
+  return {
+    name,
+    help,
+    async run(args, client, out) {
+      const [id] = args;
+      if (!idArg(id) || args.length !== 1) return usage(out, help);
+      const path = `/agents/${encodeURIComponent(id)}/${name}`;
+      const res = await client.request("POST", path);
+      const already = name === "archive" ? "already archived" : "not archived";
+      return report(res, "POST", path, out, (b) => (b.changed === false ? `agent ${shown(id)} was ${already}` : `agent ${shown(id)} ${done}`), `agent ${shown(id)} not ${name === "archive" ? "archived" : "restored"}`);
+    },
+  };
+}
+
 /** The owner's `studio agents` verbs, in help order. */
-export const rosterVerbs: readonly AgentVerb[] = Object.freeze([listVerb, showVerb, createVerb, renameVerb, setVerb, statusVerb("off"), statusVerb("on")]);
+export const rosterVerbs: readonly AgentVerb[] = Object.freeze([listVerb, showVerb, createVerb, renameVerb, setVerb, statusVerb("off"), statusVerb("on"), archiveVerb("archive"), archiveVerb("restore")]);
 
 export const rosterPart: AgentPart = Object.freeze({
   name: "roster",

@@ -4,11 +4,14 @@
 // the others in `PLAYBOOK_PARTS` into the one `playbooks` contribution.
 //
 //   tools   kernel_playbook_create, _update, _list, _disable  (Wright: its own playbooks and its crew's)
-//   routes  GET  /playbooks[?all=1]        {playbooks}: draft and enabled; all=1 adds disabled
-//           GET  /playbooks/:ref           {playbook, versions, trigger}: by id or slug
+//   routes  GET  /playbooks[?all=1][&archived=1]  {playbooks, usage_window}: draft and enabled; all=1 adds
+//                                          disabled, archived=1 adds archived (hk-1); each with its usage
+//           GET  /playbooks/:ref           {playbook, versions, trigger, usage}: by id or slug (archived too)
 //           POST /playbooks/:id/set        body {field, value}: the owner sets one policy value
 //           POST /playbooks/:id/off        the owner turns it off (final for agents)
-//   verbs   studio playbooks list | show | set | off   (each calls only its route)
+//           POST /playbooks/:id/archive    hk-1: the owner's off, then out of the lists; refused `live_run`
+//           POST /playbooks/:id/restore    hk-1: back in the lists, still off
+//   verbs   studio playbooks list | show | set | off | archive | restore   (each calls only its route)
 //   due     once per Store: rewrite every mirror that differs from its row
 //
 // Every change goes through `./store.ts` in one transaction, then the
@@ -62,6 +65,8 @@ import type {
   ContributedToolContext,
   DueWorkFn,
 } from "../features/contribution.js";
+import { playbookLastUsedAt, readUsageWindow, usageOf, usageText } from "../console/usage-state.js";
+import type { Usage, UsageWindow } from "../console/usage-state.js";
 import { createMcpTicketReader } from "../integrations/mcp/trackers.js";
 import { errorMessage } from "../loop/internal.js";
 import { runStep, runStepAsync } from "../loop/steps.js";
@@ -78,6 +83,7 @@ import { mirrorRelativePath, writePlaybookMirror } from "./mirror.js";
 import {
   PLAYBOOK_POLICY_FIELDS,
   PlaybookError,
+  archivePlaybook,
   createPlaybook,
   disablePlaybook,
   getPlaybook,
@@ -86,6 +92,7 @@ import {
   listPlaybooks,
   parseOwnerPolicyValue,
   refuseIfOwnerTurnedOff,
+  restorePlaybook,
   setPlaybookPolicy,
   updatePlaybook,
 } from "./store.js";
@@ -129,7 +136,7 @@ export function syncMirror(store: Store, id: number): string | null {
 export function resyncPlaybookMirrors(store: Store, timeZone: string = hostTimeZone()): number {
   let written = 0;
   const failures: string[] = [];
-  for (const row of listPlaybooks(store, { all: true })) {
+  for (const row of listPlaybooks(store, { all: true, archived: true })) {
     try {
       if (writePlaybookMirror(store.dataDir, row, linkedTriggerOf(store, row), timeZone, mirrorDryRunOf(store, row))) written++;
     } catch (err) {
@@ -146,7 +153,7 @@ const resynced = new WeakSet<Store>();
 /** The part's due work: on the first tick of each new `Store`, resync every mirror. Appends no event. */
 const resyncOnce: DueWorkFn = ({ store }) => {
   if (resynced.has(store)) return;
-  const playbooks = listPlaybooks(store, { all: true });
+  const playbooks = listPlaybooks(store, { all: true, archived: true });
   resynced.add(store);
   if (playbooks.length > 0) resyncPlaybookMirrors(store);
 };
@@ -594,11 +601,26 @@ function isBodyObject(body: unknown): body is Record<string, unknown> {
   return typeof body === "object" && body !== null && !Array.isArray(body);
 }
 
+/** A query flag: `1` or `true`. */
+function flag(value: string | undefined): boolean {
+  return value === "1" || value === "true";
+}
+
+/** A playbook's usage state (hk-1): on is `enabled`; used is a run that started a session or ended done. */
+function playbookUsage(store: Store, row: PlaybookRow, window: UsageWindow, now: Date): Usage {
+  return usageOf({ on: row.status === "enabled", archived: row.archived_at !== null, lastUsedAt: playbookLastUsedAt(store, row.id) }, window, now);
+}
+
 export const playbookRoutes: readonly ContributedRoute[] = Object.freeze([
   {
     method: "GET",
     path: "/playbooks",
-    handler: async (req) => ({ status: 200, body: { playbooks: listPlaybooks(req.store, { all: req.query.all === "1" || req.query.all === "true" }) } }),
+    handler: async (req) => {
+      const window = readUsageWindow(req.store.dataDir);
+      const now = req.now();
+      const playbooks = listPlaybooks(req.store, { all: flag(req.query.all), archived: flag(req.query.archived) }).map((p) => ({ ...p, usage: playbookUsage(req.store, p, window, now) }));
+      return { status: 200, body: { playbooks, usage_window: window } };
+    },
   },
   {
     method: "GET",
@@ -607,7 +629,8 @@ export const playbookRoutes: readonly ContributedRoute[] = Object.freeze([
       const playbook = getPlaybook(req.store, req.params.ref ?? "");
       if (playbook === undefined) return { status: 404, body: { error: "not_found" } };
       const versions = listPlaybookVersions(req.store, playbook.id).map((v) => ({ version: v.version, created_at: v.created_at }));
-      return { status: 200, body: { playbook, versions, trigger: linkedTriggerOf(req.store, playbook) } };
+      const usage = playbookUsage(req.store, playbook, readUsageWindow(req.store.dataDir), req.now());
+      return { status: 200, body: { playbook, versions, trigger: linkedTriggerOf(req.store, playbook), usage } };
     },
   },
   {
@@ -637,15 +660,30 @@ export const playbookRoutes: readonly ContributedRoute[] = Object.freeze([
       return answer(() => disablePlaybook(req.store, { id, by: "owner" }, req.now()), req.store);
     },
   },
+  // hk-1: the owner's archive and restore. No agent tool calls these.
+  ...(["archive", "restore"] as const).map(
+    (verb): ContributedRoute => ({
+      method: "POST",
+      path: `/playbooks/:id/${verb}`,
+      handler: async (req) => {
+        const id = idOf(req);
+        if (id === undefined) return { status: 400, body: { error: "invalid_id" } };
+        if (req.body !== undefined && !isBodyObject(req.body)) return { status: 400, body: { error: "invalid_body" } };
+        return answer(() => (verb === "archive" ? archivePlaybook : restorePlaybook)(req.store, { id }, req.now()), req.store);
+      },
+    }),
+  ),
 ]);
 
 // ---- The owner's verbs ----------------------------------------------------------
 
 export const PLAYBOOK_VERB_HELP = Object.freeze({
-  list: "studio playbooks list [--all] [--json]",
+  list: "studio playbooks list [--all] [--archived] [--json]",
   show: "studio playbooks show <id|slug> [--json]",
   set: "studio playbooks set <id> <field> <value>",
   off: "studio playbooks off <id>",
+  archive: "studio playbooks archive <id>",
+  restore: "studio playbooks restore <id>",
 });
 
 export interface PlaybookVerbDeps {
@@ -681,7 +719,7 @@ function flagsOf(args: readonly string[], allowed: readonly string[]): Set<strin
   return flags.size === args.length && [...flags].every((f) => allowed.includes(f)) ? flags : undefined;
 }
 
-type PlaybookLike = Partial<Record<keyof PlaybookRow | "trigger_id" | "next_fire_at", unknown>>;
+type PlaybookLike = Partial<Record<keyof PlaybookRow | "trigger_id" | "next_fire_at" | "usage", unknown>>;
 
 /** One policy value for the owner (already safe to print), then `(proposed)` or `(set by owner)`; `not set` when null. */
 function policyText(shownValue: string | null, setBy: unknown): string {
@@ -727,19 +765,22 @@ export function formatPlaybooks(playbooks: readonly PlaybookLike[], tz: string, 
   const lines = playbooks.map(
     (p) =>
       `#${bare(p.id)} ${bare(p.slug)} ${quoted(p.name)}: ${bare(p.status)}, version ${bare(p.version)}, agent ${bare(p.owning_agent)}; ` +
+      (p.usage === undefined ? "" : `${usageText(p.usage)}; `) +
       (p.trigger_id == null ? "no trigger" : `trigger #${bare(p.trigger_id)}, next fire ${time(p.next_fire_at)}`),
   );
   return `${lines.join("\n")}\n`;
 }
 
 /** One playbook in full: its row, its linked trigger and its versions, times in zone `tz`. */
-export function formatPlaybook(body: { playbook?: PlaybookLike; versions?: unknown; trigger?: unknown }, tz: string): string {
+export function formatPlaybook(body: { playbook?: PlaybookLike; versions?: unknown; trigger?: unknown; usage?: unknown }, tz: string): string {
   const p = body.playbook ?? {};
   const time = timeIn(tz);
   const t = (typeof body.trigger === "object" && body.trigger !== null ? body.trigger : null) as Partial<Record<keyof TriggerView, unknown>> | null;
   const versions = Array.isArray(body.versions) ? (body.versions as { version?: unknown; created_at?: unknown }[]) : [];
   const lines = [
     `#${bare(p.id)} ${bare(p.slug)} ${quoted(p.name)}: ${bare(p.status)}, version ${bare(p.version)}, agent ${bare(p.owning_agent)}`,
+    ...(body.usage === undefined ? [] : [`  usage: ${usageText(body.usage)}`]),
+    ...(typeof p.archived_at === "string" ? [`  archived ${time(p.archived_at)} (studio playbooks restore ${bare(p.id)} brings it back off)`] : []),
     `  intent: ${quoted(p.intent)}`,
     t === null ? "  trigger: none" : `  trigger #${bare(t.id)}: ${specText(t)}; ${t.enabled === true ? "on" : "off"}; next fire ${time(t.next_fire_at)}`,
     `  dedupe key: ${policyText(dedupeText(p.dedupe_key_spec), p.dedupe_key_set_by)}`,
@@ -812,9 +853,10 @@ export function playbookVerbs(deps: PlaybookVerbDeps = {}): readonly PlaybookVer
     name: "list",
     help: PLAYBOOK_VERB_HELP.list,
     async run(args: readonly string[], client: CliApiClient, out: CliSubcommandOutput): Promise<number> {
-      const flags = flagsOf(args, ["--all", "--json"]);
+      const flags = flagsOf(args, ["--all", "--archived", "--json"]);
       if (flags === undefined) return usage(out, `usage: ${PLAYBOOK_VERB_HELP.list}`);
-      const path = flags.has("--all") ? "/playbooks?all=1" : "/playbooks";
+      const query = [...(flags.has("--all") ? ["all=1"] : []), ...(flags.has("--archived") ? ["archived=1"] : [])];
+      const path = query.length === 0 ? "/playbooks" : `/playbooks?${query.join("&")}`;
       const res = await client.request("GET", path);
       if (res.status !== 200) {
         out.stderr.write(`studio: kernel API answered ${res.status} to GET ${path}\n`);
@@ -889,7 +931,28 @@ export function playbookVerbs(deps: PlaybookVerbDeps = {}): readonly PlaybookVer
     },
   };
 
-  return Object.freeze([listVerb, showVerb, setVerb, offVerb]);
+  /** `archive <id>` / `restore <id>` (hk-1): one POST to its route. */
+  const archiveVerb = (name: "archive" | "restore"): PlaybookVerb => ({
+    name,
+    help: PLAYBOOK_VERB_HELP[name],
+    async run(args, client, out) {
+      const id = parseId(args[0]);
+      if (id === undefined || args.length !== 1) return usage(out, `usage: ${PLAYBOOK_VERB_HELP[name]}`);
+      const path = `/playbooks/${id}/${name}`;
+      const res = await client.request("POST", path);
+      return reportChange(res, String(id), "POST", path, out, (_p, changed) =>
+        name === "archive"
+          ? changed
+            ? `playbook ${id} archived (turned off; its versions and runs are kept)`
+            : `playbook ${id} was already archived`
+          : changed
+            ? `playbook ${id} restored (still off: only your enable approval turns it on)`
+            : `playbook ${id} was not archived`,
+      );
+    },
+  });
+
+  return Object.freeze([listVerb, showVerb, setVerb, offVerb, archiveVerb("archive"), archiveVerb("restore")]);
 }
 
 export const draftsPart: PlaybookPart = Object.freeze({

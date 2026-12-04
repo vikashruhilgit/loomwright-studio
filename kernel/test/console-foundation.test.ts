@@ -35,6 +35,7 @@ import { LOOMWRIGHT_COCKPIT_ROUTES, LOOMWRIGHT_DUE_WORK, loomwrightPart, registe
 import { SESSION_OUTPUT_KINDS, outputPart, recordSessionOutput } from "../src/console/output.js";
 import { pausePart } from "../src/console/pause.js";
 import { threadsPart } from "../src/console/threads.js";
+import { usagePart } from "../src/console/usage.js";
 import { workspacesPart } from "../src/console/workspaces.js";
 import { ContributionConflictError, PHASE1_RESERVED, SHIPPED_CONTRIBUTIONS, mergeContributions } from "../src/features/index.js";
 import type { ContributedRoute, ContributedSubcommand, DueWorkFn } from "../src/features/index.js";
@@ -86,11 +87,21 @@ describe("the console contribution", () => {
     expect(consoleContribution.name).toBe("console");
   });
 
-  it("is its name, the events, output, control, pause, threads, workspaces, away and loomwright parts' routes, the output, pause and away parts' subcommands and the away and loomwright parts' due work: no tools or handlers", () => {
+  it("is its name, the events, output, control, pause, threads, workspaces, away, loomwright and usage parts' routes, the output, pause, away and usage parts' subcommands and the away and loomwright parts' due work: no tools or handlers", () => {
     expect(Object.keys(consoleContribution)).toEqual(["name", "routes", "subcommands", "dueWork"]);
     expect(Object.isFrozen(consoleContribution)).toBe(true);
-    expect(consoleContribution.routes).toEqual([...eventsPart.routes, ...outputPart.routes, ...controlPart.routes, ...pausePart.routes, ...threadsPart.routes, ...workspacesPart.routes, ...awayPart.routes, ...loomwrightPart.routes]);
-    expect(consoleContribution.subcommands).toEqual([...(outputPart.subcommands ?? []), ...(pausePart.subcommands ?? []), ...(awayPart.subcommands ?? [])]);
+    expect(consoleContribution.routes).toEqual([
+      ...eventsPart.routes,
+      ...outputPart.routes,
+      ...controlPart.routes,
+      ...pausePart.routes,
+      ...threadsPart.routes,
+      ...workspacesPart.routes,
+      ...awayPart.routes,
+      ...loomwrightPart.routes,
+      ...usagePart.routes,
+    ]);
+    expect(consoleContribution.subcommands).toEqual([...(outputPart.subcommands ?? []), ...(pausePart.subcommands ?? []), ...(awayPart.subcommands ?? []), ...(usagePart.subcommands ?? [])]);
     expect(consoleContribution.dueWork).toEqual([AWAY_DUE_WORK, LOOMWRIGHT_DUE_WORK]);
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     expect(merged.contributors[7]).toBe("console");
@@ -125,16 +136,20 @@ describe("the console contribution", () => {
       "POST /loomwright/workspaces/:id/readiness",
       "POST /loomwright/action-runs/:id/stop",
       "POST /loomwright/action-runs/:id/kill",
+      "GET /usage-window",
+      "PUT /usage-window",
     ]);
-    expect(merged.subcommands.filter((s) => consoleContribution.subcommands?.includes(s)).map((s) => s.name)).toEqual(["sessions", "pause", "unpause", "away"]);
+    expect(merged.subcommands.filter((s) => consoleContribution.subcommands?.includes(s)).map((s) => s.name)).toEqual(["sessions", "pause", "unpause", "away", "usage-window"]);
     expect(merged.dueWork.filter((d) => d.owner === "console")).toEqual([
       { owner: "console", run: AWAY_DUE_WORK },
       { owner: "console", run: LOOMWRIGHT_DUE_WORK },
     ]);
   });
 
-  it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces, away, loomwright; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes, away has its four routes, the away verb and one due work, loomwright has the eleven cockpit routes and one due work", () => {
-    expect(CONSOLE_PARTS).toEqual([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart]);
+  it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces, away, loomwright, usage; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes, away has its four routes, the away verb and one due work, loomwright has the eleven cockpit routes and one due work, usage has its two window routes and its verb (hk-1)", () => {
+    expect(CONSOLE_PARTS).toEqual([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart]);
+    expect(CONSOLE_PARTS[8]).toBe(usagePart);
+    expect(usagePart.routes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /usage-window", "PUT /usage-window"]);
     expect(CONSOLE_PARTS[0]).toBe(eventsPart);
     expect(CONSOLE_PARTS[1]).toBe(outputPart);
     expect(CONSOLE_PARTS[2]).toBe(controlPart);
@@ -143,7 +158,7 @@ describe("the console contribution", () => {
     expect(CONSOLE_PARTS[5]).toBe(workspacesPart);
     expect(CONSOLE_PARTS[6]).toBe(awayPart);
     expect(CONSOLE_PARTS[7]).toBe(loomwrightPart);
-    expect(CONSOLE_PARTS.map((p) => p.name)).toEqual(["events", "output", "control", "pause", "threads", "workspaces", "away", "loomwright"]);
+    expect(CONSOLE_PARTS.map((p) => p.name)).toEqual(["events", "output", "control", "pause", "threads", "workspaces", "away", "loomwright", "usage"]);
     // Item 02's part: the one `GET /events` route, nothing else.
     expect(eventsPart).toEqual({ name: "events", tools: [], routes: [{ method: "GET", path: "/events", handler: expect.any(Function) }], handlers: {} });
     // Item 03's part: its routes and the `sessions` verb, nothing else.
@@ -218,8 +233,18 @@ describe("the console contribution", () => {
     expect(loomwrightPart.routes.map((r) => ({ method: r.method, path: r.path }))).toEqual([...LOOMWRIGHT_COCKPIT_ROUTES]);
     expect(mergeConsoleParts(CONSOLE_PARTS)).toEqual({
       tools: [],
-      routes: [...eventsPart.routes, ...outputPart.routes, ...controlPart.routes, ...pausePart.routes, ...threadsPart.routes, ...workspacesPart.routes, ...awayPart.routes, ...loomwrightPart.routes],
-      subcommands: [...(outputPart.subcommands ?? []), ...(pausePart.subcommands ?? []), ...(awayPart.subcommands ?? [])],
+      routes: [
+        ...eventsPart.routes,
+        ...outputPart.routes,
+        ...controlPart.routes,
+        ...pausePart.routes,
+        ...threadsPart.routes,
+        ...workspacesPart.routes,
+        ...awayPart.routes,
+        ...loomwrightPart.routes,
+        ...usagePart.routes,
+      ],
+      subcommands: [...(outputPart.subcommands ?? []), ...(pausePart.subcommands ?? []), ...(awayPart.subcommands ?? []), ...(usagePart.subcommands ?? [])],
       handlers: {},
       dueWork: [AWAY_DUE_WORK, LOOMWRIGHT_DUE_WORK],
     });
