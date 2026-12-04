@@ -154,6 +154,18 @@ export function isToolJob(value: unknown): value is ToolJob {
 /** The prefix the SDK gives a kernel tool's name (`mcp__kernel__<name>`), as a charter's `allowedTools` lists it. */
 export const KERNEL_TOOL_PREFIX = "mcp__kernel__";
 
+/**
+ * The kernel tools only Wright, the lead, may call (lc-4: the Loomwright cockpit's state and action tools,
+ * `../loomwright/cockpit-tools.ts`, which refuse any other caller `not_lead`). The catalogue still lists them (it
+ * describes every registered tool), but they are never crew-grantable: `catalogueText`, `allowedToolsForJobs` and
+ * `jobLackingTools` leave them out, and `validateCharter` (`../agents/charter-files.ts`) refuses a charter that lists
+ * one. Names without the `mcp__kernel__` prefix. The one list of them.
+ */
+export const WRIGHT_ONLY_TOOLS: ReadonlySet<string> = Object.freeze(new Set(["kernel_loomwright_state", "kernel_loomwright_action"]));
+
+/** Whether `tool` (a catalogue tool) may be granted to a crew member: every tool but `WRIGHT_ONLY_TOOLS`. */
+const crewGrantable = (tool: CatalogueTool): boolean => !WRIGHT_ONLY_TOOLS.has(tool.name);
+
 /** One tool in the catalogue. */
 export interface CatalogueTool {
   /** The tool's name (`kernel_…`, without the `mcp__kernel__` prefix). */
@@ -308,10 +320,10 @@ export function catalogueTool(catalogue: ToolCatalogue, name: string): Catalogue
 // charter readiness check (`../agents/charter-readiness.ts`), so the two never
 // disagree on the same charter.
 
-/** The full names (`mcp__kernel__<name>`) of `job`'s catalogue tools that `allowed` lacks, in catalogue order. */
+/** The full names (`mcp__kernel__<name>`) of `job`'s crew-grantable catalogue tools that `allowed` lacks, in catalogue order. */
 export function jobLackingTools(catalogue: ToolCatalogue, job: ToolJob, allowed: ReadonlySet<string>): string[] {
   return catalogue.tools
-    .filter((t) => t.job === job)
+    .filter((t) => t.job === job && crewGrantable(t))
     .map((t) => `${KERNEL_TOOL_PREFIX}${t.name}`)
     .filter((name) => !allowed.has(name));
 }
@@ -436,7 +448,7 @@ export function catalogueText(catalogue: ToolCatalogue): string {
     "Each job's `needs:` line says what its work needs beyond its tools. Only the owner can grant GitHub write, a connector, live mode and a workspace: name them to the owner as their step, never as a change you draft. A `reaches` line names a Loomwright command the kernel starts itself: never draft a Skill, Agent, Bash or shell grant for it, and never copy one from another member's charter.",
     ...catalogue.jobs.flatMap((j) => [
       `Job ${j.id} "${j.label}":`,
-      ...j.tools.map((t) => `- ${t.name}: ${t.purpose}${connectorNote(t)}`),
+      ...j.tools.filter(crewGrantable).map((t) => `- ${t.name}: ${t.purpose}${connectorNote(t)}`),
       ...needsLines(j, catalogue.commandNeeds),
     ]),
   ].join("\n");
@@ -454,7 +466,7 @@ export function catalogueText(catalogue: ToolCatalogue): string {
 export function allowedToolsForJobs(catalogue: ToolCatalogue, jobs: readonly ToolJob[]): string[] {
   const wanted = new Set<ToolJob>(jobs);
   if (wanted.has("triage_pr_comments")) wanted.add("read_pr");
-  return catalogue.tools.filter((t) => wanted.has(t.job)).map((t) => `${KERNEL_TOOL_PREFIX}${t.name}`);
+  return catalogue.tools.filter((t) => wanted.has(t.job) && crewGrantable(t)).map((t) => `${KERNEL_TOOL_PREFIX}${t.name}`);
 }
 
 /** What the drafting tools' descriptions carry when the catalogue could not be built: no tool list is guessed. */
