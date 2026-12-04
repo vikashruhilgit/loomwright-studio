@@ -6,7 +6,7 @@ Everything here was observed on 2026-12-03 against the active Loomwright 18.3.0 
 
 Verdict:
 
-- **AC1: observed.** One part is `owner-pending`: `setup-providers.sh check` can spend tokens, so it was not run.
+- **AC1: observed.** `setup-providers.sh check`, `owner-pending` on 2026-12-03, was run on 2026-12-04 (see below).
 - **AC14: partly observed.** The probe, the refresh with its overview counts, and the readiness check's `missing` then `ok` were observed. Two steps need the owner and are recorded `owner-pending` with their exact steps: `/loomwright:backlog` in Auto, and the base branch fixed through the cockpit's own setup action. One step, the Ask run of a janitor row, is **unreachable under the 18.3.0 pin** and is not claimed done; the section below says why and what unblocks it.
 
 ## AC1: the host-mode probe
@@ -39,7 +39,8 @@ A probe script (not committed) ran each pinned 18.3.0 report and each setup stat
 | | host | 0 | 0.8 s | same | 0 / 0, same | same | none | |
 | `setup-statusline.sh check` | plain | 0 | 0.0 s | text, 8 lines; reads `~/.claude/settings.json` (outside the checkout) | 0 / 0, same | same | none | true |
 | | host | 0 | 0.0 s | same | 0 / 0, same | same | none | |
-| `setup-providers.sh check` | not run | | | | | | | `owner-pending` |
+| `setup-providers.sh check` | plain | 0 | 3 s | text, 21 lines: one row per provider (claude, codex, copilot, cursor, gemini, grok), each `=> not usable` with its reason | 0 / 0, same | same | none | true |
+| | host | 0 | 3 s | same; only the `date:` line differs | 0 / 0, same | same | none | |
 
 The host-state dir was still empty after every host-mode run. No script wrote to it or to the checkout.
 
@@ -49,7 +50,11 @@ What the probe changed in the kernel:
 - **A good feature-scorecard run prints `"error": null`.** The engine read any top-level `error` key as a failure, so it recorded every good run as `report error: null`. `parseReportOutput` now treats only a non-null `error` as a report error, pinned in `loomwright-reports.test.ts`.
 - **backlog exits 1 on a checkout with no `.supervisor/requirements/`.** This repo gitignores `.supervisor/`, so a fresh clone has none. That is the report's own answer, not a write. The engine records it as `failed` with the stderr line as the reason, and the run in the walk below that has the folder reads backlog `ok`.
 
-`owner-pending`: `setup-providers.sh check` starts each provider's CLI headless to test it, which can spend tokens. Readiness never runs it (`setup:providers` reads `unknown`, "not run"). To close it:
+**Run 2026-12-04** on a fresh clone of `main` at `2bbcfe6` under `~/studio-work`, plain and then with `LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR=<scratch>/lc2-state`. Both exited 0 in 3 s. `git status --porcelain --ignored` was the same before and after, and the host-state dir stayed empty. The two outputs differ only in their `date:` line. No provider was usable on this machine: `claude` and `grok` read `not_logged_in` in the isolated HOME, `cursor` reads `not_logged_in_isolated (ok in your shell)`, and `codex`, `copilot` and `gemini` aren't installed. So no headless smoke and no permission probe ran, and no tokens were spent. **Honest limit:** the smoke and permission-probe paths, the only ones that make a model call, were not exercised. They write only under a `mktemp -d` dir and an isolated HOME, never the checkout, as the script's own header says, so `host_mode_safe: true` holds for the checkout. A machine with a provider logged in would cover those paths as well.
+
+The earlier recipe, kept for that rerun:
+
+`setup-providers.sh check` starts each provider's CLI headless to test it, which can spend tokens. Readiness never runs it (`setup:providers` reads `unknown`, "not run"). To close it:
 
 1. `git clone https://github.com/vikashruhilgit/loomwright-studio.git /tmp/lc2-providers && cd /tmp/lc2-providers`
 2. `git status --porcelain --ignored > /tmp/before.txt`
