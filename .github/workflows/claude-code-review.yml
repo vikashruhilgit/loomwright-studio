@@ -174,6 +174,16 @@ jobs:
                       else (($r.is_error == true) and (($r.num_turns // 0) <= 1) and (($r.total_cost_usd // 0) == 0)) end
                     | tostring' "$EXEC_FILE" 2>/dev/null)" && [ "$startup" = "true" ]; then
                 echo "::warning::attempt 1 ($AUTH_FIRST) died at startup (is_error on turn 1, \$0) — login rejected, out of credit, capped or a transient API error; trying $AUTH_SECOND"; fallback=1
+                # Say WHICH of those it was. The action hides the run's output, so without
+                # this line a dead login looks the same every time (2026-12-04: the API key
+                # died at startup on every review since 2026-11-16 with no reason shown).
+                # Only a startup death prints it: $0 spent, no review done, so the text is
+                # the API's own error (and the model the run asked for), never review content.
+                reason="$(jq -r '([.[] | select(.type? == "result")] | last) as $r
+                      | ([.[] | select(.type? == "system" and .subtype? == "init")] | last | .model? // "unknown") as $m
+                      | "model \($m): \(($r.result? // $r.error? // "no error text in the run log") | tostring | .[0:300])"' \
+                      "$EXEC_FILE" 2>/dev/null | tr '\n' ' ')"
+                echo "::warning::attempt 1 ($AUTH_FIRST) startup error — ${reason:-unreadable run log}"
               else
                 echo "::error::attempt 1 ($AUTH_FIRST) ran and then failed — not retrying with the other login (that would pay for a second full review)"
               fi ;;
