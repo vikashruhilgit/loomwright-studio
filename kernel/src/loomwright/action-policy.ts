@@ -144,7 +144,7 @@ export const COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS: Readonly<Record<string, Readon
 });
 
 /** Readiness names some modules by their checklist id; the module word `setup` takes for each. */
-const SETUP_MODULE_ALIASES: Readonly<Record<string, string>> = Object.freeze({ "providers-routing": "providers", routing: "providers" });
+const SETUP_MODULE_ALIASES: Readonly<Record<string, string>> = Object.freeze({ "providers-routing": "providers" });
 
 /**
  * The scripts a start of command `command` with `args` needs that its policy does not admit: the command-wide needs
