@@ -4,14 +4,19 @@
 // nothing here resumes, archives or merges a run. Every value is untrusted text from a run file, shown as text; a PR
 // opens only through the app's link allowlist (a plain GitHub pull URL).
 //
+// lc-7: a checkout in Loomwright's branch mode keeps its runs on its meta branch; the kernel reads them there too, and
+// each such row says so (a `running` one is never live here). A Backlogs section comes first: every plan doc joined to
+// the backlog report's item states (the board stays the authority), open plans only until the owner shows all.
+//
 // Words: a run is a run, an item is an item. "Job" means only the Launch Pad brief an item's stamp names.
-import { useState } from "react";
-import type { LoomwrightAutomateRun, LoomwrightRunItem } from "../../api/contract";
+import { useEffect, useState } from "react";
+import type { LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightMetaState, LoomwrightRunItem } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
 import { readAutomateRuns, replyProblem, usePolledRead } from "./cockpit-api";
-import { timeText } from "./model";
+import { boardStates, planView, stateWords, timeText } from "./model";
+import type { PlanView } from "./model";
 import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 
@@ -27,9 +32,10 @@ const SOURCE_WORDS: Readonly<Record<string, string>> = { backlog: "From backlog"
 
 type Run = Extract<LoomwrightAutomateRun, { readonly kind: "run" }>;
 
-/** The run's one-line facts: where its Queue came from, lanes, items done, and when it ran. */
-function runFacts(run: Run): string {
+/** The run's one-line facts: where it was read, where its Queue came from, lanes, items done, and when it ran. */
+function runFacts(run: Run, meta: LoomwrightMetaState): string {
   const parts: string[] = [];
+  if (run.origin === "meta") parts.push(`Read from ${meta === null ? "the meta branch" : safe(meta.branch)}`);
   if (run.source !== null) parts.push(`${SOURCE_WORDS[run.source.kind] ?? "From"} ${safe(run.source.value)}`);
   if (run.parallel !== null) parts.push(`${run.parallel} lanes at once`);
   parts.push(`${run.checked} of ${run.items.length} ${run.items.length === 1 ? "item" : "items"} checked off`);
@@ -70,7 +76,13 @@ function ItemRow({ api, item }: { readonly api: TabProps["api"]; readonly item: 
   );
 }
 
-function RunRow({ api, run, open, toggle }: { readonly api: TabProps["api"]; readonly run: LoomwrightAutomateRun; readonly open: boolean; readonly toggle: () => void }) {
+/** A run's badge: its status; a meta copy reading `running` says it is not live here (only this checkout's lock is). */
+function statusBadge(run: Run): { readonly tone: BadgeTone; readonly words: string } {
+  if (run.status === "running" && run.origin === "meta") return { tone: "neutral", words: "Running (not live here)" };
+  return { tone: STATUS_TONE[run.status] ?? "neutral", words: STATUS_WORDS[run.status] ?? safe(run.status) };
+}
+
+function RunRow({ api, run, meta, open, toggle }: { readonly api: TabProps["api"]; readonly run: LoomwrightAutomateRun; readonly meta: LoomwrightMetaState; readonly open: boolean; readonly toggle: () => void }) {
   if (run.kind === "problem") {
     return (
       <li className="loomwright-item" data-testid="loomwright-automate-problem" data-run={run.run_id}>
@@ -83,12 +95,12 @@ function RunRow({ api, run, open, toggle }: { readonly api: TabProps["api"]; rea
   return (
     <li className="loomwright-group loomwright-run" data-testid="loomwright-automate-run" data-run={run.run_id} data-status={run.status}>
       <button type="button" className="loomwright-group-toggle" aria-expanded={open} aria-controls={listId} onClick={toggle}>
-        <Badge tone={STATUS_TONE[run.status] ?? "neutral"}>{STATUS_WORDS[run.status] ?? safe(run.status)}</Badge>
+        <Badge tone={statusBadge(run).tone}>{statusBadge(run).words}</Badge>
         <span className="loomwright-mono"> {safe(run.run_id)}</span>
         {run.title === "" ? null : <span>{` ${safe(run.title)}`}</span>}
       </button>
       <p className="loomwright-quiet" data-testid="loomwright-automate-facts">
-        {runFacts(run)}
+        {runFacts(run, meta)}
       </p>
       {run.status === "paused" && run.pause_reason !== null ? <p className="loomwright-problem">{`Paused: ${safe(run.pause_reason)}`}</p> : null}
       {open ? (
@@ -106,13 +118,107 @@ function RunRow({ api, run, open, toggle }: { readonly api: TabProps["api"]; rea
   );
 }
 
-export function AutomateRunsTab({ api, workspace, args, pollMs }: TabProps) {
+const PLAN_SUMMARY_SEP = " · ";
+
+/** A plan's one-line summary: "Never run · 2 open" or its state counts and run count. */
+function planSummary(plan: LoomwrightBacklogPlan, view: PlanView): string {
+  const counts = view.counts.map(([state, n]) => `${n} ${stateWords(state)}`).join(PLAN_SUMMARY_SEP);
+  if (view.neverRun) return `Never run${PLAN_SUMMARY_SEP}${view.pending} still to do${PLAN_SUMMARY_SEP}${counts}`;
+  const runs = plan.runs.length === 0 ? "no run" : `${plan.runs.length} ${plan.runs.length === 1 ? "run" : "runs"}`;
+  return [view.pending === 0 ? "Nothing left to do" : `${view.pending} still to do`, counts, runs].join(PLAN_SUMMARY_SEP);
+}
+
+function PlanRow({ workspace, plan, view, open, toggle }: { readonly workspace: number; readonly plan: LoomwrightBacklogPlan; readonly view: PlanView; readonly open: boolean; readonly toggle: () => void }) {
+  const listId = `loomwright-plan-${plan.path}`;
+  const name = plan.path.slice(plan.path.lastIndexOf("/") + 1);
+  const folder = plan.path.replace(/^\.supervisor\/requirements\//, "").replace(/\/?[^/]*$/, "");
+  return (
+    <li className="loomwright-group loomwright-run" data-testid="loomwright-plan" data-plan={plan.path} data-pending={view.pending} data-never-run={view.neverRun ? "true" : undefined}>
+      <button type="button" className="loomwright-group-toggle" aria-expanded={open} aria-controls={listId} onClick={toggle}>
+        <Badge tone={view.neverRun ? "attention" : view.pending > 0 ? "accent" : "ok"}>{view.neverRun ? "Never run" : view.pending > 0 ? "Open" : "Settled"}</Badge>
+        <span>{` ${plan.title === "" ? safe(name) : safe(plan.title)}`}</span>
+      </button>
+      <p className="loomwright-quiet" data-testid="loomwright-plan-facts">
+        {`${folder === "" ? "" : `${safe(folder)}${PLAN_SUMMARY_SEP}`}${planSummary(plan, view)}${plan.origin === "meta" ? `${PLAN_SUMMARY_SEP}read from the meta branch` : ""}`}
+      </p>
+      {open ? (
+        <ul className="loomwright-items" id={listId} aria-label={`Items of ${safe(name)}`}>
+          {view.items.map((item, index) => (
+            <li key={`${item.path}-${index}`} className="loomwright-item" data-testid="loomwright-plan-item" data-state={item.state ?? "none"}>
+              <span className="loomwright-quiet">{item.state === null ? "Not on the board" : stateWords(item.state)}</span>
+              <span className="loomwright-mono"> {safe(item.path)}</span>
+            </li>
+          ))}
+          {plan.runs.length === 0 ? null : (
+            <li className="loomwright-item" data-testid="loomwright-plan-runs">
+              <span className="loomwright-quiet">Runs:</span>
+              {plan.runs.map((r) => (
+                <a key={r.run_id} className="loomwright-link loomwright-mono" href={`#/loomwright/${workspace}/automate-runs?run=${encodeURIComponent(r.run_id)}`}>
+                  {` ${safe(r.run_id)}`}
+                </a>
+              ))}
+            </li>
+          )}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
+
+function BacklogsSection({ workspace, plans, board }: { readonly workspace: number; readonly plans: readonly LoomwrightBacklogPlan[]; readonly board: unknown }) {
+  const [all, setAll] = useState(false);
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const states = boardStates(board);
+  const views = plans.map((plan) => ({ plan, view: planView(plan, states) }));
+  const open = views.filter((v) => v.view.pending > 0);
+  const shown = all ? views : open;
+  const toggle = (path: string): void => {
+    const next = new Set(opened);
+    if (next.has(path)) next.delete(path);
+    else next.add(path);
+    setOpened(next);
+  };
+  return (
+    <section className="loomwright-group" aria-label="Backlogs" data-testid="loomwright-backlogs">
+      <h3 className="loomwright-label" data-testid="loomwright-backlogs-state">
+        {plans.length === 0 ? "Backlogs: no plan doc in this workspace." : `Backlogs: ${open.length} of ${plans.length} with work still to do${views.some((v) => v.view.neverRun) ? `${PLAN_SUMMARY_SEP}${views.filter((v) => v.view.neverRun).length} never run` : ""}`}
+      </h3>
+      {states === null && plans.length > 0 ? <Note testId="loomwright-backlogs-no-board">{"The backlog report hasn't been read, so items show each plan's own check marks."}</Note> : null}
+      {shown.length === 0 ? null : (
+        <ul className="loomwright-items" aria-label="Backlog plans">
+          {shown.map(({ plan, view }) => (
+            <PlanRow key={plan.path} workspace={workspace} plan={plan} view={view} open={opened.has(plan.path)} toggle={() => toggle(plan.path)} />
+          ))}
+        </ul>
+      )}
+      {plans.length > open.length ? (
+        <button type="button" className="loomwright-link" data-testid="loomwright-backlogs-all" onClick={() => setAll(!all)}>
+          {all ? "Show only backlogs with work to do" : `Show all ${plans.length} backlogs`}
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
+/** The page's note on the meta branch: which commit it was read at, or why it can't be read. */
+function metaWords(meta: LoomwrightMetaState): string | null {
+  if (meta === null) return null;
+  if ("error" in meta) return `Run history on ${safe(meta.branch)} can't be read (${safe(meta.error)}); only this checkout's own runs show.`;
+  return `Includes runs read from ${safe(meta.branch)} at ${safe(meta.commit.slice(0, 8))} (as last fetched).`;
+}
+
+export function AutomateRunsTab({ api, workspace, data, args, pollMs }: TabProps) {
   const [offset, setOffset] = useState(0);
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set(args.run === undefined ? [] : [args.run]));
+  // A plan's run link changes `?run=` while the tab stays mounted: open that run too.
+  useEffect(() => {
+    if (args.run !== undefined) setOpened((prev) => (prev.has(args.run as string) ? prev : new Set([...prev, args.run as string])));
+  }, [args.run]);
   const { read } = usePolledRead(
     `${workspace}:${offset}`,
     () => readAutomateRuns(api, workspace, offset, AUTOMATE_RUNS_PAGE),
-    (body) => body.runs.some((r) => r.kind === "run" && r.status === "running"),
+    // Only this checkout's own running run changes under us; a meta copy reading `running` never does.
+    (body) => body.runs.some((r) => r.kind === "run" && r.status === "running" && r.origin === "checkout"),
     pollMs,
   );
   const page = read.lastOk;
@@ -133,10 +239,13 @@ export function AutomateRunsTab({ api, workspace, args, pollMs }: TabProps) {
       <p className="loomwright-label" data-testid="loomwright-automate-runs-state">
         {page.total === 0 ? "No /automate run has run in this workspace yet." : `${page.total} ${page.total === 1 ? "run" : "runs"} · showing ${page.offset + 1} to ${last}, newest first`}
       </p>
+      {metaWords(page.meta) === null ? null : <Note testId="loomwright-automate-meta">{metaWords(page.meta) as string}</Note>}
+      <BacklogsSection workspace={workspace} plans={page.plans} board={data.bodies.backlog} />
+      <h3 className="loomwright-label">Runs</h3>
       {latest !== undefined && latest.kind !== "ok" ? <Note testId="loomwright-automate-runs-stale">{`The last read failed (${replyProblem("GET /loomwright/workspaces/:id/automate-runs", latest)}); this is the earlier good one.`}</Note> : null}
       <ul className="loomwright-items" aria-label="Automate runs">
         {page.runs.map((run) => (
-          <RunRow key={run.run_id} api={api} run={run} open={opened.has(run.run_id)} toggle={() => toggle(run.run_id)} />
+          <RunRow key={`${run.origin}:${run.run_id}`} api={api} run={run} meta={page.meta} open={opened.has(run.run_id)} toggle={() => toggle(run.run_id)} />
         ))}
       </ul>
       {page.offset > 0 || last < page.total ? (

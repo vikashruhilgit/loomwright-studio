@@ -210,7 +210,7 @@ describe("readRunHistory", () => {
   });
 
   it("is no runs when the folder does not exist", () => {
-    expect(readRunHistory(tmp)).toEqual({ ok: true, page: { total: 0, offset: 0, limit: 50, runs: [] } });
+    expect(readRunHistory(tmp)).toEqual({ ok: true, page: { total: 0, offset: 0, limit: 50, runs: [] }, meta: null });
   });
 });
 

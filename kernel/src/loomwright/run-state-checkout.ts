@@ -20,9 +20,23 @@ import type { RunGateView } from "../sessions/policy.js";
 import { confinementVerdict } from "../sessions/run-confinement.js";
 import type { ConfinementRefusal, ResolvedOperand } from "../sessions/run-confinement.js";
 
-/** `git -C <cwd> <args>`: the module's one process call, every use a fixed argument shape. */
+/**
+ * `git -C <cwd> <args>`: the module's one process call, every use a fixed argument shape. `input` is written to its
+ * stdin (lc-7: `cat-file --batch` names, one per line); `raw` answers the bytes, for output whose sizes count bytes.
+ */
+function gitCall(cwd: string, args: readonly string[], input: string | undefined, raw: boolean): string | Buffer {
+  return execFileSync("git", ["-C", cwd, ...args], {
+    encoding: raw ? "buffer" : "utf8",
+    timeout: 10_000,
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+    ...(input === undefined ? {} : { input: Buffer.from(input, "utf8") }),
+  } as Parameters<typeof execFileSync>[2]) as string | Buffer;
+}
+
+/** `git -C <cwd> <args>`, its output as text. */
 function runGit(cwd: string, args: readonly string[]): string {
-  return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 10_000, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+  return gitCall(cwd, args, undefined, false) as string;
 }
 
 /**
@@ -476,10 +490,10 @@ function committedGit(cwd: string, args: readonly string[]): string {
 }
 
 /** `git ls-tree -z -l --full-tree --end-of-options <sha> -- <path>` in `cwd`, parsed; `undefined` on any git error. */
-function lsTree(cwd: string, sha: string, path: string): readonly TreeEntry[] | undefined {
+function lsTree(cwd: string, sha: string, path: string, recursive = false): readonly TreeEntry[] | undefined {
   let out: string;
   try {
-    out = committedGit(cwd, ["ls-tree", "-z", "-l", "--full-tree", "--end-of-options", sha, "--", path]);
+    out = committedGit(cwd, ["ls-tree", "-z", "-l", ...(recursive ? ["-r"] : []), "--full-tree", "--end-of-options", sha, "--", path]);
   } catch {
     return undefined;
   }
@@ -557,6 +571,124 @@ export function committedReads(cwd: string): CommittedReads {
       } catch {
         return { kind: "unreadable", why: "git_failed" };
       }
+    },
+  };
+}
+
+// ---- lc-7: a checkout's Loomwright meta branch, read through git ----------------------------------------------------
+//
+// A checkout in Loomwright's branch mode keeps its run history on a metadata branch, named by a marked line in its
+// `.gitignore` (`# loomwright-meta-branch: <name>`, written by Loomwright's `/setup memory`). Its run files and
+// requirement files are read here from committed objects only, never the working tree, never a fetch: from
+// `refs/remotes/origin/<name>`, else `refs/heads/<name>`, as the checkout last fetched it. Every call is `committedGit`'s
+// shape, and the reads are batched: one `ls-tree` per listing and one `cat-file --batch` per set of objects.
+
+/** The meta branch line Loomwright's `/setup memory` writes into `.gitignore`. */
+const META_BRANCH_LINE = /^# loomwright-meta-branch:[ \t]*(\S+)[ \t]*$/m;
+/** A `.gitignore` larger than this is not read for the line. */
+const MAX_GITIGNORE_BYTES = 256 * 1024;
+
+/** Whether `name` is a branch name the meta reads will put in a ref (git's rules, narrowed). */
+export function isMetaBranchName(name: string): boolean {
+  return (
+    /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(name) &&
+    !name.includes("..") &&
+    !name.includes("//") &&
+    !name.endsWith("/") &&
+    !name.endsWith(".lock") &&
+    !name.split("/").some((part) => part === "" || part.startsWith("."))
+  );
+}
+
+/** The meta branch `cwd`'s `.gitignore` names, or `undefined` (not in branch mode, `off`, or no usable name). */
+export function metaBranchOf(cwd: string): string | undefined {
+  const text = regularFileText(join(cwd, ".gitignore"));
+  if (text === undefined || text.length > MAX_GITIGNORE_BYTES) return undefined;
+  const name = META_BRANCH_LINE.exec(text)?.[1];
+  return name === undefined || name === "off" || !isMetaBranchName(name) ? undefined : name;
+}
+
+/** One regular file on the meta branch: its repo path, blob id and size. */
+export interface MetaEntry {
+  readonly path: string;
+  readonly id: string;
+  readonly size: number;
+}
+
+/** A meta branch as read at one commit (`run-history.ts` takes it; it imports nothing that starts a process). */
+export interface MetaBranch {
+  readonly branch: string;
+  /** The ref read (`refs/remotes/origin/<branch>` or `refs/heads/<branch>`) and its commit. */
+  readonly ref: string;
+  readonly commit: string;
+  /** The regular `.md` files directly under `.supervisor/automate/`. */
+  readonly automate: readonly MetaEntry[];
+  /** The regular `_BACKLOG*.md` files anywhere under `.supervisor/requirements/`. */
+  readonly planDocs: readonly MetaEntry[];
+  /**
+   * The text of each object named (a blob id, or `<commit>:<path>` for a file at this commit) that is a blob no larger
+   * than `maxBytes`; a missing, other-typed or larger object is absent from the answer. Throws when git fails.
+   */
+  readonly read: (objects: readonly string[], maxBytes: number) => ReadonlyMap<string, string>;
+}
+
+/** The meta branch read, or why it can't be. */
+export type MetaBranchRead = { readonly ok: true; readonly meta: MetaBranch } | { readonly ok: false; readonly branch: string; readonly reason: string };
+
+/** `cat-file --batch` over `objects` (no name may hold a newline), parsed from its bytes. */
+function batchRead(cwd: string, objects: readonly string[], maxBytes: number): Map<string, string> {
+  const out = new Map<string, string>();
+  const names = objects.filter((o) => o !== "" && !/[\n\r]/.test(o));
+  if (names.length === 0) return out;
+  const raw = gitCall(cwd, ["-c", "safe.bareRepository=explicit", "--no-replace-objects", "cat-file", "--batch"], `${names.join("\n")}\n`, true) as Buffer;
+  let at = 0;
+  for (const name of names) {
+    const eol = raw.indexOf(0x0a, at);
+    if (eol === -1) break;
+    const header = raw.subarray(at, eol).toString("utf8");
+    at = eol + 1;
+    const m = /^[0-9a-f]{40,64} (blob|tree|commit|tag) (\d+)$/.exec(header);
+    if (m === null) continue; // `<name> missing` / `ambiguous`: no body follows
+    const size = Number(m[2]);
+    const body = raw.subarray(at, at + size);
+    at += size + 1;
+    if (m[1] === "blob" && size <= maxBytes) out.set(name, body.toString("utf8"));
+  }
+  return out;
+}
+
+/**
+ * `cwd`'s meta branch, when its `.gitignore` names one: `undefined` when the checkout is not in branch mode, else the
+ * branch's listings at its commit or why it can't be read (no such ref, git failing). Never fetches.
+ */
+export function readMetaBranch(cwd: string): MetaBranchRead | undefined {
+  if (!cwd.startsWith("/")) return undefined;
+  const branch = metaBranchOf(cwd);
+  if (branch === undefined) return undefined;
+  const reads = committedReads(cwd);
+  const ref = [`refs/remotes/origin/${branch}`, `refs/heads/${branch}`].find((r) => reads.commitOf(r) !== undefined);
+  const commit = ref === undefined ? undefined : reads.commitOf(ref);
+  if (ref === undefined || commit === undefined) return { ok: false, branch, reason: "no_ref" };
+  const automate = lsTree(cwd, commit, ".supervisor/automate/");
+  const requirements = lsTree(cwd, commit, ".supervisor/requirements/", true);
+  if (automate === undefined || requirements === undefined) return { ok: false, branch, reason: "git_failed" };
+  const entry = (e: TreeEntry): MetaEntry | undefined => (isRegularBlob(e) && COMMIT_ID.test(e.id) && e.size !== undefined ? { path: e.path, id: e.id, size: e.size } : undefined);
+  const base = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
+  return {
+    ok: true,
+    meta: {
+      branch,
+      ref,
+      commit,
+      automate: automate
+        .filter((e) => e.path.startsWith(".supervisor/automate/") && !e.path.slice(".supervisor/automate/".length).includes("/") && e.path.endsWith(".md"))
+        .map(entry)
+        .filter((e): e is MetaEntry => e !== undefined),
+      planDocs: requirements
+        .filter((e) => base(e.path).startsWith("_BACKLOG") && e.path.endsWith(".md"))
+        .map(entry)
+        .filter((e): e is MetaEntry => e !== undefined),
+      read: (objects, maxBytes) => batchRead(cwd, objects, maxBytes),
     },
   };
 }

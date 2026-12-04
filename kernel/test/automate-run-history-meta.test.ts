@@ -1,0 +1,198 @@
+// lc-7: the Automate runs tab reads a checkout's Loomwright meta branch (through git, never the working tree or a
+// fetch) and lists every backlog plan doc with the runs that worked on it. A real git repo per test: a `main` checkout
+// whose `.gitignore` names the meta branch, and that branch holding run files, a sidecar, a stale `running` run file,
+// requirement files and plan docs, read at `refs/remotes/origin/loomwright-meta`.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { collectRuns, parsePlanDoc, readAutomateHistory } from "../src/automate/run-history.js";
+import type { MetaRunRead, RunHistoryRun } from "../src/automate/run-history.js";
+import { readRunState, summarizeRuns } from "../src/automate/run-state.js";
+import { isMetaBranchName, metaBranchOf, readMetaBranch } from "../src/loomwright/run-state-checkout.js";
+
+const PR = (n: number): string => `https://github.com/acme/widgets/pull/${n}`;
+const A = ".supervisor/requirements/set/2026-12-01-100000-a-first.md";
+const B = ".supervisor/requirements/set/2026-12-01-100100-b-second.md";
+const C = ".supervisor/requirements/later/2026-12-04-090000-c-third.md";
+const PLAN_SET = ".supervisor/requirements/set/_BACKLOG-2026-12-01-090000-the-set.md";
+const PLAN_LATER = ".supervisor/requirements/later/_BACKLOG-2026-12-04-090000-later.md";
+const PLAN_INDEX = ".supervisor/requirements/old/_BACKLOG-2026-11-01-090000-old-index.md";
+
+const runFile = (title: string, status: string, source: string, queue: readonly string[], progress: readonly string[] = []): string =>
+  [`# Automate Run: ${title}`, `## Status: ${status}`, "## Source", `- ${source}`, "## Run Config", "- mode: safe", "## Queue", ...queue, "## Current", "## Progress", ...progress].join("\n");
+
+let tmp: string;
+let ws: string;
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+}
+
+function put(root: string, rel: string, text: string): void {
+  const path = join(root, rel);
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, text);
+}
+
+/** A checkout on `main` naming `loomwright-meta` in its `.gitignore`, and that branch's files at origin's ref. */
+function repo(metaFiles: Readonly<Record<string, string>>, gitignore = "node_modules/\n# >>> loomwright /setup memory BEGIN >>>\n# loomwright-meta-branch: loomwright-meta\n# <<< loomwright /setup memory END <<<\n"): void {
+  git(tmp, "init", "-q", "-b", "main", ws);
+  put(ws, ".gitignore", gitignore);
+  git(ws, "add", ".gitignore");
+  git(ws, "commit", "-q", "-m", "main");
+  git(ws, "switch", "-q", "--orphan", "loomwright-meta");
+  for (const [rel, text] of Object.entries(metaFiles)) put(ws, rel, text);
+  git(ws, "add", "-f", ".supervisor");
+  git(ws, "commit", "-q", "-m", "meta");
+  git(ws, "update-ref", "refs/remotes/origin/loomwright-meta", "HEAD");
+  git(ws, "switch", "-q", "-f", "main");
+  git(ws, "branch", "-q", "-D", "loomwright-meta");
+  rmSync(join(ws, ".supervisor"), { recursive: true, force: true });
+}
+
+const META: Readonly<Record<string, string>> = {
+  ".supervisor/automate/automate-2026-12-01-100000.md": runFile("the set", "done", `backlog ${PLAN_SET}`, [`- [x] ${A}`, `- [x] ${B}`], [
+    `- 2026-12-01T10:00:00Z closeout ${PR(11)}: stamped — ${A}`,
+    `- 2026-12-01T11:00:00Z closeout ${PR(12)}: stamped — ${B}`,
+  ]),
+  ".supervisor/automate/automate-2026-12-01-100000.supervisor-result.md": "## Supervisor Result\n",
+  // A lane file a run left reading `running`, months ago.
+  ".supervisor/automate/automate-2026-10-20-112616-L2.md": runFile("lane two", "running", "folder .supervisor/requirements/old", [`- [ ] ${C}`]),
+  // The same run the checkout also holds: the checkout's copy wins.
+  ".supervisor/automate/automate-2026-11-30-080000.md": runFile("meta copy", "paused", "folder .supervisor/requirements/work", ["- [ ] .supervisor/requirements/work/01-x.md"]),
+  [A]: "# a\n## Status: done\n- **Brief:** .supervisor/jobs/done/2026-12-01-a-first.md\n",
+  [B]: "# b\n## Status: done\n- **Brief:** unknown\n",
+  [C]: "# c\n## Status: pending\n",
+  [PLAN_SET]: `# The set\n## Status: done\n## Checklist\n- [x] ${A}\n- [x] ${B}\n`,
+  [PLAN_LATER]: `# Later\n## Checklist\n- [ ] ${C}\n`,
+  [PLAN_INDEX]: "# Old index\n## Status: done (index document — nothing to implement)\n## Checklist\n- [x] .supervisor/requirements/old/01-y.md\n",
+};
+
+beforeEach(() => {
+  tmp = mkdtempSync(join(tmpdir(), "run-history-meta-"));
+  ws = join(tmp, "ws");
+});
+afterEach(() => {
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+describe("the meta branch a checkout names", () => {
+  it("is the `# loomwright-meta-branch: <name>` line of its .gitignore, never `off` or a name git or a ref could misread", () => {
+    mkdirSync(ws);
+    for (const [line, want] of [
+      ["# loomwright-meta-branch: loomwright-meta", "loomwright-meta"],
+      ["# loomwright-meta-branch: team/meta", "team/meta"],
+      ["# loomwright-meta-branch: off", undefined],
+      ["# loomwright-meta-branch: ../evil", undefined],
+      ["# loomwright-meta-branch: -x", undefined],
+      ["# loomwright-meta-branch: a..b", undefined],
+      ["# loomwright-meta-branch: meta.lock", undefined],
+      ["loomwright-meta-branch: not-a-comment", undefined],
+    ] as const) {
+      writeFileSync(join(ws, ".gitignore"), `node_modules/\n${line}\n`);
+      expect(metaBranchOf(ws), line).toBe(want);
+    }
+    expect(isMetaBranchName("refs/heads/x")).toBe(true);
+    expect(isMetaBranchName("x/.hidden")).toBe(false);
+  });
+
+  it("is read at origin's ref through git: its run-folder .md files and every _BACKLOG plan doc, at one commit", () => {
+    repo(META);
+    const read = readMetaBranch(ws);
+    expect(read?.ok).toBe(true);
+    if (read === undefined || !read.ok) return;
+    expect(read.meta).toMatchObject({ branch: "loomwright-meta", ref: "refs/remotes/origin/loomwright-meta" });
+    expect(read.meta.automate.map((e) => e.path).sort()).toEqual([
+      ".supervisor/automate/automate-2026-10-20-112616-L2.md",
+      ".supervisor/automate/automate-2026-11-30-080000.md",
+      ".supervisor/automate/automate-2026-12-01-100000.md",
+      ".supervisor/automate/automate-2026-12-01-100000.supervisor-result.md",
+    ]);
+    expect(read.meta.planDocs.map((e) => e.path).sort()).toEqual([PLAN_LATER, PLAN_INDEX, PLAN_SET].sort());
+    const texts = read.meta.read([`${read.meta.commit}:${A}`, `${read.meta.commit}:nope.md`, "0".repeat(40)], 1024);
+    expect([...texts.keys()]).toEqual([`${read.meta.commit}:${A}`]);
+  });
+
+  it("is undefined when the checkout names none, and says why when the branch has no ref here", () => {
+    git(tmp, "init", "-q", "-b", "main", ws);
+    expect(readMetaBranch(ws)).toBeUndefined();
+    writeFileSync(join(ws, ".gitignore"), "# loomwright-meta-branch: loomwright-meta\n");
+    expect(readMetaBranch(ws)).toEqual({ ok: false, branch: "loomwright-meta", reason: "no_ref" });
+  });
+});
+
+describe("readAutomateHistory over a checkout and its meta branch", () => {
+  it("lists the meta branch's runs with the checkout's, each once (the checkout's copy wins), never a sidecar", () => {
+    repo(META);
+    put(ws, ".supervisor/automate/automate-2026-11-30-080000.md", runFile("checkout copy", "done", "folder .supervisor/requirements/work", ["- [x] .supervisor/requirements/work/01-x.md"]));
+    const read = readAutomateHistory(ws, 0, 50, readMetaBranch(ws));
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect(read.meta).toMatchObject({ branch: "loomwright-meta" });
+    expect(read.page.runs.map((r) => [r.run_id, r.origin, r.kind === "run" ? r.status : r.error])).toEqual([
+      ["automate-2026-12-01-100000", "meta", "done"],
+      ["automate-2026-11-30-080000", "checkout", "done"],
+      ["automate-2026-10-20-112616-L2", "meta", "running"],
+    ]);
+  });
+
+  it("reads an item's brief from the meta branch when the checkout has no requirement file", () => {
+    repo(META);
+    const read = readAutomateHistory(ws, 0, 50, readMetaBranch(ws));
+    const run = read.ok ? (read.page.runs[0] as RunHistoryRun) : undefined;
+    expect(run?.items.map((i) => [i.path, i.brief, i.prs.map((p) => p.number)])).toEqual([
+      [A, ".supervisor/jobs/done/2026-12-01-a-first.md", [11]],
+      [B, null, [12]],
+    ]);
+  });
+
+  it("never makes the workspace live: run-state.ts still reads only the checkout, whatever the meta branch says", () => {
+    repo(META);
+    const read = readAutomateHistory(ws, 0, 50, readMetaBranch(ws));
+    expect(read.ok && read.page.runs.some((r) => r.kind === "run" && r.status === "running" && r.origin === "meta")).toBe(true);
+    const state = readRunState(ws);
+    expect(state.ok && summarizeRuns(state)).toMatchObject({ state: "idle", run_id: null });
+  });
+
+  it("lists every plan doc newest first with the runs that worked on it; a plan no run touched has none", () => {
+    repo(META);
+    const read = readAutomateHistory(ws, 0, 50, readMetaBranch(ws));
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect(read.plans.map((p) => [p.path, p.title, p.index, p.items.map((i) => i.checked), p.runs.map((r) => r.run_id)])).toEqual([
+      [PLAN_LATER, "Later", false, [false], ["automate-2026-10-20-112616-L2"]],
+      [PLAN_SET, "The set", false, [true, true], ["automate-2026-12-01-100000"]],
+      [PLAN_INDEX, "Old index", true, [true], []],
+    ]);
+  });
+
+  it("keeps the checkout's runs and says why when the meta branch can't be read", () => {
+    git(tmp, "init", "-q", "-b", "main", ws);
+    writeFileSync(join(ws, ".gitignore"), "# loomwright-meta-branch: loomwright-meta\n");
+    put(ws, ".supervisor/automate/automate-2026-11-30-080000.md", runFile("own", "done", "folder x", ["- [x] x/01.md"]));
+    const read = readAutomateHistory(ws, 0, 50, readMetaBranch(ws));
+    expect(read.ok && read.meta).toEqual({ branch: "loomwright-meta", error: "no_ref" });
+    expect(read.ok && read.page.runs.map((r) => r.run_id)).toEqual(["automate-2026-11-30-080000"]);
+  });
+
+  it("reads each meta blob once: a second read of an unchanged branch parses nothing new", () => {
+    repo(META);
+    const real = readMetaBranch(ws);
+    if (real === undefined || !real.ok) throw new Error("no meta");
+    const read = vi.fn(real.meta.read);
+    const meta: MetaRunRead = { ok: true, meta: { ...real.meta, read } };
+    collectRuns(ws, meta);
+    const first = read.mock.calls.length;
+    collectRuns(ws, meta);
+    expect(read.mock.calls.length).toBe(first);
+  });
+});
+
+describe("parsePlanDoc", () => {
+  it("reads the title, status, index mark and checklist, and only `.md` checklist paths", () => {
+    const plan = parsePlanDoc("p/_BACKLOG.md", "# T\n## Status: done (index document)\n## Order\n- [ ] not/this.md\n## Checklist\n- [ ] a/01.md\n- [x] a/02.md\n- [ ] not a path\n## Next\n", "checkout");
+    expect(plan).toEqual({ path: "p/_BACKLOG.md", origin: "checkout", title: "T", status: "done (index document)", index: true, items: [{ path: "a/01.md", checked: false }, { path: "a/02.md", checked: true }] });
+  });
+});

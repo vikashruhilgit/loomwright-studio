@@ -3,7 +3,7 @@
 // their check-off or reason, the live item, their PRs (opened only through the bridge) and the job each stamp records.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { LoomwrightAutomateRun, LoomwrightAutomateRunsResponse } from "../../api/contract";
+import type { LoomwrightAutomateRun, LoomwrightAutomateRunsResponse, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { AUTOMATE_RUNS_PAGE, AutomateRunsTab } from "./AutomateRunsTab";
 import { workspace } from "./test-fixtures";
@@ -12,6 +12,7 @@ const PR = (n: number): string => `https://github.com/acme/widgets/pull/${n}`;
 
 const DONE: LoomwrightAutomateRun = {
   kind: "run",
+  origin: "checkout",
   run_id: "automate-2026-12-03-162227",
   title: "backlog the cockpit",
   status: "done",
@@ -29,6 +30,7 @@ const DONE: LoomwrightAutomateRun = {
 
 const PAUSED: LoomwrightAutomateRun = {
   kind: "run",
+  origin: "checkout",
   run_id: "automate-2026-11-30-080000",
   title: "folder work",
   status: "paused",
@@ -44,18 +46,18 @@ const PAUSED: LoomwrightAutomateRun = {
   last_at: "2026-11-30T09:15:00Z",
 };
 
-const PROBLEM: LoomwrightAutomateRun = { kind: "problem", run_id: "automate-2026-11-01-000000", error: "run_file_too_large", message: "this run file is larger than 1048576 bytes" };
+const PROBLEM: LoomwrightAutomateRun = { kind: "problem", origin: "checkout", run_id: "automate-2026-11-01-000000", error: "run_file_too_large", message: "this run file is larger than 1048576 bytes" };
 
 function page(runs: readonly LoomwrightAutomateRun[], over: Partial<LoomwrightAutomateRunsResponse> = {}): LoomwrightAutomateRunsResponse {
-  return { workspace_id: 5, total: runs.length, offset: 0, limit: AUTOMATE_RUNS_PAGE, runs, ...over };
+  return { workspace_id: 5, total: runs.length, offset: 0, limit: AUTOMATE_RUNS_PAGE, runs, meta: null, plans: [], ...over };
 }
 
-function mount(answer: (offset: number) => LoomwrightAutomateRunsResponse, args: Record<string, string> = {}) {
+function mount(answer: (offset: number) => LoomwrightAutomateRunsResponse, args: Record<string, string> = {}, data: LoomwrightWorkspaceResponse = workspace(5)) {
   const fake = fakeBridge();
   fake.route("GET /loomwright/workspaces/:id/automate-runs", (req) => ok(answer(Number(req.query?.offset ?? "0"))));
   const openExternal = vi.fn(async () => true);
   const api = { ...fake.bridge, openExternal };
-  render(<AutomateRunsTab api={api} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={args} pollMs={10} />);
+  render(<AutomateRunsTab api={api} workspace={5} data={data} reload={() => undefined} action={null} args={args} pollMs={10} />);
   return { fake, openExternal };
 }
 
@@ -126,5 +128,92 @@ describe("AutomateRunsTab", () => {
     fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ({ ok: false, status: 409, body: { error: "workspace_unavailable", message: "/x reads missing" } }));
     render(<AutomateRunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10} />);
     await waitFor(() => expect(screen.getByTestId("loomwright-automate-runs-state").textContent).toContain("The runs can't be read"));
+  });
+});
+
+// ---- lc-7: meta-branch runs and the Backlogs section ----------------------------------------------------------------
+
+const RQ = ".supervisor/requirements";
+const plan = (path: string, items: readonly [string, boolean][], runs: LoomwrightBacklogPlan["runs"] = [], over: Partial<LoomwrightBacklogPlan> = {}): LoomwrightBacklogPlan => ({
+  path,
+  origin: "meta",
+  title: path.slice(path.lastIndexOf("/") + 1),
+  status: null,
+  index: false,
+  items: items.map(([p, checked]) => ({ path: p, checked })),
+  runs,
+  ...over,
+});
+const P28L = plan(`${RQ}/phase-8-28/_BACKLOG-2026-12-04-090000-28l-generic-claim.md`, [[`${RQ}/phase-8-28/2026-12-04-090000-28l-x.md`, false]], [], { title: "28l: generic claim" });
+const PAUTH = plan(`${RQ}/auth-switch/_BACKLOG-2026-11-08-133104-switch-auth.md`, [[`${RQ}/auth-switch/a.md`, false], [`${RQ}/auth-switch/b.md`, false]], [{ run_id: "automate-2026-11-28-074140", status: "done", origin: "meta" }], { title: "Switch auth" });
+const PINDEX = plan(`${RQ}/wright-aware/_BACKLOG-2026-11-21-230600-wa.md`, [[`${RQ}/wright-aware/c.md`, true]], [], { title: "Wright aware", index: true, status: "done (index document)" });
+
+/** A workspace read whose backlog report body gives `items` their states. */
+function withBoard(items: readonly [string, string][]): LoomwrightWorkspaceResponse {
+  const totals: Record<string, number> = {};
+  for (const [, st] of items) totals[st] = (totals[st] ?? 0) + 1;
+  return workspace(5, { bodies: { backlog: { schema_version: 1, item_count: items.length, totals, items: items.map(([item, state]) => ({ item, state, evidence: "" })), stale_runs: [] } } });
+}
+
+describe("AutomateRunsTab, lc-7", () => {
+  it("says which meta branch it read, and a meta run reading `running` is never shown as live", async () => {
+    const stale: LoomwrightAutomateRun = { ...(DONE as Extract<LoomwrightAutomateRun, { kind: "run" }>), origin: "meta", run_id: "automate-2026-10-20-112616-L2", status: "running" };
+    mount(() => page([stale], { meta: { branch: "loomwright-meta", commit: "60ab8b4b1dae817f3e0970e4eb0f01ca039afffb" } }));
+    expect((await screen.findByTestId("loomwright-automate-meta")).textContent).toBe("Includes runs read from loomwright-meta at 60ab8b4b (as last fetched).");
+    const row = screen.getByTestId("loomwright-automate-run");
+    expect(within(row).getByRole("button").textContent).toContain("Running (not live here)");
+    expect(within(row).getByTestId("loomwright-automate-facts").textContent).toMatch(/^Read from loomwright-meta · /);
+  });
+
+  it("says why when the meta branch can't be read", async () => {
+    mount(() => page([DONE], { meta: { branch: "loomwright-meta", error: "no_ref" } }));
+    expect((await screen.findByTestId("loomwright-automate-meta")).textContent).toContain("Run history on loomwright-meta can't be read (no_ref)");
+  });
+
+  it("lists backlogs with work to do first, a never-run one marked, joined to the board's item states", async () => {
+    mount(() => page([DONE], { plans: [P28L, PAUTH, PINDEX] }), {}, withBoard([
+      ["phase-8-28/2026-12-04-090000-28l-x", "open"],
+      ["auth-switch/a", "done"],
+      ["auth-switch/b", "abandoned"],
+      ["wright-aware/c", "done"],
+    ]));
+    expect((await screen.findByTestId("loomwright-backlogs-state")).textContent).toBe("Backlogs: 1 of 3 with work still to do · 1 never run");
+    const plans = screen.getAllByTestId("loomwright-plan");
+    expect(plans.map((p) => [p.getAttribute("data-plan"), p.getAttribute("data-never-run")])).toEqual([[P28L.path, "true"]]);
+    expect(within(plans[0] as HTMLElement).getByTestId("loomwright-plan-facts").textContent).toBe("phase-8-28 · Never run · 1 still to do · 1 open · read from the meta branch");
+    fireEvent.click(screen.getByTestId("loomwright-backlogs-all"));
+    const all = screen.getAllByTestId("loomwright-plan");
+    expect(all.map((p) => p.getAttribute("data-pending"))).toEqual(["1", "0", "0"]);
+    expect(within(all[1] as HTMLElement).getByTestId("loomwright-plan-facts").textContent).toBe("auth-switch · Nothing left to do · 1 done · 1 abandoned · 1 run · read from the meta branch");
+    expect(within(all[2] as HTMLElement).getByTestId("loomwright-plan-facts").textContent).toBe("wright-aware · Nothing left to do · 1 done · no run · read from the meta branch");
+  });
+
+  it("marks an index-stamped plan with open items and no run as never run: the stamp is the doc's, not its items'", async () => {
+    const indexed = { ...P28L, index: true, status: "done (index document — nothing to implement)" };
+    mount(() => page([DONE], { plans: [indexed] }), {}, withBoard([["phase-8-28/2026-12-04-090000-28l-x", "open"]]));
+    expect((await screen.findByTestId("loomwright-plan")).getAttribute("data-never-run")).toBe("true");
+  });
+
+  it("opens a plan to its items with board states, and links each run that worked on it to that run", async () => {
+    mount(() => page([DONE], { plans: [PAUTH] }), {}, withBoard([["auth-switch/a", "open"]]));
+    const row = await screen.findByTestId("loomwright-plan");
+    fireEvent.click(within(row).getByRole("button", { expanded: false }));
+    expect(within(row).getAllByTestId("loomwright-plan-item").map((i) => i.getAttribute("data-state"))).toEqual(["open", "none"]);
+    expect(within(row).getAllByTestId("loomwright-plan-item")[1]?.textContent).toContain("Not on the board");
+    expect(within(row).getByRole("link").getAttribute("href")).toBe("#/loomwright/5/automate-runs?run=automate-2026-11-28-074140");
+  });
+
+  it("falls back to each plan's own check marks, and says so, when the backlog report hasn't been read", async () => {
+    mount(() => page([DONE], { plans: [PAUTH] }), {}, workspace(5, { bodies: {} }));
+    expect(await screen.findByTestId("loomwright-backlogs-no-board")).toBeTruthy();
+    expect(screen.getByTestId("loomwright-plan").getAttribute("data-pending")).toBe("2");
+  });
+
+  it("polls while this checkout's run is running, never for a meta copy that reads running", async () => {
+    const stale: LoomwrightAutomateRun = { ...(DONE as Extract<LoomwrightAutomateRun, { kind: "run" }>), origin: "meta", status: "running" };
+    const { fake } = mount(() => page([stale], { meta: { branch: "m", commit: "a".repeat(40) } }));
+    await screen.findByTestId("loomwright-automate-run");
+    await new Promise((r) => setTimeout(r, 60));
+    expect(fake.requestsTo("GET /loomwright/workspaces/:id/automate-runs")).toHaveLength(1);
   });
 });
