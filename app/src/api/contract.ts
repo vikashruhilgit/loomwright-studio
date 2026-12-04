@@ -2473,6 +2473,57 @@ export interface LoomwrightReadiness {
   } | null;
 }
 
+/** An action's effect class, as declared (`COCKPIT_EFFECTS` in `kernel/src/loomwright/cockpit-contract.ts`). */
+export type LoomwrightEffect = "read" | "local-write" | "outward";
+
+/**
+ * lc-3: what runs in a workspace now (`workspaceRunningOf`, `kernel/src/loomwright/catalogue.ts`), read only. `loomwright`
+ * is its Loomwright run state (retired runs left out): `live` when a run file reads `running` or the run lock is held,
+ * else `parked` or `idle`, with the ids of the run files reading `running` in file-name order (a lane's run id keeps its
+ * `-L<n>` suffix); or why it can't be read. `sessions` are the kernel's `starting` / `running` sessions whose cwd is
+ * the workspace or inside it. Run ids and the message are untrusted text.
+ */
+export interface LoomwrightWorkspaceRunning {
+  readonly loomwright:
+    | { readonly state: "live" | "parked" | "idle"; readonly run_ids: readonly string[] }
+    | { readonly error: "run_state_unreadable"; readonly message: string };
+  readonly sessions: readonly { readonly id: number; readonly agent: string; readonly status: SessionStatus }[];
+}
+
+/**
+ * lc-3: one cockpit action as its card shows it (`cockpitCatalogueOf`, `kernel/src/loomwright/catalogue.ts`), read only.
+ * Every action the installed contract lists is one, in contract order (each command, then each guarded action);
+ * Studio adds none. `description`, `refuses`, `changes`' contract parts and `last_run.outcome` are untrusted text.
+ */
+export interface LoomwrightCatalogueEntry {
+  readonly name: string;
+  readonly kind: "command" | "action";
+  /** A command's one-line description from the install's contract; null for a guarded action or a command with none. */
+  readonly description: string | null;
+  /** As declared; null when nothing says (it then runs as `outward`, the strongest). */
+  readonly effect: LoomwrightEffect | null;
+  /** It takes the run lock: single drain refuses a start while a Loomwright run or another exclusive cockpit run is live. */
+  readonly exclusive: boolean;
+  /** The named inputs the owner fills (a guarded action's; a command takes none). */
+  readonly needs_input: readonly string[];
+  /** It is the fix of a setup module whose input is secret: only the owner can enter it. */
+  readonly secret_input: boolean;
+  /** A guarded action's own statement of what it refuses to do; null for a command. */
+  readonly refuses: string | null;
+  /** The report a guarded action acts on; null for a command. */
+  readonly report: string | null;
+  readonly source: LoomwrightSource | null;
+  /** The owner's stored mode (no stored mode: `manual`); when `forced_manual` is set it runs as `manual` whatever this says. */
+  readonly mode: LoomwrightActionMode;
+  readonly forced_manual: LoomwrightForcedManual | null;
+  /** What running it changes, in one sentence: the same text its Ask approval card shows (`payload.changes`). */
+  readonly changes: string;
+  /** The workspace's latest run of it, or null. */
+  readonly last_run: LoomwrightActionRun | null;
+  /** For an exclusive action, why single drain refuses a start now; else null (read only: nothing was started). */
+  readonly unavailable: { readonly error: "run_live" | "run_state_unreadable"; readonly message: string } | null;
+}
+
 /** One saved workspace on the overview. */
 export interface LoomwrightWorkspaceOverview {
   readonly workspace_id: number;
@@ -2486,6 +2537,8 @@ export interface LoomwrightWorkspaceOverview {
   readonly signals: readonly LoomwrightSignalHit[];
   readonly schedule: LoomwrightSchedule | null;
   readonly readiness: LoomwrightReadiness;
+  /** lc-3: its live Loomwright runs and lanes, and the kernel sessions in it. */
+  readonly running: LoomwrightWorkspaceRunning;
 }
 
 /** `GET /loomwright/overview`: one row per saved workspace. */
@@ -2493,8 +2546,12 @@ export interface LoomwrightOverviewResponse {
   readonly workspaces: readonly LoomwrightWorkspaceOverview[];
 }
 
-/** `GET /loomwright/workspaces/:id`: the overview row plus each report's cached body by report name (untrusted data). */
+/**
+ * `GET /loomwright/workspaces/:id`: the overview row plus each report's cached body by report name (untrusted data) and
+ * (lc-3) the action catalogue, empty when no Loomwright contract resolves for the workspace.
+ */
 export interface LoomwrightWorkspaceResponse extends LoomwrightWorkspaceOverview {
+  readonly actions: readonly LoomwrightCatalogueEntry[];
   readonly bodies: Readonly<Record<string, unknown>>;
   /** By report name: the cached body is an earlier good one (the last run failed). */
   readonly stale_bodies: Readonly<Record<string, boolean>>;

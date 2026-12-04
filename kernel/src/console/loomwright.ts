@@ -2,8 +2,9 @@
 // over the engine modules `../loomwright/reports.ts`, `../loomwright/actions.ts` and `../loomwright/readiness.ts`.
 //
 //   GET  /loomwright/overview                             every saved workspace: reports (status, age), signal hits,
-//                                                         schedule, readiness
+//                                                         schedule, readiness, what is running (lc-3)
 //   GET  /loomwright/workspaces/:id                       the same row plus each report's cached body (untrusted data)
+//                                                         and the action catalogue (lc-3, `../loomwright/catalogue.ts`)
 //   POST /loomwright/workspaces/:id/refresh               run its reports now ({reports?}): started / joined / skipped
 //   GET  /loomwright/workspaces/:id/modes                 each action's mode (absent: manual)
 //   PUT  /loomwright/workspaces/:id/modes                 the owner sets one action's mode ({action, mode})
@@ -40,6 +41,7 @@ import type { DueWorkContext, EventSessions, LoomwrightInstallSettings } from ".
 import { resolveLoomwrightInstall } from "../loomwright/active-install.js";
 import { cockpitModesOf, endSignalEpisode, getCockpitRun, reconcileCockpitRuns, setCockpitMode, settleCockpitApprovals, startCockpitAction, stopCockpitRun } from "../loomwright/actions.js";
 import type { CockpitActionDeps, CockpitTarget, GuardedRunner } from "../loomwright/actions.js";
+import { cockpitCatalogueOf, workspaceRunningOf } from "../loomwright/catalogue.js";
 import { resolveCockpitContract } from "../loomwright/cockpit-contract.js";
 import type { ResolvedCockpitContract } from "../loomwright/cockpit-contract.js";
 import { readinessFixActions, readinessOf, registerReadiness, startReadiness } from "../loomwright/readiness.js";
@@ -227,21 +229,28 @@ function withEngine(handler: (engine: Engine, req: ContributedRouteRequest) => P
   };
 }
 
+/** `workspace`'s resolved cockpit and the install it came from, or why none (`null` contract and install). */
+interface ResolvedWorkspaceCockpit {
+  readonly cockpit: ResolvedCockpitContract | null;
+  readonly install: ReportInstall | null;
+  readonly loomwright: Record<string, unknown>;
+}
+
 /** `workspace`'s resolved cockpit, or why none (`null` contract). */
-function cockpitOf(engine: Engine, ws: SavedWorkspace): { readonly cockpit: ResolvedCockpitContract | null; readonly loomwright: Record<string, unknown> } {
-  if (ws.state !== "ready") return { cockpit: null, loomwright: { error: "workspace_unavailable", message: `${ws.path} reads ${ws.state}` } };
+function cockpitOf(engine: Engine, ws: SavedWorkspace): ResolvedWorkspaceCockpit {
+  if (ws.state !== "ready") return { cockpit: null, install: null, loomwright: { error: "workspace_unavailable", message: `${ws.path} reads ${ws.state}` } };
   try {
     const install = engine.resolveInstall(ws.path);
     const cockpit = resolveCockpitContract(install.contract);
-    return { cockpit, loomwright: { plugin_version: cockpit.plugin_version } };
+    return { cockpit, install, loomwright: { plugin_version: cockpit.plugin_version } };
   } catch (err) {
-    return { cockpit: null, loomwright: { error: "loomwright_unavailable", message: `no Loomwright install resolves for ${ws.path}: ${err instanceof Error ? err.message : String(err)}` } };
+    return { cockpit: null, install: null, loomwright: { error: "loomwright_unavailable", message: `no Loomwright install resolves for ${ws.path}: ${err instanceof Error ? err.message : String(err)}` } };
   }
 }
 
-/** One workspace as the overview shows it: its reports, the signals that hold, its schedule and readiness. */
-function overviewRow(engine: Engine, ws: SavedWorkspace): Record<string, unknown> {
-  const { cockpit, loomwright } = cockpitOf(engine, ws);
+/** One workspace as the overview shows it: its reports, the signals that hold, its schedule, readiness and what runs now. */
+function overviewRow(engine: Engine, ws: SavedWorkspace, resolved: ResolvedWorkspaceCockpit = cockpitOf(engine, ws)): Record<string, unknown> {
+  const { cockpit, loomwright } = resolved;
   const view = workspaceReportsView(engine.store, ws, cockpit, engine.deps.now());
   const sourceOf = (id: string) => cockpit?.signals.find((s) => s.id === id)?.source ?? null;
   return {
@@ -254,7 +263,16 @@ function overviewRow(engine: Engine, ws: SavedWorkspace): Record<string, unknown
     signals: view.signals.filter((s) => s.state === "hit").map((s) => ({ ...s, source: sourceOf(s.id) })),
     schedule: view.schedule,
     readiness: readinessOf(engine.store, ws),
+    // lc-3, read only: the workspace's live Loomwright runs and lanes, and the kernel sessions in it.
+    running: workspaceRunningOf(engine.store, ws.path, engine.deps.readRunState),
   };
+}
+
+/** lc-3, read only: the workspace's action catalogue (`cockpitCatalogueOf`); empty when no contract resolves. */
+function catalogueOf(engine: Engine, ws: SavedWorkspace, resolved: ResolvedWorkspaceCockpit): ReturnType<typeof cockpitCatalogueOf> {
+  if (resolved.cockpit === null || resolved.install === null) return [];
+  const target: CockpitTarget = { workspace: { id: ws.id, path: ws.path }, installPath: resolved.install.installPath, contract: resolved.cockpit };
+  return cockpitCatalogueOf(engine.actions, target, resolved.install.contract.commands);
 }
 
 // ---- Routes -----------------------------------------------------------------------------------------------------
@@ -271,7 +289,8 @@ const workspaceRoute = withEngine((engine, req) => {
     Object.defineProperty(bodies, b.report, { value: b.body, enumerable: true, writable: true, configurable: true });
     Object.defineProperty(stale, b.report, { value: b.stale, enumerable: true, writable: true, configurable: true });
   }
-  return { status: 200, body: { ...overviewRow(engine, ws), bodies, stale_bodies: stale } };
+  const resolved = cockpitOf(engine, ws);
+  return { status: 200, body: { ...overviewRow(engine, ws, resolved), actions: catalogueOf(engine, ws, resolved), bodies, stale_bodies: stale } };
 });
 
 const refreshRoute = withEngine((engine, req) => {
