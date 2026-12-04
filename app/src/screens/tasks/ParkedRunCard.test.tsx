@@ -85,6 +85,16 @@ describe("the card's fields", () => {
   it("names the run by its id when its title is empty", () => {
     draw(run({ title: "  " }));
     expect(screen.getByTestId("parked-run-title").textContent).toBe("Run 2026-11-16-tickets");
+    // The title already is the id: no second line repeating it.
+    expect(screen.queryByTestId("parked-run-id")).toBeNull();
+  });
+
+  // 28n, seen live 2026-12-03: the owner was told to retire run 20261203-180000 and could not find it, because the
+  // card named a titled run only by its title (the run file's, the same for every run of one backlog).
+  it.each([false, true])("shows the run id under a titled run (stranded: %s), as inert text", (stranded) => {
+    draw(run({ stranded, run_id: `2026-12-03-230008-studio-tickets${RLO}` }));
+    expect(screen.getByTestId("parked-run-title").textContent).toBe("Tickets to PRs");
+    expect(screen.getByTestId("parked-run-id").textContent).toBe("Run 2026-12-03-230008-studio-tickets\\u202e");
   });
 
   it("renders untrusted run-file text as inert text: no markup, controls and bidi escaped", () => {

@@ -469,7 +469,9 @@ export type AdmissionRefusalReason =
   | "playbook_daily_limit"
   | "paused"
   | "restarting"
-  | "discard_running";
+  | "discard_running"
+  /** 28m: the launch's playbook is a draft waiting for the owner's review; the enable wakes it (`playbooks/store.ts`). */
+  | "playbook_draft";
 
 /**
  * The admission verdict. A refusal carries when to try again (ISO-8601), or
