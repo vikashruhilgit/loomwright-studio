@@ -27,7 +27,7 @@ Two gaps, both checked:
    - its title and folder;
    - its checklist items, each with the state the workspace's backlog report gives it (Done, Open, Abandoned, …), or "not on the board" when the report has no row for it;
    - the runs that worked on it: a run whose `## Source` names the plan doc, or whose Queue names one of its items, each linking to that run.
-   - A plan doc with an open item and no run reads "Never run · N open". A doc whose own status line says it is an index (`## Status: done (index document …)`) shows its items without a "needs running" mark.
+   - A plan doc with an open item and no run reads "Never run · N open". A plan doc's own `## Status: done (index document …)` stamp does not change that. (Amended in the build: Loomwright stamps every plan doc so, including 28l's, so the stamp says nothing about its items.)
 4. Read only, fail closed, bounded:
    - Every git call is the existing `run-state-checkout.ts` call shape (`git -C <cwd>` with `safe.bareRepository=explicit` and `--no-replace-objects`). The meta reads are batched (one `ls-tree`, one `cat-file --batch`) and cached by blob id, so repeated reads do not re-read unchanged files.
    - A meta branch that can't be read is one note ("Run history on <branch> can't be read"), and the checkout's own runs still show.
