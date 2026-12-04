@@ -279,6 +279,18 @@ describe("GET /loomwright/workspaces/:id/automate-runs", () => {
     expect(await call({ q: "x".repeat(201) })).toMatchObject({ status: 400, body: { error: "invalid_input" } });
   });
 
+  it("lc-9: GET …/automate-runs/:run_id answers one run's details, 404 for no such run, 400 for no run id", async () => {
+    write("ws/.supervisor/automate/automate-2026-12-01-100000.md", PARALLEL_DONE);
+    const detail = loomwrightPart.routes.find((r) => r.path === "/loomwright/workspaces/:id/automate-runs/:run_id")?.handler;
+    const ask = (runId: string) => (detail as NonNullable<typeof detail>)({ params: { id: String(id), run_id: runId }, query: {}, body: undefined, store, now: () => new Date("2026-12-04T10:00:00.000Z") });
+    const found = await ask("automate-2026-12-01-100000");
+    expect(found.status).toBe(200);
+    expect(found.body).toMatchObject({ workspace_id: id, run: { run_id: "automate-2026-12-01-100000", parallel: 2 }, meta: null, progress_cut: 0 });
+    expect((found.body as { progress: { at: string | null; text: string }[] }).progress[1]).toEqual({ at: "2026-12-01T11:00:00Z", text: expect.stringContaining("wave built: wave/run-w1") });
+    expect(await ask("automate-2000-01-01-000000")).toMatchObject({ status: 404, body: { error: "not_found" } });
+    expect(await ask("../x")).toMatchObject({ status: 400, body: { error: "invalid_input" } });
+  });
+
   it("refuses a bad page, an unknown workspace and a folder that reads missing, writing nothing", async () => {
     for (const query of [{ limit: "0" }, { offset: "0", limit: "0" }, { limit: String(RUN_HISTORY_MAX_LIMIT + 1) }, { offset: "-1" }, { offset: "1e3" }, { limit: "abc" }] as Record<string, string>[]) {
       expect(await call(query), JSON.stringify(query)).toMatchObject({ status: 400, body: { error: "invalid_input" } });

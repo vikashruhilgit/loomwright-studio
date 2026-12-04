@@ -135,6 +135,7 @@ describe("AutomateRunsTab", () => {
 
 const RQ = ".supervisor/requirements";
 const plan = (path: string, items: readonly [string, boolean][], runs: LoomwrightBacklogPlan["runs"] = [], over: Partial<LoomwrightBacklogPlan> = {}): LoomwrightBacklogPlan => ({
+  kind: "plan",
   path,
   origin: "meta",
   title: path.slice(path.lastIndexOf("/") + 1),
@@ -221,5 +222,80 @@ describe("AutomateRunsTab, lc-7", () => {
     await screen.findByTestId("loomwright-automate-run");
     await new Promise((r) => setTimeout(r, 60));
     expect(fake.requestsTo("GET /loomwright/workspaces/:id/automate-runs")).toHaveLength(1);
+  });
+});
+
+// ---- lc-9: folder backlogs and a run's details on click ------------------------------------------------------------
+
+describe("AutomateRunsTab, lc-9", () => {
+  it("opening a run reads its details: where from, run config, current block and its whole timeline", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok(page([DONE])));
+    fake.route("GET /loomwright/workspaces/:id/automate-runs/:run_id", (req) =>
+      ok({
+        workspace_id: 5,
+        run: DONE,
+        meta: { branch: "loomwright-meta", commit: "60ab8b4b1dae817f3e0970e4eb0f01ca039afffb" },
+        config: ["mode: safe | limit: 5", "parallel: 2"],
+        current: [],
+        progress: [
+          { at: "2026-12-03T10:52:27Z", text: "run created from backlog x (--parallel 2)" },
+          { at: null, text: `fleet closeout: L1 ${String(req.params?.run_id)} done` },
+        ],
+        progress_cut: 3,
+      }),
+    );
+    render(<AutomateRunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10} />);
+    const row = await screen.findByTestId("loomwright-automate-run");
+    expect(fake.requestsTo("GET /loomwright/workspaces/:id/automate-runs/:run_id")).toHaveLength(0);
+    fireEvent.click(within(row).getByRole("button", { expanded: false }));
+    const details = await within(row).findByTestId("loomwright-run-details");
+    expect(fake.requestsTo("GET /loomwright/workspaces/:id/automate-runs/:run_id")[0]?.req.params).toEqual({ id: 5, run_id: "automate-2026-12-03-162227" });
+    expect(details.textContent).toContain("loomwright-meta at 60ab8b4b");
+    expect(within(details).getByTestId("loomwright-run-config").textContent).toBe("mode: safe | limit: 5 · parallel: 2");
+    expect(within(details).getAllByTestId("loomwright-run-step").map((s) => s.textContent?.trim())).toEqual([
+      expect.stringContaining("run created from backlog x (--parallel 2)"),
+      "fleet closeout: L1 automate-2026-12-03-162227 done",
+    ]);
+    expect(within(details).getByTestId("loomwright-run-progress-cut").textContent).toBe("The 3 oldest steps are not shown; the newest 2 are.");
+    expect(within(row).getAllByTestId("loomwright-automate-item")).toHaveLength(2);
+  });
+
+  it("shows a folder backlog as Folder: <name>, never run, settled by each item's own stamp", async () => {
+    const folder: LoomwrightBacklogPlan = {
+      kind: "folder",
+      path: `${RQ}/archive-approved`,
+      origin: "meta",
+      title: "archive-approved",
+      status: null,
+      index: false,
+      items: [
+        { path: `${RQ}/archive-approved/01-a.md`, checked: false, run_check: null, status: "open" },
+        { path: `${RQ}/archive-approved/02-b.md`, checked: false, run_check: null, status: "done" },
+        { path: `${RQ}/archive-approved/03-c.md`, checked: false, run_check: "skipped", status: "open" },
+      ],
+      runs: [],
+    };
+    mount(() => page([DONE], { plans: [folder] }), {}, withBoard([]));
+    const row = await screen.findByTestId("loomwright-plan");
+    expect(within(row).getByRole("button").textContent).toContain("Folder: archive-approved");
+    expect(row.getAttribute("data-never-run")).toBe("true");
+    expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Never run · 2 still to do · 2 open · 1 done · read from the meta branch");
+  });
+
+  it("takes the board first, then a run's done check-off, then the item's own stamp", async () => {
+    const p: LoomwrightBacklogPlan = {
+      ...PAUTH,
+      items: [
+        { path: `${RQ}/auth-switch/a.md`, checked: false, run_check: "done", status: "open" },
+        { path: `${RQ}/auth-switch/b.md`, checked: false, run_check: null, status: "abandoned" },
+        { path: `${RQ}/auth-switch/c.md`, checked: true, run_check: "done", status: "done" },
+      ],
+    };
+    mount(() => page([DONE], { plans: [p] }), {}, withBoard([["auth-switch/c", "open"]]));
+    const row = (await screen.findAllByTestId("loomwright-plan"))[0] as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { expanded: false }));
+    expect(within(row).getAllByTestId("loomwright-plan-item").map((i) => i.getAttribute("data-state"))).toEqual(["done", "abandoned", "open"]);
+    expect(row.getAttribute("data-pending")).toBe("1");
   });
 });

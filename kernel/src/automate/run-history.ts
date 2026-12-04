@@ -127,6 +127,8 @@ export interface MetaRunSource {
   readonly commit: string;
   readonly automate: readonly MetaRunEntry[];
   readonly planDocs: readonly MetaRunEntry[];
+  /** lc-9: every `.md` under `.supervisor/requirements/` (for folder backlogs and each item's own status). */
+  readonly requirements: readonly MetaRunEntry[];
   readonly read: (objects: readonly string[], maxBytes: number) => ReadonlyMap<string, string>;
 }
 
@@ -142,10 +144,17 @@ export interface BacklogPlanItem {
   readonly checked: boolean;
   /** How the newest run that queued it checked it off (`done`, `skipped`, `abandoned`, or `open`), else null. */
   readonly run_check?: RunItemCheck | null;
+  /** lc-9: the item file's own last `## Status:` (checkout first, else the meta branch), else null (no file, no line). */
+  readonly status?: ItemStatus | null;
 }
 
-/** One `_BACKLOG*.md` plan doc (lc-7): its checklist and the runs that worked on it. */
+/** lc-9: what an item file's own last `## Status:` line says: settled (`done`, `abandoned`) or still `open`. */
+export type ItemStatus = "done" | "abandoned" | "open";
+
+/** One `_BACKLOG*.md` plan doc (lc-7), or a requirement folder with none (lc-9): its items and the runs on it. */
 export interface BacklogPlan {
+  /** `plan`: a `_BACKLOG*.md` doc (`path` is its file); `folder`: a requirement folder with no plan doc (`path` is the folder). */
+  readonly kind: "plan" | "folder";
   readonly path: string;
   readonly origin: RunOrigin;
   readonly title: string;
@@ -549,6 +558,7 @@ export function parsePlanDoc(path: string, text: string, origin: RunOrigin): Omi
     if (m !== null && item !== undefined && items.length < 200) items.push({ path: item, checked: m[1] !== " " });
   }
   return {
+    kind: "plan",
     path,
     origin,
     title: titleLine === undefined ? "" : clean(titleLine.slice(2)),
@@ -593,6 +603,130 @@ function checkoutPlans(checkout: string): Omit<BacklogPlan, "runs">[] {
 }
 
 /**
+ * lc-9: what a requirement file's own last `## Status:` line says. Loomwright's close-out writes `done`, a done with
+ * escalation, or `done_with_escalation — ABANDONED (…)`; `pending`, `ready` and `brief-shipped` are still open. Any
+ * other word (or no line) says nothing: `null`.
+ */
+export function itemStatusOf(text: string): ItemStatus | null {
+  let last: string | null = null;
+  for (const line of text.split(/\r?\n/)) if (line.startsWith("## Status:")) last = line.slice("## Status:".length).trim();
+  if (last === null) return null;
+  if (/^done_with_escalation\b.*\bABANDONED\b/.test(last)) return "abandoned";
+  if (/^done(?:\b|_)/.test(last)) return "done";
+  if (/^(pending|ready|brief-shipped)\b/.test(last)) return "open";
+  return null;
+}
+
+/** Item statuses by blob id or `f:<path>:<mtime>:<size>`, so a repeated read parses only what changed. */
+const STATUSES = new Map<string, ItemStatus | null>();
+
+/** Whether a requirements folder (repo path) is Loomwright's drafts folder, which is never a backlog. */
+const isDraftsFolder = (dir: string): boolean => dir === ".supervisor/requirements/proposed" || dir.startsWith(".supervisor/requirements/proposed/");
+
+/** A folder backlog: the folder and its requirement files (`*.md` not starting with `_`), sorted. */
+function folderPlan(dir: string, files: readonly string[], origin: RunOrigin): Omit<BacklogPlan, "runs"> {
+  return {
+    kind: "folder",
+    path: dir,
+    origin,
+    title: dir.replace(/^\.supervisor\/requirements\//, ""),
+    status: null,
+    index: false,
+    items: [...files].sort().slice(0, 200).map((f) => ({ path: f, checked: false })),
+  };
+}
+
+/**
+ * lc-9: every requirement folder of the checkout and its meta branch (each once, the checkout's wins) that holds
+ * requirement files and no `_BACKLOG*.md`, never `proposed/`, as folder backlogs.
+ */
+function folderPlans(checkout: string, meta: MetaRunRead | undefined): Omit<BacklogPlan, "runs">[] {
+  const dirs = new Map<string, { files: string[]; plan: boolean; origin: RunOrigin }>();
+  const note = (path: string, origin: RunOrigin): void => {
+    const dir = path.slice(0, path.lastIndexOf("/"));
+    if (dir === ".supervisor/requirements" || isDraftsFolder(dir)) return;
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    const at = dirs.get(dir) ?? { files: [], plan: false, origin };
+    if (at.origin !== origin && origin === "meta") return; // the checkout's folder wins
+    if (name.startsWith("_BACKLOG")) at.plan = true;
+    else if (!name.startsWith("_") && !at.files.includes(path)) at.files.push(path);
+    dirs.set(dir, at);
+  };
+  const walk = (rel: string, depth: number): void => {
+    let names: string[];
+    try {
+      names = readdirSync(join(checkout, rel));
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const childRel = `${rel}/${name}`;
+      let st;
+      try {
+        st = lstatSync(join(checkout, childRel));
+      } catch {
+        continue;
+      }
+      if (st.isDirectory() && depth < 4 && !name.startsWith(".")) walk(childRel, depth + 1);
+      else if (st.isFile() && name.endsWith(".md")) note(childRel, "checkout");
+    }
+  };
+  walk(".supervisor/requirements", 0);
+  const local = new Set(dirs.keys());
+  if (meta !== undefined && meta.ok) {
+    for (const e of meta.meta.requirements) {
+      const dir = e.path.slice(0, e.path.lastIndexOf("/"));
+      if (!local.has(dir)) note(e.path, "meta");
+    }
+  }
+  return [...dirs.entries()].filter(([, d]) => !d.plan && d.files.length > 0).map(([dir, d]) => folderPlan(dir, d.files, d.origin));
+}
+
+/** lc-9: each path's own status, from the checkout's file, else the meta branch's (one batch for what isn't cached). */
+function itemStatuses(checkout: string, paths: readonly string[], meta: MetaRunRead | undefined): Map<string, ItemStatus | null> {
+  const out = new Map<string, ItemStatus | null>();
+  const metaIds = new Map<string, string>();
+  if (meta !== undefined && meta.ok) for (const e of meta.meta.requirements) if (e.size <= MAX_REQUIREMENT_BYTES) metaIds.set(e.path, e.id);
+  const unread: string[] = [];
+  for (const path of paths) {
+    if (!insidePath(path)) continue;
+    try {
+      const st = lstatSync(join(checkout, path));
+      if (st.isFile() && st.size <= MAX_REQUIREMENT_BYTES) {
+        const key = `f:${checkout}/${path}:${st.mtimeMs}:${st.size}`;
+        let status = STATUSES.get(key);
+        if (status === undefined) {
+          const text = requirementText(checkout, path);
+          status = remember(STATUSES, key, text === undefined ? null : itemStatusOf(text));
+        }
+        out.set(path, status);
+        continue;
+      }
+    } catch {
+      // not in the checkout: the meta branch's copy, below
+    }
+    const id = metaIds.get(path);
+    if (id === undefined) continue;
+    const cached = STATUSES.get(`b:${id}`);
+    if (cached !== undefined) out.set(path, cached);
+    else unread.push(path);
+  }
+  if (unread.length > 0 && meta !== undefined && meta.ok) {
+    try {
+      const texts = meta.meta.read(unread.map((p) => metaIds.get(p) as string), MAX_REQUIREMENT_BYTES);
+      for (const path of unread) {
+        const id = metaIds.get(path) as string;
+        const text = texts.get(id);
+        out.set(path, remember(STATUSES, `b:${id}`, text === undefined ? null : itemStatusOf(text)));
+      }
+    } catch {
+      // The meta branch can't be read now: those items show no status of their own.
+    }
+  }
+  return out;
+}
+
+/**
  * Every plan doc of `checkout` and its meta branch (each path once, the checkout's wins), newest first by the date in
  * its name, each with the runs in `rows` that worked on it: a run whose `## Source` names the doc, or whose Queue
  * names one of its items.
@@ -620,17 +754,21 @@ export function readBacklogPlans(checkout: string, rows: readonly RunHistoryRow[
       if (plan !== null) plans.push(plan);
     }
   }
+  // lc-9: requirement folders with no plan doc are backlogs too, after the dated plan docs.
+  plans.push(...folderPlans(checkout, meta));
   const runs = rows.filter((r): r is RunHistoryRun => r.kind === "run");
   const base = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
-  return plans
+  // Sort and cut first, then read item statuses for exactly the plans answered (never a pre-sort slice).
+  const answered = plans
     .sort((a, b) => {
       const ka = timeKey(base(a.path));
       const kb = timeKey(base(b.path));
       if (ka !== kb) return ka < kb ? 1 : -1;
       return a.path < b.path ? 1 : a.path > b.path ? -1 : 0;
     })
-    .slice(0, MAX_PLANS)
-    .map((plan) => {
+    .slice(0, MAX_PLANS);
+  const statuses = itemStatuses(checkout, [...new Set(answered.flatMap((p) => p.items.map((i) => i.path)))], meta);
+  return answered.map((plan) => {
       const items = new Set(plan.items.map((i) => i.path));
       // `runs` is newest first, so the first run that queued an item has its latest check-off.
       const runCheck = (path: string): RunItemCheck | null => {
@@ -642,9 +780,14 @@ export function readBacklogPlans(checkout: string, rows: readonly RunHistoryRow[
       };
       return {
         ...plan,
-        items: plan.items.map((i) => ({ ...i, run_check: runCheck(i.path) })),
+        items: plan.items.map((i) => ({ ...i, run_check: runCheck(i.path), status: statuses.get(i.path) ?? null })),
         runs: runs
-          .filter((r) => (r.source?.kind === "backlog" && r.source.value === plan.path) || r.items.some((i) => items.has(i.path)))
+          .filter(
+            (r) =>
+              (plan.kind === "plan" && r.source?.kind === "backlog" && r.source.value === plan.path) ||
+              (plan.kind === "folder" && r.source?.kind === "folder" && r.source.value.replace(/\/+$/, "") === plan.path) ||
+              r.items.some((i) => items.has(i.path)),
+          )
           .map((r) => ({ run_id: r.run_id, status: r.status, origin: r.origin })),
       };
     });
@@ -687,5 +830,93 @@ export function readAutomateHistory(checkout: string, offset = 0, limit = RUN_HI
     page: { total: rows.length, offset, limit, runs: withBriefs(checkout, rows.slice(offset, offset + limit), meta) },
     meta: all.meta,
     plans: readBacklogPlans(checkout, all.rows, meta),
+  };
+}
+
+// ---- lc-9: one run's details, read when the owner opens it ------------------------------------------------------------
+
+/** The most `## Progress` lines a run's details answer: the newest are kept, and the answer says how many were cut. */
+export const MAX_PROGRESS_LINES = 1000;
+
+/** One `## Progress` line: its time (`null` when the line carries none) and the rest, cut to one line. */
+export interface RunProgressLine {
+  readonly at: string | null;
+  readonly text: string;
+}
+
+/** Everything one run file says (lc-9): the run row (with briefs), its config, its `## Current` block, its timeline. */
+export interface RunDetail {
+  readonly run: RunHistoryRun;
+  /** The meta branch and commit it was read at, when it came from there. */
+  readonly meta: { readonly branch: string; readonly commit: string } | null;
+  /** `## Run Config`'s `- ` lines. */
+  readonly config: readonly string[];
+  /** `## Current`'s `- ` lines. */
+  readonly current: readonly string[];
+  /** `## Progress`, in file order (the newest `MAX_PROGRESS_LINES` when longer). */
+  readonly progress: readonly RunProgressLine[];
+  /** How many older Progress lines were left out. */
+  readonly progress_cut: number;
+}
+
+export type RunDetailRead =
+  | { readonly ok: true; readonly detail: RunDetail }
+  | { readonly ok: false; readonly error: "invalid_input" | "not_found" | "run_file_unreadable" | "run_file_too_large" | "run_file_malformed"; readonly message: string };
+
+/** `- ` lines of section `name`, each cut to one line. */
+const bulletLines = (lines: readonly string[], name: string): string[] => (section(lines, name) ?? []).filter((l) => l.startsWith("- ")).map((l) => clean(l.slice(2)));
+
+/**
+ * One run of `checkout` by id, with everything its file says: the checkout's own file, else the meta branch's. Read
+ * only; it never changes what `./run-state.ts` reads.
+ */
+export function readRunDetail(checkout: string, runId: string, meta?: MetaRunRead): RunDetailRead {
+  if (!isRunId(runId)) return { ok: false, error: "invalid_input", message: "that is not a run id" };
+  const name = `${runId}.md`;
+  let text: string | undefined;
+  let origin: RunOrigin = "checkout";
+  try {
+    const path = join(checkout, ".supervisor", "automate", name);
+    const st = lstatSync(path);
+    if (st.isFile()) {
+      if (st.size > MAX_RUN_FILE_BYTES) return { ok: false, error: "run_file_too_large", message: `this run file is larger than ${MAX_RUN_FILE_BYTES} bytes` };
+      text = readFileSync(path, "utf8");
+    }
+  } catch (err) {
+    const code = (err as { code?: unknown }).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") return { ok: false, error: "run_file_unreadable", message: "this run file can't be read" };
+  }
+  if (text === undefined && meta !== undefined && meta.ok) {
+    const entry = meta.meta.automate.find((e) => e.path === `.supervisor/automate/${name}`);
+    if (entry !== undefined) {
+      if (entry.size > MAX_RUN_FILE_BYTES) return { ok: false, error: "run_file_too_large", message: `this run file on ${meta.meta.branch} is larger than ${MAX_RUN_FILE_BYTES} bytes` };
+      try {
+        text = meta.meta.read([entry.id], MAX_RUN_FILE_BYTES).get(entry.id);
+      } catch {
+        return { ok: false, error: "run_file_unreadable", message: `this run file on ${meta.meta.branch} can't be read` };
+      }
+      origin = "meta";
+    }
+  }
+  if (text === undefined || !text.startsWith(RUN_FILE_TITLE)) return { ok: false, error: "not_found", message: `no run ${runId} in this workspace` };
+  const row = parseRunHistory(runId, text, null, new Map(), origin);
+  if (row === undefined || row.kind !== "run") return { ok: false, error: "run_file_malformed", message: row?.kind === "problem" ? row.message : "this run file can't be read as a run" };
+  const [run] = withBriefs(checkout, [row], meta) as [RunHistoryRun];
+  const lines = text.split(/\r?\n/);
+  const all = (section(lines, "Progress") ?? []).filter((l) => l.startsWith("- ")).map((l) => {
+    const at = PROGRESS_TIME.exec(l)?.[1] ?? null;
+    return { at, text: clean(at === null ? l.slice(2) : l.slice(2 + at.length).trim()) };
+  });
+  const cut = Math.max(0, all.length - MAX_PROGRESS_LINES);
+  return {
+    ok: true,
+    detail: {
+      run,
+      meta: origin === "meta" && meta !== undefined && meta.ok ? { branch: meta.meta.branch, commit: meta.meta.commit } : null,
+      config: bulletLines(lines, "Run Config"),
+      current: bulletLines(lines, "Current"),
+      progress: all.slice(cut),
+      progress_cut: cut,
+    },
   };
 }

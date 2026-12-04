@@ -13,6 +13,7 @@ import type {
   LoomwrightActionStartBody,
   LoomwrightActionStartResponse,
   LoomwrightAutomateRunsResponse,
+  LoomwrightRunDetailResponse,
   LoomwrightModesResponse,
   LoomwrightOverviewResponse,
   LoomwrightRefreshResponse,
@@ -55,6 +56,10 @@ export const readActionRun = (api: StudioBridge, run: number): Promise<Reply<Loo
 /** lc-6: one page of the workspace's `/automate` runs, newest first. */
 export const readAutomateRuns = (api: StudioBridge, id: number, offset: number, limit: number, q = ""): Promise<Reply<LoomwrightAutomateRunsResponse>> =>
   send(api, { method: "GET", path: "/loomwright/workspaces/:id/automate-runs", params: { id }, query: { offset: String(offset), limit: String(limit), ...(q.trim() === "" ? {} : { q: q.trim() }) } });
+
+/** lc-9: one run's details: its config, `## Current` block and Progress timeline. */
+export const readRunDetail = (api: StudioBridge, id: number, runId: string): Promise<Reply<LoomwrightRunDetailResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id", params: { id, run_id: runId } });
 
 /** A failed reply in words for a one-line notice. */
 export function replyProblem(request: string, reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>): string {

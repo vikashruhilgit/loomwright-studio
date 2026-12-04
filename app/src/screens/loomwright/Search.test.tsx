@@ -123,3 +123,17 @@ describe("the overview search", () => {
     expect(screen.getByTestId("loomwright-search-none")).toBeTruthy();
   });
 });
+
+describe("the Backlogs search (lc-9 review follow-up)", () => {
+  it("shows a matching plan with nothing left to do, without Show all", async () => {
+    const fake = fakeBridge();
+    const settled = { kind: "plan" as const, path: ".supervisor/requirements/auth-switch/_BACKLOG-x.md", origin: "meta" as const, title: "Switch auth", status: null, index: false, items: [{ path: ".supervisor/requirements/auth-switch/a.md", checked: true, run_check: "done" as const, status: "done" as const }], runs: [] };
+    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok({ workspace_id: 5, total: 0, offset: 0, limit: 50, runs: [], meta: null, plans: [settled] }));
+    tabs("automate-runs", workspace(5), fake.bridge);
+    await screen.findByTestId("loomwright-backlogs");
+    expect(screen.queryAllByTestId("loomwright-plan")).toHaveLength(0);
+    type("auth");
+    expect(screen.getAllByTestId("loomwright-plan").map((p) => p.getAttribute("data-pending"))).toEqual(["0"]);
+    expect(screen.queryByTestId("loomwright-backlogs-all")).toBeNull();
+  });
+});

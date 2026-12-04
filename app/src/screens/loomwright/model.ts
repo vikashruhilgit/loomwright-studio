@@ -470,10 +470,15 @@ export interface PlanView {
 /** A plan doc joined to the board's states (`boardStates`); the board is the authority, the checklist mark a fallback. */
 export function planView(plan: LoomwrightBacklogPlan, states: ReadonlyMap<string, string> | null): PlanView {
   const items = plan.items.map((i) => {
-    const state = states?.get(boardKey(i.path)) ?? null;
-    // With no board row (a moved or deleted file), the newest run's check-off, then the plan's own mark.
-    const ran = i.run_check ?? null;
-    return { path: i.path, state, pending: state !== null ? !SETTLED_STATES.has(state) : ran !== null && ran !== "open" ? false : !i.checked };
+    // The evidence, in order (lc-9): the board's state; else a run's done or abandoned check-off; else the item
+    // file's own last status (done, abandoned, open); else the plan's own check mark. A `skipped` check-off is not
+    // settled work, so it falls through to the item's own status.
+    const board = states?.get(boardKey(i.path)) ?? null;
+    const ran = i.run_check === "done" || i.run_check === "abandoned" ? i.run_check : null;
+    const own = i.status ?? null;
+    const state = board ?? ran ?? own;
+    const pending = state !== null ? !SETTLED_STATES.has(state) : !i.checked;
+    return { path: i.path, state, pending };
   });
   const tally = new Map<string, number>();
   for (const i of items) tally.set(i.state ?? "not on the board", (tally.get(i.state ?? "not on the board") ?? 0) + 1);
