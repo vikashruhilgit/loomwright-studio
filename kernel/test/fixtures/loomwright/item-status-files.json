@@ -26,5 +26,8 @@
   "a/24-cycle-c.md": "# x\n## Status: parked (merged with x into 25-cycle-d)\n",
   "a/25-cycle-d.md": "# x\n## Status: parked (merged with y into 24-cycle-c)\n",
   "a/26-split-missing-dated.md": "# x\n## Status: parked (split 2026-11-02 into a/99-gone)\n",
-  "a/27-merged-with-into-parked.md": "# x\n## Status: parked (merged with z into 13-parked-plain.md)\n"
+  "a/27-merged-with-into-parked.md": "# x\n## Status: parked (merged with z into 13-parked-plain.md)\n",
+  "a/28-done-then-fenced-abandoned.md": "# x\n## Status: done\n\nFormat example:\n```\n## Status: done_with_escalation — ABANDONED (example)\n```\n",
+  "a/29-fenced-proposed-first.md": "# x\nExample:\n```\n## Status: proposed\n```\n\n## Status: pending\n",
+  "a/30-fenced-parked-first.md": "# x\n```\n## Status: parked (example)\n```\n## Status: ready\n"
 }

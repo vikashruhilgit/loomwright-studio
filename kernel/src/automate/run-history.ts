@@ -664,6 +664,8 @@ function parkedTarget(first: string): string {
 /** An item file's own stamps (see `OwnItemStatus`). */
 export function ownItemStatus(text: string): OwnItemStatus {
   const lines = text.split("\n").map((l) => l.replace(/\r$/, ""));
+  // `first` and `lastDone` are read over every line, fenced ones too, as Loomwright 18.3.0's prep awk reads them
+  // (`backlog.sh`): only the done test skips fenced examples. Pinned by fixtures a/28-30; change it with Loomwright.
   let first: string | null = null;
   let lastDone: string | null = null;
   for (const line of lines) {

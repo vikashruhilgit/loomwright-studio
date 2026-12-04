@@ -3,6 +3,7 @@
 # The temp repo has no remote, so gh's merged-PR read fails the same way on every run (github: unverified).
 set -euo pipefail
 files="$1"; lw="$2"; root="$(mktemp -d)"
+trap 'rm -rf "$root"' EXIT
 cd "$root"; git init -q .
 while IFS= read -r k; do
   mkdir -p ".supervisor/requirements/$(dirname "$k")"
@@ -14,4 +15,3 @@ while IFS= read -r k; do
   out="$(jq --arg k "$k" --argjson v "$j" '. + {($k): $v}' <<<"$out")"
 done < <(jq -r 'keys[]' "$files")
 jq -S . <<<"$out"
-rm -rf "$root"

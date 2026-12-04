@@ -110,6 +110,18 @@
       "evidence": "parked into a/13-parked-plain: ## Status: parked (owner has no Copilot access)",
       "state": "parked"
     },
+    "a/28-done-then-fenced-abandoned.md": {
+      "evidence": "## Status: done_with_escalation — ABANDONED (example)",
+      "state": "abandoned"
+    },
+    "a/29-fenced-proposed-first.md": {
+      "evidence": "## Status: proposed",
+      "state": "proposed"
+    },
+    "a/30-fenced-parked-first.md": {
+      "evidence": "## Status: parked (example)",
+      "state": "parked"
+    },
     "b/01-target.md": {
       "evidence": "## Status: ready (merged-PR lookup unverified)",
       "state": "unknown"
