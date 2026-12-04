@@ -58,6 +58,6 @@ kernel/test/sessions-claim-holder.test.ts
 kernel/test/sessions-policy.test.ts
 kernel/test/automate-retire.test.ts
 kernel/test/loomwright-conformance.test.ts
-kernel/test/fixtures
+kernel/test/fixtures/loomwright-18.3.0-instructions.json
 docs/architecture/automate.md
 docs/OPEN_QUESTIONS.md
