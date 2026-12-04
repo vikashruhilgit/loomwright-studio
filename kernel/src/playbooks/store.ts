@@ -758,17 +758,31 @@ export function updatePlaybook(store: Store, params: UpdatePlaybookParams, now: 
  * midnight. Returns how many it woke. The caller's transaction holds it.
  */
 export function wakeLimitHeld(store: Store, id: number, at: string): number {
+  return wakeHeld(store, id, at, "playbook_daily_limit");
+}
+
+/**
+ * Wake the kernel run launches playbook `id`'s draft held (28m, reason `playbook_draft`, `../automate/launch.ts`), as
+ * `wakeLimitHeld` does for its limit. Called when the playbook is enabled. Returns how many it woke. The caller's
+ * transaction holds it.
+ */
+export function wakeDraftHeld(store: Store, id: number, at: string): number {
+  return wakeHeld(store, id, at, "playbook_draft");
+}
+
+/** Each `pending` event for playbook `id` whose latest `event_parked` reason is `reason` and whose `not_before` is later than `at` gets `not_before = at`. */
+function wakeHeld(store: Store, id: number, at: string, reason: "playbook_daily_limit" | "playbook_draft"): number {
   return store
-    .prepare<[string, number, number, string]>(
+    .prepare<[string, number, number, string, string]>(
       `UPDATE event_queue SET not_before = ?
         WHERE status = 'pending' AND not_before IS NOT NULL AND json_valid(payload_json)
           AND (json_extract(payload_json, '$.playbook') = ? OR json_extract(payload_json, '$.automate_run.playbook') = ?)
           AND not_before > ?
           AND (SELECT json_extract(e.payload_json, '$.reason') FROM events e
                 WHERE e.kind = 'event_parked' AND json_valid(e.payload_json) AND json_extract(e.payload_json, '$.queue_id') = event_queue.id
-                ORDER BY e.id DESC LIMIT 1) = 'playbook_daily_limit'`,
+                ORDER BY e.id DESC LIMIT 1) = ?`,
     )
-    .run(at, id, id, at).changes;
+    .run(at, id, id, at, reason).changes;
 }
 
 export interface SetPlaybookPolicyParams {
@@ -858,11 +872,21 @@ export function enablePlaybook(store: Store, params: EnablePlaybookParams, now: 
     if (live) store.prepare("UPDATE playbooks SET mode = ?, mode_set_by = ? WHERE id = ? AND version = ? AND status = 'enabled'").run("live", OWNER, row.id, params.version);
     // A changed limit takes effect at an enable too (an owner `set` makes a draft that an enable puts back).
     const woken = wakeLimitHeld(store, row.id, at);
+    // 28m: the launches the draft held run now.
+    const wokenDraft = wakeDraftHeld(store, row.id, at);
     appendEvent(
       store,
       "playbook_enabled",
       refOf(params.sessionId),
-      { playbook_id: row.id, version: params.version, approval_id: params.approvalId, by: OWNER, ...(live ? { mode: "live" } : {}), ...(woken > 0 ? { woke_limit_held: woken } : {}) },
+      {
+        playbook_id: row.id,
+        version: params.version,
+        approval_id: params.approvalId,
+        by: OWNER,
+        ...(live ? { mode: "live" } : {}),
+        ...(woken > 0 ? { woke_limit_held: woken } : {}),
+        ...(wokenDraft > 0 ? { woke_draft_held: wokenDraft } : {}),
+      },
       at,
     );
     const after = readRow(store, row.id) as PlaybookRow;

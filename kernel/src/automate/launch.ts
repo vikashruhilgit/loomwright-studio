@@ -621,7 +621,9 @@ function promptOf(store: EventContext["store"], run: Run, checkout: string): { r
  * (`disabled`), or a `draft` at a newer version than the session the launch
  * came from, which is a change waiting for the owner's review (any change
  * makes the playbook a draft until its version is enabled again, and a
- * playbook's own runs skip it then, `playbooks/runs.ts`). A draft at the same
+ * playbook's own runs skip it then, `playbooks/runs.ts`). A launch a draft
+ * blocks waits for the enable (28m, `deferForDraft`); a turned-off playbook's
+ * is dropped. A draft at the same
  * version is how a playbook the owner's ask starts runs (the phase 8 exit
  * flow), and is not refused. Seen live 2026-11-17: the owner raised playbook
  * 18's limit, version 3 became a draft, and a Resume queued from version 2's
@@ -657,6 +659,16 @@ function deferForDiscard(): never {
 }
 
 /**
+ * Hold the launch while its playbook is a draft waiting for the owner's review (28m): an `AdmissionRefusedError` with
+ * reason `playbook_draft` and no retry time, thrown before any effect, so the loop releases the `automate-run` step
+ * and parks the event, unconsumed, for `DEFAULT_PARK_MS` (`../loop/loop.ts`), when the launch asks again. The owner's
+ * enable wakes it at once (`wakeDraftHeld`, `../playbooks/store.ts`).
+ */
+function deferForDraft(playbook: number, paused: string): never {
+  throw new AdmissionRefusedError("playbook_draft", null, `playbook_draft: playbook ${playbook} is ${paused}; the launch waits for the owner to enable it`);
+}
+
+/**
  * The `automate-run` step: decide whether the run may start, and start it. Every
  * refusal of ours is a return that stores why, so a redelivery replays it and
  * decides nothing again. So is the manager's Loomwright refusal (an install it
@@ -684,6 +696,10 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
   if (caller.model === null || caller.model === "") return skip("model_unset: the calling session has no model");
   // Not turned off, and not a change waiting for the owner's review (`pausedPlaybook`).
   const paused = pausedPlaybook(pb, caller.playbook_version);
+  // 28m: a draft waiting for review holds the launch, never drops it: a continuation carries an approval the owner
+  // already decided, and a dropped one leaves its run with nothing to continue it (live: approval 74's continuation,
+  // queue 4189, skipped at 15:14 on 2026-12-03; the owner enabled the draft at 15:18). Turned off still drops it.
+  if (paused !== undefined && pb.status === "draft") deferForDraft(run.playbook, paused);
   if (paused !== undefined) return skip(`playbook_not_enabled: playbook ${run.playbook} is ${paused}`);
 
   const read = readAgentSettings(store.dataDir, run.agent);

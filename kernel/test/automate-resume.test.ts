@@ -815,6 +815,21 @@ describe("enabling a playbook wakes what its daily limit held", () => {
     expect(JSON.parse(enabled?.payload_json ?? "{}")).toMatchObject({ playbook_id: 5, woke_limit_held: 2 });
   });
 
+  it("wakes this playbook's launches a draft held (28m); never another playbook's; a limit change alone does not", () => {
+    store.prepare("UPDATE playbooks SET status = 'draft' WHERE id = 5").run();
+    const draftHeld = parked({ agent: "mason", [AUTOMATE_RUN_KEY]: { kind: "continue", session: 287, playbook: 5 } }, "playbook_draft");
+    const otherPlaybook = parked({ agent: "mason", [AUTOMATE_RUN_KEY]: { kind: "continue", session: 288, playbook: 6 } }, "playbook_draft");
+    setPlaybookPolicy(store, { id: 5, field: "token_limit", value: 4_000_000 }, AT);
+    expect(notBefore(draftHeld)).toBe(LATER);
+    store.prepare("UPDATE playbooks SET status = 'draft' WHERE id = 5").run();
+    const version = store.prepare<[], { version: number }>("SELECT version FROM playbooks WHERE id = 5").get()?.version ?? 0;
+    enablePlaybook(store, { id: 5, version, sessionId: null, approvalId: 1 }, AT);
+    expect(notBefore(draftHeld)).toBe(AT.toISOString());
+    expect(notBefore(otherPlaybook)).toBe(LATER);
+    const enabled = store.prepare<[], { payload_json: string }>("SELECT payload_json FROM events WHERE kind = 'playbook_enabled' ORDER BY id DESC LIMIT 1").get();
+    expect(JSON.parse(enabled?.payload_json ?? "{}")).toMatchObject({ playbook_id: 5, woke_draft_held: 1 });
+  });
+
   it("the owner raising the limit wakes it at once (the live case: queue 601 waited for midnight); the same value wakes nothing", () => {
     const resumeHeld = parked({ agent: "mason", [AUTOMATE_RUN_KEY]: { kind: "resume", run_id: RUN_ID, playbook: 5 } }, "playbook_daily_limit");
     setPlaybookPolicy(store, { id: 5, field: "token_limit", value: 3_000_000 }, AT);
@@ -849,16 +864,55 @@ describe("a run launches only while its playbook is not turned off or waiting fo
     return new EventLoop({ store, handlers: { message: handleAutomateRun }, sessions });
   }
 
-  it("a draft (mode live, status draft) is not resumable, and a queued launch starts nothing", async () => {
+  // 28m, seen live 2026-12-03: approval 74's continuation (queue 4189) was parked on the daily limit; the owner raised
+  // the limit, which made playbook 21 a draft at version 2 and woke the continuation into the draft, where it was
+  // skipped and consumed. The owner enabled version 2 four minutes later and nothing was left to continue the run.
+  // A draft waiting for review now holds the launch (parked `playbook_draft`) instead of dropping it, and the
+  // owner's enable wakes it.
+  it("a draft (mode live, status draft) is not resumable, and a queued launch waits for the enable instead of being dropped", async () => {
     queueSourceLaunch();
     const starts: StartSessionParams[] = [];
     const loop = loopWith(starts);
     const { queue_id } = (await resume()).body as { queue_id: number };
     store.prepare("UPDATE playbooks SET status = 'draft', version = 3 WHERE id = 5").run();
     expect(listPausedRuns(store).runs[0]?.blocked).toBe("playbook_not_live");
-    await loop.tick();
+    expect(await loop.tick()).toMatchObject({ parked: 1, done: 0, failed: 0 });
     expect(starts).toEqual([]);
-    expect(getWorkStep(store, `event:${queue_id}:automate-run`)?.result).toEqual({ session_id: null, skipped: "playbook_not_enabled: playbook 5 is a draft at version 3 waiting for review" });
+    expect(getQueueRow(store, queue_id)).toMatchObject({ status: "pending" });
+    expect(getWorkStep(store, `event:${queue_id}:automate-run`)?.result).toBeUndefined();
+    const parkedEvent = store.prepare<[], { payload_json: string }>("SELECT payload_json FROM events WHERE kind = 'event_parked' ORDER BY id DESC LIMIT 1").get();
+    expect(JSON.parse(parkedEvent?.payload_json ?? "{}")).toMatchObject({ queue_id, reason: "playbook_draft" });
+    enablePlaybook(store, { id: 5, version: 3, sessionId: null, approvalId: 1 }, new Date());
+    expect(await loop.tick()).toMatchObject({ done: 1, failed: 0 });
+    expect(starts).toHaveLength(1);
+  });
+
+  it("a continuation an approval queued waits through a draft and continues its session once the owner enables it (28m)", async () => {
+    store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (?, 'mason', 'completed', ?)").run(CALLER.id, checkout);
+    store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (287, 'mason', 'completed', ?)").run(checkout);
+    const held = { ...CALLER, id: 287, cwd: checkout };
+    const starts: StartSessionParams[] = [];
+    const sessions: EventSessions = {
+      async startSession(params) {
+        starts.push(params);
+        return { id: 300 + starts.length } as unknown as SessionHandle;
+      },
+      resumeSession: () => Promise.reject(new Error("unexpected resume")),
+      getSession: (id) => (id === CALLER.id ? ({ ...CALLER } as unknown as SessionRow) : id === 287 ? (held as unknown as SessionRow) : undefined),
+    };
+    const loop = new EventLoop({ store, handlers: { message: handleAutomateRun }, sessions });
+    const run = { repo: "o/r", backlog: join(checkout, ".supervisor", "requirements", "studio", "_BACKLOG.md"), checkout, playbook: 5, playbook_version: 2, task: null, source_session: CALLER.id };
+    const queue_id = enqueueEvent(store, {
+      kind: "message",
+      payload: { agent: "mason", approval_id: 74, [AUTOMATE_RUN_KEY]: { ...run, kind: "continue", of: "backlog", session: 287, prompt: "approved approval 74: git push." } },
+    }).id;
+    store.prepare("UPDATE playbooks SET status = 'draft', version = 3 WHERE id = 5").run();
+    expect(await loop.tick()).toMatchObject({ parked: 1, done: 0 });
+    expect(starts).toEqual([]);
+    enablePlaybook(store, { id: 5, version: 3, sessionId: null, approvalId: 2 }, new Date());
+    expect(await loop.tick()).toMatchObject({ done: 1, failed: 0 });
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toMatchObject({ continueFrom: 287 });
   });
 
   it("a draft at the launch's own version still launches (a playbook the owner's ask starts, the phase 8 exit flow)", async () => {
