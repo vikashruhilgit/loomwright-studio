@@ -76,11 +76,15 @@ export const PROPOSED_ALLOWED_TOOLS: readonly string[] = Object.freeze([
   "mcp__kernel__kernel_approval_list",
   "mcp__kernel__kernel_budget_usage",
   "mcp__kernel__kernel_settings_get",
-  // wa-f: the always-held memory proposal (job `general`). The 31-tool list before it is the last of
-  // `PAST_PROPOSED_TOOL_LISTS` but one, and the 32-tool list before the skill proposal is the last of it.
+  // wa-f: the always-held memory proposal (job `general`). The 31-tool list before it is the fourth of
+  // `PAST_PROPOSED_TOOL_LISTS`, and the 32-tool list before the skill proposal is the fifth.
   "mcp__kernel__kernel_memory_propose",
-  // D52: the always-held skill proposal (job `general`).
+  // D52: the always-held skill proposal (job `general`). The 33-tool list ending here is the last of
+  // `PAST_PROPOSED_TOOL_LISTS`, so an unedited file holding it upgrades to the list below (the wa-f way).
   "mcp__kernel__kernel_skill_propose",
+  // lc-4: Wright's two Loomwright cockpit tools (job `general`, Wright only: never crew-grantable).
+  "mcp__kernel__kernel_loomwright_state",
+  "mcp__kernel__kernel_loomwright_action",
 ]);
 
 /** The file written on a fresh data dir: no model (the owner picks one), the proposed tool policy. */

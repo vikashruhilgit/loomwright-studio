@@ -17,8 +17,11 @@
 // The engine (Design decision 2). The routes and the due work need the kernel's one session manager and its
 // Loomwright install settings, which a route request and the due-work context do not carry, and this part must stay
 // CLI-safe. So `kernel.ts` builds the deps once and registers them per store (`registerLoomwrightCockpit`, a
-// module-level `WeakMap<Store, …>`); the routes and the due work read them back. With nothing registered (the `studio`
-// CLI) every route answers `503 cockpit_unavailable` and the due work does nothing.
+// module-level `WeakMap<Store, …>`); the routes and the due work read them back. The same registration hands Wright's
+// two cockpit tools (`../loomwright/cockpit-tools.ts`, lc-4) this engine through `registerCockpitToolEngine`: the
+// overview row and workspace read below and `startCockpitAction` over the same deps, never a second engine. With
+// nothing registered (the `studio` CLI) every route answers `503 cockpit_unavailable`, the due work does nothing and
+// both tools answer `cockpit_unavailable`.
 //
 // The due work, each loop tick: continue every Ask run whose card the owner decided (`settleCockpitApprovals`: only
 // `once` starts it); the owner's scheduled refreshes (`runDueReportRefreshes`: off by default, nothing while the kill
@@ -28,7 +31,9 @@
 // signal a fresh body reads clear (`endSignalEpisode`).
 //
 // Owner-only: console routes sit behind the API's bearer token, which no session holds, and this part contributes no
-// tool and no `studio` subcommand, so no session, charter or Wright draft reaches a mode or a schedule.
+// tool and no `studio` subcommand (the two cockpit tools are the `loomwright` feature's; this part only registers the
+// engine for them, and neither tool has a mode or schedule field), so no session, charter or Wright draft reaches a
+// mode or a schedule.
 //
 // Mechanism only (invariant 1). Value imports are CLI-safe: `./types.js`, `./workspaces.js` and the Loomwright engine
 // modules; the session manager is a type only (`EventSessions`), never the Agent SDK, the session manager or `kernel.ts`
@@ -44,6 +49,7 @@ import { resolveCockpitContract } from "../loomwright/cockpit-contract.js";
 import type { ResolvedCockpitContract } from "../loomwright/cockpit-contract.js";
 import { readinessFixActions, readinessOf, registerReadiness, startReadiness } from "../loomwright/readiness.js";
 import type { GhRunner, ReadinessDeps } from "../loomwright/readiness.js";
+import { registerCockpitToolEngine } from "../loomwright/cockpit-tools.js";
 import { cachedReportBodies, parseReportScheduleInput, refreshReports, runDueReportRefreshes, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
 import type { ReportInstall, ReportRunner, ReportsDeps } from "../loomwright/reports.js";
 import type { RunStateRead } from "../automate/run-state.js";
@@ -109,9 +115,10 @@ interface Engine {
 const ENGINES = new WeakMap<Store, Engine>();
 
 /**
- * Register the cockpit engine for `store` (the kernel does, once, after its session manager reaped orphans), close
- * any `running` cockpit run a stopped kernel left behind (`reconcileCockpitRuns`), and answer the unregister (the
- * kernel calls it before the store closes). A second registration replaces the first.
+ * Register the cockpit engine for `store` (the kernel does, once, after its session manager reaped orphans), hand it
+ * to Wright's two cockpit tools (`registerCockpitToolEngine`), close any `running` cockpit run a stopped kernel left
+ * behind (`reconcileCockpitRuns`), and answer the unregister (the kernel calls it before the store closes; it removes
+ * the tools' engine too). A second registration replaces the first.
  */
 export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitDeps): () => void {
   const resolveInstall =
@@ -172,6 +179,14 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
   });
   const engine: Engine = { store, deps, reports, actions, resolveInstall, signalsSeen: new Map() };
   ENGINES.set(store, engine);
+  const unregisterTools = registerCockpitToolEngine(store, {
+    overview: () => listSavedWorkspaces(store).map((ws) => overviewRow(engine, ws)),
+    workspace: (id) => {
+      const ws = getSavedWorkspace(store, id);
+      return ws === undefined ? undefined : { row: overviewRow(engine, ws), bodies: cachedReportBodies(store, ws) };
+    },
+    start: (req) => startCockpitAction(actions, req),
+  });
   try {
     reconcileCockpitRuns(actions);
   } catch {
@@ -179,6 +194,7 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
   }
   return () => {
     if (ENGINES.get(store) === engine) ENGINES.delete(store);
+    unregisterTools();
     unregisterReadiness();
   };
 }
