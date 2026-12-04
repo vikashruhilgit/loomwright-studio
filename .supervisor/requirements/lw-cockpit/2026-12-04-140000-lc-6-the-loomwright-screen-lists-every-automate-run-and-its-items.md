@@ -56,3 +56,9 @@ docs/architecture/loomwright-cockpit.md
 docs/evidence/lc-6-automate-runs-tab.md
 
 ## Status: pending
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-04T11:16:11Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright-studio/pull/368
