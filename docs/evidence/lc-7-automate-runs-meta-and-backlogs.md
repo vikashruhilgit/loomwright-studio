@@ -25,13 +25,23 @@ The kernel was built from this branch and the service reinstalled. Then the inst
   - `wright-aware/_BACKLOG-…-wright-knows-studio-and-learns.md`: 6 items. Run `automate-2026-11-28-074140` re-queued some of them.
 - **Live state** of the workspace after the read: `idle`. The two stale lane files on the meta branch (`automate-2026-10-20-112616-L2`, `automate-2026-11-01-042119-L9`) show as "Running (not live here)" and leave single drain alone.
 
-**Not walked in the app.** The app was packaged and relaunched from this branch. Studio's window then sat on another Space behind a full-screen app, so the tab was not opened and no screenshot was taken. Owner step: open Loomwright → loomwright-studio → Automate runs and check two things:
-1. The meta note reads "Includes runs read from loomwright-meta at 60ab8b4b".
-2. Backlogs shows 28l as "Never run".
+**In the app (owner switched Spaces, 2026-12-04 ~17:20).** The loomwright-studio workspace's Automate runs tab read:
+- "202 runs · showing 1 to 50, newest first";
+- "Includes runs read from loomwright-meta at 60ab8b4b (as last fetched)";
+- Backlogs first, with 28l marked "Never run · 1 still to do · 1 open".
+
+The first walk also showed two wrong rows, fixed below (3 and 4). After the fixes, the installed kernel and the workspace's cached board give "2 of 64 with work still to do · 1 never run":
+- 28l: never run, 1 open;
+- phase-8-22: 1 item still `proposed`, 4 runs.
+
+The final relaunch's fresh window exposed no accessibility tree to click, so that last state was computed from the installed kernel's answer and the board body, with the tab's own rule. It was not re-screenshotted.
 
 ## Found in the build, fixed before this PR
 
 **Every plan doc is stamped as an index.** Loomwright's Product Owner stamps every plan doc `## Status: done (index document — nothing to implement)`, 28l's included. The first cut used that stamp to say "never needs running" and so hid 28l. The stamp is the doc's own (the doc is no work item) and says nothing about its items, so it no longer affects "Never run". lc-7's AC3 is amended on `loomwright-meta` to say so.
+
+3. **Bare checklist names.** Older plan docs (auth-switch's, phase-8-20's) list bare `<file>.md` names beside the plan instead of full paths. They read "Never run · 5 not on the board" until relative entries were resolved: a bare name beside the plan doc, `<folder>/<file>.md` under `.supervisor/requirements/`, `..` dropped.
+4. **Moved items.** A plan whose items were moved (github-app's superseded plan lists paths whose files now live in `superseded/`) has no board rows. Each plan item now carries the newest run's check-off (`run_check`). With no board row, an item a run checked off (`done`/`skipped`/`abandoned`) counts as settled, and only then does the plan's own mark decide.
 
 ## Limits
 

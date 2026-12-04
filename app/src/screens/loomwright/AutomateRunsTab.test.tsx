@@ -203,6 +203,12 @@ describe("AutomateRunsTab, lc-7", () => {
     expect(within(row).getByRole("link").getAttribute("href")).toBe("#/loomwright/5/automate-runs?run=automate-2026-11-28-074140");
   });
 
+  it("counts an item the board has no row for as settled when a run checked it off", async () => {
+    const moved = { ...PAUTH, items: [{ path: `${RQ}/github-app/gone.md`, checked: false, run_check: "abandoned" as const }, { path: `${RQ}/github-app/left.md`, checked: false, run_check: null }] };
+    mount(() => page([DONE], { plans: [moved] }), {}, withBoard([]));
+    expect((await screen.findByTestId("loomwright-plan")).getAttribute("data-pending")).toBe("1");
+  });
+
   it("falls back to each plan's own check marks, and says so, when the backlog report hasn't been read", async () => {
     mount(() => page([DONE], { plans: [PAUTH] }), {}, workspace(5, { bodies: {} }));
     expect(await screen.findByTestId("loomwright-backlogs-no-board")).toBeTruthy();

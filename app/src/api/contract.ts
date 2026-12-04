@@ -2746,7 +2746,7 @@ export interface LoomwrightBacklogPlan {
   /** Its status says it is an index document. */
   readonly index: boolean;
   /** Each checklist item's path and the plan's own check mark (the board's state is the authority). */
-  readonly items: readonly { readonly path: string; readonly checked: boolean }[];
+  readonly items: readonly { readonly path: string; readonly checked: boolean; readonly run_check?: LoomwrightRunItemCheck | null }[];
   readonly runs: readonly { readonly run_id: string; readonly status: string; readonly origin: LoomwrightRunOrigin }[];
 }
 

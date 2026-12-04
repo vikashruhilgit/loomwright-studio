@@ -140,6 +140,8 @@ export type MetaRunState = null | { readonly branch: string; readonly commit: st
 export interface BacklogPlanItem {
   readonly path: string;
   readonly checked: boolean;
+  /** How the newest run that queued it checked it off (`done`, `skipped`, `abandoned`, or `open`), else null. */
+  readonly run_check?: RunItemCheck | null;
 }
 
 /** One `_BACKLOG*.md` plan doc (lc-7): its checklist and the runs that worked on it. */
@@ -524,6 +526,17 @@ export function readRunHistory(checkout: string, offset = 0, limit = RUN_HISTORY
 export const MAX_PLANS = 500;
 const CHECKLIST_LINE = /^- \[( |x|X)\] (\S+\.md)\b/;
 
+/**
+ * A checklist entry as a repo path. Plan docs write it three ways: the full `.supervisor/requirements/<folder>/<file>.md`
+ * (Product Owner's current template), a bare `<file>.md` beside the plan doc (older plans, e.g. auth-switch's), or
+ * `<folder>/<file>.md` under `.supervisor/requirements/`. `undefined` for anything else: an absolute path, a `..`.
+ */
+function checklistPath(planPath: string, entry: string): string | undefined {
+  const dir = planPath.includes("/") ? planPath.slice(0, planPath.lastIndexOf("/")) : "";
+  const full = entry.startsWith(".supervisor/") ? entry : !entry.includes("/") ? (dir === "" ? entry : `${dir}/${entry}`) : `.supervisor/requirements/${entry}`;
+  return insidePath(full) ? full : undefined;
+}
+
 /** A plan doc's text as a plan, without its runs. */
 export function parsePlanDoc(path: string, text: string, origin: RunOrigin): Omit<BacklogPlan, "runs"> {
   const lines = text.split(/\r?\n/);
@@ -532,7 +545,8 @@ export function parsePlanDoc(path: string, text: string, origin: RunOrigin): Omi
   const items: BacklogPlanItem[] = [];
   for (const line of section(lines, "Checklist") ?? []) {
     const m = CHECKLIST_LINE.exec(line.trim());
-    if (m !== null && items.length < 200) items.push({ path: clean(m[2] as string), checked: m[1] !== " " });
+    const item = m === null ? undefined : checklistPath(path, clean(m[2] as string));
+    if (m !== null && item !== undefined && items.length < 200) items.push({ path: item, checked: m[1] !== " " });
   }
   return {
     path,
@@ -618,8 +632,17 @@ export function readBacklogPlans(checkout: string, rows: readonly RunHistoryRow[
     .slice(0, MAX_PLANS)
     .map((plan) => {
       const items = new Set(plan.items.map((i) => i.path));
+      // `runs` is newest first, so the first run that queued an item has its latest check-off.
+      const runCheck = (path: string): RunItemCheck | null => {
+        for (const r of runs) {
+          const hit = r.items.find((i) => i.path === path);
+          if (hit !== undefined) return hit.check;
+        }
+        return null;
+      };
       return {
         ...plan,
+        items: plan.items.map((i) => ({ ...i, run_check: runCheck(i.path) })),
         runs: runs
           .filter((r) => (r.source?.kind === "backlog" && r.source.value === plan.path) || r.items.some((i) => items.has(i.path)))
           .map((r) => ({ run_id: r.run_id, status: r.status, origin: r.origin })),

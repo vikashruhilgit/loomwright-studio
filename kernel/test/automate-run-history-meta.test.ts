@@ -168,6 +168,12 @@ describe("readAutomateHistory over a checkout and its meta branch", () => {
     ]);
   });
 
+  it("gives each plan item the newest run's check-off, or null when no run queued it", () => {
+    repo(META);
+    const read = readAutomateHistory(ws, 0, 50, readMetaBranch(ws));
+    expect(read.ok && read.plans.map((p) => p.items.map((i) => i.run_check))).toEqual([["open"], ["done", "done"], [null]]);
+  });
+
   it("keeps the checkout's runs and says why when the meta branch can't be read", () => {
     git(tmp, "init", "-q", "-b", "main", ws);
     writeFileSync(join(ws, ".gitignore"), "# loomwright-meta-branch: loomwright-meta\n");
@@ -191,8 +197,17 @@ describe("readAutomateHistory over a checkout and its meta branch", () => {
 });
 
 describe("parsePlanDoc", () => {
+  it("resolves a bare checklist name beside the plan doc and a folder-relative one under requirements, and drops `..`", () => {
+    const plan = parsePlanDoc(".supervisor/requirements/auth-switch/_BACKLOG-x.md", "# T\n## Checklist\n- [ ] 2026-11-08-a.md\n- [x] phase-8-20/b.md\n- [ ] .supervisor/requirements/c/d.md\n- [ ] ../../etc/e.md\n", "meta");
+    expect(plan.items.map((i) => i.path)).toEqual([
+      ".supervisor/requirements/auth-switch/2026-11-08-a.md",
+      ".supervisor/requirements/phase-8-20/b.md",
+      ".supervisor/requirements/c/d.md",
+    ]);
+  });
+
   it("reads the title, status, index mark and checklist, and only `.md` checklist paths", () => {
     const plan = parsePlanDoc("p/_BACKLOG.md", "# T\n## Status: done (index document)\n## Order\n- [ ] not/this.md\n## Checklist\n- [ ] a/01.md\n- [x] a/02.md\n- [ ] not a path\n## Next\n", "checkout");
-    expect(plan).toEqual({ path: "p/_BACKLOG.md", origin: "checkout", title: "T", status: "done (index document)", index: true, items: [{ path: "a/01.md", checked: false }, { path: "a/02.md", checked: true }] });
+    expect(plan).toEqual({ path: "p/_BACKLOG.md", origin: "checkout", title: "T", status: "done (index document)", index: true, items: [{ path: ".supervisor/requirements/a/01.md", checked: false }, { path: ".supervisor/requirements/a/02.md", checked: true }] });
   });
 });

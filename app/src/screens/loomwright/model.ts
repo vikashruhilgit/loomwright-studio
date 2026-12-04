@@ -436,7 +436,10 @@ export interface PlanView {
   readonly items: readonly { readonly path: string; readonly state: string | null; readonly pending: boolean }[];
   /** Items per board state, in the board's order (`not on the board` last). */
   readonly counts: readonly (readonly [string, number])[];
-  /** Items still needing work: a board state that is not settled, or, with no board row, an unchecked checklist line. */
+  /**
+   * Items still needing work: a board state that is not settled; with no board row, one no run checked off and the
+   * plan's checklist leaves unchecked.
+   */
   readonly pending: number;
   /**
    * It has pending items and no run worked on it. A plan doc's own `done (index document …)` stamp does not count:
@@ -449,7 +452,9 @@ export interface PlanView {
 export function planView(plan: LoomwrightBacklogPlan, states: ReadonlyMap<string, string> | null): PlanView {
   const items = plan.items.map((i) => {
     const state = states?.get(boardKey(i.path)) ?? null;
-    return { path: i.path, state, pending: state === null ? !i.checked : !SETTLED_STATES.has(state) };
+    // With no board row (a moved or deleted file), the newest run's check-off, then the plan's own mark.
+    const ran = i.run_check ?? null;
+    return { path: i.path, state, pending: state !== null ? !SETTLED_STATES.has(state) : ran !== null && ran !== "open" ? false : !i.checked };
   });
   const tally = new Map<string, number>();
   for (const i of items) tally.set(i.state ?? "not on the board", (tally.get(i.state ?? "not on the board") ?? 0) + 1);
