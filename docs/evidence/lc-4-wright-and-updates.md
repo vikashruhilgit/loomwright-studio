@@ -208,7 +208,7 @@ Built only from the two versions' `capabilities.json` contracts.
 
 ## What would close Validation 2
 
-1. **Check 1, the data part (kernel).** Make janitor's actionable count reach Wright through `kernel_loomwright_state`, as described under check 1, and pin it with a janitor body longer than 2,000 characters.
+1. **Check 1, the data part (kernel).** Make janitor's actionable count reach Wright through `kernel_loomwright_state`, as described under check 1, and pin it with a janitor body longer than 2,000 characters. **Fixed in code since this walk (review iteration 1), not re-walked live:** both fixes above are in. Each signal hit in a row carries its `field` and the `value` it compared, and each workspace summary opens with `signal_values` before its cut text, all inside the wrapper. `loomwright-cockpit-tools.test.ts` pins it with a janitor-shaped body whose `summary` comes after the 2,000-character cut. Re-running walk A would confirm it on the real janitor.
 2. **Check 1, the chat part (owner).** With a model set for Wright in the app, ask "what needs attention in loomwright-studio?" with loomwright-studio saved as a workspace and its reports refreshed. Record here that the reply names janitor's actionable count and the follow-up drafts, with their ages. This spends tokens.
 3. **Check 2 (Loomwright).** Needs a Loomwright version where `janitor-act` is not `manual_only`, or one where `janitor` is no longer `policy_blocked`. Then, with janitor-act on Ask, ask Wright to clean up leftover lanes and record the one card. Until then it can't be reached, and it isn't owner-pending.
 

@@ -16,7 +16,7 @@ import { WRIGHT_ONLY_TOOLS } from "../src/features/catalogue.js";
 import { setCockpitMode } from "../src/loomwright/actions.js";
 import { resolveCockpitContract } from "../src/loomwright/cockpit-contract.js";
 import type { ResolvedCockpitContract } from "../src/loomwright/cockpit-contract.js";
-import { COCKPIT_TOOLS_SOURCE, MAX_REPORT_SUMMARY_CHARS, actionTool, registerCockpitToolEngine, stateTool } from "../src/loomwright/cockpit-tools.js";
+import { COCKPIT_TOOLS_SOURCE, MAX_REPORT_SUMMARY_CHARS, MAX_SIGNAL_VALUE_CHARS, actionTool, cockpitSignalValue, registerCockpitToolEngine, stateTool } from "../src/loomwright/cockpit-tools.js";
 import { readLoomwrightContract } from "../src/loomwright/contract.js";
 import type { LoomwrightContract } from "../src/loomwright/contract.js";
 import { LOOMWRIGHT_SCHEDULES_FILE, reportResultPath } from "../src/loomwright/reports.js";
@@ -241,6 +241,51 @@ describe("AC2: kernel_loomwright_state reads the cached cockpit, every report va
     expect(answer.cut).toEqual({ summaries_cut: 1, summaries_not_shown: 0 });
     expect((await call(stateTool, { workspace: 999 })).error).toBe("workspace_unknown");
     expect(() => z.object(stateTool.shape).parse({ workspace: 0 })).toThrow();
+  });
+
+  // Review finding (lc-4 iteration 1): janitor 18.3.0 writes `summary` after ~30,000 characters of `groups`, so the
+  // 2,000-character summary never held `/summary/actionable` and the overview's hit carried no value.
+  // Pin: dropping `...reading(s.id, s.report)` in `overviewRow`, or `signal_values` from the summary, fails this.
+  it("a field the report writes late in a long body (janitor's /summary/actionable) reaches Wright through both answers, inside the wrapper", async () => {
+    // 18.3.0 declaring only reports: the signals resolve from the pinned table, which has janitor-actionable.
+    installPath = writeLoomwrightInstall(join(tmp, "install-partial"), "cockpitPartial");
+    contract = readLoomwrightContract(installPath, { warn: () => undefined });
+    expect(resolveCockpitContract(contract).signals.find((s) => s.id === "janitor-actionable")?.field).toBe("/summary/actionable");
+    register();
+    const groups = Array.from({ length: 150 }, (_, i) => ({ kind: "lane", id: `lane-${i}`, path: `/tmp/lanes/${"x".repeat(120)}-${i}`, action: "remove" }));
+    const body = { schema_version: 1, generated_at: T0.toISOString(), groups, summary: { actionable: 7, report_only: 3 } };
+    expect(JSON.stringify(body).length).toBeGreaterThan(20_000);
+    expect(JSON.stringify(body).indexOf('"summary"')).toBeGreaterThan(MAX_REPORT_SUMMARY_CHARS);
+    reportRow("janitor", body, 120);
+
+    const overview = await call(stateTool, {});
+    expect(Object.keys(overview).sort()).toEqual(["data", "kernel", "workspaces"]);
+    const rows = unwrapped(overview.data) as { signals: { id: string; field: string; value: unknown }[] }[];
+    expect(rows[0]!.signals.find((s) => s.id === "janitor-actionable")).toMatchObject({ field: "/summary/actionable", value: 7 });
+
+    const one = await call(stateTool, { workspace: wsId });
+    expect(Object.keys(one).sort()).toEqual(["cut", "data", "kernel", "workspaces"]);
+    const parsed = unwrapped(one.data) as {
+      signals: { id: string; value: unknown }[];
+      report_summaries: { report: string; signal_values: { signal: string; field: string; value: unknown }[]; summary: string }[];
+    };
+    expect(parsed.signals.find((s) => s.id === "janitor-actionable")?.value).toBe(7);
+    const janitor = parsed.report_summaries.find((s) => s.report === "janitor")!;
+    // The summary text is cut before `summary`; the signal's value still reaches Wright, before that text.
+    expect(janitor.summary.endsWith("… (cut)")).toBe(true);
+    expect(janitor.summary).not.toContain("actionable");
+    expect(janitor.signal_values).toContainEqual({ signal: "janitor-actionable", field: "/summary/actionable", value: 7 });
+    expect(Object.keys(janitor)).toEqual(["report", "stale", "signal_values", "summary"]);
+  });
+
+  it("cockpitSignalValue: a value whose JSON fits is kept as is; a longer one is its JSON cut at MAX_SIGNAL_VALUE_CHARS; nothing read is null", () => {
+    expect(cockpitSignalValue(7)).toBe(7);
+    expect(cockpitSignalValue({ a: [1, 2] })).toEqual({ a: [1, 2] });
+    expect(cockpitSignalValue(undefined)).toBeNull();
+    const long = cockpitSignalValue("v".repeat(MAX_SIGNAL_VALUE_CHARS * 3));
+    expect(typeof long).toBe("string");
+    expect((long as string).length).toBe(MAX_SIGNAL_VALUE_CHARS);
+    expect((long as string).endsWith("… (cut)")).toBe(true);
   });
 });
 

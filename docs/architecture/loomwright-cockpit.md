@@ -20,14 +20,14 @@ The `studio` CLI loads every console part, so the part may not import the Agent 
 
 ## Routes
 
-Every route is an owner route behind the API's bearer token, which no session holds. The part contributes no tool and no `studio` subcommand, so no session, charter or Wright draft can set a mode or a schedule (AC7).
+Every route is an owner route behind the API's bearer token, which no session holds. The part contributes no tool and no `studio` subcommand, so no session, charter or Wright draft can set a mode or a schedule (AC7). Wright's two cockpit tools are the `loomwright` feature's ([Loomwright](loomwright.md#wrights-two-cockpit-tools-lc-4)); this part only registers the engine for them, and neither has a mode or schedule field.
 
 | Route | Answer |
 |---|---|
 | `GET /loomwright/overview` | One row per saved workspace. Each row has its folder state, the install that resolves (or why none does), and each report's status, age, reason and staleness. It also has the signals that hold on the last good bodies, the schedule, and the readiness (`{running, result}`). |
 | `GET /loomwright/workspaces/:id` | The same row, plus each cached body by report name (clipped untrusted data) and which bodies are stale. |
 | `POST /loomwright/workspaces/:id/refresh` | `{reports?}` (absent: every resolved report). Each run starts asynchronously, and the answer lists `started`, `joined` (already running, no second process) and `skipped`. Refused `409 workspace_unavailable` (the folder is not a ready checkout), `409 kill_switch`, `409 loomwright_unavailable` / `no_host_switch`, `400 unknown_report`. |
-| `GET` / `PUT /loomwright/workspaces/:id/modes` | Every cockpit action's mode (no row: `manual`), with `forced_manual`. `PUT {action, mode}` is the only writer of a mode (`set_by = 'owner'`). |
+| `GET` / `PUT /loomwright/workspaces/:id/modes` | Every cockpit action's mode (no row: `manual`), with `forced_manual`. `PUT {action, mode}` is the owner's only writer of a mode (`set_by = 'owner'`). The kernel's only other write is the version watcher's narrowing reset: an `auto` mode goes back to `ask` when a Loomwright update broadens that action's effect (`resetBroadenedAutoModes`, `set_by = 'kernel'`, migration 028). |
 | `POST /loomwright/workspaces/:id/actions/:action/start` | `{args?, input?}`, started by `owner`. In `manual` it answers a plain-words step and runs nothing. In `ask` it answers the `awaiting_approval` run and one approval card. In `auto` it answers the `running` run. A refusal carries its `refused` run. |
 | `GET /loomwright/action-runs/:id` | One run. |
 | `POST /loomwright/action-runs/:id/stop` / `kill` | The owner's per-run Stop or Kill of a running guarded script (`stopCockpitRun`), answered `{run}` once the run has ended. Refused `409 session_run` with its `session_id` for a command run (its session has the session manager's `POST /sessions/:id/stop` and `/kill`), `409 not_running` for a run that has ended or waits for its card, `409 not_live` for a `running` row this kernel does not run, `404 not_found`. |

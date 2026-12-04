@@ -89,7 +89,7 @@ For Loomwright 17.2.0 these are `LOOMWRIGHT_HOST_MODE` and `LOOMWRIGHT_HOST_STAT
 
 ## The `kernel_loomwright_capabilities` tool
 
-The `loomwright` feature contributes one kernel tool, `kernel_loomwright_capabilities` (no arguments). It reads the contract of the calling session's own install (the row's `loomwright_path`) and returns only these fields (values illustrative):
+The `loomwright` feature contributes three kernel tools: `kernel_loomwright_capabilities`, described here, and Wright's two cockpit tools (`kernel_loomwright_state` and `kernel_loomwright_action`, [below](#wrights-two-cockpit-tools-lc-4)). `kernel_loomwright_capabilities` takes no arguments. It reads the contract of the calling session's own install (the row's `loomwright_path`) and returns only these fields (values illustrative):
 
 ```json
 {
@@ -111,6 +111,17 @@ The `loomwright` feature contributes one kernel tool, `kernel_loomwright_capabil
 ```
 
 The last five keys are the resolved cockpit ([contract v2](loomwright-contract-v2.md#resolution-contract-else-the-pinned-table-else-nothing)): `command_effects` has one entry per command, with `effect`, `exclusive` and `source` `null` when neither the contract nor the pinned table says; `reports`, `actions` and `setup_modules` list names and `signals` ids, each with its `source` (`contract` or `pinned`). The `commands` entries stay `{name, description}`. No hook script, matcher or writes, no `generated_by`, and no report's or action's `script` or `args`: the only path in the output is the install path. A session with no row or no recorded install gets an `isError` result. `loomwrightManifestSummary(contract)` is the same information as bounded text (names and one-line descriptions, at most 4000 characters, ending in `(truncated)` when cut). It is exported for Wright's context; nothing calls it yet.
+
+## Wright's two cockpit tools (lc-4)
+
+`kernel/src/loomwright/cockpit-tools.ts` adds two tools over the [cockpit engine](loomwright-cockpit.md), which the console part hands them through `registerCockpitToolEngine` (a module-level `WeakMap<Store, …>`), so `loomwright/` never imports `console/`. With nothing registered (the `studio` CLI) both answer `cockpit_unavailable` and nothing runs.
+
+- `kernel_loomwright_state(workspace?)`: read-only. Without `workspace`, the overview: every saved workspace, each report with its status, `age_seconds` and `stale`, the signals that hold (each with the `field` it read and the `value` it compared there) and the readiness checks. With `workspace`, that workspace's row plus each cached report's summary, which opens with `signal_values` (every declared signal on that report: its field and the value there) before the body's JSON text, cut at 2,000 characters. Each signal value is cut at 500 characters of JSON, so a field a report writes late in a long body (janitor 18.3.0's `summary`) still reaches Wright. The answer is bounded at 24,000 characters (whole rows or summaries dropped, counted in `cut`).
+- `kernel_loomwright_action(workspace, action, args?, input?)`: starts the action with `started_by = 'wright'` in the mode the owner set for it in that workspace. Manual (the default) runs nothing and returns the owner's steps, Ask creates one approval card, and Auto starts the run; the answer says which, with the run id when there is one. It has no mode or schedule field and never calls `setCockpitMode` or `setReportSchedule`.
+
+**Wright only.** The caller is the calling session's agent, never the tool input: any other caller is refused `not_lead` before the engine is read, so nothing runs. Both names are in the catalogue's `WRIGHT_ONLY_TOOLS` (`kernel/src/features/catalogue.ts`), which keeps them out of the drafting text and every job grant, and `validateCharter` refuses a charter that lists one.
+
+**Untrusted data.** Every report-derived value (a report's name, reason and body, a signal's explanation and compared value, a readiness check's evidence) is inside one `<untrusted-data source="loomwright-cockpit">` wrapper (`wrapUntrusted`, its tags defused), as the answer's `data` field, after `untrustedReportValue` cleaned it. Only kernel values (the kernel line, counts and cut notes) sit outside it.
 
 ## `/status`
 

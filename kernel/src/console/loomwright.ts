@@ -49,9 +49,10 @@ import { resolveCockpitContract } from "../loomwright/cockpit-contract.js";
 import type { ResolvedCockpitContract } from "../loomwright/cockpit-contract.js";
 import { readinessFixActions, readinessOf, registerReadiness, startReadiness } from "../loomwright/readiness.js";
 import type { GhRunner, ReadinessDeps } from "../loomwright/readiness.js";
-import { registerCockpitToolEngine } from "../loomwright/cockpit-tools.js";
-import { cachedReportBodies, parseReportScheduleInput, refreshReports, runDueReportRefreshes, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
-import type { ReportInstall, ReportRunner, ReportsDeps } from "../loomwright/reports.js";
+import { cockpitSignalValue, registerCockpitToolEngine } from "../loomwright/cockpit-tools.js";
+import type { CockpitToolBody } from "../loomwright/cockpit-tools.js";
+import { cachedReportBodies, parseReportScheduleInput, readJsonPointer, refreshReports, runDueReportRefreshes, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
+import type { ReportInstall, ReportRunner, ReportsDeps, ServedReportBody } from "../loomwright/reports.js";
 import type { RunStateRead } from "../automate/run-state.js";
 import type { Store } from "../store/store.js";
 import { emptyConsolePart } from "./types.js";
@@ -180,10 +181,10 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
   const engine: Engine = { store, deps, reports, actions, resolveInstall, signalsSeen: new Map() };
   ENGINES.set(store, engine);
   const unregisterTools = registerCockpitToolEngine(store, {
-    overview: () => listSavedWorkspaces(store).map((ws) => overviewRow(engine, ws)),
+    overview: () => listSavedWorkspaces(store).map((ws) => overviewRow(engine, ws, { bodies: cachedReportBodies(store, ws) })),
     workspace: (id) => {
       const ws = getSavedWorkspace(store, id);
-      return ws === undefined ? undefined : { row: overviewRow(engine, ws), bodies: cachedReportBodies(store, ws) };
+      return ws === undefined ? undefined : wrightWorkspace(engine, ws);
     },
     start: (req) => startCockpitAction(actions, req),
   });
@@ -255,11 +256,23 @@ function cockpitOf(engine: Engine, ws: SavedWorkspace): { readonly cockpit: Reso
   }
 }
 
-/** One workspace as the overview shows it: its reports, the signals that hold, its schedule and readiness. */
-function overviewRow(engine: Engine, ws: SavedWorkspace): Record<string, unknown> {
+/**
+ * One workspace as the overview shows it: its reports, the signals that hold, its schedule and readiness. With
+ * `forWright` (Wright's cockpit tools only, never a route), each hit signal also carries the `field` it read and the
+ * `value` it compared there (`cockpitSignalValue`: read from the served, untrusted body, clipped), so a field a report
+ * writes late in a long body still reaches Wright; the tool puts the whole row inside its untrusted-data wrapper.
+ */
+function overviewRow(engine: Engine, ws: SavedWorkspace, forWright?: { readonly bodies: readonly ServedReportBody[] }): Record<string, unknown> {
   const { cockpit, loomwright } = cockpitOf(engine, ws);
   const view = workspaceReportsView(engine.store, ws, cockpit, engine.deps.now());
-  const sourceOf = (id: string) => cockpit?.signals.find((s) => s.id === id)?.source ?? null;
+  const declaredOf = (id: string) => cockpit?.signals.find((s) => s.id === id);
+  const reading = (id: string, report: string): Record<string, unknown> => {
+    if (forWright === undefined) return {};
+    const field = declaredOf(id)?.field;
+    if (field === undefined) return {};
+    const body = forWright.bodies.find((b) => b.report === report);
+    return { field, value: body === undefined ? null : cockpitSignalValue(readJsonPointer(body.body, field)) };
+  };
   return {
     workspace_id: ws.id,
     path: ws.path,
@@ -267,9 +280,25 @@ function overviewRow(engine: Engine, ws: SavedWorkspace): Record<string, unknown
     state: ws.state,
     loomwright,
     reports: view.reports,
-    signals: view.signals.filter((s) => s.state === "hit").map((s) => ({ ...s, source: sourceOf(s.id) })),
+    signals: view.signals.filter((s) => s.state === "hit").map((s) => ({ ...s, source: declaredOf(s.id)?.source ?? null, ...reading(s.id, s.report) })),
     schedule: view.schedule,
     readiness: readinessOf(engine.store, ws),
+  };
+}
+
+/**
+ * Wright's view of one workspace: `overviewRow` with each hit signal's value, the served bodies, and per body the
+ * value at each declared signal's field (every signal on that report, hit or not), read now through its pointer.
+ */
+function wrightWorkspace(engine: Engine, ws: SavedWorkspace): { readonly row: Record<string, unknown>; readonly bodies: readonly CockpitToolBody[] } {
+  const served = cachedReportBodies(engine.store, ws);
+  const signals = cockpitOf(engine, ws).cockpit?.signals ?? [];
+  return {
+    row: overviewRow(engine, ws, { bodies: served }),
+    bodies: served.map((b) => ({
+      ...b,
+      signal_values: signals.filter((s) => s.report === b.report).map((s) => ({ signal: s.id, field: s.field, value: cockpitSignalValue(readJsonPointer(b.body, s.field)) })),
+    })),
   };
 }
 
@@ -322,7 +351,10 @@ const modesRoute = withEngine((engine, req) => {
   return { status: 200, body: { workspace_id: target.workspace.id, modes: cockpitModesOf(engine.store, target.contract, target.workspace.id) } };
 });
 
-/** The only writer of a mode (AC7): the owner's route, `set_by = 'owner'`. */
+/**
+ * The owner's only writer of a mode (AC7): `set_by = 'owner'`. The kernel's only other write is the version watcher's
+ * narrowing `auto` → `ask` reset (`resetBroadenedAutoModes`, `set_by = 'kernel'`, migration 028).
+ */
 const setModeRoute = withEngine((engine, req) => {
   const target = modesTarget(engine, req);
   if ("status" in target) return target;

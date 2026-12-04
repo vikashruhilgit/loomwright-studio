@@ -48,8 +48,8 @@ export {
   loomwrightManifestSummary,
 } from "./capabilities.js";
 export type { LoomwrightCapabilities, ManifestSummaryOptions } from "./capabilities.js";
-export { COCKPIT_TOOLS_SOURCE, MAX_COCKPIT_STATE_CHARS, MAX_REPORT_SUMMARY_CHARS, actionTool, registerCockpitToolEngine, stateTool } from "./cockpit-tools.js";
-export type { CockpitOverviewRow, CockpitToolEngine } from "./cockpit-tools.js";
+export { COCKPIT_TOOLS_SOURCE, MAX_COCKPIT_STATE_CHARS, MAX_REPORT_SUMMARY_CHARS, MAX_SIGNAL_VALUE_CHARS, actionTool, cockpitSignalValue, registerCockpitToolEngine, stateTool } from "./cockpit-tools.js";
+export type { CockpitOverviewRow, CockpitSignalValue, CockpitToolBody, CockpitToolEngine } from "./cockpit-tools.js";
 export {
   CONTRACT_FILE,
   LOOMWRIGHT_CONTRACT_ERROR_REASONS,
