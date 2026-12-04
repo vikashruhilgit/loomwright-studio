@@ -2,7 +2,8 @@
 // Loomwright's one status reader, `automate-helpers.sh item-state`. Studio reads the meta branch, which Loomwright's
 // reader never does, so Studio keeps its own copy of the stamp rules; this test is what stops that copy drifting.
 //   - Pinned (always runs, CI too): `fixtures/loomwright/item-status-18.3.0.json` is item-state's real answer for every
-//     file in `item-status-files.json`, captured from Loomwright 18.3.0 by `capture-item-status.sh`.
+//     file in `item-status-files.json` that Loomwright counts as an item, captured from 18.3.0 by `capture-item-status.sh`.
+//     Studio's answer must hold the same items, so the skip list (`00-*`, `_*`, `README*`, `operator-run/`) is pinned too.
 //   - Live (runs where a Loomwright install is found): the same capture against the newest install, so a Loomwright
 //     upgrade that changes a rule fails here before the board shows it. Recapture the pinned file when it does.
 // Studio has no PR, run or lane evidence for a single file, so two answers are compared after one mapping each:
@@ -59,7 +60,8 @@ const expected = (items: Record<string, { state: string; evidence: string }>): R
 
 describe("item status parity with Loomwright's item-state", () => {
   it(`agrees with Loomwright ${PINNED.plugin_version} on every pinned fixture file`, () => {
-    expect(Object.keys(PINNED.items).sort()).toEqual(Object.keys(FILES).sort());
+    // The capture holds only what Loomwright counts as an item, so this also pins the skip list (`isNotAnItem`).
+    expect(Object.keys(FILES).filter((k) => !(k in PINNED.items)).sort()).toEqual(["a/00-overview.md", "a/README.md", "a/_notes.md", "a/operator-run/01-walk.md", "operator-run/02-x.md"]);
     expect(studioStatuses()).toEqual(expected(PINNED.items));
   });
 

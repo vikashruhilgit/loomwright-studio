@@ -283,7 +283,7 @@ describe("AutomateRunsTab, lc-9", () => {
     expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Never run · 2 still to do · 2 open · 1 done · read from the meta branch");
   });
 
-  it("counts parked and proposed items by name, never as still to do, from the board or the item's own stamp", async () => {
+  it("counts parked, proposed and follow-up items by name, never as still to do, from the board or the item's own stamp", async () => {
     const folder: LoomwrightBacklogPlan = {
       kind: "folder",
       path: `${RQ}/meta-sync-followups`,
@@ -296,13 +296,15 @@ describe("AutomateRunsTab, lc-9", () => {
         { path: `${RQ}/meta-sync-followups/02-b.md`, checked: false, run_check: null, status: "proposed" },
         { path: `${RQ}/meta-sync-followups/03-c.md`, checked: false, run_check: null, status: "open" },
         { path: `${RQ}/meta-sync-followups/04-d.md`, checked: false, run_check: null, status: "brief_shipped" },
+        { path: `${RQ}/meta-sync-followups/05-e.md`, checked: false, run_check: null, status: "open" },
       ],
       runs: [],
     };
-    mount(() => page([DONE], { plans: [folder] }), {}, withBoard([["meta-sync-followups/03-c", "parked"]]));
+    // A board `follow_up` (a dismissed-finding draft the owner marked follow-up) is not runnable until bundled: waiting too.
+    mount(() => page([DONE], { plans: [folder] }), {}, withBoard([["meta-sync-followups/03-c", "parked"], ["meta-sync-followups/05-e", "follow_up"]]));
     const row = await screen.findByTestId("loomwright-plan");
     expect(row.getAttribute("data-pending")).toBe("1");
-    expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Never run · 1 still to do · 1 proposed · 2 parked · 1 brief shipped · read from the meta branch");
+    expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Never run · 1 still to do · 1 proposed · 2 parked · 1 follow up · 1 brief shipped · read from the meta branch");
   });
 
   it("takes the board first, then a run's done check-off, then the item's own stamp", async () => {

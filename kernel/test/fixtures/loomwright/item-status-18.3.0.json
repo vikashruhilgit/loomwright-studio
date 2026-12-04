@@ -1,6 +1,6 @@
 {
   "captured": "2026-12-04",
-  "how": "kernel/test/fixtures/loomwright/capture-item-status.sh item-status-files.json <install>; the temp repo has no remote, so github reads unverified",
+  "how": "kernel/test/fixtures/loomwright/capture-item-status.sh item-status-files.json <install>; items are the files the offline board counts; the temp repo has no remote, so github reads unverified",
   "items": {
     "a/01-done.md": {
       "evidence": "## Status: done",

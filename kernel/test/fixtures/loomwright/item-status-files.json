@@ -29,5 +29,10 @@
   "a/27-merged-with-into-parked.md": "# x\n## Status: parked (merged with z into 13-parked-plain.md)\n",
   "a/28-done-then-fenced-abandoned.md": "# x\n## Status: done\n\nFormat example:\n```\n## Status: done_with_escalation — ABANDONED (example)\n```\n",
   "a/29-fenced-proposed-first.md": "# x\nExample:\n```\n## Status: proposed\n```\n\n## Status: pending\n",
-  "a/30-fenced-parked-first.md": "# x\n```\n## Status: parked (example)\n```\n## Status: ready\n"
+  "a/30-fenced-parked-first.md": "# x\n```\n## Status: parked (example)\n```\n## Status: ready\n",
+  "a/00-overview.md": "# overview\nNo status line.\n",
+  "a/README.md": "# readme\n## Status: pending\n",
+  "a/_notes.md": "# notes\n## Status: pending\n",
+  "a/operator-run/01-walk.md": "# walk\n## Status: pending\n",
+  "operator-run/02-x.md": "# x\n## Status: pending\n"
 }
