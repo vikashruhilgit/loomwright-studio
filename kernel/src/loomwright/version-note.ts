@@ -17,7 +17,9 @@
 // (the workspaces whose readiness checklist changed, each with its Setup link,
 // and the playbooks whose step text names a removed or changed command or
 // flag) and the one thing it applies by itself: an Auto mode of an action
-// whose effect became broader goes back to Ask, in the same transaction.
+// whose effect became broader, or that changed or returned so the owner's
+// Auto no longer covers it (`reconsent`, `./cockpit-updates.ts`), goes back to
+// Ask, in the same transaction.
 //
 // Mechanism only (invariant 1): the note reports, it decides nothing. The
 // contract is data (invariant 3): both versions are diffed field by field and
@@ -42,7 +44,7 @@ import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } fro
 import type { Store } from "../store/store.js";
 import { resolveLoomwrightInstallWithText } from "./active-install.js";
 import { applyCockpitUpdate, diffCockpitSections, isEmptyPlan, planCockpitUpdate } from "./cockpit-updates.js";
-import type { AppliedModeReset, CockpitEntrySection, CockpitInstallPaths, CockpitSectionsDiff, CockpitSourceSection, CockpitUpdatePlan } from "./cockpit-updates.js";
+import type { AppliedModeReset, CockpitEntrySection, CockpitInstallPaths, CockpitSectionsDiff, CockpitSourceSection, CockpitUpdatePlan, ConsentChangeReason } from "./cockpit-updates.js";
 import type { CockpitEffect } from "./cockpit-contract.js";
 import { CONTRACT_FILE, LoomwrightContractError } from "./contract.js";
 import type { LoomwrightContractErrorReason } from "./contract.js";
@@ -573,10 +575,22 @@ function changedLines(diff: LoomwrightContractDiff): string[] {
   ];
 }
 
+/** Why an Auto mode does not carry over to a changed action, in the note's and the notification's words. */
+const CONSENT_REASON_TEXT: Readonly<Record<ConsentChangeReason, string>> = Object.freeze({
+  returned: "it is back in the contract after being removed (an Auto choice never carries over a removal)",
+  kind_changed: "it changed between a command and a guarded action",
+  exclusive_dropped: "it no longer runs one at a time per checkout",
+  guard_lifted: "it is no longer always Manual",
+  run_changed: "its script or args changed",
+});
+
 /** The note's Proposals section: nothing here is applied but the Auto-to-Ask reset (`applyCockpitUpdate`). */
 function proposalLines(plan: CockpitUpdatePlan): string[] {
   return [
     ...plan.broadened.map((a) => `- Action ${code(a)}: its effect became broader, so any Auto mode for it goes back to Ask.`),
+    ...plan.reconsent
+      .filter((c) => c.held_auto)
+      .map((c) => `- Action ${code(c.name)}: ${c.reasons.map((r) => CONSENT_REASON_TEXT[r]).join("; ")}, so any Auto mode for it goes back to Ask.`),
     ...plan.checklists.map((w) => `- Workspace ${code(w.path)}: its setup checklist changed. Setup: ${code(w.setup_link)}`),
     ...plan.playbooks.map((p) => `- Playbook ${code(p.name)} (${code(p.slug)}) names ${p.names.map((n) => code(n)).join(", ")}. Ask Wright to update this playbook.`),
   ];
@@ -659,9 +673,18 @@ export const ASK_WRIGHT_LINE = "Ask Wright to update this playbook";
 function proposalBodyLines(plan: CockpitUpdatePlan, resets: readonly AppliedModeReset[]): string[] {
   const out: string[] = [];
   const one = (text: string): string => oneLine(text) ?? "(none)";
-  if (resets.length > 0) {
+  const where = (r: AppliedModeReset): string => (r.path === null ? `workspace ${r.workspace_id}` : one(r.path));
+  const broadened = new Set(plan.broadened);
+  const broader = resets.filter((r) => broadened.has(r.action));
+  if (broader.length > 0) {
     out.push("Set back to Ask, because the action's effect became broader:");
-    for (const r of resets) out.push(`- ${one(r.action)} in ${r.path === null ? `workspace ${r.workspace_id}` : one(r.path)}`);
+    for (const r of broader) out.push(`- ${one(r.action)} in ${where(r)}`);
+  }
+  const reasons = new Map(plan.reconsent.map((c) => [c.name, c.reasons] as const));
+  const changed = resets.filter((r) => !broadened.has(r.action));
+  if (changed.length > 0) {
+    out.push("Set back to Ask, because the action changed since the Auto choice:");
+    for (const r of changed) out.push(`- ${one(r.action)} in ${where(r)}: ${(reasons.get(r.action) ?? []).map((x) => CONSENT_REASON_TEXT[x]).join("; ")}`);
   }
   if (plan.checklists.length > 0) {
     out.push("Setup checklist changed (review it; nothing was changed):");
@@ -920,7 +943,7 @@ function notifyNoContract(store: Store, err: LoomwrightContractError, now: Date)
  * row (highest `id`): none ⇒ baseline; same triple ⇒ nothing; only the
  * install path differs ⇒ recorded silently; otherwise the update's proposals
  * are planned (read-only, `planCockpitUpdate`), the note is written, then the
- * row, the Auto-to-Ask reset of each broadened action (`applyCockpitUpdate`)
+ * row, the Auto-to-Ask reset of each broadened or `reconsent` action (`applyCockpitUpdate`)
  * and one notification commit together.
  *
  * A `contract_*` refusal: no note, no row, and one notification naming the

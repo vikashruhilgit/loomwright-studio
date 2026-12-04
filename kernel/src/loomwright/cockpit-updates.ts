@@ -17,19 +17,35 @@
 // (`/loomwright:<name>` or `/<name>` as a whole word) or a removed `--flag` (as a whole word). It writes no playbook
 // and no setup: each is only listed, for the owner (invariant 1). A false match costs one dismissed suggestion.
 //
-// The reset (`applyCockpitUpdate`). The one thing an update applies by itself: a stored `auto` mode of an action
-// whose effect became broader goes back to `ask` (`resetBroadenedAutoModes`, `./actions.ts`, the one module that
-// writes the modes table). Run inside the watcher's transaction, with the notification that says so.
+// The reset (`applyCockpitUpdate`). The one thing an update applies by itself: an owner's `auto` is consent to one
+// action as it was, so it never carries over to a changed one. A stored `auto` mode goes back to `ask`
+// (`resetBroadenedAutoModes`, `./actions.ts`, the one module that writes the modes table) for every cockpit action of
+// the new contract whose effect became broader (`broadened`) or that changed in a way that lets an Auto start do more
+// or something else (`reconsent`, `ConsentChangeReason`):
+// - `returned`: it is not in the old contract. Mode rows outlive the action (only removing the workspace deletes
+//   them), so an action that left and comes back finds the `auto` the owner gave the old one. The rule is one rule
+//   whatever its effect now is (broader, equal or narrower): the kernel never carries consent across a remove and
+//   return, because the old action's effect is not in the diffed pair and the owner never saw the returning one.
+//   A truly new action has no row, so nothing is reset (it runs as `manual`).
+// - `kind_changed`: a command became a guarded action, or the reverse (a different thing runs under the name);
+// - `exclusive_dropped`: a command that ran one at a time per checkout (`exclusive`) no longer does;
+// - `guard_lifted`: it was always `manual` (`forcedManualReason`) and no longer is, so a stored `auto` would start
+//   applying for the first time;
+// - `run_changed`: a guarded action's script or args template changed.
+// It only narrows (`auto` → `ask`, `set_by = 'kernel'`); a row in any other mode is untouched. Run inside the
+// watcher's transaction, with the notification that says so.
 //
 // Honest limits: the watcher resolves the user-scope install, so a workspace whose project-scope install differs is
-// listed (and its modes reset) by the user-scope contract all the same; that only ever narrows a mode. An action that
-// left the contract and comes back is `added`, not broader, so a stored `auto` row it kept is not reset by that
-// update (its old effect is not in the diffed pair).
+// listed (and its modes reset) by the user-scope contract all the same; that only ever narrows a mode. The diff is
+// between the last version the watcher recorded and the one it sees now: an action that was removed and returned
+// between two checks (the kernel was down across the middle version) is in both and unchanged, so it is not reset. A
+// command's own prompt text is not in the contract, so a command that keeps its name, effect and `exclusive` keeps
+// its mode. A same-version install whose contract differs is recorded silently (`./version-note.ts`), with no diff.
 //
 // Imports only `node:*`, its siblings and type-level kernel modules (never the Agent SDK: the `studio` CLI loads the
 // version watcher).
-import { cockpitActionsOf, resetBroadenedAutoModes } from "./actions.js";
-import type { KernelModeReset } from "./actions.js";
+import { cockpitActionsOf, forcedManualReason, resetBroadenedAutoModes } from "./actions.js";
+import type { CockpitActionDef, KernelModeReset } from "./actions.js";
 import { PINNED_COCKPIT_CONTRACTS, parseCockpitSections, parseCommandCockpitFields, resolveCockpitContract } from "./cockpit-contract.js";
 import type { CockpitEffect, CockpitSource, CommandCockpitFields, LoomwrightCockpitFields, ResolvedCockpitContract } from "./cockpit-contract.js";
 import { PINNED_SETUP_STATUS } from "./readiness.js";
@@ -80,6 +96,21 @@ export interface BroadenedAction {
   readonly to: CockpitEffect | null;
 }
 
+/**
+ * Why an owner's `auto` for an action does not carry over to the new contract's action of that name (see the file
+ * header): in this order.
+ */
+export const CONSENT_CHANGE_REASONS = Object.freeze(["returned", "kind_changed", "exclusive_dropped", "guard_lifted", "run_changed"] as const);
+export type ConsentChangeReason = (typeof CONSENT_CHANGE_REASONS)[number];
+
+/** A cockpit action of the new contract, not broadened, whose stored `auto` mode the update resets all the same. */
+export interface ConsentChange {
+  readonly name: string;
+  readonly kind: "command" | "action";
+  /** Every reason that applies, in `CONSENT_CHANGE_REASONS` order; never empty. */
+  readonly reasons: readonly ConsentChangeReason[];
+}
+
 /** How the readiness checklist's setup rows (`setup:<module>`, or the one `setup` row when nothing pins any) changed. */
 export interface ChecklistChange {
   readonly added: readonly string[];
@@ -98,6 +129,8 @@ export interface CockpitSectionsDiff {
   /** Sections whose source moved from Studio's pinned table to the contract: the first sighting of that section. */
   readonly sources_to_contract: readonly CockpitSourceSection[];
   readonly broadened: readonly BroadenedAction[];
+  /** Cockpit actions of the new contract, not in `broadened`, whose `auto` does not carry over (`ConsentChange`). */
+  readonly reconsent: readonly ConsentChange[];
   /** `null` when the checklist's setup rows are the same. */
   readonly checklist: ChecklistChange | null;
   /** `--flag` words in the old cockpit's report, action and signal args that the new one's no longer use, sorted. */
@@ -232,6 +265,23 @@ function flagsOf(cockpit: ResolvedCockpitContract): Set<string> {
   return out;
 }
 
+/**
+ * Why an owner's `auto` for `was` (the old contract's action of that name; `undefined`: none) does not carry over to
+ * `now` (see the file header), in `CONSENT_CHANGE_REASONS` order; empty when it carries over. Its effect is compared
+ * by the caller (`broadened`). Pure.
+ */
+function consentChangeReasons(was: CockpitActionDef | undefined, now: CockpitActionDef): ConsentChangeReason[] {
+  if (was === undefined) return ["returned"];
+  const out: ConsentChangeReason[] = [];
+  if (was.kind !== now.kind) out.push("kind_changed");
+  if (was.exclusive && !now.exclusive) out.push("exclusive_dropped");
+  if (forcedManualReason(was) !== null && forcedManualReason(now) === null) out.push("guard_lifted");
+  if (was.kind === "action" && now.kind === "action" && (was.script !== now.script || JSON.stringify(was.args_template) !== JSON.stringify(now.args_template))) {
+    out.push("run_changed");
+  }
+  return out;
+}
+
 /** The install paths the two contracts' scripts are checked against. */
 export interface CockpitInstallPaths {
   readonly from: string;
@@ -268,9 +318,15 @@ export function diffCockpitSections(oldText: string, newText: string, paths: Coc
 
   const oldActions = new Map(cockpitActionsOf(a).map((x) => [x.name, x] as const));
   const broadened: BroadenedAction[] = [];
+  const reconsent: ConsentChange[] = [];
   for (const x of cockpitActionsOf(b)) {
     const was = oldActions.get(x.name);
-    if (was !== undefined && effectRank(x.effect) > effectRank(was.effect)) broadened.push({ name: x.name, kind: x.kind, from: was.effect, to: x.effect });
+    if (was !== undefined && effectRank(x.effect) > effectRank(was.effect)) {
+      broadened.push({ name: x.name, kind: x.kind, from: was.effect, to: x.effect });
+      continue;
+    }
+    const reasons = consentChangeReasons(was, x);
+    if (reasons.length > 0) reconsent.push({ name: x.name, kind: x.kind, reasons });
   }
 
   const oldReport = a.setup?.report ?? null;
@@ -285,6 +341,7 @@ export function diffCockpitSections(oldText: string, newText: string, paths: Coc
     command_effects: commandEffects,
     sources_to_contract: COCKPIT_SOURCE_SECTIONS.filter((s) => from.sources[s] === "pinned" && to.sources[s] === "contract"),
     broadened,
+    reconsent,
     checklist: checklistChange(a, b),
     removed_flags: [...flagsOf(a)].filter((f) => !newFlags.has(f)).sort(),
   };
@@ -300,6 +357,7 @@ export function isEmptyCockpitDiff(diff: CockpitSectionsDiff): boolean {
     diff.command_effects.length === 0 &&
     diff.sources_to_contract.length === 0 &&
     diff.broadened.length === 0 &&
+    diff.reconsent.length === 0 &&
     diff.checklist === null &&
     diff.removed_flags.length === 0
   );
@@ -324,12 +382,23 @@ export interface PlaybookProposal {
   readonly names: readonly string[];
 }
 
-/** What an update proposes, and the one thing it applies (the broadened actions' Auto modes). */
+/** An action of `diff.reconsent` in the plan. */
+export interface ReconsentProposal extends ConsentChange {
+  /** Some workspace held an `auto` row for it when the plan was read: the note lists only these. */
+  readonly held_auto: boolean;
+}
+
+/** What an update proposes, and the one thing it applies (the Auto modes of the broadened and `reconsent` actions). */
 export interface CockpitUpdatePlan {
   readonly checklists: readonly ChecklistProposal[];
   readonly playbooks: readonly PlaybookProposal[];
-  /** The actions whose stored `auto` modes go back to `ask`. */
+  /** The actions whose effect became broader: their stored `auto` modes go back to `ask`. */
   readonly broadened: readonly string[];
+  /**
+   * Every action of `diff.reconsent`: their stored `auto` modes go back to `ask` too. All of them are applied (an
+   * `auto` written after the plan was read is reset all the same); `held_auto` only decides what the note lists.
+   */
+  readonly reconsent: readonly ReconsentProposal[];
 }
 
 /** The Setup tab of a saved workspace in the app. */
@@ -395,12 +464,14 @@ export function planCockpitUpdate(store: Store, diff: CockpitSectionsDiff, remov
       if (names.length > 0) playbooks.push({ playbook_id: row.id, slug: row.slug, name: row.name, names });
     }
   }
-  return { checklists, playbooks, broadened: diff.broadened.map((b) => b.name) };
+  const heldAuto = store.prepare<[string], number>("SELECT 1 FROM loomwright_action_modes WHERE action = ? AND mode = 'auto' LIMIT 1").pluck();
+  const reconsent = diff.reconsent.map((c) => ({ ...c, held_auto: heldAuto.get(c.name) !== undefined }));
+  return { checklists, playbooks, broadened: diff.broadened.map((b) => b.name), reconsent };
 }
 
-/** Whether a plan proposes or applies anything. */
+/** Whether a plan proposes or applies anything the note lists (a `reconsent` action counts when it held an `auto`). */
 export function isEmptyPlan(plan: CockpitUpdatePlan): boolean {
-  return plan.checklists.length === 0 && plan.playbooks.length === 0 && plan.broadened.length === 0;
+  return plan.checklists.length === 0 && plan.playbooks.length === 0 && plan.broadened.length === 0 && !plan.reconsent.some((c) => c.held_auto);
 }
 
 /** One Auto mode the update set back to Ask, with its workspace's path (`null` when no saved workspace has that id). */
@@ -409,11 +480,12 @@ export interface AppliedModeReset extends KernelModeReset {
 }
 
 /**
- * Apply the plan's one automatic change: every stored `auto` mode of a broadened action becomes `ask`
- * (`resetBroadenedAutoModes`). Run it inside the transaction that records the notification. Nothing else is written.
+ * Apply the plan's one automatic change: every stored `auto` mode of a broadened or `reconsent` action becomes `ask`
+ * (`resetBroadenedAutoModes`), whether or not the plan saw it held. Run it inside the transaction that records the
+ * notification. Nothing else is written.
  */
 export function applyCockpitUpdate(store: Store, plan: CockpitUpdatePlan, now: Date): AppliedModeReset[] {
-  const resets = resetBroadenedAutoModes(store, plan.broadened, now);
+  const resets = resetBroadenedAutoModes(store, [...plan.broadened, ...plan.reconsent.map((c) => c.name)], now);
   const pathOf = store.prepare<[number], string>("SELECT path FROM saved_workspaces WHERE id = ?").pluck();
   return resets.map((r) => ({ ...r, path: pathOf.get(r.workspace_id) ?? null }));
 }

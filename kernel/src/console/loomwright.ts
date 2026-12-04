@@ -353,7 +353,7 @@ const modesRoute = withEngine((engine, req) => {
 
 /**
  * The owner's only writer of a mode (AC7): `set_by = 'owner'`. The kernel's only other write is the version watcher's
- * narrowing `auto` → `ask` reset (`resetBroadenedAutoModes`, `set_by = 'kernel'`, migration 028).
+ * narrowing `auto` → `ask` reset of a broadened or changed action (`resetBroadenedAutoModes`, `set_by = 'kernel'`, migration 028).
  */
 const setModeRoute = withEngine((engine, req) => {
   const target = modesTarget(engine, req);

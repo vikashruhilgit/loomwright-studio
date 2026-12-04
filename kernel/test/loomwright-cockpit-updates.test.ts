@@ -94,6 +94,7 @@ describe("AC6: diffCockpitSections", () => {
     expect(d.removed).toEqual([]);
     expect(d.changed).toEqual([{ section: "action", name: "lane-remove", fields: ["effect"] }]);
     expect(d.broadened).toEqual([{ name: "lane-remove", kind: "action", from: "local-write", to: "outward" }]);
+    expect(d.reconsent).toEqual([]);
     expect(d.checklist).toEqual({ added: ["setup:statusline"], removed: [], changed: [] });
     expect(d.command_effects).toEqual([]);
     expect(d.sources_to_contract).toEqual([]);
@@ -274,6 +275,7 @@ describe("AC8: planCockpitUpdate (read-only)", () => {
     ]);
     expect(setupLink(12)).toBe("#/loomwright/12/setup");
     expect(plan.broadened).toEqual(["lane-remove"]);
+    expect(plan.reconsent).toEqual([]);
     expect(planCockpitUpdate(store, diff(full(), variant(full(), "18.3.1")), []).checklists).toEqual([]);
   });
 
@@ -346,6 +348,92 @@ describe("AC9: resetBroadenedAutoModes narrows only", () => {
     expect(resetBroadenedAutoModes(store, ["lane-remove", "lane-remove"], T1)).toEqual([{ workspace_id: w1, action: "lane-remove" }]);
     expect(resetBroadenedAutoModes(store, ["lane-remove"], T1)).toEqual([]);
     expect(modeRows()).toEqual([{ workspace_id: w1, action: "lane-remove", mode: "ask", set_by: "kernel", set_at: T1.toISOString() }]);
+  });
+
+  // The review's reproduction: lane-remove (local-write) set to Auto; v2 removes it (its mode row is kept); v3 brings it
+  // back. The v2 → v3 diff has no old effect to compare, so before this fix the Auto carried over to the returning action.
+  const withoutLaneRemove = (version: string): Contract => variant(full(), version, (c) => (c.actions = list<Named>(c, "actions").filter((a) => a.name !== "lane-remove")));
+  const laneRemoveAs = (version: string, effect: string): Contract =>
+    variant(full(), version, (c) => ((list<Named>(c, "actions").find((a) => a.name === "lane-remove") as Named).effect = effect));
+
+  it("an action that left and returns: its leftover Auto becomes Ask whatever its effect now is (broader, equal or narrower); Ask and Manual rows are untouched", () => {
+    expect((list<Named>(full(), "actions").find((a) => a.name === "lane-remove") as Named).effect).toBe("local-write");
+    for (const effect of ["outward", "local-write", "read"]) {
+      const d = diff(withoutLaneRemove("18.4.0"), laneRemoveAs("18.5.0", effect));
+      // Pin: dropping the `was === undefined` reason from consentChangeReasons fails this.
+      expect(d.broadened).toEqual([]);
+      expect(d.reconsent).toEqual([{ name: "lane-remove", kind: "action", reasons: ["returned"] }]);
+    }
+
+    const cockpit = resolved(full());
+    const w1 = saveWorkspace(join(tmp, "w1"));
+    const w2 = saveWorkspace(join(tmp, "w2"));
+    expect(setCockpitMode(store, cockpit, w1, { action: "lane-remove", mode: "auto" }, T0)).toMatchObject({ ok: true });
+    expect(setCockpitMode(store, cockpit, w2, { action: "lane-remove", mode: "ask" }, T0)).toMatchObject({ ok: true });
+    // v1 → v2 resets nothing (a removal: the row is kept, inert).
+    const removal = planCockpitUpdate(store, diff(full(), withoutLaneRemove("18.4.0")), []);
+    expect(store.transaction(() => applyCockpitUpdate(store, removal, T1))).toEqual([]);
+
+    const plan = planCockpitUpdate(store, diff(withoutLaneRemove("18.4.0"), laneRemoveAs("18.5.0", "outward")), []);
+    expect(plan.broadened).toEqual([]);
+    expect(plan.reconsent).toEqual([{ name: "lane-remove", kind: "action", reasons: ["returned"], held_auto: true }]);
+    expect(store.transaction(() => applyCockpitUpdate(store, plan, T1))).toEqual([{ workspace_id: w1, action: "lane-remove", path: join(tmp, "w1") }]);
+    expect(modeRows()).toEqual([
+      { workspace_id: w1, action: "lane-remove", mode: "ask", set_by: "kernel", set_at: T1.toISOString() },
+      { workspace_id: w2, action: "lane-remove", mode: "ask", set_by: "owner", set_at: T0.toISOString() },
+    ]);
+    // Idempotent: a rerun of the same plan finds no Auto left.
+    expect(store.transaction(() => applyCockpitUpdate(store, plan, T1))).toEqual([]);
+    expect(planCockpitUpdate(store, diff(withoutLaneRemove("18.4.0"), laneRemoveAs("18.5.0", "outward")), []).reconsent[0]?.held_auto).toBe(false);
+  });
+
+  it("a truly new action has no row, so nothing is reset or written (AC7: it runs as Manual)", () => {
+    const w1 = saveWorkspace(join(tmp, "w1"));
+    expect(setCockpitMode(store, resolved(full()), w1, { action: "backlog", mode: "auto" }, T0)).toMatchObject({ ok: true });
+    const next = variant(full(), "18.4.0", (c) => list<Named>(c, "actions").push({ name: "lane-park", report: "backlog", script: "scripts/automate-helpers.sh", args: ["lane-park", "<ids>"], effect: "local-write" }));
+    const plan = planCockpitUpdate(store, diff(full(), next), []);
+    expect(plan.reconsent).toEqual([{ name: "lane-park", kind: "action", reasons: ["returned"], held_auto: false }]);
+    expect(store.transaction(() => applyCockpitUpdate(store, plan, T1))).toEqual([]);
+    expect(modeRows()).toEqual([{ workspace_id: w1, action: "backlog", mode: "auto", set_by: "owner", set_at: T0.toISOString() }]);
+  });
+
+  it("the class: a changed kind, a dropped exclusive, a lifted always-Manual guard or a guarded action's changed script or args resets Auto; a gained exclusive or a narrower effect alone does not", () => {
+    const next = variant(full(), "18.4.0", (c) => {
+      const commands = list<Named>(c, "commands");
+      (commands.find((e) => e.name === "automate") as Named).exclusive = false;
+      (commands.find((e) => e.name === "backlog") as Named).exclusive = true;
+      // janitor: a command becomes a guarded action of the same name (same effect).
+      c.commands = commands.filter((e) => e.name !== "janitor");
+      const actions = list<Named>(c, "actions");
+      const laneRemove = actions.find((a) => a.name === "lane-remove") as Named;
+      laneRemove.manual_only = false;
+      laneRemove.never_from_host = false;
+      laneRemove.args = ["lane-remove", "--all"];
+      actions.push({ name: "janitor", report: "backlog", script: "scripts/janitor-report.sh", args: ["--json"], effect: "local-write" });
+    });
+    const d = diff(full(), next);
+    expect(d.broadened).toEqual([]);
+    expect(d.reconsent).toEqual([
+      { name: "automate", kind: "command", reasons: ["exclusive_dropped"] },
+      { name: "lane-remove", kind: "action", reasons: ["guard_lifted", "run_changed"] },
+      // The janitor command is `policy_blocked` (always Manual); the guarded action of that name is not.
+      { name: "janitor", kind: "action", reasons: ["kind_changed", "guard_lifted"] },
+    ]);
+    const narrower = variant(full(), "18.4.0", (c) => ((list<Named>(c, "commands").find((e) => e.name === "janitor") as Named).effect = "read"));
+    expect(diff(full(), narrower).reconsent).toEqual([]);
+
+    const w1 = saveWorkspace(join(tmp, "w1"));
+    for (const action of ["automate", "lane-remove", "janitor", "backlog"]) {
+      expect(setCockpitMode(store, resolved(full()), w1, { action, mode: "auto" }, T0)).toMatchObject({ ok: true });
+    }
+    const resets = store.transaction(() => applyCockpitUpdate(store, planCockpitUpdate(store, d, []), T1));
+    expect(resets.map((r) => r.action)).toEqual(["automate", "janitor", "lane-remove"]);
+    expect(modeRows().map((r) => [(r as { action: string }).action, (r as { mode: string }).mode])).toEqual([
+      ["automate", "ask"],
+      ["backlog", "auto"],
+      ["janitor", "ask"],
+      ["lane-remove", "ask"],
+    ]);
   });
 
   it("an owner's later choice is the owner's again: setCockpitMode writes set_by owner over the kernel's row", () => {

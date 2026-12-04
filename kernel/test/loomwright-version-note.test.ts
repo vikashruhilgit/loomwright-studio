@@ -1108,6 +1108,43 @@ describe("the cockpit fields and the update's proposals (lc-4 AC6, AC8, AC9)", (
     expect(notifications()[0]?.body).toContain(`- lane-remove in ${join(root, "w1")}`);
   });
 
+  it("an action that left and returns: the baseline resets nothing; the return sets its leftover Auto to Ask in the same notification, which says why", async () => {
+    const w1 = saveWorkspace(join(root, "w1"));
+    expect(setCockpitMode(env.store, resolvedOf(cockpitFull()), w1, { action: "lane-remove", mode: "auto" }, env.now())).toMatchObject({ ok: true });
+    const without = cockpitFull("18.4.0", (c) => (c.actions = list<Named>(c, "actions").filter((a) => a.name !== "lane-remove")));
+    const back = cockpitFull("18.5.0", (c) => ((list<Named>(c, "actions").find((a) => a.name === "lane-remove") as Named).effect = "outward"));
+
+    // Baseline 18.4.0 (lane-remove absent), with the Auto row left over from 18.3.0: silent, nothing reset.
+    activate(without, "18.4.0");
+    const loop = watchLoop();
+    await loop.tick();
+    expect(notifications()).toEqual([]);
+    expect(modeRows()).toEqual([{ workspace_id: w1, action: "lane-remove", mode: "auto", set_by: "owner" }]);
+
+    activate(back, "18.5.0");
+    env.advance(MINUTE);
+    await loop.tick();
+    noFailures();
+    // Pin: leaving `reconsent` out of applyCockpitUpdate's reset list fails this (the review's reproduction).
+    expect(modeRows()).toEqual([{ workspace_id: w1, action: "lane-remove", mode: "ask", set_by: "kernel" }]);
+    expect(notifications()).toHaveLength(1);
+    const body = notifications()[0]?.body ?? "";
+    expect(body.split("\n").slice(1)).toEqual([
+      "Set back to Ask, because the action changed since the Auto choice:",
+      `- lane-remove in ${join(root, "w1")}: it is back in the contract after being removed (an Auto choice never carries over a removal)`,
+    ]);
+    expect(body).not.toContain("effect became broader");
+    expect(sectionOf(note("18.4.0-to-18.5.0.md"), "Proposals")).toEqual([
+      "- Action `lane-remove`: it is back in the contract after being removed (an Auto choice never carries over a removal), so any Auto mode for it goes back to Ask.",
+    ]);
+
+    // A later tick with nothing new resets nothing more and sends nothing more.
+    env.advance(MINUTE);
+    await loop.tick();
+    expect(notifications()).toHaveLength(1);
+    expect(modeRows()).toEqual([{ workspace_id: w1, action: "lane-remove", mode: "ask", set_by: "kernel" }]);
+  });
+
   it("playbook matching: each playbook whose step text names a removed or changed command or flag, with the Ask Wright line; no playbook or setup is written", async () => {
     const add = (slug: string, intent: string): void => {
       env.store.prepare("INSERT INTO playbooks (slug, name, owning_agent, intent) VALUES (?, ?, 'wright', ?)").run(slug, `Nightly ${slug}`, intent);

@@ -20,8 +20,9 @@ CREATE TABLE loomwright_action_modes_new (
 /**
  * The kernel may narrow an owner's mode (lc-4, AC9): when a Loomwright update
  * makes an action's effect broader (`read` < `local-write` < `outward`, an
- * unknown effect the strongest), an `auto` mode for it goes back to `ask`
- * with `set_by = 'kernel'`, so the row never claims the owner chose it
+ * unknown effect the strongest), or changes it so the owner's Auto no longer
+ * covers it (`reconsent`, `loomwright/cockpit-updates.ts`), an `auto` mode for
+ * it goes back to `ask` with `set_by = 'kernel'`, so the row never claims the owner chose it
  * (invariant 3: the safety kernel acts, it never impersonates the owner).
  * Migration 27 closed `set_by` to `owner` only, and SQLite cannot alter a
  * CHECK, so this rebuilds `loomwright_action_modes` with
