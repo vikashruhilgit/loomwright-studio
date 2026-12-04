@@ -1,4 +1,4 @@
-// The console's Loomwright cockpit part (lc-1 seams, lc-2 engine): the cockpit's twelve owner routes and one due work,
+// The console's Loomwright cockpit part (lc-1 seams, lc-2 engine): the cockpit's thirteen owner routes and one due work,
 // over the engine modules `../loomwright/reports.ts`, `../loomwright/actions.ts` and `../loomwright/readiness.ts`.
 //
 //   GET  /loomwright/overview                             every saved workspace: reports (status, age, scope), signal hits,
@@ -18,6 +18,8 @@
 //                                                         first, with each run's items ({offset?, limit?} in the query);
 //                                                         lc-7: its meta branch's runs too, and every backlog plan doc;
 //                                                         lc-8: `?q=` searches every run before the page is cut
+//   GET  /loomwright/workspaces/:id/automate-runs/:run_id  lc-9, read only: one run's details (config, current block, its
+//                                                         whole Progress timeline), checkout first, else the meta branch
 //
 // The engine (Design decision 2). The routes and the due work need the kernel's one session manager and its
 // Loomwright install settings, which a route request and the due-work context do not carry, and this part must stay
@@ -60,7 +62,7 @@ import type { CockpitToolBody } from "../loomwright/cockpit-tools.js";
 import { cachedReportBodies, parseReportScheduleInput, readJsonPointer, refreshReports, runDueReportRefreshes, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
 import type { ReportInstall, ReportRunner, ReportsDeps, ServedReportBody } from "../loomwright/reports.js";
 import type { RunStateRead } from "../automate/run-state.js";
-import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory } from "../automate/run-history.js";
+import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
 import { readMetaBranch } from "../loomwright/run-state-checkout.js";
 import type { Store } from "../store/store.js";
 import { emptyConsolePart } from "./types.js";
@@ -82,6 +84,7 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "POST", path: "/loomwright/action-runs/:id/stop" },
   { method: "POST", path: "/loomwright/action-runs/:id/kill" },
   { method: "GET", path: "/loomwright/workspaces/:id/automate-runs" },
+  { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id" },
 ]);
 
 // ---- The engine registry (Design decision 2) --------------------------------------------------------------------
@@ -499,6 +502,16 @@ const automateRunsRoute = withEngine((_engine, req) => {
   return { status: 200, body: { workspace_id: ws.id, ...read.page, meta: read.meta, plans: read.plans } };
 });
 
+/** lc-9, read only: one run's details, read when the owner opens it in the Automate runs tab. */
+const runDetailRoute = withEngine((_engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  if (ws.state !== "ready") return refusal("workspace_unavailable", `${ws.path} reads ${ws.state}`);
+  const read = readRunDetail(ws.path, req.params.run_id ?? "", readMetaBranch(ws.path));
+  if (!read.ok) return refusal(read.error === "not_found" ? "not_found" : read.error === "invalid_input" ? "invalid_input" : "run_state_unreadable", read.message);
+  return { status: 200, body: { workspace_id: ws.id, ...read.detail } };
+});
+
 const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.freeze({
   "GET /loomwright/overview": overviewRoute,
   "GET /loomwright/workspaces/:id": workspaceRoute,
@@ -512,6 +525,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "POST /loomwright/action-runs/:id/stop": stopRunRoute("stop"),
   "POST /loomwright/action-runs/:id/kill": stopRunRoute("kill"),
   "GET /loomwright/workspaces/:id/automate-runs": automateRunsRoute,
+  "GET /loomwright/workspaces/:id/automate-runs/:run_id": runDetailRoute,
 });
 
 const routes: readonly ContributedRoute[] = Object.freeze(
@@ -564,5 +578,5 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
 /** The loomwright part's one due work. */
 export const LOOMWRIGHT_DUE_WORK: DueWorkFn = cockpitDueWork;
 
-/** The `loomwright` console part: the twelve cockpit routes and one due work; no tools, handlers or subcommands. */
+/** The `loomwright` console part: the thirteen cockpit routes and one due work; no tools, handlers or subcommands. */
 export const loomwrightPart: ConsolePart = Object.freeze({ ...emptyConsolePart("loomwright"), routes, dueWork: Object.freeze([LOOMWRIGHT_DUE_WORK]) });

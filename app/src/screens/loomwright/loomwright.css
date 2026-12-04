@@ -212,6 +212,21 @@ button.loomwright-link:focus-visible {
   gap: var(--space-2);
   min-width: 0;
 }
+/* lc-9: a run's details under its items: facts, then its timeline. */
+.loomwright-run-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.loomwright-run-details .loomwright-facts dd {
+  overflow-wrap: anywhere;
+}
+.loomwright-timeline {
+  max-height: 24rem;
+  overflow-y: auto;
+}
+
 /* lc-8: the search box above a tab's panel (and above the overview's rows). */
 .loomwright-search {
   max-width: 28rem;

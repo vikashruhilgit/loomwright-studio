@@ -625,6 +625,8 @@ export interface MetaBranch {
   readonly automate: readonly MetaEntry[];
   /** The regular `_BACKLOG*.md` files anywhere under `.supervisor/requirements/`. */
   readonly planDocs: readonly MetaEntry[];
+  /** lc-9: every regular `.md` file anywhere under `.supervisor/requirements/` (plan docs included). */
+  readonly requirements: readonly MetaEntry[];
   /**
    * The text of each object named (a blob id, or `<commit>:<path>` for a file at this commit) that is a blob no larger
    * than `maxBytes`; a missing, other-typed or larger object is absent from the answer. Throws when git fails.
@@ -686,6 +688,10 @@ export function readMetaBranch(cwd: string): MetaBranchRead | undefined {
         .filter((e): e is MetaEntry => e !== undefined),
       planDocs: requirements
         .filter((e) => base(e.path).startsWith("_BACKLOG") && e.path.endsWith(".md"))
+        .map(entry)
+        .filter((e): e is MetaEntry => e !== undefined),
+      requirements: requirements
+        .filter((e) => e.path.startsWith(".supervisor/requirements/") && e.path.endsWith(".md"))
         .map(entry)
         .filter((e): e is MetaEntry => e !== undefined),
       read: (objects, maxBytes) => batchRead(cwd, objects, maxBytes),

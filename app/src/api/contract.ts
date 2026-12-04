@@ -63,6 +63,7 @@ export type RouteOrigin =
   | "lc-1"
   | "lc-2"
   | "lc-6"
+  | "lc-9"
   | "hk-1";
 
 export interface ContractRoute {
@@ -223,6 +224,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/loomwright/action-runs/:id/stop", origin: "lc-2" },
   { method: "POST", path: "/loomwright/action-runs/:id/kill", origin: "lc-2" },
   { method: "GET", path: "/loomwright/workspaces/:id/automate-runs", origin: "lc-6" },
+  { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id", origin: "lc-9" },
 ]);
 
 // ---- Shared shapes -------------------------------------------------------------
@@ -2035,6 +2037,7 @@ export interface ContractRouteMap {
   "POST /loomwright/action-runs/:id/stop": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
   "POST /loomwright/action-runs/:id/kill": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
   "GET /loomwright/workspaces/:id/automate-runs": Route<LoomwrightAutomateRunsQuery, undefined, LoomwrightAutomateRunsResponse>;
+  "GET /loomwright/workspaces/:id/automate-runs/:run_id": Route<NoQuery, undefined, LoomwrightRunDetailResponse>;
 }
 
 export type RouteKey = keyof ContractRouteMap;
@@ -2739,8 +2742,24 @@ export type LoomwrightAutomateRun =
     }
   | { readonly kind: "problem"; readonly origin: LoomwrightRunOrigin; readonly run_id: string; readonly error: string; readonly message: string };
 
-/** lc-7: one `_BACKLOG*.md` plan doc: its checklist and the runs that worked on it. Text is untrusted. */
+/** lc-9: what an item file's own last `## Status:` line says. */
+export type LoomwrightItemStatus = "done" | "abandoned" | "open";
+
+/** lc-9: one run's details: the run, its config and `## Current` lines, and its Progress timeline. Text is untrusted. */
+export interface LoomwrightRunDetailResponse {
+  readonly workspace_id: number;
+  readonly run: Extract<LoomwrightAutomateRun, { readonly kind: "run" }>;
+  readonly meta: { readonly branch: string; readonly commit: string } | null;
+  readonly config: readonly string[];
+  readonly current: readonly string[];
+  readonly progress: readonly { readonly at: string | null; readonly text: string }[];
+  /** How many older Progress lines were left out (the newest 1000 are kept). */
+  readonly progress_cut: number;
+}
+
+/** lc-7: one `_BACKLOG*.md` plan doc, or (lc-9) a requirement folder with none: its items and the runs on it. */
 export interface LoomwrightBacklogPlan {
+  readonly kind: "plan" | "folder";
   readonly path: string;
   readonly origin: LoomwrightRunOrigin;
   readonly title: string;
@@ -2748,7 +2767,7 @@ export interface LoomwrightBacklogPlan {
   /** Its status says it is an index document. */
   readonly index: boolean;
   /** Each checklist item's path and the plan's own check mark (the board's state is the authority). */
-  readonly items: readonly { readonly path: string; readonly checked: boolean; readonly run_check?: LoomwrightRunItemCheck | null }[];
+  readonly items: readonly { readonly path: string; readonly checked: boolean; readonly run_check?: LoomwrightRunItemCheck | null; readonly status?: LoomwrightItemStatus | null }[];
   readonly runs: readonly { readonly run_id: string; readonly status: string; readonly origin: LoomwrightRunOrigin }[];
 }
 

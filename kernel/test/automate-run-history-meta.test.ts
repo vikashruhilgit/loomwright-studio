@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { collectRuns, parsePlanDoc, readAutomateHistory } from "../src/automate/run-history.js";
+import { collectRuns, itemStatusOf, parsePlanDoc, readAutomateHistory, readRunDetail } from "../src/automate/run-history.js";
 import type { MetaRunRead, RunHistoryRun } from "../src/automate/run-history.js";
 import { readRunState, summarizeRuns } from "../src/automate/run-state.js";
 import { isMetaBranchName, metaBranchOf, readMetaBranch } from "../src/loomwright/run-state-checkout.js";
@@ -208,6 +208,82 @@ describe("parsePlanDoc", () => {
 
   it("reads the title, status, index mark and checklist, and only `.md` checklist paths", () => {
     const plan = parsePlanDoc("p/_BACKLOG.md", "# T\n## Status: done (index document)\n## Order\n- [ ] not/this.md\n## Checklist\n- [ ] a/01.md\n- [x] a/02.md\n- [ ] not a path\n## Next\n", "checkout");
-    expect(plan).toEqual({ path: "p/_BACKLOG.md", origin: "checkout", title: "T", status: "done (index document)", index: true, items: [{ path: ".supervisor/requirements/a/01.md", checked: false }, { path: ".supervisor/requirements/a/02.md", checked: true }] });
+    expect(plan).toEqual({ kind: "plan", path: "p/_BACKLOG.md", origin: "checkout", title: "T", status: "done (index document)", index: true, items: [{ path: ".supervisor/requirements/a/01.md", checked: false }, { path: ".supervisor/requirements/a/02.md", checked: true }] });
+  });
+});
+
+describe("lc-9: folder backlogs and each item's own status", () => {
+  it("reads an item file's last status line: done, abandoned, open, or nothing", () => {
+    expect(itemStatusOf("## Status: pending\n\n## Status: done\n- **Brief:** x")).toBe("done");
+    expect(itemStatusOf("## Status: done_with_escalation — ABANDONED (superseded)")).toBe("abandoned");
+    expect(itemStatusOf("## Status: done_with_escalation\n- owed: x")).toBe("done");
+    expect(itemStatusOf("## Status: ready")).toBe("open");
+    expect(itemStatusOf("## Status: proposed")).toBeNull();
+    expect(itemStatusOf("# no status")).toBeNull();
+  });
+
+  it("lists a folder with no plan doc as a folder backlog (never proposed/), its items' own status from the meta branch", () => {
+    repo({
+      ...META,
+      ".supervisor/requirements/archive-approved/01-a.md": "# a\n## Status: pending\n",
+      ".supervisor/requirements/archive-approved/02-b.md": "# b\n## Status: pending\n\n## Status: done\n",
+      ".supervisor/requirements/archive-approved/_notes.md": "# not an item\n",
+      ".supervisor/requirements/proposed/automate-x--draft.md": "# a draft\n",
+    });
+    const read = readAutomateHistory(ws, 0, 50, readMetaBranch(ws));
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    const folders = read.plans.filter((p) => p.kind === "folder");
+    expect(folders.map((p) => [p.path, p.title, p.origin, p.items.map((i) => [i.path.slice(i.path.lastIndexOf("/") + 1), i.status])])).toEqual([
+      [".supervisor/requirements/archive-approved", "archive-approved", "meta", [["01-a.md", "open"], ["02-b.md", "done"]]],
+    ]);
+    expect(folders[0]?.runs).toEqual([]);
+    // A plan doc's items carry their own status too: A's file on the meta branch is stamped done.
+    expect(read.plans.find((p) => p.title === "The set")?.items.map((i) => i.status)).toEqual(["done", "done"]);
+  });
+
+  it("ties a folder backlog to a run whose source is that folder", () => {
+    repo({
+      ...META,
+      ".supervisor/requirements/work/01-x.md": "# x\n## Status: pending\n",
+      ".supervisor/automate/automate-2026-11-01-000000.md": runFile("work", "done", "folder .supervisor/requirements/work/", ["- [x] .supervisor/requirements/other/01.md"]),
+    });
+    const read = readAutomateHistory(ws, 0, 50, readMetaBranch(ws));
+    const work = read.ok ? read.plans.find((p) => p.path === ".supervisor/requirements/work") : undefined;
+    // Its source names the folder; META's paused run also queues `work/01-x.md`. Both are on it, newest first.
+    expect(work?.runs.map((r) => r.run_id)).toEqual(["automate-2026-11-30-080000", "automate-2026-11-01-000000"]);
+  });
+});
+
+describe("lc-9: readRunDetail", () => {
+  it("answers one run from the meta branch with its config, current block and whole Progress timeline", () => {
+    repo(META);
+    const read = readRunDetail(ws, "automate-2026-12-01-100000", readMetaBranch(ws));
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect(read.detail.run).toMatchObject({ run_id: "automate-2026-12-01-100000", origin: "meta", status: "done" });
+    expect(read.detail.meta).toMatchObject({ branch: "loomwright-meta" });
+    expect(read.detail.config).toEqual(["mode: safe"]);
+    expect(read.detail.progress).toEqual([
+      { at: "2026-12-01T10:00:00Z", text: `closeout ${PR(11)}: stamped — ${A}` },
+      { at: "2026-12-01T11:00:00Z", text: `closeout ${PR(12)}: stamped — ${B}` },
+    ]);
+    expect(read.detail.progress_cut).toBe(0);
+    expect(read.detail.run.items[0]?.brief).toBe(".supervisor/jobs/done/2026-12-01-a-first.md");
+  });
+
+  it("prefers the checkout's file, keeps the newest 1000 Progress lines and says how many it cut", () => {
+    repo(META);
+    const many = Array.from({ length: 1005 }, (_, i) => `- 2026-12-01T10:${String(Math.floor(i / 60) % 60).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}Z step ${i}`);
+    put(ws, ".supervisor/automate/automate-2026-12-01-100000.md", runFile("own", "running", "folder x", ["- [ ] x/01.md"], many));
+    const read = readRunDetail(ws, "automate-2026-12-01-100000", readMetaBranch(ws));
+    expect(read.ok && [read.detail.run.origin, read.detail.meta, read.detail.progress.length, read.detail.progress_cut, read.detail.progress[0]?.text]).toEqual(["checkout", null, 1000, 5, "step 5"]);
+  });
+
+  it("is not_found for a run no file holds, and invalid_input for an id that is no run id", () => {
+    repo(META);
+    expect(readRunDetail(ws, "automate-2000-01-01-000000", readMetaBranch(ws))).toMatchObject({ ok: false, error: "not_found" });
+    expect(readRunDetail(ws, "automate-2026-12-01-100000.supervisor-result", readMetaBranch(ws))).toMatchObject({ ok: false, error: "not_found" });
+    expect(readRunDetail(ws, "../etc/passwd", readMetaBranch(ws))).toMatchObject({ ok: false, error: "invalid_input" });
   });
 });
