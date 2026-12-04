@@ -3,7 +3,9 @@
 // strip is plain navigation: Tab moves between entries, Enter follows one, and the browser's Back returns to the last
 // one. The marked entry carries `aria-current="page"`. Every entry takes the same props (`TabProps`): the workspace
 // read (`GET /loomwright/workspaces/:id`), how to read it again, and the deep link's action and args.
+import { useEffect, useState } from "react";
 import type { ComponentType } from "react";
+import { TextField } from "../../components/Input/Input";
 import type { LoomwrightWorkspaceResponse, StudioBridge } from "../../api/contract";
 import { ActionsArea } from "./ActionsArea";
 import { AutomateRunsTab } from "./AutomateRunsTab";
@@ -30,6 +32,8 @@ export interface TabProps {
   /** The deep link's other fields. */
   readonly args: Readonly<Record<string, string>>;
   readonly pollMs: number;
+  /** lc-8: the search box's text; each tab filters its own list by it (`matchesSearch`). Absent: no search. */
+  readonly query?: string;
 }
 
 interface TabEntry {
@@ -49,7 +53,7 @@ export const PROJECT_TABS: readonly TabEntry[] = Object.freeze([
   { id: "actions", label: "Actions", Component: ActionsArea },
 ]);
 
-export interface ProjectTabsProps extends Omit<TabProps, "data"> {
+export interface ProjectTabsProps extends Omit<TabProps, "data" | "query"> {
   /** The entry on show. */
   readonly tab: LoomwrightTab;
   /** The workspace read so far; undefined until one lands. */
@@ -60,6 +64,9 @@ export interface ProjectTabsProps extends Omit<TabProps, "data"> {
 
 export function ProjectTabs({ tab, data, state, ...props }: ProjectTabsProps) {
   const current = PROJECT_TABS.find((t) => t.id === tab) ?? (PROJECT_TABS[0] as TabEntry);
+  // lc-8: one search box for every tab; it keeps its text across tabs and starts empty on another workspace.
+  const [query, setQuery] = useState("");
+  useEffect(() => setQuery(""), [props.workspace]);
   return (
     <div className="loomwright-project" data-testid="loomwright-project">
       <nav className="loomwright-tabs" aria-label="Project">
@@ -74,8 +81,22 @@ export function ProjectTabs({ tab, data, state, ...props }: ProjectTabsProps) {
           </a>
         ))}
       </nav>
+      <div className="loomwright-search" data-testid="loomwright-search">
+        <TextField
+          variant="search"
+          label="Search this tab"
+          placeholder={`Search ${current.label.toLowerCase()}`}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setQuery("");
+          }}
+          maxLength={200}
+          data-testid="loomwright-search-input"
+        />
+      </div>
       <section className="loomwright-panel" aria-label={current.label} data-testid={`loomwright-panel-${current.id}`}>
-        {data === undefined ? <Note testId="loomwright-panel-state">{state}</Note> : <current.Component {...props} data={data} />}
+        {data === undefined ? <Note testId="loomwright-panel-state">{state}</Note> : <current.Component {...props} data={data} query={query} />}
       </section>
     </div>
   );

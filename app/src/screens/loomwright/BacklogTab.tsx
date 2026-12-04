@@ -3,11 +3,11 @@
 // collapsed, and a collapsed group renders its count only (a board can hold hundreds of items). A report the install
 // does not declare, or with no result, says so in one line; a body this build can't read says so too.
 import { useState } from "react";
-import { Note } from "./parts";
-import { BACKLOG_COLLAPSED, readBacklog, reportAbsence, reportNamed, staleWords, stateWords } from "./model";
+import { NoMatch, Note } from "./parts";
+import { BACKLOG_COLLAPSED, matchesSearch, readBacklog, reportAbsence, reportNamed, searchTerms, staleWords, stateWords } from "./model";
 import type { TabProps } from "./ProjectTabs";
 
-export function BacklogTab({ data }: TabProps) {
+export function BacklogTab({ data, query = "" }: TabProps) {
   const report = reportNamed(data.reports, "backlog");
   const body = data.bodies.backlog;
   const [open, setOpen] = useState<ReadonlySet<string> | null>(null);
@@ -15,7 +15,13 @@ export function BacklogTab({ data }: TabProps) {
   if (absence !== null) return <Note testId="loomwright-backlog-absent">{absence}</Note>;
   const view = readBacklog(body);
   if (view.kind !== "ok") return <Note testId="loomwright-backlog-absent">This backlog report's shape is not understood, so nothing is shown from it.</Note>;
-  const opened = open ?? new Set(view.groups.map((g) => g.state).filter((s) => !BACKLOG_COLLAPSED.has(s)));
+  // lc-8: a search keeps only matching items, and opens every group that holds one (Done and Abandoned too).
+  const terms = searchTerms(query);
+  const searching = terms.length > 0;
+  const groups = searching
+    ? view.groups.map((g) => ({ ...g, matched: g.items.filter((i) => matchesSearch(terms, i.item, i.state, stateWords(i.state), i.evidence, i.pr)) })).filter((g) => g.matched.length > 0)
+    : view.groups.map((g) => ({ ...g, matched: g.items }));
+  const opened = searching ? new Set(groups.map((g) => g.state)) : (open ?? new Set(view.groups.map((g) => g.state).filter((s) => !BACKLOG_COLLAPSED.has(s))));
   const toggle = (state: string): void => {
     const next = new Set(opened);
     if (next.has(state)) next.delete(state);
@@ -41,17 +47,18 @@ export function BacklogTab({ data }: TabProps) {
           </li>
         ))}
       </ul>
-      {view.groups.map((group) => {
+      {searching && groups.length === 0 ? <NoMatch query={query} /> : null}
+      {groups.map((group) => {
         const isOpen = opened.has(group.state);
         const listId = `loomwright-backlog-${group.state}`;
         return (
           <section key={group.state} className="loomwright-group" data-testid="loomwright-backlog-group" data-state={group.state}>
             <button type="button" className="loomwright-group-toggle" aria-expanded={isOpen} aria-controls={listId} onClick={() => toggle(group.state)}>
-              {`${stateWords(group.state)} (${group.total})`}
+              {searching ? `${stateWords(group.state)} (${group.matched.length} of ${group.total})` : `${stateWords(group.state)} (${group.total})`}
             </button>
             {isOpen ? (
               <ul className="loomwright-items" id={listId}>
-                {group.items.map((item, index) => (
+                {group.matched.map((item, index) => (
                   <li key={`${item.item}-${index}`} className="loomwright-item" data-testid="loomwright-backlog-item">
                     <span className="loomwright-mono">{item.item}</span>
                     {item.pr === null ? null : <span className="loomwright-quiet">{` · PR ${item.pr}`}</span>}

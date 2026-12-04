@@ -4,16 +4,18 @@
 // script text: untrusted, shown as text.
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { safe } from "../settings/model";
-import { Note } from "./parts";
-import { checkStateWords, linkArgs, readinessChecks, readinessText } from "./model";
+import { NoMatch, Note } from "./parts";
+import { checkStateWords, linkArgs, matchesSearch, readinessChecks, readinessText, searchTerms } from "./model";
 import type { TabProps } from "./ProjectTabs";
 import { actionLink } from "./route";
 
 const TONE: Readonly<Record<string, BadgeTone>> = { ok: "ok", missing: "attention", partial: "attention", unknown: "neutral" };
 
-export function SetupTab({ workspace, data }: TabProps) {
+export function SetupTab({ workspace, data, query = "" }: TabProps) {
   const progress = readinessText(data.readiness);
-  const checks = readinessChecks(data.readiness);
+  // lc-8: a search keeps the readiness checks that match it.
+  const terms = searchTerms(query);
+  const checks = readinessChecks(data.readiness).filter((c) => matchesSearch(terms, c.id, c.state, checkStateWords(c.state), c.evidence, c.fix?.step));
   if (progress === null) {
     return <Note testId="loomwright-setup-none">{data.readiness.running ? "Readiness is being checked; the result is not in yet." : "Readiness has not been checked since the kernel started."}</Note>;
   }
@@ -22,6 +24,7 @@ export function SetupTab({ workspace, data }: TabProps) {
       <p className="loomwright-label" data-testid="loomwright-setup-progress">
         {data.readiness.running ? `${progress} · checking again…` : progress}
       </p>
+      {terms.length > 0 && checks.length === 0 ? <NoMatch query={query} /> : null}
       <ol className="loomwright-items" aria-label="Readiness checks">
         {checks.map((check) => {
           const fixable = (check.state === "missing" || check.state === "partial") && check.fix !== null;
