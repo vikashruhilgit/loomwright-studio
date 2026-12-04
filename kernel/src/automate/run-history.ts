@@ -607,13 +607,13 @@ function checkoutPlans(checkout: string): Omit<BacklogPlan, "runs">[] {
 }
 
 /**
- * An item file's own stamps, read as Loomwright's one status reader reads them (`automate-helpers.d/backlog.sh`, the
- * stamp step of its precedence, and `status-stamp.sh`). `kernel/test/automate-item-status-parity.test.ts` runs that
+ * An item file's own stamps, read as Loomwright 18.7.1's one status reader reads them (`automate-helpers.d/backlog.sh`,
+ * the stamp step of its precedence, and `status-stamp.sh`). Lines inside a closed code fence are examples, never stamps. `kernel/test/automate-item-status-parity.test.ts` runs that
  * reader over the same files and fails when the two disagree, so a rule Loomwright changes shows up there.
  *   - A `done` / `done_with_escalation` stamp on ANY line outside a closed code fence ⇒ `done`, or `abandoned` when the
  *     last `## Status: done…` line is `done_with_escalation … ABANDONED`.
  *   - A FIRST status line `parked (merged … into X)` / `parked (split … into X)` ⇒ X's own status (`parkedInto`); any
- *     other `parked` ⇒ `parked`. Loomwright 18.3.0 needs a word between `(merged` and `into`: `parked (merged into X)`
+ *     other `parked` ⇒ `parked`. Loomwright (18.3.0 to 18.7.1) needs a word between `(merged` and `into`: `parked (merged into X)`
  *     reads `parked` there, so it does here. A first line `proposed` ⇒ `proposed`.
  *   - A first line `brief-shipped` ⇒ `brief_shipped`; `pending` / `ready` ⇒ `open`; any other line ⇒ `unknown`.
  *   - No status line at all ⇒ null: the file says nothing.
@@ -664,17 +664,18 @@ function parkedTarget(first: string): string {
 /** An item file's own stamps (see `OwnItemStatus`). */
 export function ownItemStatus(text: string): OwnItemStatus {
   const lines = text.split("\n").map((l) => l.replace(/\r$/, ""));
-  // `first` and `lastDone` are read over every line, fenced ones too, as Loomwright 18.3.0's prep awk reads them
-  // (`backlog.sh`): only the done test skips fenced examples. Pinned by fixtures a/28-30; change it with Loomwright.
+  // Every rule reads only lines outside closed fences: a quoted example never decides the state (Loomwright 18.7.1,
+  // `backlog.sh` + `_rs_first_status_open`; 18.3.0 still read `first` and `lastDone` from fenced lines). Fixtures a/28-30.
+  const kept = unfenced(lines);
   let first: string | null = null;
   let lastDone: string | null = null;
-  for (const line of lines) {
+  for (const line of kept) {
     if (!line.startsWith("## Status:")) continue;
     if (first === null) first = line;
     if (/^## Status:[\t ]*done/.test(line)) lastDone = line;
   }
   if (first === null) return { status: null };
-  if (unfenced(lines).some((l) => DONE_STAMP.test(l))) return { status: lastDone !== null && /done_with_escalation.* ABANDONED/.test(lastDone) ? "abandoned" : "done" };
+  if (kept.some((l) => DONE_STAMP.test(l))) return { status: lastDone !== null && /done_with_escalation.* ABANDONED/.test(lastDone) ? "abandoned" : "done" };
   if (PARKED_LINE.test(first)) {
     const target = parkedTarget(first);
     return target === "" ? { status: "parked" } : { parkedInto: target };

@@ -234,7 +234,7 @@ describe("lc-9: folder backlogs and each item's own status", () => {
 
   it("reads a parked item's merge or split target, in Loomwright's parse", () => {
     expect(ownItemStatus("## Status: parked (merged with 07 into `08-x.md`)")).toEqual({ parkedInto: "08-x.md" });
-    // Loomwright 18.3.0 needs a word between `(merged` and `into`, so this form is not followed there (nor here).
+    // Loomwright (18.3.0 to 18.7.1) needs a word between `(merged` and `into`, so this form is not followed there (nor here).
     expect(ownItemStatus("## Status: parked (merged into `08-x.md`)")).toEqual({ status: "parked" });
     expect(ownItemStatus("## Status: parked (split 2026-11-02 into 39e-a, 39f-b)")).toEqual({ parkedInto: "39e-a" });
     expect(ownItemStatus("## Status: parked (merged with 07 into 11-y)")).toEqual({ parkedInto: "11-y" });

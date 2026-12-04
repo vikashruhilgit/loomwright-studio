@@ -1,5 +1,5 @@
 {
-  "captured": "2026-12-04",
+  "captured": "2026-12-05",
   "how": "kernel/test/fixtures/loomwright/capture-item-status.sh item-status-files.json <install>; items are the files the offline board counts; the temp repo has no remote, so github reads unverified",
   "items": {
     "a/01-done.md": {
@@ -111,21 +111,21 @@
       "state": "parked"
     },
     "a/28-done-then-fenced-abandoned.md": {
-      "evidence": "## Status: done_with_escalation — ABANDONED (example)",
-      "state": "abandoned"
+      "evidence": "## Status: done",
+      "state": "done"
     },
     "a/29-fenced-proposed-first.md": {
-      "evidence": "## Status: proposed",
-      "state": "proposed"
+      "evidence": "## Status: pending (merged-PR lookup unverified)",
+      "state": "unknown"
     },
     "a/30-fenced-parked-first.md": {
-      "evidence": "## Status: parked (example)",
-      "state": "parked"
+      "evidence": "## Status: ready (merged-PR lookup unverified)",
+      "state": "unknown"
     },
     "b/01-target.md": {
       "evidence": "## Status: ready (merged-PR lookup unverified)",
       "state": "unknown"
     }
   },
-  "plugin_version": "18.3.0"
+  "plugin_version": "18.7.1"
 }

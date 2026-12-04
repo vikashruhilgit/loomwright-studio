@@ -1,11 +1,13 @@
 // Studio's item-status reader (`ownItemStatus` / the lc-9 folder backlogs in `src/automate/run-history.ts`) against
 // Loomwright's one status reader, `automate-helpers.sh item-state`. Studio reads the meta branch, which Loomwright's
 // reader never does, so Studio keeps its own copy of the stamp rules; this test is what stops that copy drifting.
-//   - Pinned (always runs, CI too): `fixtures/loomwright/item-status-18.3.0.json` is item-state's real answer for every
-//     file in `item-status-files.json` that Loomwright counts as an item, captured from 18.3.0 by `capture-item-status.sh`.
+//   - Pinned (always runs, CI too): `fixtures/loomwright/item-status-18.7.1.json` is item-state's real answer for every
+//     file in `item-status-files.json` that Loomwright counts as an item, captured from 18.7.1 by `capture-item-status.sh`.
 //     Studio's answer must hold the same items, so the skip list (`00-*`, `_*`, `README*`, `operator-run/`) is pinned too.
-//   - Live (runs where a Loomwright install is found): the same capture against the newest install, so a Loomwright
-//     upgrade that changes a rule fails here before the board shows it. Recapture the pinned file when it does.
+//   - Live (runs where a Loomwright install is found): the same capture against the newest install (or
+//     `LOOMWRIGHT_INSTALL`), so a Loomwright that reads a rule differently fails here before the board shows it.
+//     Recapture the pinned file when Loomwright changes a rule; an install older than the pinned version fails too
+//     (18.3.0 still read fenced first status lines), which says that install needs updating.
 // Studio has no PR, run or lane evidence for a single file, so two answers are compared after one mapping each:
 // item-state's `unknown` from `merged-PR lookup unverified` on a pending/ready line is Studio's `open` (the capture's
 // repo has no remote, so GitHub always reads unverified there), and its `no status line` is Studio's null.
@@ -18,7 +20,7 @@ import { readAutomateHistory } from "../src/automate/run-history.js";
 
 const FIXTURES = join(__dirname, "fixtures", "loomwright");
 const FILES = JSON.parse(readFileSync(join(FIXTURES, "item-status-files.json"), "utf8")) as Record<string, string>;
-const PINNED = JSON.parse(readFileSync(join(FIXTURES, "item-status-18.3.0.json"), "utf8")) as {
+const PINNED = JSON.parse(readFileSync(join(FIXTURES, "item-status-18.7.1.json"), "utf8")) as {
   plugin_version: string;
   items: Record<string, { state: string; evidence: string }>;
 };
@@ -32,6 +34,14 @@ function asStudio(answer: { state: string; evidence: string }): string | null {
     if (/^## Status:\s*(pending|ready)([^A-Za-z0-9_-]|$)/.test(line)) return "open";
   }
   return answer.state;
+}
+
+/** Whether version `a` (`x.y.z`) is older than `b`; anything that is not `x.y.z` is never older. */
+function olderThan(a: string, b: string): boolean {
+  const [x, y] = [a.split(".").map(Number), b.split(".").map(Number)];
+  if (x.length !== 3 || y.length !== 3 || [...x, ...y].some((n) => Number.isNaN(n))) return false;
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return (x[i] as number) < (y[i] as number);
+  return false;
 }
 
 const dirs: string[] = [];
@@ -91,6 +101,10 @@ describe("item status parity with Loomwright's item-state", () => {
   it.skipIf(install === undefined || !existsSync(join(install ?? "", "scripts", "automate-helpers.sh")))(
     `agrees with the installed Loomwright (${install ?? "none found"}) on the same files`,
     () => {
+      const have = (install as string).split("/").pop() ?? "";
+      if (olderThan(have, PINNED.plugin_version)) {
+        throw new Error(`the installed Loomwright ${have} is older than the pinned ${PINNED.plugin_version}, whose rules Studio follows: update the plugin (or set LOOMWRIGHT_INSTALL to a newer one)`);
+      }
       const out = execFileSync("bash", [join(FIXTURES, "capture-item-status.sh"), join(FIXTURES, "item-status-files.json"), install as string], { encoding: "utf8", timeout: 120_000 });
       expect(studioStatuses()).toEqual(expected(JSON.parse(out) as Record<string, { state: string; evidence: string }>));
     },
