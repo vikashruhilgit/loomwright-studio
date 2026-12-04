@@ -109,12 +109,14 @@ jobs:
       # git plus the gh commands needed to read the PR and post the comment.
       # Kept on ONE line: a YAML folded scalar would inject a leading space into
       # every wrapped tool name.
-      # --model is pinned (2026-12-04). Unpinned, Claude Code picks its default per
-      # login: claude-sonnet-5 on OAuth, but claude-opus-5[1m] (1M context) on the API
-      # key, and the API key's credits do not cover the 1M-context model ("Credit
-      # balance is too low", printed by the startup-error line below). So every API-key
-      # review since 2026-11-16 died at startup and fell back to OAuth. Sonnet is the
-      # model every review has actually run on, so pinning it keeps the reviews the same.
+      # --model is pinned (2026-12-04) so both logins review on the same model.
+      # The API-key login is NOT usable here: its credits are refused for GitHub Action
+      # traffic. Checked in CI 2026-12-04: the same key and model work from the Claude
+      # Code CLI and the Agent SDK, but with CLAUDE_CODE_ENTRYPOINT=claude-code-github-action
+      # (what this action sets) the API answers "Credit balance is too low" at $0. So the
+      # repo variable CLAUDE_AUTH_FIRST is `oauth` and reviews run on the subscription;
+      # the key stays only as a fallback, which can work only if that account has paid
+      # (non-credit) balance.
       REVIEW_ARGS: '--model claude-sonnet-5 --allowed-tools "Read,Grep,Glob,Task,TodoWrite,Bash(git log:*),Bash(git show:*),Bash(git diff:*),Bash(git cat-file:*),Bash(git blame:*),Bash(git ls-files:*),Bash(git rev-parse:*),Bash(git merge-base:*),Bash(git status:*),Bash(jq:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(sort:*),Bash(uniq:*),Bash(cut:*),Bash(tr:*),Bash(diff:*),Bash(ls:*),Bash(grep:*),Bash(cmp:*),Bash(comm:*),Bash(basename:*),Bash(dirname:*),Bash(gh issue view:*),Bash(gh search:*),Bash(gh issue list:*),Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr list:*)"'
 
     steps:
