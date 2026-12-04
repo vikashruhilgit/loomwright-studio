@@ -432,6 +432,30 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
     expect(rest).toEqual(row);
   });
 
+  it("each report state on both reads carries its declared scope, read only; null when the contract does not say (the 18.3.0 pin)", async () => {
+    const scoped = (name: string, scope: string | null) => ({ name, script: `scripts/${name}.sh`, args: [], schema_version: null, typical_seconds: null, host_mode_safe: "unknown" as const, scope });
+    const declaredScopes = {
+      ...contract(),
+      cockpit: { reports: [scoped("feature-scorecard", "project"), scoped("machine-load", "machine"), scoped("loop-evidence", null)], actions: null, setup: null, signals: null, command_effects_declared: false, dropped: [] },
+    } as unknown as LoomwrightContract;
+    register({ resolveInstall: (): ReportInstall => ({ installPath: install, contract: declaredScopes }) });
+    const id = saveRow(checkout(join(tmp, "widgets")));
+    const before = writeCounts();
+    const one = await route("GET", "/loomwright/workspaces/:id")(req({ id: String(id) }));
+    const scopes = (body: unknown) => Object.fromEntries((body as { reports: { report: string; scope: unknown }[] }).reports.map((r) => [r.report, r.scope]));
+    expect(scopes(one.body)).toEqual({ "feature-scorecard": "project", "machine-load": "machine", "loop-evidence": null });
+    const overview = await route("GET", "/loomwright/overview")(req({}));
+    expect(scopes((overview.body as { workspaces: unknown[] }).workspaces[0])).toEqual(scopes(one.body));
+    expect(writeCounts()).toEqual(before);
+
+    unregister.splice(0).forEach((u) => u());
+    register();
+    const pinnedRead = await route("GET", "/loomwright/workspaces/:id")(req({ id: String(id) }));
+    const pinnedScopes = scopes(pinnedRead.body);
+    expect(Object.keys(pinnedScopes)).toEqual(PINNED_COCKPIT_CONTRACTS["18.3.0"]!.reports.map((r) => r.name));
+    expect(Object.values(pinnedScopes).every((s) => s === null)).toBe(true);
+  });
+
   it("a workspace with no resolved contract answers actions [] (and still its running); a missing folder too", async () => {
     register();
     const noInstall = checkout(join(tmp, "no-install"));

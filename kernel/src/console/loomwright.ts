@@ -1,7 +1,7 @@
 // The console's Loomwright cockpit part (lc-1 seams, lc-2 engine): the cockpit's eleven owner routes and one due work,
 // over the engine modules `../loomwright/reports.ts`, `../loomwright/actions.ts` and `../loomwright/readiness.ts`.
 //
-//   GET  /loomwright/overview                             every saved workspace: reports (status, age), signal hits,
+//   GET  /loomwright/overview                             every saved workspace: reports (status, age, scope), signal hits,
 //                                                         schedule, readiness, what is running (lc-3)
 //   GET  /loomwright/workspaces/:id                       the same row plus each report's cached body (untrusted data)
 //                                                         and the action catalogue (lc-3, `../loomwright/catalogue.ts`)
@@ -253,13 +253,16 @@ function overviewRow(engine: Engine, ws: SavedWorkspace, resolved: ResolvedWorks
   const { cockpit, loomwright } = resolved;
   const view = workspaceReportsView(engine.store, ws, cockpit, engine.deps.now());
   const sourceOf = (id: string) => cockpit?.signals.find((s) => s.id === id)?.source ?? null;
+  // lc-3, read only: each report's declared `scope` (`CockpitReport.scope`), as the resolved contract holds it; null
+  // when it does not say (every pinned 18.3.0 report) or when the install no longer declares the report.
+  const scopeOf = (name: string): string | null => cockpit?.reports.find((r) => r.name === name)?.scope ?? null;
   return {
     workspace_id: ws.id,
     path: ws.path,
     repo: ws.repo,
     state: ws.state,
     loomwright,
-    reports: view.reports,
+    reports: view.reports.map((r) => ({ ...r, scope: scopeOf(r.report) })),
     signals: view.signals.filter((s) => s.state === "hit").map((s) => ({ ...s, source: sourceOf(s.id) })),
     schedule: view.schedule,
     readiness: readinessOf(engine.store, ws),

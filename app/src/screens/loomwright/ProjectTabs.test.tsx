@@ -53,9 +53,9 @@ describe("Backlog", () => {
     expect(odd.getByTestId("loomwright-backlog-absent").textContent).toBe("This backlog report's shape is not understood, so nothing is shown from it.");
   });
 
-  it("a stale backlog body is labelled with its age", () => {
+  it("a stale backlog body is labelled with the failed refresh's age, never as the body's age", () => {
     const panel = within(show("backlog", workspace(1, { reports: [report("backlog", { stale: true, status: "failed", age_seconds: 3600 })], stale_bodies: { backlog: true } })));
-    expect(panel.getByTestId("loomwright-backlog-stale").textContent).toBe("Stale: the last refresh failed; this is the earlier good result, 1 h old.");
+    expect(panel.getByTestId("loomwright-backlog-stale").textContent).toBe("Stale: the last refresh failed 1 h ago; this is an earlier good result.");
   });
 });
 
@@ -145,19 +145,27 @@ describe("Setup", () => {
 });
 
 describe("Insights", () => {
-  it("shows each other declared report with its body as text, or one line when this Loomwright has none", () => {
+  it("shows each other declared project report (scope project, or unspecified) with its body as text, or one line when this Loomwright has none", () => {
     const data = workspace(1, {
-      reports: [report("backlog"), report("janitor"), report("feature-scorecard"), report("machine-load", { declared: false })],
+      reports: [
+        report("backlog", { scope: "project" }),
+        report("janitor"),
+        report("feature-scorecard"),
+        report("loop-evidence", { scope: "project" }),
+        report("machine-load", { scope: "machine" }),
+        report("curation-status", { declared: false }),
+      ],
       bodies: { ...workspace(1).bodies, "feature-scorecard": { status: "ok", features: ["<b>x</b>"] } },
     });
     const panel = within(show("insights", data));
     const sections = panel.getAllByTestId("loomwright-insight");
-    expect(sections.map((s) => s.getAttribute("data-report"))).toEqual(["feature-scorecard"]);
+    // null scope (the pinned 18.3.0 reports) is unspecified and kept; a non-project scope is not this project's.
+    expect(sections.map((s) => s.getAttribute("data-report"))).toEqual(["feature-scorecard", "loop-evidence"]);
     expect(sections[0]?.querySelector("pre")?.textContent).toContain('"<b>x</b>"');
     expect(sections[0]?.querySelector("b")).toBeNull();
     cleanup();
     const none = within(show("insights", workspace(1)));
-    expect(none.getByTestId("loomwright-insights-none").textContent).toBe("This Loomwright declares no other reports.");
+    expect(none.getByTestId("loomwright-insights-none").textContent).toBe("This Loomwright declares no other project reports.");
   });
 });
 

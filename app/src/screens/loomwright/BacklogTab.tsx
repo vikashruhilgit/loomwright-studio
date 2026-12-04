@@ -4,7 +4,7 @@
 // does not declare, or with no result, says so in one line; a body this build can't read says so too.
 import { useState } from "react";
 import { Note } from "./parts";
-import { BACKLOG_COLLAPSED, ageText, readBacklog, reportAbsence, reportNamed, stateWords } from "./model";
+import { BACKLOG_COLLAPSED, readBacklog, reportAbsence, reportNamed, staleWords, stateWords } from "./model";
 import type { TabProps } from "./ProjectTabs";
 
 export function BacklogTab({ data }: TabProps) {
@@ -33,7 +33,7 @@ export function BacklogTab({ data }: TabProps) {
           `${view.staleRuns.length} stale ${view.staleRuns.length === 1 ? "run" : "runs"}`,
         ].join(" · ")}
       </p>
-      {stale ? <Note testId="loomwright-backlog-stale">{`Stale: the last refresh failed; this is the earlier good result${report?.age_seconds == null ? "" : `, ${ageText(report.age_seconds)} old`}.`}</Note> : null}
+      {stale ? <Note testId="loomwright-backlog-stale">{`Stale: ${staleWords(report)}; this is an earlier good result.`}</Note> : null}
       <ul className="loomwright-totals" aria-label="Totals by state">
         {view.totals.map(([state, n]) => (
           <li key={state} data-testid="loomwright-backlog-total" data-state={state}>

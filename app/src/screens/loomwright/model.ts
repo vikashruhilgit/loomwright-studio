@@ -218,18 +218,28 @@ export type ReportView =
   | { readonly kind: "never"; readonly text: string }
   | { readonly kind: "ok"; readonly text: string; readonly stale: boolean };
 
+/**
+ * Why a report's body is stale, with the age it really has: "the last refresh failed 3 h ago". The kernel keeps the
+ * last good body when a run fails but overwrites `finished_at` with the failed run's end, so `age_seconds` is how long
+ * ago the failed refresh finished, never how old the kept body is; the words say so rather than call it the body's age.
+ */
+export function staleWords(report: Pick<LoomwrightReportState, "age_seconds"> | undefined): string {
+  return report?.age_seconds == null ? "the last refresh failed" : `the last refresh failed ${ageText(report.age_seconds)} ago`;
+}
+
 export function reportView(report: LoomwrightReportState, signals: readonly Pick<LoomwrightSignalHit, "report">[]): ReportView {
   const name = safe(report.report);
   if (report.running) return { kind: "running", text: `${name}: running` };
   // The count decides first: a failed report has none (`reportCount` is null), so it can only ever show its reason.
   const count = reportCount(report, signals);
   if (count !== null) {
-    const age = report.age_seconds === null ? "" : `, ${ageText(report.age_seconds)} ago`;
-    const stale = report.stale ? " (stale)" : "";
+    // A stale body's `age_seconds` is the failed refresh's, so it is worded as that, never as the body's age.
+    const age = report.stale || report.age_seconds === null ? "" : `, ${ageText(report.age_seconds)} ago`;
+    const stale = report.stale ? ` (stale: ${staleWords(report)})` : "";
     return { kind: "ok", text: `${name}: ${count} ${count === 1 ? "signal" : "signals"}${age}${stale}`, stale: report.stale };
   }
   if (reportFailed(report)) {
-    const stale = report.stale && report.has_result ? " (an earlier good result is kept)" : "";
+    const stale = report.stale && report.has_result ? ` (stale: ${staleWords(report)}; an earlier good result is kept)` : "";
     return { kind: "failed", text: `${reportFailure(report)}${stale}` };
   }
   if (report.host_mode_unsafe) return { kind: "never", text: `${name}: not run (unsafe with the host switch on)` };
@@ -458,6 +468,16 @@ export function checkStateWords(state: LoomwrightReadinessCheck["state"]): strin
 
 /** The reports the backlog and Cleanup tabs already show; Insights shows the rest. */
 export const TAB_REPORTS: ReadonlySet<string> = new Set(["backlog", "janitor"]);
+
+/**
+ * The reports Insights shows: each declared report whose scope is `project` and that Backlog and Cleanup do not
+ * already show. A null scope means the contract does not say (every pinned 18.3.0 report carries null), so it is kept:
+ * hiding it would leave Insights empty under the pin for no stated reason. A report that declares any other scope
+ * (`machine`, …) is not this project's and is left out.
+ */
+export function insightReports<R extends Pick<LoomwrightReportState, "report" | "declared" | "scope">>(reports: readonly R[]): R[] {
+  return reports.filter((r) => r.declared && !TAB_REPORTS.has(r.report) && (r.scope === null || r.scope === "project"));
+}
 
 /** A body as indented text for Insights (a body is data: shown, never run). Clipped so a large body stays cheap. */
 export function bodyText(body: unknown, limit = 4000): string {

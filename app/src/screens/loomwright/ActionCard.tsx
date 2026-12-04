@@ -224,6 +224,7 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
   const [mode, setLocalMode] = useState<LoomwrightActionMode>(entry.mode);
   const [pending, setPending] = useState<LoomwrightActionMode | null>(null);
   const [modeBusy, setModeBusy] = useState(false);
+  const modeInflight = useRef(false);
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const [argsText, setArgsText] = useState(() => (initial?.words ?? []).join(" "));
   const [input, setInput] = useState<Readonly<Record<string, string>>>(() => initial?.input ?? {});
@@ -231,9 +232,19 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
   const { outcome, busy, start } = useActionStart(api, workspace, entry.name, pollMs, onChanged);
 
   useEffect(() => setLocalMode(entry.mode), [entry.mode]);
+  // A deep link is followed each time its value changes, not only on mount: the card stays mounted (ActionsArea keys
+  // it by name, so its run and mode state survive), and a later link to it with other args re-seeds the args and
+  // inputs from that link and takes focus again, so Run never sends a row or args from an earlier link. Keyed on the
+  // link's value (not the `initial` object, rebuilt every render), so a workspace re-read never wipes what the owner
+  // typed; a link that names another card leaves this one as it is.
+  const seed = selected ? JSON.stringify(initial ?? null) : null;
   useEffect(() => {
-    if (selected) card.current?.focus();
-  }, [selected]);
+    if (seed === null) return;
+    const from = JSON.parse(seed) as CardStart | null;
+    setArgsText((from?.words ?? []).join(" "));
+    setInput(from?.input ?? {});
+    card.current?.focus();
+  }, [seed]);
 
   const shown = { ...entry, mode };
   const effective = effectiveMode(shown);
@@ -249,9 +260,12 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
 
   const writeMode = async (next: LoomwrightActionMode): Promise<void> => {
     setPending(null);
-    if (modeBusy) return;
+    // One write at a time, checked on a ref so two changes before a re-render still send one PUT.
+    if (modeInflight.current) return;
+    modeInflight.current = true;
     setModeBusy(true);
     const reply = await setMode(api, workspace, entry.name, next);
+    modeInflight.current = false;
     setModeBusy(false);
     if (reply.kind !== "ok") {
       setNotice(`Mode not changed: ${replyProblem("PUT /loomwright/workspaces/:id/modes", reply)}.`);
@@ -264,7 +278,9 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
   };
 
   const choose = (next: LoomwrightActionMode): void => {
-    if (next === mode || forced !== null) return;
+    // While a PUT is in flight the radios are aria-disabled, not natively disabled (a disabled radio drops the
+    // keyboard focus to the page), so a change made then is ignored here.
+    if (next === mode || forced !== null || modeInflight.current) return;
     // Auto on an action that can push or open PRs (`outward`, or no effect declared) is confirmed once first.
     if (next === "auto" && effectOf(entry.effect) === "outward") setPending(next);
     else void writeMode(next);
@@ -305,11 +321,22 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
       <p className="loomwright-card-text loomwright-quiet" data-testid="loomwright-changes">
         {changeText(entry, words, row)}
       </p>
-      <fieldset className="loomwright-modes" disabled={forced !== null || modeBusy}>
+      {/* Natively disabled only when forced Manual (it never changes); while a mode write is in flight the radios are
+          aria-disabled and stay focusable, as a loading Button does, so focus is never lost mid-change. */}
+      <fieldset className="loomwright-modes" disabled={forced !== null} aria-busy={modeBusy || undefined}>
         <legend className="loomwright-label">{`Mode for ${name}`}</legend>
         {MODES.map((m) => (
           <label key={m} className="loomwright-mode">
-            <input type="radio" name={`${id}-mode`} value={m} checked={effective === m} disabled={forced !== null || modeBusy} data-role="mode" onChange={() => choose(m)} />
+            <input
+              type="radio"
+              name={`${id}-mode`}
+              value={m}
+              checked={effective === m}
+              disabled={forced !== null}
+              aria-disabled={modeBusy ? "true" : undefined}
+              data-role="mode"
+              onChange={() => choose(m)}
+            />
             {MODE_WORDS[m]}
           </label>
         ))}

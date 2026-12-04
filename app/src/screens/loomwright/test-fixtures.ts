@@ -28,6 +28,7 @@ export function report(name: string, over: Partial<LoomwrightReportState> = {}):
     running: false,
     host_mode_unsafe: false,
     declared: true,
+    scope: null,
     ...over,
   };
 }

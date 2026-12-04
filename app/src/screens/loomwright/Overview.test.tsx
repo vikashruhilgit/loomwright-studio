@@ -82,6 +82,16 @@ describe("the overview", () => {
     expect(janitor.textContent).toBe("janitor: no result yet");
   });
 
+  it("a failed report that keeps an earlier good result is labelled stale with the failed refresh's age", async () => {
+    const fake = kernel(() => [row(1, { reports: [report("backlog", { status: "failed", reason: "exit 1", has_result: true, stale: true, age_seconds: 7200 })] })]);
+    const [only] = await open(fake);
+    const backlog = within(only as HTMLElement)
+      .getAllByTestId("loomwright-report")
+      .find((el) => el.getAttribute("data-report") === "backlog") as HTMLElement;
+    expect(backlog.textContent).toBe("backlog failed: exit 1 (stale: the last refresh failed 2 h ago; an earlier good result is kept)");
+    expect(backlog.getAttribute("data-kind")).toBe("failed");
+  });
+
   it("a workspace whose Loomwright does not resolve shows the reason, never a count", async () => {
     const fake = kernel(() => [row(1, { loomwright: { error: "loomwright_unavailable", message: "no Loomwright install resolves for this folder" }, reports: [], signals: [] })]);
     const [only] = await open(fake);

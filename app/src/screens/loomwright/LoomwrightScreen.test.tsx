@@ -114,6 +114,27 @@ describe("LoomwrightScreen", () => {
     expect(screen.getByRole("link", { current: "page" }).textContent).toBe("Cleanup");
   });
 
+  it("a second deep link to the same card with other args replaces its args, and Run sends the new ones", async () => {
+    window.location.hash = actionLink(5, "janitor-act", { ids: "r1" });
+    const fake = kernel();
+    fake.route("POST /loomwright/workspaces/:id/actions/:action/start", () => ok({ mode: "manual", run: null, step: "Run it yourself.", inputs: [], forced_manual: "manual_only" }));
+    render(<LoomwrightScreen api={fake.bridge} registry={createCommandRegistry()} pollMs={10} />);
+    const panel = screen.getByTestId("loomwright-panel-actions");
+    const marked = () => within(panel).getAllByTestId("loomwright-card").find((c) => c.getAttribute("data-selected") === "true") as HTMLElement;
+    await waitFor(() => expect((within(marked()).getByLabelText("Row ids") as HTMLInputElement).value).toBe("r1"));
+    await act(async () => {
+      window.location.hash = actionLink(5, "janitor-act", { ids: "r2" });
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect((within(marked()).getByLabelText("Row ids") as HTMLInputElement).value).toBe("r2");
+    expect(document.activeElement).toBe(marked());
+    await act(async () => {
+      fireEvent.click(within(marked()).getByTestId("loomwright-run"));
+    });
+    await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/actions/:action/start")).toHaveLength(1));
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/actions/:action/start")[0]?.req.body).toEqual({ input: { ids: "r2" } });
+  });
+
   it("a workspace page shows its facts, and its Refresh sends POST …/refresh for it", async () => {
     window.location.hash = "#/loomwright/5/backlog";
     const fake = kernel();

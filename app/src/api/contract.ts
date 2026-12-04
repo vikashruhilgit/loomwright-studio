@@ -2414,6 +2414,12 @@ export interface LoomwrightReportState {
   readonly host_mode_unsafe: boolean;
   /** Whether the installed Loomwright declares it now. */
   readonly declared: boolean;
+  /**
+   * The report's declared scope (`project`, …) as the resolved contract holds it (lc-3, read only); null when the
+   * contract does not say (every pinned 18.3.0 report) or no longer declares the report. Untrusted text: compared,
+   * never run or followed.
+   */
+  readonly scope: string | null;
 }
 
 /** A signal that holds for a workspace now (on its report's last good body), and what resolves it. */

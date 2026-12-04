@@ -22,6 +22,7 @@ import {
   runningText,
   runningView,
   sortOverview,
+  staleWords,
   unavailableWords,
 } from "./model";
 import { BACKLOG_BODY, JANITOR_BODY, entry, report, row, signal } from "./test-fixtures";
@@ -57,9 +58,16 @@ describe("a report's line", () => {
     }
   });
 
-  it("an ok report counts the hits on it, and a stale one says so with its age", () => {
+  it("an ok report counts the hits on it, and a stale one gives its age as the failed refresh's, never the body's", () => {
     const r = report("janitor", { stale: true, age_seconds: 7200 });
-    expect(reportView(r, [signal("a"), signal("b", { report: "backlog" })]).text).toBe("janitor: 1 signal, 2 h ago (stale)");
+    expect(reportView(r, [signal("a"), signal("b", { report: "backlog" })]).text).toBe("janitor: 1 signal (stale: the last refresh failed 2 h ago)");
+    expect(reportView(report("janitor", { age_seconds: 7200 }), [signal("a")]).text).toBe("janitor: 1 signal, 2 h ago");
+  });
+
+  it("a failed report that keeps an earlier good result says so with the failed refresh's age", () => {
+    const r = report("backlog", { status: "failed", reason: "exit 1", stale: true, has_result: true, age_seconds: 600 });
+    expect(reportView(r, []).text).toBe("backlog failed: exit 1 (stale: the last refresh failed 10 min ago; an earlier good result is kept)");
+    expect(staleWords({ age_seconds: null })).toBe("the last refresh failed");
   });
 
   it("a report the install does not declare, or with no result, says so in one line", () => {

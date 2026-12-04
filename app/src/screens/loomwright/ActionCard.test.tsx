@@ -120,6 +120,39 @@ describe("the mode control", () => {
     await waitFor(() => expect(fake.requestsTo("PUT /loomwright/workspaces/:id/modes").map((r) => r.req.body)).toEqual([{ action: "review-pr", mode: "auto" }]));
   });
 
+  it("keeps keyboard focus on the radio while its PUT is in flight: aria-disabled, never natively disabled, and a second change sends nothing", async () => {
+    const fake = kernel();
+    let answer: (() => void) | undefined;
+    fake.route("PUT /loomwright/workspaces/:id/modes", (req) => {
+      const body = req.body as { action: string; mode: LoomwrightActionMode };
+      return new Promise((resolve) => {
+        answer = () => resolve(ok({ workspace_id: 1, modes: [{ action: body.action, mode: body.mode, stored: true, set_at: "2026-12-03T12:00:00Z", forced_manual: null }] }));
+      });
+    });
+    const el = card(fake, entry("insights", { effect: "local-write" }));
+    const ask = within(el).getByRole("radio", { name: "Ask" }) as HTMLInputElement;
+    ask.focus();
+    await act(async () => {
+      fireEvent.click(ask);
+    });
+    await waitFor(() => expect(answer).toBeDefined());
+    expect(document.activeElement).toBe(ask);
+    for (const radio of within(el).getAllByRole("radio")) {
+      expect((radio as HTMLInputElement).disabled).toBe(false);
+      expect(radio.getAttribute("aria-disabled")).toBe("true");
+    }
+    expect((el.querySelector("fieldset") as HTMLFieldSetElement).disabled).toBe(false);
+    fireEvent.click(within(el).getByRole("radio", { name: "Auto" }));
+    expect(fake.requestsTo("PUT /loomwright/workspaces/:id/modes")).toHaveLength(1);
+    ask.focus();
+    await act(async () => {
+      answer?.();
+    });
+    await waitFor(() => expect(ask.checked).toBe(true));
+    expect(document.activeElement).toBe(ask);
+    expect(ask.getAttribute("aria-disabled")).toBeNull();
+  });
+
   it("an action with no declared effect is treated as outward: Auto asks first", () => {
     const fake = kernel();
     const el = card(fake, entry("mystery", { effect: null }));
@@ -258,6 +291,32 @@ describe("the Actions area", () => {
     unmount();
     render(<ActionsArea api={fake.bridge} workspace={1} data={data} action="gone" args={{}} pollMs={10} reload={() => undefined} />);
     expect(screen.getByTestId("loomwright-actions-unknown").textContent).toBe('This Loomwright lists no action named "gone".');
+  });
+
+  it("a second link to the same card re-seeds its args and takes focus again; a re-read with the same link keeps what the owner typed", () => {
+    const fake = kernel();
+    const data = workspace(1);
+    const view = (args: Record<string, string>, action: string | null = "janitor-act") => (
+      <ActionsArea api={fake.bridge} workspace={1} data={data} action={action} args={args} pollMs={10} reload={() => undefined} />
+    );
+    const { rerender } = render(view({ ids: "r1" }));
+    const marked = () => screen.getAllByTestId("loomwright-card").find((c) => c.getAttribute("data-action") === "janitor-act") as HTMLElement;
+    const ids = () => within(marked()).getByLabelText("Row ids") as HTMLInputElement;
+    expect(ids().value).toBe("r1");
+    rerender(view({ ids: "r2" }));
+    expect(ids().value).toBe("r2");
+    expect(document.activeElement).toBe(marked());
+    // The owner edits the field; a re-read of the workspace with the same link leaves the edit alone.
+    fireEvent.change(ids(), { target: { value: "r2 r3" } });
+    rerender(view({ ids: "r2" }));
+    expect(ids().value).toBe("r2 r3");
+    // A link to another card leaves this one as it is; following the first link again re-seeds and re-focuses it.
+    rerender(view({ args: "--state follow_up" }, "backlog"));
+    expect(ids().value).toBe("r2 r3");
+    (document.body as HTMLElement).focus();
+    rerender(view({ ids: "r2" }));
+    expect(ids().value).toBe("r2");
+    expect(document.activeElement).toBe(marked());
   });
 
   it("a workspace with no resolved contract has no cards and says why", () => {

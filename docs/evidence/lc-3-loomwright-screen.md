@@ -34,7 +34,7 @@ So the tab's totals line would read `635 items · 370 follow up · 0 unknown · 
 
 ### The app's tests and the pin mutations (observed)
 
-`cd app && npm run typecheck && npm test` passed: 125 files, 3730 tests. `cd kernel && npm test` gave 6029 passed, 27 skipped and 1 failed. The failure was `integrations-mcp-oauth.test.ts` "closes the listener when the window expires", the known 40 ms-window load flake (`docs/evidence/kernel-mcp-oauth-window-load.md`). It passed when its file was re-run alone, and this change touches no kernel file.
+`cd app && npm run typecheck && npm test` passed: 125 files, 3730 tests. `cd kernel && npm test` gave 6029 passed, 27 skipped and 1 failed. The failure was `integrations-mcp-oauth.test.ts` "closes the listener when the window expires", the known 40 ms-window load flake (`docs/evidence/kernel-mcp-oauth-window-load.md`). It passed when its file was re-run alone, and nothing this change touches in the kernel (the read-only cockpit projection: `kernel/src/loomwright/catalogue.ts`, two exports in `actions.ts`, response fields in `console/loomwright.ts`) is on its path.
 
 Each app pin mutation in the job brief was applied one at a time, its named test was run, and the file was restored. All 9 made their test fail: the overview sort swap, outward-Auto with no confirmation, a field for a secret input, a failed report counted as 0, a hard-coded action list, every mode treated as Auto, the readiness link pointing at Backlog, a reason rendered with `dangerouslySetInnerHTML`, and the unregister dropped from the palette hook.
 
@@ -82,5 +82,5 @@ So no Ask card can be raised for a janitor row. This step is not claimed done an
 ## Honest limits
 
 - **No mockup.** D9 says hi-fi mockups come before screen code. No cockpit mockup exists in `docs/design/mockups/`, so the screen is built only from existing tokens and `app/src/components/`. The phase 7 polish gate (light and dark, keyboard) has not been walked in the app.
-- **Insights is not filtered by `scope`.** The kernel's reads don't carry a report's `scope`, so Insights shows every declared report that Backlog and Cleanup don't already show.
+- **Insights is filtered by `scope`.** Each report state on the two cockpit GETs carries its declared `scope` (read only). Insights shows a report whose scope is `project`, or null (the contract doesn't say; every pinned 18.3.0 report is null), that Backlog and Cleanup don't already show. Any other scope is left out.
 - **The session link is not per-session.** A run's session links to the Sessions screen (`#/sessions`), because Studio has no per-session route yet.
