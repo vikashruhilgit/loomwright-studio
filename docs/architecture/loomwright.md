@@ -130,7 +130,7 @@ A contract without a host switch reads `status: "ok"` with `host_switch: false`,
 
 ## Version changes
 
-The `loomwright` feature also contributes one due work, the version watcher (`kernel/src/loomwright/version-note.ts`). When the active Loomwright changes, it writes a note of what was added, removed or changed, and tells the owner (D13's goal, D32's mechanism). Like the rest of the adapter, it reports and decides nothing.
+The `loomwright` feature also contributes one due work, the version watcher (`kernel/src/loomwright/version-note.ts`). When the active Loomwright changes, it writes a note of what was added, removed or changed, and tells the owner (D13's goal, D32's mechanism). Like the rest of the adapter, it reports and decides nothing. Since lc-4 the note also covers the cockpit fields (reports, actions, setup modules, signals; a command's changed effect or `exclusive` and a removed report or action are Breaking), and the one notification lists the workspaces whose setup checklist changed and the playbooks whose step text names a removed or changed command or flag, as proposals only (`cockpit-updates.ts`). The one thing it applies by itself is narrowing: an `auto` mode of an action whose effect became broader goes back to `ask`.
 
 ### Detection
 

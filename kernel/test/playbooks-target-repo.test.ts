@@ -25,6 +25,7 @@ import { migrations } from "../src/store/migrations/index.js";
 import { playbookTargetRepo } from "../src/store/migrations/025_playbook_target_repo.js";
 import { authProviderRejection } from "../src/store/migrations/026_auth_provider_rejection.js";
 import { loomwrightCockpit } from "../src/store/migrations/027_loomwright_cockpit.js";
+import { loomwrightModeReset } from "../src/store/migrations/028_loomwright_mode_reset.js";
 import { approvalApplierOf, heldToolCheckOf } from "../src/tools/server.js";
 import type { KernelToolContext } from "../src/tools/server.js";
 
@@ -89,12 +90,13 @@ function applyApproved(id: number, extra: Record<string, unknown> = {}) {
 const columnsOf = (s: Store): string[] => s.prepare<[], string>("SELECT name FROM pragma_table_info('playbooks')").pluck().all();
 
 describe("migration 25: playbooks.target_repo (AC1)", () => {
-  it("is version 25, named playbook_target_repo, below 26 (auth_provider_rejection) and 27 (loomwright_cockpit, the last migration), and adds one nullable TEXT column with no default, no *_set_by and no trigger", () => {
-    expect(migrations.at(-3)).toBe(playbookTargetRepo);
-    expect(migrations.at(-2)).toBe(authProviderRejection);
-    expect(migrations.at(-1)).toBe(loomwrightCockpit);
+  it("is version 25, named playbook_target_repo, below 26 (auth_provider_rejection) and 27 (loomwright_cockpit) and 28 (loomwright_mode_reset, the last migration), and adds one nullable TEXT column with no default, no *_set_by and no trigger", () => {
+    expect(migrations.at(-4)).toBe(playbookTargetRepo);
+    expect(migrations.at(-3)).toBe(authProviderRejection);
+    expect(migrations.at(-2)).toBe(loomwrightCockpit);
+    expect(migrations.at(-1)).toBe(loomwrightModeReset);
     expect([playbookTargetRepo.version, playbookTargetRepo.name]).toEqual([25, "playbook_target_repo"]);
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([27, "loomwright_cockpit"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([28, "loomwright_mode_reset"]);
     const cols = columnsOf(store);
     expect(cols.at(-1)).toBe("target_repo");
     expect(cols).not.toContain("target_repo_set_by");
@@ -120,7 +122,7 @@ describe("migration 25: playbooks.target_repo (AC1)", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 25");
     db.close();
     const rerun = new Store({ dataDir: dir });
-    expect(rerun.appliedMigrations().map((m) => m.version).at(-1)).toBe(27);
+    expect(rerun.appliedMigrations().map((m) => m.version).at(-1)).toBe(28);
     expect(columnsOf(rerun).filter((c) => c === "target_repo")).toEqual(["target_repo"]);
     expect(rerun.prepare("SELECT slug, target_repo FROM playbooks").all()).toEqual([{ slug: "review", target_repo: null }]);
     rerun.close();

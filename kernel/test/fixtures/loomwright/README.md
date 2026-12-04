@@ -10,6 +10,7 @@ Modelled on the real Loomwright 17.2.0 `capabilities.json` (`contract_schema_ver
 | `capabilities-cockpit-full.json` | Valid 18.3.0 declaring every optional cockpit field ([contract v2](../../../../docs/architecture/loomwright-contract-v2.md)): command `effect`/`exclusive`/`interactive`, `reports`, `actions`, `setup`, `signals`. Resolves from the contract alone. |
 | `capabilities-cockpit-partial.json` | Valid 18.3.0 declaring only `reports`: its reports come from the contract, every other section from the pinned 18.3.0 table. |
 | `capabilities-cockpit-bad.json` | Valid 18.3.0 with wrong-typed cockpit entries and fields, and scripts that are absolute, contain `..` or escape through a symlink (`scripts/escape.sh`, which the test creates). Each is dropped with a warning; none throws. |
+| `capabilities-cockpit-update.json` | `capabilities-cockpit-full.json` as version `18.4.0` with one setup module more (`statusline`) and `lane-remove`'s effect `local-write` → `outward`: the version watcher's update pair (lc-4). |
 
 The cockpit fixtures are hand-written: no real Loomwright contract declares cockpit fields yet (18.3.0 has only `name` and `description` per command).
 
