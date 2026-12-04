@@ -25,7 +25,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { MAX_SETTINGS_BYTES } from "../brain/settings.js";
-import { CONNECTOR_LABELS, TOOL_JOB_IDS } from "../features/catalogue.js";
+import { CONNECTOR_LABELS, KERNEL_TOOL_PREFIX, TOOL_JOB_IDS, WRIGHT_ONLY_TOOLS } from "../features/catalogue.js";
 import type { ToolJob } from "../features/catalogue.js";
 import { CONNECTOR_KINDS } from "../integrations/types.js";
 import type { ConnectorKind } from "../integrations/types.js";
@@ -367,8 +367,9 @@ function reportedIssue(issue: z.core.$ZodIssue, base: readonly PropertyKey[] = [
  * first (`agent_id_invalid`); then every field (`charter_invalid`): unknown
  * keys are refused, named by their path; every text field has bounds; a duty
  * is a line or an entry `{text, jobs}` whose every job is a `TOOL_JOBS` id (an
- * unknown job is refused naming it); the workspaces pass the settings reader's
- * checks; and the settings file it renders must stay under
+ * unknown job is refused naming it); a kernel tool only Wright may call
+ * (`WRIGHT_ONLY_TOOLS`) in `allowedTools` is refused naming it; the workspaces
+ * pass the settings reader's checks; and the settings file it renders must stay under
  * `MAX_SETTINGS_BYTES`. Never throws, writes nothing.
  */
 export function validateCharter(input: unknown, options: ValidateCharterOptions): CharterResult {
@@ -396,6 +397,11 @@ export function validateCharter(input: unknown, options: ValidateCharterOptions)
   // A jira or clickup grant names the MCP server's tools, and only the owner grants those (a charter can't carry one).
   const ownerOnly = mcpGrantKindOf(charter.connectors ?? []);
   if (ownerOnly !== undefined) return invalid("connectors", `the ${ownerOnly} grant is owner-only: set it with studio agents set ${charter.id} connectors ${ownerOnly}:<tool>`);
+  // A tool only Wright may call (the catalogue's `WRIGHT_ONLY_TOOLS`) is never a crew grant: refused, never dropped.
+  const leadOnly = charter.tool_policy.allowedTools.findIndex((t) => t.startsWith(KERNEL_TOOL_PREFIX) && WRIGHT_ONLY_TOOLS.has(t.slice(KERNEL_TOOL_PREFIX.length)));
+  if (leadOnly >= 0) {
+    return invalid(`tool_policy.allowedTools.${leadOnly}`, `${quotedClip(charter.tool_policy.allowedTools[leadOnly])} is a tool only Wright, the lead, may call: no crew member can be granted it`);
+  }
   const homeDir = options.homeDir ?? homedir();
   for (const [i, workspace] of charter.workspaces.entries()) {
     const problem = workspaceProblem(workspace, options.dataDir, homeDir);

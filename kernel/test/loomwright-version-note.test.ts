@@ -30,6 +30,11 @@ import {
   versionWatchDueWork,
   writeVersionNote,
 } from "../src/loomwright/index.js";
+import { setCockpitMode } from "../src/loomwright/actions.js";
+import { resolveCockpitContract } from "../src/loomwright/cockpit-contract.js";
+import { parseLoomwrightContract } from "../src/loomwright/contract.js";
+import { ASK_WRIGHT_LINE, BREAKING_KINDS } from "../src/loomwright/version-note.js";
+import { MAX_NOTIFICATION_BODY } from "../src/notifications/record.js";
 import { EventLoop } from "../src/loop/loop.js";
 import { listNotifications } from "../src/notifications/index.js";
 import type { NotificationRow } from "../src/notifications/index.js";
@@ -918,6 +923,280 @@ describe("description-only changes (AC11)", () => {
     expect(changes[1]).toBe("- Skill `unit-testing`: (no description) → `Now described`");
     expect(sectionOf(text, "Added")).toEqual(["- (none)"]);
     expect(notifications()[0]?.body).toMatch(/^0 added, 0 removed\. Note: /);
+  });
+});
+
+// lc-4 Part 2 (AC6, AC8, AC9): the cockpit fields in the note, and the one notification's proposals and Auto-to-Ask
+// reset. The diff and the planner themselves are pinned in `loomwright-cockpit-updates.test.ts`.
+describe("the cockpit fields and the update's proposals (lc-4 AC6, AC8, AC9)", () => {
+  type Named = { name: string; [field: string]: unknown };
+  const cockpitFull = (version = "18.3.0", edit?: (c: Contract) => void): Contract => contract(version, (c) => {
+    Object.assign(c, fixtureContract("cockpitFull"));
+    c.plugin_version = version;
+    edit?.(c);
+  });
+  const cockpitUpdate = (): Contract => JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "loomwright", "capabilities-cockpit-update.json"), "utf8")) as Contract;
+
+  /** `a` active and ticked (the baseline), then `b` active at a fresh install and ticked once a minute later. */
+  async function switchContracts(a: Contract, b: Contract): Promise<{ loop: EventLoop; to: string }> {
+    activate(a, String(a.plugin_version));
+    const loop = watchLoop();
+    await loop.tick();
+    expect(seenRows()).toHaveLength(1);
+    const to = activate(b, String(b.plugin_version));
+    env.advance(MINUTE);
+    await loop.tick();
+    noFailures();
+    return { loop, to };
+  }
+
+  const resolvedOf = (c: Contract): ReturnType<typeof resolveCockpitContract> =>
+    resolveCockpitContract(parseLoomwrightContract(JSON.stringify(c), join(root, "any"), { warn: () => undefined }));
+
+  function saveWorkspace(path: string): number {
+    return env.store
+      .prepare<[string, string, string], number>("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, NULL, ?, ?) RETURNING id")
+      .pluck()
+      .get(path, env.now().toISOString(), env.now().toISOString()) as number;
+  }
+
+  const modeRows = (): unknown[] => env.store.prepare("SELECT workspace_id, action, mode, set_by FROM loomwright_action_modes ORDER BY workspace_id, action").all();
+
+  it("the new Breaking kinds are named in BREAKING_KINDS after the original four", () => {
+    expect(BREAKING_KINDS).toEqual([
+      "command_removed",
+      "agent_removed",
+      "host_switch_changed",
+      "schema_above_known",
+      "command_effect_changed",
+      "command_exclusive_changed",
+      "report_removed",
+      "action_removed",
+    ]);
+  });
+
+  it("a command's changed effect or exclusive is a Breaking line; the schema version staying 1 raises none", async () => {
+    const next = cockpitFull("18.4.0", (c) => {
+      const commands = list<Named>(c, "commands");
+      (commands.find((e) => e.name === "janitor") as Named).effect = "outward";
+      (commands.find((e) => e.name === "backlog") as Named).exclusive = true;
+      delete (commands.find((e) => e.name === "automate") as Named).effect;
+    });
+    // Pin: deleting "command_effect_changed" from BREAKING_KINDS fails this: every kind the diff emits is a declared one.
+    const kinds = diffLoomwrightContracts(JSON.stringify(cockpitFull()), JSON.stringify(next)).breaking.map((b) => b.kind);
+    expect(kinds).toEqual(["command_effect_changed", "command_effect_changed", "command_exclusive_changed"]);
+    for (const kind of kinds) expect(BREAKING_KINDS).toContain(kind);
+    await switchContracts(cockpitFull(), next);
+    const text = note("18.3.0-to-18.4.0.md");
+    expect(headings(text)[0]).toBe("## Breaking");
+    expect(sectionOf(text, "Breaking")).toEqual([
+      "- Command `automate` effect changed: `outward` → (unknown, runs as `outward`)",
+      "- Command `janitor` effect changed: `local-write` → `outward`",
+      "- Command `backlog` exclusive (one run per checkout) changed: `false` → `true`",
+    ]);
+    expect(text).not.toMatch(/Contract schema version/);
+    expect(notifications()[0]?.body).toMatch(/^3 breaking, 0 added, 0 removed\. Note: /);
+  });
+
+  it("each new section: reports, actions, setup modules and signals added, removed and changed; a removed report and action are Breaking", async () => {
+    await switchContracts(
+      cockpitFull(),
+      cockpitFull("18.4.0", (c) => {
+        const reports = list<Named>(c, "reports").filter((r) => r.name !== "backlog");
+        (reports[0] as Named).typical_seconds = 9;
+        c.reports = [...reports, { name: "machine-load", script: "scripts/machine-load.sh", args: ["--json"] }];
+        c.actions = [{ name: "lane-park", script: "scripts/lane.sh", args: ["park"], effect: "read" }];
+        list<Named>(c.setup as Contract, "modules").push({ name: "statusline", fix: "setup" });
+        c.signals = list<Named & { id: string }>(c, "signals").filter((s) => s.id !== "backlog-unknown");
+      }),
+    );
+    const text = note("18.3.0-to-18.4.0.md");
+    expect(sectionOf(text, "Breaking")).toEqual([
+      "- Report removed: `backlog`. The cockpit no longer runs or shows it.",
+      "- Action removed: `lane-remove`. A start of it now does nothing; its stored mode is kept.",
+    ]);
+    expect(sectionOf(text, "Added")).toEqual(["- Report `machine-load`", "- Action `lane-park`", "- Setup module `statusline`"]);
+    expect(sectionOf(text, "Removed")).toEqual(["- Report `backlog`", "- Action `lane-remove`", "- Signal `backlog-unknown`"]);
+    expect(sectionOf(text, "Changed")).toEqual(["- Report `setup-status` changed: typical_seconds"]);
+    // Script paths and arg values never reach the note.
+    expect(text).not.toContain("scripts/");
+    expect(notifications()[0]?.body).toMatch(/^2 breaking, 3 added, 3 removed, 1 changed\. Note: /);
+  });
+
+  it("a section's first sighting in the contract (it was Studio's pinned table) is noted once: 18.3.0 → 18.3.1 notes it, 18.3.1 → 18.3.2 does not", async () => {
+    const plain = (version: string, withReports: boolean): Contract =>
+      cockpitFull(version, (c) => {
+        c.commands = list<Named>(c, "commands").map((e) => ({ name: e.name, description: e.description }));
+        for (const field of ["actions", "setup", "signals", ...(withReports ? [] : ["reports"])]) delete c[field];
+      });
+    const { loop } = await switchContracts(plain("18.3.0", false), plain("18.3.1", true));
+    const first = sectionOf(note("18.3.0-to-18.3.1.md"), "Changed");
+    expect(first).toContain("- Reports now come from the contract (first sighting; until now Studio's pinned table for Loomwright `18.3.0` (contract 1))");
+    expect(first.filter((l) => l.includes("now come from the contract"))).toHaveLength(1);
+
+    activate(plain("18.3.2", true), "18.3.2");
+    env.advance(MINUTE);
+    await loop.tick();
+    expect(note("18.3.1-to-18.3.2.md")).not.toContain("now come from the contract");
+  });
+
+  it("the two fixture contracts (one setup module, one action's effect): one notification that resets the Auto action to Ask and links each workspace's Setup tab", async () => {
+    const w1 = saveWorkspace(join(root, "w1"));
+    const w2 = saveWorkspace(join(root, "w2"));
+    const old = resolvedOf(cockpitFull());
+    expect(setCockpitMode(env.store, old, w1, { action: "lane-remove", mode: "auto" }, env.now())).toMatchObject({ ok: true });
+    expect(setCockpitMode(env.store, old, w1, { action: "backlog", mode: "auto" }, env.now())).toMatchObject({ ok: true });
+    expect(setCockpitMode(env.store, old, w2, { action: "lane-remove", mode: "manual" }, env.now())).toMatchObject({ ok: true });
+
+    await switchContracts(cockpitFull(), cockpitUpdate());
+    // Pin: flipping `SET mode = 'ask'` to `SET mode = 'auto'` in resetBroadenedAutoModes fails this.
+    expect(modeRows()).toEqual([
+      { workspace_id: w1, action: "backlog", mode: "auto", set_by: "owner" },
+      { workspace_id: w1, action: "lane-remove", mode: "ask", set_by: "kernel" },
+      { workspace_id: w2, action: "lane-remove", mode: "manual", set_by: "owner" },
+    ]);
+    expect(notifications()).toHaveLength(1);
+    const notePath = join(notesDir(), "18.3.0-to-18.4.0.md");
+    expect(notifications()[0]?.body).toBe(
+      [
+        `1 added, 0 removed, 1 changed. Note: ${notePath}`,
+        "Set back to Ask, because the action's effect became broader:",
+        `- lane-remove in ${join(root, "w1")}`,
+        "Setup checklist changed (review it; nothing was changed):",
+        `- ${join(root, "w1")}: #/loomwright/${w1}/setup`,
+        `- ${join(root, "w2")}: #/loomwright/${w2}/setup`,
+      ].join("\n"),
+    );
+    const text = note("18.3.0-to-18.4.0.md");
+    expect(headings(text)).toEqual(["## Added", "## Removed", "## Changed", "## Proposals", "## Description changes"]);
+    expect(sectionOf(text, "Added")).toEqual(["- Setup module `statusline`"]);
+    expect(sectionOf(text, "Changed")).toEqual(["- Action `lane-remove` changed: effect"]);
+    expect(sectionOf(text, "Proposals")).toEqual([
+      "- Action `lane-remove`: its effect became broader, so any Auto mode for it goes back to Ask.",
+      `- Workspace \`${join(root, "w1")}\`: its setup checklist changed. Setup: \`#/loomwright/${w1}/setup\``,
+      `- Workspace \`${join(root, "w2")}\`: its setup checklist changed. Setup: \`#/loomwright/${w2}/setup\``,
+    ]);
+  });
+
+  it("the reset commits with the notification or not at all: a crash before the commit leaves the Auto mode, and the retry resets it once", async () => {
+    const w1 = saveWorkspace(join(root, "w1"));
+    expect(setCockpitMode(env.store, resolvedOf(cockpitFull()), w1, { action: "lane-remove", mode: "auto" }, env.now())).toMatchObject({ ok: true });
+    activate(cockpitFull(), "18.3.0");
+    const loop = watchLoop();
+    await loop.tick();
+    activate(cockpitUpdate(), "18.4.0");
+
+    const prepare = env.store.prepare.bind(env.store);
+    let failed = false;
+    vi.spyOn(env.store, "prepare").mockImplementation(((sql: string) => {
+      if (!failed && /^INSERT INTO notifications\b/.test(sql)) {
+        failed = true;
+        throw new Error("simulated crash before the commit");
+      }
+      return prepare(sql);
+    }) as Store["prepare"]);
+    env.advance(MINUTE);
+    await loop.tick();
+    expect(failed).toBe(true);
+    expect(modeRows()).toEqual([{ workspace_id: w1, action: "lane-remove", mode: "auto", set_by: "owner" }]);
+    expect(notifications()).toEqual([]);
+
+    env.advance(MINUTE);
+    await loop.tick();
+    expect(modeRows()).toEqual([{ workspace_id: w1, action: "lane-remove", mode: "ask", set_by: "kernel" }]);
+    expect(notifications()).toHaveLength(1);
+    expect(notifications()[0]?.body).toContain(`- lane-remove in ${join(root, "w1")}`);
+  });
+
+  it("an action that left and returns: the baseline resets nothing; the return sets its leftover Auto to Ask in the same notification, which says why", async () => {
+    const w1 = saveWorkspace(join(root, "w1"));
+    expect(setCockpitMode(env.store, resolvedOf(cockpitFull()), w1, { action: "lane-remove", mode: "auto" }, env.now())).toMatchObject({ ok: true });
+    const without = cockpitFull("18.4.0", (c) => (c.actions = list<Named>(c, "actions").filter((a) => a.name !== "lane-remove")));
+    const back = cockpitFull("18.5.0", (c) => ((list<Named>(c, "actions").find((a) => a.name === "lane-remove") as Named).effect = "outward"));
+
+    // Baseline 18.4.0 (lane-remove absent), with the Auto row left over from 18.3.0: silent, nothing reset.
+    activate(without, "18.4.0");
+    const loop = watchLoop();
+    await loop.tick();
+    expect(notifications()).toEqual([]);
+    expect(modeRows()).toEqual([{ workspace_id: w1, action: "lane-remove", mode: "auto", set_by: "owner" }]);
+
+    activate(back, "18.5.0");
+    env.advance(MINUTE);
+    await loop.tick();
+    noFailures();
+    // Pin: leaving `reconsent` out of applyCockpitUpdate's reset list fails this (the review's reproduction).
+    expect(modeRows()).toEqual([{ workspace_id: w1, action: "lane-remove", mode: "ask", set_by: "kernel" }]);
+    expect(notifications()).toHaveLength(1);
+    const body = notifications()[0]?.body ?? "";
+    expect(body.split("\n").slice(1)).toEqual([
+      "Set back to Ask, because the action changed since the Auto choice:",
+      `- lane-remove in ${join(root, "w1")}: it is back in the contract after being removed (an Auto choice never carries over a removal)`,
+    ]);
+    expect(body).not.toContain("effect became broader");
+    expect(sectionOf(note("18.4.0-to-18.5.0.md"), "Proposals")).toEqual([
+      "- Action `lane-remove`: it is back in the contract after being removed (an Auto choice never carries over a removal), so any Auto mode for it goes back to Ask.",
+    ]);
+
+    // A later tick with nothing new resets nothing more and sends nothing more.
+    env.advance(MINUTE);
+    await loop.tick();
+    expect(notifications()).toHaveLength(1);
+    expect(modeRows()).toEqual([{ workspace_id: w1, action: "lane-remove", mode: "ask", set_by: "kernel" }]);
+  });
+
+  it("playbook matching: each playbook whose step text names a removed or changed command or flag, with the Ask Wright line; no playbook or setup is written", async () => {
+    const add = (slug: string, intent: string): void => {
+      env.store.prepare("INSERT INTO playbooks (slug, name, owning_agent, intent) VALUES (?, ?, 'wright', ?)").run(slug, `Nightly ${slug}`, intent);
+    };
+    add("triage", "Run /loomwright:janitor, then backlog --offline.");
+    add("other", "Run /loomwright:automate on new tickets.");
+    const snap = (): unknown => [
+      env.store.prepare("SELECT * FROM playbooks ORDER BY id").all(),
+      env.store.prepare("SELECT * FROM playbook_versions ORDER BY playbook, version").all(),
+      env.store.prepare("SELECT * FROM saved_workspaces ORDER BY id").all(),
+      modeRows(),
+    ];
+    const before = snap();
+    await switchContracts(
+      cockpitFull(),
+      cockpitFull("18.4.0", (c) => {
+        c.commands = list<Named>(c, "commands").filter((e) => e.name !== "janitor");
+        (list<Named>(c, "reports").find((r) => r.name === "backlog") as Named).args = ["backlog", "--json"];
+      }),
+    );
+    expect(snap()).toEqual(before);
+    const body = notifications()[0]?.body ?? "";
+    const lines = body.split("\n");
+    expect(lines.slice(1)).toEqual([
+      "Playbooks that name a command or flag this update removed or changed (nothing was changed):",
+      "- Nightly triage (triage) names /loomwright:janitor, --offline",
+      `  ${ASK_WRIGHT_LINE}`,
+    ]);
+    expect(ASK_WRIGHT_LINE).toBe("Ask Wright to update this playbook");
+    expect(sectionOf(note("18.3.0-to-18.4.0.md"), "Proposals")).toEqual([
+      "- Playbook `Nightly triage` (`triage`) names `/loomwright:janitor`, `--offline`. Ask Wright to update this playbook.",
+    ]);
+  });
+
+  it("the body stays within MAX_NOTIFICATION_BODY: lines that do not fit become one '… N more (see the note)' line", async () => {
+    for (let i = 0; i < 80; i++) saveWorkspace(join(root, `workspace-with-a-rather-long-folder-name-${String(i).padStart(3, "0")}`));
+    await switchContracts(cockpitFull(), cockpitUpdate());
+    const body = notifications()[0]?.body ?? "";
+    expect(body.length).toBeLessThanOrEqual(MAX_NOTIFICATION_BODY);
+    const last = body.split("\n").at(-1) ?? "";
+    expect(last).toMatch(/^… \d+ more \(see the note\)$/);
+    const shown = body.split("\n").filter((l) => l.includes("#/loomwright/")).length;
+    expect(shown + Number(/^… (\d+) more/.exec(last)?.[1])).toBe(80);
+    // The note lists every workspace.
+    expect(sectionOf(note("18.3.0-to-18.4.0.md"), "Proposals").filter((l) => l.startsWith("- Workspace "))).toHaveLength(80);
+  });
+
+  it("no cockpit change and nothing to propose: the body and the note's sections are as before lc-4", async () => {
+    saveWorkspace(join(root, "w1"));
+    await switchContracts(cockpitFull(), cockpitFull("18.3.1"));
+    expect(notifications()[0]?.body).toBe(`0 added, 0 removed. Note: ${join(notesDir(), "18.3.0-to-18.3.1.md")}`);
+    expect(headings(note("18.3.0-to-18.3.1.md"))).toEqual(["## Added", "## Removed", "## Changed", "## Description changes"]);
   });
 });
 

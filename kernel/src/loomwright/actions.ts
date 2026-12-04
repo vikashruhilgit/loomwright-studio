@@ -7,8 +7,12 @@
 // kept (nothing here deletes a mode row; only removing the workspace does, `deleteLoomwrightCockpitRows`).
 //
 // Who sets a mode (AC7). Only the owner, through `setCockpitMode`, which the owner console route calls
-// (`set_by = 'owner'`). This module contributes no tool and no `studio` subcommand, and it is the one kernel module
-// that writes `loomwright_action_modes` (tested).
+// (`set_by = 'owner'`). The kernel only ever narrows one (lc-4): `resetBroadenedAutoModes` sets an `auto` mode back
+// to `ask` (`set_by = 'kernel'`) when a Loomwright update made that action's effect broader or changed it so the
+// owner's Auto no longer covers it (it returned after a removal, changed kind, dropped `exclusive`, lost its
+// always-Manual guard, or its script or args changed: `reconsent`, `./cockpit-updates.ts`), and never sets `auto`.
+// This module contributes no tool and no `studio` subcommand, and it is the one kernel module that writes
+// `loomwright_action_modes` (tested).
 //
 // How a start runs (AC8). The effective mode is the owner's stored mode (no row: `manual`), except that an action
 // marked `manual_only` or `never_from_host`, one that is the fix of a setup module whose input is secret, or a command
@@ -291,6 +295,34 @@ export function setCockpitMode(
     )
     .run(workspaceId, action, mode, now.toISOString());
   return { ok: true, modes: cockpitModesOf(store, contract, workspaceId) };
+}
+
+/** One mode the kernel set back from `auto` to `ask` (`resetBroadenedAutoModes`). */
+export interface KernelModeReset {
+  readonly workspace_id: number;
+  readonly action: string;
+}
+
+/**
+ * The kernel's one mode write (lc-4, AC9; migration 28): every stored `auto` mode of an action in `actions` (the
+ * actions a Loomwright update made broader or otherwise changed so the owner's Auto no longer covers them,
+ * `./cockpit-updates.ts`) becomes `ask` with `set_by = 'kernel'`, in every
+ * workspace. It only narrows: a row in any other mode, or of any other action, is untouched, and nothing becomes
+ * `auto`. An action with no row stays without one (it runs as `manual`). Answers the rows it changed, by workspace
+ * then action. The caller runs it inside the version watcher's transaction, so it commits with the notification
+ * that says so, or not at all.
+ */
+export function resetBroadenedAutoModes(store: Store, actions: readonly string[], now: Date): KernelModeReset[] {
+  const names = [...new Set(actions)];
+  if (names.length === 0) return [];
+  const reset = store.prepare<[string, string], KernelModeReset>(
+    `UPDATE loomwright_action_modes SET mode = 'ask', set_at = ?, set_by = 'kernel'
+     WHERE action = ? AND mode = 'auto'
+     RETURNING workspace_id, action`,
+  );
+  const at = now.toISOString();
+  const out = names.flatMap((action) => reset.all(at, action));
+  return out.sort((a, b) => a.workspace_id - b.workspace_id || (a.action < b.action ? -1 : a.action > b.action ? 1 : 0));
 }
 
 // ---- Runs -------------------------------------------------------------------------------------------------------
