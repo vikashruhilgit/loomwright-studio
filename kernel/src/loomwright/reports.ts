@@ -103,6 +103,8 @@ export const REPORT_DEPTH_MAX = 32;
  */
 export const HOST_MODE_UNSAFE_REPORTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   "18.3.0": Object.freeze([]),
+  // 18.7.1: the same report scripts, run on a real workspace, left `git status --porcelain --ignored` unchanged.
+  "18.7.1": Object.freeze([]),
 });
 
 // ---- Small pure helpers ---------------------------------------------------------------------------------------------

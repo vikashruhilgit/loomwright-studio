@@ -10,10 +10,11 @@ import { COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS, COCKPIT_COMMAND_SCRIPT_NEEDS, cock
 import { PINNED_COCKPIT_CONTRACTS } from "../src/loomwright/cockpit-contract.js";
 import type { CockpitEffect } from "../src/loomwright/cockpit-contract.js";
 
-const FIXTURE = JSON.parse(readFileSync(join(__dirname, "fixtures", "loomwright", "command-scripts-18.3.0.json"), "utf8")) as {
-  plugin_version: string;
-  commands: Record<string, string[]>;
-};
+type CommandScripts = { plugin_version: string; commands: Record<string, string[]> };
+/** Every pinned version's fixture (`commands/<name>.md`, every `<name>.sh` it names); 18.7.1's lists equal 18.3.0's. */
+const FIXTURES: Readonly<Record<string, CommandScripts>> = Object.fromEntries(
+  Object.keys(PINNED_COCKPIT_CONTRACTS).map((v) => [v, JSON.parse(readFileSync(join(__dirname, "fixtures", "loomwright", `command-scripts-${v}.json`), "utf8")) as CommandScripts]),
+);
 
 /**
  * Scripts 18.3.0's command files name that no cockpit policy admits and nothing lists, found when this test was written
@@ -42,17 +43,19 @@ const NEEDS_A_RULING: Readonly<Record<string, readonly string[]>> = {
   "telemetry": ["send-telemetry-core.sh", "send-telemetry.sh", "setup-memory.sh"],
 };
 
-function gapsOf(name: string, effect: CockpitEffect | null): string[] {
+function gapsOfIn(name: string, effect: CockpitEffect | null, fixture: CommandScripts): string[] {
   const admitted = new Set(cockpitCommandPolicy(effect, name).loomwrightScripts ?? []);
   const listed = new Set([...(COCKPIT_COMMAND_SCRIPT_NEEDS[name] ?? []), ...Object.values(COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS[name] ?? {}).flat()]);
-  return (FIXTURE.commands[name] ?? []).filter((s) => !s.startsWith("test-") && !admitted.has(s) && !listed.has(s));
+  return (fixture.commands[name] ?? []).filter((s) => !s.startsWith("test-") && !admitted.has(s) && !listed.has(s));
 }
 
-describe("lc-5: every script a pinned command names is admitted, left out on purpose, or awaiting a ruling", () => {
-  const pinned = PINNED_COCKPIT_CONTRACTS["18.3.0"]!.commands as Record<string, { effect: CockpitEffect | null }>;
+describe.each(Object.keys(PINNED_COCKPIT_CONTRACTS))("lc-5 (%s): every script a pinned command names is admitted, left out on purpose, or awaiting a ruling", (version) => {
+  const pinned = PINNED_COCKPIT_CONTRACTS[version]!.commands as Record<string, { effect: CockpitEffect | null }>;
+  const FIXTURE = FIXTURES[version]!;
+  const gapsOf = (name: string, effect: CockpitEffect | null): string[] => gapsOfIn(name, effect, FIXTURE);
 
-  it("the fixture is 18.3.0's and covers every pinned command", () => {
-    expect(FIXTURE.plugin_version).toBe("18.3.0");
+  it(`the fixture is ${version}'s and covers every pinned command`, () => {
+    expect(FIXTURE.plugin_version).toBe(version);
     for (const name of Object.keys(pinned)) expect(FIXTURE.commands, name).toHaveProperty(name);
   });
 
