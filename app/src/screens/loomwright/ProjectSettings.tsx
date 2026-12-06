@@ -32,6 +32,9 @@ export const RUN_STOP_QUESTION = "run_stop_question";
 /** The run limit's bounds (`PUT /automate/run-queue/limit`). */
 export const RUN_LIMIT_MAX = 32;
 
+/** The answer cap's bounds: the kernel's `MAX_ANSWER_CAP` (`setQuestionSettings` takes 1 to 50, or null for none). */
+export const ANSWER_CAP_MAX = 50;
+
 /** A refusal in words: the kernel's message when it sent one, else its code. */
 function refusalText(reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>, request: string): string {
   return reply.kind === "refused" ? safe(reply.message ?? reply.error) : replyProblem(request, reply);
@@ -176,7 +179,7 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
   const rows = kindRows(settings);
   const pickable = rows.filter((r) => r.selectable);
   const locked = rows.filter((r) => !r.selectable);
-  const capValue = wholeOrEmpty(cap, 0, 1000);
+  const capValue = wholeOrEmpty(cap, 1, ANSWER_CAP_MAX);
   // Whether the form differs from what the kernel holds (only pickable kinds are ever sent).
   const savedKinds = new Set(settings.allowed_kinds.filter((k) => pickable.some((r) => r.kind === k.kind)).map((k) => k.kind));
   const tickedKinds = pickable.filter((r) => kinds.has(r.kind)).map((r) => r.kind);
@@ -245,7 +248,7 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
           hint="How many questions the Manager may answer in one run. Empty: it answers nothing."
           inputMode="numeric"
           value={cap}
-          error={capValue === undefined ? "A whole number from 0 to 1000, or empty." : undefined}
+          error={capValue === undefined ? `A whole number from 1 to ${ANSWER_CAP_MAX}, or empty.` : undefined}
           onChange={(e) => {
             setCap(e.target.value);
             setSaved(false);

@@ -123,7 +123,11 @@ describe("Run settings", () => {
     expect(box("LP-SAVE-NOTE").disabled).toBe(true);
     fireEvent.click(box("AUT-SUMMARY"));
     const cap = within(screen.getByTestId("loomwright-settings-questions")).getByLabelText("Most answers per run");
-    fireEvent.change(cap, { target: { value: "x" } });
+    for (const bad of ["x", "0", "51"]) {
+      fireEvent.change(cap, { target: { value: bad } });
+      expect((screen.getByTestId("loomwright-settings-questions-save") as HTMLButtonElement).disabled, bad).toBe(true);
+    }
+    expect(screen.getByText("A whole number from 1 to 50, or empty.")).toBeTruthy();
     expect((screen.getByTestId("loomwright-settings-questions-save") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(cap, { target: { value: "2" } });
     fireEvent.click(screen.getByTestId("loomwright-settings-questions-save"));
