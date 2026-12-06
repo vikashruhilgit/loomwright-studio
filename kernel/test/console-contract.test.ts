@@ -195,6 +195,10 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "POST", path: "/automate/paused-runs/:run_id/retire", origin: "p8-item-27" },
   { method: "GET", path: "/automate/paused-runs/:run_id/discard-plan", origin: "p8-item-23" },
   { method: "POST", path: "/automate/paused-runs/:run_id/discard", origin: "p8-item-23" },
+  { method: "GET", path: "/automate/run-queue", origin: "lq1" },
+  { method: "PUT", path: "/automate/run-queue/limit", origin: "lq1" },
+  { method: "POST", path: "/automate/run-queue/:queue_id/move", origin: "lq1" },
+  { method: "POST", path: "/automate/run-queue/:queue_id/remove", origin: "lq1" },
   { method: "GET", path: "/away", origin: "d51" },
   { method: "PUT", path: "/away", origin: "d51" },
   { method: "POST", path: "/away/off", origin: "d51" },
@@ -238,8 +242,9 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     const served = new Set([...PHASE1_ROUTES.map(key), ...merged.routes.map(key)]);
     const existing = routes.filter(isExisting);
-    // 56 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes, D52's skill file delete, lc-1's seven Loomwright cockpit routes, lc-2's four, lc-6's run list, lc-9's run details and hk-1's four archive and restore routes.
-    expect(existing).toHaveLength(56);
+    // 60 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes, D52's skill file delete, lc-1's seven Loomwright cockpit routes, lc-2's four, lc-6's run list, lc-9's run details, hk-1's four archive and restore routes and lq1's four run queue routes.
+    expect(existing).toHaveLength(60);
+    expect(existing.filter((r) => r.origin === "lq1").map(key)).toEqual(["GET /automate/run-queue", "PUT /automate/run-queue/limit", "POST /automate/run-queue/:queue_id/move", "POST /automate/run-queue/:queue_id/remove"]);
     expect(existing.filter((r) => r.origin === "hk-1").map(key)).toEqual(["POST /playbooks/:id/archive", "POST /playbooks/:id/restore", "POST /agents/:id/archive", "POST /agents/:id/restore"]);
     expect(existing.filter((r) => r.origin === "d51").map(key)).toEqual(["GET /away", "PUT /away", "POST /away/off", "POST /away/keep"]);
     expect(existing.filter((r) => r.origin === "d52").map(key)).toEqual(["DELETE /memory/file"]);

@@ -24,6 +24,7 @@ import { LOOMWRIGHT_LOCK_TTL_SECONDS, deadLockOf, holderAlive } from "../src/loo
 import { decideApproval, holdOrUseGrant } from "../src/approvals/store.js";
 import type { ContributedRouteRequest, ContributedRouteResponse } from "../src/features/contribution.js";
 import { EventLoop, enqueueEvent, getQueueRow, getWorkStep } from "../src/loop/index.js";
+import { wakeQueuedRuns } from "../src/automate/run-queue.js";
 import type { EventSessions } from "../src/loop/types.js";
 import { SessionError } from "../src/sessions/index.js";
 import type { ResumeSessionParams, SessionHandle, SessionRow, StartSessionParams } from "../src/sessions/index.js";
@@ -126,11 +127,11 @@ describe("GET /automate/paused-runs (23j)", () => {
     expect(listPausedRuns(store).runs.map((r) => r.run_id)).toEqual([RUN_ID]);
   });
 
-  it("names why it can't be resumed now: no kernel run, a live run, a playbook not live, a crew member off, the kill switch", async () => {
+  it("names why it can't be resumed now: no kernel run, a playbook not live, a crew member off, the kill switch; another live run no longer blocks it (lq1: the Resume queues)", async () => {
     expect(listPausedRuns(store).runs[0]?.blocked).toBe("no_kernel_run");
     queueSourceLaunch();
     writeRunLock(checkout, process.pid);
-    expect(listPausedRuns(store).runs[0]?.blocked).toBe("run_live");
+    expect(listPausedRuns(store).runs[0]?.blocked).toBeNull();
     rmSync(join(checkout, ".supervisor", "run.lock"), { recursive: true });
     store.prepare("UPDATE playbooks SET mode = 'draft' WHERE id = 5").run();
     expect(listPausedRuns(store).runs[0]?.blocked).toBe("playbook_not_live");
@@ -366,25 +367,32 @@ describe("a stranded run is visible and resumable (23l)", () => {
     expect(await resume()).toMatchObject({ status: 409, body: { error: "run_live" } });
   });
 
-  it("another running run file blocks the resume as a second drain, in the list and at launch", async () => {
+  it("another running run file is a second drain: the Resume is queued behind it (lq1), and starts once that run is no longer live", async () => {
     const starts: StartSessionParams[] = [];
     const loop = loopWith(starts);
-    const { queue_id } = (await resume()).body as { queue_id: number };
     writeRun("automate-2026-11-17-002", "# Automate Run: other\n## Status: running\n");
-    expect(listPausedRuns(store).runs.find((r) => r.run_id === RUN_ID)?.blocked).toBe("run_live");
-    await loop.tick();
+    expect(listPausedRuns(store).runs.find((r) => r.run_id === RUN_ID)?.blocked).toBeNull();
+    const { queue_id } = (await resume()).body as { queue_id: number };
+    expect(await loop.tick()).toMatchObject({ parked: 1 });
     expect(starts).toEqual([]);
-    expect(getWorkStep(store, `event:${queue_id}:automate-run`)?.result).toEqual({ session_id: null, skipped: "run_live: automate-2026-11-17-002" });
+    expect(getWorkStep(store, `event:${queue_id}:automate-run`)).toBeUndefined();
+    expect(getQueueRow(store, queue_id)).toMatchObject({ status: "pending", last_error: "run_queued: run_live: automate-2026-11-17-002" });
+    // A second Resume of the same run is refused while the first waits (one queued resume per run).
+    expect(await resume()).toMatchObject({ status: 409, body: { error: "resume_queued" } });
+    writeRun("automate-2026-11-17-002", "# Automate Run: other\n## Status: done\n");
+    wakeQueuedRuns(store, new Date());
+    await loop.tick();
+    expect(starts.map((p) => p.prompt)).toEqual([`/loomwright:automate --resume ${RUN_ID} --inline-phases`]);
   });
 
-  it("a backlog launch still reads a stranded run as live (single drain): only the owner's Resume continues it", async () => {
+  it("a backlog launch still reads a stranded run as live (single drain): it is queued behind it, and only the owner's Resume continues it", async () => {
     const starts: StartSessionParams[] = [];
     const loop = loopWith(starts);
     const id = queueSourceLaunch();
     store.prepare("UPDATE event_queue SET status = 'pending' WHERE id = ?").run(id);
     await loop.tick();
     expect(starts).toEqual([]);
-    expect(getWorkStep(store, `event:${id}:automate-run`)?.result).toMatchObject({ session_id: null, skipped: `run_live: ${RUN_ID}` });
+    expect(getQueueRow(store, id)).toMatchObject({ status: "pending", last_error: `run_queued: run_live: ${RUN_ID}` });
   });
 });
 

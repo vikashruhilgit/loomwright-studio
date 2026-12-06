@@ -282,11 +282,14 @@ export class EventLoop {
     const notBefore =
       retryAt !== undefined && Date.parse(retryAt) > now.getTime() ? retryAt : new Date(now.getTime() + DEFAULT_PARK_MS).toISOString();
     const at = now.toISOString();
+    // lq1 (D55): a run waiting in the run queue is asked again every few seconds; only its first park is recorded
+    // (and counted as an attempt), so a queued run is one `event_parked` row however long it waits.
+    const repeat = err.reason === "run_queued" && row.last_error !== null && row.last_error.startsWith("run_queued:");
     this.#store.transaction(() => {
       this.#store
-        .prepare("UPDATE event_queue SET not_before = ?, attempts = attempts + 1, last_error = ? WHERE id = ? AND status = 'pending'")
-        .run(notBefore, clip(err.message), row.id);
-      appendEvent(this.#store, "event_parked", ref, { queue_id: row.id, kind: row.kind, reason: err.reason, retry_at: err.retryAt, not_before: notBefore }, at);
+        .prepare("UPDATE event_queue SET not_before = ?, attempts = attempts + ?, last_error = ? WHERE id = ? AND status = 'pending'")
+        .run(notBefore, repeat ? 0 : 1, clip(err.message), row.id);
+      if (!repeat) appendEvent(this.#store, "event_parked", ref, { queue_id: row.id, kind: row.kind, reason: err.reason, retry_at: err.retryAt, not_before: notBefore }, at);
     });
     return "parked";
   }

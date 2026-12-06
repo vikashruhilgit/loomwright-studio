@@ -126,6 +126,7 @@ import { isRunId, pausedRuns, resumeWouldDoubleDrain, summarizeRuns } from "./ru
 import { readActiveRunState } from "./retired-runs.js";
 import { deadLockOf, releaseKernelLock } from "../loomwright/run-lock.js";
 import { discardRunningIn } from "./discard-guard.js";
+import { RUN_QUEUE_RECHECK_MS, RUN_QUEUED, checkoutBusy, queueGate } from "./run-queue.js";
 import { committedReads } from "../loomwright/run-state-checkout.js";
 import { declaredCheckWords, readDeclaredChecks, unrunnableDeclaredChecks } from "./declared-checks.js";
 import type { DeclaredChecksRead } from "./declared-checks.js";
@@ -659,6 +660,15 @@ function deferForDiscard(): never {
 }
 
 /**
+ * Queue the launch (lq1, D55): an `AdmissionRefusedError` with reason `run_queued`, thrown before any effect, so the
+ * loop releases the `automate-run` step and parks the event, unconsumed, for `RUN_QUEUE_RECHECK_MS` (the owner's
+ * reorder, limit change or removal wakes it sooner, `./run-queue.ts`). The loop records the first such park only.
+ */
+function deferForQueue(why: string): never {
+  throw new AdmissionRefusedError(RUN_QUEUED, new Date(Date.now() + RUN_QUEUE_RECHECK_MS).toISOString(), `${RUN_QUEUED}: ${why}`);
+}
+
+/**
  * Hold the launch while its playbook is a draft waiting for the owner's review (28m): an `AdmissionRefusedError` with
  * reason `playbook_draft` and no retry time, thrown before any effect, so the loop releases the `automate-run` step
  * and parks the event, unconsumed, for `DEFAULT_PARK_MS` (`../loop/loop.ts`), when the launch asks again. The owner's
@@ -759,6 +769,22 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
     releasedLockOf = dead.session;
   } else if (dead.kind === "foreign" && (dead.reclaimAt === null || Date.now() / 1000 < dead.reclaimAt)) {
     return skip(`lock_settling: ${dead.reclaimAt === null ? "the lock's age cannot be read" : `Loomwright reclaims it at ${new Date(dead.reclaimAt * 1000).toISOString()}`}`);
+  }
+
+  // lq1 (D55): a backlog or resume launch whose checkout is busy, or that must wait its turn, is queued, never
+  // skipped: `deferForQueue` parks the event before any effect (the one before it, a dead kernel lock released, is
+  // one the redelivery repeats harmlessly) and the redelivery asks again. A resume of a run that is no longer paused
+  // is still a stored skip (`run_not_paused`): nothing would ever start it.
+  if (continuation === undefined && (run.kind === "backlog" || run.kind === "resume")) {
+    if (run.kind === "resume") {
+      const read = readActiveRunState(store, checkout);
+      if (!read.ok) deferForQueue(`run_state_unreadable: ${read.reason}`);
+      if (!pausedRuns(read).some((p) => p.run_id === run.run_id)) return skip(`run_not_paused: ${run.run_id}`);
+    }
+    const busy = checkoutBusy(store, checkout, run);
+    if (busy !== undefined) deferForQueue(busy);
+    const turn = queueGate(store, ctx.event.id, checkout, new Date());
+    if (turn !== undefined) deferForQueue(turn);
   }
 
   // Single drain: Loomwright's run state is the authority, and an unreadable one reads as live.

@@ -107,7 +107,8 @@ const SOURCE_SCAN_LIMIT = 500;
  * Why a listed paused run cannot be resumed now, or `null` when it can. The list names one block, the first that
  * holds, in this order (`blockOf`): `discard_running` or `retire_running` (a Discard of the run's checkout, 23s, or a
  * Retire of a run in it, 28c, is running; every run in that checkout reads it), `no_kernel_run`, `kill_switch_engaged`, `agent_not_active`, `playbook_not_live`,
- * `run_live`, `resume_queued`, `continuation_queued`, `lock_settling`.
+ * `run_live`, `resume_queued`, `continuation_queued`, `lock_settling`. Since lq1 (D55) `run_live` means only the run's own
+ * newest session has not ended; another run live in the checkout does not block a Resume, which is queued behind it.
  */
 export type ResumeBlock = "discard_running" | "retire_running" | "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "agent_not_active" | "kill_switch_engaged" | "lock_settling" | null;
 
@@ -270,19 +271,34 @@ export function listPausedRuns(store: Store): { runs: PausedRunView[]; unreadabl
       unreadable.push({ agent, checkout, reason: read.reason });
       continue;
     }
-    const sessionLive = runSessionLive(store, agent, checkout);
     const listed = pausedRuns(read);
     // D46: a dead holder's lock that is not the kernel's own waits out Loomwright's reclaim age (read only here).
     const dead = listed.length === 0 ? ({ kind: "none" } as const) : deadLockOf(store, checkout);
     const settling = dead.kind === "foreign" && (dead.reclaimAt === null || Date.now() / 1000 < dead.reclaimAt);
     const resumeAt = dead.kind === "foreign" && dead.reclaimAt !== null ? new Date(dead.reclaimAt * 1000).toISOString() : null;
     for (const run of listed) {
-      const live = sessionLive || resumeWouldDoubleDrain(read, run.run_id);
+      // lq1 (D55): only the run's own live session blocks its Resume (a second Resume of a run already resuming);
+      // another run live in the checkout no longer does: the Resume is queued behind it (`automate/run-queue.ts`).
+      const live = ownSessionLive(store, checkout, run.run_id);
       const blocked = blockOf(store, status, live, settling, run.run_id, checkout, owner.source);
       runs.push({ agent, checkout, repo: owner.source?.repo ?? null, ...run, blocked, resume_at: blocked === "lock_settling" ? resumeAt : null, last_session: lastSessionOf(store, checkout, run.run_id) });
     }
   }
   return { runs, unreadable };
+}
+
+/** Whether Loomwright's run state in `checkout` reads a second drain for `runId` (a live lock holder or another running run). */
+function otherRunLive(store: Store, checkout: string, runId: string): boolean {
+  const read = readActiveRunState(store, checkout);
+  return !read.ok || resumeWouldDoubleDrain(read, runId);
+}
+
+/** Whether run `runId`'s own newest kernel run session (a resume's or a continuation's) in `checkout` has not ended. */
+function ownSessionLive(store: Store, checkout: string, runId: string): boolean {
+  const id = latestRunSessionOf(store, checkout, runId);
+  if (id === undefined) return false;
+  const status = store.prepare<[number], string>("SELECT status FROM sessions WHERE id = ?").pluck().get(id);
+  return status !== undefined && !(TERMINAL_STATUSES as readonly string[]).includes(status);
 }
 
 /** The run's newest kernel run session, its status and last message (`last_session`), or `null`. */
@@ -358,6 +374,9 @@ async function replyRoute(req: ContributedRouteRequest): Promise<ContributedRout
     const work = checkoutWorkBlockIn(checkout);
     if (work !== undefined) return { status: 409, body: { error: work } };
     if (view.blocked !== null && view.blocked !== "lock_settling") return { status: 409, body: { error: view.blocked } };
+    // A reply continues a session, which is never queued (lq1): while another run is live in the checkout the
+    // continuation would only be refused, dropping the owner's words, so the reply is refused instead.
+    if (runSessionLive(req.store, agent, checkout) || otherRunLive(req.store, checkout, runId)) return { status: 409, body: { error: "run_live" } };
     if (view.last_session === null) return { status: 409, body: { error: "no_run_session" } };
     const session = view.last_session.id;
     const launch = runLaunchOf(req.store, session);

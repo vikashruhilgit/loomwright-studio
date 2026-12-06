@@ -18,6 +18,7 @@ import type { ToolCatalogue } from "../features/catalogue.js";
 import { UNAUTHENTICATED_ROUTE_PATHS, compileRoutePath, matchRoutePath } from "../features/contribution.js";
 import type { ContributedBrowserAnswer, KillSwitchView, OwnedRoute, StatusView } from "../features/contribution.js";
 import { awayState, countsAsOwnerSeen, isAwayWrite, markOwnerSeen, seenClientOf } from "../console/away.js";
+import { isRunQueueWrite } from "../automate/run-queue.js";
 import type { AwayState } from "../console/away.js";
 import { isPaused, pauseOrigin, releasePause } from "../console/pause.js";
 import type { PauseOrigin, ReleaseVia } from "../console/pause.js";
@@ -747,6 +748,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // A kernel-started session's `studio` call never changes the away setting or answers its ask (D51).
       req.resume();
       send(res, 403, { error: "session_refused", message: "the away setting is the owner's: a session can't change it or answer its ask" });
+      return;
+    }
+    if (isRunQueueWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // lq1 (D55): the run queue's order, limit and removals are the owner's; a kernel-started session never sets them.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "the run queue is the owner's: a session can't reorder it, change its limit or remove a run" });
       return;
     }
     const abandonMatch = ABANDON_PATH.exec(path);

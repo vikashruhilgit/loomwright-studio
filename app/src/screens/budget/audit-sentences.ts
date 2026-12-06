@@ -459,6 +459,20 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
           : "";
     return `You retired run ${plain(f.run_id) ?? "a run"}${items}: it is no longer listed, and no later handover carries its items.${lw}`;
   },
+  // lq1 (D55): the owner's run queue (`kernel/src/automate/run-queue.ts`): the limit `{runs_at_once}` (null: unset),
+  // a move `{queue_id, from, to}` and a removal `{queue_id, reason, agent, kind, checkout}`.
+  automate_run_limit_set: (p) => {
+    const n = fields(p).runs_at_once;
+    return typeof n === "number" ? `You set the run queue to ${n} ${n === 1 ? "run" : "runs"} at once across repos.` : "You cleared the run queue's limit: runs start one at a time.";
+  },
+  automate_run_moved: (p) => {
+    const f = fields(p);
+    return `You moved queued run ${plain(f.queue_id) ?? "a run"} to position ${plain(f.to) ?? "?"} in the run queue.`;
+  },
+  automate_run_dequeued: (p) => {
+    const f = fields(p);
+    return `You removed queued run ${plain(f.queue_id) ?? "a run"} from the run queue; it will not start.`;
+  },
   // 27b: a handover handed a retired run's ticket over again (`recordHandedAgain`): `{checkout, items}`.
   automate_retired_item_handed_again: (p) => {
     const f = fields(p);

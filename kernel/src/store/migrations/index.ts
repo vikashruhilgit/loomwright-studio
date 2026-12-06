@@ -27,6 +27,7 @@ import { authProviderRejection } from "./026_auth_provider_rejection.js";
 import { loomwrightCockpit } from "./027_loomwright_cockpit.js";
 import { loomwrightModeReset } from "./028_loomwright_mode_reset.js";
 import { archive } from "./029_archive.js";
+import { automateRunQueue } from "./030_automate_run_queue.js";
 import type { Migration } from "./types.js";
 
 export type { Migration } from "./types.js";
@@ -62,4 +63,5 @@ export const migrations: readonly Migration[] = [
   loomwrightCockpit,
   loomwrightModeReset,
   archive,
+  automateRunQueue,
 ];

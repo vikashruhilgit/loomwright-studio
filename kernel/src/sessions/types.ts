@@ -471,7 +471,9 @@ export type AdmissionRefusalReason =
   | "restarting"
   | "discard_running"
   /** 28m: the launch's playbook is a draft waiting for the owner's review; the enable wakes it (`playbooks/store.ts`). */
-  | "playbook_draft";
+  | "playbook_draft"
+  /** lq1 (D55): the run launch waits in the kernel's run queue (its checkout busy, or not its turn); `automate/run-queue.ts`. */
+  | "run_queued";
 
 /**
  * The admission verdict. A refusal carries when to try again (ISO-8601), or
