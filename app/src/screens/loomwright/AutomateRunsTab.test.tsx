@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LoomwrightAutomateRun, LoomwrightAutomateRunsResponse, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { AUTOMATE_RUNS_PAGE, AutomateRunsTab } from "./AutomateRunsTab";
+import { AUTOMATE_RUNS_PAGE, AutomateRunsTab, metaWords } from "./AutomateRunsTab";
 import { workspace } from "./test-fixtures";
 
 const PR = (n: number): string => `https://github.com/acme/widgets/pull/${n}`;
@@ -345,5 +345,46 @@ describe("AutomateRunsTab, lc-9", () => {
     fireEvent.click(within(row).getByRole("button", { expanded: false }));
     expect(within(row).getAllByTestId("loomwright-plan-item").map((i) => i.getAttribute("data-state"))).toEqual(["done", "abandoned", "open"]);
     expect(row.getAttribute("data-pending")).toBe("1");
+  });
+});
+
+describe("AutomateRunsTab, 28r: the meta branch's source and freshness", () => {
+  const META = { branch: "loomwright-meta", commit: "4c994eb7aa00000000000000000000000000000a" };
+  const NOW = Date.parse("2026-12-06T12:12:00.000Z");
+
+  it("names the mirror and when it was fetched", () => {
+    const words = metaWords(META, { source: "mirror", fetched_at: "2026-12-06T12:00:00.000Z", last_failure: null }, NOW);
+    expect(words).toMatch(/^Includes runs read from loomwright-meta at 4c994eb7, fetched \d\d:\d\d, 6 Dec \(12 min ago\)\. Refresh fetches it again\.$/);
+  });
+
+  it("says a checkout read is as the checkout last fetched it, and that Refresh fetches", () => {
+    expect(metaWords(META, { source: "checkout", fetched_at: null, last_failure: null }, NOW)).toBe(
+      "Includes runs read from loomwright-meta at 4c994eb7, as this checkout last fetched it. Refresh to fetch the latest.",
+    );
+  });
+
+  it("says when the last fetch failed, and why", () => {
+    const words = metaWords(META, { source: "mirror", fetched_at: "2026-12-06T12:00:00.000Z", last_failure: { at: "2026-12-06T12:10:00.000Z", reason: "fetch_failed: could not resolve host" } }, NOW);
+    expect(words).toMatch(/ The last fetch failed at \d\d:\d\d, 6 Dec \(2 min ago\): fetch_failed: could not resolve host\.$/);
+  });
+
+  it("reads as before with no freshness (an older kernel)", () => {
+    expect(metaWords(META, undefined, NOW)).toBe("Includes runs read from loomwright-meta at 4c994eb7 (as last fetched).");
+    expect(metaWords(null, { source: "mirror", fetched_at: null, last_failure: null }, NOW)).toBeNull();
+  });
+
+  it("reads the runs again when the workspace read changes (a Refresh landed)", async () => {
+    let reads = 0;
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => {
+      reads += 1;
+      return ok(page([], { meta: META, meta_freshness: { source: "checkout", fetched_at: null, last_failure: null } }));
+    });
+    const props = { api: fake.bridge, workspace: 5, reload: () => undefined, action: null, args: {}, pollMs: 10_000 };
+    const view = render(<AutomateRunsTab {...props} data={workspace(5)} />);
+    await screen.findByTestId("loomwright-automate-meta");
+    expect(reads).toBe(1);
+    view.rerender(<AutomateRunsTab {...props} data={workspace(5)} />);
+    await waitFor(() => expect(reads).toBe(2));
   });
 });
