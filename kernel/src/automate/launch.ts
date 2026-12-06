@@ -128,6 +128,7 @@ import { deadLockOf, releaseKernelLock } from "../loomwright/run-lock.js";
 import { discardRunningIn } from "./discard-guard.js";
 import { RUN_QUEUE_RECHECK_MS, RUN_QUEUED, checkoutBusy, queueGate } from "./run-queue.js";
 import { committedReads } from "../loomwright/run-state-checkout.js";
+import { pageRunRefusal } from "../loomwright/project-crew.js";
 import { declaredCheckWords, readDeclaredChecks, unrunnableDeclaredChecks } from "./declared-checks.js";
 import type { DeclaredChecksRead } from "./declared-checks.js";
 import { automateInvocation } from "./tickets-to-items.js";
@@ -145,16 +146,25 @@ export const AUTOMATE_RUN_KINDS = Object.freeze(["backlog", "review_pr", "merge_
 /** One of `AUTOMATE_RUN_KINDS`. */
 export type AutomateRunKind = (typeof AUTOMATE_RUN_KINDS)[number];
 
-/** What every kind carries: the repo, the cwd and who the session is attributed to. */
+/**
+ * What every kind carries: the repo, the cwd and who the session is attributed to. A playbook run (D44) names its
+ * playbook and the crew session whose tool call queued it; a page run (lq2, D56: the project's Manager's run, started
+ * from the Loomwright page) names its saved workspace instead, and no playbook or source session.
+ */
 interface RunAttribution {
   readonly repo: string;
   /** The crew member's checkout of the repo (the run's cwd). */
   readonly checkout: string;
-  readonly playbook: number;
+  /** The playbook, or `null` for a page run. */
+  readonly playbook: number | null;
   readonly playbook_version: number | null;
   readonly task: number | null;
-  /** The crew session whose tool call queued the run: its row names the model the run uses. */
-  readonly source_session: number;
+  /** The crew session whose tool call queued the run (its row names the model the run uses), or `null` for a page run. */
+  readonly source_session: number | null;
+  /** lq2: a page run's saved workspace (its Manager slot is the run's grant); absent or `null` for a playbook run. */
+  readonly workspace_id?: number | null;
+  /** lq2: who started a page run (the owner, through the cockpit's `automate` action). */
+  readonly started_by?: "owner";
 }
 
 /** What `kernel_automate_prepare` queues under `AUTOMATE_RUN_KEY`. Kernel-built; ticket text is never in it. */
@@ -498,6 +508,21 @@ function automateRunOf(eventId: number, payload: Readonly<Record<string, unknown
   if (typeof payload.agent !== "string" || payload.agent === "") throw bad("agent, a string");
   if (typeof r.repo !== "string" || r.repo === "") throw bad("repo, a string");
   if (typeof r.checkout !== "string" || !r.checkout.startsWith("/")) throw bad("checkout, an absolute path");
+  // lq2 (D56): a page run names its saved workspace and no playbook, version, task or source session; only a backlog
+  // or a resume, and only a checked repo name (its claim holder and a resume's prompt use it).
+  if (r.workspace_id !== undefined && r.workspace_id !== null) {
+    if (!isPositiveId(r.workspace_id)) throw bad("workspace_id, a positive integer");
+    if (kind !== "backlog" && kind !== "resume") throw bad("kind backlog or resume for a page run");
+    for (const k of ["playbook", "playbook_version", "task", "source_session"] as const) if (r[k] !== null && r[k] !== undefined) throw bad(`${k}, null for a page run`);
+    if (!isRepoName(r.repo)) throw bad("repo, <owner>/<name>");
+    const page = { agent: payload.agent, repo: r.repo, checkout: r.checkout, playbook: null, playbook_version: null, task: null, source_session: null, workspace_id: r.workspace_id, started_by: "owner" as const };
+    if (kind === "backlog") {
+      if (typeof r.backlog !== "string" || !r.backlog.startsWith("/")) throw bad("backlog, an absolute path");
+      return { kind, ...page, backlog: r.backlog };
+    }
+    if (!isRunId(r.run_id)) throw bad("run_id, a Loomwright run id");
+    return { kind: "resume", ...page, run_id: r.run_id };
+  }
   if (!isPositiveId(r.playbook)) throw bad("playbook, a positive integer");
   if (r.playbook_version !== null && r.playbook_version !== undefined && !isPositiveId(r.playbook_version)) throw bad("playbook_version, absent, null or a positive integer");
   if (r.task !== null && r.task !== undefined && !isPositiveId(r.task)) throw bad("task, absent, null or a positive integer");
@@ -510,6 +535,7 @@ function automateRunOf(eventId: number, payload: Readonly<Record<string, unknown
     playbook_version: r.playbook_version ?? null,
     task: r.task ?? null,
     source_session: r.source_session,
+    workspace_id: null,
   };
   if (kind === "backlog") {
     if (typeof r.backlog !== "string" || !r.backlog.startsWith("/")) throw bad("backlog, an absolute path");
@@ -693,32 +719,44 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
   const sessions = ctx.sessions;
   if (sessions === undefined) return skip("no_session_manager");
 
-  // The playbook is still live and the crew member still on: either may have changed since the event was queued.
-  const pb = store.prepare<[number], { mode: string; status: string; version: number }>("SELECT mode, status, version FROM playbooks WHERE id = ?").get(run.playbook);
-  if (pb === undefined) return skip("playbook_gone");
-  if (pb.mode !== "live") return skip(`playbook_not_live: playbook ${run.playbook} is in ${pb.mode} mode`);
-  if (getAgent(store, run.agent)?.status !== "active") return skip(`agent_not_active: ${run.agent}`);
+  // A playbook run (D44): the playbook is still live, the calling session still names its model. A page run (lq2, D56)
+  // has neither: its checks are the Manager slot's (`pageRunRefusal`), and its slot is its workspace grant.
+  let played: { readonly playbook: number; readonly pb: { mode: string; status: string; version: number }; readonly caller: NonNullable<ReturnType<EventSessions["getSession"]>> } | undefined;
+  if (run.workspace_id === null || run.workspace_id === undefined) {
+    const playbook = run.playbook as number;
+    const source = run.source_session as number;
+    // The playbook is still live and the crew member still on: either may have changed since the event was queued.
+    const pb = store.prepare<[number], { mode: string; status: string; version: number }>("SELECT mode, status, version FROM playbooks WHERE id = ?").get(playbook);
+    if (pb === undefined) return skip("playbook_gone");
+    if (pb.mode !== "live") return skip(`playbook_not_live: playbook ${playbook} is in ${pb.mode} mode`);
+    if (getAgent(store, run.agent)?.status !== "active") return skip(`agent_not_active: ${run.agent}`);
 
-  // The calling session: its row names the model (the playbook version's), the playbook version and the task.
-  const caller = sessions.getSession(run.source_session);
-  if (caller === undefined) return skip("source_session_gone");
-  if (caller.agent !== run.agent || caller.playbook !== run.playbook) return skip("source_session_mismatch");
-  if (caller.model === null || caller.model === "") return skip("model_unset: the calling session has no model");
-  // Not turned off, and not a change waiting for the owner's review (`pausedPlaybook`).
-  const paused = pausedPlaybook(pb, caller.playbook_version);
-  // 28m: a draft waiting for review holds the launch, never drops it: a continuation carries an approval the owner
-  // already decided, and a dropped one leaves its run with nothing to continue it (live: approval 74's continuation,
-  // queue 4189, skipped at 15:14 on 2026-12-03; the owner enabled the draft at 15:18). Turned off still drops it.
-  if (paused !== undefined && pb.status === "draft") deferForDraft(run.playbook, paused);
-  if (paused !== undefined) return skip(`playbook_not_enabled: playbook ${run.playbook} is ${paused}`);
+    // The calling session: its row names the model (the playbook version's), the playbook version and the task.
+    const caller = sessions.getSession(source);
+    if (caller === undefined) return skip("source_session_gone");
+    if (caller.agent !== run.agent || caller.playbook !== playbook) return skip("source_session_mismatch");
+    if (caller.model === null || caller.model === "") return skip("model_unset: the calling session has no model");
+    // Not turned off, and not a change waiting for the owner's review (`pausedPlaybook`).
+    const paused = pausedPlaybook(pb, caller.playbook_version);
+    // 28m: a draft waiting for review holds the launch, never drops it: a continuation carries an approval the owner
+    // already decided, and a dropped one leaves its run with nothing to continue it (live: approval 74's continuation,
+    // queue 4189, skipped at 15:14 on 2026-12-03; the owner enabled the draft at 15:18). Turned off still drops it.
+    if (paused !== undefined && pb.status === "draft") deferForDraft(playbook, paused);
+    if (paused !== undefined) return skip(`playbook_not_enabled: playbook ${playbook} is ${paused}`);
+    played = { playbook, pb, caller };
+  } else {
+    const refused = pageRunRefusal(store, run.workspace_id, run.agent, run.checkout);
+    if (refused !== undefined) return skip(refused);
+  }
 
   const read = readAgentSettings(store.dataDir, run.agent);
   if (!read.ok) return skip(`${read.error}: ${read.message}`);
   const settings = read.settings;
 
-  // The checkout is one of the crew member's workspaces (and a backlog run's backlog is inside it).
+  // The checkout is one of the crew member's workspaces (and a backlog run's backlog is inside it). A page run's grant
+  // is the project's Manager slot, checked above (owner, 2026-12-06: the launch reads the slot).
   const checkout = resolve(run.checkout);
-  if (!(settings.workspaces ?? []).some((w) => resolve(w) === checkout)) return skip(`workspace_not_listed: ${run.checkout}`);
+  if (played !== undefined && !(settings.workspaces ?? []).some((w) => resolve(w) === checkout)) return skip(`workspace_not_listed: ${run.checkout}`);
   // 23s: the owner's Discard attempt is deleting this checkout's attempt branch and clearing its leftovers; no launch
   // (scheduled, backlog, review, merge or continuation) starts a session here until it ends. Deferred, never skipped:
   // the event is parked, not consumed (`deferForDiscard`), so a launch queued meanwhile (an approval of another run's
@@ -865,13 +903,20 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
   // does. With no readable snapshot model, the source session's pair is kept. A resume in place can't change its
   // session's model, so it keeps the resumed session's own pair, not the source session's (review of PR #294: asked
   // under v1, continued on v2, interrupted, resumed after v3: it recorded v1), unless the newer version's model is its own.
-  const { version, model } = runVersionOf(store, run.playbook, pb, caller, resumed);
+  // lq2 (D56, owner 2026-12-06): a page run has no playbook version, so it runs on the Manager's own settings model (a
+  // resume in place keeps its session's own model), and counts against the Manager's limits.
+  const { version, model } =
+    played === undefined ? { version: undefined, model: resumed?.model ?? settings.model } : runVersionOf(store, played.playbook, played.pb, played.caller, resumed);
+  // A page run that starts a session needs the Manager's model (a resume in place keeps its own session's).
+  if (played === undefined && !resumeInterrupted && (model === null || model === undefined || model === "")) return skip("model_unset: the crew member's settings name no model");
   const playbookVersion = version === null || version === undefined ? {} : { playbookVersion: version };
+  const playbookOf = played === undefined ? {} : { playbook: played.playbook };
+  const taskId = played?.caller.task_id ?? null;
   // 28g: Loomwright's PR claim holder, which its --inline-phases drain needs in the session's own env (`studioClaimHolder`).
   const claimHolder = studioClaimHolder(run.repo, hostname());
   try {
     handle = resumeInterrupted && continuation !== undefined
-      ? await sessions.resumeSession(continuation.session, { prompt, permissionMode: settings.permissionMode, cwd: checkout, policy, playbook: run.playbook, ...playbookVersion, claimHolder })
+      ? await sessions.resumeSession(continuation.session, { prompt, permissionMode: settings.permissionMode, cwd: checkout, policy, ...playbookOf, ...playbookVersion, claimHolder })
       : await sessions.startSession({
       agent: run.agent,
       prompt,
@@ -879,10 +924,10 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
       permissionMode: settings.permissionMode,
       cwd: checkout,
       policy,
-      playbook: run.playbook,
+      ...playbookOf,
       ...playbookVersion,
       claimHolder,
-      ...(caller.task_id === null || caller.task_id === undefined ? {} : { task: caller.task_id }),
+      ...(taskId === null ? {} : { task: taskId }),
       ...(continuation === undefined ? {} : { continueFrom: continuation.session }),
     });
   } catch (err) {
@@ -893,7 +938,7 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
     throw err;
   }
   // 27a: the run session inherits the kernel's env (the manager sets no PATH of its own), so the kernel's PATH is the run's.
-  if (declared !== undefined) recordDeclaredChecks(store, handle.id, caller.task_id ?? null, run, checkout, declared, process.env.PATH);
+  if (declared !== undefined) recordDeclaredChecks(store, handle.id, taskId, run, checkout, declared, process.env.PATH);
   return { session_id: handle.id, ...(releasedLockOf === undefined ? {} : { released_lock_of: releasedLockOf }), ...(comment === undefined ? {} : { comment }) };
 }
 

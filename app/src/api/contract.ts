@@ -65,7 +65,8 @@ export type RouteOrigin =
   | "lc-6"
   | "lc-9"
   | "hk-1"
-  | "lq1";
+  | "lq1"
+  | "lq2";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -233,6 +234,9 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/loomwright/action-runs/:id/kill", origin: "lc-2" },
   { method: "GET", path: "/loomwright/workspaces/:id/automate-runs", origin: "lc-6" },
   { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id", origin: "lc-9" },
+  { method: "GET", path: "/loomwright/workspaces/:id/manager", origin: "lq2" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/manager", origin: "lq2" },
+  { method: "POST", path: "/loomwright/workspaces/:id/manager/offer", origin: "lq2" },
 ]);
 
 // ---- Shared shapes -------------------------------------------------------------
@@ -2060,6 +2064,9 @@ export interface ContractRouteMap {
   "POST /loomwright/action-runs/:id/kill": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
   "GET /loomwright/workspaces/:id/automate-runs": Route<LoomwrightAutomateRunsQuery, undefined, LoomwrightAutomateRunsResponse>;
   "GET /loomwright/workspaces/:id/automate-runs/:run_id": Route<NoQuery, undefined, LoomwrightRunDetailResponse>;
+  "GET /loomwright/workspaces/:id/manager": Route<NoQuery, undefined, ProjectManagerResponse>;
+  "PUT /loomwright/workspaces/:id/manager": Route<NoQuery, ProjectManagerBody, ProjectManagerResponse>;
+  "POST /loomwright/workspaces/:id/manager/offer": Route<NoQuery, Record<string, never>, ProjectManagerResponse>;
 }
 
 export type RouteKey = keyof ContractRouteMap;
@@ -2188,7 +2195,7 @@ export interface RemoveWorkspaceResponse {
  * `kill_switch_engaged`, `agent_not_active`, `playbook_not_live`, `run_live`, `resume_queued`, `continuation_queued`,
  * `lock_settling`. A mirror of the kernel's `ResumeBlock` (`kernel/src/gui/paused-runs.ts`).
  */
-export type PausedRunBlock = "discard_running" | "retire_running" | "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "agent_not_active" | "kill_switch_engaged" | "lock_settling";
+export type PausedRunBlock = "discard_running" | "retire_running" | "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "manager_not_assigned" | "agent_not_active" | "kill_switch_engaged" | "lock_settling";
 
 /** One paused run in a crew member's workspace. */
 export interface PausedRunView {
@@ -2223,6 +2230,50 @@ export interface PausedRunUnreadable {
   readonly agent: string;
   readonly checkout: string;
   readonly reason: string;
+}
+
+// ---- A project's Manager (lq2, D56) -----------------------------------------------------------------------------
+// A mirror of `kernel/src/loomwright/project-crew.ts`. The slot is the owner's: the kernel refuses a write from a
+// kernel-started session (`403 session_refused`).
+
+/**
+ * Where a project's Manager stands (`managerStatus` in the kernel): `assigned`; `drafting` (Wright has the offer, in
+ * chat thread `thread_id` when known); `draft_waiting` (Wright's charter draft is approval `approval_id`); `draft_approved`
+ * (the owner approved a drafted crew member that is not assigned yet); `none` (nothing under way; `last_offer` says
+ * whether the last draft was denied).
+ */
+export type ProjectManagerStatus =
+  | { readonly state: "assigned"; readonly manager: string; readonly set_at: string }
+  | { readonly state: "drafting"; readonly offer_queue_id: number; readonly offered_at: string; readonly thread_id: number | null }
+  | { readonly state: "draft_waiting"; readonly approval_id: number; readonly name: string | null; readonly agent: string | null }
+  | { readonly state: "draft_approved"; readonly approval_id: number; readonly agent: string; readonly name: string | null }
+  | {
+      readonly state: "none";
+      readonly last_offer: { readonly queue_id: number; readonly offered_at: string; readonly ended: "denied" | "no_draft" } | null;
+      /** Crew members the owner may assign now with no new charter (existing Managers first). Optional: an earlier lq2 kernel sends none. */
+      readonly candidates?: readonly { readonly agent: string; readonly name: string; readonly manages: number }[];
+    };
+
+/**
+ * `GET|PUT /loomwright/workspaces/:id/manager` and `POST …/manager/offer`: the project's Manager (a crew member id), or
+ * null when none, and where it stands. `POST …/offer` (the owner's "Ask Wright again") sends Wright one offer only
+ * while the status is `none`, else `409 manager_offer_open`.
+ */
+export interface ProjectManagerResponse {
+  readonly workspace_id: number;
+  readonly manager: string | null;
+  readonly set_at: string | null;
+  /** Optional: a kernel from before the status (the first lq2 build) sends none. */
+  readonly status?: ProjectManagerStatus;
+}
+
+/**
+ * `PUT /loomwright/workspaces/:id/manager`: a crew member id, or null to empty the slot. Refused 400 `invalid_input`,
+ * 404 for an unknown workspace or crew member, 409 `agent_not_active`, `manager_is_wright` or `manager_scope_too_broad`
+ * (with `gaps`: its charter grants Skill, a merge or charter tool, GitHub write or a shell prefix).
+ */
+export interface ProjectManagerBody {
+  readonly agent: string | null;
 }
 
 // ---- The run queue (lq1, D55) -----------------------------------------------------------------------------------

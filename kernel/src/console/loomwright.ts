@@ -50,7 +50,8 @@ import type { ContributedRoute, ContributedRouteRequest, ContributedRouteRespons
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import type { DueWorkContext, EventSessions, LoomwrightInstallSettings } from "../loop/types.js";
 import { resolveLoomwrightInstall } from "../loomwright/active-install.js";
-import { cockpitModesOf, endSignalEpisode, getCockpitRun, reconcileCockpitRuns, setCockpitMode, settleCockpitApprovals, startCockpitAction, stopCockpitRun } from "../loomwright/actions.js";
+import { PAGE_RUN_COMMAND, cockpitModesOf, endSignalEpisode, getCockpitRun, reconcileCockpitRuns, setCockpitMode, settleCockpitApprovals, startCockpitAction, stopCockpitRun } from "../loomwright/actions.js";
+import { managerStatus, offerManagerSetup, projectManager, setProjectManager } from "../loomwright/project-crew.js";
 import type { CockpitActionDeps, CockpitTarget, GuardedRunner } from "../loomwright/actions.js";
 import { cockpitCatalogueOf, workspaceRunningOf } from "../loomwright/catalogue.js";
 import { resolveCockpitContract } from "../loomwright/cockpit-contract.js";
@@ -85,6 +86,9 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "POST", path: "/loomwright/action-runs/:id/kill" },
   { method: "GET", path: "/loomwright/workspaces/:id/automate-runs" },
   { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id" },
+  { method: "GET", path: "/loomwright/workspaces/:id/manager" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/manager" },
+  { method: "POST", path: "/loomwright/workspaces/:id/manager/offer" },
 ]);
 
 // ---- The engine registry (Design decision 2) --------------------------------------------------------------------
@@ -399,6 +403,10 @@ const setModeRoute = withEngine((engine, req) => {
   if ("status" in target) return target;
   const set = setCockpitMode(engine.store, target.contract, target.workspace.id, req.body, engine.deps.now());
   if (!set.ok) return refusal(set.error, set.message);
+  // lq2: turning on automation (the page `/automate` action set to Ask or Auto) for a project with no Manager sends
+  // Wright one message, once per project, to draft one for the owner. Nothing is created or assigned by it.
+  const { action, mode } = req.body as { action: string; mode: string };
+  if (action === PAGE_RUN_COMMAND && mode !== "manual") offerManagerSetup(engine.store, target.workspace.id, engine.deps.now());
   return { status: 200, body: { workspace_id: target.workspace.id, modes: set.modes } };
 });
 
@@ -512,6 +520,57 @@ const runDetailRoute = withEngine((_engine, req) => {
   return { status: 200, body: { workspace_id: ws.id, ...read.detail } };
 });
 
+/** The slot route's answer: the slot and where the Manager stands (`managerStatus`), which the page shows. */
+function managerBody(store: Store, workspaceId: number): Record<string, unknown> {
+  const slot = projectManager(store, workspaceId);
+  return { workspace_id: workspaceId, manager: slot === undefined ? null : slot.manager, set_at: slot?.set_at ?? null, status: managerStatus(store, workspaceId) };
+}
+
+/**
+ * lq2 (D56): the project's Manager slot and where it stands (`{workspace_id, manager, set_at, status}`; `manager` is
+ * `null` when empty). Like every cockpit route it answers 503 where no engine runs (the `studio` CLI).
+ */
+const managerRoute = withEngine((_engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  return { status: 200, body: managerBody(req.store, ws.id) };
+});
+
+/**
+ * lq2: the owner's "Ask Wright again": one setup offer to Wright, only while the Manager status reads `none` (no
+ * Manager, nothing with Wright or in Approvals), else `409 manager_offer_open` with the status. Refused to a
+ * kernel-started session by the API server (`isManagerSlotWrite`).
+ */
+const offerManagerRoute = withEngine((engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  if (!offerManagerSetup(engine.store, ws.id, engine.deps.now())) {
+    return refusal("manager_offer_open", "the project has a Manager, or Wright's offer or draft is still open", { status: managerStatus(engine.store, ws.id) });
+  }
+  return { status: 200, body: managerBody(engine.store, ws.id) };
+});
+
+/**
+ * lq2 (D56): the owner's write of the project's Manager slot, `{agent}` (a crew member id) or `{agent: null}` to empty
+ * it. The only writer; the API server refuses it to a kernel-started session (`isManagerSlotWrite`). Refused, writing
+ * nothing: `invalid_input`, 404 for an unknown workspace or crew member, 409 `agent_not_active`, `manager_is_wright`,
+ * `manager_scope_too_broad` (with `gaps`).
+ */
+const setManagerRoute = withEngine((_engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const body = req.body;
+  if (typeof body !== "object" || body === null || Array.isArray(body) || Object.keys(body).length !== 1 || !("agent" in body)) return refusal("invalid_input", "the body is {agent}: a crew member id, or null to empty the slot");
+  const agent = (body as { agent: unknown }).agent;
+  if (agent !== null && (typeof agent !== "string" || agent === "")) return refusal("invalid_input", "agent must be a crew member id or null");
+  const set = setProjectManager(req.store, ws.id, agent, req.now());
+  if (!set.ok) {
+    if (set.error === "agent_unknown") return { status: 404, body: { error: "not_found", message: set.message } };
+    return refusal(set.error, set.message, set.gaps === undefined ? {} : { gaps: set.gaps });
+  }
+  return { status: 200, body: managerBody(req.store, ws.id) };
+});
+
 const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.freeze({
   "GET /loomwright/overview": overviewRoute,
   "GET /loomwright/workspaces/:id": workspaceRoute,
@@ -526,6 +585,9 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "POST /loomwright/action-runs/:id/kill": stopRunRoute("kill"),
   "GET /loomwright/workspaces/:id/automate-runs": automateRunsRoute,
   "GET /loomwright/workspaces/:id/automate-runs/:run_id": runDetailRoute,
+  "GET /loomwright/workspaces/:id/manager": managerRoute,
+  "PUT /loomwright/workspaces/:id/manager": setManagerRoute,
+  "POST /loomwright/workspaces/:id/manager/offer": offerManagerRoute,
 });
 
 const routes: readonly ContributedRoute[] = Object.freeze(

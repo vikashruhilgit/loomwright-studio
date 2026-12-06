@@ -473,6 +473,14 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const f = fields(p);
     return `You removed queued run ${plain(f.queue_id) ?? "a run"} from the run queue; it will not start.`;
   },
+  // lq2 (D56): the owner's write of a project's Manager slot (`kernel/src/loomwright/project-crew.ts`): `{workspace_id, manager}`.
+  loomwright_manager_set: (p, r) => {
+    const f = fields(p);
+    const manager = plain(f.manager);
+    return manager === undefined
+      ? `You cleared the Manager of Loomwright project ${plain(f.workspace_id) ?? "?"}.`
+      : `You made ${r.agent(manager)} the Manager of Loomwright project ${plain(f.workspace_id) ?? "?"}: the project's page runs are its runs.`;
+  },
   // 27b: a handover handed a retired run's ticket over again (`recordHandedAgain`): `{checkout, items}`.
   automate_retired_item_handed_again: (p) => {
     const f = fields(p);

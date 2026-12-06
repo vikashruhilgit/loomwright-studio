@@ -138,6 +138,9 @@ describe("the console contribution", () => {
       "POST /loomwright/action-runs/:id/kill",
       "GET /loomwright/workspaces/:id/automate-runs",
       "GET /loomwright/workspaces/:id/automate-runs/:run_id",
+      "GET /loomwright/workspaces/:id/manager",
+      "PUT /loomwright/workspaces/:id/manager",
+      "POST /loomwright/workspaces/:id/manager/offer",
       "GET /usage-window",
       "PUT /usage-window",
     ]);
@@ -148,7 +151,7 @@ describe("the console contribution", () => {
     ]);
   });
 
-  it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces, away, loomwright, usage; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes, away has its four routes, the away verb and one due work, loomwright has the thirteen cockpit routes and one due work, usage has its two window routes and its verb (hk-1)", () => {
+  it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces, away, loomwright, usage; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes, away has its four routes, the away verb and one due work, loomwright has the sixteen cockpit routes (lq2 added the Manager's three) and one due work, usage has its two window routes and its verb (hk-1)", () => {
     expect(CONSOLE_PARTS).toEqual([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart]);
     expect(CONSOLE_PARTS[8]).toBe(usagePart);
     expect(usagePart.routes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /usage-window", "PUT /usage-window"]);
@@ -225,7 +228,7 @@ describe("the console contribution", () => {
     ]);
     expect(awayPart.subcommands?.map((s) => s.name)).toEqual(["away"]);
     expect(awayPart.dueWork).toEqual([AWAY_DUE_WORK]);
-    // lc-1's part, built by lc-2: exactly the thirteen cockpit routes and one due work, and nothing else: no tools, handlers or subcommands.
+    // lc-1's part, built by lc-2: exactly the sixteen cockpit routes and one due work, and nothing else: no tools, handlers or subcommands.
     expect(Object.keys(loomwrightPart).sort()).toEqual(["dueWork", "handlers", "name", "routes", "tools"]);
     expect(loomwrightPart.dueWork).toEqual([LOOMWRIGHT_DUE_WORK]);
     expect(loomwrightPart.subcommands).toBeUndefined();
@@ -338,7 +341,7 @@ describe("the loomwright part's cockpit routes (lc-1 declared, lc-2 built)", () 
       });
   }
 
-  it("with no engine registered (the studio CLI) each of the thirteen routes answers 503 {error: cockpit_unavailable, message} with the bearer token, and 401 without it, writing nothing", async () => {
+  it("with no engine registered (the studio CLI) each of the sixteen routes answers 503 {error: cockpit_unavailable, message} with the bearer token, and 401 without it, writing nothing", async () => {
     const store = new Store({ dataDir: join(tmp, "data") });
     stores.push(store);
     const call = await serve(store);
@@ -355,7 +358,7 @@ describe("the loomwright part's cockpit routes (lc-1 declared, lc-2 built)", () 
     expect(store.prepare("SELECT count(*) FROM events").pluck().get()).toBe(eventsBefore);
   });
 
-  it("with the engine registered each of the thirteen routes answers its built shape: never 501 not_built, never 503", async () => {
+  it("with the engine registered each of the sixteen routes answers its built shape: never 501 not_built, never 503", async () => {
     // Pin: restoring `notBuilt` as any one route's handler in kernel/src/console/loomwright.ts fails here.
     const store = new Store({ dataDir: join(tmp, "data") });
     stores.push(store);

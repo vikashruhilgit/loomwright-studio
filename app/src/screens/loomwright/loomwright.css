@@ -350,3 +350,12 @@ button.loomwright-link:focus-visible {
   color: var(--accent);
   white-space: nowrap;
 }
+
+/* lq2: the project's Manager status, one line above the tabs, with at most one link and one owner action. */
+.loomwright-manager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+}
