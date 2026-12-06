@@ -105,13 +105,13 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date): n
   return n;
 }
 
-/** The Manager's run sessions in this project that ended a turn with no held call while their run is open. */
+/** Any crew member's run sessions in this project's checkout (a playbook's runs too, not only the Manager's page runs) that ended a turn with no held call while their run is open; matched to the project by `runContextOf`, as cards are. */
 function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date): number {
   const rows = store
-    .prepare<[string, string], { id: number }>(
-      `SELECT id FROM sessions WHERE agent = ? AND ended_at IS NOT NULL AND ended_at >= ? ORDER BY id DESC LIMIT ${STOP_SCAN_LIMIT}`,
+    .prepare<[string, string, string], { id: number }>(
+      `SELECT id FROM sessions WHERE cwd IN (?, ?) AND ended_at IS NOT NULL AND ended_at >= ? ORDER BY id DESC LIMIT ${STOP_SCAN_LIMIT}`,
     )
-    .all(p.manager, p.settings.set_at);
+    .all(p.path, resolve(p.path), p.settings.set_at);
   let n = 0;
   for (const { id } of rows) {
     const status = store.prepare<[number], string>("SELECT status FROM sessions WHERE id = ?").pluck().get(id);

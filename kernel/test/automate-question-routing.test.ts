@@ -265,6 +265,16 @@ describe("wakes (the kernel's, never the Manager's loop)", () => {
     expect(wakeManagersOnRunEvents(store, T1, CATALOG)).toBe(0);
   });
 
+  it("a stop in a run another crew member drives (a playbook's run) wakes the project's Manager, who may answer it (PR #379 review)", () => {
+    allow([RUN_STOP_QUESTION], 2, new Date("2026-12-06T09:00:00.000Z"));
+    const ended = runSession("other", "completed", T1.toISOString());
+    wakeManagersOnRunEvents(store, T1, CATALOG);
+    const wake = store.prepare("SELECT payload_json FROM event_queue WHERE source_ref = ?").pluck().get(`lw-manager-stop:${ended}`) as string | undefined;
+    expect(wake).toBeDefined();
+    expect(JSON.parse(wake as string)).toMatchObject({ agent: MANAGER });
+    expect(answerRunQuestion(store, managerSession(), { session_id: ended, answer: "Keep the summary.", citations: cite }, CATALOG, T1)).toMatchObject({ ok: true, answered: "stop_question" });
+  });
+
   it("a card asked before the settings were saved wakes nobody (no backfill)", () => {
     card([Q("AUT-SUMMARY", ["Keep summary", "Drop summary"])]);
     allow(["AUT-SUMMARY"], 2, T1);
