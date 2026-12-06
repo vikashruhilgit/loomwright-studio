@@ -518,6 +518,12 @@ export interface Approval {
    * `ApprovalView.withdrawn_for_discard`). Present only then. Untrusted text: render escaped.
    */
   readonly withdrawn_for_discard?: string;
+  /** 28o: an answered owner question's answers, question text to the chosen option(s). Untrusted text: render escaped. */
+  readonly answers?: Readonly<Record<string, string>>;
+  /** 28o: the owner's notes on those answers, by question text. */
+  readonly notes?: Readonly<Record<string, string>>;
+  /** 28o: why the kernel withdrew an owner question before it was answered (`session_ended`, `kernel_start`). */
+  readonly withdrawn_question?: string;
 }
 
 export interface ApprovalsQuery {
@@ -543,6 +549,10 @@ export interface ApproveBody {
   readonly decision: "once" | "always";
   readonly owner_grant?: OwnerGrant;
   readonly mode?: "draft" | "live";
+  /** 28o: the owner's answers to a question card (required then, `once` only): question text to a label, or labels for a multi-select question. */
+  readonly answers?: Readonly<Record<string, string | readonly string[]>>;
+  /** 28o: optional notes by question text. */
+  readonly notes?: Readonly<Record<string, string>>;
 }
 
 /** The tracker tools the owner ticks on a held card: one MCP kind and the server's own tool names its connection lists. */

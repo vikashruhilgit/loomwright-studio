@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
 import type {
+  CanUseTool,
   HookCallback,
   HookJSONOutput,
   Options,
@@ -13,8 +14,18 @@ import type {
   SpawnOptions,
   SpawnedProcess,
 } from "@anthropic-ai/claude-agent-sdk";
-import { KERNEL_APPLIED_ACTIONS, MAX_APPROVAL_SUBJECT, holdOrUseGrant } from "../approvals/store.js";
-import { withdrawnNote } from "../approvals/replace.js";
+import { KERNEL_APPLIED_ACTIONS, MAX_APPROVAL_SUBJECT, getApproval, holdOrUseGrant, ownerAnswersOf, requestApproval } from "../approvals/store.js";
+import { withdrawOwnerQuestions, withdrawnNote } from "../approvals/replace.js";
+import {
+  DECLINED_TEXT,
+  OWNER_QUESTION_TOOL,
+  WITHDRAWN_TEXT,
+  answeredInput,
+  ownerQuestionsEnabled,
+  parseOwnerQuestions,
+  questionAction,
+  questionPayload,
+} from "./owner-question.js";
 import { KeychainError } from "../auth/keychain.js";
 import { clearCredentialRejected, recordCredentialRejected } from "../auth/metadata.js";
 import { recordDraftOutput } from "../integrations/drafts.js";
@@ -442,6 +453,12 @@ interface LiveSession {
   readonly dryRun: DryRunState | undefined;
   /** `SessionHandle.dryRun`: derived from `result`, never rejects; `null` for a real run. */
   readonly dryRunReport: Promise<DryRunReport | null>;
+  /**
+   * 28o: the tool use ids the gate allowed, for the kernel's `canUseTool` (present only when the policy allows
+   * `AskUserQuestion`, `ownerQuestionsEnabled`): `canUseTool` lets through only a call whose id is here, so it can
+   * never widen the gate. `questions` holds the ids it admitted as owner questions (`owner_question`).
+   */
+  readonly admitted: { readonly allowed: Set<string>; readonly questions: Set<string> } | undefined;
 }
 
 /**
@@ -743,6 +760,9 @@ function conversationGoneError(attempt: Attempt): string | undefined {
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** 28o: how often a waiting owner question reads its approval: a one-row read, so once a second costs nothing. */
+const QUESTION_POLL_MS = 1_000;
+
 const defaultSchedule = (fn: () => void, ms: number): CancelTimer => {
   const timer = setTimeout(fn, ms);
   return () => clearTimeout(timer);
@@ -793,6 +813,8 @@ export class SessionManager {
   readonly #readLeader: (pgid: number) => GroupLeader;
   readonly #readLeaderAsync: (pgid: number) => Promise<GroupLeader>;
   readonly #sleep: (ms: number) => Promise<void>;
+  /** 28o: how often a waiting owner question reads its approval (`#canUseTool`). */
+  readonly #questionPollMs: number;
   readonly #schedule: (fn: () => void, ms: number) => CancelTimer;
   readonly #now: () => Date;
   readonly #randomUUID: () => string;
@@ -840,6 +862,7 @@ export class SessionManager {
     // Like the async leader probe: a test that injects only the sync probe never reaches the real `ps`.
     this.#snapshot = deps.snapshotProcesses ?? (injectedLeader === undefined ? snapshotProcessTable : undefined);
     this.#sleep = deps.sleep ?? defaultSleep;
+    this.#questionPollMs = deps.questionPollMs ?? QUESTION_POLL_MS;
     this.#schedule = deps.schedule ?? defaultSchedule;
     this.#now = deps.now ?? (() => new Date());
     this.#randomUUID = deps.randomUUID ?? nodeRandomUUID;
@@ -1706,6 +1729,7 @@ export class SessionManager {
       result,
       dryRun: dryState,
       dryRunReport,
+      admitted: ownerQuestionsEnabled(policy.allowedTools) ? { allowed: new Set(), questions: new Set() } : undefined,
     };
     this.#live.set(id, live);
     return live;
@@ -1774,6 +1798,9 @@ export class SessionManager {
       env: { ...config.env, ...TOOL_DEFERRAL_OFF },
       includeHookEvents: true,
       hooks: { PreToolUse: [{ hooks: [this.#gate(live)] }] },
+      // 28o: the SDK gives a session the AskUserQuestion tool only with a `canUseTool`, so a session whose policy
+      // allows the tool gets one; it answers only what the gate already allowed (`#canUseTool`).
+      ...(live.admitted === undefined ? {} : { canUseTool: this.#canUseTool(live) }),
       ...(mcpServers === undefined ? {} : { mcpServers }),
       abortController: attempt.abortController,
       spawnClaudeCodeProcess: (o: SpawnOptions) => this.#spawnFor(live, attempt, o),
@@ -2813,6 +2840,70 @@ export class SessionManager {
     });
   }
 
+  // ---- the owner's questions (28o) ------------------------------------------
+
+  /**
+   * The kernel's `canUseTool` for a session whose policy allows `AskUserQuestion` (`live.admitted`). The SDK gives a
+   * session that tool only when the host supplies this callback (probed 2026-12-06, SDK 0.3.284), and calls it for an
+   * `AskUserQuestion` call after the `PreToolUse` gate allowed it. It never widens the gate: a call whose tool use id
+   * the gate did not record as allowed is denied `kernel_gate_error`; any other allowed call passes unchanged.
+   *
+   * An `AskUserQuestion` call the gate admitted as an owner question is held as one pending approval
+   * (`questionPayload`, source `rail`, `ALWAYS_HELD_TOOLS` so no standing grant answers it) and the call waits, reading
+   * the approval every `#questionPollMs`, until the owner decides it or the session's signal aborts:
+   * - approved: the owner's answers (`ownerAnswersOf`) go back as the tool's `answers` (`answeredInput`);
+   * - denied by the owner: the call is denied with `DECLINED_TEXT`;
+   * - withdrawn by the kernel, aborted (Stop, Kill) or unreadable: the call is denied with `WITHDRAWN_TEXT`, and an
+   *   abort withdraws the card itself (`#settle` and a kernel start withdraw any left).
+   * A question whose shape the SDK accepted but this check refuses is denied with the reason, never held.
+   * No decision message is queued for it (`decideApproval`): the answer reaches the call here.
+   */
+  #canUseTool(live: LiveSession): CanUseTool {
+    return async (toolName, input, options) => {
+      const id = options.toolUseID;
+      const admitted = live.admitted;
+      if (admitted === undefined || !admitted.allowed.has(id)) return { behavior: "deny", message: "kernel_gate_error" };
+      admitted.allowed.delete(id);
+      if (!admitted.questions.delete(id)) return { behavior: "allow", updatedInput: input };
+      if (toolName !== OWNER_QUESTION_TOOL) return { behavior: "deny", message: "kernel_gate_error" };
+      const read = parseOwnerQuestions(input);
+      if ("error" in read) return { behavior: "deny", message: `This question can't be shown to the owner: ${read.error}. Ask it again within those limits.` };
+      let approvalId: number;
+      try {
+        approvalId = requestApproval(
+          this.#store,
+          { agent: this.getSession(live.id)?.agent ?? null, sessionId: live.id, action: questionAction(read.questions), payload: questionPayload(read.questions), source: "rail" },
+          this.#now(),
+        ).id;
+      } catch {
+        return { behavior: "deny", message: "kernel_gate_error" };
+      }
+      for (;;) {
+        if (options.signal.aborted || live.stopping || isTerminalStatus(live.status)) {
+          try {
+            withdrawOwnerQuestions(this.#store, live.id, "session_ended", this.#nowIso());
+          } catch {
+            // A kernel start withdraws it.
+          }
+          return { behavior: "deny", message: WITHDRAWN_TEXT };
+        }
+        let row;
+        try {
+          row = getApproval(this.#store, approvalId);
+        } catch {
+          return { behavior: "deny", message: WITHDRAWN_TEXT };
+        }
+        if (row === undefined) return { behavior: "deny", message: WITHDRAWN_TEXT };
+        if (row.status === "approved") {
+          const answers = ownerAnswersOf(this.#store, approvalId);
+          return answers === undefined ? { behavior: "deny", message: WITHDRAWN_TEXT } : { behavior: "allow", updatedInput: answeredInput(input, answers) };
+        }
+        if (row.status === "denied") return { behavior: "deny", message: row.decided_by === "owner" ? DECLINED_TEXT : WITHDRAWN_TEXT };
+        await this.#sleep(this.#questionPollMs);
+      }
+    };
+  }
+
   // ---- the tool gate (AC3) -------------------------------------------------
 
   /**
@@ -2984,6 +3075,10 @@ export class SessionManager {
             // Denied and recorded below: the agent reads GitHub through the kernel's tools, never `gh`.
             decision = "deny";
             reason = "use_kernel_github_tools";
+          } else if (rail.kind === "outward" && tool === OWNER_QUESTION_TOOL && live.admitted !== undefined && toolUseId !== undefined) {
+            // 28o: admitted, not held: the kernel's `canUseTool` holds it as one owner question and waits for the answer.
+            decision = "allow";
+            reason = "owner_question";
           } else if (rail.kind === "outward") {
             // The pre-hold check: an always-held tool only, never in a dry run (that branch is above), before the hold.
             // A throw, or an answer that is not a verdict, falls through to the fail-closed deny below.
@@ -3028,6 +3123,7 @@ export class SessionManager {
                   ? "approval_granted"
                   : `approval_required: held as approval ${outcome.id}; it did not run. The owner decides in Studio's Approvals (approval ${outcome.id}) ` +
                     `and the decision arrives as a new message. End your turn now; if it is approved, ${ifApproved}${withdrawn}${note}`;
+              if (outcome.kind === "granted" && toolUseId !== undefined) live.admitted?.allowed.add(toolUseId);
               return {
                 hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: outcome.kind === "granted" ? "allow" : "deny", permissionDecisionReason },
               };
@@ -3062,6 +3158,11 @@ export class SessionManager {
       }
       // The would-do entry is kept only once its deny was recorded.
       if (wouldDo !== undefined) live.dryRun?.wouldDo.push(wouldDo);
+      // 28o: only a recorded allow reaches `canUseTool` (a call it never saw here is denied there).
+      if (decision === "allow" && toolUseId !== undefined && live.admitted !== undefined) {
+        live.admitted.allowed.add(toolUseId);
+        if (reason === "owner_question") live.admitted.questions.add(toolUseId);
+      }
       return {
         hookSpecificOutput: {
           hookEventName: "PreToolUse",
@@ -3146,6 +3247,14 @@ export class SessionManager {
     if (live.settled) return;
     live.settled = true;
     this.#live.delete(live.id);
+    // 28o: a question still waiting on the owner is withdrawn, so no card is left for a session that is gone.
+    if (live.admitted !== undefined) {
+      try {
+        withdrawOwnerQuestions(this.#store, live.id, "session_ended", this.#nowIso());
+      } catch {
+        // The store is gone or refused: a kernel start withdraws any question card left pending.
+      }
+    }
     // The session's GitHub token (if it held one) stops renewing and its directory is removed, whatever status it ended in.
     this.#github.release(live.id);
     live.resolveDone(live.status);

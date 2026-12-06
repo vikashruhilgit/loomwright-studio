@@ -5,6 +5,7 @@
 // (tests). The phase 2 feature contributions (`SHIPPED_CONTRIBUTIONS`, each
 // shipping only what its item has built, e.g. the brain's `message` handler)
 // are merged once, before the store opens.
+import { withdrawOwnerQuestions } from "./approvals/replace.js";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { registerProposedToolsAudit } from "./agents/past-tool-lists.js";
@@ -534,6 +535,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     );
     sessions = manager;
     await manager.reapOrphans();
+    // 28o: no session is live yet, so a question card still pending from before this start can never be answered.
+    withdrawOwnerQuestions(store, null, "kernel_start", now().toISOString());
 
     // The session manager's own Loomwright install settings: the due work, the cockpit and `/status` resolve one install.
     const loomwrightSettings = { configured: options.sessions?.loomwrightPath, installedPluginsPath: options.sessions?.installedPluginsPath };

@@ -618,8 +618,10 @@ export interface SessionManagerDeps {
    * `ps`, and a test that does not ask for the poll gets no timer).
    */
   readonly snapshotProcesses?: () => Promise<ProcessTable>;
-  /** Resume backoff. Defaults to a real timer. */
+  /** Resume backoff, and a waiting owner question's poll (28o). Defaults to a real timer. */
   readonly sleep?: (ms: number) => Promise<void>;
+  /** 28o: how often a waiting owner question reads its approval. Defaults to 1000 ms. */
+  readonly questionPollMs?: number;
   /** Bounded waits, the kill-until-gone rounds and the auth kill timer. Defaults to `setTimeout`/`clearTimeout`. */
   readonly schedule?: (fn: () => void, ms: number) => CancelTimer;
   /** Defaults to `() => new Date()`. */
