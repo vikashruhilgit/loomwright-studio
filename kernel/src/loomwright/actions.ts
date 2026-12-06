@@ -73,6 +73,7 @@ import { basename, isAbsolute, join, resolve } from "node:path";
 import { KERNEL_HELD_CARD_SOURCE, requestApproval, getApproval } from "../approvals/store.js";
 import { readActiveRunState } from "../automate/retired-runs.js";
 import { summarizeRuns } from "../automate/run-state.js";
+import { readBacklogPlans } from "../automate/run-history.js";
 import type { RunStateRead } from "../automate/run-state.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
@@ -87,6 +88,8 @@ import type { Store } from "../store/store.js";
 import { studioClaimHolder } from "../sessions/kernel-env.js";
 import { cockpitBlockedScripts, cockpitBlockedScriptsForStart, cockpitCommandPolicy } from "./action-policy.js";
 import { actJanitor, readJanitor, runJanitorScript } from "./attempt-leftovers.js";
+import { pageRunTarget, queuePageRun } from "./project-crew.js";
+import type { PageRunAttribution } from "./project-crew.js";
 import type { JanitorRunner } from "./attempt-leftovers.js";
 import type { CockpitEffect, CockpitSource, ResolvedCockpitContract } from "./cockpit-contract.js";
 
@@ -587,8 +590,42 @@ function runRefusal(deps: CockpitActionDeps, target: CockpitTarget, action: Cock
   if (killSwitchOf(deps)()) return { error: "kill_switch", message: "the kill switch is engaged; nothing starts until the owner releases it" };
   const fixed = fixedException(deps.store, args, target.workspace.path);
   if (fixed !== undefined) return fixed;
+  // lq2 (D56): a page `/automate` start is queued as the project's Manager's run (D55), never refused `run_live`; it
+  // needs a Manager and a listed plan doc instead.
+  if (isPageRunAction(action)) {
+    const plan = pageRunPlan(deps, target, args);
+    return "error" in plan ? plan : undefined;
+  }
   if (action.exclusive) return singleDrainRefusal(deps, target, selfRun);
   return undefined;
+}
+
+/** The cockpit command a page start runs as the project's Manager's queued run (lq2, D56). */
+export const PAGE_RUN_COMMAND = "automate";
+
+/** Whether `action` is the page's `/automate` start, which becomes the Manager's queued kernel run. */
+export function isPageRunAction(action: CockpitActionDef): boolean {
+  return action.kind === "command" && action.name === PAGE_RUN_COMMAND;
+}
+
+/**
+ * A page start's plan (lq2): exactly `--backlog <path>`, the path one of the workspace's own listed plan docs (a
+ * `_BACKLOG*.md` under its `.supervisor/requirements/`, as the Automate runs tab lists them), and the project's Manager
+ * with the run's attribution; or why not (`invalid_input`, `invalid_backlog`, `no_manager_assigned`, ...).
+ */
+export function pageRunPlan(
+  deps: Pick<CockpitActionDeps, "store">,
+  target: CockpitTarget,
+  args: readonly string[],
+): { readonly manager: string; readonly attribution: PageRunAttribution; readonly backlog: string } | { readonly error: string; readonly message: string } {
+  if (args.length !== 2 || args[0] !== "--backlog") return { error: "invalid_input", message: "a page start of /automate is --backlog <a listed plan doc>; resume a paused run from its card" };
+  const ws = target.workspace.path;
+  const want = resolve(ws, args[1] as string);
+  const listed = readBacklogPlans(ws, []).filter((p) => p.kind === "plan" && p.origin === "checkout").map((p) => resolve(ws, p.path));
+  if (!listed.includes(want)) return { error: "invalid_backlog", message: `${args[1] as string} is not one of this project's listed plan docs` };
+  const page = pageRunTarget(deps.store, target.workspace.id);
+  if ("error" in page) return page;
+  return { manager: page.manager, attribution: page.attribution, backlog: want };
 }
 
 /** What running `action` changes, in one sentence for the card. */
@@ -879,7 +916,9 @@ function launch(deps: CockpitActionDeps, target: CockpitTarget, action: CockpitA
   set.add(id);
   let run: Promise<LoomwrightActionRunRow>;
   let control: GuardedControl | undefined;
-  if (action.kind === "command") {
+  if (isPageRunAction(action)) {
+    run = Promise.resolve(queuePage(deps, target, id, envelope));
+  } else if (action.kind === "command") {
     run = runCommand(deps, target, action, id, envelope);
   } else {
     // Registered before the first step, so a Stop or Kill that arrives as soon as the run row reads `running` finds it.
@@ -935,6 +974,19 @@ function runsUnderRunPolicy(effect: CockpitEffect | null): boolean {
 }
 
 const SESSION_OUTCOME: Partial<Record<SessionStatus, string>> = { stopped: "the session was stopped", "failed:auth": "the session could not authenticate" };
+
+/**
+ * A page start (lq2, D56): queue ONE kernel run launch, the project's Manager's backlog run on the D44 path (D55's
+ * queue), and close the cockpit run `done` naming the queue row. No session starts here: the kernel's launch starts it
+ * when its turn comes, under the frozen run policy, as the Manager, on its model and limits. The plan is read again
+ * (the Manager or the plan doc may have changed since an Ask card was shown).
+ */
+function queuePage(deps: CockpitActionDeps, target: CockpitTarget, id: number, envelope: RunEnvelope): LoomwrightActionRunRow {
+  const plan = pageRunPlan(deps, target, envelope.args);
+  if ("error" in plan) return finish(deps, id, "failed", `${plan.error}: ${plan.message}`);
+  const queueId = queuePageRun(deps.store, target.workspace.id, plan.manager, plan.attribution, plan.backlog, deps.now());
+  return finish(deps, id, "done", `queued: run queue ${queueId}, ${plan.manager}'s run`);
+}
 
 async function runCommand(deps: CockpitActionDeps, target: CockpitTarget, action: CockpitActionDef, id: number, envelope: RunEnvelope): Promise<LoomwrightActionRunRow> {
   const settings = deps.wrightSettings();

@@ -696,13 +696,13 @@ describe("AC10: fixed exceptions in every mode that runs", () => {
   });
 
   it("an exclusive action is refused while the run state reads live, and while it can't be read (single drain)", async () => {
-    // Pin: treating an unreadable run state as not live starts automate below.
+    // Pin: treating an unreadable run state as not live starts supervisor below. (lq2: the page `automate` start is queued as the Manager's run instead; see loomwright-project-crew.test.ts.)
     const e = env();
-    setMode("automate", "auto");
+    setMode("supervisor", "auto");
     e.setRunState(LIVE);
-    expect(await start(e, { action: "automate" })).toMatchObject({ ok: false, error: "run_live" });
+    expect(await start(e, { action: "supervisor" })).toMatchObject({ ok: false, error: "run_live" });
     e.setRunState(UNREADABLE);
-    expect(await start(e, { action: "automate" })).toMatchObject({ ok: false, error: "run_state_unreadable" });
+    expect(await start(e, { action: "supervisor" })).toMatchObject({ ok: false, error: "run_state_unreadable" });
     expect(e.fake.sessions.startSession).not.toHaveBeenCalled();
     // A non-exclusive command is not held back by a live run.
     setMode("backlog", "auto");
@@ -711,16 +711,16 @@ describe("AC10: fixed exceptions in every mode that runs", () => {
     expect(b).toMatchObject({ ok: true, mode: "auto" });
     // Idle: the exclusive one starts; a second start while its run has not ended is refused (Loomwright's lock lags).
     e.setRunState(IDLE);
-    const first = await start(e, { action: "automate" });
+    const first = await start(e, { action: "supervisor" });
     expect(first).toMatchObject({ ok: true, mode: "auto" });
-    expect(await start(e, { action: "automate" })).toMatchObject({ ok: false, error: "run_live" });
-    await vi.waitFor(() => expect(e.fake.started.map((p) => p.prompt)).toEqual(["/loomwright:backlog", "/loomwright:automate"]));
+    expect(await start(e, { action: "supervisor" })).toMatchObject({ ok: false, error: "run_live" });
+    await vi.waitFor(() => expect(e.fake.started.map((p) => p.prompt)).toEqual(["/loomwright:backlog", "/loomwright:supervisor"]));
   });
 
   it("an approved Ask card of an exclusive action is refused at start when the run state went live meanwhile", async () => {
     const e = env();
-    setMode("automate", "ask");
-    const r = await start(e, { action: "automate" });
+    setMode("supervisor", "ask");
+    const r = await start(e, { action: "supervisor" });
     if (!r.ok || r.run === null) throw new Error("card");
     e.setRunState(LIVE);
     decideApproval(store, { id: r.run.approval_id as number, decision: "once", by: "owner" }, T0);
@@ -733,9 +733,9 @@ describe("AC10: fixed exceptions in every mode that runs", () => {
   it("every status written is in LOOMWRIGHT_ACTION_RUN_STATUSES", async () => {
     const e = env();
     setMode("backlog", "auto");
-    setMode("automate", "ask");
+    setMode("supervisor", "ask");
     await start(e, { action: "backlog" });
-    await start(e, { action: "automate" });
+    await start(e, { action: "supervisor" });
     await start(e, { action: "backlog", args: ["--force-unlock"] });
     await vi.waitFor(() => expect(e.fake.started).toHaveLength(1));
     const statuses = new Set(runRows().map((r) => r.status));

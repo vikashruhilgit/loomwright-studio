@@ -125,6 +125,7 @@ const BLOCK_WORDS = table<string>({
   resume_queued: "Resume queued",
   continuation_queued: "Your reply or decision is queued; the run carries on from it next",
   playbook_not_live: "Its playbook isn't live",
+  manager_not_assigned: "Its project no longer has this Manager",
   agent_not_active: "Its crew member is off",
   kill_switch_engaged: "Studio is stopped",
   lock_settling: "Waiting for the stopped run's lock to clear",

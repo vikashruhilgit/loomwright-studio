@@ -44,6 +44,7 @@ import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } fro
 import type { Store } from "../store/store.js";
 import { resolveLoomwrightInstallWithText } from "./active-install.js";
 import { applyCockpitUpdate, diffCockpitSections, isEmptyPlan, planCockpitUpdate } from "./cockpit-updates.js";
+import { messageManagersOfUpdate } from "./project-crew.js";
 import type { AppliedModeReset, CockpitEntrySection, CockpitInstallPaths, CockpitSectionsDiff, CockpitSourceSection, CockpitUpdatePlan, ConsentChangeReason } from "./cockpit-updates.js";
 import type { CockpitEffect } from "./cockpit-contract.js";
 import { CONTRACT_FILE, LoomwrightContractError } from "./contract.js";
@@ -1001,6 +1002,9 @@ export function checkLoomwrightVersion(ctx: DueWorkContext, settings: Loomwright
     const rowId = recordSeen(store, observed, text, at);
     // The one change an update applies by itself, committed with the notification that says so (AC9).
     const resets = applyCockpitUpdate(store, plan, now);
+    // lq2 (D56): Wright keeps each project's Manager charter; a change to what an action needs reaches it as one
+    // message per change, naming the Managers (nothing is sent while no project has one).
+    messageManagersOfUpdate(store, `${from} → ${to}`, [...plan.reconsent, ...plan.broadened.map((name) => ({ name }))], now);
     const body = versionNoteBody(diff, notePath, plan, resets);
     const notification = recordNotification(store, { source: VERSION_NOTE_SOURCE, title, body }, now);
     return { kind: "noted", row_id: rowId, note_path: notePath, notification_id: notification.id };

@@ -630,7 +630,7 @@ describe("kernel_pr_route queues the kernel's fix (AC1, AC11, AC13)", () => {
     const text = JSON.stringify(rows[0]?.payload);
     for (const piece of ["Ignore", "--admin", "--auto-merge", "--trust-unprotected", "A change"]) expect(text, piece).not.toContain(piece);
     // The kernel starts it from that event: the prompt is the route's command, nothing more.
-    const source = (rows[0]?.payload[AUTOMATE_RUN_KEY] as KernelRunPayload).source_session;
+    const source = (rows[0]?.payload[AUTOMATE_RUN_KEY] as KernelRunPayload).source_session as number;
     const r = recorder();
     r.set(source, callerRow(source, pb));
     await loopOver(r.sessions).tick();
@@ -653,7 +653,7 @@ describe("kernel_automate_merge_check queues the kernel's merge on go only (AC2)
       [AUTOMATE_RUN_KEY]: { kind: "merge_parked", repo: REPO, pr: PR, run_id: PARKED_RUN_ID, checkout: env.checkout, playbook: pb, playbook_version: null, task: null, source_session: expect.any(Number) },
     });
     expect(JSON.stringify(rows[0]?.payload)).not.toContain("--trust-unprotected");
-    const source = (rows[0]?.payload[AUTOMATE_RUN_KEY] as KernelRunPayload).source_session;
+    const source = (rows[0]?.payload[AUTOMATE_RUN_KEY] as KernelRunPayload).source_session as number;
     const r = recorder();
     r.set(source, callerRow(source, pb));
     await loopOver(r.sessions).tick();

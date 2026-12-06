@@ -88,6 +88,7 @@ import { TERMINAL_STATUSES } from "../sessions/types.js";
 import type { Store } from "../store/index.js";
 import { AUTOMATE_RUN_KEY, pausedPlaybook, type ResumeRunPayload } from "../automate/launch.js";
 import { deadLockOf } from "../loomwright/run-lock.js";
+import { pageRunRefusal } from "../loomwright/project-crew.js";
 import { readActiveRunState, recordRunRetired } from "../automate/retired-runs.js";
 import { MAX_RUN_FILE_BYTES, isRunId, pausedRuns, resumeWouldDoubleDrain } from "../automate/run-state.js";
 import { MAX_BACKLOG_ITEMS, STUDIO_ITEMS_DIR, isItemName } from "../automate/tickets-to-items.js";
@@ -110,7 +111,7 @@ const SOURCE_SCAN_LIMIT = 500;
  * `run_live`, `resume_queued`, `continuation_queued`, `lock_settling`. Since lq1 (D55) `run_live` means only the run's own
  * newest session has not ended; another run live in the checkout does not block a Resume, which is queued behind it.
  */
-export type ResumeBlock = "discard_running" | "retire_running" | "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "agent_not_active" | "kill_switch_engaged" | "lock_settling" | null;
+export type ResumeBlock = "discard_running" | "retire_running" | "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "manager_not_assigned" | "agent_not_active" | "kill_switch_engaged" | "lock_settling" | null;
 
 /** One paused run as `GET /automate/paused-runs` serves it. */
 export interface PausedRunView {
@@ -156,7 +157,14 @@ function sourceOf(store: Store, agent: string, checkout: string): { source: Sour
   for (const row of rows) {
     const run = (JSON.parse(row.payload_json) as Record<string, unknown>)[AUTOMATE_RUN_KEY] as Record<string, unknown>;
     if (typeof run.checkout !== "string" || resolve(run.checkout) !== want) continue;
-    if (typeof run.repo !== "string" || typeof run.playbook !== "number" || typeof run.source_session !== "number") continue;
+    if (typeof run.repo !== "string") continue;
+    // lq2 (D56): a page run's attribution is its saved workspace, with no playbook or source session; a resume of it is
+    // the Manager's page run too.
+    if (typeof run.workspace_id === "number") {
+      const page: Source = { repo: run.repo, checkout: run.checkout, playbook: null, playbook_version: null, task: null, source_session: null, workspace_id: run.workspace_id, started_by: "owner" };
+      return { source: page, id: row.id };
+    }
+    if (typeof run.playbook !== "number" || typeof run.source_session !== "number") continue;
     const source: Source = {
       repo: run.repo,
       checkout: run.checkout,
@@ -220,15 +228,20 @@ export function runSessionLive(store: Store, agent: string, checkout: string): b
  * routes test `checkoutWorkBlockIn` before `view.blocked`. The list's `blocked` is a convenience for the board; each POST
  * keeps its own check, and no Discard path reads it (`runActivityBlockOf` stays mark-free).
  */
-function blockOf(store: Store, agentStatus: string, live: boolean, settling: boolean, runId: string, checkout: string, source: Source | undefined): ResumeBlock {
+function blockOf(store: Store, agent: string, agentStatus: string, live: boolean, settling: boolean, runId: string, checkout: string, source: Source | undefined): ResumeBlock {
   const work = checkoutWorkBlockIn(checkout);
   if (work !== undefined) return work;
   if (source === undefined) return "no_kernel_run";
   if (isKillSwitchEngaged(store)) return "kill_switch_engaged";
   if (agentStatus !== "active") return "agent_not_active";
-  // Live, and neither turned off nor a change waiting for review, as the launch needs (`pausedPlaybook`).
-  const pb = store.prepare<[number], { mode: string; status: string; version: number }>("SELECT mode, status, version FROM playbooks WHERE id = ?").get(source.playbook);
-  if (pb === undefined || pb.mode !== "live" || pausedPlaybook(pb, source.playbook_version) !== undefined) return "playbook_not_live";
+  if (typeof source.workspace_id === "number") {
+    // lq2: a page run's launch checks the project's Manager slot in place of a playbook (`pageRunRefusal`).
+    if (pageRunRefusal(store, source.workspace_id, agent, checkout) !== undefined) return "manager_not_assigned";
+  } else {
+    // Live, and neither turned off nor a change waiting for review, as the launch needs (`pausedPlaybook`).
+    const pb = store.prepare<[number], { mode: string; status: string; version: number }>("SELECT mode, status, version FROM playbooks WHERE id = ?").get(source.playbook as number);
+    if (pb === undefined || pb.mode !== "live" || pausedPlaybook(pb, source.playbook_version) !== undefined) return "playbook_not_live";
+  }
   if (live) return "run_live";
   const queued = queuedLaunchOf(store, runId, checkout);
   if (queued === "resume") return "resume_queued";
@@ -244,6 +257,13 @@ function workspaces(store: Store): { agent: string; status: string; checkout: st
     const read = readAgentSettings(store.dataDir, agent.id);
     if (!read.ok) continue;
     for (const checkout of read.settings.workspaces ?? []) out.push({ agent: agent.id, status: agent.status, checkout });
+  }
+  // lq2 (D56): a project's Manager runs there by its slot, not by its settings' workspaces (owner, 2026-12-06).
+  const status = new Map(listAgents(store).map((a) => [a.id, a.status]));
+  const slots = store.prepare<[], { manager: string; path: string }>("SELECT c.manager, w.path FROM loomwright_project_crew c JOIN saved_workspaces w ON w.id = c.workspace_id ORDER BY c.workspace_id").all();
+  for (const slot of slots) {
+    if (out.some((o) => o.agent === slot.manager && resolve(o.checkout) === resolve(slot.path))) continue;
+    out.push({ agent: slot.manager, status: status.get(slot.manager) ?? "off", checkout: slot.path });
   }
   return out;
 }
@@ -280,7 +300,7 @@ export function listPausedRuns(store: Store): { runs: PausedRunView[]; unreadabl
       // lq1 (D55): only the run's own live session blocks its Resume (a second Resume of a run already resuming);
       // another run live in the checkout no longer does: the Resume is queued behind it (`automate/run-queue.ts`).
       const live = ownSessionLive(store, checkout, run.run_id);
-      const blocked = blockOf(store, status, live, settling, run.run_id, checkout, owner.source);
+      const blocked = blockOf(store, agent, status, live, settling, run.run_id, checkout, owner.source);
       runs.push({ agent, checkout, repo: owner.source?.repo ?? null, ...run, blocked, resume_at: blocked === "lock_settling" ? resumeAt : null, last_session: lastSessionOf(store, checkout, run.run_id) });
     }
   }

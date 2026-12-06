@@ -19,6 +19,7 @@ import { UNAUTHENTICATED_ROUTE_PATHS, compileRoutePath, matchRoutePath } from ".
 import type { ContributedBrowserAnswer, KillSwitchView, OwnedRoute, StatusView } from "../features/contribution.js";
 import { awayState, countsAsOwnerSeen, isAwayWrite, markOwnerSeen, seenClientOf } from "../console/away.js";
 import { isRunQueueWrite } from "../automate/run-queue.js";
+import { isManagerSlotWrite } from "../loomwright/project-crew.js";
 import type { AwayState } from "../console/away.js";
 import { isPaused, pauseOrigin, releasePause } from "../console/pause.js";
 import type { PauseOrigin, ReleaseVia } from "../console/pause.js";
@@ -754,6 +755,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // lq1 (D55): the run queue's order, limit and removals are the owner's; a kernel-started session never sets them.
       req.resume();
       send(res, 403, { error: "session_refused", message: "the run queue is the owner's: a session can't reorder it, change its limit or remove a run" });
+      return;
+    }
+    if (isManagerSlotWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // lq2 (D56): a project's Manager slot is the owner's; a kernel-started session (the Manager included) never sets it.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "a project's Manager is the owner's to assign: a session can't set it" });
       return;
     }
     const abandonMatch = ABANDON_PATH.exec(path);

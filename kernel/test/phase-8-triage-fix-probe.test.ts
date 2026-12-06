@@ -151,7 +151,7 @@ async function routeThenLaunch(author: string): Promise<{ answer: Record<string,
   const queued = env.store.prepare<[], { payload_json: string }>("SELECT payload_json FROM event_queue WHERE kind = 'message' ORDER BY id").all();
   expect(queued).toHaveLength(1);
   const payload = JSON.parse(queued[0]?.payload_json ?? "{}") as Record<string, unknown>;
-  const source = (payload[AUTOMATE_RUN_KEY] as KernelRunPayload).source_session;
+  const source = (payload[AUTOMATE_RUN_KEY] as KernelRunPayload).source_session as number;
   const r = recorder();
   r.set(source, { id: source, agent: "mason", playbook: pb, playbook_version: 1, task_id: null, model: "claude-opus-4-1", status: "running" });
   await new EventLoop({ store: env.store, handlers: { message: handleAutomateRun }, sessions: r.sessions }).tick();

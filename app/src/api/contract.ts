@@ -65,7 +65,8 @@ export type RouteOrigin =
   | "lc-6"
   | "lc-9"
   | "hk-1"
-  | "lq1";
+  | "lq1"
+  | "lq2";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -233,6 +234,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/loomwright/action-runs/:id/kill", origin: "lc-2" },
   { method: "GET", path: "/loomwright/workspaces/:id/automate-runs", origin: "lc-6" },
   { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id", origin: "lc-9" },
+  { method: "GET", path: "/loomwright/workspaces/:id/manager", origin: "lq2" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/manager", origin: "lq2" },
 ]);
 
 // ---- Shared shapes -------------------------------------------------------------
@@ -2060,6 +2063,8 @@ export interface ContractRouteMap {
   "POST /loomwright/action-runs/:id/kill": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
   "GET /loomwright/workspaces/:id/automate-runs": Route<LoomwrightAutomateRunsQuery, undefined, LoomwrightAutomateRunsResponse>;
   "GET /loomwright/workspaces/:id/automate-runs/:run_id": Route<NoQuery, undefined, LoomwrightRunDetailResponse>;
+  "GET /loomwright/workspaces/:id/manager": Route<NoQuery, undefined, ProjectManagerResponse>;
+  "PUT /loomwright/workspaces/:id/manager": Route<NoQuery, ProjectManagerBody, ProjectManagerResponse>;
 }
 
 export type RouteKey = keyof ContractRouteMap;
@@ -2188,7 +2193,7 @@ export interface RemoveWorkspaceResponse {
  * `kill_switch_engaged`, `agent_not_active`, `playbook_not_live`, `run_live`, `resume_queued`, `continuation_queued`,
  * `lock_settling`. A mirror of the kernel's `ResumeBlock` (`kernel/src/gui/paused-runs.ts`).
  */
-export type PausedRunBlock = "discard_running" | "retire_running" | "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "agent_not_active" | "kill_switch_engaged" | "lock_settling";
+export type PausedRunBlock = "discard_running" | "retire_running" | "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "manager_not_assigned" | "agent_not_active" | "kill_switch_engaged" | "lock_settling";
 
 /** One paused run in a crew member's workspace. */
 export interface PausedRunView {
@@ -2223,6 +2228,26 @@ export interface PausedRunUnreadable {
   readonly agent: string;
   readonly checkout: string;
   readonly reason: string;
+}
+
+// ---- A project's Manager (lq2, D56) -----------------------------------------------------------------------------
+// A mirror of `kernel/src/loomwright/project-crew.ts`. The slot is the owner's: the kernel refuses a write from a
+// kernel-started session (`403 session_refused`).
+
+/** `GET|PUT /loomwright/workspaces/:id/manager`: the project's Manager (a crew member id), or null when none. */
+export interface ProjectManagerResponse {
+  readonly workspace_id: number;
+  readonly manager: string | null;
+  readonly set_at: string | null;
+}
+
+/**
+ * `PUT /loomwright/workspaces/:id/manager`: a crew member id, or null to empty the slot. Refused 400 `invalid_input`,
+ * 404 for an unknown workspace or crew member, 409 `agent_not_active`, `manager_is_wright` or `manager_scope_too_broad`
+ * (with `gaps`: its charter grants Skill, a merge or charter tool, GitHub write or a shell prefix).
+ */
+export interface ProjectManagerBody {
+  readonly agent: string | null;
 }
 
 // ---- The run queue (lq1, D55) -----------------------------------------------------------------------------------
