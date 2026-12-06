@@ -1643,7 +1643,12 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     const importers = files.filter((f) => /from\s+["']node:child_process["']/.test(readFileSync(new URL(f, dir), "utf8")));
     // 23s added the Discard's git and janitor modules, 28c the Retire's close of a run for Loomwright, and lc-2 the
     // cockpit's read-only report runner and its readiness check's `gh` read, each pinned below.
-    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "readiness.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts"]);
+    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "gate-catalog.ts", "readiness.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts"]);
+    // lq3: the gate catalog runs exactly one read, `bash <install>/scripts/lane-policy.sh catalog`.
+    const gates = readFileSync(new URL("gate-catalog.ts", dir), "utf8");
+    expect(gates.match(/execFileSync\(/g)).toHaveLength(1);
+    expect(gates).toContain('execFileSync("/bin/bash", [script, "catalog"]');
+    expect(gates).toContain('join(install.installPath, "scripts", "lane-policy.sh")');
     const text = readFileSync(new URL("run-state-checkout.ts", dir), "utf8");
     expect(text.match(/execFileSync\(/g)).toHaveLength(1);
     expect(text).toMatch(/execFileSync\("git", \["-C", cwd, \.\.\.args\]/);

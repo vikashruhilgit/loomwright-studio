@@ -315,6 +315,30 @@ Loomwright's fix-now is an in-run owner decision offered by `/automate` itself a
 
 The answer is `{route, repo, pr, owner_kind, command?, item?, reason?, run?, event?, not_started?, comment?, note}`. The tool's description names the four routes and the three triage outcomes and what the session does for each, and Wright's Studio guide ([brain](brain.md#the-studio-guide)) lets Wright draft a triage playbook from a sentence; nothing is preinstalled (D3).
 
+## The Manager's answers (lq3, D57)
+
+A project's LW Manager (the lq2 slot) may answer a run's question for the owner, but only for the kinds the owner allowed and only under the owner's cap. Mechanism lives in `kernel/src/automate/question-routing.ts`, `kernel/src/automate/run-events.ts` and `kernel/src/loomwright/gate-catalog.ts`.
+
+- **Settings, owner only.** `GET|PUT /loomwright/workspaces/:id/manager/questions` reads and writes `{allowed_kinds, answer_cap}` (`project_question_settings`, migration 32). The API server refuses the PUT to a kernel-started session (`isManagerSlotWrite`).
+  - A kind is a gate code from the active install's `lane-policy.sh catalog` that a policy may answer: `allowed`, or `auto` and not in Loomwright's `_LP_POLICY_EXEMPT` (LP-SAVE-NOTE). It can also be `run_stop_question`.
+  - A human-only, policy-exempt or unknown code is refused when it is set. A saved code that the catalog later drops or reclassifies is shown with its state and is never answered.
+  - No default ships. An empty list or `answer_cap: null` answers nothing.
+- **Wakes.** Each loop tick sweeps the projects that have a Manager and saved settings. It queues one `message` to the Manager per run event, deduped by `source_ref`, so a restart never wakes it twice:
+  - `lw-manager-question:<approval>`, a run's question card;
+  - `lw-manager-stop:<session>`, a run session that ended its turn with no held call while its run is open;
+  - `lw-manager-run:<ws>:<run>:paused:<reason>|done`, a run that parked or finished, read from the run file's mtime.
+
+  Events from before the settings were saved wake nobody. The question is fenced as data in the message, together with whether the Manager may answer it.
+- **Answering.** The Manager calls `kernel_run_question_answer` with `approval_id` (a card) or `session_id` (a turn-ending question), an `answer` and 1-5 `citations` `{file, quote}`. Each refusal leaves the question the owner's:
+  - the caller is a run session, or is not the project's Manager;
+  - the settings answer nothing, or the kind is not allowed, or it is human-only or exempt now;
+  - the card holds several questions, or a multi-select question, or its labels are not exactly the catalog row's (Loomwright's `label` rule), or the answer is not one of the card's options;
+  - a quote is shorter than 12 characters or not found verbatim. Each cited file must resolve, symlinks followed, under the checkout's `.supervisor/requirements/` or `.supervisor/jobs/` or the Manager's memory directory;
+  - the run cannot be told apart, or the cap for that run is reached.
+- **What an answer does.** A card answer is `decideApproval(once)` with `decided_by` the Manager and the chosen label as the answer. The waiting session gets it inline (28o). It is the only `decideApproval` call outside the owner's route, pinned by `brain-memory-propose.test.ts`, and it decides only an owner-question card. A turn-ending answer queues D47's `continue` of that session (`lw-manager-reply:<session>`), framed as the Manager's answer on the owner's behalf. Each answer writes a `run_question_answered` event and an owner notification (`kernel:lw-manager`), and appears in `GET /loomwright/workspaces/:id/manager/answers`.
+- **Outward stays the owner's.** An outward or persistent call is never an owner question, so the tool cannot decide it. An answer grants nothing, so the run's next push, PR or merge is held as before. `kernel_run_question_escalate` notifies the owner. `kernel_run_next_suggest` records a suggestion and never touches `automate_run_order`.
+- **Charter.** The three tools form the job "Answer run questions". Wright's Manager offer names them, and the owner approves the charter like any other.
+
 ## Known limits
 
 - **The kernel builds every Loomwright prompt it starts.** The ticket run (`--inline-phases`, no `--auto-merge`, no `--parallel`), the fix (`/loomwright:review-pr <pr url>`, no flag, followed only for the owner's own triaged comment by the kernel's instruction line and that comment as wrapped data, D49) and the merge (`--merge-parked <run_id>`, plus only the owner's recorded trust flag) are built from checked fields, so a crew session cannot change them (see [the kernel-launched run](#the-kernel-launched-run-d44)); `merge_check` and Loomwright's own gate are the guard for the merge.

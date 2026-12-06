@@ -444,6 +444,25 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `You replied to ${sessionNo(r).toLowerCase()}${withText(g("run_id"), ", run ")}; the run carries on from where it stopped.`;
   },
+  // lq3 (D57): the project Manager's answers and the owner's settings for them (`kernel/src/automate/question-routing.ts`).
+  question_settings_set: (p) => {
+    const f = fields(p);
+    const kinds = Array.isArray(f.allowed_kinds) ? f.allowed_kinds.filter((k): k is string => typeof k === "string") : [];
+    const cap = typeof f.answer_cap === "number" ? `up to ${f.answer_cap} per run` : "none (no cap set)";
+    return `You set which run questions the project's Manager may answer: ${kinds.length === 0 ? "none" : kinds.join(", ")}; answers ${cap}.`;
+  },
+  run_question_answered: (p) => {
+    const g = reader(p);
+    return `${g("by") ?? "The Manager"} answered ${g("kind") ?? "a run question"} for you${withText(g("run_id"), " in run ")}: ${g("answer") ?? ""}.`;
+  },
+  run_question_escalated: (p) => {
+    const g = reader(p);
+    return `${g("by") ?? "The Manager"} left a run question to you${withText(g("reason"), ": ")}.`;
+  },
+  run_next_suggested: (p) => {
+    const g = reader(p);
+    return `${g("by") ?? "The Manager"} suggested starting queued run ${g("queue_id") ?? ""} next${withText(g("reason"), ": ")}.`;
+  },
   // 27b: the owner's Retire on a Parked run card (`kernel/src/automate/retired-runs.ts`): `{checkout, run_id, items}`,
   // and since 28c `loomwright: {abandoned, close: {outcome, …}}` (absent on older records).
   automate_run_retired: (p) => {
