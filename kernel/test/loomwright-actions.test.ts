@@ -4,7 +4,8 @@
 //
 // Each pin below names the mutation it must fail under (the brief's `## Pin mutations`).
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
+import { studioClaimHolder } from "../src/sessions/kernel-env.js";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decideApproval, getApproval, requestApproval } from "../src/approvals/store.js";
@@ -299,6 +300,27 @@ describe("AC8: manual, ask and auto", () => {
     // Idempotent: a second settle starts nothing more.
     await settleCockpitApproval(e.deps, r.run.id);
     expect(e.fake.sessions.startSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("28p: a run-policy command in a workspace with a repo carries the repo's claim holder, as a playbook run does; none without a repo", async () => {
+    const withRepo = (repo: string | null) =>
+      env({ targetOf: (id) => (id === WS ? ({ workspace: { id: WS, path: workspace, repo }, installPath: install, contract: pinned() } satisfies CockpitTarget) : { error: "workspace_unknown", message: "no" }) });
+    const e = withRepo("vikashruhilgit/studio-sandbox");
+    setMode("backlog", "auto");
+    const r = await start(e, { action: "backlog" });
+    if (!r.ok || r.mode !== "auto") throw new Error(JSON.stringify(r));
+    await vi.waitFor(() => expect(e.fake.started).toHaveLength(1));
+    expect(e.fake.started[0]!.policy).toBe(AUTOMATE_RUN_POLICY);
+    expect(e.fake.started[0]!.claimHolder).toBe(studioClaimHolder("vikashruhilgit/studio-sandbox", hostname()));
+    e.fake.end(100, "completed");
+    await r.done;
+    const none = withRepo(null);
+    const r2 = await start(none, { action: "backlog" });
+    if (!r2.ok || r2.mode !== "auto") throw new Error(JSON.stringify(r2));
+    await vi.waitFor(() => expect(none.fake.started).toHaveLength(1));
+    expect(none.fake.started[0]!.claimHolder).toBeUndefined();
+    none.fake.end(100, "completed");
+    await r2.done;
   });
 
   it("ask: a denied card ends the run denied and starts nothing", async () => {

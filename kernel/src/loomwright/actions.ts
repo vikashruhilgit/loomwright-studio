@@ -68,7 +68,7 @@
 // Mechanism only (invariant 1): every mode is the owner's; this module ships none. It imports no Agent SDK and no
 // session manager (the start function is injected, `deps.sessions`), so the CLI-safe console part may import it.
 import { lstatSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { KERNEL_HELD_CARD_SOURCE, requestApproval, getApproval } from "../approvals/store.js";
 import { readActiveRunState } from "../automate/retired-runs.js";
@@ -84,6 +84,7 @@ import type { AllowedPermissionMode, SessionHandle, SessionStatus } from "../ses
 import { readLoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
 import type { LoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
 import type { Store } from "../store/store.js";
+import { studioClaimHolder } from "../sessions/kernel-env.js";
 import { cockpitBlockedScripts, cockpitBlockedScriptsForStart, cockpitCommandPolicy } from "./action-policy.js";
 import { actJanitor, readJanitor, runJanitorScript } from "./attempt-leftovers.js";
 import type { JanitorRunner } from "./attempt-leftovers.js";
@@ -396,7 +397,8 @@ function insertRun(store: Store, r: { workspaceId: number; action: string; envel
 
 /** A saved workspace and the cockpit its install resolves to. */
 export interface CockpitTarget {
-  readonly workspace: { readonly id: number; readonly path: string };
+  /** `repo`: the saved workspace's GitHub `owner/name`, or `null` with none (28p: a run session's claim holder is per repo). */
+  readonly workspace: { readonly id: number; readonly path: string; readonly repo?: string | null };
   /** The Loomwright install the cockpit was resolved from (absolute). */
   readonly installPath: string;
   readonly contract: ResolvedCockpitContract;
@@ -927,6 +929,11 @@ export function cockpitCommandPrompt(command: string, args: readonly string[]): 
   return [`/loomwright:${command}`, ...args].join(" ");
 }
 
+/** Whether a command with `effect` runs under a D44/D45 run policy (`cockpitCommandPolicy`): `outward`, or undeclared. */
+function runsUnderRunPolicy(effect: CockpitEffect | null): boolean {
+  return effect !== "read" && effect !== "local-write";
+}
+
 const SESSION_OUTCOME: Partial<Record<SessionStatus, string>> = { stopped: "the session was stopped", "failed:auth": "the session could not authenticate" };
 
 async function runCommand(deps: CockpitActionDeps, target: CockpitTarget, action: CockpitActionDef, id: number, envelope: RunEnvelope): Promise<LoomwrightActionRunRow> {
@@ -941,6 +948,9 @@ async function runCommand(deps: CockpitActionDeps, target: CockpitTarget, action
       permissionMode: settings.permissionMode,
       cwd: target.workspace.path,
       policy: cockpitCommandPolicy(action.effect, action.name),
+      // 28p: a run-policy command carries the repo's claim holder, as 28g's playbook run does, so a later session of
+      // either kind can continue the run (Loomwright refuses `claim_holder_not_in_session` otherwise).
+      ...(runsUnderRunPolicy(action.effect) && typeof target.workspace.repo === "string" ? { claimHolder: studioClaimHolder(target.workspace.repo, hostname()) } : {}),
     });
   } catch (err) {
     // An admission refusal (budget, cap), a Loomwright refusal (no install, unreadable scripts) or any other: no session.
