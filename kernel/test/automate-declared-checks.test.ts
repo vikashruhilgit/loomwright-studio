@@ -593,12 +593,12 @@ describe("decideToolUse admits a declared check exactly, and nothing near it (AC
   });
 
   it("never changes an existing allow or deny; a declaration naming run state stays loomwright_run_state", () => {
-    const policy: ToolPolicy = freezePolicy({ ...AUTOMATE_RUN_POLICY, declaredChecks: [["git", "status"], ["node", ".supervisor/automate/r1.md"], ["cp", "x", "y"]] });
+    const policy: ToolPolicy = freezePolicy({ ...AUTOMATE_RUN_POLICY, declaredChecks: [["git", "status"], ["node", ".supervisor/automate/r1.md"], ["ln", "x", "y"]] });
     expect(bash(policy, "git status")).toEqual({ decision: "allow", reason: "bash_prefix_allowed" });
     expect(bash(policy, "node .supervisor/automate/r1.md")).toEqual({ decision: "deny", reason: "loomwright_run_state" });
-    expect(bash(policy, "cp x y")).toEqual(ADMITTED);
+    expect(bash(policy, "ln x y")).toEqual(ADMITTED);
     // The same declarations without the field: the same deny as before.
-    expect(bash(AUTOMATE_RUN_POLICY, "cp x y")).toEqual(REFUSED);
+    expect(bash(AUTOMATE_RUN_POLICY, "ln x y")).toEqual(REFUSED);
   });
 
   it("keeps the run confinement shape checks: a declared git global-option form is checkout_confinement (review iteration 4)", () => {
@@ -609,7 +609,7 @@ describe("decideToolUse admits a declared check exactly, and nothing near it (AC
       "git -C sub gc",
       "git -C sub status",
       "npm test",
-      "cp x y",
+      "ln x y",
     ];
     const policy: ToolPolicy = freezePolicy({ ...AUTOMATE_RUN_POLICY, declaredChecks: lines.map((l) => l.split(" ")) });
     const CONFINED = { decision: "deny", reason: "checkout_confinement" };
@@ -624,7 +624,7 @@ describe("decideToolUse admits a declared check exactly, and nothing near it (AC
     expect(decideToolUse(policy, "Monitor", { description: "watch", timeout_ms: 300000, command: "git -c core.sshCommand=x fetch origin" })).toEqual(CONFINED);
     // A plain declared check and an unconfined program are unchanged.
     expect(bash(policy, "npm test")).toEqual(ADMITTED);
-    expect(bash(policy, "cp x y")).toEqual(ADMITTED);
+    expect(bash(policy, "ln x y")).toEqual(ADMITTED);
     // Without the declarations the global-option forms were already refused, so nothing else moved.
     expect(bash(AUTOMATE_RUN_POLICY, "git -c core.sshCommand=x fetch origin")).toEqual(REFUSED);
   });

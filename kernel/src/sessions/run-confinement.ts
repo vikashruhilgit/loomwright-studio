@@ -13,6 +13,8 @@
 // Pure: string and path math only. No `node:fs`, no `node:child_process` (`automate-launch.test.ts` pins that the
 // I/O lives in run-state-checkout.ts). The words are untrusted data from the model: read, never executed.
 
+import { parseBashCommand } from "./shell-words.js";
+
 /**
  * Characters an operand may not hold: a glob or brace the shell could expand (and git matches a glob in a pathspec
  * across `/`, so `'*.md'` reaches files no word names). Quoting does not matter: a quoted `*` is refused too (fail
@@ -100,13 +102,18 @@ interface OptionSet {
 }
 
 /**
- * The closed option sets (25c's brief): `rm` `-f -r -R -v`; `mv` `-f -n -v`; `chmod` `-R -v` and a mode operand;
+ * The closed option sets (25c's brief): `rm` `-f -r -R -v`; `mv` `-f -n -v`; `chmod` `-R -v` and a mode operand; `cp`
+ * none (28q);
  * `git rm` `-r -f -q --cached --`; `git mv` `-f -k -n -v`. A cluster of listed letters is one option word (`-rf`).
  * Any other word starting with `-` is refused, so a later option that runs or writes something is never admitted by
  * default.
  */
-const OPTION_SETS: Readonly<Record<"rm" | "mv" | "chmod" | "git rm" | "git mv", OptionSet>> = Object.freeze({
+const OPTION_SETS: Readonly<Record<"rm" | "mv" | "chmod" | "cp" | "git rm" | "git mv", OptionSet>> = Object.freeze({
   rm: { letters: "frRv", long: [], recursive: "rR", endOfOptions: false, minOperands: 1, moves: false },
+  // 28q (owner-approved 2026-12-06): `cp <src>… <dst>` with no option at all. Launch Pad copies its brief scratch into
+  // `.supervisor/jobs/pending/` (Loomwright 18.9.1, run 20261206-125135, event 80956). Every operand, the destination
+  // included, is confined as `mv`'s are; it removes nothing, so no operand is judged on ancestry.
+  cp: { letters: "", long: [], recursive: "", endOfOptions: false, minOperands: 2, moves: false },
   mv: { letters: "fnv", long: [], recursive: "", endOfOptions: false, minOperands: 2, moves: true },
   chmod: { letters: "Rv", long: [], recursive: "R", endOfOptions: false, minOperands: 1, moves: false },
   "git rm": { letters: "rfq", long: ["--cached"], recursive: "r", endOfOptions: true, minOperands: 1, moves: false },
@@ -401,7 +408,8 @@ function branchShape(args: readonly string[]): ConfinedShape {
  */
 export function confinedShape(words: readonly string[]): ConfinedShape {
   const [program, sub] = words;
-  if (program === "rm" || program === "mv") return pathShape(words.slice(1), OPTION_SETS[program], false, false);
+  if (program === "rm" || program === "mv" || program === "cp") return pathShape(words.slice(1), OPTION_SETS[program], false, false);
+  if (program === "bash" && sub === "-n") return syntaxCheckShape(words);
   if (program === "chmod") return pathShape(words.slice(1), OPTION_SETS.chmod, true, false);
   if (program !== "git" || sub === undefined) return { kind: "none" };
   if (sub === "rm") return pathShape(words.slice(2), OPTION_SETS["git rm"], false, true);
@@ -412,6 +420,61 @@ export function confinedShape(words: readonly string[]): ConfinedShape {
   if (sub === "worktree") return worktreeShape(words.slice(2));
   if (sub === "branch") return branchShape(words.slice(2));
   return { kind: "none" };
+}
+
+/**
+ * `bash -n <file>`'s admitted shape (28q, owner-approved 2026-12-06): exactly three words, the file one literal
+ * operand that is no option, confined by the session gate like any other operand. `-n` reads the file and executes
+ * nothing: neither its body nor a `$BASH_ENV` file (bash 3.2.57, tested 2026-12-06), and a run session cannot set an
+ * environment variable on a command (no `VAR=…` prefix is admitted). The worker's syntax check (Loomwright 18.9.1,
+ * run 20261206-125135, events 81104-81113). Any other `bash -n` form (`bash -n -c …`, `bash -n a b`) is refused
+ * here; every other `bash` command is `none` here (`bash <path>` of an admitted script is decided before the
+ * prefixes by `matchLoomwrightScript`, and the session gate reads every allowed command's shape). Pure.
+ */
+function syntaxCheckShape(words: readonly string[]): ConfinedShape {
+  const file = words[2];
+  if (words.length !== 3 || file === undefined || file.startsWith("-")) return { kind: "refuse", why: "operands" };
+  if (patternOperand(file, false)) return { kind: "refuse", why: "pattern" };
+  return { kind: "paths", operands: [file], recursive: false, moved: 0 };
+}
+
+/**
+ * Loomwright's job close-out, the rail's one admitted stdin redirect (28q, owner-approved 2026-12-06):
+ * `bash <path>/reconcile-jobs.sh --finalize .supervisor/jobs/in-progress/<brief>.md <done|failed> < <file>`.
+ * `completion-tail.md` pipes the `## Outcome` text into it and forbids moving the brief by hand, so without it the brief
+ * stayed in `in-progress/` (Loomwright 18.9.1, run 20261206-125135, event 81679).
+ * - `call`: the command before ` < `, which the caller must still match as an admitted script call
+ *   (`matchLoomwrightScript`, so `<path>` is exactly the admitted `reconcile-jobs.sh`);
+ * - `brief` and `stdin`: the two paths the session gate confines to the checkout (`runGateView`).
+ * The whole command must be this shape: exactly one `<`, one space either side, at the end; `call` five plain words
+ * with no metacharacter; the brief a relative `.md` file directly in `.supervisor/jobs/in-progress/`; the stdin file
+ * a relative path under `.supervisor/jobs/` of plain characters with no `.` or `..` segment. Anything else is
+ * `undefined` (the caller keeps its `bash_shell_metacharacter`). It only reads a file the session could already
+ * `Read`; no output redirect, pipe or here-document is ever admitted. Pure.
+ */
+export interface FinalizeStdinForm {
+  readonly call: string;
+  readonly brief: string;
+  readonly stdin: string;
+}
+
+const FINALIZE_BRIEF = /^\.supervisor\/jobs\/in-progress\/[A-Za-z0-9_.-]+\.md$/;
+const FINALIZE_STDIN = /^\.supervisor\/jobs(\/[A-Za-z0-9_.-]+)+$/;
+
+export function finalizeStdinForm(command: string): FinalizeStdinForm | undefined {
+  const at = command.indexOf(" < ");
+  if (at === -1 || command.indexOf("<") !== at + 1) return undefined;
+  const call = command.slice(0, at);
+  const stdin = command.slice(at + 3);
+  if (!FINALIZE_STDIN.test(stdin) || stdin.split("/").some((s) => s === "." || s === "..")) return undefined;
+  const parsed = parseBashCommand(call);
+  if (parsed.kind !== "words") return undefined;
+  const [program, script, verb, brief, outcome] = parsed.words;
+  if (parsed.words.length !== 5 || program !== "bash" || script === undefined || brief === undefined) return undefined;
+  if (script.slice(script.lastIndexOf("/") + 1) !== "reconcile-jobs.sh" || verb !== "--finalize") return undefined;
+  if (outcome !== "done" && outcome !== "failed") return undefined;
+  if (!FINALIZE_BRIEF.test(brief) || brief.split("/").some((s) => s === "." || s === "..")) return undefined;
+  return { call, brief, stdin };
 }
 
 /**

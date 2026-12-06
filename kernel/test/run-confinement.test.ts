@@ -212,7 +212,7 @@ describe("confinedShape: the closed option sets and the refused operand forms", 
   });
 
   it("any other command is `none`", () => {
-    for (const command of ["git status", "git merge-base a b", "cp a b", "/bin/rm a", "git remote -v", "ls -la"]) expect(shape(command), command).toEqual({ kind: "none" });
+    for (const command of ["git status", "git merge-base a b", "ln a b", "/bin/cp a b", "/bin/rm a", "bash -x a", "bash /x/scripts/s.sh -n", "git remote -v", "ls -la"]) expect(shape(command), command).toEqual({ kind: "none" });
   });
 
   it("isLiteralWord refuses a glob, a brace and a `~` form", () => {
@@ -469,6 +469,26 @@ describe("checkoutConfinement: the session gate's check (25c)", () => {
     mkdirSync(inClaude);
     git(inClaude, "init", "-q");
     expect(gate("rm x", inClaude, inClaude)).toEqual(DENY);
+  });
+
+  it("28q: confines `cp`'s operands, `bash -n`'s file and both paths of the close-out redirect", () => {
+    mkdirSync(join(co, ".supervisor", "jobs", "in-progress"), { recursive: true });
+    const lw = "/x/loomwright/18.9.1/scripts";
+    const finalize = (stdin: string) => `bash ${lw}/reconcile-jobs.sh --finalize .supervisor/jobs/in-progress/b.md done < ${stdin}`;
+    for (const command of ["cp a.txt b.txt", "cp a.txt .supervisor/jobs/pending-b.md", "bash -n a.txt", finalize(".supervisor/jobs/.outcome.md")]) {
+      expect(gate(command), command).toMatchObject({ kind: "ok" });
+    }
+    expect(gate(`cp a.txt ${join(tmp, "out.txt")}`)).toEqual(DENY);
+    expect(gate(`cp ${join(home, ".claude", "x")} a.txt`)).toEqual(DENY);
+    expect(gate("cp a.txt .supervisor/automate/r1.md")).toEqual(RUN_STATE);
+    expect(gate("cp a.txt .git/hooks/pre-commit")).toEqual(DENY);
+    expect(gate(`bash -n ${join(tmp, "x.sh")}`)).toEqual(DENY);
+    // A stdin file that is a symlink out of the checkout is outside once resolved.
+    writeFileSync(join(tmp, "secret"), "x");
+    symlinkSync(join(tmp, "secret"), join(co, ".supervisor", "jobs", "link.md"));
+    expect(gate(finalize(".supervisor/jobs/link.md"))).toEqual(DENY);
+    // Any other metacharacter command has no view (the policy already denied it).
+    expect(runGateView("cat < a.txt")).toBeUndefined();
   });
 
   it("refuses a recursive form whose target is the checkout root (`rm -rf .`, `chmod -R +x .`, `git rm -r .`)", () => {

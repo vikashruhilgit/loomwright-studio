@@ -191,6 +191,9 @@ export const LOOMWRIGHT_ALLOWED_SUBCOMMANDS: Readonly<Record<string, readonly st
   // (`bs_restore_cmd`, lines 875-877; `bs_word` keeps it prefix-matchable, lines 693-695), and while latched the
   // guard admits only that command. No instruction file names it, so the fixture holds no entry for it.
   "guard-backstop.sh": Object.freeze(["restore"]),
+  // 28q (owner-approved 2026-12-06): the per-seat provider resolver's three readers (Loomwright 18.9.1,
+  // `scripts/resolve-routing.sh`: it answers which provider runs a seat and never runs one). Its subcommand comes first.
+  "resolve-routing.sh": Object.freeze(["seat", "seats", "write-seats"]),
 });
 
 /**

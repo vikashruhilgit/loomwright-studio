@@ -2,7 +2,7 @@ import { basename, resolve } from "node:path";
 import { clip } from "../loop/internal.js";
 import { firmlinkForms, withoutFirmlink } from "../protected-paths.js";
 import { matchLoomwrightScript } from "./loomwright-scripts.js";
-import { confinedShape, EXACT_RUN_PREFIXES, installReadWords, monitorCommandOf, splitGitC } from "./run-confinement.js";
+import { confinedShape, EXACT_RUN_PREFIXES, finalizeStdinForm, installReadWords, monitorCommandOf, splitGitC } from "./run-confinement.js";
 import type { ConfinedShape } from "./run-confinement.js";
 import { parseBashCommand, scanShellWords } from "./shell-words.js";
 import type { ToolPolicy } from "./types.js";
@@ -52,6 +52,13 @@ export type ToolDecisionReason =
    * global-option form is refused (`checkout_confinement`).
    */
   | "declared_check"
+  /**
+   * In a Loomwright run policy (28q, owner-approved 2026-12-06): Loomwright's job close-out,
+   * `bash <admitted reconcile-jobs.sh> --finalize .supervisor/jobs/in-progress/<brief>.md <done|failed> < <file>`, with
+   * `<file>` under `.supervisor/jobs/` (`finalizeStdinForm`, `run-confinement.ts`). The rail's one stdin redirect:
+   * the whole command must be this shape, and the session gate confines both paths to the checkout.
+   */
+  | "loomwright_finalize_stdin"
   /**
    * An outward call in one of the session policy's `never` categories
    * (`boundaryDecision`): denied whatever the policy, never held, never
@@ -205,7 +212,15 @@ export function decideToolUse(policy: ToolPolicy, toolName: string, toolInput: u
     if (command === undefined) return { decision: "deny", reason: "bash_command_not_string" };
     const parsed = parseBashCommand(command);
     if (parsed.kind === "unparsed") return { decision: "deny", reason: "bash_unparsed" };
-    if (parsed.kind === "metacharacter") return { decision: "deny", reason: "bash_shell_metacharacter" };
+    if (parsed.kind === "metacharacter") {
+      // 28q: the one admitted redirect, Loomwright's `reconcile-jobs.sh --finalize … < <file>`, by exact shape and
+      // only at the exact admitted path of `reconcile-jobs.sh` (so only where a run policy lists it).
+      const finalize = runPolicy ? finalizeStdinForm(command) : undefined;
+      if (finalize !== undefined && matchLoomwrightScript(finalize.call, policy.admittedScriptPaths ?? [], policy.loomwrightDriverProfile, policy.loomwrightRunId) !== undefined) {
+        return { decision: "allow", reason: "loomwright_finalize_stdin" };
+      }
+      return { decision: "deny", reason: "bash_shell_metacharacter" };
+    }
     // A Loomwright driver by exact path (AC15), after the metacharacter check: never a `bash` prefix.
     if (matchLoomwrightScript(command, policy.admittedScriptPaths ?? [], policy.loomwrightDriverProfile, policy.loomwrightRunId) !== undefined) {
       return { decision: "allow", reason: "bash_prefix_allowed" };
@@ -319,6 +334,11 @@ export interface RunGateView {
 
 export function runGateView(command: string): RunGateView | undefined {
   const parsed = parseBashCommand(command);
+  if (parsed.kind === "metacharacter") {
+    // 28q: the finalize redirect's brief and stdin file are confined like a file operation's operands.
+    const finalize = finalizeStdinForm(command);
+    return finalize === undefined ? undefined : { checkout: undefined, shape: { kind: "paths", operands: [finalize.brief, finalize.stdin], recursive: false, moved: 0 } };
+  }
   if (parsed.kind !== "words") return undefined;
   const split = splitGitC(parsed.words);
   if (split.kind === "refuse") return undefined;

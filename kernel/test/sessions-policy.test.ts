@@ -1576,6 +1576,59 @@ describe("25c: the run policy's new shapes (decideToolUse)", () => {
     }
   });
 
+  it("28q: Loomwright 18.9.1's close-out redirect, rules-audit-line.sh, resolve-routing.sh's readers, `cp` and `bash -n`, each by exact shape", () => {
+    const lw = "/Users/o/.claude/plugins/cache/atelier/loomwright/18.9.1/scripts";
+    const p: ToolPolicy = { ...RUN, admittedScriptPaths: ["reconcile-jobs.sh", "rules-audit-line.sh", "resolve-routing.sh"].map((s) => `${lw}/${s}`) };
+    const brief = ".supervisor/jobs/in-progress/2026-12-06-add-kazoo-sh-that-prints-bzz-run2.md";
+    const FINALIZE = { decision: "allow", reason: "loomwright_finalize_stdin" };
+    // The calls run 20261206-125135 made (events 81679, 81655, 80956, 81104), now admitted.
+    expect(decideToolUse(p, "Bash", { command: `bash ${lw}/reconcile-jobs.sh --finalize ${brief} done < .supervisor/jobs/.outcome.md` })).toEqual(FINALIZE);
+    expect(decideToolUse(p, "Bash", { command: `bash ${lw}/reconcile-jobs.sh --finalize ${brief} failed < .supervisor/jobs/out/o.md` })).toEqual(FINALIZE);
+    for (const command of [
+      `bash ${lw}/rules-audit-line.sh --root .`,
+      `bash ${lw}/resolve-routing.sh seat plan_reviewer`,
+      `bash ${lw}/resolve-routing.sh seats`,
+      `bash ${lw}/resolve-routing.sh write-seats`,
+      "cp .supervisor/jobs/.brief-scratch.md .supervisor/jobs/pending/2026-12-06-add-kazoo-sh-that-prints-bzz.md",
+      "bash -n kazoo.sh",
+    ]) {
+      expect(decideToolUse(p, "Bash", { command }), command).toEqual(ALLOW);
+    }
+    // Every other redirect, and every near miss of the close-out shape, stays a metacharacter denial.
+    for (const command of [
+      `bash ${lw}/reconcile-jobs.sh --finalize ${brief} done > .supervisor/jobs/.outcome.md`,
+      `bash ${lw}/reconcile-jobs.sh --finalize ${brief} done < /etc/passwd`,
+      `bash ${lw}/reconcile-jobs.sh --finalize ${brief} done < .supervisor/jobs/../../x`,
+      `bash ${lw}/reconcile-jobs.sh --finalize ${brief} done < .supervisor/automate/r.md`,
+      `bash ${lw}/reconcile-jobs.sh --finalize ${brief} done < .supervisor/jobs/a < .supervisor/jobs/b`,
+      `bash ${lw}/reconcile-jobs.sh --finalize ${brief} done <.supervisor/jobs/o.md`,
+      `bash ${lw}/reconcile-jobs.sh --finalize ${brief} done < .supervisor/jobs/o.md; rm -rf .`,
+      `bash ${lw}/reconcile-jobs.sh --finalize ${brief} done x < .supervisor/jobs/o.md`,
+      `bash ${lw}/reconcile-jobs.sh --finalize ${brief} merged < .supervisor/jobs/o.md`,
+      `bash ${lw}/reconcile-jobs.sh --finalize .supervisor/jobs/done/x.md done < .supervisor/jobs/o.md`,
+      `bash ${lw}/reconcile-jobs.sh --finalize .supervisor/jobs/in-progress/../../../x.md done < .supervisor/jobs/o.md`,
+      `bash ${lw}/reconcile-jobs.sh --reconcile ${brief} done < .supervisor/jobs/o.md`,
+      `bash ${lw}/rules-audit-line.sh --finalize ${brief} done < .supervisor/jobs/o.md`,
+      `bash /tmp/reconcile-jobs.sh --finalize ${brief} done < .supervisor/jobs/o.md`,
+      `cat < .supervisor/jobs/o.md`,
+    ]) {
+      expect(decideToolUse(p, "Bash", { command }), command).toEqual({ decision: "deny", reason: "bash_shell_metacharacter" });
+    }
+    // A policy that does not list reconcile-jobs.sh admits no redirect at all.
+    const none: ToolPolicy = { ...RUN, admittedScriptPaths: [`${lw}/rules-audit-line.sh`] };
+    expect(decideToolUse(none, "Bash", { command: `bash ${lw}/reconcile-jobs.sh --finalize ${brief} done < .supervisor/jobs/o.md` })).toEqual({
+      decision: "deny",
+      reason: "bash_shell_metacharacter",
+    });
+    // resolve-routing.sh is allow-only; `bash -n` is exactly three words; `bash` is no prefix.
+    for (const command of [`bash ${lw}/resolve-routing.sh`, `bash ${lw}/resolve-routing.sh write-config x`, "bash kazoo.sh", "bash -x kazoo.sh", "bash -c 'echo hi'"]) {
+      expect(decideToolUse(p, "Bash", { command }), command).toEqual(NOT_LISTED);
+    }
+    for (const command of ["bash -n -c x", "bash -n a.sh b.sh", "bash -n", "bash -n '*.sh'", "bash -n ../x.sh", "cp -r a b", "cp a", "cp -t d a"]) {
+      expect(decideToolUse(p, "Bash", { command }), command).toEqual({ decision: "deny", reason: "checkout_confinement" });
+    }
+  });
+
   it("the four scripts by exact install path: gate-auto.sh decide|record|list, phase45-ci-read.sh, reconcile-jobs.sh, automate-lanes.sh scope-outside", () => {
     const lw = "/Users/o/.claude/plugins/cache/atelier/loomwright/18.1.2/scripts";
     const p: ToolPolicy = { ...RUN, admittedScriptPaths: ["gate-auto.sh", "phase45-ci-read.sh", "reconcile-jobs.sh", "automate-lanes.sh"].map((s) => `${lw}/${s}`) };
