@@ -205,6 +205,39 @@ export const MANAGER_CHARTER_RULES = [
   "The kernel refuses to assign a charter that breaks any of these and names the conflict.",
 ].join(" ");
 
+/** A crew member the owner may make a project's Manager now, with no new charter. */
+export interface ManagerCandidate {
+  readonly agent: string;
+  readonly name: string;
+  /** How many saved projects it manages already (an existing Manager is listed first). */
+  readonly manages: number;
+}
+
+/** The most candidates the page lists. */
+export const MAX_MANAGER_CANDIDATES = 10;
+
+/**
+ * The crew members the owner may assign to workspace `workspaceId`'s empty slot with one click ("Use <name>"): every
+ * registered crew member the slot write would take now, so on, unarchived, not Wright, and with no `managerScopeGaps`.
+ * Existing Managers come first (most projects first), then by id; at most `MAX_MANAGER_CANDIDATES`. The list is a
+ * convenience: the owner's `PUT …/manager` re-checks everything, and nothing here writes.
+ */
+export function managerCandidates(store: Store, workspaceId: number): ManagerCandidate[] {
+  const rows = store
+    .prepare<[string], { id: string; display_name: string | null; manages: number }>(
+      `SELECT a.id, a.display_name, (SELECT count(*) FROM loomwright_project_crew c JOIN saved_workspaces w ON w.id = c.workspace_id WHERE c.manager = a.id) AS manages
+         FROM agents a WHERE a.status = 'active' AND a.archived_at IS NULL AND a.id <> ? ORDER BY manages DESC, a.id`,
+    )
+    .all(WRIGHT_ID);
+  const out: ManagerCandidate[] = [];
+  for (const row of rows) {
+    if (projectManager(store, workspaceId)?.manager === row.id || managerScopeGaps(store, row.id).length > 0) continue;
+    out.push({ agent: row.id, name: (row.display_name ?? row.id).slice(0, 80), manages: row.manages });
+    if (out.length === MAX_MANAGER_CANDIDATES) break;
+  }
+  return out;
+}
+
 /** Where a project's Manager stands, as the Loomwright page shows it (`GET /loomwright/workspaces/:id/manager`). */
 export type ManagerStatus =
   /** The slot names a Manager. */
@@ -216,7 +249,12 @@ export type ManagerStatus =
   /** The owner approved a drafted crew member that is not assigned yet. */
   | { readonly state: "draft_approved"; readonly approval_id: number; readonly agent: string; readonly name: string | null }
   /** No Manager and nothing under way: the next owner act (automation on, or "ask Wright again") sends an offer. */
-  | { readonly state: "none"; readonly last_offer: { readonly queue_id: number; readonly offered_at: string; readonly ended: "denied" | "no_draft" } | null };
+  | {
+      readonly state: "none";
+      readonly last_offer: { readonly queue_id: number; readonly offered_at: string; readonly ended: "denied" | "no_draft" } | null;
+      /** Crew members the owner may assign now with no new charter (`managerCandidates`). */
+      readonly candidates: readonly ManagerCandidate[];
+    };
 
 /** The workspace's offers' `source_ref`s: `lw-manager-offer:<id>` for the first, `…:<id>:<n>` for each later one. */
 function offersOf(store: Store, workspaceId: number): { readonly id: number; readonly enqueued_at: string; readonly status: string }[] {
@@ -247,7 +285,7 @@ export function managerStatus(store: Store, workspaceId: number): ManagerStatus 
   const slot = projectManager(store, workspaceId);
   if (slot !== undefined) return { state: "assigned", manager: slot.manager, set_at: slot.set_at };
   const offer = offersOf(store, workspaceId)[0];
-  if (offer === undefined) return { state: "none", last_offer: null };
+  if (offer === undefined) return { state: "none", last_offer: null, candidates: managerCandidates(store, workspaceId) };
   const creates = store
     .prepare<[string], { id: number; status: string; payload_json: string }>(
       "SELECT id, status, payload_json FROM approvals WHERE action = 'kernel_agent_create' AND requesting_agent = 'wright' AND requested_at >= ? ORDER BY id DESC",
@@ -268,7 +306,11 @@ export function managerStatus(store: Store, workspaceId: number): ManagerStatus 
     const drafted = draftOf(latest.payload_json);
     if (drafted.agent !== null && getAgent(store, drafted.agent) !== undefined) return { state: "draft_approved", approval_id: latest.id, agent: drafted.agent, name: drafted.name };
   }
-  return { state: "none", last_offer: { queue_id: offer.id, offered_at: offer.enqueued_at, ended: latest !== undefined && latest.status !== "approved" ? "denied" : "no_draft" } };
+  return {
+    state: "none",
+    last_offer: { queue_id: offer.id, offered_at: offer.enqueued_at, ended: latest !== undefined && latest.status !== "approved" ? "denied" : "no_draft" },
+    candidates: managerCandidates(store, workspaceId),
+  };
 }
 
 /**
@@ -287,7 +329,7 @@ export function offerManagerSetup(store: Store, workspaceId: number, at: Date): 
   const existing = store.prepare<[], string>("SELECT DISTINCT manager FROM loomwright_project_crew ORDER BY manager").pluck().all();
   const proposal =
     existing.length > 0
-      ? `Propose ${existing.join(" or ")}, already a Manager of another project, unless the owner wants a different one`
+      ? `Propose ${existing.join(" or ")}, already a Manager of another project, unless the owner wants a different one: the owner assigns an existing Manager on the Loomwright page with one click (Use <name>), so draft a new charter only if the owner asks for one`
       : `Draft a new crew member's charter with kernel_agent_create (proposed name "${PROPOSED_MANAGER_NAME}", which the owner can change)`;
   const text = [
     `The owner turned on automation for the Loomwright project ${ws.path} (workspace ${workspaceId}), which has no Manager.`,

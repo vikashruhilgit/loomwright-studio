@@ -71,3 +71,42 @@ describe("ManagerStatus", () => {
     await waitFor(() => expect(screen.getByTestId("loomwright-manager").getAttribute("data-state")).toBe("assigned"));
   });
 });
+
+describe("Use <name> (owner, 2026-12-06: assign an existing Manager to another project)", () => {
+  it("in state none lists each candidate the kernel sends, existing Managers with their count, and assigns one through the slot write", async () => {
+    const fake = fakeBridge();
+    let state: ProjectManagerStatus = {
+      state: "none",
+      last_offer: null,
+      candidates: [
+        { agent: "lw-manager", name: "LW Manager", manages: 1 },
+        { agent: "quiet", name: "Quiet", manages: 0 },
+      ],
+    };
+    fake.route("GET /loomwright/workspaces/:id/manager", () => ok(answer(state)));
+    fake.route("PUT /loomwright/workspaces/:id/manager", (req) => {
+      expect(req.body).toEqual({ agent: "lw-manager" });
+      state = { state: "assigned", manager: "lw-manager", set_at: "t" };
+      return ok(answer(state, "lw-manager"));
+    });
+    render(<ManagerStatus api={fake.bridge} workspace={2} pollMs={10_000} />);
+    const buttons = await screen.findAllByTestId("loomwright-manager-use");
+    expect(buttons.map((b) => b.textContent)).toEqual(["Use LW Manager (manages 1)", "Use Quiet"]);
+    fireEvent.click(buttons[0] as HTMLElement);
+    await waitFor(() => expect(screen.getByTestId("loomwright-manager").getAttribute("data-state")).toBe("assigned"));
+    expect(fake.requests.filter((r) => r.req.method === "PUT").map((r) => r.req.path)).toEqual(["/loomwright/workspaces/:id/manager"]);
+    expect(screen.queryByTestId("loomwright-manager-use")).toBeNull();
+  });
+
+  it("shows the kernel's refusal in words when the slot write is refused, and keeps Ask Wright again beside the choices after a denied draft", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/manager", () =>
+      ok(answer({ state: "none", last_offer: { queue_id: 1, offered_at: "t", ended: "denied" }, candidates: [{ agent: "lw-manager", name: "LW Manager", manages: 1 }] })),
+    );
+    fake.route("PUT /loomwright/workspaces/:id/manager", () => ({ ok: false, status: 409, body: { error: "manager_scope_too_broad", message: "lw-manager's charter grants what a Manager may not: never: git_push" } }));
+    render(<ManagerStatus api={fake.bridge} workspace={2} pollMs={10_000} />);
+    expect((await screen.findByTestId("loomwright-manager-action")).textContent).toContain("Ask Wright again");
+    fireEvent.click(await screen.findByTestId("loomwright-manager-use"));
+    expect((await screen.findByTestId("loomwright-manager-problem")).textContent).toMatch(/never: git_push/);
+  });
+});

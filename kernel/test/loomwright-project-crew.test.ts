@@ -312,6 +312,43 @@ describe("Wright drafts and keeps the Manager; nothing is created for it (lq2)",
     expect(offerManagerSetup(store, ws, T0)).toBe(false);
   });
 
+  it("in state none it lists the crew members the owner may assign now (existing Managers first), and Use <name> is the plain slot write with every check (owner, 2026-12-06)", () => {
+    // Another project already managed by lwm; a narrow crew member with no project; three the kernel would refuse.
+    const other = Number(store.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES ('/w/b', 'o/b', ?, ?)").run(T0.toISOString(), T0.toISOString()).lastInsertRowid);
+    setProjectManager(store, other, "lwm", T0);
+    crew("quiet", {});
+    crew("ticketer", { githubWrite: true });
+    crew("blocker", { never: ["git_push"] });
+    crew("sleepy", { status: "off" });
+    crew("wright", {});
+    const status = managerStatus(store, ws);
+    expect(status).toEqual({
+      state: "none",
+      last_offer: null,
+      candidates: [
+        { agent: "lwm", name: "lwm", manages: 1 },
+        { agent: "quiet", name: "quiet", manages: 0 },
+      ],
+    });
+    // Use lwm: the same owner write, no new charter, no offer, no approval card.
+    expect(setProjectManager(store, ws, "lwm", T0)).toMatchObject({ ok: true, manager: { manager: "lwm" } });
+    expect(managerStatus(store, ws)).toMatchObject({ state: "assigned", manager: "lwm" });
+    expect(store.prepare("SELECT count(*) FROM approvals").pluck().get()).toBe(0);
+    expect(store.prepare(`SELECT count(*) FROM event_queue WHERE source_ref LIKE '${MANAGER_OFFER_REF}%'`).pluck().get()).toBe(0);
+    // A candidate whose charter grew since it was listed is still refused by the write, naming the conflict.
+    crew("quiet", { never: ["gh_pr_create"] });
+    expect(setProjectManager(store, other, "quiet", T0)).toMatchObject({ ok: false, error: "manager_scope_too_broad", gaps: [expect.stringMatching(/^never: gh_pr_create/)] });
+    // After a denied draft the choices are offered too.
+    const third = Number(store.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES ('/w/c', 'o/c', ?, ?)").run(T0.toISOString(), T0.toISOString()).lastInsertRowid);
+    offerManagerSetup(store, third, T0);
+    store.prepare("UPDATE event_queue SET status = 'done'").run();
+    decideApproval(store, { id: holdDraft("dup", "LW Manager 2"), decision: "deny", by: "owner" }, T0);
+    expect(managerStatus(store, third)).toMatchObject({ state: "none", last_offer: { ended: "denied" }, candidates: [{ agent: "lwm", manages: 2 }] });
+    // The offer tells Wright the owner can reuse an existing Manager with one click.
+    const offer = store.prepare<[], string>(`SELECT json_extract(payload_json, '$.text') FROM event_queue WHERE source_ref LIKE '${MANAGER_OFFER_REF}:${third}%'`).pluck().get();
+    expect(offer).toMatch(/Propose lwm, already a Manager of another project.*Use <name>/);
+  });
+
   it("the status reads draft_approved when the owner approved a drafted crew member that fills no slot yet, and assigned once it does", () => {
     offerManagerSetup(store, ws, T0);
     store.prepare("UPDATE event_queue SET status = 'done'").run();

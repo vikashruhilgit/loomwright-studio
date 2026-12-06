@@ -2247,7 +2247,12 @@ export type ProjectManagerStatus =
   | { readonly state: "drafting"; readonly offer_queue_id: number; readonly offered_at: string; readonly thread_id: number | null }
   | { readonly state: "draft_waiting"; readonly approval_id: number; readonly name: string | null; readonly agent: string | null }
   | { readonly state: "draft_approved"; readonly approval_id: number; readonly agent: string; readonly name: string | null }
-  | { readonly state: "none"; readonly last_offer: { readonly queue_id: number; readonly offered_at: string; readonly ended: "denied" | "no_draft" } | null };
+  | {
+      readonly state: "none";
+      readonly last_offer: { readonly queue_id: number; readonly offered_at: string; readonly ended: "denied" | "no_draft" } | null;
+      /** Crew members the owner may assign now with no new charter (existing Managers first). Optional: an earlier lq2 kernel sends none. */
+      readonly candidates?: readonly { readonly agent: string; readonly name: string; readonly manages: number }[];
+    };
 
 /**
  * `GET|PUT /loomwright/workspaces/:id/manager` and `POST …/manager/offer`: the project's Manager (a crew member id), or

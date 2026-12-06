@@ -1,6 +1,7 @@
 // lq2: the project's Manager status, one line above the project tabs (the smallest slice of lq5). It reads the kernel's
 // `GET /loomwright/workspaces/:id/manager` and says where the Manager stands:
 //   none           switching automation on asks Wright to draft one (and, after a denied draft, "Ask Wright again");
+//                  "Use <name>" for each crew member the kernel would accept now (existing Managers first);
 //   drafting       Wright is drafting one, with a link to the chat;
 //   draft_waiting  "Approve <name> in Approvals (#id)", linking the card;
 //   draft_approved "Make <name> the Manager" (the owner's slot write; the kernel checks the charter);
@@ -60,14 +61,23 @@ export function ManagerStatus({ api, workspace, pollMs }: ManagerStatusProps) {
     return <p className="loomwright-manager" data-testid="loomwright-manager">Manager: {replyProblem("GET /loomwright/workspaces/:id/manager", latest)}</p>;
   }
   const line = managerLine(body.status, body.manager);
+  const candidates = body.status?.state === "none" ? (body.status.candidates ?? []) : [];
+  const finish = (reply: Awaited<ReturnType<typeof offerManager>>): void => {
+    setBusy(false);
+    if (reply.kind !== "ok") setProblem(reply.kind === "refused" ? (reply.message ?? reply.error) : replyProblem("Manager", reply));
+    reload();
+  };
   const act = async (): Promise<void> => {
     setBusy(true);
     setProblem(null);
     const status = body.status;
-    const reply = line.action === "assign" && status?.state === "draft_approved" ? await assignManager(api, workspace, status.agent) : await offerManager(api, workspace);
-    setBusy(false);
-    if (reply.kind !== "ok") setProblem(reply.kind === "refused" ? (reply.message ?? reply.error) : replyProblem("Manager", reply));
-    reload();
+    finish(line.action === "assign" && status?.state === "draft_approved" ? await assignManager(api, workspace, status.agent) : await offerManager(api, workspace));
+  };
+  // "Use <name>": the owner's slot write for a crew member that needs no new charter; the kernel re-checks it.
+  const use = async (agent: string): Promise<void> => {
+    setBusy(true);
+    setProblem(null);
+    finish(await assignManager(api, workspace, agent));
   };
   return (
     <div className="loomwright-manager" data-testid="loomwright-manager" data-state={body.status?.state ?? "unknown"}>
@@ -82,6 +92,11 @@ export function ManagerStatus({ api, workspace, pollMs }: ManagerStatusProps) {
           {line.action === "assign" && body.status?.state === "draft_approved" ? `Make ${body.status.name ?? body.status.agent} the Manager` : "Ask Wright again"}
         </Button>
       ) : null}
+      {candidates.map((c) => (
+        <Button key={c.agent} size="row" variant="secondary" disabled={busy} onClick={() => void use(c.agent)} data-testid="loomwright-manager-use" data-agent={c.agent}>
+          {c.manages > 0 ? `Use ${c.name} (manages ${c.manages})` : `Use ${c.name}`}
+        </Button>
+      ))}
       {problem !== null ? (
         <span role="alert" data-testid="loomwright-manager-problem">
           {problem}
