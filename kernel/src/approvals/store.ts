@@ -787,6 +787,9 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
       const problem = ownerModeProblem(decision, rail?.tool, applier, ownerMode);
       if (problem !== undefined) throw new ApprovalError("invalid_approval", problem);
     }
+    // 28o: read first, so a question's `always` gets its own reason (the generic refusal below would refuse it too).
+    const questions = ownerQuestionsOf(parsed(row.payload_json));
+    if (questions !== undefined && decision === "always") throw new ApprovalError("always_not_supported", "a question is answered once; no standing grant answers it");
     if (decision === "always") {
       const refused = alwaysRefusal(store, row);
       if (refused !== undefined) throw new ApprovalError("always_not_supported", refused);
@@ -797,9 +800,7 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
       if (problem !== undefined) throw new ApprovalError("invalid_approval", problem);
     }
     // 28o: an owner question is answered once, with answers that match its own options; nothing else takes answers.
-    const questions = ownerQuestionsOf(parsed(row.payload_json));
     let answered: OwnerAnswers | undefined;
-    if (questions !== undefined && decision === "always") throw new ApprovalError("always_not_supported", "a question is answered once; no standing grant answers it");
     if (questions !== undefined && decision === "once") {
       if (input.answers === undefined) throw new ApprovalError("invalid_approval", "a question needs the owner's answer: approve it with answers");
       const checked = checkOwnerAnswers(questions, input.answers, input.notes);

@@ -721,11 +721,12 @@ export const PROTECTED_DATA_DIRS: readonly string[] = ["config", "app"];
  *   neither a GitHub write tool nor a kernel-applied action, and no "always"
  *   grant ever covers it, so the owner decides every merge.
  * - `AskUserQuestion`: a gate question the kernel-started `/automate` run raises
- *   (D44). Held, so it reaches the owner in Approvals with the question's header,
- *   text and option labels in the payload, and no "always" grant covers it. It is
- *   held in EVERY session whose policy allows it, not only the run (no charter
- *   grants it today). Whether the owner's chosen answer reaches the session is
- *   unverified (probe p15 did not exercise it); holding it claims nothing more.
+ *   (D44). No "always" grant covers it. In a session whose policy allows it (the
+ *   run policies; no charter grants it) the session also gets the kernel's
+ *   `canUseTool` (28o): the gate admits the call (`owner_question`), and
+ *   `canUseTool` holds it as one owner-question card and waits for the owner's
+ *   answer, which goes back to the call as the tool's `answers`
+ *   (`./owner-question.ts`). Being listed here keeps it out of every grant.
  * - `mcp__kernel__kernel_memory_propose`: an entry for the agent's own
  *   lessons, preferences or people file persists and shapes every later
  *   context (wa-f), so the owner sees each one; the kernel writes it on `once`.

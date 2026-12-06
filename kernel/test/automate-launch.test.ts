@@ -1485,7 +1485,9 @@ describe.skipIf(!notifierGuardInstalled())("the kernel starts the run (AC3, AC4,
     const waiting = (canOf(l.run) as CanUseTool)("AskUserQuestion", QUESTION_INPUT, { signal: ac.signal, toolUseID: "toolu_1", requestId: "req_1" });
     const row = await approvalRow(r.store);
     const at = new Date(START);
-    expect(() => decideApproval(r.store, { id: row.id, decision: "always", by: "owner" }, at)).toThrow(expect.objectContaining({ code: "always_not_supported" }));
+    expect(() => decideApproval(r.store, { id: row.id, decision: "always", by: "owner" }, at)).toThrow(
+      expect.objectContaining({ code: "always_not_supported", message: "a question is answered once; no standing grant answers it" }),
+    );
     expect(() => decideApproval(r.store, { id: row.id, decision: "once", by: "owner" }, at)).toThrow(expect.objectContaining({ code: "invalid_approval" }));
     expect(() => decideApproval(r.store, { id: row.id, decision: "once", by: "owner", answers: { "Process the queue?": "Maybe" } }, at)).toThrow(
       expect.objectContaining({ code: "invalid_approval", message: 'the answer for "Gate" is not one of its options' }),
