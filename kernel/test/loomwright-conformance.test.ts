@@ -987,13 +987,15 @@ describe("no row hides a de-admitted script, prefix or tool (review iteration 3)
 });
 
 describe("a tool a run asked for live and is denied on purpose is recorded with its events (25c)", () => {
-  it("SendMessage is denied by every run policy and listed in the observed-denials record (events 33474, 38037)", () => {
+  it("SendMessage is denied by every run policy and listed in the observed-denials record (events 33474, 38037; 28q: 81008)", () => {
     const send = RUN_TOOL_DENIALS_OBSERVED.find((d) => d.tool === "SendMessage");
-    expect(send).toMatchObject({ reason_class: "tool not granted", events: [33474, 38037] });
+    expect(send).toMatchObject({ reason_class: "tool not granted", events: [33474, 38037, 81008] });
     expect(send?.kinds).toEqual(RUN_SESSION_KINDS);
     expect(send?.consequence).toMatch(/^consequence if denied: ./);
     for (const kind of RUN_SESSION_KINDS) {
       expect(decideToolUse(POLICIES[kind], "SendMessage", { to: "worker", message: "x" }), kind).toEqual({ decision: "deny", reason: "tool_not_allowed" });
+      // 28q: the shape run 20261206-125135 sent (its own context-keeper's agent id) stays denied too (owner, 2026-12-06).
+      expect(decideToolUse(POLICIES[kind], "SendMessage", { to: "aadc9fc8ad8c8bdd5", message: "x" }), kind).toEqual({ decision: "deny", reason: "tool_not_allowed" });
     }
     // Every recorded tool is denied by every kind it names, in a known reason class, and has no extracted entry to sit on as a row.
     for (const d of RUN_TOOL_DENIALS_OBSERVED) {

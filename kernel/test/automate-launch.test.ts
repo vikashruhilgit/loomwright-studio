@@ -156,7 +156,9 @@ describe("AUTOMATE_RUN_POLICY (AC4)", () => {
     expect(decideToolUse(AUTOMATE_RUN_POLICY, "Bash", { command: "git status" })).toMatchObject({ decision: "allow" });
     expect(decideToolUse(AUTOMATE_RUN_POLICY, "Bash", { command: "git status | cat" })).toEqual({ decision: "deny", reason: "bash_shell_metacharacter" });
     // 25c admits a confined `rm` (the session gate checks its paths); a program no prefix covers is still denied.
-    expect(decideToolUse(AUTOMATE_RUN_POLICY, "Bash", { command: "cp -r x y" })).toEqual({ decision: "deny", reason: "bash_prefix_not_allowed" });
+    expect(decideToolUse(AUTOMATE_RUN_POLICY, "Bash", { command: "ln -s x y" })).toEqual({ decision: "deny", reason: "bash_prefix_not_allowed" });
+    // 28q admits `cp` with no option only: `-r` is outside its closed set.
+    expect(decideToolUse(AUTOMATE_RUN_POLICY, "Bash", { command: "cp -r x y" })).toEqual({ decision: "deny", reason: "checkout_confinement" });
     expect(classifyToolCall("Bash", { command: "git push origin main" }, rail)).toMatchObject({ kind: "outward", action: "git push" });
     expect(classifyToolCall("Bash", { command: "gh pr merge 7 --squash" }, rail)).toEqual({ kind: "deny", reason: "merge_blocked" });
     expect(decideToolUse(AUTOMATE_RUN_POLICY, "AskUserQuestion", {})).toMatchObject({ decision: "allow" });
@@ -1160,7 +1162,7 @@ describe.skipIf(!notifierGuardInstalled())("the kernel starts the run (AC3, AC4,
     expect(await run("Read", { file_path: "/x" })).toMatchObject({ permissionDecision: "allow" });
     // Nothing outside the run policy: a tool it does not list, and a command no prefix covers.
     expect(await run("WebFetch", { url: "https://example.test" })).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "tool_not_allowed" });
-    expect(await run("Bash", { command: "cp -r build out" })).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "bash_prefix_not_allowed" });
+    expect(await run("Bash", { command: "ln -s build out" })).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "bash_prefix_not_allowed" });
     // The Bash rail is unchanged: a piped command is still denied.
     expect(await run("Bash", { command: "git log | head" })).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "bash_shell_metacharacter" });
     // AC15: the run session admits Loomwright's driver at its exact path under the install it loads; the crew session never does.

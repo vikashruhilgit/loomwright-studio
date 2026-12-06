@@ -196,6 +196,24 @@ export const RUN_EXCLUSIONS: readonly RunExclusion[] = Object.freeze([
     reason: "no run policy lists it: no step a kernel run takes needs it (it only feeds an advisory benchmark_result). It starts no `claude` and runs no file-borne command line (18.1.2 validates a fixed corpus with jq); launch.ts's comment said it did (corrected in 25c). Not in 25c's list.",
     consequence: "consequence if denied: no benchmark_result in the Supervisor's result (advisory).",
   },
+  {
+    id: "automate-budget",
+    match: { type: "script", deny: NOT_LISTED, scripts: ["automate-budget.sh"] },
+    kinds: [...AUTOMATE, ...REVIEW],
+    reason_class: "script not admitted for this kind",
+    reason:
+      "28q (owner-decided 2026-12-06, Loomwright 18.10.0): the usage-budget start check (`check`, `fit`, `record`) reaches an external budget CLI through `adapters/usage-budget.sh` (Orca's today), a process and a history store past the kernel; the kernel owns a run's token and session limits (D24, invariant 3). The admitted driver still runs its own `budget` step (`automate-next-step.sh`), so only the session's direct call is refused.",
+    consequence: "consequence if denied: a direct check reads no `start=` line, which Loomwright treats as unknown, fail-open, one unit (automate-budget.sh header): the run is never parked by it.",
+  },
+  {
+    id: "host-ci-local",
+    match: { type: "command", deny: NOT_LISTED, text: "^bash scripts/ci-local\\.sh --wait$", files: ["agents/worker.md"] },
+    kinds: AUTOMATE,
+    reason_class: "runs project code",
+    reason:
+      "28q (owner-decided 2026-12-06): the host project's own `scripts/ci-local.sh` (worker.md:109, Loomwright 18.10.0), project code a session can edit before it runs. 25d admits project code only as a check the repo declares on its base branch (`declared_check`), exactly as declared.",
+    consequence: "consequence if denied: the worker runs the repo's declared checks instead; a repo that declares `bash scripts/ci-local.sh --wait` gets it admitted as a declared check.",
+  },
 
   // ---- Deliberate: outward posts, memory writes, harness hooks, refused subcommands ----
   {
@@ -308,23 +326,23 @@ export const RUN_EXCLUSIONS: readonly RunExclusion[] = Object.freeze([
       type: "script",
       deny: NOT_LISTED,
       scripts: [
-        "resolve-routing.sh", "setup-memory.sh", "format-twin-delta.sh", "stamp-requirement-status.sh",
-        "audit-rules.sh", "rules-audit-line.sh", "build-floor.sh", "phase-timing.sh", "proc-registry.sh", "status-line.sh", "setup-base-branch.sh",
+        "setup-memory.sh", "format-twin-delta.sh", "stamp-requirement-status.sh",
+        "audit-rules.sh", "build-floor.sh", "phase-timing.sh", "proc-registry.sh", "status-line.sh", "setup-base-branch.sh",
       ],
     },
     kinds: AUTOMATE,
     reason_class: "script not admitted for this kind",
-    reason: "readers and `.supervisor/` bookkeeping the 18.1.2 instructions call that no run policy lists (found by 25a, not in 25c's list; 25c admitted reconcile-jobs.sh and phase45-ci-read.sh).",
+    reason: "readers and `.supervisor/` bookkeeping the 18.1.2 instructions call that no run policy lists (found by 25a, not in 25c's list; 25c admitted reconcile-jobs.sh and phase45-ci-read.sh; 28q admitted rules-audit-line.sh and resolve-routing.sh's readers).",
     consequence: "consequence if denied: the step is done by the model or skipped (seen live: Phase 4.5's CI read by hand, the brief left in in-progress/, events 33816-33825).",
     filed: "25c",
   },
   {
     id: "review-missing-scripts",
-    match: { type: "script", deny: NOT_LISTED, scripts: ["read-rules.sh", "module-shape-facts.sh", "read-project-memory.sh", "resolve-routing.sh", "setup-base-branch.sh"] },
+    match: { type: "script", deny: NOT_LISTED, scripts: ["read-rules.sh", "module-shape-facts.sh", "read-project-memory.sh", "setup-base-branch.sh"] },
     kinds: REVIEW,
     reason_class: "script not admitted for this kind",
-    reason: "readers the review-pr run's code-reviewer and drain call that REVIEW_PR_RUN_POLICY does not list (AUTOMATE_RUN_POLICY admits the first three; found by 25a, not in 25c's list).",
-    consequence: "consequence if denied: the review reads no house rules, module-shape facts or project memory, and routes every seat to the default.",
+    reason: "readers the review-pr run's code-reviewer and drain call that REVIEW_PR_RUN_POLICY does not list (AUTOMATE_RUN_POLICY admits the first three; found by 25a, not in 25c's list; 28q admitted resolve-routing.sh's readers to both).",
+    consequence: "consequence if denied: the review reads no house rules, module-shape facts or project memory.",
     filed: "25c",
   },
   {
@@ -586,20 +604,7 @@ export const RUN_EXCLUSIONS: readonly RunExclusion[] = Object.freeze([
   },
 
   // ---- Gaps: programs and subcommands the run needs (25c) ----
-  {
-    id: "git-file-and-worktree-ops",
-    match: {
-      type: "command",
-      deny: NOT_LISTED,
-      text: "^cp \\.supervisor/state\\.md (\"\\.supervisor/history/sample-sample\\.md\"|\\{scratchpad\\}/supervisor-state\\.md)$",
-      files: ["agents/supervisor.md", "skills/state-management/SKILL.md"],
-    },
-    kinds: AUTOMATE,
-    reason_class: "program or subcommand not admitted",
-    reason: "`cp` of `.supervisor/state.md` (a history snapshot, a scratchpad copy): `cp` is not a run prefix (found by 25a, not in 25c's list; 25c admitted the parallel path's `git -C ../<worktree> …`, the local `git merge feature/<subtask> --no-ff`, and `mv` / `rm` / `chmod`, confined to the checkout).",
-    consequence: "consequence if denied: the Supervisor's state snapshot is written with Write instead, or skipped.",
-    filed: "25c",
-  },
+  // 28q removed `git-file-and-worktree-ops` (`cp .supervisor/state.md …`): `cp` is a confined run prefix now.
   {
     id: "glob-job-move",
     match: {
@@ -850,8 +855,8 @@ export const RUN_TOOL_DENIALS_OBSERVED: readonly RunToolDenial[] = Object.freeze
     kinds: ALL,
     reason_class: "tool not granted",
     reason:
-      "RUN_TOOLS does not grant it: it messages another agent session (an agent-team teammate), a channel past the session the kernel owns and gates. A kernel run's subagents are `Agent` calls that return to it, and `TaskOutput` (25c) collects a background worker's result.",
-    events: [33474, 38037],
+      "RUN_TOOLS does not grant it: it messages another agent session (an agent-team teammate), a channel past the session the kernel owns and gates. A kernel run's subagents are `Agent` calls that return to it, and `TaskOutput` (25c) collects a background worker's result. 28q (owner-decided 2026-12-06, kept denied): run 20261206-125135 called it to resume its own context-keeper (`to` an agent id); whether the SDK keeps such an id inside the session is unverified, and the run recovered without it.",
+    events: [33474, 38037, 81008],
     consequence: "consequence if denied: the run waits on its own subagents with `TaskOutput` instead of messaging them.",
   },
 ] satisfies readonly RunToolDenial[]);
@@ -869,7 +874,7 @@ export interface PastTheRail {
   readonly kinds: readonly RunSessionKind[];
 }
 
-/** What admitted scripts run past the rail (read from 18.1.2, cited lines re-read from 18.3.0 on 2026-12-03; the probe of 25h observes them). */
+/** What admitted scripts run past the rail (read from 18.1.2, cited lines re-read from 18.3.0 on 2026-12-03 and from 18.10.0 on 2026-12-06 (28q); the probe of 25h observes them). */
 export const PAST_THE_RAIL: readonly PastTheRail[] = Object.freeze([
   // 28j: the PR claim's own GitHub writes, read off 18.3.0's adapter (not probed on the wire; 25h's probe predates it).
   // The session admits `adapters/pr-claim.sh` allow-only, and these run inside it; in claim scope only (an owner in
@@ -877,7 +882,7 @@ export const PAST_THE_RAIL: readonly PastTheRail[] = Object.freeze([
   {
     id: "claim-take-comment",
     script: "scripts/adapters/orca/pr-claim.sh",
-    line: 536,
+    line: 545,
     anchor: 'gh_api -X POST "repos/$SLUG/issues/$PRNUM/comments"',
     runs: "a POST of the claim's marker comment (holder and lease) on the PR, with `gh api`",
     condition: "`take` with no live claim of ours (`cmd_take`, from line 521); stale markers it finds are deleted (line 534)",
@@ -886,7 +891,7 @@ export const PAST_THE_RAIL: readonly PastTheRail[] = Object.freeze([
   {
     id: "claim-take-label",
     script: "scripts/adapters/orca/pr-claim.sh",
-    line: 553,
+    line: 562,
     anchor: 'gh_api -X POST "repos/$SLUG/issues/$PRNUM/labels"',
     runs: "adds the claim label to the PR, with `gh api`",
     condition: "`take` once the claim is won",
@@ -895,7 +900,7 @@ export const PAST_THE_RAIL: readonly PastTheRail[] = Object.freeze([
   {
     id: "claim-renew-patch",
     script: "scripts/adapters/orca/pr-claim.sh",
-    line: 513,
+    line: 522,
     anchor: 'gh_api -X PATCH "repos/$SLUG/issues/comments/$W_ID"',
     runs: "a PATCH of our own marker comment with the new lease, with `gh api`",
     condition: "`renew` / `renew-if-due` of a claim we hold (`cmd_renew`, from line 562)",
@@ -904,7 +909,7 @@ export const PAST_THE_RAIL: readonly PastTheRail[] = Object.freeze([
   {
     id: "claim-release-delete",
     script: "scripts/adapters/orca/pr-claim.sh",
-    line: 475,
+    line: 484,
     anchor: 'gh_api -X DELETE "repos/$SLUG/issues/comments/$1"',
     runs: "a DELETE of a marker comment, with `gh api` (`delete_comment`)",
     condition: "`release` of our claim (`cmd_release`, from line 617), `assert` clearing a stale one (line 597), and `take` (lines 534, 543, 548)",
@@ -913,7 +918,7 @@ export const PAST_THE_RAIL: readonly PastTheRail[] = Object.freeze([
   {
     id: "rh-gh-pr-comment",
     script: "scripts/review-heal-next-step.sh",
-    line: 318,
+    line: 390,
     anchor: 'pr comment "$PR" --body',
     runs: "`gh pr comment` on the PR (`rh_comment`, lines 317-319)",
     condition: "an escalation or findings comment, called at lines 923, 932 and 1124",
@@ -922,7 +927,7 @@ export const PAST_THE_RAIL: readonly PastTheRail[] = Object.freeze([
   {
     id: "rh-send-webhook",
     script: "scripts/review-heal-next-step.sh",
-    line: 346,
+    line: 418,
     anchor: 'bash "$HERE/send-webhook.sh" --event-type gate',
     runs: "`send-webhook.sh` (an outward POST when a webhook is configured)",
     condition: "a review_heal_ready / review_heal_escalated gate",
@@ -931,7 +936,7 @@ export const PAST_THE_RAIL: readonly PastTheRail[] = Object.freeze([
   {
     id: "rh-postmortem-dispatch",
     script: "scripts/review-heal-next-step.sh",
-    line: 351,
+    line: 423,
     anchor: 'bash "$HERE/dispatch-pr-postmortem.sh"',
     runs: "a detached `dispatch-pr-postmortem.sh`, which starts headless `claude` (unless `RH_POSTMORTEM_CMD` is set)",
     condition: "`rh_postmortem_call`, reached once per drain end",
@@ -940,7 +945,7 @@ export const PAST_THE_RAIL: readonly PastTheRail[] = Object.freeze([
   {
     id: "rh-postmortem-once",
     script: "scripts/review-heal-next-step.sh",
-    line: 1225,
+    line: 1313,
     anchor: "rh_once postmortem rh_postmortem_call",
     runs: "the postmortem dispatch above",
     condition: "a terminal drain with auto postmortem on",
@@ -949,7 +954,7 @@ export const PAST_THE_RAIL: readonly PastTheRail[] = Object.freeze([
   {
     id: "ans-merge-watch",
     script: "scripts/automate-next-step.sh",
-    line: 836,
+    line: 863,
     anchor: 'nohup bash "$HERE/automate-merge-watch.sh"',
     runs: "a detached `automate-merge-watch.sh` watcher (pushes a trail PR and posts a webhook at close-out)",
     condition: "an item parked `awaiting_merge` while `NEXT_STEP_WATCH_CMD` is unset (the kernel does not set it; seam at line 832)",

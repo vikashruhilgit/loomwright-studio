@@ -236,6 +236,10 @@ const RUN_BASH_PREFIXES: readonly string[] = Object.freeze([
   "ls", "cat", "pwd", "date", "mkdir", "test", "wc", "head", "tail", "grep", "sleep", "jq", "od",
   // 25c: file operations, each confined to the checkout and its worktrees with a closed option set.
   "rm", "mv", "chmod",
+  // 28q (owner-approved 2026-12-06, Loomwright 18.9.1): `cp` with no option, every operand confined as `mv`'s; and the
+  // worker's syntax check `bash -n <file>`, exactly three words (`syntaxCheckShape`, `sessions/run-confinement.ts`).
+  // `bash` alone is never a prefix: `bash -c`, `bash -x` and `bash <file>` match nothing here.
+  "cp", "bash -n",
 ]);
 
 /**
@@ -342,6 +346,11 @@ const INLINE_PHASE_SCRIPTS: readonly string[] = Object.freeze([
   "twin-graph.sh", "build-repo-map.sh", "build-context-digest.sh", "build-insights.sh",
   // 28j: Loomwright 18.3.0's Execute Manager links each worker worktree to the run root (allow-only).
   "run-root.sh",
+  // 28q (owner-approved 2026-12-06, Loomwright 18.9.1): Phase 4.5's rules-store audit line, which never writes and whose
+  // engine (audit-rules.sh) lints each rule's check as text without running it; and the per-seat provider resolver,
+  // allow-only `seat|seats|write-seats` (`LOOMWRIGHT_ALLOWED_SUBCOMMANDS`), which reads routing config and never runs
+  // a provider (a routed seat's provider call, `lens-run.sh`, stays unlisted).
+  "rules-audit-line.sh", "resolve-routing.sh",
 ]);
 
 /** A `/automate --inline-phases` run's scripts: the engine's and its inline phases' (23k). */
@@ -385,6 +394,8 @@ const REVIEW_PR_RUN_SCRIPTS: readonly string[] = Object.freeze([
   "release-refold.sh",
   // 28j: the default `/review-pr` loop's PR claim calls and the structural guard's restore, each allow-only.
   "adapters/pr-claim.sh", "guard-backstop.sh",
+  // 28q: the per-seat provider resolver, allow-only `seat|seats|write-seats`, as for the inline phases.
+  "resolve-routing.sh",
 ]);
 
 /**
