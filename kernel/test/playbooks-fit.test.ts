@@ -468,8 +468,9 @@ describe("AC4 + AC7: a gap is named, closed through kernel_agent_update, and gat
     const lookups = CATALOGUE.tools.filter((t) => t.job === "look_up_studio").map((t) => `${K}${t.name}`);
     expect(lookups).toHaveLength(6);
     // Nor 28d's kernel_run_defer: one more tool listed twice took the display past this case's 50-character margin.
-    // Nor the Wright-only tools (lc-4): no charter can list them.
-    const rest = CATALOGUE.tools.filter((t) => !WRIGHT_ONLY_TOOLS.has(t.name)).map((t) => `${K}${t.name}`).filter((t) => !merge.includes(t) && !lookups.includes(t) && t !== `${K}kernel_run_defer`);
+    // Nor the Wright-only tools (lc-4): no charter can list them. Nor lq3's three Manager tools (answer_run_questions): a fourth job line takes it past the cut likewise.
+    const answers = CATALOGUE.tools.filter((t) => t.job === "answer_run_questions").map((t) => `${K}${t.name}`);
+    const rest = CATALOGUE.tools.filter((t) => !WRIGHT_ONLY_TOOLS.has(t.name)).map((t) => `${K}${t.name}`).filter((t) => !merge.includes(t) && !lookups.includes(t) && t !== `${K}kernel_run_defer` && !answers.includes(t));
     expect(rest.length).toBeGreaterThanOrEqual(30);
     addMember(rest, "mason", [short]);
     const { fit } = await draft("Merge when ready", ["ask_for_merge"]);

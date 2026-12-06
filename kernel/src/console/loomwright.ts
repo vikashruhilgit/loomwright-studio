@@ -52,6 +52,7 @@ import type { DueWorkContext, EventSessions, LoomwrightInstallSettings } from ".
 import { resolveLoomwrightInstall } from "../loomwright/active-install.js";
 import { PAGE_RUN_COMMAND, cockpitModesOf, endSignalEpisode, getCockpitRun, reconcileCockpitRuns, setCockpitMode, settleCockpitApprovals, startCockpitAction, stopCockpitRun } from "../loomwright/actions.js";
 import { managerStatus, offerManagerSetup, projectManager, setProjectManager } from "../loomwright/project-crew.js";
+import { managerAnswers, readGateCatalog, setQuestionSettings, settingsView } from "../automate/question-routing.js";
 import type { CockpitActionDeps, CockpitTarget, GuardedRunner } from "../loomwright/actions.js";
 import { cockpitCatalogueOf, workspaceRunningOf } from "../loomwright/catalogue.js";
 import { resolveCockpitContract } from "../loomwright/cockpit-contract.js";
@@ -89,6 +90,9 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "GET", path: "/loomwright/workspaces/:id/manager" },
   { method: "PUT", path: "/loomwright/workspaces/:id/manager" },
   { method: "POST", path: "/loomwright/workspaces/:id/manager/offer" },
+  { method: "GET", path: "/loomwright/workspaces/:id/manager/questions" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/manager/questions" },
+  { method: "GET", path: "/loomwright/workspaces/:id/manager/answers" },
 ]);
 
 // ---- The engine registry (Design decision 2) --------------------------------------------------------------------
@@ -571,6 +575,38 @@ const setManagerRoute = withEngine((_engine, req) => {
   return { status: 200, body: managerBody(req.store, ws.id) };
 });
 
+/**
+ * lq3 (D57): the project's question routing, `{workspace_id, allowed_kinds: [{kind, state}], answer_cap, set_at,
+ * answers_nothing, selectable, catalog}`. Each saved kind reads its state against the active Loomwright catalog now
+ * (a code removed or reclassified since is shown, and never answered).
+ */
+const questionSettingsRoute = withEngine((_engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  return { status: 200, body: settingsView(req.store, ws.id, readGateCatalog()) };
+});
+
+/**
+ * lq3 (D57): the owner's write of the project's question routing, `{allowed_kinds, answer_cap}` (`answer_cap: null`
+ * answers nothing). The only writer; the API server refuses it to a kernel-started session (`isManagerSlotWrite`).
+ * Refused, writing nothing: `invalid_input`, `human_only_code`, `policy_exempt_code`, `unknown_kind`, `catalog_unreadable`.
+ */
+const setQuestionSettingsRoute = withEngine((_engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const catalog = readGateCatalog();
+  const set = setQuestionSettings(req.store, ws.id, req.body, catalog, req.now());
+  if (!set.ok) return refusal(set.error, set.message);
+  return { status: 200, body: settingsView(req.store, ws.id, catalog) };
+});
+
+/** lq3 (D57): every answer the project's Manager gave, newest first (question, answer, citations, run, time). */
+const managerAnswersRoute = withEngine((_engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  return { status: 200, body: { workspace_id: ws.id, answers: managerAnswers(req.store, ws.id) } };
+});
+
 const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.freeze({
   "GET /loomwright/overview": overviewRoute,
   "GET /loomwright/workspaces/:id": workspaceRoute,
@@ -588,6 +624,9 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "GET /loomwright/workspaces/:id/manager": managerRoute,
   "PUT /loomwright/workspaces/:id/manager": setManagerRoute,
   "POST /loomwright/workspaces/:id/manager/offer": offerManagerRoute,
+  "GET /loomwright/workspaces/:id/manager/questions": questionSettingsRoute,
+  "PUT /loomwright/workspaces/:id/manager/questions": setQuestionSettingsRoute,
+  "GET /loomwright/workspaces/:id/manager/answers": managerAnswersRoute,
 });
 
 const routes: readonly ContributedRoute[] = Object.freeze(

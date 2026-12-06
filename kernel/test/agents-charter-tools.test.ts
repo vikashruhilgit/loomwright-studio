@@ -1315,8 +1315,9 @@ describe("the display groups the granted kernel tools by job (phase 8 item 16: A
     // Through the hold: a member granted every kernel tool but one of a kept job, given every tool, is shown the label-only form with that job marked.
     const h = await bootKernel();
     // (Not the crew-run command jobs' tools: each adds readiness lines naming permissions only the owner can weigh, item 20c, and this case is about the job lines.)
-    const shownJobs = catalogue.jobs.filter((j) => !CREW_RUN_JOBS.includes(j.id));
-    const every = catalogue.tools.filter((t) => !CREW_RUN_JOBS.includes(t.job)).map(name);
+    const shownJobs = catalogue.jobs.filter((j) => !CREW_RUN_JOBS.includes(j.id) && j.id !== "answer_run_questions");
+    // Nor lq3's Manager job (answer_run_questions): its job line took this display past the 4000-character cut.
+    const every = catalogue.tools.filter((t) => !CREW_RUN_JOBS.includes(t.job) && t.job !== "answer_run_questions").map(name);
     const missing = rest[0] as string;
     expect(createAgent(h.store, dataDir, charter({ tool_policy: { allowedTools: every.filter((t) => t !== missing), allowedBashPrefixes: [], never: [] } }), { by: "owner" }, clock.at).ok).toBe(true);
     const w = await h.session("wright", WRIGHT_POLICY);

@@ -102,6 +102,8 @@ export const TOOL_JOB_DEFINITIONS = Object.freeze({
   triage_pr_comments: Object.freeze({ label: "Triage PR comments", needs: needs({ workspace: true, loomwrightCommands: ["/loomwright:review-pr"] }) }),
   // D45: the kernel starts `/loomwright:automate --merge-parked` (the merge) under its own frozen policy, likewise.
   ask_for_merge: Object.freeze({ label: "Ask for a merge", needs: needs({ workspace: true, loomwrightCommands: ["/loomwright:automate --merge-parked"] }) }),
+  // lq3 (D57): a project Manager answers the run questions the owner allowed, from text it quotes; no shell, no grant.
+  answer_run_questions: Object.freeze({ label: "Answer run questions", needs: needs() }),
   read_pr: Object.freeze({ label: "Read a PR", needs: needs() }),
   comment_on_issues: Object.freeze({ label: "Comment on issues", needs: needs() }),
   manage_playbooks: Object.freeze({ label: "Manage playbooks", needs: needs() }),

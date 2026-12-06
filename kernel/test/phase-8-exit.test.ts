@@ -517,10 +517,11 @@ describe.skipIf(!notifierGuardInstalled())("phase 8 exit: tickets become PRs, co
       AUTOMATE_PARTS.map((part) => {
         if (part.name === "runner") return { ...part, tools: createAutomateRunnerTools({ client: () => github }) };
         if (part.name === "tracker") return { ...part, dueWork: [createTrackerDueWork({ client: () => github })] };
-        return { ...part, tools: createRoutingTools({ client: () => github }) };
+        if (part.name === "routing") return { ...part, tools: createRoutingTools({ client: () => github }) };
+        return part;
       }),
     );
-    expect(AUTOMATE_PARTS.map((p) => p.name)).toEqual(["runner", "tracker", "routing"]);
+    expect(AUTOMATE_PARTS.map((p) => p.name)).toEqual(["runner", "tracker", "routing", "questions"]);
     const triggers: FeatureContribution = Object.freeze({
       ...triggersContribution,
       dueWork: Object.freeze<DueWorkFn[]>([

@@ -67,9 +67,12 @@ export function projectManager(store: Store, workspaceId: number): ProjectManage
     .get(workspaceId);
 }
 
-/** Whether `method path` writes a project's Manager slot or asks for its offer: refused to a marked session by the API server. */
+/**
+ * Whether `method path` writes a project's Manager slot, asks for its offer, or (lq3, D57) writes its question routing:
+ * refused to a marked session by the API server, so the Manager can never widen what it may answer.
+ */
 export function isManagerSlotWrite(method: string | undefined, path: string): boolean {
-  return method !== undefined && method !== "GET" && method !== "HEAD" && /^\/loomwright\/workspaces\/[^/]+\/manager(\/offer)?$/.test(path);
+  return method !== undefined && method !== "GET" && method !== "HEAD" && /^\/loomwright\/workspaces\/[^/]+\/manager(\/offer|\/questions)?$/.test(path);
 }
 
 /**
@@ -203,6 +206,7 @@ export const MANAGER_CHARTER_RULES = [
   `A page run inherits the Manager's never list, so leave ${PAGE_RUN_NEEDS.join(", ")} off it: each push and pull request write is still held for the owner's approval.`,
   "Never grant Skill, a merge tool (kernel_automate_merge_check, kernel_merge_approval_request), a charter-editing tool (kernel_agent_create, kernel_agent_update) or a bash or Loomwright shell prefix.",
   "The kernel refuses to assign a charter that breaks any of these and names the conflict.",
+  "To answer the run questions the owner allows (D57), the charter grants kernel_run_question_answer, kernel_run_question_escalate and kernel_run_next_suggest; the kernel wakes the Manager on run events and checks every answer against the owner's settings.",
 ].join(" ");
 
 /** A crew member the owner may make a project's Manager now, with no new charter. */

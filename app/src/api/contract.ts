@@ -66,7 +66,8 @@ export type RouteOrigin =
   | "lc-9"
   | "hk-1"
   | "lq1"
-  | "lq2";
+  | "lq2"
+  | "lq3";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -237,6 +238,9 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/workspaces/:id/manager", origin: "lq2" },
   { method: "PUT", path: "/loomwright/workspaces/:id/manager", origin: "lq2" },
   { method: "POST", path: "/loomwright/workspaces/:id/manager/offer", origin: "lq2" },
+  { method: "GET", path: "/loomwright/workspaces/:id/manager/questions", origin: "lq3" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/manager/questions", origin: "lq3" },
+  { method: "GET", path: "/loomwright/workspaces/:id/manager/answers", origin: "lq3" },
 ]);
 
 // ---- Shared shapes -------------------------------------------------------------
@@ -2067,6 +2071,56 @@ export interface ContractRouteMap {
   "GET /loomwright/workspaces/:id/manager": Route<NoQuery, undefined, ProjectManagerResponse>;
   "PUT /loomwright/workspaces/:id/manager": Route<NoQuery, ProjectManagerBody, ProjectManagerResponse>;
   "POST /loomwright/workspaces/:id/manager/offer": Route<NoQuery, Record<string, never>, ProjectManagerResponse>;
+  "GET /loomwright/workspaces/:id/manager/questions": Route<NoQuery, undefined, ProjectQuestionSettingsResponse>;
+  "PUT /loomwright/workspaces/:id/manager/questions": Route<NoQuery, ProjectQuestionSettingsBody, ProjectQuestionSettingsResponse>;
+  "GET /loomwright/workspaces/:id/manager/answers": Route<NoQuery, undefined, ManagerAnswersResponse>;
+}
+
+/**
+ * lq3 (D57): a project's question routing. `allowed_kinds` are Loomwright gate-catalog codes the active install marks
+ * policy-answerable, or `run_stop_question`; `answer_cap: null` answers nothing. Owner-only: the API server refuses
+ * the PUT to a kernel-started session (`403 session_refused`).
+ */
+export interface ProjectQuestionSettingsBody {
+  readonly allowed_kinds: readonly string[];
+  readonly answer_cap: number | null;
+}
+
+/** How a saved kind reads against the active catalog now. */
+export type QuestionKindState = "selectable" | "human_only" | "policy_exempt" | "unknown" | "catalog_unreadable";
+
+export interface ProjectQuestionSettingsResponse {
+  readonly workspace_id: number;
+  readonly allowed_kinds: readonly { readonly kind: string; readonly state: QuestionKindState }[];
+  readonly answer_cap: number | null;
+  readonly set_at: string | null;
+  /** True while the list is empty or the cap unset: every question stays the owner's. */
+  readonly answers_nothing: boolean;
+  /** What the owner may choose now: `run_stop_question` and every policy-answerable catalog code. */
+  readonly selectable: readonly string[];
+  readonly catalog:
+    | { readonly version: string; readonly codes: readonly { readonly code: string; readonly policy: string; readonly labels: readonly string[] }[] }
+    | { readonly error: string };
+}
+
+/** One answer the project's Manager gave (a `run_question_answered` event), newest first. */
+export interface ManagerAnswer {
+  readonly id: number;
+  readonly at: string;
+  readonly by: string;
+  readonly kind: string;
+  readonly workspace_id: number;
+  readonly run_id: string;
+  readonly session: number;
+  readonly approval_id?: number;
+  readonly question: string;
+  readonly answer: string;
+  readonly citations: readonly { readonly file: string; readonly quote: string }[];
+}
+
+export interface ManagerAnswersResponse {
+  readonly workspace_id: number;
+  readonly answers: readonly ManagerAnswer[];
 }
 
 export type RouteKey = keyof ContractRouteMap;

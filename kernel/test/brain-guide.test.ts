@@ -580,7 +580,7 @@ const OVERSIZED_COCKPIT: GuideLoomwright = {
 };
 
 describe("lc-4 AC1: Wright's guide has one bounded ### Loomwright subsection; the crew guide never does", () => {
-  // Pin: flipping MAX_WRIGHT_GUIDE_CHARS 26_000 → 2_000 in guide.ts fails the bound below.
+  // Pin: flipping MAX_WRIGHT_GUIDE_CHARS 26_500 → 2_000 in guide.ts fails the bound below.
   it("with the largest fixture contract, every catalogue tool and the maximal skills, the whole Wright guide stays within MAX_WRIGHT_GUIDE_CHARS", () => {
     const { cockpit } = fullCockpit();
     const w = rendered(wrightGuide({ catalogue: SHIPPED, allowedTools: ALL_ALLOWED, skills: MAXIMAL_SKILLS, loomwright: cockpit }));

@@ -21,7 +21,9 @@
 import { consoleContributionOf } from "../console/index.js";
 import type { ConsolePart } from "../console/types.js";
 import type { FeatureContribution } from "../features/contribution.js";
+import { QUESTION_TOOLS } from "./question-routing.js";
 import { routingPart } from "./routing.js";
+import { wakeManagersDueWork } from "./run-events.js";
 import { runnerPart } from "./runner.js";
 import { trackerPart } from "./tracker.js";
 
@@ -55,8 +57,22 @@ export { trackerPart };
  */
 export { routingPart };
 
+/**
+ * The questions part (lq3, D57): the project Manager's three tools (`kernel_run_question_answer`,
+ * `kernel_run_question_escalate`, `kernel_run_next_suggest`, `./question-routing.ts`) and the due work that wakes a
+ * Manager once per run event (`./run-events.ts`). The owner's settings and answers routes are the cockpit's
+ * (`../console/loomwright.ts`).
+ */
+export const questionsPart: AutomatePart = Object.freeze({
+  name: "questions",
+  tools: QUESTION_TOOLS,
+  routes: Object.freeze([]),
+  handlers: Object.freeze({}),
+  dueWork: Object.freeze([wakeManagersDueWork]),
+});
+
 /** Every part, in merge order: tools, routes, subcommands and due work keep this order. */
-export const AUTOMATE_PARTS: readonly AutomatePart[] = Object.freeze([runnerPart, trackerPart, routingPart]);
+export const AUTOMATE_PARTS: readonly AutomatePart[] = Object.freeze([runnerPart, trackerPart, routingPart, questionsPart]);
 
 /**
  * The contribution `parts` make: `name` always, and only the non-empty keys
