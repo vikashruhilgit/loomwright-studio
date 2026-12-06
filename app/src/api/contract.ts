@@ -2118,9 +2118,22 @@ export interface ManagerAnswer {
   readonly citations: readonly { readonly file: string; readonly quote: string }[];
 }
 
+/** lq5: the Manager's newest "run next" suggestion for one queued run (a `run_next_suggested` event). The order is the owner's. */
+export interface ManagerSuggestion {
+  readonly id: number;
+  readonly at: string;
+  readonly by: string;
+  readonly workspace_id: number;
+  readonly queue_id: number;
+  /** The Manager's words: untrusted, shown as text. */
+  readonly reason: string;
+}
+
 export interface ManagerAnswersResponse {
   readonly workspace_id: number;
   readonly answers: readonly ManagerAnswer[];
+  /** lq5: newest per queued run, newest first. Absent from an lq3 kernel. */
+  readonly suggestions?: readonly ManagerSuggestion[];
 }
 
 export type RouteKey = keyof ContractRouteMap;

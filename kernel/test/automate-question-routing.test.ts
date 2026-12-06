@@ -14,6 +14,7 @@ import {
   answerRunQuestion,
   labelsMatch,
   managerAnswers,
+  managerSuggestions,
   parseCatalog,
   questionSettings,
   setQuestionSettings,
@@ -239,6 +240,10 @@ describe("escalate and run next", () => {
     expect(store.prepare("SELECT COUNT(*) FROM automate_run_order").pluck().get()).toBe(order);
     expect(store.prepare("SELECT COUNT(*) FROM events WHERE kind = ?").pluck().get(RUN_NEXT_EVENT)).toBe(1);
     expect(suggestRunNext(store, session("other", "running"), { queue_id: q, reason: "x" }, T1)).toMatchObject({ ok: false, error: "not_the_manager" });
+    // lq5: the page lists the newest suggestion per queued run, newest first.
+    expect(suggestRunNext(store, managerSession(), { queue_id: q, reason: "smallest first" }, T1)).toMatchObject({ ok: true });
+    expect(managerSuggestions(store, ws)).toMatchObject([{ by: MANAGER, queue_id: q, reason: "smallest first" }]);
+    expect(managerSuggestions(store, ws + 1)).toEqual([]);
   });
 });
 

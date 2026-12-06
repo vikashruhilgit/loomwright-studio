@@ -4,6 +4,9 @@
 // nothing here resumes, archives or merges a run. Every value is untrusted text from a run file, shown as text; a PR
 // opens only through the app's link allowlist (a plain GitHub pull URL).
 //
+// lq5: an open plan doc of this checkout links to the Queue tab's Start picker with that plan picked (Start, Resume
+// and Reply live there), and an opened run lists the project Manager's answers to its questions (lq3), read only.
+//
 // lc-7: a checkout in Loomwright's branch mode keeps its runs on its meta branch; the kernel reads them there too, and
 // each such row says so (a `running` one is never live here). A Backlogs section comes first: every plan doc joined to
 // the backlog report's item states (the board stays the authority), open plans only until the owner shows all.
@@ -14,10 +17,12 @@ import type { LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightMetaState,
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
-import { readAutomateRuns, readRunDetail, replyProblem, usePolledRead } from "./cockpit-api";
+import { readAutomateRuns, readManagerAnswers, readRunDetail, replyProblem, usePolledRead } from "./cockpit-api";
 import { boardStates, matchesSearch, planView, searchTerms, stateWords, timeText } from "./model";
 import type { PlanView } from "./model";
 import { Note } from "./parts";
+import { AnswerItem } from "./ProjectSettings";
+import { workspaceLink } from "./route";
 import type { TabProps } from "./ProjectTabs";
 
 /** Runs per page. */
@@ -85,6 +90,23 @@ function statusBadge(run: Run): { readonly tone: BadgeTone; readonly words: stri
   return { tone: STATUS_TONE[run.status] ?? "neutral", words: STATUS_WORDS[run.status] ?? safe(run.status) };
 }
 
+/** lq5: the project Manager's answers to this run's questions (lq3), newest first; nothing when it gave none. */
+function RunAnswers({ api, workspace, runId, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly pollMs: number }) {
+  const { read } = usePolledRead(`answers:${workspace}:${runId}`, () => readManagerAnswers(api, workspace), () => false, pollMs);
+  const answers = (read.lastOk?.answers ?? []).filter((a) => a.run_id === runId);
+  if (answers.length === 0) return null;
+  return (
+    <>
+      <h4 className="loomwright-label">{`The Manager's answers (${answers.length})`}</h4>
+      <ul className="loomwright-items" aria-label={`The Manager's answers in ${safe(runId)}`} data-testid="loomwright-run-answers">
+        {answers.map((a) => (
+          <AnswerItem key={a.id} answer={a} showRun={false} />
+        ))}
+      </ul>
+    </>
+  );
+}
+
 /**
  * lc-9: everything a run's file says, read when the owner opens the run: its config, its `## Current` block and its
  * whole Progress timeline (the items are the row's own, above). Read again while this checkout's run is running.
@@ -129,6 +151,7 @@ function RunDetails({ api, workspace, run, pollMs }: { readonly api: TabProps["a
           </div>
         )}
       </dl>
+      <RunAnswers api={api} workspace={workspace} runId={run.run_id} pollMs={pollMs} />
       <h4 className="loomwright-label">{`Timeline (${detail.progress.length + detail.progress_cut} ${detail.progress.length + detail.progress_cut === 1 ? "step" : "steps"})`}</h4>
       {detail.progress_cut === 0 ? null : <Note testId="loomwright-run-progress-cut">{`The ${detail.progress_cut} oldest steps are not shown; the newest ${detail.progress.length} are.`}</Note>}
       {detail.progress.length === 0 ? (
@@ -217,6 +240,14 @@ function PlanRow({ workspace, plan, view, open, toggle }: { readonly workspace: 
       </button>
       <p className="loomwright-quiet" data-testid="loomwright-plan-facts">
         {`${folder === "" ? "" : `${safe(folder)}${PLAN_SUMMARY_SEP}`}${planSummary(plan, view)}${plan.origin === "meta" ? `${PLAN_SUMMARY_SEP}read from the meta branch` : ""}`}
+        {plan.kind === "plan" && plan.origin === "checkout" && view.pending > 0 ? (
+          <>
+            {PLAN_SUMMARY_SEP}
+            <a className="loomwright-link" href={`${workspaceLink(workspace, "queue")}?plan=${encodeURIComponent(plan.path)}`} data-testid="loomwright-plan-start">
+              Start a run…
+            </a>
+          </>
+        ) : null}
       </p>
       {open ? (
         <ul className="loomwright-items" id={listId} aria-label={`Items of ${safe(name)}`}>

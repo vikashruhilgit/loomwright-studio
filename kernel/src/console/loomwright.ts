@@ -52,7 +52,7 @@ import type { DueWorkContext, EventSessions, LoomwrightInstallSettings } from ".
 import { resolveLoomwrightInstall } from "../loomwright/active-install.js";
 import { PAGE_RUN_COMMAND, cockpitModesOf, endSignalEpisode, getCockpitRun, reconcileCockpitRuns, setCockpitMode, settleCockpitApprovals, startCockpitAction, stopCockpitRun } from "../loomwright/actions.js";
 import { managerStatus, offerManagerSetup, projectManager, setProjectManager } from "../loomwright/project-crew.js";
-import { managerAnswers, readGateCatalog, setQuestionSettings, settingsView } from "../automate/question-routing.js";
+import { managerAnswers, managerSuggestions, readGateCatalog, setQuestionSettings, settingsView } from "../automate/question-routing.js";
 import type { CockpitActionDeps, CockpitTarget, GuardedRunner } from "../loomwright/actions.js";
 import { cockpitCatalogueOf, workspaceRunningOf } from "../loomwright/catalogue.js";
 import { resolveCockpitContract } from "../loomwright/cockpit-contract.js";
@@ -600,11 +600,11 @@ const setQuestionSettingsRoute = withEngine((_engine, req) => {
   return { status: 200, body: settingsView(req.store, ws.id, catalog) };
 });
 
-/** lq3 (D57): every answer the project's Manager gave, newest first (question, answer, citations, run, time). */
+/** lq3 (D57): every answer the project's Manager gave, newest first (question, answer, citations, run, time); lq5: and its "run next" suggestions, newest per queued run. */
 const managerAnswersRoute = withEngine((_engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
-  return { status: 200, body: { workspace_id: ws.id, answers: managerAnswers(req.store, ws.id) } };
+  return { status: 200, body: { workspace_id: ws.id, answers: managerAnswers(req.store, ws.id), suggestions: managerSuggestions(req.store, ws.id) } };
 });
 
 const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.freeze({

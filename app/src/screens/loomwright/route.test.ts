@@ -16,7 +16,7 @@ describe("parseLoomwrightHash", () => {
   });
 
   it("reads each of the six tabs and the Actions area", () => {
-    expect(LOOMWRIGHT_TABS).toEqual(["backlog", "runs", "automate-runs", "cleanup", "setup", "insights", "actions"]);
+    expect(LOOMWRIGHT_TABS).toEqual(["backlog", "runs", "automate-runs", "queue", "run-settings", "cleanup", "setup", "insights", "actions"]);
     for (const tab of LOOMWRIGHT_TABS) expect(parseLoomwrightHash(`#/loomwright/12/${tab}`), tab).toMatchObject({ kind: "workspace", workspace: 12, tab });
   });
 

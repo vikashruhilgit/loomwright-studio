@@ -347,3 +347,39 @@ describe("AutomateRunsTab, lc-9", () => {
     expect(row.getAttribute("data-pending")).toBe("1");
   });
 });
+
+// ---- lq5: Start from a plan, and the Manager's answers on a run -----------------------------------------------------
+
+describe("AutomateRunsTab, lq5", () => {
+  const CHECKOUT_PLAN: LoomwrightBacklogPlan = {
+    kind: "plan",
+    path: ".supervisor/requirements/lw-queue/_BACKLOG-lq.md",
+    origin: "checkout",
+    title: "Queue work",
+    status: null,
+    index: false,
+    items: [{ path: "lw-queue/a", checked: false }],
+    runs: [],
+  };
+
+  it("an open plan of this checkout links to the Queue tab's Start with that plan picked; a meta copy does not", async () => {
+    mount(() => page([DONE], { plans: [CHECKOUT_PLAN, { ...CHECKOUT_PLAN, path: ".supervisor/requirements/m/_BACKLOG-m.md", origin: "meta" }] }), {}, workspace(5, { bodies: {} }));
+    const plans = await screen.findAllByTestId("loomwright-plan");
+    const links = plans.map((p) => within(p).queryByTestId("loomwright-plan-start")?.getAttribute("href") ?? null);
+    expect(links).toEqual(["#/loomwright/5/queue?plan=.supervisor%2Frequirements%2Flw-queue%2F_BACKLOG-lq.md", null]);
+  });
+
+  it("an opened run lists only its own Manager answers", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok(page([DONE])));
+    fake.route("GET /loomwright/workspaces/:id/automate-runs/:run_id", () => ok({ workspace_id: 5, run: DONE, meta: null, config: [], current: [], progress: [], progress_cut: 0 }));
+    const answer = (id: number, run_id: string) => ({ id, at: "2026-12-06T10:00:00.000Z", by: "lw-manager", kind: "run_stop_question", workspace_id: 5, run_id, session: 1, question: `Q${id}`, answer: "Yes", citations: [{ file: "a.md", quote: "q" }] });
+    fake.route("GET /loomwright/workspaces/:id/manager/answers", () => ok({ workspace_id: 5, answers: [answer(2, DONE.run_id), answer(1, "other-run")] }));
+    render(<AutomateRunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
+    const row = await screen.findByTestId("loomwright-automate-run");
+    fireEvent.click(within(row).getByRole("button", { expanded: false }));
+    const answers = await within(row).findByTestId("loomwright-run-answers");
+    expect(within(answers).getAllByTestId("loomwright-answer").map((a) => a.getAttribute("data-answer"))).toEqual(["2"]);
+    expect(answers.textContent).toMatch(/lw-manager answered a run's question/);
+  });
+});

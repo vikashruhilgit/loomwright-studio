@@ -19,7 +19,15 @@ import type {
   LoomwrightRefreshResponse,
   LoomwrightReportState,
   LoomwrightWorkspaceResponse,
+  ManagerAnswersResponse,
+  PauseResponse,
   ProjectManagerResponse,
+  ProjectQuestionSettingsBody,
+  ProjectQuestionSettingsResponse,
+  RunLimitResponse,
+  RunQueueResponse,
+  RunQueueWriteResponse,
+  StatusBody,
   StudioBridge,
 } from "../../api/contract";
 import { type Read, type Reply, NOT_READ, failureDetail, nextRead, replyOf } from "../schedules/model";
@@ -73,6 +81,43 @@ export const assignManager = (api: StudioBridge, id: number, agent: string): Pro
 /** lq2: the owner's "Ask Wright again" (one offer, only while nothing is under way). */
 export const offerManager = (api: StudioBridge, id: number): Promise<Reply<ProjectManagerResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/manager/offer", params: { id }, body: {} });
+
+/** lq5: the owner empties the slot (`agent: null`) or puts any crew member in it; the kernel checks the charter. */
+export const setManager = (api: StudioBridge, id: number, agent: string | null): Promise<Reply<ProjectManagerResponse>> =>
+  send(api, { method: "PUT", path: "/loomwright/workspaces/:id/manager", params: { id }, body: { agent } });
+
+/** lq3/lq5: the project's allowed question kinds, answer cap and the active catalog they are picked from. */
+export const readQuestionSettings = (api: StudioBridge, id: number): Promise<Reply<ProjectQuestionSettingsResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/manager/questions", params: { id } });
+
+/** lq3/lq5: the owner's save of both (owner route; the kernel refuses a human-only code and a session's write). */
+export const saveQuestionSettings = (api: StudioBridge, id: number, body: ProjectQuestionSettingsBody): Promise<Reply<ProjectQuestionSettingsResponse>> =>
+  send(api, { method: "PUT", path: "/loomwright/workspaces/:id/manager/questions", params: { id }, body });
+
+/** lq3/lq5: every answer the project's Manager gave, newest first. */
+export const readManagerAnswers = (api: StudioBridge, id: number): Promise<Reply<ManagerAnswersResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/manager/answers", params: { id } });
+
+/** lq1/lq5: the run queue across every checkout (the page keeps its own checkout's rows). */
+export const readRunQueue = (api: StudioBridge): Promise<Reply<RunQueueResponse>> => send(api, { method: "GET", path: "/automate/run-queue" });
+
+/** lq1/lq5: the owner moves a queued run to `position` (1 runs next). */
+export const moveQueuedRun = (api: StudioBridge, queueId: number, position: number): Promise<Reply<RunQueueWriteResponse>> =>
+  send(api, { method: "POST", path: "/automate/run-queue/:queue_id/move", params: { queue_id: queueId }, body: { position } });
+
+/** lq1/lq5: the owner takes a queued run out of the queue (`dequeued_by_owner`). */
+export const removeQueuedRun = (api: StudioBridge, queueId: number): Promise<Reply<RunQueueWriteResponse>> =>
+  send(api, { method: "POST", path: "/automate/run-queue/:queue_id/remove", params: { queue_id: queueId }, body: {} });
+
+/** lq1/lq5: the owner's runs-at-once limit across checkouts; null is unset (one at a time). */
+export const setRunLimit = (api: StudioBridge, runsAtOnce: number | null): Promise<Reply<RunLimitResponse>> =>
+  send(api, { method: "PUT", path: "/automate/run-queue/limit", body: { runs_at_once: runsAtOnce } });
+
+/** Whether new work is paused (`GET /status`), for the queue's Pause all. */
+export const readStatus = (api: StudioBridge): Promise<Reply<StatusBody>> => send(api, { method: "GET", path: "/status" });
+
+/** The owner's Pause all / Unpause: the same routes the menu bar sends. */
+export const setPaused = (api: StudioBridge, paused: boolean): Promise<Reply<PauseResponse>> => send(api, { method: "POST", path: paused ? "/pause" : "/unpause" });
 
 /** A failed reply in words for a one-line notice. */
 export function replyProblem(request: string, reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>): string {

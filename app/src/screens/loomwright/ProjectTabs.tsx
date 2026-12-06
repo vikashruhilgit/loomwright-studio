@@ -1,4 +1,4 @@
-// One saved workspace's cockpit: the tab strip (Backlog, Runs, Automate runs, Cleanup, Setup, Insights) and the Actions area, each
+// One saved workspace's cockpit: the tab strip (Backlog, Runs, Automate runs, Queue, Run settings, Cleanup, Setup, Insights) and the Actions area, each
 // its own component, and the one on show below it. Each entry is a link to its own route (`workspaceLink`), so the
 // strip is plain navigation: Tab moves between entries, Enter follows one, and the browser's Back returns to the last
 // one. The marked entry carries `aria-current="page"`. Every entry takes the same props (`TabProps`): the workspace
@@ -13,6 +13,8 @@ import { BacklogTab } from "./BacklogTab";
 import { CleanupTab } from "./CleanupTab";
 import { InsightsTab } from "./InsightsTab";
 import { ManagerStatus } from "./ManagerStatus";
+import { ProjectSettingsTab } from "./ProjectSettings";
+import { RunQueueTab } from "./RunQueue";
 import { Note } from "./parts";
 import { RunsTab } from "./RunsTab";
 import { SetupTab } from "./SetupTab";
@@ -41,13 +43,17 @@ interface TabEntry {
   readonly id: LoomwrightTab;
   readonly label: string;
   readonly Component: ComponentType<TabProps>;
+  /** lq5: the tab has no list to filter, so the search box is not shown (its text is kept for the other tabs). */
+  readonly noSearch?: true;
 }
 
-/** The six project tabs, then the Actions area: the strip's entries, in order. */
+/** The project tabs (lq5 adds Queue and Run settings), then the Actions area: the strip's entries, in order. */
 export const PROJECT_TABS: readonly TabEntry[] = Object.freeze([
   { id: "backlog", label: "Backlog", Component: BacklogTab },
   { id: "runs", label: "Runs", Component: RunsTab },
   { id: "automate-runs", label: "Automate runs", Component: AutomateRunsTab },
+  { id: "queue", label: "Queue", Component: RunQueueTab, noSearch: true },
+  { id: "run-settings", label: "Run settings", Component: ProjectSettingsTab, noSearch: true },
   { id: "cleanup", label: "Cleanup", Component: CleanupTab },
   { id: "setup", label: "Setup", Component: SetupTab },
   { id: "insights", label: "Insights", Component: InsightsTab },
@@ -83,7 +89,7 @@ export function ProjectTabs({ tab, data, state, ...props }: ProjectTabsProps) {
           </a>
         ))}
       </nav>
-      <div className="loomwright-search" data-testid="loomwright-search">
+      <div className="loomwright-search" data-testid="loomwright-search" hidden={current.noSearch === true}>
         <TextField
           variant="search"
           label="Search this tab"

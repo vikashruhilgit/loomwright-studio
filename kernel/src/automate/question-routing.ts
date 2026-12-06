@@ -435,6 +435,25 @@ export function managerAnswers(store: Store, workspaceId: number, limit = 100): 
     .map((r) => ({ id: r.id, at: r.at, ...(JSON.parse(r.payload_json) as Record<string, unknown>) }));
 }
 
+/**
+ * lq5: the Manager's "run next" suggestions for the project, the newest per queued run, newest first: shown beside
+ * the run for the owner to accept (a move) or ignore. Read only; the order is never changed here.
+ */
+export function managerSuggestions(store: Store, workspaceId: number, limit = 50): Record<string, unknown>[] {
+  const seen = new Set<unknown>();
+  return store
+    .prepare<[string, number, number], { id: number; at: string; payload_json: string }>(
+      "SELECT id, at, payload_json FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.workspace_id') = ? ORDER BY id DESC LIMIT ?",
+    )
+    .all(RUN_NEXT_EVENT, workspaceId, limit)
+    .map((r): Record<string, unknown> => ({ id: r.id, at: r.at, ...(JSON.parse(r.payload_json) as Record<string, unknown>) }))
+    .filter((s) => {
+      if (seen.has(s.queue_id)) return false;
+      seen.add(s.queue_id);
+      return true;
+    });
+}
+
 // ---- The tools ----------------------------------------------------------------------------------------------------
 
 const citationShape = z.object({ file: z.string().min(1).max(1024), quote: z.string().min(1).max(MAX_QUOTE) }).strict();

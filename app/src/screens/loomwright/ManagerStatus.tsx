@@ -1,4 +1,5 @@
-// lq2: the project's Manager status, one line above the project tabs (the smallest slice of lq5). It reads the kernel's
+// lq2: the project's Manager status, one line above the project tabs. lq5 adds a link to the Run settings tab's picker
+// (any crew member, or none) beside the none and assigned states. It reads the kernel's
 // `GET /loomwright/workspaces/:id/manager` and says where the Manager stands:
 //   none           switching automation on asks Wright to draft one (and, after a denied draft, "Ask Wright again");
 //                  "Use <name>" for each crew member the kernel would accept now (existing Managers first);
@@ -13,6 +14,7 @@ import { useState } from "react";
 import type { ProjectManagerStatus, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { assignManager, offerManager, readManager, replyProblem, usePolledRead } from "./cockpit-api";
+import { workspaceLink } from "./route";
 
 /** One status in words, with at most one link and one owner action. Pure. */
 export interface ManagerLine {
@@ -85,6 +87,11 @@ export function ManagerStatus({ api, workspace, pollMs }: ManagerStatusProps) {
       {line.link !== undefined ? (
         <a href={line.link.href} data-testid="loomwright-manager-link">
           {line.link.label}
+        </a>
+      ) : null}
+      {body.status === undefined || body.status.state === "assigned" || body.status.state === "none" ? (
+        <a href={workspaceLink(workspace, "run-settings")} data-testid="loomwright-manager-settings">
+          {body.manager === null ? "Pick one in Run settings" : "Change it in Run settings"}
         </a>
       ) : null}
       {line.action !== undefined ? (
