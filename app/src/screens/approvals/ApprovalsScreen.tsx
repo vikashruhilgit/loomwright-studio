@@ -84,6 +84,8 @@ import type { EnableMode, HeldEnableMode, PlaybooksRead } from "./EnableModeChoi
 import { nextOwnerGrant, trackerLine } from "./charterBlocks";
 import { MergeApprovalCard } from "./MergeApprovalCard";
 import { MEMORY_ALWAYS_REFUSED, MemoryProposalCard, isMemoryProposal, memoryProposalOf } from "./MemoryProposalCard";
+import { EMPTY_DRAFT, QUESTION_ALWAYS_REFUSED, QUESTION_INCOMPLETE, QuestionCard, isOwnerQuestion, ownerQuestionsOf, questionBody, questionComplete } from "./QuestionCard";
+import type { QuestionDraft } from "./QuestionCard";
 import { SKILL_ALWAYS_REFUSED, SkillProposalCard, isSkillProposal, skillProposalOf } from "./SkillProposalCard";
 import { payloadText, printable } from "./printable";
 import { IN_CHAT, MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, approvalSubject, charterDisplayParts, isCharterApproval, isMergeApproval, mergeApprovalOf } from "./subject";
@@ -284,6 +286,13 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
   const chooseEnableMode = useCallback((id: number, mode: EnableMode) => {
     setEnableModes((current) => new Map(current).set(id, mode));
   }, []);
+  /** 28o: what the owner has picked on each question card, by approval. Sent as `answers` (and `notes`) with Answer. */
+  const [questionDrafts, setQuestionDrafts] = useState<ReadonlyMap<number, QuestionDraft>>(new Map());
+  const questionDraftsRef = useRef(questionDrafts);
+  questionDraftsRef.current = questionDrafts;
+  const draftQuestion = useCallback((id: number, draft: QuestionDraft) => {
+    setQuestionDrafts((current) => new Map(current).set(id, draft));
+  }, []);
   const [revokeTarget, setRevokeTarget] = useState<Grant | null>(null);
   /** The grants with a revoke in flight. Each grant's revoke is independent; only a second one for the same grant waits. */
   const [revokeBusy, setRevokeBusy] = useState<ReadonlySet<number>>(new Set());
@@ -397,6 +406,17 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
         setNotice(approval.id, { tone: "attention", text: MEMORY_ALWAYS_REFUSED });
         return;
       }
+      // 28o: a question is answered once, and only with a pick for every question.
+      const questions = ownerQuestionsOf(approval);
+      if (decision === "always" && questions !== undefined) {
+        setNotice(approval.id, { tone: "attention", text: QUESTION_ALWAYS_REFUSED });
+        return;
+      }
+      const draft = questionDraftsRef.current.get(approval.id) ?? EMPTY_DRAFT;
+      if (decision === "once" && questions !== undefined && !questionComplete(questions, draft)) {
+        setNotice(approval.id, { tone: "attention", text: QUESTION_INCOMPLETE });
+        return;
+      }
       // A skill is asked every time too (D52: an always-held tool).
       if (decision === "always" && isSkillProposal(approval)) {
         setNotice(approval.id, { tone: "attention", text: SKILL_ALWAYS_REFUSED });
@@ -423,7 +443,11 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
               method: "POST",
               path: "/approvals/:id/approve",
               params: { id: approval.id },
-              body: { ...(ownerGrant === undefined ? { decision } : { decision, owner_grant: ownerGrant }), ...(chosen === "live" ? { mode: chosen } : {}) },
+              body: {
+                ...(ownerGrant === undefined ? { decision } : { decision, owner_grant: ownerGrant }),
+                ...(chosen === "live" ? { mode: chosen } : {}),
+                ...(questions !== undefined && decision === "once" ? questionBody(questions, draft) : {}),
+              },
             };
       const result = await send<ApprovalDecisionResponse>(api, req);
       inFlight.current.delete(approval.id);
@@ -779,6 +803,8 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
               heldMode={heldEnableMode(selected, playbooksRead)}
               enableMode={enableModes.get(selected.id)}
               onEnableMode={(mode) => chooseEnableMode(selected.id, mode)}
+              questionDraft={questionDrafts.get(selected.id) ?? EMPTY_DRAFT}
+              onQuestionDraft={(draft) => draftQuestion(selected.id, draft)}
               onDecide={(decision) => void decide(selected, decision)}
             />
           )}
@@ -816,6 +842,9 @@ interface ApprovalDetailProps {
   /** On a held enable, the Draft / Live the owner chose (`undefined` until they pick: Draft), sent with Allow once. */
   readonly enableMode: EnableMode | undefined;
   readonly onEnableMode: (mode: EnableMode) => void;
+  /** 28o: on a question card, what the owner has picked so far, and its setter. */
+  readonly questionDraft: QuestionDraft;
+  readonly onQuestionDraft: (draft: QuestionDraft) => void;
   readonly onDecide: (decision: Decision) => void;
 }
 
@@ -869,6 +898,8 @@ function ApprovalDetail({
   heldMode,
   enableMode,
   onEnableMode,
+  questionDraft,
+  onQuestionDraft,
   onDecide,
 }: ApprovalDetailProps) {
   const titleId = useId();
@@ -879,8 +910,10 @@ function ApprovalDetail({
   const merge = mergeApprovalOf(a);
   const memory = memoryProposalOf(a);
   const skill = skillProposalOf(a);
-  // A merge or a memory proposal is asked every time: no Always button (wa-f adds the memory proposal, D52 the skill).
-  const noAlways = isMergeApproval(a) || isMemoryProposal(a) || isSkillProposal(a);
+  // 28o: a run's question to the owner, answered once with a pick per question.
+  const questions = ownerQuestionsOf(a);
+  // A merge or a memory proposal is asked every time: no Always button (wa-f adds the memory proposal, D52 the skill, 28o a question).
+  const noAlways = isMergeApproval(a) || isMemoryProposal(a) || isSkillProposal(a) || isOwnerQuestion(a);
   // A held charter's display in plain words first; `undefined` (any other display, or one with no plain block) keeps the `<pre>`.
   const charter = a.display !== undefined && isCharterApproval(a) ? charterDisplayParts(a.display) : undefined;
   // A merge approval has no Always button, so no reason for one being off.
@@ -958,6 +991,7 @@ function ApprovalDetail({
       {merge === undefined ? null : <MergeApprovalCard merge={merge} />}
       {memory === undefined ? null : <MemoryProposalCard proposal={memory} />}
       {skill === undefined ? null : <SkillProposalCard key={a.id} api={api} proposal={skill} live={pending} />}
+      {questions === undefined ? null : <QuestionCard approval={a} questions={questions} draft={questionDraft} onChange={onQuestionDraft} disabled={disabled} />}
 
       {a.display === undefined ? null : charter !== undefined ? (
         // Keyed by approval, so the details' open state never carries over to another approval. A pending one carries
@@ -1022,8 +1056,15 @@ function ApprovalDetail({
             <EnableModeUnknown reading={heldMode === "reading"} focusLost={modeFocusLost} rootRef={modeRootRef} />
           )}
           <div className="approvals-actions">
-            <Button variant="primary" kbd="A" aria-keyshortcuts="A" loading={busyOn("once")} disabled={off("once")} onClick={() => onDecide("once")}>
-              Allow once
+            <Button
+              variant="primary"
+              kbd="A"
+              aria-keyshortcuts="A"
+              loading={busyOn("once")}
+              disabled={off("once") || (questions !== undefined && !questionComplete(questions, questionDraft))}
+              onClick={() => onDecide("once")}
+            >
+              {questions === undefined ? "Allow once" : "Answer"}
             </Button>
             {!noAlways ? (
               <Button
@@ -1039,7 +1080,7 @@ function ApprovalDetail({
               </Button>
             ) : null}
             <Button variant="danger" kbd="D" aria-keyshortcuts="D" loading={busyOn("deny")} disabled={off("deny")} onClick={() => onDecide("deny")}>
-              Deny
+              {questions === undefined ? "Deny" : "Decline"}
             </Button>
           </div>
           {alwaysRefused === undefined ? null : (

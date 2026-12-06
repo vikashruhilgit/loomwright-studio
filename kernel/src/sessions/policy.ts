@@ -90,6 +90,12 @@ export type ToolDecisionReason =
    */
   | "loomwright_run_file_created"
   /**
+   * 28o: an `AskUserQuestion` call the policy and the rail allowed, in a session that has the kernel's
+   * `canUseTool` (`ownerQuestionsEnabled`). It is admitted here instead of held: `canUseTool` then holds it as one
+   * owner-question approval and waits for the owner's answer (`./owner-question.ts`).
+   */
+  | "owner_question"
+  /**
    * In a Loomwright run policy (phase 8 item 25c): an `rm`, `mv`, `chmod`, `git rm`, `git mv`, `git -C <dir> …` or
    * `git merge` outside its admitted shape (`run-confinement.ts`: an option outside the program's closed set, a
    * glob, brace, `~` or `..` operand, a second git global option, a merge that is not `git merge <name> [--no-ff]

@@ -79,6 +79,44 @@ export function withdrawReplaced(store: Store, subject: string, newId: number, a
   });
 }
 
+/** Why the kernel withdrew a pending owner question (28o): its session ended while it waited, or a kernel start found it. */
+export type QuestionWithdrawReason = "session_ended" | "kernel_start";
+
+/**
+ * Withdraw the pending owner-question approvals (28o: payload `kind` `owner_question`) of session `sessionId`, or
+ * of every session when it is `null` (a kernel start: no session is live yet, so none can still be waiting on one).
+ * The same withdraw as `withdrawReplaced`: each becomes `denied` by the kernel and gets one `approval_decided`
+ * event `{id, decision: "deny", by: "kernel", action, withdrawn_question: <reason>}`. It answers nothing and queues
+ * no message (the session that asked is gone or going). Returns the withdrawn ids, oldest first.
+ */
+export function withdrawOwnerQuestions(store: Store, sessionId: number | null, reason: QuestionWithdrawReason, at: string): number[] {
+  return store.transaction(() => {
+    const rows = store
+      .prepare<[number | null, number | null], { id: number; action: string; requesting_session: number | null }>(
+        `SELECT id, action, requesting_session FROM approvals
+          WHERE status = 'pending' AND json_valid(payload_json) AND json_extract(payload_json, '$.kind') = 'owner_question'
+            AND (? IS NULL OR requesting_session = ?) ORDER BY id`,
+      )
+      .all(sessionId, sessionId);
+    const withdrawn: number[] = [];
+    for (const row of rows) {
+      const changed = store
+        .prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'")
+        .run(WITHDRAWN_BY, at, row.id).changes;
+      if (changed !== 1) continue;
+      appendEvent(
+        store,
+        "approval_decided",
+        { sessionId: row.requesting_session, taskId: null },
+        { id: row.id, decision: "deny", by: WITHDRAWN_BY, action: row.action, withdrawn_question: reason },
+        at,
+      );
+      withdrawn.push(row.id);
+    }
+    return withdrawn;
+  });
+}
+
 /**
  * Withdraw the pending approvals `ids` because the owner discarded run `runId`'s attempt (phase 8 item 23s): the
  * same withdraw as `withdrawReplaced`, so each becomes `denied` with `decision: "deny"`, `decided_by: "kernel"` and

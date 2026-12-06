@@ -1,0 +1,186 @@
+// The owner-question card (28o): a run's `AskUserQuestion`, held by the kernel while the run waits. The owner picks an
+// option for each question (several for a multi-select one) and may add a note; Answer sends them with the approval
+// (`answers`, `notes`), and the kernel gives them back to the waiting run as the tool's answer. Decline denies it.
+//
+// - The questions come from the payload the kernel stored (`{kind: "owner_question", tool: "AskUserQuestion",
+//   questions}`), read by type only. Every string is untrusted (a run wrote it) and goes through `printable` as React
+//   text, never markup.
+// - A labelled native radio group per single-select question, checkboxes per multi-select one; nothing is picked by
+//   default, and Answer stays disabled until every question has a pick (`questionComplete`). While a control has focus
+//   the screen's decision keys do nothing (`isEditableTarget`), as on the enable card.
+// - A question is answered once: no Always button (the kernel refuses `always` for it too).
+// - Once decided, the card shows the owner's answers (the kernel's `approval.answers`) read-only.
+import { useId } from "react";
+import type { Approval } from "../../api/contract";
+import { printable } from "./printable";
+import "./approvals.css";
+
+/** Why `always` is never sent for a question. */
+export const QUESTION_ALWAYS_REFUSED = "A question is answered once, so there is no standing answer for it. Nothing was sent; pick an answer and press Answer.";
+
+/** Said when Answer is pressed before every question has a pick. */
+export const QUESTION_INCOMPLETE = "Pick an answer for every question first. Nothing was sent.";
+
+export interface OwnerQuestionOption {
+  readonly label: string;
+  readonly description: string;
+}
+
+export interface OwnerQuestion {
+  readonly question: string;
+  readonly header: string;
+  readonly multiSelect: boolean;
+  readonly options: readonly OwnerQuestionOption[];
+}
+
+/** What the owner has picked and written so far, by question text. */
+export interface QuestionDraft {
+  readonly picks: Readonly<Record<string, readonly string[]>>;
+  readonly notes: Readonly<Record<string, string>>;
+}
+
+export const EMPTY_DRAFT: QuestionDraft = { picks: {}, notes: {} };
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** The questions an owner-question approval asks, or `undefined` for any other approval (or a payload that does not read). */
+export function ownerQuestionsOf(a: Approval): readonly OwnerQuestion[] | undefined {
+  const p = a.payload;
+  if (!isRecord(p) || p.kind !== "owner_question" || p.tool !== "AskUserQuestion" || !Array.isArray(p.questions)) return undefined;
+  const out: OwnerQuestion[] = [];
+  for (const q of p.questions) {
+    if (!isRecord(q) || typeof q.question !== "string" || typeof q.header !== "string" || !Array.isArray(q.options)) return undefined;
+    const options: OwnerQuestionOption[] = [];
+    for (const o of q.options) {
+      if (!isRecord(o) || typeof o.label !== "string") return undefined;
+      options.push({ label: o.label, description: typeof o.description === "string" ? o.description : "" });
+    }
+    out.push({ question: q.question, header: q.header, multiSelect: q.multiSelect === true, options });
+  }
+  return out.length === 0 ? undefined : out;
+}
+
+/** Whether `a` is an owner question (the screen's no-Always gate and its Answer / Decline buttons key on this). */
+export function isOwnerQuestion(a: Approval): boolean {
+  return ownerQuestionsOf(a) !== undefined;
+}
+
+/** Whether every question has at least one pick. */
+export function questionComplete(questions: readonly OwnerQuestion[], draft: QuestionDraft): boolean {
+  return questions.every((q) => (draft.picks[q.question] ?? []).length > 0);
+}
+
+/** The approve body's `answers` and `notes` (blank notes dropped). A single-select answer is its label; a multi-select one the list. */
+export function questionBody(questions: readonly OwnerQuestion[], draft: QuestionDraft): { answers: Record<string, string | string[]>; notes?: Record<string, string> } {
+  const answers: Record<string, string | string[]> = {};
+  for (const q of questions) {
+    const picks = draft.picks[q.question] ?? [];
+    answers[q.question] = q.multiSelect ? [...picks] : (picks[0] ?? "");
+  }
+  const notes: Record<string, string> = {};
+  for (const q of questions) {
+    const note = draft.notes[q.question];
+    if (note !== undefined && note.trim() !== "") notes[q.question] = note;
+  }
+  return Object.keys(notes).length === 0 ? { answers } : { answers, notes };
+}
+
+/** `draft` with `label` picked (or unpicked, for a multi-select question) on `q`. */
+export function togglePick(draft: QuestionDraft, q: OwnerQuestion, label: string, on: boolean): QuestionDraft {
+  const current = draft.picks[q.question] ?? [];
+  const next = q.multiSelect ? (on ? [...current.filter((l) => l !== label), label] : current.filter((l) => l !== label)) : on ? [label] : [];
+  // Keep the options' own order, so the answer reads the way the question listed them.
+  const ordered = q.options.map((o) => o.label).filter((l) => next.includes(l));
+  return { ...draft, picks: { ...draft.picks, [q.question]: ordered } };
+}
+
+export interface QuestionCardProps {
+  readonly approval: Approval;
+  readonly questions: readonly OwnerQuestion[];
+  readonly draft: QuestionDraft;
+  readonly onChange: (draft: QuestionDraft) => void;
+  readonly disabled: boolean;
+}
+
+export function QuestionCard({ approval: a, questions, draft, onChange, disabled }: QuestionCardProps) {
+  const titleId = useId();
+  const groupId = useId();
+  const pending = a.status === "pending";
+  return (
+    <section className="approvals-merge" aria-labelledby={titleId} data-testid="question-card">
+      <header className="approvals-merge-head">
+        <h3 className="approvals-merge-title" id={titleId}>
+          {pending ? "The run is waiting for your answer" : "The run's question"}
+        </h3>
+      </header>
+      {questions.map((q, qi) => {
+        const name = `${groupId}-q${qi}`;
+        const picked = draft.picks[q.question] ?? [];
+        const answered = a.answers?.[q.question];
+        const note = pending ? (draft.notes[q.question] ?? "") : (a.notes?.[q.question] ?? "");
+        return (
+          <fieldset key={q.question} className="approvals-question" data-testid="question" style={{ border: "none", margin: 0, padding: "var(--space-2, 8px) 0" }} disabled={!pending || disabled}>
+            <legend className="approvals-label" data-testid="question-header">
+              {printable(q.header)}
+            </legend>
+            <p className="approvals-merge-text" data-testid="question-text">
+              {printable(q.question)}
+            </p>
+            {pending ? (
+              <div role="presentation" style={{ display: "grid", gap: "var(--space-1, 4px)" }}>
+                {q.options.map((o) => (
+                  <label key={o.label} className="approvals-merge-text" data-testid="question-option" style={{ display: "flex", gap: "var(--space-2, 8px)", alignItems: "baseline" }}>
+                    <input
+                      type={q.multiSelect ? "checkbox" : "radio"}
+                      name={name}
+                      value={o.label}
+                      checked={picked.includes(o.label)}
+                      onChange={(e) => onChange(togglePick(draft, q, o.label, e.currentTarget.checked))}
+                    />
+                    <span>
+                      <strong>{printable(o.label)}</strong>
+                      {o.description === "" ? null : <span className="approvals-well-note"> — {printable(o.description)}</span>}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <p className="approvals-merge-text" data-testid="question-answer">
+                {answered === undefined ? "Not answered." : <>Answered: <strong>{printable(answered)}</strong></>}
+              </p>
+            )}
+            {pending ? (
+              <label className="approvals-merge-text" style={{ display: "grid", gap: "var(--space-1, 4px)", marginTop: "var(--space-2, 8px)" }}>
+                <span className="approvals-label">Note (optional, goes to the run with your answer)</span>
+                <textarea
+                  data-testid="question-note"
+                  rows={2}
+                  maxLength={2000}
+                  value={note}
+                  onChange={(e) => onChange({ ...draft, notes: { ...draft.notes, [q.question]: e.currentTarget.value } })}
+                />
+              </label>
+            ) : note === "" ? null : (
+              <p className="approvals-merge-text" data-testid="question-note-read">
+                Note: {printable(note)}
+              </p>
+            )}
+          </fieldset>
+        );
+      })}
+      <p className="approvals-merge-gate" data-testid="question-gate">
+        {pending ? (
+          <>
+            <strong>The run waits until you answer.</strong> Answer sends your choice back to it; Decline tells it you won't answer, and it stops at this step. Stopping the session withdraws this card.
+          </>
+        ) : a.withdrawn_question !== undefined ? (
+          "Withdrawn by the kernel before you answered: the session that asked has ended."
+        ) : a.status === "denied" ? (
+          "You declined to answer."
+        ) : (
+          "Your answer went back to the run."
+        )}
+      </p>
+    </section>
+  );
+}

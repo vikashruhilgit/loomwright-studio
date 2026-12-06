@@ -31,7 +31,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
-import type { Options, SDKMessage, SDKUserMessage, HookCallback, HookInput } from "@anthropic-ai/claude-agent-sdk";
+import type { CanUseTool, Options, SDKMessage, SDKUserMessage, HookCallback, HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { studioClaimHolder } from "../src/sessions/kernel-env.js";
 import { agentMemoryDir, agentSettingsPath } from "../src/agents/index.js";
@@ -45,6 +45,7 @@ import { createRoutingTools } from "../src/automate/routing.js";
 import type { GitHubPrComment, GitHubPull } from "../src/integrations/types.js";
 import type { AutomateRunPayload } from "../src/automate/launch.js";
 import { decideApproval } from "../src/approvals/store.js";
+import { DECLINED_TEXT, WITHDRAWN_TEXT } from "../src/sessions/owner-question.js";
 import { brainContribution, brainMessageHandler, defaultWrightSettingsJson, wrightSettingsPath } from "../src/brain/index.js";
 import { KERNEL_TOOL_PREFIX, TOOL_JOB_DEFINITIONS, allowedToolsForJobs, buildToolCatalogue } from "../src/features/catalogue.js";
 import { resolveJobNeeds } from "../src/features/job-needs.js";
@@ -894,6 +895,21 @@ function gateOf(call: FakeCall): (toolName: string, toolInput: unknown) => Promi
   };
 }
 
+/** 28o: the session's `canUseTool` (the kernel's), or `undefined` when the session has none. */
+function canOf(call: FakeCall): CanUseTool | undefined {
+  return call.options.canUseTool;
+}
+
+/** 28o: wait until `approvals` has a row (a question's card is written after the call starts waiting). */
+async function approvalRow(store: { prepare: Rig["store"]["prepare"] }): Promise<{ id: number; action: string; status: string; requesting_session: number; payload_json: string }> {
+  for (let i = 0; i < 200; i += 1) {
+    const row = store.prepare<[], { id: number; action: string; status: string; requesting_session: number; payload_json: string }>("SELECT id, action, status, requesting_session, payload_json FROM approvals ORDER BY id DESC LIMIT 1").get();
+    if (row !== undefined) return row;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error("no approval was written");
+}
+
 function charter(id: string, workspace: string, never: readonly string[]): Record<string, unknown> {
   return {
     id,
@@ -982,7 +998,7 @@ describe.skipIf(!notifierGuardInstalled())("the kernel starts the run (AC3, AC4,
     const d: KernelDeps = {
       keychain: keychain.reader,
       keychainWriter: keychain.writer,
-      sessionDeps: { ...fakes.deps, query, homeDir: home },
+      sessionDeps: { ...fakes.deps, query, homeDir: home, questionPollMs: 5 },
       selectAuthProvider: async (): Promise<AuthProvider> => stubProvider(),
       availableProviderIds: async () => ["api-key"],
       now: () => new Date(START),
@@ -1428,29 +1444,94 @@ describe.skipIf(!notifierGuardInstalled())("the kernel starts the run (AC3, AC4,
     expect(r.store.prepare("SELECT action FROM approvals").pluck().all()).toEqual(["Bash naming ~/.claude/"]);
   });
 
-  it("AC12: a gate question in the run session is allowed by the policy and HELD in Approvals with its header, text and option labels; no always grant covers it (the owner's answer path is unverified)", async () => {
+  // 28o: the SDK gives a session AskUserQuestion only with a canUseTool (probed 2026-12-06), so the run session gets
+  // one; the gate admits the question, canUseTool holds it as one card and waits, and the owner's answer goes back.
+  const QUESTION = { header: "Gate", question: "Process the queue?", multiSelect: false, options: [{ label: "Process", description: "Go on" }, { label: "Skip", description: "Stop here" }] };
+  const QUESTION_INPUT = { questions: [QUESTION] };
+  const SIGNAL = (): { signal: AbortSignal; toolUseID: string; requestId: string } => ({ signal: new AbortController().signal, toolUseID: "toolu_1", requestId: "req_1" });
+
+  it("AC12 (28o): a run session has canUseTool and a crew session has none; the gate admits a question (owner_question) without holding it", async () => {
     const r = await rig();
     const l = await launch(r, "mason");
-    const question = { header: "Gate", question: "Process the queue?", multiSelect: false, options: [{ label: "Process", description: "Go on" }, { label: "Skip", description: "Stop here" }] };
-    const held = await gateOf(l.run)("AskUserQuestion", { questions: [question] });
-    expect(held.permissionDecision).toBe("deny");
-    expect(held.permissionDecisionReason).toMatch(/^approval_required: held as approval \d+; it did not run\. The owner decides in Studio's Approvals/);
-    const approvals = r.store.prepare<[], { id: number; action: string; status: string; requesting_session: number; payload_json: string }>("SELECT id, action, status, requesting_session, payload_json FROM approvals").all();
-    expect(approvals).toHaveLength(1);
-    expect(approvals[0]).toMatchObject({ action: "AskUserQuestion", status: "pending", requesting_session: l.runId });
-    const payload = JSON.parse(approvals[0]?.payload_json ?? "null") as { tool: string; input: { questions: { header: string; question: string; options: { label: string }[] }[] } };
-    expect(payload.tool).toBe("AskUserQuestion");
-    expect(payload.input.questions[0]?.header).toBe("Gate");
-    expect(payload.input.questions[0]?.question).toBe("Process the queue?");
-    expect(payload.input.questions[0]?.options.map((o) => o.label)).toEqual(["Process", "Skip"]);
+    expect(canOf(l.run)).toBeTypeOf("function");
+    expect(canOf(l.caller)).toBeUndefined();
+    expect(await gateOf(l.run)("AskUserQuestion", QUESTION_INPUT)).toMatchObject({ permissionDecision: "allow", permissionDecisionReason: "owner_question" });
+    expect(r.store.prepare("SELECT COUNT(*) FROM approvals").pluck().get()).toBe(0);
     // The crew session is not allowed the tool at all (it is the run policy that lists it).
-    expect(await gateOf(l.caller)("AskUserQuestion", { questions: [question] })).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "tool_not_allowed" });
+    expect(await gateOf(l.caller)("AskUserQuestion", QUESTION_INPUT)).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "tool_not_allowed" });
+  });
+
+  it("AC12 (28o): the question waits as ONE card with its header, text and options; the owner's answer goes back as the tool's answers and queues no message", async () => {
+    const r = await rig();
+    const l = await launch(r, "mason");
+    await gateOf(l.run)("AskUserQuestion", QUESTION_INPUT);
+    const waiting = (canOf(l.run) as CanUseTool)("AskUserQuestion", QUESTION_INPUT, SIGNAL());
+    const row = await approvalRow(r.store);
+    expect(row).toMatchObject({ action: "Question: Gate", status: "pending", requesting_session: l.runId });
+    expect(JSON.parse(row.payload_json)).toEqual({ kind: "owner_question", tool: "AskUserQuestion", questions: [QUESTION] });
+    decideApproval(r.store, { id: row.id, decision: "once", by: "owner", answers: { "Process the queue?": "Process" }, notes: { "Process the queue?": "go" } }, new Date(START));
+    expect(await waiting).toEqual({ behavior: "allow", updatedInput: { ...QUESTION_INPUT, answers: { "Process the queue?": "Process" }, annotations: { "Process the queue?": { notes: "go" } } } });
+    const decided = r.store.prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'approval_decided' AND json_extract(payload_json, '$.id') = ?").pluck().get(row.id);
+    expect(JSON.parse(decided as string)).toMatchObject({ answers: { "Process the queue?": "Process" }, notes: { "Process the queue?": "go" } });
+    expect(r.store.prepare("SELECT COUNT(*) FROM event_queue WHERE source_ref = ?").pluck().get(`approval:${row.id}`)).toBe(0);
     expect(r.store.prepare("SELECT COUNT(*) FROM approvals").pluck().get()).toBe(1);
-    // No "always" decision covers it (ALWAYS_HELD_TOOLS): refused at decide time, the approval left pending.
-    expect(() => decideApproval(r.store, { id: approvals[0]?.id as number, decision: "always", by: "owner" }, new Date(START))).toThrow(
-      expect.objectContaining({ code: "always_not_supported", message: "always never covers AskUserQuestion: the owner decides every call to it; approve it once" }),
+  });
+
+  it("AC12 (28o): always, a missing answer, an answer that is no option, or answers on another approval are refused and write nothing", async () => {
+    const r = await rig();
+    const l = await launch(r, "mason");
+    await gateOf(l.run)("AskUserQuestion", QUESTION_INPUT);
+    const ac = new AbortController();
+    const waiting = (canOf(l.run) as CanUseTool)("AskUserQuestion", QUESTION_INPUT, { signal: ac.signal, toolUseID: "toolu_1", requestId: "req_1" });
+    const row = await approvalRow(r.store);
+    const at = new Date(START);
+    expect(() => decideApproval(r.store, { id: row.id, decision: "always", by: "owner" }, at)).toThrow(expect.objectContaining({ code: "always_not_supported" }));
+    expect(() => decideApproval(r.store, { id: row.id, decision: "once", by: "owner" }, at)).toThrow(expect.objectContaining({ code: "invalid_approval" }));
+    expect(() => decideApproval(r.store, { id: row.id, decision: "once", by: "owner", answers: { "Process the queue?": "Maybe" } }, at)).toThrow(
+      expect.objectContaining({ code: "invalid_approval", message: 'the answer for "Gate" is not one of its options' }),
     );
-    expect(r.store.prepare("SELECT status FROM approvals WHERE id = ?").pluck().get(approvals[0]?.id)).toBe("pending");
+    expect(() => decideApproval(r.store, { id: row.id, decision: "once", by: "owner", answers: { "Process the queue?": ["Process", "Skip"] } }, at)).toThrow(
+      expect.objectContaining({ code: "invalid_approval", message: '"Gate" takes exactly one option' }),
+    );
+    expect(() => decideApproval(r.store, { id: row.id, decision: "once", by: "owner", answers: {} }, at)).toThrow(expect.objectContaining({ code: "invalid_approval", message: 'no answer for "Gate"' }));
+    expect(r.store.prepare("SELECT status FROM approvals WHERE id = ?").pluck().get(row.id)).toBe("pending");
+    expect(r.store.prepare("SELECT COUNT(*) FROM events WHERE kind = 'approval_decided'").pluck().get()).toBe(0);
+    // A held push takes no answers either.
+    const push = await gateOf(l.run)("Bash", { command: "git push origin feature/x" });
+    const pushId = Number(/approval (\d+)/.exec(push.permissionDecisionReason ?? "")?.[1]);
+    expect(() => decideApproval(r.store, { id: pushId, decision: "once", by: "owner", answers: { x: "y" } }, at)).toThrow(
+      expect.objectContaining({ code: "invalid_approval", message: "only an approved question takes answers" }),
+    );
+    ac.abort();
+    expect(await waiting).toEqual({ behavior: "deny", message: WITHDRAWN_TEXT });
+  });
+
+  it("AC12 (28o): the owner's deny declines the question; a stop withdraws its card; canUseTool denies a call the gate never allowed", async () => {
+    const r = await rig();
+    const l = await launch(r, "mason");
+    const ask = canOf(l.run) as CanUseTool;
+    // Never through the gate: denied, no card.
+    expect(await ask("AskUserQuestion", QUESTION_INPUT, { signal: new AbortController().signal, toolUseID: "toolu_unseen", requestId: "req_1" })).toEqual({ behavior: "deny", message: "kernel_gate_error" });
+    expect(r.store.prepare("SELECT COUNT(*) FROM approvals").pluck().get()).toBe(0);
+    // Declined by the owner.
+    await gateOf(l.run)("AskUserQuestion", QUESTION_INPUT);
+    const declined = ask("AskUserQuestion", QUESTION_INPUT, SIGNAL());
+    const first = await approvalRow(r.store);
+    decideApproval(r.store, { id: first.id, decision: "deny", by: "owner" }, new Date(START));
+    expect(await declined).toEqual({ behavior: "deny", message: DECLINED_TEXT });
+    // The same tool use id is spent: a second canUseTool for it is denied.
+    expect(await ask("AskUserQuestion", QUESTION_INPUT, SIGNAL())).toEqual({ behavior: "deny", message: "kernel_gate_error" });
+    // Aborted while waiting: the card is withdrawn by the kernel, never answered.
+    await gateOf(l.run)("AskUserQuestion", QUESTION_INPUT);
+    const ac = new AbortController();
+    const aborted = ask("AskUserQuestion", QUESTION_INPUT, { signal: ac.signal, toolUseID: "toolu_1", requestId: "req_1" });
+    const second = await approvalRow(r.store);
+    expect(second.id).not.toBe(first.id);
+    ac.abort();
+    expect(await aborted).toEqual({ behavior: "deny", message: WITHDRAWN_TEXT });
+    expect(r.store.prepare("SELECT status, decided_by FROM approvals WHERE id = ?").get(second.id)).toEqual({ status: "denied", decided_by: "kernel" });
+    const withdrawn = r.store.prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'approval_decided' AND json_extract(payload_json, '$.id') = ?").pluck().get(second.id);
+    expect(JSON.parse(withdrawn as string)).toMatchObject({ by: "kernel", withdrawn_question: "session_ended" });
   });
 
   it("AC13: a push in the run session is held approval_required for a crew member with no boundary, and denied agent_boundary under its never list; gh pr merge is denied merge_blocked for both", async () => {

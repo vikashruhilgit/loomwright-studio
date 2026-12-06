@@ -42,6 +42,8 @@ import { recordNotification } from "../notifications/record.js";
 import { ALWAYS_HELD_TOOLS } from "../sessions/policy.js";
 import type { Store } from "../store/store.js";
 import { withdrawReplaced } from "./replace.js";
+import { checkOwnerAnswers, ownerQuestionsOf } from "../sessions/owner-question.js";
+import type { OwnerAnswers } from "../sessions/owner-question.js";
 
 /** `approvals.status`. */
 export const APPROVAL_STATUSES = ["pending", "approved", "denied"] as const;
@@ -265,6 +267,12 @@ export interface ApprovalView {
    * `approval_decided` event's `withdrawn_for_discard`). Present only then.
    */
   readonly withdrawn_for_discard?: string;
+  /** For an answered owner question (28o): the owner's answers, question text to the chosen option(s). Present only then. */
+  readonly answers?: Readonly<Record<string, string>>;
+  /** The owner's notes on those answers, by question text. Present only when the owner wrote one. */
+  readonly notes?: Readonly<Record<string, string>>;
+  /** For an owner question the kernel withdrew (28o): why (`session_ended`, `kernel_start`). Present only then. */
+  readonly withdrawn_question?: string;
 }
 
 const COLUMNS = "id, requesting_agent, requesting_session, action, payload_json, requested_at, status, decision, decided_by, decided_at, playbook";
@@ -453,22 +461,53 @@ function approvalDisplay(store: Store, id: number): string | null {
  * event: only the fields that event has (`applied`, or `apply_refused` /
  * `apply_detail`; and `replaced_by` or `withdrawn_for_discard` for one the kernel withdrew).
  */
-function approvalApply(store: Store, id: number): Pick<ApprovalView, "applied" | "apply_refused" | "apply_detail" | "replaced_by" | "withdrawn_for_discard"> {
+function approvalApply(
+  store: Store,
+  id: number,
+): Pick<ApprovalView, "applied" | "apply_refused" | "apply_detail" | "replaced_by" | "withdrawn_for_discard" | "answers" | "notes" | "withdrawn_question"> {
   const json = store
     .prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'approval_decided' AND json_extract(payload_json, '$.id') = ? ORDER BY id LIMIT 1")
     .pluck()
     .get(id);
   const decided =
     typeof json === "string"
-      ? (parsed(json) as { applied?: unknown; apply_refused?: unknown; apply_detail?: unknown; replaced_by?: unknown; withdrawn_for_discard?: unknown } | null)
+      ? (parsed(json) as {
+          applied?: unknown;
+          apply_refused?: unknown;
+          apply_detail?: unknown;
+          replaced_by?: unknown;
+          withdrawn_for_discard?: unknown;
+          answers?: unknown;
+          notes?: unknown;
+          withdrawn_question?: unknown;
+        } | null)
       : null;
   const replaced = typeof decided?.replaced_by === "number" ? { replaced_by: decided.replaced_by } : {};
   const discarded = typeof decided?.withdrawn_for_discard === "string" ? { withdrawn_for_discard: decided.withdrawn_for_discard } : {};
-  if (typeof decided?.applied === "string") return { applied: decided.applied, ...replaced, ...discarded };
+  // 28o: an owner question's answers (and notes), or why the kernel withdrew it.
+  const answered = {
+    ...(stringRecord(decided?.answers) === undefined ? {} : { answers: stringRecord(decided?.answers) as Record<string, string> }),
+    ...(stringRecord(decided?.notes) === undefined ? {} : { notes: stringRecord(decided?.notes) as Record<string, string> }),
+    ...(typeof decided?.withdrawn_question === "string" ? { withdrawn_question: decided.withdrawn_question } : {}),
+  };
+  if (typeof decided?.applied === "string") return { applied: decided.applied, ...replaced, ...discarded, ...answered };
   if (typeof decided?.apply_refused === "string") {
-    return { apply_refused: decided.apply_refused, ...(typeof decided.apply_detail === "string" ? { apply_detail: decided.apply_detail } : {}), ...replaced, ...discarded };
+    return { apply_refused: decided.apply_refused, ...(typeof decided.apply_detail === "string" ? { apply_detail: decided.apply_detail } : {}), ...replaced, ...discarded, ...answered };
   }
-  return { ...replaced, ...discarded };
+  return { ...replaced, ...discarded, ...answered };
+}
+
+/** `v` when it is an object whose values are all strings (a stored answers or notes map), else `undefined`. */
+function stringRecord(v: unknown): Record<string, string> | undefined {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined;
+  return Object.values(v).every((x) => typeof x === "string") ? (v as Record<string, string>) : undefined;
+}
+
+/** The owner's answers to owner-question approval `id` (28o), from its `approval_decided` event, or `undefined` when it has none. */
+export function ownerAnswersOf(store: Store, id: number): OwnerAnswers | undefined {
+  const decided = approvalApply(store, id);
+  if (decided.answers === undefined) return undefined;
+  return decided.notes === undefined ? { answers: decided.answers } : { answers: decided.answers, notes: decided.notes };
 }
 
 /**
@@ -509,6 +548,15 @@ export interface DecisionInput {
    * and nothing is written.
    */
   readonly ownerMode?: OwnerMode;
+  /**
+   * 28o: the owner's answers to an owner-question approval (question text to the chosen option label, or labels for
+   * a multi-select question), and optional notes by question text. Unchecked here: `decideApproval` checks them
+   * against the card's own questions (`checkOwnerAnswers`). Only a `once` approval of an owner question takes them,
+   * and it must: an owner question approved without answers, or answers on any other approval, is refused
+   * `invalid_approval` and nothing is written.
+   */
+  readonly answers?: unknown;
+  readonly notes?: unknown;
 }
 
 /** The agent the decision's message is addressed to: the requesting session's agent (`null` for a session with none). */
@@ -748,6 +796,18 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
       const problem = ownerGrantProblem(store, decision, rail?.tool, applier, ownerGrant);
       if (problem !== undefined) throw new ApprovalError("invalid_approval", problem);
     }
+    // 28o: an owner question is answered once, with answers that match its own options; nothing else takes answers.
+    const questions = ownerQuestionsOf(parsed(row.payload_json));
+    let answered: OwnerAnswers | undefined;
+    if (questions !== undefined && decision === "always") throw new ApprovalError("always_not_supported", "a question is answered once; no standing grant answers it");
+    if (questions !== undefined && decision === "once") {
+      if (input.answers === undefined) throw new ApprovalError("invalid_approval", "a question needs the owner's answer: approve it with answers");
+      const checked = checkOwnerAnswers(questions, input.answers, input.notes);
+      if ("error" in checked) throw new ApprovalError("invalid_approval", checked.error);
+      answered = checked;
+    } else if (input.answers !== undefined || input.notes !== undefined) {
+      throw new ApprovalError("invalid_approval", "only an approved question takes answers");
+    }
     const status: ApprovalStatus = decision === "deny" ? "denied" : "approved";
     const changed = store
       .prepare("UPDATE approvals SET status = ?, decision = ?, decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'")
@@ -779,12 +839,16 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
     const granted = ownerGrant !== undefined && record !== undefined && "applied" in record ? { owner_grant: { kind: ownerGrant.kind, tools: ownerGrant.tools } } : {};
     // D50: the owner's Live is recorded only when the enable was applied; Draft (no mode change) records nothing, as before.
     const live = ownerMode === "live" && record !== undefined && "applied" in record ? { mode: "live" } : {};
-    appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision, by, action: row.action, ...record, ...granted, ...live }, at);
+    const answers = answered === undefined ? {} : { answers: answered.answers, ...(answered.notes === undefined ? {} : { notes: answered.notes }) };
+    appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision, by, action: row.action, ...record, ...granted, ...live, ...answers }, at);
     // 23o: a decision on a kernel run session's held call continues THAT session (`../automate/launch.ts`, kind
     // `continue`), so its Supervisor carries on from the held step; it never wakes the crew member's own thread, whose
     // session would try the run's call itself. lc-2: a kernel-held card (no session) queues nothing: the kernel reads
     // the decided card and starts the run itself. Any other requester gets the decision as a message, as before.
     if (isKernelHeldCard(row)) return getApproval(store, id) as ApprovalRow;
+    // 28o: an owner question's session is waiting on this decision in `canUseTool`, which reads it from the store and
+    // gives the answer (or the decline) to the call itself, so no message and no continuation is queued.
+    if (questions !== undefined) return getApproval(store, id) as ApprovalRow;
     const text = decisionText(row, decision, source, record);
     const launch = row.requesting_session === null ? undefined : runLaunchOf(store, row.requesting_session);
     const payload =

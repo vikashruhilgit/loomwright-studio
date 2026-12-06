@@ -5,7 +5,9 @@
 //   POST /approvals/:id/approve       body {decision: "once" | "always", owner_grant?: {kind: "jira" | "clickup", tools: [...]}, mode?: "draft" | "live"};
 //                                     "always" only for a rail approval from a playbook session; owner_grant only with "once", for
 //                                     a held kernel_agent_create / kernel_agent_update (item 21b); mode only with "once", for a held
-//                                     kernel_playbook_enable (D50: the owner's Draft / Live choice on the enable card)
+//                                     kernel_playbook_enable (D50: the owner's Draft / Live choice on the enable card);
+//                                     answers?: {<question text>: "<label>" | ["<label>", ...]}, notes?: {<question text>: "<note>"}
+//                                     only with "once", and required then, for an owner question (28o: a run's AskUserQuestion)
 //   POST /approvals/:id/deny
 //   GET  /approvals/grants            {grants: [...]}: every standing grant not revoked (oldest first)
 //   POST /approvals/grants/:id/revoke {grant}: the grant, now revoked
@@ -80,6 +82,12 @@ function ownerGrantOf(body: unknown): { readonly grant?: OwnerGrant } | { readon
   return { grant: { kind, tools: read.grant.mcp[kind] ?? [] } };
 }
 
+/** The `answers` and `notes` an approve body carries (28o), passed on unchecked; `decideApproval` checks them. */
+function answersOf(body: unknown): { readonly answers?: unknown; readonly notes?: unknown } {
+  const b = body as { answers?: unknown; notes?: unknown } | undefined;
+  return { ...(b?.answers === undefined ? {} : { answers: b.answers }), ...(b?.notes === undefined ? {} : { notes: b.notes }) };
+}
+
 function decide(approve: boolean): (req: ContributedRouteRequest) => Promise<ContributedRouteResponse> {
   return async (req) => {
     const id = idOf(req);
@@ -99,6 +107,8 @@ function decide(approve: boolean): (req: ContributedRouteRequest) => Promise<Con
         by: OWNER,
         ...(owner.grant === undefined ? {} : { ownerGrant: owner.grant }),
         ...(chosen.mode === undefined ? {} : { ownerMode: chosen.mode }),
+        // 28o: the owner's answers to a question card, checked by `decideApproval` against the card's own options.
+        ...(approve ? answersOf(req.body) : {}),
       };
       return { status: 200, body: { approval: approvalView(req.store, decideApproval(req.store, input, req.now(), req.approvalApplier)) } };
     } catch (err) {
