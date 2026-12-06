@@ -22,6 +22,7 @@ import { beginDiscard, endDiscard } from "../src/automate/discard-guard.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
 import { RUN_RETIRED_EVENT } from "../src/automate/retired-runs.js";
 import { createAutomateRunnerTools } from "../src/automate/runner.js";
+import { checkoutBusy } from "../src/automate/run-queue.js";
 import { BACKLOG_FILE, STUDIO_ITEMS_DIR, itemFileName } from "../src/automate/tickets-to-items.js";
 import type { ContributedRouteResponse } from "../src/features/contribution.js";
 import { discardAttemptRoutes } from "../src/gui/discard-attempt.js";
@@ -156,12 +157,14 @@ describe("POST /automate/paused-runs/:run_id/retire (27b)", () => {
     queueSourceLaunch();
     const stranded = "automate-2026-11-19-001";
     writeRun(OLD_RUN.replace("## Status: paused", "## Status: running"), stranded);
-    // Before the retire, the stranded run is listed too, and each blocks the other's Resume as a second drain.
-    expect(listPausedRuns(env.store).runs.find((r) => r.run_id === RUN_ID)?.blocked).toBe("run_live");
+    // Before the retire, the stranded run is listed too, and it is a second drain for the other's resume: since lq1
+    // (D55) the list offers the Resume and the launch queues it behind (`checkoutBusy`).
+    expect(checkoutBusy(env.store, env.checkout, { kind: "resume", run_id: RUN_ID })).toBe(`run_live: ${stranded}`);
     expect((await retire(undefined, stranded)).status).toBe(200);
     const runs = listPausedRuns(env.store).runs;
     expect(runs.map((r) => r.run_id)).toEqual([RUN_ID]);
     expect(runs[0]?.blocked).toBeNull();
+    expect(checkoutBusy(env.store, env.checkout, { kind: "resume", run_id: RUN_ID })).toBeUndefined();
   });
 
   it("refuses 409 a run that is live (a live lock holder), even one Studio never started, and records nothing", async () => {
@@ -170,7 +173,8 @@ describe("POST /automate/paused-runs/:run_id/retire (27b)", () => {
     expect(listPausedRuns(env.store).runs[0]?.blocked).toBe("no_kernel_run");
     expect(await retire()).toEqual({ status: 409, body: { error: "run_live" } });
     queueSourceLaunch();
-    expect(listPausedRuns(env.store).runs[0]?.blocked).toBe("run_live");
+    // lq1 (D55): another run live in the checkout no longer blocks the Resume in the list (it queues); Retire still refuses.
+    expect(listPausedRuns(env.store).runs[0]?.blocked).toBeNull();
     expect(await retire()).toEqual({ status: 409, body: { error: "run_live" } });
     expect(retiredRows()).toEqual([]);
     expect(listPausedRuns(env.store).runs.map((r) => r.run_id)).toEqual([RUN_ID]);

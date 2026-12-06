@@ -64,6 +64,7 @@ import { Store } from "../src/store/index.js";
 import type { KernelToolResult } from "../src/tools/server.js";
 import { FakeGitHubClient } from "./fixtures/github-fake.js";
 import { MAX_RUN_FILE_BYTES } from "../src/automate/run-state.js";
+import { RUN_LIMIT_FILE, wakeQueuedRuns } from "../src/automate/run-queue.js";
 import { HEAD, PR, installRunFiles, makeCheckout, toolEnv, writeRunLock } from "./fixtures/loomwright-run-files/harness.js";
 import type { ToolEnv } from "./fixtures/loomwright-run-files/harness.js";
 import { events } from "./loop-helpers.js";
@@ -255,7 +256,7 @@ function writeCrewSettings(dataDir: string, id: string, o: { workspaces: readonl
   );
 }
 
-function unit(o: { withSessions?: boolean; never?: readonly string[]; mode?: "live" | "draft"; agentStatus?: "active" | "off" } = {}): Unit {
+function unit(o: { withSessions?: boolean; never?: readonly string[]; mode?: "live" | "draft"; agentStatus?: "active" | "off"; mirrorStarts?: boolean } = {}): Unit {
   const dataDir = join(tmp, "data");
   const store = new Store({ dataDir });
   const checkout = makeCheckout(tmp, "o-r");
@@ -281,6 +282,8 @@ function unit(o: { withSessions?: boolean; never?: readonly string[]; mode?: "li
     async startSession(params) {
       if (self.startBehaviour.throws !== undefined) throw self.startBehaviour.throws;
       starts.push(params);
+      // lq1: as the real manager does, the started session is a live row at once (the queue reads it).
+      if (o.mirrorStarts === true) callers.set(100 + starts.length, { id: 100 + starts.length, agent: params.agent, status: "running", cwd: params.cwd });
       return { id: 100 + starts.length } as unknown as SessionHandle;
     },
     resumeSession: () => Promise.reject(new Error("unexpected resume")),
@@ -307,6 +310,18 @@ function unit(o: { withSessions?: boolean; never?: readonly string[]; mode?: "li
     stepOf: (id) => getWorkStep(store, `event:${id}:automate-run`)?.result,
   };
   return unitEnv;
+}
+
+/** lq1 (D55): the queued run's event is still pending, its step released, and why it waits (`run_queued: <why>`). */
+function queuedAs(u: Unit, id: number): string | null {
+  expect(getQueueRow(u.store, id)?.status).toBe("pending");
+  expect(u.stepOf(id)).toBeUndefined();
+  return getQueueRow(u.store, id)?.last_error ?? null;
+}
+
+/** lq1: the queue's recheck, now (instead of waiting `RUN_QUEUE_RECHECK_MS`). */
+function recheck(u: Unit): void {
+  wakeQueuedRuns(u.store, new Date());
 }
 
 describe("handleAutomateRun starts one run session (AC3)", () => {
@@ -414,35 +429,39 @@ describe("handleAutomateRun starts one run session (AC3)", () => {
       const second = u.queue(run);
       await u.loop.tick();
       expect(u.starts).toHaveLength(1);
-      expect(u.stepOf(second)).toEqual({ session_id: null, skipped: "run_session_live: session 101" });
+      // lq1 (D55): queued behind the live session, never skipped.
+      expect(queuedAs(u, second)).toBe("run_queued: run_session_live: session 101");
       // The checkout is deleted: a stored reason, not a crash, and the ended session no longer blocks.
       u.callers.set(101, { id: 101, agent: "mason", status: "completed", cwd: realpathSync(u.checkout) });
       rmSync(u.checkout, { recursive: true });
-      const third = u.queue(run);
+      recheck(u);
       await u.loop.tick();
-      expect(u.stepOf(third)).toMatchObject({ session_id: expect.anything() });
+      expect(u.stepOf(second)).toMatchObject({ session_id: expect.anything() });
     } finally {
       u.store.close();
     }
   });
 
   it("starts no second run while the first run session is still live (Loomwright has not written its lock yet), and starts one once it ended", async () => {
-    const u = unit();
+    const u = unit({ mirrorStarts: true });
     try {
       const first = u.queue();
       await u.loop.tick();
       expect(u.stepOf(first)).toEqual({ session_id: 101 });
       u.callers.set(101, { id: 101, agent: "mason", status: "running", cwd: u.checkout });
       const second = u.queue();
-      await u.loop.tick();
+      expect(await u.loop.tick()).toMatchObject({ done: 0, parked: 1 });
       expect(u.starts).toHaveLength(1);
-      expect(u.stepOf(second)).toEqual({ session_id: null, skipped: "run_session_live: session 101" });
-      // The first run ended: a later event starts a new run.
-      u.callers.set(101, { id: 101, agent: "mason", status: "completed", cwd: u.checkout });
+      expect(queuedAs(u, second)).toBe("run_queued: run_session_live: session 101");
+      // A run queued after it waits behind it in the same checkout, even once the checkout frees.
       const third = u.queue();
+      // The first run ended: the queued run starts by itself on its recheck, first in, and the later one waits its turn.
+      u.callers.set(101, { id: 101, agent: "mason", status: "completed", cwd: u.checkout });
+      recheck(u);
       await u.loop.tick();
       expect(u.starts).toHaveLength(2);
-      expect(u.stepOf(third)).toEqual({ session_id: 102 });
+      expect(u.stepOf(second)).toEqual({ session_id: 102 });
+      expect(queuedAs(u, third)).toMatch(/^run_queued: /);
     } finally {
       u.store.close();
     }
@@ -465,34 +484,44 @@ describe("handleAutomateRun starts one run session (AC3)", () => {
       const second = u.queue();
       await u.loop.tick();
       expect(u.starts).toHaveLength(1);
-      expect(u.stepOf(second)).toEqual({ session_id: null, skipped: "run_session_live: session 101" });
+      expect(queuedAs(u, second)).toBe("run_queued: run_session_live: session 101");
     } finally {
       u.store.close();
     }
   });
 
-  it("starts nothing while Loomwright's run state is live (a running run file, or a held run lock) and stores why", async () => {
+  it("queues the run while Loomwright's run state is live (a running run file, or a held run lock), recorded once, and starts it when the checkout frees (lq1)", async () => {
     const u = unit();
     try {
       installRunFiles(u.checkout, "live");
       const id = u.queue();
-      expect(await u.loop.tick()).toMatchObject({ done: 1, failed: 0 });
+      expect(await u.loop.tick()).toMatchObject({ done: 0, failed: 0, parked: 1 });
       expect(u.starts).toEqual([]);
-      expect(u.stepOf(id)).toMatchObject({ session_id: null, skipped: expect.stringMatching(/^run_live: 2026-11-09-100000-stories/) });
+      expect(queuedAs(u, id)).toMatch(/^run_queued: run_live: 2026-11-09-100000-stories/);
+      // Asked again while still busy: still queued, and the park is recorded once.
+      recheck(u);
+      await u.loop.tick();
+      expect(events(u.store, "event_parked").filter((e) => e.payload["queue_id"] === id).map((e) => e.payload["reason"])).toEqual(["run_queued"]);
+      expect(getQueueRow(u.store, id)?.attempts).toBe(1);
 
       // Only the lock: a live holder (this process) reads live too.
       rmSync(join(u.checkout, ".supervisor", "automate"), { recursive: true });
       writeRunLock(u.checkout, process.pid);
-      const second = u.queue();
+      recheck(u);
       await u.loop.tick();
       expect(u.starts).toEqual([]);
-      expect(u.stepOf(second)).toMatchObject({ session_id: null, skipped: expect.stringMatching(/^run_live: /) });
+      expect(queuedAs(u, id)).toMatch(/^run_queued: run_live: /);
+      // The checkout frees: the queued run starts by itself.
+      rmSync(join(u.checkout, ".supervisor", "run.lock"), { recursive: true });
+      recheck(u);
+      await u.loop.tick();
+      expect(u.stepOf(id)).toEqual({ session_id: 101 });
     } finally {
       u.store.close();
     }
   });
 
-  it("starts nothing when the run state cannot be read (it reads as live), and stores why", async () => {
+  it("queues the run while the run state cannot be read (it reads as busy), and says why (lq1)", async () => {
     const u = unit();
     try {
       mkdirSync(join(u.checkout, ".supervisor", "automate"), { recursive: true });
@@ -500,19 +529,26 @@ describe("handleAutomateRun starts one run session (AC3)", () => {
       const id = u.queue();
       await u.loop.tick();
       expect(u.starts).toEqual([]);
-      expect(u.stepOf(id)).toEqual({ session_id: null, skipped: "run_state_unreadable: run_file_too_large" });
+      expect(queuedAs(u, id)).toBe("run_queued: run_state_unreadable: run_file_too_large");
     } finally {
       u.store.close();
     }
   });
 
-  it("starts a run over a parked item: parked is not live (single drain is about a live run)", async () => {
+  it("starts a run over a parked item: parked is not live (single drain is about a live run); one that still holds the run lock queues it (lq1)", async () => {
     const u = unit();
     try {
       installRunFiles(u.checkout, "parked");
       u.queue();
       await u.loop.tick();
       expect(u.starts).toHaveLength(1);
+      // lq1 (D55): a parked run that still holds the run lock holds its checkout; the next run waits, named.
+      writeRunLock(u.checkout, process.pid);
+      u.callers.set(101, { id: 101, agent: "mason", status: "completed", cwd: u.checkout });
+      const id = u.queue();
+      await u.loop.tick();
+      expect(u.starts).toHaveLength(1);
+      expect(queuedAs(u, id)).toMatch(/^run_queued: run_parked: .* holds the run lock$/);
     } finally {
       u.store.close();
     }
@@ -1014,6 +1050,9 @@ describe.skipIf(!notifierGuardInstalled())("the kernel starts the run (AC3, AC4,
     kernels.push(kernel);
     const store = kernel.store;
     store.prepare("INSERT INTO connectors (kind, status, account_login, reachable_repos_json, created_at, updated_at) VALUES ('github', 'connected', 'o', ?, ?, ?)").run(JSON.stringify([REPO]), START, START);
+    // lq1 (D55): mason's and ranger's runs are in two checkouts; the owner's limit lets both run at once (unset: one).
+    mkdirSync(join(dataDir, "config"), { recursive: true });
+    writeFileSync(join(dataDir, RUN_LIMIT_FILE), `${JSON.stringify({ runs_at_once: 2 })}\n`);
 
     const workspaces: Record<string, string> = {};
     const playbooks: Record<string, number> = {};

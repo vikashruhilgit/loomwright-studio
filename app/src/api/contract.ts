@@ -64,7 +64,8 @@ export type RouteOrigin =
   | "lc-2"
   | "lc-6"
   | "lc-9"
-  | "hk-1";
+  | "hk-1"
+  | "lq1";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -121,6 +122,9 @@ export interface ContractRoute {
  * The archive's four routes are `hk-1`: archive and restore a playbook (the
  * playbooks feature serves them) and a crew member (the agents feature). No
  * agent tool calls them. Owner routes too.
+ *
+ * The run queue's four routes are `lq1` (D55): its read, the owner's limit (the app's seventh `PUT`), and moving
+ * or removing a queued run. No agent tool calls them, and the kernel refuses a write from a kernel-started session.
  */
 export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/status", origin: "phase-1" },
@@ -208,6 +212,10 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/automate/paused-runs/:run_id/retire", origin: "p8-item-27" },
   { method: "GET", path: "/automate/paused-runs/:run_id/discard-plan", origin: "p8-item-23" },
   { method: "POST", path: "/automate/paused-runs/:run_id/discard", origin: "p8-item-23" },
+  { method: "GET", path: "/automate/run-queue", origin: "lq1" },
+  { method: "PUT", path: "/automate/run-queue/limit", origin: "lq1" },
+  { method: "POST", path: "/automate/run-queue/:queue_id/move", origin: "lq1" },
+  { method: "POST", path: "/automate/run-queue/:queue_id/remove", origin: "lq1" },
   { method: "GET", path: "/away", origin: "d51" },
   { method: "PUT", path: "/away", origin: "d51" },
   { method: "POST", path: "/away/off", origin: "d51" },
@@ -2031,6 +2039,10 @@ export interface ContractRouteMap {
   "POST /automate/paused-runs/:run_id/retire": Route<NoQuery, PausedRunRetireBody, PausedRunRetireResponse>;
   "GET /automate/paused-runs/:run_id/discard-plan": Route<DiscardPlanQuery, undefined, DiscardPlanResponse>;
   "POST /automate/paused-runs/:run_id/discard": Route<NoQuery, DiscardBody, DiscardResponse>;
+  "GET /automate/run-queue": Route<NoQuery, undefined, RunQueueResponse>;
+  "PUT /automate/run-queue/limit": Route<NoQuery, RunLimitBody, RunLimitResponse>;
+  "POST /automate/run-queue/:queue_id/move": Route<NoQuery, RunQueueMoveBody, RunQueueWriteResponse>;
+  "POST /automate/run-queue/:queue_id/remove": Route<NoQuery, Record<string, never>, RunQueueWriteResponse>;
   "GET /away": Route<NoQuery, undefined, AwayResponse>;
   "PUT /away": Route<NoQuery, AwaySetting, AwayResponse>;
   "POST /away/off": Route<NoQuery, undefined, AwayResponse>;
@@ -2211,6 +2223,70 @@ export interface PausedRunUnreadable {
   readonly agent: string;
   readonly checkout: string;
   readonly reason: string;
+}
+
+// ---- The run queue (lq1, D55) -----------------------------------------------------------------------------------
+// A mirror of `kernel/src/automate/run-queue.ts` and `kernel/src/gui/run-queue.ts`. Every write is the owner's: the
+// kernel refuses one from a kernel-started session (`403 session_refused`).
+
+/** The owner's runs-at-once limit across checkouts. `unset` (and an `invalid` file) start one run at a time. */
+export interface RunQueueLimit {
+  readonly state: "set" | "unset" | "invalid";
+  readonly runs_at_once: number | null;
+  readonly effective: number;
+}
+
+/** One queued `/automate` run: its event, position (1 runs next), what it runs and why it waits (one line). */
+export interface QueuedRunView {
+  readonly queue_id: number;
+  readonly position: number;
+  readonly sort: number;
+  readonly agent: string;
+  readonly kind: "backlog" | "resume";
+  readonly checkout: string;
+  readonly repo: string | null;
+  readonly backlog: string | null;
+  readonly run_id: string | null;
+  readonly source: "playbook" | "manual";
+  readonly enqueued_at: string;
+  readonly not_before: string | null;
+  readonly waiting: string | null;
+}
+
+/** One checkout: its running session, its queued runs (queue ids), why it is busy, and the parked runs that block it. */
+export interface RunQueueCheckoutView {
+  readonly checkout: string;
+  readonly running: { readonly session_id: number; readonly agent: string } | null;
+  readonly queued: readonly number[];
+  readonly busy: string | null;
+  readonly blocked_by: readonly { readonly run_id: string; readonly reason: string | null; readonly stranded: boolean }[];
+}
+
+/** `GET /automate/run-queue`. */
+export interface RunQueueResponse {
+  readonly limit: RunQueueLimit;
+  readonly running: readonly { readonly session_id: number; readonly agent: string; readonly checkout: string }[];
+  readonly queued: readonly QueuedRunView[];
+  readonly checkouts: readonly RunQueueCheckoutView[];
+}
+
+/** `PUT /automate/run-queue/limit`: a whole number from 1 to 32, or null for unset. 400 `invalid_body` otherwise. */
+export interface RunLimitBody {
+  readonly runs_at_once: number | null;
+}
+
+export interface RunLimitResponse {
+  readonly limit: RunQueueLimit;
+}
+
+/** `POST /automate/run-queue/:queue_id/move`: 1 runs it next. 400 `invalid_position` / `invalid_body`, 404 `not_queued`. */
+export interface RunQueueMoveBody {
+  readonly position: number;
+}
+
+/** A move's or a removal's answer: the queued runs in their new order. A removal is refused 409 `starting` while it starts. */
+export interface RunQueueWriteResponse {
+  readonly queued: readonly QueuedRunView[];
 }
 
 /** `GET /automate/paused-runs`. */

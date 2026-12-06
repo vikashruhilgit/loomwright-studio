@@ -23,6 +23,10 @@ Each tick handles the eligible `pending` rows one at a time:
 
 The next row is chosen afresh after each one, so a row a handler enqueues during the tick is handled in that tick at its priority: a `high` row enqueued while handling a `normal` row runs before the remaining `normal` and `low` rows. Likewise, a row from an earlier tick whose `not_before` passes while the tick is running is taken in that tick, at its priority. (The phase 1 loop walked rows by increasing id, so it skipped such a row until the next tick.)
 
+## Queued `/automate` runs (D55)
+
+A kernel `/automate` run that must wait (its checkout busy, or not its turn) stays a `pending` `automate_run` message row, parked `run_queued` and asked again every 15 s; it is not a second queue. The order among those runs is the owner's position (`automate_run_order`, migration 30), never `priority`, which keeps meaning dispatch order across every event kind. The loop records a row's first `run_queued` park only. See [the run queue](automate.md#the-run-queue-d55-lq1).
+
 ## Honest limits
 
 - No starvation guard: a steady stream of `high` rows delays `low` rows indefinitely.
