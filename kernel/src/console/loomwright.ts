@@ -155,7 +155,7 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
     if (ws.state !== "ready") return { error: "workspace_unavailable", message: `${ws.path} reads ${ws.state}` };
     try {
       const install = resolveInstall(ws.path);
-      return { workspace: { id: ws.id, path: ws.path }, installPath: install.installPath, contract: resolveCockpitContract(install.contract) };
+      return { workspace: { id: ws.id, path: ws.path, repo: ws.repo }, installPath: install.installPath, contract: resolveCockpitContract(install.contract) };
     } catch (err) {
       return { error: "loomwright_unavailable", message: `no Loomwright install resolves for ${ws.path}: ${err instanceof Error ? err.message : String(err)}` };
     }
