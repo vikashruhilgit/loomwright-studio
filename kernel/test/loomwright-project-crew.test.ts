@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath } from "../src/agents/index.js";
 import { startApiServer } from "../src/api/server.js";
 import type { ApiServer } from "../src/api/server.js";
-import { decideApproval, holdOrUseGrant } from "../src/approvals/store.js";
+import { decideApproval, holdOrUseGrant, requestApproval } from "../src/approvals/store.js";
 import { AUTOMATE_RUN_KEY, AUTOMATE_RUN_POLICY, handleAutomateRun } from "../src/automate/launch.js";
 import type { RunStateRead } from "../src/automate/run-state.js";
 import { queuedRuns, wakeQueuedRuns } from "../src/automate/run-queue.js";
@@ -28,9 +28,12 @@ import type { CockpitActionDeps, CockpitTarget } from "../src/loomwright/actions
 import { PINNED_COCKPIT_CONTRACTS, resolveCockpitContract } from "../src/loomwright/cockpit-contract.js";
 import type { ResolvedCockpitContract } from "../src/loomwright/cockpit-contract.js";
 import {
+  MANAGER_CHARTER_RULES,
   MANAGER_OFFER_REF,
   isManagerSlotWrite,
   managerScopeGaps,
+  managerStatus,
+  pageRunRefusal,
   messageManagersOfUpdate,
   offerManagerSetup,
   projectManager,
@@ -75,8 +78,11 @@ afterEach(async () => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-/** A registered crew member and its settings file: a Manager's narrow policy unless `o` widens it. No workspaces listed. */
-function crew(id: string, o: { tools?: readonly string[]; bash?: readonly string[]; githubWrite?: boolean; status?: string; model?: string }): void {
+/**
+ * A registered crew member and its settings file: a Manager's narrow policy (Read only, no GitHub connector, no never
+ * list, no workspaces) unless `o` widens it.
+ */
+function crew(id: string, o: { tools?: readonly string[]; bash?: readonly string[]; githubWrite?: boolean; githubRead?: boolean; never?: readonly string[]; status?: string; model?: string }): void {
   store
     .prepare("INSERT OR REPLACE INTO agents (id, display_name, avatar_shape, avatar_hue, status, created_by, charter_json) VALUES (?, ?, 'crab', 'crew-teal', ?, 'owner', '{}')")
     .run(id, id, o.status ?? "active");
@@ -88,10 +94,16 @@ function crew(id: string, o: { tools?: readonly string[]; bash?: readonly string
       model: o.model ?? MANAGER_MODEL,
       permission_mode: "default",
       tool_policy: { allowedTools: ["Read", ...(o.tools ?? [])], allowedBashPrefixes: [...(o.bash ?? [])] },
-      connectors: o.githubWrite === true ? { github: "write" } : { github: "read" },
+      ...(o.never === undefined ? {} : { never: [...o.never] }),
+      connectors: o.githubWrite === true ? { github: "write" } : o.githubRead === true ? { github: "read" } : [],
       workspaces: [],
     }),
   );
+}
+
+/** Wright's held `kernel_agent_create` card proposing crew member `id` named `name`, as the charter tool holds it. */
+function holdDraft(id: string, name: string): number {
+  return requestApproval(store, { agent: "wright", sessionId: null, action: "kernel_agent_create", payload: { input: { charter: { id, display_name: name } } }, source: "tool" }, T0).id;
 }
 
 function pinned(): ResolvedCockpitContract {
@@ -187,13 +199,25 @@ describe("the project's Manager slot (lq2)", () => {
       ["editor", { tools: ["mcp__kernel__kernel_agent_update"] }, "tool: mcp__kernel__kernel_agent_update"],
       ["writer", { githubWrite: true }, "connector: github write"],
       ["sheller", { bash: ["bash /lw/scripts/automate-next-step.sh"] }, "bash prefix: bash /lw/scripts/automate-next-step.sh"],
+      // Live test 2026-12-06: a page run gets no GitHub token, so any GitHub grant denies its gh calls.
+      ["reader", { githubRead: true }, "connector: github (a page run gets no GitHub token, so this grant denies every gh call in it)"],
+      // Live test 2026-12-06: a page run inherits the Manager's never list, so these would deny its push and PR work.
+      ["blocker", { never: ["git_push"] }, "never: git_push (a page run needs it; each such call is still held for the owner)"],
+      ["prless", { never: ["gh_pr_create", "gh_issue_close"] }, "never: gh_pr_create (a page run needs it; each such call is still held for the owner)"],
     ] as const) {
       crew(id, o);
       expect(managerScopeGaps(store, id)).toContain(gap);
       expect(setProjectManager(store, ws, id, T0)).toMatchObject({ ok: false, error: "manager_scope_too_broad" });
     }
     expect(managerScopeGaps(store, "lwm")).toEqual([]);
+    // A never category a page run does not need (an issue close) is no conflict.
+    crew("tidy", { never: ["gh_issue_close", "settings_write"] });
+    expect(managerScopeGaps(store, "tidy")).toEqual([]);
     expect(projectManager(store, ws)).toBeUndefined();
+    // The launch checks the same: a Manager whose never list grew to block push since it was assigned is refused, named.
+    setProjectManager(store, ws, "tidy", T0);
+    crew("tidy", { never: ["git_push"] });
+    expect(pageRunRefusal(store, ws, "tidy", workspace)).toBe("manager_scope_too_broad: never: git_push (a page run needs it; each such call is still held for the owner)");
   });
 
   it("the API server refuses a kernel-started session's write of the slot; the owner's write and any read are answered", async () => {
@@ -251,13 +275,52 @@ describe("Wright drafts and keeps the Manager; nothing is created for it (lq2)",
     const payload = JSON.parse(rows[0]?.payload_json ?? "{}") as { agent: string; text: string };
     expect(payload.agent).toBe("wright");
     expect(payload.text).toContain("LW Manager");
-    expect(payload.text).toMatch(/no merge tool/);
+    // Live test 2026-12-06: the offer states what a page run needs, so Wright's draft does not block the run's push.
+    expect(payload.text).toContain(MANAGER_CHARTER_RULES);
+    expect(payload.text).toMatch(/inherits the Manager's never list, so leave git_push, gh_pr_create, gh_pr_edit, gh_pr_comment off it/);
+    expect(payload.text).toMatch(/no GitHub connector at all/);
+    expect(payload.text).toMatch(/no automate tool: kernel_automate_prepare and kernel_automate_state belong to the Hand tickets job, which needs GitHub write/);
+    expect(payload.text).toMatch(/a merge tool \(kernel_automate_merge_check, kernel_merge_approval_request\)/);
+    expect(payload.text).not.toMatch(/no GitHub write/);
     expect(store.prepare("SELECT count(*) FROM agents").pluck().get()).toBe(agentsBefore);
     expect(projectManager(store, ws)).toBeUndefined();
     // A project whose slot is set gets no offer.
     const other = Number(store.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES ('/w/b', 'o/b', ?, ?)").run(T0.toISOString(), T0.toISOString()).lastInsertRowid);
     setProjectManager(store, other, "lwm", T0);
     expect(offerManagerSetup(store, other, T0)).toBe(false);
+  });
+
+  it("after the owner denies Wright's draft the offer can be sent again, on an owner act only; while one is open it is not (no loop)", () => {
+    expect(offerManagerSetup(store, ws, T0)).toBe(true);
+    const first = store.prepare<[], number>("SELECT id FROM event_queue ORDER BY id DESC LIMIT 1").pluck().get() as number;
+    // Wright has the offer: drafting, and a second ask is a no-op.
+    expect(managerStatus(store, ws)).toMatchObject({ state: "drafting", offer_queue_id: first });
+    expect(offerManagerSetup(store, ws, T0)).toBe(false);
+    // Wright's turn ran and raised its draft: waiting in Approvals, still no second offer.
+    store.prepare("UPDATE event_queue SET status = 'done' WHERE id = ?").run(first);
+    const card = holdDraft("lw-manager", "LW Manager");
+    expect(managerStatus(store, ws)).toEqual({ state: "draft_waiting", approval_id: card, name: "LW Manager", agent: "lw-manager" });
+    expect(offerManagerSetup(store, ws, T0)).toBe(false);
+    // The owner denies it: none, and the next owner act sends a second offer, with its own source_ref.
+    decideApproval(store, { id: card, decision: "deny", by: "owner" }, T0);
+    expect(managerStatus(store, ws)).toMatchObject({ state: "none", last_offer: { queue_id: first, ended: "denied" } });
+    expect(offerManagerSetup(store, ws, T0)).toBe(true);
+    const refs = store.prepare<[], string>(`SELECT source_ref FROM event_queue WHERE source_ref LIKE '${MANAGER_OFFER_REF}%' ORDER BY id`).pluck().all();
+    expect(refs).toEqual([`${MANAGER_OFFER_REF}:${ws}`, `${MANAGER_OFFER_REF}:${ws}:2`]);
+    const second = JSON.parse(store.prepare<[], string>("SELECT payload_json FROM event_queue ORDER BY id DESC LIMIT 1").pluck().get() as string) as { text: string };
+    expect(second.text).toMatch(/did not take the last draft/);
+    expect(offerManagerSetup(store, ws, T0)).toBe(false);
+  });
+
+  it("the status reads draft_approved when the owner approved a drafted crew member that fills no slot yet, and assigned once it does", () => {
+    offerManagerSetup(store, ws, T0);
+    store.prepare("UPDATE event_queue SET status = 'done'").run();
+    const card = holdDraft("lwm", "LW Manager");
+    store.prepare("UPDATE approvals SET status = 'approved', decision = 'once' WHERE id = ?").run(card);
+    expect(managerStatus(store, ws)).toEqual({ state: "draft_approved", approval_id: card, agent: "lwm", name: "LW Manager" });
+    expect(offerManagerSetup(store, ws, T0)).toBe(false);
+    setProjectManager(store, ws, "lwm", T0);
+    expect(managerStatus(store, ws)).toMatchObject({ state: "assigned", manager: "lwm" });
   });
 
   it("a Loomwright update that changes what an action needs (lc-4 reconsent) messages Wright once per change, naming the Managers; none while no project has one", () => {

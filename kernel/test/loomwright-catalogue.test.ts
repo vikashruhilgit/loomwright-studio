@@ -477,12 +477,13 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
     await route("GET", "/loomwright/workspaces/:id")(req({ id: String(id) }));
     await route("GET", "/loomwright/overview")(req({}));
     expect(writeCounts()).toEqual(before);
-    expect(LOOMWRIGHT_COCKPIT_ROUTES).toHaveLength(15);
-    expect(LOOMWRIGHT_COCKPIT_ROUTES.slice(-4)).toEqual([
+    expect(LOOMWRIGHT_COCKPIT_ROUTES).toHaveLength(16);
+    expect(LOOMWRIGHT_COCKPIT_ROUTES.slice(-5)).toEqual([
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs" },
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id" },
       { method: "GET", path: "/loomwright/workspaces/:id/manager" },
       { method: "PUT", path: "/loomwright/workspaces/:id/manager" },
+      { method: "POST", path: "/loomwright/workspaces/:id/manager/offer" },
     ]);
     expect(loomwrightPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual(LOOMWRIGHT_COCKPIT_ROUTES.map((r) => `${r.method} ${r.path}`));
   });

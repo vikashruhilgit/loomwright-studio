@@ -19,6 +19,7 @@ import type {
   LoomwrightRefreshResponse,
   LoomwrightReportState,
   LoomwrightWorkspaceResponse,
+  ProjectManagerResponse,
   StudioBridge,
 } from "../../api/contract";
 import { type Read, type Reply, NOT_READ, failureDetail, nextRead, replyOf } from "../schedules/model";
@@ -60,6 +61,18 @@ export const readAutomateRuns = (api: StudioBridge, id: number, offset: number, 
 /** lc-9: one run's details: its config, `## Current` block and Progress timeline. */
 export const readRunDetail = (api: StudioBridge, id: number, runId: string): Promise<Reply<LoomwrightRunDetailResponse>> =>
   send(api, { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id", params: { id, run_id: runId } });
+
+/** lq2: the project's Manager slot and where it stands. */
+export const readManager = (api: StudioBridge, id: number): Promise<Reply<ProjectManagerResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/manager", params: { id } });
+
+/** lq2: the owner makes `agent` the project's Manager (the kernel checks its charter). */
+export const assignManager = (api: StudioBridge, id: number, agent: string): Promise<Reply<ProjectManagerResponse>> =>
+  send(api, { method: "PUT", path: "/loomwright/workspaces/:id/manager", params: { id }, body: { agent } });
+
+/** lq2: the owner's "Ask Wright again" (one offer, only while nothing is under way). */
+export const offerManager = (api: StudioBridge, id: number): Promise<Reply<ProjectManagerResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/workspaces/:id/manager/offer", params: { id }, body: {} });
 
 /** A failed reply in words for a one-line notice. */
 export function replyProblem(request: string, reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>): string {

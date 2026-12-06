@@ -12,6 +12,7 @@ import { AutomateRunsTab } from "./AutomateRunsTab";
 import { BacklogTab } from "./BacklogTab";
 import { CleanupTab } from "./CleanupTab";
 import { InsightsTab } from "./InsightsTab";
+import { ManagerStatus } from "./ManagerStatus";
 import { Note } from "./parts";
 import { RunsTab } from "./RunsTab";
 import { SetupTab } from "./SetupTab";
@@ -69,6 +70,7 @@ export function ProjectTabs({ tab, data, state, ...props }: ProjectTabsProps) {
   useEffect(() => setQuery(""), [props.workspace]);
   return (
     <div className="loomwright-project" data-testid="loomwright-project">
+      <ManagerStatus api={props.api} workspace={props.workspace} pollMs={props.pollMs} />
       <nav className="loomwright-tabs" aria-label="Project">
         {PROJECT_TABS.map((t) => (
           <a

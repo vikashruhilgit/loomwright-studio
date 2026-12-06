@@ -34,6 +34,7 @@ import { getAgent } from "../agents/registry.js";
 import { readAgentSettings, WRIGHT_ID } from "../agents/settings.js";
 import { appendEvent } from "../loop/internal.js";
 import { enqueueEvent } from "../loop/queue.js";
+import type { NeverCategory } from "../sessions/policy.js";
 import type { Store } from "../store/index.js";
 
 /** The kernel tools a Manager's charter may never grant: the merge tools and the charter editors. */
@@ -66,12 +67,25 @@ export function projectManager(store: Store, workspaceId: number): ProjectManage
     .get(workspaceId);
 }
 
-/** Whether `method path` writes a project's Manager slot: refused to a marked session by the API server. */
+/** Whether `method path` writes a project's Manager slot or asks for its offer: refused to a marked session by the API server. */
 export function isManagerSlotWrite(method: string | undefined, path: string): boolean {
-  return method !== undefined && method !== "GET" && method !== "HEAD" && /^\/loomwright\/workspaces\/[^/]+\/manager$/.test(path);
+  return method !== undefined && method !== "GET" && method !== "HEAD" && /^\/loomwright\/workspaces\/[^/]+\/manager(\/offer)?$/.test(path);
 }
 
-/** Why crew member `agent`'s settings are too broad for a Manager (each a short reason), or `[]`. An unreadable file is a gap. */
+/**
+ * The `never` categories a page run cannot work without (live test, 2026-12-06). A page run carries the Manager's own
+ * `never` list (`launch.ts`), so a category here would deny the run's push or PR work `agent_boundary` instead of
+ * holding it for the owner. Each such call is still held by the approval gate; leaving it off `never` grants nothing.
+ */
+export const PAGE_RUN_NEEDS: readonly NeverCategory[] = Object.freeze(["git_push", "gh_pr_create", "gh_pr_edit", "gh_pr_comment"]);
+
+/**
+ * Why crew member `agent`'s settings are wrong for a Manager (each a short reason naming the conflict), or `[]`. An
+ * unreadable file is a gap. Too broad: a forbidden tool, a `bash` / `.sh` / Loomwright shell prefix. Wrong for a page
+ * run: any GitHub connector grant (a page run has no playbook, so the session manager mints it no GitHub token, and
+ * with the `github` grant every `gh` call in it is denied `use_kernel_github_tools`; with none, its `git` and `gh` use
+ * the kernel's own environment, as the cockpit's runs always have), or a `never` category the run needs.
+ */
 export function managerScopeGaps(store: Store, agent: string): string[] {
   const read = readAgentSettings(store.dataDir, agent);
   if (!read.ok) return [`settings_unreadable: ${read.error}`];
@@ -83,6 +97,10 @@ export function managerScopeGaps(store: Store, agent: string): string[] {
     if (/^(bash|sh|zsh)(\s|$)/.test(p) || /loomwright/i.test(p) || /\.sh(\s|$)/.test(p)) gaps.push(`bash prefix: ${p}`);
   }
   if (s.githubWrite === true) gaps.push("connector: github write");
+  else if ((s.connectors ?? []).includes("github")) gaps.push("connector: github (a page run gets no GitHub token, so this grant denies every gh call in it)");
+  for (const category of s.never ?? []) {
+    if (PAGE_RUN_NEEDS.includes(category)) gaps.push(`never: ${category} (a page run needs it; each such call is still held for the owner)`);
+  }
   return gaps;
 }
 
@@ -178,14 +196,94 @@ export function queuePageRun(store: Store, workspaceId: number, manager: string,
   return enqueueEvent(store, { kind: "message", payload: { agent: manager, [AUTOMATE_RUN_KEY]: { kind: "backlog", ...attribution, backlog } } }, at).id;
 }
 
+/** The Manager rules every offer states (what `managerScopeGaps` checks), in Wright's words. */
+export const MANAGER_CHARTER_RULES = [
+  "A page run is started and driven by the kernel, so the Manager's charter needs Read and no automate tool: kernel_automate_prepare and kernel_automate_state belong to the Hand tickets job, which needs GitHub write.",
+  "Grant it no GitHub connector at all, not even read: a page run gets no GitHub token, and with the github grant every gh call in it is denied; without it the run's git and gh use the kernel's own sign-in.",
+  `A page run inherits the Manager's never list, so leave ${PAGE_RUN_NEEDS.join(", ")} off it: each push and pull request write is still held for the owner's approval.`,
+  "Never grant Skill, a merge tool (kernel_automate_merge_check, kernel_merge_approval_request), a charter-editing tool (kernel_agent_create, kernel_agent_update) or a bash or Loomwright shell prefix.",
+  "The kernel refuses to assign a charter that breaks any of these and names the conflict.",
+].join(" ");
+
+/** Where a project's Manager stands, as the Loomwright page shows it (`GET /loomwright/workspaces/:id/manager`). */
+export type ManagerStatus =
+  /** The slot names a Manager. */
+  | { readonly state: "assigned"; readonly manager: string; readonly set_at: string }
+  /** Wright has the offer and has not finished its turn on it. */
+  | { readonly state: "drafting"; readonly offer_queue_id: number; readonly offered_at: string; readonly thread_id: number | null }
+  /** Wright's charter draft waits for the owner's decision in Approvals. */
+  | { readonly state: "draft_waiting"; readonly approval_id: number; readonly name: string | null; readonly agent: string | null }
+  /** The owner approved a drafted crew member that is not assigned yet. */
+  | { readonly state: "draft_approved"; readonly approval_id: number; readonly agent: string; readonly name: string | null }
+  /** No Manager and nothing under way: the next owner act (automation on, or "ask Wright again") sends an offer. */
+  | { readonly state: "none"; readonly last_offer: { readonly queue_id: number; readonly offered_at: string; readonly ended: "denied" | "no_draft" } | null };
+
+/** The workspace's offers' `source_ref`s: `lw-manager-offer:<id>` for the first, `…:<id>:<n>` for each later one. */
+function offersOf(store: Store, workspaceId: number): { readonly id: number; readonly enqueued_at: string; readonly status: string }[] {
+  return store
+    .prepare<[string, string], { id: number; enqueued_at: string; status: string }>("SELECT id, enqueued_at, status FROM event_queue WHERE source_ref = ? OR source_ref LIKE ? ORDER BY id DESC")
+    .all(`${MANAGER_OFFER_REF}:${workspaceId}`, `${MANAGER_OFFER_REF}:${workspaceId}:%`);
+}
+
+/** A held `kernel_agent_create` card's proposed crew member id and display name, read as data. */
+function draftOf(payloadJson: string): { readonly agent: string | null; readonly name: string | null } {
+  try {
+    const input = (JSON.parse(payloadJson) as { input?: { charter?: { id?: unknown; display_name?: unknown } } }).input;
+    const c = input?.charter;
+    return { agent: typeof c?.id === "string" ? c.id : null, name: typeof c?.display_name === "string" ? c.display_name.slice(0, 80) : null };
+  } catch {
+    return { agent: null, name: null };
+  }
+}
+
 /**
- * The setup offer: when the owner turns on automation for workspace `workspaceId` (its `automate` action set to Ask or
- * Auto) and its slot is empty, ONE message to Wright, ever, per workspace (`source_ref`). Answers whether it queued.
+ * Where workspace `workspaceId`'s Manager stands. After the newest offer: a pending `kernel_agent_create` card of
+ * Wright's is `draft_waiting`; while the offer's message is queued or Wright's turn on it runs, `drafting` (with the
+ * chat thread it landed in); an approved create whose crew member exists and fills no slot here is `draft_approved`;
+ * otherwise `none`, saying whether the last draft was denied. Honest limit: any create card Wright raises after the
+ * offer counts, so a crew member drafted for another reason in that window shows here, under its own name.
+ */
+export function managerStatus(store: Store, workspaceId: number): ManagerStatus {
+  const slot = projectManager(store, workspaceId);
+  if (slot !== undefined) return { state: "assigned", manager: slot.manager, set_at: slot.set_at };
+  const offer = offersOf(store, workspaceId)[0];
+  if (offer === undefined) return { state: "none", last_offer: null };
+  const creates = store
+    .prepare<[string], { id: number; status: string; payload_json: string }>(
+      "SELECT id, status, payload_json FROM approvals WHERE action = 'kernel_agent_create' AND requesting_agent = 'wright' AND requested_at >= ? ORDER BY id DESC",
+    )
+    .all(offer.enqueued_at);
+  const pending = creates.find((c) => c.status === "pending");
+  if (pending !== undefined) return { state: "draft_waiting", approval_id: pending.id, ...draftOf(pending.payload_json) };
+  const message = store
+    .prepare<[number], { status: string; thread_id: number | null }>(
+      "SELECT m.status, t.thread_id FROM brain_messages m LEFT JOIN brain_message_threads t ON t.message_id = m.id WHERE m.queue_id = ?",
+    )
+    .get(offer.id);
+  if (offer.status === "pending" || message?.status === "queued" || message?.status === "running") {
+    return { state: "drafting", offer_queue_id: offer.id, offered_at: offer.enqueued_at, thread_id: message?.thread_id ?? null };
+  }
+  const latest = creates[0];
+  if (latest !== undefined && latest.status === "approved") {
+    const drafted = draftOf(latest.payload_json);
+    if (drafted.agent !== null && getAgent(store, drafted.agent) !== undefined) return { state: "draft_approved", approval_id: latest.id, agent: drafted.agent, name: drafted.name };
+  }
+  return { state: "none", last_offer: { queue_id: offer.id, offered_at: offer.enqueued_at, ended: latest !== undefined && latest.status !== "approved" ? "denied" : "no_draft" } };
+}
+
+/**
+ * The setup offer: ONE message to Wright asking it to draft workspace `workspaceId`'s Manager. Sent only on an owner
+ * act (turning automation on, `automate` set to Ask or Auto; or the page's "Ask Wright again",
+ * `POST /loomwright/workspaces/:id/manager/offer`), and only while `managerStatus` reads `none`: never while a Manager
+ * is assigned, an offer is still with Wright, a draft waits in Approvals or an approved one waits to be assigned. So a
+ * denied draft can be asked for again, and nothing loops: each offer needs its own owner act. The first offer's
+ * `source_ref` is `lw-manager-offer:<id>`, each later one `lw-manager-offer:<id>:<n>`. Answers whether it queued.
  */
 export function offerManagerSetup(store: Store, workspaceId: number, at: Date): boolean {
-  if (projectManager(store, workspaceId) !== undefined) return false;
+  if (managerStatus(store, workspaceId).state !== "none") return false;
   const ws = savedWorkspace(store, workspaceId);
   if (ws === undefined) return false;
+  const earlier = offersOf(store, workspaceId).length;
   const existing = store.prepare<[], string>("SELECT DISTINCT manager FROM loomwright_project_crew ORDER BY manager").pluck().all();
   const proposal =
     existing.length > 0
@@ -193,12 +291,15 @@ export function offerManagerSetup(store: Store, workspaceId: number, at: Date): 
       : `Draft a new crew member's charter with kernel_agent_create (proposed name "${PROPOSED_MANAGER_NAME}", which the owner can change)`;
   const text = [
     `The owner turned on automation for the Loomwright project ${ws.path} (workspace ${workspaceId}), which has no Manager.`,
-    `${proposal}. A Manager owns the project's /automate runs started from the Loomwright page and keeps track of them; it may read runs and, later, answer the questions the owner allows.`,
-    "Its charter must grant no Skill, no merge tool (kernel_automate_merge_check, kernel_merge_approval_request), no charter-editing tool, no GitHub write and no bash or Loomwright shell prefix: the kernel refuses to assign one that does.",
+    earlier > 0 ? "The owner did not take the last draft; draft again." : "",
+    `${proposal}. A Manager owns the project's /automate runs started from the Loomwright page; the kernel runs them as the Manager's sessions, and later the Manager may answer the questions the owner allows.`,
+    MANAGER_CHARTER_RULES,
     "Nothing is created or assigned until the owner approves; the owner assigns the Manager on the Loomwright page.",
-  ].join(" ");
-  const queued = enqueueEvent(store, { kind: "message", payload: { text, agent: WRIGHT_ID }, sourceRef: `${MANAGER_OFFER_REF}:${workspaceId}` }, at);
-  return queued.created;
+  ]
+    .filter((s) => s !== "")
+    .join(" ");
+  const sourceRef = earlier === 0 ? `${MANAGER_OFFER_REF}:${workspaceId}` : `${MANAGER_OFFER_REF}:${workspaceId}:${earlier + 1}`;
+  return enqueueEvent(store, { kind: "message", payload: { text, agent: WRIGHT_ID }, sourceRef }, at).created;
 }
 
 /**

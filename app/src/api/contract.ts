@@ -236,6 +236,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id", origin: "lc-9" },
   { method: "GET", path: "/loomwright/workspaces/:id/manager", origin: "lq2" },
   { method: "PUT", path: "/loomwright/workspaces/:id/manager", origin: "lq2" },
+  { method: "POST", path: "/loomwright/workspaces/:id/manager/offer", origin: "lq2" },
 ]);
 
 // ---- Shared shapes -------------------------------------------------------------
@@ -2065,6 +2066,7 @@ export interface ContractRouteMap {
   "GET /loomwright/workspaces/:id/automate-runs/:run_id": Route<NoQuery, undefined, LoomwrightRunDetailResponse>;
   "GET /loomwright/workspaces/:id/manager": Route<NoQuery, undefined, ProjectManagerResponse>;
   "PUT /loomwright/workspaces/:id/manager": Route<NoQuery, ProjectManagerBody, ProjectManagerResponse>;
+  "POST /loomwright/workspaces/:id/manager/offer": Route<NoQuery, Record<string, never>, ProjectManagerResponse>;
 }
 
 export type RouteKey = keyof ContractRouteMap;
@@ -2234,11 +2236,30 @@ export interface PausedRunUnreadable {
 // A mirror of `kernel/src/loomwright/project-crew.ts`. The slot is the owner's: the kernel refuses a write from a
 // kernel-started session (`403 session_refused`).
 
-/** `GET|PUT /loomwright/workspaces/:id/manager`: the project's Manager (a crew member id), or null when none. */
+/**
+ * Where a project's Manager stands (`managerStatus` in the kernel): `assigned`; `drafting` (Wright has the offer, in
+ * chat thread `thread_id` when known); `draft_waiting` (Wright's charter draft is approval `approval_id`); `draft_approved`
+ * (the owner approved a drafted crew member that is not assigned yet); `none` (nothing under way; `last_offer` says
+ * whether the last draft was denied).
+ */
+export type ProjectManagerStatus =
+  | { readonly state: "assigned"; readonly manager: string; readonly set_at: string }
+  | { readonly state: "drafting"; readonly offer_queue_id: number; readonly offered_at: string; readonly thread_id: number | null }
+  | { readonly state: "draft_waiting"; readonly approval_id: number; readonly name: string | null; readonly agent: string | null }
+  | { readonly state: "draft_approved"; readonly approval_id: number; readonly agent: string; readonly name: string | null }
+  | { readonly state: "none"; readonly last_offer: { readonly queue_id: number; readonly offered_at: string; readonly ended: "denied" | "no_draft" } | null };
+
+/**
+ * `GET|PUT /loomwright/workspaces/:id/manager` and `POST …/manager/offer`: the project's Manager (a crew member id), or
+ * null when none, and where it stands. `POST …/offer` (the owner's "Ask Wright again") sends Wright one offer only
+ * while the status is `none`, else `409 manager_offer_open`.
+ */
 export interface ProjectManagerResponse {
   readonly workspace_id: number;
   readonly manager: string | null;
   readonly set_at: string | null;
+  /** Optional: a kernel from before the status (the first lq2 build) sends none. */
+  readonly status?: ProjectManagerStatus;
 }
 
 /**
