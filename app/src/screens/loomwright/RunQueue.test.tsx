@@ -17,16 +17,24 @@ import type {
 } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
 import { AUTOMATE_RUNS_PAGE } from "./AutomateRunsTab";
-import { RunQueueTab, queuedIdOf, startRefusalText, startablePlans, waitingWords } from "./RunQueue";
+import { MODE_WORDS, planStartBlock, queuedIdOf, startRefusalText, waitingWords } from "./PageStart";
+import { RunQueueTab } from "./RunQueue";
 import { entry, refused, run, workspace } from "./test-fixtures";
 
 afterEach(cleanup);
 
 const CHECKOUT = "/Users/owner/code/repo-5";
 
-const plan = (path: string, over: Partial<LoomwrightBacklogPlan> = {}): LoomwrightBacklogPlan => ({ kind: "plan", path, origin: "checkout", title: "", status: null, index: false, items: [], runs: [], ...over });
+/** A plan with one unchecked item (open, never run) unless `over` says otherwise. */
+const plan = (path: string, over: Partial<LoomwrightBacklogPlan> = {}): LoomwrightBacklogPlan => ({ kind: "plan", path, origin: "checkout", title: "", status: null, index: false, items: [{ path: `${path}/item`, checked: false }], runs: [], ...over });
 
-const PLANS = [plan(".supervisor/requirements/lw-queue/_BACKLOG-a.md", { title: "Queue work" }), plan(".supervisor/requirements/x/_BACKLOG-b.md"), plan(".supervisor/requirements/m/_BACKLOG-meta.md", { origin: "meta" }), { ...plan(".supervisor/requirements/f"), kind: "folder" as const }];
+const PLANS = [
+  plan(".supervisor/requirements/lw-queue/_BACKLOG-a.md", { title: "Queue work" }),
+  plan(".supervisor/requirements/x/_BACKLOG-b.md"),
+  plan(".supervisor/requirements/m/_BACKLOG-meta.md", { origin: "meta" }),
+  { ...plan(".supervisor/requirements/f"), kind: "folder" as const },
+  plan(".supervisor/requirements/s/_BACKLOG-settled.md", { title: "Settled work", items: [{ path: "s/a", checked: true }] }),
+];
 
 const runsPage = (): LoomwrightAutomateRunsResponse => ({ workspace_id: 5, total: 0, offset: 0, limit: AUTOMATE_RUNS_PAGE, runs: [], meta: null, plans: PLANS });
 
@@ -90,30 +98,38 @@ function kernel(state: Kernel): FakeBridge {
 const base = (over: Partial<Kernel> = {}): Kernel => ({ queue: queue(), parked: [], paused: false, manager: "lw-manager", suggestions: [], ...over });
 
 function mount(fake: FakeBridge, args: Record<string, string> = {}, mode: "manual" | "ask" | "auto" = "auto") {
-  const data = workspace(5, { actions: [entry("automate", { mode })] });
+  const data = workspace(5, { actions: [entry("automate", { mode })], bodies: {} });
   return render(<RunQueueTab api={fake.bridge} workspace={5} data={data} reload={() => undefined} action={null} args={args} pollMs={10_000} />);
 }
 
+/** The Start section's plan row for `path`. */
+const planRow = async (path: string): Promise<HTMLElement> => {
+  const section = await screen.findByTestId("loomwright-queue-start");
+  return within(section).findByText((_, el) => el?.getAttribute("data-testid") === "loomwright-plan" && el.getAttribute("data-plan") === path) as Promise<HTMLElement>;
+};
+
+const startOf = (row: HTMLElement): HTMLButtonElement => within(row).getByTestId("loomwright-plan-start-button") as HTMLButtonElement;
+
 describe("words", () => {
-  it("lists only this checkout's own plan docs, by title when it has one", () => {
-    expect(startablePlans(PLANS)).toEqual([
-      { path: ".supervisor/requirements/lw-queue/_BACKLOG-a.md", label: "Queue work (_BACKLOG-a.md)" },
-      { path: ".supervisor/requirements/x/_BACKLOG-b.md", label: "_BACKLOG-b.md" },
-    ]);
+  it("only a plan doc of this checkout can start; a folder or a meta-branch plan says why not", () => {
+    expect(planStartBlock({ kind: "plan", origin: "checkout" })).toBeNull();
+    expect(planStartBlock({ kind: "folder", origin: "checkout" })).toMatch(/folder backlog/);
+    expect(planStartBlock({ kind: "plan", origin: "meta" })).toMatch(/meta branch/);
   });
 
-  it("reads the queue id from the start's outcome, the wait reason without its code, and each refusal in words", () => {
+  it("reads the queue id from the start's outcome, the wait reason without its code, each refusal and each mode in words", () => {
     expect(queuedIdOf("queued: run queue 412, lw-manager's run")).toBe(412);
     expect(queuedIdOf(null)).toBeNull();
     expect(waitingWords("run_queued: checkout busy: run 20261206 holds the lock")).toBe("Waiting: checkout busy: run 20261206 holds the lock");
     expect(waitingWords(null)).toBe("Waiting its turn.");
     expect(startRefusalText("no_manager_assigned", "x")).toMatch(/no Manager yet/);
     expect(startRefusalText("something_new", "a <b>")).toBe("The kernel refused the start (something_new): a <b>.");
+    expect(MODE_WORDS.manual).toMatch(/Start runs nothing: it only shows you the command to run yourself/);
   });
 });
 
 describe("Start", () => {
-  it("is a picker of listed plan docs, opens on ?plan=, and sends exactly --backlog <path>, then shows the queued position", async () => {
+  it("lists the same plans as the Backlogs section (open ones, Show all for the rest), and a row's Start sends exactly --backlog <path>", async () => {
     const state = base();
     const fake = kernel(state);
     fake.route("POST /loomwright/workspaces/:id/actions/:action/start", (req) => {
@@ -122,44 +138,57 @@ describe("Start", () => {
       state.queue = queue({ queued: [queued(9, 1, { checkout: "/elsewhere" }), queued(412, 2)] });
       return ok({ mode: "auto", run: run(7, { action: "automate", status: "done", outcome: "queued: run queue 412, lw-manager's run" }), step: null, deduped: false });
     });
-    mount(fake, { plan: ".supervisor/requirements/x/_BACKLOG-b.md" });
-    const select = (await screen.findByTestId("loomwright-queue-plan")) as HTMLSelectElement;
-    await waitFor(() => expect(select.options).toHaveLength(2));
-    expect(select.value).toBe(".supervisor/requirements/x/_BACKLOG-b.md");
-    expect(screen.queryByRole("textbox")).toBeNull();
-    expect(screen.getByTestId("loomwright-queue-mode").textContent).toMatch(/Auto here/);
-    const startButton = screen.getByTestId("loomwright-queue-start-button");
-    await waitFor(() => expect((startButton as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(startButton);
-    await waitFor(() => expect(screen.getByTestId("loomwright-queue-start-outcome").textContent).toBe("Queued at position 2."));
+    mount(fake);
+    const section = await screen.findByTestId("loomwright-queue-start");
+    await waitFor(() => expect(within(section).getAllByTestId("loomwright-plan")).toHaveLength(4));
+    expect(within(section).getByTestId("loomwright-backlogs-state").textContent).toBe("Backlogs: 4 of 5 with work still to do · 4 never run");
+    expect(within(section).getByTestId("loomwright-backlogs-legend").textContent).toMatch(/^Never run: it has items to do/);
+    expect(within(section).getByTestId("loomwright-start-mode").textContent).toMatch(/Automate is set to Auto/);
+    expect(startOf(await planRow(".supervisor/requirements/m/_BACKLOG-meta.md")).disabled).toBe(true);
+    expect(startOf(await planRow(".supervisor/requirements/f")).disabled).toBe(true);
+    fireEvent.click(within(section).getByTestId("loomwright-backlogs-all"));
+    await waitFor(() => expect(within(section).getAllByTestId("loomwright-plan")).toHaveLength(5));
+    const row = await planRow(".supervisor/requirements/x/_BACKLOG-b.md");
+    await waitFor(() => expect(startOf(row).disabled).toBe(false));
+    fireEvent.click(startOf(row));
+    await waitFor(() => expect(within(row).getByTestId("loomwright-plan-start-outcome").textContent).toBe("Queued at position 2."));
     expect(fake.requestsTo("POST /loomwright/workspaces/:id/actions/:action/start")).toHaveLength(1);
+  });
+
+  it("searches the plans, and ?plan= opens the list searched for that plan", async () => {
+    mount(kernel(base()), { plan: "_BACKLOG-b" });
+    const section = await screen.findByTestId("loomwright-queue-start");
+    await waitFor(() => expect(within(section).getAllByTestId("loomwright-plan").map((p) => p.getAttribute("data-plan"))).toEqual([".supervisor/requirements/x/_BACKLOG-b.md"]));
+    fireEvent.change(screen.getByTestId("loomwright-queue-plan-search"), { target: { value: "settled" } });
+    await waitFor(() => expect(within(section).getAllByTestId("loomwright-plan").map((p) => p.getAttribute("data-plan"))).toEqual([".supervisor/requirements/s/_BACKLOG-settled.md"]));
   });
 
   it("is off with the reason while the project has no Manager, and nothing is sent", async () => {
     const fake = kernel(base({ manager: null }));
     mount(fake);
-    await waitFor(() => expect(screen.getByTestId("loomwright-queue-start-why").textContent).toMatch(/Assign a Manager first/));
-    expect((screen.getByTestId("loomwright-queue-start-button") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(screen.getByTestId("loomwright-start-why").textContent).toMatch(/Start needs a Manager/));
+    expect(startOf(await planRow(".supervisor/requirements/x/_BACKLOG-b.md")).disabled).toBe(true);
     expect(fake.requestsTo("POST /loomwright/workspaces/:id/actions/:action/start")).toHaveLength(0);
   });
 
-  it("shows Ask's approval link, Manual's step, and a refusal in plain words", async () => {
+  it("shows Ask's approval link, Manual's command, and a refusal in plain words", async () => {
     const fake = kernel(base());
     let answer: unknown = ok({ mode: "ask", run: run(8, { action: "automate", status: "awaiting_approval", approval_id: 91 }), step: null, deduped: false });
     fake.route("POST /loomwright/workspaces/:id/actions/:action/start", () => answer as never);
     mount(fake, {}, "ask");
-    const startButton = await screen.findByTestId("loomwright-queue-start-button");
-    await waitFor(() => expect((startButton as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(startButton);
-    expect((await screen.findByTestId("loomwright-queue-start-approval")).getAttribute("href")).toBe("#/approvals/91");
-    answer = ok({ mode: "manual", run: null, step: "Run /loomwright:automate yourself.", inputs: [], forced_manual: null });
-    fireEvent.click(startButton);
-    await waitFor(() => expect(screen.getByTestId("loomwright-queue-start-outcome").getAttribute("data-kind")).toBe("manual"));
+    const row = await planRow(".supervisor/requirements/x/_BACKLOG-b.md");
+    await waitFor(() => expect(startOf(row).disabled).toBe(false));
+    fireEvent.click(startOf(row));
+    expect((await within(row).findByTestId("loomwright-plan-start-approval")).getAttribute("href")).toBe("#/approvals/91");
+    answer = ok({ mode: "manual", run: null, step: "/loomwright:automate --backlog x", inputs: [], forced_manual: null });
+    fireEvent.click(startOf(row));
+    await waitFor(() => expect(within(row).getByTestId("loomwright-plan-start-outcome").textContent).toBe("Nothing ran (Automate is Manual). To run it yourself: /loomwright:automate --backlog x"));
     answer = refused(409, "workspace_no_repo", "no repo");
-    fireEvent.click(startButton);
-    await waitFor(() => expect(screen.getByTestId("loomwright-queue-start-outcome").textContent).toMatch(/no GitHub repo/));
+    fireEvent.click(startOf(row));
+    await waitFor(() => expect(within(row).getByTestId("loomwright-plan-start-outcome").textContent).toMatch(/no GitHub repo/));
   });
 });
+
 
 describe("the queue view", () => {
   it("keeps this checkout's queued runs in order, with why each waits and the Manager's suggestion, and counts the others", async () => {

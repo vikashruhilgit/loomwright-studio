@@ -141,6 +141,20 @@ export function kindRows(settings: ProjectQuestionSettingsResponse): KindRow[] {
   return rows;
 }
 
+/** One kind with its checkbox: its code (or Studio's words), the options it offers, and why it can't be picked. */
+function KindLabel({ row, checked, onToggle }: { readonly row: KindRow; readonly checked: boolean; readonly onToggle: () => void }) {
+  return (
+    <label className="loomwright-kind" data-testid="loomwright-settings-kind" data-kind={row.kind} data-selectable={row.selectable ? "true" : "false"}>
+      <input type="checkbox" checked={row.selectable && checked} disabled={!row.selectable} onChange={onToggle} />
+      <span>
+        <span className={row.kind === RUN_STOP_QUESTION ? "" : "loomwright-mono"}>{row.label}</span>
+        {row.detail === "" ? null : <span className="loomwright-quiet">{` ${row.detail}`}</span>}
+        {row.why === null ? null : <span className="loomwright-quiet">{` · ${row.why}`}</span>}
+      </span>
+    </label>
+  );
+}
+
 function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "workspace" | "pollMs">) {
   const { read, reload } = usePolledRead(`settings-questions:${workspace}`, () => readQuestionSettings(api, workspace), () => false, pollMs);
   const settings = read.lastOk;
@@ -160,12 +174,22 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
     return <Note testId="loomwright-settings-questions-state">{latest === undefined || latest.kind === "ok" ? "Reading the question settings…" : `The question settings can't be read: ${replyProblem("GET /loomwright/workspaces/:id/manager/questions", latest)}.`}</Note>;
   }
   const rows = kindRows(settings);
+  const pickable = rows.filter((r) => r.selectable);
+  const locked = rows.filter((r) => !r.selectable);
   const capValue = wholeOrEmpty(cap, 0, 1000);
+  // Whether the form differs from what the kernel holds (only pickable kinds are ever sent).
+  const savedKinds = new Set(settings.allowed_kinds.filter((k) => pickable.some((r) => r.kind === k.kind)).map((k) => k.kind));
+  const tickedKinds = pickable.filter((r) => kinds.has(r.kind)).map((r) => r.kind);
+  const dirty = tickedKinds.length !== savedKinds.size || tickedKinds.some((k) => !savedKinds.has(k)) || capValue !== settings.answer_cap;
   const toggle = (kind: string): void => {
     const next = new Set(kinds);
     if (next.has(kind)) next.delete(kind);
     else next.add(kind);
     setKinds(next);
+    setSaved(false);
+  };
+  const setAll = (on: boolean): void => {
+    setKinds(on ? new Set(pickable.map((r) => r.kind)) : new Set());
     setSaved(false);
   };
   const save = async (): Promise<void> => {
@@ -190,22 +214,35 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
       </p>
       {"error" in settings.catalog ? <Note testId="loomwright-settings-catalog-error">{`Loomwright's question catalog can't be read (${safe(settings.catalog.error)}), so only "a run stops on a question" can be picked.`}</Note> : <p className="loomwright-quiet">{`From Loomwright ${safe(settings.catalog.version)}'s question catalog.`}</p>}
       <fieldset className="loomwright-kinds" disabled={busy}>
-        <legend className="loomwright-label">Questions the Manager may answer</legend>
-        {rows.map((r) => (
-          <label key={r.kind} className="loomwright-kind" data-testid="loomwright-settings-kind" data-kind={r.kind} data-selectable={r.selectable ? "true" : "false"}>
-            <input type="checkbox" checked={r.selectable && kinds.has(r.kind)} disabled={!r.selectable} onChange={() => toggle(r.kind)} />
-            <span>
-              <span className={r.kind === RUN_STOP_QUESTION ? "" : "loomwright-mono"}>{r.label}</span>
-              {r.detail === "" ? null : <span className="loomwright-quiet">{` ${r.detail}`}</span>}
-              {r.why === null ? null : <span className="loomwright-quiet">{` · ${r.why}`}</span>}
-            </span>
-          </label>
+        <legend className="loomwright-label">{`The Manager may answer these (${pickable.length})`}</legend>
+        <div className="loomwright-bar loomwright-kinds-bar">
+          <span className="loomwright-quiet" data-testid="loomwright-settings-kinds-count">{`${pickable.filter((r) => kinds.has(r.kind)).length} of ${pickable.length} ticked`}</span>
+          <span>
+            <Button size="row" variant="ghost" disabled={pickable.every((r) => kinds.has(r.kind))} onClick={() => setAll(true)} data-testid="loomwright-settings-kinds-all">
+              Select all
+            </Button>
+            <Button size="row" variant="ghost" disabled={!pickable.some((r) => kinds.has(r.kind))} onClick={() => setAll(false)} data-testid="loomwright-settings-kinds-none">
+              Clear all
+            </Button>
+          </span>
+        </div>
+        {pickable.map((r) => (
+          <KindLabel key={r.kind} row={r} checked={kinds.has(r.kind)} onToggle={() => toggle(r.kind)} />
         ))}
       </fieldset>
+      {locked.length === 0 ? null : (
+        <fieldset className="loomwright-kinds loomwright-kinds-locked" disabled>
+          <legend className="loomwright-label">{`Only you answer these (${locked.length})`}</legend>
+          <p className="loomwright-quiet">Loomwright never lets a policy answer these, so they can't be ticked.</p>
+          {locked.map((r) => (
+            <KindLabel key={r.kind} row={r} checked={false} onToggle={() => undefined} />
+          ))}
+        </fieldset>
+      )}
       <div className="loomwright-queue-start-row">
         <TextField
-          label="Answers per run"
-          hint="Empty: the Manager answers nothing."
+          label="Most answers per run"
+          hint="How many questions the Manager may answer in one run. Empty: it answers nothing."
           inputMode="numeric"
           value={cap}
           error={capValue === undefined ? "A whole number from 0 to 1000, or empty." : undefined}
@@ -215,13 +252,18 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
           }}
           data-testid="loomwright-settings-cap"
         />
-        <Button size="row" variant="primary" loading={busy} disabled={capValue === undefined} onClick={() => void save()} data-testid="loomwright-settings-questions-save">
-          Save
+        <Button size="row" variant="primary" loading={busy} disabled={capValue === undefined || !dirty} onClick={() => void save()} data-testid="loomwright-settings-questions-save">
+          Save question settings
         </Button>
       </div>
+      <p className="loomwright-quiet">Saves the ticked questions and the per-run cap for this project only. Nothing changes until you save.</p>
       {saved ? (
         <p className="loomwright-note" role="status">
           Saved.
+        </p>
+      ) : dirty ? (
+        <p className="loomwright-note" role="status" data-testid="loomwright-settings-questions-unsaved">
+          You have unsaved changes.
         </p>
       ) : null}
       {problem === null ? null : (
@@ -263,10 +305,13 @@ function RunLimit({ api, pollMs }: Pick<TabProps, "api" | "pollMs">) {
       <p data-testid="loomwright-settings-limit-now">
         {limit.state === "set" ? `${limit.runs_at_once} ${limit.runs_at_once === 1 ? "run" : "runs"} at once, across every project.` : limit.state === "invalid" ? "The limit file can't be read, so runs start one at a time." : "Not set: one run at a time, across every project."}
       </p>
+      <p className="loomwright-quiet" data-testid="loomwright-settings-limit-explain">
+        {"How many /automate runs Studio runs at the same time, across all your projects (one per project at most: a checkout runs one at a time). It is not Loomwright's --limit (how many items one run works through; Loomwright's default is 5) or --parallel (lanes inside one run). A page run sets neither, so it works through up to 5 items, one after another."}
+      </p>
       <div className="loomwright-queue-start-row">
         <TextField label="Runs at once" hint={`1 to ${RUN_LIMIT_MAX}; empty is not set (one at a time).`} inputMode="numeric" value={text} error={value === undefined ? `A whole number from 1 to ${RUN_LIMIT_MAX}, or empty.` : undefined} onChange={(e) => setText(e.target.value)} data-testid="loomwright-settings-limit-input" />
-        <Button size="row" variant="secondary" loading={busy} disabled={value === undefined} onClick={() => void save()} data-testid="loomwright-settings-limit-save">
-          Save limit
+        <Button size="row" variant="secondary" loading={busy} disabled={value === undefined || value === limit.runs_at_once} onClick={() => void save()} data-testid="loomwright-settings-limit-save">
+          Save run limit
         </Button>
       </div>
       {problem === null ? null : (

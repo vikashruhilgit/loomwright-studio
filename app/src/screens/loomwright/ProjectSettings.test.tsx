@@ -122,7 +122,7 @@ describe("Run settings", () => {
     expect(box("LP-CLARIFY").disabled).toBe(true);
     expect(box("LP-SAVE-NOTE").disabled).toBe(true);
     fireEvent.click(box("AUT-SUMMARY"));
-    const cap = within(screen.getByTestId("loomwright-settings-questions")).getByLabelText("Answers per run");
+    const cap = within(screen.getByTestId("loomwright-settings-questions")).getByLabelText("Most answers per run");
     fireEvent.change(cap, { target: { value: "x" } });
     expect((screen.getByTestId("loomwright-settings-questions-save") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(cap, { target: { value: "2" } });
@@ -136,6 +136,7 @@ describe("Run settings", () => {
     fake.route("PUT /loomwright/workspaces/:id/manager/questions", () => refused(400, "human_only_code", "LP-CLARIFY is human-only"));
     mount(fake);
     expect((await screen.findByTestId("loomwright-settings-catalog-error")).textContent).toMatch(/lane-policy.sh missing/);
+    fireEvent.click(within(screen.getAllByTestId("loomwright-settings-kind")[0] as HTMLElement).getByRole("checkbox"));
     fireEvent.click(screen.getByTestId("loomwright-settings-questions-save"));
     expect((await screen.findByTestId("loomwright-settings-questions-problem")).textContent).toBe("LP-CLARIFY is human-only");
   });
@@ -168,5 +169,25 @@ describe("Run settings", () => {
     expect(item.textContent).toMatch(/lw-manager answered AUT-SUMMARY in 20261206-1/);
     expect(item.textContent).toMatch(/Q: Keep the summary\?/);
     expect(within(item).getByTestId("loomwright-answer-citation").textContent).toBe('.supervisor/jobs/brief.md: "keep the summary"');
+  });
+});
+
+describe("Run settings, select all", () => {
+  it("Select all ticks every kind the Manager may answer (never a locked one), Clear all unticks them, and Save is off until something changed", async () => {
+    const fake = kernel();
+    fake.route("PUT /loomwright/workspaces/:id/manager/questions", (req) => ok({ ...fake.state.settings, ...(req.body as object) }));
+    mount(fake);
+    const save = (await screen.findByTestId("loomwright-settings-questions-save")) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("loomwright-settings-kinds-all"));
+    expect(screen.getByTestId("loomwright-settings-kinds-count").textContent).toBe("2 of 2 ticked");
+    const ticked = screen.getAllByTestId("loomwright-settings-kind").filter((k) => (within(k).getByRole("checkbox") as HTMLInputElement).checked);
+    expect(ticked.map((k) => k.getAttribute("data-kind"))).toEqual(["run_stop_question", "AUT-SUMMARY"]);
+    expect(screen.getByRole("group", { name: "Only you answer these (2)" })).toBeTruthy();
+    expect(save.disabled).toBe(false);
+    expect(screen.getByTestId("loomwright-settings-questions-unsaved")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("loomwright-settings-kinds-none"));
+    expect(screen.getByTestId("loomwright-settings-kinds-count").textContent).toBe("0 of 2 ticked");
+    expect(save.disabled).toBe(true);
   });
 });

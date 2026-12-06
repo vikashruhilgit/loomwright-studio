@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LoomwrightAutomateRun, LoomwrightAutomateRunsResponse, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { AUTOMATE_RUNS_PAGE, AutomateRunsTab } from "./AutomateRunsTab";
-import { workspace } from "./test-fixtures";
+import { entry, workspace } from "./test-fixtures";
 
 const PR = (n: number): string => `https://github.com/acme/widgets/pull/${n}`;
 
@@ -278,7 +278,7 @@ describe("AutomateRunsTab, lc-9", () => {
     };
     mount(() => page([DONE], { plans: [folder] }), {}, withBoard([]));
     const row = await screen.findByTestId("loomwright-plan");
-    expect(within(row).getByRole("button").textContent).toContain("Folder: archive-approved");
+    expect(within(row).getByRole("button", { expanded: false }).textContent).toContain("Folder: archive-approved");
     expect(row.getAttribute("data-never-run")).toBe("true");
     expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Never run · 2 still to do · 2 open · 1 done · read from the meta branch");
   });
@@ -327,7 +327,7 @@ describe("AutomateRunsTab, lc-9", () => {
     fireEvent.click(screen.getByTestId("loomwright-backlogs-all"));
     const row = screen.getByTestId("loomwright-plan");
     expect(row.getAttribute("data-pending")).toBe("0");
-    expect(within(row).getByRole("button").textContent).toContain("Waiting");
+    expect(within(row).getByRole("button", { expanded: false }).textContent).toContain("Waiting");
     expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Nothing left to do · 1 parked · 1 done · 1 run · read from the meta branch");
   });
 
@@ -362,11 +362,23 @@ describe("AutomateRunsTab, lq5", () => {
     runs: [],
   };
 
-  it("an open plan of this checkout links to the Queue tab's Start with that plan picked; a meta copy does not", async () => {
-    mount(() => page([DONE], { plans: [CHECKOUT_PLAN, { ...CHECKOUT_PLAN, path: ".supervisor/requirements/m/_BACKLOG-m.md", origin: "meta" }] }), {}, workspace(5, { bodies: {} }));
+  it("every plan row has Start: this checkout's plan starts with exactly --backlog <path>; a meta copy's is off and says why", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok(page([DONE], { plans: [CHECKOUT_PLAN, { ...CHECKOUT_PLAN, path: ".supervisor/requirements/m/_BACKLOG-m.md", origin: "meta" }] })));
+    fake.route("GET /loomwright/workspaces/:id/manager", () => ok({ workspace_id: 5, manager: "lw-manager", set_at: null }));
+    fake.route("POST /loomwright/workspaces/:id/actions/:action/start", (req) => {
+      expect(req.body).toEqual({ args: ["--backlog", CHECKOUT_PLAN.path] });
+      return ok({ mode: "auto", run: { id: 1, workspace_id: 5, action: "automate", args: null, started_by: "owner", mode_at_start: "auto", approval_id: null, session_id: null, status: "done", outcome: "queued: run queue 7, lw-manager's run", started_at: "t", finished_at: "t" }, step: null, deduped: false });
+    });
+    render(<AutomateRunsTab api={fake.bridge} workspace={5} data={workspace(5, { bodies: {}, actions: [entry("automate", { mode: "auto" })] })} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
     const plans = await screen.findAllByTestId("loomwright-plan");
-    const links = plans.map((p) => within(p).queryByTestId("loomwright-plan-start")?.getAttribute("href") ?? null);
-    expect(links).toEqual(["#/loomwright/5/queue?plan=.supervisor%2Frequirements%2Flw-queue%2F_BACKLOG-lq.md", null]);
+    const buttons = plans.map((p) => within(p).getByTestId("loomwright-plan-start-button") as HTMLButtonElement);
+    await waitFor(() => expect(buttons.map((b) => b.disabled)).toEqual([false, true]));
+    expect(within(plans[1] as HTMLElement).getByTestId("loomwright-plan-start").textContent).toMatch(/meta branch/);
+    expect(screen.getByTestId("loomwright-backlogs-legend").textContent).toMatch(/Open: a run has worked on it and items are still to do/);
+    fireEvent.click(buttons[0] as HTMLButtonElement);
+    // Off the Queue tab the queue isn't read, so the row points there for the place.
+    expect((await within(plans[0] as HTMLElement).findByTestId("loomwright-plan-start-outcome")).textContent).toBe("Queued. See the Queue tab for its place.");
   });
 
   it("an opened run lists only its own Manager answers", async () => {

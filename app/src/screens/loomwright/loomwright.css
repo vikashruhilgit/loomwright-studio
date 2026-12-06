@@ -442,3 +442,38 @@ button.loomwright-link:focus-visible {
 .loomwright-settings .loomwright-queue-start-row > :not(button) {
   flex: 0 1 280px;
 }
+/* lq5: a plan row's head: its toggle, then Start and what Start answered. */
+.loomwright-plan-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.loomwright-start {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.loomwright-start > .loomwright-note,
+.loomwright-start > .loomwright-problem,
+.loomwright-start > .loomwright-quiet {
+  flex-basis: 100%;
+  margin: 0;
+}
+.loomwright-kinds-bar {
+  margin-bottom: var(--space-1);
+}
+.loomwright-kinds-locked .loomwright-kind {
+  color: var(--ink-disabled);
+}
+.loomwright-plan-head > .loomwright-group-toggle {
+  align-self: center;
+}
+.loomwright-kinds + .loomwright-kinds {
+  margin-top: var(--space-3);
+}
+.loomwright-kinds-locked .loomwright-kind .loomwright-quiet {
+  color: var(--ink-disabled);
+}

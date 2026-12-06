@@ -4,8 +4,8 @@
 // nothing here resumes, archives or merges a run. Every value is untrusted text from a run file, shown as text; a PR
 // opens only through the app's link allowlist (a plain GitHub pull URL).
 //
-// lq5: an open plan doc of this checkout links to the Queue tab's Start picker with that plan picked (Start, Resume
-// and Reply live there), and an opened run lists the project Manager's answers to its questions (lq3), read only.
+// lq5: every plan row has Start (`PageStart.tsx`; a folder or meta-branch plan says why it can't), the badges are
+// explained under the heading, and an opened run lists the project Manager's answers to its questions (lq3), read only.
 //
 // lc-7: a checkout in Loomwright's branch mode keeps its runs on its meta branch; the kernel reads them there too, and
 // each such row says so (a `running` one is never live here). A Backlogs section comes first: every plan doc joined to
@@ -22,7 +22,8 @@ import { boardStates, matchesSearch, planView, searchTerms, stateWords, timeText
 import type { PlanView } from "./model";
 import { Note } from "./parts";
 import { AnswerItem } from "./ProjectSettings";
-import { workspaceLink } from "./route";
+import { StartButton, StartNote, useStartContext } from "./PageStart";
+import type { StartContext } from "./PageStart";
 import type { TabProps } from "./ProjectTabs";
 
 /** Runs per page. */
@@ -227,27 +228,26 @@ function planBadge(view: PlanView): { readonly tone: "attention" | "accent" | "n
   return { tone: "ok", words: "Settled" };
 }
 
-function PlanRow({ workspace, plan, view, open, toggle }: { readonly workspace: number; readonly plan: LoomwrightBacklogPlan; readonly view: PlanView; readonly open: boolean; readonly toggle: () => void }) {
+/** What each plan badge means, said once under the Backlogs heading. */
+export const PLAN_BADGE_LEGEND =
+  "Never run: it has items to do and no /automate run has worked on it yet. Open: a run has worked on it and items are still to do. Waiting: nothing left to start, but items are parked, proposed or follow-ups. Settled: every item is done or closed.";
+
+function PlanRow({ workspace, plan, view, open, toggle, start }: { readonly workspace: number; readonly plan: LoomwrightBacklogPlan; readonly view: PlanView; readonly open: boolean; readonly toggle: () => void; readonly start: StartContext | undefined }) {
   const listId = `loomwright-plan-${plan.path}`;
   const name = plan.path.slice(plan.path.lastIndexOf("/") + 1);
   // A plan doc's folder is the one it sits in; a folder backlog (lc-9) is its own.
   const folder = plan.kind === "folder" ? "" : plan.path.replace(/^\.supervisor\/requirements\//, "").replace(/\/?[^/]*$/, "");
   return (
     <li className="loomwright-group loomwright-run" data-testid="loomwright-plan" data-plan={plan.path} data-pending={view.pending} data-never-run={view.neverRun ? "true" : undefined}>
-      <button type="button" className="loomwright-group-toggle" aria-expanded={open} aria-controls={listId} onClick={toggle}>
-        <Badge tone={planBadge(view).tone}>{planBadge(view).words}</Badge>
-        <span>{plan.kind === "folder" ? ` Folder: ${safe(plan.title)}` : ` ${plan.title === "" ? safe(name) : safe(plan.title)}`}</span>
-      </button>
+      <div className="loomwright-plan-head">
+        <button type="button" className="loomwright-group-toggle" aria-expanded={open} aria-controls={listId} onClick={toggle}>
+          <Badge tone={planBadge(view).tone}>{planBadge(view).words}</Badge>
+          <span>{plan.kind === "folder" ? ` Folder: ${safe(plan.title)}` : ` ${plan.title === "" ? safe(name) : safe(plan.title)}`}</span>
+        </button>
+        {start === undefined ? null : <StartButton ctx={start} plan={plan} />}
+      </div>
       <p className="loomwright-quiet" data-testid="loomwright-plan-facts">
         {`${folder === "" ? "" : `${safe(folder)}${PLAN_SUMMARY_SEP}`}${planSummary(plan, view)}${plan.origin === "meta" ? `${PLAN_SUMMARY_SEP}read from the meta branch` : ""}`}
-        {plan.kind === "plan" && plan.origin === "checkout" && view.pending > 0 ? (
-          <>
-            {PLAN_SUMMARY_SEP}
-            <a className="loomwright-link" href={`${workspaceLink(workspace, "queue")}?plan=${encodeURIComponent(plan.path)}`} data-testid="loomwright-plan-start">
-              Start a run…
-            </a>
-          </>
-        ) : null}
       </p>
       {open ? (
         <ul className="loomwright-items" id={listId} aria-label={`Items of ${safe(name)}`}>
@@ -273,7 +273,11 @@ function PlanRow({ workspace, plan, view, open, toggle }: { readonly workspace: 
   );
 }
 
-function BacklogsSection({ workspace, plans: allPlans, board, query }: { readonly workspace: number; readonly plans: readonly LoomwrightBacklogPlan[]; readonly board: unknown; readonly query: string }) {
+/**
+ * The workspace's plans joined to the board. lq5: the same list on the Automate runs tab and the Queue tab (same
+ * filter, same counts), each row with Start when `start` is given.
+ */
+export function BacklogsSection({ workspace, plans: allPlans, board, query, start }: { readonly workspace: number; readonly plans: readonly LoomwrightBacklogPlan[]; readonly board: unknown; readonly query: string; readonly start?: StartContext }) {
   const [all, setAll] = useState(false);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const states = boardStates(board);
@@ -295,11 +299,13 @@ function BacklogsSection({ workspace, plans: allPlans, board, query }: { readonl
       <h3 className="loomwright-label" data-testid="loomwright-backlogs-state">
         {plans.length === 0 ? (terms.length > 0 ? "Backlogs: none match." : "Backlogs: no plan doc in this workspace.") : `Backlogs: ${open.length} of ${plans.length}${terms.length > 0 ? " matching" : ""} with work still to do${views.some((v) => v.view.neverRun) ? `${PLAN_SUMMARY_SEP}${views.filter((v) => v.view.neverRun).length} never run` : ""}`}
       </h3>
+      {plans.length === 0 ? null : <p className="loomwright-quiet" data-testid="loomwright-backlogs-legend">{PLAN_BADGE_LEGEND}</p>}
+      {start === undefined ? null : <StartNote ctx={start} />}
       {states === null && plans.length > 0 ? <Note testId="loomwright-backlogs-no-board">{"The backlog report hasn't been read, so items show each plan's own check marks."}</Note> : null}
       {shown.length === 0 ? null : (
         <ul className="loomwright-items" aria-label="Backlog plans">
           {shown.map(({ plan, view }) => (
-            <PlanRow key={plan.path} workspace={workspace} plan={plan} view={view} open={opened.has(plan.path)} toggle={() => toggle(plan.path)} />
+            <PlanRow key={plan.path} workspace={workspace} plan={plan} view={view} open={opened.has(plan.path)} toggle={() => toggle(plan.path)} start={start} />
           ))}
         </ul>
       )}
@@ -321,6 +327,8 @@ function metaWords(meta: LoomwrightMetaState): string | null {
 
 export function AutomateRunsTab({ api, workspace, data, args, pollMs, query = "" }: TabProps) {
   const [offset, setOffset] = useState(0);
+  // lq5: every plan row offers Start.
+  const start = useStartContext(api, workspace, data, pollMs);
   // lc-8: the kernel searches every run, so the query goes to it, after typing pauses; a new search starts at page one.
   const [searched, setSearched] = useState(query.trim());
   useEffect(() => {
@@ -367,7 +375,7 @@ export function AutomateRunsTab({ api, workspace, data, args, pollMs, query = ""
           : `${page.total} ${page.total === 1 ? "run" : "runs"}${searched === "" ? "" : " match"} · showing ${page.offset + 1} to ${last}, newest first`}
       </p>
       {metaWords(page.meta) === null ? null : <Note testId="loomwright-automate-meta">{metaWords(page.meta) as string}</Note>}
-      <BacklogsSection workspace={workspace} plans={page.plans} board={data.bodies.backlog} query={query} />
+      <BacklogsSection workspace={workspace} plans={page.plans} board={data.bodies.backlog} query={query} start={start} />
       <h3 className="loomwright-label">Runs</h3>
       {latest !== undefined && latest.kind !== "ok" ? <Note testId="loomwright-automate-runs-stale">{`The last read failed (${replyProblem("GET /loomwright/workspaces/:id/automate-runs", latest)}); this is the earlier good one.`}</Note> : null}
       <ul className="loomwright-items" aria-label="Automate runs">

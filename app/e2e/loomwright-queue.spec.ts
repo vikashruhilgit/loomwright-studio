@@ -223,9 +223,11 @@ test("Queue: the blocking parked run first, this project's runs in order with wh
   await expect(page.getByTestId("loomwright-queue-others")).toContainText("1 more run is queued in other projects");
   await screenshots(page, "queue", testInfo);
 
-  await page.getByTestId("loomwright-queue-plan").selectOption(".supervisor/requirements/docs/_BACKLOG-docs.md");
-  await page.getByTestId("loomwright-queue-start-button").click();
-  await expect(page.getByTestId("loomwright-queue-start-outcome")).toHaveText("Queued at position 2.");
+  await page.getByTestId("loomwright-queue-plan-search").fill("docs");
+  const docs = page.locator(`[data-testid="loomwright-queue-start"] [data-testid="loomwright-plan"][data-plan=".supervisor/requirements/docs/_BACKLOG-docs.md"]`);
+  await expect(page.locator(`[data-testid="loomwright-queue-start"] [data-testid="loomwright-plan"]`)).toHaveCount(1);
+  await docs.getByTestId("loomwright-plan-start-button").click();
+  await expect(docs.getByTestId("loomwright-plan-start-outcome")).toHaveText("Queued at position 2.");
   expect(s.starts).toEqual([["automate", { args: ["--backlog", ".supervisor/requirements/docs/_BACKLOG-docs.md"] }]]);
 
   await rows.nth(1).getByTestId("loomwright-queue-next").click();
@@ -249,4 +251,14 @@ test("Run settings: unset answers nothing, human-only codes can't be picked, a s
   await page.getByTestId("loomwright-settings-questions-save").click();
   await expect(page.getByTestId("loomwright-settings-questions-summary")).toContainText("may answer 1 kind, at most 2 per run");
   expect(s.saves).toEqual([{ allowed_kinds: ["AUT-SUMMARY"], answer_cap: 2 }]);
+});
+
+test("Automate runs: every plan row has Start, and the badges are explained", async ({}, testInfo) => {
+  const s = state();
+  const page = await open(s, "automate-runs");
+  const plans = page.getByTestId("loomwright-plan");
+  await expect(plans).toHaveCount(2);
+  await expect(plans.nth(0).getByTestId("loomwright-plan-start-button")).toBeEnabled();
+  await expect(page.getByTestId("loomwright-backlogs-legend")).toContainText("Never run: it has items to do");
+  await screenshots(page, "automate-runs", testInfo);
 });

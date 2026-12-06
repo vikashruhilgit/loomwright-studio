@@ -1,9 +1,10 @@
 // lq5: the project's Queue tab. One place to start, line up and steer this project's `/automate` runs:
 //
-//   Start      a picker of this checkout's listed plan docs (never a free-text args box), sent as the cockpit's
-//              `automate` start `{args: ["--backlog", <path>]}` (lq2, D56). The kernel keeps the action's owner-set
-//              mode: Manual shows its step, Ask raises an approval card, Auto queues the Manager's run. Start is off,
-//              with the reason, while the project has no Manager.
+//   Start      the same plan list as the Automate runs tab's Backlogs section (same filter and counts, open plans
+//              first, "Show all" for the rest), searchable, each row with Start (`PageStart.tsx`): the cockpit's
+//              `automate` start with exactly `{args: ["--backlog", <path>]}` (lq2, D56), never a free-text args box.
+//              The kernel keeps the action's owner-set mode: Manual only shows the command, Ask raises an approval
+//              card, Auto queues the Manager's run. Start is off, with the reason, while the project has no Manager.
 //   Pause all  the owner's `POST /pause` / `/unpause` (the menu bar's same routes); queued runs keep their place.
 //   Queue      this checkout's view of `GET /automate/run-queue` (lq1, D55): first any parked run that holds the
 //              checkout (it blocks the queue until the owner acts), then the running session, then the queued runs in
@@ -19,161 +20,48 @@ import { useState } from "react";
 import type { ApiResult, ManagerSuggestion, PausedRunView, QueuedRunView, RosterEntry, RunQueueResponse, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
-import { SelectField } from "../../components/Input/Input";
+import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { ParkedRunCard, parkedRunKey, readPausedRuns, replyToRun, resumePausedRun, retirePausedRun } from "../tasks/ParkedRunCard";
 import { avatarAgent } from "../tasks/TasksViews";
 import { type Reply } from "../schedules/model";
-import {
-  moveQueuedRun,
-  readAutomateRuns,
-  readManager,
-  readManagerAnswers,
-  readRunQueue,
-  readStatus,
-  removeQueuedRun,
-  replyProblem,
-  send,
-  setPaused,
-  startAction,
-  usePolledRead,
-} from "./cockpit-api";
-import { effectiveMode, timeText } from "./model";
+import { BacklogsSection } from "./AutomateRunsTab";
+import { moveQueuedRun, readAutomateRuns, readManagerAnswers, readRunQueue, readStatus, removeQueuedRun, replyProblem, send, setPaused, usePolledRead } from "./cockpit-api";
+import { timeText } from "./model";
+import { useStartContext, waitingWords } from "./PageStart";
 import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 import { workspaceLink } from "./route";
 
-/** The cockpit action a page start sends (lq2). */
-export const PAGE_RUN_ACTION = "automate";
-
-/** A plan doc the kernel will start: one the Automate runs tab lists as this checkout's own plan (`pageRunPlan`). */
-export function startablePlans(plans: readonly { readonly kind: string; readonly origin: string; readonly path: string; readonly title: string }[]): { readonly path: string; readonly label: string }[] {
-  return plans
-    .filter((p) => p.kind === "plan" && p.origin === "checkout")
-    .map((p) => {
-      const name = p.path.slice(p.path.lastIndexOf("/") + 1);
-      return { path: p.path, label: p.title === "" ? safe(name) : `${safe(p.title)} (${safe(name)})` };
-    });
-}
-
-/** A page start's refusal in the owner's words; an unknown code is shown escaped, never guessed. */
-const START_REFUSALS: Readonly<Record<string, string>> = Object.freeze({
-  no_manager_assigned: "This project has no Manager yet. Page runs are the Manager's runs: assign one first.",
-  workspace_no_repo: "This folder has no GitHub repo, so a run started here could not open its PR.",
-  invalid_backlog: "That plan doc is no longer one of this project's listed plans. Pick it again.",
-  invalid_input: "The kernel refused the start's shape.",
-  kill_switch_engaged: "Studio is stopped. Resume it first.",
-  merge_refused: "The kernel never starts a merge from the page.",
-  force_unlock_refused: "The kernel never forces Loomwright's run lock.",
-});
-
-export function startRefusalText(error: string, message: string | undefined): string {
-  return START_REFUSALS[error] ?? `The kernel refused the start (${safe(error)})${message === undefined ? "" : `: ${safe(message)}`}.`;
-}
-
-/** What a Start answered, as the tab shows it. */
-export type StartShown =
-  | { readonly kind: "manual"; readonly text: string }
-  | { readonly kind: "ask"; readonly approval: number | null }
-  | { readonly kind: "queued"; readonly queueId: number | null; readonly text: string }
-  | { readonly kind: "problem"; readonly text: string };
-
-/** The queue id in a page start's outcome (`queued: run queue <id>, <manager>'s run`), or null. */
-export function queuedIdOf(outcome: string | null): number | null {
-  const m = /run queue (\d+)/.exec(outcome ?? "");
-  return m === null ? null : Number(m[1]);
-}
-
-/** Where a queued run stands for the owner: its position, or that it already left the queue. */
-export function queuedWords(shown: Extract<StartShown, { kind: "queued" }>, queue: RunQueueResponse | undefined): string {
-  if (shown.queueId === null) return shown.text;
-  const row = queue?.queued.find((q) => q.queue_id === shown.queueId);
-  if (row === undefined) return "Queued; it has left the queue (started or removed). See Running and Automate runs.";
-  return `Queued at position ${row.position}${row.waiting === null ? "." : `: ${waitingWords(row.waiting)}`}`;
-}
-
-/** Why a queued run waits, in words: the kernel's line without its `run_queued:` code. */
-export function waitingWords(waiting: string | null): string {
-  if (waiting === null) return "Waiting its turn.";
-  const text = waiting.replace(/^run_queued:\s*/, "");
-  return `Waiting: ${safe(text)}`;
-}
-
-const MODE_LINE: Readonly<Record<string, string>> = Object.freeze({
-  manual: "Automate is Manual here: Start shows the step and nothing runs. Change it in Actions.",
-  ask: "Automate is Ask here: each Start waits for your approval card, then queues.",
-  auto: "Automate is Auto here: Start queues the Manager's run at once.",
-});
-
+/** The Start section: the Backlogs list with its own search box, each plan with Start. `?plan=` opens it searched for that plan. */
 function StartRun({ api, workspace, data, args, pollMs, queue, onStarted }: TabProps & { readonly queue: RunQueueResponse | undefined; readonly onStarted: () => void }) {
   const plans = usePolledRead(`plans:${workspace}`, () => readAutomateRuns(api, workspace, 0, 1), () => false, pollMs);
-  const manager = usePolledRead(`queue-manager:${workspace}`, () => readManager(api, workspace), () => false, pollMs);
-  const [picked, setPicked] = useState<string | null>(args.plan ?? null);
-  const [busy, setBusy] = useState(false);
-  const [shown, setShown] = useState<StartShown | null>(null);
-  const entry = data.actions.find((a) => a.name === PAGE_RUN_ACTION);
-  const listed = plans.read.lastOk === undefined ? undefined : startablePlans(plans.read.lastOk.plans);
-  const choice = listed?.find((p) => p.path === picked) ?? listed?.[0];
-  const assigned = manager.read.lastOk?.manager ?? null;
-
-  let why: string | null = null;
-  if (entry === undefined) why = "This project's Loomwright install lists no /automate command.";
-  else if (manager.read.lastOk === undefined) why = manager.read.latest === undefined || manager.read.latest.kind === "ok" ? "Reading the Manager…" : `The Manager can't be read: ${replyProblem("GET /loomwright/workspaces/:id/manager", manager.read.latest)}.`;
-  else if (assigned === null) why = "Assign a Manager first (Run settings): a page run is the Manager's run.";
-  else if (listed === undefined) why = plans.read.latest === undefined || plans.read.latest.kind === "ok" ? "Reading the plan docs…" : `The plan docs can't be read: ${replyProblem("GET /loomwright/workspaces/:id/automate-runs", plans.read.latest)}.`;
-  else if (listed.length === 0) why = "No plan doc is listed in this checkout (a _BACKLOG*.md under .supervisor/requirements/).";
-
-  const start = async (): Promise<void> => {
-    if (choice === undefined) return;
-    setBusy(true);
-    setShown(null);
-    const reply = await startAction(api, workspace, PAGE_RUN_ACTION, { args: ["--backlog", choice.path] });
-    setBusy(false);
-    if (reply.kind === "refused") setShown({ kind: "problem", text: startRefusalText(reply.error, reply.message) });
-    else if (reply.kind !== "ok") setShown({ kind: "problem", text: `Nothing started: ${replyProblem("POST …/actions/automate/start", reply)}.` });
-    else if (reply.body.mode === "manual") setShown({ kind: "manual", text: safe(reply.body.step) });
-    else if (reply.body.run.status === "awaiting_approval") setShown({ kind: "ask", approval: reply.body.run.approval_id });
-    else if (reply.body.run.status === "done") setShown({ kind: "queued", queueId: queuedIdOf(reply.body.run.outcome), text: safe(reply.body.run.outcome ?? "Queued.") });
-    else setShown({ kind: "problem", text: `The start ended ${safe(reply.body.run.status)}${reply.body.run.outcome === null ? "" : `: ${safe(reply.body.run.outcome)}`}.` });
-    onStarted();
-  };
-
+  const ctx = useStartContext(api, workspace, data, pollMs);
+  const [query, setQuery] = useState(args.plan ?? "");
+  const page = plans.read.lastOk;
   return (
     <section className="loomwright-group loomwright-queue-start" aria-label="Start a run" data-testid="loomwright-queue-start">
       <h3 className="loomwright-label">Start a run</h3>
-      {entry === undefined ? null : <p className="loomwright-quiet" data-testid="loomwright-queue-mode">{MODE_LINE[effectiveMode(entry)] ?? ""}</p>}
-      <div className="loomwright-queue-start-row">
-        <SelectField
-          label="Plan doc"
-          value={choice?.path ?? ""}
-          disabled={listed === undefined || listed.length === 0 || busy}
-          onChange={(e) => setPicked(e.target.value)}
-          data-testid="loomwright-queue-plan"
-        >
-          {(listed ?? []).map((p) => (
-            <option key={p.path} value={p.path}>
-              {p.label}
-            </option>
-          ))}
-        </SelectField>
-        <Button size="row" variant="primary" loading={busy} disabled={why !== null || choice === undefined} onClick={() => void start()} data-testid="loomwright-queue-start-button">
-          Start
-        </Button>
+      <div className="loomwright-search">
+        <TextField
+          variant="search"
+          label="Search plans"
+          placeholder="Search plans by name or item"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setQuery("");
+          }}
+          maxLength={200}
+          data-testid="loomwright-queue-plan-search"
+        />
       </div>
-      {why === null ? null : <Note testId="loomwright-queue-start-why">{why}</Note>}
-      {shown === null ? null : (
-        <p className={shown.kind === "problem" ? "loomwright-problem" : "loomwright-note"} role="status" data-testid="loomwright-queue-start-outcome" data-kind={shown.kind}>
-          {shown.kind === "manual" ? `Nothing ran (Manual): ${shown.text}` : null}
-          {shown.kind === "ask" ? (
-            shown.approval === null ? (
-              "Waiting on your approval card."
-            ) : (
-              <a href={`#/approvals/${shown.approval}`} data-testid="loomwright-queue-start-approval">{`Waiting on your approval (#${shown.approval}); once approved it queues here.`}</a>
-            )
-          ) : null}
-          {shown.kind === "queued" ? queuedWords(shown, queue) : null}
-          {shown.kind === "problem" ? shown.text : null}
-        </p>
+      {page === undefined ? (
+        <Note testId="loomwright-queue-plans-state">
+          {plans.read.latest === undefined || plans.read.latest.kind === "ok" ? "Reading the plan docs…" : `The plan docs can't be read: ${replyProblem("GET /loomwright/workspaces/:id/automate-runs", plans.read.latest)}.`}
+        </Note>
+      ) : (
+        <BacklogsSection workspace={workspace} plans={page.plans} board={data.bodies.backlog} query={query} start={{ ...ctx, ...(queue === undefined ? {} : { queue }), onStarted }} />
       )}
     </section>
   );
