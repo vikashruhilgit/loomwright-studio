@@ -244,6 +244,14 @@ describe("escalate and run next", () => {
     expect(suggestRunNext(store, managerSession(), { queue_id: q, reason: "smallest first" }, T1)).toMatchObject({ ok: true });
     expect(managerSuggestions(store, ws)).toMatchObject([{ by: MANAGER, queue_id: q, reason: "smallest first" }]);
     expect(managerSuggestions(store, ws + 1)).toEqual([]);
+    // A run that left the queue drops out, and its many old suggestions never crowd out a run still queued.
+    const q2 = Number(store.prepare("INSERT INTO event_queue (kind, payload_json) VALUES ('message', ?)").run(JSON.stringify({ agent: MANAGER, [AUTOMATE_RUN_KEY]: { kind: "backlog", checkout, workspace_id: ws } })).lastInsertRowid);
+    expect(suggestRunNext(store, managerSession(), { queue_id: q2, reason: "second" }, T1)).toMatchObject({ ok: true });
+    for (let i = 0; i < 3; i++) expect(suggestRunNext(store, managerSession(), { queue_id: q, reason: `again ${i}` }, T1)).toMatchObject({ ok: true });
+    expect(managerSuggestions(store, ws, 1)).toMatchObject([{ queue_id: q, reason: "again 2" }]);
+    expect(managerSuggestions(store, ws).map((s) => s.queue_id)).toEqual([q, q2]);
+    store.prepare("UPDATE event_queue SET status = 'done' WHERE id = ?").run(q);
+    expect(managerSuggestions(store, ws).map((s) => s.queue_id)).toEqual([q2]);
   });
 });
 
