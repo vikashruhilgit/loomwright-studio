@@ -2,9 +2,9 @@
 
 Part of [Phase 5 features](../ARCHITECTURE.md#phase-5-features). Built and documented by **item 02** (the kernel streams its events over a WebSocket feed the app can resume): the protocol, the bounds, the close codes and resume, in the console's `events.ts` part and `kernel/src/api/feed.ts`.
 
-**Routes:** `GET /events/stream` (the WebSocket upgrade) and `GET /events`.
+**Routes:** `GET /events/stream` (the WebSocket upgrade), `GET /events`, and `GET /events/tail` (the newest rows, for a cold start).
 
-**Contract types it fills** (`app/src/api/contract.ts`): `SubscribeFrame` / `FeedClientFrame`, `EventFrame`, `TruncatedEventFrame` and `HeartbeatFrame` / `FeedServerFrame`, `FEED_CLOSE_CODES`, `EventsQuery` and `EventsResponse`.
+**Contract types it fills** (`app/src/api/contract.ts`): `SubscribeFrame` / `FeedClientFrame`, `EventFrame`, `TruncatedEventFrame` and `HeartbeatFrame` / `FeedServerFrame`, `FEED_CLOSE_CODES`, `EventsQuery`, `EventsTailQuery` and `EventsResponse`.
 
 The feed streams the append-only `events` table by id, so every approval, reply and session change reaches the app as soon as the kernel records it. It is a mechanism (invariant 1) and read-only: it reads `id, at, kind, session_id, task_id, payload_json` and writes nothing. A payload is untrusted data (invariant 3). It is parsed as JSON and passed on, never interpreted. REST stays for reads and actions.
 
@@ -59,6 +59,8 @@ A client keeps the id of the last event it received. After any close it reconnec
 |---|---|---|
 | `after` | A non-negative integer, no leading zero, a safe integer. Absent means 0. | `400 {"error":"invalid_after"}` |
 | `limit` | 1-500. Absent means 500. | `400 {"error":"invalid_limit"}` |
+
+`GET /events/tail?limit=M` returns the same shape: the newest `M` events, oldest first. `M` is 1-1000; absent means 1000. A bad `limit` is `400 {"error":"invalid_limit"}`. The app reads this once on a cold start and subscribes the feed after the last id, so a long history is not replayed into the window. The audit log still pages the whole table through its own read.
 
 ## The kill switch and stopping
 

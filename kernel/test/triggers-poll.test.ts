@@ -461,6 +461,20 @@ describe("a poll fires one message per item (AC4, AC6, AC10)", () => {
     expect(triggerRow(store, triggerId)).toMatchObject({ last_result: null, next_fire_at: plus(AFTER_T1, INTERVAL) });
     expect(events(store, "trigger_missed")[0]?.payload).toMatchObject({ reason: "playbook_not_enabled", playbook: "review", playbook_status: "draft", scheduled_at: T1 });
   });
+
+  it("a second instant with the same reason moves the schedule and does not append another trigger_missed", async () => {
+    const store = open();
+    connect(store);
+    const { triggerId } = pollPlaybook(store, spec(), false);
+    const github = new FakeGitHubClient({ pulls: { "o/r": [pull(1)] } });
+    await firePollTriggers(store, github, AFTER_T1);
+    const due = plus(AFTER_T1, INTERVAL);
+    const again = new Date(new Date(due).getTime() + 1000);
+    expect(await firePollTriggers(store, github, again)).toEqual([{ trigger_id: triggerId, scheduled_at: due, result: "skipped" }]);
+    expect(events(store, "trigger_missed")).toHaveLength(1);
+    expect(listCalls(github)).toBe(0);
+    expect(triggerRow(store, triggerId)).toMatchObject({ last_result: null, next_fire_at: plus(again, INTERVAL) });
+  });
 });
 
 describe("crash safety (AC5)", () => {
@@ -601,12 +615,11 @@ describe("a missing connector parks the poll and notifies once per outage (AC8)"
     expect(triggerRow(store, triggerId).last_result).toBe("connector_missing");
     const notes = store.prepare("SELECT source, title FROM notifications").all() as { source: string; title: string }[];
     expect(notes).toEqual([{ source: `trigger:${triggerId}`, title: `Poll trigger ${triggerId}: GitHub not connected` }]);
+    // The second instant is the same fact (still disconnected): the schedule moves, and the log keeps the first row.
     const missed = events(store, "trigger_missed").map((e) => e.payload);
     expect(missed).toEqual([
       expect.objectContaining({ reason: "connector_missing", connector_status: "disconnected", client: true, notification_id: 1 }),
-      expect.objectContaining({ reason: "connector_missing", connector_status: "disconnected", client: true }),
     ]);
-    expect(missed[1]).not.toHaveProperty("notification_id");
     expect(queued(store)).toEqual([]);
 
     setConnector(store, "connected");

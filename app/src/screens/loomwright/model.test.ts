@@ -15,8 +15,14 @@ import {
   effectiveMode,
   janitorRowRun,
   linkArgs,
+  insightBrief,
+  insightOmitted,
+  insightStatus,
   readBacklog,
+  readCuration,
   readJanitor,
+  readLoopEvidence,
+  readScorecard,
   readinessText,
   reportAbsence,
   reportCount,
@@ -214,5 +220,94 @@ describe("catch up", () => {
     ).toBe(
       "Caught up janitor. Left out: backlog (scripts/automate-helpers.sh). Command effects for Loomwright 18.11.0 are still unread, so each command stays outward until a pin is written.",
     );
+  });
+});
+
+describe("Insights readings", () => {
+  it("names the three project reports in words, and keeps an unknown report's own name", () => {
+    expect(insightBrief("feature-scorecard").title).toBe("Which checks earn their cost");
+    expect(insightBrief("curation-status").title).toBe("When reflection last ran");
+    expect(insightBrief("loop-evidence").title).toBe("How unattended work held up");
+    expect(insightBrief("other").title).toBe("other");
+  });
+
+  it("says when a reading was taken, and names a report that is not about this project", () => {
+    expect(insightStatus(report("feature-scorecard", { age_seconds: 300 }))).toBe("Read 5 min ago.");
+    expect(insightStatus(report("feature-scorecard", { has_result: false, status: null }))).toBe("No reading yet.");
+    expect(insightOmitted([report("machine-load", { scope: "machine" }), report("feature-scorecard")])).toBe(
+      "Not on this tab: machine-load (machine). This tab is for this project's reports only.",
+    );
+    expect(insightOmitted([report("feature-scorecard")])).toBeNull();
+  });
+
+  it("reads a scorecard as suggestions, never turning a missing count into zero", () => {
+    const view = readScorecard({
+      schema_version: 1,
+      status: "ok",
+      error: null,
+      since: "2026-12-01",
+      features: [
+        { id: "review-heal", critical: false, runs_available: 10, ran: 10, caught: 0, catch_rate: 0, cost_total: "unknown", verdict: "review: costs without catching" },
+        { id: "orientation", critical: true, runs_available: 4, ran: 4, caught: 2, catch_rate: 0.5, verdict: "keep" },
+        { id: "dream-log", verdict: "no record", runs_available: null, ran: null, caught: null },
+        { id: "<b>markup</b>", verdict: "unreadable: bad record" },
+      ],
+      needs_emitter: ["new-gate"],
+      unregistered: [],
+    });
+    if (view.kind !== "ok") throw new Error("not read");
+    expect(view.summary).toBe("1 worth a look, 1 could not be read, 1 to keep, 1 not enough to judge.");
+    expect(view.features.map((f) => f.label)).toEqual(["Could not read", "Worth a look", "Keep", "No record"]);
+    expect(view.features[1]).toMatchObject({ id: "review-heal", words: "It has run enough times and caught nothing." });
+    expect(view.features[1]?.detail).toContain("Cost not known.");
+    expect(view.features[1]?.detail).not.toContain("Cost 0");
+    expect(view.features[2]?.words).toContain("marked critical");
+    expect(view.features[3]?.detail).toBe("");
+    expect(view.features[0]?.id).toBe("<b>markup</b>");
+    expect(view.needsEmitter).toEqual(["new-gate"]);
+    expect(readScorecard({ features: ["<b>x</b>"] }).kind).toBe("not_understood");
+  });
+
+  it("reads curation cadence without inventing a figure", () => {
+    const view = readCuration({
+      schema_version: 2,
+      jq: true,
+      thresholds_unvalidated: true,
+      commands: {
+        dreaming: { last_run: "never", age_days: "unknown", pending: 4, threshold: 15, ready: "no", window: 5, decline_message: "Not enough yet." },
+        insights: { last_run: "unknown", age_days: "unknown", pending: "unknown", threshold: 10, ready: "unknown", window: "all", decline_message: "" },
+        pr_postmortem: { last_run: "2026-12-01T14:16:02Z", age_days: 3, pending: 1, threshold: "none", ready: "always", window: "one_pr", decline_message: "" },
+      },
+    });
+    if (view.kind !== "ok") throw new Error("not read");
+    expect(view.notice).toBe("The numbers that decide ready are starting guesses, not measured.");
+    expect(view.commands.map((c) => c.name)).toEqual(["Dreaming", "Insights dashboard", "Pull-request postmortem"]);
+    expect(view.commands[0]?.lines).toEqual(["Never run.", "4 waiting. Ready once 15 are waiting.", "Not ready.", "Not enough yet."]);
+    expect(view.commands[1]?.lines).toContain("How much is waiting is not known.");
+    expect(view.commands[1]?.lines.join(" ")).not.toContain("0 waiting");
+    expect(view.commands[2]?.lines[0]).toContain("3 days ago");
+    expect(readCuration({ commands: { dreaming: "nope" } }).kind).toBe("not_understood");
+  });
+
+  it("reads loop evidence as the funnel, and a list with no known line as not understood", () => {
+    const view = readLoopEvidence([
+      { type: "era_bucket", era: "rules seams", runs: "2", landed: "2", clean: "1", durable: "0", avg_heal_iterations: "-", advisory_tokens: "proxy:400B" },
+      { type: "run", era: "rules seams", run: "pr-12", version: "18.3.0", landed: "yes", clean: "no", durable: "pending(<14d)", cheap: "insufficient_data" },
+      { type: "meta", heal_signal_trend: "insufficient_data (absent)", rubric_column: "self_graded_unverified" },
+      { type: "data_quality", notes: ["no session logs"] },
+    ]);
+    if (view.kind !== "ok") throw new Error("not read");
+    expect(view.eras[0]).toContain("rules seams: 2 runs.");
+    expect(view.eras[0]).toContain("estimated from transcript size");
+    expect(view.runs[0]).toContain("too soon to say");
+    expect(view.runs[0]).toContain("Cost not recorded.");
+    expect(view.trend).toBe("The heal-signal trend is not recorded.");
+    expect(view.rubric).toContain("own grade");
+    expect(view.notes).toEqual(["no session logs"]);
+    expect(readLoopEvidence([{ type: "other" }]).kind).toBe("not_understood");
+    const fine = readLoopEvidence([{ type: "data_quality", notes: ["none — all inputs present and parseable"] }]);
+    if (fine.kind !== "ok") throw new Error("not read");
+    expect(fine.inputsFine).toBe(true);
+    expect(fine.notes).toEqual([]);
   });
 });

@@ -107,6 +107,7 @@ describe("the console contribution", () => {
     expect(merged.contributors[7]).toBe("console");
     expect(merged.routes.filter((r) => r.owner === "console").map((r) => `${r.method} ${r.path}`)).toEqual([
       "GET /events",
+      "GET /events/tail",
       "GET /sessions",
       "GET /sessions/:id/output",
       "POST /sessions/:id/stop",
@@ -171,7 +172,15 @@ describe("the console contribution", () => {
     expect(CONSOLE_PARTS[7]).toBe(loomwrightPart);
     expect(CONSOLE_PARTS.map((p) => p.name)).toEqual(["events", "output", "control", "pause", "threads", "workspaces", "away", "loomwright", "usage"]);
     // Item 02's part: the one `GET /events` route, nothing else.
-    expect(eventsPart).toEqual({ name: "events", tools: [], routes: [{ method: "GET", path: "/events", handler: expect.any(Function) }], handlers: {} });
+    expect(eventsPart).toEqual({
+      name: "events",
+      tools: [],
+      routes: [
+        { method: "GET", path: "/events", handler: expect.any(Function) },
+        { method: "GET", path: "/events/tail", handler: expect.any(Function) },
+      ],
+      handlers: {},
+    });
     // Item 03's part: its routes and the `sessions` verb, nothing else.
     expect(Object.keys(outputPart)).toEqual(["name", "tools", "routes", "handlers", "subcommands"]);
     expect(outputPart.tools).toEqual([]);

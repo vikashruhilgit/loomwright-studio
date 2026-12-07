@@ -4,7 +4,7 @@
 // nothing here resumes, archives or merges a run. Every value is untrusted text from a run file, shown as text; a PR
 // opens only through the app's link allowlist (a plain GitHub pull URL).
 //
-// lq5: every plan row has Start (`PageStart.tsx`; a folder or meta-branch plan says why it can't), the badges are
+// lq5: every plan row has Start (`PageStart.tsx`; a folder backlog says why it can't; a meta-branch plan doc can), the badges are
 // explained under the heading, and an opened run lists the project Manager's answers to its questions (lq3), read only.
 //
 // lc-7: a checkout in Loomwright's branch mode keeps its runs on its meta branch; the kernel reads them there too, and

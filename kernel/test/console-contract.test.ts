@@ -144,6 +144,7 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "POST", path: "/agents/:id/archive", origin: "hk-1" },
   { method: "POST", path: "/agents/:id/restore", origin: "hk-1" },
   { method: "GET", path: "/events", origin: "item-02" },
+  { method: "GET", path: "/events/tail", origin: "item-02" },
   { method: "GET", path: "/events/stream", origin: "item-02" },
   { method: "GET", path: "/sessions", origin: "item-03" },
   { method: "GET", path: "/sessions/:id/output", origin: "item-03" },

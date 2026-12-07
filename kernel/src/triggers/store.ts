@@ -6,7 +6,10 @@
 //
 // Every change appends exactly one audit event of its own `trigger_*` kind in
 // the same transaction as the change (`TRIGGER_AUDIT_KINDS`), so the change
-// and its record commit or roll back together.
+// and its record commit or roll back together. A `trigger_missed` that repeats
+// the newest miss of that trigger (same reason and the same error, message,
+// status and playbook or connector status) is not written again; the schedule
+// still moves. `scheduled_at` and `next_fire_at` are the instant, not a new fact.
 //
 // Firing (`fireDueTriggers`, the contribution's due work): each enabled
 // trigger whose next fire has come fires at most once per scheduled instant.
@@ -73,6 +76,7 @@ import { canonicalZone, checkTimeZone, nextCronFire, parseCron, scheduleIdentity
 import type { CronSchedule } from "./cron.js";
 import { TriggerError, fireStepKey, inKillSwitchWindow, inPauseWindow, killSwitchWindows, linkedPlaybook, pauseWindows } from "./fire-shared.js";
 import type { KillSwitchWindow, LinkedPlaybook, PauseWindow } from "./fire-shared.js";
+import { appendTriggerMiss } from "./miss.js";
 import { checkPollShape, checkPollSpec, nextPollFire, parsePollSpec, storedPollIdentity } from "./poll.js";
 
 export { TriggerError } from "./fire-shared.js";
@@ -855,10 +859,8 @@ function fireOne(store: Store, id: number, scheduledAt: string, plan: FirePlan, 
       // and the next one scheduled as after a fire. `last_result` stays.
       store.prepare("UPDATE triggers SET next_fire_at = ? WHERE id = ?").run(plan.next, id);
       if (once) store.prepare("UPDATE triggers SET enabled = 0 WHERE id = ?").run(id);
-      appendEvent(
+      appendTriggerMiss(
         store,
-        "trigger_missed",
-        { sessionId: null, taskId: null },
         { trigger_id: id, reason: "playbook_not_enabled", playbook: row.playbook, playbook_status: status, scheduled_at: scheduledAt, enabled: !once, ...counts },
         at,
       );
@@ -876,21 +878,15 @@ function fireOne(store: Store, id: number, scheduledAt: string, plan: FirePlan, 
     store.prepare("UPDATE triggers SET last_result = ?, next_fire_at = ? WHERE id = ?").run(result, plan.next, id);
     // A `once` is spent: off. Who last toggled it stays (`turnedOffBy` tells a spend from an off).
     if (once) store.prepare("UPDATE triggers SET enabled = 0 WHERE id = ?").run(id);
-    appendEvent(
-      store,
-      "trigger_missed",
-      { sessionId: null, taskId: null },
-      {
-        trigger_id: id,
-        reason: killSwitch ? "kill_switch" : "paused",
-        scheduled_at: scheduledAt,
-        ...(killSwitch ? { missed_kill_switch: plan.missedKillSwitch } : {}),
-        ...missedPaused,
-        enabled: !once,
-        ...counts,
-      },
-      at,
-    );
+    appendTriggerMiss(store, {
+      trigger_id: id,
+      reason: killSwitch ? "kill_switch" : "paused",
+      scheduled_at: scheduledAt,
+      ...(killSwitch ? { missed_kill_switch: plan.missedKillSwitch } : {}),
+      ...missedPaused,
+      enabled: !once,
+      ...counts,
+    }, at);
     return { trigger_id: id, scheduled_at: scheduledAt, result };
   }
 
@@ -950,8 +946,8 @@ function fireOne(store: Store, id: number, scheduledAt: string, plan: FirePlan, 
  * A due trigger whose work step for `scheduledAt` was already done: `runStep`
  * replayed the stored result without running `fireOne`, so nothing moved it
  * and it would stay due at that instant, never firing again. Moves it past
- * the instant in one transaction with one `trigger_missed` (reason
- * `already_done`): a `cron` to its next instant not already taken, a `once`
+ * the instant in one transaction, and records `trigger_missed` (reason
+ * `already_done`) when that miss is a new fact: a `cron` to its next instant not already taken, a `once`
  * is spent (its instant already fired or was recorded). Re-checks the row
  * first and does nothing (`skipped`) unless it is still enabled and due there.
  */
@@ -963,13 +959,7 @@ function movePastDone(store: Store, id: number, scheduledAt: string, plan: FireP
     const once = row.kind === "once";
     const next = once ? null : plan.next;
     store.prepare("UPDATE triggers SET enabled = ?, next_fire_at = ? WHERE id = ?").run(once ? 0 : 1, next, id);
-    appendEvent(
-      store,
-      "trigger_missed",
-      { sessionId: null, taskId: null },
-      { trigger_id: id, reason: "already_done", scheduled_at: scheduledAt, enabled: !once, next_fire_at: next },
-      at,
-    );
+    appendTriggerMiss(store, { trigger_id: id, reason: "already_done", scheduled_at: scheduledAt, enabled: !once, next_fire_at: next }, at);
     return { trigger_id: id, scheduled_at: scheduledAt, result: "already_done" };
   });
 }

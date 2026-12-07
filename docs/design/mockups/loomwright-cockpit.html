@@ -209,22 +209,22 @@ html,body{height:100%}
 body{margin:0;background:var(--desk);color:var(--desk-ink);font:var(--type-body-weight) var(--type-body-size)/var(--type-body-line) var(--type-body-family);-webkit-font-smoothing:antialiased}
 .page{padding:0 16px 24px;display:flex;flex-direction:column;gap:16px;min-height:100%}
 .stage{overflow-x:auto;margin-inline:-16px;padding-inline:16px}
-.desk{width:1240px;margin:0 auto}
+.desk{width:1240px;min-width:1240px;margin:0 auto}
 .intro{width:1240px;margin:0 auto;padding-top:20px;display:flex;align-items:baseline;gap:16px;flex-wrap:wrap}
 .intro h1{margin:0;font-size:15px;line-height:20px;font-weight:600}
-.intro p{margin:0;opacity:.75;font-size:12px}
+.intro p{margin:0;opacity:.75;font-size:12px;max-width:68ch;line-height:1.45}
 .lights{height:var(--titlebar-height);display:flex;align-items:center;gap:8px;padding:0 8px}
 .lights i{width:12px;height:12px;border-radius:50%;display:block}
 .lights i:nth-child(1){background:#ff5f57}.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
 .review{width:1240px;margin:0 auto;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:12px 16px;border-radius:12px;background:#ffffff14;color:var(--desk-ink);font-size:12px}
 .review .g{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .review .g span.t{opacity:.7}
-.review .seg{display:inline-flex;flex-wrap:wrap;border:1px solid #ffffff33;border-radius:6px;overflow:hidden}
+.review .seg{display:inline-flex;flex-wrap:wrap;gap:2px;border:1px solid #ffffff33;border-radius:6px;padding:3px}
 .review .seg button{background:none;border:0;color:inherit;height:26px;padding:0 10px;font:inherit;cursor:pointer}
 .review .seg button.on{background:#ffffff26}
 .review .tog{background:none;border:1px solid #ffffff33;border-radius:6px;color:inherit;height:26px;padding:0 10px;font:inherit;cursor:pointer}
 .review .kbdl{opacity:.7;width:100%}
-.review .kbdl b{font-family:var(--font-mono);font-weight:500;background:#ffffff1f;padding:1px 5px;border-radius:4px}
+.review .kbdl b{font-family:var(--font-mono);font-weight:500;background:#ffffff1f;padding:2px 5px;border-radius:4px}
 .review .note{width:100%;min-height:16px;opacity:.9}
 .review :focus-visible{outline:2px solid var(--desk-ink);outline-offset:2px}
 @media (max-width:1280px){.intro,.review{width:100%}}
@@ -241,13 +241,13 @@ b,strong{font-weight:var(--type-body-strong-weight)}
 svg.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
 svg.i.s{width:14px;height:14px;stroke-width:1.75}
 .ms{font:var(--type-mono-small-weight) var(--type-mono-small-size)/var(--type-mono-small-line) var(--type-mono-small-family)}
-.cap{font:var(--type-caption-weight) var(--type-caption-size)/var(--type-caption-line) var(--type-caption-family);letter-spacing:var(--type-caption-tracking);color:var(--ink-tertiary)}
+.cap{font:var(--type-caption-weight) var(--type-caption-size)/var(--type-caption-line) var(--type-caption-family);line-height:1.35;letter-spacing:var(--type-caption-tracking);color:var(--ink-tertiary)}
 .label{font:var(--type-label-weight) var(--type-label-size)/var(--type-label-line) var(--type-label-family);letter-spacing:var(--type-label-tracking);text-transform:uppercase;color:var(--ink-tertiary)}
 .t2{font:var(--type-title-2-weight) var(--type-title-2-size)/var(--type-title-2-line) var(--type-title-2-family)}
 .sp{flex:1}
 
 /* Window */
-.win{margin:var(--space-8) auto 0;width:1180px;height:760px;background:var(--ground);color:var(--ink);border-radius:var(--radius-lg);box-shadow:var(--win-shadow);display:grid;grid-template-columns:var(--sidebar-width) minmax(0,1fr);grid-template-rows:minmax(0,1fr);overflow:hidden;position:relative;font:var(--type-body-weight) var(--type-body-size)/var(--type-body-line) var(--type-body-family)}
+.win{margin:var(--space-8) auto 0;width:1180px;min-width:1180px;height:760px;background:var(--ground);color:var(--ink);border-radius:var(--radius-lg);box-shadow:var(--win-shadow);display:grid;grid-template-columns:var(--sidebar-width) minmax(0,1fr);grid-template-rows:minmax(0,1fr);overflow:hidden;position:relative;font:var(--type-body-weight) var(--type-body-size)/var(--type-body-line) var(--type-body-family)}
 .side{background:var(--sidebar);backdrop-filter:blur(24px) saturate(1.4);border-right:1px solid var(--hairline);display:flex;flex-direction:column;padding:0 var(--space-2) var(--space-2);min-height:0;overflow:auto}
 .nav{display:flex;align-items:center;gap:var(--space-2);height:var(--row-height);padding:0 var(--space-2);border-radius:var(--radius-sm);color:var(--ink-secondary);border:0;background:none;width:100%;text-align:left;flex:none;transition:background var(--duration-instant) var(--ease-standard)}
 .nav:hover{background:var(--surface-sunken);color:var(--ink)}
@@ -260,6 +260,8 @@ svg.i.s{width:14px;height:14px;stroke-width:1.75}
 /* StatusDot, motion */
 .dot{width:8px;height:8px;border-radius:var(--radius-full);flex:none;box-sizing:border-box}
 .dot.idle{border:2px solid var(--idle)}
+.dot.working{background:var(--working)}
+.dot.attention{background:var(--attention)}
 .dot.ok{background:var(--ok)}
 .dot.danger{background:var(--danger)}
 @keyframes rise{from{opacity:0;transform:translateY(var(--space-2))}}
@@ -404,16 +406,20 @@ a.lnk{text-underline-offset:2px}
 .prob{color:var(--danger)}
 /* Report lines: a mark and its words (the mark is never the only signal) */
 .reps{list-style:none;margin:0;padding:var(--space-2) 0 0;border-top:1px solid var(--hairline);display:flex;flex-wrap:wrap;gap:var(--space-1) var(--space-4)}
-.rep{display:inline-flex;align-items:center;gap:var(--space-1);color:var(--ink-secondary);font:var(--type-caption-weight) var(--type-caption-size)/var(--type-caption-line) var(--type-caption-family);letter-spacing:var(--type-caption-tracking);min-width:0}
+.rep{display:inline-flex;align-items:center;gap:var(--space-1);color:var(--ink-secondary);font:var(--type-caption-weight) var(--type-caption-size)/var(--type-caption-line) var(--type-caption-family);line-height:1.35;letter-spacing:var(--type-caption-tracking);min-width:0}
 .rep.failed{color:var(--danger)}
 .rep.stale{color:var(--attention)}
 .rep.running{color:var(--accent)}
 .rep .spin,.badge .spin{width:10px;height:10px}
+.wline{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap}
+.chg{margin:0;color:var(--ink)}
+.more > summary{cursor:pointer;color:var(--ink-secondary)}
+.more[open] > summary{margin-bottom:var(--space-3)}
 .sigs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-1)}
 .sig{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;min-width:0}
 .sig .x2{color:var(--ink);overflow-wrap:anywhere}
 /* Project tabs: plain links, one marked with aria-current; Actions sits apart at the strip's end */
-.tabs{display:flex;align-items:flex-end;gap:var(--space-1);border-bottom:1px solid var(--hairline)}
+.tabs{display:flex;align-items:flex-end;gap:var(--space-1);border-bottom:1px solid var(--hairline);position:sticky;top:0;z-index:2;background:var(--ground);padding-top:var(--space-2)}
 .tab{display:inline-flex;align-items:center;gap:var(--space-2);height:var(--control-height);padding:0 var(--space-3);border-radius:var(--radius-sm) var(--radius-sm) 0 0;color:var(--ink-secondary);text-decoration:none;transition:color var(--duration-instant) var(--ease-standard)}
 .tab:hover{color:var(--ink);background:var(--surface-sunken)}
 .tab[aria-current="page"]{color:var(--ink);font-weight:500;box-shadow:inset 0 -2px 0 var(--accent)}
@@ -437,26 +443,30 @@ a.lnk{text-underline-offset:2px}
 .disc[aria-expanded="true"] svg{transform:rotate(90deg)}
 .body{margin:0;max-height:240px;overflow:auto;padding:var(--space-3);border-radius:var(--radius-sm);background:var(--surface-sunken);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
 .datan{display:flex;align-items:center;gap:var(--space-1);color:var(--ink-tertiary)}
-/* Action cards */
-.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-3);align-items:start}
-.ac{border:1px solid var(--hairline);border-radius:var(--radius-md);background:var(--surface);display:flex;flex-direction:column;min-width:0;scroll-margin:var(--space-4)}
+/* Action rows: name, effect, mode and Run on the first line; what it changes sits under that */
+.cards{display:flex;flex-direction:column;border-top:1px solid var(--hairline);container-type:inline-size}
+.ac{display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"name mode run" "copy copy copy" "after after after";align-items:center;column-gap:var(--space-4);row-gap:var(--space-2);padding:var(--space-3) var(--space-2);border:0;border-bottom:1px solid var(--hairline);border-radius:0;background:transparent;min-width:0;scroll-margin:var(--space-4)}
+.ac.hasf{grid-template-areas:"name mode run" "copy copy copy" "fields fields fields" "after after after"}
 .ac:focus{outline:0}.ac:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-.ac.selc{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
-.ach{display:flex;align-items:flex-start;gap:var(--space-2);flex-wrap:wrap;padding:var(--space-3) var(--space-4) 0}
-.ach .nm{display:flex;flex-direction:column;flex:1 1 10em;min-width:0}
-.ach h3{font:var(--type-title-2-weight) var(--type-title-2-size)/var(--type-title-2-line) var(--type-title-2-family);overflow-wrap:anywhere}
-.acb{padding:var(--space-3) var(--space-4);display:flex;flex-direction:column;gap:var(--space-3)}
+.ac.selc{background:var(--accent-soft);border-radius:var(--radius-sm)}
+.ac>*{min-width:0}.ac>.modes,.ac>.acf{min-width:max-content}
+.ach{grid-area:name;display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;padding:0;min-width:0}
+.ach .nm{display:flex;flex-direction:column;flex:1 1 8em;min-width:0}
+.ach h3{font:var(--type-body-strong-weight) var(--type-body-strong-size)/var(--type-body-strong-line) var(--type-body-strong-family);overflow-wrap:anywhere}
+.acb{grid-area:copy;padding:0;display:flex;flex-direction:column;gap:var(--space-1);max-width:72ch;min-width:0}
 .acb p{margin:0}
 .chg{color:var(--ink-secondary)}
 .chg b{color:var(--ink)}
-.ctl{display:flex;align-items:flex-end;gap:var(--space-3);flex-wrap:wrap}
-.ctl .grow{flex:1 1 10em;min-width:0}
-.acf{display:flex;align-items:center;gap:var(--space-1) var(--space-2);flex-wrap:wrap;padding:var(--space-3) var(--space-4);border-top:1px solid var(--hairline)}
-.acf .last{flex-basis:100%}
+.acfields{grid-area:fields;display:flex;flex-wrap:wrap;gap:var(--space-2);max-width:18rem}
+.acfields .grow{flex:1 1 16rem;min-width:0}
+.acf{grid-area:run;display:flex;flex-direction:column;align-items:flex-end;gap:var(--space-1);padding:0;border:0}
+.acafter{grid-area:after;display:flex;flex-direction:column;align-items:flex-start;gap:var(--space-1);min-width:0;max-width:72ch}
+.acstatus{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-1) var(--space-3)}
+.modes{grid-area:mode}
 .selnote{display:flex;align-items:center;gap:var(--space-2);margin:0;color:var(--accent)}
 /* Mode: a segmented radio group (native radios, so ←→ moves the choice; Tab enters and leaves it once) */
-.modes{border:0;margin:0;padding:0;min-width:0;display:flex;flex-direction:column;gap:var(--space-1)}
-.modes legend{padding:0;margin-bottom:var(--space-1)}
+.modes{position:relative;border:0;margin:0;padding:0;min-width:0}
+.modes legend{position:absolute;width:1px;height:1px;padding:0;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .mseg{display:inline-flex;align-self:flex-start;padding:var(--space-0-5);border-radius:var(--radius-sm);background:var(--surface-sunken)}
 .mseg label{position:relative;display:inline-flex;align-items:center;gap:var(--space-1);height:calc(var(--row-height) - var(--space-1));padding:0 var(--space-3);border-radius:var(--radius-xs);color:var(--ink-secondary);cursor:pointer;transition:background var(--duration-instant) var(--ease-standard)}
 .mseg input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
@@ -476,7 +486,12 @@ a.lnk{text-underline-offset:2px}
 .out p{margin:0}
 .last{display:flex;flex-wrap:wrap;gap:var(--space-1);align-items:center;color:var(--ink-secondary)}
 .live{display:flex;align-items:center;gap:var(--space-2);color:var(--accent)}
-@media (max-width:1100px){.cards{grid-template-columns:minmax(0,1fr)}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:1100px){.facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (max-width:40rem){
+  .ac{grid-template-columns:minmax(0,1fr);grid-template-areas:"name" "copy" "mode" "run" "after"}
+  .ac.hasf{grid-template-areas:"name" "copy" "mode" "fields" "run" "after"}
+  .acf{align-items:flex-start}
+}
 </style>
 
 <div class="page">
@@ -725,7 +740,7 @@ const SECRET_WORDS='It needs a secret only you can enter. Set it yourself in a t
 const RUN_STATUS_WORDS={awaiting_approval:'Waiting for your approval',running:'Running',done:'Done',failed:'Failed',denied:'Denied',refused:'Refused before anything ran',inert:'Not run: the contract no longer lists it'};
 const STATE_ORDER=['in_flight','pr_open','conflict','open','proposed','parked','follow_up','brief_shipped','merged_unstamped','unknown','done','abandoned'];
 const COLLAPSED=new Set(['done','abandoned']);
-const stateWords=s=>s.replace(/_/g,' ');
+const stateWords=s=>s.replace(/_/g,' ').replace(/\bpr\b/g,'PR');
 const SEV={blocked:'dng',attention:'att',info:'neu'};
 
 /* ---------- Views: each is selectable from the review strip and the URL hash ----------
@@ -802,6 +817,7 @@ const SCREENS={
 const NAV_ORDER=['chat','team','approvals','sessions','integrations','|','tasks','lw','playbooks','schedules','memory','budget','settings'];
 
 let S=Object.assign({view:DEFAULT_VIEW,theme:'',open:{}},BASE);
+let palIx=2;
 let tk=0;
 const V=()=>VIEWS[S.view];
 const outs=()=>S.outs?JSON.parse(S.outs):{};
@@ -832,7 +848,7 @@ function live(t){ $('#live').textContent=t; }
 
 /* ---------- Shared pieces ---------- */
 const BAND=`<div class="band dng" role="alert">${I.warn}<span>Couldn't reach the kernel. It may be restarting; this window reconnects on its own. What's shown is the last read, at 14:20.</span></div>`;
-const effBadge=e=>{const k=e.effect||'outward';return `<span class="badge neu">${EFFECT_ICON[k]}${EFFECT_WORDS[k]}</span>`;};
+const effBadge=e=>{const k=e.effect||'outward';return `<span class="badge ${k==='outward'?'att':'neu'}">${EFFECT_ICON[k]}${EFFECT_WORDS[k]}</span>`;};
 const wsName=w=>w.repo||w.path.split('/').filter(Boolean).pop();
 const wsLink=(id,tab='backlog')=>`#/loomwright/${id}/${tab}`;
 const actionLink=(id,action,args)=>`#/loomwright/${id}/actions?action=${encodeURIComponent(action)}${args&&args.length?`&args=${encodeURIComponent(args.join(' '))}`:''}`;
@@ -858,18 +874,24 @@ function summaryHTML(w,o){
   const runTxt=runningText(rv);
   /* Cockpit: one line per run, lane and session (the built cell is one runningText line, built-screen difference 3) */
   const runLines=[...rv.runs.map(x=>['Run',x]),...rv.lanes.map(x=>['Lane',x]),...rv.sessions.map(x=>['',x])];
-  const runCell=runLines.length?runLines.map(([k,x])=>`<span class="live">${k==='Run'?'<span class="spin" aria-hidden="true"></span>':''}<span>${k?k+' ':''}<span class="${k?'ms':''}">${esc(x)}</span></span></span>`).join(''):`<span${rv.problem?' class="prob"':''}>${esc(runTxt)}</span>`;
+  const runCell=runLines.length?runLines.map(([k,x])=>`<span class="live">${!o.lastKnown&&k==='Run'?'<span class="spin" aria-hidden="true"></span>':''}<span>${k?k+' ':''}<span class="${k?'ms':''}">${esc(x)}</span></span></span>`).join('')+(o.lastKnown?'<span class="cap">as of 14:20</span>':''):`<span${rv.problem?' class="prob"':''}>${esc(runTxt)}</span>`;
   const reports=S.refreshing&&prob===null?w.reports.map(r=>Object.assign({},r,{running:true})):w.reports;
-  const sigs=w.signals.length?`<ul class="sigs" aria-label="Signals">${w.signals.map(s=>{ const tgt=s.resolve.action||s.resolve.command; return `<li class="sig"><span class="badge ${SEV[s.severity]}">${esc(s.severity)}</span>${s.explain===null?'':`<span class="x2">${esc(s.explain)}</span>`}${s.stale?'<span class="cap">(on an earlier good result)</span>':''}${tgt?`<a class="lnk" href="${actionLink(w.workspace_id,tgt,s.resolve.args)}"${goAttrs(w.workspace_id,'actions',tgt,s.resolve.args.join(' '))}>Open ${esc(tgt)}</a>`:''}</li>`; }).join('')}</ul>`:'';
-  return `<div class="wsh"><div class="nm">${title}<span class="cap ms">${where}</span></div>${lk?'<span class="badge neu">Last known · read 14:20</span>':''}${refreshBtn}</div>
-    <dl class="facts">
+  const openLabel=(tgt,args)=>{ const extra=(args||[]).flatMap(a=>a.startsWith('--')?[]:[a.replace(/_/g,' ')]).join(' '); return extra?`Open ${tgt} · ${extra}`:`Open ${tgt}`; };
+  const sigs=w.signals.length?`<ul class="sigs" aria-label="Signals">${w.signals.map(s=>{ const tgt=s.resolve.action||s.resolve.command; return `<li class="sig"><span class="badge ${SEV[s.severity]}">${esc(s.severity)}</span>${s.explain===null?'':`<span class="x2">${esc(s.explain)}</span>`}${s.stale?'<span class="cap">(on an earlier good result)</span>':''}${tgt?`<a class="lnk" href="${actionLink(w.workspace_id,tgt,s.resolve.args)}"${goAttrs(w.workspace_id,'actions',tgt,s.resolve.args.join(' '))}>${esc(openLabel(tgt,s.resolve.args))}</a>`:''}</li>`; }).join('')}</ul>`:'';
+  const head=`<div class="wsh"><div class="nm">${title}<span class="cap ms">${where}</span></div>${lk?'<span class="badge neu">Last known · read 14:20</span>':''}${refreshBtn}</div>`;
+  const detail=`<dl class="facts">
       <div><dt>Loomwright</dt><dd>${prob===null?`Reports from Loomwright ${esc(w.loomwright.plugin_version)}`:`<span class="prob">${esc(prob)}</span>`}</dd></div>
-      <div><dt>Last refresh</dt><dd>${esc(refreshedText(w))}${running?' · reports running':''}</dd></div>
+      <div><dt>Last refresh</dt><dd>${esc(refreshedText(w))}${running&&!o.lastKnown?' · reports running':''}</dd></div>
       <div><dt>Running now</dt><dd class="stack">${runCell}</dd></div>
       <div><dt>Readiness</dt><dd>${ready}</dd></div>
       <div><dt>Attention</dt><dd>${att}</dd></div>
     </dl>
     ${reports.length?`<ul class="reps" aria-label="Reports">${reports.map(r=>reportLine(r,w.signals)).join('')}</ul>`:''}${sigs}`;
+  if(!o.compact) return head+detail;
+  const liveNow=!lk&&(running||rv.state==='live'||rv.runs.length||rv.lanes.length||(w.running.sessions||[]).some(s=>s.status==='running'));
+  const line=prob!==null?`<span class="prob">${I.warn} ${esc(prob)}</span>`:liveNow?'<span class="badge acc">Working</span>':rv.state==='parked'?'<span class="badge prk">A run is parked</span>':'<span class="cap">Nothing running</span>';
+  const hot=['blocked','attention'].filter(k=>c[k]).map(k=>`<span class="badge ${SEV[k]}">${c[k]} ${k}</span>`).join('');
+  return `${head}<div class="wline">${line}${hot}</div><details class="more"><summary>Reports and signals</summary>${detail}</details>`;
 }
 
 /* ---------- The overview (#/loomwright) ---------- */
@@ -902,7 +924,7 @@ function workspaceScreen(){
   const tabs=`<nav class="tabs" aria-label="Project">${TABS.map(([id,l])=>`<a class="tab${id==='actions'?' act':''}${S.kf==='tab-'+id?' kf':''}" id="tab-${id}" href="${wsLink(w.workspace_id,id)}"${goAttrs(w.workspace_id,id)}${S.tab===id?' aria-current="page"':''}>${l}${tabCount(w,id)}</a>`).join('')}</nav>`;
   const P={backlog:backlogTab,runs:runsTab,cleanup:cleanupTab,setup:setupTab,insights:insightsTab,actions:actionsTab}[S.tab];
   const label=TABS.find(t=>t[0]===S.tab)[1];
-  const html=`<div class="scroll" id="sc"><div class="pad lw">${crumbs}<section class="wsr${offline()?' lk':''}" aria-labelledby="ws-h">${summaryHTML(w,{linked:false,lastKnown:offline()})}</section>${tabs}<section class="panel" id="panel" aria-label="${label}">${P(w,PAGES[w.workspace_id])}</section></div></div>`;
+  const html=`<div class="scroll" id="sc"><div class="pad lw">${crumbs}<section class="wsr${offline()?' lk':''}" aria-labelledby="ws-h">${summaryHTML(w,{linked:false,lastKnown:offline(),compact:true})}</section>${tabs}<section class="panel" id="panel" aria-label="${label}">${P(w,PAGES[w.workspace_id])}</section></div></div>`;
   return {title:'Loomwright',sub:esc(name),html};
 }
 const reportNamed=(w,n)=>w.reports.find(r=>r.report===n);
@@ -911,7 +933,7 @@ function absence(w,r,body,label){
   const prob=problemOf(w); if(prob) return `${prob} So this workspace has no ${label} report; its Setup tab says what to fix.`;
   if(!r||!r.declared) return `This Loomwright does not declare a ${label} report.`;
   if(r.running&&!r.has_result) return `The ${label} report is running; its first result is not in yet.`;
-  if(reportFailed(r)&&!r.has_result) return `No ${label} result: ${reportFailure(r)}.`;
+  if(reportFailed(r)&&!r.has_result) return `No ${label} result: ${reportFailure(r)}. Refresh runs it again.`;
   if(!r.has_result||body==null) return `The ${label} report has no result yet. Refresh runs it.`;
   return null;
 }
@@ -923,8 +945,12 @@ function backlogTab(w,P){
   if(a) return noteBlock(a,reportFailed(r||{})?I.warn:I.unk,reportFailed(r||{})?' att':'');
   const by={}; body.items.forEach(i=>(by[i.state]=by[i.state]||[]).push(i));
   const states=[...new Set([...STATE_ORDER.filter(s=>by[s]||(body.totals[s]||0)>0),...Object.keys(by)])];
-  const head=`<div class="bar"><span class="label tn">${body.item_count} items · ${body.totals.follow_up??'?'} follow up · ${body.totals.unknown??'?'} unknown · ${body.stale_runs.length} stale ${body.stale_runs.length===1?'run':'runs'}</span><span class="sp"></span><span class="cap">From backlog, ${esc(r.finished.txt)}</span></div>`;
-  const tot=`<ul class="tot" aria-label="Totals by state" style="list-style:none;margin:0;padding:0">${Object.entries(body.totals).map(([k,n])=>`<li><span class="badge neu tn">${esc(stateWords(k))} ${n}</span></li>`).join('')}</ul>`;
+  const tally=[`${body.item_count} items`];
+  if((body.totals.follow_up??0)>0) tally.push(`${body.totals.follow_up} follow up`);
+  if((body.totals.unknown??0)>0) tally.push(`${body.totals.unknown} unknown`);
+  tally.push(`${body.stale_runs.length} stale ${body.stale_runs.length===1?'run':'runs'}`);
+  const head=`<div class="bar"><span class="label tn">${tally.join(' · ')}</span><span class="sp"></span><span class="cap">From backlog, ${esc(r.finished.txt)}</span></div>`;
+  const tot=`<ul class="tot" aria-label="Totals by state" style="list-style:none;margin:0;padding:0">${Object.entries(body.totals).filter(([,n])=>n>0).map(([k,n])=>`<li><span class="badge neu tn">${esc(stateWords(k))} ${n}</span></li>`).join('')}</ul>`;
   const groups=states.map(s=>{ const items=by[s]||[], open=S.open[s]!==undefined?S.open[s]:!COLLAPSED.has(s), total=body.totals[s]??items.length;
     return `<section class="grp"><button class="disc" data-act="toggle" data-t="${esc(s)}" aria-expanded="${open}" aria-controls="bl-${esc(s)}">${I.chev}${esc(stateWords(s))}<span class="badge neu tn">${total}</span></button>${open?(items.length?`<ul class="its" id="bl-${esc(s)}">${items.map(i=>`<li><span class="main1"><span class="ms">${esc(i.item)}</span>${i.pr?`<span class="badge neu">PR ${'#'+i.pr}</span>`:''}</span><span class="ev cap">${esc(i.evidence)}</span></li>`).join('')}</ul>`:`<p class="note cap" id="bl-${esc(s)}">The report lists ${total} here without their items.</p>`):''}</section>`; }).join('');
   const stale=`<section class="grp" aria-labelledby="sr-h"><h3 class="label" id="sr-h">Stale runs</h3>${body.stale_runs.length?`<ul class="its">${body.stale_runs.map(x=>`<li><span class="main1"><span class="ms">${esc(x.run_file)}</span></span><span class="ev cap">${esc(x.item)}: ${esc(x.reason)}</span></li>`).join('')}</ul>`:'<p class="note">No stale runs.</p>'}</section>`;
@@ -932,7 +958,7 @@ function backlogTab(w,P){
 }
 function runsTab(w,P){
   const v=runningView(w);
-  const state=v.problem?`<p class="rnote att">${I.warn}<span>The run state can't be read: ${esc(v.problem)}</span></p>`:v.state==='live'?'<p class="live"><span class="spin" aria-hidden="true"></span>A Loomwright run is live.</p>':`<p class="note">${v.state==='parked'?'A Loomwright run is parked.':'No Loomwright run is live.'}</p>`;
+  const state=v.problem?`<p class="rnote att">${I.warn}<span>The run state can't be read: ${esc(v.problem)}</span></p>`:v.state==='live'?(offline()?'<p class="note">A Loomwright run was live at the last read, 14:20. This window is not reaching the kernel.</p>':'<p class="live"><span class="spin" aria-hidden="true"></span>A Loomwright run is live.</p>'):`<p class="note">${v.state==='parked'?'A Loomwright run is parked.':'No Loomwright run is live.'}</p>`;
   const liveList=v.runs.length+v.lanes.length+v.sessions.length?`<ul class="its" aria-label="Runs and lanes">${v.runs.map(i=>`<li><span class="main1"><span class="badge acc">Run</span><span class="ms">${esc(i)}</span></span></li>`).join('')}${v.lanes.map(i=>`<li><span class="main1"><span class="badge acc">Lane</span><span class="ms">${esc(i)}</span></span></li>`).join('')}${v.sessions.map(s=>`<li><span class="main1"><span class="badge neu">Session</span><span>${esc(s)}</span></span><span class="rhs"><a class="lnk" href="#/sessions" data-act="say" data-what="Opens Sessions (gui-v1.html), where a session has Stop and Kill.">Open in Sessions</a></span></li>`).join('')}</ul>`:'';
   const recent=P.actions.flatMap(a=>a.last_run?[a.last_run]:[]).sort((a,b)=>a.started.at<b.started.at?1:a.started.at>b.started.at?-1:b.id-a.id);
   const rec=recent.length?`<ul class="its">${recent.map(r=>`<li><span class="main1"><b>${esc(r.action)}</b><span class="cap">${esc(r.started.txt)} · run ${r.id} · ${MODE_WORDS[r.mode_at_start]}</span></span><span class="rhs">${statusBadge(r.status)}</span>${r.outcome?`<span class="ev cap">${esc(r.outcome)}</span>`:''}</li>`).join('')}</ul>`:'<p class="note">No cockpit action has run in this workspace yet.</p>';
@@ -978,7 +1004,7 @@ function insightsTab(w,P){
   if(!reps.length) return noteBlock('This Loomwright declares no other project reports.');
   const left=w.reports.filter(r=>r.scope!==null&&r.scope!=='project');
   return reps.map(r=>{ const body=S.untrusted&&r.report==='feature-scorecard'?SCORECARD_UNTRUSTED:P.bodies[r.report], a=absence(w,r,body,r.report);
-    return `<section class="grp" aria-labelledby="in-${esc(r.report)}"><div class="bar"><h3 class="t2" id="in-${esc(r.report)}">${esc(r.report)}</h3><ul class="reps" style="border:0;padding:0">${reportLine(r,w.signals)}</ul></div>${a?noteBlock(a,reportFailed(r)?I.warn:I.unk,reportFailed(r)?' att':''):`<p class="datan cap">${I.data}Report output, shown as text and never followed</p><pre class="body ms" tabindex="0" role="region" aria-label="${esc(r.report)} output">${esc(JSON.stringify(body,null,2))}</pre>`}</section>`; }).join('')
+    return `<section class="grp" aria-labelledby="in-${esc(r.report)}"><div class="bar"><h3 class="t2" id="in-${esc(r.report)}">${esc(r.report)}</h3><ul class="reps" style="border:0;padding:0">${reportLine(r,w.signals)}</ul></div>${a?noteBlock(a,reportFailed(r)?I.warn:I.unk,reportFailed(r)?' att':''):`<details class="more"><summary>Report output, shown as text and never followed</summary><pre class="body ms" tabindex="0" role="region" aria-label="${esc(r.report)} output">${esc(JSON.stringify(body,null,2))}</pre></details>`}</section>`; }).join('')
     +(left.length?`<p class="cap">Not shown: ${left.map(r=>`${esc(r.report)} (scope ${esc(r.scope)})`).join(', ')}. Insights shows this project's reports only.</p>`:'');
 }
 
@@ -992,7 +1018,7 @@ function effectiveMode(e){ const m=modes()[e.name]||e.mode; return e.forced_manu
 function outcomeHTML(w,e){
   const o=outs()[e.name]; if(!o) return '';
   const p=projectOf(w);
-  if(o==='manual') return `<div class="out" role="status" data-kind="manual"><p class="h">${I.lock}<b>Manual: nothing ran</b></p><p>${esc(manualStep(e,p,e.forced_manual))}</p>${e.forced_manual==='secret_input'?`<p class="cap">${esc(SECRET_WORDS)}</p>`:''}</div>`;
+  if(o==='manual') return `<div class="out" role="status" data-kind="manual"><p class="h">${I.lock}<b>Manual: nothing ran</b></p><p>${esc(manualStep(e,p,e.forced_manual))}</p></div>`;
   if(o==='ask') return `<div class="out" role="status" data-kind="ask"><p class="h">${statusBadge('awaiting_approval')}<b>Run 61</b></p><p>Held as approval card 44. Nothing runs until you allow it once in Approvals; any other answer ends the run Denied.</p><div class="acts"><a class="lnk" href="#/approvals/44" data-act="say" data-what="Opens approval card 44 in Approvals (phase-8.html draws an approval card). It names the project, the action, its args, its effect and what it changes.">Open approval card 44</a></div></div>`;
   if(o==='running'&&e.kind==='action') return `<div class="out" role="status" data-kind="auto"><p class="h">${statusBadge('running')}<b>Run 62</b><span class="cap">started 14:21 by you · Auto</span></p><p class="cap">Its script runs under Loomwright's install, by exact path. Stop asks it to end and waits up to 5 s before killing it; Kill ends it at once.</p><div class="acts"><button class="btn sec sm" data-act="stop" data-t="${esc(e.name)}"${offline()?DIS:''}>Stop</button><button class="btn dng sm" data-act="kill" data-t="${esc(e.name)}"${offline()?DIS:''}>Kill</button></div></div>`;
   if(o==='running') return `<div class="out" role="status" data-kind="auto"><p class="h">${statusBadge('running')}<b>Run 63</b><span class="cap">started 14:21 by you · Auto</span></p><p class="cap">A command runs as a Wright session, so it stops from its session: <a class="lnk" href="#/sessions" data-act="say" data-what="Opens Sessions (gui-v1.html) on session 214, which has Stop and Kill.">Session 214 in Sessions</a>.</p></div>`;
@@ -1007,33 +1033,36 @@ function cardHTML(w,e){
   const sel=S.sel===e.name, eff=effectiveMode(e), forced=e.forced_manual, secret=forced==='secret_input'||e.secret_input, off=offline();
   const unavailable=e.unavailable?(e.unavailable.error==='run_live'?`Unavailable while a Loomwright run is live: ${e.unavailable.message}`:`Unavailable: the run state can't be read (${e.unavailable.message}).`):null;
   const desc=e.description!==null?e.description:e.refuses!==null?`Loomwright says it ${e.refuses}.`:null;
+  const conflicts=desc!==null&&/read-only/i.test(desc)&&(e.effect||'outward')!=='read';
   const o=outs()[e.name];
   const argsVal=sel?S.selArgs:o==='merge'?'42 --auto-merge':o==='path'?'--out ~/Library/Application Support/Loomwright Studio/memory/notes.md':'';
   const fields=secret?[]:[...new Set([...(e.kind==='action'&&e.report!==null?['ids']:[]),...e.needs_input])];
   const changes=e.changes+(e.kind==='command'&&argsVal?` With args: ${argsVal}.`:'');
   const kfMode=S.kf==='mode-'+e.name;
   /* Cockpit: a forced-Manual card runs nothing, so it offers no Args or input field (built-screen difference 12); a secret one never does */
-  const inputs=forced?'':(e.kind==='command'?`<label class="flab grow"><span class="label">Args</span><span class="field"><input value="${esc(argsVal)}" data-args="${esc(e.name)}" spellcheck="false" placeholder="None" autocomplete="off"${off?' disabled':''}></span></label>`:'')
-    +fields.map(f=>`<label class="flab grow"><span class="label">${f==='ids'?'Row ids':esc(f)}</span><span class="field"><input spellcheck="false" autocomplete="off" placeholder="${f==='ids'?'reg-7, wt-3':''}"${off?' disabled':''}></span></label>`).join('');
+  const inputs=forced?'':(e.kind==='command'?`<label class="flab grow"><span class="label">Args</span><span class="field"><input value="${esc(argsVal)}" data-args="${esc(e.name)}" spellcheck="false" autocomplete="off"${off?' disabled':''}></span></label>`:'')
+    +fields.map(f=>`<label class="flab grow"><span class="label">${f==='ids'?'Row ids':esc(f)}</span><span class="field"><input spellcheck="false" autocomplete="off"${off?' disabled':''}></span></label>`).join('');
   const seg=`<fieldset class="modes"${forced?' disabled':''}><legend class="label">Mode</legend><span class="mseg${forced?' off':''}" role="radiogroup" aria-label="Mode for ${esc(e.name)}">${['manual','ask','auto'].map(m=>`<label${kfMode&&eff===m?' class="kf"':''}><input type="radio" name="m-${esc(e.name)}" value="${m}" data-mode="${esc(e.name)}"${eff===m?' checked':''}${forced||off?' disabled':''}>${MODE_WORDS[m]}</label>`).join('')}</span></fieldset>`;
   const notice=S.notice===e.name?`<p class="rnote att" role="alert">${I.warn}<span>Mode not changed: the kernel could not be reached. It stays ${MODE_WORDS[eff]}.</span></p>`:'';
   const runDisabled=unavailable!==null&&eff!=='manual';
   const lr=e.last_run;
-  const last=lr?`<span>Last run ${esc(lr.started.txt)} · run ${lr.id}</span>${statusBadge(lr.status)}${lr.outcome?`<span>· ${esc(lr.outcome)}</span>`:''}${lr.session_id?`<span>· <a class="lnk" href="#/sessions" data-act="say" data-what="Opens Sessions on session ${lr.session_id}.">Session ${lr.session_id}</a></span>`:''}`:'<span>Never run here.</span>';
-  return `<article class="ac${sel?' selc':''}" data-card="${esc(e.name)}" id="card-${esc(e.name)}" tabindex="-1" aria-labelledby="cn-${esc(e.name)}">
-    <header class="ach"><div class="nm"><h3 id="cn-${esc(e.name)}">${esc(e.name)}</h3><span class="cap">${e.kind==='command'?'Loomwright command':'Guarded action'}${e.exclusive?' · takes the run lock':''}${e.report?` · acts on ${esc(e.report)} rows`:''}${e.effect===null?' · effect not declared, so treated as the strongest':''}</span></div>${effBadge(e)}</header>
+  const NOW={manual:'This press ran nothing',ask:'Waiting for your approval',running:'Running now',done:'Finished',gdone:'Finished',stopped:'Stopped',merge:'Refused before anything ran',path:'Refused before anything ran'};
+  const last=o&&NOW[o]?`<span>${NOW[o]}</span>`:lr?`<span>Last run ${esc(lr.started.txt)} · run ${lr.id}</span>${statusBadge(lr.status)}${lr.outcome?`<span>· ${esc(lr.outcome)}</span>`:''}${lr.session_id?`<span>· <a class="lnk" href="#/sessions" data-act="say" data-what="Opens Sessions on session ${lr.session_id}.">Session ${lr.session_id}</a></span>`:''}`:'<span>Never run here.</span>';
+  return `<article class="ac${sel?' selc':''}${inputs?' hasf':''}" data-card="${esc(e.name)}" id="card-${esc(e.name)}" tabindex="-1" aria-labelledby="cn-${esc(e.name)}">
+    <header class="ach"><h3 id="cn-${esc(e.name)}">${esc(e.name)}</h3>${effBadge(e)}</header>
     <div class="acb">
       ${sel?`<p class="selnote cap">${I.link}<span>Opened from a link${S.selArgs?` with args ${esc(S.selArgs)}`:''}.</span></p>`:''}
-      ${desc?`<p>${esc(desc)}</p>`:''}
-      <p class="chg cap"><span><b>What it changes:</b> ${esc(changes)}</span></p>
-      <div class="ctl">${seg}${inputs}</div>
+      ${desc&&!conflicts&&e.description!==null?`<p>${esc(desc)}</p>`:''}
+      <p class="chg"><b>What it changes.</b> ${esc(changes)}</p>
       ${forced&&forced!=='secret_input'?`<p class="lock cap">${I.lock}<span>${esc(FORCED_WORDS[forced])}</span></p>`:''}
       ${unavailable?`<p class="rnote att">${I.clock}<span>${esc(unavailable)}</span></p>`:''}
       ${secret?`<p class="lock cap">${I.key}<span>${forced==='secret_input'?'Always Manual. ':''}${esc(SECRET_WORDS)}</span></p>`:''}
       ${notice}
-      ${outcomeHTML(w,e)}
     </div>
-    <footer class="acf"><button class="btn sec sm" data-act="run" data-t="${esc(e.name)}"${off?DIS:runDisabled?' disabled title="Waits for the live run to end"':''}>Run ${esc(e.name)}</button><span class="cap">Runs as ${MODE_WORDS[eff]}</span><span class="last cap">${last}</span></footer>
+    ${seg}
+    ${inputs?`<div class="acfields">${inputs}</div>`:''}
+    <div class="acf"><button class="btn sec sm" data-act="run" data-t="${esc(e.name)}"${off?DIS:runDisabled?' disabled title="Waits for the live run to end"':''}>Run ${esc(e.name)}</button></div>
+    <div class="acafter">${outcomeHTML(w,e)}<div class="acstatus cap"><span>${e.kind==='command'?'Loomwright command':'Guarded action'}${e.exclusive?' · takes the run lock':''}${e.report?` · acts on ${esc(e.report)} rows`:''}${e.effect===null?' · effect not declared, so treated as the strongest':''}</span><span>Runs as ${MODE_WORDS[eff]}</span><span class="last">${last}</span></div></div>
   </article>`;
 }
 
@@ -1059,12 +1088,22 @@ const PAL=[
   {t:'Run Loomwright action…',need:'ws',run:()=>{S.tab='actions';S.kf=null;}},
   {t:'Set Loomwright action mode…',need:'ws',run:()=>{S.tab='actions';}}
 ];
+function palDisabled(c){
+  return c.need==='ws'&&!(S.scr==='lw'&&S.page==='ws')||c.need==='kernel'&&offline();
+}
 function paletteHTML(){
-  const onWs=S.scr==='lw'&&S.page==='ws';
   return `<div class="ov top" data-act="pal-close-bg"><div class="pal" role="dialog" aria-modal="true" aria-label="Command palette"><div class="in">${I.search}<input id="palin" aria-label="Command" placeholder="Screens, workspaces, actions…" autocomplete="off" value="loomwright"><span class="kbd">Esc</span></div>
-    <div class="lst" role="listbox" aria-label="Commands"><div class="grp label">Loomwright</div>${PAL.map((c,i)=>{ const dis=c.need==='ws'&&!onWs||c.need==='kernel'&&offline(); return `<div class="it${i===2?' sel':''}" role="option" data-act="pal-run" data-t="${i}" aria-selected="${i===2}"${dis?' aria-disabled="true"':''}>${i===0?I.loom:i===1?I.retry:i===2?I.chev:I.lock}<span>${c.t}</span><span class="r cap">${dis?(c.need==='ws'?'Open a workspace first':'Needs the kernel'):''}</span></div>`; }).join('')}
-    <div class="grp label">Screens</div><div class="it" role="option" data-act="pal-run" data-t="0">${I.loom}<span>Loomwright</span><span class="r cap">Screen</span></div></div>
+    <div class="lst" role="listbox" aria-label="Commands"><div class="grp label">Loomwright</div>${PAL.map((c,i)=>{ const dis=palDisabled(c), on=i===palIx; return `<div class="it${on?' sel':''}" id="pal-${i}" role="option" data-act="pal-run" data-t="${i}" aria-selected="${on}"${dis?' aria-disabled="true"':''}>${i===0?I.loom:i===1?I.retry:i===2?I.chev:I.lock}<span>${c.t}</span><span class="r cap">${dis?(c.need==='ws'?'Open a workspace first':'Needs the kernel'):''}</span></div>`; }).join('')}</div>
     <div class="foot cap"><span><span class="kbd">↑↓</span> move</span><span><span class="kbd">⏎</span> run</span><span class="attr">Wright, powered by Claude</span></div></div></div>`;
+}
+function movePal(dir){
+  const enabled=PAL.map((c,i)=>({i,dis:palDisabled(c)})).filter(x=>!x.dis);
+  if(!enabled.length) return;
+  let pos=enabled.findIndex(x=>x.i===palIx);
+  pos=pos<0?0:(pos+dir+enabled.length)%enabled.length;
+  palIx=enabled[pos].i;
+  render();
+  $('#palin')?.focus({preventScroll:true});
 }
 
 /* ---------- Render ---------- */
@@ -1087,6 +1126,24 @@ function groupsHTML(){
     return `<div class="g"><span class="t">${esc(g.label)}</span><span class="seg" role="group" aria-label="${esc(g.label)} views">${vs.map(([k,v])=>`<button data-v="${k}" aria-pressed="false">${esc(v.label)}</button>`).join('')}</span></div>`;
   }).join('');
 }
+function presence(){
+  if(offline()) return {cls:'danger',word:'kernel unreachable'};
+  const now=outs();
+  let live=S.refreshing||S.checking||Object.values(now).includes('running');
+  let wait=Object.values(now).includes('ask');
+  if(S.scr==='lw'&&(S.st==='ok'||S.st==='unreachable')){
+    const rows=S.page==='ws'?[wsOf(S.ws)]:WS;
+    rows.forEach(w=>{
+      const rv=runningView(w);
+      if(rv.state==='live'||rv.runs.length||rv.lanes.length||(w.running.sessions||[]).some(s=>s.status==='running')) live=true;
+      const c=counts(w.signals);
+      if(c.blocked||c.attention) wait=true;
+    });
+  }
+  if(live&&!offline()) return {cls:'working',word:'working'};
+  if(wait) return {cls:'attention',word:'waiting on you'};
+  return {cls:'idle',word:'idle'};
+}
 function render(){
   const act=document.activeElement, keep=act&&$('#main').contains(act)?selFor(act):'';
   const sc0=$('#sc'), prev=sc0?sc0.scrollTop:0;
@@ -1094,8 +1151,9 @@ function render(){
   $$('#themeseg button').forEach(b=>b.classList.toggle('on',b.dataset.t===S.theme));
   relabel(); pressStrip();
   $('#nav').innerHTML=navHTML();
-  $('#footdot').className='dot '+(offline()?'danger':'idle');
-  $('#foottext').textContent=offline()?'kernel unreachable':'idle';
+  const pres=presence();
+  $('#footdot').className='dot '+pres.cls;
+  $('#foottext').textContent=pres.word;
   const R=S.scr==='settings'?settingsScreen():S.page==='ws'?workspaceScreen():overviewScreen();
   $('#main').innerHTML=`<div class="tbar"><h1>${esc(R.title)}</h1><span class="cap">${R.sub}</span></div><div class="col" id="col" tabindex="-1">${offline()?BAND:''}${R.html}</div>`;
   $('#overlay').innerHTML=S.dlg?dialogHTML():S.pal?paletteHTML():'';
@@ -1175,7 +1233,13 @@ document.addEventListener('keydown',e=>{
     if(S.dlg){ e.preventDefault(); act('dlg-cancel',{dataset:{}}); return; }
     if(S.pal){ e.preventDefault(); S.pal=false; render(); return; }
   }
-  if(mod&&(e.key==='k'||e.key==='K')){ e.preventDefault(); S.pal=!S.pal; render(); return; }
+  if(mod&&(e.key==='k'||e.key==='K')){
+    e.preventDefault();
+    if(!S.pal){ const enabled=PAL.map((c,i)=>({i,dis:palDisabled(c)})).filter(x=>!x.dis); palIx=enabled.some(x=>x.i===2)?2:(enabled[0]?enabled[0].i:0); }
+    S.pal=!S.pal; render(); return;
+  }
+  if(S.pal&&(e.key==='ArrowDown'||e.key==='ArrowUp')){ e.preventDefault(); movePal(e.key==='ArrowDown'?1:-1); return; }
+  if(S.pal&&e.key==='Enter'){ e.preventDefault(); if(!palDisabled(PAL[palIx])) act('pal-run',{dataset:{t:String(palIx)},getAttribute:()=>null}); return; }
   if(S.dlg&&e.key==='Tab'){ const f=$$('#overlay button'); const i=f.indexOf(document.activeElement); if(e.shiftKey&&i<=0){ e.preventDefault(); f[f.length-1].focus(); } else if(!e.shiftKey&&i===f.length-1){ e.preventDefault(); f[0].focus(); } }
 });
 
@@ -1188,4 +1252,7 @@ window.addEventListener('hashchange',()=>{ const p=new URLSearchParams(location.
 applyHash();
 })();
 </script>
+<!-- impeccable-live-start -->
+<script src="http://localhost:8400/live.js?token=41d91f71-0c39-4f78-b9f2-d8bf993f882f"></script>
+<!-- impeccable-live-end -->
 </html>

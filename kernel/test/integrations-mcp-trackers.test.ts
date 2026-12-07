@@ -731,7 +731,8 @@ describe("a due tracker poll reads the server as the kernel, with the owner's si
 
     rig.kc.items.clear();
     await firePollTriggers(store, undefined, AFTER_T2, rig.reader);
-    expect(events("trigger_missed").filter((e) => e.reason === "source_error").map((e) => e.message)).toEqual(["connector_expired", "connector_expired"]);
+    // The second instant is the same fact (still expired): the schedule moves, and the log keeps the first row.
+    expect(events("trigger_missed").filter((e) => e.reason === "source_error").map((e) => e.message)).toEqual(["connector_expired"]);
     expect(rig.calls().length).toBe(seen);
   });
 

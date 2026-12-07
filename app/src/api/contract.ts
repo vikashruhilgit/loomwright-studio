@@ -165,6 +165,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/agents/:id/archive", origin: "hk-1" },
   { method: "POST", path: "/agents/:id/restore", origin: "hk-1" },
   { method: "GET", path: "/events", origin: "item-02" },
+  { method: "GET", path: "/events/tail", origin: "item-02" },
   { method: "GET", path: "/events/stream", origin: "item-02" },
   { method: "GET", path: "/sessions", origin: "item-03" },
   { method: "GET", path: "/sessions/:id/output", origin: "item-03" },
@@ -950,7 +951,12 @@ export interface EventsQuery {
   readonly limit?: string;
 }
 
-/** `GET /events`: the same frames as the feed, as JSON (at most 500). */
+/** `GET /events/tail`: how many of the newest events. At most 1000. Absent means 1000. */
+export interface EventsTailQuery {
+  readonly limit?: string;
+}
+
+/** `GET /events`: the same frames as the feed, as JSON (at most 500). `GET /events/tail` returns the newest rows, oldest first. */
 export interface EventsResponse {
   readonly events: readonly (EventFrame | TruncatedEventFrame)[];
 }
@@ -2006,6 +2012,7 @@ export interface ContractRouteMap {
   "POST /agents/:id/off": Route<NoQuery, undefined, AgentChangeResponse>;
   "POST /agents/:id/on": Route<NoQuery, undefined, AgentChangeResponse>;
   "GET /events": Route<EventsQuery, undefined, EventsResponse>;
+  "GET /events/tail": Route<EventsTailQuery, undefined, EventsResponse>;
   /** The WebSocket upgrade: never called through `request`; frames are `FeedClientFrame` / `FeedServerFrame`. */
   "GET /events/stream": Route<NoQuery, undefined, never>;
   "GET /sessions": Route<SessionsQuery, undefined, SessionsResponse>;

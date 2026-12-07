@@ -133,8 +133,7 @@ button.loomwright-link:focus-visible {
   flex-direction: column;
   gap: var(--space-3);
 }
-.loomwright-row,
-.loomwright-card {
+.loomwright-row {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -144,11 +143,7 @@ button.loomwright-link:focus-visible {
   border-radius: var(--radius-md);
   background: var(--surface);
 }
-.loomwright-card[data-selected="true"] {
-  border-color: var(--accent);
-}
-.loomwright-row-head,
-.loomwright-card-head {
+.loomwright-row-head {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -162,8 +157,7 @@ button.loomwright-link:focus-visible {
   gap: var(--space-2);
   flex-shrink: 0;
 }
-.loomwright-row-name,
-.loomwright-card-name {
+.loomwright-row-name {
   margin: 0;
   font-family: var(--type-title-2-family);
   font-size: var(--type-title-2-size);
@@ -288,40 +282,206 @@ button.loomwright-link:focus-visible {
   gap: var(--space-1);
   flex-basis: 100%;
 }
-.loomwright-cards {
+/* Actions catalogue: one row per contract action. The decision (name, effect, mode, Run) is the first line;
+   what it changes, args, and the last run sit under it. */
+.loomwright-actions-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--hairline);
+  container-type: inline-size;
+}
+.loomwright-card {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas:
+    "name mode run"
+    "copy copy copy"
+    "after after after";
+  align-items: center;
+  column-gap: var(--space-4);
+  row-gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3) var(--space-2);
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  background: transparent;
+  scroll-margin: var(--space-4);
+}
+.loomwright-card[data-fields="true"] {
+  grid-template-areas:
+    "name mode run"
+    "copy copy copy"
+    "fields fields fields"
+    "after after after";
+}
+.loomwright-card[data-selected="true"] {
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+}
+.loomwright-card:focus {
+  outline: none;
+}
+.loomwright-card:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.loomwright-card > * {
+  min-width: 0;
+}
+.loomwright-card > .loomwright-modes,
+.loomwright-card > .loomwright-card-actions {
+  min-width: max-content;
+}
+.loomwright-card-head {
+  grid-area: name;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.loomwright-card-name {
+  margin: 0;
+  min-width: 0;
+  font-family: var(--type-body-strong-family);
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-line);
+  font-weight: var(--type-body-strong-weight);
+  overflow-wrap: anywhere;
+}
+.loomwright-action-copy {
+  grid-area: copy;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-width: 72ch;
+  min-width: 0;
+}
+.loomwright-action-fields {
+  grid-area: fields;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  max-width: 18rem;
+}
+.loomwright-action-fields > * {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.loomwright-action-after {
+  grid-area: after;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 72ch;
+}
+.loomwright-action-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+.loomwright-action-status p {
+  margin: 0;
 }
 .loomwright-card-text {
   margin: 0;
   overflow-wrap: anywhere;
 }
+.loomwright-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .loomwright-modes {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
+  grid-area: mode;
+  position: relative;
   margin: 0;
   padding: 0;
   border: 0;
+  min-width: 0;
 }
-.loomwright-modes .loomwright-label {
-  padding: 0;
+.loomwright-mode-seg {
+  display: inline-flex;
+  padding: var(--space-0-5);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
 }
 .loomwright-mode {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  min-height: calc(var(--row-height) - var(--space-1));
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-xs);
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+.loomwright-mode input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.loomwright-mode:has(input:checked) {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-1);
+  font-weight: var(--type-body-strong-weight);
+}
+.loomwright-mode:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .loomwright-modes:disabled .loomwright-mode {
   color: var(--ink-disabled);
+  cursor: default;
+}
+.loomwright-modes:disabled .loomwright-mode:has(input:checked) {
+  background: var(--surface);
+  color: var(--ink-secondary);
+  box-shadow: none;
+}
+.loomwright-modes:disabled .loomwright-mode input {
+  cursor: default;
 }
 .loomwright-card-actions {
+  grid-area: run;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1);
+}
+@container (max-width: 40rem) {
+  .loomwright-card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "name"
+      "copy"
+      "mode"
+      "run"
+      "after";
+  }
+  .loomwright-card[data-fields="true"] {
+    grid-template-areas:
+      "name"
+      "copy"
+      "mode"
+      "fields"
+      "run"
+      "after";
+  }
+  .loomwright-card-actions {
+    align-items: flex-start;
+  }
 }
 .loomwright-outcome,
 .loomwright-step {
@@ -335,6 +495,41 @@ button.loomwright-link:focus-visible {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
   background: var(--surface-sunken);
+}
+.loomwright-insight {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--hairline);
+}
+.loomwright-insight p {
+  margin: 0;
+}
+.loomwright-insight-about {
+  margin: 0;
+  max-width: 68ch;
+}
+.loomwright-strong {
+  font-family: var(--type-body-strong-family);
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-line);
+  font-weight: var(--type-body-strong-weight);
+}
+.loomwright-source > summary {
+  cursor: pointer;
+  color: var(--ink-secondary);
+  font-family: var(--type-caption-family);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.loomwright-source > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.loomwright-source > .loomwright-body {
+  margin-top: var(--space-2);
 }
 .loomwright-body {
   margin: 0;

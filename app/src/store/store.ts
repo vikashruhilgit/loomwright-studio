@@ -9,7 +9,10 @@
 //   `REFETCH_THROTTLE_MS`, at most one in flight).
 // - Event ids are deduped (`id <= lastEventId` is dropped and counted), and
 //   the store resubscribes with `after = lastEventId`, so a kernel restart
-//   loses nothing and replays nothing.
+//   loses nothing and replays nothing. A cold start has no id yet: it reads
+//   `GET /events/tail` (the newest `EVENT_LOG_LIMIT` events, one answer) and
+//   subscribes after the last of them, so the history the window does not
+//   keep is never replayed. A tail the kernel does not serve subscribes from 0.
 // - Ids are only comparable within one event table. Before resubscribing with
 //   `lastEventId > 0` the store asks `GET /status` for the kernel's pid; if it
 //   is not the pid the ids came from, it reads the last event's row
@@ -150,6 +153,8 @@ interface Slot {
   inFlight: boolean;
   /** A refetch is owed (an event, a reconnect, the first load). */
   wanted: boolean;
+  /** The last `ResourceState` handed out. Kept while its fields are unchanged, so a screen does not render for an event it does not show. */
+  published?: ResourceState<unknown>;
   /** The throttle window: a read started less than `REFETCH_THROTTLE_MS` ago. */
   timer: unknown;
   hasTimer: boolean;
@@ -240,13 +245,23 @@ export function createLiveStore(bridge: StudioBridge, options: LiveStoreOptions 
     for (const listener of [...listeners]) listener();
   };
 
-  const stateOf = (slot: Slot): ResourceState<unknown> => ({
-    data: slot.data,
-    error: slot.error,
-    loading: slot.inFlight,
-    stale: view.state !== "live",
-    updatedAt: slot.updatedAt,
-  });
+  const stateOf = (slot: Slot): ResourceState<unknown> => {
+    const stale = view.state !== "live";
+    const published = slot.published;
+    if (
+      published !== undefined &&
+      published.data === slot.data &&
+      published.error === slot.error &&
+      published.loading === slot.inFlight &&
+      published.stale === stale &&
+      published.updatedAt === slot.updatedAt
+    ) {
+      return published;
+    }
+    const next: ResourceState<unknown> = { data: slot.data, error: slot.error, loading: slot.inFlight, stale, updatedAt: slot.updatedAt };
+    slot.published = next;
+    return next;
+  };
 
   const build = (): LiveSnapshot => {
     const resources = new Map<ResourceName, ResourceState<unknown>>();
@@ -374,8 +389,12 @@ export function createLiveStore(bridge: StudioBridge, options: LiveStoreOptions 
   // ---- the feed -------------------------------------------------------------------
 
   const record = (frame: EventFrame | TruncatedEventFrame): void => {
-    eventLog = [...eventLog, frame];
-    if (eventLog.length > eventLogLimit) eventLog = eventLog.slice(eventLog.length - eventLogLimit);
+    // One copy. At the cap, drop the oldest in that same copy. A cap of 0 keeps nothing.
+    if (eventLogLimit <= 0) {
+      eventLog = [];
+      return;
+    }
+    eventLog = eventLog.length < eventLogLimit ? [...eventLog, frame] : [...eventLog.slice(1), frame];
   };
 
   /** A truncated frame's row, fetched through `GET /events?after=<id-1>&limit=1`, then routed. */
@@ -524,6 +543,24 @@ export function createLiveStore(bridge: StudioBridge, options: LiveStoreOptions 
     return true;
   };
 
+  /**
+   * The newest events the window keeps, applied as one update. The feed then
+   * starts after the last of them. A refusal (an older kernel, a failed read)
+   * leaves the id at 0, and the subscribe asks for everything, as before.
+   */
+  const takeTail = async (mine: number): Promise<void> => {
+    const tail = await read<EventsResponse>({ method: "GET", path: "/events/tail", query: { limit: String(eventLogLimit) } });
+    if (mine !== attemptSeq || !running || lastEventId !== 0 || tail?.ok !== true || !Array.isArray(tail.body.events)) return;
+    let remembered = false;
+    for (const frame of tail.body.events) {
+      if (frame.type !== "event" || !Number.isSafeInteger(frame.id) || frame.id <= lastEventId || typeof frame.kind !== "string") continue;
+      lastEventId = frame.id;
+      record(frame);
+      remembered = true;
+    }
+    if (remembered) emit();
+  };
+
   /** One request, `undefined` when the IPC call itself failed. */
   const read = async <R>(req: Parameters<StudioBridge["request"]>[0]): Promise<ApiResult<R> | undefined> => {
     try {
@@ -560,6 +597,8 @@ export function createLiveStore(bridge: StudioBridge, options: LiveStoreOptions 
       fail(checked);
       return;
     }
+    if (lastEventId === 0) await takeTail(mine);
+    if (mine !== attemptSeq || !running) return;
     phase = "subscribing";
     let subscribed: KernelConnectionState;
     try {
