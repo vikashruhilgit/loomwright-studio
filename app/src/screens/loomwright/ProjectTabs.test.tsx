@@ -176,11 +176,29 @@ describe("Insights", () => {
     }));
     const read = within(readEl);
     expect(read.getByTestId("loomwright-scorecard-summary").textContent).toBe("1 to keep.");
+    expect(read.getByTestId("loomwright-figure-keep").textContent).toContain("1");
+    expect(read.getByTestId("loomwright-chart-caught").textContent).toContain("<b>gate</b>");
+    expect(read.getByTestId("loomwright-chart-checks").querySelector(".loomwright-chart-fill")).not.toBeNull();
     expect(read.getByTestId("loomwright-scorecard-feature").textContent).toContain("<b>gate</b>");
     expect(readEl.querySelector("b")).toBeNull();
     cleanup();
     const none = within(show("insights", workspace(1)));
     expect(none.getByTestId("loomwright-insights-none").textContent).toContain("no other project reports");
+    expect(none.queryByTestId("loomwright-insights-full")).toBeNull();
+  });
+
+  it("lays the readings out as a dashboard and opens them full screen, leaving with Escape", () => {
+    const panel = within(show("insights", workspace(1, { reports: [report("feature-scorecard"), report("curation-status")], bodies: { "feature-scorecard": { features: [] } } })));
+    expect(panel.getByTestId("loomwright-insights").querySelector(".loomwright-dashboard")).not.toBeNull();
+    fireEvent.click(panel.getByTestId("loomwright-insights-full"));
+    const full = screen.getByTestId("loomwright-insights-fullscreen");
+    expect(full.getAttribute("role")).toBe("region");
+    expect(full.textContent).toContain("Which checks earn their cost");
+    expect(full.textContent).toContain("When reflection last ran");
+    expect(panel.queryByTestId("loomwright-insight")).toBeNull();
+    fireEvent.keyDown(screen.getByTestId("loomwright-insights-exit"), { key: "Escape" });
+    expect(screen.queryByTestId("loomwright-insights-fullscreen")).toBeNull();
+    expect(panel.getAllByTestId("loomwright-insight")).toHaveLength(2);
   });
 });
 

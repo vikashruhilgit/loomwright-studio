@@ -1,31 +1,47 @@
 // The Loomwright screen's Insights tab: the project's other reports, each as a reading a person can use.
 // Backlog and Cleanup already show their own reports. A body is untrusted data: the reading is text, and the
 // report's own text stays available and is never run or followed. A shape this screen does not know stays as that text.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { LoomwrightReportState, LoomwrightSignalHit } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
+import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
 import { NoMatch, Note, SignalList } from "./parts";
 import {
   bodyText,
+  caughtChart,
+  caughtNothing,
+  curationCardLines,
+  curationChart,
+  curationFigures,
   insightBrief,
   insightOmitted,
   insightReports,
   insightStatus,
+  loopChart,
+  loopFigures,
+  machineFigures,
   matchesSearch,
   readCuration,
   readLoopEvidence,
+  readMachineLoad,
   readScorecard,
+  readableName,
   reportAbsence,
+  scorecardChart,
+  scorecardFigures,
   searchTerms,
+  type ChartRow,
   type CurationView,
+  type DashFigure,
   type LoopView,
   type ScorecardView,
 } from "./model";
 import type { TabProps } from "./ProjectTabs";
 
 const NONE = "This Loomwright declares no other project reports. Backlog and Cleanup already have their own tabs; this one is for any other report about the project.";
-const INTRO = "Readings of this project. They describe what is already on disk. They do not run or change anything.";
+const INTRO = "The numbers below are counts from this project's readings. They do not change anything.";
 
 function haystack(name: string, body: unknown): string {
   const brief = insightBrief(name);
@@ -52,16 +68,134 @@ export function InsightsTab({ data, workspace, query = "" }: TabProps) {
     return matchesSearch(terms, report.report, report.status, report.reason, haystack(report.report, body));
   });
   const omitted = terms.length === 0 ? insightOmitted(data.reports) : null;
+  const [full, setFull] = useState(false);
+  const openRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const skipFocus = useRef(true);
+
+  useEffect(() => {
+    if (skipFocus.current) {
+      skipFocus.current = false;
+      return;
+    }
+    (full ? closeRef : openRef).current?.focus();
+  }, [full]);
+
+  useEffect(() => {
+    if (!full) return;
+    const root = document.getElementById("root");
+    if (root) root.inert = true;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setFull(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      if (root) root.inert = false;
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [full]);
+
+  const figures = reports.flatMap((report) => dashFigures(report.report, bodyOf(data.bodies, report.report)));
+  const content = (
+    <>
+      {reports.length === 0 ? <NoMatch query={query} /> : null}
+      {figures.length === 0 ? null : (
+        <div className="loomwright-figures" data-testid="loomwright-figures">
+          {figures.map((figure) => (
+            <p key={figure.id} className="loomwright-figure" data-testid={`loomwright-figure-${figure.id}`}>
+              <span className="loomwright-figure-value">{figure.value}</span>
+              <span className="loomwright-figure-label">{figure.label}</span>
+            </p>
+          ))}
+        </div>
+      )}
+      {reports.length === 0 ? null : (
+        <div className="loomwright-dashboard">
+          {reports.map((report) => {
+            const body = bodyOf(data.bodies, report.report);
+            return <InsightSection key={report.report} workspace={workspace} report={report} signals={data.signals} body={body} />;
+          })}
+        </div>
+      )}
+      {omitted === null ? null : <p className="loomwright-quiet">{omitted}</p>}
+    </>
+  );
+  const bar = (
+    <div className="loomwright-dash-bar">
+      <p className="loomwright-insight-about">{INTRO}</p>
+      {full ? (
+        <Button ref={closeRef} variant="secondary" kbd="esc" aria-keyshortcuts="Escape" onClick={() => setFull(false)} data-testid="loomwright-insights-exit">
+          Leave full screen
+        </Button>
+      ) : (
+        <Button ref={openRef} variant="secondary" onClick={() => setFull(true)} data-testid="loomwright-insights-full">
+          Full screen
+        </Button>
+      )}
+    </div>
+  );
   return (
     <div className="loomwright-area" data-testid="loomwright-insights">
-      <p className="loomwright-insight-about">{INTRO}</p>
-      {reports.length === 0 ? <NoMatch query={query} /> : null}
-      {reports.map((report) => {
-        const body = Object.prototype.hasOwnProperty.call(data.bodies, report.report) ? data.bodies[report.report] : undefined;
-        return <InsightSection key={report.report} workspace={workspace} report={report} signals={data.signals} body={body} />;
-      })}
-      {omitted === null ? null : <p className="loomwright-quiet">{omitted}</p>}
+      {full ? null : bar}
+      {full ? null : content}
+      {full
+        ? createPortal(
+            <div className="loomwright-dashboard-full" role="region" aria-label="Insights full screen" data-testid="loomwright-insights-fullscreen">
+              {bar}
+              {content}
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
+  );
+}
+
+function bodyOf(bodies: Readonly<Record<string, unknown>>, name: string): unknown {
+  return Object.prototype.hasOwnProperty.call(bodies, name) ? bodies[name] : undefined;
+}
+
+function dashFigures(name: string, body: unknown): DashFigure[] {
+  if (name === "feature-scorecard") {
+    const view = readScorecard(body);
+    return view.kind === "ok" ? scorecardFigures(view.features) : [];
+  }
+  if (name === "curation-status") {
+    const view = readCuration(body);
+    return view.kind === "ok" ? curationFigures(view.commands) : [];
+  }
+  if (name === "loop-evidence") {
+    const view = readLoopEvidence(body);
+    return view.kind === "ok" ? loopFigures(view.funnel) : [];
+  }
+  if (name === "machine-load") {
+    const view = readMachineLoad(body);
+    return view.kind === "ok" ? machineFigures(view) : [];
+  }
+  return [];
+}
+
+function Bars({ title, rows, testId }: { readonly title: string; readonly rows: readonly ChartRow[]; readonly testId: string }) {
+  if (rows.length === 0) return null;
+  return (
+    <figure className="loomwright-chart" data-testid={testId}>
+      <figcaption>{title}</figcaption>
+      <ul aria-label={rows.map((row) => `${row.label} ${row.text}`).join(", ")}>
+        {rows.map((row, index) => (
+          <li key={`${row.label}-${index}`}>
+            <span className="loomwright-chart-head">
+              <span className="loomwright-chart-label">{row.label}</span>
+              <span className="loomwright-chart-value">{row.text}</span>
+            </span>
+            <span className="loomwright-chart-track">
+              <span className="loomwright-chart-fill" style={{ width: `${row.max === 0 || row.value === 0 ? 0 : Math.min(100, Math.max(8, Math.round((row.value / row.max) * 100)))}%` }} />
+            </span>
+          </li>
+        ))}
+      </ul>
+    </figure>
   );
 }
 
@@ -74,9 +208,8 @@ function InsightSection({ workspace, report, signals, body }: { readonly workspa
       <h3 id={headingId} className="loomwright-row-name">
         {brief.title}
       </h3>
-      <p className="loomwright-insight-about">{brief.about}</p>
       <p className="loomwright-quiet" data-testid="loomwright-insight-status">
-        {`${insightStatus(report)} Report: ${safe(report.report)}.`}
+        {insightStatus(report)}
       </p>
       <SignalList workspace={workspace} signals={signals.filter((s) => s.report === report.report)} />
       {absence !== null ? <Note>{absence}</Note> : <InsightBody name={report.report} body={body} />}
@@ -88,20 +221,30 @@ function InsightBody({ name, body }: { readonly name: string; readonly body: unk
   if (name === "feature-scorecard") return <ScorecardBody body={body} name={name} />;
   if (name === "curation-status") return <CurationBody body={body} name={name} />;
   if (name === "loop-evidence") return <LoopBody body={body} name={name} />;
+  if (name === "machine-load") return <MachineBody body={body} name={name} />;
   return <ReportSource name={name} body={body} open />;
 }
 
 function ScorecardBody({ body, name }: { readonly body: unknown; readonly name: string }) {
   const view: ScorecardView = readScorecard(body);
   if (view.kind !== "ok") return <UnknownShape name={name} body={body} />;
+  const suggestions = scorecardChart(view.features);
+  const caught = caughtChart(view.features);
   return (
     <>
+      <Bars title="By suggestion" rows={suggestions} testId="loomwright-chart-checks" />
+      <Bars title="Caught something" rows={caught} testId="loomwright-chart-caught" />
+      {caughtNothing(view.features) === 0 ? null : (
+        <p className="loomwright-quiet">{`${caughtNothing(view.features)} ${caughtNothing(view.features) === 1 ? "check caught" : "checks caught"} nothing.`}</p>
+      )}
       <p className="loomwright-label" data-testid="loomwright-scorecard-summary">
         {view.summary}
       </p>
       {view.since === null ? null : <p className="loomwright-quiet">{`Counted from ${view.since}.`}</p>}
       {view.error === null ? null : <p className="loomwright-problem">{view.error}</p>}
       {view.features.length === 0 ? null : (
+        <details className="loomwright-source">
+          <summary>{`${view.features.length} ${view.features.length === 1 ? "check" : "checks"}`}</summary>
         <ul className="loomwright-items">
           {view.features.map((feature, index) => (
             <li key={`${feature.id}-${index}`} className="loomwright-item" data-testid="loomwright-scorecard-feature" data-id={feature.id}>
@@ -112,8 +255,9 @@ function ScorecardBody({ body, name }: { readonly body: unknown; readonly name: 
             </li>
           ))}
         </ul>
+        </details>
       )}
-      {view.needsEmitter.length === 0 ? null : <p className="loomwright-quiet">{`No record writer yet: ${view.needsEmitter.join(", ")}.`}</p>}
+      {view.needsEmitter.length === 0 ? null : <p className="loomwright-quiet">{`No record yet for ${view.needsEmitter.map(readableName).join(", ")}.`}</p>}
       {view.unregistered.length === 0 ? null : <p className="loomwright-quiet">{`Result fields not on this scorecard: ${view.unregistered.join(", ")}.`}</p>}
       <ReportSource name={name} body={body} open={false} />
     </>
@@ -125,14 +269,14 @@ function CurationBody({ body, name }: { readonly body: unknown; readonly name: s
   if (view.kind !== "ok") return <UnknownShape name={name} body={body} />;
   return (
     <>
+      <Bars title="Waiting, against the ready line" rows={curationChart(view.commands)} testId="loomwright-chart-waiting" />
       {view.notice === null ? null : <p className="loomwright-quiet">{view.notice}</p>}
       {view.commands.length === 0 ? <Note>This reading names no commands.</Note> : null}
       <ul className="loomwright-items">
         {view.commands.map((command) => (
           <li key={command.name} className="loomwright-item" data-testid="loomwright-curation-command">
             <span className="loomwright-strong">{command.name}</span>
-            {command.about === "" ? null : <span className="loomwright-item-evidence">{command.about}</span>}
-            {command.lines.map((line, index) => (
+            {curationCardLines(command.lines).map((line, index) => (
               <span key={`${index}-${line}`} className="loomwright-item-evidence loomwright-quiet">
                 {line}
               </span>
@@ -150,6 +294,7 @@ function LoopBody({ body, name }: { readonly body: unknown; readonly name: strin
   if (view.kind !== "ok") return <UnknownShape name={name} body={body} />;
   return (
     <>
+      {view.funnel === null ? <p className="loomwright-quiet">This reading has no counts to chart.</p> : <Bars title="From runs to ones that stayed" rows={loopChart(view.funnel)} testId="loomwright-chart-funnel" />}
       {view.eras.length === 0 ? null : (
         <ul className="loomwright-items" aria-label="Eras">
           {view.eras.map((line) => (
@@ -186,6 +331,24 @@ function LoopBody({ body, name }: { readonly body: unknown; readonly name: strin
           </ul>
         </details>
       )}
+      <ReportSource name={name} body={body} open={false} />
+    </>
+  );
+}
+
+function MachineBody({ body, name }: { readonly body: unknown; readonly name: string }) {
+  const view = readMachineLoad(body);
+  if (view.kind !== "ok") return <UnknownShape name={name} body={body} />;
+  const processors = view.cpus === null ? null : view.perCpu === null ? `${view.cpus} processors.` : `${view.perCpu} per processor, across ${view.cpus}.`;
+  return (
+    <>
+      <p className="loomwright-figure-value" data-testid="loomwright-machine-state">
+        {view.headline}
+      </p>
+      {view.bar === null ? null : <Bars title="Load, against the overloaded line" rows={[view.bar]} testId="loomwright-chart-load" />}
+      {view.load === null ? null : <p>{`Load average ${view.load}.`}</p>}
+      {processors === null ? null : <p className="loomwright-quiet">{processors}</p>}
+      <p className="loomwright-quiet">{`Memory ${view.memory.toLowerCase()}.`}</p>
       <ReportSource name={name} body={body} open={false} />
     </>
   );

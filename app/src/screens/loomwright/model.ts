@@ -648,6 +648,11 @@ export function insightBrief(report: string): InsightBrief {
         title: "How unattended work held up",
         about: "For runs this project recorded: whether the pull request landed, whether a person had to correct it, whether it stayed, and what it cost. This never blocks a merge.",
       };
+    case "machine-load":
+      return {
+        title: "This Mac",
+        about: "How busy this computer is, from its load average and the system's own memory reading.",
+      };
     default:
       return {
         title: safe(report),
@@ -704,13 +709,39 @@ function stringList(value: unknown): string[] {
 
 // ---- feature-scorecard --------------------------------------------------------------------------------------------
 
-/** One optional check on the scorecard, already in words. `attention` is a suggestion to look, or a record that could not be read. */
+/** One optional check on the scorecard, already in words. `attention` is a suggestion to look, or a record that could not be read. Counts stay null when the report did not print a number. */
 export interface ScorecardFeature {
   readonly id: string;
   readonly label: string;
   readonly words: string;
   readonly detail: string;
   readonly attention: boolean;
+  readonly ran: number | null;
+  readonly caught: number | null;
+  readonly available: number | null;
+}
+
+/** A bar on an Insights chart. `text` is the number a person reads; the bar is only the picture of it. */
+export interface ChartRow {
+  readonly label: string;
+  readonly value: number;
+  readonly max: number;
+  readonly text: string;
+}
+
+/** One number on the dashboard strip. */
+export interface DashFigure {
+  readonly id: string;
+  readonly value: string;
+  readonly label: string;
+}
+
+/** A non-negative number the report actually printed, or null. A missing or unknown figure is never read as 0. */
+function finiteCount(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;
+  if (typeof value !== "string" || !/^[0-9]+(?:\.[0-9]+)?$/.test(value.trim())) return null;
+  const parsed = Number(value.trim());
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
 
 /** The scorecard as a person reads it. `not_understood` when `features` is not the list the 18.3.0 script prints. */
@@ -786,7 +817,14 @@ export function readScorecard(body: unknown): ScorecardView {
     if (!isRecord(raw) || typeof raw.id !== "string" || raw.id.trim() === "") continue;
     const verdict = typeof raw.verdict === "string" ? raw.verdict.trim() : "";
     const reading = verdictReading(verdict, raw.critical === true);
-    features.push({ id: safe(raw.id.trim()), ...reading, detail: scorecardDetail(raw) });
+    features.push({
+      id: safe(raw.id.trim()),
+      ...reading,
+      detail: scorecardDetail(raw),
+      ran: finiteCount(raw.ran),
+      caught: finiteCount(raw.caught),
+      available: finiteCount(raw.runs_available),
+    });
   }
   if (features.length === 0 && body.features.length > 0) return { kind: "not_understood" };
   features.sort((a, b) => rankFeature(a) - rankFeature(b));
@@ -803,6 +841,58 @@ export function readScorecard(body: unknown): ScorecardView {
   };
 }
 
+function chartRows(pairs: readonly (readonly [string, number])[], textOf: (value: number) => string = (value) => String(value)): ChartRow[] {
+  const max = Math.max(1, ...pairs.map(([, value]) => value));
+  return pairs.map(([label, value]) => ({ label, value, max, text: textOf(value) }));
+}
+
+/** Suggestion counts as bars. A group of zero is left off the chart; the headline numbers still say zero. */
+export function scorecardChart(features: readonly ScorecardFeature[]): ChartRow[] {
+  if (features.length === 0) return [];
+  const look = features.filter((f) => f.attention && f.label !== "Could not read").length;
+  const keep = features.filter((f) => f.label === "Keep").length;
+  const unread = features.filter((f) => f.label === "Could not read").length;
+  const rest = features.length - look - keep - unread;
+  const pairs: [string, number][] = [
+    ["Worth a look", look],
+    ["Keep", keep],
+    ["Not enough", rest],
+    ["Could not read", unread],
+  ];
+  return chartRows(pairs.filter((pair) => pair[1] > 0));
+}
+
+/** A report id as a short label: `risk_classification` reads "Risk classification". */
+export function readableName(id: string): string {
+  const words = id.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+  if (words === "") return id;
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** Checks that caught at least once, largest first. A printed zero is a real count and is not drawn as an empty bar. */
+export function caughtChart(features: readonly ScorecardFeature[]): ChartRow[] {
+  const rows = features.filter((f): f is ScorecardFeature & { readonly caught: number } => f.caught !== null && f.caught > 0);
+  if (rows.length === 0) return [];
+  const ordered = [...rows].sort((a, b) => b.caught - a.caught);
+  return chartRows(ordered.map((f) => [readableName(f.id), f.caught] as [string, number]));
+}
+
+/** How many listed checks printed a catch count of zero. */
+export function caughtNothing(features: readonly ScorecardFeature[]): number {
+  return features.filter((f) => f.caught === 0).length;
+}
+
+/** Headline counts for a scorecard that lists checks. */
+export function scorecardFigures(features: readonly ScorecardFeature[]): DashFigure[] {
+  if (features.length === 0) return [];
+  const look = features.filter((f) => f.attention && f.label !== "Could not read").length;
+  const keep = features.filter((f) => f.label === "Keep").length;
+  return [
+    { id: "look", value: String(look), label: look === 1 ? "check to look at" : "checks to look at" },
+    { id: "keep", value: String(keep), label: keep === 1 ? "check to keep" : "checks to keep" },
+  ];
+}
+
 function rankFeature(feature: ScorecardFeature): number {
   if (feature.label === "Could not read") return 0;
   if (feature.attention) return 1;
@@ -812,11 +902,14 @@ function rankFeature(feature: ScorecardFeature): number {
 
 // ---- curation-status ----------------------------------------------------------------------------------------------
 
-/** One command on the curation reading: its name, what it is, and the sentences under it. */
+/** One command on the curation reading: its name, what it is, the sentences under it, and the counts the chart can draw. */
 export interface CurationCommand {
   readonly name: string;
   readonly about: string;
   readonly lines: readonly string[];
+  readonly pending: number | null;
+  readonly threshold: number | null;
+  readonly ready: "yes" | "no" | "always" | "unknown";
 }
 
 /** `curation-status.sh status --json`. `not_understood` when `commands` is missing. */
@@ -868,7 +961,32 @@ function curationCommand(key: string, value: unknown): CurationCommand | null {
   const lines = [curationWhen(value.last_run, value.age_days), curationPending(value), curationReady(value.ready)];
   const decline = typeof value.decline_message === "string" ? value.decline_message.trim() : "";
   if (decline !== "") lines.push(safe(decline));
-  return { name: copy.name, about: copy.about, lines: lines.filter((line) => line !== "") };
+  const readyText = shown(value.ready);
+  const ready = readyText === "yes" || readyText === "no" || readyText === "always" ? readyText : "unknown";
+  return { name: copy.name, about: copy.about, lines: lines.filter((line) => line !== ""), pending: finiteCount(value.pending), threshold: finiteCount(value.threshold), ready };
+}
+
+/** Waiting against the ready line. A count of zero is said in words, not drawn as an empty bar. The bar stops at the line; the text keeps the real count. */
+export function curationChart(commands: readonly CurationCommand[]): ChartRow[] {
+  return commands.flatMap((command) => {
+    if (command.pending === null || command.pending === 0) return [];
+    const line = command.threshold !== null && command.threshold > 0 ? command.threshold : command.pending;
+    const max = Math.max(line, 1);
+    const text = command.threshold === null ? String(command.pending) : `${command.pending} of ${command.threshold}`;
+    return [{ label: command.name, value: Math.min(command.pending, max), max, text }];
+  });
+}
+
+/** The sentences worth showing on the card. A long decline from the script stays in the report text. */
+export function curationCardLines(lines: readonly string[]): string[] {
+  return lines.filter((line) => line.length <= 120);
+}
+
+/** How many of the listed commands are ready to run. */
+export function curationFigures(commands: readonly CurationCommand[]): DashFigure[] {
+  if (commands.length === 0) return [];
+  const ready = commands.filter((command) => command.ready === "yes" || command.ready === "always").length;
+  return [{ id: "ready", value: `${ready} of ${commands.length}`, label: ready === 1 ? "ready to run" : "ready to run" }];
 }
 
 /** `curation-status.sh status --json` (schema 2). A missing `commands` object is not this report. */
@@ -890,6 +1008,14 @@ export function readCuration(body: unknown): CurationView {
 
 // ---- loop-evidence ------------------------------------------------------------------------------------------------
 
+/** Counts the loop reading printed for the funnel. Null when a stage was not a number, so the chart is not drawn from a guess. */
+export interface LoopFunnel {
+  readonly runs: number;
+  readonly landed: number;
+  readonly clean: number;
+  readonly durable: number;
+}
+
 /** `build-loop-evidence.sh --jsonl`, already in sentences. `inputsFine` is the script's own "nothing missing" note. */
 export interface LoopEvidenceView {
   readonly kind: "ok";
@@ -899,6 +1025,7 @@ export interface LoopEvidenceView {
   readonly rubric: string | null;
   readonly notes: readonly string[];
   readonly inputsFine: boolean;
+  readonly funnel: LoopFunnel | null;
 }
 
 export type LoopView = LoopEvidenceView | { readonly kind: "not_understood" };
@@ -957,12 +1084,49 @@ function rubricWords(value: unknown): string | null {
   return `Rubric: ${safe(text)}.`;
 }
 
+function eraFunnel(raw: Record<string, unknown>): LoopFunnel | null {
+  const runs = finiteCount(raw.runs);
+  const landed = finiteCount(raw.landed);
+  const clean = finiteCount(raw.clean);
+  const durable = finiteCount(raw.durable);
+  if (runs === null || landed === null || clean === null || durable === null) return null;
+  return { runs, landed, clean, durable };
+}
+
+function flag(value: unknown): boolean | null {
+  if (typeof value === "boolean") return value;
+  if (typeof value !== "string") return null;
+  const text = value.trim().toLowerCase();
+  if (text === "true" || text === "yes") return true;
+  if (text === "false" || text === "no") return false;
+  return null;
+}
+
+/** The funnel as four bars. Widths share one scale, so a shorter bar is a real drop. */
+export function loopChart(funnel: LoopFunnel): ChartRow[] {
+  return chartRows([
+    ["Runs", funnel.runs],
+    ["Landed", funnel.landed],
+    ["Stayed clean", funnel.clean],
+    ["Stayed", funnel.durable],
+  ]);
+}
+
+/** "8 of 12" when the funnel has runs to count. */
+export function loopFigures(funnel: LoopFunnel | null): DashFigure[] {
+  if (funnel === null || funnel.runs === 0) return [];
+  return [{ id: "clean", value: `${funnel.clean} of ${funnel.runs}`, label: "stayed clean" }];
+}
+
 /** `build-loop-evidence.sh --jsonl`, stored as the array of its lines. A list with none of its line types is not this report. */
 export function readLoopEvidence(body: unknown): LoopView {
   if (!Array.isArray(body)) return { kind: "not_understood" };
   const eras: string[] = [];
   const runs: string[] = [];
   const notes: string[] = [];
+  const eraFunnels: LoopFunnel[] = [];
+  const runFlags: { readonly landed: boolean | null; readonly clean: boolean | null; readonly durable: boolean | null }[] = [];
+  let eraIncomplete = false;
   let trend: string | null = null;
   let rubric: string | null = null;
   let inputsFine = false;
@@ -972,9 +1136,13 @@ export function readLoopEvidence(body: unknown): LoopView {
     if (line.type === "era_bucket") {
       known = true;
       eras.push(eraLine(line));
+      const funnel = eraFunnel(line);
+      if (funnel === null) eraIncomplete = true;
+      else eraFunnels.push(funnel);
     } else if (line.type === "run") {
       known = true;
       runs.push(runLine(line));
+      runFlags.push({ landed: flag(line.landed), clean: flag(line.clean), durable: flag(line.durable) });
     } else if (line.type === "meta") {
       known = true;
       trend = trendWords(line.heal_signal_trend);
@@ -987,5 +1155,80 @@ export function readLoopEvidence(body: unknown): LoopView {
     }
   }
   if (!known) return { kind: "not_understood" };
-  return { kind: "ok", eras, runs, trend, rubric, notes, inputsFine };
+  return { kind: "ok", eras, runs, trend, rubric, notes, inputsFine, funnel: loopFunnel(eraFunnels, eraIncomplete, runFlags) };
+}
+
+/** This Mac's load reading (`machine-load.sh --json`). `not_understood` when `state` is missing. */
+export interface MachineLoadView {
+  readonly kind: "ok";
+  readonly headline: string;
+  readonly load: string | null;
+  readonly perCpu: string | null;
+  readonly cpus: string | null;
+  readonly memory: string;
+  readonly bar: ChartRow | null;
+}
+
+function memoryWords(value: string): string {
+  switch (value.trim()) {
+    case "ok":
+      return "Comfortable";
+    case "busy":
+      return "Tight";
+    case "overloaded":
+      return "Critical";
+    default:
+      return "Not known";
+  }
+}
+
+function countText(value: number): string {
+  if (Number.isInteger(value)) return String(value);
+  return String(Math.round(value * 100) / 100);
+}
+
+export function readMachineLoad(body: unknown): MachineLoadView | { readonly kind: "not_understood" } {
+  if (!isRecord(body) || typeof body.state !== "string" || body.state.trim() === "") return { kind: "not_understood" };
+  const state = body.state.trim();
+  const headline = state === "ok" ? "Comfortable" : state === "busy" ? "Busy" : state === "overloaded" ? "Overloaded" : "Not known";
+  const load = finiteCount(body.load1);
+  const perCpu = finiteCount(body.load_per_cpu);
+  const cpus = finiteCount(body.cpus);
+  const ceiling = finiteCount(body.overloaded_at);
+  const memory = typeof body.mem_pressure === "string" ? memoryWords(body.mem_pressure) : "Not known";
+  const bar =
+    load === null
+      ? null
+      : { label: "Load average", value: Math.min(load, Math.max(ceiling ?? load, load, 1)), max: Math.max(ceiling ?? load, load, 1), text: countText(load) };
+  return {
+    kind: "ok",
+    headline,
+    load: load === null ? null : countText(load),
+    perCpu: perCpu === null ? null : countText(perCpu),
+    cpus: cpus === null ? null : countText(cpus),
+    memory,
+    bar,
+  };
+}
+
+/** The state word for the headline strip. */
+export function machineFigures(view: MachineLoadView): DashFigure[] {
+  return [{ id: "mac", value: view.headline, label: "this Mac" }];
+}
+
+function loopFunnel(
+  eras: readonly LoopFunnel[],
+  eraIncomplete: boolean,
+  runs: readonly { readonly landed: boolean | null; readonly clean: boolean | null; readonly durable: boolean | null }[],
+): LoopFunnel | null {
+  if (eras.length > 0 && !eraIncomplete) {
+    return eras.reduce((sum, era) => ({ runs: sum.runs + era.runs, landed: sum.landed + era.landed, clean: sum.clean + era.clean, durable: sum.durable + era.durable }));
+  }
+  if (runs.length === 0 || runs.some((run) => run.landed === null || run.clean === null || run.durable === null)) return null;
+  return {
+    runs: runs.length,
+    landed: runs.filter((run) => run.landed).length,
+    clean: runs.filter((run) => run.clean).length,
+    durable: runs.filter((run) => run.durable).length,
+  };
 }
