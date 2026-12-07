@@ -380,7 +380,7 @@ A page start may pass Loomwright's own `--limit N`, `--parallel N` (1 to 10) and
   - A lane removed between two reads, by Loomwright's own close-out, is still counted from its salvage copy. A partial turn in a log that never gets another `system/init` or `.died` marker is not counted.
   - A lane whose `_lane-run` wrapper ignores `SIGTERM` keeps running, and the page shows `term_sent`. Loomwright has no stop for an in-flight lane, a gap filed to Loomwright.
   - The billing check acts after a lane's first line, so a lane that somehow got a key may already have run one turn on it; the run provider's credential-free env makes this unlikely.
-  - The CLI login is the Mac's own CLI login, the owner's work org's Max login (owner, 2026-12-07). Its cap is tracked per provider, so a capped run waits for its reset and never moves to Studio's key. `claude auth status` must be on the kernel's PATH for its health, else it reads `login_status_unreadable`.
+  - The CLI login is the Mac's own CLI login, the owner's work org's Max login: a deliberate exception to CLAUDE.md's "personal accounts" convention, chosen with that conflict named (owner, 2026-12-07; recorded in D60). Its cap is tracked per provider, so a capped run waits for its reset and never moves to Studio's key. `claude auth status` must be on the kernel's PATH for its health, else it reads `login_status_unreadable`.
   - Whether an isolated session can refresh an expired stored token is NEEDS VERIFICATION (p18 ran on a valid token; `docs/OPEN_QUESTIONS.md`). Until then a run may end `failed:auth` after the token expires while the provider's health still reads `ok`.
 
 ## Known limits
