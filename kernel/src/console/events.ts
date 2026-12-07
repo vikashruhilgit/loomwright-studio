@@ -20,6 +20,9 @@ export const EVENT_PAGE_SIZE = 500;
 /** `GET /events`'s largest `limit`. */
 export const MAX_EVENTS_LIMIT = 500;
 
+/** `GET /events/tail`'s largest `limit`, and the one it uses when none is given. The app keeps this many. */
+export const MAX_EVENTS_TAIL = 1_000;
+
 /** `GET /events`'s `limit` when none is given. */
 export const DEFAULT_EVENTS_LIMIT = 500;
 
@@ -53,6 +56,15 @@ export function readEventsAfter(store: Store, after: number, limit: number): Eve
   return store
     .prepare<[number, number], EventRow>("SELECT id, at, kind, session_id, task_id, payload_json FROM events WHERE id > ? ORDER BY id LIMIT ?")
     .all(after, limit);
+}
+
+/** The newest `limit` events, oldest first. The primary key serves `ORDER BY id DESC`. */
+export function readEventsTail(store: Store, limit: number): EventRow[] {
+  const rows = store
+    .prepare<[number], EventRow>("SELECT id, at, kind, session_id, task_id, payload_json FROM events ORDER BY id DESC LIMIT ?")
+    .all(limit);
+  rows.reverse();
+  return rows;
 }
 
 /** The id of the newest event; 0 when there is none. */
@@ -90,6 +102,19 @@ export function eventFrameOf(row: EventRow): EventFrame {
 const NON_NEGATIVE_INT = /^(?:0|[1-9][0-9]{0,15})$/;
 const POSITIVE_INT = /^[1-9][0-9]{0,15}$/;
 
+const tailRoute: ContributedRoute = {
+  method: "GET",
+  path: "/events/tail",
+  handler: async (req): Promise<ContributedRouteResponse> => {
+    const rawLimit = req.query.limit;
+    if (rawLimit !== undefined && (!POSITIVE_INT.test(rawLimit) || Number(rawLimit) > MAX_EVENTS_TAIL)) {
+      return { status: 400, body: { error: "invalid_limit" } };
+    }
+    const limit = rawLimit === undefined ? MAX_EVENTS_TAIL : Number(rawLimit);
+    return { status: 200, body: { events: readEventsTail(req.store, limit).map(eventFrameOf) } };
+  },
+};
+
 const eventsRoute: ContributedRoute = {
   method: "GET",
   path: "/events",
@@ -109,4 +134,4 @@ const eventsRoute: ContributedRoute = {
   },
 };
 
-export const eventsPart: ConsolePart = Object.freeze({ ...emptyConsolePart("events"), routes: Object.freeze([eventsRoute]) });
+export const eventsPart: ConsolePart = Object.freeze({ ...emptyConsolePart("events"), routes: Object.freeze([eventsRoute, tailRoute]) });

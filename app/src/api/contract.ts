@@ -62,6 +62,7 @@ export type RouteOrigin =
   | "d52"
   | "lc-1"
   | "lc-2"
+  | "lw-catchup"
   | "lc-6"
   | "lc-9"
   | "hk-1"
@@ -164,6 +165,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/agents/:id/archive", origin: "hk-1" },
   { method: "POST", path: "/agents/:id/restore", origin: "hk-1" },
   { method: "GET", path: "/events", origin: "item-02" },
+  { method: "GET", path: "/events/tail", origin: "item-02" },
   { method: "GET", path: "/events/stream", origin: "item-02" },
   { method: "GET", path: "/sessions", origin: "item-03" },
   { method: "GET", path: "/sessions/:id/output", origin: "item-03" },
@@ -233,6 +235,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/action-runs/:id", origin: "lc-1" },
   { method: "PUT", path: "/loomwright/workspaces/:id/schedule", origin: "lc-2" },
   { method: "POST", path: "/loomwright/workspaces/:id/readiness", origin: "lc-2" },
+  { method: "POST", path: "/loomwright/workspaces/:id/catch-up", origin: "lw-catchup" },
   { method: "POST", path: "/loomwright/action-runs/:id/stop", origin: "lc-2" },
   { method: "POST", path: "/loomwright/action-runs/:id/kill", origin: "lc-2" },
   { method: "GET", path: "/loomwright/workspaces/:id/automate-runs", origin: "lc-6" },
@@ -948,7 +951,12 @@ export interface EventsQuery {
   readonly limit?: string;
 }
 
-/** `GET /events`: the same frames as the feed, as JSON (at most 500). */
+/** `GET /events/tail`: how many of the newest events. At most 1000. Absent means 1000. */
+export interface EventsTailQuery {
+  readonly limit?: string;
+}
+
+/** `GET /events`: the same frames as the feed, as JSON (at most 500). `GET /events/tail` returns the newest rows, oldest first. */
 export interface EventsResponse {
   readonly events: readonly (EventFrame | TruncatedEventFrame)[];
 }
@@ -2004,6 +2012,7 @@ export interface ContractRouteMap {
   "POST /agents/:id/off": Route<NoQuery, undefined, AgentChangeResponse>;
   "POST /agents/:id/on": Route<NoQuery, undefined, AgentChangeResponse>;
   "GET /events": Route<EventsQuery, undefined, EventsResponse>;
+  "GET /events/tail": Route<EventsTailQuery, undefined, EventsResponse>;
   /** The WebSocket upgrade: never called through `request`; frames are `FeedClientFrame` / `FeedServerFrame`. */
   "GET /events/stream": Route<NoQuery, undefined, never>;
   "GET /sessions": Route<SessionsQuery, undefined, SessionsResponse>;
@@ -2074,6 +2083,7 @@ export interface ContractRouteMap {
   "GET /loomwright/action-runs/:id": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
   "PUT /loomwright/workspaces/:id/schedule": Route<NoQuery, LoomwrightScheduleSetBody, LoomwrightScheduleResponse>;
   "POST /loomwright/workspaces/:id/readiness": Route<NoQuery, undefined, LoomwrightReadinessRunResponse>;
+  "POST /loomwright/workspaces/:id/catch-up": Route<NoQuery, undefined, LoomwrightCatchUpResponse>;
   "POST /loomwright/action-runs/:id/stop": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
   "POST /loomwright/action-runs/:id/kill": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
   "GET /loomwright/workspaces/:id/automate-runs": Route<LoomwrightAutomateRunsQuery, undefined, LoomwrightAutomateRunsResponse>;
@@ -2863,6 +2873,8 @@ export interface LoomwrightWorkspaceOverview {
   readonly signals: readonly LoomwrightSignalHit[];
   readonly schedule: LoomwrightSchedule | null;
   readonly readiness: LoomwrightReadiness;
+  /** What Catch up would adopt for this install, and what it leaves out. */
+  readonly catch_up: LoomwrightCatchUp;
   /** lc-3: its live Loomwright runs and lanes, and the kernel sessions in it. */
   readonly running: LoomwrightWorkspaceRunning;
 }
@@ -3099,6 +3111,45 @@ export interface LoomwrightReadinessRunResponse {
   readonly workspace_id: number;
   readonly joined: boolean;
   readonly readiness: LoomwrightReadiness;
+}
+
+/** One pin entry Catch up adopted or left out. */
+export interface LoomwrightCatchUpItem {
+  readonly kind: "report" | "action" | "signal" | "setup";
+  readonly name: string;
+  readonly script: string | null;
+  readonly reason: string;
+}
+
+/** Whether this Loomwright's command effects are known. `unread`: each command stays outward until a pin is written. */
+export type LoomwrightCatchUpEffects = "pinned" | "declared" | "unread";
+
+/** What the Loomwright page reads before the owner presses Catch up. */
+export interface LoomwrightCatchUp {
+  readonly plugin_version: string | null;
+  readonly from_version: string | null;
+  readonly pending: readonly LoomwrightCatchUpItem[];
+  readonly withheld: readonly LoomwrightCatchUpItem[];
+  readonly effects: LoomwrightCatchUpEffects;
+}
+
+/** One saved workspace the catch-up refreshed, or why its refresh did not start. */
+export interface LoomwrightCatchUpProject {
+  readonly workspace_id: number;
+  readonly started: readonly string[];
+  readonly refresh_error: string | null;
+  readonly readiness_started: boolean;
+}
+
+/** `POST /loomwright/workspaces/:id/catch-up`: the entries written for this install, and the refresh started for each project on it. */
+export interface LoomwrightCatchUpResponse {
+  readonly workspace_id: number;
+  readonly plugin_version: string;
+  readonly from_version: string | null;
+  readonly adopted: readonly LoomwrightCatchUpItem[];
+  readonly withheld: readonly LoomwrightCatchUpItem[];
+  readonly effects: LoomwrightCatchUpEffects;
+  readonly projects: readonly LoomwrightCatchUpProject[];
 }
 
 // ---- The bridge: what the preload exposes as `window.api` -------------------------------

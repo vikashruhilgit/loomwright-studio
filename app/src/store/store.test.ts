@@ -274,6 +274,19 @@ describe("refetch by kind, throttled (AC1)", () => {
 });
 
 describe("dedupe and resume (AC2, fake bridge)", () => {
+  it("a cold start reads the tail once and subscribes after its last id", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /status", () => ok(STATUS));
+    fake.route("GET /events/tail", () => ok({ events: [event(8), event(9)] }));
+    const store = storeOver(fake);
+    store.start();
+    await flush();
+    expect(fake.subscribeCalls).toEqual([{ at: Date.now(), after: 9 }]);
+    expect(store.getSnapshot().eventLog.map((e) => e.id)).toEqual([8, 9]);
+    expect(fake.requestsTo("GET /events/tail")).toHaveLength(1);
+    expect(fake.requestsTo("GET /events")).toHaveLength(0);
+  });
+
   it("drops duplicate ids and counts them", async () => {
     const fake = fakeBridge();
     const store = storeOver(fake);

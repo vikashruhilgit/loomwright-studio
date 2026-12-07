@@ -74,6 +74,7 @@ import { KERNEL_HELD_CARD_SOURCE, requestApproval, getApproval } from "../approv
 import { readActiveRunState } from "../automate/retired-runs.js";
 import { summarizeRuns } from "../automate/run-state.js";
 import { readBacklogPlans } from "../automate/run-history.js";
+import { metaReadOf } from "./meta-mirror.js";
 import type { RunStateRead } from "../automate/run-state.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
@@ -617,9 +618,12 @@ export function isPageRunAction(action: CockpitActionDef): boolean {
 }
 
 /**
- * A page start's plan (lq2): exactly `--backlog <path>`, the path one of the workspace's own listed plan docs (a
- * `_BACKLOG*.md` under its `.supervisor/requirements/`, as the Automate runs tab lists them), and the project's Manager
- * with the run's attribution; or why not (`invalid_input`, `invalid_backlog`, `no_manager_assigned`, ...).
+ * A page start's plan (lq2): exactly `--backlog <path>`, the path one of the workspace's listed plan docs (a
+ * `_BACKLOG*.md` under `.supervisor/requirements/`, as the Automate runs tab lists them). In branch mode that doc and
+ * its requirements live on the meta branch; the same read the page uses accepts it, and `/automate` pulls them into
+ * the working tree at meta-entry, then syncs them back. A file in the working tree still wins when both have the path.
+ * Also the project's Manager and the run's attribution; or why not (`invalid_input`, `invalid_backlog`,
+ * `no_manager_assigned`, ...).
  */
 export function pageRunPlan(
   deps: Pick<CockpitActionDeps, "store" | "runAuthProviderId" | "parallelInitCheck">,
@@ -633,7 +637,8 @@ export function pageRunPlan(
   const flags = parsed.flags;
   const ws = target.workspace.path;
   const want = resolve(ws, args[1] as string);
-  const plan = readBacklogPlans(ws, []).find((p) => p.kind === "plan" && p.origin === "checkout" && resolve(ws, p.path) === want);
+  const meta = metaReadOf(deps.store.dataDir, { id: target.workspace.id, path: ws }).read;
+  const plan = readBacklogPlans(ws, [], meta).find((p) => p.kind === "plan" && resolve(ws, p.path) === want);
   if (plan === undefined) return { error: "invalid_backlog", message: `${args[1] as string} is not one of this project's listed plan docs` };
   const page = pageRunTarget(deps.store, target.workspace.id);
   if ("error" in page) return page;

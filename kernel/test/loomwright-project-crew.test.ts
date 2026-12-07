@@ -6,6 +6,7 @@
 //
 // Driven through the real `startCockpitAction`, `EventLoop` + `handleAutomateRun`, `decideApproval` and the paused-runs
 // routes, with a recording `EventSessions`. Never the SDK, a model, a network or a real Loomwright.
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -374,6 +375,38 @@ describe("Wright drafts and keeps the Manager; nothing is created for it (lq2)",
 });
 
 describe("a page start is the Manager's queued crew run (lq2, D56)", () => {
+  it("a plan doc that lives only on the meta branch is listed and queues; /automate pulls it into the working tree itself", async () => {
+    const metaPlan = ".supervisor/requirements/open/_BACKLOG-2026-12-05-153000-all-open-items.md";
+    const root = join(tmp, "branch-mode");
+    mkdirSync(root);
+    const git = (...args: string[]): string =>
+      execFileSync("git", ["-C", root, ...args], { encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+    git("init", "-q", "-b", "main");
+    writeFileSync(join(root, ".gitignore"), "# loomwright-meta-branch: loomwright-meta\n");
+    git("add", ".gitignore");
+    git("commit", "-q", "-m", "main");
+    git("switch", "-q", "--orphan", "loomwright-meta");
+    mkdirSync(join(root, ".supervisor", "requirements", "open"), { recursive: true });
+    writeFileSync(join(root, metaPlan), "# All open items\n\n## Checklist\n- [ ] .supervisor/requirements/open/a.md\n- [ ] .supervisor/requirements/open/b.md\n");
+    git("add", "-f", ".supervisor");
+    git("commit", "-q", "-m", "meta");
+    git("update-ref", "refs/remotes/origin/loomwright-meta", "HEAD");
+    git("switch", "-q", "-f", "main");
+    git("branch", "-q", "-D", "loomwright-meta");
+    rmSync(join(root, ".supervisor"), { recursive: true, force: true });
+    workspace = root;
+    store.prepare("UPDATE saved_workspaces SET path = ? WHERE id = ?").run(root, ws);
+    setProjectManager(store, ws, "lwm", T0);
+    setMode("auto");
+    const started = await pageStart(["--backlog", metaPlan, "--limit", "43"]);
+    expect(started.ok).toBe(true);
+    if (!started.ok || started.run === null) return;
+    expect(started.run).toMatchObject({ status: "done" });
+    expect(started.run.outcome).toMatch(/queued: run queue \d+, lwm's run/);
+    const payload = JSON.parse(store.prepare<[], string>("SELECT payload_json FROM event_queue ORDER BY id DESC LIMIT 1").pluck().get() ?? "{}") as { automate_run?: { backlog?: string; flags?: { limit?: number; parallel?: number } } };
+    expect(payload.automate_run).toMatchObject({ backlog: join(root, metaPlan), flags: { limit: 43 } });
+  });
+
   it("without a Manager it is refused no_manager_assigned and nothing is queued; an unlisted path is invalid_backlog; a merge arg stays merge_refused", async () => {
     setMode("auto");
     expect(await pageStart()).toMatchObject({ ok: false, error: "no_manager_assigned", run: { status: "refused" } });

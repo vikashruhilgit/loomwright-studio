@@ -198,7 +198,7 @@ describe("AutomateRunsTab, lc-7", () => {
   it("opens a plan to its items with board states, and links each run that worked on it to that run", async () => {
     mount(() => page([DONE], { plans: [PAUTH] }), {}, withBoard([["auth-switch/a", "open"]]));
     const row = await screen.findByTestId("loomwright-plan");
-    fireEvent.click(within(row).getByRole("button", { expanded: false }));
+    fireEvent.click(within(row).getByRole("button", { expanded: false, name: /Switch auth/ }));
     expect(within(row).getAllByTestId("loomwright-plan-item").map((i) => i.getAttribute("data-state"))).toEqual(["open", "none"]);
     expect(within(row).getAllByTestId("loomwright-plan-item")[1]?.textContent).toContain("Not on the board");
     expect(within(row).getByRole("link").getAttribute("href")).toBe("#/loomwright/5/automate-runs?run=automate-2026-11-28-074140");
@@ -342,7 +342,7 @@ describe("AutomateRunsTab, lc-9", () => {
     };
     mount(() => page([DONE], { plans: [p] }), {}, withBoard([["auth-switch/c", "open"]]));
     const row = (await screen.findAllByTestId("loomwright-plan"))[0] as HTMLElement;
-    fireEvent.click(within(row).getByRole("button", { expanded: false }));
+    fireEvent.click(within(row).getByRole("button", { expanded: false, name: /Switch auth/ }));
     expect(within(row).getAllByTestId("loomwright-plan-item").map((i) => i.getAttribute("data-state"))).toEqual(["done", "abandoned", "open"]);
     expect(row.getAttribute("data-pending")).toBe("1");
   });
@@ -362,9 +362,10 @@ describe("AutomateRunsTab, lq5", () => {
     runs: [],
   };
 
-  it("every plan row has Start: this checkout's plan starts with exactly --backlog <path>; a meta copy's is off and says why", async () => {
+  it("every plan row has Start: a checkout plan and a meta-branch plan both start, and Options is on each", async () => {
+    const metaPath = ".supervisor/requirements/m/_BACKLOG-m.md";
     const fake = fakeBridge();
-    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok(page([DONE], { plans: [CHECKOUT_PLAN, { ...CHECKOUT_PLAN, path: ".supervisor/requirements/m/_BACKLOG-m.md", origin: "meta" }] })));
+    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok(page([DONE], { plans: [CHECKOUT_PLAN, { ...CHECKOUT_PLAN, path: metaPath, origin: "meta", items: [{ path: "m/a", checked: false }, { path: "m/b", checked: false }] }] })));
     fake.route("GET /loomwright/workspaces/:id/manager", () => ok({ workspace_id: 5, manager: "lw-manager", set_at: null }));
     fake.route("POST /loomwright/workspaces/:id/actions/:action/start", (req) => {
       expect(req.body).toEqual({ args: ["--backlog", CHECKOUT_PLAN.path] });
@@ -373,8 +374,9 @@ describe("AutomateRunsTab, lq5", () => {
     render(<AutomateRunsTab api={fake.bridge} workspace={5} data={workspace(5, { bodies: {}, actions: [entry("automate", { mode: "auto" })] })} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
     const plans = await screen.findAllByTestId("loomwright-plan");
     const buttons = plans.map((p) => within(p).getByTestId("loomwright-plan-start-button") as HTMLButtonElement);
-    await waitFor(() => expect(buttons.map((b) => b.disabled)).toEqual([false, true]));
-    expect(within(plans[1] as HTMLElement).getByTestId("loomwright-plan-start").textContent).toMatch(/meta branch/);
+    await waitFor(() => expect(buttons.map((b) => b.disabled)).toEqual([false, false]));
+    expect(within(plans[1] as HTMLElement).getByTestId("loomwright-plan-start-options")).toBeTruthy();
+    expect(within(plans[1] as HTMLElement).getByTestId("loomwright-plan-start").textContent).not.toMatch(/can't start it/);
     expect(screen.getByTestId("loomwright-backlogs-legend").textContent).toMatch(/Open: a run has worked on it and items are still to do/);
     fireEvent.click(buttons[0] as HTMLButtonElement);
     // Off the Queue tab the queue isn't read, so the row points there for the place.

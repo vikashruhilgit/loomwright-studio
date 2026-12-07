@@ -15,7 +15,7 @@ import { TextField } from "../../components/Input/Input";
 import { type Read, failureDetail } from "../schedules/model";
 import { safe } from "../settings/model";
 import { anyRunning } from "./cockpit-api";
-import { agoText, attentionCounts, lastRefresh, loomwrightProblem, matchesSearch, pluginVersion, readinessText, runningText, runningView, searchTerms, sortOverview, timeText } from "./model";
+import { agoText, attentionCounts, catchUpNote, lastRefresh, loomwrightProblem, matchesSearch, pluginVersion, readinessText, runningText, runningView, searchTerms, sortOverview, timeText } from "./model";
 import { NoMatch, Note, ReportLine, SignalList } from "./parts";
 import { workspaceLink } from "./route";
 
@@ -48,19 +48,26 @@ function isUnavailable(read: Read<LoomwrightOverviewResponse>): boolean {
 export interface WorkspaceSummaryProps {
   readonly row: LoomwrightWorkspaceOverview;
   readonly refreshing: boolean;
+  readonly catching: boolean;
   readonly offline: boolean;
   readonly onRefresh: () => void;
+  readonly onCatchUp: () => void;
   /** The name links to the workspace's page (the overview); on the page itself it is plain. */
   readonly linked: boolean;
+  /** The overview shows the catch-up note once per wording; the project page always shows its own. */
+  readonly showCatchUpNote: boolean;
 }
 
 /** One workspace's facts: the overview row, and the head of its own page. */
-export function WorkspaceSummary({ row, refreshing, offline, onRefresh, linked }: WorkspaceSummaryProps) {
+export function WorkspaceSummary({ row, refreshing, catching, offline, onRefresh, onCatchUp, linked, showCatchUpNote }: WorkspaceSummaryProps) {
   const name = workspaceName(row);
   const problem = loomwrightProblem(row);
   const version = pluginVersion(row);
   const readiness = readinessText(row.readiness);
   const running = anyRunning(row);
+  const pending = row.catch_up?.pending ?? [];
+  const note = showCatchUpNote ? catchUpNote(row.catch_up) : null;
+  const catchUpVersion = row.catch_up?.plugin_version;
   return (
     <>
       <header className="loomwright-row-head">
@@ -73,10 +80,22 @@ export function WorkspaceSummary({ row, refreshing, offline, onRefresh, linked }
             name
           )}
         </h2>
-        <Button size="row" variant="secondary" loading={refreshing} disabled={offline} onClick={onRefresh} data-testid="loomwright-refresh" aria-label={`Refresh ${name}`}>
-          Refresh
-        </Button>
+        <div className="loomwright-row-actions">
+          {pending.length === 0 || catchUpVersion === null || catchUpVersion === undefined ? null : (
+            <Button size="row" variant="primary" loading={catching} disabled={offline || refreshing} onClick={onCatchUp} data-testid="loomwright-catch-up" aria-label={`Catch up Loomwright ${catchUpVersion}`}>
+              {`Catch up Loomwright ${catchUpVersion}`}
+            </Button>
+          )}
+          <Button size="row" variant="secondary" loading={refreshing} disabled={offline || catching} onClick={onRefresh} data-testid="loomwright-refresh" aria-label={`Refresh ${name}`}>
+            Refresh
+          </Button>
+        </div>
       </header>
+      {note === null ? null : (
+        <p className="loomwright-note" data-testid="loomwright-catch-up-note">
+          {note}
+        </p>
+      )}
       <p className="loomwright-quiet loomwright-mono" data-testid="loomwright-path">
         {row.repo === null ? `${safe(row.path)} · no GitHub remote` : `${safe(row.repo)} · ${safe(row.path)}`}
       </p>
@@ -118,14 +137,19 @@ export interface OverviewProps {
   readonly read: Read<LoomwrightOverviewResponse>;
   /** The workspaces with a refresh in flight. */
   readonly refreshing: ReadonlySet<number>;
+  /** The workspaces with a catch-up in flight. */
+  readonly catching: ReadonlySet<number>;
   readonly offline: boolean;
   readonly onRefresh: (workspace: number) => void;
+  readonly onCatchUp: (workspace: number) => void;
   readonly onRefreshAll: () => void;
-  /** A refresh that failed, in words. */
+  /** A refresh that failed, or the catch-up result, in words. */
   readonly notice?: string;
+  /** `note` for a catch-up that landed; `problem` for a refusal. */
+  readonly noticeTone?: "problem" | "note";
 }
 
-export function Overview({ read, refreshing, offline, onRefresh, onRefreshAll, notice }: OverviewProps) {
+export function Overview({ read, refreshing, catching, offline, onRefresh, onCatchUp, onRefreshAll, notice, noticeTone = "problem" }: OverviewProps) {
   const body = read.lastOk;
   const latest = read.latest;
   // lc-8: a search keeps the saved workspaces whose repo or path matches it.
@@ -142,13 +166,28 @@ export function Overview({ read, refreshing, offline, onRefresh, onRefreshAll, n
   } else if (!body.workspaces.some((row) => matchesSearch(terms, row.repo, row.path))) {
     content = <NoMatch query={query} />;
   } else {
+    const shownNotes = new Set<string>();
     content = (
       <ol className="loomwright-rows" aria-label="Workspaces">
-        {sortOverview(body.workspaces.filter((row) => matchesSearch(terms, row.repo, row.path))).map((row) => (
-          <li key={row.workspace_id} className="loomwright-row" data-testid="loomwright-row" data-id={row.workspace_id}>
-            <WorkspaceSummary row={row} refreshing={refreshing.has(row.workspace_id)} offline={offline} onRefresh={() => onRefresh(row.workspace_id)} linked />
-          </li>
-        ))}
+        {sortOverview(body.workspaces.filter((row) => matchesSearch(terms, row.repo, row.path))).map((row) => {
+          const note = catchUpNote(row.catch_up);
+          const showCatchUpNote = note !== null && !shownNotes.has(note);
+          if (note !== null) shownNotes.add(note);
+          return (
+            <li key={row.workspace_id} className="loomwright-row" data-testid="loomwright-row" data-id={row.workspace_id}>
+              <WorkspaceSummary
+                row={row}
+                refreshing={refreshing.has(row.workspace_id)}
+                catching={catching.has(row.workspace_id)}
+                offline={offline}
+                onRefresh={() => onRefresh(row.workspace_id)}
+                onCatchUp={() => onCatchUp(row.workspace_id)}
+                linked
+                showCatchUpNote={showCatchUpNote}
+              />
+            </li>
+          );
+        })}
       </ol>
     );
   }
@@ -180,7 +219,7 @@ export function Overview({ read, refreshing, offline, onRefresh, onRefreshAll, n
       )}
       {stale ? <Note testId="loomwright-overview-stale">The kernel did not answer the last read; what is shown is the one before it.</Note> : null}
       {notice === undefined ? null : (
-        <p className="loomwright-problem" role="alert" data-testid="loomwright-notice">
+        <p className={noticeTone === "note" ? "loomwright-note" : "loomwright-problem"} role="alert" data-testid="loomwright-notice">
           {notice}
         </p>
       )}

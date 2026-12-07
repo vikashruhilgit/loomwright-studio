@@ -295,6 +295,8 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
   const description = entry.description !== null ? safe(entry.description) : entry.refuses !== null ? `Loomwright says it ${safe(entry.refuses)}.` : null;
   const runDisabled = unavailable !== null && effective !== "manual";
 
+  const hasFields = (entry.kind === "command" && !secret) || fields.length > 0;
+
   return (
     <article
       ref={card}
@@ -303,6 +305,7 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
       data-testid="loomwright-card"
       data-action={entry.name}
       data-selected={selected ? "true" : undefined}
+      data-fields={hasFields ? "true" : undefined}
       aria-labelledby={`${id}-name`}
     >
       <header className="loomwright-card-head">
@@ -310,88 +313,99 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
           {name}
         </h3>
         <span data-testid="loomwright-effect" data-effect={effectOf(entry.effect)}>
-          <Badge>{effectWords(entry.effect)}</Badge>
+          <Badge tone={effectOf(entry.effect) === "outward" ? "attention" : "neutral"}>{effectWords(entry.effect)}</Badge>
         </span>
       </header>
-      {description === null ? null : (
-        <p className="loomwright-card-text" data-testid="loomwright-description">
-          {description}
+      <div className="loomwright-action-copy">
+        {description === null ? null : (
+          <p className="loomwright-card-text" data-testid="loomwright-description">
+            {description}
+          </p>
+        )}
+        <p className="loomwright-card-text loomwright-quiet" data-testid="loomwright-changes">
+          {changeText(entry, words, row)}
         </p>
-      )}
-      <p className="loomwright-card-text loomwright-quiet" data-testid="loomwright-changes">
-        {changeText(entry, words, row)}
-      </p>
+        {forced === null ? null : (
+          <p className="loomwright-quiet" data-testid="loomwright-forced">
+            {forcedManualWords(forced)}
+          </p>
+        )}
+        {unavailable === null ? null : (
+          <p className="loomwright-problem" data-testid="loomwright-unavailable">
+            {unavailable}
+          </p>
+        )}
+        {secret ? (
+          <p className="loomwright-quiet" data-testid="loomwright-secret-note">
+            {SECRET_INPUT_WORDS}
+          </p>
+        ) : null}
+      </div>
       {/* Natively disabled only when forced Manual (it never changes); while a mode write is in flight the radios are
           aria-disabled and stay focusable, as a loading Button does, so focus is never lost mid-change. */}
       <fieldset className="loomwright-modes" disabled={forced !== null} aria-busy={modeBusy || undefined}>
-        <legend className="loomwright-label">{`Mode for ${name}`}</legend>
-        {MODES.map((m) => (
-          <label key={m} className="loomwright-mode">
-            <input
-              type="radio"
-              name={`${id}-mode`}
-              value={m}
-              checked={effective === m}
-              disabled={forced !== null}
-              aria-disabled={modeBusy ? "true" : undefined}
-              data-role="mode"
-              onChange={() => choose(m)}
-            />
-            {MODE_WORDS[m]}
-          </label>
-        ))}
+        <legend className="loomwright-sr">{`Mode for ${name}`}</legend>
+        <span className="loomwright-mode-seg">
+          {MODES.map((m) => (
+            <label key={m} className="loomwright-mode">
+              <input
+                type="radio"
+                name={`${id}-mode`}
+                value={m}
+                checked={effective === m}
+                disabled={forced !== null}
+                aria-disabled={modeBusy ? "true" : undefined}
+                data-role="mode"
+                onChange={() => choose(m)}
+              />
+              {MODE_WORDS[m]}
+            </label>
+          ))}
+        </span>
       </fieldset>
-      {forced === null ? null : (
-        <p className="loomwright-quiet" data-testid="loomwright-forced">
-          {forcedManualWords(forced)}
-        </p>
-      )}
-      {unavailable === null ? null : (
-        <p className="loomwright-problem" data-testid="loomwright-unavailable">
-          {unavailable}
-        </p>
-      )}
-      {secret ? (
-        <p className="loomwright-quiet" data-testid="loomwright-secret-note">
-          {SECRET_INPUT_WORDS}
-        </p>
+      {hasFields ? (
+        <div className="loomwright-action-fields">
+          {entry.kind === "command" && !secret ? <TextField label="Args" value={argsText} onChange={(e) => setArgsText(e.currentTarget.value)} spellCheck={false} data-testid="loomwright-args" /> : null}
+          {fields.map((field) => (
+            <TextField
+              key={field}
+              label={field === "ids" ? "Row ids" : safe(field)}
+              value={input[field] ?? ""}
+              onChange={(e) => {
+                const value = e.currentTarget.value;
+                setInput((prev) => ({ ...prev, [field]: value }));
+              }}
+              spellCheck={false}
+              data-testid="loomwright-input"
+              data-field={field}
+            />
+          ))}
+        </div>
       ) : null}
-      {entry.kind === "command" && !secret ? <TextField label="Args" value={argsText} onChange={(e) => setArgsText(e.currentTarget.value)} spellCheck={false} data-testid="loomwright-args" /> : null}
-      {fields.map((field) => (
-        <TextField
-          key={field}
-          label={field === "ids" ? "Row ids" : safe(field)}
-          value={input[field] ?? ""}
-          onChange={(e) => {
-            const value = e.currentTarget.value;
-            setInput((prev) => ({ ...prev, [field]: value }));
-          }}
-          spellCheck={false}
-          data-testid="loomwright-input"
-          data-field={field}
-        />
-      ))}
       <div className="loomwright-card-actions">
         <Button size="row" variant="secondary" loading={busy} disabled={runDisabled} onClick={run} data-role="run" data-testid="loomwright-run">
           {`Run ${name}`}
         </Button>
-        <span className="loomwright-quiet">{`Runs as ${MODE_WORDS[effective]}`}</span>
       </div>
-      <RunOutcome outcome={outcome} />
-      <p className="loomwright-quiet" data-testid="loomwright-last-run">
-        {entry.last_run === null ? "Never run here." : null}
-        {entry.last_run === null ? null : (
-          <>
-            {`Last run ${timeText(entry.last_run.started_at)}: `}
-            <RunLine run={entry.last_run} mode={null} />
-          </>
+      <div className="loomwright-action-after">
+        <RunOutcome outcome={outcome} />
+        <div className="loomwright-action-status">
+          <p className="loomwright-quiet" data-testid="loomwright-last-run">
+          {entry.last_run === null ? "Never run here." : null}
+          {entry.last_run === null ? null : (
+            <>
+              {`Last run ${timeText(entry.last_run.started_at)}: `}
+              <RunLine run={entry.last_run} mode={null} />
+            </>
+          )}
+          </p>
+        </div>
+        {notice === undefined ? null : (
+          <p className="loomwright-problem" role="alert" data-testid="loomwright-card-notice">
+            {notice}
+          </p>
         )}
-      </p>
-      {notice === undefined ? null : (
-        <p className="loomwright-problem" role="alert" data-testid="loomwright-card-notice">
-          {notice}
-        </p>
-      )}
+      </div>
       {pending === null ? null : (
         <Dialog
           kind="decision"

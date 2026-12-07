@@ -106,13 +106,13 @@ describe("migration 24: saved_workspaces", () => {
   const cols = (s: Store): unknown[] => s.prepare("SELECT name, type, \"notnull\", pk FROM pragma_table_info('saved_workspaces')").all();
 
   it("is version 24, named saved_workspaces, directly below 25 (playbook_target_repo), 26 (auth_provider_rejection) and 27 (loomwright_cockpit) and 28 (loomwright_mode_reset, the last migration); creates the table with exactly its columns, path UNIQUE, and no SQL trigger", () => {
-    expect(migrations.at(-10)).toBe(savedWorkspaces);
-    expect(migrations.at(-9)).toBe(playbookTargetRepo);
-    expect(migrations.at(-8)).toBe(authProviderRejection);
-    expect(migrations.at(-7)).toBe(loomwrightCockpit);
-    expect(migrations.at(-6)).toBe(loomwrightModeReset);
+    expect(migrations.at(-11)).toBe(savedWorkspaces);
+    expect(migrations.at(-10)).toBe(playbookTargetRepo);
+    expect(migrations.at(-9)).toBe(authProviderRejection);
+    expect(migrations.at(-8)).toBe(loomwrightCockpit);
+    expect(migrations.at(-7)).toBe(loomwrightModeReset);
     expect([savedWorkspaces.version, savedWorkspaces.name]).toEqual([24, "saved_workspaces"]);
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([33, "lane_runs"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([34, "events_read_index"]);
     expect(cols(store)).toEqual([
       { name: "id", type: "INTEGER", notnull: 0, pk: 1 },
       { name: "path", type: "TEXT", notnull: 1, pk: 0 },
@@ -135,7 +135,7 @@ describe("migration 24: saved_workspaces", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 24");
     db.close();
     store = new Store({ dataDir });
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([33, "lane_runs"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([34, "events_read_index"]);
     expect(tableRows()).toEqual(before);
   });
 });

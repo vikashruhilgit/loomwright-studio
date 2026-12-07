@@ -57,6 +57,7 @@ export function row(id: number, over: Partial<LoomwrightWorkspaceOverview> = {})
     signals: [],
     schedule: null,
     readiness: { running: false, result: { workspace_id: id, path: `/Users/owner/code/repo-${id}`, started_at: AT, finished_at: AT, checks: checks(5, 8) } },
+    catch_up: { plugin_version: "18.3.0", from_version: null, pending: [], withheld: [], effects: "pinned" },
     running: { loomwright: { state: "idle", run_ids: [] }, sessions: [] },
     ...over,
   };

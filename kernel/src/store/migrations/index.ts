@@ -31,6 +31,7 @@ import { automateRunQueue } from "./030_automate_run_queue.js";
 import { projectCrew } from "./031_project_crew.js";
 import { projectQuestionSettings } from "./032_project_question_settings.js";
 import { laneRuns } from "./033_lane_runs.js";
+import { eventsReadIndex } from "./034_events_read_index.js";
 import type { Migration } from "./types.js";
 
 export type { Migration } from "./types.js";
@@ -70,4 +71,5 @@ export const migrations: readonly Migration[] = [
   projectCrew,
   projectQuestionSettings,
   laneRuns,
+  eventsReadIndex,
 ];

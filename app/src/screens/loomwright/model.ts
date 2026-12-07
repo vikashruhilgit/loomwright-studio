@@ -12,6 +12,8 @@ import type {
   LoomwrightCatalogueEntry,
   LoomwrightEffect,
   LoomwrightForcedManual,
+  LoomwrightCatchUp,
+  LoomwrightCatchUpResponse,
   LoomwrightReadiness,
   LoomwrightReadinessCheck,
   LoomwrightReportState,
@@ -266,6 +268,37 @@ export function readinessCount(readiness: LoomwrightReadiness): { readonly ready
 export function readinessText(readiness: LoomwrightReadiness): string | null {
   const count = readinessCount(readiness);
   return count === null ? null : `${count.ready} of ${count.total} ready`;
+}
+
+/** Scripts Catch up left out, as `name (script)`. Signals have no script of their own. */
+function withheldScripts(catchUp: LoomwrightCatchUp): string[] {
+  return catchUp.withheld.flatMap((item) => (item.script === null ? [] : [`${item.name} (${item.script})`]));
+}
+
+/**
+ * The note under a workspace whose Loomwright is past the pin: the scripts left out, and that unread command
+ * effects stay outward. Null when there is nothing to say (no install, an exact pin, or a full catch-up with known effects).
+ */
+export function catchUpNote(catchUp: LoomwrightCatchUp | undefined): string | null {
+  if (catchUp === undefined || catchUp.plugin_version === null || catchUp.from_version === null) return null;
+  const scripts = withheldScripts(catchUp);
+  const parts: string[] = [];
+  if (scripts.length > 0) parts.push(`Left unread because the script changed: ${scripts.join(", ")}.`);
+  if (catchUp.effects === "unread") parts.push(`Command effects for Loomwright ${catchUp.plugin_version} are still unread, so each command stays outward until a pin is written.`);
+  return parts.length === 0 ? null : parts.join(" ");
+}
+
+/** The notice after Catch up answers. */
+export function catchUpDoneText(body: LoomwrightCatchUpResponse): string {
+  const adopted = body.adopted.map((item) => item.name);
+  const scripts = body.withheld.flatMap((item) => (item.script === null ? [] : [`${item.name} (${item.script})`]));
+  const parts: string[] = [];
+  parts.push(adopted.length === 0 ? "Nothing new to catch up." : `Caught up ${adopted.join(", ")}.`);
+  if (scripts.length > 0) parts.push(`Left out: ${scripts.join(", ")}.`);
+  if (body.effects === "unread") parts.push(`Command effects for Loomwright ${body.plugin_version} are still unread, so each command stays outward until a pin is written.`);
+  const error = body.projects.find((project) => project.refresh_error !== null)?.refresh_error;
+  if (error !== undefined && error !== null) parts.push(error);
+  return parts.join(" ");
 }
 
 /** What runs in a workspace now, in words: its live Loomwright runs and lanes, and the kernel sessions in it. */
@@ -589,4 +622,370 @@ export function bodyText(body: unknown, limit = 4000): string {
   }
   const clipped = out.length > limit ? `${out.slice(0, limit)}\n… (${out.length - limit} more characters)` : out;
   return printable(clipped, true);
+}
+
+/** The heading and the one sentence that say what an Insights report is for. An unknown report keeps its own name. */
+export interface InsightBrief {
+  readonly title: string;
+  readonly about: string;
+}
+
+/** What this screen can say about a report before it reads the body. Names are the pinned 18.3.0 reports. */
+export function insightBrief(report: string): InsightBrief {
+  switch (report) {
+    case "feature-scorecard":
+      return {
+        title: "Which checks earn their cost",
+        about: "Each optional check Loomwright records, with whether it has caught anything and a suggestion. A suggestion never turns a check off.",
+      };
+    case "curation-status":
+      return {
+        title: "When reflection last ran",
+        about: "How long since Dreaming, the insights dashboard and pull-request postmortems last ran, and whether enough new material is waiting.",
+      };
+    case "loop-evidence":
+      return {
+        title: "How unattended work held up",
+        about: "For runs this project recorded: whether the pull request landed, whether a person had to correct it, whether it stayed, and what it cost. This never blocks a merge.",
+      };
+    default:
+      return {
+        title: safe(report),
+        about: "This screen has no reading for this report. Its own text is below, shown as text and never followed.",
+      };
+  }
+}
+
+/**
+ * When this report was read, in words, for the Insights tab. The overview's line counts signals; here the body is
+ * the reading, so the line says whether it is current.
+ */
+export function insightStatus(report: LoomwrightReportState): string {
+  if (report.running && report.has_result) return "Running again. The reading below is the previous one.";
+  if (report.running) return "Running. The first reading is not in yet.";
+  if (reportFailed(report) && report.stale && report.has_result) return `${reportFailure(report)}. An earlier reading is kept.`;
+  if (reportFailed(report)) return reportFailure(report);
+  if (!report.has_result) return report.host_mode_unsafe ? "Not run. It is unsafe with the host switch on." : "No reading yet.";
+  if (report.stale) return `An earlier reading. ${staleWords(report)}.`;
+  if (report.age_seconds === null) return "Read. No time was recorded.";
+  return `Read ${agoText(report.age_seconds)}.`;
+}
+
+/** Reports declared for some other scope, which Insights leaves out, in one line. Null when every declared report is in. */
+export function insightOmitted<R extends Pick<LoomwrightReportState, "report" | "declared" | "scope">>(reports: readonly R[]): string | null {
+  const left = reports.filter((r) => r.declared && !TAB_REPORTS.has(r.report) && r.scope !== null && r.scope !== "project");
+  if (left.length === 0) return null;
+  const names = left.map((r) => `${safe(r.report)} (${safe(r.scope ?? "")})`).join(", ");
+  return `Not on this tab: ${names}. This tab is for this project's reports only.`;
+}
+
+/** A scalar the report printed, or null when it printed nothing. `unknown` stays "not known"; a missing number is never shown as 0. */
+function shown(value: unknown): string | null {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (text === "" || text === "null") return null;
+  if (text === "unknown") return "not known";
+  if (text === "never") return "never";
+  if (text === "-" || text === "insufficient_data") return "not recorded";
+  return safe(text);
+}
+
+function shownTime(value: unknown): string | null {
+  const text = shown(value);
+  if (text === null || text === "not known" || text === "never" || text === "not recorded") return text;
+  return timeText(text);
+}
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string" && item.trim() !== "").map((item) => safe(item.trim()));
+}
+
+// ---- feature-scorecard --------------------------------------------------------------------------------------------
+
+/** One optional check on the scorecard, already in words. `attention` is a suggestion to look, or a record that could not be read. */
+export interface ScorecardFeature {
+  readonly id: string;
+  readonly label: string;
+  readonly words: string;
+  readonly detail: string;
+  readonly attention: boolean;
+}
+
+/** The scorecard as a person reads it. `not_understood` when `features` is not the list the 18.3.0 script prints. */
+export type ScorecardView =
+  | {
+      readonly kind: "ok";
+      readonly summary: string;
+      readonly since: string | null;
+      readonly features: readonly ScorecardFeature[];
+      readonly needsEmitter: readonly string[];
+      readonly unregistered: readonly string[];
+      readonly error: string | null;
+    }
+  | { readonly kind: "not_understood" };
+
+/** The closed verdict vocabulary of `build-feature-scorecard.sh` (18.3.0), in words. Anything else is shown as printed. */
+function verdictReading(verdict: string, critical: boolean): Pick<ScorecardFeature, "label" | "words" | "attention"> {
+  if (verdict === "keep") {
+    return { label: "Keep", words: critical ? "It has caught something. It is marked critical." : "It has caught something.", attention: false };
+  }
+  if (verdict === "keep (critical)") return { label: "Keep", words: "It is marked critical, and it has caught something.", attention: false };
+  if (verdict === "review: costs without catching") return { label: "Worth a look", words: "It has run enough times and caught nothing.", attention: true };
+  if (verdict === "review: never ran") return { label: "Worth a look", words: "It has a record and has never run.", attention: true };
+  if (verdict === "insufficient data") return { label: "Not enough", words: "There are not enough runs to judge it.", attention: false };
+  if (verdict === "no record") return { label: "No record", words: "Nothing has been recorded for it yet.", attention: false };
+  if (verdict.startsWith("unreadable:")) {
+    const reason = verdict.slice("unreadable:".length).trim();
+    return { label: "Could not read", words: reason === "" ? "Its record could not be read." : `Its record could not be read. ${safe(reason)}`, attention: true };
+  }
+  if (verdict === "") return { label: "No suggestion", words: "This check has no suggestion.", attention: false };
+  return { label: "Suggestion", words: safe(verdict), attention: false };
+}
+
+function scorecardDetail(raw: Record<string, unknown>): string {
+  const parts: string[] = [];
+  const ran = shown(raw.ran);
+  const available = shown(raw.runs_available);
+  if (ran !== null && available !== null) parts.push(`Ran ${ran} of ${available}.`);
+  else if (ran !== null) parts.push(`Ran ${ran}.`);
+  else if (available !== null) parts.push(`${available} runs on record.`);
+  const caught = shown(raw.caught);
+  if (caught !== null) parts.push(`Caught ${caught}.`);
+  const rate = shown(raw.catch_rate);
+  if (rate !== null) parts.push(`Catch rate ${rate}.`);
+  const cost = shown(raw.cost_total);
+  if (cost !== null) parts.push(`Cost ${cost}.`);
+  const each = shown(raw.cost_per_catch);
+  if (each !== null) parts.push(`Cost per catch ${each}.`);
+  const fired = shownTime(raw.last_fired);
+  if (fired !== null) parts.push(`Last time it fired: ${fired}.`);
+  return parts.join(" ");
+}
+
+function scorecardSummary(features: readonly ScorecardFeature[]): string {
+  if (features.length === 0) return "No checks are listed.";
+  const unread = features.filter((f) => f.label === "Could not read").length;
+  const look = features.filter((f) => f.attention && f.label !== "Could not read").length;
+  const keep = features.filter((f) => f.label === "Keep").length;
+  const rest = features.length - unread - look - keep;
+  const parts: string[] = [];
+  if (look > 0) parts.push(`${look} worth a look`);
+  if (unread > 0) parts.push(`${unread} could not be read`);
+  if (keep > 0) parts.push(`${keep} to keep`);
+  if (rest > 0) parts.push(`${rest} not enough to judge`);
+  return `${parts.join(", ")}.`;
+}
+
+/** `build-feature-scorecard.sh --json`. A feature with no id is skipped; a `features` value that is not a list is not this report. */
+export function readScorecard(body: unknown): ScorecardView {
+  if (!isRecord(body) || !Array.isArray(body.features)) return { kind: "not_understood" };
+  const features: ScorecardFeature[] = [];
+  for (const raw of body.features) {
+    if (!isRecord(raw) || typeof raw.id !== "string" || raw.id.trim() === "") continue;
+    const verdict = typeof raw.verdict === "string" ? raw.verdict.trim() : "";
+    const reading = verdictReading(verdict, raw.critical === true);
+    features.push({ id: safe(raw.id.trim()), ...reading, detail: scorecardDetail(raw) });
+  }
+  if (features.length === 0 && body.features.length > 0) return { kind: "not_understood" };
+  features.sort((a, b) => rankFeature(a) - rankFeature(b));
+  const since = typeof body.since === "string" && body.since.trim() !== "" ? safe(body.since.trim()) : null;
+  const error = typeof body.error === "string" && body.error.trim() !== "" ? safe(body.error.trim()) : null;
+  return {
+    kind: "ok",
+    summary: scorecardSummary(features),
+    since,
+    features,
+    needsEmitter: stringList(body.needs_emitter),
+    unregistered: stringList(body.unregistered),
+    error,
+  };
+}
+
+function rankFeature(feature: ScorecardFeature): number {
+  if (feature.label === "Could not read") return 0;
+  if (feature.attention) return 1;
+  if (feature.label === "Keep") return 2;
+  return 3;
+}
+
+// ---- curation-status ----------------------------------------------------------------------------------------------
+
+/** One command on the curation reading: its name, what it is, and the sentences under it. */
+export interface CurationCommand {
+  readonly name: string;
+  readonly about: string;
+  readonly lines: readonly string[];
+}
+
+/** `curation-status.sh status --json`. `not_understood` when `commands` is missing. */
+export type CurationView = { readonly kind: "ok"; readonly commands: readonly CurationCommand[]; readonly notice: string | null } | { readonly kind: "not_understood" };
+
+const CURATION_ORDER = ["dreaming", "insights", "pr_postmortem"] as const;
+
+const CURATION_COPY: Readonly<Record<string, { readonly name: string; readonly about: string }>> = {
+  dreaming: { name: "Dreaming", about: "Reflects on session logs and writes memory." },
+  insights: { name: "Insights dashboard", about: "Writes a dashboard from session logs. This is Loomwright's insights command, not this tab." },
+  pr_postmortem: { name: "Pull-request postmortem", about: "Reviews one merged pull request you name." },
+};
+
+function curationWhen(lastRun: unknown, ageDays: unknown): string {
+  const last = shown(lastRun);
+  if (last === null) return "";
+  if (last === "never") return "Never run.";
+  if (last === "not known") return "Last run is not known.";
+  const age = typeof ageDays === "number" && Number.isFinite(ageDays) && ageDays >= 0 ? ageDays : null;
+  const ageBit = age === null ? "" : age === 0 ? ", today" : `, ${age} ${age === 1 ? "day" : "days"} ago`;
+  return `Last run ${shownTime(lastRun)}${ageBit}.`;
+}
+
+function curationPending(raw: Record<string, unknown>): string {
+  const pending = shown(raw.pending);
+  if (pending === null) return "";
+  if (pending === "not known") return "How much is waiting is not known.";
+  const threshold = shown(raw.threshold);
+  let sentence = threshold === null || threshold === "none" || threshold === "not known" ? `${pending} waiting.` : `${pending} waiting. Ready once ${threshold} are waiting.`;
+  const have = typeof raw.pending === "number" ? raw.pending : null;
+  const window = typeof raw.window === "number" ? raw.window : null;
+  if (have !== null && window !== null && have > window) sentence += ` A default run reads the ${window} most recent.`;
+  return sentence;
+}
+
+function curationReady(value: unknown): string {
+  const text = shown(value);
+  if (text === null) return "";
+  if (text === "yes") return "Ready to run.";
+  if (text === "no") return "Not ready.";
+  if (text === "always") return "Always ready.";
+  if (text === "not known") return "Whether it is ready is not known.";
+  return text;
+}
+
+function curationCommand(key: string, value: unknown): CurationCommand | null {
+  if (!isRecord(value)) return null;
+  const copy = CURATION_COPY[key] ?? { name: safe(key), about: "" };
+  const lines = [curationWhen(value.last_run, value.age_days), curationPending(value), curationReady(value.ready)];
+  const decline = typeof value.decline_message === "string" ? value.decline_message.trim() : "";
+  if (decline !== "") lines.push(safe(decline));
+  return { name: copy.name, about: copy.about, lines: lines.filter((line) => line !== "") };
+}
+
+/** `curation-status.sh status --json` (schema 2). A missing `commands` object is not this report. */
+export function readCuration(body: unknown): CurationView {
+  if (!isRecord(body) || !isRecord(body.commands)) return { kind: "not_understood" };
+  const commands = body.commands;
+  const keys = [...CURATION_ORDER.filter((key) => Object.hasOwn(commands, key)), ...Object.keys(commands).filter((key) => !CURATION_ORDER.includes(key as (typeof CURATION_ORDER)[number]))];
+  const read = keys.flatMap((key) => {
+    const command = curationCommand(key, commands[key]);
+    return command === null ? [] : [command];
+  });
+  if (read.length === 0 && keys.length > 0) return { kind: "not_understood" };
+  const notice: string[] = [];
+  if (body.jq === false) notice.push("The formatter was missing, so every figure is not known.");
+  else if (typeof body.error === "string" && body.error.trim() !== "") notice.push(safe(body.error.trim()));
+  if (body.thresholds_unvalidated === true) notice.push("The numbers that decide ready are starting guesses, not measured.");
+  return { kind: "ok", commands: read, notice: notice.length === 0 ? null : notice.join(" ") };
+}
+
+// ---- loop-evidence ------------------------------------------------------------------------------------------------
+
+/** `build-loop-evidence.sh --jsonl`, already in sentences. `inputsFine` is the script's own "nothing missing" note. */
+export interface LoopEvidenceView {
+  readonly kind: "ok";
+  readonly eras: readonly string[];
+  readonly runs: readonly string[];
+  readonly trend: string | null;
+  readonly rubric: string | null;
+  readonly notes: readonly string[];
+  readonly inputsFine: boolean;
+}
+
+export type LoopView = LoopEvidenceView | { readonly kind: "not_understood" };
+
+function loopYn(value: unknown): string {
+  if (typeof value === "boolean") return value ? "yes" : "no";
+  if (typeof value === "string") {
+    const text = value.trim().toLowerCase();
+    if (text === "true" || text === "yes") return "yes";
+    if (text === "false" || text === "no") return "no";
+    if (text.startsWith("pending")) return "too soon to say";
+  }
+  return shown(value) ?? "not recorded";
+}
+
+function tokenWords(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (text === "" || text === "-" || text === "insufficient_data") return null;
+  if (text.startsWith("real:")) return `Recorded token use ${safe(text.slice("real:".length).trim())}.`;
+  if (text.startsWith("proxy:")) return `Token use is estimated from transcript size (${safe(text.slice("proxy:".length).trim())}).`;
+  return `Token use ${safe(text)}.`;
+}
+
+function eraLine(raw: Record<string, unknown>): string {
+  const era = typeof raw.era === "string" && raw.era.trim() !== "" ? safe(raw.era.trim()) : "Unnamed era";
+  const parts = [`${era}: ${loopYn(raw.runs)} runs.`, `${loopYn(raw.landed)} landed.`, `${loopYn(raw.clean)} stayed clean.`, `${loopYn(raw.durable)} stayed.`];
+  const heal = shown(raw.avg_heal_iterations);
+  if (heal !== null && heal !== "not recorded") parts.push(`Average heal iterations ${heal}.`);
+  const rounds = shown(raw.avg_review_rounds);
+  if (rounds !== null && rounds !== "not recorded") parts.push(`Average review rounds ${rounds}.`);
+  const tokens = tokenWords(raw.advisory_tokens);
+  if (tokens !== null) parts.push(tokens);
+  return parts.join(" ");
+}
+
+function runLine(raw: Record<string, unknown>): string {
+  const run = typeof raw.run === "string" && raw.run.trim() !== "" ? safe(raw.run.trim()) : "Unnamed run";
+  const version = typeof raw.version === "string" && raw.version.trim() !== "" && raw.version.trim() !== "-" ? safe(raw.version.trim()) : "";
+  const name = version === "" ? run : `${run}, version ${version}`;
+  return `${name}. Landed ${loopYn(raw.landed)}. Clean ${loopYn(raw.clean)}. Durable ${loopYn(raw.durable)}. Cost ${loopYn(raw.cheap)}.`;
+}
+
+function trendWords(value: unknown): string | null {
+  if (typeof value !== "string" || value.trim() === "") return null;
+  const text = value.trim();
+  if (text.includes("insufficient_data")) return "The heal-signal trend is not recorded.";
+  return `Heal signals: ${safe(text)}.`;
+}
+
+function rubricWords(value: unknown): string | null {
+  if (typeof value !== "string" || value.trim() === "") return null;
+  const text = value.trim();
+  if (text.includes("self_graded_unverified")) return "Rubric scores are the run's own grade. This reading cannot tell whether a person approved them.";
+  if (text.includes("human_approved") || text.includes("bucketed")) return "Rubric scores are split into ones the run wrote and ones a person approved.";
+  return `Rubric: ${safe(text)}.`;
+}
+
+/** `build-loop-evidence.sh --jsonl`, stored as the array of its lines. A list with none of its line types is not this report. */
+export function readLoopEvidence(body: unknown): LoopView {
+  if (!Array.isArray(body)) return { kind: "not_understood" };
+  const eras: string[] = [];
+  const runs: string[] = [];
+  const notes: string[] = [];
+  let trend: string | null = null;
+  let rubric: string | null = null;
+  let inputsFine = false;
+  let known = false;
+  for (const line of body) {
+    if (!isRecord(line) || typeof line.type !== "string") continue;
+    if (line.type === "era_bucket") {
+      known = true;
+      eras.push(eraLine(line));
+    } else if (line.type === "run") {
+      known = true;
+      runs.push(runLine(line));
+    } else if (line.type === "meta") {
+      known = true;
+      trend = trendWords(line.heal_signal_trend);
+      rubric = rubricWords(line.rubric_column);
+    } else if (line.type === "data_quality") {
+      known = true;
+      const list = stringList(line.notes);
+      if (list.length === 1 && list[0]?.toLowerCase().startsWith("none") === true) inputsFine = true;
+      else notes.push(...list);
+    }
+  }
+  if (!known) return { kind: "not_understood" };
+  return { kind: "ok", eras, runs, trend, rubric, notes, inputsFine };
 }

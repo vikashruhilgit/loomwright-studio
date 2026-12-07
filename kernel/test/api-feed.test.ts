@@ -542,6 +542,15 @@ describe("1 MiB frames and GET /events (AC4)", () => {
     expect(ids((await get(server, "/events?after=600")).body)).toEqual([]);
   });
 
+  it("GET /events/tail returns the newest rows oldest first, and refuses a limit over 1000", async () => {
+    insertMany(3);
+    const server = await serve();
+    const ids = (body: unknown): number[] => (body as { events: { id: number }[] }).events.map((e) => e.id);
+    expect(ids((await get(server, "/events/tail?limit=2")).body)).toEqual([2, 3]);
+    expect(ids((await get(server, "/events/tail")).body)).toEqual([1, 2, 3]);
+    expect(await get(server, "/events/tail?limit=1001")).toEqual({ status: 400, body: { error: "invalid_limit" } });
+  });
+
   for (const after of ["x", "-1", "1.5", "", "01", "1e3", "9007199254740993", "99999999999999999"]) {
     it(`GET /events?after=${after} is 400 invalid_after`, async () => {
       const server = await serve();

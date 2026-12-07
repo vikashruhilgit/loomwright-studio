@@ -2,9 +2,10 @@
 // section and the Queue tab's plan list). A start is the cockpit's `automate` start with exactly
 // `{args: ["--backlog", <path>, ...flags]}` (lq2, D56; lq8, D60: the owner's optional `--limit`, `--parallel` and
 // `--max-tokens`, under Options, empty meaning Loomwright's default); the kernel keeps the action's owner-set mode (Manual shows the command,
-// Ask raises an approval card, Auto queues the Manager's run). Only a plan doc of this checkout can start
-// (`pageRunPlan`): a folder backlog or a plan read from the meta branch says why not. Start is off, with the reason,
-// while the project has no Manager. Kernel text renders as React text only.
+// Ask raises an approval card, Auto queues the Manager's run). A listed plan doc can start whether the page read it
+// from this checkout or from the meta branch: in branch mode the plan and its requirements live on the meta branch,
+// and `/automate` pulls them into the working tree at the start of the run and syncs them back. A folder backlog
+// says why not. Start is off, with the reason, while the project has no Manager. Kernel text renders as React text only.
 import { useState } from "react";
 import type { LoomwrightActionMode, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse, RunQueueResponse, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
@@ -17,10 +18,9 @@ import { actionLink, workspaceLink } from "./route";
 /** The cockpit action a page start sends (lq2). */
 export const PAGE_RUN_ACTION = "automate";
 
-/** Why `plan` can't be started from the page, or null when it can (the kernel's `pageRunPlan` takes only these). */
+/** Why `plan` can't be started from the page, or null when it can. A plan doc can, from the checkout or the meta branch; a folder backlog cannot. */
 export function planStartBlock(plan: Pick<LoomwrightBacklogPlan, "kind" | "origin">): string | null {
   if (plan.kind === "folder") return "A folder backlog can't be started from the page: Start takes a plan doc.";
-  if (plan.origin !== "checkout") return "This plan is read from the meta branch, not this checkout, so the page can't start it.";
   return null;
 }
 

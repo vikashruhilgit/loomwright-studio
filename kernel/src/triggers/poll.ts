@@ -80,6 +80,7 @@ import { fetchGithubPrComments } from "./sources/github-pr-comments.js";
 import { fetchGithubPulls } from "./sources/github-pulls.js";
 import type { SourceFetch } from "./sources/github-pulls.js";
 import { checkJiraFilters, fetchJiraIssues } from "./sources/jira-issues.js";
+import { appendTriggerMiss } from "./miss.js";
 import type { TriggerResult } from "./store.js";
 
 /**
@@ -504,7 +505,7 @@ function missingTitle(id: number, label: string = "GitHub"): string {
  * Phase B: the instant's work step, inside `runStep`'s transaction. Re-reads
  * the row (`skipped` unless still enabled and due at `scheduledAt`), defers
  * while the kill switch is engaged, re-runs the gate, then writes the miss or
- * the fire with its bookkeeping and one `trigger_*` event.
+ * the fire with its bookkeeping. A miss that repeats the newest one is not written again.
  */
 function recordInstant(store: Store, id: number, scheduledAt: string, spec: PollSpec, fetched: Fetched | undefined, github: GitHubClient | undefined, now: Date): PollFireOutcome {
   const skipped: PollFireOutcome = { trigger_id: id, scheduled_at: scheduledAt, result: "skipped" };
@@ -520,7 +521,7 @@ function recordInstant(store: Store, id: number, scheduledAt: string, spec: Poll
     // `playbook_not_enabled` leaves `last_result` as it was (as the cron path does).
     if (result === null) store.prepare("UPDATE triggers SET next_fire_at = ? WHERE id = ?").run(next, id);
     else store.prepare("UPDATE triggers SET last_result = ?, next_fire_at = ? WHERE id = ?").run(result, next, id);
-    appendEvent(store, "trigger_missed", ref, { trigger_id: id, ...payload, scheduled_at: scheduledAt, enabled: true, next_fire_at: next }, at);
+    appendTriggerMiss(store, { trigger_id: id, ...payload, scheduled_at: scheduledAt, enabled: true, next_fire_at: next }, at);
     return result === null ? skipped : { trigger_id: id, scheduled_at: scheduledAt, result };
   };
 
@@ -533,8 +534,8 @@ function recordInstant(store: Store, id: number, scheduledAt: string, spec: Poll
     const label = gate.tracker?.label ?? "GitHub";
     const body =
       gate.tracker !== undefined
-        ? `Trigger ${id} (playbook ${row.playbook ?? "-"}) found no connected ${label} connector at ${scheduledAt}. It fetches nothing and records each instant connector_missing until ${label} is connected again.`
-        : `Trigger ${id} (playbook ${row.playbook ?? "-"}) found ${gate.client ? "no connected GitHub connector" : "no GitHub client in the kernel"} at ${scheduledAt}. It fetches nothing and records each instant connector_missing until GitHub is connected again.`;
+        ? `Trigger ${id} (playbook ${row.playbook ?? "-"}) found no connected ${label} connector at ${scheduledAt}. It fetches nothing until ${label} is connected again.`
+        : `Trigger ${id} (playbook ${row.playbook ?? "-"}) found ${gate.client ? "no connected GitHub connector" : "no GitHub client in the kernel"} at ${scheduledAt}. It fetches nothing until GitHub is connected again.`;
     if (row.last_result !== "connector_missing") notification = { notification_id: recordNotification(store, { source: `trigger:${id}`, title: missingTitle(id, label), body }, now).id };
     const who = gate.tracker === undefined ? { client: gate.client } : { connector: gate.tracker.kind };
     return missed("connector_missing", { reason: "connector_missing", connector_status: gate.status, ...who, ...notification });
@@ -604,8 +605,8 @@ function recordInstant(store: Store, id: number, scheduledAt: string, spec: Poll
 /**
  * A due poll whose step for `scheduledAt` was already done (the clock stepped
  * back, or the row was put back): the step replayed and nothing moved it.
- * Moves it to `now + interval_seconds` with one `trigger_missed` (reason
- * `already_done`), in one transaction, if it is still enabled and due there.
+ * Moves it to `now + interval_seconds`, and records `trigger_missed` (reason
+ * `already_done`) when that miss is a new fact, in one transaction, if it is still enabled and due there.
  */
 function movePollPastDone(store: Store, id: number, scheduledAt: string, spec: PollSpec, now: Date): PollFireOutcome {
   const at = now.toISOString();
@@ -614,7 +615,7 @@ function movePollPastDone(store: Store, id: number, scheduledAt: string, spec: P
     if (current === undefined || current.enabled !== 1 || current.next_fire_at !== scheduledAt) return { trigger_id: id, scheduled_at: scheduledAt, result: "skipped" };
     const next = nextPollFire(now, spec.interval_seconds);
     store.prepare("UPDATE triggers SET next_fire_at = ? WHERE id = ?").run(next, id);
-    appendEvent(store, "trigger_missed", { sessionId: null, taskId: null }, { trigger_id: id, reason: "already_done", scheduled_at: scheduledAt, enabled: true, next_fire_at: next }, at);
+    appendTriggerMiss(store, { trigger_id: id, reason: "already_done", scheduled_at: scheduledAt, enabled: true, next_fire_at: next }, at);
     return { trigger_id: id, scheduled_at: scheduledAt, result: "already_done" };
   });
 }

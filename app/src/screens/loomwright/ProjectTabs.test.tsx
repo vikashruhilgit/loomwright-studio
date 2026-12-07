@@ -161,11 +161,26 @@ describe("Insights", () => {
     const sections = panel.getAllByTestId("loomwright-insight");
     // null scope (the pinned 18.3.0 reports) is unspecified and kept; a non-project scope is not this project's.
     expect(sections.map((s) => s.getAttribute("data-report"))).toEqual(["feature-scorecard", "loop-evidence"]);
+    expect(sections[0]?.textContent).toContain("Which checks earn their cost");
     expect(sections[0]?.querySelector("pre")?.textContent).toContain('"<b>x</b>"');
     expect(sections[0]?.querySelector("b")).toBeNull();
+    expect(panel.getByText(/Not on this tab: machine-load/)).toBeTruthy();
+    cleanup();
+    const readEl = show("insights", workspace(1, {
+      reports: [report("feature-scorecard")],
+      bodies: {
+        "feature-scorecard": {
+          features: [{ id: "<b>gate</b>", verdict: "keep", ran: 2, caught: 1, runs_available: 2 }],
+        },
+      },
+    }));
+    const read = within(readEl);
+    expect(read.getByTestId("loomwright-scorecard-summary").textContent).toBe("1 to keep.");
+    expect(read.getByTestId("loomwright-scorecard-feature").textContent).toContain("<b>gate</b>");
+    expect(readEl.querySelector("b")).toBeNull();
     cleanup();
     const none = within(show("insights", workspace(1)));
-    expect(none.getByTestId("loomwright-insights-none").textContent).toBe("This Loomwright declares no other project reports.");
+    expect(none.getByTestId("loomwright-insights-none").textContent).toContain("no other project reports");
   });
 });
 

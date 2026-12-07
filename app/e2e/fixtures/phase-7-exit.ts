@@ -29,10 +29,12 @@
 //   GET /automate/paused-runs
 //                       (declared)  Tasks reads it for the Parked run card (phase 8 item 23l); no fixture serves it: no
 //                                   paused run and no unreadable workspace, as the kernel with no paused run answers
+//   GET /events/tail    (declared)  the app reads it once on a cold start, then subscribes the feed after the last id.
+//                                   No fixture keeps a history for these screens: an empty tail, as a kernel with no events answers
 //
 // Every other key has exactly one fixture that serves it. The unreachable state is the shell's: `GET /status`
 // answers 503, as `tasks.spec.ts` AC7 forces it.
-import type { DraftsResponse, PausedRunsResponse, RouteKey } from "../../src/api/contract";
+import type { DraftsResponse, EventsResponse, PausedRunsResponse, RouteKey } from "../../src/api/contract";
 import type { FixtureKernel, FixtureRoute } from "../fixture-kernel";
 import { budgetFixture } from "./budget";
 import type { BudgetFixture, BudgetFixtureOptions } from "./budget";
@@ -61,6 +63,8 @@ export const PHASE_7_EXIT_ROUTE_KEYS = [
   "GET /playbooks",
   "GET /triggers",
   "GET /drafts",
+  // The newest events, read once before the feed subscribes (a cold start).
+  "GET /events/tail",
   // Settings, and the data directory Memory prints; each crew member's detail for Settings → Threads (phase 8 item 17c);
   // the saved workspaces Settings → Workspaces lists (phase 8 item 18c); the away setting Settings → Away reads (D51).
   "GET /settings",
@@ -194,6 +198,7 @@ export function phase7ExitFixture(init: Phase7ExitInit = {}): Phase7ExitFixture 
     "GET /playbooks": p("GET /playbooks"),
     "GET /triggers": s("GET /triggers"),
     "GET /drafts": () => ({ status: 200, body: { drafts: [] } satisfies DraftsResponse }),
+    "GET /events/tail": () => ({ status: 200, body: { events: [] } satisfies EventsResponse }),
     "GET /settings": g("GET /settings"),
     "GET /agents/:id": g("GET /agents/:id"),
     "GET /workspaces": g("GET /workspaces"),

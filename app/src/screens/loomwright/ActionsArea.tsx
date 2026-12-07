@@ -18,7 +18,7 @@ export function ActionsArea({ api, workspace, data, action, args, pollMs, reload
     <div className="loomwright-area" data-testid="loomwright-actions">
       {known ? null : <Note testId="loomwright-actions-unknown">{`This Loomwright lists no action named ${JSON.stringify(action)}.`}</Note>}
       {terms.length > 0 && actions.length === 0 ? <NoMatch query={query} /> : null}
-      <div className="loomwright-cards">
+      <div className="loomwright-actions-list">
         {actions.map((entry) => {
           const selected = entry.name === action;
           return <ActionCard key={entry.name} api={api} workspace={workspace} entry={entry} selected={selected} initial={selected ? routeArgs(args) : undefined} pollMs={pollMs} onChanged={reload} />;

@@ -112,10 +112,11 @@ const planRow = async (path: string): Promise<HTMLElement> => {
 const startOf = (row: HTMLElement): HTMLButtonElement => within(row).getByTestId("loomwright-plan-start-button") as HTMLButtonElement;
 
 describe("words", () => {
-  it("only a plan doc of this checkout can start; a folder or a meta-branch plan says why not", () => {
+  it("a plan doc can start from the checkout or the meta branch; a folder backlog says why not", () => {
     expect(planStartBlock({ kind: "plan", origin: "checkout" })).toBeNull();
+    expect(planStartBlock({ kind: "plan", origin: "meta" })).toBeNull();
     expect(planStartBlock({ kind: "folder", origin: "checkout" })).toMatch(/folder backlog/);
-    expect(planStartBlock({ kind: "plan", origin: "meta" })).toMatch(/meta branch/);
+    expect(planStartBlock({ kind: "folder", origin: "meta" })).toMatch(/folder backlog/);
   });
 
   it("reads the queue id from the start's outcome, the wait reason without its code, each refusal and each mode in words", () => {
@@ -145,7 +146,9 @@ describe("Start", () => {
     expect(within(section).getByTestId("loomwright-backlogs-state").textContent).toBe("Backlogs: 4 of 5 with work still to do · 4 never run");
     expect(within(section).getByTestId("loomwright-backlogs-legend").textContent).toMatch(/^Never run: it has items to do/);
     expect(within(section).getByTestId("loomwright-start-mode").textContent).toMatch(/Automate is set to Auto/);
-    expect(startOf(await planRow(".supervisor/requirements/m/_BACKLOG-meta.md")).disabled).toBe(true);
+    const meta = await planRow(".supervisor/requirements/m/_BACKLOG-meta.md");
+    expect(startOf(meta).disabled).toBe(false);
+    expect(within(meta).getByTestId("loomwright-plan-start-options")).toBeTruthy();
     expect(startOf(await planRow(".supervisor/requirements/f")).disabled).toBe(true);
     fireEvent.click(within(section).getByTestId("loomwright-backlogs-all"));
     await waitFor(() => expect(within(section).getAllByTestId("loomwright-plan")).toHaveLength(5));
