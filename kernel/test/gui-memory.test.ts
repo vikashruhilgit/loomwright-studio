@@ -201,6 +201,30 @@ describe("GET /memory", () => {
     expect(lessons).toEqual({ path: "wright/lessons.md", size: Buffer.byteLength("# wright lessons\nmore\n"), modified: "2026-10-29T08:30:00.000Z" });
   });
 
+  it("leaves an archived crew member's folder out unless archived=1, and still lists an off member and a folder with no row", async () => {
+    seed();
+    put(memory("p8-22", "role.md"), "# archived\n");
+    put(memory("off-one", "role.md"), "# off\n");
+    env.store
+      .prepare("INSERT INTO agents (id, display_name, avatar_shape, avatar_hue, status, created_by, charter_json, archived_at) VALUES (?, ?, 'crab', 'crew-teal', 'off', 'owner', '{}', ?)")
+      .run("p8-22", "P8 22", NOW);
+    env.store
+      .prepare("INSERT INTO agents (id, display_name, avatar_shape, avatar_hue, status, created_by, charter_json) VALUES ('off-one', 'Off One', 'crab', 'crew-teal', 'off', 'owner', '{}')")
+      .run();
+
+    const hidden = await getTree();
+    expect(hidden.status).toBe(200);
+    expect(hidden.body.agents.map((a: { agent: string }) => a.agent)).toEqual(["wright", "mason", "off-one"]);
+    expect(readFileSync(memory("p8-22", "role.md"), "utf8")).toBe("# archived\n");
+    expect(await getFile("p8-22/role.md")).toMatchObject({ status: 200, body: { path: "p8-22/role.md", content: "# archived\n" } });
+
+    for (const query of ["archived=1", "archived=true"]) {
+      const shown = await call("GET", `/memory?${query}`);
+      expect(shown.status, query).toBe(200);
+      expect(shown.body.agents.map((a: { agent: string }) => a.agent), query).toEqual(["wright", "mason", "off-one", "p8-22"]);
+    }
+  });
+
   it("lists no agent whose folder is a link", async () => {
     seed();
     symlinkSync(memory("mason"), memory("jade"));

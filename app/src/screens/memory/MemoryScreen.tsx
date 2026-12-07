@@ -8,6 +8,8 @@
 //   path and every read keeps the last answer until a newer one lands, so rows keep their place.
 //   The screen also reads the live store's existing `agents` resource, for the avatars on the folders
 //   only: a roster that has not answered or failed changes nothing else (the avatars fall back).
+//   Archived crew (hk-1) are left out of the tree until Show archived: that reads `GET /memory?archived=1`.
+//   Their files stay on disk. Turning the toggle off while one of their files is open returns to the overview.
 // - Writes: Save is one `PUT /memory/file` with the hash the file was opened at as `base_hash`.
 //   The kernel checks it against the file on disk. A `409` is a conflict (both versions are
 //   shown, nothing was written); any other refusal, and a save nobody answered, keep the draft
@@ -73,6 +75,7 @@ import {
   draftOnTop,
   entryOf,
   fileCount,
+  folderOf,
   fileOrder,
   hasOldManual,
   isConflictBody,
@@ -110,7 +113,15 @@ async function call<R>(api: StudioBridge, request: Parameters<StudioBridge["requ
   return result;
 }
 
-const readTree = (api: StudioBridge) => call<MemoryTreeResponse>(api, { method: "GET", path: "/memory" }, isTreeBody);
+/** `archived` asks for the folders Show archived reveals. Off, the query is absent and the kernel leaves them out. */
+const readTree = (api: StudioBridge, archived: boolean) =>
+  call<MemoryTreeResponse>(api, archived ? { method: "GET", path: "/memory", query: { archived: "1" } } : { method: "GET", path: "/memory" }, isTreeBody);
+
+/** A file in `shared/`, or in a folder this tree still lists. An archived member's folder is absent once the toggle is off. */
+function stillListed(tree: MemoryTreeResponse, path: string): boolean {
+  const folder = folderOf(path);
+  return folder === "shared" || folder === "" || tree.agents.some((agent) => agent.agent === folder);
+}
 const readFile = (api: StudioBridge, path: string) => call<MemoryFileResponse>(api, { method: "GET", path: "/memory/file", query: { path } }, isFileBody);
 const readSettings = (api: StudioBridge) => call<SettingsResponse>(api, { method: "GET", path: "/settings" }, (b) => typeof (b as Partial<SettingsResponse> | null)?.data_dir === "string");
 const writeFile = (api: StudioBridge, body: MemoryWriteBody) => call<MemoryWriteResponse>(api, { method: "PUT", path: "/memory/file", body }, (b) => typeof b === "object" && b !== null);
@@ -148,6 +159,8 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
   const [deleteAsk, setDeleteAsk] = useState<{ readonly path: string; readonly hash: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | undefined>();
+  /** hk-1: off until the owner asks to see archived crew. The tree is read again with the new query. */
+  const [showArchived, setShowArchived] = useState(false);
   const [toasts, setToasts] = useState<readonly ToastItem[]>([]);
   const [announcement, setAnnouncement] = useState("");
   const [activePath, setActivePath] = useState<string | null>(null);
@@ -157,6 +170,8 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
   const toastSeq = useRef(0);
   const saveInFlight = useRef(false);
   const deleteInFlight = useRef(false);
+  const draft$ = useRef(draft);
+  const openPath$ = useRef(openPath);
   const rootRef = useRef<HTMLDivElement>(null);
   const editRef = useRef<HTMLButtonElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -174,14 +189,28 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
   const refetchTree = useCallback(async (): Promise<void> => {
     treeSeq.current += 1;
     const mine = treeSeq.current;
-    const result = await readTree(api);
+    const result = await readTree(api, showArchived);
     if (!mounted.current || mine !== treeSeq.current) return;
     // A read the kernel did not answer (or refused) never replaces what is on screen.
     setTree((last) => (result.status === 0 ? last : result.ok ? result.body : last));
-    if (result.ok) holdTree(result.body);
+    if (result.ok) {
+      // The held tree is what a later mount draws before the kernel answers. Keep the default (archived hidden),
+      // so coming back never flashes the folders Show archived had revealed.
+      if (!showArchived) holdTree(result.body);
+      // The open file's folder left this tree (Show archived turned off). A draft is this component's state and stays.
+      const open = openPath$.current;
+      if (open !== null && draft$.current === undefined && !stillListed(result.body, open)) {
+        fileSeq.current += 1;
+        setOpenPath(null);
+        setFile(undefined);
+        setFileError(undefined);
+        setDeleteError(undefined);
+        focusAfter.current = `[data-testid="${IDS.showArchived}"]`;
+      }
+    }
     setTreeError(refusalOf(result));
     setNow(Date.now());
-  }, [api]);
+  }, [api, showArchived]);
 
   // Any event that says memory may have changed (and a change of connection) reads the tree again.
   const feedMark = `${memoryRefetchMark(eventLog)}:${connection.state}`;
@@ -197,8 +226,6 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
     });
   }, [api, connection.state, dataDir]);
 
-  const draft$ = useRef(draft);
-  const openPath$ = useRef(openPath);
   useLayoutEffect(() => {
     draft$.current = draft;
     openPath$.current = openPath;
@@ -515,7 +542,20 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
     return <MemoryFailure error={treeError} announcement={announcement} offline={offline} band={ownBand} onRetry={() => void refetchTree()} />;
   }
   if (fileCount(tree) === 0) {
-    return <MemoryEmpty dataDir={dataDir} home={home} announcement={announcement} offline={offline} band={ownBand} onAsk={() => { window.location.hash = "#/chat"; }} />;
+    return (
+      <MemoryEmpty
+        dataDir={dataDir}
+        home={home}
+        announcement={announcement}
+        offline={offline}
+        band={ownBand}
+        showArchived={showArchived}
+        onShowArchived={setShowArchived}
+        onAsk={() => {
+          window.location.hash = "#/chat";
+        }}
+      />
+    );
   }
 
   const stale =
@@ -565,7 +605,7 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
     <MemoryFrame state={state} announcement={announcement} offline={offline} band={ownBand} rootRef={rootRef}>
       {stale}
       <div className="memory-split">
-        <MemoryTree tree={tree} dataDir={dataDir} home={home} openPath={openPath ?? undefined} tabPath={tabPath} offline={offline} now={now} roster={roster} onOpen={open} onFocused={setActivePath} />
+        <MemoryTree tree={tree} dataDir={dataDir} home={home} openPath={openPath ?? undefined} tabPath={tabPath} offline={offline} now={now} roster={roster} showArchived={showArchived} onShowArchived={setShowArchived} onOpen={open} onFocused={setActivePath} />
         <div className="memory-pane">
           {openPath === null ? (
             <MemoryOverview tree={tree} dataDir={dataDir} home={home} roster={roster} />

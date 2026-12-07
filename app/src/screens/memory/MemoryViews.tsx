@@ -162,12 +162,23 @@ export function MemoryFailure({
   );
 }
 
+/** hk-1: off, the tree leaves archived crew out. On, `GET /memory?archived=1` includes their folders. */
+export function ShowArchivedToggle({ checked, onChange }: { readonly checked: boolean; readonly onChange: (show: boolean) => void }) {
+  return (
+    <label className="memory-archived-toggle">
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} data-testid={IDS.showArchived} /> Show archived
+    </label>
+  );
+}
+
 export function MemoryEmpty({
   dataDir,
   home,
   announcement,
   offline,
   band,
+  showArchived,
+  onShowArchived,
   onAsk,
 }: {
   readonly dataDir: string | undefined;
@@ -175,11 +186,14 @@ export function MemoryEmpty({
   readonly announcement: string;
   readonly offline: boolean;
   readonly band: boolean;
+  readonly showArchived: boolean;
+  readonly onShowArchived: (show: boolean) => void;
   readonly onAsk: () => void;
 }) {
   return (
     <MemoryFrame state="empty" announcement={announcement} offline={offline} band={band}>
       <div className="memory-state" data-testid={IDS.empty}>
+        <ShowArchivedToggle checked={showArchived} onChange={onShowArchived} />
         <h2 className="memory-state-title">{EMPTY_TITLE}</h2>
         <p className="memory-state-note">
           Memory is plain markdown files under <span className="memory-mono">{memoryRoot(dataDir, home)}</span>. Wright creates its own the first time you talk to it, and a crew member's appear when you create the member.
@@ -208,14 +222,18 @@ interface TreeProps {
   readonly now: number;
   /** The agents roster, for each folder's avatar; `undefined` until it answers (the avatars then fall back). */
   readonly roster: readonly RosterEntry[] | undefined;
+  /** hk-1: whether archived crew folders are in `tree`. */
+  readonly showArchived: boolean;
+  readonly onShowArchived: (show: boolean) => void;
   readonly onOpen: (path: string) => void;
   readonly onFocused: (path: string) => void;
 }
 
 /** The memory root above the tree, then each folder's files: a `nav` labelled "Memory files". */
-export function MemoryTree({ tree, dataDir, home, openPath, tabPath, offline, now, roster, onOpen, onFocused }: TreeProps) {
+export function MemoryTree({ tree, dataDir, home, openPath, tabPath, offline, now, roster, showArchived, onShowArchived, onOpen, onFocused }: TreeProps) {
   return (
     <nav className="memory-tree" aria-label="Memory files" data-testid={IDS.tree}>
+      <ShowArchivedToggle checked={showArchived} onChange={onShowArchived} />
       <p className="memory-root" data-testid={IDS.root}>
         {memoryRoot(dataDir, home)}
       </p>
