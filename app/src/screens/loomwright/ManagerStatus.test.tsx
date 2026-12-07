@@ -110,3 +110,28 @@ describe("Use <name> (owner, 2026-12-06: assign an existing Manager to another p
     expect((await screen.findByTestId("loomwright-manager-problem")).textContent).toMatch(/never: git_push/);
   });
 });
+
+describe("the Run settings link (lq5)", () => {
+  it("shows with none (Pick one) and assigned (Change it), linking the Run settings tab, and is absent while a draft is under way", async () => {
+    const cases: [ProjectManagerStatus, string | null, string | null][] = [
+      [{ state: "none", last_offer: null }, null, "Pick one in Run settings"],
+      [{ state: "assigned", manager: "lw-manager", set_at: "t" }, "lw-manager", "Change it in Run settings"],
+      [{ state: "drafting", offer_queue_id: 1, offered_at: "t", thread_id: null }, null, null],
+      [{ state: "draft_waiting", approval_id: 90, name: "LW Manager", agent: "lw-manager" }, null, null],
+      [{ state: "draft_approved", approval_id: 90, agent: "lw-manager", name: "LW Manager" }, null, null],
+    ];
+    for (const [status, manager, words] of cases) {
+      const fake = fakeBridge();
+      fake.route("GET /loomwright/workspaces/:id/manager", () => ok(answer(status, manager)));
+      const { unmount } = render(<ManagerStatus api={fake.bridge} workspace={7} pollMs={10_000} />);
+      await waitFor(() => expect(screen.getByTestId("loomwright-manager").getAttribute("data-state")).toBe(status.state));
+      const link = screen.queryByTestId("loomwright-manager-settings");
+      if (words === null) expect(link, status.state).toBeNull();
+      else {
+        expect(link?.textContent, status.state).toBe(words);
+        expect(link?.getAttribute("href"), status.state).toBe("#/loomwright/7/run-settings");
+      }
+      unmount();
+    }
+  });
+});

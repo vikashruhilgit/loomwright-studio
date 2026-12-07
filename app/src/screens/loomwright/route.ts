@@ -6,6 +6,8 @@
 //                                                        one saved workspace's tab (default Backlog), and on the
 //                                                        Actions area the action it opens with and its inputs
 //   #/loomwright/<workspace id>/automate-runs[?run=<run id>]
+//   #/loomwright/<workspace id>/queue[?plan=<plan doc path>]
+//                                                        lq5: the run queue, and the plan doc its Start picker opens on
 //                                                        lc-6: every /automate run, and the run that opens expanded
 //
 // `<workspace id>` is a saved workspace's id (`SavedWorkspace.id`, a positive integer). Every segment and query
@@ -14,7 +16,7 @@
 // looks up in the resolved contract; nothing here runs anything.
 
 /** The project tabs and the Actions area, in the order the tab strip shows them. */
-export const LOOMWRIGHT_TABS = ["backlog", "runs", "automate-runs", "cleanup", "setup", "insights", "actions"] as const;
+export const LOOMWRIGHT_TABS = ["backlog", "runs", "automate-runs", "queue", "run-settings", "cleanup", "setup", "insights", "actions"] as const;
 
 export type LoomwrightTab = (typeof LOOMWRIGHT_TABS)[number];
 

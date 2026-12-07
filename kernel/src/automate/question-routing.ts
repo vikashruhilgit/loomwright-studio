@@ -435,6 +435,26 @@ export function managerAnswers(store: Store, workspaceId: number, limit = 100): 
     .map((r) => ({ id: r.id, at: r.at, ...(JSON.parse(r.payload_json) as Record<string, unknown>) }));
 }
 
+/**
+ * lq5: the Manager's "run next" suggestions for the project, the newest per queued run, newest first: shown beside
+ * the run for the owner to accept (a move) or ignore. Only runs still queued (`event_queue.status = 'pending'`) count,
+ * and the newest-per-run pick is made before the limit, so old or repeated suggestions never crowd out a live one.
+ * Read only; the order is never changed here.
+ */
+export function managerSuggestions(store: Store, workspaceId: number, limit = 50): Record<string, unknown>[] {
+  return store
+    .prepare<[string, number, number], { id: number; at: string; payload_json: string }>(
+      `SELECT id, at, payload_json FROM events WHERE id IN (
+         SELECT MAX(id) FROM events
+         WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.workspace_id') = ?
+           AND json_extract(payload_json, '$.queue_id') IN (SELECT id FROM event_queue WHERE status = 'pending')
+         GROUP BY json_extract(payload_json, '$.queue_id')
+       ) ORDER BY id DESC LIMIT ?`,
+    )
+    .all(RUN_NEXT_EVENT, workspaceId, limit)
+    .map((r): Record<string, unknown> => ({ id: r.id, at: r.at, ...(JSON.parse(r.payload_json) as Record<string, unknown>) }));
+}
+
 // ---- The tools ----------------------------------------------------------------------------------------------------
 
 const citationShape = z.object({ file: z.string().min(1).max(1024), quote: z.string().min(1).max(MAX_QUOTE) }).strict();

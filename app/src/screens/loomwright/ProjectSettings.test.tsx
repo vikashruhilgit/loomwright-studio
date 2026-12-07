@@ -1,0 +1,197 @@
+// @vitest-environment jsdom
+// lq5: the Run settings tab. The Manager picker (any crew member but Wright; the kernel's refusal in words), the
+// question kinds from the active catalog (human-only and policy-exempt codes listed but not selectable; unset answers
+// nothing), the answer cap, the run limit (unset reads one at a time), the merge placeholder, and the Manager's answers
+// with their citations. Each write is exactly its owner route.
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { ManagerAnswer, ProjectQuestionSettingsResponse, RosterEntry, RunQueueResponse } from "../../api/contract";
+import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
+import { MERGE_PLACEHOLDER, ProjectSettingsTab, kindRows, wholeOrEmpty } from "./ProjectSettings";
+import { refused, workspace } from "./test-fixtures";
+
+afterEach(cleanup);
+
+const CATALOG = {
+  version: "18.10.0",
+  codes: [
+    { code: "AUT-SUMMARY", policy: "auto", labels: ["Keep summary", "Drop summary"] },
+    { code: "LP-CLARIFY", policy: "human-only", labels: ["Answer", "Skip"] },
+    { code: "LP-SAVE-NOTE", policy: "auto", labels: ["Save"] },
+  ],
+};
+
+const settings = (over: Partial<ProjectQuestionSettingsResponse> = {}): ProjectQuestionSettingsResponse => ({
+  workspace_id: 5,
+  allowed_kinds: [],
+  answer_cap: null,
+  set_at: null,
+  answers_nothing: true,
+  selectable: ["run_stop_question", "AUT-SUMMARY"],
+  catalog: CATALOG,
+  ...over,
+});
+
+const crew = (id: string, display_name: string): RosterEntry => ({ id, display_name, avatar: { shape: "fish", hue: "crew-teal" }, status: "active", created_by: null, approval_id: null, model: null, settings_error: null, tokens_today: 0, tokens_per_day: null }) as unknown as RosterEntry;
+
+const answer = (id: number, run_id: string): ManagerAnswer => ({ id, at: "2026-12-06T10:00:00.000Z", by: "lw-manager", kind: "AUT-SUMMARY", workspace_id: 5, run_id, session: 40, question: "Keep the summary?", answer: "Keep summary", citations: [{ file: ".supervisor/jobs/brief.md", quote: "keep the summary" }] });
+
+const limitQueue = (runs_at_once: number | null): RunQueueResponse => ({ limit: { state: runs_at_once === null ? "unset" : "set", runs_at_once, effective: runs_at_once ?? 1 }, running: [], queued: [], checkouts: [] });
+
+function kernel(): FakeBridge & { state: { manager: string | null; settings: ProjectQuestionSettingsResponse; limit: number | null; answers: ManagerAnswer[] } } {
+  const fake = fakeBridge() as FakeBridge & { state: { manager: string | null; settings: ProjectQuestionSettingsResponse; limit: number | null; answers: ManagerAnswer[] } };
+  fake.state = { manager: null, settings: settings(), limit: null, answers: [] };
+  fake.route("GET /loomwright/workspaces/:id/manager", () => ok({ workspace_id: 5, manager: fake.state.manager, set_at: null }));
+  fake.route("GET /agents", () => ok({ agents: [crew("wright", "Wright"), crew("lw-manager", "LW Manager"), crew("quiet", "Quiet")] }));
+  fake.route("GET /loomwright/workspaces/:id/manager/questions", () => ok(fake.state.settings));
+  fake.route("GET /automate/run-queue", () => ok(limitQueue(fake.state.limit)));
+  fake.route("GET /loomwright/workspaces/:id/manager/answers", () => ok({ workspace_id: 5, answers: fake.state.answers }));
+  return fake;
+}
+
+function mount(fake: FakeBridge) {
+  return render(<ProjectSettingsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
+}
+
+describe("words", () => {
+  it("lists Studio's kind first, then each catalog code, with human-only and policy-exempt codes not selectable", () => {
+    const rows = kindRows(settings({ allowed_kinds: [{ kind: "OLD-CODE", state: "unknown" }] }));
+    expect(rows.map((r) => [r.kind, r.selectable])).toEqual([
+      ["run_stop_question", true],
+      ["AUT-SUMMARY", true],
+      ["LP-CLARIFY", false],
+      ["LP-SAVE-NOTE", false],
+      ["OLD-CODE", false],
+    ]);
+    expect(rows[2]?.why).toMatch(/human-only/);
+    expect(rows[3]?.why).toMatch(/never lets a policy answer/);
+    expect(rows[1]?.detail).toBe("Options: Keep summary / Drop summary");
+  });
+
+  it("reads a whole number in bounds, empty as unset, anything else as invalid", () => {
+    expect(wholeOrEmpty("", 1, 32)).toBeNull();
+    expect(wholeOrEmpty(" 4 ", 1, 32)).toBe(4);
+    expect(wholeOrEmpty("0", 1, 32)).toBeUndefined();
+    expect(wholeOrEmpty("33", 1, 32)).toBeUndefined();
+    expect(wholeOrEmpty("2.5", 1, 32)).toBeUndefined();
+  });
+});
+
+describe("Run settings", () => {
+  it("shows the merge placeholder and, with nothing set, says the Manager answers nothing and runs start one at a time", async () => {
+    const fake = kernel();
+    mount(fake);
+    expect(screen.getByTestId("loomwright-settings-merge").textContent).toBe(MERGE_PLACEHOLDER);
+    expect((await screen.findByTestId("loomwright-settings-questions-summary")).textContent).toMatch(/answers nothing/);
+    expect((await screen.findByTestId("loomwright-settings-limit-now")).textContent).toBe("Not set: one run at a time, across every project.");
+    expect((await screen.findByTestId("loomwright-settings-answers-none")).textContent).toMatch(/answered no question/);
+  });
+
+  it("puts a picked crew member (never Wright) in the slot, and shows the kernel's refusal in words", async () => {
+    const fake = kernel();
+    const sent: unknown[] = [];
+    fake.route("PUT /loomwright/workspaces/:id/manager", (req) => {
+      sent.push(req.body);
+      if ((req.body as { agent: string }).agent === "quiet") return refused(409, "manager_scope_too_broad", "Quiet's charter grants what a Manager may not: Skill");
+      fake.state.manager = "lw-manager";
+      return ok({ workspace_id: 5, manager: "lw-manager", set_at: "t" });
+    });
+    mount(fake);
+    const pick = (await screen.findByTestId("loomwright-settings-manager-pick")) as HTMLSelectElement;
+    await waitFor(() => expect(Array.from(pick.options).map((o) => o.value)).toEqual(["lw-manager", "quiet"]));
+    fireEvent.change(pick, { target: { value: "quiet" } });
+    fireEvent.click(screen.getByTestId("loomwright-settings-manager-set"));
+    expect((await screen.findByTestId("loomwright-settings-manager-problem")).textContent).toMatch(/grants what a Manager may not: Skill/);
+    fireEvent.change(pick, { target: { value: "lw-manager" } });
+    fireEvent.click(screen.getByTestId("loomwright-settings-manager-set"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-manager").getAttribute("data-manager")).toBe("lw-manager"));
+    fireEvent.click(screen.getByTestId("loomwright-settings-manager-clear"));
+    await waitFor(() => expect(sent).toEqual([{ agent: "quiet" }, { agent: "lw-manager" }, { agent: null }]));
+  });
+
+  it("saves only selectable kinds and the cap through the owner's route; a human-only code can't be ticked", async () => {
+    const fake = kernel();
+    fake.route("PUT /loomwright/workspaces/:id/manager/questions", (req) => {
+      expect(req.body).toEqual({ allowed_kinds: ["AUT-SUMMARY"], answer_cap: 2 });
+      fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answer_cap: 2, answers_nothing: false });
+      return ok(fake.state.settings);
+    });
+    mount(fake);
+    const kinds = await screen.findAllByTestId("loomwright-settings-kind");
+    const box = (kind: string): HTMLInputElement => within(kinds.find((k) => k.getAttribute("data-kind") === kind) as HTMLElement).getByRole("checkbox");
+    expect(box("LP-CLARIFY").disabled).toBe(true);
+    expect(box("LP-SAVE-NOTE").disabled).toBe(true);
+    fireEvent.click(box("AUT-SUMMARY"));
+    const cap = within(screen.getByTestId("loomwright-settings-questions")).getByLabelText("Most answers per run");
+    for (const bad of ["x", "0", "51"]) {
+      fireEvent.change(cap, { target: { value: bad } });
+      expect((screen.getByTestId("loomwright-settings-questions-save") as HTMLButtonElement).disabled, bad).toBe(true);
+    }
+    expect(screen.getByText("A whole number from 1 to 50, or empty.")).toBeTruthy();
+    expect((screen.getByTestId("loomwright-settings-questions-save") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(cap, { target: { value: "2" } });
+    fireEvent.click(screen.getByTestId("loomwright-settings-questions-save"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/may answer 1 kind, at most 2 per run/));
+  });
+
+  it("shows a refused save in words, and a catalog that can't be read", async () => {
+    const fake = kernel();
+    fake.state.settings = settings({ catalog: { error: "lane-policy.sh missing" }, selectable: ["run_stop_question"] });
+    fake.route("PUT /loomwright/workspaces/:id/manager/questions", () => refused(400, "human_only_code", "LP-CLARIFY is human-only"));
+    mount(fake);
+    expect((await screen.findByTestId("loomwright-settings-catalog-error")).textContent).toMatch(/lane-policy.sh missing/);
+    fireEvent.click(within(screen.getAllByTestId("loomwright-settings-kind")[0] as HTMLElement).getByRole("checkbox"));
+    fireEvent.click(screen.getByTestId("loomwright-settings-questions-save"));
+    expect((await screen.findByTestId("loomwright-settings-questions-problem")).textContent).toBe("LP-CLARIFY is human-only");
+  });
+
+  it("sets and clears the run limit", async () => {
+    const fake = kernel();
+    const sent: unknown[] = [];
+    fake.route("PUT /automate/run-queue/limit", (req) => {
+      sent.push(req.body);
+      fake.state.limit = (req.body as { runs_at_once: number | null }).runs_at_once;
+      return ok({ limit: limitQueue(fake.state.limit).limit });
+    });
+    mount(fake);
+    const input = await screen.findByTestId("loomwright-settings-limit-input");
+    fireEvent.change(input, { target: { value: "40" } });
+    expect((screen.getByTestId("loomwright-settings-limit-save") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(input, { target: { value: "3" } });
+    fireEvent.click(screen.getByTestId("loomwright-settings-limit-save"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-limit-now").textContent).toBe("3 runs at once, across every project."));
+    fireEvent.change(screen.getByTestId("loomwright-settings-limit-input"), { target: { value: "" } });
+    fireEvent.click(screen.getByTestId("loomwright-settings-limit-save"));
+    await waitFor(() => expect(sent).toEqual([{ runs_at_once: 3 }, { runs_at_once: null }]));
+  });
+
+  it("lists the Manager's answers with question, answer, citations, run and who", async () => {
+    const fake = kernel();
+    fake.state.answers = [answer(2, "20261206-1")];
+    mount(fake);
+    const item = await screen.findByTestId("loomwright-answer");
+    expect(item.textContent).toMatch(/lw-manager answered AUT-SUMMARY in 20261206-1/);
+    expect(item.textContent).toMatch(/Q: Keep the summary\?/);
+    expect(within(item).getByTestId("loomwright-answer-citation").textContent).toBe('.supervisor/jobs/brief.md: "keep the summary"');
+  });
+});
+
+describe("Run settings, select all", () => {
+  it("Select all ticks every kind the Manager may answer (never a locked one), Clear all unticks them, and Save is off until something changed", async () => {
+    const fake = kernel();
+    fake.route("PUT /loomwright/workspaces/:id/manager/questions", (req) => ok({ ...fake.state.settings, ...(req.body as object) }));
+    mount(fake);
+    const save = (await screen.findByTestId("loomwright-settings-questions-save")) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("loomwright-settings-kinds-all"));
+    expect(screen.getByTestId("loomwright-settings-kinds-count").textContent).toBe("2 of 2 ticked");
+    const ticked = screen.getAllByTestId("loomwright-settings-kind").filter((k) => (within(k).getByRole("checkbox") as HTMLInputElement).checked);
+    expect(ticked.map((k) => k.getAttribute("data-kind"))).toEqual(["run_stop_question", "AUT-SUMMARY"]);
+    expect(screen.getByRole("group", { name: "Only you answer these (2)" })).toBeTruthy();
+    expect(save.disabled).toBe(false);
+    expect(screen.getByTestId("loomwright-settings-questions-unsaved")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("loomwright-settings-kinds-none"));
+    expect(screen.getByTestId("loomwright-settings-kinds-count").textContent).toBe("0 of 2 ticked");
+    expect(save.disabled).toBe(true);
+  });
+});

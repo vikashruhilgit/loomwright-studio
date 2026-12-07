@@ -359,3 +359,121 @@ button.loomwright-link:focus-visible {
   gap: var(--space-2);
   margin: 0 0 var(--space-2);
 }
+
+/* lq5: the Queue tab (Start picker, queue rows with their reorder controls, parked runs) and the Run settings tab. */
+.loomwright-queue-start-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+.loomwright-queue-start-row > :not(button) {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.loomwright-queue-head h3 {
+  margin: 0;
+}
+.loomwright-queue-row {
+  display: grid;
+  grid-template-columns: 2.5ch minmax(0, 1fr) auto;
+  align-items: start;
+}
+.loomwright-queue-pos {
+  font-family: var(--type-mono-small-family);
+  font-size: var(--type-mono-small-size);
+  color: var(--ink-secondary);
+  text-align: right;
+}
+.loomwright-queue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+.loomwright-queue-parked {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.loomwright-settings > .loomwright-group + .loomwright-group {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline);
+}
+.loomwright-kinds {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.loomwright-kind {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.loomwright-kind[data-selectable="false"] {
+  color: var(--ink-secondary);
+}
+.loomwright-kind input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+@media (max-width: 720px) {
+  .loomwright-queue-row {
+    grid-template-columns: 2.5ch minmax(0, 1fr);
+  }
+  .loomwright-queue-actions {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+}
+.loomwright-queue-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+/* A number field (the answer cap, the run limit) needs no full row. */
+.loomwright-settings .loomwright-queue-start-row > :not(button) {
+  flex: 0 1 280px;
+}
+/* lq5: a plan row's head: its toggle, then Start and what Start answered. */
+.loomwright-plan-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.loomwright-start {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.loomwright-start > .loomwright-note,
+.loomwright-start > .loomwright-problem,
+.loomwright-start > .loomwright-quiet {
+  flex-basis: 100%;
+  margin: 0;
+}
+.loomwright-kinds-bar {
+  margin-bottom: var(--space-1);
+}
+.loomwright-kinds-locked .loomwright-kind {
+  color: var(--ink-disabled);
+}
+.loomwright-plan-head > .loomwright-group-toggle {
+  align-self: center;
+}
+.loomwright-kinds + .loomwright-kinds {
+  margin-top: var(--space-3);
+}
+.loomwright-kinds-locked .loomwright-kind .loomwright-quiet {
+  color: var(--ink-disabled);
+}
