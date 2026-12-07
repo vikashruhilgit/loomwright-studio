@@ -1640,13 +1640,13 @@ describe.skipIf(!notifierGuardInstalled())("the kernel starts the run (AC3, AC4,
 });
 
 describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
-  it("is the one file under src/loomwright/ that imports node:child_process, and every call it makes is `git -C <cwd> …`", () => {
+  it("is the one file under src/loomwright/ that imports node:child_process, and every call it makes is `git -C <cwd> …` (28r: or `git --git-dir <mirror> …`)", () => {
     const dir = new URL("../src/loomwright/", import.meta.url);
     const files = readdirSync(dir).filter((f) => f.endsWith(".ts"));
     const importers = files.filter((f) => /from\s+["']node:child_process["']/.test(readFileSync(new URL(f, dir), "utf8")));
     // 23s added the Discard's git and janitor modules, 28c the Retire's close of a run for Loomwright, and lc-2 the
-    // cockpit's read-only report runner and its readiness check's `gh` read, each pinned below.
-    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "gate-catalog.ts", "lanes.ts", "readiness.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts"]);
+    // cockpit's read-only report runner and its readiness check's `gh` read, 28r the meta mirror's fetch, lq8 the lane commands, each pinned below.
+    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "gate-catalog.ts", "lanes.ts", "meta-mirror.ts", "readiness.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts"]);
     // lq8 (D60): lanes.ts runs Loomwright's lane script by exact install path (`/bin/bash <install>/scripts/automate-lanes.sh
     // <subcommand> …`), reads `ps`, and signals only the verified `_lane-run` wrapper with SIGTERM; nothing else.
     const lanes = readFileSync(new URL("lanes.ts", dir), "utf8");
@@ -1668,7 +1668,24 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     expect(gates).toContain('join(install.installPath, "scripts", "lane-policy.sh")');
     const text = readFileSync(new URL("run-state-checkout.ts", dir), "utf8");
     expect(text.match(/execFileSync\(/g)).toHaveLength(1);
-    expect(text).toMatch(/execFileSync\("git", \["-C", cwd, \.\.\.args\]/);
+    expect(text).toMatch(/execFileSync\("git", \[\.\.\.placeArgs\(cwd\), \.\.\.args\]/);
+    // A place is a checkout (`-C <dir>`) or, 28r, the kernel's own bare mirror named explicitly (`--git-dir <dir>`).
+    expect(text).toContain('return typeof place === "string" ? ["-C", place] : ["--git-dir", place.gitDir];');
+  });
+
+  it("meta-mirror.ts (28r) runs only git, in the kernel's mirror, never in the checkout: `init --bare`, the hardened fetch and `rev-parse`", () => {
+    const text = readFileSync(new URL("../src/loomwright/meta-mirror.ts", import.meta.url), "utf8");
+    expect(text.match(/execFile\(/g)).toHaveLength(1);
+    expect(text).toMatch(/execFile\("git", \[\.\.\.args\], \{ env: gitEnv\(\)/);
+    expect(text.match(/await git\(\[[^\]]*\]/g)).toEqual([
+      'await git(["init", "--bare", "--quiet", "--", dir]',
+      'await git([...hardened, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--depth=1", "--", url, `+refs/heads/${branch}:refs/heads/${branch}`]',
+      'await git([...hardened, "rev-parse", "--verify", "--quiet", "--end-of-options", `refs/heads/${branch}^{commit}`]',
+    ]);
+    expect(text).toMatch(/const hardened = \[\s*"--git-dir",\s*dir,/);
+    for (const c of ["protocol.allow=never", "protocol.https.allow=always", "core.hooksPath=/dev/null", "safe.bareRepository=explicit"]) expect(text).toContain(`"${c}"`);
+    expect(text).not.toMatch(/"-C"/);
+    expect(text).toContain('if (!k.startsWith("GIT_") && v !== undefined) env[k] = v;');
   });
 
   it("readiness.ts (lc-2) runs only `gh repo view <repo> --json name` (its setup status scripts go through reports.ts's runner)", () => {

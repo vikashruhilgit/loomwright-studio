@@ -5,7 +5,8 @@
 //                                                         schedule, readiness, what is running (lc-3)
 //   GET  /loomwright/workspaces/:id                       the same row plus each report's cached body (untrusted data)
 //                                                         and the action catalogue (lc-3, `../loomwright/catalogue.ts`)
-//   POST /loomwright/workspaces/:id/refresh               run its reports now ({reports?}): started / joined / skipped
+//   POST /loomwright/workspaces/:id/refresh               run its reports now ({reports?}): started / joined / skipped;
+//                                                         28r: first fetches its meta branch into the kernel's mirror
 //   GET  /loomwright/workspaces/:id/modes                 each action's mode (absent: manual)
 //   PUT  /loomwright/workspaces/:id/modes                 the owner sets one action's mode ({action, mode})
 //   POST /loomwright/workspaces/:id/actions/:action/start start an action in its mode ({args?, input?}), as the owner
@@ -67,7 +68,8 @@ import type { RunStateRead } from "../automate/run-state.js";
 import { answerLane, installOfSession, laneAnswerInputOf, workspaceLanes } from "../loomwright/lane-view.js";
 import { laneWatchDue } from "../loomwright/lane-watch.js";
 import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
-import { readMetaBranch } from "../loomwright/run-state-checkout.js";
+import { fetchMetaMirror, metaReadOf } from "../loomwright/meta-mirror.js";
+import type { MetaFetchAnswer } from "../loomwright/meta-mirror.js";
 import type { Store } from "../store/store.js";
 import { emptyConsolePart } from "./types.js";
 import type { ConsolePart } from "./types.js";
@@ -122,6 +124,8 @@ export interface LoomwrightCockpitDeps {
   readonly readRepos?: ReadinessDeps["readRepos"];
   readonly janitorRunner?: GuardedRunner;
   readonly guardedRunner?: GuardedRunner;
+  /** 28r: fetch a workspace's meta branch into the kernel's mirror (`../loomwright/meta-mirror.ts`); a seam for tests. */
+  readonly metaFetch?: (workspace: SavedWorkspace) => Promise<MetaFetchAnswer> | null;
   readonly readRunState?: (checkout: string) => RunStateRead;
   readonly killSwitchEngaged?: () => boolean;
   /** lq8 (D60): the auth provider every session runs on (a page start's `--parallel` needs `api-key`). */
@@ -378,7 +382,7 @@ const workspaceRoute = withEngine((engine, req) => {
   return { status: 200, body: { ...overviewRow(engine, ws, resolved), actions: catalogueOf(engine, ws, resolved), bodies, stale_bodies: stale } };
 });
 
-const refreshRoute = withEngine((engine, req) => {
+const refreshRoute = withEngine(async (engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
   const body = req.body ?? {};
@@ -389,11 +393,21 @@ const refreshRoute = withEngine((engine, req) => {
   }
   if (ws.state !== "ready") return refusal("workspace_unavailable", `${ws.path} reads ${ws.state}`);
   if ((engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)))()) return refusal("kill_switch", "the kill switch is engaged; nothing starts until the owner releases it");
+  // 28r: the meta branch first, awaited, so the page's next read lists what it brought. A failed fetch never fails
+  // the refresh: it is answered, recorded, and the page says so.
+  const fetched = await metaFetchOf(engine, ws);
+  const meta_fetch = fetched === null ? null : fetched.ok ? { ok: true, commit: fetched.commit, fetched_at: fetched.fetched_at } : { ok: false, reason: fetched.reason };
   const answer = refreshReports(engine.reports, ws, names as readonly string[] | undefined);
-  if (!answer.ok) return refusal(answer.error, answer.message);
+  if (!answer.ok) return refusal(answer.error, answer.message, { meta_fetch });
   answer.done.catch(() => undefined);
-  return { status: 200, body: { workspace_id: ws.id, started: answer.started, joined: answer.joined, skipped: answer.skipped } };
+  return { status: 200, body: { workspace_id: ws.id, started: answer.started, joined: answer.joined, skipped: answer.skipped, meta_fetch } };
 });
+
+/** 28r: the workspace's meta fetch (the deps' seam, else the kernel's mirror), or null when there is nothing to fetch. */
+function metaFetchOf(engine: Engine, ws: SavedWorkspace): Promise<MetaFetchAnswer> | null {
+  const started = engine.deps.metaFetch !== undefined ? engine.deps.metaFetch(ws) : fetchMetaMirror({ dataDir: engine.store.dataDir, workspace: ws, now: engine.deps.now });
+  return started === null ? null : started.catch((err: unknown): MetaFetchAnswer => ({ ok: false, branch: null, reason: `fetch_failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300) }));
+}
 
 /** The workspace's resolved cockpit for the modes routes, or the refusal. */
 function modesTarget(engine: Engine, req: ContributedRouteRequest): CockpitTarget | ContributedRouteResponse {
@@ -520,10 +534,12 @@ const automateRunsRoute = withEngine((_engine, req) => {
   if (query.length > MAX_RUN_QUERY) return refusal("invalid_input", `q must be at most ${MAX_RUN_QUERY} characters`);
   if (ws.state !== "ready") return refusal("workspace_unavailable", `${ws.path} reads ${ws.state}`);
   // lc-7: a checkout in Loomwright's branch mode keeps its run history on its meta branch, read through git (never
-  // fetched, never checked out); `run-state.ts`, which says whether a run is live, never reads it.
-  const read = readAutomateHistory(ws.path, offset, limit, readMetaBranch(ws.path), query);
+  // checked out); `run-state.ts`, which says whether a run is live, never reads it. 28r: from the kernel's mirror when
+  // a Refresh has fetched it, else the checkout's refs; `meta_freshness` says which, and when.
+  const meta = metaReadOf(req.store.dataDir, ws);
+  const read = readAutomateHistory(ws.path, offset, limit, meta.read, query);
   if (!read.ok) return refusal("run_state_unreadable", `Loomwright's run files in ${ws.path} can't be read (${read.reason})`);
-  return { status: 200, body: { workspace_id: ws.id, ...read.page, meta: read.meta, plans: read.plans } };
+  return { status: 200, body: { workspace_id: ws.id, ...read.page, meta: read.meta, meta_freshness: meta.freshness, plans: read.plans } };
 });
 
 /** lc-9, read only: one run's details, read when the owner opens it in the Automate runs tab. */
@@ -531,7 +547,7 @@ const runDetailRoute = withEngine((_engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
   if (ws.state !== "ready") return refusal("workspace_unavailable", `${ws.path} reads ${ws.state}`);
-  const read = readRunDetail(ws.path, req.params.run_id ?? "", readMetaBranch(ws.path));
+  const read = readRunDetail(ws.path, req.params.run_id ?? "", metaReadOf(req.store.dataDir, ws).read);
   if (!read.ok) return refusal(read.error === "not_found" ? "not_found" : read.error === "invalid_input" ? "invalid_input" : "run_state_unreadable", read.message);
   return { status: 200, body: { workspace_id: ws.id, ...read.detail } };
 });
@@ -709,7 +725,12 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
     laneWatchDue(engine.store, { getSession: (id) => engine.deps.sessions.getSession(id), stopSession: lanes.stopSession }, engine.deps.now());
   }
   await settleCockpitApprovals(engine.actions);
-  runDueReportRefreshes({ ...engine.reports, listWorkspaces: listSavedWorkspaces });
+  const due = runDueReportRefreshes({ ...engine.reports, listWorkspaces: listSavedWorkspaces });
+  // 28r: a scheduled refresh fetches the meta branch too (not awaited: the loop tick never waits on the network).
+  for (const { workspace_id } of due.refreshed) {
+    const ws = getSavedWorkspace(engine.store, workspace_id);
+    if (ws !== undefined) metaFetchOf(engine, ws)?.catch(() => undefined);
+  }
   if ((engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)))()) return;
   await startSignalActions(engine, listSavedWorkspaces(engine.store));
 }
