@@ -21,11 +21,27 @@ import { confinementVerdict } from "../sessions/run-confinement.js";
 import type { ConfinementRefusal, ResolvedOperand } from "../sessions/run-confinement.js";
 
 /**
- * `git -C <cwd> <args>`: the module's one process call, every use a fixed argument shape. `input` is written to its
- * stdin (lc-7: `cat-file --batch` names, one per line); `raw` answers the bytes, for output whose sizes count bytes.
+ * Where a git call runs: a checkout directory (`git -C <dir>`), or (28r) a bare repository the kernel owns, named
+ * explicitly (`git --git-dir <dir>`, which `safe.bareRepository=explicit` admits): the meta mirror
+ * (`./meta-mirror.ts`).
  */
-function gitCall(cwd: string, args: readonly string[], input: string | undefined, raw: boolean): string | Buffer {
-  return execFileSync("git", ["-C", cwd, ...args], {
+export type GitPlace = string | { readonly gitDir: string };
+
+function placeArgs(place: GitPlace): readonly string[] {
+  return typeof place === "string" ? ["-C", place] : ["--git-dir", place.gitDir];
+}
+
+function placePath(place: GitPlace): string {
+  return typeof place === "string" ? place : place.gitDir;
+}
+
+/**
+ * `git -C <cwd> <args>` (or `git --git-dir <dir> <args>`): the module's one process call, every use a fixed argument
+ * shape. `input` is written to its stdin (lc-7: `cat-file --batch` names, one per line); `raw` answers the bytes, for
+ * output whose sizes count bytes.
+ */
+function gitCall(cwd: GitPlace, args: readonly string[], input: string | undefined, raw: boolean): string | Buffer {
+  return execFileSync("git", [...placeArgs(cwd), ...args], {
     encoding: raw ? "buffer" : "utf8",
     timeout: 10_000,
     maxBuffer: 64 * 1024 * 1024,
@@ -35,7 +51,7 @@ function gitCall(cwd: string, args: readonly string[], input: string | undefined
 }
 
 /** `git -C <cwd> <args>`, its output as text. */
-function runGit(cwd: string, args: readonly string[]): string {
+function runGit(cwd: GitPlace, args: readonly string[]): string {
   return gitCall(cwd, args, undefined, false) as string;
 }
 
@@ -46,7 +62,7 @@ function runGit(cwd: string, args: readonly string[]): string {
  * `explicit`, git refuses to treat a directory it discovered as a bare repository, so a lookup run in a
  * session-chosen directory fails (closed) there.
  */
-function lookupGit(cwd: string, args: readonly string[]): string {
+function lookupGit(cwd: GitPlace, args: readonly string[]): string {
   return runGit(cwd, ["-c", "safe.bareRepository=explicit", ...args]);
 }
 
@@ -485,12 +501,12 @@ interface TreeEntry {
  * `lookupGit` with `--no-replace-objects`: a replace ref (`refs/replace/<sha>`) makes git show another commit's tree
  * and blobs for `<sha>` (reproduced git 2.55.0, 2026-11-23), so the declared-check reads never honour one.
  */
-function committedGit(cwd: string, args: readonly string[]): string {
+function committedGit(cwd: GitPlace, args: readonly string[]): string {
   return lookupGit(cwd, ["--no-replace-objects", ...args]);
 }
 
 /** `git ls-tree -z -l --full-tree --end-of-options <sha> -- <path>` in `cwd`, parsed; `undefined` on any git error. */
-function lsTree(cwd: string, sha: string, path: string, recursive = false): readonly TreeEntry[] | undefined {
+function lsTree(cwd: GitPlace, sha: string, path: string, recursive = false): readonly TreeEntry[] | undefined {
   let out: string;
   try {
     out = committedGit(cwd, ["ls-tree", "-z", "-l", ...(recursive ? ["-r"] : []), "--full-tree", "--end-of-options", sha, "--", path]);
@@ -526,8 +542,8 @@ function isRegularBlob(entry: TreeEntry): boolean {
  * (open point "What can still move the base", `docs/architecture/automate.md`; pinning the base or a kernel-only ref
  * namespace is the owner's decision).
  */
-export function committedReads(cwd: string): CommittedReads {
-  const absolute = cwd.startsWith("/");
+export function committedReads(cwd: GitPlace): CommittedReads {
+  const absolute = placePath(cwd).startsWith("/");
   return {
     commitOf(ref) {
       if (!absolute || !ref.startsWith("refs/")) return undefined;
@@ -638,7 +654,7 @@ export interface MetaBranch {
 export type MetaBranchRead = { readonly ok: true; readonly meta: MetaBranch } | { readonly ok: false; readonly branch: string; readonly reason: string };
 
 /** `cat-file --batch` over `objects` (no name may hold a newline), parsed from its bytes. */
-function batchRead(cwd: string, objects: readonly string[], maxBytes: number): Map<string, string> {
+function batchRead(cwd: GitPlace, objects: readonly string[], maxBytes: number): Map<string, string> {
   const out = new Map<string, string>();
   const names = objects.filter((o) => o !== "" && !/[\n\r]/.test(o));
   if (names.length === 0) return out;
@@ -667,8 +683,22 @@ export function readMetaBranch(cwd: string): MetaBranchRead | undefined {
   if (!cwd.startsWith("/")) return undefined;
   const branch = metaBranchOf(cwd);
   if (branch === undefined) return undefined;
+  return readMetaBranchAt(cwd, branch, [`refs/remotes/origin/${branch}`, `refs/heads/${branch}`]);
+}
+
+/**
+ * 28r: the meta branch `branch` as the kernel's own bare mirror at absolute `gitDir` holds it (`refs/heads/<branch>`,
+ * written only by `./meta-mirror.ts`'s fetch). Never fetches.
+ */
+export function readMirroredMetaBranch(gitDir: string, branch: string): MetaBranchRead {
+  if (!gitDir.startsWith("/") || !isMetaBranchName(branch)) return { ok: false, branch, reason: "no_ref" };
+  return readMetaBranchAt({ gitDir }, branch, [`refs/heads/${branch}`]);
+}
+
+/** `branch` read at the first of `refs` that names a commit in `cwd`. */
+function readMetaBranchAt(cwd: GitPlace, branch: string, refs: readonly string[]): MetaBranchRead {
   const reads = committedReads(cwd);
-  const ref = [`refs/remotes/origin/${branch}`, `refs/heads/${branch}`].find((r) => reads.commitOf(r) !== undefined);
+  const ref = refs.find((r) => reads.commitOf(r) !== undefined);
   const commit = ref === undefined ? undefined : reads.commitOf(ref);
   if (ref === undefined || commit === undefined) return { ok: false, branch, reason: "no_ref" };
   const automate = lsTree(cwd, commit, ".supervisor/automate/");

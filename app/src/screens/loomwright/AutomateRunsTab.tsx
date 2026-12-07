@@ -8,14 +8,17 @@
 // each such row says so (a `running` one is never live here). A Backlogs section comes first: every plan doc joined to
 // the backlog report's item states (the board stays the authority), open plans only until the owner shows all.
 //
+// 28r: the meta branch is read from the kernel's own mirror once a Refresh has fetched it, else from the checkout's
+// refs; the note says which, and when it was fetched, and the tab reads again after a Refresh.
+//
 // Words: a run is a run, an item is an item. "Job" means only the Launch Pad brief an item's stamp names.
-import { useEffect, useState } from "react";
-import type { LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightMetaState, LoomwrightRunItem } from "../../api/contract";
+import { useEffect, useRef, useState } from "react";
+import type { LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightMetaFreshness, LoomwrightMetaState, LoomwrightRunItem } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
 import { readAutomateRuns, readRunDetail, replyProblem, usePolledRead } from "./cockpit-api";
-import { boardStates, matchesSearch, planView, searchTerms, stateWords, timeText } from "./model";
+import { agoText, boardStates, matchesSearch, planView, searchTerms, stateWords, timeText } from "./model";
 import type { PlanView } from "./model";
 import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
@@ -281,11 +284,26 @@ function BacklogsSection({ workspace, plans: allPlans, board, query }: { readonl
   );
 }
 
-/** The page's note on the meta branch: which commit it was read at, or why it can't be read. */
-function metaWords(meta: LoomwrightMetaState): string | null {
+/** "18:04, 6 Dec (12 min ago)": an ISO time and how long ago it was, from `nowMs`. */
+function whenWords(iso: string, nowMs: number): string {
+  const at = Date.parse(iso);
+  return Number.isNaN(at) ? timeText(iso) : `${timeText(iso)} (${agoText(Math.max(0, Math.round((nowMs - at) / 1000)))})`;
+}
+
+/**
+ * The page's note on the meta branch: which commit it was read at and (28r) where from and how fresh, or why it can't
+ * be read. With no `freshness` (an older kernel) it reads as before.
+ */
+export function metaWords(meta: LoomwrightMetaState, freshness: LoomwrightMetaFreshness | null | undefined, nowMs: number = Date.now()): string | null {
   if (meta === null) return null;
-  if ("error" in meta) return `Run history on ${safe(meta.branch)} can't be read (${safe(meta.error)}); only this checkout's own runs show.`;
-  return `Includes runs read from ${safe(meta.branch)} at ${safe(meta.commit.slice(0, 8))} (as last fetched).`;
+  const failure = freshness?.last_failure == null ? "" : ` The last fetch failed at ${whenWords(freshness.last_failure.at, nowMs)}: ${safe(freshness.last_failure.reason)}.`;
+  if ("error" in meta) return `Run history on ${safe(meta.branch)} can't be read (${safe(meta.error)}); only this checkout's own runs show.${failure}`;
+  const read = `Includes runs read from ${safe(meta.branch)} at ${safe(meta.commit.slice(0, 8))}`;
+  if (freshness == null) return `${read} (as last fetched).`;
+  if (freshness.source === "mirror") {
+    return `${read}, fetched ${freshness.fetched_at === null ? "at an unknown time" : whenWords(freshness.fetched_at, nowMs)}. Refresh fetches it again.${failure}`;
+  }
+  return `${read}, as this checkout last fetched it. Refresh to fetch the latest.${failure}`;
 }
 
 export function AutomateRunsTab({ api, workspace, data, args, pollMs, query = "" }: TabProps) {
@@ -306,13 +324,20 @@ export function AutomateRunsTab({ api, workspace, data, args, pollMs, query = ""
   useEffect(() => {
     if (args.run !== undefined) setOpened((prev) => (prev.has(args.run as string) ? prev : new Set([...prev, args.run as string])));
   }, [args.run]);
-  const { read } = usePolledRead(
+  const { read, reload } = usePolledRead(
     `${workspace}:${offset}:${searched}`,
     () => readAutomateRuns(api, workspace, offset, AUTOMATE_RUNS_PAGE, searched),
     // Only this checkout's own running run changes under us; a meta copy reading `running` never does.
     (body) => body.runs.some((r) => r.kind === "run" && r.status === "running" && r.origin === "checkout"),
     pollMs,
   );
+  // 28r: a Refresh reads the workspace again once its meta fetch landed; read the runs again then too.
+  const seenData = useRef(data);
+  useEffect(() => {
+    if (seenData.current === data) return;
+    seenData.current = data;
+    reload();
+  }, [data, reload]);
   const page = read.lastOk;
   const latest = read.latest;
   if (page === undefined) {
@@ -335,7 +360,7 @@ export function AutomateRunsTab({ api, workspace, data, args, pollMs, query = ""
             : `No run matches "${safe(searched)}".`
           : `${page.total} ${page.total === 1 ? "run" : "runs"}${searched === "" ? "" : " match"} · showing ${page.offset + 1} to ${last}, newest first`}
       </p>
-      {metaWords(page.meta) === null ? null : <Note testId="loomwright-automate-meta">{metaWords(page.meta) as string}</Note>}
+      {metaWords(page.meta, page.meta_freshness) === null ? null : <Note testId="loomwright-automate-meta">{metaWords(page.meta, page.meta_freshness) as string}</Note>}
       <BacklogsSection workspace={workspace} plans={page.plans} board={data.bodies.backlog} query={query} />
       <h3 className="loomwright-label">Runs</h3>
       {latest !== undefined && latest.kind !== "ok" ? <Note testId="loomwright-automate-runs-stale">{`The last read failed (${replyProblem("GET /loomwright/workspaces/:id/automate-runs", latest)}); this is the earlier good one.`}</Note> : null}

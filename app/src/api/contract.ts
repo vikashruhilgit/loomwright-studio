@@ -2812,7 +2812,12 @@ export interface LoomwrightRefreshResponse {
   readonly started: readonly string[];
   readonly joined: readonly string[];
   readonly skipped: readonly { readonly report: string; readonly reason: "host_mode_unsafe" | "unsafe_name" }[];
+  /** 28r: the meta branch fetch the refresh ran first; null when there was nothing to fetch (no meta branch, or no repo). */
+  readonly meta_fetch?: LoomwrightMetaFetch | null;
 }
+
+/** 28r: one fetch of a workspace's meta branch into the kernel's mirror. */
+export type LoomwrightMetaFetch = { readonly ok: true; readonly commit: string; readonly fetched_at: string } | { readonly ok: false; readonly reason: string };
 
 /** One action's mode for a workspace; `stored` false (and `set_at` null) when it reads `manual` because no mode is stored. */
 export interface LoomwrightActionModeRow {
@@ -2965,6 +2970,15 @@ export interface LoomwrightBacklogPlan {
 /** lc-7: the meta branch the page read: none, the one read (and its commit), or why it can't be read. */
 export type LoomwrightMetaState = null | { readonly branch: string; readonly commit: string } | { readonly branch: string; readonly error: string };
 
+/** 28r: where the meta branch was read (the kernel's mirror, or the checkout's refs) and how fresh it is. */
+export interface LoomwrightMetaFreshness {
+  readonly source: "mirror" | "checkout";
+  /** When the mirror's copy was fetched (`mirror` only), else null. */
+  readonly fetched_at: string | null;
+  /** The last fetch attempt, when it failed, else null. */
+  readonly last_failure: { readonly at: string; readonly reason: string } | null;
+}
+
 /** One page of a workspace's `/automate` runs, newest first. */
 export interface LoomwrightAutomateRunsResponse {
   readonly workspace_id: number;
@@ -2975,6 +2989,8 @@ export interface LoomwrightAutomateRunsResponse {
   readonly runs: readonly LoomwrightAutomateRun[];
   /** lc-7: the checkout's meta branch, when it names one. */
   readonly meta: LoomwrightMetaState;
+  /** 28r: where and when the meta branch was read; null (or absent, from an older kernel) when there is none. */
+  readonly meta_freshness?: LoomwrightMetaFreshness | null;
   /** lc-7: every plan doc, newest first (the same on every page). */
   readonly plans: readonly LoomwrightBacklogPlan[];
 }
