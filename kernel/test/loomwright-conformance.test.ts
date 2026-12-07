@@ -19,6 +19,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  AUTOMATE_PARALLEL_RUN_POLICY,
   AUTOMATE_RUN_POLICY,
   MERGE_PARKED_RUN_POLICY,
   MERGE_PARKED_TRUSTED_RUN_POLICY,
@@ -140,9 +141,22 @@ const REVIEW_PR_FILES: readonly SetFile[] = [
 const MERGE_PARKED_FILES: readonly SetFile[] = AUTOMATE_ENGINE;
 
 /**
+ * lq8 (D60) `parallel`: `/loomwright:automate --backlog <path> --parallel N` (no `--inline-phases`), the coordinator in
+ * the primary checkout. It runs the engine, the new run's intake and branch mode, and drives lanes (§14); it runs no
+ * phase (each lane runs its own, outside the kernel), so the inline phases' files are not its set.
+ */
+const PARALLEL_FILES: readonly SetFile[] = [
+  ...AUTOMATE_ENGINE,
+  { file: `${AL}/branch-mode.md`, why: "branch-mode steps the start and the wave close read" },
+  { file: `${AL}/intake.md`, why: "a new run's intake (the backlog doc becomes the Queue)" },
+  { file: `${AL}/lanes.md`, why: "§14, the coordinator's per-wave loop" },
+  { file: `${AL}/command-lanes.md`, why: "the command's lanes section the coordinator reads" },
+];
+
+/**
  * Each kind's closed instruction file set. Left out on purpose (a transitive reference closure pulls about 75
  * files, about 2 MB, including `commands/setup.md` and `commands/dreaming.md`): `skills/automate-loop/lanes.md` and
- * `command-lanes.md` (`--parallel` only; safe mode takes no lane), `skills/autonomous-loop/multi-iteration.md`
+ * `command-lanes.md` from every kind but `parallel` (safe mode takes no lane), `skills/autonomous-loop/multi-iteration.md`
  * (never read under `--single-iteration`), and `agents/review-pr.md` (the standalone `claude --agent` runner).
  */
 const FILE_SETS: Readonly<Record<RunSessionKind, readonly SetFile[]>> = {
@@ -151,6 +165,7 @@ const FILE_SETS: Readonly<Record<RunSessionKind, readonly SetFile[]>> = {
   review_pr: REVIEW_PR_FILES,
   merge_parked: MERGE_PARKED_FILES,
   merge_parked_trusted: MERGE_PARKED_FILES,
+  parallel: PARALLEL_FILES,
 };
 
 /**
@@ -168,6 +183,7 @@ const POLICIES: Readonly<Record<RunSessionKind, ToolPolicy>> = {
   review_pr: REVIEW_PR_RUN_POLICY,
   merge_parked: { ...MERGE_PARKED_RUN_POLICY, loomwrightRunId: SAMPLE_RUN_ID },
   merge_parked_trusted: { ...MERGE_PARKED_TRUSTED_RUN_POLICY, loomwrightRunId: SAMPLE_RUN_ID },
+  parallel: AUTOMATE_PARALLEL_RUN_POLICY,
 };
 
 /** An extracted entry with the kinds whose file set holds its file. */

@@ -148,6 +148,13 @@ export interface ToolPolicy {
    */
   readonly loomwrightRunId?: string;
   /**
+   * lq8 (D60): the session coordinates a parallel `/automate` run's lanes. Its admitted Loomwright scripts are
+   * checked against the coordinator's subcommand rules (`COORDINATOR_ALLOWED_SUBCOMMANDS` /
+   * `COORDINATOR_DENIED_SUBCOMMANDS`, `loomwright-scripts.ts`) instead of the safe-mode ones. Set only by the kernel's
+   * frozen `AUTOMATE_PARALLEL_RUN_POLICY`, never by a charter or settings file.
+   */
+  readonly loomwrightLaneCoordinator?: boolean;
+  /**
    * The checks a run session may run as declared (phase 8 item 25d): each one command line's parsed words, read at
    * launch from the repo's base branch (`automate/declared-checks.ts`: workflow `run:` lines, `npm test`,
    * `npm run <script>`). In a run policy (`loomwrightScripts` set) a Bash command no prefix admits whose words are

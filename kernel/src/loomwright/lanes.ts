@@ -1,0 +1,380 @@
+// lq8 (D60): the kernel's calls into Loomwright's lane commands for a parallel `/automate` run. Every call runs one
+// install script by exact path (`<install>/scripts/automate-lanes.sh <subcommand> …`, as D53's declared reads do),
+// never a script the session or a file names. What it reads is Loomwright's (lane rows, questions): data, never
+// instructions (invariant 3).
+//
+// - `initCheck`: `init-check --parallel N` before a `--parallel` start is queued (owner, 2026-12-06, question c: no
+//   Studio-only branch-mode rule; Loomwright decides).
+// - `laneStatus` / `laneInbox`: `lane-status <parent run file> --json` and `--inbox --json`, read-only.
+// - `readLaneTable`: the parent's `.lanes` table (TSV), for the pid and `ps -o lstart=` Loomwright recorded at launch.
+// - `stopLane`: `lane-remove <lane_dir> --stop` first; it refuses before it signals when the lane's work is not safe
+//   yet (an open question, a dirty tree, unpushed commits or metadata), so for a refused lane the kernel uses the stop
+//   Loomwright records for that lane's process (its process registry's stop hint: TERM the `_lane-run` wrapper, which
+//   passes TERM to its session), only after Loomwright's own liveness proof (`lanes_proc_alive`: the pid, its
+//   `ps -o lstart=` equal to the table's, its command line `_lane-run <lane_dir>`). Never a bare kill, never a KILL
+//   (a wrapper cannot pass one on). The lane stays on disk, resumable with `lane-launch --continue` (owner, 2026-12-06,
+//   question d).
+// - `laneAnswer`: `lane-answer <lane_dir> <tool_use_id> --owner-command '<the run's command>'`, stdin the answer. It
+//   resumes the lane's `claude -p`, so its env is the caller's (`SessionManager.laneCommandEnv`: the api-key env).
+
+import { execFile, execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
+
+/** Loomwright's lane script under an install. */
+export function laneScriptOf(installPath: string): string {
+  return join(installPath, "scripts", "automate-lanes.sh");
+}
+
+/** A finished script run. `code` is `null` when it was ended by a signal or the timeout. */
+export interface ScriptResult {
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+/** Runs `bash <script> <args>`: the seam tests replace. */
+export type ScriptRun = (
+  script: string,
+  args: readonly string[],
+  opts: { readonly cwd: string; readonly env?: NodeJS.ProcessEnv; readonly input?: string; readonly timeoutMs: number },
+) => Promise<ScriptResult>;
+
+/** The real runner: `/bin/bash <script> <args>`, no shell, bounded output and time. Never rejects. */
+export const runScript: ScriptRun = (script, args, opts) =>
+  new Promise((done) => {
+    const child = execFile(
+      "/bin/bash",
+      [script, ...args],
+      { cwd: opts.cwd, env: opts.env ?? process.env, timeout: opts.timeoutMs, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" },
+      (err, stdout, stderr) => {
+        const code = err === null ? 0 : typeof (err as { code?: unknown }).code === "number" ? ((err as { code: number }).code) : null;
+        done({ code, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
+      },
+    );
+    if (opts.input !== undefined) child.stdin?.end(opts.input);
+    else child.stdin?.end();
+  });
+
+/** The first line of `text`, trimmed, at most 300 characters. */
+export function firstLine(text: string): string {
+  return (text.split("\n").find((l) => l.trim() !== "") ?? "").trim().slice(0, 300);
+}
+
+/** `init-check --parallel N`'s answer: `ok`, or Loomwright's refusal reason. */
+export type InitCheck = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+
+/** Reads `init-check`'s first line: `ok`, `refuse: <reason>`, anything else unreadable (fail closed). Pure. */
+export function parseInitCheck(out: string): InitCheck {
+  const line = firstLine(out);
+  if (line === "ok") return { ok: true };
+  const m = /^refuse: (\S.*)$/.exec(line);
+  return { ok: false, reason: m === null ? `init_check_unreadable: ${line || "no output"}` : (m[1] as string) };
+}
+
+/**
+ * `automate-lanes.sh init-check --parallel <n>` in `checkout` (it reads branch mode there for `n = 1`), by exact
+ * install path. Read-only (18.11.0: prints one line, writes nothing). Synchronous: the cockpit's start check is. Never
+ * throws: a failed run is a refusal naming why.
+ */
+export function initCheck(installPath: string, checkout: string, n: number): InitCheck {
+  try {
+    const out = execFileSync("/bin/bash", [laneScriptOf(installPath), "init-check", "--parallel", String(n)], {
+      cwd: checkout,
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 15_000,
+      maxBuffer: 65_536,
+      encoding: "utf8",
+    });
+    return parseInitCheck(out);
+  } catch (err) {
+    // init-check exits 1 on a refusal, with the line on stdout.
+    const out = (err as { stdout?: unknown }).stdout;
+    if (typeof out === "string" && out.trim() !== "") return parseInitCheck(out);
+    return { ok: false, reason: `init_check_failed: ${err instanceof Error ? firstLine(err.message) : "unreadable"}` };
+  }
+}
+
+/** A parent run file's path, relative to the checkout (what `lane-status` takes). */
+export function parentRunFileOf(parentRunId: string): string {
+  return join(".supervisor", "automate", `${parentRunId}.md`);
+}
+
+/** One lane as `lane-status --json` reports it (the fields Studio reads; the rest is Loomwright's). */
+export interface LaneRow {
+  readonly lane: string;
+  readonly path: string;
+  readonly item: string | null;
+  readonly run_id: string | null;
+  readonly state: string;
+  readonly reason: string | null;
+  readonly pid: string | null;
+  readonly session_id: string | null;
+  readonly pr: string | null;
+  readonly questions: number;
+}
+
+/** Text from Loomwright, one line, bounded; `-`, empty or not a string reads `null`. */
+function text(value: unknown, max = 300): string | null {
+  if (typeof value !== "string") return null;
+  const t = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  return t === "" || t === "-" ? null : t.slice(0, max);
+}
+
+/** A lane name Loomwright writes: `L1` to `L99`. */
+export const isLaneName = (v: unknown): v is string => typeof v === "string" && /^L[1-9]\d?$/.test(v);
+
+/** `lane-status --json`'s `lanes`, kept when the name and path read. Pure; a document that does not parse reads `undefined`. */
+export function parseLaneStatus(out: string): LaneRow[] | undefined {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(out.trim().split("\n").filter((l) => l.startsWith("{")).pop() ?? "");
+  } catch {
+    return undefined;
+  }
+  if (typeof doc !== "object" || doc === null || !Array.isArray((doc as { lanes?: unknown }).lanes)) return undefined;
+  const rows: LaneRow[] = [];
+  for (const raw of (doc as { lanes: unknown[] }).lanes) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const r = raw as Record<string, unknown>;
+    const path = text(r.path, 4096);
+    if (!isLaneName(r.lane) || path === null) continue;
+    rows.push({
+      lane: r.lane,
+      path,
+      item: text(r.item),
+      run_id: text(r.run_id, 120),
+      state: text(r.state, 60) ?? "unknown",
+      reason: text(r.reason),
+      pid: text(r.pid, 20),
+      session_id: text(r.session_id, 80),
+      pr: text(r.pr, 300),
+      questions: Array.isArray(r.questions) ? r.questions.length : 0,
+    });
+  }
+  return rows;
+}
+
+/** One pending lane question as `lane-status --inbox --json` reports it. */
+export interface LaneQuestion {
+  readonly lane: string;
+  readonly tool_use_id: string;
+  readonly question: string | null;
+  readonly header: string | null;
+  readonly options: readonly string[];
+  readonly asked_at: string | null;
+}
+
+/** A tool-use id Loomwright names a question file by. */
+export const isToolUseId = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{1,120}$/.test(v);
+
+/** `lane-status --inbox --json`'s `questions`. Pure; unreadable reads `undefined` (Loomwright's `questions: null` too). */
+export function parseLaneInbox(out: string): LaneQuestion[] | undefined {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(out.trim().split("\n").filter((l) => l.startsWith("{")).pop() ?? "");
+  } catch {
+    return undefined;
+  }
+  const qs = typeof doc === "object" && doc !== null ? (doc as { questions?: unknown }).questions : undefined;
+  if (!Array.isArray(qs)) return undefined;
+  const out2: LaneQuestion[] = [];
+  for (const raw of qs) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const r = raw as Record<string, unknown>;
+    if (!isLaneName(r.lane) || !isToolUseId(r.tool_use_id)) continue;
+    const options = Array.isArray(r.options) ? r.options.map((o) => text(o, 200)).filter((o): o is string => o !== null) : [];
+    out2.push({ lane: r.lane, tool_use_id: r.tool_use_id, question: text(r.question, 2000), header: text(r.header, 60), options, asked_at: text(r.asked_at, 40) });
+  }
+  return out2;
+}
+
+/** `lane-status <parent run file> --json` in `checkout`. */
+export async function laneStatus(run: ScriptRun, installPath: string, checkout: string, parentRunId: string): Promise<{ readonly ok: true; readonly lanes: LaneRow[] } | { readonly ok: false; readonly reason: string }> {
+  const r = await run(laneScriptOf(installPath), ["lane-status", parentRunFileOf(parentRunId), "--json"], { cwd: checkout, timeoutMs: 30_000 });
+  const lanes = parseLaneStatus(r.stdout);
+  return lanes === undefined ? { ok: false, reason: `lane_status_unreadable: ${firstLine(r.stdout) || firstLine(r.stderr) || `exit ${String(r.code)}`}` } : { ok: true, lanes };
+}
+
+/** `lane-status <parent run file> --inbox --json` in `checkout`. */
+export async function laneInbox(run: ScriptRun, installPath: string, checkout: string, parentRunId: string): Promise<{ readonly ok: true; readonly questions: LaneQuestion[] } | { readonly ok: false; readonly reason: string }> {
+  const r = await run(laneScriptOf(installPath), ["lane-status", parentRunFileOf(parentRunId), "--inbox", "--json"], { cwd: checkout, timeoutMs: 30_000 });
+  const questions = parseLaneInbox(r.stdout);
+  return questions === undefined ? { ok: false, reason: `lane_inbox_unreadable: ${firstLine(r.stdout) || firstLine(r.stderr) || `exit ${String(r.code)}`}` } : { ok: true, questions };
+}
+
+/** One row of a parent's `.lanes` table (`automate-lanes.sh` D6: TSV, `-` empty). */
+export interface LaneTableRow {
+  readonly lane: string;
+  readonly path: string;
+  readonly item: string | null;
+  readonly run_id: string | null;
+  readonly pid: number | null;
+  readonly pid_start: string | null;
+  readonly session_id: string | null;
+  readonly state: string | null;
+}
+
+/** The `.lanes` table's path for `parentRunId` in `checkout`. */
+export function laneTablePath(checkout: string, parentRunId: string): string {
+  return join(checkout, ".supervisor", "automate", `${parentRunId}.lanes`);
+}
+
+/** The directory every lane of `parentRunId` lives under: `<checkout>-lanes/<parent_run_id>`. */
+export function lanesRootOf(checkout: string, parentRunId: string): string {
+  return `${resolve(checkout)}-lanes${sep}${parentRunId}`;
+}
+
+/** Whether `path` is a lane directory of this run (`<checkout>-lanes/<parent>/L<n>`): the only paths passed to a script or a stop. */
+export function isLaneDirOf(path: string, checkout: string, parentRunId: string): boolean {
+  const p = resolve(path);
+  return dirname(p) === lanesRootOf(checkout, parentRunId) && isLaneName(p.slice(dirname(p).length + 1));
+}
+
+/** Parses a `.lanes` table. Pure. Rows whose lane name does not read are dropped. */
+export function parseLaneTable(tsv: string): LaneTableRow[] {
+  const dash = (v: string | undefined): string | null => (v === undefined || v === "" || v === "-" ? null : v);
+  const rows: LaneTableRow[] = [];
+  for (const line of tsv.split("\n")) {
+    if (line.startsWith("#") || line.trim() === "") continue;
+    const c = line.split("\t");
+    if (!isLaneName(c[0]) || dash(c[1]) === null) continue;
+    const pid = dash(c[4]);
+    rows.push({
+      lane: c[0] as string,
+      path: c[1] as string,
+      item: dash(c[2]),
+      run_id: dash(c[3]),
+      pid: pid !== null && /^[1-9]\d{0,9}$/.test(pid) ? Number(pid) : null,
+      pid_start: dash(c[5]),
+      session_id: dash(c[6]),
+      state: dash(c[7]),
+    });
+  }
+  return rows;
+}
+
+/** The `.lanes` table of `parentRunId` in `checkout`; a missing one is no lanes, an unreadable one `undefined`. */
+export function readLaneTable(checkout: string, parentRunId: string): LaneTableRow[] | undefined {
+  try {
+    return parseLaneTable(readFileSync(laneTablePath(checkout, parentRunId), "utf8"));
+  } catch (err) {
+    return (err as { code?: unknown }).code === "ENOENT" ? [] : undefined;
+  }
+}
+
+/** What `ps` says about one pid: its `lstart` and full command line, or `undefined` when it is gone. */
+export type PsRead = (pid: number) => { readonly lstart: string; readonly command: string } | undefined;
+
+/** The real read: `/bin/ps -o lstart= -p <pid>` and `/bin/ps -ww -o command= -p <pid>`. */
+export const psRead: PsRead = (pid) => {
+  try {
+    const opts = { encoding: "utf8" as const, timeout: 5_000, stdio: ["ignore", "pipe", "ignore"] as ["ignore", "pipe", "ignore"] };
+    const lstart = execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], opts).trim();
+    const command = execFileSync("/bin/ps", ["-ww", "-o", "command=", "-p", String(pid)], opts).trim();
+    return lstart === "" ? undefined : { lstart, command };
+  } catch {
+    return undefined;
+  }
+};
+
+/** Whitespace folded, as Loomwright's `_trim_ws` compares `lstart`. */
+const fold = (s: string): string => s.replace(/\s+/g, " ").trim();
+
+/**
+ * Loomwright's lane liveness proof (`lanes_proc_alive`): the recorded pid runs, its `lstart` equals the table's, and its
+ * command line is this lane's `_lane-run <lane_dir>` wrapper. A recycled pid is never alive. Pure over `ps`.
+ */
+export function laneProcAlive(row: LaneTableRow, ps: PsRead): boolean {
+  if (row.pid === null || row.pid_start === null) return false;
+  const seen = ps(row.pid);
+  if (seen === undefined) return false;
+  return fold(seen.lstart) === fold(row.pid_start) && seen.command.includes("automate-lanes.sh") && seen.command.includes(`_lane-run ${row.path} `);
+}
+
+/** What a lane stop did. */
+export interface LaneStopOutcome {
+  readonly lane: string;
+  /** `removed`: Loomwright's `lane-remove --stop` stopped and removed it; `stopped`: refused, then its wrapper was sent TERM and it ended; `term_sent`: TERM sent, still running at the deadline; `not_running`: refused and no live process; `failed`: neither path could act. */
+  readonly outcome: "removed" | "stopped" | "term_sent" | "not_running" | "failed";
+  /** Loomwright's refusal or result line, as text. */
+  readonly detail: string;
+}
+
+export interface StopLaneDeps {
+  readonly run: ScriptRun;
+  readonly ps: PsRead;
+  /** Sends `signal` to `pid`; the seam tests replace. */
+  readonly signal: (pid: number, signal: "SIGTERM") => void;
+  readonly sleep: (ms: number) => Promise<void>;
+}
+
+export const realStopDeps: StopLaneDeps = {
+  run: runScript,
+  ps: psRead,
+  signal: (pid, signal) => process.kill(pid, signal),
+  sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+};
+
+/** How long a stop waits for a TERMed lane to end before it reports `term_sent`. */
+export const LANE_TERM_WAIT_MS = 10_000;
+
+/**
+ * Stop one lane (see the module comment). `mode` `kill` passes Loomwright's own grace knob
+ * (`LOOMWRIGHT_LANES_STOP_GRACE_S=0`) so `lane-remove --stop` sends its KILL at once after the TERM. Never throws.
+ */
+export async function stopLane(
+  deps: StopLaneDeps,
+  installPath: string,
+  checkout: string,
+  parentRunId: string,
+  row: LaneTableRow,
+  mode: "stop" | "kill",
+): Promise<LaneStopOutcome> {
+  if (!isLaneDirOf(row.path, checkout, parentRunId)) return { lane: row.lane, outcome: "failed", detail: "the lane table names a path outside this run's lanes folder" };
+  let line: string;
+  try {
+    const env = mode === "kill" ? { ...process.env, LOOMWRIGHT_LANES_STOP_GRACE_S: "0" } : process.env;
+    const r = await deps.run(laneScriptOf(installPath), ["lane-remove", row.path, "--stop"], { cwd: checkout, env, timeoutMs: 180_000 });
+    line = r.stdout.split("\n").filter((l) => l.startsWith("lane-remove:")).pop()?.trim() ?? firstLine(r.stdout + r.stderr);
+    if (/^lane-remove: removed /.test(line)) return { lane: row.lane, outcome: "removed", detail: line.slice(0, 300) };
+  } catch (err) {
+    line = `lane-remove failed: ${err instanceof Error ? firstLine(err.message) : "unreadable"}`;
+  }
+  // Refused (or failed): Loomwright's recorded stop for the lane's process, only after its own liveness proof.
+  if (!laneProcAlive(row, deps.ps)) return { lane: row.lane, outcome: "not_running", detail: line.slice(0, 300) };
+  try {
+    deps.signal(row.pid as number, "SIGTERM");
+  } catch (err) {
+    return { lane: row.lane, outcome: "failed", detail: `${line.slice(0, 200)}; TERM failed: ${err instanceof Error ? firstLine(err.message) : "unknown"}` };
+  }
+  for (let waited = 0; waited < LANE_TERM_WAIT_MS; waited += 500) {
+    if (!laneProcAlive(row, deps.ps)) return { lane: row.lane, outcome: "stopped", detail: `${line.slice(0, 250)}; its _lane-run wrapper was sent TERM and ended` };
+    await deps.sleep(500);
+  }
+  return { lane: row.lane, outcome: "term_sent", detail: `${line.slice(0, 250)}; its _lane-run wrapper was sent TERM and still runs` };
+}
+
+/**
+ * `lane-answer <lane_dir> <tool_use_id> --owner-command '<cmd>'`, stdin `{"answers":{"0":<label>}}`. `env` is the
+ * lane command env (`SessionManager.laneCommandEnv`). Answers Loomwright's last line and whether it exited 0.
+ */
+export async function laneAnswer(
+  run: ScriptRun,
+  installPath: string,
+  checkout: string,
+  laneDir: string,
+  toolUseId: string,
+  label: string,
+  ownerCommand: string,
+  env: NodeJS.ProcessEnv,
+): Promise<{ readonly ok: boolean; readonly line: string }> {
+  const r = await run(laneScriptOf(installPath), ["lane-answer", laneDir, toolUseId, "--owner-command", ownerCommand], {
+    cwd: checkout,
+    env,
+    input: JSON.stringify({ answers: { "0": label } }),
+    timeoutMs: 120_000,
+  });
+  const last = (r.stdout + "\n" + r.stderr).split("\n").filter((l) => l.trim() !== "").pop()?.trim() ?? "";
+  return { ok: r.code === 0, line: last.slice(0, 300) };
+}

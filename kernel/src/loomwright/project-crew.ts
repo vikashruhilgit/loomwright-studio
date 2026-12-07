@@ -36,6 +36,7 @@ import { appendEvent } from "../loop/internal.js";
 import { enqueueEvent } from "../loop/queue.js";
 import type { NeverCategory } from "../sessions/policy.js";
 import type { Store } from "../store/index.js";
+import type { RunFlags } from "../automate/run-flags.js";
 
 /** The kernel tools a Manager's charter may never grant: the merge tools and the charter editors. */
 export const MANAGER_FORBIDDEN_TOOLS: readonly string[] = Object.freeze([
@@ -195,8 +196,10 @@ export function pageRunTarget(store: Store, workspaceId: number): { readonly man
 }
 
 /** Queue a page run's backlog launch (D55's queue): one `automate_run` message event, the Manager's. Answers its queue id. */
-export function queuePageRun(store: Store, workspaceId: number, manager: string, attribution: PageRunAttribution, backlog: string, at: Date): number {
-  return enqueueEvent(store, { kind: "message", payload: { agent: manager, [AUTOMATE_RUN_KEY]: { kind: "backlog", ...attribution, backlog } } }, at).id;
+export function queuePageRun(store: Store, workspaceId: number, manager: string, attribution: PageRunAttribution, backlog: string, at: Date, flags: RunFlags = {}): number {
+  // lq8 (D60): the owner's Loomwright flags ride as checked numbers; none set ⇒ no `flags` key (the payload as before).
+  const withFlags = Object.keys(flags).length === 0 ? {} : { flags };
+  return enqueueEvent(store, { kind: "message", payload: { agent: manager, [AUTOMATE_RUN_KEY]: { kind: "backlog", ...attribution, backlog, ...withFlags } } }, at).id;
 }
 
 /** The Manager rules every offer states (what `managerScopeGaps` checks), in Wright's words. */

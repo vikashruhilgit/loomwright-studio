@@ -89,6 +89,10 @@ import { studioClaimHolder } from "../sessions/kernel-env.js";
 import { cockpitBlockedScripts, cockpitBlockedScriptsForStart, cockpitCommandPolicy } from "./action-policy.js";
 import { actJanitor, readJanitor, runJanitorScript } from "./attempt-leftovers.js";
 import { pageRunTarget, queuePageRun } from "./project-crew.js";
+import { initCheck } from "./lanes.js";
+import type { InitCheck } from "./lanes.js";
+import { PARALLEL_AUTH_PROVIDER, isParallel, parseRunFlagArgs } from "../automate/run-flags.js";
+import type { RunFlags } from "../automate/run-flags.js";
 import type { PageRunAttribution } from "./project-crew.js";
 import type { JanitorRunner } from "./attempt-leftovers.js";
 import type { CockpitEffect, CockpitSource, ResolvedCockpitContract } from "./cockpit-contract.js";
@@ -434,6 +438,10 @@ export interface CockpitActionDeps {
   readonly reportRowIds?: (target: CockpitTarget, report: string) => Promise<ReportRowsRead>;
   /** Told each run that ends (`done`, `failed`, `denied`, `inert`); a throw is ignored. */
   readonly onRunEnd?: (run: LoomwrightActionRunRow) => void;
+  /** lq8 (D60): the auth provider sessions run on, read at each page start; absent or not `api-key` refuses `--parallel`. */
+  readonly authProviderId?: () => string | undefined;
+  /** lq8 (D60): Loomwright's `init-check --parallel N` (install, checkout, N). Default: `initCheck` (`./lanes.ts`). */
+  readonly parallelInitCheck?: (installPath: string, checkout: string, n: number) => InitCheck;
 }
 
 /**
@@ -614,18 +622,32 @@ export function isPageRunAction(action: CockpitActionDef): boolean {
  * with the run's attribution; or why not (`invalid_input`, `invalid_backlog`, `no_manager_assigned`, ...).
  */
 export function pageRunPlan(
-  deps: Pick<CockpitActionDeps, "store">,
+  deps: Pick<CockpitActionDeps, "store" | "authProviderId" | "parallelInitCheck">,
   target: CockpitTarget,
   args: readonly string[],
-): { readonly manager: string; readonly attribution: PageRunAttribution; readonly backlog: string } | { readonly error: string; readonly message: string } {
-  if (args.length !== 2 || args[0] !== "--backlog") return { error: "invalid_input", message: "a page start of /automate is --backlog <a listed plan doc>; resume a paused run from its card" };
+): { readonly manager: string; readonly attribution: PageRunAttribution; readonly backlog: string; readonly flags: RunFlags } | { readonly error: string; readonly message: string } {
+  if (args.length < 2 || args[0] !== "--backlog") return { error: "invalid_input", message: "a page start of /automate is --backlog <a listed plan doc> [--limit N] [--parallel N] [--max-tokens T]; resume a paused run from its card" };
+  // lq8 (D60): Loomwright's own flags, each at most once within its bounds; no Studio default (invariant 1).
+  const parsed = parseRunFlagArgs(args.slice(2));
+  if ("error" in parsed) return { error: "invalid_input", message: parsed.error };
+  const flags = parsed.flags;
   const ws = target.workspace.path;
   const want = resolve(ws, args[1] as string);
   const listed = readBacklogPlans(ws, []).filter((p) => p.kind === "plan" && p.origin === "checkout").map((p) => resolve(ws, p.path));
   if (!listed.includes(want)) return { error: "invalid_backlog", message: `${args[1] as string} is not one of this project's listed plan docs` };
   const page = pageRunTarget(deps.store, target.workspace.id);
   if ("error" in page) return page;
-  return { manager: page.manager, attribution: page.attribution, backlog: want };
+  if (isParallel(flags)) {
+    // D60 (owner, 2026-12-06): lanes bill to the API key only (question b), and Loomwright's own init-check decides
+    // the rest (question c: no Studio-only branch-mode rule).
+    const provider = deps.authProviderId?.();
+    if (provider !== PARALLEL_AUTH_PROVIDER) {
+      return { error: "parallel_needs_api_key", message: `--parallel runs lanes that bill to the session's credential; sessions run on ${provider ?? "an unknown provider"}, so choose the API key in Settings first` };
+    }
+    const check = (deps.parallelInitCheck ?? initCheck)(target.installPath, ws, flags.parallel as number);
+    if (!check.ok) return { error: "parallel_refused", message: `Loomwright refuses --parallel ${flags.parallel as number}: ${check.reason}` };
+  }
+  return { manager: page.manager, attribution: page.attribution, backlog: want, flags };
 }
 
 /** What running `action` changes, in one sentence for the card. */
@@ -984,7 +1006,7 @@ const SESSION_OUTCOME: Partial<Record<SessionStatus, string>> = { stopped: "the 
 function queuePage(deps: CockpitActionDeps, target: CockpitTarget, id: number, envelope: RunEnvelope): LoomwrightActionRunRow {
   const plan = pageRunPlan(deps, target, envelope.args);
   if ("error" in plan) return finish(deps, id, "failed", `${plan.error}: ${plan.message}`);
-  const queueId = queuePageRun(deps.store, target.workspace.id, plan.manager, plan.attribution, plan.backlog, deps.now());
+  const queueId = queuePageRun(deps.store, target.workspace.id, plan.manager, plan.attribution, plan.backlog, deps.now(), plan.flags);
   return finish(deps, id, "done", `queued: run queue ${queueId}, ${plan.manager}'s run`);
 }
 

@@ -108,8 +108,11 @@
 // `loomwrightMergeFlags`, `getRepoPolicy`), the Loomwright checkout readers and this feature's files
 // (`./owner-comment.ts` among them, which brings the GitHub connector row and the brain's
 // `wrapUntrusted` and `cutChars`): never the Agent SDK, the session manager or `kernel.ts`.
+import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { resolve, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
+import { PARALLEL_AUTH_PROVIDER, isParallel, runFileParallel, runFlagWords, runFlagsOf } from "./run-flags.js";
+import type { RunFlags } from "./run-flags.js";
 import { getAgent } from "../agents/registry.js";
 import { readAgentSettings } from "../agents/settings.js";
 import { getRepoPolicy, isRepoName, loomwrightMergeFlags, TRUST_UNPROTECTED_FLAG } from "../integrations/github/repo-policy.js";
@@ -173,6 +176,8 @@ export interface AutomateRunPayload extends RunAttribution {
   readonly kind?: "backlog";
   /** Absolute path of the `_BACKLOG.md` the run reads. */
   readonly backlog: string;
+  /** lq8 (D60): a page run's Loomwright flags, checked numbers (`./run-flags.ts`); absent for a playbook run. */
+  readonly flags?: RunFlags;
 }
 
 /**
@@ -449,6 +454,32 @@ export const MERGE_PARKED_TRUSTED_RUN_POLICY: ToolPolicy = Object.freeze({
   loomwrightDriverProfile: "merge_parked_trust_unprotected",
 });
 
+/**
+ * lq8 (D60): the scripts a parallel run's coordinator calls (Loomwright 18.11.0, `skills/automate-loop/lanes.md`): the
+ * backlog run's (`AUTOMATE_RUN_SCRIPTS`: the coordinator runs the same start, intake, gates and resume reconcile), plus
+ * `automate-lanes.sh` (the lanes; `COORDINATOR_ALLOWED_SUBCOMMANDS` lists which subcommands), `automate-wave.sh`
+ * (`wave-build` only: pushes the wave branch and opens the wave PR, owner question e), `automate-budget.sh` (`fit`
+ * only, the wave's usage-budget check) and `automate-trail.sh` (the trail PR helper the close-out names). Left out:
+ * `lane-sampler.sh` (posts a webhook past the approval gate; `run-exclusions.ts` records it).
+ */
+const AUTOMATE_PARALLEL_SCRIPTS: readonly string[] = Object.freeze([
+  ...AUTOMATE_RUN_SCRIPTS,
+  "automate-wave.sh", "automate-budget.sh", "automate-trail.sh",
+]);
+
+/**
+ * lq8 (D60): a parallel run's coordinator policy. The same tools and prefixes as `AUTOMATE_RUN_POLICY` (a push or PR
+ * write the coordinator types itself is still held by the gate), its own scripts, safe mode's driver profile (no merge
+ * option), and the coordinator's subcommand rules (`loomwrightLaneCoordinator`). Frozen, never written into a charter.
+ */
+export const AUTOMATE_PARALLEL_RUN_POLICY: ToolPolicy = Object.freeze({
+  allowedTools: RUN_TOOLS,
+  allowedBashPrefixes: RUN_BASH_PREFIXES,
+  loomwrightScripts: AUTOMATE_PARALLEL_SCRIPTS,
+  loomwrightDriverProfile: "automate_run",
+  loomwrightLaneCoordinator: true,
+});
+
 /** Each kind's run policy. */
 const RUN_POLICIES: Readonly<Record<AutomateRunKind, ToolPolicy>> = Object.freeze({
   backlog: AUTOMATE_RUN_POLICY,
@@ -529,7 +560,8 @@ function automateRunOf(eventId: number, payload: Readonly<Record<string, unknown
     const page = { agent: payload.agent, repo: r.repo, checkout: r.checkout, playbook: null, playbook_version: null, task: null, source_session: null, workspace_id: r.workspace_id, started_by: "owner" as const };
     if (kind === "backlog") {
       if (typeof r.backlog !== "string" || !r.backlog.startsWith("/")) throw bad("backlog, an absolute path");
-      return { kind, ...page, backlog: r.backlog };
+      const flags = runFlagsOf(r.flags, bad);
+      return { kind, ...page, backlog: r.backlog, ...(Object.keys(flags).length === 0 ? {} : { flags }) };
     }
     if (!isRunId(r.run_id)) throw bad("run_id, a Loomwright run id");
     return { kind: "resume", ...page, run_id: r.run_id };
@@ -588,9 +620,29 @@ export function resumeRunPrompt(runId: string): string {
   return [AUTOMATE_RUN_COMMAND, "--resume", runId, "--inline-phases"].join(" ");
 }
 
-/** The prompt the run starts with: `/loomwright:automate --backlog <path> --inline-phases`. Throws `RangeError` for a path that cannot be quoted. */
-export function automateRunPrompt(backlog: string): string {
-  return automateInvocation(backlog).replace(/^\/automate /, `${AUTOMATE_RUN_COMMAND} `);
+/**
+ * The prompt the run starts with: `/loomwright:automate --backlog <path> [flags] --inline-phases`, or, with
+ * `--parallel` (D60: Loomwright refuses `--inline-phases` in a lane), the same with the flags and no
+ * `--inline-phases`. The flag words come from checked numbers only (`runFlagWords`). Throws `RangeError` for a path
+ * that cannot be quoted.
+ */
+export function automateRunPrompt(backlog: string, flags: RunFlags = {}): string {
+  const base = automateInvocation(backlog).replace(/^\/automate /, `${AUTOMATE_RUN_COMMAND} `).replace(/ --inline-phases$/, "");
+  return [base, ...runFlagWords(flags), ...(isParallel(flags) ? [] : ["--inline-phases"])].join(" ");
+}
+
+/** lq8 (D60): a parallel run's resume: `/loomwright:automate --resume <run_id>`, bare (its `## Run Config` keeps the flags, Loomwright re-plans its waves). */
+export function parallelResumePrompt(runId: string): string {
+  return [AUTOMATE_RUN_COMMAND, "--resume", runId].join(" ");
+}
+
+/** Whether run `runId`'s file in `checkout` says `- parallel: N` in its `## Run Config` (unreadable: no). */
+function runIsParallel(checkout: string, runId: string): boolean {
+  try {
+    return runFileParallel(readFileSync(join(checkout, ".supervisor", "automate", `${runId}.md`), "utf8")) !== null;
+  } catch {
+    return false;
+  }
 }
 
 /** The id of a non-terminal session this handler started (an `automate-run` step's stored `session_id`) for `agent` in `checkout`, if any. */
@@ -637,13 +689,16 @@ function promptOf(store: EventContext["store"], run: Run, checkout: string): { r
     case "backlog":
       if (!resolve(run.backlog).startsWith(`${checkout}${sep}`)) return { skipped: "backlog_outside_checkout" };
       try {
-        return { prompt: automateRunPrompt(run.backlog), policy: RUN_POLICIES.backlog };
+        const flags = run.flags ?? {};
+        return { prompt: automateRunPrompt(run.backlog, flags), policy: isParallel(flags) ? AUTOMATE_PARALLEL_RUN_POLICY : RUN_POLICIES.backlog };
       } catch (err) {
         return { skipped: messageOf(err) };
       }
     case "review_pr":
       return { prompt: reviewPrRunPrompt(run.repo, run.pr), policy: RUN_POLICIES.review_pr };
     case "resume":
+      // lq8 (D60): a parallel run resumes bare, never re-passing `--parallel` or `--inline-phases`.
+      if (runIsParallel(checkout, run.run_id)) return { prompt: parallelResumePrompt(run.run_id), policy: AUTOMATE_PARALLEL_RUN_POLICY };
       return { prompt: resumeRunPrompt(run.run_id), policy: RUN_POLICIES.resume };
     case "merge_parked": {
       const flags = loomwrightMergeFlags(store, run.repo);
@@ -776,6 +831,11 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
   const built = promptOf(store, run, checkout);
   if ("skipped" in built) return skip(built.skipped);
   const { policy: runPolicy } = built;
+  // lq8 (D60, owner question b): lanes inherit the coordinator's credential, and a lane with no API key falls back to
+  // the stored claude.ai login, so a parallel run starts only while every session runs on the api-key provider.
+  if (runPolicy.loomwrightLaneCoordinator === true && sessions.authProviderId !== PARALLEL_AUTH_PROVIDER) {
+    return skip(`parallel_needs_api_key: sessions run on the ${sessions.authProviderId ?? "unknown"} provider; a parallel run's lanes must bill to the API key`);
+  }
   // A continuation keeps its launch kind's policy (and a merge's run-id pin) and says only the owner's decision: its
   // prompt is set below, with a fix's comment (26a), just before the start.
 

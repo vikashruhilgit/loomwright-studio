@@ -1645,7 +1645,21 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     const importers = files.filter((f) => /from\s+["']node:child_process["']/.test(readFileSync(new URL(f, dir), "utf8")));
     // 23s added the Discard's git and janitor modules, 28c the Retire's close of a run for Loomwright, and lc-2 the
     // cockpit's read-only report runner and its readiness check's `gh` read, each pinned below.
-    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "gate-catalog.ts", "readiness.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts"]);
+    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "gate-catalog.ts", "lanes.ts", "readiness.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts"]);
+    // lq8 (D60): lanes.ts runs Loomwright's lane script by exact install path (`/bin/bash <install>/scripts/automate-lanes.sh
+    // <subcommand> …`), reads `ps`, and signals only the verified `_lane-run` wrapper with SIGTERM; nothing else.
+    const lanes = readFileSync(new URL("lanes.ts", dir), "utf8");
+    expect(lanes).toContain('return join(installPath, "scripts", "automate-lanes.sh");');
+    expect(lanes.match(/\bexecFile\(/g)).toHaveLength(1);
+    expect(lanes).toContain('execFile(\n      "/bin/bash",\n      [script, ...args],');
+    expect(lanes.match(/\bexecFileSync\(/g)).toHaveLength(3);
+    expect(lanes).toContain('execFileSync("/bin/bash", [laneScriptOf(installPath), "init-check", "--parallel", String(n)]');
+    expect(lanes).toContain('execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], opts)');
+    expect(lanes).toContain('execFileSync("/bin/ps", ["-ww", "-o", "command=", "-p", String(pid)], opts)');
+    expect(lanes.match(/process\.kill\(/g)).toHaveLength(1);
+    expect(lanes).toContain('signal: (pid, signal) => process.kill(pid, signal),');
+    expect(lanes).toContain('readonly signal: (pid: number, signal: "SIGTERM") => void;');
+    expect(lanes).not.toMatch(/SIGKILL|\bspawn(Sync)?\(|child_process\.exec\b|\bexecSync\(/);
     // lq3: the gate catalog runs exactly one read, `bash <install>/scripts/lane-policy.sh catalog`.
     const gates = readFileSync(new URL("gate-catalog.ts", dir), "utf8");
     expect(gates.match(/execFileSync\(/g)).toHaveLength(1);

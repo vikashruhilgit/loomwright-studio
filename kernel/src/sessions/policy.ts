@@ -216,13 +216,13 @@ export function decideToolUse(policy: ToolPolicy, toolName: string, toolInput: u
       // 28q: the one admitted redirect, Loomwright's `reconcile-jobs.sh --finalize … < <file>`, by exact shape and
       // only at the exact admitted path of `reconcile-jobs.sh` (so only where a run policy lists it).
       const finalize = runPolicy ? finalizeStdinForm(command) : undefined;
-      if (finalize !== undefined && matchLoomwrightScript(finalize.call, policy.admittedScriptPaths ?? [], policy.loomwrightDriverProfile, policy.loomwrightRunId) !== undefined) {
+      if (finalize !== undefined && matchLoomwrightScript(finalize.call, policy.admittedScriptPaths ?? [], policy.loomwrightDriverProfile, policy.loomwrightRunId, policy.loomwrightLaneCoordinator === true) !== undefined) {
         return { decision: "allow", reason: "loomwright_finalize_stdin" };
       }
       return { decision: "deny", reason: "bash_shell_metacharacter" };
     }
     // A Loomwright driver by exact path (AC15), after the metacharacter check: never a `bash` prefix.
-    if (matchLoomwrightScript(command, policy.admittedScriptPaths ?? [], policy.loomwrightDriverProfile, policy.loomwrightRunId) !== undefined) {
+    if (matchLoomwrightScript(command, policy.admittedScriptPaths ?? [], policy.loomwrightDriverProfile, policy.loomwrightRunId, policy.loomwrightLaneCoordinator === true) !== undefined) {
       return { decision: "allow", reason: "bash_prefix_allowed" };
     }
     // 25c: in a run policy `git -C <dir> <rest>` is judged as `git <rest>` (on its words: the text before `<rest>` is
@@ -1873,6 +1873,7 @@ export function freezePolicy(policy: ToolPolicy): ToolPolicy {
     ...(policy.loomwrightScripts === undefined ? {} : { loomwrightScripts: Object.freeze([...policy.loomwrightScripts]) }),
     ...(policy.loomwrightDriverProfile === undefined ? {} : { loomwrightDriverProfile: policy.loomwrightDriverProfile }),
     ...(policy.loomwrightRunId === undefined ? {} : { loomwrightRunId: policy.loomwrightRunId }),
+    ...(policy.loomwrightLaneCoordinator === true ? { loomwrightLaneCoordinator: true } : {}),
     ...(policy.declaredChecks === undefined ? {} : { declaredChecks: Object.freeze(policy.declaredChecks.map((c) => Object.freeze([...c]))) }),
     ...(policy.declaredChecksBase === undefined ? {} : { declaredChecksBase: policy.declaredChecksBase }),
   });

@@ -19,6 +19,7 @@ import { UNAUTHENTICATED_ROUTE_PATHS, compileRoutePath, matchRoutePath } from ".
 import type { ContributedBrowserAnswer, KillSwitchView, OwnedRoute, StatusView } from "../features/contribution.js";
 import { awayState, countsAsOwnerSeen, isAwayWrite, markOwnerSeen, seenClientOf } from "../console/away.js";
 import { isRunQueueWrite } from "../automate/run-queue.js";
+import { isLaneAnswerWrite } from "../loomwright/lane-view.js";
 import { isManagerSlotWrite } from "../loomwright/project-crew.js";
 import type { AwayState } from "../console/away.js";
 import { isPaused, pauseOrigin, releasePause } from "../console/pause.js";
@@ -151,6 +152,11 @@ export interface ApiServerOptions {
    * methods of. Default none: the request then carries no `sessions`.
    */
   readonly sessionManager?: SessionManager;
+  /**
+   * lq8 (D60): stops every kernel-started parallel run's lanes (`stopAllLanes`), called by `POST /stop-all` after the
+   * sessions stop; its answer is the `lanes` field of the answer and of `stop_all_completed`. Default none (no lanes).
+   */
+  readonly stopLanes?: () => Promise<unknown>;
   /** The owner's auth provider controls (D42), passed on every contributed route request as `auth`. Default none. */
   readonly authControl?: AuthControl;
   /**
@@ -652,15 +658,24 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
     return run;
   };
 
-  const stopAll = (): Promise<{ engaged: true; sessions: StopAllOutcome[] }> =>
+  const stopAll = (): Promise<{ engaged: true; sessions: StopAllOutcome[]; lanes?: unknown }> =>
     serialized(async () => {
       engageKillSwitch(store, now().toISOString());
       await loop.stop();
       const outcomes = await sessions.stopAll();
+      // lq8 (D60): the lanes run outside the kernel's sessions; stopped after them, so no coordinator launches another.
+      let lanes: unknown;
+      if (options.stopLanes !== undefined) {
+        try {
+          lanes = await options.stopLanes();
+        } catch (err) {
+          lanes = { error: err instanceof Error ? err.message.split("\n")[0] : String(err) };
+        }
+      }
       store
         .prepare("INSERT INTO events (at, kind, actor, payload_json) VALUES (?, 'stop_all_completed', 'api', ?)")
-        .run(now().toISOString(), JSON.stringify({ sessions: outcomes }));
-      return { engaged: true, sessions: outcomes };
+        .run(now().toISOString(), JSON.stringify({ sessions: outcomes, ...(lanes === undefined ? {} : { lanes }) }));
+      return { engaged: true, sessions: outcomes, ...(lanes === undefined ? {} : { lanes }) };
     });
 
   // The owner chose that resume clears a pause too: one request releases both.
@@ -761,6 +776,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // lq2 (D56): a project's Manager slot is the owner's; a kernel-started session (the Manager included) never sets it.
       req.resume();
       send(res, 403, { error: "session_refused", message: "a project's Manager is the owner's to assign: a session can't set it" });
+      return;
+    }
+    if (isLaneAnswerWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // lq8 (D60): a lane's question is the owner's to answer from the page; a kernel-started session never answers it here.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "a lane's question is the owner's to answer: a session can't answer it through this route" });
       return;
     }
     const abandonMatch = ABANDON_PATH.exec(path);

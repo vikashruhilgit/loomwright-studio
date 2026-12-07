@@ -595,6 +595,9 @@ function checkPolicy(policy: unknown): ToolPolicy {
   if (p.loomwrightRunId !== undefined && (typeof p.loomwrightRunId !== "string" || !LOOMWRIGHT_RUN_ID.test(p.loomwrightRunId))) {
     throw new SessionError("invalid_params", "policy loomwrightRunId must be a Loomwright run id");
   }
+  if (p.loomwrightLaneCoordinator !== undefined && typeof p.loomwrightLaneCoordinator !== "boolean") {
+    throw new SessionError("invalid_params", "policy loomwrightLaneCoordinator must be a boolean");
+  }
   // 25d: kernel-only, set by the launch from the base branch's declarations: each a non-empty list of non-empty words.
   if (p.declaredChecks !== undefined && (!Array.isArray(p.declaredChecks) || !p.declaredChecks.every((c: unknown) => isStringArray(c) && c.length > 0 && c.every((w) => w !== "")))) {
     throw new SessionError("invalid_params", "policy declaredChecks must be an array of non-empty word lists");
@@ -880,6 +883,28 @@ export class SessionManager {
            FROM sessions WHERE id = ?`,
       )
       .get(id);
+  }
+
+  /** The auth provider every session runs on (`api-key`, `subscription`, ...): D60 offers `--parallel` only on `api-key`. */
+  get authProviderId(): string {
+    return this.#auth.id;
+  }
+
+  /**
+   * lq8 (D60): the environment for a Loomwright lane command the kernel runs on behalf of kernel run session `id`
+   * (`lane-answer`, which resumes a lane's `claude -p`): the auth provider's env, exactly as a session of this kernel
+   * gets it (so the lane bills to the same API key and never falls back to a stored login), plus that session's
+   * Loomwright host switch and state dir (the coordinator's own, which its lanes inherit), and no claim holder (Loomwright
+   * resolves each lane's own). Throws `SessionError` `not_found` for an unknown session, a Loomwright error for an install
+   * that no longer reads, and the provider's error when it cannot build the env.
+   */
+  laneCommandEnv(id: number): ChildEnv {
+    const row = this.getSession(id);
+    if (row === undefined) throw new SessionError("not_found", `no session ${id}`);
+    if (row.loomwright_path === null) throw new SessionError("not_found", `session ${id} ran with no Loomwright`);
+    const loomwright = readSessionLoomwright(row.loomwright_path);
+    const env = this.#auth.buildEnv(withoutHostSwitch(this.#baseEnv, loomwright.hostSwitch));
+    return withHostSwitch(withClaimHolder(env, undefined), loomwright.hostSwitch, this.#makeLoomwrightStateDir(id));
   }
 
   /**

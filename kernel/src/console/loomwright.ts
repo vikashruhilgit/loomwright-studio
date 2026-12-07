@@ -64,6 +64,8 @@ import type { CockpitToolBody } from "../loomwright/cockpit-tools.js";
 import { cachedReportBodies, parseReportScheduleInput, readJsonPointer, refreshReports, runDueReportRefreshes, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
 import type { ReportInstall, ReportRunner, ReportsDeps, ServedReportBody } from "../loomwright/reports.js";
 import type { RunStateRead } from "../automate/run-state.js";
+import { answerLane, installOfSession, laneAnswerInputOf, workspaceLanes } from "../loomwright/lane-view.js";
+import { laneWatchDue } from "../loomwright/lane-watch.js";
 import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
 import { readMetaBranch } from "../loomwright/run-state-checkout.js";
 import type { Store } from "../store/store.js";
@@ -93,6 +95,8 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "GET", path: "/loomwright/workspaces/:id/manager/questions" },
   { method: "PUT", path: "/loomwright/workspaces/:id/manager/questions" },
   { method: "GET", path: "/loomwright/workspaces/:id/manager/answers" },
+  { method: "GET", path: "/loomwright/workspaces/:id/lanes" },
+  { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer" },
 ]);
 
 // ---- The engine registry (Design decision 2) --------------------------------------------------------------------
@@ -120,6 +124,13 @@ export interface LoomwrightCockpitDeps {
   readonly guardedRunner?: GuardedRunner;
   readonly readRunState?: (checkout: string) => RunStateRead;
   readonly killSwitchEngaged?: () => boolean;
+  /** lq8 (D60): the auth provider every session runs on (a page start's `--parallel` needs `api-key`). */
+  readonly authProviderId?: () => string | undefined;
+  /** lq8 (D60): the session manager's lane command env and stop, for the lane watch and the owner's lane answer. Absent: no lane watch. */
+  readonly lanes?: {
+    readonly laneCommandEnv: (sessionId: number) => NodeJS.ProcessEnv;
+    readonly stopSession: (id: number, options?: { readonly mode?: "stop" | "kill" }) => Promise<unknown>;
+  };
 }
 
 /** The engine deps composed for one store. */
@@ -175,6 +186,7 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
     sessions: deps.sessions,
     wrightSettings: deps.wrightSettings,
     killSwitchEngaged,
+    ...(deps.authProviderId === undefined ? {} : { authProviderId: deps.authProviderId }),
     ...(deps.readRunState === undefined ? {} : { readRunState: deps.readRunState }),
     ...(deps.janitorRunner === undefined ? {} : { janitorRunner: deps.janitorRunner }),
     ...(deps.guardedRunner === undefined ? {} : { guardedRunner: deps.guardedRunner }),
@@ -607,7 +619,28 @@ const managerAnswersRoute = withEngine((_engine, req) => {
   return { status: 200, body: { workspace_id: ws.id, answers: managerAnswers(req.store, ws.id), suggestions: managerSuggestions(req.store, ws.id) } };
 });
 
+/** lq8 (D60): every kernel-started parallel run in the workspace's checkout: its lanes, questions, usage and last stop. */
+const lanesRoute = withEngine(async (_engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  return { status: 200, body: { workspace_id: ws.id, runs: await workspaceLanes(req.store, ws.path, { installOf: (id) => installOfSession(req.store, id) }) } };
+});
+
+/** lq8 (D60): the owner's answer to one lane question (`lane-answer`, with the lane command env). The API server refuses it to a session. */
+const laneAnswerRoute = withEngine(async (engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const lanes = engine.deps.lanes;
+  if (lanes === undefined) return UNAVAILABLE;
+  const input = laneAnswerInputOf(req.body);
+  if ("error" in input) return refusal("invalid_input", `the body needs ${input.error}`);
+  const answered = await answerLane(req.store, ws.path, input, { installOf: (id) => installOfSession(req.store, id), envOf: lanes.laneCommandEnv, now: engine.deps.now });
+  return answered.ok ? { status: 200, body: { ok: true, line: answered.line } } : refusal(answered.error, answered.message);
+});
+
 const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.freeze({
+  "GET /loomwright/workspaces/:id/lanes": lanesRoute,
+  "POST /loomwright/workspaces/:id/lanes/answer": laneAnswerRoute,
   "GET /loomwright/overview": overviewRoute,
   "GET /loomwright/workspaces/:id": workspaceRoute,
   "POST /loomwright/workspaces/:id/refresh": refreshRoute,
@@ -670,6 +703,11 @@ async function startSignalActions(engine: Engine, workspaces: readonly SavedWork
 async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
   const engine = ENGINES.get(ctx.store);
   if (engine === undefined) return;
+  // lq8 (D60): the lane watch (link, usage, billing check, stop on the owner's Stop / Kill), throttled; it never awaits a stop.
+  if (engine.deps.lanes !== undefined) {
+    const lanes = engine.deps.lanes;
+    laneWatchDue(engine.store, { getSession: (id) => engine.deps.sessions.getSession(id), stopSession: lanes.stopSession }, engine.deps.now());
+  }
   await settleCockpitApprovals(engine.actions);
   runDueReportRefreshes({ ...engine.reports, listWorkspaces: listSavedWorkspaces });
   if ((engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)))()) return;

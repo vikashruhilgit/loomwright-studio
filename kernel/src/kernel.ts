@@ -27,6 +27,7 @@ import { registerRoleUpgradeAudit } from "./brain/past-templates.js";
 import { Budget } from "./budget/index.js";
 import type { AgentLimitsLookup } from "./budget/index.js";
 import { registerLoomwrightCockpit } from "./console/loomwright.js";
+import { stopAllLanes } from "./loomwright/lane-watch.js";
 import { recordSessionOutput } from "./console/output.js";
 import { isPaused } from "./console/pause.js";
 import { PHASE1_RESERVED, mergeContributions } from "./features/contribution.js";
@@ -548,6 +549,10 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
       loomwright: loomwrightSettings,
       sessions: manager,
       baseEnv: env,
+      // lq8 (D60): a page start's `--parallel` needs the api-key provider; the lane watch and the owner's lane answer
+      // use the manager's lane command env and stop.
+      authProviderId: () => manager.authProviderId,
+      lanes: { laneCommandEnv: (id) => manager.laneCommandEnv(id), stopSession: (id, options) => manager.stopSession(id, options ?? {}) },
       // Wright's own model and permission mode (the owner's settings), read at each cockpit command start.
       wrightSettings: () => {
         try {
@@ -620,6 +625,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         sessions: manager,
         // The whole manager, for contributed routes (`ContributedRouteRequest.sessions`).
         sessionManager: manager,
+        // lq8 (D60): Stop all also stops every kernel-started parallel run's lanes, through Loomwright's own commands.
+        stopLanes: () => stopAllLanes(store, manager),
         loop: eventLoop,
         // `/status` reports the in-use provider only; Settings also lists the others (D42), each health a Keychain read.
         authProviders: [authProvider],

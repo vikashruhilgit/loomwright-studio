@@ -211,6 +211,58 @@ function asksUnlistedSubcommand(script: string, args: string): boolean {
 }
 
 /**
+ * lq8 (D60): the parallel coordinator's own subcommand rules, used INSTEAD of the two tables above when the run
+ * policy is the frozen `AUTOMATE_PARALLEL_RUN_POLICY` (`ToolPolicy.loomwrightLaneCoordinator`). Read from the
+ * Loomwright 18.11.0 install (`skills/automate-loop/lanes.md`, `automate-lanes.sh`'s header, `automate-helpers.sh`'s
+ * dispatch). The coordinator drives lanes, so the lane subcommands that start, answer, convert and remove lanes are
+ * its to call, and its Loomwright scripts' own pushes (`wave-build`, the trail and close-out PRs, the metadata push)
+ * go out without a card (owner, 2026-12-06, D60 questions d and e). Still refused here:
+ *
+ * - every merge: `gate-eval` (the plugin's one `gh pr merge`), and `pr-claim.sh … --parked` (hands a PR to a merge bot);
+ * - `run-lock.sh --force-unlock` and the Supervisor's two skip flags (the owner's, never a session's);
+ * - the phase-session launches (`phase-launch`, `phase-answer`, `phase-wait`, `phase-check`: the coordinator runs no
+ *   phase; a lane runs its own) and `relay-hook` (a lane's own hook, never the coordinator's call).
+ *
+ * `allowed`: allow-only scripts (first argument must be listed). `denied`: words refused (at the first argument, or
+ * at any position when `anyPosition`).
+ */
+const COORDINATOR_LANE_SUBCOMMANDS: readonly string[] = Object.freeze([
+  "lane-create", "lane-launch", "lane-answer", "lane-remove", "lane-convert-ready", "lane-park", "lane-info", "init-check",
+  "pick-guard", "branch-check", "lane-status", "lane-feed", "lane-readiness", "lane-drain-check", "validation-gate",
+  "lane-park-notify", "lane-wait", "fleet-closeout", "wave-plan", "scope-outside", "lane-scope-check", "lane-scope-decide",
+]);
+const COORDINATOR_REFUSED_PHASE = Object.freeze(["phase-launch", "phase-answer", "phase-wait", "phase-check", "relay-hook"]);
+
+export const COORDINATOR_ALLOWED_SUBCOMMANDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  ...LOOMWRIGHT_ALLOWED_SUBCOMMANDS,
+  "automate-lanes.sh": COORDINATOR_LANE_SUBCOMMANDS,
+  "automate-wave.sh": Object.freeze(["wave-build"]),
+  "automate-budget.sh": Object.freeze(["fit"]),
+});
+
+export const COORDINATOR_DENIED_SUBCOMMANDS: Readonly<Record<string, DeniedSubcommands>> = Object.freeze({
+  "automate-helpers.sh": Object.freeze({ anyPosition: false, subcommands: Object.freeze(["gate-eval", ...COORDINATOR_REFUSED_PHASE]) }),
+  "pr-claim.sh": LOOMWRIGHT_DENIED_SUBCOMMANDS["pr-claim.sh"] as DeniedSubcommands,
+  "run-lock.sh": LOOMWRIGHT_DENIED_SUBCOMMANDS["run-lock.sh"] as DeniedSubcommands,
+  "supervisor-next-step.sh": LOOMWRIGHT_DENIED_SUBCOMMANDS["supervisor-next-step.sh"] as DeniedSubcommands,
+  "guard-finalize-publish.sh": LOOMWRIGHT_DENIED_SUBCOMMANDS["guard-finalize-publish.sh"] as DeniedSubcommands,
+});
+
+/** The coordinator's check (`COORDINATOR_*`): a denied word, or an allow-only script asked for an unlisted subcommand, or unreadable words. Pure. */
+function asksCoordinatorRefused(script: string, args: string): boolean {
+  const name = basenameOf(script);
+  const words = shellWords(args);
+  if (words === undefined) return true;
+  const denied = COORDINATOR_DENIED_SUBCOMMANDS[name];
+  if (denied !== undefined) {
+    const read = denied.anyPosition ? words : words.slice(0, 1);
+    if (read.some((w) => denied.subcommands.some((s) => w === s || w.startsWith(`${s}=`)))) return true;
+  }
+  const allowed = Object.prototype.hasOwnProperty.call(COORDINATOR_ALLOWED_SUBCOMMANDS, name) ? COORDINATOR_ALLOWED_SUBCOMMANDS[name] : undefined;
+  return allowed !== undefined && (words[0] === undefined || !allowed.includes(words[0]));
+}
+
+/**
  * True when `args` (the text after the script's path, as the session wrote it)
  * asks `script` for a subcommand `LOOMWRIGHT_DENIED_SUBCOMMANDS` refuses, or
  * cannot be read exactly (`shellWords`: fail closed, bash could read it as a
@@ -430,6 +482,7 @@ export function matchLoomwrightScript(
   admitted: readonly string[],
   profile: LoomwrightDriverProfile = "automate_run",
   runId?: string,
+  laneCoordinator = false,
 ): string | undefined {
   if (admitted.length === 0 || !command.startsWith(BASH_WORD)) return undefined;
   const rest = command.slice(BASH_WORD.length);
@@ -449,8 +502,12 @@ export function matchLoomwrightScript(
   }
   if (after !== "" && !after.startsWith(" ")) return undefined;
   if (!admitted.includes(path)) return undefined;
-  if (asksDeniedSubcommand(path, after)) return undefined;
-  if (asksUnlistedSubcommand(path, after)) return undefined;
+  if (laneCoordinator) {
+    if (asksCoordinatorRefused(path, after)) return undefined;
+  } else {
+    if (asksDeniedSubcommand(path, after)) return undefined;
+    if (asksUnlistedSubcommand(path, after)) return undefined;
+  }
   if (basenameOf(path) === LOOMWRIGHT_ARGUMENT_DRIVER && asksDeniedDriverArgument(after, profile, runId)) return undefined;
   return path;
 }

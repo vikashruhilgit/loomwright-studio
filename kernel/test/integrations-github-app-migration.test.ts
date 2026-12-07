@@ -65,18 +65,18 @@ describe("migration 19: connector_app (AC7)", () => {
 
   it("is version 19, named connector_app, directly after 18 (and directly below 20, phase_8_foundation, 21, playbook_merge_requirement, 22, thread_continuity, 23, playbook_jobs, 24, saved_workspaces, 25, playbook_target_repo, 26, auth_provider_rejection, and 27, loomwright_cockpit, the last), and the list is contiguous from 1", () => {
     expect([connectorApp.version, connectorApp.name]).toEqual([19, "connector_app"]);
-    expect(migrations.at(-14)).toBe(connectorApp);
-    expect(migrations.at(-15)).toBe(connectorPermissionsSource);
-    expect(migrations.at(-13)).toBe(phase8Foundation);
-    expect(migrations.at(-12)).toBe(playbookMergeRequirement);
-    expect(migrations.at(-11)).toBe(threadContinuity);
-    expect(migrations.at(-10)).toBe(playbookJobs);
-    expect(migrations.at(-9)).toBe(savedWorkspaces);
-    expect(migrations.at(-8)).toBe(playbookTargetRepo);
-    expect(migrations.at(-7)).toBe(authProviderRejection);
-    expect(migrations.at(-6)).toBe(loomwrightCockpit);
-    expect(migrations.at(-5)).toBe(loomwrightModeReset);
-    expect(migrations.map((m) => m.version)).toEqual(Array.from({ length: 32 }, (_, i) => i + 1));
+    expect(migrations.at(-15)).toBe(connectorApp);
+    expect(migrations.at(-16)).toBe(connectorPermissionsSource);
+    expect(migrations.at(-14)).toBe(phase8Foundation);
+    expect(migrations.at(-13)).toBe(playbookMergeRequirement);
+    expect(migrations.at(-12)).toBe(threadContinuity);
+    expect(migrations.at(-11)).toBe(playbookJobs);
+    expect(migrations.at(-10)).toBe(savedWorkspaces);
+    expect(migrations.at(-9)).toBe(playbookTargetRepo);
+    expect(migrations.at(-8)).toBe(authProviderRejection);
+    expect(migrations.at(-7)).toBe(loomwrightCockpit);
+    expect(migrations.at(-6)).toBe(loomwrightModeReset);
+    expect(migrations.map((m) => m.version)).toEqual(Array.from({ length: 33 }, (_, i) => i + 1));
   });
 
   it("a fresh store has the three columns, after 18's, nullable with no default", () => {
@@ -99,7 +99,7 @@ describe("migration 19: connector_app (AC7)", () => {
     v18.close();
 
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([32, "project_question_settings"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([33, "lane_runs"]);
     expect(store.prepare("SELECT account_login, permissions_json, reachable_repos_json, verified_at, permissions_source, permissions_declared_at, method, app_slug, installation_id FROM connectors").all()).toEqual([
       {
         account_login: "someone",
@@ -144,7 +144,7 @@ describe("migration 19: connector_app (AC7)", () => {
     db.close();
 
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([32, "project_question_settings"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([33, "lane_runs"]);
     expect(rerun.prepare("SELECT method, app_slug, installation_id FROM connectors").all()).toEqual([
       { method: "app", app_slug: "studio-reader", installation_id: 12345 },
     ]);
