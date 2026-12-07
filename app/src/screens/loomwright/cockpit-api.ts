@@ -17,6 +17,7 @@ import type {
   LoomwrightModesResponse,
   LoomwrightOverviewResponse,
   LoomwrightCatchUpResponse,
+  LoomwrightReadinessRunResponse,
   LoomwrightRefreshResponse,
   LoomwrightReportState,
   LoomwrightWorkspaceResponse,
@@ -53,12 +54,16 @@ export const readOverview = (api: StudioBridge): Promise<Reply<LoomwrightOvervie
 export const readWorkspace = (api: StudioBridge, id: number): Promise<Reply<LoomwrightWorkspaceResponse>> =>
   send(api, { method: "GET", path: "/loomwright/workspaces/:id", params: { id } });
 
-export const refreshWorkspace = (api: StudioBridge, id: number): Promise<Reply<LoomwrightRefreshResponse>> =>
-  send(api, { method: "POST", path: "/loomwright/workspaces/:id/refresh", params: { id }, body: {} });
+export const refreshWorkspace = (api: StudioBridge, id: number, reports?: readonly string[]): Promise<Reply<LoomwrightRefreshResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/workspaces/:id/refresh", params: { id }, body: reports === undefined ? {} : { reports } });
 
 /** The owner's Catch up: adopt this install's unchanged pin scripts, then refresh every project on it. */
 export const catchUpWorkspace = (api: StudioBridge, id: number): Promise<Reply<LoomwrightCatchUpResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/catch-up", params: { id } });
+
+/** Run this workspace's readiness check again. The result is served on the next workspace read. */
+export const checkReadiness = (api: StudioBridge, id: number): Promise<Reply<LoomwrightReadinessRunResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/workspaces/:id/readiness", params: { id } });
 
 /** The only write a mode control makes. */
 export const setMode = (api: StudioBridge, id: number, action: string, mode: LoomwrightActionMode): Promise<Reply<LoomwrightModesResponse>> =>
