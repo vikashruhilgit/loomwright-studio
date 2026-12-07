@@ -1543,7 +1543,15 @@ export interface MemoryAgentFiles {
   readonly files: readonly MemoryFileEntry[];
 }
 
-/** `GET /memory`: each agent's files, then the shared files (`memory/shared/`). */
+/**
+ * `GET /memory`: each agent's files, then the shared files (`memory/shared/`).
+ * An archived crew member's folder is left out unless `archived` is `1` (hk-1). The files stay on disk.
+ */
+export interface MemoryTreeQuery {
+  /** Include archived crew members' folders. Absent, they are left out. */
+  readonly archived?: "1";
+}
+
 export interface MemoryTreeResponse {
   readonly agents: readonly MemoryAgentFiles[];
   readonly shared: readonly MemoryFileEntry[];
@@ -2036,7 +2044,7 @@ export interface ContractRouteMap {
   "GET /playbooks/:id/versions": Route<NoQuery, undefined, PlaybookVersionsResponse>;
   "GET /schedule": Route<ScheduleQuery, undefined, ScheduleResponse>;
   "GET /triggers/:id/fires": Route<TriggerFiresQuery, undefined, TriggerFiresResponse>;
-  "GET /memory": Route<NoQuery, undefined, MemoryTreeResponse>;
+  "GET /memory": Route<MemoryTreeQuery, undefined, MemoryTreeResponse>;
   "GET /memory/file": Route<MemoryFileQuery, undefined, MemoryFileResponse>;
   "PUT /memory/file": Route<NoQuery, MemoryWriteBody, MemoryWriteResponse>;
   "DELETE /memory/file": Route<NoQuery, MemoryDeleteBody, MemoryDeleteResponse>;
