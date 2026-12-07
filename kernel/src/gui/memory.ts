@@ -1,7 +1,8 @@
 // The `gui` feature's `memory` part (phase 7, item 06): the routes behind the
 // Memory screen, on the loopback API (bearer token, like every route):
 //
-//   GET /memory                      {agents, shared}: each agent's markdown files, then the shared ones
+//   GET /memory[?archived=1]         {agents, shared}: each agent's markdown files, then the shared ones.
+//                                    An archived crew member's folder is left out unless archived=1 (hk-1).
 //   GET /memory/file?path=<path>     {path, content, content_hash}: one file's text and the hash of its bytes
 //   PUT /memory/file                 {path, content, base_hash}: the owner's edit, written only if the file
 //                                    still has the hash the owner read (else 409 `changed_since_read`)
@@ -159,7 +160,23 @@ const fileRank = (path: string): number => {
 
 // ---- GET /memory ------------------------------------------------------------------
 
-/** `GET /memory`: every agent's files (Wright first, then by id; each agent's skill files after its own), then the shared files. No `memory/` answers an empty tree. */
+/**
+ * Crew members the owner has archived (hk-1). A folder with no `agents` row is not archived.
+ * Wright's archive is refused, so `wright` is never in this set through the product.
+ */
+function archivedAgentIds(store: ContributedRouteRequest["store"]): ReadonlySet<string> {
+  const ids = store.prepare<[], string>("SELECT id FROM agents WHERE archived_at IS NOT NULL").pluck().all();
+  return new Set(ids);
+}
+
+/** `?archived=1` or `?archived=true`, the same spellings `GET /agents` accepts. */
+const includeArchived = (query: ContributedRouteRequest["query"]): boolean => query.archived === "1" || query.archived === "true";
+
+/**
+ * `GET /memory`: every agent's files (Wright first, then by id; each agent's skill files after its own), then the
+ * shared files. An archived crew member's folder is left out unless `?archived=1`: the files stay on disk, and
+ * `GET /memory/file` still reads one. No `memory/` answers an empty tree.
+ */
 function treeHandler(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
   const root = memoryDir(req.store.dataDir);
   let folders;
@@ -168,11 +185,13 @@ function treeHandler(req: ContributedRouteRequest): Promise<ContributedRouteResp
   } catch {
     return Promise.resolve({ status: 200, body: { agents: [], shared: [] } });
   }
+  const hidden = includeArchived(req.query) ? undefined : archivedAgentIds(req.store);
   const agents: AgentFiles[] = [];
   for (const entry of folders) {
     if (!entry.isDirectory()) continue;
     const name = entry.name;
     if (name !== "wright" && !isValidAgentId(name)) continue;
+    if (hidden?.has(name) === true) continue;
     const files = listFiles(root, name).sort((a, b) => fileRank(a.path) - fileRank(b.path) || byText(a.path, b.path));
     agents.push({ agent: name, files: [...files, ...listSkillFiles(root, name)] });
   }

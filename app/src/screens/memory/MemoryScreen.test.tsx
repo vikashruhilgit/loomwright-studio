@@ -370,6 +370,49 @@ describe("the tree", () => {
     expect(text(IDS.subtitle)).toBe("6 files");
   });
 
+  it("hides an archived crew member until Show archived, and closes their open file when they are hidden again", async () => {
+    const kernel = createKernel({
+      "wright/role.md": "# Wright\n",
+      "mason/role.md": "# Mason\n",
+      "p8-22/role.md": "# Archived\n",
+      "shared/README.md": "# Shared\n",
+    });
+    kernel.tree = (req) => {
+      const all = treeOf(kernel.files);
+      if (req.query?.archived === "1") return ok(all);
+      return ok({ agents: all.agents.filter((agent) => agent.agent !== "p8-22"), shared: all.shared });
+    };
+    await mount(kernel);
+    const toggle = screen.getByRole("checkbox", { name: "Show archived" });
+    expect((toggle as HTMLInputElement).checked).toBe(false);
+    expect(reads(kernel, "GET /memory")[0]?.query?.archived).toBeUndefined();
+    const folders = (): string[] => within(screen.getByRole("navigation", { name: "Memory files" })).getAllByTestId(IDS.folder).map((el) => el.textContent ?? "");
+    expect(folders()).toEqual(["Wrightwright/", "Masonmason/", "Sharedshared/"]);
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(folders()).toEqual(["Wrightwright/", "Masonmason/", "P8-22p8-22/", "Sharedshared/"]));
+    expect(reads(kernel, "GET /memory").at(-1)?.query).toEqual({ archived: "1" });
+
+    await openFile("p8-22/role.md");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show archived" }));
+    await waitFor(() => expect(screen.queryByTestId(IDS.fileView)).toBeNull());
+    expect(screen.getByTestId(IDS.overview)).toBeTruthy();
+    expect(folders()).toEqual(["Wrightwright/", "Masonmason/", "Sharedshared/"]);
+    expect(reads(kernel, "GET /memory").at(-1)?.query).toBeUndefined();
+  });
+
+  it("offers Show archived on the empty state, so a tree of only archived crew can be revealed", async () => {
+    const kernel = createKernel({ "p8-22/role.md": "# Archived\n" });
+    kernel.tree = (req) => (req.query?.archived === "1" ? ok(treeOf(kernel.files)) : ok({ agents: [], shared: [] }));
+    await mount(kernel);
+    const empty = await screen.findByTestId(IDS.empty);
+    fireEvent.click(within(empty).getByRole("checkbox", { name: "Show archived" }));
+    await screen.findByTestId(IDS.tree);
+    expect(screen.queryByTestId(IDS.empty)).toBeNull();
+    expect(screen.getAllByTestId(IDS.folder).map((el) => el.textContent)).toEqual(["P8-22p8-22/"]);
+    expect((screen.getByRole("checkbox", { name: "Show archived" }) as HTMLInputElement).checked).toBe(true);
+  });
+
   it("names each file button '<path>, <size>, modified <time>'", async () => {
     await start();
     expect(fileButton(PATH).getAttribute("aria-label")).toBe(`mason/lessons.md, ${Buffer.byteLength(LESSONS)} B, modified Wed 28 Oct`);

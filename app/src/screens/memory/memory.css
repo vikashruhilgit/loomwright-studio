@@ -68,6 +68,21 @@
   scrollbar-gutter: stable;
   border-right: 1px solid var(--hairline);
 }
+/* hk-1: "Show archived" filters the tree. Off, an archived crew member's folder is left out. */
+.memory-archived-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  padding: var(--space-2) var(--space-3) 0;
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  cursor: pointer;
+}
+.memory-state > .memory-archived-toggle {
+  padding: 0 0 var(--space-3);
+}
 .memory-root {
   margin: 0;
   padding: var(--space-2) var(--space-3);

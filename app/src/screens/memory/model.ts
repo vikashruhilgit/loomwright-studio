@@ -24,6 +24,7 @@ export const MEMORY_TEST_IDS = {
   subtitle: "memory-subtitle",
   root: "memory-root",
   tree: "memory-tree",
+  showArchived: "memory-show-archived",
   folder: "memory-folder",
   fileButton: "memory-file",
   overview: "memory-overview",

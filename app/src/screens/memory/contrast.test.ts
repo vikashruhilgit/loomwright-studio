@@ -36,6 +36,7 @@ function colorOf(declarations: string): string | undefined {
 /** [selector in memory.css, foreground token, background token, where it is used]. */
 const TEXT: readonly (readonly [string, string, string, string])[] = [
   [".memory", "ink", "ground", "the screen's own text"],
+  [".memory-archived-toggle", "ink-secondary", "ground", "Show archived, above the tree and on the empty state"],
   [".memory-root", "ink-tertiary", "ground", "the memory root above the tree"],
   [".memory-folder-name", "ink-tertiary", "ground", "a folder's name in the tree"],
   [".memory-mark", "ink-tertiary", "ground", "the avatar slot and shared icon on a folder header in the tree"],
