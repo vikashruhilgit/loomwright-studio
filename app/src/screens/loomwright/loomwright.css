@@ -282,12 +282,14 @@ button.loomwright-link:focus-visible {
   gap: var(--space-1);
   flex-basis: 100%;
 }
-/* Actions catalogue: one row per contract action. The decision (name, effect, mode, Run) is the first line;
-   what it changes, args, and the last run sit under it. */
+/* Actions catalogue: one row in a surface list. The name leads; effect, mode and Run
+   share that line. Description, what it changes, and the last run are one quiet band under it. */
 .loomwright-actions-list {
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--hairline);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
   container-type: inline-size;
 }
 .loomwright-card {
@@ -298,15 +300,24 @@ button.loomwright-link:focus-visible {
     "copy copy copy"
     "after after after";
   align-items: center;
-  column-gap: var(--space-4);
-  row-gap: var(--space-2);
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
   min-width: 0;
-  padding: var(--space-3) var(--space-2);
+  padding: var(--space-3);
   border: 0;
   border-bottom: 1px solid var(--hairline);
   border-radius: 0;
   background: transparent;
   scroll-margin: var(--space-4);
+}
+.loomwright-card:first-child {
+  border-top-left-radius: var(--radius-md);
+  border-top-right-radius: var(--radius-md);
+}
+.loomwright-card:last-child {
+  border-bottom: 0;
+  border-bottom-left-radius: var(--radius-md);
+  border-bottom-right-radius: var(--radius-md);
 }
 .loomwright-card[data-fields="true"] {
   grid-template-areas:
@@ -317,7 +328,6 @@ button.loomwright-link:focus-visible {
 }
 .loomwright-card[data-selected="true"] {
   background: var(--accent-soft);
-  border-radius: var(--radius-sm);
 }
 .loomwright-card:focus {
   outline: none;
@@ -344,19 +354,24 @@ button.loomwright-link:focus-visible {
 .loomwright-card-name {
   margin: 0;
   min-width: 0;
-  font-family: var(--type-body-strong-family);
-  font-size: var(--type-body-strong-size);
-  line-height: var(--type-body-strong-line);
-  font-weight: var(--type-body-strong-weight);
+  font-family: var(--type-title-2-family);
+  font-size: var(--type-title-2-size);
+  line-height: var(--type-title-2-line);
+  font-weight: var(--type-title-2-weight);
+  letter-spacing: var(--type-title-2-tracking);
   overflow-wrap: anywhere;
 }
 .loomwright-action-copy {
   grid-area: copy;
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-0-5);
   max-width: 72ch;
   min-width: 0;
+}
+.loomwright-action-copy > .loomwright-problem,
+.loomwright-action-copy > .loomwright-quiet:not(.loomwright-card-text) {
+  margin-top: var(--space-1);
 }
 .loomwright-action-fields {
   grid-area: fields;
@@ -383,6 +398,11 @@ button.loomwright-link:focus-visible {
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--space-1) var(--space-3);
+  color: var(--ink-secondary);
+  font-family: var(--type-caption-family);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  letter-spacing: var(--type-caption-tracking);
 }
 .loomwright-action-status p {
   margin: 0;
@@ -390,6 +410,9 @@ button.loomwright-link:focus-visible {
 .loomwright-card-text {
   margin: 0;
   overflow-wrap: anywhere;
+}
+.loomwright-card-text.loomwright-quiet {
+  color: var(--ink-secondary);
 }
 .loomwright-sr {
   position: absolute;

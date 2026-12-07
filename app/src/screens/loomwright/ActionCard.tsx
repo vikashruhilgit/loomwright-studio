@@ -313,7 +313,7 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
           {name}
         </h3>
         <span data-testid="loomwright-effect" data-effect={effectOf(entry.effect)}>
-          <Badge>{effectWords(entry.effect)}</Badge>
+          <Badge tone={effectOf(entry.effect) === "outward" ? "attention" : "neutral"}>{effectWords(entry.effect)}</Badge>
         </span>
       </header>
       <div className="loomwright-action-copy">
@@ -390,7 +390,6 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
       <div className="loomwright-action-after">
         <RunOutcome outcome={outcome} />
         <div className="loomwright-action-status">
-          <span className="loomwright-quiet">{`Runs as ${MODE_WORDS[effective]}`}</span>
           <p className="loomwright-quiet" data-testid="loomwright-last-run">
           {entry.last_run === null ? "Never run here." : null}
           {entry.last_run === null ? null : (

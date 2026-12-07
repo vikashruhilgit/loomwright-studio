@@ -419,7 +419,7 @@ a.lnk{text-underline-offset:2px}
 .sig{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;min-width:0}
 .sig .x2{color:var(--ink);overflow-wrap:anywhere}
 /* Project tabs: plain links, one marked with aria-current; Actions sits apart at the strip's end */
-.tabs{display:flex;align-items:flex-end;gap:var(--space-1);border-bottom:1px solid var(--hairline);position:sticky;top:0;z-index:2;background:var(--ground);padding-top:var(--space-2)}
+.tabs{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--space-1);border-bottom:1px solid var(--hairline);position:sticky;top:0;z-index:2;background:var(--ground);padding-top:var(--space-2)}
 .tab{display:inline-flex;align-items:center;gap:var(--space-2);height:var(--control-height);padding:0 var(--space-3);border-radius:var(--radius-sm) var(--radius-sm) 0 0;color:var(--ink-secondary);text-decoration:none;transition:color var(--duration-instant) var(--ease-standard)}
 .tab:hover{color:var(--ink);background:var(--surface-sunken)}
 .tab[aria-current="page"]{color:var(--ink);font-weight:500;box-shadow:inset 0 -2px 0 var(--accent)}
@@ -437,31 +437,38 @@ a.lnk{text-underline-offset:2px}
 .its .rhs{display:flex;gap:var(--space-2);align-items:center}
 .tot{display:flex;flex-wrap:wrap;gap:var(--space-2)}
 .grp{display:flex;flex-direction:column;gap:var(--space-2);min-width:0}
+.kinds{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-2)}
+.kinds label{display:flex;align-items:flex-start;gap:var(--space-2)}
+.kinds label:has(input:disabled){color:var(--ink-disabled)}
+.sets{display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:flex-end}
+.qpos{min-width:1.5rem;color:var(--ink-secondary)}
 .disc{align-self:flex-start;display:inline-flex;align-items:center;gap:var(--space-2);height:var(--row-height);padding:0 var(--space-2);margin-left:calc(var(--space-2) * -1);border:0;border-radius:var(--radius-sm);background:none;color:var(--ink);font-weight:500}
 .disc:hover{background:var(--surface-sunken)}
 .disc svg{color:var(--ink-tertiary);transition:transform var(--duration-fast) var(--ease-standard)}
 .disc[aria-expanded="true"] svg{transform:rotate(90deg)}
 .body{margin:0;max-height:240px;overflow:auto;padding:var(--space-3);border-radius:var(--radius-sm);background:var(--surface-sunken);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
 .datan{display:flex;align-items:center;gap:var(--space-1);color:var(--ink-tertiary)}
-/* Action rows: name, effect, mode and Run on the first line; what it changes sits under that */
-.cards{display:flex;flex-direction:column;border-top:1px solid var(--hairline);container-type:inline-size}
-.ac{display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"name mode run" "copy copy copy" "after after after";align-items:center;column-gap:var(--space-4);row-gap:var(--space-2);padding:var(--space-3) var(--space-2);border:0;border-bottom:1px solid var(--hairline);border-radius:0;background:transparent;min-width:0;scroll-margin:var(--space-4)}
+/* Action rows: a surface list. The name leads; effect, mode and Run share that line. */
+.cards{display:flex;flex-direction:column;border:1px solid var(--hairline);border-radius:var(--radius-md);background:var(--surface);container-type:inline-size}
+.ac{display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"name mode run" "copy copy copy" "after after after";align-items:center;column-gap:var(--space-3);row-gap:var(--space-1);padding:var(--space-3);border:0;border-bottom:1px solid var(--hairline);border-radius:0;background:transparent;min-width:0;scroll-margin:var(--space-4)}
+.ac:first-child{border-top-left-radius:var(--radius-md);border-top-right-radius:var(--radius-md)}
+.ac:last-child{border-bottom:0;border-bottom-left-radius:var(--radius-md);border-bottom-right-radius:var(--radius-md)}
 .ac.hasf{grid-template-areas:"name mode run" "copy copy copy" "fields fields fields" "after after after"}
 .ac:focus{outline:0}.ac:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-.ac.selc{background:var(--accent-soft);border-radius:var(--radius-sm)}
+.ac.selc{background:var(--accent-soft)}
 .ac>*{min-width:0}.ac>.modes,.ac>.acf{min-width:max-content}
 .ach{grid-area:name;display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;padding:0;min-width:0}
 .ach .nm{display:flex;flex-direction:column;flex:1 1 8em;min-width:0}
-.ach h3{font:var(--type-body-strong-weight) var(--type-body-strong-size)/var(--type-body-strong-line) var(--type-body-strong-family);overflow-wrap:anywhere}
-.acb{grid-area:copy;padding:0;display:flex;flex-direction:column;gap:var(--space-1);max-width:72ch;min-width:0}
+.ach h3{font:var(--type-title-2-weight) var(--type-title-2-size)/var(--type-title-2-line) var(--type-title-2-family);letter-spacing:var(--type-title-2-tracking);overflow-wrap:anywhere}
+.acb{grid-area:copy;padding:0;display:flex;flex-direction:column;gap:var(--space-0-5);max-width:72ch;min-width:0}
 .acb p{margin:0}
+.acb .lock,.acb .rnote{margin-top:var(--space-1)}
 .chg{color:var(--ink-secondary)}
-.chg b{color:var(--ink)}
 .acfields{grid-area:fields;display:flex;flex-wrap:wrap;gap:var(--space-2);max-width:18rem}
 .acfields .grow{flex:1 1 16rem;min-width:0}
 .acf{grid-area:run;display:flex;flex-direction:column;align-items:flex-end;gap:var(--space-1);padding:0;border:0}
 .acafter{grid-area:after;display:flex;flex-direction:column;align-items:flex-start;gap:var(--space-1);min-width:0;max-width:72ch}
-.acstatus{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-1) var(--space-3)}
+.acstatus{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-1) var(--space-3);color:var(--ink-secondary);font:var(--type-caption-weight) var(--type-caption-size)/var(--type-caption-line) var(--type-caption-family);letter-spacing:var(--type-caption-tracking)}
 .modes{grid-area:mode}
 .selnote{display:flex;align-items:center;gap:var(--space-2);margin:0;color:var(--accent)}
 /* Mode: a segmented radio group (native radios, so ←→ moves the choice; Tab enters and leaves it once) */
@@ -767,6 +774,9 @@ const VIEWS={
   'ws-backlog':{grp:'ws',label:'Backlog',page:'ws'},
   'ws-backlog-failed':{grp:'ws',label:'Backlog: report failed',page:'ws',ws:2},
   'ws-runs':{grp:'ws',label:'Runs',page:'ws',tab:'runs'},
+  'ws-automate':{grp:'ws',label:'Automate runs',page:'ws',tab:'automate-runs'},
+  'ws-queue':{grp:'ws',label:'Queue',page:'ws',tab:'queue'},
+  'ws-run-settings':{grp:'ws',label:'Run settings',page:'ws',tab:'run-settings'},
   'ws-cleanup':{grp:'ws',label:'Cleanup',page:'ws',tab:'cleanup'},
   'ws-cleanup-ran':{grp:'ws',label:'Cleanup: a row run (Manual step)',page:'ws',tab:'cleanup',rowOut:'reg-7',see:'[data-row="reg-7"]'},
   'ws-cleanup-stale':{grp:'ws',label:'Cleanup: stale body',page:'ws',ws:2,tab:'cleanup'},
@@ -910,7 +920,7 @@ function overviewScreen(){
 }
 
 /* ---------- One workspace (#/loomwright/<id>/<tab>) ---------- */
-const TABS=[['backlog','Backlog'],['runs','Runs'],['cleanup','Cleanup'],['setup','Setup'],['insights','Insights'],['actions','Actions']];
+const TABS=[['backlog','Backlog'],['runs','Runs'],['automate-runs','Automate runs'],['queue','Queue'],['run-settings','Run settings'],['cleanup','Cleanup'],['setup','Setup'],['insights','Insights'],['actions','Actions']];
 function tabCount(w,id){
   if(id==='setup'){ const c=readyCount(w); return c&&c.ready<c.total?`<span class="badge att tn" aria-label="${c.total-c.ready} not ready">${c.total-c.ready}</span>`:''; }
   if(id==='runs'){ const v=runningView(w); const n=v.runs.length+v.lanes.length+v.sessions.length; return n?`<span class="badge acc tn" aria-label="${n} live">${n}</span>`:''; }
@@ -922,7 +932,7 @@ function workspaceScreen(){
   if(S.st==='loading') return {title:'Loomwright',sub:'Reading this workspace…',html:`<div class="scroll" id="sc"><div class="pad lw">${crumbs}<div class="skel" aria-hidden="true"><i></i><i></i><i></i></div><div class="tabs" aria-hidden="true">${TABS.map(([,l])=>`<span class="tab">${l}</span>`).join('')}</div><p class="rnote" role="status" aria-busy="true"><span class="spin" aria-hidden="true"></span><span>Reading this workspace…</span></p><div class="skel" aria-hidden="true"><i></i><i></i><i></i></div></div></div>`};
   if(S.st==='error') return {title:'Loomwright',sub:'Workspace 9',html:`<div class="scroll" id="sc"><div class="pad lw">${crumbs}<div class="fail" role="alert"><div class="h">${I.warn}<h2 class="t2">No saved workspace has this id</h2></div><p>The link names workspace 9. It may have been removed in Settings → Workspaces. Nothing was changed.</p><div class="detail ms">GET /loomwright/workspaces/9 · 404 · not_found</div><div class="acts"><button class="btn sec sm" data-act="go-overview">All workspaces</button><button class="btn ghost sm" data-act="go-settings">Settings → Workspaces</button></div></div></div></div>`};
   const tabs=`<nav class="tabs" aria-label="Project">${TABS.map(([id,l])=>`<a class="tab${id==='actions'?' act':''}${S.kf==='tab-'+id?' kf':''}" id="tab-${id}" href="${wsLink(w.workspace_id,id)}"${goAttrs(w.workspace_id,id)}${S.tab===id?' aria-current="page"':''}>${l}${tabCount(w,id)}</a>`).join('')}</nav>`;
-  const P={backlog:backlogTab,runs:runsTab,cleanup:cleanupTab,setup:setupTab,insights:insightsTab,actions:actionsTab}[S.tab];
+  const P={backlog:backlogTab,runs:runsTab,'automate-runs':automateTab,queue:queueTab,'run-settings':runSettingsTab,cleanup:cleanupTab,setup:setupTab,insights:insightsTab,actions:actionsTab}[S.tab];
   const label=TABS.find(t=>t[0]===S.tab)[1];
   const html=`<div class="scroll" id="sc"><div class="pad lw">${crumbs}<section class="wsr${offline()?' lk':''}" aria-labelledby="ws-h">${summaryHTML(w,{linked:false,lastKnown:offline(),compact:true})}</section>${tabs}<section class="panel" id="panel" aria-label="${label}">${P(w,PAGES[w.workspace_id])}</section></div></div>`;
   return {title:'Loomwright',sub:esc(name),html};
@@ -1053,7 +1063,7 @@ function cardHTML(w,e){
     <div class="acb">
       ${sel?`<p class="selnote cap">${I.link}<span>Opened from a link${S.selArgs?` with args ${esc(S.selArgs)}`:''}.</span></p>`:''}
       ${desc&&!conflicts&&e.description!==null?`<p>${esc(desc)}</p>`:''}
-      <p class="chg"><b>What it changes.</b> ${esc(changes)}</p>
+      <p class="chg">${esc(changes)}</p>
       ${forced&&forced!=='secret_input'?`<p class="lock cap">${I.lock}<span>${esc(FORCED_WORDS[forced])}</span></p>`:''}
       ${unavailable?`<p class="rnote att">${I.clock}<span>${esc(unavailable)}</span></p>`:''}
       ${secret?`<p class="lock cap">${I.key}<span>${forced==='secret_input'?'Always Manual. ':''}${esc(SECRET_WORDS)}</span></p>`:''}
@@ -1062,7 +1072,7 @@ function cardHTML(w,e){
     ${seg}
     ${inputs?`<div class="acfields">${inputs}</div>`:''}
     <div class="acf"><button class="btn sec sm" data-act="run" data-t="${esc(e.name)}"${off?DIS:runDisabled?' disabled title="Waits for the live run to end"':''}>Run ${esc(e.name)}</button></div>
-    <div class="acafter">${outcomeHTML(w,e)}<div class="acstatus cap"><span>${e.kind==='command'?'Loomwright command':'Guarded action'}${e.exclusive?' · takes the run lock':''}${e.report?` · acts on ${esc(e.report)} rows`:''}${e.effect===null?' · effect not declared, so treated as the strongest':''}</span><span>Runs as ${MODE_WORDS[eff]}</span><span class="last">${last}</span></div></div>
+    <div class="acafter">${outcomeHTML(w,e)}<div class="acstatus"><span class="last">${last}</span></div></div>
   </article>`;
 }
 
