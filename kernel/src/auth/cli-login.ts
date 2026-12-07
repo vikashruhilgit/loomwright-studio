@@ -8,8 +8,10 @@
 // never reads, stores or passes the login's token (invariant 6, D29): the CLI reads its own store.
 //
 // Probed 2026-12-07 on @anthropic-ai/claude-agent-sdk 0.3.284: a session with `settingSources: []` and no credential
-// in its env authenticates on the stored login (`apiKeySource: "none"`), so no user setting is loaded (D27's probe-4
-// premise no longer holds).
+// in its env authenticates on the stored login (`apiKeySource: "none"`), so no user setting is loaded
+// (`probes/p18-cli-login-isolated-auth.mjs`, `docs/evidence/p18-cli-login-isolated-auth.md`). NEEDS VERIFICATION
+// (docs/OPEN_QUESTIONS.md): whether an isolated session can refresh an EXPIRED stored token, which D27's probe 4 saw
+// fail. Until verified, a run may end `failed:auth` after the token's expiry while this health still reads `ok`.
 //
 // Health is the CLI's own `claude auth status` (JSON, read-only), run with the same stripped env, cached for a
 // minute: `ok` while it reads `loggedIn: true` with `authMethod: "claude.ai"`, `missing` otherwise, and
@@ -57,7 +59,7 @@ export function createCliLoginProvider(deps: CliLoginDeps = {}): AuthProvider {
   return {
     id: CLI_LOGIN_PROVIDER_ID,
     // A label only: the CLI's own login, never its account (Studio never reads it).
-    account: "Claude Code CLI login",
+    account: "CLI login on this Mac",
     buildEnv(baseEnv: BaseEnv): ChildEnv {
       // Strip, and set nothing: the CLI's stored login is the session's only credential.
       return stripCredentialEnv(baseEnv);

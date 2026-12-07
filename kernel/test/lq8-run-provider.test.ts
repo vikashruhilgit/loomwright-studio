@@ -98,7 +98,7 @@ describe("the session manager runs each session on its own provider (D60)", () =
     stores.push(store);
     const fakes = fakeSessions();
     const session = stubProvider({ id: "api-key", account: "Studio key", buildEnv: () => ({ PATH: "/usr/bin", ANTHROPIC_API_KEY: "sk-ant-studio" }) });
-    const run = stubProvider({ id: "cli-login", account: "Claude Code CLI login", buildEnv: () => ({ PATH: "/usr/bin" }) });
+    const run = stubProvider({ id: "cli-login", account: "CLI login on this Mac", buildEnv: () => ({ PATH: "/usr/bin" }) });
     const manager = new SessionManager({ store, authProvider: session, ...(withRun ? { runAuthProvider: run } : {}), loomwrightPath: makePluginDir(tmp), stopGraceMs: 10, baseEnv: { PATH: "/usr/bin" } }, fakes.deps);
     return { manager, fakes, store };
   }
@@ -115,7 +115,7 @@ describe("the session manager runs each session on its own provider (D60)", () =
     expect(fakes.calls[0]?.options.env).not.toHaveProperty("ANTHROPIC_API_KEY");
     expect(fakes.calls[1]?.options.env?.ANTHROPIC_API_KEY).toBe("sk-ant-studio");
     expect(store.prepare("SELECT id, auth_provider, auth_account FROM sessions ORDER BY id").all()).toEqual([
-      { id: runH.id, auth_provider: "cli-login", auth_account: "Claude Code CLI login" },
+      { id: runH.id, auth_provider: "cli-login", auth_account: "CLI login on this Mac" },
       { id: wrightH.id, auth_provider: "api-key", auth_account: "Studio key" },
     ]);
     // The lane command env follows the session's provider: a run's lanes inherit no key.
@@ -144,7 +144,7 @@ describe("the session manager runs each session on its own provider (D60)", () =
 
 describe("the budget keys admission and the cap on the session's provider (D60)", () => {
   let env: TestEnv;
-  const RUN: BudgetAuth = { id: "cli-login", account: "Claude Code CLI login" };
+  const RUN: BudgetAuth = { id: "cli-login", account: "CLI login on this Mac" };
   beforeEach(() => {
     env = testEnv();
   });

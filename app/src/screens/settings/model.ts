@@ -187,7 +187,8 @@ function sourceOf(raw: unknown): SettingsView["providerSource"] {
 export function providerName(id: string): string {
   if (id === API_KEY_PROVIDER) return "Anthropic API key";
   if (id === SUBSCRIPTION_PROVIDER) return "Claude subscription token";
-  if (id === CLI_LOGIN_PROVIDER) return "Claude Code CLI login";
+  // Invariant 7: never "Claude Code" in Studio's own UI.
+  if (id === CLI_LOGIN_PROVIDER) return "CLI login on this Mac";
   return id;
 }
 
@@ -239,7 +240,7 @@ export function viewReply(reply: Reply<SettingsResponse>): Reply<SettingsView> {
 
 /** The provider the mockup's "personal subscription" wording belongs to (`subscription-token` in the kernel). */
 const SUBSCRIPTION_PROVIDER = "subscription-token";
-/** lq8 (D60): the personal-build run provider: the Mac's own Claude Code login, used by Loomwright's runs and lanes. */
+/** lq8 (D60): the personal-build run provider: the Mac's own CLI login, used by Loomwright's runs and lanes. */
 export const CLI_LOGIN_PROVIDER = "cli-login";
 
 /** lq8 (D60): `runs_provider` as read: what Loomwright's runs use now and the recorded choice; `null` when absent or malformed. */

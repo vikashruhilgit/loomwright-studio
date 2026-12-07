@@ -1,6 +1,6 @@
 // lq8 (D60): which account Loomwright's work bills to. Studio's own sessions (Wright, crew, the Manager's answers) run on
-// the provider chosen above; every kernel-launched Loomwright run, and so its lanes, runs on this one. The Claude Code
-// CLI login is the Mac's own login, made in the owner's terminal: Studio never signs in or holds its token (invariant 6),
+// the provider chosen above; every kernel-launched Loomwright run, and so its lanes, runs on this one. The CLI
+// login is the Mac's own login, made in the owner's terminal: Studio never signs in or holds its token (invariant 6),
 // and a distributed build has no such option (D29). "Same as Studio's sessions" clears the choice. Choosing restarts the
 // kernel, as the switch above does. `PUT /settings/runs-auth-provider`.
 import { useState } from "react";
@@ -23,7 +23,7 @@ export function runsChoiceNote(status: number, body: unknown, provider: string |
   if (status === 200) return { tone: "ok", text: `Loomwright runs already use the ${name}.` };
   const code = isRecord(body) && typeof body.error === "string" ? safe(body.error) : undefined;
   if (code === "sessions_running") return { tone: "danger", text: "Sessions are running. Changing this restarts the kernel, so change it once they finish." };
-  if (code === "provider_not_ready") return { tone: "danger", text: `The ${name} isn't ready: sign in to Claude Code in your own terminal first.` };
+  if (code === "provider_not_ready") return { tone: "danger", text: `The ${name} isn't ready: sign in to the CLI in your own terminal first.` };
   return { tone: "danger", text: `The kernel refused the change (${status}${code === undefined ? "" : `, ${code}`}). Nothing was changed.` };
 }
 
