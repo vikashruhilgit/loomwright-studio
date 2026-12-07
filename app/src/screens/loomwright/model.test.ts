@@ -15,9 +15,15 @@ import {
   effectiveMode,
   janitorRowRun,
   linkArgs,
+  caughtChart,
+  caughtNothing,
+  curationCardLines,
   insightBrief,
   insightOmitted,
   insightStatus,
+  scorecardChart,
+  scorecardFigures,
+  readMachineLoad,
   readBacklog,
   readCuration,
   readJanitor,
@@ -265,6 +271,16 @@ describe("Insights readings", () => {
     expect(view.features[3]?.detail).toBe("");
     expect(view.features[0]?.id).toBe("<b>markup</b>");
     expect(view.needsEmitter).toEqual(["new-gate"]);
+    expect(view.features.map((f) => f.caught)).toEqual([null, 0, 2, null]);
+    expect(scorecardChart(view.features).map((row) => [row.label, row.text])).toEqual([
+      ["Worth a look", "1"],
+      ["Keep", "1"],
+      ["Not enough", "1"],
+      ["Could not read", "1"],
+    ]);
+    expect(caughtChart(view.features).map((row) => [row.label, row.text])).toEqual([["Orientation", "2"]]);
+    expect(caughtNothing(view.features)).toBe(1);
+    expect(scorecardFigures(view.features).map((figure) => figure.value)).toEqual(["1", "1"]);
     expect(readScorecard({ features: ["<b>x</b>"] }).kind).toBe("not_understood");
   });
 
@@ -286,7 +302,15 @@ describe("Insights readings", () => {
     expect(view.commands[1]?.lines).toContain("How much is waiting is not known.");
     expect(view.commands[1]?.lines.join(" ")).not.toContain("0 waiting");
     expect(view.commands[2]?.lines[0]).toContain("3 days ago");
+    expect(curationCardLines(["Never run.", "x".repeat(200)])).toEqual(["Never run."]);
     expect(readCuration({ commands: { dreaming: "nope" } }).kind).toBe("not_understood");
+    const mac = readMachineLoad({ state: "ok", load1: 6.78, cpus: 12, load_per_cpu: 0.56, mem_pressure: "ok", overloaded_at: 36 });
+    if (mac.kind !== "ok") throw new Error("not read");
+    expect(mac.headline).toBe("Comfortable");
+    expect(mac.load).toBe("6.78");
+    expect(mac.memory).toBe("Comfortable");
+    expect(mac.bar?.text).toBe("6.78");
+    expect(readMachineLoad({ load1: 1 }).kind).toBe("not_understood");
   });
 
   it("reads loop evidence as the funnel, and a list with no known line as not understood", () => {
@@ -303,6 +327,7 @@ describe("Insights readings", () => {
     expect(view.runs[0]).toContain("Cost not recorded.");
     expect(view.trend).toBe("The heal-signal trend is not recorded.");
     expect(view.rubric).toContain("own grade");
+    expect(view.funnel).toEqual({ runs: 2, landed: 2, clean: 1, durable: 0 });
     expect(view.notes).toEqual(["no session logs"]);
     expect(readLoopEvidence([{ type: "other" }]).kind).toBe("not_understood");
     const fine = readLoopEvidence([{ type: "data_quality", notes: ["none — all inputs present and parseable"] }]);

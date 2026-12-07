@@ -176,11 +176,66 @@ describe("Insights", () => {
     }));
     const read = within(readEl);
     expect(read.getByTestId("loomwright-scorecard-summary").textContent).toBe("1 to keep.");
+    expect(read.getByTestId("loomwright-figure-keep").textContent).toContain("1");
+    expect(read.getByTestId("loomwright-chart-caught").textContent).toContain("<b>gate</b>");
+    expect(read.getByTestId("loomwright-chart-checks").querySelector(".loomwright-chart-fill")).not.toBeNull();
     expect(read.getByTestId("loomwright-scorecard-feature").textContent).toContain("<b>gate</b>");
     expect(readEl.querySelector("b")).toBeNull();
     cleanup();
     const none = within(show("insights", workspace(1)));
     expect(none.getByTestId("loomwright-insights-none").textContent).toContain("no other project reports");
+    expect(none.queryByTestId("loomwright-insights-full")).toBeNull();
+  });
+
+  it("lays the readings out as a dashboard and opens them full screen, leaving with Escape", () => {
+    const panel = within(show("insights", workspace(1, { reports: [report("feature-scorecard"), report("curation-status")], bodies: { "feature-scorecard": { features: [] } } })));
+    expect(panel.getByTestId("loomwright-insights").querySelector(".loomwright-dashboard")).not.toBeNull();
+    fireEvent.click(panel.getByTestId("loomwright-insights-full"));
+    const full = screen.getByTestId("loomwright-insights-fullscreen");
+    expect(full.getAttribute("role")).toBe("region");
+    expect(full.textContent).toContain("Which checks earn their cost");
+    expect(full.textContent).toContain("When reflection last ran");
+    expect(panel.queryByTestId("loomwright-insight")).toBeNull();
+    fireEvent.keyDown(screen.getByTestId("loomwright-insights-exit"), { key: "Escape" });
+    expect(screen.queryByTestId("loomwright-insights-fullscreen")).toBeNull();
+    expect(panel.getAllByTestId("loomwright-insight")).toHaveLength(2);
+  });
+
+  it("shows what a reading is, and search matches only the words still on the card", () => {
+    const decline = `UNVALIDATED ${"x".repeat(130)}`;
+    const panel = within(show("insights", workspace(1, {
+      reports: [report("feature-scorecard"), report("curation-status")],
+      bodies: {
+        "feature-scorecard": { features: [] },
+        "curation-status": { commands: { dreaming: { last_run: "never", pending: 0, ready: "no", decline_message: decline } } },
+      },
+    })));
+    const scorecard = panel.getAllByTestId("loomwright-insight").find((section) => section.getAttribute("data-report") === "feature-scorecard");
+    expect(scorecard?.textContent).toContain("Each optional check Loomwright records");
+    const dreaming = panel.getByTestId("loomwright-curation-command");
+    expect(dreaming.textContent).toContain("Reflects on session logs and writes memory.");
+    expect(dreaming.textContent).not.toContain("UNVALIDATED");
+    fireEvent.change(screen.getByTestId("loomwright-search-input"), { target: { value: "UNVALIDATED" } });
+    expect(panel.queryByTestId("loomwright-insight")).toBeNull();
+    fireEvent.change(screen.getByTestId("loomwright-search-input"), { target: { value: "Reflects on session" } });
+    expect(panel.getAllByTestId("loomwright-insight")).toHaveLength(1);
+    expect(panel.getByTestId("loomwright-curation-command").textContent).toContain("Reflects on session logs and writes memory.");
+  });
+
+  it("finds the This Mac card by the words it shows", () => {
+    const panel = within(show("insights", workspace(1, {
+      reports: [report("machine-load"), report("feature-scorecard")],
+      bodies: {
+        "machine-load": { state: "overloaded", load1: 9.1, cpus: 8, load_per_cpu: 1.14, mem_pressure: "overloaded", overloaded_at: 8 },
+        "feature-scorecard": { features: [] },
+      },
+    })));
+    expect(panel.getByTestId("loomwright-machine-state").textContent).toBe("Overloaded");
+    fireEvent.change(screen.getByTestId("loomwright-search-input"), { target: { value: "Overloaded" } });
+    expect(panel.getAllByTestId("loomwright-insight")).toHaveLength(1);
+    expect(panel.getByTestId("loomwright-machine-state").textContent).toBe("Overloaded");
+    fireEvent.change(screen.getByTestId("loomwright-search-input"), { target: { value: "9.1" } });
+    expect(panel.getByTestId("loomwright-chart-load").textContent).toContain("9.1");
   });
 });
 
