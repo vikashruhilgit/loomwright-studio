@@ -67,7 +67,8 @@ export type RouteOrigin =
   | "hk-1"
   | "lq1"
   | "lq2"
-  | "lq3";
+  | "lq3"
+  | "lq8";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -241,6 +242,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/workspaces/:id/manager/questions", origin: "lq3" },
   { method: "PUT", path: "/loomwright/workspaces/:id/manager/questions", origin: "lq3" },
   { method: "GET", path: "/loomwright/workspaces/:id/manager/answers", origin: "lq3" },
+  { method: "GET", path: "/loomwright/workspaces/:id/lanes", origin: "lq8" },
+  { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer", origin: "lq8" },
 ]);
 
 // ---- Shared shapes -------------------------------------------------------------
@@ -2074,6 +2077,65 @@ export interface ContractRouteMap {
   "GET /loomwright/workspaces/:id/manager/questions": Route<NoQuery, undefined, ProjectQuestionSettingsResponse>;
   "PUT /loomwright/workspaces/:id/manager/questions": Route<NoQuery, ProjectQuestionSettingsBody, ProjectQuestionSettingsResponse>;
   "GET /loomwright/workspaces/:id/manager/answers": Route<NoQuery, undefined, ManagerAnswersResponse>;
+  "GET /loomwright/workspaces/:id/lanes": Route<NoQuery, undefined, WorkspaceLanesResponse>;
+  "POST /loomwright/workspaces/:id/lanes/answer": Route<NoQuery, LaneAnswerBody, LaneAnswerResponse>;
+}
+
+/** lq8 (D60): one lane of a kernel-started parallel run, as Loomwright's `lane-status` and the kernel's usage count report it. */
+export interface LaneView {
+  readonly lane: string;
+  readonly item: string | null;
+  readonly state: string;
+  readonly reason: string | null;
+  readonly pr: string | null;
+  readonly questions: number;
+  readonly counted_tokens: number;
+  /** Some of its usage came from a session that ended with no result: a lower bound. */
+  readonly partial: boolean;
+}
+
+/** lq8 (D60): a lane's pending question (Loomwright's `lane-status --inbox --json`), data only. */
+export interface LaneQuestion {
+  readonly lane: string;
+  readonly tool_use_id: string;
+  readonly question: string | null;
+  readonly header: string | null;
+  readonly options: readonly string[];
+  readonly asked_at: string | null;
+}
+
+/** lq8 (D60): one kernel-started parallel run in the workspace's checkout. */
+export interface LaneRunView {
+  readonly lane_run: number;
+  readonly parent_run_id: string;
+  readonly coordinator_session: number;
+  readonly agent: string;
+  readonly settled: boolean;
+  readonly coordinator_tokens: number;
+  readonly lane_tokens: number;
+  readonly lanes: readonly LaneView[];
+  readonly questions: readonly LaneQuestion[];
+  readonly read_error: string | null;
+  readonly not_api_key: readonly { readonly lane: string; readonly api_key_source: string | null }[];
+  readonly last_stop: { readonly at: string; readonly why: string; readonly lanes: readonly { readonly lane: string; readonly outcome: string; readonly detail: string }[] } | null;
+}
+
+export interface WorkspaceLanesResponse {
+  readonly workspace_id: number;
+  readonly runs: readonly LaneRunView[];
+}
+
+/** lq8 (D60): the owner's answer to one lane question: one of its own option labels. */
+export interface LaneAnswerBody {
+  readonly parent_run_id: string;
+  readonly lane: string;
+  readonly tool_use_id: string;
+  readonly label: string;
+}
+
+export interface LaneAnswerResponse {
+  readonly ok: true;
+  readonly line: string;
 }
 
 /**

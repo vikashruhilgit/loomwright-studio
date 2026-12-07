@@ -28,6 +28,7 @@ import { type Reply } from "../schedules/model";
 import { BacklogsSection } from "./AutomateRunsTab";
 import { moveQueuedRun, readAutomateRuns, readManagerAnswers, readRunQueue, readStatus, removeQueuedRun, replyProblem, send, setPaused, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
+import { LaneRuns } from "./LaneRuns";
 import { useStartContext, waitingWords } from "./PageStart";
 import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
@@ -208,6 +209,7 @@ export function RunQueueTab(props: TabProps) {
   return (
     <div className="loomwright-area" data-testid="loomwright-queue">
       <StartRun {...props} queue={queue} onStarted={reload} />
+      <LaneRuns api={api} workspace={workspace} pollMs={pollMs} />
       <section className="loomwright-group" aria-label="Run queue" data-testid="loomwright-queue-view">
         <div className="loomwright-bar loomwright-queue-head">
           <h3 className="loomwright-label">Queue</h3>

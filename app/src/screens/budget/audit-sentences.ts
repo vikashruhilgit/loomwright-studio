@@ -463,6 +463,21 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `${g("by") ?? "The Manager"} suggested starting queued run ${g("queue_id") ?? ""} next${withText(g("reason"), ": ")}.`;
   },
+  // lq8 (D60): a parallel run's lanes (`kernel/src/loomwright/lane-watch.ts`, `lane-view.ts`).
+  lane_stop: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const lanes = Array.isArray(f.lanes) ? f.lanes.map((l) => fields(l)).map((l) => `${typeof l.lane === "string" ? l.lane : "a lane"} ${typeof l.outcome === "string" ? l.outcome : "unknown"}`) : [];
+    return `The kernel stopped the lanes of run ${g("parent_run_id") ?? ""} (${g("why") ?? "a stop"})${lanes.length === 0 ? "" : `: ${lanes.join(", ")}`}${withText(g("error"), "; ")}.`;
+  },
+  lane_auth_not_api_key: (p) => {
+    const g = reader(p);
+    return `A lane of run ${g("parent_run_id") ?? ""} ran on a credential other than the API key, so the kernel stopped the run.`;
+  },
+  lane_answered: (p) => {
+    const g = reader(p);
+    return `You answered ${g("lane") ?? "a lane"}'s question in run ${g("parent_run_id") ?? ""}: ${g("label") ?? ""}${withText(g("line"), "; Loomwright said: ")}.`;
+  },
   // 27b: the owner's Retire on a Parked run card (`kernel/src/automate/retired-runs.ts`): `{checkout, run_id, items}`,
   // and since 28c `loomwright: {abandoned, close: {outcome, …}}` (absent on older records).
   automate_run_retired: (p) => {

@@ -1,12 +1,14 @@
 // lq5: starting a page run of `/automate`, shared by every plan row that offers Start (the Automate runs tab's Backlogs
 // section and the Queue tab's plan list). A start is the cockpit's `automate` start with exactly
-// `{args: ["--backlog", <path>]}` (lq2, D56); the kernel keeps the action's owner-set mode (Manual shows the command,
+// `{args: ["--backlog", <path>, ...flags]}` (lq2, D56; lq8, D60: the owner's optional `--limit`, `--parallel` and
+// `--max-tokens`, under Options, empty meaning Loomwright's default); the kernel keeps the action's owner-set mode (Manual shows the command,
 // Ask raises an approval card, Auto queues the Manager's run). Only a plan doc of this checkout can start
 // (`pageRunPlan`): a folder backlog or a plan read from the meta branch says why not. Start is off, with the reason,
 // while the project has no Manager. Kernel text renders as React text only.
 import { useState } from "react";
 import type { LoomwrightActionMode, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse, RunQueueResponse, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
+import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readManager, replyProblem, startAction, usePolledRead } from "./cockpit-api";
 import { effectiveMode } from "./model";
@@ -31,7 +33,47 @@ const START_REFUSALS: Readonly<Record<string, string>> = Object.freeze({
   kill_switch_engaged: "Studio is stopped. Resume it first.",
   merge_refused: "The kernel never starts a merge from the page.",
   force_unlock_refused: "The kernel never forces Loomwright's run lock.",
+  // lq8 (D60): lanes bill to the sessions' credential, so Parallel needs the API key (Settings, Auth).
+  parallel_needs_api_key: "Parallel runs lanes that bill to the sessions' credential, so it needs the API key. Choose the API key in Settings first, or leave Parallel empty.",
 });
+
+/** lq8 (D60): Loomwright's `--parallel` bounds, as the kernel checks them. */
+export const PARALLEL_MIN = 1;
+export const PARALLEL_MAX = 10;
+
+/** The owner's three optional Loomwright flags for a Start, as typed (empty: Loomwright's own default). */
+export interface StartFlagsText {
+  readonly limit: string;
+  readonly parallel: string;
+  readonly maxTokens: string;
+}
+
+export const NO_FLAGS: StartFlagsText = Object.freeze({ limit: "", parallel: "", maxTokens: "" });
+
+/** A positive whole number written plainly (as the kernel's `parseRunFlagArgs` reads it), or undefined. */
+function whole(text: string): number | undefined {
+  const t = text.trim();
+  return /^[1-9]\d{0,14}$/.test(t) ? Number(t) : undefined;
+}
+
+/**
+ * The words after `--backlog <path>` for `flags` (`--limit`, `--parallel`, `--max-tokens`, each only when set), or each
+ * field's problem. No Studio default: an empty field sends nothing (invariant 1). Pure.
+ */
+export function startFlagArgs(flags: StartFlagsText): { readonly args: readonly string[] } | { readonly problems: Readonly<Partial<Record<keyof StartFlagsText, string>>> } {
+  const problems: Partial<Record<keyof StartFlagsText, string>> = {};
+  const args: string[] = [];
+  const limit = flags.limit.trim() === "" ? null : whole(flags.limit);
+  if (limit === undefined) problems.limit = "A whole number from 1, or empty.";
+  else if (limit !== null) args.push("--limit", String(limit));
+  const parallel = flags.parallel.trim() === "" ? null : whole(flags.parallel);
+  if (parallel === undefined || (parallel !== null && parallel > PARALLEL_MAX)) problems.parallel = `A whole number from ${PARALLEL_MIN} to ${PARALLEL_MAX}, or empty.`;
+  else if (parallel !== null) args.push("--parallel", String(parallel));
+  const maxTokens = flags.maxTokens.trim() === "" ? null : whole(flags.maxTokens);
+  if (maxTokens === undefined) problems.maxTokens = "A whole number of tokens, or empty.";
+  else if (maxTokens !== null) args.push("--max-tokens", String(maxTokens));
+  return Object.keys(problems).length > 0 ? { problems } : { args };
+}
 
 export function startRefusalText(error: string, message: string | undefined): string {
   return START_REFUSALS[error] ?? `The kernel refused the start (${safe(error)})${message === undefined ? "" : `: ${safe(message)}`}.`;
@@ -125,13 +167,19 @@ export function StartNote({ ctx }: { readonly ctx: StartContext }) {
 export function StartButton({ ctx, plan }: { readonly ctx: StartContext; readonly plan: Pick<LoomwrightBacklogPlan, "kind" | "origin" | "path" | "title"> }) {
   const [busy, setBusy] = useState(false);
   const [shown, setShown] = useState<StartShown | null>(null);
+  const [options, setOptions] = useState(false);
+  const [flags, setFlags] = useState<StartFlagsText>(NO_FLAGS);
   const own = planStartBlock(plan);
-  const why = own ?? ctx.blocked;
+  const checked = startFlagArgs(flags);
+  const problems = "problems" in checked ? checked.problems : {};
+  const why = own ?? ctx.blocked ?? ("problems" in checked ? "Fix the run options first." : null);
   const name = plan.title === "" ? plan.path.slice(plan.path.lastIndexOf("/") + 1) : plan.title;
+  const set = (key: keyof StartFlagsText) => (e: { readonly target: { readonly value: string } }) => setFlags({ ...flags, [key]: e.target.value });
   const start = async (): Promise<void> => {
+    if (!("args" in checked)) return;
     setBusy(true);
     setShown(null);
-    const reply = await startAction(ctx.api, ctx.workspace, PAGE_RUN_ACTION, { args: ["--backlog", plan.path] });
+    const reply = await startAction(ctx.api, ctx.workspace, PAGE_RUN_ACTION, { args: ["--backlog", plan.path, ...checked.args] });
     setBusy(false);
     if (reply.kind === "refused") setShown({ kind: "problem", text: startRefusalText(reply.error, reply.message) });
     else if (reply.kind !== "ok") setShown({ kind: "problem", text: `Nothing started: ${replyProblem("POST …/actions/automate/start", reply)}.` });
@@ -146,7 +194,19 @@ export function StartButton({ ctx, plan }: { readonly ctx: StartContext; readonl
       <Button size="row" variant="secondary" loading={busy} disabled={why !== null} title={why ?? undefined} aria-label={`Start a run of ${safe(name)}`} onClick={() => void start()} data-testid="loomwright-plan-start-button">
         Start
       </Button>
+      {own === null ? (
+        <Button size="row" variant="ghost" aria-expanded={options} onClick={() => setOptions(!options)} data-testid="loomwright-plan-start-options">
+          {options ? "Hide options" : "Options"}
+        </Button>
+      ) : null}
       {own === null ? null : <span className="loomwright-quiet">{own}</span>}
+      {own === null && options ? (
+        <span className="loomwright-start-flags" data-testid="loomwright-plan-start-flags">
+          <TextField label="Limit" hint="Items this run processes. Empty: Loomwright's default (5)." inputMode="numeric" value={flags.limit} error={problems.limit} onChange={set("limit")} data-testid="loomwright-start-limit" />
+          <TextField label="Parallel" hint={`Lanes at once, ${PARALLEL_MIN} to ${PARALLEL_MAX}. Empty: one item at a time in this checkout. Lanes push and open their own PRs; nothing merges.`} inputMode="numeric" value={flags.parallel} error={problems.parallel} onChange={set("parallel")} data-testid="loomwright-start-parallel" />
+          <TextField label="Max tokens" hint="Loomwright's ceiling for the whole run. Empty: none." inputMode="numeric" value={flags.maxTokens} error={problems.maxTokens} onChange={set("maxTokens")} data-testid="loomwright-start-max-tokens" />
+        </span>
+      ) : null}
       {shown === null ? null : (
         <span className={shown.kind === "problem" ? "loomwright-problem" : "loomwright-note"} role="status" data-testid="loomwright-plan-start-outcome" data-kind={shown.kind}>
           {shown.kind === "manual" ? `Nothing ran (Automate is Manual). To run it yourself: ${shown.text}` : null}
