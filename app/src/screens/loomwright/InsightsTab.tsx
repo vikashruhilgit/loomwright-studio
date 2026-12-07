@@ -51,7 +51,7 @@ function haystack(name: string, body: unknown): string {
     if (view.kind === "ok") parts.push(view.summary, view.since ?? "", view.error ?? "", ...view.needsEmitter, ...view.unregistered, ...view.features.flatMap((f) => [f.id, f.label, f.words, f.detail]));
   } else if (name === "curation-status") {
     const view = readCuration(body);
-    if (view.kind === "ok") parts.push(view.notice ?? "", ...view.commands.flatMap((c) => [c.name, c.about, ...c.lines]));
+    if (view.kind === "ok") parts.push(view.notice ?? "", ...view.commands.flatMap((c) => [c.name, c.about, ...curationCardLines(c.lines)]));
   } else if (name === "loop-evidence") {
     const view = readLoopEvidence(body);
     if (view.kind === "ok") parts.push(...view.eras, ...view.runs, view.trend ?? "", view.rubric ?? "", ...view.notes);
@@ -208,6 +208,9 @@ function InsightSection({ workspace, report, signals, body }: { readonly workspa
       <h3 id={headingId} className="loomwright-row-name">
         {brief.title}
       </h3>
+      <p className="loomwright-insight-about" data-testid="loomwright-insight-about">
+        {brief.about}
+      </p>
       <p className="loomwright-quiet" data-testid="loomwright-insight-status">
         {insightStatus(report)}
       </p>
@@ -276,6 +279,7 @@ function CurationBody({ body, name }: { readonly body: unknown; readonly name: s
         {view.commands.map((command) => (
           <li key={command.name} className="loomwright-item" data-testid="loomwright-curation-command">
             <span className="loomwright-strong">{command.name}</span>
+            {command.about === "" ? null : <span className="loomwright-item-evidence">{command.about}</span>}
             {curationCardLines(command.lines).map((line, index) => (
               <span key={`${index}-${line}`} className="loomwright-item-evidence loomwright-quiet">
                 {line}

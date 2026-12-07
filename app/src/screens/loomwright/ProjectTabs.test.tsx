@@ -200,6 +200,27 @@ describe("Insights", () => {
     expect(screen.queryByTestId("loomwright-insights-fullscreen")).toBeNull();
     expect(panel.getAllByTestId("loomwright-insight")).toHaveLength(2);
   });
+
+  it("shows what a reading is, and search matches only the words still on the card", () => {
+    const decline = `UNVALIDATED ${"x".repeat(130)}`;
+    const panel = within(show("insights", workspace(1, {
+      reports: [report("feature-scorecard"), report("curation-status")],
+      bodies: {
+        "feature-scorecard": { features: [] },
+        "curation-status": { commands: { dreaming: { last_run: "never", pending: 0, ready: "no", decline_message: decline } } },
+      },
+    })));
+    const scorecard = panel.getAllByTestId("loomwright-insight").find((section) => section.getAttribute("data-report") === "feature-scorecard");
+    expect(scorecard?.textContent).toContain("Each optional check Loomwright records");
+    const dreaming = panel.getByTestId("loomwright-curation-command");
+    expect(dreaming.textContent).toContain("Reflects on session logs and writes memory.");
+    expect(dreaming.textContent).not.toContain("UNVALIDATED");
+    fireEvent.change(screen.getByTestId("loomwright-search-input"), { target: { value: "UNVALIDATED" } });
+    expect(panel.queryByTestId("loomwright-insight")).toBeNull();
+    fireEvent.change(screen.getByTestId("loomwright-search-input"), { target: { value: "Reflects on session" } });
+    expect(panel.getAllByTestId("loomwright-insight")).toHaveLength(1);
+    expect(panel.getByTestId("loomwright-curation-command").textContent).toContain("Reflects on session logs and writes memory.");
+  });
 });
 
 describe("the panel before a read lands", () => {
