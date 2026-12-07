@@ -221,6 +221,22 @@ describe("Insights", () => {
     expect(panel.getAllByTestId("loomwright-insight")).toHaveLength(1);
     expect(panel.getByTestId("loomwright-curation-command").textContent).toContain("Reflects on session logs and writes memory.");
   });
+
+  it("finds the This Mac card by the words it shows", () => {
+    const panel = within(show("insights", workspace(1, {
+      reports: [report("machine-load"), report("feature-scorecard")],
+      bodies: {
+        "machine-load": { state: "overloaded", load1: 9.1, cpus: 8, load_per_cpu: 1.14, mem_pressure: "overloaded", overloaded_at: 8 },
+        "feature-scorecard": { features: [] },
+      },
+    })));
+    expect(panel.getByTestId("loomwright-machine-state").textContent).toBe("Overloaded");
+    fireEvent.change(screen.getByTestId("loomwright-search-input"), { target: { value: "Overloaded" } });
+    expect(panel.getAllByTestId("loomwright-insight")).toHaveLength(1);
+    expect(panel.getByTestId("loomwright-machine-state").textContent).toBe("Overloaded");
+    fireEvent.change(screen.getByTestId("loomwright-search-input"), { target: { value: "9.1" } });
+    expect(panel.getByTestId("loomwright-chart-load").textContent).toContain("9.1");
+  });
 });
 
 describe("the panel before a read lands", () => {

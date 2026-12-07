@@ -55,8 +55,26 @@ function haystack(name: string, body: unknown): string {
   } else if (name === "loop-evidence") {
     const view = readLoopEvidence(body);
     if (view.kind === "ok") parts.push(...view.eras, ...view.runs, view.trend ?? "", view.rubric ?? "", ...view.notes);
+  } else if (name === "machine-load") {
+    const view = readMachineLoad(body);
+    if (view.kind === "ok") parts.push(...machineLines(view).lines);
   }
   return parts.join(" ");
+}
+
+/** The sentences the This Mac card prints, so search matches the words on the card. */
+function machineLines(view: Extract<ReturnType<typeof readMachineLoad>, { kind: "ok" }>): { readonly processors: string | null; readonly lines: readonly string[] } {
+  const processors = view.cpus === null ? null : view.perCpu === null ? `${view.cpus} processors.` : `${view.perCpu} per processor, across ${view.cpus}.`;
+  return {
+    processors,
+    lines: [
+      view.headline,
+      ...(view.bar === null ? [] : ["Load, against the overloaded line", view.bar.label, view.bar.text]),
+      ...(view.load === null ? [] : [`Load average ${view.load}.`]),
+      ...(processors === null ? [] : [processors]),
+      `Memory ${view.memory.toLowerCase()}.`,
+    ],
+  };
 }
 
 export function InsightsTab({ data, workspace, query = "" }: TabProps) {
@@ -343,7 +361,7 @@ function LoopBody({ body, name }: { readonly body: unknown; readonly name: strin
 function MachineBody({ body, name }: { readonly body: unknown; readonly name: string }) {
   const view = readMachineLoad(body);
   if (view.kind !== "ok") return <UnknownShape name={name} body={body} />;
-  const processors = view.cpus === null ? null : view.perCpu === null ? `${view.cpus} processors.` : `${view.perCpu} per processor, across ${view.cpus}.`;
+  const { processors } = machineLines(view);
   return (
     <>
       <p className="loomwright-figure-value" data-testid="loomwright-machine-state">
