@@ -91,7 +91,7 @@ import { actJanitor, readJanitor, runJanitorScript } from "./attempt-leftovers.j
 import { pageRunTarget, queuePageRun } from "./project-crew.js";
 import { initCheck } from "./lanes.js";
 import type { InitCheck } from "./lanes.js";
-import { PARALLEL_AUTH_PROVIDER, isParallel, parseRunFlagArgs } from "../automate/run-flags.js";
+import { PARALLEL_AUTH_PROVIDER, PARALLEL_MIN_OPEN_ITEMS, isParallel, openItemCount, parseRunFlagArgs } from "../automate/run-flags.js";
 import type { RunFlags } from "../automate/run-flags.js";
 import type { PageRunAttribution } from "./project-crew.js";
 import type { JanitorRunner } from "./attempt-leftovers.js";
@@ -633,11 +633,14 @@ export function pageRunPlan(
   const flags = parsed.flags;
   const ws = target.workspace.path;
   const want = resolve(ws, args[1] as string);
-  const listed = readBacklogPlans(ws, []).filter((p) => p.kind === "plan" && p.origin === "checkout").map((p) => resolve(ws, p.path));
-  if (!listed.includes(want)) return { error: "invalid_backlog", message: `${args[1] as string} is not one of this project's listed plan docs` };
+  const plan = readBacklogPlans(ws, []).find((p) => p.kind === "plan" && p.origin === "checkout" && resolve(ws, p.path) === want);
+  if (plan === undefined) return { error: "invalid_backlog", message: `${args[1] as string} is not one of this project's listed plan docs` };
   const page = pageRunTarget(deps.store, target.workspace.id);
   if ("error" in page) return page;
   if (isParallel(flags)) {
+    // D60 (owner, 2026-12-06): a single item never runs in parallel mode; --parallel needs two or more items still to do.
+    const open = openItemCount(plan.items);
+    if (open < PARALLEL_MIN_OPEN_ITEMS) return { error: "parallel_single_item", message: `--parallel needs ${PARALLEL_MIN_OPEN_ITEMS} or more items still to do; this plan has ${open}` };
     // D60 (owner, 2026-12-06): lanes bill to the API key only (question b), and Loomwright's own init-check decides
     // the rest (question c: no Studio-only branch-mode rule).
     const provider = deps.authProviderId?.();

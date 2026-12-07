@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { LaneRunView, LoomwrightBacklogPlan } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { LaneRuns, tokenWords } from "./LaneRuns";
-import { NO_FLAGS, StartButton, startFlagArgs, startRefusalText } from "./PageStart";
+import { NO_FLAGS, StartButton, parallelOffered, startFlagArgs, startRefusalText } from "./PageStart";
 import type { StartContext } from "./PageStart";
 import { refused, run } from "./test-fixtures";
 
@@ -32,7 +32,7 @@ describe("a Start's Loomwright flags", () => {
       return ok({ mode: "auto", run: run(7, { action: "automate", status: "done", outcome: "queued: run queue 4, lw-manager's run" }), step: null, deduped: false });
     });
     const ctx: StartContext = { api: fake.bridge, workspace: 5, blocked: null, mode: "auto", queue: undefined };
-    const plan: Pick<LoomwrightBacklogPlan, "kind" | "origin" | "path" | "title"> = { kind: "plan", origin: "checkout", path: "p/_BACKLOG.md", title: "P" };
+    const plan: Pick<LoomwrightBacklogPlan, "kind" | "origin" | "path" | "title" | "items"> = { kind: "plan", origin: "checkout", path: "p/_BACKLOG.md", title: "P", items: [{ path: "a", checked: false }, { path: "b", checked: false }] };
     render(<StartButton ctx={ctx} plan={plan} />);
     fireEvent.click(screen.getByTestId("loomwright-plan-start-options"));
     const parallel = within(screen.getByTestId("loomwright-start-parallel").closest(".loomwright-start-flags") as HTMLElement);
@@ -43,6 +43,17 @@ describe("a Start's Loomwright flags", () => {
     fireEvent.change(screen.getByTestId("loomwright-start-max-tokens"), { target: { value: "900" } });
     fireEvent.click(screen.getByTestId("loomwright-plan-start-button"));
     await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/actions/:action/start")).toHaveLength(1));
+  });
+
+  it("never offers Parallel for a plan with fewer than two items still to do (owner, 2026-12-06)", () => {
+    expect(parallelOffered([{ checked: false }, { checked: true }])).toBe(false);
+    expect(parallelOffered([{ checked: false }, { checked: false }])).toBe(true);
+    const ctx: StartContext = { api: fakeBridge().bridge, workspace: 5, blocked: null, mode: "auto", queue: undefined };
+    render(<StartButton ctx={ctx} plan={{ kind: "plan", origin: "checkout", path: "p/_BACKLOG.md", title: "P", items: [{ path: "a", checked: false }, { path: "b", checked: true }] }} />);
+    fireEvent.click(screen.getByTestId("loomwright-plan-start-options"));
+    expect(screen.queryByTestId("loomwright-start-parallel")).toBeNull();
+    expect(screen.getByTestId("loomwright-start-parallel-off").textContent).toMatch(/2 or more items/);
+    expect(startRefusalText("parallel_single_item", "x")).toMatch(/2 or more items/);
   });
 });
 

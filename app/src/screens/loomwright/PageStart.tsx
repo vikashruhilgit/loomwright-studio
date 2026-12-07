@@ -34,12 +34,21 @@ const START_REFUSALS: Readonly<Record<string, string>> = Object.freeze({
   merge_refused: "The kernel never starts a merge from the page.",
   force_unlock_refused: "The kernel never forces Loomwright's run lock.",
   // lq8 (D60): lanes bill to the sessions' credential, so Parallel needs the API key (Settings, Auth).
+  parallel_single_item: "Parallel runs only a plan with 2 or more items still to do; leave Parallel empty for this one.",
   parallel_needs_api_key: "Parallel runs lanes that bill to the sessions' credential, so it needs the API key. Choose the API key in Settings first, or leave Parallel empty.",
 });
 
 /** lq8 (D60): Loomwright's `--parallel` bounds, as the kernel checks them. */
 export const PARALLEL_MIN = 1;
 export const PARALLEL_MAX = 10;
+
+/** D60 (owner, 2026-12-06): Parallel is offered only for a plan with this many items or more still to do. */
+export const PARALLEL_MIN_OPEN_ITEMS = 2;
+
+/** Whether a plan with `items` may run in parallel mode: two or more items still unchecked. Pure. */
+export function parallelOffered(items: readonly { readonly checked: boolean }[]): boolean {
+  return items.filter((i) => !i.checked).length >= PARALLEL_MIN_OPEN_ITEMS;
+}
 
 /** The owner's three optional Loomwright flags for a Start, as typed (empty: Loomwright's own default). */
 export interface StartFlagsText {
@@ -164,13 +173,15 @@ export function StartNote({ ctx }: { readonly ctx: StartContext }) {
 }
 
 /** One plan's Start button and, after a start, what the kernel answered. */
-export function StartButton({ ctx, plan }: { readonly ctx: StartContext; readonly plan: Pick<LoomwrightBacklogPlan, "kind" | "origin" | "path" | "title"> }) {
+export function StartButton({ ctx, plan }: { readonly ctx: StartContext; readonly plan: Pick<LoomwrightBacklogPlan, "kind" | "origin" | "path" | "title" | "items"> }) {
   const [busy, setBusy] = useState(false);
   const [shown, setShown] = useState<StartShown | null>(null);
   const [options, setOptions] = useState(false);
   const [flags, setFlags] = useState<StartFlagsText>(NO_FLAGS);
   const own = planStartBlock(plan);
-  const checked = startFlagArgs(flags);
+  // D60 (owner, 2026-12-06): a single item never runs in parallel mode, so Parallel is offered only with 2+ items to do.
+  const canParallel = parallelOffered(plan.items);
+  const checked = startFlagArgs(canParallel ? flags : { ...flags, parallel: "" });
   const problems = "problems" in checked ? checked.problems : {};
   const why = own ?? ctx.blocked ?? ("problems" in checked ? "Fix the run options first." : null);
   const name = plan.title === "" ? plan.path.slice(plan.path.lastIndexOf("/") + 1) : plan.title;
@@ -203,7 +214,11 @@ export function StartButton({ ctx, plan }: { readonly ctx: StartContext; readonl
       {own === null && options ? (
         <span className="loomwright-start-flags" data-testid="loomwright-plan-start-flags">
           <TextField label="Limit" hint="Items this run processes. Empty: Loomwright's default (5)." inputMode="numeric" value={flags.limit} error={problems.limit} onChange={set("limit")} data-testid="loomwright-start-limit" />
-          <TextField label="Parallel" hint={`Lanes at once, ${PARALLEL_MIN} to ${PARALLEL_MAX}. Empty: one item at a time in this checkout. Lanes push and open their own PRs; nothing merges.`} inputMode="numeric" value={flags.parallel} error={problems.parallel} onChange={set("parallel")} data-testid="loomwright-start-parallel" />
+          {canParallel ? (
+            <TextField label="Parallel" hint={`Lanes at once, ${PARALLEL_MIN} to ${PARALLEL_MAX}. Empty: one item at a time in this checkout. Lanes push and open their own PRs; nothing merges.`} inputMode="numeric" value={flags.parallel} error={problems.parallel} onChange={set("parallel")} data-testid="loomwright-start-parallel" />
+          ) : (
+            <span className="loomwright-quiet" data-testid="loomwright-start-parallel-off">Parallel: offered only when the plan has 2 or more items still to do.</span>
+          )}
           <TextField label="Max tokens" hint="Loomwright's ceiling for the whole run. Empty: none." inputMode="numeric" value={flags.maxTokens} error={problems.maxTokens} onChange={set("maxTokens")} data-testid="loomwright-start-max-tokens" />
         </span>
       ) : null}

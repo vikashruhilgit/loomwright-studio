@@ -92,6 +92,14 @@ export function runFlagWords(flags: RunFlags): string[] {
  */
 export const PARALLEL_AUTH_PROVIDER = "api-key";
 
+/** D60 (owner, 2026-12-06: "for single requirement we dont parellel mode"): `--parallel` needs at least this many items still to do. */
+export const PARALLEL_MIN_OPEN_ITEMS = 2;
+
+/** A plan's items still to do: unchecked in the plan doc. Pure. */
+export function openItemCount(items: readonly { readonly checked: boolean }[]): number {
+  return items.filter((i) => !i.checked).length;
+}
+
 /** A run file's `## Run Config` `- parallel: N`, or `null`. Pure. */
 export function runFileParallel(text: string): number | null {
   let inConfig = false;
