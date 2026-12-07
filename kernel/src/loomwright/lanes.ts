@@ -15,7 +15,7 @@
 //   (a wrapper cannot pass one on). The lane stays on disk, resumable with `lane-launch --continue` (owner, 2026-12-06,
 //   question d).
 // - `laneAnswer`: `lane-answer <lane_dir> <tool_use_id> --owner-command '<the run's command>'`, stdin the answer. It
-//   resumes the lane's `claude -p`, so its env is the caller's (`SessionManager.laneCommandEnv`: the api-key env).
+//   resumes the lane's `claude -p`, so its env is the caller's (`SessionManager.laneCommandEnv`: the coordinator's own provider's env, no credential on `cli-login`).
 
 import { execFile, execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";

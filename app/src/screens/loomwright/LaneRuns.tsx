@@ -1,8 +1,8 @@
 // lq8 (D60): a parallel run's lanes on the Queue tab. Loomwright runs each lane as its own `claude -p` session outside
 // the kernel; the kernel links the run to its coordinator, counts every lane's real usage against the Manager, stops
-// lanes on Stop all and Kill through Loomwright's own commands, and stops the run if a lane is not on the API key.
-// This section shows that per run (`GET …/lanes`): each lane's state, item, PR and counted tokens, the coordinator's
-// tokens, a lane not on the API key, the last stop with each lane's outcome, and each pending lane question with its
+// lanes on Stop all and Kill through Loomwright's own commands, and stops the run if a lane ran on a key instead
+// of the CLI login (D60). This section shows that per run (`GET …/lanes`): each lane's state, item, PR and counted
+// tokens, the coordinator's tokens, a lane that ran on a key, the last stop with each lane's outcome, and each pending lane question with its
 // own options as buttons (`POST …/lanes/answer`, the owner's route; Loomwright's `lane-answer` resumes the lane).
 // Everything read from Loomwright renders as React text only; PR links only for github.com URLs.
 import { useState } from "react";

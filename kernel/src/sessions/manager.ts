@@ -921,9 +921,9 @@ export class SessionManager {
 
   /**
    * lq8 (D60): the environment for a Loomwright lane command the kernel runs on behalf of kernel run session `id`
-   * (`lane-answer`, which resumes a lane's `claude -p`): the auth provider's env, exactly as a session of this kernel
-   * gets it (so the lane bills to the same API key and never falls back to a stored login), plus that session's
-   * Loomwright host switch and state dir (the coordinator's own, which its lanes inherit), and no claim holder (Loomwright
+   * (`lane-answer`, which resumes a lane's `claude -p`): the env of the provider that session ran on (`#providerOfRow`;
+   * for a run on `cli-login`, no credential at all, so the resumed lane uses the CLI's own login, never Studio's key),
+   * plus that session's Loomwright host switch and state dir (the coordinator's own, which its lanes inherit), and no claim holder (Loomwright
    * resolves each lane's own). Throws `SessionError` `not_found` for an unknown session, a Loomwright error for an install
    * that no longer reads, and the provider's error when it cannot build the env.
    */

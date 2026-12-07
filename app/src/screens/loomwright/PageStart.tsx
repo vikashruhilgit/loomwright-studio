@@ -33,7 +33,7 @@ const START_REFUSALS: Readonly<Record<string, string>> = Object.freeze({
   kill_switch_engaged: "Studio is stopped. Resume it first.",
   merge_refused: "The kernel never starts a merge from the page.",
   force_unlock_refused: "The kernel never forces Loomwright's run lock.",
-  // lq8 (D60): lanes bill to the sessions' credential, so Parallel needs the API key (Settings, Auth).
+  // lq8 (D60): lanes inherit the run's credential, so Parallel needs Loomwright runs on the CLI login (Settings, "Loomwright runs bill to").
   parallel_single_item: "Parallel runs only a plan with 2 or more items still to do; leave Parallel empty for this one.",
   parallel_needs_cli_login: "Parallel runs lanes that bill to the run's credential, so Loomwright runs must use the CLI login. Choose it for Loomwright runs in Settings first, or leave Parallel empty.",
 });

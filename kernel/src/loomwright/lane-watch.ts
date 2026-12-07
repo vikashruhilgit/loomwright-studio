@@ -234,7 +234,7 @@ export function scanLaneRun(store: Store, run: LaneRunRow, at: Date): number {
   return counted;
 }
 
-/** The lane sessions of `laneRun` whose `apiKeySource` is not the API key. */
+/** The lane sessions of `laneRun` whose `apiKeySource` is not `none`, the CLI login (D60: a key reached Loomwright's work). */
 export function nonCliLoginSessions(store: Store, laneRun: number): { readonly claude_session: string; readonly lane: string; readonly api_key_source: string | null }[] {
   return store
     .prepare<[number, string], { claude_session: string; lane: string; api_key_source: string | null }>(
@@ -321,7 +321,7 @@ export function watchLanes(store: Store, sessions: LaneWatchSessions, at: Date, 
   linkLaneRuns(store, at);
   for (const run of openLaneRuns(store)) {
     scanLaneRun(store, run, at);
-    // Step 3: a lane on anything but the API key stops the run, once.
+    // Step 3: a lane on anything but the CLI login (a key) stops the run, once.
     const bad = nonCliLoginSessions(store, run.id);
     if (bad.length > 0 && !seen(store, LANE_AUTH_EVENT, run.id)) {
       const ref = { sessionId: run.coordinator_session, taskId: null };

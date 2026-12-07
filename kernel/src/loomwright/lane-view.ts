@@ -1,9 +1,10 @@
 // lq8 (D60): the owner's view of a parallel run's lanes and the owner's answer to a lane's question, for the Loomwright
 // page's Queue tab. Read: each linked run in the workspace's checkout (`lane_runs`), its lanes as Loomwright's
 // `lane-status --json` reports them, its pending questions (`lane-status --inbox --json`), the kernel's own count of
-// each lane's usage (`lane_usage`), the coordinator's own tokens, the last `lane_stop` and any lane not on the API
-// key. Write: `lane-answer` with one of the question's own labels, run with the lane command env (the api-key env and
-// the coordinator's host switch), and one `lane_answered` event. Both are owner routes; the API server refuses the
+// each lane's usage (`lane_usage`), the coordinator's own tokens, the last `lane_stop` and any lane that ran on a key
+// instead of the CLI login (D60). Write: `lane-answer` with one of the question's own labels, run with the lane command
+// env (the coordinator's own provider's env, no credential for a run on `cli-login`, and its host switch), and one
+// `lane_answered` event. Both are owner routes; the API server refuses the
 // write to a kernel-started session (`isLaneAnswerWrite`). Everything read from Loomwright is data (invariant 3).
 
 import { resolvedPath } from "../protected-paths.js";
