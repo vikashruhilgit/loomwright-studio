@@ -68,6 +68,7 @@ const workspace: LoomwrightWorkspaceResponse = {
   signals: [],
   schedule: null,
   readiness: { running: false, result: null },
+  catch_up: { plugin_version: "18.10.0", from_version: null, pending: [], withheld: [], effects: "unread" },
   running: { loomwright: { state: "parked", run_ids: ["20261206-125135"] }, sessions: [] },
   actions: [automateEntry],
   bodies: {},

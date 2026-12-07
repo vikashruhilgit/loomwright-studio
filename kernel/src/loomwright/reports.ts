@@ -49,7 +49,7 @@ import type { Store } from "../store/store.js";
 import { writeFileAtomic } from "../tools/handoff.js";
 import { resolveLoomwrightInstall } from "./active-install.js";
 import { readBounded } from "./bounded-read.js";
-import { resolveCockpitContract } from "./cockpit-contract.js";
+import { resolveInstallCockpit } from "./pin-adoption.js";
 import type { CockpitReport, CockpitSignal, CockpitSignalResolve, CockpitSource, ResolvedCockpitContract, SignalSeverity } from "./cockpit-contract.js";
 import type { LoomwrightContract, LoomwrightHostSwitch } from "./contract.js";
 
@@ -407,7 +407,7 @@ export function refreshReports(deps: ReportsDeps, workspace: ReportWorkspace, na
   if (hostSwitch === null) {
     return { ok: false, error: "no_host_switch", message: `Loomwright ${install.contract.plugin_version} has no host switch, and Studio runs its reports only in host mode` };
   }
-  const cockpit = resolveCockpitContract(install.contract);
+  const cockpit = resolveInstallCockpit(install.contract, install.installPath, deps.store.dataDir);
   let reports = cockpit.reports;
   if (names !== undefined) {
     const unknown = names.find((n) => !reports.some((r) => r.name === n));

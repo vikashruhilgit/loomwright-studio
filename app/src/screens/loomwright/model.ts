@@ -12,6 +12,8 @@ import type {
   LoomwrightCatalogueEntry,
   LoomwrightEffect,
   LoomwrightForcedManual,
+  LoomwrightCatchUp,
+  LoomwrightCatchUpResponse,
   LoomwrightReadiness,
   LoomwrightReadinessCheck,
   LoomwrightReportState,
@@ -266,6 +268,37 @@ export function readinessCount(readiness: LoomwrightReadiness): { readonly ready
 export function readinessText(readiness: LoomwrightReadiness): string | null {
   const count = readinessCount(readiness);
   return count === null ? null : `${count.ready} of ${count.total} ready`;
+}
+
+/** Scripts Catch up left out, as `name (script)`. Signals have no script of their own. */
+function withheldScripts(catchUp: LoomwrightCatchUp): string[] {
+  return catchUp.withheld.flatMap((item) => (item.script === null ? [] : [`${item.name} (${item.script})`]));
+}
+
+/**
+ * The note under a workspace whose Loomwright is past the pin: the scripts left out, and that unread command
+ * effects stay outward. Null when there is nothing to say (no install, an exact pin, or a full catch-up with known effects).
+ */
+export function catchUpNote(catchUp: LoomwrightCatchUp | undefined): string | null {
+  if (catchUp === undefined || catchUp.plugin_version === null || catchUp.from_version === null) return null;
+  const scripts = withheldScripts(catchUp);
+  const parts: string[] = [];
+  if (scripts.length > 0) parts.push(`Left unread because the script changed: ${scripts.join(", ")}.`);
+  if (catchUp.effects === "unread") parts.push(`Command effects for Loomwright ${catchUp.plugin_version} are still unread, so each command stays outward until a pin is written.`);
+  return parts.length === 0 ? null : parts.join(" ");
+}
+
+/** The notice after Catch up answers. */
+export function catchUpDoneText(body: LoomwrightCatchUpResponse): string {
+  const adopted = body.adopted.map((item) => item.name);
+  const scripts = body.withheld.flatMap((item) => (item.script === null ? [] : [`${item.name} (${item.script})`]));
+  const parts: string[] = [];
+  parts.push(adopted.length === 0 ? "Nothing new to catch up." : `Caught up ${adopted.join(", ")}.`);
+  if (scripts.length > 0) parts.push(`Left out: ${scripts.join(", ")}.`);
+  if (body.effects === "unread") parts.push(`Command effects for Loomwright ${body.plugin_version} are still unread, so each command stays outward until a pin is written.`);
+  const error = body.projects.find((project) => project.refresh_error !== null)?.refresh_error;
+  if (error !== undefined && error !== null) parts.push(error);
+  return parts.join(" ");
 }
 
 /** What runs in a workspace now, in words: its live Loomwright runs and lanes, and the kernel sessions in it. */

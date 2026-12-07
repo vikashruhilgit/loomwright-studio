@@ -115,7 +115,7 @@ describe("the Automate runs search", () => {
 describe("the overview search", () => {
   it("filters saved workspaces by repo or path, and says when none matches", () => {
     const read = nextRead(NOT_READ, { kind: "ok", status: 200, body: { workspaces: [row(1, { repo: "acme/alpha", path: "/w/alpha" }), row(2, { repo: "acme/beta", path: "/w/beta" })] } });
-    render(<Overview read={read} refreshing={new Set()} offline={false} onRefresh={() => undefined} onRefreshAll={() => undefined} />);
+    render(<Overview read={read} refreshing={new Set()} catching={new Set()} offline={false} onRefresh={() => undefined} onCatchUp={() => undefined} onRefreshAll={() => undefined} />);
     expect(screen.getAllByTestId("loomwright-row")).toHaveLength(2);
     type("beta");
     expect(screen.getAllByTestId("loomwright-row").map((r) => r.getAttribute("data-id"))).toEqual(["2"]);

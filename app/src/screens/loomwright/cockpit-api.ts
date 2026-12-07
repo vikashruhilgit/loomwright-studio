@@ -16,6 +16,7 @@ import type {
   LoomwrightRunDetailResponse,
   LoomwrightModesResponse,
   LoomwrightOverviewResponse,
+  LoomwrightCatchUpResponse,
   LoomwrightRefreshResponse,
   LoomwrightReportState,
   LoomwrightWorkspaceResponse,
@@ -54,6 +55,10 @@ export const readWorkspace = (api: StudioBridge, id: number): Promise<Reply<Loom
 
 export const refreshWorkspace = (api: StudioBridge, id: number): Promise<Reply<LoomwrightRefreshResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/refresh", params: { id }, body: {} });
+
+/** The owner's Catch up: adopt this install's unchanged pin scripts, then refresh every project on it. */
+export const catchUpWorkspace = (api: StudioBridge, id: number): Promise<Reply<LoomwrightCatchUpResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/workspaces/:id/catch-up", params: { id } });
 
 /** The only write a mode control makes. */
 export const setMode = (api: StudioBridge, id: number, action: string, mode: LoomwrightActionMode): Promise<Reply<LoomwrightModesResponse>> =>

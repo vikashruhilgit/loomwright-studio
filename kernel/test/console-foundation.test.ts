@@ -134,6 +134,7 @@ describe("the console contribution", () => {
       "GET /loomwright/action-runs/:id",
       "PUT /loomwright/workspaces/:id/schedule",
       "POST /loomwright/workspaces/:id/readiness",
+      "POST /loomwright/workspaces/:id/catch-up",
       "POST /loomwright/action-runs/:id/stop",
       "POST /loomwright/action-runs/:id/kill",
       "GET /loomwright/workspaces/:id/automate-runs",

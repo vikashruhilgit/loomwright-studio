@@ -9,6 +9,7 @@
 // CLI loads this module, so never the Agent SDK).
 import { defineTool } from "../features/contribution.js";
 import { resolveCockpitContract } from "./cockpit-contract.js";
+import { adoptedSetupModuleNames, resolveInstallCockpit } from "./pin-adoption.js";
 import type { CockpitEffect, CockpitSource } from "./cockpit-contract.js";
 import { readLoomwrightContract } from "./contract.js";
 import type { LoomwrightContract, LoomwrightContractEntry } from "./contract.js";
@@ -51,13 +52,14 @@ const names = (list: readonly { readonly name: string; readonly source: CockpitS
   list.map((e) => ({ name: e.name, source: e.source }));
 
 /** The capabilities of the Loomwright at `installPath` whose parsed contract is `contract`. */
-export function loomwrightCapabilities(contract: LoomwrightContract, installPath: string): LoomwrightCapabilities {
+export function loomwrightCapabilities(contract: LoomwrightContract, installPath: string, dataDir?: string): LoomwrightCapabilities {
   const counts = new Map<string, number>();
   for (const hook of contract.hooks) counts.set(hook.host_mode, (counts.get(hook.host_mode) ?? 0) + 1);
   // `Object.fromEntries` defines own properties, so a `__proto__` host mode is a key, never a prototype.
   const hooksByHostMode = Object.fromEntries([...counts.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   const hostSwitch = contract.host_switch;
-  const cockpit = resolveCockpitContract(contract);
+  const cockpit = dataDir === undefined ? resolveCockpitContract(contract) : resolveInstallCockpit(contract, installPath, dataDir);
+  const adoptedSetup = dataDir === undefined || cockpit.setup !== null ? [] : adoptedSetupModuleNames(dataDir, contract.plugin_version, installPath).map((name) => ({ name, source: "pinned" as const }));
   return {
     install_path: installPath,
     plugin_version: contract.plugin_version,
@@ -71,7 +73,7 @@ export function loomwrightCapabilities(contract: LoomwrightContract, installPath
     command_effects: cockpit.commands.map((c) => ({ name: c.name, effect: c.effect, exclusive: c.exclusive, source: c.source })),
     reports: names(cockpit.reports),
     actions: names(cockpit.actions),
-    setup_modules: names(cockpit.setup?.modules ?? []),
+    setup_modules: names(cockpit.setup?.modules ?? adoptedSetup),
     signals: cockpit.signals.map((s) => ({ id: s.id, source: s.source })),
   };
 }
@@ -93,7 +95,7 @@ export const capabilitiesTool = defineTool({
     if (installPath === undefined || installPath === null || installPath === "") {
       throw new Error(`kernel_loomwright_capabilities: session ${ctx.sessionId} has no recorded Loomwright install`);
     }
-    return loomwrightCapabilities(readLoomwrightContract(installPath), installPath);
+    return loomwrightCapabilities(readLoomwrightContract(installPath), installPath, ctx.store.dataDir);
   },
 });
 

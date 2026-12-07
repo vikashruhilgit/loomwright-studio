@@ -8,6 +8,8 @@ import {
   agoText,
   attentionCounts,
   bodyText,
+  catchUpDoneText,
+  catchUpNote,
   changeText,
   effectWords,
   effectiveMode,
@@ -184,5 +186,33 @@ describe("report bodies", () => {
     expect(bodyText({ a: "x\u001b[31my" })).toBe('{\n  "a": "x\\u001b[31my"\n}');
     expect(bodyText("a\u0007b\nc")).toBe("a\\x07b\nc");
     expect(bodyText("x".repeat(20), 5)).toBe("xxxxx\n… (15 more characters)");
+  });
+});
+
+describe("catch up", () => {
+  const withheld = [{ kind: "report" as const, name: "backlog", script: "scripts/automate-helpers.sh", reason: "differs" }];
+
+  it("says which scripts changed and that unread command effects stay outward", () => {
+    expect(catchUpNote({ plugin_version: "18.11.0", from_version: "18.7.1", pending: [], withheld, effects: "unread" })).toBe(
+      "Left unread because the script changed: backlog (scripts/automate-helpers.sh). Command effects for Loomwright 18.11.0 are still unread, so each command stays outward until a pin is written.",
+    );
+    expect(catchUpNote({ plugin_version: "18.3.0", from_version: null, pending: [], withheld: [], effects: "pinned" })).toBeNull();
+    expect(catchUpNote(undefined)).toBeNull();
+  });
+
+  it("the notice after a press names what was caught up and what was left out", () => {
+    expect(
+      catchUpDoneText({
+        workspace_id: 1,
+        plugin_version: "18.11.0",
+        from_version: "18.7.1",
+        adopted: [{ kind: "report", name: "janitor", script: "scripts/janitor-report.sh", reason: "same" }],
+        withheld,
+        effects: "unread",
+        projects: [{ workspace_id: 1, started: ["janitor"], refresh_error: null, readiness_started: true }],
+      }),
+    ).toBe(
+      "Caught up janitor. Left out: backlog (scripts/automate-helpers.sh). Command effects for Loomwright 18.11.0 are still unread, so each command stays outward until a pin is written.",
+    );
   });
 });

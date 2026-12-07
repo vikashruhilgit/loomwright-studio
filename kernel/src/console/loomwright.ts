@@ -15,6 +15,8 @@
 //   POST /loomwright/action-runs/:id/kill                 the owner's Kill of one guarded run (SIGKILL now)
 //   PUT  /loomwright/workspaces/:id/schedule              the owner sets or clears the refresh interval ({interval_minutes})
 //   POST /loomwright/workspaces/:id/readiness             re-run the readiness check (served on the two reads above)
+//   POST /loomwright/workspaces/:id/catch-up              adopt a newer Loomwright's unchanged pin scripts, then
+//                                                         refresh and re-check readiness for every project on it
 //   GET  /loomwright/workspaces/:id/automate-runs         lc-6, read only: one page of its `/automate` runs, newest
 //                                                         first, with each run's items ({offset?, limit?} in the query);
 //                                                         lc-7: its meta branch's runs too, and every backlog plan doc;
@@ -56,9 +58,9 @@ import { managerStatus, offerManagerSetup, projectManager, setProjectManager } f
 import { managerAnswers, managerSuggestions, readGateCatalog, setQuestionSettings, settingsView } from "../automate/question-routing.js";
 import type { CockpitActionDeps, CockpitTarget, GuardedRunner } from "../loomwright/actions.js";
 import { cockpitCatalogueOf, workspaceRunningOf } from "../loomwright/catalogue.js";
-import { resolveCockpitContract } from "../loomwright/cockpit-contract.js";
 import type { ResolvedCockpitContract } from "../loomwright/cockpit-contract.js";
-import { readinessFixActions, readinessOf, registerReadiness, startReadiness } from "../loomwright/readiness.js";
+import { PIN_CATCH_UP_FROM, adoptedSetupModuleNames, applyCatchUp, catchUpView, resolveInstallCockpit } from "../loomwright/pin-adoption.js";
+import { PINNED_SETUP_STATUS, readinessFixActions, readinessOf, registerReadiness, startReadiness } from "../loomwright/readiness.js";
 import type { GhRunner, ReadinessDeps } from "../loomwright/readiness.js";
 import { cockpitSignalValue, registerCockpitToolEngine } from "../loomwright/cockpit-tools.js";
 import type { CockpitToolBody } from "../loomwright/cockpit-tools.js";
@@ -87,6 +89,7 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "GET", path: "/loomwright/action-runs/:id" },
   { method: "PUT", path: "/loomwright/workspaces/:id/schedule" },
   { method: "POST", path: "/loomwright/workspaces/:id/readiness" },
+  { method: "POST", path: "/loomwright/workspaces/:id/catch-up" },
   { method: "POST", path: "/loomwright/action-runs/:id/stop" },
   { method: "POST", path: "/loomwright/action-runs/:id/kill" },
   { method: "GET", path: "/loomwright/workspaces/:id/automate-runs" },
@@ -178,7 +181,7 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
     if (ws.state !== "ready") return { error: "workspace_unavailable", message: `${ws.path} reads ${ws.state}` };
     try {
       const install = resolveInstall(ws.path);
-      return { workspace: { id: ws.id, path: ws.path, repo: ws.repo }, installPath: install.installPath, contract: resolveCockpitContract(install.contract) };
+      return { workspace: { id: ws.id, path: ws.path, repo: ws.repo }, installPath: install.installPath, contract: resolveInstallCockpit(install.contract, install.installPath, store.dataDir) };
     } catch (err) {
       return { error: "loomwright_unavailable", message: `no Loomwright install resolves for ${ws.path}: ${err instanceof Error ? err.message : String(err)}` };
     }
@@ -207,6 +210,7 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
     resolveInstall,
     killSwitchEngaged,
     refresh: (ws, names) => refreshReports(reports, ws, names),
+    adoptedSetup: (version, installPath) => adoptedSetupOf(store.dataDir, version, installPath),
     ...(deps.loomwright === undefined ? {} : { loomwright: deps.loomwright }),
     ...(deps.homeDir === undefined ? {} : { homeDir: deps.homeDir }),
     ...(deps.readRepos === undefined ? {} : { readRepos: deps.readRepos }),
@@ -292,11 +296,21 @@ function cockpitOf(engine: Engine, ws: SavedWorkspace): ResolvedWorkspaceCockpit
   if (ws.state !== "ready") return { cockpit: null, install: null, loomwright: { error: "workspace_unavailable", message: `${ws.path} reads ${ws.state}` } };
   try {
     const install = engine.resolveInstall(ws.path);
-    const cockpit = resolveCockpitContract(install.contract);
+    const cockpit = resolveInstallCockpit(install.contract, install.installPath, engine.store.dataDir);
     return { cockpit, install, loomwright: { plugin_version: cockpit.plugin_version } };
   } catch (err) {
     return { cockpit: null, install: null, loomwright: { error: "loomwright_unavailable", message: `no Loomwright install resolves for ${ws.path}: ${err instanceof Error ? err.message : String(err)}` } };
   }
+}
+
+/** Setup modules the owner's catch-up adopted, as the 18.7.1 pin defines them (judges included). */
+function adoptedSetupOf(dataDir: string, version: string, installPath: string) {
+  const names = new Set(adoptedSetupModuleNames(dataDir, version, installPath));
+  if (names.size === 0) return undefined;
+  const source = Object.hasOwn(PINNED_SETUP_STATUS, PIN_CATCH_UP_FROM) ? PINNED_SETUP_STATUS[PIN_CATCH_UP_FROM] : undefined;
+  if (source === undefined) return undefined;
+  const kept = source.filter((s) => names.has(s.module));
+  return kept.length > 0 ? kept : undefined;
 }
 
 /**
@@ -335,6 +349,7 @@ function overviewRow(
     signals: view.signals.filter((s) => s.state === "hit").map((s) => ({ ...s, source: declaredOf(s.id)?.source ?? null, ...reading(s.id, s.report) })),
     schedule: view.schedule,
     readiness: readinessOf(engine.store, ws),
+    catch_up: catchUpView(resolved.install?.contract ?? null, resolved.install?.installPath ?? null, engine.store.dataDir),
     // lc-3, read only: the workspace's live Loomwright runs and lanes, and the kernel sessions in it.
     running: workspaceRunningOf(engine.store, ws.path, engine.deps.readRunState),
   };
@@ -493,6 +508,65 @@ const scheduleRoute = withEngine((engine, req) => {
   const set = setReportSchedule(engine.store.dataDir, ws, input.interval_minutes, engine.deps.now());
   if (!set.ok) return refusal(set.error, set.message);
   return { status: 200, body: { workspace_id: ws.id, schedule: set.schedule } };
+});
+
+/**
+ * The owner's catch-up for this workspace's Loomwright (the page's Catch up button). Adopts pin entries whose scripts
+ * still match, then refreshes and re-checks readiness for every saved workspace on that same install. A script that
+ * differs is named in `withheld` and left out. Command effects are never adopted.
+ */
+const catchUpRoute = withEngine((engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  if (ws.state !== "ready") return refusal("workspace_unavailable", `${ws.path} reads ${ws.state}`);
+  let install: ReportInstall;
+  try {
+    install = engine.resolveInstall(ws.path);
+  } catch (err) {
+    return refusal("loomwright_unavailable", `no Loomwright install resolves for ${ws.path}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const plan = applyCatchUp(engine.store.dataDir, install.contract, install.installPath, engine.deps.now());
+  const kill = (engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)))();
+  const projects: { workspace_id: number; started: string[]; refresh_error: string | null; readiness_started: boolean }[] = [];
+  if (plan.from_version === null) {
+    return { status: 200, body: { workspace_id: ws.id, plugin_version: install.contract.plugin_version, from_version: null, adopted: [], withheld: [], effects: plan.effects, projects } };
+  }
+  for (const other of listSavedWorkspaces(engine.store)) {
+    if (other.state !== "ready") continue;
+    let otherInstall: ReportInstall;
+    try {
+      otherInstall = engine.resolveInstall(other.path);
+    } catch {
+      continue;
+    }
+    if (otherInstall.installPath !== install.installPath) continue;
+    let started: string[] = [];
+    let refresh_error: string | null = null;
+    if (kill) refresh_error = "the kill switch is engaged; nothing starts until the owner releases it";
+    else {
+      const answer = refreshReports(engine.reports, other);
+      if (!answer.ok) refresh_error = answer.message;
+      else {
+        started = [...answer.started];
+        answer.done.catch(() => undefined);
+      }
+    }
+    const readiness = startReadiness(engine.store, other);
+    if (readiness !== undefined) readiness.done.catch(() => undefined);
+    projects.push({ workspace_id: other.id, started, refresh_error, readiness_started: readiness !== undefined });
+  }
+  return {
+    status: 200,
+    body: {
+      workspace_id: ws.id,
+      plugin_version: install.contract.plugin_version,
+      from_version: plan.from_version,
+      adopted: plan.adoptable,
+      withheld: plan.withheld,
+      effects: plan.effects,
+      projects,
+    },
+  };
 });
 
 /** Re-run readiness on demand; the result is served on the overview and the workspace read when it ends. */
@@ -666,6 +740,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "GET /loomwright/action-runs/:id": runRoute,
   "PUT /loomwright/workspaces/:id/schedule": scheduleRoute,
   "POST /loomwright/workspaces/:id/readiness": readinessRoute,
+  "POST /loomwright/workspaces/:id/catch-up": catchUpRoute,
   "POST /loomwright/action-runs/:id/stop": stopRunRoute("stop"),
   "POST /loomwright/action-runs/:id/kill": stopRunRoute("kill"),
   "GET /loomwright/workspaces/:id/automate-runs": automateRunsRoute,

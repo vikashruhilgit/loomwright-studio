@@ -140,6 +140,36 @@ describe("the overview", () => {
     expect(fake.requestsTo("GET /loomwright/overview").length).toBe(settled);
   });
 
+  it("Catch up posts for a Loomwright past the pin, and a pinned Loomwright shows no button", async () => {
+    const pending = [{ kind: "report" as const, name: "janitor", script: "scripts/janitor-report.sh", reason: "same bytes as Loomwright 18.7.1" }];
+    const withheld = [{ kind: "report" as const, name: "backlog", script: "scripts/automate-helpers.sh", reason: "its script differs" }];
+    const catchUp = { plugin_version: "18.11.0", from_version: "18.7.1" as const, pending, withheld, effects: "unread" as const };
+    const fake = kernel(() => [row(1, { loomwright: { plugin_version: "18.11.0" }, catch_up: catchUp }), row(2, { loomwright: { plugin_version: "18.11.0" }, catch_up: catchUp }), row(3)]);
+    fake.route("POST /loomwright/workspaces/:id/catch-up", (req) =>
+      ok({
+        workspace_id: Number(req.params?.id),
+        plugin_version: "18.11.0",
+        from_version: "18.7.1",
+        adopted: pending,
+        withheld,
+        effects: "unread",
+        projects: [{ workspace_id: 1, started: ["janitor"], refresh_error: null, readiness_started: true }],
+      }),
+    );
+    const rows = await open(fake);
+    expect(within(rows[0] as HTMLElement).getByTestId("loomwright-catch-up").textContent).toBe("Catch up Loomwright 18.11.0");
+    expect(screen.getAllByTestId("loomwright-catch-up-note")).toHaveLength(1);
+    expect(within(rows[1] as HTMLElement).queryByTestId("loomwright-catch-up-note")).toBeNull();
+    expect(within(rows[2] as HTMLElement).queryByTestId("loomwright-catch-up")).toBeNull();
+    await act(async () => {
+      fireEvent.click(within(rows[0] as HTMLElement).getByTestId("loomwright-catch-up"));
+    });
+    await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/catch-up").map((r) => r.req.params)).toEqual([{ id: 1 }]));
+    expect(screen.getByTestId("loomwright-notice").className).toContain("loomwright-note");
+    expect(screen.getByTestId("loomwright-notice").textContent).toContain("Caught up janitor.");
+    expect(screen.getByTestId("loomwright-notice").textContent).toContain("Left out: backlog (scripts/automate-helpers.sh).");
+  });
+
   it("says the kernel runs no cockpit when the overview answers 503 cockpit_unavailable", async () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/overview", () => ({ ok: false, status: 503, body: { error: "cockpit_unavailable", message: "no engine" } }));

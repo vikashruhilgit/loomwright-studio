@@ -11,7 +11,8 @@ import type { LoomwrightOverviewResponse, LoomwrightWorkspaceResponse, StudioBri
 import { commandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
 import { failureDetail } from "../schedules/model";
-import { POLL_MS, anyRunning, readOverview, readWorkspace, refreshWorkspace, replyProblem, usePolledRead } from "./cockpit-api";
+import { catchUpDoneText } from "./model";
+import { POLL_MS, anyRunning, catchUpWorkspace, readOverview, readWorkspace, refreshWorkspace, replyProblem, usePolledRead } from "./cockpit-api";
 import { useLoomwrightCommands } from "./commands";
 import { Overview, WorkspaceSummary, workspaceName } from "./Overview";
 import { ProjectTabs } from "./ProjectTabs";
@@ -48,7 +49,9 @@ export function LoomwrightScreen({ api, registry = commandRegistry, pollMs = POL
   const overview = usePolledRead<LoomwrightOverviewResponse>(workspace === null ? "overview" : "", () => readOverview(api), anyOverviewRunning, pollMs);
   const page = usePolledRead<LoomwrightWorkspaceResponse>(workspace === null ? "" : `workspace:${workspace}`, () => readWorkspace(api, workspace ?? 0), anyRunning, pollMs);
   const [refreshing, setRefreshing] = useState<ReadonlySet<number>>(new Set());
+  const [catching, setCatching] = useState<ReadonlySet<number>>(new Set());
   const [notice, setNotice] = useState<string | undefined>(undefined);
+  const [noticeTone, setNoticeTone] = useState<"problem" | "note">("problem");
   const root = useRef<HTMLElement>(null);
   const focusNext = useRef<string | undefined>(undefined);
   const mounted = useRef(true);
@@ -71,11 +74,28 @@ export function LoomwrightScreen({ api, registry = commandRegistry, pollMs = POL
       if (!mounted.current) return;
       setRefreshing((prev) => new Set([...prev].filter((id) => !fresh.includes(id))));
       const failed = replies.flatMap(({ id, reply }) => (reply.kind === "ok" ? [] : [`workspace ${id}: ${replyProblem("POST /loomwright/workspaces/:id/refresh", reply)}`]));
+      setNoticeTone("problem");
       setNotice(failed.length === 0 ? undefined : `Refresh failed for ${failed.join("; ")}.`);
       overview.reload();
       page.reload();
     },
     [api, refreshing, overview, page],
+  );
+
+  const catchUp = useCallback(
+    async (id: number): Promise<void> => {
+      if (catching.has(id) || refreshing.has(id)) return;
+      setCatching((prev) => new Set([...prev, id]));
+      const reply = await catchUpWorkspace(api, id);
+      if (!mounted.current) return;
+      setCatching((prev) => new Set([...prev].filter((n) => n !== id)));
+      const failed = reply.kind !== "ok" || reply.body.projects.some((project) => project.refresh_error !== null);
+      setNoticeTone(failed ? "problem" : "note");
+      setNotice(reply.kind === "ok" ? catchUpDoneText(reply.body) : `Catch up failed: ${replyProblem("POST /loomwright/workspaces/:id/catch-up", reply)}.`);
+      overview.reload();
+      page.reload();
+    },
+    [api, catching, refreshing, overview, page],
   );
 
   const refreshAll = (): void => void refresh((overview.read.lastOk?.workspaces ?? []).map((w) => w.workspace_id));
@@ -108,7 +128,7 @@ export function LoomwrightScreen({ api, registry = commandRegistry, pollMs = POL
 
   let content;
   if (route.kind === "overview") {
-    content = <Overview read={overview.read} refreshing={refreshing} offline={offline} onRefresh={(id) => void refresh([id])} onRefreshAll={refreshAll} notice={notice} />;
+    content = <Overview read={overview.read} refreshing={refreshing} catching={catching} offline={offline} onRefresh={(id) => void refresh([id])} onCatchUp={(id) => void catchUp(id)} onRefreshAll={refreshAll} notice={notice} noticeTone={noticeTone} />;
   } else {
     const data = page.read.lastOk;
     const latest = page.read.latest;
@@ -132,11 +152,11 @@ export function LoomwrightScreen({ api, registry = commandRegistry, pollMs = POL
         </nav>
         {data === undefined ? null : (
           <div className="loomwright-row" data-testid="loomwright-page-head">
-            <WorkspaceSummary row={data} refreshing={refreshing.has(route.workspace)} offline={offline} onRefresh={() => void refresh([route.workspace])} linked={false} />
+            <WorkspaceSummary row={data} refreshing={refreshing.has(route.workspace)} catching={catching.has(route.workspace)} offline={offline} onRefresh={() => void refresh([route.workspace])} onCatchUp={() => void catchUp(route.workspace)} linked={false} showCatchUpNote />
           </div>
         )}
         {notice === undefined ? null : (
-          <p className="loomwright-problem" role="alert" data-testid="loomwright-notice">
+          <p className={noticeTone === "note" ? "loomwright-note" : "loomwright-problem"} role="alert" data-testid="loomwright-notice">
             {notice}
           </p>
         )}

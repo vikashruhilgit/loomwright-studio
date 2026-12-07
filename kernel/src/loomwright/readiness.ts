@@ -42,7 +42,7 @@ import type { LoomwrightInstallSettings } from "../loop/types.js";
 import { isInsideResolved, isProtectedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
 import { resolveLoomwrightInstall } from "./active-install.js";
-import { resolveCockpitContract } from "./cockpit-contract.js";
+import { resolveInstallCockpit } from "./pin-adoption.js";
 import type { ResolvedCockpitContract } from "./cockpit-contract.js";
 import type { LoomwrightHostSwitch } from "./contract.js";
 import {
@@ -137,6 +137,11 @@ export interface ReadinessDeps {
   readonly killSwitchEngaged?: () => boolean;
   /** Default `HOST_MODE_UNSAFE_REPORTS`. */
   readonly unsafeReports?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * Setup modules adopted by the owner's catch-up, for a version with no exact setup pin. Absent, or an empty
+   * list: the check reads that Studio pins none for this version.
+   */
+  readonly adoptedSetup?: (pluginVersion: string, installPath: string) => readonly PinnedSetupStatus[] | undefined;
 }
 
 // ---- The pinned setup status scripts ----------------------------------------------------------------------------
@@ -370,7 +375,9 @@ async function setupChecks(ctx: Ctx): Promise<ReadinessCheck[]> {
       return state === undefined ? check(`setup:${m.name}`, "unknown", `the setup report does not state ${m.name} as ok, missing, partial or unknown`, fix) : check(`setup:${m.name}`, state, `the setup report reads ${state}`, fix);
     });
   }
-  const pinned = Object.hasOwn(PINNED_SETUP_STATUS, cockpit.plugin_version) ? PINNED_SETUP_STATUS[cockpit.plugin_version] : undefined;
+  const exact = Object.hasOwn(PINNED_SETUP_STATUS, cockpit.plugin_version) ? PINNED_SETUP_STATUS[cockpit.plugin_version] : undefined;
+  const adopted = exact === undefined ? ctx.deps.adoptedSetup?.(cockpit.plugin_version, install.installPath) : undefined;
+  const pinned = exact ?? (adopted !== undefined && adopted.length > 0 ? adopted : undefined);
   if (pinned === undefined) return [check("setup", "unknown", `Loomwright ${cockpit.plugin_version} declares no setup and Studio pins none for it`, null)];
   const hostSwitch = install.contract.host_switch;
   const out: ReadinessCheck[] = [];
@@ -458,7 +465,7 @@ export async function runReadiness(deps: ReadinessDeps, workspace: ReportWorkspa
   }
   let cockpit: ResolvedCockpitContract | null = null;
   try {
-    cockpit = install === null ? null : resolveCockpitContract(install.contract);
+    cockpit = install === null ? null : resolveInstallCockpit(install.contract, install.installPath, deps.store.dataDir);
   } catch {
     cockpit = null;
   }
