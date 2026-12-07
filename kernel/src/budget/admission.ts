@@ -1,6 +1,6 @@
 import type { AdmissionRequest } from "../sessions/types.js";
 import type { Store } from "../store/store.js";
-import { activeParks, admissionProvider, agentRefusal, appendEvent, capRetryAt, clockOf } from "./internal.js";
+import { activeParks, admissionAuth, agentRefusal, appendEvent, capRetryAt, clockOf } from "./internal.js";
 import type { AgentRefusalReason, Clock } from "./internal.js";
 import { DEFAULT_BUDGET_CONFIG, validateBudgetConfig } from "./types.js";
 import type { AgentLimitsLookup, BudgetAuth, BudgetConfig, BudgetDeps, BudgetOptions } from "./types.js";
@@ -70,6 +70,8 @@ export type BudgetAdmissionDecision =
 export class BudgetAdmission {
   readonly #store: Store;
   readonly #auth: BudgetAuth;
+  /** lq8 (D60): the run provider, when configured. */
+  readonly #run: BudgetAuth | undefined;
   readonly #config: BudgetConfig;
   readonly #agentLimits: ((agent: string) => AgentLimitsLookup) | undefined;
   readonly #clock: Clock;
@@ -77,6 +79,7 @@ export class BudgetAdmission {
   constructor(options: BudgetOptions, deps: BudgetDeps = {}) {
     this.#store = options.store;
     this.#auth = options.authProvider;
+    this.#run = options.runAuthProvider;
     this.#config = validateBudgetConfig(options.config ?? DEFAULT_BUDGET_CONFIG);
     this.#agentLimits = options.agentLimits;
     this.#clock = clockOf(deps);
@@ -89,7 +92,8 @@ export class BudgetAdmission {
       const ref = { sessionId: null, taskId: request.task };
 
       // One key: the provider's stable id, as the cap tracker keys parks. The label is never compared.
-      const provider = admissionProvider(this.#auth, request.provider);
+      const owner = admissionAuth(this.#auth, this.#run, request.provider);
+      const provider = owner.id;
       const parks = activeParks(this.#store, provider, at);
       if (parks.length > 0) {
         // The cap's notify went out when the account was parked (once per window).
@@ -97,7 +101,7 @@ export class BudgetAdmission {
       }
 
       // Settings, then the token limit (starts only; a resume is admitted past it), then sessions at once (see the class doc).
-      const refusal = agentRefusal(this.#store, this.#auth, this.#config, this.#agentLimits, this.#clock, request, now, ref, at);
+      const refusal = agentRefusal(this.#store, owner, this.#config, this.#agentLimits, this.#clock, request, now, ref, at);
       if (refusal !== null) return this.#refuse(request, refusal.reason, refusal.retryAt, refusal.details, at);
       return { admitted: true };
     });

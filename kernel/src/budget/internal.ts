@@ -214,6 +214,27 @@ export function admissionProvider(auth: BudgetAuth, requested: string): string {
   return provider;
 }
 
+/**
+ * lq8 (D60): the provider a request names, as one of this budget's: the session provider, or the run provider when
+ * one is configured. Any other id throws (fail closed, as `admissionProvider` does): the manager and the budget then
+ * hold different providers, a wiring error.
+ */
+export function admissionAuth(auth: BudgetAuth, run: BudgetAuth | undefined, requested: string): BudgetAuth {
+  if (run !== undefined && run.id !== auth.id && requested === run.id) return run;
+  admissionProvider(auth, requested);
+  return auth;
+}
+
+/**
+ * lq8 (D60): the provider a session's signals belong to: its row's `auth_provider` when that is the run provider,
+ * else the session provider (a row from before migration 33 has none).
+ */
+export function sessionAuth(store: Store, auth: BudgetAuth, run: BudgetAuth | undefined, sessionId: number): BudgetAuth {
+  if (run === undefined || run.id === auth.id) return auth;
+  const recorded = store.prepare<[number], string | null>("SELECT auth_provider FROM sessions WHERE id = ?").pluck().get(sessionId);
+  return recorded === run.id ? run : auth;
+}
+
 /** When a cap refusal may try again: the latest `resets_at` of `parks`, or `null` when one is unknown. */
 export function capRetryAt(parks: readonly ActivePark[]): string | null {
   return parks.some((p) => p.resets_at === null)

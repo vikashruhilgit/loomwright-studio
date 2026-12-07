@@ -57,12 +57,19 @@ CREATE TABLE IF NOT EXISTS lane_sessions (
  *   last `result` (the partial candidate);
  * - `lane_sessions`: each lane or lane-phase session's `system/init` `apiKeySource` (D60's billing check).
  *
- * Only the kernel's lane watcher writes them. Creates no SQL trigger. Safe to re-run: `CREATE TABLE IF NOT EXISTS`.
+ * Also `sessions.auth_provider` (D60): the auth provider id a session ran on, written by the session manager at insert,
+ * read by admission, the cap tracker and a resume; NULL on every earlier row (the session provider).
+ *
+ * Only the kernel's lane watcher writes the four lane tables. Creates no SQL trigger. Safe to re-run: `CREATE TABLE IF NOT EXISTS`.
  */
 export const laneRuns: Migration = {
   version: 33,
   name: "lane_runs",
   up: (db: Database.Database) => {
     db.exec(TABLES);
+    // D60: the auth provider each session runs on (Studio's sessions on the session provider, Loomwright's runs on the
+    // run provider). NULL for every earlier row, which ran on the session provider. Guarded so a re-run is a no-op.
+    const columns = db.prepare<[], { name: string }>("SELECT name FROM pragma_table_info('sessions')").all().map((c) => c.name);
+    if (!columns.includes("auth_provider")) db.exec("ALTER TABLE sessions ADD COLUMN auth_provider TEXT");
   },
 };

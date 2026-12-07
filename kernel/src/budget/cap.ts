@@ -1,7 +1,7 @@
 import { USAGE_LIMIT_ERROR_PREFIXES } from "@anthropic-ai/claude-agent-sdk";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Store } from "../store/store.js";
-import { MAX_EVENT_TEXT, activeParks, appendEvent, appendNotify, clockOf, scheduleCapWakeup } from "./internal.js";
+import { MAX_EVENT_TEXT, activeParks, appendEvent, appendNotify, clockOf, scheduleCapWakeup, sessionAuth } from "./internal.js";
 import type { Clock, EventRef } from "./internal.js";
 import type { BudgetAuth, BudgetDeps, BudgetOptions } from "./types.js";
 
@@ -133,6 +133,8 @@ const RATE_LIMIT_STATUSES: ReadonlySet<string> = new Set(["allowed", "allowed_wa
 interface CapOwner {
   readonly key: string;
   readonly label: string;
+  /** lq8 (D60): the provider whose parks these are (its notify carries it). */
+  readonly auth: BudgetAuth;
 }
 
 /**
@@ -198,11 +200,14 @@ interface CapOwner {
 export class CapTracker {
   readonly #store: Store;
   readonly #auth: BudgetAuth;
+  /** lq8 (D60): the run provider, when configured. */
+  readonly #run: BudgetAuth | undefined;
   readonly #clock: Clock;
 
   constructor(options: BudgetOptions, deps: BudgetDeps = {}) {
     this.#store = options.store;
     this.#auth = options.authProvider;
+    this.#run = options.runAuthProvider;
     this.#clock = clockOf(deps);
   }
 
@@ -220,7 +225,9 @@ export class CapTracker {
         .get(sessionId);
       // The provider's id is the key (admission reads the same); its label, read once, is display only.
       // Never the row's frozen `auth_account` label.
-      const owner: CapOwner = { key: this.#auth.id, label: this.#auth.account };
+      // lq8 (D60): the session's own provider (a Loomwright run on the run provider parks that provider, never Studio's key).
+      const auth = sessionAuth(this.#store, this.#auth, this.#run, sessionId);
+      const owner: CapOwner = { key: auth.id, label: auth.account, auth };
       const ref: EventRef = { sessionId, taskId: row?.task_id ?? null };
       if (capText !== undefined) this.#textFallback(owner, capText, ref, now, at);
       else if (isRateLimitEvent) this.#rateLimitEvent(owner, message.rate_limit_info as unknown, ref, now, at);
@@ -251,7 +258,7 @@ export class CapTracker {
     );
     appendNotify(
       this.#store,
-      this.#auth,
+      owner.auth,
       label,
       ref,
       { reason: "cap_reached", rate_limit_type: TEXT_FALLBACK_TYPE, resets_at: null, recheck_at: resetsAt, text },
@@ -373,7 +380,7 @@ export class CapTracker {
       );
       appendNotify(
         this.#store,
-        this.#auth,
+        owner.auth,
         label,
         ref,
         { reason: "cap_reached", rate_limit_type: type, resets_at: known ? resetsAt : null, ...(known ? {} : { recheck_at: resetsAt }) },
@@ -455,7 +462,7 @@ export class CapTracker {
       at,
     );
     if (later) {
-      appendNotify(this.#store, this.#auth, label, ref, { reason: "cap_reached", rate_limit_type: type, resets_at: resetsAt }, at);
+      appendNotify(this.#store, owner.auth, label, ref, { reason: "cap_reached", rate_limit_type: type, resets_at: resetsAt }, at);
     }
     scheduleCapWakeup(
       this.#store,

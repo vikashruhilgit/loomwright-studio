@@ -13,7 +13,7 @@ import { readSessionLoomwright } from "../sessions/loomwright-path.js";
 import { isLaneName, isToolUseId, laneAnswer, laneInbox, laneStatus, lanesRootOf, runScript } from "./lanes.js";
 import type { LaneQuestion, LaneRow, ScriptRun } from "./lanes.js";
 import { laneUsageOf } from "../automate/lane-usage.js";
-import { LANE_STOP_EVENT, nonApiKeySessions } from "./lane-watch.js";
+import { LANE_STOP_EVENT, nonCliLoginSessions } from "./lane-watch.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { isRunId } from "../automate/run-state.js";
 
@@ -50,7 +50,7 @@ export interface LaneRunView {
   readonly questions: readonly LaneQuestion[];
   /** Why the lanes or questions could not be read now (`lanes` then holds only the counted ones). */
   readonly read_error: string | null;
-  readonly not_api_key: readonly { readonly lane: string; readonly api_key_source: string | null }[];
+  readonly not_cli_login: readonly { readonly lane: string; readonly api_key_source: string | null }[];
   readonly last_stop: { readonly at: string; readonly why: string; readonly lanes: readonly { readonly lane: string; readonly outcome: string; readonly detail: string }[] } | null;
 }
 
@@ -145,7 +145,7 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
       lanes,
       questions,
       read_error: readError,
-      not_api_key: nonApiKeySessions(store, r.id).map((s) => ({ lane: s.lane, api_key_source: s.api_key_source })),
+      not_cli_login: nonCliLoginSessions(store, r.id).map((s) => ({ lane: s.lane, api_key_source: s.api_key_source })),
       last_stop: lastStop(store, r.id),
     });
   }

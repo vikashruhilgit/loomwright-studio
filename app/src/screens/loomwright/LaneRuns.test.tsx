@@ -22,7 +22,7 @@ describe("a Start's Loomwright flags", () => {
     expect(startFlagArgs({ ...NO_FLAGS, parallel: "0" })).toHaveProperty("problems.parallel");
     expect(startFlagArgs({ ...NO_FLAGS, limit: "2.5" })).toHaveProperty("problems.limit");
     expect(startFlagArgs({ ...NO_FLAGS, maxTokens: "-1" })).toHaveProperty("problems.maxTokens");
-    expect(startRefusalText("parallel_needs_api_key", "x")).toMatch(/needs the API key/);
+    expect(startRefusalText("parallel_needs_cli_login", "x")).toMatch(/must use the CLI login/);
   });
 
   it("puts the flags after --backlog <path>, and a bad field keeps Start off", async () => {
@@ -71,7 +71,7 @@ const laneRun = (over: Partial<LaneRunView> = {}): LaneRunView => ({
   ],
   questions: [{ lane: "L2", tool_use_id: "toolu_9", question: "Which approach?", header: "LP-APPROACH", options: ["Plan A", "Plan B"], asked_at: null }],
   read_error: null,
-  not_api_key: [],
+  not_cli_login: [],
   last_stop: null,
   ...over,
 });
@@ -111,13 +111,13 @@ describe("the Queue tab's lanes", () => {
   it("shows a refused answer, a lane not on the API key and the last stop's outcomes in words", async () => {
     const fake = fakeBridge();
     const r = laneRun({
-      not_api_key: [{ lane: "L2", api_key_source: "none" }],
+      not_cli_login: [{ lane: "L2", api_key_source: "ANTHROPIC_API_KEY" }],
       last_stop: { at: "t", why: "stop_all", lanes: [{ lane: "L1", outcome: "stopped", detail: "lane-remove: refused — L1 — dirty working tree" }, { lane: "L2", outcome: "removed", detail: "" }] },
     });
     fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [r] }));
     fake.route("POST /loomwright/workspaces/:id/lanes/answer", () => refused(409, "question_not_pending", "L2 has no pending question toolu_9"));
     render(<LaneRuns api={fake.bridge} workspace={5} pollMs={10_000} />);
-    expect((await screen.findByTestId("loomwright-lane-auth")).textContent).toBe("L2 ran on none, not the API key, so Studio stopped this run.");
+    expect((await screen.findByTestId("loomwright-lane-auth")).textContent).toBe("L2 (ANTHROPIC_API_KEY) ran on a key, not the CLI login, so Studio stopped this run.");
     const stop = screen.getByTestId("loomwright-lane-stop");
     expect(stop.textContent).toMatch(/Last stop \(Stop all\)/);
     expect(within(stop).getAllByTestId("loomwright-lane-stop-outcome").map((o) => o.getAttribute("data-outcome"))).toEqual(["stopped", "removed"]);

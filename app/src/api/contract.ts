@@ -194,6 +194,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/audit", origin: "p7-item-07" },
   { method: "GET", path: "/settings", origin: "p7-item-08" },
   { method: "PUT", path: "/settings/auth-provider", origin: "d42" },
+  { method: "PUT", path: "/settings/runs-auth-provider", origin: "lq8" },
   { method: "PUT", path: "/settings/api-key", origin: "d42" },
   { method: "GET", path: "/connectors/github/app/upgrade", origin: "p8-item-03" },
   { method: "POST", path: "/connectors/mcp/:kind/connect", origin: "p8-item-06" },
@@ -1736,6 +1737,11 @@ export interface SettingsResponse {
    * made with no restart wired): it applies at the next kernel start. `null` when none; absent from an older kernel.
    */
   readonly pending_provider?: string | null;
+  /**
+   * lq8 (D60): the provider Loomwright's runs and their lanes use (`in_use`, `null`: Studio's session provider) and the
+   * owner's recorded choice (`chosen`). `null` when the kernel wired no auth controls; absent from an older kernel.
+   */
+  readonly runs_provider?: { readonly in_use: string | null; readonly chosen: string | null } | null;
   readonly data_dir: string;
   readonly notifier: NotifierKind;
   /** The Loomwright install the adapter resolved, or why it did not. */
@@ -2029,6 +2035,7 @@ export interface ContractRouteMap {
   "GET /audit": Route<AuditQuery, undefined, AuditResponse>;
   "GET /settings": Route<NoQuery, undefined, SettingsResponse>;
   "PUT /settings/auth-provider": Route<NoQuery, AuthProviderChoiceBody, AuthProviderChoiceResponse>;
+  "PUT /settings/runs-auth-provider": Route<NoQuery, RunsProviderChoiceBody, RunsProviderChoiceResponse>;
   "PUT /settings/api-key": Route<NoQuery, ApiKeyBody, ApiKeyResponse>;
   "GET /connectors/github/app/upgrade": Route<NoQuery, undefined, GitHubAppUpgradeResponse>;
   "POST /connectors/mcp/:kind/connect": Route<NoQuery, undefined, McpConnectResponse>;
@@ -2116,7 +2123,7 @@ export interface LaneRunView {
   readonly lanes: readonly LaneView[];
   readonly questions: readonly LaneQuestion[];
   readonly read_error: string | null;
-  readonly not_api_key: readonly { readonly lane: string; readonly api_key_source: string | null }[];
+  readonly not_cli_login: readonly { readonly lane: string; readonly api_key_source: string | null }[];
   readonly last_stop: { readonly at: string; readonly why: string; readonly lanes: readonly { readonly lane: string; readonly outcome: string; readonly detail: string }[] } | null;
 }
 
@@ -3193,4 +3200,16 @@ export interface AppPreferencesBridge {
   set(patch: AppPreferencesPatch): Promise<AppPreferences>;
   /** Opens the main process's own resolved data folder in Finder (it takes no path); `false` if it could not be opened. */
   revealDataDir(): Promise<boolean>;
+}
+
+/** lq8 (D60): `PUT /settings/runs-auth-provider`: the provider Loomwright's runs use, or `null` for Studio's session provider. */
+export interface RunsProviderChoiceBody {
+  readonly provider: string | null;
+}
+
+/** Its answer: 202 when the kernel restarts on it (or records it for its next start), 200 when already in use. Refusals as the D42 switch's. */
+export interface RunsProviderChoiceResponse {
+  readonly in_use: string | null;
+  readonly chosen: string | null;
+  readonly restarting: boolean;
 }

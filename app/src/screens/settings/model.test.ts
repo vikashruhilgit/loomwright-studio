@@ -60,12 +60,18 @@ describe("parseSettings: the contract's known fields, nothing else", () => {
       providers: [],
       providerSource: null,
       pendingProvider: null,
+      // lq8: absent from an older kernel, so no "Loomwright runs bill to" block.
+      runsProvider: null,
       dataDir: "/Users/o/.loomwright-studio",
       notifier: "osascript",
       loomwright: { ok: true, installPath: "/Users/o/.claude/plugins/loomwright" },
       // wa-c: absent from an older kernel, so no "Wright's tools" block.
       wrightTools: null,
     });
+    // lq8 (D60): the run provider and the recorded choice; a malformed one reads as absent.
+    expect(parseSettings(body({ runs_provider: { in_use: "cli-login", chosen: "cli-login" } }))?.runsProvider).toEqual({ inUse: "cli-login", chosen: "cli-login" });
+    expect(parseSettings(body({ runs_provider: { in_use: null, chosen: null } }))?.runsProvider).toEqual({ inUse: null, chosen: null });
+    expect(parseSettings(body({ runs_provider: { in_use: 7 } }))?.runsProvider).toBeNull();
   });
 
   it("wa-c: reads wright_tools field by field; a malformed one is null and the rest of the reply still reads", () => {

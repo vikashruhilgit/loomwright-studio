@@ -352,13 +352,15 @@ describe("migrations", () => {
       "resolved_at",
       "resolution",
     ]);
-    expect(columns(store, "sessions").slice(-6)).toEqual([
+    expect(columns(store, "sessions").slice(-7)).toEqual([
       "loomwright_path",
       "leader_started_at",
       "kill_incomplete_at",
       "playbook",
       "playbook_version",
       "cwd",
+      // lq8 (D60): the provider each session ran on.
+      "auth_provider",
     ]);
     expect(columns(store, "budget").slice(-1)).toEqual(["thinking_tokens"]);
     expect(columns(store, "cap_state").slice(-5)).toEqual([
@@ -807,7 +809,8 @@ describe("migration 9: cap keys on the provider id", () => {
   });
 
   it("KNOWN_PROVIDER_IDS covers every provider id this build registers", async () => {
-    expect(KNOWN_PROVIDER_IDS).toEqual(expect.arrayContaining(await availableProviderIds()));
+    // lq8: `cli-login` (D60) is registered after migration 9 ran, so no cap row was ever keyed by its label: nothing to move.
+    expect(KNOWN_PROVIDER_IDS).toEqual(expect.arrayContaining((await availableProviderIds()).filter((id) => id !== "cli-login")));
   });
 
   it("a re-run is safe: a moved label finds nothing, a kept label is copied again without duplicates or lifting a later park", () => {

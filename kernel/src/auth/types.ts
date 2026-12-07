@@ -27,7 +27,9 @@ export type AuthHealthErrorReason =
   | "token_created_at_unreadable"
   | "clock_unreadable"
   | "rejection_unreadable"
-  | "health_threw";
+  | "health_threw"
+  // lq8 (D60): the `cli-login` provider could not run or read `claude auth status`.
+  | "login_status_unreadable";
 
 /**
  * The result of `AuthProvider.health()`. Exactly six variants. `health()` is

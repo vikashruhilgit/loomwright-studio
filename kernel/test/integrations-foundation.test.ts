@@ -432,13 +432,13 @@ describe("migration 17: phase_6_foundation (AC1)", () => {
 
     inspect((db) => {
       expect(() => checkAfterMigrating(db, tmp, migrations)).not.toThrow();
-      const added: Record<string, string[]> = { playbooks: ["mode", "mode_set_by", "merge_requirement", "merge_requirement_set_by", "jobs_json", "target_repo", "archived_at"], playbook_runs: ["item_ref", "item_revision"], auth_providers: ["rejected_at", "rejected_fingerprint"], agents: ["archived_at"] };
+      const added: Record<string, string[]> = { playbooks: ["mode", "mode_set_by", "merge_requirement", "merge_requirement_set_by", "jobs_json", "target_repo", "archived_at"], playbook_runs: ["item_ref", "item_revision"], auth_providers: ["rejected_at", "rejected_fingerprint"], agents: ["archived_at"], sessions: ["auth_provider"] };
       for (const t of before.tables) {
         const cols = before.cols[t] ?? [];
         expect(columnsOf(db, t), t).toEqual([...cols, ...(added[t] ?? [])]);
         expect(db.prepare(`SELECT ${cols.map((c) => `quote(${c})`).join(", ")} FROM ${t} ORDER BY rowid`).raw().all(), t).toEqual(before.rows[t]);
       }
-      const altered = (o: { name: string }): boolean => o.name === "playbooks" || o.name === "playbook_runs" || o.name === "auth_providers" || o.name === "agents";
+      const altered = (o: { name: string }): boolean => o.name === "playbooks" || o.name === "playbook_runs" || o.name === "auth_providers" || o.name === "agents" || o.name === "sessions"; // lq8: migration 33 adds sessions.auth_provider
       const named = (o: { name: string }): boolean => before.objects.some((b) => b.name === o.name);
       // Migration 20 (phase_8_foundation, its own tests in phase-8-foundation.test.ts) adds its three tables and their unique indexes on top of 17's,
       // and migration 22 (thread_continuity, its own tests in brain-threads.test.ts) its two tables and their index;

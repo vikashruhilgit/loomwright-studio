@@ -18,11 +18,12 @@ describe("CONTRACT_ROUTES", () => {
     }
   });
 
-  it("holds a PUT only on the memory write, the two Settings auth writes (D42), the away setting's write (D51), the Loomwright cockpit's mode write (lc-1) and its refresh schedule write (lc-2), the run queue's limit (lq1), a project's Manager slot (lq2) and its question routing (lq3)", () => {
+  it("holds a PUT only on the memory write, the two Settings auth writes (D42), the away setting's write (D51), the Loomwright cockpit's mode write (lc-1) and its refresh schedule write (lc-2), the run queue's limit (lq1), a project's Manager slot (lq2), its question routing (lq3) and the run provider (lq8)", () => {
     const puts = CONTRACT_ROUTES.filter((r) => r.method === "PUT");
     expect(puts.map((r) => `${r.method} ${r.path} ${r.origin}`)).toEqual([
       "PUT /memory/file p7-item-06",
       "PUT /settings/auth-provider d42",
+      "PUT /settings/runs-auth-provider lq8",
       "PUT /settings/api-key d42",
       "PUT /automate/run-queue/limit lq1",
       "PUT /away d51",

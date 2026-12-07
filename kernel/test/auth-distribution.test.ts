@@ -88,6 +88,8 @@ describe("distribution build (AC6, D29)", () => {
       const out = build(true);
       expect(existsSync(join(out, "auth", "registry.js"))).toBe(true);
       expect(existsSync(join(out, "auth", "subscription-token.js"))).toBe(false);
+      // lq8 (D60): the cli-login run provider is personal-build only too.
+      expect(existsSync(join(out, "auth", "cli-login.js"))).toBe(false);
 
       const files = filesUnder(out);
       expect(files.some((f) => f.includes("subscription-token"))).toBe(false);
@@ -114,7 +116,8 @@ describe("distribution build (AC6, D29)", () => {
       );
 
       const report = loadBuiltRegistry(out);
-      expect(report.ids).toEqual(["api-key", "subscription-token"]);
+      expect(report.ids).toEqual(["api-key", "cli-login", "subscription-token"]);
+      expect(existsSync(join(out, "auth", "cli-login.js"))).toBe(true);
       expect(report.subscription).toEqual({ selected: "subscription-token" });
     },
     BUILD_TIMEOUT_MS,

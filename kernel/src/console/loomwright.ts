@@ -125,7 +125,7 @@ export interface LoomwrightCockpitDeps {
   readonly readRunState?: (checkout: string) => RunStateRead;
   readonly killSwitchEngaged?: () => boolean;
   /** lq8 (D60): the auth provider every session runs on (a page start's `--parallel` needs `api-key`). */
-  readonly authProviderId?: () => string | undefined;
+  readonly runAuthProviderId?: () => string | undefined;
   /** lq8 (D60): the session manager's lane command env and stop, for the lane watch and the owner's lane answer. Absent: no lane watch. */
   readonly lanes?: {
     readonly laneCommandEnv: (sessionId: number) => NodeJS.ProcessEnv;
@@ -186,7 +186,7 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
     sessions: deps.sessions,
     wrightSettings: deps.wrightSettings,
     killSwitchEngaged,
-    ...(deps.authProviderId === undefined ? {} : { authProviderId: deps.authProviderId }),
+    ...(deps.runAuthProviderId === undefined ? {} : { runAuthProviderId: deps.runAuthProviderId }),
     ...(deps.readRunState === undefined ? {} : { readRunState: deps.readRunState }),
     ...(deps.janitorRunner === undefined ? {} : { janitorRunner: deps.janitorRunner }),
     ...(deps.guardedRunner === undefined ? {} : { guardedRunner: deps.guardedRunner }),

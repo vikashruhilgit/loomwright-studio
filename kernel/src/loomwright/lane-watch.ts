@@ -6,8 +6,9 @@
 //    running parallel parent there is that session's run). A later resume's session becomes the run's coordinator.
 // 2. Usage: every lane and lane-phase stream log (live, and Loomwright's salvage copy after removal) is read forward
 //    from where the last read stopped (`./lane-usage.ts`), into the `budget` ledger against the crew member (D24).
-// 3. Billing (owner, 2026-12-06, question b): each lane session's `system/init` `apiKeySource` is recorded; any value
-//    but `ANTHROPIC_API_KEY` stops the run (its coordinator and lanes) once, with one event and one notify.
+// 3. Billing (owner, 2026-12-07, question b revised): each lane session's `system/init` `apiKeySource` is recorded; any
+//    value but `none` (the CLI's own login; a key means Studio's or another key reached Loomwright's work) stops the run
+//    (its coordinator and lanes) once, with one event and one notify.
 // 4. Stop: when the run's coordinator ended by the owner's Stop or Kill, its lanes are stopped through Loomwright's own
 //    commands (`../loomwright/lanes.ts` `stopLane`). `POST /stop-all` calls `stopAllLanes` itself (the loop is stopped
 //    then). Each stop appends one `lane_stop` event naming every lane's outcome.
@@ -35,10 +36,10 @@ export const LANE_WATCH_MS = 15_000;
 /** The most bytes one read takes from one log (the rest waits for the next read). */
 export const LANE_LOG_READ_MAX = 8 * 1024 * 1024;
 /** The only `apiKeySource` a lane may run on (D60). */
-export const LANE_API_KEY_SOURCE = "ANTHROPIC_API_KEY";
+export const LANE_LOGIN_KEY_SOURCE = "none";
 
 export const LANE_STOP_EVENT = "lane_stop";
-export const LANE_AUTH_EVENT = "lane_auth_not_api_key";
+export const LANE_AUTH_EVENT = "lane_auth_not_cli_login";
 
 /** A linked parallel run. */
 export interface LaneRunRow {
@@ -234,12 +235,12 @@ export function scanLaneRun(store: Store, run: LaneRunRow, at: Date): number {
 }
 
 /** The lane sessions of `laneRun` whose `apiKeySource` is not the API key. */
-export function nonApiKeySessions(store: Store, laneRun: number): { readonly claude_session: string; readonly lane: string; readonly api_key_source: string | null }[] {
+export function nonCliLoginSessions(store: Store, laneRun: number): { readonly claude_session: string; readonly lane: string; readonly api_key_source: string | null }[] {
   return store
     .prepare<[number, string], { claude_session: string; lane: string; api_key_source: string | null }>(
       "SELECT claude_session, lane, api_key_source FROM lane_sessions WHERE lane_run = ? AND (api_key_source IS NULL OR api_key_source <> ?) ORDER BY seen_at",
     )
-    .all(laneRun, LANE_API_KEY_SOURCE);
+    .all(laneRun, LANE_LOGIN_KEY_SOURCE);
 }
 
 /** Whether an event of `kind` already names `laneRun` (and, when given, `session`). */
@@ -259,7 +260,7 @@ const inFlight = new WeakMap<Store, Map<number, Promise<LaneStopOutcome[]>>>();
 
 /**
  * Stop `run`'s live lanes through Loomwright (`stopLane` per lane of its table that is not already removed), and append
- * one `lane_stop` event with every outcome (`why`: `owner_stop`, `owner_kill`, `stop_all`, `lane_auth_not_api_key`).
+ * one `lane_stop` event with every outcome (`why`: `owner_stop`, `owner_kill`, `stop_all`, `lane_auth_not_cli_login`).
  * Answers the outcomes; never throws.
  */
 export function stopRunLanes(store: Store, sessions: Pick<LaneWatchSessions, "getSession">, run: LaneRunRow, mode: "stop" | "kill", why: string, deps: StopLaneDeps = realStopDeps): Promise<LaneStopOutcome[]> {
@@ -321,7 +322,7 @@ export function watchLanes(store: Store, sessions: LaneWatchSessions, at: Date, 
   for (const run of openLaneRuns(store)) {
     scanLaneRun(store, run, at);
     // Step 3: a lane on anything but the API key stops the run, once.
-    const bad = nonApiKeySessions(store, run.id);
+    const bad = nonCliLoginSessions(store, run.id);
     if (bad.length > 0 && !seen(store, LANE_AUTH_EVENT, run.id)) {
       const ref = { sessionId: run.coordinator_session, taskId: null };
       const payload = { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, sessions: bad.slice(0, 10) };

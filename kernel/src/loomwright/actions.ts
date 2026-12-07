@@ -439,7 +439,7 @@ export interface CockpitActionDeps {
   /** Told each run that ends (`done`, `failed`, `denied`, `inert`); a throw is ignored. */
   readonly onRunEnd?: (run: LoomwrightActionRunRow) => void;
   /** lq8 (D60): the auth provider sessions run on, read at each page start; absent or not `api-key` refuses `--parallel`. */
-  readonly authProviderId?: () => string | undefined;
+  readonly runAuthProviderId?: () => string | undefined;
   /** lq8 (D60): Loomwright's `init-check --parallel N` (install, checkout, N). Default: `initCheck` (`./lanes.ts`). */
   readonly parallelInitCheck?: (installPath: string, checkout: string, n: number) => InitCheck;
 }
@@ -622,7 +622,7 @@ export function isPageRunAction(action: CockpitActionDef): boolean {
  * with the run's attribution; or why not (`invalid_input`, `invalid_backlog`, `no_manager_assigned`, ...).
  */
 export function pageRunPlan(
-  deps: Pick<CockpitActionDeps, "store" | "authProviderId" | "parallelInitCheck">,
+  deps: Pick<CockpitActionDeps, "store" | "runAuthProviderId" | "parallelInitCheck">,
   target: CockpitTarget,
   args: readonly string[],
 ): { readonly manager: string; readonly attribution: PageRunAttribution; readonly backlog: string; readonly flags: RunFlags } | { readonly error: string; readonly message: string } {
@@ -641,11 +641,12 @@ export function pageRunPlan(
     // D60 (owner, 2026-12-06): a single item never runs in parallel mode; --parallel needs two or more items still to do.
     const open = openItemCount(plan.items);
     if (open < PARALLEL_MIN_OPEN_ITEMS) return { error: "parallel_single_item", message: `--parallel needs ${PARALLEL_MIN_OPEN_ITEMS} or more items still to do; this plan has ${open}` };
-    // D60 (owner, 2026-12-06): lanes bill to the API key only (question b), and Loomwright's own init-check decides
+    // D60 (owner, 2026-12-07, question b revised): Loomwright's work, lanes included, bills to the CLI login, so a parallel
+    // run needs the run provider `cli-login` (a lane inherits the coordinator's env). Loomwright's own init-check decides
     // the rest (question c: no Studio-only branch-mode rule).
-    const provider = deps.authProviderId?.();
+    const provider = deps.runAuthProviderId?.();
     if (provider !== PARALLEL_AUTH_PROVIDER) {
-      return { error: "parallel_needs_api_key", message: `--parallel runs lanes that bill to the session's credential; sessions run on ${provider ?? "an unknown provider"}, so choose the API key in Settings first` };
+      return { error: "parallel_needs_cli_login", message: `--parallel runs lanes that bill to the run's credential; Loomwright runs run on ${provider ?? "an unknown provider"}, so choose the CLI login for Loomwright runs in Settings first` };
     }
     const check = (deps.parallelInitCheck ?? initCheck)(target.installPath, ws, flags.parallel as number);
     if (!check.ok) return { error: "parallel_refused", message: `Loomwright refuses --parallel ${flags.parallel as number}: ${check.reason}` };
@@ -1025,6 +1026,8 @@ async function runCommand(deps: CockpitActionDeps, target: CockpitTarget, action
       permissionMode: settings.permissionMode,
       cwd: target.workspace.path,
       policy: cockpitCommandPolicy(action.effect, action.name),
+      // lq8 (D60): a Loomwright command is Loomwright's work, so it runs on the owner's run provider (the CLI login).
+      authUse: "run",
       // 28p: a run-policy command carries the repo's claim holder, as 28g's playbook run does, so a later session of
       // either kind can continue the run (Loomwright refuses `claim_holder_not_in_session` otherwise).
       ...(runsUnderRunPolicy(action.effect) && typeof target.workspace.repo === "string" ? { claimHolder: studioClaimHolder(target.workspace.repo, hostname()) } : {}),

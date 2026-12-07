@@ -148,6 +148,13 @@ export interface BudgetOptions {
    * id. Only the playbook gate reads it.
    */
   readonly apiKeyProvider?: BudgetAuth;
+  /**
+   * lq8 (D60): the run provider Loomwright's runs launch on (the owner's `runs_provider`, for example `cli-login`).
+   * Admission accepts a request naming it and checks that provider's own parks; the cap tracker keys a session's
+   * rate-limit signals on the provider its row records (`sessions.auth_provider`). Absent, or the same id as
+   * `authProvider`: one provider, as before.
+   */
+  readonly runAuthProvider?: BudgetAuth;
   /** Defaults to `DEFAULT_BUDGET_CONFIG`. Validated at construction. */
   readonly config?: BudgetConfig;
   /**

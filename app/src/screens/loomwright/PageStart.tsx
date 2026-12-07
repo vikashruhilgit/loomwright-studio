@@ -35,7 +35,7 @@ const START_REFUSALS: Readonly<Record<string, string>> = Object.freeze({
   force_unlock_refused: "The kernel never forces Loomwright's run lock.",
   // lq8 (D60): lanes bill to the sessions' credential, so Parallel needs the API key (Settings, Auth).
   parallel_single_item: "Parallel runs only a plan with 2 or more items still to do; leave Parallel empty for this one.",
-  parallel_needs_api_key: "Parallel runs lanes that bill to the sessions' credential, so it needs the API key. Choose the API key in Settings first, or leave Parallel empty.",
+  parallel_needs_cli_login: "Parallel runs lanes that bill to the run's credential, so Loomwright runs must use the CLI login. Choose it for Loomwright runs in Settings first, or leave Parallel empty.",
 });
 
 /** lq8 (D60): Loomwright's `--parallel` bounds, as the kernel checks them. */

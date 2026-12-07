@@ -463,6 +463,12 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `${g("by") ?? "The Manager"} suggested starting queued run ${g("queue_id") ?? ""} next${withText(g("reason"), ": ")}.`;
   },
+  // lq8 (D60): the owner's run provider (`PUT /settings/runs-auth-provider`): `{from, to, restarting}`, `null` = Studio's sessions' provider.
+  runs_auth_provider_chosen: (p) => {
+    const f = fields(p);
+    const name = (v: unknown): string => (typeof v === "string" ? v : "the same provider as Studio's sessions");
+    return `You chose ${name(f.to)} for Loomwright runs (was ${name(f.from)})${f.restarting === true ? "; the kernel restarted on it" : ""}.`;
+  },
   // lq8 (D60): a parallel run's lanes (`kernel/src/loomwright/lane-watch.ts`, `lane-view.ts`).
   lane_stop: (p) => {
     const f = fields(p);
@@ -470,9 +476,9 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const lanes = Array.isArray(f.lanes) ? f.lanes.map((l) => fields(l)).map((l) => `${typeof l.lane === "string" ? l.lane : "a lane"} ${typeof l.outcome === "string" ? l.outcome : "unknown"}`) : [];
     return `The kernel stopped the lanes of run ${g("parent_run_id") ?? ""} (${g("why") ?? "a stop"})${lanes.length === 0 ? "" : `: ${lanes.join(", ")}`}${withText(g("error"), "; ")}.`;
   },
-  lane_auth_not_api_key: (p) => {
+  lane_auth_not_cli_login: (p) => {
     const g = reader(p);
-    return `A lane of run ${g("parent_run_id") ?? ""} ran on a credential other than the API key, so the kernel stopped the run.`;
+    return `A lane of run ${g("parent_run_id") ?? ""} ran on a key instead of the CLI login, so the kernel stopped the run.`;
   },
   lane_answered: (p) => {
     const g = reader(p);

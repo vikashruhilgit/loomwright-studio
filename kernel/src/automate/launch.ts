@@ -831,10 +831,10 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
   const built = promptOf(store, run, checkout);
   if ("skipped" in built) return skip(built.skipped);
   const { policy: runPolicy } = built;
-  // lq8 (D60, owner question b): lanes inherit the coordinator's credential, and a lane with no API key falls back to
-  // the stored claude.ai login, so a parallel run starts only while every session runs on the api-key provider.
-  if (runPolicy.loomwrightLaneCoordinator === true && sessions.authProviderId !== PARALLEL_AUTH_PROVIDER) {
-    return skip(`parallel_needs_api_key: sessions run on the ${sessions.authProviderId ?? "unknown"} provider; a parallel run's lanes must bill to the API key`);
+  // lq8 (D60, owner question b revised 2026-12-07): a lane inherits the coordinator's env, so a parallel run starts only
+  // while Loomwright runs run on the `cli-login` run provider (no credential in the env: the CLI's own login).
+  if (runPolicy.loomwrightLaneCoordinator === true && sessions.runAuthProviderId !== PARALLEL_AUTH_PROVIDER) {
+    return skip(`parallel_needs_cli_login: Loomwright runs run on the ${sessions.runAuthProviderId ?? "unknown"} provider; a parallel run's lanes must use the CLI login, never Studio's key`);
   }
   // A continuation keeps its launch kind's policy (and a merge's run-id pin) and says only the owner's decision: its
   // prompt is set below, with a fix's comment (26a), just before the start.
@@ -998,6 +998,8 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
       ...playbookOf,
       ...playbookVersion,
       claimHolder,
+      // lq8 (D60): Loomwright's work runs on the owner's run provider (the CLI login), Studio's own sessions on theirs.
+      authUse: "run",
       ...(taskId === null ? {} : { task: taskId }),
       ...(continuation === undefined ? {} : { continueFrom: continuation.session }),
     });

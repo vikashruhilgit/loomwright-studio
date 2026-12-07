@@ -353,6 +353,7 @@ describe("handleAutomateRun starts one run session (AC3)", () => {
           playbookVersion: 2,
           // 28g: Loomwright's PR claim holder for the repo on this machine.
           claimHolder: studioClaimHolder(REPO, hostname()),
+          authUse: "run",
           task: 7,
         },
       ]);

@@ -87,10 +87,10 @@ export function runFlagWords(flags: RunFlags): string[] {
 }
 
 /**
- * The one auth provider a parallel run may start on (D60, owner question b): `api-key` (`API_KEY_PROVIDER_ID`,
- * `auth/api-key.ts`, spelled here so this pure module imports no auth code).
+ * The run provider a parallel run must start on (D60, owner question b revised 2026-12-07): `cli-login` (`CLI_LOGIN_ID`,
+ * `auth/registry.ts`, spelled here so this pure module imports no auth code), whose env carries no key for a lane to inherit.
  */
-export const PARALLEL_AUTH_PROVIDER = "api-key";
+export const PARALLEL_AUTH_PROVIDER = "cli-login";
 
 /** D60 (owner, 2026-12-06: "for single requirement we dont parellel mode"): `--parallel` needs at least this many items still to do. */
 export const PARALLEL_MIN_OPEN_ITEMS = 2;

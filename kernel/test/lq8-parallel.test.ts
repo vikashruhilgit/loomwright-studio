@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AUTOMATE_PARALLEL_RUN_POLICY, AUTOMATE_RUN_KEY, AUTOMATE_RUN_POLICY, automateRunPrompt, parallelResumePrompt } from "../src/automate/launch.js";
 import { EMPTY_PENDING, laneUsageOf, readStream, recordShares } from "../src/automate/lane-usage.js";
-import { LANE_AUTH_EVENT, LANE_STOP_EVENT, linkLaneRuns, nonApiKeySessions, openLaneRuns, parallelOwnerCommand, scanLaneRun, stopRunLanes, watchLanes } from "../src/loomwright/lane-watch.js";
+import { LANE_AUTH_EVENT, LANE_STOP_EVENT, linkLaneRuns, nonCliLoginSessions, openLaneRuns, parallelOwnerCommand, scanLaneRun, stopRunLanes, watchLanes } from "../src/loomwright/lane-watch.js";
 import { isLaneAnswerWrite, laneAnswerInputOf } from "../src/loomwright/lane-view.js";
 import { PARALLEL_MAX, isParallel, parseRunFlagArgs, runFileParallel, runFlagWords, runFlagsOf } from "../src/automate/run-flags.js";
 import { enqueueEvent } from "../src/loop/index.js";
@@ -325,7 +325,7 @@ describe("the lane watch (D60)", () => {
     const [run] = openLaneRuns(store);
     expect(run).toMatchObject({ checkout: realpathSync(co), parent_run_id: RUN, coordinator_session: 51, agent: "lw-manager", owner_command: `/loomwright:automate --backlog ${join(co, "_BACKLOG.md")} --parallel 2` });
     laneLog("L1", [
-      { type: "system", subtype: "init", session_id: "s1", apiKeySource: "ANTHROPIC_API_KEY" },
+      { type: "system", subtype: "init", session_id: "s1", apiKeySource: "none" },
       { type: "result", uuid: "u1", session_id: "s1", model_usage_since_last_result: { m: { inputTokens: 1, outputTokens: 9, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 } } },
     ]);
     const phaseDir = join(`${co}-lanes`, RUN, "L1", ".supervisor", "automate", "automate-l1.phase", "drain");
@@ -346,16 +346,17 @@ describe("the lane watch (D60)", () => {
     expect(linkLaneRuns(store, new Date())).toBe(0);
   });
 
-  it("stops the run once when a lane session is not on the API key", () => {
+  it("stops the run once when a lane session ran on a key instead of the CLI login (D60), and never for the CLI login itself", () => {
     coordinator(52);
     parent();
-    laneLog("L2", [{ type: "system", subtype: "init", session_id: "s2", apiKeySource: "none" }]);
+    laneLog("L1", [{ type: "system", subtype: "init", session_id: "s1", apiKeySource: "none" }]);
+    laneLog("L2", [{ type: "system", subtype: "init", session_id: "s2", apiKeySource: "ANTHROPIC_API_KEY" }]);
     const stopped: number[] = [];
     const noop: StopLaneDeps = { run: async () => ({ code: 0, stdout: "", stderr: "" }), ps: () => undefined, signal: () => undefined, sleep: async () => undefined };
     watchLanes(store, sessions(stopped), new Date(), noop);
     watchLanes(store, sessions(stopped), new Date(), noop);
     const [run] = openLaneRuns(store);
-    expect(nonApiKeySessions(store, (run as { id: number }).id)).toEqual([{ claude_session: "s2", lane: "L2", api_key_source: "none" }]);
+    expect(nonCliLoginSessions(store, (run as { id: number }).id)).toEqual([{ claude_session: "s2", lane: "L2", api_key_source: "ANTHROPIC_API_KEY" }]);
     expect(stopped).toEqual([52]);
     expect(store.prepare("SELECT COUNT(*) FROM events WHERE kind = ?").pluck().get(LANE_AUTH_EVENT)).toBe(1);
     expect(store.prepare("SELECT COUNT(*) FROM events WHERE kind = 'notify' AND json_extract(payload_json, '$.reason') = ?").pluck().get(LANE_AUTH_EVENT)).toBe(1);

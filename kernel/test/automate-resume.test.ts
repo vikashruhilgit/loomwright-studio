@@ -244,6 +244,7 @@ describe("handleAutomateRun starts a resume run (23j)", () => {
         playbookVersion: 2,
         // 28g: the same holder every run session of the repo carries, so a resume matches the run's recorded one.
         claimHolder: studioClaimHolder("o/r", hostname()),
+        authUse: "run",
       },
     ]);
     expect(getWorkStep(store, `event:${queue_id}:automate-run`)?.result).toEqual({ session_id: 301 });

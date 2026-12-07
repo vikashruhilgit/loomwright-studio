@@ -33,7 +33,7 @@ const WHY_WORDS: Readonly<Record<string, string>> = Object.freeze({
   owner_stop: "you stopped the run",
   owner_kill: "you killed the run",
   stop_all: "Stop all",
-  lane_auth_not_api_key: "a lane was not on the API key",
+  lane_auth_not_cli_login: "a lane used a key instead of the CLI login",
 });
 
 /** A PR link only for a github.com pull request URL; anything else is text. */
@@ -94,9 +94,9 @@ function LaneRunCard({ api, workspace, run, onChanged }: { readonly api: StudioB
         {run.settled ? <Badge tone="neutral">Finished</Badge> : <Badge tone="accent">Lanes</Badge>}
         <span className="loomwright-quiet" data-testid="loomwright-lane-tokens">{` Lanes ${tokenWords(run.lane_tokens)}, coordinator ${tokenWords(run.coordinator_tokens)}; both count against ${safe(run.agent)}.`}</span>
       </p>
-      {run.not_api_key.length === 0 ? null : (
+      {run.not_cli_login.length === 0 ? null : (
         <p className="loomwright-problem" role="alert" data-testid="loomwright-lane-auth">
-          {`${run.not_api_key.map((s) => safe(s.lane)).join(", ")} ran on ${run.not_api_key.map((s) => safe(s.api_key_source ?? "an unknown credential")).join(", ")}, not the API key, so Studio stopped this run.`}
+          {`${run.not_cli_login.map((s) => `${safe(s.lane)} (${safe(s.api_key_source ?? "unknown")})`).join(", ")} ran on a key, not the CLI login, so Studio stopped this run.`}
         </p>
       )}
       {run.read_error === null ? null : <Note testId="loomwright-lane-read-error">{`Loomwright's lane state can't be read now (${safe(run.read_error)}); the token counts are the kernel's own.`}</Note>}

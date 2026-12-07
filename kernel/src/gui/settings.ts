@@ -6,6 +6,7 @@
 //   GET /settings                {provider, providers, provider_source, pending_provider, data_dir, notifier, loomwright, wright_tools}
 //   PUT /settings/auth-provider  {provider}  the owner's choice of provider (D42)
 //   PUT /settings/api-key        {key}       store the owner's API key in the Keychain (D42)
+//   PUT /settings/runs-auth-provider {provider|null}  the provider Loomwright's runs use (lq8, D60)
 //
 // The two PUTs are the owner's own settings, made in the app: the key is
 // written to the Keychain and never echoed, logged or put in an event. A switch
@@ -43,7 +44,7 @@
 // `no_auth_provider` or `no_loomwright_reader`.
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { API_KEY_KEYCHAIN_SERVICE, API_KEY_PROVIDER_ID } from "../auth/api-key.js";
-import { readAuthChoice, writeAuthChoice } from "../auth/choice.js";
+import { readAuthChoice, readRunsAuthChoice, writeAuthChoice, writeRunsAuthChoice } from "../auth/choice.js";
 import { WRITE_ARG } from "../auth/keychain.js";
 import { readProviderMetadata } from "../auth/metadata.js";
 import { isWholeApiKey } from "../auth/token-shape.js";
@@ -108,6 +109,9 @@ async function settings(req: ContributedRouteRequest): Promise<ContributedRouteR
       // restart was deferred, or one made with no restart wired. It applies at the next start unless the owner keeps
       // the current one. `null` when nothing is pending, or a flag or env var picks the provider.
       pending_provider: pendingProvider(req, provider.id),
+      // lq8 (D60): the provider Loomwright's runs (and their lanes) use, and the recorded choice; `null` in_use: runs use
+      // the session provider. A choice that differs from in_use applies at the next start.
+      runs_provider: runsProviderView(req),
       data_dir: req.store.dataDir,
       notifier: notifierKindOf(chooseNotifier()),
       loomwright,
@@ -140,6 +144,59 @@ function pendingProvider(req: ContributedRouteRequest, inUse: string): string | 
   if (auth === undefined || auth.source === "flag" || auth.source === "env") return null;
   const chosen = readAuthChoice(auth.dataDir);
   return chosen !== undefined && chosen !== inUse && auth.available.includes(chosen) ? chosen : null;
+}
+
+/** lq8 (D60): `GET /settings`' `runs_provider`: what Loomwright's runs use now and the owner's recorded choice. */
+function runsProviderView(req: ContributedRouteRequest): { in_use: string | null; chosen: string | null } | null {
+  const auth = req.auth;
+  if (auth === undefined || auth.runsInUse === undefined) return null;
+  const chosen = readRunsAuthChoice(auth.dataDir);
+  return { in_use: auth.runsInUse, chosen: chosen !== undefined && auth.available.includes(chosen) ? chosen : null };
+}
+
+/**
+ * lq8 (D60): `PUT /settings/runs-auth-provider {provider}`, the owner's run provider: a provider id, or `null` for
+ * "the same as Studio's sessions". Refusals: `400 invalid_body`; `400 unknown_provider`; `409 provider_not_ready` (its
+ * health is not `ok` or `expiring`); `409 sessions_running` (the restart would stop them). The same as in use only
+ * records it. Otherwise the choice is recorded, one `runs_auth_provider_chosen` event appended, and the kernel restarts
+ * on it (as the D42 switch does), or it applies at the next start.
+ */
+async function chooseRunsProvider(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+  const auth = req.auth;
+  const view = req.status;
+  if (auth === undefined || view === undefined || auth.runsInUse === undefined) return unavailable("no_status_view");
+  const body = req.body;
+  const raw = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>).provider : undefined;
+  if (raw !== null && typeof raw !== "string") return { status: 400, body: { error: "invalid_body", message: "the body is {provider}, a provider id or null" } };
+  const provider = raw === null || raw === auth.inUse ? null : raw;
+  if (provider !== null && !auth.available.includes(provider)) return { status: 400, body: { error: "unknown_provider", available: auth.available } };
+  if (provider === auth.runsInUse) {
+    writeRunsAuthChoice(auth.dataDir, provider);
+    return { status: 200, body: { in_use: auth.runsInUse, chosen: provider, restarting: false } };
+  }
+  if (provider !== null) {
+    const health = view.auth(req.now()).find((p) => p.id === provider)?.health;
+    if (health === undefined || (health.status !== "ok" && health.status !== "expiring")) {
+      return { status: 409, body: { error: "provider_not_ready", provider, health: health ?? null } };
+    }
+  }
+  const running = runningSessions(req);
+  if (running > 0) return { status: 409, body: { error: "sessions_running", count: running } };
+  writeRunsAuthChoice(auth.dataDir, provider);
+  req.store
+    .prepare("INSERT INTO events (at, kind, actor, payload_json) VALUES (?, 'runs_auth_provider_chosen', 'api', ?)")
+    .run(req.now().toISOString(), JSON.stringify({ from: auth.runsInUse, to: provider, restarting: auth.restart !== undefined }));
+  const restart = auth.restart;
+  if (restart !== undefined) {
+    setTimeout(() => {
+      try {
+        restart();
+      } catch {
+        // The kernel is already stopping: nothing to restart.
+      }
+    }, RESTART_DELAY_MS).unref();
+  }
+  return { status: 202, body: { in_use: auth.runsInUse, chosen: provider, restarting: restart !== undefined } };
 }
 
 /** How long after the answer the restart runs, so the answer reaches the app first. */
@@ -274,6 +331,7 @@ export const settingsRoutes: readonly ContributedRoute[] = Object.freeze([
   Object.freeze({ method: "GET", path: "/settings", handler: settings }),
   Object.freeze({ method: "PUT", path: "/settings/auth-provider", handler: chooseProvider }),
   Object.freeze({ method: "PUT", path: "/settings/api-key", handler: setApiKey }),
+  Object.freeze({ method: "PUT", path: "/settings/runs-auth-provider", handler: chooseRunsProvider }),
 ]);
 
 export const settingsPart: GuiPart = Object.freeze({
