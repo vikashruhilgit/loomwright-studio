@@ -113,6 +113,24 @@ describe("Cleanup", () => {
     expect(panel.getByTestId("loomwright-cleanup-no-action")).toBeTruthy();
     expect(panel.queryAllByTestId("loomwright-row-run")).toHaveLength(0);
   });
+
+  it("Refresh runs the janitor report again", async () => {
+    const fake = fakeBridge();
+    fake.route("POST /loomwright/workspaces/:id/refresh", (req) => ok({ workspace_id: Number(req.params?.id), started: ["janitor"], joined: [], skipped: [] }));
+    const panel = within(show("cleanup", workspace(1), fake));
+    await act(async () => {
+      fireEvent.click(panel.getByTestId("loomwright-refresh-cleanup"));
+    });
+    await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/refresh").map((r) => r.req.body)).toEqual([{ reports: ["janitor"] }]));
+  });
+
+  it("Refresh stays available when janitor has no result yet, and is absent when this Loomwright does not declare it", () => {
+    const empty = within(show("cleanup", workspace(1, { reports: [report("janitor", { has_result: false, status: null, finished_at: null })], bodies: {} })));
+    expect(empty.getByTestId("loomwright-refresh-cleanup").textContent).toBe("Refresh");
+    cleanup();
+    const undeclared = within(show("cleanup", workspace(1, { reports: [report("janitor", { declared: false })], bodies: {} })));
+    expect(undeclared.queryByTestId("loomwright-refresh-cleanup")).toBeNull();
+  });
 });
 
 describe("Setup", () => {
@@ -138,9 +156,21 @@ describe("Setup", () => {
     expect(panel.getByTestId("loomwright-fix-step").textContent).toBe("Add a GitHub remote.");
   });
 
-  it("says so in one line when readiness has no result", () => {
-    const panel = within(show("setup", workspace(1, { readiness: { running: false, result: null } })));
+  it("says so in one line when readiness has no result, and Check setup starts the check", async () => {
+    const fake = fakeBridge();
+    fake.route("POST /loomwright/workspaces/:id/readiness", (req) => ok({ workspace_id: Number(req.params?.id), joined: false, readiness: { running: true, result: null } }));
+    const panel = within(show("setup", workspace(1, { readiness: { running: false, result: null } }), fake));
     expect(panel.getByTestId("loomwright-setup-none").textContent).toBe("Readiness has not been checked since the kernel started.");
+    expect(panel.getByTestId("loomwright-check-setup").textContent).toBe("Check setup");
+    await act(async () => {
+      fireEvent.click(panel.getByTestId("loomwright-check-setup"));
+    });
+    await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/readiness").map((r) => r.req.params)).toEqual([{ id: 1 }]));
+  });
+
+  it("Check again is on a finished result", () => {
+    const panel = within(show("setup", workspace(1)));
+    expect(panel.getByTestId("loomwright-check-setup").textContent).toBe("Check again");
   });
 });
 

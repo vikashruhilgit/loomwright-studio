@@ -3,10 +3,12 @@
 // (the catalogue entry whose `report` is `janitor`) with that row's id, in that action's mode; its answer (a Manual
 // step, an Ask card link, an Auto run) shows under the row. A row whose action is `none`, and a fixed exception (a
 // `force-unlock` row, which the kernel always refuses), shows its reason instead of Run.
+import { useState } from "react";
 import type { LoomwrightCatalogueEntry, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
 import { RunOutcome, useActionStart } from "./ActionCard";
+import { refreshWorkspace, replyProblem } from "./cockpit-api";
 import { NoMatch, Note } from "./parts";
 import { type JanitorRow, changeText, janitorRowRun, matchesSearch, readJanitor, reportAbsence, reportNamed, searchTerms } from "./model";
 import type { TabProps } from "./ProjectTabs";
@@ -18,6 +20,35 @@ interface RowRunProps {
   readonly row: JanitorRow;
   readonly pollMs: number;
   readonly onEnded: () => void;
+}
+
+function RefreshCleanup({ api, workspace, running, reload }: Pick<TabProps, "api" | "workspace" | "reload"> & { readonly running: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | undefined>(undefined);
+  const refresh = async (): Promise<void> => {
+    if (busy || running) return;
+    setBusy(true);
+    const reply = await refreshWorkspace(api, workspace, ["janitor"]);
+    setBusy(false);
+    if (reply.kind !== "ok") {
+      setProblem(`Refresh failed: ${replyProblem("POST /loomwright/workspaces/:id/refresh", reply)}.`);
+      return;
+    }
+    setProblem(undefined);
+    reload();
+  };
+  return (
+    <div className="loomwright-setup-check">
+      <Button size="row" variant="primary" loading={busy || running} disabled={busy || running} onClick={() => void refresh()} data-testid="loomwright-refresh-cleanup">
+        Refresh
+      </Button>
+      {problem === undefined ? null : (
+        <p className="loomwright-problem" role="alert" data-testid="loomwright-refresh-cleanup-problem">
+          {problem}
+        </p>
+      )}
+    </div>
+  );
 }
 
 function RowRun({ api, workspace, entry, row, pollMs, onEnded }: RowRunProps) {
@@ -39,9 +70,24 @@ export function CleanupTab({ api, workspace, data, pollMs, reload, query = "" }:
   const report = reportNamed(data.reports, "janitor");
   const body = data.bodies.janitor;
   const absence = reportAbsence(report, body, "janitor");
-  if (absence !== null) return <Note testId="loomwright-cleanup-absent">{absence}</Note>;
+  const refresh = report?.declared === true ? <RefreshCleanup api={api} workspace={workspace} running={report.running} reload={reload} /> : null;
+  if (absence !== null) {
+    return (
+      <div className="loomwright-area" data-testid="loomwright-cleanup">
+        <Note testId="loomwright-cleanup-absent">{absence}</Note>
+        {refresh}
+      </div>
+    );
+  }
   const view = readJanitor(body);
-  if (view.kind !== "ok") return <Note testId="loomwright-cleanup-absent">This janitor report's shape is not understood, so nothing is shown from it.</Note>;
+  if (view.kind !== "ok") {
+    return (
+      <div className="loomwright-area" data-testid="loomwright-cleanup">
+        <Note testId="loomwright-cleanup-absent">This janitor report's shape is not understood, so nothing is shown from it.</Note>
+        {refresh}
+      </div>
+    );
+  }
   const actor = data.actions.find((a) => a.kind === "action" && a.report === "janitor");
   // lc-8: a search keeps the janitor rows that match it, and the groups that still hold one.
   const terms = searchTerms(query);
@@ -51,7 +97,10 @@ export function CleanupTab({ api, workspace, data, pollMs, reload, query = "" }:
       : view.groups.map((g) => ({ ...g, rows: g.rows.filter((r) => matchesSearch(terms, r.id, r.what, r.action, r.state, r.reason, g.title)) })).filter((g) => g.rows.length > 0);
   return (
     <div className="loomwright-area" data-testid="loomwright-cleanup">
-      <p className="loomwright-label">{view.actionable === null ? "Janitor's rows" : `${view.actionable} ${view.actionable === 1 ? "row" : "rows"} janitor can clear`}</p>
+      <div className="loomwright-setup-head">
+        <p className="loomwright-label">{view.actionable === null ? "Janitor's rows" : `${view.actionable} ${view.actionable === 1 ? "row" : "rows"} janitor can clear`}</p>
+        {refresh}
+      </div>
       {actor === undefined ? <Note testId="loomwright-cleanup-no-action">This Loomwright declares no action that acts on janitor rows, so no row can be run from here.</Note> : null}
       {terms.length > 0 && groups.length === 0 ? <NoMatch query={query} /> : null}
       {groups.map((group, gi) => (
