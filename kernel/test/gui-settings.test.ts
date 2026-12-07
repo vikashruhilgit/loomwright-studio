@@ -82,12 +82,12 @@ async function get(api: ApiServer, auth = true): Promise<{ status: number; text:
 }
 
 describe("the settings part (phase 7 item 08)", () => {
-  it("is the sixth gui part, holds the read route and the two auth routes (D42), none unauthenticated", () => {
+  it("is the sixth gui part, holds the read route, the two auth routes (D42) and the run-provider route (lq8), none unauthenticated", () => {
     expect(GUI_PARTS[5]).toBe(settingsPart);
     expect(settingsPart.name).toBe("settings");
     expect(settingsPart.routes).toBe(settingsRoutes);
     expect(Object.isFrozen(settingsRoutes)).toBe(true);
-    expect(settingsRoutes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /settings", "PUT /settings/auth-provider", "PUT /settings/api-key"]);
+    expect(settingsRoutes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /settings", "PUT /settings/auth-provider", "PUT /settings/api-key", "PUT /settings/runs-auth-provider"]);
     expect(settingsRoutes.filter((r) => r.unauthenticated === true)).toEqual([]);
   });
 
@@ -103,7 +103,7 @@ describe("GET /settings", () => {
     recordTokenCreated(env.store, "stub-provider", "owner@example.test", "2026-09-01T00:00:00.000Z", env.now());
     const res = await get(await serve());
     expect(res.status).toBe(200);
-    expect(Object.keys(res.body).sort()).toEqual(["data_dir", "loomwright", "notifier", "pending_provider", "provider", "provider_source", "providers", "wright_tools"]);
+    expect(Object.keys(res.body).sort()).toEqual(["data_dir", "loomwright", "notifier", "pending_provider", "provider", "provider_source", "providers", "runs_provider", "wright_tools"]);
     expect(Object.keys(res.body.provider).sort()).toEqual(["account", "health", "id", "token_created_at"]);
     expect(res.body.provider).toEqual({ id: "stub-provider", account: "owner@example.test", health: { status: "ok" }, token_created_at: "2026-09-01T00:00:00.000Z" });
     expect(res.body.data_dir).toBe(env.store.dataDir);

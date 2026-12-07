@@ -31,9 +31,37 @@ export function readAuthChoice(dataDir: string): string | undefined {
   return typeof provider === "string" && provider.trim() !== "" ? provider : undefined;
 }
 
-/** Record `providerId` as the owner's choice (atomic write, the config dir created 0700). */
+/** The file's object as read, or `{}` when it is absent, unreadable or not an object (so a write keeps the other choice). */
+function readChoiceFile(dataDir: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(join(dataDir, AUTH_CHOICE_FILE), "utf8"));
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Record `providerId` as the owner's choice (atomic write, the config dir created 0700); the run provider's choice is kept. */
 export function writeAuthChoice(dataDir: string, providerId: string): void {
-  writeFileAtomic(join(dataDir, AUTH_CHOICE_FILE), `${JSON.stringify({ provider: providerId }, null, 2)}\n`);
+  const runs = readRunsAuthChoice(dataDir);
+  writeFileAtomic(join(dataDir, AUTH_CHOICE_FILE), `${JSON.stringify({ provider: providerId, ...(runs === undefined ? {} : { runs_provider: runs }) }, null, 2)}\n`);
+}
+
+/**
+ * lq8 (D60): the owner's run provider, the provider Loomwright's kernel-launched runs (and so their lanes) run on:
+ * `runs_provider` in the same file, or `undefined` when none is recorded (runs then use the session provider).
+ */
+export function readRunsAuthChoice(dataDir: string): string | undefined {
+  const value = readChoiceFile(dataDir).runs_provider;
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+/** lq8 (D60): record (or, with `null`, clear) the owner's run provider; the session provider's choice is kept. */
+export function writeRunsAuthChoice(dataDir: string, providerId: string | null): void {
+  const current = readChoiceFile(dataDir);
+  const provider = typeof current.provider === "string" && current.provider.trim() !== "" ? current.provider : undefined;
+  const body = { ...(provider === undefined ? {} : { provider }), ...(providerId === null ? {} : { runs_provider: providerId }) };
+  writeFileAtomic(join(dataDir, AUTH_CHOICE_FILE), `${JSON.stringify(body, null, 2)}\n`);
 }
 
 /**
@@ -45,6 +73,8 @@ export function writeAuthChoice(dataDir: string, providerId: string): void {
 export interface AuthControl {
   /** The provider the running kernel's sessions use. */
   readonly inUse: string;
+  /** lq8 (D60): the run provider Loomwright's runs use on this kernel, or `null` when they use the session provider. Absent: unknown. */
+  readonly runsInUse?: string | null;
   readonly source: AuthProviderSource;
   /** Every provider id this build can select, sorted. */
   readonly available: readonly string[];

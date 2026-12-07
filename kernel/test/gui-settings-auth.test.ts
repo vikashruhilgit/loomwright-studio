@@ -276,3 +276,41 @@ describe("GET /settings pending_provider (23u)", () => {
     expect(events("auth_provider_switch_withdrawn")).toEqual([]);
   });
 });
+
+describe("PUT /settings/runs-auth-provider (lq8, D60)", () => {
+  const put = route("/settings/runs-auth-provider");
+  /** The D42 request with the run provider wired: cli-login available, the runs in use given. */
+  const runsRequest = (body: unknown, runsInUse: string | null, setup: Setup & { readonly cliHealth?: AuthHealth } = {}): ContributedRouteRequest => {
+    const base = request(body, { inUse: "api-key", ...setup });
+    const auth = { ...(base.auth as AuthControl), available: ["api-key", "cli-login", "subscription-token"], runsInUse };
+    const status: StatusView = {
+      auth: () => ["api-key", "cli-login", "subscription-token"].map((id) => ({ id, account: null, health: id === "cli-login" ? (setup.cliHealth ?? { status: "ok" }) : { status: "ok" } })),
+      loomwright: () => undefined,
+    };
+    return { ...base, auth, status };
+  };
+
+  it("records the run provider beside the session choice, appends one event and restarts after the answer", async () => {
+    vi.useFakeTimers();
+    writeAuthChoice(env.store.dataDir, "api-key");
+    const restart = vi.fn((): RestartOutcome => ({ restarting: true }));
+    expect(await put.handler(runsRequest({ provider: "cli-login" }, null, { restart }))).toEqual({ status: 202, body: { in_use: null, chosen: "cli-login", restarting: true } });
+    expect(choice()).toEqual({ provider: "api-key", runs_provider: "cli-login" });
+    vi.advanceTimersByTime(RESTART_DELAY_MS);
+    expect(restart).toHaveBeenCalledTimes(1);
+    expect(events("runs_auth_provider_chosen").map((p) => JSON.parse(p))).toEqual([{ from: null, to: "cli-login", restarting: true }]);
+    // null (or the session provider itself) clears it: runs use Studio's sessions' provider again.
+    expect((await put.handler(runsRequest({ provider: null }, "cli-login"))).status).toBe(202);
+    expect(choice()).toEqual({ provider: "api-key" });
+  });
+
+  it("refuses an unknown provider, a provider that is not ready, a bad body and a running session; the same choice only records", async () => {
+    expect(await put.handler(runsRequest({ provider: "nope" }, null))).toMatchObject({ status: 400, body: { error: "unknown_provider" } });
+    expect(await put.handler(runsRequest({ provider: 7 }, null))).toMatchObject({ status: 400, body: { error: "invalid_body" } });
+    expect(await put.handler(runsRequest({ provider: "cli-login" }, null, { cliHealth: { status: "missing" } }))).toMatchObject({ status: 409, body: { error: "provider_not_ready" } });
+    env.store.prepare("INSERT INTO sessions (agent, status) VALUES ('wright', 'running')").run();
+    expect(await put.handler(runsRequest({ provider: "cli-login" }, null))).toMatchObject({ status: 409, body: { error: "sessions_running", count: 1 } });
+    expect(await put.handler(runsRequest({ provider: "cli-login" }, "cli-login"))).toEqual({ status: 200, body: { in_use: "cli-login", chosen: "cli-login", restarting: false } });
+    expect(events("runs_auth_provider_chosen")).toEqual([]);
+  });
+});

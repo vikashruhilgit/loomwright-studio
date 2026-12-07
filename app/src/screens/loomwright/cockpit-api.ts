@@ -19,7 +19,10 @@ import type {
   LoomwrightRefreshResponse,
   LoomwrightReportState,
   LoomwrightWorkspaceResponse,
+  LaneAnswerBody,
+  LaneAnswerResponse,
   ManagerAnswersResponse,
+  WorkspaceLanesResponse,
   PauseResponse,
   ProjectManagerResponse,
   ProjectQuestionSettingsBody,
@@ -97,6 +100,14 @@ export const saveQuestionSettings = (api: StudioBridge, id: number, body: Projec
 /** lq3/lq5: every answer the project's Manager gave, newest first. */
 export const readManagerAnswers = (api: StudioBridge, id: number): Promise<Reply<ManagerAnswersResponse>> =>
   send(api, { method: "GET", path: "/loomwright/workspaces/:id/manager/answers", params: { id } });
+
+/** lq8 (D60): every kernel-started parallel run in this checkout, with its lanes, questions and usage. */
+export const readLanes = (api: StudioBridge, id: number): Promise<Reply<WorkspaceLanesResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/lanes", params: { id } });
+
+/** lq8 (D60): the owner answers one lane question with one of its own labels (Loomwright's `lane-answer`). */
+export const answerLane = (api: StudioBridge, id: number, body: LaneAnswerBody): Promise<Reply<LaneAnswerResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer", params: { id }, body });
 
 /** lq1/lq5: the run queue across every checkout (the page keeps its own checkout's rows). */
 export const readRunQueue = (api: StudioBridge): Promise<Reply<RunQueueResponse>> => send(api, { method: "GET", path: "/automate/run-queue" });

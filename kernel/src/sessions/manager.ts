@@ -434,6 +434,8 @@ interface LiveSession {
   /** Set only while the stop in flight waits out its grace: ends that wait at once (a kill arrived). */
   cutGrace: (() => void) | undefined;
   authFailed: boolean;
+  /** lq8 (D60): the auth provider this session runs on (the session provider, or the run provider for a kernel run). */
+  readonly auth: AuthProvider;
   /**
    * Set once the stream has ended and its outcome is computed, before the
    * group cleanup is awaited: a stop arriving during that cleanup finishes
@@ -594,6 +596,9 @@ function checkPolicy(policy: unknown): ToolPolicy {
   }
   if (p.loomwrightRunId !== undefined && (typeof p.loomwrightRunId !== "string" || !LOOMWRIGHT_RUN_ID.test(p.loomwrightRunId))) {
     throw new SessionError("invalid_params", "policy loomwrightRunId must be a Loomwright run id");
+  }
+  if (p.loomwrightLaneCoordinator !== undefined && typeof p.loomwrightLaneCoordinator !== "boolean") {
+    throw new SessionError("invalid_params", "policy loomwrightLaneCoordinator must be a boolean");
   }
   // 25d: kernel-only, set by the launch from the base branch's declarations: each a non-empty list of non-empty words.
   if (p.declaredChecks !== undefined && (!Array.isArray(p.declaredChecks) || !p.declaredChecks.every((c: unknown) => isStringArray(c) && c.length > 0 && c.every((w) => w !== "")))) {
@@ -789,6 +794,8 @@ const defaultSchedule = (fn: () => void, ms: number): CancelTimer => {
 export class SessionManager {
   readonly #store: Store;
   readonly #auth: AuthProvider;
+  /** lq8 (D60): the run provider for Loomwright's work, when configured and distinct from `#auth`. */
+  readonly #runAuth: AuthProvider | undefined;
   readonly #configuredLoomwrightPath: string | undefined;
   readonly #installedPluginsPath: string | undefined;
   readonly #baseEnv: BaseEnv;
@@ -836,6 +843,8 @@ export class SessionManager {
   constructor(options: SessionManagerOptions, deps: SessionManagerDeps = {}) {
     this.#store = options.store;
     this.#auth = options.authProvider;
+    // lq8 (D60): a run provider with the session provider's own id is the session provider (no second provider).
+    this.#runAuth = options.runAuthProvider !== undefined && options.runAuthProvider.id !== options.authProvider.id ? options.runAuthProvider : undefined;
     this.#configuredLoomwrightPath = options.loomwrightPath;
     this.#installedPluginsPath = options.installedPluginsPath;
     this.#baseEnv = options.baseEnv ?? process.env;
@@ -875,11 +884,57 @@ export class SessionManager {
   getSession(id: number): SessionRow | undefined {
     return this.#store
       .prepare<[number], SessionRow>(
-        `SELECT id, agent, task_id, sdk_session_id, status, model, pgid, auth_account, loomwright_path,
+        `SELECT id, agent, task_id, sdk_session_id, status, model, pgid, auth_account, auth_provider, loomwright_path,
                 leader_started_at, kill_incomplete_at, playbook, playbook_version, cwd, started_at, ended_at, updated_at
            FROM sessions WHERE id = ?`,
       )
       .get(id);
+  }
+
+  /** The auth provider every session runs on (`api-key`, `subscription`, ...): D60 offers `--parallel` only on `api-key`. */
+  get authProviderId(): string {
+    return this.#auth.id;
+  }
+
+  /** lq8 (D60): the provider a kernel run launch (`authUse: "run"`) runs on: the run provider when configured, else the session provider. */
+  get runAuthProviderId(): string {
+    return (this.#runAuth ?? this.#auth).id;
+  }
+
+  /** The provider a start with `use` runs on. */
+  #providerFor(use: StartSessionParams["authUse"]): AuthProvider {
+    if (use !== undefined && use !== "run") throw new SessionError("invalid_params", 'authUse must be "run" or absent');
+    return use === "run" && this.#runAuth !== undefined ? this.#runAuth : this.#auth;
+  }
+
+  /**
+   * The provider row `row` ran on (`sessions.auth_provider`; a row from before migration 33 has none and ran on the
+   * session provider). A provider that is neither of this kernel's (the owner changed the choice since) refuses the
+   * resume: a session never silently moves to another account.
+   */
+  #providerOfRow(row: { readonly id: number; readonly auth_provider?: string | null }): AuthProvider {
+    const recorded = row.auth_provider ?? null;
+    if (recorded === null || recorded === this.#auth.id) return this.#auth;
+    if (this.#runAuth !== undefined && recorded === this.#runAuth.id) return this.#runAuth;
+    throw new SessionError("not_resumable", `session ${row.id} ran on the ${recorded} provider, which this kernel no longer runs sessions on`);
+  }
+
+  /**
+   * lq8 (D60): the environment for a Loomwright lane command the kernel runs on behalf of kernel run session `id`
+   * (`lane-answer`, which resumes a lane's `claude -p`): the env of the provider that session ran on (`#providerOfRow`;
+   * for a run on `cli-login`, no credential at all, so the resumed lane uses the CLI's own login, never Studio's key),
+   * plus that session's Loomwright host switch and state dir (the coordinator's own, which its lanes inherit), and no claim holder (Loomwright
+   * resolves each lane's own). Throws `SessionError` `not_found` for an unknown session, a Loomwright error for an install
+   * that no longer reads, and the provider's error when it cannot build the env.
+   */
+  laneCommandEnv(id: number): ChildEnv {
+    const row = this.getSession(id);
+    if (row === undefined) throw new SessionError("not_found", `no session ${id}`);
+    if (row.loomwright_path === null) throw new SessionError("not_found", `session ${id} ran with no Loomwright`);
+    const loomwright = readSessionLoomwright(row.loomwright_path);
+    // The provider that session ran on (D60: a run on the CLI login gives its lanes no key either).
+    const env = this.#providerOfRow(row).buildEnv(withoutHostSwitch(this.#baseEnv, loomwright.hostSwitch));
+    return withHostSwitch(withClaimHolder(env, undefined), loomwright.hostSwitch, this.#makeLoomwrightStateDir(id));
   }
 
   /**
@@ -964,18 +1019,20 @@ export class SessionManager {
     // any row; a `scripts/` directory that cannot be read is refused like any other Loomwright it cannot run with.
     const scriptPaths = this.#refusingLoomwright(null, () => sessionScriptPaths(loomwrightPath, policy));
 
-    const startRequest: AdmissionRequest = { kind: "start", agent: params.agent, account: this.#auth.account, provider: this.#auth.id, task: params.task ?? null, ...playbookOf(params.playbook) };
+    // lq8 (D60): a kernel run launch runs on the run provider; every other session on the session provider.
+    const auth = this.#providerFor(params.authUse);
+    const startRequest: AdmissionRequest = { kind: "start", agent: params.agent, account: auth.account, provider: auth.id, task: params.task ?? null, ...playbookOf(params.playbook) };
     this.#admit(startRequest);
 
     let env: ChildEnv;
     try {
-      env = this.#auth.buildEnv(withoutHostSwitch(this.#baseEnv, loomwright.hostSwitch));
+      env = auth.buildEnv(withoutHostSwitch(this.#baseEnv, loomwright.hostSwitch));
     } catch (err) {
       const at = this.#nowIso();
       this.#store.transaction(() => {
-        const id = this.#insertRow(params, loomwrightPath, null, "failed:auth", at);
+        const id = this.#insertRow(params, loomwrightPath, null, "failed:auth", at, auth);
         this.#appendStatusEvent(id, null, "failed:auth", { reason: "auth_failed", code: authErrorCode(err) }, at);
-        this.#appendNotify(id, { reason: "auth_failed", code: authErrorCode(err) }, at);
+        this.#appendNotify(id, { reason: "auth_failed", code: authErrorCode(err) }, at, auth);
       });
       throw err;
     }
@@ -1002,14 +1059,14 @@ export class SessionManager {
     const sdkSessionId = from === undefined ? this.#randomUUID() : (from.sdk_session_id as string);
     const at = this.#nowIso();
     const id = this.#store.transaction(() => {
-      const rowId = this.#insertRow(params, loomwrightPath, sdkSessionId, "starting", at);
+      const rowId = this.#insertRow(params, loomwrightPath, sdkSessionId, "starting", at, auth);
       this.#appendStatusEvent(rowId, null, "starting", {}, at);
       // With the row: every later resume of this session reads it back and runs dry too (forced-draft too, from the payload).
       if (dryRun) this.#appendEvent(DRY_RUN_EVENT, rowId, forceDraft ? { forceDraft: true } : {}, at);
       return rowId;
     });
 
-    const live = this.#newLive(id, sdkSessionId, this.#sessionPolicy(policy, params.agent, params.playbook ?? null, forceDraft, githubToken !== undefined, scriptPaths), "starting", dryRun, forceDraft);
+    const live = this.#newLive(id, sdkSessionId, this.#sessionPolicy(policy, params.agent, params.playbook ?? null, forceDraft, githubToken !== undefined, scriptPaths), "starting", dryRun, forceDraft, auth);
     let attempt: Attempt;
     try {
       // Before the spawn; a failure here is a spawn failure.
@@ -1287,7 +1344,9 @@ export class SessionManager {
     // Before the group check: a refused resume leaves the row and its events untouched.
     // The playbook it resumes for: the one this resume records (`#writePlaybook`), else the row's.
     const playbook = params.playbook ?? row.playbook;
-    const resumeRequest: AdmissionRequest = { kind: "resume", agent: row.agent, account: this.#auth.account, provider: this.#auth.id, task: row.task_id, ...playbookOf(playbook), session: id };
+    // lq8 (D60): a resume runs on the provider the session ran on (a session never moves to another account).
+    const auth = this.#providerOfRow(row);
+    const resumeRequest: AdmissionRequest = { kind: "resume", agent: row.agent, account: auth.account, provider: auth.id, task: row.task_id, ...playbookOf(playbook), session: id };
     this.#admit(resumeRequest);
 
     // A live, write-granted session needs its down-scoped token again: minted before the row is touched (a refusal leaves it as it was).
@@ -1325,7 +1384,7 @@ export class SessionManager {
     // The resume goes ahead: record the playbook it runs for, when given (an absent one keeps the row's value).
     this.#writePlaybook(id, params);
 
-    const live = this.#newLive(id, row.sdk_session_id, this.#sessionPolicy(policy, row.agent, playbook, forceDraft, githubToken !== undefined, scriptPaths), "interrupted", dryRun, forceDraft);
+    const live = this.#newLive(id, row.sdk_session_id, this.#sessionPolicy(policy, row.agent, playbook, forceDraft, githubToken !== undefined, scriptPaths), "interrupted", dryRun, forceDraft, auth);
     let githubEnv: ChildEnv = {};
     try {
       if (githubToken !== undefined) githubEnv = this.#github.install(id, githubToken);
@@ -1689,7 +1748,7 @@ export class SessionManager {
 
   // ---- launching -----------------------------------------------------------
 
-  #newLive(id: number, sdkSessionId: string, policy: ToolPolicy, status: SessionStatus, dryRun: boolean, forceDraft = false): LiveSession {
+  #newLive(id: number, sdkSessionId: string, policy: ToolPolicy, status: SessionStatus, dryRun: boolean, forceDraft = false, auth: AuthProvider = this.#auth): LiveSession {
     let resolveDone!: (status: SessionStatus) => void;
     const done = new Promise<SessionStatus>((resolve) => {
       resolveDone = resolve;
@@ -1716,6 +1775,7 @@ export class SessionManager {
       sdkSessionId,
       policy,
       status,
+      auth,
       attempt: undefined,
       stopping: false,
       stopPromise: undefined,
@@ -1763,7 +1823,7 @@ export class SessionManager {
       stderrTail: new StderrTail(),
       closeInputOnResult: config.closeInputOnResult,
       confirmed: !config.resumeMode,
-      credentialFingerprint: this.#auth.credentialFingerprintOf?.(config.env),
+      credentialFingerprint: live.auth.credentialFingerprintOf?.(config.env),
       credentialAccepted: false,
       query: undefined,
       child: undefined,
@@ -1876,7 +1936,7 @@ export class SessionManager {
   #launchResumeAttempt(live: LiveSession, ctx: ResumeContext, number: number): Attempt {
     let env: ChildEnv;
     try {
-      env = this.#auth.buildEnv(withoutHostSwitch(this.#baseEnv, ctx.hostSwitch));
+      env = live.auth.buildEnv(withoutHostSwitch(this.#baseEnv, ctx.hostSwitch));
     } catch (err) {
       this.#finish(live, "failed:auth", { reason: "auth_failed", code: authErrorCode(err), attempt: number }, {
         reason: "auth_failed",
@@ -2069,8 +2129,8 @@ export class SessionManager {
       const decision = this.#admission({
         kind: "resume",
         agent: ctx.agent,
-        account: this.#auth.account,
-        provider: this.#auth.id,
+        account: live.auth.account,
+        provider: live.auth.id,
         task: ctx.taskId,
         ...playbookOf(ctx.playbook),
         session: live.id,
@@ -2136,8 +2196,8 @@ export class SessionManager {
     }, this.#authTimeoutMs);
     const details = {
       reason: "auth_failed",
-      provider: this.#auth.id,
-      account: this.#auth.account,
+      provider: live.auth.id,
+      account: live.auth.account,
       error_status: errorStatus,
       error: error ?? null,
     };
@@ -2145,7 +2205,7 @@ export class SessionManager {
     // The server refused this credential: the provider's health reads `rejected` while the Keychain holds it.
     if (attempt.credentialFingerprint !== undefined) {
       try {
-        recordCredentialRejected(this.#store, this.#auth.id, this.#auth.account, attempt.credentialFingerprint, this.#nowIso());
+        recordCredentialRejected(this.#store, live.auth.id, live.auth.account, attempt.credentialFingerprint, this.#nowIso());
       } catch {
         // The store is gone (a stopping kernel); the session's own failed:auth row and notify stand.
       }
@@ -2157,7 +2217,7 @@ export class SessionManager {
     if (attempt.credentialAccepted || live.authFailed || attempt.credentialFingerprint === undefined) return;
     attempt.credentialAccepted = true;
     try {
-      clearCredentialRejected(this.#store, this.#auth.id, attempt.credentialFingerprint, this.#nowIso());
+      clearCredentialRejected(this.#store, live.auth.id, attempt.credentialFingerprint, this.#nowIso());
     } catch {
       // The store is gone; the session loop must still not break.
     }
@@ -3239,7 +3299,7 @@ export class SessionManager {
     this.#store.transaction(() => {
       this.#updateStatus(live.id, to, at);
       this.#appendStatusEvent(live.id, from, to, payload, at);
-      if (notify !== undefined) this.#appendNotify(live.id, notify, at);
+      if (notify !== undefined) this.#appendNotify(live.id, notify, at, live.auth);
     });
   }
 
@@ -3280,11 +3340,12 @@ export class SessionManager {
     sdkSessionId: string | null,
     status: SessionStatus,
     at: string,
+    auth: AuthProvider = this.#auth,
   ): number {
     const info = this.#store
       .prepare(
-        `INSERT INTO sessions (agent, task_id, sdk_session_id, status, model, auth_account, loomwright_path, playbook, playbook_version, cwd, started_at, ended_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO sessions (agent, task_id, sdk_session_id, status, model, auth_account, auth_provider, loomwright_path, playbook, playbook_version, cwd, started_at, ended_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         params.agent,
@@ -3292,7 +3353,8 @@ export class SessionManager {
         sdkSessionId,
         status,
         params.model,
-        this.#auth.account,
+        auth.account,
+        auth.id,
         loomwrightPath,
         params.playbook ?? null,
         params.playbookVersion ?? null,
@@ -3545,8 +3607,8 @@ export class SessionManager {
     this.#appendEvent("session_status", id, { from, to, ...payload }, at);
   }
 
-  #appendNotify(id: number, payload: Record<string, unknown>, at: string): void {
-    this.#appendEvent("notify", id, { provider: this.#auth.id, account: this.#auth.account, ...payload }, at);
+  #appendNotify(id: number, payload: Record<string, unknown>, at: string, auth: AuthProvider = this.#auth): void {
+    this.#appendEvent("notify", id, { provider: auth.id, account: auth.account, ...payload }, at);
   }
 
   /** `sessionId` null: an event about no session row (a refused start). */

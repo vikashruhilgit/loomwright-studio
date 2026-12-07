@@ -148,6 +148,13 @@ export interface ToolPolicy {
    */
   readonly loomwrightRunId?: string;
   /**
+   * lq8 (D60): the session coordinates a parallel `/automate` run's lanes. Its admitted Loomwright scripts are
+   * checked against the coordinator's subcommand rules (`COORDINATOR_ALLOWED_SUBCOMMANDS` /
+   * `COORDINATOR_DENIED_SUBCOMMANDS`, `loomwright-scripts.ts`) instead of the safe-mode ones. Set only by the kernel's
+   * frozen `AUTOMATE_PARALLEL_RUN_POLICY`, never by a charter or settings file.
+   */
+  readonly loomwrightLaneCoordinator?: boolean;
+  /**
    * The checks a run session may run as declared (phase 8 item 25d): each one command line's parsed words, read at
    * launch from the repo's base branch (`automate/declared-checks.ts`: workflow `run:` lines, `npm test`,
    * `npm run <script>`). In a run policy (`loomwrightScripts` set) a Bash command no prefix admits whose words are
@@ -247,6 +254,12 @@ export interface StartSessionParams {
    * session's environment carries no holder, an inherited one included.
    */
   readonly claimHolder?: string;
+  /**
+   * lq8 (D60): `run` starts the session on the kernel's run provider (`SessionManagerOptions.runAuthProvider`, the
+   * owner's choice for Loomwright's work) when one is configured, else on the session provider. Only the kernel's run
+   * launch (`automate/launch.ts`) passes it. Absent: the session provider.
+   */
+  readonly authUse?: "run";
 }
 
 export interface ResumeSessionParams {
@@ -509,6 +522,8 @@ export interface SessionRow {
   readonly model: string | null;
   readonly pgid: number | null;
   readonly auth_account: string | null;
+  /** lq8 (D60): the auth provider id the session ran on; `null` for a row from before migration 33 (the session provider). */
+  readonly auth_provider?: string | null;
   readonly loomwright_path: string | null;
   /**
    * The group leader's start time (ISO-8601, 1 s resolution) read with `ps`
@@ -637,6 +652,13 @@ export interface SessionManagerDeps {
 export interface SessionManagerOptions {
   readonly store: Store;
   readonly authProvider: AuthProvider;
+  /**
+   * lq8 (D60): the run provider, the owner's choice for Loomwright's work (`config/auth.json` `runs_provider`, for
+   * example `cli-login`). A start with `authUse: "run"` runs on it; every other session on `authProvider`. Each row
+   * records the provider it ran on (`sessions.auth_provider`), and a resume runs on that same provider. Absent, or the
+   * same id as `authProvider`: every session runs on `authProvider`.
+   */
+  readonly runAuthProvider?: AuthProvider;
   /**
    * The configured Loomwright plugin dir. When set (non-empty) it wins, and it
    * must hold a valid `capabilities.json`; when unset, the active install named

@@ -41,6 +41,7 @@ import { useFeedRefetch } from "../schedules/useSchedule";
 import { AuthSection, CommandsSection, KernelSection } from "./AuthSection";
 import { AwaySection } from "./AwaySection";
 import { ProviderChoice } from "./ProviderChoice";
+import { RunsProviderChoice } from "./RunsProviderChoice";
 import { SETTINGS_OWNER, settingsCommands } from "./commands";
 import {
   LOGIN_DESCRIPTION,
@@ -178,7 +179,12 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
         </p>
       ) : null}
       <div className="settings-pad">
-        <AuthSection view={view} placeholder={placeholder} now={now} offline={offline} choice={view === undefined ? null : <ProviderChoice api={api} view={view} offline={offline} onChanged={refetch} />} />
+        <AuthSection view={view} placeholder={placeholder} now={now} offline={offline} choice={view === undefined ? null : (
+            <>
+              <ProviderChoice api={api} view={view} offline={offline} onChanged={refetch} />
+              <RunsProviderChoice api={api} view={view} offline={offline} onChanged={refetch} />
+            </>
+          )} />
         {failed !== undefined && view === undefined ? null : <CommandsSection view={view} />}
         {showKernelSection ? (
           <KernelSection view={view} home={home} offline={offline} canReveal={preferences.available} onReveal={() => void reveal()} revealFailed={revealFailed} />

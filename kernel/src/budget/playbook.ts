@@ -5,7 +5,7 @@ import type { Store } from "../store/store.js";
 import { BudgetAdmission } from "./admission.js";
 import {
   activeParks,
-  admissionProvider,
+  admissionAuth,
   agentRefusal,
   appendEvent,
   capRetryAt,
@@ -135,6 +135,8 @@ export function playbookTokensToday(store: Store, day: string): PlaybookTokensTo
 export class PlaybookAdmission {
   readonly #store: Store;
   readonly #auth: BudgetAuth;
+  /** lq8 (D60): the run provider, when configured. */
+  readonly #run: BudgetAuth | undefined;
   readonly #apiKey: BudgetAuth | undefined;
   readonly #config: BudgetConfig;
   readonly #agentLimits: ((agent: string) => AgentLimitsLookup) | undefined;
@@ -145,6 +147,7 @@ export class PlaybookAdmission {
   constructor(options: BudgetOptions, deps: BudgetDeps = {}, admission?: BudgetAdmission) {
     this.#store = options.store;
     this.#auth = options.authProvider;
+    this.#run = options.runAuthProvider;
     this.#apiKey = options.apiKeyProvider;
     if (this.#apiKey !== undefined && this.#apiKey.id === this.#auth.id) {
       throw new BudgetConfigError("apiKeyProvider must not share the auth provider's id");
@@ -159,14 +162,16 @@ export class PlaybookAdmission {
     const { playbook, ...plain } = request;
     if (playbook === null) {
       const verdict = this.#admission.check(plain);
-      return verdict.admitted ? { admitted: true, provider: this.#auth.id } : verdict;
+      // lq8 (D60): the provider the request named (the gate checked it is one of this budget's).
+      return verdict.admitted ? { admitted: true, provider: admissionAuth(this.#auth, this.#run, request.provider).id } : verdict;
     }
 
     const now = this.#clock.now();
     const at = now.toISOString();
     return this.#store.transaction((): PlaybookAdmissionDecision => {
       const ref = { sessionId: null, taskId: request.task };
-      const provider = admissionProvider(this.#auth, request.provider);
+      const owner = admissionAuth(this.#auth, this.#run, request.provider);
+      const provider = owner.id;
       const row = this.#store
         .prepare<[number], PlaybookRow>(
           "SELECT id, slug, token_limit_per_day, api_key_fallback_json FROM playbooks WHERE id = ?",
@@ -200,7 +205,9 @@ export class PlaybookAdmission {
         const policy = parseApiKeyFallbackPolicy(row.api_key_fallback_json);
         const spendUsd = playbookApiKeySpendUsd(this.#store, playbook);
         let refusal: string | null = null;
-        if (!fallbackOptedIn(policy)) refusal = "not_opted_in";
+        // lq8 (D60): a parked run provider never falls back to the API key: Loomwright's work stays off Studio's key.
+        if (owner.id !== this.#auth.id) refusal = "run_provider_parked";
+        else if (!fallbackOptedIn(policy)) refusal = "not_opted_in";
         else if (this.#apiKey === undefined) refusal = "no_api_key_provider";
         else if (!(spendUsd < policy.dollarCeilingUsd)) {
           refusal = "ceiling_reached";
@@ -225,7 +232,7 @@ export class PlaybookAdmission {
 
       // The agent limit as `check` applies it: an API-key admit never skips it.
       // The same slot holds the settings and sessions-at-once checks, in `check`'s order.
-      const refusal = agentRefusal(this.#store, this.#auth, this.#config, this.#agentLimits, this.#clock, request, now, ref, at);
+      const refusal = agentRefusal(this.#store, owner, this.#config, this.#agentLimits, this.#clock, request, now, ref, at);
       if (refusal !== null) return this.#refuse(request, refusal.reason, refusal.retryAt, refusal.details, at);
 
       if (fallback !== null && this.#apiKey !== undefined) {

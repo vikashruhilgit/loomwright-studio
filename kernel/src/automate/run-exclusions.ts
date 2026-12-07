@@ -24,12 +24,12 @@
 // command as text to match (Loomwright's counter-examples and gate-eval's line), so the scan instead asserts that it
 // imports types only and exports frozen data with no function; the process, network and merge-call patterns still apply.
 //
-// Read from Loomwright 18.1.2 on 2026-11-21; re-checked against 18.3.0 on 2026-12-03 (the committed fixture
-// `test/fixtures/loomwright-18.3.0-instructions.json`).
+// Read from Loomwright 18.1.2 on 2026-11-21; re-checked against 18.3.0 on 2026-12-03, and against 18.11.0 on 2026-12-07 for lq8's `parallel` kind (the committed fixture
+// `test/fixtures/loomwright-18.11.0-instructions.json`).
 import type { ToolDecisionReason } from "../sessions/policy.js";
 
-/** The kernel run session kinds the conformance test checks: `launch.ts`'s four kinds, with `merge_parked` both plain and trusted. */
-export const RUN_SESSION_KINDS = Object.freeze(["backlog", "resume", "review_pr", "merge_parked", "merge_parked_trusted"] as const);
+/** The kernel run session kinds the conformance test checks: `launch.ts`'s four kinds, with `merge_parked` both plain and trusted, and lq8's parallel coordinator (`AUTOMATE_PARALLEL_RUN_POLICY`). */
+export const RUN_SESSION_KINDS = Object.freeze(["backlog", "resume", "review_pr", "merge_parked", "merge_parked_trusted", "parallel"] as const);
 
 /** One of `RUN_SESSION_KINDS`. */
 export type RunSessionKind = (typeof RUN_SESSION_KINDS)[number];
@@ -92,7 +92,8 @@ export interface RunExclusion {
   readonly reason_fact_false?: "filed: 25c";
 }
 
-const AUTOMATE: readonly RunSessionKind[] = Object.freeze(["backlog", "resume"]);
+// lq8: the parallel coordinator runs the same `/automate` start, intake, gates and resume reconcile as a backlog run.
+const AUTOMATE: readonly RunSessionKind[] = Object.freeze(["backlog", "resume", "parallel"]);
 const MERGE: readonly RunSessionKind[] = Object.freeze(["merge_parked", "merge_parked_trusted"]);
 const REVIEW: readonly RunSessionKind[] = Object.freeze(["review_pr"]);
 const ALL: readonly RunSessionKind[] = RUN_SESSION_KINDS;
@@ -368,12 +369,12 @@ export const RUN_EXCLUSIONS: readonly RunExclusion[] = Object.freeze([
     match: {
       type: "script",
       deny: NOT_LISTED,
-      text: "^(scripts/)?test-[A-Za-z0-9_.-]+\\.sh$",
-      files: ["skills/automate-loop/SKILL.md", "skills/automate-loop/helpers.md", "skills/automate-loop/invariants.md", "skills/review-heal/SKILL.md", "skills/state-management/SKILL.md"],
+      text: "^(scripts/)?test-[A-Za-z0-9_.-]+\\.sh$|^bash loomwright/scripts/build-capabilities\\.sh$",
+      files: ["skills/automate-loop/SKILL.md", "skills/automate-loop/helpers.md", "skills/automate-loop/invariants.md", "skills/automate-loop/lanes.md", "skills/review-heal/SKILL.md", "skills/state-management/SKILL.md"],
     },
     kinds: ALL,
     reason_class: "advisory, never instructed",
-    reason: "Loomwright's own repo tests (`test-*.sh`), named as the proof behind a contract; a run never runs them.",
+    reason: "Loomwright's own repo tests (`test-*.sh`), named as the proof behind a contract, and (lq8, 18.11.0 `lanes.md`) its repo-only `build-capabilities.sh`; a run never runs them.",
     consequence: "consequence if denied: none.",
   },
   {
@@ -386,7 +387,7 @@ export const RUN_EXCLUSIONS: readonly RunExclusion[] = Object.freeze([
   },
   {
     id: "usage-synopsis",
-    match: { type: "script", deny: SHELL_META, text: "\\S\\|\\S|\\| --", files: ["skills/automate-loop/helpers.md", "skills/automate-loop/per-item-loop.md", "skills/review-heal/SKILL.md"] },
+    match: { type: "script", deny: SHELL_META, text: "\\S\\|\\S|\\| --", files: ["skills/automate-loop/helpers.md", "skills/automate-loop/per-item-loop.md", "skills/automate-loop/resume.md", "skills/review-heal/SKILL.md"] },
     kinds: ALL,
     reason_class: "advisory, never instructed",
     reason: "a usage synopsis (`a|b|c` alternatives, `[--opt]` optional parts), not a command line; the rail refuses the unquoted `|` and `[` it holds.",
@@ -625,7 +626,7 @@ export const RUN_EXCLUSIONS: readonly RunExclusion[] = Object.freeze([
       deny: NOT_LISTED,
       text: "^git (pull( --ff-only)?|restore --staged -- <path>|check-ref-format --branch <value>|remote set-head origin -a|check-ignore -q --no-index sample)$",
       files: [
-        "agents/launch-pad.md", "skills/automate-loop/helpers.md", "skills/automate-loop/per-item-loop.md", "skills/preflight-sync/SKILL.md",
+        "agents/launch-pad.md", "skills/automate-loop/helpers.md", "skills/automate-loop/lanes.md", "skills/automate-loop/per-item-loop.md", "skills/preflight-sync/SKILL.md",
         "skills/state-management/SKILL.md", "skills/supervisor-config/SKILL.md",
       ],
     },
@@ -954,7 +955,7 @@ export const PAST_THE_RAIL: readonly PastTheRail[] = Object.freeze([
   {
     id: "ans-merge-watch",
     script: "scripts/automate-next-step.sh",
-    line: 863,
+    line: 864,
     anchor: 'nohup bash "$HERE/automate-merge-watch.sh"',
     runs: "a detached `automate-merge-watch.sh` watcher (pushes a trail PR and posts a webhook at close-out)",
     condition: "an item parked `awaiting_merge` while `NEXT_STEP_WATCH_CMD` is unset (the kernel does not set it; seam at line 832)",
@@ -963,7 +964,7 @@ export const PAST_THE_RAIL: readonly PastTheRail[] = Object.freeze([
   {
     id: "helpers-gate-eval-merge",
     script: "scripts/automate-helpers.sh",
-    line: 1189,
+    line: 1190,
     anchor: '"$GH" pr merge --squash --match-head-commit "$live_head"',
     runs: "the squash merge of `gate-eval`, Loomwright's one merge executor (the anchor's line)",
     condition: "the driver's `--merge-parked` gate on a `go` (the kernel's sanctioned merge, invariant 4)",

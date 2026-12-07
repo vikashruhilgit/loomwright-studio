@@ -309,7 +309,7 @@ function RunLimit({ api, pollMs }: Pick<TabProps, "api" | "pollMs">) {
         {limit.state === "set" ? `${limit.runs_at_once} ${limit.runs_at_once === 1 ? "run" : "runs"} at once, across every project.` : limit.state === "invalid" ? "The limit file can't be read, so runs start one at a time." : "Not set: one run at a time, across every project."}
       </p>
       <p className="loomwright-quiet" data-testid="loomwright-settings-limit-explain">
-        {"How many /automate runs Studio runs at the same time, across all your projects (one per project at most: a checkout runs one at a time). It is not Loomwright's --limit (how many items one run works through; Loomwright's default is 5) or --parallel (lanes inside one run). A page run sets neither, so it works through up to 5 items, one after another."}
+        {"How many /automate runs Studio runs at the same time, across all your projects (one per project at most: a checkout runs one at a time). It is not Loomwright's --limit (how many items one run works through; Loomwright's default is 5) or --parallel (lanes inside one run). A Start sets those per run under Options; left empty, a run works through up to 5 items, one after another."}
       </p>
       <div className="loomwright-queue-start-row">
         <TextField label="Runs at once" hint={`1 to ${RUN_LIMIT_MAX}; empty is not set (one at a time).`} inputMode="numeric" value={text} error={value === undefined ? `A whole number from 1 to ${RUN_LIMIT_MAX}, or empty.` : undefined} onChange={(e) => setText(e.target.value)} data-testid="loomwright-settings-limit-input" />

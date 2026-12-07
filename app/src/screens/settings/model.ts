@@ -130,6 +130,8 @@ export interface SettingsView {
   readonly providerSource: "flag" | "env" | "choice" | "default" | null;
   /** 23u: a recorded choice that applies at the next kernel start (its restart was deferred); `null` when none. */
   readonly pendingProvider: string | null;
+  /** lq8 (D60): the provider Loomwright's runs use (`null`: Studio's session provider) and the recorded choice; `null` from an older kernel. */
+  readonly runsProvider?: { readonly inUse: string | null; readonly chosen: string | null } | null;
   readonly dataDir: string;
   /** `terminal-notifier`, `osascript` or `none`; a word this build does not know is kept as inert text. */
   readonly notifier: string;
@@ -185,6 +187,8 @@ function sourceOf(raw: unknown): SettingsView["providerSource"] {
 export function providerName(id: string): string {
   if (id === API_KEY_PROVIDER) return "Anthropic API key";
   if (id === SUBSCRIPTION_PROVIDER) return "Claude subscription token";
+  // Invariant 7: never "Claude Code" in Studio's own UI.
+  if (id === CLI_LOGIN_PROVIDER) return "CLI login on this Mac";
   return id;
 }
 
@@ -214,6 +218,7 @@ export function parseSettings(body: unknown): SettingsView | undefined {
     providers: providersOf(body.providers),
     providerSource: sourceOf(body.provider_source),
     pendingProvider: typeof body.pending_provider === "string" ? safe(body.pending_provider) : null,
+    runsProvider: runsProviderOf(body.runs_provider),
     dataDir: safe(body.data_dir),
     notifier: typeof body.notifier === "string" ? safe(body.notifier) : "none",
     loomwright:
@@ -235,6 +240,17 @@ export function viewReply(reply: Reply<SettingsResponse>): Reply<SettingsView> {
 
 /** The provider the mockup's "personal subscription" wording belongs to (`subscription-token` in the kernel). */
 const SUBSCRIPTION_PROVIDER = "subscription-token";
+/** lq8 (D60): the personal-build run provider: the Mac's own CLI login, used by Loomwright's runs and lanes. */
+export const CLI_LOGIN_PROVIDER = "cli-login";
+
+/** lq8 (D60): `runs_provider` as read: what Loomwright's runs use now and the recorded choice; `null` when absent or malformed. */
+export function runsProviderOf(raw: unknown): SettingsView["runsProvider"] {
+  if (!isRecord(raw)) return null;
+  const one = (v: unknown): string | null | undefined => (v === null ? null : typeof v === "string" ? safe(v) : undefined);
+  const inUse = one(raw.in_use);
+  const chosen = one(raw.chosen);
+  return inUse === undefined || chosen === undefined ? null : { inUse, chosen };
+}
 
 /**
  * The Account row's words. The kernel answers `account` as the provider's id when no label is recorded

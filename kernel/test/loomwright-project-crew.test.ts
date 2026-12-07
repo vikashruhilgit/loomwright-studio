@@ -384,6 +384,21 @@ describe("a page start is the Manager's queued crew run (lq2, D56)", () => {
     expect(queuedRuns(store)).toEqual([]);
   });
 
+  it("lq8 (D60): takes Loomwright's flags as checked numbers, and never --parallel for a plan with one item to do", async () => {
+    setProjectManager(store, ws, "lwm", T0);
+    setMode("auto");
+    // The plan here has one unchecked item: parallel mode is refused before any provider or Loomwright check.
+    expect(await pageStart(["--backlog", PLAN, "--parallel", "2"])).toMatchObject({ ok: false, error: "parallel_single_item" });
+    expect(await pageStart(["--backlog", PLAN, "--limit", "0"])).toMatchObject({ ok: false, error: "invalid_input" });
+    expect(await pageStart(["--backlog", PLAN, "--limit", "2", "--limit", "3"])).toMatchObject({ ok: false, error: "invalid_input" });
+    expect(queuedRuns(store)).toEqual([]);
+    const started = await pageStart(["--backlog", PLAN, "--max-tokens", "900", "--limit", "2"]);
+    if (!started.ok || started.run === null) throw new Error("started");
+    await started.done;
+    const payload = store.prepare<[], string>("SELECT payload_json FROM event_queue WHERE json_extract(payload_json, '$.automate_run.kind') = 'backlog' ORDER BY id DESC LIMIT 1").pluck().get();
+    expect(JSON.parse(payload as string).automate_run.flags).toEqual({ limit: 2, max_tokens: 900 });
+  });
+
   it("with a Manager it is queued (never refused run_live), honouring the action's Ask card, and the kernel starts it as the Manager's session: no playbook, its model, the run policy", async () => {
     setProjectManager(store, ws, "lwm", T0);
     setMode("ask");

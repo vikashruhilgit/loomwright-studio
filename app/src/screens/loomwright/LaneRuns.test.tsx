@@ -1,0 +1,133 @@
+// @vitest-environment jsdom
+// lq8 (D60): a Start's optional Loomwright flags (empty is Loomwright's default; the same bounds the kernel checks),
+// and a parallel run's lanes on the Queue tab: state, tokens, a lane not on the API key, the last stop, and each lane
+// question answered with one of its own options through the owner's route.
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { LaneRunView, LoomwrightBacklogPlan } from "../../api/contract";
+import { fakeBridge, ok } from "../../store/fake-bridge";
+import { LaneRuns, tokenWords } from "./LaneRuns";
+import { NO_FLAGS, StartButton, parallelOffered, startFlagArgs, startRefusalText } from "./PageStart";
+import type { StartContext } from "./PageStart";
+import { refused, run } from "./test-fixtures";
+
+afterEach(cleanup);
+
+describe("a Start's Loomwright flags", () => {
+  it("sends only the flags the owner set, each checked as the kernel checks it", () => {
+    expect(startFlagArgs(NO_FLAGS)).toEqual({ args: [] });
+    expect(startFlagArgs({ limit: "3", parallel: "2", maxTokens: "500000" })).toEqual({ args: ["--limit", "3", "--parallel", "2", "--max-tokens", "500000"] });
+    expect(startFlagArgs({ ...NO_FLAGS, parallel: " 10 " })).toEqual({ args: ["--parallel", "10"] });
+    expect(startFlagArgs({ ...NO_FLAGS, parallel: "11" })).toHaveProperty("problems.parallel");
+    expect(startFlagArgs({ ...NO_FLAGS, parallel: "0" })).toHaveProperty("problems.parallel");
+    expect(startFlagArgs({ ...NO_FLAGS, limit: "2.5" })).toHaveProperty("problems.limit");
+    expect(startFlagArgs({ ...NO_FLAGS, maxTokens: "-1" })).toHaveProperty("problems.maxTokens");
+    expect(startRefusalText("parallel_needs_cli_login", "x")).toMatch(/must use the CLI login/);
+  });
+
+  it("puts the flags after --backlog <path>, and a bad field keeps Start off", async () => {
+    const fake = fakeBridge();
+    fake.route("POST /loomwright/workspaces/:id/actions/:action/start", (req) => {
+      expect(req.body).toEqual({ args: ["--backlog", "p/_BACKLOG.md", "--parallel", "2", "--max-tokens", "900"] });
+      return ok({ mode: "auto", run: run(7, { action: "automate", status: "done", outcome: "queued: run queue 4, lw-manager's run" }), step: null, deduped: false });
+    });
+    const ctx: StartContext = { api: fake.bridge, workspace: 5, blocked: null, mode: "auto", queue: undefined };
+    const plan: Pick<LoomwrightBacklogPlan, "kind" | "origin" | "path" | "title" | "items"> = { kind: "plan", origin: "checkout", path: "p/_BACKLOG.md", title: "P", items: [{ path: "a", checked: false }, { path: "b", checked: false }] };
+    render(<StartButton ctx={ctx} plan={plan} />);
+    fireEvent.click(screen.getByTestId("loomwright-plan-start-options"));
+    const parallel = within(screen.getByTestId("loomwright-start-parallel").closest(".loomwright-start-flags") as HTMLElement);
+    fireEvent.change(screen.getByTestId("loomwright-start-parallel"), { target: { value: "12" } });
+    expect((screen.getByTestId("loomwright-plan-start-button") as HTMLButtonElement).disabled).toBe(true);
+    expect(parallel.getByText(/from 1 to 10/)).toBeTruthy();
+    fireEvent.change(screen.getByTestId("loomwright-start-parallel"), { target: { value: "2" } });
+    fireEvent.change(screen.getByTestId("loomwright-start-max-tokens"), { target: { value: "900" } });
+    fireEvent.click(screen.getByTestId("loomwright-plan-start-button"));
+    await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/actions/:action/start")).toHaveLength(1));
+  });
+
+  it("never offers Parallel for a plan with fewer than two items still to do (owner, 2026-12-06)", () => {
+    expect(parallelOffered([{ checked: false }, { checked: true }])).toBe(false);
+    expect(parallelOffered([{ checked: false }, { checked: false }])).toBe(true);
+    const ctx: StartContext = { api: fakeBridge().bridge, workspace: 5, blocked: null, mode: "auto", queue: undefined };
+    render(<StartButton ctx={ctx} plan={{ kind: "plan", origin: "checkout", path: "p/_BACKLOG.md", title: "P", items: [{ path: "a", checked: false }, { path: "b", checked: true }] }} />);
+    fireEvent.click(screen.getByTestId("loomwright-plan-start-options"));
+    expect(screen.queryByTestId("loomwright-start-parallel")).toBeNull();
+    expect(screen.getByTestId("loomwright-start-parallel-off").textContent).toMatch(/2 or more items/);
+    expect(startRefusalText("parallel_single_item", "x")).toMatch(/2 or more items/);
+  });
+});
+
+const laneRun = (over: Partial<LaneRunView> = {}): LaneRunView => ({
+  lane_run: 1,
+  parent_run_id: "automate-2026-12-07-100000",
+  coordinator_session: 51,
+  agent: "lw-manager",
+  settled: false,
+  coordinator_tokens: 1200,
+  lane_tokens: 3400,
+  lanes: [
+    { lane: "L1", item: "01-a.md", state: "running", reason: null, pr: "https://github.com/o/r/pull/7", questions: 0, counted_tokens: 3000, partial: false },
+    { lane: "L2", item: "02-b.md", state: "awaiting_input", reason: "question toolu_9", pr: "javascript:alert(1)", questions: 1, counted_tokens: 400, partial: true },
+  ],
+  questions: [{ lane: "L2", tool_use_id: "toolu_9", question: "Which approach?", header: "LP-APPROACH", options: ["Plan A", "Plan B"], asked_at: null }],
+  read_error: null,
+  not_cli_login: [],
+  last_stop: null,
+  ...over,
+});
+
+describe("the Queue tab's lanes", () => {
+  it("shows nothing while no parallel run exists", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [] }));
+    render(<LaneRuns api={fake.bridge} workspace={5} pollMs={10_000} />);
+    await waitFor(() => expect(fake.requestsTo("GET /loomwright/workspaces/:id/lanes")).toHaveLength(1));
+    expect(screen.queryByTestId("loomwright-lane-runs")).toBeNull();
+  });
+
+  it("shows each lane's state and tokens, links only a GitHub PR, and answers a question with one of its options", async () => {
+    const fake = fakeBridge();
+    let answered = false;
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [laneRun(answered ? { questions: [] } : {})] }));
+    fake.route("POST /loomwright/workspaces/:id/lanes/answer", (req) => {
+      expect(req.body).toEqual({ parent_run_id: "automate-2026-12-07-100000", lane: "L2", tool_use_id: "toolu_9", label: "Plan B" });
+      answered = true;
+      return ok({ ok: true, line: "lane-answer: resumed L2" });
+    });
+    render(<LaneRuns api={fake.bridge} workspace={5} pollMs={10_000} />);
+    const lanes = await screen.findAllByTestId("loomwright-lane");
+    expect(lanes.map((l) => l.getAttribute("data-state"))).toEqual(["running", "awaiting_input"]);
+    expect(within(lanes[0] as HTMLElement).getByRole("link").getAttribute("href")).toBe("https://github.com/o/r/pull/7");
+    expect(within(lanes[1] as HTMLElement).queryByRole("link")).toBeNull();
+    expect(lanes[1]?.textContent).toMatch(/400 tokens or more/);
+    expect(screen.getByTestId("loomwright-lane-tokens").textContent).toBe(" Lanes 3,400 tokens, coordinator 1,200 tokens; both count against lw-manager.");
+    const q = screen.getByTestId("loomwright-lane-question");
+    expect(q.textContent).toMatch(/L2 asks LP-APPROACH Which approach\?/);
+    fireEvent.click(within(q).getByText("Plan B"));
+    await waitFor(() => expect(screen.queryByTestId("loomwright-lane-question")).toBeNull());
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")).toHaveLength(1);
+  });
+
+  it("shows a refused answer, a lane not on the API key and the last stop's outcomes in words", async () => {
+    const fake = fakeBridge();
+    const r = laneRun({
+      not_cli_login: [{ lane: "L2", api_key_source: "ANTHROPIC_API_KEY" }],
+      last_stop: { at: "t", why: "stop_all", lanes: [{ lane: "L1", outcome: "stopped", detail: "lane-remove: refused — L1 — dirty working tree" }, { lane: "L2", outcome: "removed", detail: "" }] },
+    });
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [r] }));
+    fake.route("POST /loomwright/workspaces/:id/lanes/answer", () => refused(409, "question_not_pending", "L2 has no pending question toolu_9"));
+    render(<LaneRuns api={fake.bridge} workspace={5} pollMs={10_000} />);
+    expect((await screen.findByTestId("loomwright-lane-auth")).textContent).toBe("L2 (ANTHROPIC_API_KEY) ran on a key, not the CLI login, so Studio stopped this run.");
+    const stop = screen.getByTestId("loomwright-lane-stop");
+    expect(stop.textContent).toMatch(/Last stop \(Stop all\)/);
+    expect(within(stop).getAllByTestId("loomwright-lane-stop-outcome").map((o) => o.getAttribute("data-outcome"))).toEqual(["stopped", "removed"]);
+    expect(stop.textContent).toMatch(/kept its work; it can be continued/);
+    fireEvent.click(screen.getByText("Plan A"));
+    await waitFor(() => expect(screen.getAllByRole("alert").some((a) => /no pending question/.test(a.textContent ?? ""))).toBe(true));
+  });
+
+  it("words tokens", () => {
+    expect(tokenWords(1)).toBe("1 token");
+    expect(tokenWords(12345)).toBe("12,345 tokens");
+  });
+});

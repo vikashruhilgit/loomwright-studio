@@ -44,11 +44,35 @@ async function loadSubscriptionFactory(): Promise<ProviderFactory | undefined> {
   return factory as ProviderFactory;
 }
 
+export const CLI_LOGIN_ID = "cli-login";
+
+/**
+ * lq8 (D60): the `cli-login` run provider's module, personal build only like the subscription provider's (D29): a
+ * non-literal specifier, excluded by `tsconfig.distribution.json`, absent ⇒ not offered.
+ */
+const CLI_LOGIN_MODULE: string = "./cli-login.js";
+
+async function loadCliLoginFactory(): Promise<ProviderFactory | undefined> {
+  let mod: unknown;
+  try {
+    mod = await import(CLI_LOGIN_MODULE);
+  } catch (err) {
+    const e = (typeof err === "object" && err !== null ? err : {}) as { code?: unknown; url?: unknown };
+    if (e.code === "ERR_MODULE_NOT_FOUND" && e.url === new URL(CLI_LOGIN_MODULE, import.meta.url).href) return undefined;
+    throw err;
+  }
+  const factory = (mod as { createCliLoginProvider?: unknown }).createCliLoginProvider;
+  if (typeof factory !== "function") throw new Error("cli-login provider module does not export createCliLoginProvider");
+  return factory as ProviderFactory;
+}
+
 async function factories(): Promise<Map<string, ProviderFactory>> {
   const map = new Map<string, ProviderFactory>();
   map.set(API_KEY_PROVIDER_ID, createApiKeyProvider);
   const subscription = await loadSubscriptionFactory();
   if (subscription !== undefined) map.set(SUBSCRIPTION_TOKEN_ID, subscription);
+  const cliLogin = await loadCliLoginFactory();
+  if (cliLogin !== undefined) map.set(CLI_LOGIN_ID, cliLogin);
   return map;
 }
 

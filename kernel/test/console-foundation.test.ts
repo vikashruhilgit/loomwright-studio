@@ -144,6 +144,8 @@ describe("the console contribution", () => {
       "GET /loomwright/workspaces/:id/manager/questions",
       "PUT /loomwright/workspaces/:id/manager/questions",
       "GET /loomwright/workspaces/:id/manager/answers",
+      "GET /loomwright/workspaces/:id/lanes",
+      "POST /loomwright/workspaces/:id/lanes/answer",
       "GET /usage-window",
       "PUT /usage-window",
     ]);
@@ -381,6 +383,8 @@ describe("the loomwright part's cockpit routes (lc-1 declared, lc-2 built)", () 
         gh: async () => "{}",
         readRunState: () => ({ ok: true, runs: [], lock: { held: false, pid: null } }),
         killSwitchEngaged: () => false,
+        // lq8: the lane answer route needs the manager's lane env and stop; never called here (no linked run).
+        lanes: { laneCommandEnv: () => ({}), stopSession: async () => undefined },
       }),
     );
     const call = await serve(store);

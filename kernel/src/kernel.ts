@@ -18,7 +18,7 @@ import type { ApiServer, ApiServerDeps, ApiServerOptions } from "./api/server.js
 import { API_KEY_PROVIDER_ID } from "./auth/api-key.js";
 import { AUTH_PROVIDER_ENV, authProviderFromEnv } from "./auth/provider-env.js";
 import { securityCliKeychain, securityCliKeychainDeleter, securityCliKeychainWriter } from "./auth/keychain.js";
-import { readAuthChoice } from "./auth/choice.js";
+import { readAuthChoice, readRunsAuthChoice } from "./auth/choice.js";
 import type { AuthControl, AuthProviderSource, RestartOutcome } from "./auth/choice.js";
 import type { KeychainDeleter, KeychainReader, KeychainWriter } from "./auth/keychain.js";
 import { SUBSCRIPTION_TOKEN_ID, availableProviderIds, selectAuthProvider } from "./auth/registry.js";
@@ -27,6 +27,7 @@ import { registerRoleUpgradeAudit } from "./brain/past-templates.js";
 import { Budget } from "./budget/index.js";
 import type { AgentLimitsLookup } from "./budget/index.js";
 import { registerLoomwrightCockpit } from "./console/loomwright.js";
+import { stopAllLanes } from "./loomwright/lane-watch.js";
 import { recordSessionOutput } from "./console/output.js";
 import { isPaused } from "./console/pause.js";
 import { PHASE1_RESERVED, mergeContributions } from "./features/contribution.js";
@@ -203,7 +204,7 @@ function removeApiInfoIfOurs(path: string, pid: number): void {
  */
 export function admissionFor(
   budget: Pick<Budget, "checkPlaybook">,
-  provider: string,
+  provider: string | readonly string[],
   paused?: () => boolean,
   restartingUntil?: () => Date | undefined,
 ): (request: AdmissionRequest) => AdmissionDecision {
@@ -215,8 +216,11 @@ export function admissionFor(
     if (until !== undefined) return { admitted: false, reason: "restarting", retryAt: until.toISOString() };
     const verdict = budget.checkPlaybook({ ...request, playbook: request.playbook ?? null });
     if (!verdict.admitted) return { admitted: false, reason: verdict.reason, retryAt: verdict.retryAt };
-    if (verdict.provider !== provider) {
-      throw new Error(`admission admitted provider ${verdict.provider}, but sessions launch only on ${provider}: refusing (fail closed)`);
+    // lq8 (D60): with a run provider, a session launches on the provider its request named, which must be one of the
+    // kernel's; any other admit (an API-key fallback, a mismatch) is refused, as before.
+    const launchable = typeof provider === "string" ? [provider] : provider;
+    if (verdict.provider !== request.provider || !launchable.includes(verdict.provider)) {
+      throw new Error(`admission admitted provider ${verdict.provider}, but this session launches only on ${request.provider} (${launchable.join(", ")}): refusing (fail closed)`);
     }
     return { admitted: true };
   };
@@ -489,7 +493,13 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     const otherProviders: AuthProvider[] = [];
     for (const id of available) if (id !== providerId) otherProviders.push(await pick(id, { keychain, store, now }));
 
-    const budget = new Budget({ store, authProvider, agentLimits: agentLimitsFor(dataDir) }, { now });
+    // lq8 (D60): the owner's run provider for Loomwright's work (`runs_provider`), when this build has it and it differs
+    // from the session provider. Unset or unavailable: runs use the session provider, as before.
+    const runsChoice = readRunsAuthChoice(dataDir);
+    const runAuthProvider = runsChoice !== undefined && runsChoice !== providerId && available.includes(runsChoice) ? await pick(runsChoice, { keychain, store, now }) : undefined;
+    const runAuthOf = runAuthProvider === undefined ? {} : { runAuthProvider };
+
+    const budget = new Budget({ store, authProvider, ...runAuthOf, agentLimits: agentLimitsFor(dataDir) }, { now });
     // The client the loop's due work gets, also given to a contributed tool's context (a poll playbook's dry run); absent stays absent.
     const githubOf = deps.githubClient === undefined ? {} : { github: deps.githubClient };
     // The session token minter, built over the open store; absent stays absent (no minter ⇒ a live, write-granted session is refused `no_minter`).
@@ -499,6 +509,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
       {
         store,
         authProvider,
+        // lq8 (D60): Loomwright's kernel-launched runs (`authUse: "run"`) run on the owner's run provider.
+        ...runAuthOf,
         baseEnv: env,
         // Before the caller's session options, so a `sessionTokenMint` passed through `options.sessions` overrides the deps' one.
         ...mintOf,
@@ -507,7 +519,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         // The console's session output log (a no-op until phase 5 item 03 fills it in).
         onOutput: (sessionId, message) => recordSessionOutput(store, sessionId, message),
         // The owner's pause refuses every start and resume first (it never stops a running session).
-        admission: admissionFor(budget, authProvider.id, () => isPaused(store), () => restartingUntil),
+        admission: admissionFor(budget, runAuthProvider === undefined ? authProvider.id : [authProvider.id, runAuthProvider.id], () => isPaused(store), () => restartingUntil),
         // The owner's connector grants, read afresh at each start and resume; the manager fills `ToolPolicy.connectors` from them.
         connectorsFor: connectorsFor(dataDir),
         // The proxy tools a session lists join its policy's allowedTools (in memory only), through the same chain the factory below lists them by.
@@ -548,6 +560,10 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
       loomwright: loomwrightSettings,
       sessions: manager,
       baseEnv: env,
+      // lq8 (D60): a page start's `--parallel` needs the api-key provider; the lane watch and the owner's lane answer
+      // use the manager's lane command env and stop.
+      runAuthProviderId: () => manager.runAuthProviderId,
+      lanes: { laneCommandEnv: (id) => manager.laneCommandEnv(id), stopSession: (id, options) => manager.stopSession(id, options ?? {}) },
       // Wright's own model and permission mode (the owner's settings), read at each cockpit command start.
       wrightSettings: () => {
         try {
@@ -584,6 +600,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     const token = ensureApiToken(keychain, keychainWriter, deps.randomBytes);
     const authControl: AuthControl = {
       inUse: authProvider.id,
+      runsInUse: runAuthProvider?.id ?? null,
       source: providerSource,
       available: [...available].sort(),
       dataDir,
@@ -620,6 +637,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         sessions: manager,
         // The whole manager, for contributed routes (`ContributedRouteRequest.sessions`).
         sessionManager: manager,
+        // lq8 (D60): Stop all also stops every kernel-started parallel run's lanes, through Loomwright's own commands.
+        stopLanes: () => stopAllLanes(store, manager),
         loop: eventLoop,
         // `/status` reports the in-use provider only; Settings also lists the others (D42), each health a Keychain read.
         authProviders: [authProvider],

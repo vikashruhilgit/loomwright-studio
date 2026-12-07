@@ -1,4 +1,4 @@
 {
   "extends": "./tsconfig.build.json",
-  "exclude": ["src/auth/subscription-token.ts"]
+  "exclude": ["src/auth/subscription-token.ts", "src/auth/cli-login.ts"]
 }

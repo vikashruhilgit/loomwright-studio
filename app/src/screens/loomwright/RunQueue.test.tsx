@@ -92,6 +92,7 @@ function kernel(state: Kernel): FakeBridge {
   fake.route("GET /loomwright/workspaces/:id/manager/answers", () => ok({ workspace_id: 5, answers: [], suggestions: state.suggestions }));
   fake.route("GET /loomwright/workspaces/:id/manager", () => ok(manager(state.manager)));
   fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok(runsPage()));
+  fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [] }));
   return fake;
 }
 

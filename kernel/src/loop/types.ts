@@ -127,6 +127,8 @@ export interface EventSessions {
   startSession(params: StartSessionParams): Promise<SessionHandle>;
   resumeSession(id: number, params: ResumeSessionParams): Promise<SessionHandle>;
   getSession(id: number): SessionRow | undefined;
+  /** lq8 (D60): the provider a kernel run launch (`authUse: "run"`) runs on: a parallel run starts only on `cli-login`. Absent: unknown, so no parallel run starts. */
+  readonly runAuthProviderId?: string;
 }
 
 /**

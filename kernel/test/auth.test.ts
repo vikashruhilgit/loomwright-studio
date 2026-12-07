@@ -1073,8 +1073,8 @@ describe("secret hygiene (AC3)", () => {
 // ---------------------------------------------------------------------------
 
 describe("registry", () => {
-  it("offers both providers in the personal build (source)", async () => {
-    expect(await availableProviderIds()).toEqual(["api-key", "subscription-token"]);
+  it("offers every provider in the personal build (source), cli-login (lq8, D60) included", async () => {
+    expect(await availableProviderIds()).toEqual(["api-key", "cli-login", "subscription-token"]);
   });
 
   it("selects each provider by id with the given deps", async () => {
@@ -1182,11 +1182,16 @@ describe("source guards (AC6, AC7)", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("exactly one file under src/auth/ uses node:child_process, and it runs only /usr/bin/security", () => {
+  it("two files under src/auth/ use node:child_process: the Keychain runs only /usr/bin/security, cli-login only `claude auth status`", () => {
     const users = tsFilesUnder(AUTH_DIR).filter((file) =>
       scanSource(readFileSync(file, "utf8")).literals.some((l) => /child_process/.test(l)),
     );
-    expect(users).toEqual([join(AUTH_DIR, "keychain.ts")]);
+    expect(users.sort()).toEqual([join(AUTH_DIR, "cli-login.ts"), join(AUTH_DIR, "keychain.ts")]);
+    // lq8 (D60): the cli-login provider's health reads the CLI's own login status, one read-only call, never a login.
+    const cli = readFileSync(join(AUTH_DIR, "cli-login.ts"), "utf8");
+    expect(cli.match(/\bexecFileSync\(/g)).toHaveLength(1);
+    expect(cli).toContain('execFileSync("claude", ["auth", "status"], { env,');
+    for (const forbidden of [/\bexecSync\b/, /\bspawn/, /\bfork\b/, /shell:\s*true/, /"login"/, /setup-token/]) expect(cli).not.toMatch(forbidden);
 
     const { code, literals } = scanSource(readFileSync(join(AUTH_DIR, "keychain.ts"), "utf8"));
     expect(literals.filter((l) => l.startsWith("/"))).toEqual(["/usr/bin/security"]);
@@ -1280,7 +1285,7 @@ describe("migration 26: auth_provider_rejection", () => {
       v25.close();
 
       const upgraded = new Store({ dataDir: dir });
-      expect(upgraded.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([32, "project_question_settings"]);
+      expect(upgraded.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([33, "lane_runs"]);
       expect(readProviderMetadata(upgraded, "subscription-token")?.token_created_at).toBe("2026-09-29T11:38:24.000Z");
       const provider = createSubscriptionTokenProvider({ keychain: stubKeychain({ [SUBSCRIPTION_KEYCHAIN_SERVICE]: WHOLE_TOKEN }), store: upgraded, now: () => new Date("2026-11-19T00:00:00Z") });
       expect(provider.health()).toEqual({ status: "ok" });

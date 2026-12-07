@@ -67,7 +67,8 @@ export type RouteOrigin =
   | "hk-1"
   | "lq1"
   | "lq2"
-  | "lq3";
+  | "lq3"
+  | "lq8";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -193,6 +194,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/audit", origin: "p7-item-07" },
   { method: "GET", path: "/settings", origin: "p7-item-08" },
   { method: "PUT", path: "/settings/auth-provider", origin: "d42" },
+  { method: "PUT", path: "/settings/runs-auth-provider", origin: "lq8" },
   { method: "PUT", path: "/settings/api-key", origin: "d42" },
   { method: "GET", path: "/connectors/github/app/upgrade", origin: "p8-item-03" },
   { method: "POST", path: "/connectors/mcp/:kind/connect", origin: "p8-item-06" },
@@ -241,6 +243,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/workspaces/:id/manager/questions", origin: "lq3" },
   { method: "PUT", path: "/loomwright/workspaces/:id/manager/questions", origin: "lq3" },
   { method: "GET", path: "/loomwright/workspaces/:id/manager/answers", origin: "lq3" },
+  { method: "GET", path: "/loomwright/workspaces/:id/lanes", origin: "lq8" },
+  { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer", origin: "lq8" },
 ]);
 
 // ---- Shared shapes -------------------------------------------------------------
@@ -1733,6 +1737,11 @@ export interface SettingsResponse {
    * made with no restart wired): it applies at the next kernel start. `null` when none; absent from an older kernel.
    */
   readonly pending_provider?: string | null;
+  /**
+   * lq8 (D60): the provider Loomwright's runs and their lanes use (`in_use`, `null`: Studio's session provider) and the
+   * owner's recorded choice (`chosen`). `null` when the kernel wired no auth controls; absent from an older kernel.
+   */
+  readonly runs_provider?: { readonly in_use: string | null; readonly chosen: string | null } | null;
   readonly data_dir: string;
   readonly notifier: NotifierKind;
   /** The Loomwright install the adapter resolved, or why it did not. */
@@ -2026,6 +2035,7 @@ export interface ContractRouteMap {
   "GET /audit": Route<AuditQuery, undefined, AuditResponse>;
   "GET /settings": Route<NoQuery, undefined, SettingsResponse>;
   "PUT /settings/auth-provider": Route<NoQuery, AuthProviderChoiceBody, AuthProviderChoiceResponse>;
+  "PUT /settings/runs-auth-provider": Route<NoQuery, RunsProviderChoiceBody, RunsProviderChoiceResponse>;
   "PUT /settings/api-key": Route<NoQuery, ApiKeyBody, ApiKeyResponse>;
   "GET /connectors/github/app/upgrade": Route<NoQuery, undefined, GitHubAppUpgradeResponse>;
   "POST /connectors/mcp/:kind/connect": Route<NoQuery, undefined, McpConnectResponse>;
@@ -2074,6 +2084,65 @@ export interface ContractRouteMap {
   "GET /loomwright/workspaces/:id/manager/questions": Route<NoQuery, undefined, ProjectQuestionSettingsResponse>;
   "PUT /loomwright/workspaces/:id/manager/questions": Route<NoQuery, ProjectQuestionSettingsBody, ProjectQuestionSettingsResponse>;
   "GET /loomwright/workspaces/:id/manager/answers": Route<NoQuery, undefined, ManagerAnswersResponse>;
+  "GET /loomwright/workspaces/:id/lanes": Route<NoQuery, undefined, WorkspaceLanesResponse>;
+  "POST /loomwright/workspaces/:id/lanes/answer": Route<NoQuery, LaneAnswerBody, LaneAnswerResponse>;
+}
+
+/** lq8 (D60): one lane of a kernel-started parallel run, as Loomwright's `lane-status` and the kernel's usage count report it. */
+export interface LaneView {
+  readonly lane: string;
+  readonly item: string | null;
+  readonly state: string;
+  readonly reason: string | null;
+  readonly pr: string | null;
+  readonly questions: number;
+  readonly counted_tokens: number;
+  /** Some of its usage came from a session that ended with no result: a lower bound. */
+  readonly partial: boolean;
+}
+
+/** lq8 (D60): a lane's pending question (Loomwright's `lane-status --inbox --json`), data only. */
+export interface LaneQuestion {
+  readonly lane: string;
+  readonly tool_use_id: string;
+  readonly question: string | null;
+  readonly header: string | null;
+  readonly options: readonly string[];
+  readonly asked_at: string | null;
+}
+
+/** lq8 (D60): one kernel-started parallel run in the workspace's checkout. */
+export interface LaneRunView {
+  readonly lane_run: number;
+  readonly parent_run_id: string;
+  readonly coordinator_session: number;
+  readonly agent: string;
+  readonly settled: boolean;
+  readonly coordinator_tokens: number;
+  readonly lane_tokens: number;
+  readonly lanes: readonly LaneView[];
+  readonly questions: readonly LaneQuestion[];
+  readonly read_error: string | null;
+  readonly not_cli_login: readonly { readonly lane: string; readonly api_key_source: string | null }[];
+  readonly last_stop: { readonly at: string; readonly why: string; readonly lanes: readonly { readonly lane: string; readonly outcome: string; readonly detail: string }[] } | null;
+}
+
+export interface WorkspaceLanesResponse {
+  readonly workspace_id: number;
+  readonly runs: readonly LaneRunView[];
+}
+
+/** lq8 (D60): the owner's answer to one lane question: one of its own option labels. */
+export interface LaneAnswerBody {
+  readonly parent_run_id: string;
+  readonly lane: string;
+  readonly tool_use_id: string;
+  readonly label: string;
+}
+
+export interface LaneAnswerResponse {
+  readonly ok: true;
+  readonly line: string;
 }
 
 /**
@@ -3147,4 +3216,16 @@ export interface AppPreferencesBridge {
   set(patch: AppPreferencesPatch): Promise<AppPreferences>;
   /** Opens the main process's own resolved data folder in Finder (it takes no path); `false` if it could not be opened. */
   revealDataDir(): Promise<boolean>;
+}
+
+/** lq8 (D60): `PUT /settings/runs-auth-provider`: the provider Loomwright's runs use, or `null` for Studio's session provider. */
+export interface RunsProviderChoiceBody {
+  readonly provider: string | null;
+}
+
+/** Its answer: 202 when the kernel restarts on it (or records it for its next start), 200 when already in use. Refusals as the D42 switch's. */
+export interface RunsProviderChoiceResponse {
+  readonly in_use: string | null;
+  readonly chosen: string | null;
+  readonly restarting: boolean;
 }
