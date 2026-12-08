@@ -21,6 +21,10 @@
 //                                                         first, with each run's items ({offset?, limit?} in the query);
 //                                                         lc-7: its meta branch's runs too, and every backlog plan doc;
 //                                                         lc-8: `?q=` searches every run before the page is cut
+//   GET  /loomwright/plugin-update                        D62, read only: the installed and marketplace versions of
+//                                                         loomwright@atelier, the two commands, what blocks an update now,
+//                                                         and the current or last update
+//   POST /loomwright/plugin-update                        D62: the owner's Update Loomwright (refused to a session)
 //   GET  /loomwright/workspaces/:id/automate-runs/:run_id  lc-9, read only: one run's details (config, current block, its
 //                                                         whole Progress timeline), checkout first, else the meta branch
 //
@@ -72,6 +76,9 @@ import { laneWatchDue } from "../loomwright/lane-watch.js";
 import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
 import { fetchMetaMirror, metaReadOf } from "../loomwright/meta-mirror.js";
 import { readyCheck } from "../loomwright/ready-check.js";
+import { pluginUpdateView, startPluginUpdate } from "../loomwright/plugin-update.js";
+import type { PluginUpdateDeps, UpdateRunner } from "../loomwright/plugin-update.js";
+import { checkLoomwrightVersion } from "../loomwright/version-note.js";
 import type { MetaFetchAnswer } from "../loomwright/meta-mirror.js";
 import type { Store } from "../store/store.js";
 import { emptyConsolePart } from "./types.js";
@@ -105,6 +112,8 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check" },
   { method: "POST", path: "/loomwright/workspaces/:id/ready-check" },
+  { method: "GET", path: "/loomwright/plugin-update" },
+  { method: "POST", path: "/loomwright/plugin-update" },
 ]);
 
 // ---- The engine registry (Design decision 2) --------------------------------------------------------------------
@@ -137,6 +146,11 @@ export interface LoomwrightCockpitDeps {
   /** lq8 (D60): the auth provider every session runs on (a page start's `--parallel` needs `api-key`). */
   readonly runAuthProviderId?: () => string | undefined;
   /** lq8 (D60): the session manager's lane command env and stop, for the lane watch and the owner's lane answer. Absent: no lane watch. */
+  /** D62: the Update Loomwright commands' runner and binary check; seams for tests (never the real update in a test). */
+  readonly updateRunner?: UpdateRunner;
+  readonly isExecutable?: (path: string) => boolean;
+  /** D62: where Claude Code's marketplace catalogue for atelier is; a seam for tests. */
+  readonly marketplacePath?: string;
   readonly lanes?: {
     readonly laneCommandEnv: (sessionId: number) => NodeJS.ProcessEnv;
     readonly stopSession: (id: number, options?: { readonly mode?: "stop" | "kill" }) => Promise<unknown>;
@@ -745,6 +759,42 @@ function readyCheckRoute(recheck: boolean): ContributedRoute["handler"] {
   });
 }
 
+/** D62: the Update Loomwright deps over the engine (install files, binary, runner, live-work check, version watcher). */
+function pluginUpdateDeps(engine: Engine): PluginUpdateDeps {
+  const { deps, store } = engine;
+  const loomwright = deps.loomwright ?? {};
+  return {
+    store,
+    now: deps.now,
+    workspaces: () => listSavedWorkspaces(store),
+    killSwitchEngaged: engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(store)),
+    ...(deps.homeDir === undefined ? {} : { homeDir: deps.homeDir }),
+    ...(deps.baseEnv === undefined ? {} : { env: deps.baseEnv }),
+    ...(deps.updateRunner === undefined ? {} : { runner: deps.updateRunner }),
+    ...(deps.isExecutable === undefined ? {} : { isExecutable: deps.isExecutable }),
+    ...(deps.readRunState === undefined ? {} : { readRunState: deps.readRunState }),
+    ...(loomwright.installedPluginsPath === undefined ? {} : { installedPluginsPath: loomwright.installedPluginsPath }),
+    ...(deps.marketplacePath === undefined ? {} : { marketplacePath: deps.marketplacePath }),
+    ...(loomwright.configured === undefined ? {} : { configuredDir: loomwright.configured }),
+    checkVersionNow: () => {
+      const outcome = checkLoomwrightVersion({ store, now: deps.now, loomwright }, loomwright);
+      return outcome.kind === "noted" ? { note_path: outcome.note_path, notification_id: outcome.notification_id } : null;
+    },
+  };
+}
+
+/** D62: the page's read of the Update Loomwright panel. */
+const pluginUpdateRoute = withEngine((engine) => ({ status: 200, body: pluginUpdateView(pluginUpdateDeps(engine)) }));
+
+/** D62: the owner's Update Loomwright. Answers at once with the running update; the page reads it again until it ends. */
+const startPluginUpdateRoute = withEngine((engine) => {
+  const deps = pluginUpdateDeps(engine);
+  const started = startPluginUpdate(deps);
+  if (!started.ok) return refusal(started.error, started.message, started.blockers === undefined ? {} : { blockers: started.blockers });
+  started.done.catch(() => undefined);
+  return { status: 200, body: pluginUpdateView(deps) };
+});
+
 const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.freeze({
   "GET /loomwright/workspaces/:id/lanes": lanesRoute,
   "POST /loomwright/workspaces/:id/lanes/answer": laneAnswerRoute,
@@ -770,6 +820,8 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "GET /loomwright/workspaces/:id/manager/answers": managerAnswersRoute,
   "GET /loomwright/workspaces/:id/ready-check": readyCheckRoute(false),
   "POST /loomwright/workspaces/:id/ready-check": readyCheckRoute(true),
+  "GET /loomwright/plugin-update": pluginUpdateRoute,
+  "POST /loomwright/plugin-update": startPluginUpdateRoute,
 });
 
 const routes: readonly ContributedRoute[] = Object.freeze(

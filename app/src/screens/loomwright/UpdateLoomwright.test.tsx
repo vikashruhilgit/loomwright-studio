@@ -1,0 +1,135 @@
+// @vitest-environment jsdom
+// D62: Update Loomwright on the Loomwright page: the versions as the kernel reads them, the POST only from the confirm
+// step that names both commands, the refusal while Loomwright is in use, and after an update the plain no-pin warning
+// and the version note's link.
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { PluginUpdateResponse, PluginUpdateRun } from "../../api/contract";
+import { fakeBridge, ok } from "../../store/fake-bridge";
+import { UpdateLoomwright, notePathText, runResultText, updateSummary } from "./UpdateLoomwright";
+
+afterEach(cleanup);
+
+const COMMANDS = ["claude plugin marketplace update atelier", "claude plugin update loomwright@atelier"];
+
+const view = (extra: Partial<PluginUpdateResponse> = {}): PluginUpdateResponse => ({
+  plugin: "loomwright@atelier",
+  marketplace_name: "atelier",
+  installed: { version: "18.11.0", reason: null },
+  marketplace: { version: "18.11.0", reason: null },
+  installed_pinned: true,
+  binary: "/Users/me/.local/bin/claude",
+  commands: COMMANDS,
+  blockers: [],
+  configured_dir: null,
+  run: null,
+  ...extra,
+});
+
+const updated = (extra: Partial<PluginUpdateRun> = {}): PluginUpdateRun => ({
+  state: "updated",
+  started_at: "2026-12-08T10:00:00.000Z",
+  finished_at: "2026-12-08T10:00:20.000Z",
+  step: null,
+  before: "18.11.0",
+  marketplace: "18.12.0",
+  after: "18.12.0",
+  steps: [
+    { step: "marketplace", command: COMMANDS[0] as string, exit: 0, timed_out: false, output: "✔ Updated marketplace atelier" },
+    { step: "plugin", command: COMMANDS[1] as string, exit: 0, timed_out: false, output: "✔ Updated loomwright to 18.12.0" },
+  ],
+  message: "Loomwright 18.11.0 → 18.12.0",
+  note: { path: "/Users/me/Library/Application Support/Loomwright Studio/memory/shared/loomwright-updates/18.11.0-to-18.12.0.md", notification_id: 41 },
+  pinned: false,
+  ...extra,
+});
+
+describe("the panel's text", () => {
+  it("summarises the versions, and an ended run", () => {
+    expect(updateSummary(view())).toBe("Loomwright 18.11.0 is installed.");
+    expect(updateSummary(view({ marketplace: { version: "18.12.0", reason: null } }))).toBe("Loomwright 18.11.0 is installed; the marketplace last offered 18.12.0.");
+    expect(updateSummary(view({ installed: { version: null, reason: "loomwright@atelier is not installed" } }))).toBe("Loomwright's installed version can't be read: loomwright@atelier is not installed.");
+    expect(runResultText(updated())).toContain("Updated: Loomwright 18.11.0 → 18.12.0.");
+    expect(runResultText(updated({ state: "up_to_date", after: "18.11.0", marketplace: "18.11.0" }))).toContain("The plugin update did not run.");
+    expect(runResultText(updated({ state: "running", step: "plugin" }))).toBe("Updating loomwright@atelier…");
+    expect(notePathText("/a/b/memory/shared/loomwright-updates/x.md")).toBe("memory/shared/loomwright-updates/x.md");
+  });
+});
+
+describe("UpdateLoomwright", () => {
+  it("sends the POST only from the confirm step, which names both commands; Cancel sends nothing", async () => {
+    const fake = fakeBridge();
+    let current = view();
+    fake.route("GET /loomwright/plugin-update", () => ok(current));
+    fake.route("POST /loomwright/plugin-update", () => {
+      current = view({ run: { ...updated(), state: "running", step: "marketplace", finished_at: null, steps: [], after: null, note: null, pinned: null } });
+      return ok(current);
+    });
+    render(<UpdateLoomwright api={fake.bridge} pollMs={10_000} />);
+    fireEvent.click(await screen.findByTestId("loomwright-update-start"));
+    const confirm = screen.getByTestId("loomwright-update-confirm");
+    expect(confirm.querySelectorAll("code")).toHaveLength(2);
+    expect([...confirm.querySelectorAll("code")].map((c) => c.textContent)).toEqual(COMMANDS);
+    fireEvent.click(screen.getByTestId("loomwright-update-cancel"));
+    expect(fake.requestsTo("POST /loomwright/plugin-update")).toHaveLength(0);
+    fireEvent.click(screen.getByTestId("loomwright-update-start"));
+    fireEvent.click(screen.getByTestId("loomwright-update-confirm-run"));
+    await waitFor(() => expect(fake.requestsTo("POST /loomwright/plugin-update")).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTestId("loomwright-update-result-text").textContent).toBe("Updating the atelier marketplace…"));
+  });
+
+  it("can't start while Loomwright is in use, and says what is running", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/plugin-update", () => ok(view({ blockers: [{ workspace_id: 3, text: "/w: a Loomwright run is live (automate-1)" }] })));
+    render(<UpdateLoomwright api={fake.bridge} pollMs={10_000} />);
+    const start = await screen.findByTestId("loomwright-update-start");
+    expect((start as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("loomwright-update-blockers").textContent).toContain("a Loomwright run is live (automate-1)");
+  });
+
+  it("shows the kernel's refusal of the POST as given", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/plugin-update", () => ok(view()));
+    fake.route("POST /loomwright/plugin-update", () => ({ ok: false, status: 409, body: { error: "busy", message: "Loomwright is in use: /w: a Loomwright run is live" } }));
+    render(<UpdateLoomwright api={fake.bridge} pollMs={10_000} />);
+    fireEvent.click(await screen.findByTestId("loomwright-update-start"));
+    fireEvent.click(screen.getByTestId("loomwright-update-confirm-run"));
+    expect((await screen.findByTestId("loomwright-update-problem")).textContent).toBe("Loomwright is in use: /w: a Loomwright run is live");
+  });
+
+  it("after an update with no pin, says plainly that the page falls back to Catch up and treats commands as outward, and links the note", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/plugin-update", () => ok(view({ installed: { version: "18.12.0", reason: null }, installed_pinned: false, run: updated() })));
+    render(<UpdateLoomwright api={fake.bridge} pollMs={10_000} />);
+    const nopin = await screen.findByTestId("loomwright-update-nopin");
+    expect(nopin.textContent).toContain("no cockpit pin for Loomwright 18.12.0");
+    expect(nopin.textContent).toContain("Catch up");
+    expect(nopin.textContent).toContain("outward");
+    const link = screen.getByTestId("loomwright-update-note-link");
+    expect(link.getAttribute("href")).toBe("#/memory");
+    expect(link.textContent).toBe("memory/shared/loomwright-updates/18.11.0-to-18.12.0.md");
+    expect(screen.getByTestId("loomwright-update-output").textContent).toContain("✔ Updated loomwright to 18.12.0");
+  });
+
+  it("calls onUpdated once when the update it started ends", async () => {
+    const fake = fakeBridge();
+    let current = view();
+    let reads = 0;
+    fake.route("GET /loomwright/plugin-update", () => {
+      reads += 1;
+      return ok(current);
+    });
+    fake.route("POST /loomwright/plugin-update", () => {
+      current = view({ run: { ...updated(), state: "running", step: "marketplace", finished_at: null } });
+      return ok(current);
+    });
+    let calls = 0;
+    render(<UpdateLoomwright api={fake.bridge} pollMs={20} onUpdated={() => (calls += 1)} />);
+    fireEvent.click(await screen.findByTestId("loomwright-update-start"));
+    fireEvent.click(screen.getByTestId("loomwright-update-confirm-run"));
+    await waitFor(() => expect(reads).toBeGreaterThan(1));
+    current = view({ run: updated({ pinned: true }) });
+    await waitFor(() => expect(calls).toBe(1));
+    expect(screen.getByTestId("loomwright-update-pinned").textContent).toContain("has a cockpit pin");
+  });
+});
