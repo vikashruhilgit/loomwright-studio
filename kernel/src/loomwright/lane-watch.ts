@@ -134,7 +134,7 @@ export function openLaneRuns(store: Store): LaneRunRow[] {
 }
 
 /** One stream log to read: its path, lane, source and whether its process is known to have ended. */
-interface LogRef {
+export interface LogRef {
   readonly path: string;
   readonly lane: string;
   readonly source: string;

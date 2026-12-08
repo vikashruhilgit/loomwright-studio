@@ -227,6 +227,10 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "GET", path: "/loomwright/workspaces/:id/manager/answers", origin: "lq3" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes", origin: "lq8" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer", origin: "lq8" },
+  { method: "GET", path: "/loomwright/workspaces/:id/lanes/:run_id", origin: "lq8" },
+  { method: "POST", path: "/loomwright/workspaces/:id/lanes/stop", origin: "lq8" },
+  { method: "GET", path: "/loomwright/lane-sessions", origin: "lq8" },
+  { method: "GET", path: "/loomwright/lane-sessions/:session/log", origin: "lq8" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check", origin: "d61" },
   { method: "POST", path: "/loomwright/workspaces/:id/ready-check", origin: "d61" },
   { method: "GET", path: "/loomwright/plugin-update", origin: "d62" },
@@ -257,8 +261,8 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     const served = new Set([...PHASE1_ROUTES.map(key), ...merged.routes.map(key)]);
     const existing = routes.filter(isExisting);
-    // 72 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes, D52's skill file delete, lc-1's seven Loomwright cockpit routes, lc-2's four, the Catch up route, lc-6's run list, lc-9's run details, hk-1's four archive and restore routes and lq1's four run queue routes and lq2's Manager slot read and write, and lq3's question settings read and write and the Manager's answers list, and lq8's lanes read and lane answer and the run-provider write, and D61's Ready check read and Check again, and D62's Update Loomwright read and start.
-    expect(existing).toHaveLength(74);
+    // 72 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes, D52's skill file delete, lc-1's seven Loomwright cockpit routes, lc-2's four, the Catch up route, lc-6's run list, lc-9's run details, hk-1's four archive and restore routes and lq1's four run queue routes and lq2's Manager slot read and write, and lq3's question settings read and write and the Manager's answers list, and lq8's lanes read and lane answer and the run-provider write, the Lanes page's run read and one-lane stop, and the Sessions page's lane sessions and lane log reads, and D61's Ready check read and Check again, and D62's Update Loomwright read and start.
+    expect(existing).toHaveLength(78);
     expect(existing.filter((r) => r.origin === "lq1").map(key)).toEqual(["GET /automate/run-queue", "PUT /automate/run-queue/limit", "POST /automate/run-queue/:queue_id/move", "POST /automate/run-queue/:queue_id/remove"]);
     expect(existing.filter((r) => r.origin === "hk-1").map(key)).toEqual(["POST /playbooks/:id/archive", "POST /playbooks/:id/restore", "POST /agents/:id/archive", "POST /agents/:id/restore"]);
     expect(existing.filter((r) => r.origin === "d51").map(key)).toEqual(["GET /away", "PUT /away", "POST /away/off", "POST /away/keep"]);
@@ -366,7 +370,7 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     expect(routes.filter((r) => r.origin === "lc-6").map(key)).toEqual(["GET /loomwright/workspaces/:id/automate-runs"]);
     expect(routes.filter((r) => r.origin === "lc-9").map(key)).toEqual(["GET /loomwright/workspaces/:id/automate-runs/:run_id"]);
     const cockpit = routes.filter((r) => r.origin === "lc-1" || r.origin === "lc-2" || r.origin === "lw-catchup" || r.origin === "lc-6" || r.origin === "lc-9" || r.origin === "lq2" || r.origin === "lq3" || (r.origin === "lq8" && r.path.startsWith("/loomwright/")) || r.origin === "d61" || r.origin === "d62").map(key);
-    expect(cockpit).toHaveLength(26);
+    expect(cockpit).toHaveLength(30);
     expect(LOOMWRIGHT_COCKPIT_ROUTES.map(key)).toEqual(cockpit);
     expect(merged.routes.filter((r) => r.owner === "console" && servedByLoomwright.has(key(r))).map(key)).toEqual(cockpit);
   });

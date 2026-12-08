@@ -1,0 +1,235 @@
+// The Lanes page and the Sessions page's lane sessions: one parallel run's lanes joined per lane from the kernel's own
+// lane read (`readLanesOf`), Loomwright's `lane-status --json`, the lane usage count, the lane stream logs and the PR
+// tracker; the owner's Stop on one lane through the existing `stopLane`; and each lane session's log as display lines.
+// Never a real Loomwright, lane process or model: `ps`, the lane script and the stop seams are fakes.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { isLaneStopWrite, LANE_STOP_OWNER_EVENT, lanePage, laneStopInputOf, parseLaneStatusDetail, stopOneLane } from "../src/loomwright/lane-page.js";
+import { laneLogLines, laneSessionLog, laneSessionRows } from "../src/loomwright/lane-log.js";
+import { lanesRootOf } from "../src/loomwright/lanes.js";
+import type { PsRead, ScriptRun, StopLaneDeps } from "../src/loomwright/lanes.js";
+import { LANE_STOP_EVENT } from "../src/loomwright/lane-watch.js";
+import { resolvedPath } from "../src/protected-paths.js";
+import { toolEnv } from "./fixtures/loomwright-run-files/harness.js";
+import type { ToolEnv } from "./fixtures/loomwright-run-files/harness.js";
+
+const RUN = "automate-2026-12-08-223227";
+const COORD = 339;
+const START = "Tue Dec 8 22:34:05 2026";
+
+let env: ToolEnv;
+/** The checkout as the kernel stores it (`lane_runs.checkout`, symlinks resolved): what Loomwright's paths name. */
+const co = (): string => resolvedPath(env.checkout);
+const dir = (): string => join(co(), ".supervisor", "automate");
+const root = (): string => lanesRootOf(co(), RUN);
+const laneDir = (lane: string): string => join(root(), lane);
+
+/** The `.lanes` table: `[lane, pid, state]` per row. */
+function table(rows: readonly (readonly [string, string, string])[]): void {
+  const head = "#lane\tpath\titem\trun_id\tpid\tpid_start\tsession_id\tstate\tlast_launch_utc\tblocked_reason\n";
+  const body = rows.map(([lane, pid, state]) => `${lane}\t${laneDir(lane)}\t.supervisor/requirements/${lane}.md\t${RUN}-${lane}\t${pid}\t${START}\ts-${lane}\t${state}\t2026-12-08T17:04:05Z\t-\n`).join("");
+  writeFileSync(join(dir(), `${RUN}.lanes`), head + body);
+}
+
+/** A stream-json line. */
+const j = (v: unknown): string => `${JSON.stringify(v)}\n`;
+const init = (session: string): string => j({ type: "system", subtype: "init", session_id: session, model: "claude-opus-5-5", apiKeySource: "none" });
+const say = (session: string, text: string, at = "2026-12-08T17:10:00.000Z"): string => j({ type: "assistant", session_id: session, timestamp: at, message: { content: [{ type: "text", text }] } });
+const tool = (session: string, name: string, input: unknown): string => j({ type: "assistant", session_id: session, timestamp: "2026-12-08T17:11:00.000Z", message: { content: [{ type: "tool_use", name, input }] } });
+const toolResult = (session: string, content: string): string => j({ type: "user", session_id: session, message: { content: [{ type: "tool_result", content }] } });
+
+/** Loomwright's `lane-status --json` document for the fixture's lanes. */
+const STATUS = {
+  schema_version: 1,
+  parent_run_id: RUN,
+  generated_at: "2026-12-08T17:20:00Z",
+  run_started_at: "2026-12-08T17:04:00Z",
+  waves: [{ built_at: "2026-12-08T17:15:00Z", branch: "lw/automate/w1", pr: "https://github.com/o/r/pull/40", lanes: ["L1"], wave: 1, state: "open" }],
+  next_wave: { wave: 2, lanes: ["L2"] },
+  lanes: [
+    {
+      lane: "L1",
+      path: "/x/L1",
+      item: ".supervisor/requirements/L1.md",
+      run_id: `${RUN}-L1`,
+      state: "ready_for_release",
+      reason: "PR ready",
+      pr: "https://github.com/o/r/pull/41",
+      pr_state: "open",
+      branch: "lw/item-L1",
+      ci_slot: { state: "none", position: null, held: null },
+      started_at: "2026-12-08T17:05:00Z",
+      ended_at: null,
+      timeline: { steps: [{ id: "pick", name: "Pick", state: "done", started_at: "2026-12-08T17:05:00Z", ended_at: "2026-12-08T17:06:00Z" }, { id: "plan", name: "Plan", state: "active", started_at: "2026-12-08T17:06:00Z", ended_at: null }, { id: "build", name: "Build", state: "pending", started_at: null, ended_at: null }] },
+      questions: [],
+    },
+    { lane: "L2", path: "/x/L2", item: ".supervisor/requirements/L2.md", run_id: `${RUN}-L2`, state: "awaiting_input", reason: "question q2", pr: null, branch: null, ci_slot: { state: "waiting", position: 2, held: null }, started_at: "2026-12-08T17:07:00Z", timeline: null, questions: [{}] },
+  ],
+};
+const INBOX = { schema_version: 1, parent_run_id: RUN, questions: [{ lane: "L2", tool_use_id: "toolu_2", question: "Save it?", header: "LP-SAVE-NOTE", options: ["Save and exit", "Discard"], asked_at: "2026-12-08T17:12:00Z" }] };
+
+const run: ScriptRun = async (_script, args) => ({ code: 0, stdout: j(args.includes("--inbox") ? INBOX : STATUS), stderr: "" });
+/** `ps` that sees pid 4242 as L1's `_lane-run` wrapper. */
+const ps: PsRead = (p) => (p === 4242 ? { lstart: START, command: `bash /lw/scripts/automate-lanes.sh _lane-run ${laneDir("L1")} --owner-command x` } : undefined);
+const deps = { run, ps, installOf: (id: number) => (id === COORD ? "/lw-install" : undefined), nowMs: () => Date.parse("2026-12-08T17:20:00Z") };
+
+beforeEach(() => {
+  env = toolEnv("studio-lanes-page-");
+  mkdirSync(dir(), { recursive: true });
+  env.store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (?, 'lw-manager', 'completed', ?)").run(COORD, env.checkout);
+  env.store
+    .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, 'lw-manager', '/loomwright:automate --backlog b --parallel 3', ?)")
+    .run(co(), RUN, COORD, "2026-12-08T17:04:12.978Z");
+  table([["L1", "4242", "launched"], ["L2", "56226", "launched"], ["L3", "7", "removed"]]);
+  mkdirSync(join(laneDir("L2"), ".supervisor", "inbox", "questions"), { recursive: true });
+  writeFileSync(join(laneDir("L2"), ".supervisor", "inbox", "questions", "toolu_2.json"), "{}");
+  writeFileSync(join(root(), "L1.stream.log"), `launching L1\n${init("s-1")}${say("s-1", "Reading the requirement.")}${tool("s-1", "Bash", { command: "git status", description: "Check the tree" })}${toolResult("s-1", "SECRET FILE TEXT")}`);
+});
+afterEach(() => env.close());
+
+describe("the Lanes page read (lanePage)", () => {
+  it("joins per lane: the kernel's state, Loomwright's steps, times, branch, PR, wave, tokens, progress, CI and questions", async () => {
+    const uid = 1;
+    env.store
+      .prepare("INSERT INTO lane_usage (key, lane_run, lane, source, model, counted_tokens, recorded_at) VALUES (?, 1, 'L1', 'lane', 'claude-opus-5-5', 1200, '2026-12-08T17:10:00Z'), ('u2', 1, 'L1', 'phase:drain', 'claude-opus-5-5', 300, '2026-12-08T17:10:00Z')")
+      .run(`u${uid}`);
+    env.store.prepare("INSERT INTO pr_tracks (repo, number, head_sha, state, ci_state, owner_kind) VALUES ('o/r', 41, 'abc', 'open', 'pending', 'run')").run();
+    const view = await lanePage(env.store, env.checkout, RUN, deps);
+    expect(view).toBeDefined();
+    expect(view?.counts).toEqual({ total: 3, running: 1, waiting: 1, done: 1, abandoned: 0, stopped: 0 });
+    expect(view?.read_error).toBeNull();
+    const [l1, l2, l3] = view?.lanes ?? [];
+    expect(l1).toMatchObject({
+      lane: "L1",
+      kernel_state: "running",
+      state: "ready_for_release",
+      branch: "lw/item-L1",
+      pr: "https://github.com/o/r/pull/41",
+      ci: "pending",
+      started_at: "2026-12-08T17:05:00Z",
+      counted_tokens: 1500,
+      wave: { wave: 1, state: "open", pr: "https://github.com/o/r/pull/40", branch: "lw/automate/w1" },
+      questions: [],
+    });
+    expect(l1?.steps.map((s) => `${s.name}:${s.state}`)).toEqual(["Pick:done", "Plan:active", "Build:pending"]);
+    // Progress: the assistant's text and the tool call's description; never a tool result's content.
+    expect(l1?.progress.map((p) => [p.kind, p.tool, p.text])).toEqual([
+      ["start", null, "session started · claude-opus-5-5"],
+      ["text", null, "Reading the requirement."],
+      ["tool", "Bash", "Check the tree"],
+    ]);
+    expect(JSON.stringify(view)).not.toContain("SECRET FILE TEXT");
+    expect(l2).toMatchObject({ lane: "L2", kernel_state: "awaiting_input", wave: { wave: 2, state: "working" }, ci: null, ci_slot: { state: "waiting", position: 2 }, steps: [] });
+    expect(l2?.questions.map((q) => q.tool_use_id)).toEqual(["toolu_2"]);
+    expect(l3).toMatchObject({ lane: "L3", kernel_state: "done", state: null, progress: [] });
+  });
+
+  it("is undefined for a run the kernel did not link, and keeps the kernel's own reads when Loomwright can't be read", async () => {
+    expect(await lanePage(env.store, env.checkout, "automate-2026-01-01-000000", deps)).toBeUndefined();
+    expect(await lanePage(env.store, env.checkout, "../x", deps)).toBeUndefined();
+    const view = await lanePage(env.store, env.checkout, RUN, { ...deps, run: async () => ({ code: 1, stdout: "", stderr: "boom" }) });
+    expect(view?.read_error).toMatch(/^lane_status_unreadable: boom/);
+    expect(view?.lanes.map((l) => [l.lane, l.kernel_state])).toEqual([["L1", "running"], ["L2", "awaiting_input"], ["L3", "done"]]);
+    const noInstall = await lanePage(env.store, env.checkout, RUN, { ...deps, installOf: () => undefined });
+    expect(noInstall?.read_error).toBe("the coordinator session's Loomwright install is not recorded");
+  });
+
+  it("parses lane-status's document: a non-JSON line or a malformed lane is dropped, not thrown", () => {
+    expect(parseLaneStatusDetail("not json")).toBeUndefined();
+    const d = parseLaneStatusDetail(`note\n${j({ ...STATUS, lanes: [...STATUS.lanes, { lane: "nope" }], waves: [{ lanes: ["L1", "bad"], pr: 5 }] })}`);
+    expect(d?.lanes.map((l) => l.lane)).toEqual(["L1", "L2"]);
+    expect(d?.waves).toEqual([{ wave: null, state: null, pr: null, branch: null, lanes: ["L1"] }]);
+  });
+});
+
+describe("the owner's Stop on one lane (stopOneLane)", () => {
+  const calls: string[][] = [];
+  const stop: StopLaneDeps = {
+    run: async (_s, args) => {
+      calls.push([...args]);
+      return { code: 0, stdout: `lane-remove: removed ${String(args[1])}\n`, stderr: "" };
+    },
+    ps: () => undefined,
+    signal: () => {
+      throw new Error("never signals here");
+    },
+    sleep: async () => undefined,
+  };
+  const now = () => new Date("2026-12-08T17:30:00Z");
+  beforeEach(() => {
+    calls.length = 0;
+  });
+
+  it("stops through Loomwright's lane-remove --stop and records lane_stop_owner, never a lane_stop", async () => {
+    const out = await stopOneLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L1" }, { ...deps, now, stop });
+    expect(out).toEqual({ ok: true, outcome: { lane: "L1", outcome: "removed", detail: `lane-remove: removed ${laneDir("L1")}` } });
+    expect(calls).toEqual([["lane-remove", laneDir("L1"), "--stop"]]);
+    const kinds = env.store.prepare<[], string>("SELECT kind FROM events WHERE kind LIKE 'lane_stop%'").pluck().all();
+    // A lane_stop on the coordinator would make the watch skip stopping the rest when the owner later stops the run.
+    expect(kinds).toEqual([LANE_STOP_OWNER_EVENT]);
+    expect(kinds).not.toContain(LANE_STOP_EVENT);
+  });
+
+  it("refuses an unlinked run, an unknown or finished lane, and a settled run, without running anything", async () => {
+    const d = { ...deps, now, stop };
+    expect(await stopOneLane(env.store, env.checkout, { parent_run_id: "automate-2026-01-01-000000", lane: "L1" }, d)).toMatchObject({ ok: false, error: "lane_run_unknown" });
+    expect(await stopOneLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L9" }, d)).toMatchObject({ ok: false, error: "lane_unknown" });
+    expect(await stopOneLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L3" }, d)).toMatchObject({ ok: false, error: "lane_not_live" });
+    env.store.prepare("UPDATE lane_runs SET settled_at = '2026-12-08T18:00:00Z'").run();
+    expect(await stopOneLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L1" }, d)).toMatchObject({ ok: false, error: "lane_run_settled" });
+    expect(calls).toEqual([]);
+  });
+
+  it("checks the body, and the API server refuses the route to a kernel-started session", () => {
+    expect(laneStopInputOf({ parent_run_id: RUN, lane: "L1" })).toEqual({ parent_run_id: RUN, lane: "L1" });
+    expect(laneStopInputOf({ parent_run_id: RUN, lane: "L1; rm" })).toEqual({ error: "lane, L1 to L99" });
+    expect(laneStopInputOf({ parent_run_id: "../x", lane: "L1" })).toMatchObject({ error: expect.stringMatching(/^parent_run_id/) });
+    expect(isLaneStopWrite("POST", "/loomwright/workspaces/3/lanes/stop")).toBe(true);
+    expect(isLaneStopWrite("GET", "/loomwright/workspaces/3/lanes/stop")).toBe(false);
+    expect(isLaneStopWrite("POST", "/loomwright/workspaces/3/lanes/answer")).toBe(false);
+  });
+});
+
+describe("lane sessions on the Sessions page", () => {
+  beforeEach(() => {
+    const ins = env.store.prepare("INSERT INTO lane_sessions (claude_session, lane_run, lane, source, api_key_source, seen_at) VALUES (?, 1, ?, ?, 'none', ?)");
+    ins.run("s-1", "L1", "lane", "2026-12-08T17:05:00Z");
+    ins.run("s-2", "L1", "lane", "2026-12-08T17:15:00Z");
+    ins.run("s-9", "L2", "phase:launch-pad", "2026-12-08T17:16:00Z");
+    writeFileSync(join(root(), "L1.stream.log"), `${init("s-1")}${say("s-1", "first process")}${init("s-2")}${say("s-2", "second process")}${toolResult("s-2", "SECRET")}`);
+  });
+
+  it("lists each lane session with its coordinator, newest first", () => {
+    expect(laneSessionRows(env.store).map((r) => [r.claude_session, r.coordinator_session, r.lane, r.source, r.parent_run_id])).toEqual([
+      ["s-9", COORD, "L2", "phase:launch-pad", RUN],
+      ["s-2", COORD, "L1", "lane", RUN],
+      ["s-1", COORD, "L1", "lane", RUN],
+    ]);
+  });
+
+  it("reads only that session's lines of its lane's log, and says why when the log can't be found", () => {
+    const one = laneSessionLog(env.store, "s-2");
+    expect(one.ok && one.lines.map((l) => l.text)).toEqual(["session started · claude-opus-5-5", "second process"]);
+    expect(laneSessionLog(env.store, "nope")).toMatchObject({ ok: false, error: "not_found" });
+    expect(laneSessionLog(env.store, "s-9")).toMatchObject({ ok: false, error: "log_unreadable" });
+    const phase = join(laneDir("L2"), ".supervisor", "automate", "item.phase", "launch-pad");
+    mkdirSync(phase, { recursive: true });
+    writeFileSync(join(phase, "stream.log"), `${init("s-9")}${tool("s-9", "Read", { file_path: "/x/req.md" })}`);
+    const p = laneSessionLog(env.store, "s-9");
+    expect(p.ok && p.lines.map((l) => [l.kind, l.tool, l.text])).toEqual([
+      ["start", null, "session started · claude-opus-5-5"],
+      ["tool", "Read", "/x/req.md"],
+    ]);
+  });
+
+  it("makes display lines: a result's outcome, control characters folded, unknown kinds skipped", () => {
+    const text = `${j({ type: "result", subtype: "success", session_id: "a" })}${j({ type: "result", subtype: "error_max_turns", is_error: true, session_id: "a" })}${say("a", "two\u0007\nlines")}${j({ type: "rate_limit_event", session_id: "a" })}[not json\n`;
+    expect(laneLogLines(text).map((l) => [l.kind, l.text])).toEqual([
+      ["ok", "result: success"],
+      ["error", "result: error_max_turns"],
+      ["text", "two lines"],
+    ]);
+    expect(laneLogLines(text, "b")).toEqual([]);
+  });
+});
