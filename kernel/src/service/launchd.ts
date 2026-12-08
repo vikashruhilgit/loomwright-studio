@@ -13,7 +13,7 @@
 // holds no Homebrew `gh`, so a kernel-started Loomwright run parked at its
 // first GitHub step. Install resolves `SERVICE_TOOLS` (`gh`, `git`) and
 // `RUN_CHECK_TOOLS` (`npm`, `node`: item 27a, so a run can run the `npm test` its
-// declared checks admit) and `AGENT_TOOLS` (`claude`: the CLI login's health
+// declared checks admit) and `CLAUDE_CLI_TOOLS` (`claude`: the CLI login's health
 // check runs `claude auth status`, and Loomwright starts its lanes and review
 // drains as `claude -p` from PATH) through the installing shell's PATH, the one the owner
 // uses, and writes the dirs they were found in (in that PATH's order) followed by
@@ -160,14 +160,14 @@ export type RunCheckTool = (typeof RUN_CHECK_TOOLS)[number];
  * `~/.local/bin`, which no other tool's dir covers, so without it the CLI login reads `error` and a lane can't start.
  * Resolved exactly as `SERVICE_TOOLS` are.
  */
-export const AGENT_TOOLS = ["claude"] as const;
-export type AgentTool = (typeof AGENT_TOOLS)[number];
+export const CLAUDE_CLI_TOOLS = ["claude"] as const;
+export type ClaudeCliTool = (typeof CLAUDE_CLI_TOOLS)[number];
 
-/** Every tool install resolves onto the plist's PATH: `SERVICE_TOOLS`, then `RUN_CHECK_TOOLS`, then `AGENT_TOOLS`. */
-export type ResolvedTool = ServiceTool | RunCheckTool | AgentTool;
+/** Every tool install resolves onto the plist's PATH: `SERVICE_TOOLS`, then `RUN_CHECK_TOOLS`, then `CLAUDE_CLI_TOOLS`. */
+export type ResolvedTool = ServiceTool | RunCheckTool | ClaudeCliTool;
 
 export interface ServiceToolPath {
-  /** The plist's PATH: the dirs holding `SERVICE_TOOLS`, `RUN_CHECK_TOOLS` and `AGENT_TOOLS` in the installer's PATH order, then `LAUNCHD_DEFAULT_PATH`, no dir twice. */
+  /** The plist's PATH: the dirs holding `SERVICE_TOOLS`, `RUN_CHECK_TOOLS` and `CLAUDE_CLI_TOOLS` in the installer's PATH order, then `LAUNCHD_DEFAULT_PATH`, no dir twice. */
   readonly path: string;
   /** Where each tool was found (the PATH entry joined with its name, never a resolved symlink, so an upgrade keeps working), or `null`. */
   readonly found: Readonly<Record<ResolvedTool, string | null>>;
@@ -197,7 +197,7 @@ export function resolveServiceToolPath(installerPath: string | undefined): Servi
     .filter((dir) => isAbsolute(dir) && !dir.split("/").includes("..") && !/[\r\n\0]/.test(dir));
   const found = {} as Record<ResolvedTool, string | null>;
   const at = new Set<number>();
-  for (const tool of [...SERVICE_TOOLS, ...RUN_CHECK_TOOLS, ...AGENT_TOOLS]) {
+  for (const tool of [...SERVICE_TOOLS, ...RUN_CHECK_TOOLS, ...CLAUDE_CLI_TOOLS]) {
     const index = entries.findIndex((dir) => isExecutableFile(join(dir, tool)));
     found[tool] = index < 0 ? null : join(entries[index] as string, tool);
     if (index >= 0) at.add(index);
@@ -224,7 +224,7 @@ export function runCheckToolWarning(tool: RunCheckTool): string {
 }
 
 /** One warning line for an agent tool install did not find, naming what then fails. */
-export function agentToolWarning(tool: AgentTool): string {
+export function claudeCliToolWarning(tool: ClaudeCliTool): string {
   return `studio service: warning: ${tool} is not on this shell's PATH, so Settings reads the CLI login as error and a parallel run's lanes can't start; install it, then run service install again`;
 }
 
@@ -425,7 +425,7 @@ export interface InstallResult extends ServiceResult {
   readonly appDir: string;
   /** The copied kernel's `package.json` version. */
   readonly version: string;
-  /** Where install found each of `SERVICE_TOOLS` (23h), `RUN_CHECK_TOOLS` (27a) and `AGENT_TOOLS`, or `null`. */
+  /** Where install found each of `SERVICE_TOOLS` (23h), `RUN_CHECK_TOOLS` (27a) and `CLAUDE_CLI_TOOLS`, or `null`. */
   readonly tools: Readonly<Record<ResolvedTool, string | null>>;
   /** The plist's `PATH`, which every kernel-started session inherits. */
   readonly path: string;
@@ -758,7 +758,7 @@ export function installService(options: ServiceOptions = {}, deps: ServiceDeps =
   if (warning !== undefined) r.warn(warning);
   for (const tool of SERVICE_TOOLS) if (tools.found[tool] === null) r.warn(serviceToolWarning(tool));
   for (const tool of RUN_CHECK_TOOLS) if (tools.found[tool] === null) r.warn(runCheckToolWarning(tool));
-  for (const tool of AGENT_TOOLS) if (tools.found[tool] === null) r.warn(agentToolWarning(tool));
+  for (const tool of CLAUDE_CLI_TOOLS) if (tools.found[tool] === null) r.warn(claudeCliToolWarning(tool));
 
   copyKernelApp(sourceRoot, appRoot, version, r.copy);
   const logs = join(dataDir, "logs");

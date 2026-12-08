@@ -34,10 +34,10 @@ import {
   productionModules,
   removeOldKernelApps,
   renderPlist,
-  AGENT_TOOLS,
+  CLAUDE_CLI_TOOLS,
   RUN_CHECK_TOOLS,
   resolveServiceToolPath,
-  agentToolWarning,
+  claudeCliToolWarning,
   runCheckToolWarning,
   serviceToolWarning,
   uninstallService,
@@ -399,7 +399,7 @@ describe("resolveServiceToolPath (23h)", () => {
   });
 
   it("claude in its own ~/.local/bin is put on the PATH, so the CLI login's health and Loomwright's `claude -p` lanes find it", () => {
-    expect(AGENT_TOOLS).toEqual(["claude"]);
+    expect(CLAUDE_CLI_TOOLS).toEqual(["claude"]);
     // The standalone installer's layout: claude alone in ~/.local/bin, which no other tool's dir covers.
     const local = binDir(join("home", ".local", "bin"), { claude: 0o755 });
     const brew = binDir("brew", { gh: 0o755, git: 0o755 });
@@ -411,7 +411,7 @@ describe("resolveServiceToolPath (23h)", () => {
   });
 
   it("claude missing is one warning line naming what fails", () => {
-    expect(agentToolWarning("claude")).toBe(
+    expect(claudeCliToolWarning("claude")).toBe(
       "studio service: warning: claude is not on this shell's PATH, so Settings reads the CLI login as error and a parallel run's lanes can't start; install it, then run service install again",
     );
   });
@@ -467,7 +467,7 @@ describe("installService", () => {
   it("23h: a tool not on the installer's PATH is one warning line each, and the install goes on", () => {
     const l = launchctl();
     const result = installService({ dataDir, sourceRoot, env: {} }, l.deps);
-    expect(l.warnings).toEqual([serviceToolWarning("gh"), serviceToolWarning("git"), runCheckToolWarning("npm"), runCheckToolWarning("node"), agentToolWarning("claude")]);
+    expect(l.warnings).toEqual([serviceToolWarning("gh"), serviceToolWarning("git"), runCheckToolWarning("npm"), runCheckToolWarning("node"), claudeCliToolWarning("claude")]);
     expect(result.path).toBe(LAUNCHD_DEFAULT_PATH);
     expect(l.verbs()).toContain("bootstrap");
   });
@@ -491,7 +491,7 @@ describe("installService", () => {
     }
     const l = launchctl();
     const result = installService({ dataDir, sourceRoot, env: { PATH: bin } }, l.deps);
-    expect(l.warnings).toEqual([runCheckToolWarning("node"), agentToolWarning("claude")]);
+    expect(l.warnings).toEqual([runCheckToolWarning("node"), claudeCliToolWarning("claude")]);
     expect(result.tools).toEqual({ gh: join(bin, "gh"), git: join(bin, "git"), npm: join(bin, "npm"), node: null, claude: null });
     expect(result.path).toBe(`${bin}:${LAUNCHD_DEFAULT_PATH}`);
     expect(l.verbs()).toContain("bootstrap");

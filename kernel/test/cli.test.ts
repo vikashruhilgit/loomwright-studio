@@ -15,7 +15,7 @@ import type { ApiServer, StatusBody } from "../src/api/index.js";
 import type { KeychainReader } from "../src/auth/index.js";
 import { CLI_TIMEOUT_MS, STOP_ALL_TIMEOUT_MS, USAGE, formatStatus, readlineConfirm, runCli, summarizeStopAll } from "../src/cli/index.js";
 import type { CliDeps } from "../src/cli/index.js";
-import { SERVICE_LABEL, agentToolWarning, plistPath, runCheckToolWarning, serviceToolWarning } from "../src/service/index.js";
+import { SERVICE_LABEL, claudeCliToolWarning, plistPath, runCheckToolWarning, serviceToolWarning } from "../src/service/index.js";
 import type { ServiceDeps } from "../src/service/index.js";
 import { engagePause, isPaused } from "../src/console/pause.js";
 import { Store } from "../src/store/index.js";
@@ -653,7 +653,7 @@ describe("studio service (item 09, AC1; H07)", () => {
     chmodSync(join(bin, "git"), 0o755);
     const c = serviceCli({ env: { PATH: bin } });
     expect(await c.run("service", "install")).toBe(0);
-    expect(c.stderr.text()).toBe(`${serviceToolWarning("gh")}\n${runCheckToolWarning("npm")}\n${runCheckToolWarning("node")}\n${agentToolWarning("claude")}\n`);
+    expect(c.stderr.text()).toBe(`${serviceToolWarning("gh")}\n${runCheckToolWarning("npm")}\n${runCheckToolWarning("node")}\n${claudeCliToolWarning("claude")}\n`);
     expect(c.stderr.text()).toContain("warning: gh is not on this shell's PATH");
     expect(c.stderr.text()).toContain("warning: npm is not on this shell's PATH, so a run Studio starts can't run a declared check that uses it (npm test, npm run <name>)");
     oneLine(c.stdout.text());
