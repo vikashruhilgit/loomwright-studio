@@ -35,6 +35,7 @@ import { execFile } from "node:child_process";
 import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
+import { stripCredentialEnv } from "../auth/credential-env.js";
 import type { RunStateRead } from "../automate/run-state.js";
 import type { Store } from "../store/store.js";
 import { readBounded } from "./bounded-read.js";
@@ -59,8 +60,12 @@ export const UPDATE_STEP_TIMEOUT_MS = 180_000;
 export const MAX_STEP_OUTPUT = 8_000;
 const MAX_READ_BYTES = 4 * 1024 * 1024;
 
-/** Credentials the two commands never need: dropped from their environment. */
-const DROPPED_ENV: readonly string[] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "STUDIO_API_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"];
+/**
+ * Tokens the two commands never need beyond the kernel's canonical credential strip (`stripCredentialEnv`, which drops
+ * every `ANTHROPIC_*` variable and the Claude Code credential, login-selection and provider switches): Studio's own API
+ * token and the GitHub tokens.
+ */
+const EXTRA_DROPPED_ENV: readonly string[] = ["STUDIO_API_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"];
 
 /** Where Claude Code keeps the atelier marketplace's catalogue. */
 export function defaultMarketplaceJsonPath(home: string = homedir()): string {
@@ -189,10 +194,14 @@ export const runClaudeCommand: UpdateRunner = (file, args, options) =>
     child.stdin?.end();
   });
 
-/** The commands' environment: the kernel's own, minus credentials they never need. */
+/**
+ * The commands' environment: the kernel's own through the canonical credential strip (`stripCredentialEnv`), minus
+ * `EXTRA_DROPPED_ENV`. `CLAUDE_CONFIG_DIR` is among the stripped names, so the commands act on `~/.claude`, the same
+ * folder this module reads the versions from.
+ */
 export function updateEnv(base: Readonly<Record<string, string | undefined>>): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(base)) if (v !== undefined && !DROPPED_ENV.includes(k)) env[k] = v;
+  const env: NodeJS.ProcessEnv = stripCredentialEnv(base);
+  for (const k of EXTRA_DROPPED_ENV) delete env[k];
   return env;
 }
 

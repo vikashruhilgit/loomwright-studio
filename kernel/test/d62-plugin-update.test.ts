@@ -204,6 +204,9 @@ describe("an update", () => {
       expect(c.env.PATH).toBe("/fake/bin");
     }
     expect(updateEnv({ GH_TOKEN: "x", CLAUDE_CODE_OAUTH_TOKEN: "y", A: "1", B: undefined })).toEqual({ A: "1" });
+    // The kernel's canonical strip: every ANTHROPIC_* name and the Claude Code credential and login-selection switches.
+    const stripped = updateEnv({ ANTHROPIC_BASE_URL: "https://x", ANTHROPIC_CUSTOM_HEADERS: "h", CLAUDE_CODE_OAUTH_REFRESH_TOKEN: "r", CLAUDE_CONFIG_DIR: "/c", CLAUDE_CODE_USE_BEDROCK: "1", STUDIO_API_TOKEN: "s", GITHUB_TOKEN: "g", PATH: "/p", HOME: "/h" });
+    expect(stripped).toEqual({ PATH: "/p", HOME: "/h" });
   });
 
   it("refuses a second click while one runs", async () => {
