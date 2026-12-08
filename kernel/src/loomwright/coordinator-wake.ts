@@ -1,0 +1,382 @@
+// D63: the kernel keeps a parallel `/automate` run's coordinator present for its lanes' events, by waking it.
+//
+// Loomwright's lane protocol (18.11.4, `skills/automate-loop/lanes.md` per-wave loop step 8) has the coordinator arm
+// `automate-lanes.sh lane-wait` as a BACKGROUND command whose exit re-invokes the coordinator session, and names
+// `/automate --resume <run_id>` as the durable form of the same poll: "a resumable step, not an in-session wait. Each
+// `/automate --resume <run_id>` reconciles every lane and reports". A kernel run session is short (invariant 2): the
+// session manager closes the SDK input on the first `result`, so the CLI exits right after the coordinator's turn and
+// takes its background `lane-wait` with it (seen in run automate-2026-12-08-223227: session 339 armed `lane-wait` at
+// 17:04:10 and completed at 17:04:21). Nothing then handles a lane that parks for the coordinator: a `scope_hold`
+// waiting for `lane-scope-check` / `lane-scope-decide`, a `stalled` lane, a `ready_for_release` wave end, or a lane
+// whose wave PR the owner merged (step 10: "after the owner merges, each `/automate --resume <run_id>` re-runs
+// `lane-convert-ready` … then `fleet-closeout`").
+//
+// So the kernel stands in for `lane-wait`'s wake, not for the coordinator: it reads `lane-status --json` (Loomwright's
+// read-only contract) for each linked run (`lane_runs`), and when a lane enters a state `lane-wait` would report, it
+// queues ONE resume of that run, `/loomwright:automate --resume <run_id>` (the same launch an owner's Resume makes, with
+// `coordinator_wake` set), through the event queue and `../automate/launch.ts`. The resumed coordinator, Loomwright,
+// decides everything: what the lane needs, whether to ask the owner (AUT-OVERLAP, LP-SCOPE), whether to build the wave.
+// This module never answers a lane question, never runs a lane subcommand that writes, and never decides a re-gate.
+//
+// Which states wake (mirrors `lane-wait`'s rule in `scripts/automate-lanes.d/status.sh` `lanes_wait`): every lane state
+// except the live ones (`created`, `running`) and the ones the coordinator itself drives (`awaiting_merge`,
+// `awaiting_go`, `done`, `removed`, `abandoned`). A deny-list, as `lane-wait`'s is, so a state Loomwright adds later
+// fails toward a wake. Two differences, both because Studio has no in-session poll: `answer_pending` and
+// `held_for_load` (live for `lane-wait`, which runs beside a coordinator that re-polls them) wake too, since only a
+// coordinator `--resume` delivers a held answer (`lane-answer --deliver-pending`) or retries a held launch; and a lane
+// question (`awaiting_input`) does NOT wake, because it is the owner's and Studio already relays it (the Queue tab's
+// lane answer and the `kernel:lane-question` notification, `./lane-view.ts`); a woken coordinator would only ask it
+// again as a second card. A wave PR the owner merged (`waves[].state` `merged`) wakes too.
+//
+// Once per event: a key (`state L1 scope_hold`, `wave <pr> merged`) wakes once, recorded by the `coordinator_wake`
+// event that names it and the resume that carries it (the append-only `events` log is the ledger, `seenKeys`); like `lane-wait`'s seen ledger, a state key is dropped once the lane has left that
+// state (a `coordinator_wake_cleared` event), so a lane that stalls again is an event again. Several keys seen in one pass are one wake. A key seen while a
+// wake is already queued for the run is recorded against that wake (its session reconciles every lane at start).
+//
+// When it does not wake (and records nothing, so the key wakes once these clear): the kill switch is engaged; the
+// project's Automate mode is Manual (the owner drives it); the run file does not read `running` (paused, done: the
+// owner's to resume); the run lock is held by a live process (a coordinator is running, perhaps the owner's own in a
+// terminal); a kernel run session is live in the checkout (single drain: one coordinator per checkout, and no wake
+// while one is live); the coordinator's last session did not end `completed` (the owner stopped or killed it, or it
+// failed: the owner decides); or its lanes were stopped. Budgets, the cap and admission apply at the launch, as for any
+// run session. The launch checks the run again (`staleCoordinatorWake`) before it starts.
+
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { isKillSwitchEngaged } from "../api/kill-switch.js";
+import { appendEvent } from "../loop/internal.js";
+import { enqueueEvent } from "../loop/queue.js";
+import type { Store } from "../store/store.js";
+import { readLoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
+import { readActiveRunState } from "../automate/retired-runs.js";
+import { AUTOMATE_RUN_KEY, runLaunchOf } from "../automate/run-sessions.js";
+import { liveRunSessions } from "../automate/run-queue.js";
+import { resolvedPath } from "../protected-paths.js";
+import { isTerminalStatus } from "../sessions/types.js";
+import type { SessionStatus } from "../sessions/types.js";
+import { LANE_STOP_EVENT, LANE_WATCH_MS, openLaneRuns } from "./lane-watch.js";
+import type { LaneRunRow } from "./lane-watch.js";
+import { firstLine, isLaneName, laneScriptOf, parentRunFileOf, runScript } from "./lanes.js";
+import type { ScriptRun } from "./lanes.js";
+
+/** The event a wake appends: the linked run, the keys it carries and the queued resume. */
+export const COORDINATOR_WAKE_EVENT = "coordinator_wake";
+/** The event that drops keys whose lane has left that state, so re-entering it is an event again. */
+export const COORDINATOR_WAKE_CLEARED_EVENT = "coordinator_wake_cleared";
+/** The queue `source_ref` prefix of a wake (`lw-coordinator-wake:<lane_run>:<n>`). */
+export const COORDINATOR_WAKE_REF = "lw-coordinator-wake";
+/** The cockpit command whose Automate mode the wake respects (`../loomwright/actions.ts` `PAGE_RUN_COMMAND`). */
+const AUTOMATE_ACTION = "automate";
+
+/** Lane states in which the lane is working: no wake (`lane-wait`'s live set, less `answer_pending` and `held_for_load`). */
+export const LANE_WORKING_STATES: readonly string[] = Object.freeze(["created", "running"]);
+/** Lane states the coordinator itself drives: no wake (`lane-wait`'s quiet set, 18.11.4). */
+export const LANE_QUIET_STATES: readonly string[] = Object.freeze(["awaiting_merge", "awaiting_go", "done", "removed", "abandoned"]);
+/** The owner's lane question: relayed by Studio's lane answer, never a wake. */
+export const LANE_QUESTION_STATE = "awaiting_input";
+
+/** What the wake reads from `lane-status --json`. */
+export interface WakeDoc {
+  readonly run_status: string | null;
+  readonly lanes: readonly { readonly lane: string; readonly state: string }[];
+  readonly waves: readonly { readonly pr: string; readonly state: string | null }[];
+}
+
+const oneLine = (v: unknown, max: number): string | null => {
+  if (typeof v !== "string") return null;
+  const t = v.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  return t === "" ? null : t.slice(0, max);
+};
+
+/** `lane-status --json`'s run status, lane states and wave PRs. Pure; a document that does not parse reads `undefined`. */
+export function parseWakeDoc(out: string): WakeDoc | undefined {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(out.trim().split("\n").filter((l) => l.startsWith("{")).pop() ?? "");
+  } catch {
+    return undefined;
+  }
+  if (typeof doc !== "object" || doc === null) return undefined;
+  const d = doc as { run_status?: unknown; lanes?: unknown; waves?: unknown };
+  if (!Array.isArray(d.lanes)) return undefined;
+  const lanes: { lane: string; state: string }[] = [];
+  for (const raw of d.lanes) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const r = raw as Record<string, unknown>;
+    if (!isLaneName(r.lane)) continue;
+    // Loomwright's fail-safe read is `unknown`; an unreadable state is one too, and wakes (toward a wake, as lane-wait).
+    lanes.push({ lane: r.lane, state: oneLine(r.state, 60) ?? "unknown" });
+  }
+  const waves: { pr: string; state: string | null }[] = [];
+  for (const raw of Array.isArray(d.waves) ? d.waves : []) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const r = raw as Record<string, unknown>;
+    const pr = oneLine(r.pr, 300);
+    if (pr !== null) waves.push({ pr, state: oneLine(r.state, 20) });
+  }
+  return { run_status: oneLine(d.run_status, 20), lanes, waves };
+}
+
+/** The keys of every event in `doc` that is the coordinator's to handle, sorted. Pure. */
+export function wakeKeysOf(doc: WakeDoc): string[] {
+  const keys = new Set<string>();
+  for (const l of doc.lanes) {
+    if (LANE_WORKING_STATES.includes(l.state) || LANE_QUIET_STATES.includes(l.state) || l.state === LANE_QUESTION_STATE) continue;
+    keys.add(`state ${l.lane} ${l.state}`);
+  }
+  for (const w of doc.waves) if (w.state === "merged") keys.add(`wave ${w.pr} merged`);
+  return [...keys].sort();
+}
+
+/** What the wake needs from the session manager and the host. */
+export interface CoordinatorWakeDeps {
+  readonly run?: ScriptRun;
+  /** The coordinator session's recorded Loomwright install path. */
+  readonly installOf: (sessionId: number) => string | undefined;
+  readonly getSession: (id: number) => { readonly status: string } | undefined;
+  readonly now: () => Date;
+  readonly killSwitchEngaged?: () => boolean;
+}
+
+/** The reason of session `id`'s last `session_status` event, or `null`. */
+function endReason(store: Store, id: number): string | null {
+  const payload = store.prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'session_status' AND session_id = ? ORDER BY id DESC LIMIT 1").pluck().get(id);
+  try {
+    const r = payload === undefined ? undefined : (JSON.parse(payload) as { reason?: unknown }).reason;
+    return typeof r === "string" ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The pending (not yet started) launch of `runId` in `checkout`, a resume or a continuation, by queue id. */
+function queuedLaunchOf(store: Store, runId: string, checkout: string): number | undefined {
+  const want = resolve(checkout);
+  const rows = store
+    .prepare<[string], { id: number; checkout: unknown }>(
+      `SELECT q.id, json_extract(q.payload_json, '$.${AUTOMATE_RUN_KEY}.checkout') AS checkout FROM event_queue q
+        WHERE q.status = 'pending' AND q.kind = 'message' AND json_valid(q.payload_json)
+          AND json_extract(q.payload_json, '$.${AUTOMATE_RUN_KEY}.kind') IN ('resume', 'continue')
+          AND json_extract(q.payload_json, '$.${AUTOMATE_RUN_KEY}.run_id') = ?
+          AND NOT EXISTS (SELECT 1 FROM work_steps w WHERE w.key = 'event:' || q.id || ':automate-run' AND w.status = 'done')
+        ORDER BY q.id`,
+    )
+    .all(runId);
+  return rows.find((r) => typeof r.checkout === "string" && resolve(r.checkout) === want)?.id;
+}
+
+/**
+ * The keys of linked run `laneRun` already woken for and still current: the append-only `events` log replayed in order,
+ * each `coordinator_wake` adding its keys and each `coordinator_wake_cleared` removing its keys.
+ */
+export function seenKeys(store: Store, laneRun: number): Set<string> {
+  const rows = store
+    .prepare<[string, string, number], { kind: string; keys: string | null }>(
+      `SELECT kind, json_extract(payload_json, '$.keys') AS keys FROM events
+        WHERE kind IN (?, ?) AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id`,
+    )
+    .all(COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_CLEARED_EVENT, laneRun);
+  const seen = new Set<string>();
+  for (const row of rows) {
+    let keys: unknown;
+    try {
+      keys = JSON.parse(row.keys ?? "[]");
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(keys)) continue;
+    for (const k of keys) if (typeof k === "string") (row.kind === COORDINATOR_WAKE_EVENT ? seen.add(k) : seen.delete(k));
+  }
+  return seen;
+}
+
+/** The saved workspace a linked run's Automate mode is read from: its launch's `workspace_id`, else the checkout's. */
+function workspaceOf(store: Store, run: LaneRunRow, launchRun: Readonly<Record<string, unknown>>): number | undefined {
+  if (typeof launchRun.workspace_id === "number") return launchRun.workspace_id;
+  const want = resolve(run.checkout);
+  return store.prepare<[], { id: number; path: string }>("SELECT id, path FROM saved_workspaces ORDER BY id").all().find((w) => resolve(w.path) === want)?.id;
+}
+
+/** Whether the run file still reads `running` (its own read, beside `lane-status`'s `run_status`). */
+function runFileRunning(checkout: string, runId: string): boolean {
+  try {
+    return /^## Status:\s*running\s*$/m.test(readFileSync(join(checkout, ".supervisor", "automate", `${runId}.md`), "utf8"));
+  } catch {
+    return false;
+  }
+}
+
+/** Why the coordinator of `run` must not be woken now, or `undefined`. Reads only. */
+export function wakeBlock(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pick<CoordinatorWakeDeps, "getSession" | "killSwitchEngaged">): string | undefined {
+  if ((deps.killSwitchEngaged ?? (() => isKillSwitchEngaged(store)))()) return "kill_switch";
+  if (doc.run_status !== "running" || !runFileRunning(run.checkout, run.parent_run_id)) return `run_not_running: ${doc.run_status ?? "unreadable"}`;
+  const coord = deps.getSession(run.coordinator_session);
+  if (coord === undefined) return "coordinator_unknown";
+  if (!isTerminalStatus(coord.status as SessionStatus)) return "coordinator_live";
+  if (coord.status !== "completed") return `coordinator_${coord.status}`;
+  const reason = endReason(store, run.coordinator_session);
+  if (reason === "owner_stop" || reason === "owner_kill") return reason;
+  const stopped = store
+    .prepare<[string, number, number], number>("SELECT 1 FROM events WHERE kind = ? AND session_id = ? AND json_extract(payload_json, '$.lane_run') = ? LIMIT 1")
+    .pluck()
+    .get(LANE_STOP_EVENT, run.coordinator_session, run.id);
+  if (stopped !== undefined) return "lanes_stopped";
+  const want = resolvedPath(run.checkout);
+  const live = liveRunSessions(store).find((s) => s.checkout === want);
+  if (live !== undefined) return `run_session_live: session ${live.id}`;
+  const state = readActiveRunState(store, run.checkout);
+  if (!state.ok) return `run_state_unreadable: ${state.reason}`;
+  if (state.lock.held) return "run_lock_held";
+  const launch = runLaunchOf(store, run.coordinator_session);
+  if (launch === undefined) return "no_kernel_launch";
+  const ws = workspaceOf(store, run, launch.run);
+  if (ws !== undefined && readLoomwrightActionMode(store, ws, AUTOMATE_ACTION) === "manual") return "automate_mode_manual";
+  return undefined;
+}
+
+/**
+ * Blocks that will clear by themselves (a wake follows once they do); every other block means no wake is coming for now
+ * (the kill switch, Manual mode, the owner's Stop or Kill, a failed coordinator, a run that is not running, ...).
+ */
+const PASSING_BLOCKS: readonly string[] = Object.freeze(["coordinator_live", "run_session_live", "run_lock_held", "run_state_unreadable"]);
+
+/** The latest `coordinator_wake` event of linked run `laneRun` that names `key`: its queued resume. */
+function wakeFor(store: Store, laneRun: number, key: string): { readonly queue_id: number } | undefined {
+  const rows = store
+    .prepare<[string, number], string>(`SELECT payload_json FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id DESC`)
+    .pluck()
+    .all(COORDINATOR_WAKE_EVENT, laneRun);
+  for (const raw of rows) {
+    const p = JSON.parse(raw) as { keys?: unknown; queue_id?: unknown };
+    if (Array.isArray(p.keys) && p.keys.includes(key) && typeof p.queue_id === "number") return { queue_id: p.queue_id };
+  }
+  return undefined;
+}
+
+/**
+ * Whether the owner's notification of `lane`'s `scope_hold` in `run` (`./lane-view.ts`) goes out now (`notify`) or waits
+ * for the coordinator Studio wakes for it (`hold`), D63 with the owner's follow-up of 2026-12-08: a scope hold is the
+ * coordinator's re-gate, and Loomwright asks the owner only when the check is not clear, so the owner hears of a hold
+ * only once the woken coordinator's turn has ended with the lane still held (Loomwright left it to the owner).
+ * - The hold's wake is recorded (`seenKeys` holds `state <lane> scope_hold`): `hold` until the resume carrying it has
+ *   started and its session has ended; then `notify`, unless that session holds a pending approval (the coordinator
+ *   asked the owner itself, AUT-OVERLAP or LP-SCOPE: that card is the owner's notice), or while a later run session of
+ *   the run is queued or live (the continuation of that card, once decided). A resume that started no session
+ *   (a stored skip) is `notify`.
+ * - No wake recorded yet: `hold` while a wake is coming (nothing blocks it, or only a block that clears by itself);
+ *   `notify` when none is (the kill switch, Manual mode, the owner's Stop or Kill, ...), as before D63.
+ * Reads only.
+ */
+export function scopeHoldNotice(store: Store, run: LaneRunRow, lane: string, deps: Pick<CoordinatorWakeDeps, "getSession" | "killSwitchEngaged">): "notify" | "hold" {
+  const key = `state ${lane} scope_hold`;
+  if (seenKeys(store, run.id).has(key)) {
+    const wake = wakeFor(store, run.id, key);
+    if (wake === undefined) return "notify";
+    const step = store.prepare<[string], string | null>("SELECT result_json FROM work_steps WHERE key = ? AND status = 'done'").pluck().get(`event:${wake.queue_id}:automate-run`);
+    if (step === undefined) {
+      // Not started yet: still queued (it will run), or the event failed or was dropped (nothing will).
+      const status = store.prepare<[number], string>("SELECT status FROM event_queue WHERE id = ?").pluck().get(wake.queue_id);
+      return status === "pending" || status === "processing" ? "hold" : "notify";
+    }
+    let session: unknown;
+    try {
+      session = (JSON.parse(step ?? "{}") as { session_id?: unknown }).session_id;
+    } catch {
+      return "notify";
+    }
+    if (typeof session !== "number") return "notify";
+    const row = deps.getSession(session);
+    if (row !== undefined && !isTerminalStatus(row.status as SessionStatus)) return "hold";
+    const asked = store.prepare<[number], number>("SELECT 1 FROM approvals WHERE requesting_session = ? AND status = 'pending' LIMIT 1").pluck().get(session);
+    if (asked !== undefined) return "hold";
+    // The owner decided that card: its continuation (a `continue` of the same run) is queued or running and will act.
+    if (queuedLaunchOf(store, run.parent_run_id, run.checkout) !== undefined) return "hold";
+    if (liveRunSessions(store).some((s) => s.checkout === resolvedPath(run.checkout))) return "hold";
+    return "notify";
+  }
+  const block = wakeBlock(store, run, { run_status: "running", lanes: [], waves: [] }, deps);
+  return block === undefined || PASSING_BLOCKS.some((b) => block === b || block.startsWith(`${b}:`)) ? "hold" : "notify";
+}
+
+/** The attribution fields a resume carries, copied from the coordinator's own checked launch payload. */
+const ATTRIBUTION = ["repo", "checkout", "playbook", "playbook_version", "task", "source_session", "workspace_id", "started_by"] as const;
+
+/** What one pass did for one linked run. */
+export type WakeOutcome =
+  | { readonly lane_run: number; readonly woke: true; readonly queue_id: number; readonly keys: readonly string[] }
+  | { readonly lane_run: number; readonly woke: false; readonly why: string; readonly keys: readonly string[] };
+
+/**
+ * Record `keys` of `run` and act on them, in one transaction: drop recorded keys no longer current; then, for the keys
+ * not yet recorded, join a wake already queued for the run, or queue one now (unless `wakeBlock` says why not, which
+ * records nothing). Answers what it did. Exported for the tests; `wakeCoordinators` is the caller.
+ */
+export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pick<CoordinatorWakeDeps, "getSession" | "killSwitchEngaged" | "now">): WakeOutcome {
+  const keys = wakeKeysOf(doc);
+  const at = deps.now().toISOString();
+  return store.transaction((): WakeOutcome => {
+    const ref = { sessionId: run.coordinator_session, taskId: null };
+    const seen = seenKeys(store, run.id);
+    const cleared = [...seen].filter((k) => !keys.includes(k));
+    if (cleared.length > 0) appendEvent(store, COORDINATOR_WAKE_CLEARED_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, keys: cleared }, at);
+    const fresh = keys.filter((k) => !seen.has(k));
+    if (fresh.length === 0) return { lane_run: run.id, woke: false, why: "nothing_new", keys: [] };
+    const queued = queuedLaunchOf(store, run.parent_run_id, run.checkout);
+    if (queued !== undefined) {
+      // A resume of this run is already waiting: its session reconciles every lane at start, so it carries these too.
+      appendEvent(store, COORDINATOR_WAKE_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: fresh, queue_id: queued, joined: true }, at);
+      return { lane_run: run.id, woke: false, why: `joined_queued: ${queued}`, keys: fresh };
+    }
+    const block = wakeBlock(store, run, doc, deps);
+    if (block !== undefined) return { lane_run: run.id, woke: false, why: block, keys: fresh };
+    const launch = runLaunchOf(store, run.coordinator_session);
+    if (launch === undefined) return { lane_run: run.id, woke: false, why: "no_kernel_launch", keys: fresh };
+    const resume: Record<string, unknown> = { kind: "resume", run_id: run.parent_run_id, coordinator_wake: run.id };
+    for (const f of ATTRIBUTION) if (launch.run[f] !== undefined) resume[f] = launch.run[f];
+    const n = (store.prepare<[string, number], number>("SELECT COUNT(*) FROM events WHERE kind = ? AND json_extract(payload_json, '$.lane_run') = ?").pluck().get(COORDINATOR_WAKE_EVENT, run.id) ?? 0) + 1;
+    const q = enqueueEvent(store, { kind: "message", payload: { agent: launch.agent, [AUTOMATE_RUN_KEY]: resume }, sourceRef: `${COORDINATOR_WAKE_REF}:${run.id}:${n}` }, deps.now());
+    appendEvent(store, COORDINATOR_WAKE_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: fresh, queue_id: q.id, joined: false }, at);
+    return { lane_run: run.id, woke: true, queue_id: q.id, keys: fresh };
+  });
+}
+
+/** One pass: read every open linked run's `lane-status --json` and wake its coordinator where an event needs it. Never throws. */
+export async function wakeCoordinators(store: Store, deps: CoordinatorWakeDeps): Promise<WakeOutcome[]> {
+  const run = deps.run ?? runScript;
+  const out: WakeOutcome[] = [];
+  for (const r of openLaneRuns(store)) {
+    try {
+      const install = deps.installOf(r.coordinator_session);
+      if (install === undefined) continue;
+      const res = await run(laneScriptOf(install), ["lane-status", parentRunFileOf(r.parent_run_id), "--json"], { cwd: r.checkout, timeoutMs: 30_000 });
+      const doc = parseWakeDoc(res.stdout);
+      // Unreadable: no key is added or dropped; read again on a later pass (fail safe, as Loomwright's own observation).
+      if (doc === undefined) {
+        out.push({ lane_run: r.id, woke: false, why: `lane_status_unreadable: ${firstLine(res.stdout) || firstLine(res.stderr) || `exit ${String(res.code)}`}`, keys: [] });
+        continue;
+      }
+      out.push(applyWake(store, r, doc, deps));
+    } catch {
+      // A run that can't be read or recorded now is tried again on a later pass; it never fails the due work.
+    }
+  }
+  return out;
+}
+
+/** One pass at a time per store, at most every `LANE_WATCH_MS`. */
+const wakePass = new WeakMap<Store, { last: number; running: boolean }>();
+
+/** The due-work entry: start `wakeCoordinators` off the tick (never awaited), throttled and one pass at a time. */
+export function coordinatorWakeDue(store: Store, deps: CoordinatorWakeDeps): void {
+  const nowMs = deps.now().getTime();
+  const state = wakePass.get(store) ?? { last: Number.NEGATIVE_INFINITY, running: false };
+  if (state.running || nowMs - state.last < LANE_WATCH_MS) return;
+  state.last = nowMs;
+  state.running = true;
+  wakePass.set(store, state);
+  void wakeCoordinators(store, deps)
+    .catch(() => [])
+    .finally(() => {
+      state.running = false;
+    });
+}

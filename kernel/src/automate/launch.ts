@@ -208,6 +208,12 @@ export interface MergeParkedRunPayload extends RunAttribution {
 export interface ResumeRunPayload extends RunAttribution {
   readonly kind: "resume";
   readonly run_id: string;
+  /**
+   * D63: set only by the kernel's coordinator wake (`../loomwright/coordinator-wake.ts`), never by an owner route: the
+   * linked parallel run (`lane_runs.id`) whose coordinator this resume brings back for its lanes' events. Such a resume
+   * runs under the run's own lanes in flight (`ResumeAs.coordinator`), and only while that run still reads `running`.
+   */
+  readonly coordinator_wake?: number;
 }
 
 /** Any `automate_run` payload. */
@@ -564,7 +570,7 @@ function automateRunOf(eventId: number, payload: Readonly<Record<string, unknown
       return { kind, ...page, backlog: r.backlog, ...(Object.keys(flags).length === 0 ? {} : { flags }) };
     }
     if (!isRunId(r.run_id)) throw bad("run_id, a Loomwright run id");
-    return { kind: "resume", ...page, run_id: r.run_id };
+    return { kind: "resume", ...page, run_id: r.run_id, ...coordinatorWakeOf(r, bad) };
   }
   if (!isPositiveId(r.playbook)) throw bad("playbook, a positive integer");
   if (r.playbook_version !== null && r.playbook_version !== undefined && !isPositiveId(r.playbook_version)) throw bad("playbook_version, absent, null or a positive integer");
@@ -589,7 +595,7 @@ function automateRunOf(eventId: number, payload: Readonly<Record<string, unknown
   // A resume names the run, never a PR.
   if (kind === "resume") {
     if (!isRunId(r.run_id)) throw bad("run_id, a Loomwright run id");
-    return { kind, ...common, run_id: r.run_id };
+    return { kind, ...common, run_id: r.run_id, ...coordinatorWakeOf(r, bad) };
   }
   if (!isPositiveId(r.pr)) throw bad("pr, a positive integer");
   if (kind === "review_pr") {
@@ -598,6 +604,29 @@ function automateRunOf(eventId: number, payload: Readonly<Record<string, unknown
   }
   if (!isRunId(r.run_id)) throw bad("run_id, a Loomwright run id");
   return { kind: "merge_parked", ...common, pr: r.pr, run_id: r.run_id };
+}
+
+/**
+ * Why a coordinator wake (D63) of run `runId` for linked run `laneRun` is stale, or `undefined`: the linked run is gone,
+ * settled, or names another run or checkout, or the run no longer reads `running` (it parked, finished or was retired:
+ * the owner's to resume then, never the wake's).
+ */
+function staleCoordinatorWake(store: Store, read: Extract<ReturnType<typeof readActiveRunState>, { ok: true }>, laneRun: number, runId: string, checkout: string): string | undefined {
+  const row = store
+    .prepare<[number], { checkout: string; parent_run_id: string; settled_at: string | null }>("SELECT checkout, parent_run_id, settled_at FROM lane_runs WHERE id = ?")
+    .get(laneRun);
+  if (row === undefined || row.parent_run_id !== runId || resolvedPath(row.checkout) !== resolvedPath(checkout)) return `coordinator_wake_stale: no linked run ${laneRun} for ${runId}`;
+  if (row.settled_at !== null) return `coordinator_wake_stale: linked run ${laneRun} settled`;
+  const status = read.runs.find((r) => r.run_id === runId)?.status ?? "gone";
+  if (status !== "running") return `coordinator_wake_stale: ${runId} reads ${status}`;
+  return undefined;
+}
+
+/** A resume payload's `coordinator_wake`, checked: absent, or a positive integer (a `lane_runs` id). */
+function coordinatorWakeOf(r: Readonly<Record<string, unknown>>, bad: (what: string) => TypeError): { readonly coordinator_wake?: number } {
+  if (r.coordinator_wake === undefined) return {};
+  if (!isPositiveId(r.coordinator_wake)) throw bad("coordinator_wake, absent or a positive integer");
+  return { coordinator_wake: r.coordinator_wake };
 }
 
 /**
@@ -889,6 +918,10 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
       const read = readActiveRunState(store, checkout);
       if (!read.ok) deferForQueue(`run_state_unreadable: ${read.reason}`);
       if (!pausedRuns(read).some((p) => p.run_id === run.run_id)) return skip(`run_not_paused: ${run.run_id}`);
+      if (run.coordinator_wake !== undefined) {
+        const stale = staleCoordinatorWake(store, read, run.coordinator_wake, run.run_id, checkout);
+        if (stale !== undefined) return skip(stale);
+      }
     }
     const busy = checkoutBusy(store, checkout, run);
     if (busy !== undefined) deferForQueue(busy);
@@ -907,8 +940,15 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
     // finished or gone, or that a live lock holder is running, is not resumed. Its own stranded `running` status
     // is not a second drain; a held lock or another `running` run file is.
     if (!pausedRuns(state).some((p) => p.run_id === run.run_id)) return skip(`run_not_paused: ${run.run_id}`);
-    // A parallel run whose coordinator ended while its lanes go on is not stranded: nothing resumes under them.
-    const busy = doubleDrainReason(state, run.run_id);
+    if (run.coordinator_wake !== undefined) {
+      // D63: the kernel's coordinator wake resumes the run's own coordinator under its lanes, only while the run still
+      // reads `running` and is the linked run the wake names; anything else is a stale wake, never a resume.
+      const stale = staleCoordinatorWake(store, state, run.coordinator_wake, run.run_id, checkout);
+      if (stale !== undefined) return skip(stale);
+    }
+    // A parallel run whose coordinator ended while its lanes go on is not stranded: nothing resumes under them, except
+    // its own coordinator's wake (D63).
+    const busy = doubleDrainReason(state, run.run_id, { coordinator: run.coordinator_wake !== undefined });
     if (busy !== undefined) return skip(busy);
   } else {
     const summary = summarizeRuns(state);

@@ -488,6 +488,23 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `The kernel told you ${g("lane") ?? "a lane"} of run ${g("parent_run_id") ?? ""} is asking ${g("header") ?? "a question"}.`;
   },
+  // D63: the coordinator wake (`kernel/src/loomwright/coordinator-wake.ts`): `{lane_run, parent_run_id, checkout, keys,
+  // queue_id, joined}`, each key `state <lane> <state>` or `wave <pr> merged`; and the keys it later cleared.
+  coordinator_wake: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const keys = Array.isArray(f.keys) ? f.keys.filter((k): k is string => typeof k === "string") : [];
+    const what = keys.length === 0 ? "its lanes changed" : keys.join(", ");
+    const how = f.joined === true ? "joined the resume already queued" : "queued a resume of its coordinator";
+    const run = withText(g("parent_run_id"), " of run ");
+    return `The lanes${run} changed (${what}), so the kernel ${how}${typeof f.queue_id === "number" && Number.isFinite(f.queue_id) ? ` (queue ${f.queue_id})` : ""}.`;
+  },
+  coordinator_wake_cleared: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const keys = Array.isArray(f.keys) ? f.keys.filter((k): k is string => typeof k === "string") : [];
+    return `The lanes${withText(g("parent_run_id"), " of run ")} moved on from ${keys.length === 0 ? "an earlier state" : keys.join(", ")}, so the same state can wake its coordinator again.`;
+  },
   // 27b: the owner's Retire on a Parked run card (`kernel/src/automate/retired-runs.ts`): `{checkout, run_id, items}`,
   // and since 28c `loomwright: {abandoned, close: {outcome, …}}` (absent on older records).
   automate_run_retired: (p) => {

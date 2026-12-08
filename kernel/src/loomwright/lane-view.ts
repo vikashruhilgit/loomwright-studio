@@ -408,7 +408,17 @@ export function laneQuestionNotice(run: Pick<LaneRunRow, "parent_run_id">, q: La
  * transaction as the notification is the record, so a later read of the same pending question adds nothing. A run whose
  * install or inbox can't be read now is read again on a later pass. Answers how many it recorded; never throws.
  */
-export async function notifyLaneQuestions(store: Store, deps: LaneViewDeps & { readonly now: () => Date }): Promise<number> {
+export async function notifyLaneQuestions(
+  store: Store,
+  deps: LaneViewDeps & {
+    readonly now: () => Date;
+    /**
+     * D63: whether a lane's `scope_hold` notifies now or waits for the coordinator Studio wakes for it
+     * (`./coordinator-wake.ts` `scopeHoldNotice`). Absent: every hold notifies at once.
+     */
+    readonly scopeHoldNotice?: (run: LaneRunRow, lane: string) => "notify" | "hold";
+  },
+): Promise<number> {
   const run = deps.run ?? runScript;
   let recorded = 0;
   for (const r of openLaneRuns(store)) {
@@ -422,6 +432,8 @@ export async function notifyLaneQuestions(store: Store, deps: LaneViewDeps & { r
         // Serialize (`scope_wait`) waits on another lane, not on the owner, so it notifies nothing.
         if (q.tool_use_id === SCOPE_HOLD_ID && scopeWaitOf(q) !== null) continue;
         const key = q.tool_use_id === SCOPE_HOLD_ID ? `${SCOPE_HOLD_ID}@${q.asked_at ?? "unknown"}` : q.tool_use_id;
+        // D63: the coordinator's re-gate comes first; the owner hears of a hold only if Loomwright leaves it to them.
+        if (q.tool_use_id === SCOPE_HOLD_ID && deps.scopeHoldNotice?.(r, q.lane) === "hold") continue;
         const at = deps.now();
         const wrote = store.transaction(() => {
           if (questionNotified(store, r, q.lane, key)) return false;
@@ -449,7 +461,7 @@ export async function notifyLaneQuestions(store: Store, deps: LaneViewDeps & { r
 const questionPass = new WeakMap<Store, { last: number; running: boolean }>();
 
 /** The due-work entry: start `notifyLaneQuestions` off the tick (never awaited), throttled and one pass at a time. */
-export function laneQuestionsDue(store: Store, deps: LaneViewDeps & { readonly now: () => Date }): void {
+export function laneQuestionsDue(store: Store, deps: Parameters<typeof notifyLaneQuestions>[1]): void {
   const nowMs = deps.now().getTime();
   const state = questionPass.get(store) ?? { last: Number.NEGATIVE_INFINITY, running: false };
   if (state.running || nowMs - state.last < LANE_WATCH_MS) return;
