@@ -16,6 +16,15 @@ export function NoMatch({ query }: { readonly query: string }) {
   );
 }
 
+/** The disclosure mark on a group. It turns when the button is expanded. */
+export function Chevron() {
+  return (
+    <svg className="loomwright-chevron" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 /** One plain line: why an area has nothing to show, or a state. */
 export function Note({ testId, children }: { readonly testId?: string; readonly children: string }) {
   return (

@@ -425,7 +425,7 @@ test("AC7: keyboard only reaches Approvals, Pause all / Unpause, Kill switch… 
   await page.keyboard.press("Space");
   await expect(panel).toHaveAttribute("data-state", "paused");
   expect(kernel.posts).toEqual(["/pause"]);
-  await expect(page.getByRole("button", { name: "Unpause" })).toBeFocused();
+  await expect(panel.getByRole("button", { name: "Unpause" })).toBeFocused();
 
   // Resume (enabled while paused), by Enter.
   await tabTo(page, /^Resume/);
@@ -654,7 +654,7 @@ test("AC6: every designed state of the status panel, and the kill confirm, in li
     push("approval_requested");
     push();
     await expect(panel).toHaveAttribute("data-state", "paused");
-    await expect(page.getByRole("button", { name: "Unpause" })).toBeVisible();
+    await expect(page.getByTestId("screen-menubar").getByRole("button", { name: "Unpause" })).toBeVisible();
     await shoot(page, "paused", testInfo);
 
     kernel.status = cappedStatus();

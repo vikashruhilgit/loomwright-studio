@@ -202,16 +202,15 @@ export function StartButton({ ctx, plan }: { readonly ctx: StartContext; readonl
   };
   return (
     <span className="loomwright-start" data-testid="loomwright-plan-start" data-plan={plan.path}>
-      <Button size="row" variant="secondary" loading={busy} disabled={why !== null} title={why ?? undefined} aria-label={`Start a run of ${safe(name)}`} onClick={() => void start()} data-testid="loomwright-plan-start-button">
-        Start
-      </Button>
-      {own === null ? (
+      <span className="loomwright-start-actions">
+        <Button size="row" variant="secondary" loading={busy} disabled={why !== null} title={why ?? undefined} aria-label={`Start a run of ${safe(name)}`} onClick={() => void start()} data-testid="loomwright-plan-start-button">
+          Start
+        </Button>
         <Button size="row" variant="ghost" aria-expanded={options} onClick={() => setOptions(!options)} data-testid="loomwright-plan-start-options">
           {options ? "Hide options" : "Options"}
         </Button>
-      ) : null}
-      {own === null ? null : <span className="loomwright-quiet">{own}</span>}
-      {own === null && options ? (
+      </span>
+      {options ? (
         <span className="loomwright-start-flags" data-testid="loomwright-plan-start-flags">
           <TextField label="Limit" hint="Items this run processes. Empty: Loomwright's default (5)." inputMode="numeric" value={flags.limit} error={problems.limit} onChange={set("limit")} data-testid="loomwright-start-limit" />
           {canParallel ? (

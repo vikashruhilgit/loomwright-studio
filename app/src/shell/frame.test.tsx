@@ -41,6 +41,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   window.location.hash = "";
+  window.localStorage.removeItem("loomwright-studio.sidebar-folded");
   vi.useRealTimers();
 });
 
@@ -64,8 +65,8 @@ async function goLive(fake: FakeBridge): Promise<void> {
 }
 
 const statusRow = (): HTMLElement => screen.getByRole("status", { name: /^Kernel: / });
-/** The row's dot (the shared StatusDot's `data-state`): `failed` is the danger dot. */
-const dotState = (): string | null => statusRow().querySelector(".status-dot")?.getAttribute("data-state") ?? null;
+/** The health icon's state: `failed` is the danger colour. */
+const dotState = (): string | null => statusRow().getAttribute("data-state");
 
 describe("the title bar", () => {
   const Count = () => <>12 tasks</>;
@@ -161,15 +162,26 @@ describe("the sidebar's entries", () => {
     const aside = screen.getByTestId("sidebar");
     const order = [...aside.children].map((el) => el.className || el.tagName);
     expect(order.indexOf("nav")).toBeLessThan(order.indexOf("nav-group"));
-    expect(order.indexOf("nav-group")).toBeLessThan(order.indexOf("sidebar-foot"));
+    expect(order.indexOf("nav-group")).toBeLessThan(order.indexOf("nav-item sidebar-fold"));
   });
 });
 
 describe("the sidebar's bottom row", () => {
-  it("the ⌘K hint is labelled Command palette and sits outside the status region", async () => {
+  it("collapse hides the labels in the rail and expand brings them back", async () => {
     await renderShell(fakeBridge());
-    const hint = screen.getByRole("img", { name: "Command palette" });
-    expect(hint.textContent).toBe("⌘K");
+    const win = document.querySelector(".window");
+    expect(win?.classList.contains("folded")).toBe(false);
+    act(() => screen.getByRole("button", { name: "Collapse sidebar" }).click());
+    expect(win?.classList.contains("folded")).toBe(true);
+    expect(screen.getByRole("button", { name: "Chat" }).querySelector(".nav-text")?.textContent).toBe("Chat");
+    act(() => screen.getByRole("button", { name: "Expand sidebar" }).click());
+    expect(win?.classList.contains("folded")).toBe(false);
+  });
+
+  it("the command palette button sits outside the status region", async () => {
+    await renderShell(fakeBridge());
+    const hint = screen.getByRole("button", { name: "Command palette" });
+    expect(hint.getAttribute("data-tip")).toBe("Command palette  ⌘K");
     expect(statusRow().contains(hint)).toBe(false);
   });
 
@@ -215,7 +227,7 @@ describe("the sidebar's bottom row", () => {
     expect(statusRow().getAttribute("aria-label")).toBe("Kernel: kernel unreachable");
     expect(statusRow().textContent).toBe("kernel unreachable");
     expect(dotState()).toBe("failed");
-    expect(statusRow().querySelector(".status-dot")?.getAttribute("aria-hidden")).toBe("true");
+    expect(statusRow().querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("live, then the feed closes (the store reads reconnecting): kernel unreachable with the danger dot, as the band says", async () => {
@@ -295,8 +307,8 @@ describe("the frame's contrast", () => {
     [APP_CSS, ".nav-item.selected", "accent", "accent-soft", "the current entry"],
     [APP_CSS, ".nav-key", "ink-tertiary", "ground", "an entry's shortcut"],
     [APP_CSS, ".nav-item.selected .nav-key", "accent", "accent-soft", "the current entry's shortcut"],
-    [APP_CSS, ".sidebar-foot", "ink-tertiary", "ground", "the status word"],
-    [APP_CSS, ".sidebar-kbd", "ink-tertiary", "surface-sunken", "the ⌘K hint"],
+    [APP_CSS, ".dock-health", "ink-tertiary", "surface", "the system health icon"],
+    [APP_CSS, ".dock-btn", "ink-secondary", "surface", "a bottom-bar icon"],
     [APP_CSS, ".titlebar-subtitle", "ink-tertiary", "ground", "the count line in the bar"],
     [CHAT_CSS, ".chat-crew-name", "ink", "ground", "a crew member's name"],
     [CHAT_CSS, ".chat-crew-last", "ink-tertiary", "ground", "a crew member's last line"],

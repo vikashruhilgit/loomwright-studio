@@ -79,6 +79,16 @@ async function launch(): Promise<Page> {
   return page;
 }
 
+/** The Account pane fits the default window, so a shorter window is what makes `.content` overflow. */
+async function contentSize(width: number, height: number): Promise<void> {
+  await app?.evaluate(
+    ({ BrowserWindow }, size) => {
+      for (const win of BrowserWindow.getAllWindows()) win.setContentSize(size.width, size.height);
+    },
+    { width, height },
+  );
+}
+
 /** Opens a screen by its hash (for the screens with no key, and to set a scene up). */
 async function openByHash(page: Page, id: string): Promise<void> {
   await page.evaluate((hash) => {
@@ -336,18 +346,20 @@ test("AC4: the map opened by ? from a scrolled Settings is at its top, Settings 
   const page = await launch();
   await page.keyboard.press("Meta+,");
   await expect(byId(page, "screen-settings")).toBeVisible();
-  // `.content` is one scrolling element shared by every screen: scroll it down on Settings.
+  // `.content` is one scrolling element shared by every screen. Account fits the default window, so a short window is what overflows it.
+  await contentSize(1180, 360);
   const scrolled = await page.evaluate(() => {
     const content = document.querySelector(".content") as HTMLElement;
     content.scrollTop = 400;
     return content.scrollTop;
   });
-  expect(scrolled, "Settings is tall enough to scroll in the default window").toBeGreaterThan(0);
+  expect(scrolled, "Settings scrolls inside .content").toBeGreaterThan(0);
 
   await page.keyboard.press("?");
   await expect(byId(page, KEYMAP.screen)).toBeVisible();
   await expect(byId(page, KEYMAP.back)).toBeFocused();
   expect(await page.evaluate(() => (document.querySelector(".content") as HTMLElement).scrollTop), "the map opens at its top").toBe(0);
+  await contentSize(1180, 760);
   await expect(byId(page, KEYMAP.back)).toBeInViewport();
   expect(await markedEntries(page)).toEqual({ current: ["Settings"], selected: ["Settings"] });
 
@@ -593,7 +605,7 @@ test("AC8: the Keyboard map (from a scrolled Settings), Memory opened by the pal
   test.setTimeout(120_000);
   const page = await launch();
   // The store is live (the status row has left "connecting") before anything is shot.
-  await expect(byId(page, "sidebar").getByRole("status", { name: "Kernel: idle" })).toBeVisible({ timeout: 15_000 });
+  await expect(byId(page, "dock").getByRole("status", { name: "Kernel: idle" })).toBeVisible({ timeout: 15_000 });
 
   await page.keyboard.press("Meta+6");
   await expect(byId(page, "screen-tasks")).toHaveAttribute("data-state", "populated");
@@ -616,10 +628,11 @@ test("AC8: the Keyboard map (from a scrolled Settings), Memory opened by the pal
   await settle(page);
   await screenshots(page, "memory-populated", testInfo);
 
-  // The map opened by `?` from a scrolled Settings: at its top, Settings marked. The window is made tall afterwards
-  // (the map's three tables are then mostly in view), so Settings is scrolled at the default size.
+  // The map opened by `?` from a scrolled Settings: at its top, Settings marked. Account fits the default window,
+  // so the window is shortened to overflow `.content`, then made tall (the map's three tables are then mostly in view).
   await page.keyboard.press("Meta+,");
   await expect(byId(page, "screen-settings")).toBeVisible();
+  await contentSize(1180, 360);
   const scrolled = await page.evaluate(() => {
     const content = document.querySelector(".content") as HTMLElement;
     content.scrollTop = 400;

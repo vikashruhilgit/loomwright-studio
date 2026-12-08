@@ -305,10 +305,10 @@ test("AC3/AC4/AC6/AC7: the sidebar and title bar match the mockup, at rest and w
   await expect(sidebar.locator(".chat-crew-row time")).toHaveCount(0);
   await expect(sidebar.locator('[data-agent="ada"]').getByTestId("crew-off")).toHaveText("off");
   // The bottom row: a labelled status, the ⌘K hint outside it.
-  const status = sidebar.getByRole("status", { name: "Kernel: idle" });
+  const status = page.getByRole("status", { name: "Kernel: idle" });
   await expect(status).toBeVisible();
   await expect(status).toHaveText("idle");
-  await expect(sidebar.getByRole("img", { name: "Command palette" })).toHaveText("⌘K");
+  await expect(page.getByRole("button", { name: "Command palette" })).toBeVisible();
   // AC4: no screen declares a count line yet, so the bar is the title alone and no empty subtitle element.
   await expect(page.locator("h1")).toHaveText(["Integrations"]);
   await expect(byId(page, "titlebar-subtitle")).toHaveCount(0);
@@ -317,7 +317,7 @@ test("AC3/AC4/AC6/AC7: the sidebar and title bar match the mockup, at rest and w
   // The kernel goes away: the one band, and the status row says so.
   await kernel.stop();
   await expectOneSharedBand(page);
-  const gone = sidebar.getByRole("status", { name: "Kernel: kernel unreachable" });
+  const gone = page.getByRole("status", { name: "Kernel: kernel unreachable" });
   await expect(gone).toBeVisible({ timeout: STATE_TIMEOUT_MS });
   await expect(gone).toHaveText("kernel unreachable");
   await expect(byId(page, IDS.listMeta)).toHaveText("status unknown · kernel unreachable");
@@ -339,7 +339,7 @@ test("AC3/AC4/AC6/AC7: the sidebar and title bar match the mockup, at rest and w
   // And back.
   await kernel.restart();
   await expect(byId(page, "kernel-unreachable-band")).toHaveCount(0, { timeout: STATE_TIMEOUT_MS });
-  await expect(sidebar.getByRole("status", { name: "Kernel: idle" })).toBeVisible();
+  await expect(page.getByRole("status", { name: "Kernel: idle" })).toBeVisible();
 });
 
 test("AC3: the sidebar runs entries, then Chat's Crew group, then the status row", async () => {
@@ -348,7 +348,7 @@ test("AC3: the sidebar runs entries, then Chat's Crew group, then the status row
   const order = await byId(page, "sidebar").evaluate((el) => [...el.children].map((child) => child.className));
   expect(order.indexOf("nav")).toBeGreaterThan(-1);
   expect(order.indexOf("nav-group")).toBeGreaterThan(order.indexOf("nav"));
-  expect(order.indexOf("sidebar-foot")).toBeGreaterThan(order.indexOf("nav-group"));
+  expect(order.indexOf("nav-item sidebar-fold")).toBeGreaterThan(order.indexOf("nav-group"));
 });
 
 // ---- AC7: the evidence -------------------------------------------------------------------------------------------------------

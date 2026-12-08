@@ -35,7 +35,8 @@ describe("the shell", () => {
   it("shows the sidebar's twelve entries: twelve buttons in nav order, Loomwright and Budget & audit with no key, and the Crew group", async () => {
     await renderApp({ state: "connected", port: 1 });
     const sidebar = within(screen.getByTestId("sidebar"));
-    expect(sidebar.getAllByRole("button").map((b) => b.textContent)).toEqual([
+    const nav = within(sidebar.getByRole("navigation", { name: "Screens" }));
+    expect(nav.getAllByRole("button").map((b) => b.textContent)).toEqual([
       "Chat⌘1",
       "Team⌘2",
       "Approvals⌘3",
@@ -55,10 +56,11 @@ describe("the shell", () => {
   it("routes each entry to its screen, Chat first", async () => {
     await renderApp({ state: "connected", port: 1 });
     expect(screen.getByTestId("screen-chat")).toBeTruthy();
+    const nav = within(screen.getByRole("navigation", { name: "Screens" }));
     for (const id of ["team", "approvals", "sessions", "integrations", "tasks", "loomwright", "playbooks", "schedules", "memory", "budget", "settings", "chat"]) {
       const entry = SCREENS.find((s) => s.id === id);
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${entry?.nav?.label}`) }));
+        fireEvent.click(nav.getByRole("button", { name: new RegExp(`^${entry?.nav?.label}`) }));
         window.dispatchEvent(new HashChangeEvent("hashchange"));
       });
       expect(screen.getByTestId(`screen-${id}`)).toBeTruthy();

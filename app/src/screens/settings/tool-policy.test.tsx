@@ -3,7 +3,7 @@
 // on the real screen against a scripted bridge (each missing tool in plain words, the file named as plain text, no list
 // when nothing is missing or the field is absent or null, kernel text rendered literally), and the audit log's
 // sentences for the upgrade's two kinds. The kernel's route is covered by `kernel/test/gui-settings.test.ts`.
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { createCommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
@@ -90,6 +90,7 @@ async function mount(body: Record<string, unknown>): Promise<void> {
   fake.route("GET /settings", () => ok(body));
   render(<SettingsScreen api={fake.bridge} registry={createCommandRegistry()} />);
   await screen.findByTestId(IDS.kernel);
+  fireEvent.click(screen.getByRole("button", { name: "Kernel" }));
 }
 
 const withTools = (wrightTools: unknown): Record<string, unknown> => (wrightTools === undefined ? settingsBody() : { ...settingsBody(), wright_tools: wrightTools });
@@ -139,12 +140,15 @@ describe("the Wright's tools block", () => {
     expect(within(block).getByTestId(IDS.wrightToolsFile).textContent).toContain(WRIGHT_SETTINGS_FILE);
   });
 
-  it("sits between the Kernel section and This app", async () => {
+  it("follows the Kernel section in that pane", async () => {
     await mount(withTools({ status: "proposed", missing: [] }));
     const regions = screen.getAllByRole("region").map((r) => r.getAttribute("aria-labelledby"));
     const at = regions.indexOf("settings-h-wright-tools");
     expect(regions[at - 1]).toBe("settings-h-kern");
-    expect(regions[at + 1]).toBe("settings-h-app");
+    expect(regions).not.toContain("settings-h-app");
+    fireEvent.click(screen.getByRole("button", { name: "This Mac" }));
+    expect(screen.getByRole("region", { name: "This app" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Wright's tools" })).toBeNull();
   });
 
   it("with nothing missing: the summary says so and no list (or its heading) renders", async () => {
@@ -168,7 +172,8 @@ describe("the Wright's tools block", () => {
     expect(screen.queryByTestId(IDS.wrightToolsList)).toBeNull();
     expect(screen.queryByText(MISSING_TOOLS_HEADING)).toBeNull();
     expect(screen.getByTestId(IDS.dataDir).textContent).toContain("/Users/owner/.loomwright-studio");
-    await waitFor(() => expect(screen.getByRole("region", { name: "This app" })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "This Mac" }));
+    expect(screen.getByRole("region", { name: "This app" })).toBeTruthy();
   });
 
   it("kernel text renders literally: markup stays text, control characters are written out", async () => {

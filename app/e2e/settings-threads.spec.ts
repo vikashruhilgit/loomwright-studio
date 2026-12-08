@@ -96,6 +96,7 @@ async function open(agents: readonly ThreadsAgent[]): Promise<Page> {
   await page.evaluate(() => {
     window.location.hash = "#/settings";
   });
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Threads" }).click();
   await expect(byId(page, IDS.threads)).toBeVisible();
   await expect(byId(page, IDS.threadsRow)).toHaveCount(agents.length);
   await expect(byId(byId(page, IDS.threads), IDS.threadsHint).filter({ hasText: "Reading…" })).toHaveCount(0);

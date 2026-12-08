@@ -78,6 +78,10 @@ function emit(kernel: Kernel, kind: string, payload: unknown = {}): void {
 const reads = (kernel: Kernel): ApiRequest[] => kernel.fake.requestsTo("GET /settings").map((r) => r.req);
 const text = (testId: string): string => screen.getByTestId(testId).textContent ?? "";
 const button = (testId: string): HTMLButtonElement => screen.getByTestId(testId) as HTMLButtonElement;
+/** One settings pane is on screen. The others stay mounted, out of the accessibility tree. */
+function showPane(name: string): void {
+  fireEvent.click(screen.getByRole("button", { name }));
+}
 const subtitle = (): string => text("titlebar-subtitle");
 const SWITCHES = [IDS.login, IDS.notifications] as const;
 
@@ -118,19 +122,42 @@ describe("the states", () => {
     expect(text(IDS.notifier)).toBe("osascript" + "terminal-notifier if installed, else osascript, else none");
     expect(text(IDS.loomwright)).toBe("/Users/owner/.claude/plugins/loomwright");
     expect(screen.queryByTestId(IDS.band)).toBeNull();
-    for (const name of ["Auth provider", "Change it in your terminal", "Kernel", "This app"]) expect(screen.getByRole("region", { name }), name).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Account" }).getAttribute("aria-current")).toBe("page");
+    for (const name of ["Auth provider", "Change it in your terminal"]) expect(screen.getByRole("region", { name }), name).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Kernel" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "This app" })).toBeNull();
+    showPane("Kernel");
+    expect(screen.getByRole("region", { name: "Kernel" })).toBeTruthy();
+    showPane("This Mac");
+    expect(screen.getByRole("region", { name: "This app" })).toBeTruthy();
     // Only the Kernel section and the app section stay read-only; the Auth provider section holds the D42 choice.
     expect(screen.getAllByText("read-only")).toHaveLength(1);
     expect(screen.getByText("Kept in the app's own settings, not in the kernel")).toBeTruthy();
   });
 
-  it("Workspaces (phase 8 item 18c) renders below Threads, with only Away (D51) after it, and reads GET /workspaces", async () => {
+  it("a settings pane shows that section and hides the others", async () => {
+    await start();
+    fireEvent.click(screen.getByRole("button", { name: "Kernel" }));
+    expect(window.location.hash).toBe("#/settings/kernel");
+    expect(screen.getByRole("region", { name: "Kernel" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Auth provider" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "This app" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "This Mac" }));
+    expect(screen.getByRole("region", { name: "This app" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Kernel" })).toBeNull();
+  });
+
+  it("Workspaces (phase 8 item 18c) is its own pane, after Threads in the nav, and reads GET /workspaces", async () => {
     const kernel = createKernel();
     kernel.fake.route("GET /workspaces", () => ok({ workspaces: [] }));
     await mount(kernel);
+    expect(screen.queryByRole("region", { name: "Workspaces" })).toBeNull();
+    showPane("Workspaces");
     const region = await screen.findByRole("region", { name: "Workspaces" });
     expect(region.getAttribute("data-testid")).toBe(WORKSPACES_TEST_IDS.section);
-    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-labelledby")).slice(-3)).toEqual(["settings-h-threads", "settings-h-workspaces", "settings-h-away"]);
+    expect(within(screen.getByRole("navigation", { name: "Settings" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["Account", "This Mac", "Kernel", "Threads", "Workspaces", "Away"]);
+    expect(screen.queryByRole("region", { name: "Threads" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Away" })).toBeNull();
     await within(region).findByTestId(WORKSPACES_TEST_IDS.empty);
     expect(kernel.fake.requestsTo("GET /workspaces")).toHaveLength(1);
   });
@@ -388,6 +415,7 @@ describe("This app", () => {
     const kernel = createKernel();
     kernel.fake.prefsState = { launchAtLogin: { enabled: true, status: "enabled" }, notifications: true, theme: "system" };
     await mount(kernel);
+    showPane("This Mac");
     const login = screen.getByRole("switch", { name: "Launch at login is on" });
     expect(login.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(login);
@@ -402,6 +430,7 @@ describe("This app", () => {
     const kernel = createKernel();
     kernel.fake.prefsState = { launchAtLogin: { enabled: false, status: "requires-approval" }, notifications: true, theme: "system" };
     await mount(kernel);
+    showPane("This Mac");
     expect(text(IDS.loginNote)).toContain("Needs your approval");
     expect(screen.getByRole("switch", { name: "Launch at login is off" }).getAttribute("aria-checked")).toBe("false");
   });
@@ -412,6 +441,7 @@ describe("This app", () => {
     const refuse: AppPreferences = { launchAtLogin: { enabled: false, status: "not-registered" }, notifications: true, theme: "system" };
     kernel.fake.bridge.prefs = { get: async () => refuse, set: async () => refuse, revealDataDir: async () => true };
     await mount(kernel);
+    showPane("This Mac");
     expect(text(IDS.loginNote)).toBe("Open Studio when you log in to this Mac.");
     fireEvent.click(screen.getByRole("switch", { name: "Launch at login is off" }));
     await waitFor(() => expect(text(IDS.loginNote)).toContain("macOS did not change it"));
@@ -427,6 +457,7 @@ describe("This app", () => {
 
   it("notifications is a labelled switch that sends the new value, and its copy says only that it is the app's own preference", async () => {
     const kernel = await start();
+    showPane("This Mac");
     expect(screen.getByText("Kept as this app's own preference. The kernel's macOS notifications don't follow it yet.")).toBeTruthy();
     fireEvent.click(screen.getByRole("switch", { name: "Notifications is on" }));
     await waitFor(() => expect(screen.getByRole("switch", { name: "Notifications is off" })).toBeTruthy());
@@ -435,6 +466,7 @@ describe("This app", () => {
 
   it("theme is a labelled group of three buttons with aria-pressed; a click sends the theme and the pressed one follows the read-back", async () => {
     const kernel = await start();
+    showPane("This Mac");
     const group = screen.getByRole("group", { name: "Theme" });
     expect(within(group).getAllByRole("button").map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
       ["System", "true"],
@@ -454,6 +486,7 @@ describe("This app", () => {
     const kernel = createKernel();
     kernel.fake.bridge.prefs = { ...(kernel.fake.bridge.prefs as object), revealDataDir: reveal } as never;
     await mount(kernel);
+    showPane("Kernel");
     fireEvent.click(screen.getByRole("button", { name: "Reveal in Finder" }));
     await waitFor(() => expect(reveal).toHaveBeenCalledTimes(1));
     expect(reveal.mock.calls[0]).toEqual([]);
@@ -463,6 +496,7 @@ describe("This app", () => {
   it("a Reveal that could not open the folder says so", async () => {
     const kernel = await start();
     kernel.fake.revealAnswer = false;
+    showPane("Kernel");
     fireEvent.click(screen.getByRole("button", { name: "Reveal in Finder" }));
     expect((await screen.findByTestId(IDS.revealNote)).textContent).toBe("Couldn't open the folder");
     expect(kernel.fake.reveals).toBe(1);
@@ -486,6 +520,7 @@ describe("This app", () => {
     kernel.fake.bridge.prefs = { get: () => Promise.reject(new Error("ipc")), set: () => Promise.reject(new Error("ipc")), revealDataDir: () => Promise.reject(new Error("ipc")) };
     render(<SettingsScreen api={kernel.fake.bridge} registry={kernel.registry} />);
     expect((await screen.findByTestId(IDS.prefsError)).textContent).toBe("Couldn't read this app's settings.");
+    showPane("Kernel");
     fireEvent.click(screen.getByRole("button", { name: "Reveal in Finder" }));
     await waitFor(() => expect(screen.getByTestId(IDS.revealNote)).toBeTruthy());
   });
@@ -499,6 +534,7 @@ describe("This app", () => {
     const kernel = createKernel();
     kernel.fake.bridge.prefs = { ...(kernel.fake.bridge.prefs as object), set } as never;
     await mount(kernel);
+    showPane("This Mac");
     fireEvent.click(screen.getByRole("switch", { name: "Notifications is on" }));
     fireEvent.click(screen.getByRole("switch", { name: "Notifications is on" }));
     expect(set).toHaveBeenCalledTimes(1);
@@ -629,20 +665,29 @@ describe("live updates", () => {
 describe("the keyboard", () => {
   it("every action is a real, focusable button: each Copy, Reveal, both switches and the three theme buttons", async () => {
     await start();
-    const actions = [...(screen.getAllByTestId(IDS.copy) as HTMLButtonElement[]), button(IDS.reveal), ...SWITCHES.map(button), button(IDS.themeSystem), button(IDS.themeLight), button(IDS.themeDark)];
-    expect(actions).toHaveLength(3 + 1 + 2 + 3);
-    for (const el of actions) {
+    const focusable = (el: HTMLButtonElement): void => {
       expect(el.tagName).toBe("BUTTON");
       expect(el.getAttribute("tabindex")).not.toBe("-1");
       expect(el.disabled).toBe(false);
       el.focus();
       expect(document.activeElement).toBe(el);
-    }
+    };
+    const copies = screen.getAllByTestId(IDS.copy) as HTMLButtonElement[];
+    expect(copies).toHaveLength(3);
+    for (const el of copies) focusable(el);
+    showPane("Kernel");
+    focusable(button(IDS.reveal));
+    showPane("This Mac");
+    for (const id of [...SWITCHES, IDS.themeSystem, IDS.themeLight, IDS.themeDark]) focusable(button(id));
   });
 
   it("every switch, button and status has an accessible name", async () => {
     await start();
-    for (const el of screen.getAllByRole("button")) expect(el.getAttribute("aria-label") ?? el.textContent, el.outerHTML).toMatch(/\S/);
+    for (const pane of ["Account", "This Mac", "Kernel", "Threads", "Workspaces", "Away"]) {
+      showPane(pane);
+      for (const el of screen.getAllByRole("button")) expect(el.getAttribute("aria-label") ?? el.textContent, el.outerHTML).toMatch(/\S/);
+    }
+    showPane("This Mac");
     expect(screen.getAllByRole("switch").map((s) => s.getAttribute("aria-label"))).toEqual(["Launch at login is off", "Notifications is on"]);
     // A status dot always has its word beside it.
     expect(text(IDS.health)).toMatch(/\S/);
@@ -684,6 +729,7 @@ describe("the ⌘K commands", () => {
       await command(kernel, "settings.theme-dark").run();
     });
     await waitFor(() => expect(button(IDS.themeDark).getAttribute("aria-pressed")).toBe("true"));
+    showPane("This Mac");
     await act(async () => {
       await command(kernel, "settings.toggle-login").run();
     });
@@ -701,6 +747,7 @@ describe("the ⌘K commands", () => {
 
   it("the toggles' titles name the action they would take, after each change", async () => {
     const kernel = await start();
+    showPane("This Mac");
     fireEvent.click(screen.getByRole("switch", { name: "Launch at login is off" }));
     await waitFor(() => expect(command(kernel, "settings.toggle-login").title).toBe("Turn launch at login off"));
     fireEvent.click(screen.getByRole("switch", { name: "Notifications is on" }));

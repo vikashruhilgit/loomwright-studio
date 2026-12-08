@@ -7,7 +7,7 @@ import type { LoomwrightReportState, LoomwrightSignalHit } from "../../api/contr
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
-import { NoMatch, Note, SignalList } from "./parts";
+import { NoMatch, Note, ReportLine, SignalList } from "./parts";
 import {
   bodyText,
   caughtChart,
@@ -223,9 +223,14 @@ function InsightSection({ workspace, report, signals, body }: { readonly workspa
   const absence = reportAbsence(report, body, report.report);
   return (
     <section className="loomwright-insight" aria-labelledby={headingId} data-testid="loomwright-insight" data-report={report.report}>
-      <h3 id={headingId} className="loomwright-row-name">
-        {brief.title}
-      </h3>
+      <div className="loomwright-bar">
+        <h3 id={headingId} className="loomwright-row-name">
+          {brief.title}
+        </h3>
+        <ul className="loomwright-reports" aria-label={brief.title}>
+          <ReportLine report={report} signals={signals} />
+        </ul>
+      </div>
       <p className="loomwright-insight-about" data-testid="loomwright-insight-about">
         {brief.about}
       </p>

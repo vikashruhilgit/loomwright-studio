@@ -162,7 +162,7 @@ describe("AutomateRunsTab, lc-7", () => {
     mount(() => page([stale], { meta: { branch: "loomwright-meta", commit: "60ab8b4b1dae817f3e0970e4eb0f01ca039afffb" } }));
     expect((await screen.findByTestId("loomwright-automate-meta")).textContent).toBe("Includes runs read from loomwright-meta at 60ab8b4b (as last fetched).");
     const row = screen.getByTestId("loomwright-automate-run");
-    expect(within(row).getByRole("button").textContent).toContain("Running (not live here)");
+    expect(row.textContent).toContain("Running (not live here)");
     expect(within(row).getByTestId("loomwright-automate-facts").textContent).toMatch(/^Read from loomwright-meta · /);
   });
 
@@ -198,7 +198,7 @@ describe("AutomateRunsTab, lc-7", () => {
   it("opens a plan to its items with board states, and links each run that worked on it to that run", async () => {
     mount(() => page([DONE], { plans: [PAUTH] }), {}, withBoard([["auth-switch/a", "open"]]));
     const row = await screen.findByTestId("loomwright-plan");
-    fireEvent.click(within(row).getByRole("button", { expanded: false, name: /Switch auth/ }));
+    fireEvent.click(within(row).getByRole("button", { name: "Items" }));
     expect(within(row).getAllByTestId("loomwright-plan-item").map((i) => i.getAttribute("data-state"))).toEqual(["open", "none"]);
     expect(within(row).getAllByTestId("loomwright-plan-item")[1]?.textContent).toContain("Not on the board");
     expect(within(row).getByRole("link").getAttribute("href")).toBe("#/loomwright/5/automate-runs?run=automate-2026-11-28-074140");
@@ -278,7 +278,7 @@ describe("AutomateRunsTab, lc-9", () => {
     };
     mount(() => page([DONE], { plans: [folder] }), {}, withBoard([]));
     const row = await screen.findByTestId("loomwright-plan");
-    expect(within(row).getByRole("button", { expanded: false }).textContent).toContain("Folder: archive-approved");
+    expect(row.textContent).toContain("Folder: archive-approved");
     expect(row.getAttribute("data-never-run")).toBe("true");
     expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Never run · 2 still to do · 2 open · 1 done · read from the meta branch");
   });
@@ -327,7 +327,7 @@ describe("AutomateRunsTab, lc-9", () => {
     fireEvent.click(screen.getByTestId("loomwright-backlogs-all"));
     const row = screen.getByTestId("loomwright-plan");
     expect(row.getAttribute("data-pending")).toBe("0");
-    expect(within(row).getByRole("button", { expanded: false }).textContent).toContain("Waiting");
+    expect(row.textContent).toContain("Waiting");
     expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Nothing left to do · 1 parked · 1 done · 1 run · read from the meta branch");
   });
 
@@ -342,7 +342,7 @@ describe("AutomateRunsTab, lc-9", () => {
     };
     mount(() => page([DONE], { plans: [p] }), {}, withBoard([["auth-switch/c", "open"]]));
     const row = (await screen.findAllByTestId("loomwright-plan"))[0] as HTMLElement;
-    fireEvent.click(within(row).getByRole("button", { expanded: false, name: /Switch auth/ }));
+    fireEvent.click(within(row).getByRole("button", { name: "Items" }));
     expect(within(row).getAllByTestId("loomwright-plan-item").map((i) => i.getAttribute("data-state"))).toEqual(["done", "abandoned", "open"]);
     expect(row.getAttribute("data-pending")).toBe("1");
   });

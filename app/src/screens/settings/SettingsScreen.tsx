@@ -59,6 +59,38 @@ import { useSettingsRead, usePreferences } from "./useSettings";
 import { WorkspacesSection } from "./WorkspacesSection";
 import "./settings.css";
 
+const SETTINGS_PANES = [
+  ["account", "Account"],
+  ["mac", "This Mac"],
+  ["kernel", "Kernel"],
+  ["threads", "Threads"],
+  ["workspaces", "Workspaces"],
+  ["away", "Away"],
+] as const;
+
+type SettingsPane = (typeof SETTINGS_PANES)[number][0];
+
+/** `#/settings/account` selects that pane. A bare `#/settings` opens Account. */
+export function settingsPaneFromHash(hash: string): SettingsPane {
+  const id = /^#\/settings\/(account|mac|kernel|threads|workspaces|away)(?:$|[/?#])/.exec(hash)?.[1];
+  return SETTINGS_PANES.some((pane) => pane[0] === id) ? (id as SettingsPane) : "account";
+}
+
+function useSettingsPane(): { readonly pane: SettingsPane; readonly choose: (id: SettingsPane) => void } {
+  const [hash, setHash] = useState(() => window.location.hash);
+  useEffect(() => {
+    const onChange = (): void => setHash(window.location.hash);
+    window.addEventListener("hashchange", onChange);
+    return () => window.removeEventListener("hashchange", onChange);
+  }, []);
+  const choose = (id: SettingsPane): void => {
+    const next = `#/settings/${id}`;
+    if (window.location.hash !== next) window.location.hash = next;
+    setHash(next);
+  };
+  return { pane: settingsPaneFromHash(hash), choose };
+}
+
 const THEMES: readonly { readonly theme: ThemePreference; readonly label: string; readonly testId: string }[] = [
   { theme: "system", label: "System", testId: IDS.themeSystem },
   { theme: "light", label: "Light", testId: IDS.themeLight },
@@ -127,6 +159,8 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
 
   const now = new Date();
   const band = view === undefined ? undefined : bandOf(view, now);
+  const { pane, choose } = useSettingsPane();
+  const show = (id: SettingsPane): boolean => pane === id;
 
   // What the auth section draws while it holds no view.
   let placeholder: ReactNode;
@@ -178,14 +212,24 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
           {`Couldn't refresh the settings: ${failureDetail("GET /settings", failed)}. What is shown is the last read.`}
         </p>
       ) : null}
+      <nav className="settings-nav" aria-label="Settings">
+        {SETTINGS_PANES.map(([id, label]) => (
+          <button key={id} type="button" aria-current={pane === id ? "page" : undefined} onClick={() => choose(id)}>
+            {label}
+          </button>
+        ))}
+      </nav>
       <div className="settings-pad">
-        <AuthSection view={view} placeholder={placeholder} now={now} offline={offline} choice={view === undefined ? null : (
-            <>
-              <ProviderChoice api={api} view={view} offline={offline} onChanged={refetch} />
-              <RunsProviderChoice api={api} view={view} offline={offline} onChanged={refetch} />
-            </>
-          )} />
-        {failed !== undefined && view === undefined ? null : <CommandsSection view={view} />}
+        <div hidden={!show("account")}>
+            <AuthSection view={view} placeholder={placeholder} now={now} offline={offline} choice={view === undefined ? null : (
+                <>
+                  <ProviderChoice api={api} view={view} offline={offline} onChanged={refetch} />
+                  <RunsProviderChoice api={api} view={view} offline={offline} onChanged={refetch} />
+                </>
+              )} />
+            {failed !== undefined && view === undefined ? null : <CommandsSection view={view} />}
+        </div>
+        <div hidden={!show("kernel")}>
         {showKernelSection ? (
           <KernelSection view={view} home={home} offline={offline} canReveal={preferences.available} onReveal={() => void reveal()} revealFailed={revealFailed} />
         ) : showKernelSkeleton ? (
@@ -198,8 +242,10 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
             <Skeleton testId={`${IDS.loading}-kernel`} what="the kernel" rows={1} />
           </section>
         ) : null}
-        {view?.wrightTools === undefined || view.wrightTools === null ? null : <WrightToolsSection tools={view.wrightTools} />}
+        {view?.wrightTools !== undefined && view.wrightTools !== null ? <WrightToolsSection tools={view.wrightTools} /> : null}
+        </div>
 
+        <div hidden={!show("mac")}>
         <section className="settings-blk" aria-labelledby="settings-h-app" data-testid={IDS.app}>
           <div className="settings-sech">
             <h2 className="settings-label" id="settings-h-app">
@@ -267,10 +313,11 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
             </li>
           </ul>
         </section>
+        </div>
         {/* Last, so its rows landing after the reads above move nothing already shown. */}
-        <ThreadsSection api={api} offline={offline} />
-        <WorkspacesSection api={api} offline={offline} />
-        <AwaySection api={api} offline={offline} />
+        <div hidden={!show("threads")}><ThreadsSection api={api} offline={offline} /></div>
+        <div hidden={!show("workspaces")}><WorkspacesSection api={api} offline={offline} /></div>
+        <div hidden={!show("away")}><AwaySection api={api} offline={offline} /></div>
       </div>
     </div>
   );

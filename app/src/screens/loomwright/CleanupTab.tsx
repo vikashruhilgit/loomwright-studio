@@ -5,6 +5,7 @@
 // `force-unlock` row, which the kernel always refuses), shows its reason instead of Run.
 import { useState } from "react";
 import type { LoomwrightCatalogueEntry, StudioBridge } from "../../api/contract";
+import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
 import { RunOutcome, useActionStart } from "./ActionCard";
@@ -54,15 +55,19 @@ function RefreshCleanup({ api, workspace, running, reload }: Pick<TabProps, "api
 function RowRun({ api, workspace, entry, row, pollMs, onEnded }: RowRunProps) {
   const { outcome, busy, start } = useActionStart(api, workspace, entry.name, pollMs, onEnded);
   return (
-    <div className="loomwright-row-run">
-      <p className="loomwright-quiet" data-testid="loomwright-row-changes">
-        {changeText(entry, [], row)}
-      </p>
-      <Button size="row" variant="secondary" loading={busy} onClick={() => void start({ input: { ids: row.id } })} data-testid="loomwright-row-run" aria-label={`Run ${safe(entry.name)} on ${row.id}`}>
-        {`Run ${row.action}`}
-      </Button>
-      <RunOutcome outcome={outcome} />
-    </div>
+    <>
+      <span className="loomwright-item-side">
+        <Button size="row" variant="secondary" loading={busy} onClick={() => void start({ input: { ids: row.id } })} data-testid="loomwright-row-run" aria-label={`Run ${safe(entry.name)} on ${row.id}`}>
+          {`Run ${row.action}`}
+        </Button>
+      </span>
+      <div className="loomwright-row-run">
+        <p className="loomwright-quiet" data-testid="loomwright-row-changes">
+          {changeText(entry, [], row)}
+        </p>
+        <RunOutcome outcome={outcome} />
+      </div>
+    </>
   );
 }
 
@@ -117,8 +122,11 @@ export function CleanupTab({ api, workspace, data, pollMs, reload, query = "" }:
                 const run = janitorRowRun(row);
                 return (
                   <li key={row.id} className="loomwright-item" data-testid="loomwright-janitor-row" data-id={row.id} data-action={row.action}>
-                    <span className="loomwright-mono">{row.what === "" ? row.id : row.what}</span>
-                    <span className="loomwright-quiet">{` · ${row.action}${row.state === "" ? "" : ` · ${row.state}`}`}</span>
+                    <span className="loomwright-item-main">
+                      <span className="loomwright-mono">{row.what === "" ? row.id : row.what}</span>
+                      <Badge tone={row.action === "force-unlock" ? "danger" : row.action === "none" ? "neutral" : "attention"}>{row.action}</Badge>
+                      {row.state === "" ? null : <span className="loomwright-quiet">{row.state}</span>}
+                    </span>
                     {run.kind === "reason" || actor === undefined ? (
                       <span className="loomwright-item-evidence" data-testid="loomwright-row-reason">
                         {run.kind === "reason" ? run.text : row.reason}

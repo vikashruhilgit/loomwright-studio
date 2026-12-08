@@ -14,6 +14,7 @@ import { KernelBand, NotInstalledState } from "./shell/KernelStates";
 import { KeyboardHost } from "./shell/KeyboardHost";
 import { useKernelReach } from "./shell/last-known";
 import { ScreensContext } from "./shell/ScreensContext";
+import { Dock } from "./shell/Dock";
 import { Sidebar } from "./shell/Sidebar";
 import { Titlebar } from "./shell/Titlebar";
 import { useKernelConnection } from "./store/connection";
@@ -72,18 +73,26 @@ export interface AppProps {
   readonly registry?: CommandRegistry;
 }
 
+const SIDEBAR_FOLDED = "loomwright-studio.sidebar-folded";
+
 export function App({ api, registry = commandRegistry }: AppProps) {
   const bridge = useMemo(() => api ?? getBridge(), [api]);
   const connection = useKernelConnection(bridge);
   const reach = useKernelReach(bridge);
   const current = useHashScreen();
+  const [folded, setFolded] = useState(() => window.localStorage.getItem(SIDEBAR_FOLDED) === "1");
   useScreenCommands(registry);
   const Screen = current.Component;
+  const toggleFold = (): void => {
+    const next = !folded;
+    window.localStorage.setItem(SIDEBAR_FOLDED, next ? "1" : "0");
+    setFolded(next);
+  };
 
   return (
     <ScreensContext.Provider value={SCREENS}>
-      <div className="window">
-        <Sidebar api={bridge} screens={SCREENS} currentId={current.id} onGo={go} />
+      <div className={folded ? "window folded" : "window"}>
+        <Sidebar api={bridge} screens={SCREENS} currentId={current.id} onGo={go} folded={folded} onToggleFold={toggleFold} />
         <main className="main">
           <Titlebar screen={current} />
           <div className="content">
@@ -91,6 +100,7 @@ export function App({ api, registry = commandRegistry }: AppProps) {
             {connection.state === "not_installed" ? <NotInstalledState dataDir={connection.dataDir} /> : <Screen />}
           </div>
         </main>
+        <Dock api={bridge} onGo={go} />
       </div>
       <KeyboardHost registry={registry} onGo={go} />
     </ScreensContext.Provider>

@@ -9,14 +9,44 @@
   flex-direction: column;
   min-width: 0;
 }
+.settings-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface);
+}
+.settings-nav button {
+  height: 22px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-secondary);
+  font: inherit;
+}
+.settings-nav button:hover {
+  background: var(--surface-sunken);
+  color: var(--ink);
+}
+.settings-nav button[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 500;
+}
 .settings-pad {
   display: flex;
   flex-direction: column;
-  gap: var(--space-6);
+  gap: var(--space-3);
   box-sizing: border-box;
   width: 100%;
   max-width: 760px;
-  padding: var(--space-5);
+  padding: var(--space-3) var(--space-4);
+}
+.settings-pad > [hidden] {
+  display: none;
 }
 .settings-cap {
   color: var(--ink-tertiary);
