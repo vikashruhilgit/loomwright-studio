@@ -82,6 +82,11 @@ test.afterEach(async () => {
 const byId = (page: Page, id: string): Locator => page.getByTestId(id);
 const switchNamed = (page: Page, name: string): Locator => page.getByRole("switch", { name });
 
+/** One settings pane is on screen. A bare `#/settings` opens Account. */
+async function showPane(page: Page, name: "Account" | "This Mac" | "Kernel" | "Threads" | "Workspaces" | "Away"): Promise<void> {
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name }).click();
+}
+
 // ---- The fake OS and the preferences file, as the main process wrote them ----------------------------------------------
 
 interface OsCalls {
@@ -303,9 +308,12 @@ test("the loading state: skeleton rows for the auth provider and the kernel, the
   await expect(loading).toBeVisible();
   await expect(loading).toHaveAttribute("aria-busy", "true");
   await expect(loading.locator(".settings-skel")).toHaveCount(2);
+  await showPane(page, "Kernel");
   await expect(byId(page, `${IDS.loading}-kernel`)).toBeVisible();
   // The app's own settings do not wait for the kernel.
+  await showPane(page, "This Mac");
   await expect(byId(page, IDS.login)).toBeEnabled();
+  await showPane(page, "Account");
   await screenshots(page, "loading", testInfo);
   fx.releaseSettings();
   await expect(byId(page, IDS.auth)).toBeVisible();
@@ -338,6 +346,7 @@ test("the error state: a route-failure card that names the settings request and 
 
 test("AC4: launch at login calls the OS with the new value, and after a relaunch the switch reads the OS's state, not a stored one", async () => {
   const { page } = await openPopulated();
+  await showPane(page, "This Mac");
   await expect(switchNamed(page, "Launch at login is off")).toHaveAttribute("aria-checked", "false");
   await switchNamed(page, "Launch at login is off").click();
   await expect(switchNamed(page, "Launch at login is on")).toHaveAttribute("aria-checked", "true");
@@ -346,6 +355,7 @@ test("AC4: launch at login calls the OS with the new value, and after a relaunch
 
   // A relaunch over the same OS state: still on.
   let again = await relaunch();
+  await showPane(again, "This Mac");
   await expect(byId(again, IDS.login)).toBeEnabled();
   await expect(switchNamed(again, "Launch at login is on")).toHaveAttribute("aria-checked", "true");
 
@@ -355,12 +365,14 @@ test("AC4: launch at login calls the OS with the new value, and after a relaunch
   const state = osCalls() as OsCalls;
   writeFileSync(join(prefsDir as string, "os-calls.json"), `${JSON.stringify({ ...state, loginItem: { openAtLogin: false, status: "not-registered" } })}\n`);
   again = await launch();
+  await showPane(again, "This Mac");
   await expect(byId(again, IDS.login)).toBeEnabled();
   await expect(switchNamed(again, "Launch at login is off")).toHaveAttribute("aria-checked", "false");
 });
 
 test("AC4: a login item that needs approval is said as such, and the switch stays off when asked", async () => {
   const page = await open(settingsFixture(), { seedOs: { openAtLogin: false, status: "requires-approval" } });
+  await showPane(page, "This Mac");
   await expect(byId(page, IDS.login)).toBeEnabled();
   await expect(byId(page, IDS.loginNote)).toContainText("Needs your approval");
   await expect(switchNamed(page, "Launch at login is off")).toHaveAttribute("aria-checked", "false");
@@ -380,6 +392,7 @@ test("AC5: the theme re-themes at once through the main process with no reload, 
     (window as unknown as { __marker?: string }).__marker = "same-window";
   });
 
+  await showPane(page, "This Mac");
   await byId(page, IDS.themeLight).click();
   await expect(byId(page, IDS.themeLight)).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => prefersDark(page)).toBe(false);
@@ -401,6 +414,7 @@ test("AC5: the theme re-themes at once through the main process with no reload, 
   // Relaunch over the same prefs dir: the first read of the media query, before any click, is dark.
   const again = await relaunch();
   await again.emulateMedia({ colorScheme: null });
+  await showPane(again, "This Mac");
   expect(await prefersDark(again), "the stored theme was applied before the window showed").toBe(true);
   await expect(byId(again, IDS.themeDark)).toHaveAttribute("aria-pressed", "true");
   await byId(again, IDS.themeLight).click();
@@ -408,6 +422,7 @@ test("AC5: the theme re-themes at once through the main process with no reload, 
   expect(storedPrefs()?.theme).toBe("light");
   const third = await relaunch();
   await third.emulateMedia({ colorScheme: null });
+  await showPane(third, "This Mac");
   expect(await prefersDark(third)).toBe(false);
   await expect(byId(third, IDS.themeLight)).toHaveAttribute("aria-pressed", "true");
 });
@@ -419,14 +434,17 @@ test("AC6: Reveal in Finder opens the main process's own data dir (never one the
   // The view shows the kernel's own account of its data dir; the main process opens the one it resolved, the fixture kernel's.
   expect(await textOf(page, IDS.dataDir)).toContain(fx.dataDir);
   expect((fixture as FixtureKernel).dataDir).not.toBe(fx.dataDir);
+  await showPane(page, "Kernel");
   await page.getByRole("button", { name: "Reveal in Finder" }).click();
   await expect.poll(() => osCalls()?.calls).toEqual([{ op: "reveal", path: (fixture as FixtureKernel).dataDir }]);
   await expect(byId(page, IDS.revealNote)).toHaveCount(0);
 
+  await showPane(page, "This Mac");
   await switchNamed(page, "Notifications is on").click();
   await expect(switchNamed(page, "Notifications is off")).toHaveAttribute("aria-checked", "false");
   await expect.poll(() => storedPrefs()).toEqual({ notifications: false, theme: "system" });
   const again = await relaunch();
+  await showPane(again, "This Mac");
   await expect(byId(again, IDS.notifications)).toBeEnabled();
   await expect(switchNamed(again, "Notifications is off")).toHaveAttribute("aria-checked", "false");
   expect(osCalls()?.calls.filter((c) => c.op === "reveal"), "the relaunch revealed nothing").toHaveLength(1);
@@ -470,18 +488,21 @@ test("AC7: when the kernel stops the shared band shows over the last data, 'last
   await expect(byId(page, IDS.error)).toHaveCount(0);
   await expect(byId(page, IDS.notice)).toHaveCount(0);
   await expect(page.getByText("GET /settings")).toHaveCount(0);
+  await showPane(page, "Kernel");
   const reveal = page.getByRole("button", { name: "Reveal in Finder" });
   await expect(reveal).toBeDisabled();
   await expect(reveal).toHaveAttribute("title", "Needs the kernel");
   // Reveal follows the same `offline` as the Health mark, so the mark is checked after it (the subtitle can lead the screen's own flag).
   await expectHealthMarked();
   // What needs only the app stays usable: the preferences are the main process's.
+  await showPane(page, "This Mac");
   for (const id of [IDS.login, IDS.notifications, IDS.themeSystem, IDS.themeLight, IDS.themeDark]) await expect(byId(page, id)).toBeEnabled();
   await switchNamed(page, "Launch at login is off").click();
   await expect(switchNamed(page, "Launch at login is on")).toHaveAttribute("aria-checked", "true");
   await byId(page, IDS.themeDark).click();
   await expect(byId(page, IDS.themeDark)).toHaveAttribute("aria-pressed", "true");
   expect(osCalls()?.calls.filter((c) => c.op === "reveal"), "a disabled Reveal opened nothing").toEqual([]);
+  await showPane(page, "Account");
   await screenshots(page, "unreachable", testInfo);
 
   // Leave Settings and come back while the kernel is still down: a new mount that starts from the last data, never 'Status unknown'.
@@ -561,6 +582,7 @@ test("item 18 AC3: a data location and a Loomwright install under the app's home
   expect(await page.evaluate(() => document.body.innerText), "the home folder is never printed in full").not.toContain(home);
   // The commands are not paths: untouched.
   expect(await byId(page, IDS.command).allTextContents()).toEqual([...COMMANDS]);
+  await showPane(page, "Kernel");
   await page.getByRole("button", { name: "Reveal in Finder" }).click();
   await expect.poll(() => osCalls()?.calls).toEqual([{ op: "reveal", path: (fixture as FixtureKernel).dataDir }]);
 });
@@ -681,6 +703,7 @@ test("item 18 AC5: each command block is one line at the default window size and
 
 test("item 18 AC6: the theme row's help text describes the pressed theme and changes when another is pressed", async () => {
   const { page } = await openPopulated();
+  await showPane(page, "This Mac");
   const help = async (): Promise<string> => ((await page.locator("#settings-theme-label + span").textContent()) ?? "").trim();
   expect(await help()).toBe("System follows your Mac.");
   await byId(page, IDS.themeDark).click();
@@ -694,20 +717,30 @@ test("item 18 AC6: the theme row's help text describes the pressed theme and cha
 
 // ---- AC8: the keyboard -----------------------------------------------------------------------------------------------------------
 
-test("AC8: every action is reached by Tab in order and done with Enter or Space: each Copy, Reveal, both switches and the three theme buttons", async () => {
+test("AC8: every action is reached by Tab in its pane and done with Enter or Space: each Copy, Reveal, both switches and the three theme buttons", async () => {
   const { page } = await openPopulated();
   const focused = (): Promise<string | null> => page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? null);
+  const tab = async (times: number): Promise<(string | null)[]> => {
+    const seen: (string | null)[] = [];
+    for (let i = 0; i < times; i += 1) {
+      await page.keyboard.press("Tab");
+      seen.push(await focused());
+    }
+    return seen;
+  };
+
   await byId(page, IDS.copy).first().focus();
   expect(await focused()).toBe(IDS.copy);
-  const seen: (string | null)[] = [];
-  for (let i = 0; i < 8; i += 1) {
-    await page.keyboard.press("Tab");
-    seen.push(await focused());
-  }
-  // Two more Copy buttons, Reveal, both switches, then the three theme buttons: a command that scrolls is not a tab stop.
-  expect(seen).toEqual([IDS.copy, IDS.copy, IDS.reveal, IDS.login, IDS.notifications, IDS.themeSystem, IDS.themeLight, IDS.themeDark]);
+  // The other two Copy buttons. A command that scrolls is not a tab stop, and the other panes are not in this order.
+  expect(await tab(2)).toEqual([IDS.copy, IDS.copy]);
+  await byId(page, IDS.copy).first().focus();
+  await page.keyboard.press("Enter");
+  await expect(byId(page, IDS.copied).first()).toHaveText("Copied");
 
-  // Enter on a theme button, Space on a switch.
+  await showPane(page, "This Mac");
+  await byId(page, IDS.login).focus();
+  expect(await focused()).toBe(IDS.login);
+  expect(await tab(4)).toEqual([IDS.notifications, IDS.themeSystem, IDS.themeLight, IDS.themeDark]);
   await byId(page, IDS.themeLight).focus();
   await page.keyboard.press("Enter");
   await expect(byId(page, IDS.themeLight)).toHaveAttribute("aria-pressed", "true");
@@ -717,13 +750,11 @@ test("AC8: every action is reached by Tab in order and done with Enter or Space:
   await byId(page, IDS.login).focus();
   await page.keyboard.press("Space");
   await expect(switchNamed(page, "Launch at login is on")).toHaveAttribute("aria-checked", "true");
-  // Enter on Reveal, and on a Copy.
+
+  await showPane(page, "Kernel");
   await byId(page, IDS.reveal).focus();
   await page.keyboard.press("Enter");
   await expect.poll(() => osCalls()?.calls.filter((c) => c.op === "reveal").length).toBe(1);
-  await byId(page, IDS.copy).first().focus();
-  await page.keyboard.press("Enter");
-  await expect(byId(page, IDS.copied).first()).toHaveText("Copied");
 });
 
 // ---- AC9: live updates ------------------------------------------------------------------------------------------------------------
@@ -744,8 +775,8 @@ test("AC9: an auth_ event with a changed view updates the screen with no reload,
     { loading: IDS.loading },
   );
   const before = await boxes(page, IDS.row);
-  expect(before.length, "the provider's six rows and the kernel's three have boxes").toBe(9);
-  expect(before.every((b) => b !== null)).toBe(true);
+  expect(before, "the provider's six rows and the kernel's three are in the document").toHaveLength(9);
+  expect(before.filter((b) => b !== null), "the account pane's six rows are the ones on screen").toHaveLength(6);
   const readsBefore = fx.reads();
 
   fx.update({ data_dir: "/Users/owner/.loomwright-studio-new", notifier: "terminal-notifier", loomwright: { status: "ok", install_path: "/Users/owner/.claude/plugins/loomwright-next", plugin_version: "17.23.0", contract_schema_version: 1, host_switch: true } });
@@ -776,18 +807,35 @@ test("AC9: an auth_ event with a changed view updates the screen with no reload,
 test("AC10: every switch, button, group and status has an accessible name, the sections are labelled, and there is no input or sign-in control", async () => {
   const { page } = await openPopulated();
   const root = byId(page, IDS.screen);
-  // Launch at login, Notifications, and Away (D51, off: no field until the owner turns it on).
-  await expect(root.getByRole("switch")).toHaveCount(3);
+  // Launch at login and Notifications live on This Mac. Away (D51) is its own pane, off: no field until the owner turns it on.
+  await showPane(page, "This Mac");
+  await expect(root.getByRole("switch")).toHaveCount(2);
   for (const name of ["Launch at login is off", "Notifications is on"]) await expect(root.getByRole("switch", { name }), name).toHaveCount(1);
   const group = root.getByRole("group", { name: "Theme" });
   await expect(group).toBeVisible();
   await expect(group.getByRole("button")).toHaveText(["System", "Light", "Dark"]);
   await expect(group.getByRole("button", { name: "System" })).toHaveAttribute("aria-pressed", "true");
   await expect(group.getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "false");
-  // Phase 8 item 17c adds Threads (`e2e/settings-threads.spec.ts` covers it) and item 18c Workspaces (`e2e/settings-workspaces.spec.ts`); D51 adds Away last (off here; `AwaySection.test.tsx` covers its states).
-  for (const name of ["Auth provider", "Change it in your terminal", "Kernel", "This app", "Threads", "Workspaces", "Away"]) await expect(root.getByRole("region", { name }), name).toBeVisible();
-  await expect(root.getByRole("heading", { level: 2 })).toHaveText(["Auth provider", "Change it in your terminal", "Kernel", "This app", "Threads", "Workspaces", "Away"]);
+  await showPane(page, "Away");
+  await expect(root.getByRole("switch", { name: "Away pause is off" })).toHaveCount(1);
+  // Each pane shows its own section. Threads and Workspaces have their own specs.
+  for (const [pane, region] of [
+    ["Account", "Auth provider"],
+    ["Kernel", "Kernel"],
+    ["This Mac", "This app"],
+    ["Threads", "Threads"],
+    ["Workspaces", "Workspaces"],
+    ["Away", "Away"],
+  ] as const) {
+    await showPane(page, pane);
+    await expect(root.getByRole("region", { name: region }), region).toBeVisible();
+  }
+  await showPane(page, "Account");
+  await expect(root.getByRole("region", { name: "Change it in your terminal" })).toBeVisible();
+  await expect(root.getByRole("heading", { level: 2 })).toHaveText(["Auth provider", "Change it in your terminal"]);
+  await showPane(page, "Kernel");
   await expect(root.getByRole("button", { name: "Reveal in Finder" })).toBeVisible();
+  await showPane(page, "Account");
   for (const command of COMMANDS) await expect(root.getByRole("button", { name: `Copy command: ${command}` })).toHaveCount(1);
   for (const button of await root.getByRole("button").all()) await expect(button).toHaveAccessibleName(/\S/);
   // Every status dot has its word beside it: the dot is hidden from assistive tech, the word is the signal.

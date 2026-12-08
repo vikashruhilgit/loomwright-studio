@@ -5,7 +5,7 @@
 // a file the kernel refuses, a failed or unreachable read, the roster's own states, no Save / field / proposal /
 // reference limit / dollar sign anywhere, kernel text shown literally, and no read while offline. The built app is
 // covered by `e2e/settings-threads.spec.ts`.
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ApiRequest, ApiResult, RosterEntry } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
@@ -285,14 +285,15 @@ describe("offline", () => {
 });
 
 describe("on the Settings screen", () => {
-  it("is mounted as the Threads region after This app", async () => {
+  it("is the Threads pane, after Kernel in the nav", async () => {
     const kernel = createKernel();
     kernel.fake.route("GET /settings", () => ok(settingsBody()));
     render(<SettingsScreen api={kernel.fake.bridge} registry={createCommandRegistry()} />);
+    await screen.findByTestId("settings-auth");
+    fireEvent.click(screen.getByRole("button", { name: "Threads" }));
     const region = await screen.findByRole("region", { name: "Threads" });
-    const regions = screen.getAllByRole("region").map((r) => r.getAttribute("aria-labelledby"));
-    // Directly after This app (phase 8 item 18c's Workspaces follows it).
-    expect(regions[regions.indexOf("settings-h-app") + 1]).toBe("settings-h-threads");
+    const nav = within(screen.getByRole("navigation", { name: "Settings" })).getAllByRole("button").map((b) => b.textContent);
+    expect(nav.indexOf("Threads")).toBe(nav.indexOf("Kernel") + 1);
     expect(region.getAttribute("data-testid")).toBe(IDS.threads);
     await settled();
     expect(hintText("wright")).toBe("40,000 tokens · set by you");

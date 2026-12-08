@@ -3,8 +3,9 @@
 // collapsed, and a collapsed group renders its count only (a board can hold hundreds of items). A report the install
 // does not declare, or with no result, says so in one line; a body this build can't read says so too.
 import { useState } from "react";
-import { NoMatch, Note } from "./parts";
-import { BACKLOG_COLLAPSED, matchesSearch, readBacklog, reportAbsence, reportNamed, searchTerms, staleWords, stateWords } from "./model";
+import { Badge } from "../../components/Badge/Badge";
+import { Chevron, NoMatch, Note } from "./parts";
+import { BACKLOG_COLLAPSED, matchesSearch, readBacklog, reportAbsence, reportNamed, searchTerms, staleWords, stateWords, timeText } from "./model";
 import type { TabProps } from "./ProjectTabs";
 
 export function BacklogTab({ data, query = "" }: TabProps) {
@@ -31,19 +32,22 @@ export function BacklogTab({ data, query = "" }: TabProps) {
   const stale = data.stale_bodies.backlog === true || report?.stale === true;
   return (
     <div className="loomwright-area" data-testid="loomwright-backlog">
-      <p className="loomwright-label" data-testid="loomwright-backlog-totals">
-        {[
-          `${view.itemCount} items`,
-          `${view.followUp ?? "?"} follow up`,
-          `${view.unknown ?? "?"} unknown`,
-          `${view.staleRuns.length} stale ${view.staleRuns.length === 1 ? "run" : "runs"}`,
-        ].join(" · ")}
-      </p>
+      <div className="loomwright-bar">
+        <p className="loomwright-label" data-testid="loomwright-backlog-totals">
+          {[
+            `${view.itemCount} items`,
+            `${view.followUp ?? "?"} follow up`,
+            `${view.unknown ?? "?"} unknown`,
+            `${view.staleRuns.length} stale ${view.staleRuns.length === 1 ? "run" : "runs"}`,
+          ].join(" · ")}
+        </p>
+        {report?.finished_at === null || report?.finished_at === undefined ? null : <span className="loomwright-quiet">{`From backlog, ${timeText(report.finished_at)}`}</span>}
+      </div>
       {stale ? <Note testId="loomwright-backlog-stale">{`Stale: ${staleWords(report)}; this is an earlier good result.`}</Note> : null}
       <ul className="loomwright-totals" aria-label="Totals by state">
         {view.totals.map(([state, n]) => (
           <li key={state} data-testid="loomwright-backlog-total" data-state={state}>
-            {`${stateWords(state)} ${n}`}
+            <Badge tone="neutral">{`${stateWords(state)} ${n}`}</Badge>
           </li>
         ))}
       </ul>
@@ -54,14 +58,18 @@ export function BacklogTab({ data, query = "" }: TabProps) {
         return (
           <section key={group.state} className="loomwright-group" data-testid="loomwright-backlog-group" data-state={group.state}>
             <button type="button" className="loomwright-group-toggle" aria-expanded={isOpen} aria-controls={listId} onClick={() => toggle(group.state)}>
-              {searching ? `${stateWords(group.state)} (${group.matched.length} of ${group.total})` : `${stateWords(group.state)} (${group.total})`}
+              <Chevron />
+              {searching ? `${stateWords(group.state)} (${group.matched.length} of ${group.total})` : stateWords(group.state)}
+              {searching ? null : <Badge tone="neutral">{String(group.total)}</Badge>}
             </button>
             {isOpen ? (
               <ul className="loomwright-items" id={listId}>
                 {group.matched.map((item, index) => (
                   <li key={`${item.item}-${index}`} className="loomwright-item" data-testid="loomwright-backlog-item">
-                    <span className="loomwright-mono">{item.item}</span>
-                    {item.pr === null ? null : <span className="loomwright-quiet">{` · PR ${item.pr}`}</span>}
+                    <span className="loomwright-item-main">
+                      <span className="loomwright-mono">{item.item}</span>
+                      {item.pr === null ? null : <Badge tone="neutral">{`PR ${item.pr}`}</Badge>}
+                    </span>
                     {item.evidence === "" ? null : <span className="loomwright-quiet loomwright-item-evidence">{item.evidence}</span>}
                   </li>
                 ))}
@@ -78,7 +86,9 @@ export function BacklogTab({ data, query = "" }: TabProps) {
           <ul className="loomwright-items">
             {view.staleRuns.map((run, index) => (
               <li key={`${run.runFile}-${index}`} className="loomwright-item" data-testid="loomwright-stale-run">
-                <span className="loomwright-mono">{run.runFile}</span>
+                <span className="loomwright-item-main">
+                  <span className="loomwright-mono">{run.runFile}</span>
+                </span>
                 <span className="loomwright-quiet loomwright-item-evidence">{run.reason}</span>
               </li>
             ))}

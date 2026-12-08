@@ -1,15 +1,12 @@
 // The window's sidebar, from the approved mockup (docs/design/mockups/gui-v2.html): one glyph beside each
 // entry, a divider after Integrations (`NAV_ORDER`'s `'|'`), a screen-owned group after the entries (Chat's Crew),
-// and the bottom row: the kernel's state word with its dot, and the ⌘K hint. The shell owns the sidebar, so the
-// glyph per screen is a map here, keyed by screen id; no screen folder changes for glyphs.
+// and a control that folds the rail to icons. The kernel word and ⌘K live on the bottom bar (`Dock.tsx`).
+// The shell owns the sidebar, so the glyph per screen is a map here, keyed by screen id; no screen folder changes for glyphs.
 import type { ReactNode } from "react";
 import type { StatusBody, StudioBridge } from "../api/contract";
 import { Glyph } from "../components/Glyph";
-import { StatusDot } from "../components/StatusDot/StatusDot";
-import type { StatusState } from "../components/StatusDot/StatusDot";
 import { openerScreen } from "../screens/keymap/opener";
 import type { ScreenDefinition } from "../screens/types";
-import { useLiveStore } from "../store/react";
 import type { LiveConnection } from "../store/store";
 import { KEYMAP_SCREEN } from "./KeyboardHost";
 
@@ -64,8 +61,8 @@ export const NAV_GLYPHS: Readonly<Record<string, ReactNode>> = {
   ),
   settings: (
     <>
-      <circle cx="12" cy="12" r="3" />
-      <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" />
+      <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3" />
+      <path d="M1 14h6M9 8h6M17 16h6" />
     </>
   ),
 };
@@ -94,15 +91,6 @@ export function kernelWord(connection: LiveConnection, status: StatusBody | unde
   }
 }
 
-/** The shared StatusDot's state for each word: the danger dot is its `failed`, and a connecting kernel shows the idle ring. */
-const DOT_STATE: Readonly<Record<KernelWord, StatusState>> = {
-  idle: "idle",
-  working: "working",
-  paused: "paused",
-  connecting: "idle",
-  "kernel unreachable": "failed",
-};
-
 export interface SidebarProps {
   readonly api: StudioBridge;
   /** Every screen, in sidebar order. */
@@ -110,11 +98,12 @@ export interface SidebarProps {
   /** The screen on show. */
   readonly currentId: string;
   readonly onGo: (id: string) => void;
+  /** Icon rail. Labels stay in the accessible name; hover shows them. */
+  readonly folded?: boolean;
+  readonly onToggleFold?: () => void;
 }
 
-export function Sidebar({ api, screens, currentId, onGo }: SidebarProps) {
-  const { connection, status } = useLiveStore(api);
-  const word = kernelWord(connection, status);
+export function Sidebar({ screens, currentId, onGo, folded = false, onToggleFold }: SidebarProps) {
   const entries = screens.filter((s) => s.nav !== undefined);
   const dividerAfter = entries.findIndex((s) => s.id === NAV_GROUP_END);
   // The Keyboard map has no entry of its own: while it is open the entry of the screen it was opened from is marked,
@@ -129,14 +118,12 @@ export function Sidebar({ api, screens, currentId, onGo }: SidebarProps) {
         ))}
       </nav>
       {screens.map((s) => (s.SidebarSection === undefined ? null : <s.SidebarSection key={s.id} />))}
-      <div className="sidebar-foot">
-        <div className="sidebar-status" role="status" aria-label={`Kernel: ${word}`}>
-          <StatusDot state={DOT_STATE[word]} label={word} />
-        </div>
-        <kbd className="sidebar-kbd" role="img" aria-label="Command palette">
-          ⌘K
-        </kbd>
-      </div>
+      <button type="button" className="nav-item sidebar-fold" aria-expanded={folded ? "false" : "true"} aria-label={folded ? "Expand sidebar" : "Collapse sidebar"} data-tip={folded ? "Expand sidebar" : "Collapse sidebar"} onClick={onToggleFold}>
+        <Glyph className="nav-glyph">
+          <rect x="3" y="3" width="18" height="18" rx="2" />
+          <path d="M9 3v18M15 9l-3 3 3 3" />
+        </Glyph>
+      </button>
     </aside>
   );
 }
@@ -150,6 +137,7 @@ function NavEntry({ screen, selected, divider, onGo }: { readonly screen: Screen
         type="button"
         className={selected ? "nav-item selected" : "nav-item"}
         aria-current={selected ? "page" : undefined}
+        data-tip={nav.label}
         onClick={() => onGo(screen.id)}
       >
         {glyph === undefined ? null : <Glyph className="nav-glyph">{glyph}</Glyph>}

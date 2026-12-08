@@ -71,6 +71,17 @@ describe("ProjectTabs", () => {
     ]);
   });
 
+  it("marks Runs with the live count and Setup with the checks still not ready", () => {
+    const data = workspace(5, { running: { loomwright: { state: "live", run_ids: ["automate-1", "automate-1-L2"] }, sessions: [{ id: 3, agent: "wright", status: "running" }] } });
+    render(<ProjectTabs api={fakeBridge().bridge} workspace={5} tab="runs" data={data} state="" reload={() => undefined} action={null} args={{}} pollMs={10} />);
+    const strip = screen.getByRole("navigation", { name: "Project" });
+    const runs = within(strip).getByRole("link", { name: "Runs 3 live" });
+    const setup = within(strip).getByRole("link", { name: "Setup 3 not ready" });
+    expect(runs.querySelector(".badge")?.getAttribute("data-tone")).toBe("accent");
+    expect(setup.querySelector(".badge")?.getAttribute("data-tone")).toBe("attention");
+    expect(within(strip).getByRole("link", { name: "Backlog" }).querySelector(".badge")).toBeNull();
+  });
+
   it("each entry, on show, marks its link and shows its own component in the panel", () => {
     const expected: Record<string, string> = {
       backlog: "loomwright-backlog",
@@ -87,7 +98,7 @@ describe("ProjectTabs", () => {
       const { unmount } = render(<ProjectTabs api={fakeBridge().bridge} workspace={5} tab={tab.id} data={workspace(5)} state="" reload={() => undefined} action={null} args={{}} pollMs={10} />);
       const panel = screen.getByTestId(`loomwright-panel-${tab.id}`);
       expect(within(panel).getByTestId(expected[tab.id] as string), tab.id).toBeTruthy();
-      expect(screen.getByRole("link", { current: "page" }).textContent, tab.id).toBe(tab.label);
+      expect(screen.getByRole("link", { current: "page" }).childNodes[0]?.textContent, tab.id).toBe(tab.label);
       unmount();
     }
   });

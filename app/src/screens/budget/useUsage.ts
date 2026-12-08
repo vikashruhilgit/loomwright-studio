@@ -28,18 +28,18 @@ export function readUsage(api: StudioBridge, days: number = USAGE_DAYS): Promise
   return send<BudgetUsageResponse>(api, { method: "GET", path: "/budget/usage", query: { days: String(days) } });
 }
 
-/** `GET /budget/usage`: on mount and on demand. The last `ok` answer is kept until a newer one lands; an answer older than the latest request is dropped. */
-export function useUsageRead(api: StudioBridge): { readonly read: Read<BudgetUsageResponse>; readonly refetch: () => void } {
+/** `GET /budget/usage`: on mount and on demand. The last `ok` answer is kept until a newer one lands; an answer older than the latest request is dropped. `days` is the window (the budget screen's 7, or a shorter calendar month on the dock). */
+export function useUsageRead(api: StudioBridge, days: number = USAGE_DAYS): { readonly read: Read<BudgetUsageResponse>; readonly refetch: () => void } {
   const [read, setRead] = useState<Read<BudgetUsageResponse>>(NOT_READ);
   const generation = useRef(0);
 
   const refetch = useCallback(() => {
     generation.current += 1;
     const mine = generation.current;
-    void readUsage(api).then((reply) => {
+    void readUsage(api, days).then((reply) => {
       if (generation.current === mine) setRead((prev) => nextRead(prev, reply));
     });
-  }, [api]);
+  }, [api, days]);
 
   useEffect(() => {
     refetch();

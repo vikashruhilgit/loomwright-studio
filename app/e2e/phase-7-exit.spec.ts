@@ -819,6 +819,7 @@ const CASES = {
       check: async (page) => {
         await expect(byId(page, BAND)).toContainText("Couldn't reach the kernel");
         await expect(page.getByTestId("titlebar-subtitle")).toHaveText("last known");
+        await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Kernel" }).click();
         await expect(page.getByRole("button", { name: "Reveal in Finder" })).toBeDisabled();
       },
     },

@@ -119,6 +119,7 @@ async function open(workspaces: readonly SavedWorkspace[], notCheckout: readonly
   await page.evaluate(() => {
     window.location.hash = "#/settings";
   });
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Workspaces" }).click();
   const section = byId(page, IDS.section);
   await expect(section).toBeVisible();
   await expect(section.getByRole("heading", { level: 2 })).toHaveText("Workspaces");

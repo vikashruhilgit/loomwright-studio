@@ -29,15 +29,17 @@ describe("Backlog", () => {
     const groups = panel.getAllByTestId("loomwright-backlog-group");
     expect(groups.map((g) => g.getAttribute("data-state"))).toEqual(["open", "follow_up", "done", "abandoned"]);
     const toggles = groups.map((g) => within(g).getByRole("button"));
-    expect(toggles.map((b) => [b.textContent, b.getAttribute("aria-expanded")])).toEqual([
-      ["open (2)", "true"],
-      ["follow up (1)", "true"],
-      ["done (2)", "false"],
-      ["abandoned (1)", "false"],
+    expect(toggles.map((b) => [b.textContent?.replace(/\d+$/, "").trim(), b.querySelector(".badge")?.textContent, b.getAttribute("aria-expanded")])).toEqual([
+      ["open", "2", "true"],
+      ["follow up", "1", "true"],
+      ["done", "2", "false"],
+      ["abandoned", "1", "false"],
     ]);
     expect(within(groups[2] as HTMLElement).queryAllByTestId("loomwright-backlog-item")).toHaveLength(0);
     fireEvent.click(toggles[2] as HTMLElement);
-    expect(within(groups[2] as HTMLElement).getAllByTestId("loomwright-backlog-item").map((i) => i.textContent)).toEqual(["a/three · PR #12merged", "a/four · PR #13merged"]);
+    const doneItems = within(groups[2] as HTMLElement).getAllByTestId("loomwright-backlog-item");
+    expect(doneItems.map((i) => i.querySelector(".loomwright-mono")?.textContent)).toEqual(["a/three", "a/four"]);
+    expect(doneItems.map((i) => i.querySelector(".badge")?.textContent)).toEqual(["PR #12", "PR #13"]);
     expect(panel.getByTestId("loomwright-stale-run").textContent).toBe(".supervisor/automate/automate-1-L2.mdits item reads done");
   });
 
@@ -72,7 +74,9 @@ describe("Runs", () => {
     expect(panel.getByTestId("loomwright-runs-state").textContent).toBe("A Loomwright run is live.");
     expect(panel.getByTestId("loomwright-live-run").textContent).toBe("Run automate-1");
     expect(panel.getByTestId("loomwright-live-lane").textContent).toBe("Lane automate-1-L2");
-    expect(panel.getByTestId("loomwright-live-session").textContent).toBe("session 3 (wright, running)");
+    const session = panel.getByTestId("loomwright-live-session");
+    expect(session.textContent).toContain("session 3 (wright, running)");
+    expect(within(session).getByRole("link", { name: "Open in Sessions" }).getAttribute("href")).toBe("#/sessions");
     expect(panel.getAllByTestId("loomwright-recent-run").map((r) => r.textContent?.split(" · ")[0])).toEqual(["janitor-act", "backlog"]);
   });
 });

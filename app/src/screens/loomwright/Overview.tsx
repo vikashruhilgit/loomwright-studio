@@ -68,6 +68,44 @@ export function WorkspaceSummary({ row, refreshing, catching, offline, onRefresh
   const pending = row.catch_up?.pending ?? [];
   const note = showCatchUpNote ? catchUpNote(row.catch_up) : null;
   const catchUpVersion = row.catch_up?.plugin_version;
+  const view = runningView(row.running);
+  const sessionLive = row.running.sessions.some((s) => s.status === "running");
+  const live = running || view.state === "live" || view.runs.length > 0 || view.lanes.length > 0 || sessionLive;
+  const counts = attentionCounts(row.signals);
+  const detail = (
+    <>
+      <dl className="loomwright-facts">
+        <div>
+          <dt>Loomwright</dt>
+          <dd data-testid="loomwright-version">{problem === null ? `Reports from Loomwright ${version ?? "unknown"}` : <span className="loomwright-problem">{problem}</span>}</dd>
+        </div>
+        <div>
+          <dt>Last refresh</dt>
+          <dd data-testid="loomwright-refreshed">{running ? `${refreshedText(row)} · reports running` : refreshedText(row)}</dd>
+        </div>
+        <div>
+          <dt>Running now</dt>
+          <dd data-testid="loomwright-running">{runningText(view)}</dd>
+        </div>
+        <div>
+          <dt>Readiness</dt>
+          <dd data-testid="loomwright-readiness">{readiness ?? (row.readiness.running ? "Checking…" : "Not checked yet")}</dd>
+        </div>
+        <div>
+          <dt>Attention</dt>
+          <dd data-testid="loomwright-attention">{problem === null ? attentionText(row) : <span className="loomwright-problem">{problem}</span>}</dd>
+        </div>
+      </dl>
+      {row.reports.length === 0 ? null : (
+        <ul className="loomwright-reports" aria-label="Reports">
+          {row.reports.map((r) => (
+            <ReportLine key={r.report} report={r} signals={row.signals} />
+          ))}
+        </ul>
+      )}
+      <SignalList workspace={row.workspace_id} signals={row.signals} />
+    </>
+  );
   return (
     <>
       <header className="loomwright-row-head">
@@ -99,36 +137,29 @@ export function WorkspaceSummary({ row, refreshing, catching, offline, onRefresh
       <p className="loomwright-quiet loomwright-mono" data-testid="loomwright-path">
         {row.repo === null ? `${safe(row.path)} · no GitHub remote` : `${safe(row.repo)} · ${safe(row.path)}`}
       </p>
-      <dl className="loomwright-facts">
-        <div>
-          <dt>Loomwright</dt>
-          <dd data-testid="loomwright-version">{problem === null ? `Reports from Loomwright ${version ?? "unknown"}` : <span className="loomwright-problem">{problem}</span>}</dd>
-        </div>
-        <div>
-          <dt>Last refresh</dt>
-          <dd data-testid="loomwright-refreshed">{running ? `${refreshedText(row)} · reports running` : refreshedText(row)}</dd>
-        </div>
-        <div>
-          <dt>Running now</dt>
-          <dd data-testid="loomwright-running">{runningText(runningView(row.running))}</dd>
-        </div>
-        <div>
-          <dt>Readiness</dt>
-          <dd data-testid="loomwright-readiness">{readiness ?? (row.readiness.running ? "Checking…" : "Not checked yet")}</dd>
-        </div>
-        <div>
-          <dt>Attention</dt>
-          <dd data-testid="loomwright-attention">{problem === null ? attentionText(row) : <span className="loomwright-problem">{problem}</span>}</dd>
-        </div>
-      </dl>
-      {row.reports.length === 0 ? null : (
-        <ul className="loomwright-reports" aria-label="Reports">
-          {row.reports.map((r) => (
-            <ReportLine key={r.report} report={r} signals={row.signals} />
-          ))}
-        </ul>
+      {linked ? (
+        detail
+      ) : (
+        <>
+          <div className="loomwright-status-line" data-testid="loomwright-page-status">
+            {problem !== null ? (
+              <span className="loomwright-problem">{problem}</span>
+            ) : live ? (
+              <Badge tone="accent">Working</Badge>
+            ) : view.state === "parked" ? (
+              <Badge tone="parked">A run is parked</Badge>
+            ) : (
+              <span className="loomwright-quiet">Nothing running</span>
+            )}
+            {problem === null && counts.blocked > 0 ? <Badge tone="danger">{`${counts.blocked} blocked`}</Badge> : null}
+            {problem === null && counts.attention > 0 ? <Badge tone="attention">{`${counts.attention} attention`}</Badge> : null}
+          </div>
+          <details className="loomwright-more">
+            <summary>Reports and signals</summary>
+            {detail}
+          </details>
+        </>
       )}
-      <SignalList workspace={row.workspace_id} signals={row.signals} />
     </>
   );
 }

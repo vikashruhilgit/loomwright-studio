@@ -247,15 +247,56 @@ svg.i.s{width:14px;height:14px;stroke-width:1.75}
 .sp{flex:1}
 
 /* Window */
-.win{margin:var(--space-8) auto 0;width:1180px;min-width:1180px;height:760px;background:var(--ground);color:var(--ink);border-radius:var(--radius-lg);box-shadow:var(--win-shadow);display:grid;grid-template-columns:var(--sidebar-width) minmax(0,1fr);grid-template-rows:minmax(0,1fr);overflow:hidden;position:relative;font:var(--type-body-weight) var(--type-body-size)/var(--type-body-line) var(--type-body-family)}
-.side{background:var(--sidebar);backdrop-filter:blur(24px) saturate(1.4);border-right:1px solid var(--hairline);display:flex;flex-direction:column;padding:0 var(--space-2) var(--space-2);min-height:0;overflow:auto}
+.win{margin:var(--space-8) auto 0;width:1180px;min-width:1180px;height:760px;background:var(--ground);color:var(--ink);border-radius:var(--radius-lg);box-shadow:var(--win-shadow);display:grid;grid-template-columns:var(--side-col, var(--sidebar-width)) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;overflow:hidden;position:relative;font:var(--type-body-weight) var(--type-body-size)/var(--type-body-line) var(--type-body-family)}
+.win.folded{--side-col:68px}
+.side{background:var(--sidebar);backdrop-filter:blur(24px) saturate(1.4);border-right:1px solid var(--hairline);display:flex;flex-direction:column;align-items:stretch;padding:0 var(--space-2) var(--space-2);min-height:0;overflow:hidden}
+.side nav{flex:1;min-height:0;overflow:auto}
 .nav{display:flex;align-items:center;gap:var(--space-2);height:var(--row-height);padding:0 var(--space-2);border-radius:var(--radius-sm);color:var(--ink-secondary);border:0;background:none;width:100%;text-align:left;flex:none;transition:background var(--duration-instant) var(--ease-standard)}
 .nav:hover{background:var(--surface-sunken);color:var(--ink)}
 .nav.sel{background:var(--accent-soft);color:var(--accent);font-weight:500}
 .nav .k{margin-left:auto;font:var(--type-kbd-weight) var(--type-kbd-size)/var(--type-kbd-line) var(--type-kbd-family);color:var(--ink-tertiary)}
 .nav.sel .k{color:var(--accent)}
 .side hr{border:0;border-top:1px solid var(--hairline);margin:var(--space-2) var(--space-2)}
-.side .foot{margin-top:auto;padding:var(--space-2);display:flex;align-items:center;gap:var(--space-2);flex:none}
+.side-fold{margin-top:auto;flex:none}
+.side-fold svg{transition:transform var(--duration-fast) var(--ease-standard)}
+.win.folded .lights{justify-content:center;padding:0}
+.win.folded .nav{position:relative;justify-content:center;padding:0;gap:0}
+.win.folded .nav .lbl,.win.folded .nav .k{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.win.folded .side-fold svg{transform:scaleX(-1)}
+.dock{grid-column:1 / -1;grid-row:2;display:flex;align-items:center;justify-content:flex-start;gap:var(--space-1);height:var(--row-height);padding:0 var(--space-2);border-top:1px solid var(--hairline);background:var(--surface);min-width:0}
+.dock-status,.dock-acts,.meters,.dock-end{display:flex;align-items:center;justify-content:center;align-self:center;height:22px;flex:none}
+.dock-status{min-width:22px;color:var(--ink)}
+.dock-acts{gap:0}
+.dock .btn.sm,.dock .btn.ic,.meter{display:inline-flex;align-items:center;justify-content:center;height:22px;width:22px;padding:0;gap:0;line-height:0}
+.dock .btn.sm:has(.badge){width:auto;padding:0 var(--space-1);gap:var(--space-1)}
+.dock svg.i{display:block}
+.dock .badge{height:16px;padding:0 var(--space-1)}
+.meters{gap:0;min-width:0;margin:0 var(--space-1);border-left:1px solid var(--hairline);border-right:1px solid var(--hairline)}
+.meter{border:0;border-radius:0;background:none;color:var(--ink)}
+.meter + .meter{box-shadow:inset 1px 0 0 var(--hairline)}
+.meter:hover,.dock .btn.ghost:hover{background:var(--surface-sunken)}
+.dock-end{gap:0;margin-left:auto}
+.dock-status.idle{color:var(--idle)}
+.dock-status.working{color:var(--working)}
+.dock-status.attention{color:var(--attention)}
+.dock-status.danger{color:var(--danger)}
+.tip{position:absolute;z-index:40;padding:2px var(--space-2);border-radius:var(--radius-sm);background:var(--ink);color:var(--ground);font:var(--type-caption-weight) var(--type-caption-size)/1.35 var(--type-caption-family);white-space:nowrap;pointer-events:none;box-shadow:var(--shadow-2)}
+.tip[hidden]{display:none}
+.tip[data-place="up"]{transform:translate(-50%,-100%)}
+.tip[data-place="right"]{transform:translateY(-50%)}
+.set{display:flex;flex-direction:column;min-height:100%}
+.setnav{display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:2px;padding:var(--space-1) var(--space-3);border-bottom:1px solid var(--hairline);background:var(--surface)}
+.setnav button{display:flex;align-items:center;height:22px;width:auto;padding:0 var(--space-2);border:0;border-radius:var(--radius-sm);background:none;color:var(--ink-secondary);text-align:left}
+.setnav button:hover{background:var(--surface-sunken);color:var(--ink)}
+.setnav button[aria-current="page"]{background:var(--accent-soft);color:var(--accent);font-weight:500}
+.setbody{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3) var(--space-4);min-width:0}
+.setbody .facts{display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline)}
+.setbody .facts > div{display:grid;grid-template-columns:9.5rem minmax(0,1fr);gap:var(--space-3);align-items:baseline;padding:var(--space-1) 0;border-bottom:1px solid var(--hairline)}
+.setbody .its > li{padding:var(--space-1) var(--space-3);align-items:center}
+.sw{width:36px;height:20px;border:0;border-radius:var(--radius-full);background:var(--surface-sunken);position:relative;flex:none}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:var(--radius-full);background:var(--surface);box-shadow:var(--shadow-1);transition:transform var(--duration-fast) var(--ease-standard)}
+.sw[aria-checked="true"]{background:var(--accent)}
+.sw[aria-checked="true"]::after{transform:translateX(16px);background:var(--on-accent)}
 
 /* StatusDot, motion */
 .dot{width:8px;height:8px;border-radius:var(--radius-full);flex:none;box-sizing:border-box}
@@ -327,11 +368,11 @@ svg.i.s{width:14px;height:14px;stroke-width:1.75}
 .where{margin:0;color:var(--ink-secondary)}
 .field{display:flex;align-items:center;height:var(--control-height);padding:0 var(--space-3);border-radius:var(--radius-sm);background:var(--surface-sunken);border:1px solid transparent;transition:background var(--duration-instant) var(--ease-standard),border-color var(--duration-instant) var(--ease-standard)}
 .field:focus-within{background:var(--surface);border-color:var(--accent)}
-.field input{flex:1;border:0;background:transparent;font:inherit;color:var(--ink);outline:0;min-width:0}
+.field input,.field select{flex:1;border:0;background:transparent;font:inherit;color:var(--ink);outline:0;min-width:0}
 .field input::placeholder{color:var(--ink-tertiary)}
 .lnk{background:none;border:0;padding:0;color:var(--accent);text-decoration:underline;font:inherit;border-radius:var(--radius-xs);text-align:left}
 .lnk:hover{color:var(--accent-hover)}
-.toasts{position:absolute;right:var(--space-4);bottom:var(--space-4);display:flex;flex-direction:column;gap:var(--space-2);z-index:60}
+.toasts{position:absolute;right:var(--space-4);bottom:calc(var(--row-height) + var(--space-3));display:flex;flex-direction:column;gap:var(--space-2);z-index:60}
 .toast{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-3);border-radius:var(--radius-md);background:var(--surface-raised);box-shadow:var(--shadow-2);width:360px;animation:rise var(--duration-base) var(--ease-enter)}
 .toast .t{flex:1}
 .x{color:var(--ink-secondary);background:none;border:0;padding:var(--space-1);border-radius:var(--radius-xs);display:grid;place-items:center;flex:none}
@@ -357,7 +398,8 @@ svg.i.s{width:14px;height:14px;stroke-width:1.75}
 .tbl td{padding:var(--space-1) var(--space-3);border-top:1px solid var(--hairline);height:calc(var(--control-height) + var(--space-2))}
 .tbl td:last-child{width:calc(var(--row-height) + var(--space-6));text-align:right}
 /* Overlay: palette and Dialog (phase-8.html) */
-.ov{position:absolute;inset:0;background:var(--overlay);z-index:50;display:flex;align-items:center;justify-content:center;animation:fade var(--duration-fast) var(--ease-enter)}
+#overlay{position:absolute;inset:0;pointer-events:none;z-index:50}
+.ov{position:absolute;inset:0;pointer-events:auto;background:var(--overlay);display:flex;align-items:center;justify-content:center;animation:fade var(--duration-fast) var(--ease-enter)}
 .ov.top{display:grid;grid-template-rows:20% auto;justify-items:center;align-items:start}
 .ov.top > *{grid-row:2}
 .dlg{width:480px;background:var(--surface-raised);border-radius:var(--radius-lg);box-shadow:var(--shadow-3);padding:var(--space-5);display:flex;flex-direction:column;gap:var(--space-3);animation:pop var(--duration-slow) var(--ease-enter)}
@@ -502,16 +544,36 @@ a.lnk{text-underline-offset:2px}
 </style>
 
 <div class="page">
-  <div class="intro"><h1>Loomwright Studio · The Loomwright screen mockup (lc-3, D54)</h1><p>The cockpit as built in PR #356, drawn to the design system's standard: the overview of saved workspaces, one workspace's Backlog, Runs, Cleanup, Setup and Insights tabs and its Actions area, every action-card mode and refusal, onboarding through Setup and its deep link, Settings → Workspaces' readiness link, the ⌘K commands, and the empty, loading, error and unreachable states. Every state in light and dark. Click through, use the keyboard, or force a view from the strip below or the URL hash. Nothing here talks to a real kernel; all data is invented.</p></div>
+  <div class="intro"><h1>Loomwright Studio · The Loomwright screen mockup (lc-3, D54)</h1><p>The cockpit as built in PR #356, drawn to the design system's standard: the overview of saved workspaces, one workspace's Backlog, Runs, Automate runs, Queue, Run settings, Cleanup, Setup and Insights tabs and its Actions area, every action-card mode and refusal, onboarding through Setup and its deep link, Settings → Workspaces' readiness link, the ⌘K commands, and the empty, loading, error and unreachable states. Every state in light and dark. Click through, use the keyboard, or force a view from the strip below or the URL hash. Nothing here talks to a real kernel; all data is invented.</p></div>
 
   <div class="stage"><div class="desk">
     <div class="win" id="win">
       <aside class="side" aria-label="Sidebar">
         <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
         <nav id="nav" aria-label="Screens"></nav>
-        <div class="foot cap"><span class="dot" id="footdot"></span><span id="foottext">idle</span></div>
+        <button class="nav side-fold" id="side-fold" data-act="side-fold" aria-expanded="true" aria-label="Collapse sidebar" data-tip="Collapse sidebar"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 9l-3 3 3 3"/></svg></button>
       </aside>
       <div class="main" id="main"></div>
+      <footer class="dock" aria-label="Status, budget and account">
+        <span class="dock-status idle" id="footstatus" role="status" aria-label="System health: idle" data-tip="System health · idle"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg><span id="foottext" class="vh">idle</span></span>
+        <span class="dock-acts" role="group" aria-label="Quick actions">
+          <button class="btn ghost sm" data-go="approvals" aria-label="Approvals, 2 waiting" data-tip="Approvals, 2 waiting"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg><span class="badge att tn">2</span></button>
+          <button class="btn ghost ic" data-act="say" data-what="Pause all holds new work. Queued runs keep their place and start once you unpause." aria-label="Pause all" data-tip="Pause all"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg></button>
+          <button class="btn ghost ic" data-act="open-palette" aria-label="Command palette" data-tip="Command palette  ⌘K"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
+        </span>
+        <div class="meters" role="group" aria-label="Budget">
+          <button class="meter" data-go="budget" aria-label="Tokens today, 61,924" data-tip="Tokens today · 61,924"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 12 10 5 10-5"/><path d="m2 17 10 5 10-5"/></svg></button>
+          <button class="meter" data-act="say" data-what="This build runs on an API key, so there is no subscription weekly cap. Token and session limits still hold." aria-label="Weekly limit, none" data-tip="Weekly limit · None"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></button>
+          <button class="meter" data-go="budget" aria-label="API rates today, about 0.75 dollars" data-tip="API rates today · ≈ $0.75"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v5c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 11v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5"/></svg></button>
+          <button class="meter" data-go="budget" aria-label="API rates this month, about 18.40 dollars" data-tip="API rates this month · ≈ $18.40"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-6M22 20H2"/></svg></button>
+        </div>
+        <span class="dock-end">
+          <button class="btn ghost ic" id="theme-btn" data-act="win-theme" data-t="light" aria-label="Theme · System" data-tip="Theme · System"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>
+          <button class="btn ghost ic" data-act="open-settings" data-t="account" aria-label="API key" data-tip="API key"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"/><path d="M21 2 11.4 11.6M15.5 7.5 18 10M18 5 20.5 7.5"/></svg></button>
+          <button class="btn ghost ic" data-act="open-settings" data-t="mac" aria-label="Settings" data-tip="Settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
+        </span>
+      </footer>
+      <div class="tip" id="tip" role="tooltip" hidden></div>
       <div id="overlay"></div>
       <div class="toasts" id="toasts"></div>
       <div class="vh" aria-live="polite" id="live"></div>
@@ -569,7 +631,7 @@ const I={
   clockn:ico('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
   mem:ico('<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>'),
   gauge:ico('<path d="M4 18a8 8 0 1 1 16 0"/><path d="m12 18 4-6"/>'),
-  gear:ico('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>')
+  gear:ico('<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>')
 };
 
 /* ---------- Mock data in the contract's shapes (app/src/api/contract.ts, lc-1 to lc-3). "Now" is Fri 4 Dec 2026, 14:22. ----------
@@ -806,7 +868,7 @@ const VIEWS={
   'action-deeplink':{grp:'on',label:'Deep link opens its card',page:'ws',tab:'actions',sel:'setup',selArgs:'base-branch'},
   'action-unknown-link':{grp:'on',label:'Deep link: unknown action',page:'ws',tab:'actions',sel:'release-notes'},
   'tabs-keyboard':{grp:'on',label:'Keyboard focus on the tabs',page:'ws',tab:'backlog',kf:'tab-setup'},
-  'settings-workspaces':{grp:'on',label:'Settings → Workspaces',scr:'settings'},
+  'settings-workspaces':{grp:'on',label:'Settings',scr:'settings'},
   'palette':{grp:'on',label:'⌘K: Loomwright commands',page:'ws',tab:'actions',pal:true}
 };
 const DEFAULT_VIEW='overview';
@@ -1018,6 +1080,82 @@ function insightsTab(w,P){
     +(left.length?`<p class="cap">Not shown: ${left.map(r=>`${esc(r.report)} (scope ${esc(r.scope)})`).join(', ')}. Insights shows this project's reports only.</p>`:'');
 }
 
+/* ---------- Automate runs, Queue, Run settings (the app's tabs, drawn here) ---------- */
+const PLAN_LEGEND='Never run: it has items to do and no /automate run has worked on it yet. Open: a run has worked on it and items are still to do. Waiting: nothing left to start, but items are parked, proposed or follow-ups. Settled: every item is done or closed.';
+function startBtn(blocked){
+  return blocked?`<button class="btn sec sm" disabled title="${esc(blocked)}">Start</button>`:`<button class="btn sec sm" data-act="say" data-what="Automate is set to Ask: each Start first raises an approval card, and the run is queued once you approve it.">Start</button>`;
+}
+function planSection(w){
+  const change=`<a class="lnk" href="${wsLink(w.workspace_id,'actions')}"${goAttrs(w.workspace_id,'actions')}>Change it in Actions</a>`;
+  const row=(tone,word,title,facts,blocked)=>`<li><span class="main1"><span class="badge ${tone}">${word}</span><span>${esc(title)}</span></span><span class="rhs">${startBtn(blocked)}<button class="btn ghost sm" data-act="say" data-what="Options are this run's Limit, Parallel and Max tokens. Empty keeps Loomwright's own default.">Options</button></span><span class="ev">${esc(facts)}</span></li>`;
+  return `<section class="grp" aria-label="Backlogs"><h3 class="label">Backlogs: 2 of 3 with work still to do · 1 never run</h3><p class="note">${esc(PLAN_LEGEND)}</p><p class="note">Automate is set to Ask: each Start first raises an approval card, and the run is queued once you approve it. ${change}</p>
+    <ul class="its" aria-label="Backlog plans">${row('acc','Open','Cockpit catch-up','2 still to do · 1 PR open · 2 open · 1 run','')}${row('att','Never run','Dark mode contrast','Never run · 3 still to do · 3 open','')}${row('neu','Waiting','Folder: follow-ups','Nothing left to start · 2 follow up','A folder backlog can\'t be started from the page: Start takes a plan doc.')}</ul>
+    <button class="btn ghost sm" data-act="say" data-what="Show all lists the settled backlogs too. Open ones stay listed either way.">Show all 3 backlogs</button></section>`;
+}
+function automateTab(w){
+  return `<p class="label">2 runs · showing 1 to 2, newest first</p>
+    <p class="rnote">${I.data}<span>Includes runs read from loomwright-meta at a1b2c3d4, fetched 14:20, 7 Dec. Refresh fetches it again.</span></p>
+    ${planSection(w)}
+    <h3 class="label">Runs</h3>
+    <ul class="its" aria-label="Automate runs">
+      <li><span class="main1"><span class="badge acc"><span class="spin" aria-hidden="true"></span>Running</span><span class="ms">2026-12-07-1</span><span>Cockpit catch-up</span></span><span class="ev">From backlog .supervisor/requirements/cockpit/_BACKLOG.md · 1 of 4 items checked off · 14:10 to 14:22, 7 Dec</span>
+        <details class="more sub"><summary>Items and timeline</summary>
+          <ul class="its" aria-label="Items of 2026-12-07-1"><li><span class="main1"><span class="badge ok">Done</span><span class="ms">app/src/screens/loomwright/Overview.tsx</span></span><span class="ev">Now: building on feat/loomwright-catch-up</span><span class="ev"><button class="btn ghost sm" data-act="say" data-what="A pull request opens only through the app's link allowlist.">PR #41</button></span><span class="ev cap">Job: .supervisor/jobs/cockpit-overview.md</span></li>
+          <li><span class="main1"><span class="badge neu">Not done</span><span class="ms">docs/design/mockups/loomwright-cockpit.html</span></span><span class="ev cap">No job recorded</span></li></ul>
+          <h4 class="label">The Manager's answers (1)</h4>
+          <ul class="its"><li><span class="ev cap">14:18, 7 Dec · lw-manager answered AUT-SUMMARY</span><span class="ev">Q: Keep the summary?</span><span class="ev"><span class="badge ok">Answer</span> Keep summary</span><span class="ev cap"><span class="ms">.supervisor/jobs/brief.md</span>: "keep the summary"</span></li></ul>
+          <h4 class="label">Timeline (2 steps)</h4>
+          <ol class="its"><li><span class="main1"><span class="ms">14:10</span><span>started from the page</span></span></li><li><span class="main1"><span class="ms">14:18</span><span>PR #41 opened</span></span></li></ol>
+        </details></li>
+      <li><span class="main1"><span class="badge att">Paused</span><span class="ms">2026-12-06-4</span><span>Question catalog</span></span><span class="ev">Read from loomwright-meta · From backlog .supervisor/requirements/questions/_BACKLOG.md · 0 of 2 items checked off</span><span class="ev prob">Paused: waiting on a question only you answer.</span></li>
+    </ul>`;
+}
+function queueTab(w){
+  const settings=`<a class="lnk" href="${wsLink(w.workspace_id,'run-settings')}"${goAttrs(w.workspace_id,'run-settings')}>Change it in Run settings</a>`;
+  return `<section class="grp" aria-label="Start a run"><h3 class="label">Start a run</h3>
+      <label class="flab"><span class="label">Search plans</span><span class="field"><input aria-label="Search plans" placeholder="Search plans by name or item"></span></label>
+      ${planSection(w)}</section>
+    <section class="grp" aria-label="Parallel lanes"><h3 class="label">Parallel lanes</h3>
+      <p class="note"><span class="ms">2026-12-07-1</span> <span class="badge acc">Lanes</span> Lanes 12,400 tokens, coordinator 3,200 tokens; both count against LW Manager.</p>
+      <ul class="its" aria-label="Lanes of 2026-12-07-1"><li><span class="main1"><span class="ms">L1</span><span>running</span><span class="cap">app/src/screens/loomwright/Overview.tsx</span><span class="cap">4,100 tokens</span></span></li></ul>
+      <ul class="its" aria-label="Lane questions"><li><span class="main1"><span class="badge att">L2 asks</span><span>Keep the summary, or drop it?</span></span><span class="rhs"><button class="btn sec sm" data-act="say" data-what="Answering sends the owner's choice and Loomwright resumes that lane.">Keep summary</button><button class="btn sec sm" data-act="say" data-what="Answering sends the owner's choice and Loomwright resumes that lane.">Drop summary</button></span></li></ul></section>
+    <section class="grp" aria-label="Run queue"><div class="bar"><h3 class="label">Queue</h3><button class="btn sec sm" data-act="say" data-what="Pause all holds new work. Queued runs keep their place and start once you unpause.">Pause all</button></div>
+      <p class="note">Runs at once across projects: not set, so one at a time. ${settings}</p>
+      <p class="prob">A parked run holds this checkout, so nothing below starts until you Resume, Reply, Retire or merge it.</p>
+      <div class="its"><div class="pad" style="padding:var(--space-3)"><span class="badge dng">Blocks the queue</span><p><span class="ms">2026-12-06-2</span> parked: waiting on your reply.</p><div class="acts"><button class="btn sec sm" data-act="say" data-what="Resume continues the parked run.">Resume</button><button class="btn ghost sm" data-act="say" data-what="Reply sends your message into the parked run.">Reply</button><button class="btn ghost sm" data-act="say" data-what="Retire closes the parked run.">Retire</button></div></div></div>
+      <p class="note"><span class="badge acc">Running</span> LW Manager's run, <a class="lnk" href="#/sessions" data-act="say" data-what="Opens Sessions, where a session has Stop and Kill.">session 214 in Sessions</a></p>
+      <p class="note">Next one waits because: a run is already live in this checkout.</p>
+      <ol class="its" aria-label="Queued runs">
+        <li><span class="main1"><span class="qpos ms">3</span><span>Cockpit catch-up</span><span class="cap">· LW Manager's run · queued 14:05, 7 Dec</span></span><span class="ev cap">Waiting its turn.</span><span class="ev"><span class="badge acc">Suggested next</span> LW Manager: the parked run is the one blocking this checkout.</span><span class="rhs"><button class="btn ghost sm" disabled>Move up</button><button class="btn ghost sm" data-act="say" data-what="Move down sends the new position to the run queue.">Move down</button><button class="btn sec sm" disabled>Run next</button><button class="btn ghost sm" data-act="say" data-what="Remove takes this run off the queue. It asks once before it does.">Remove</button></span></li>
+        <li><span class="main1"><span class="qpos ms">4</span><span>Dark mode contrast</span><span class="cap">· LW Manager's run · queued 14:12, 7 Dec</span></span><span class="ev cap">Waiting: a run is already live in this checkout.</span><span class="rhs"><button class="btn ghost sm" data-act="say" data-what="Move up sends the new position to the run queue.">Move up</button><button class="btn ghost sm" disabled>Move down</button><button class="btn ghost sm" data-act="say" data-what="Run next moves this run to position 1.">Run next</button><button class="btn ghost sm" data-act="say" data-what="Remove takes this run off the queue. It asks once before it does.">Remove</button></span></li>
+      </ol>
+      <p class="note">Positions count every project's queue: 1 more run is queued in other projects.</p></section>`;
+}
+function runSettingsTab(w){
+  const kind=(id,label,detail,checked,why)=>`<label><input type="checkbox"${checked?' checked':''}${why?' disabled':''}> <span><span class="${id==='run_stop_question'?'':'ms'}">${esc(label)}</span>${detail?`<span class="cap"> ${esc(detail)}</span>`:''}${why?`<span class="cap"> · ${esc(why)}</span>`:''}</span></label>`;
+  return `<section class="grp" aria-label="Manager"><h3 class="label">Manager</h3>
+      <p>Manager: LW Manager. Its page runs start as its own sessions, on its own model and limits.</p>
+      <div class="sets"><label class="flab"><span class="label">Change to</span><span class="field"><select aria-label="Change to"><option>Quiet</option></select></span></label><button class="btn sec sm" data-act="say" data-what="Change Manager writes the project's slot. The kernel checks the charter and refuses one that is too broad.">Change Manager</button><button class="btn ghost sm" data-act="say" data-what="Remove Manager empties the slot. Start stays off until you pick one.">Remove Manager</button></div></section>
+    <section class="grp" aria-label="Questions"><h3 class="label">Questions the Manager answers</h3>
+      <p>The Manager may answer 2 kinds, at most 8 per run, each with a citation.</p>
+      <p class="note">From Loomwright 18.11.0's question catalog.</p>
+      <fieldset class="kinds"><legend class="label">The Manager may answer these (2)</legend>
+        <div class="bar"><span class="cap">2 of 2 ticked</span><span><button class="btn ghost sm" disabled>Select all</button><button class="btn ghost sm" data-act="say" data-what="Clear all unticks every kind the Manager may answer. Nothing is saved until you save.">Clear all</button></span></div>
+        ${kind('run_stop_question','A run stops on a question','',true,'')}${kind('AUT-SUMMARY','AUT-SUMMARY','Options: Keep summary / Drop summary',true,'')}</fieldset>
+      <fieldset class="kinds" disabled><legend class="label">Only you answer these (2)</legend>
+        <p class="note">Loomwright never lets a policy answer these, so they can't be ticked.</p>
+        ${kind('LP-CLARIFY','LP-CLARIFY','Options: Answer / Skip',false,'Only you answer this (Loomwright marks it human-only).')}${kind('LP-SAVE-NOTE','LP-SAVE-NOTE','Options: Save',false,'Only you answer this (Loomwright never lets a policy answer it).')}</fieldset>
+      <div class="sets"><label class="flab"><span class="label">Most answers per run</span><span class="field"><input value="8" inputmode="numeric" aria-label="Most answers per run"></span><span class="cap">How many questions the Manager may answer in one run. Empty: it answers nothing.</span></label><button class="btn pri sm" disabled>Save question settings</button></div>
+      <p class="note">Saves the ticked questions and the per-run cap for this project only. Nothing changes until you save.</p></section>
+    <section class="grp" aria-label="Run limit"><h3 class="label">Run limit</h3>
+      <p>Not set: one run at a time, across every project.</p>
+      <p class="note">How many /automate runs Studio runs at the same time, across all your projects (one per project at most: a checkout runs one at a time). It is not Loomwright's --limit (how many items one run works through; Loomwright's default is 5) or --parallel (lanes inside one run). A Start sets those per run under Options; left empty, a run works through up to 5 items, one after another.</p>
+      <div class="sets"><label class="flab"><span class="label">Runs at once</span><span class="field"><input placeholder="1 to 32" inputmode="numeric" aria-label="Runs at once"></span></label><button class="btn sec sm" disabled>Save run limit</button></div></section>
+    <section class="grp" aria-label="Merging"><h3 class="label">Merging</h3><p class="note">Merging: not set up in Studio yet; merge PRs by hand.</p></section>
+    <section class="grp" aria-label="The Manager's answers"><h3 class="label">The Manager's answers</h3>
+      <ul class="its"><li><span class="ev cap">14:18, 7 Dec · lw-manager answered AUT-SUMMARY in 2026-12-07-1</span><span class="ev">Q: Keep the summary?</span><span class="ev"><span class="badge ok">Answer</span> Keep summary</span><span class="ev cap"><span class="ms">.supervisor/jobs/brief.md</span>: "keep the summary"</span></li></ul></section>`;
+}
+
 /* ---------- The Actions area ---------- */
 function actionsTab(w,P){
   if(!P.actions.length) return noteBlock(problemOf(w)?`${problemOf(w)} So no Loomwright contract resolves for this workspace, and it has no actions; its Setup tab says what to fix.`:'No Loomwright contract resolves for this workspace, so it has no actions.');
@@ -1077,14 +1215,42 @@ function cardHTML(w,e){
 }
 
 /* ---------- Settings → Workspaces (the readiness cell, lc-3 AC9) ---------- */
+const SET_PANES=[['account','Account'],['mac','This Mac'],['kernel','Kernel'],['workspaces','Workspaces'],['threads','Threads'],['away','Away']];
 function settingsScreen(){
+  const pane=SET_PANES.some(p=>p[0]===S.setPane)?S.setPane:'account';
+  const mac=S.mac||{login:true,notif:true};
+  const nav=SET_PANES.map(([id,label])=>`<button data-act="set-pane" data-t="${id}"${pane===id?' aria-current="page"':''}>${label}</button>`).join('');
+  const sw=(key,title)=>`<button class="sw" role="switch" aria-checked="${mac[key]?'true':'false'}" aria-label="${title} is ${mac[key]?'on':'off'}" data-act="set-sw" data-t="${key}"></button>`;
+  const theme=(k,l)=>`<button class="btn ${S.theme===k?'sec':'ghost'} sm" data-act="win-theme" data-t="${k}" aria-pressed="${S.theme===k}">${l}</button>`;
   const rows=WS.map(w=>{ const rc=readyText(w);
-    return `<tr><td>${esc(w.repo||'no GitHub remote')}</td><td><span class="ms">${esc(homePath(w.path))}</span>${rc?` <a class="lnk" href="${wsLink(w.workspace_id,'setup')}"${goAttrs(w.workspace_id,'setup')} aria-label="Loomwright: ${rc}, open its Setup">${rc}</a>`:''}</td><td class="tn">${esc(SAVED_USED[w.workspace_id])}</td><td><button class="btn ghost ic" aria-label="Remove ${esc(homePath(w.path))}" data-act="say" data-what="Remove is drawn in charter-card.html (Settings → Workspaces).">${I.trash}</button></td></tr>`; }).join('');
-  const html=`<div class="scroll" id="sc"><div class="pad"><p class="where cap">The rest of Settings is drawn in gui-v2.html; Workspaces is drawn in charter-card.html. lc-3 adds each row's Loomwright readiness, as a link to that workspace's Setup tab.</p>
-    <section class="blk" aria-labelledby="h-ws"><div class="sech"><h2 class="label" id="h-ws" tabindex="-1">Workspaces</h2></div>
-    <p class="where">Folders you chose for a repo. Each row's "N of M ready" is Loomwright's readiness for it; a row with no result yet shows none.</p>
-    <table class="tbl"><thead><tr><th scope="col">Repo</th><th scope="col">Path</th><th scope="col">Last used</th><th scope="col"><span class="vh">Remove</span></th></tr></thead><tbody>${rows}</tbody></table></section></div></div>`;
-  return {title:'Settings',sub:'Workspaces',html};
+    return `<tr><td>${esc(w.repo||'no GitHub remote')}</td><td><span class="ms">${esc(homePath(w.path))}</span>${rc?` <a class="lnk" href="${wsLink(w.workspace_id,'setup')}"${goAttrs(w.workspace_id,'setup')} aria-label="Loomwright: ${rc}, open its Setup">${rc}</a>`:''}</td><td class="tn">${esc(SAVED_USED[w.workspace_id])}</td><td><button class="btn ghost ic" aria-label="Remove ${esc(homePath(w.path))}" data-act="say" data-what="Remove drops this saved workspace. The folder on disk stays.">${I.trash}</button></td></tr>`; }).join('');
+  const body={
+    account:`<section class="blk" aria-labelledby="h-set"><div class="sech"><h2 class="label" id="h-set" tabindex="-1">Account</h2><span class="badge ok">ok</span></div>
+      <p>Sessions run on an API key. Studio never asks for it and has no field for it. The value stays in the Keychain as <span class="ms">loomwright-studio-api-key</span>.</p>
+      <dl class="facts"><div><dt>Provider</dt><dd class="ms">api-key</dd></div><div><dt>Use for all sessions</dt><dd>This key</dd></div><div><dt>Weekly limit</dt><dd>None. An API key has no subscription weekly cap.</dd></div><div><dt>At API rates</dt><dd class="tn">≈ $0.75 today · ≈ $18.40 this month</dd></div></dl>
+      <p class="note">Those dollar figures are an estimate from list prices, not a bill. Limits stay in tokens and sessions.</p></section>`,
+    mac:`<section class="blk" aria-labelledby="h-set"><div class="sech"><h2 class="label" id="h-set" tabindex="-1">This Mac</h2><span class="cap">Kept in the app, not in the kernel</span></div>
+      <ul class="its" aria-label="This Mac"><li><span class="main1"><b>Launch at login</b><span class="cap">Open Studio when you log in to this Mac.</span></span><span class="rhs">${sw('login','Launch at login')}</span></li>
+      <li><span class="main1"><b>Notifications</b><span class="cap">Show a macOS notification when something waits on you. Off keeps it in the app.</span></span><span class="rhs">${sw('notif','Notifications')}</span></li>
+      <li><span class="main1"><b>Theme</b><span class="cap">System follows your Mac.</span></span><span class="rhs">${theme('','System')}${theme('light','Light')}${theme('dark','Dark')}</span></li></ul></section>`,
+    kernel:`<section class="blk" aria-labelledby="h-set"><div class="sech"><h2 class="label" id="h-set" tabindex="-1">Kernel</h2><span class="badge neu">read-only</span></div>
+      <dl class="facts"><div><dt>Data location</dt><dd><span class="ms">~/Library/Application Support/Loomwright Studio</span> <button class="btn ghost sm" data-act="say" data-what="Reveal in Finder opens the folder from the app's main process.">Reveal in Finder</button></dd></div>
+      <div><dt>Notifier</dt><dd>terminal-notifier if installed, else osascript, else none</dd></div>
+      <div><dt>Loomwright</dt><dd class="ms">18.11.0</dd></div></dl></section>`,
+    workspaces:`<section class="blk" aria-labelledby="h-set"><div class="sech"><h2 class="label" id="h-set" tabindex="-1">Workspaces</h2></div>
+      <p class="where">Folders you chose for a repo. Each row's "N of M ready" opens that workspace's Setup tab.</p>
+      <table class="tbl"><thead><tr><th scope="col">Repo</th><th scope="col">Path</th><th scope="col">Last used</th><th scope="col"><span class="vh">Remove</span></th></tr></thead><tbody>${rows}</tbody></table></section>`,
+    threads:`<section class="blk" aria-labelledby="h-set"><div class="sech"><h2 class="label" id="h-set" tabindex="-1">Threads</h2><span class="cap">Kept in each agent's settings file</span></div>
+      <p>Size hint: when the tokens a thread's latest reply read pass it, Summarize &amp; start fresh is highlighted. Not set, it is never highlighted. Studio doesn't change it.</p>
+      <ul class="its" aria-label="Size hints"><li><span class="main1"><b>Wright</b><span class="cap">Not set</span></span></li><li><span class="main1"><b>LW Manager</b><span class="cap">Not set</span></span></li></ul></section>`,
+    away:`<section class="blk" aria-labelledby="h-set"><div class="sech"><h2 class="label" id="h-set" tabindex="-1">Away</h2><span class="cap">Off unless you turn it on</span></div>
+      <p>When you haven't been seen for the days you set, the kernel asks once. If you don't act within the hours you set, it pauses scheduled work. Only Unpause or Resume releases it.</p>
+      <div class="sets"><label class="flab"><span class="label">Days unseen</span><span class="field"><input inputmode="numeric" aria-label="Days unseen" placeholder="Off"></span></label>
+      <label class="flab"><span class="label">Hours to answer</span><span class="field"><input inputmode="numeric" aria-label="Hours to answer" placeholder="Off"></span></label>
+      <button class="btn sec sm" disabled>Turn on</button></div>
+      <p class="note">Both numbers are required. Empty stays off. Nothing is saved from this page.</p></section>`
+  };
+  return {title:'Settings',sub:SET_PANES.find(p=>p[0]===pane)[1],html:`<div class="scroll" id="sc"><div class="set"><nav class="setnav" aria-label="Settings">${nav}</nav><div class="setbody">${body[pane]}</div></div></div>`};
 }
 
 /* ---------- Overlays: the Auto confirm and the palette ---------- */
@@ -1127,7 +1293,7 @@ function navHTML(){
   return NAV_ORDER.map(k=>{
     if(k==='|') return '<hr>';
     const s=SCREENS[k], cur=S.scr===k;
-    return `<button class="nav${cur?' sel':''}" data-go="${k}"${cur?' aria-current="page"':''}>${s.icon}${esc(s.label)}${s.k?`<span class="k">⌘${s.k}</span>`:''}</button>`;
+    return `<button class="nav${cur?' sel':''}" data-go="${k}" data-tip="${esc(s.label)}${s.k?`  ⌘${s.k}`:''}"${cur?' aria-current="page"':''}>${s.icon}<span class="lbl">${esc(s.label)}</span>${s.k?`<span class="k">⌘${s.k}</span>`:''}</button>`;
   }).join('');
 }
 function groupsHTML(){
@@ -1162,8 +1328,13 @@ function render(){
   relabel(); pressStrip();
   $('#nav').innerHTML=navHTML();
   const pres=presence();
-  $('#footdot').className='dot '+pres.cls;
+  $('#win').classList.toggle('folded',!!S.folded);
+  const fold=$('#side-fold');
+  if(fold){ const word=S.folded?'Expand sidebar':'Collapse sidebar'; fold.setAttribute('aria-expanded',S.folded?'false':'true'); fold.setAttribute('aria-label',word); fold.dataset.tip=word; }
   $('#foottext').textContent=pres.word;
+  if($('#footstatus')){ $('#footstatus').className='dock-status '+pres.cls; $('#footstatus').setAttribute('aria-label','System health: '+pres.word); $('#footstatus').dataset.tip='System health · '+pres.word; }
+  paintTheme();
+  hideTip();
   const R=S.scr==='settings'?settingsScreen():S.page==='ws'?workspaceScreen():overviewScreen();
   $('#main').innerHTML=`<div class="tbar"><h1>${esc(R.title)}</h1><span class="cap">${R.sub}</span></div><div class="col" id="col" tabindex="-1">${offline()?BAND:''}${R.html}</div>`;
   $('#overlay').innerHTML=S.dlg?dialogHTML():S.pal?paletteHTML():'';
@@ -1218,6 +1389,12 @@ function act(a,el){
     case 'pal-close-bg': S.pal=false; render(); break;
     case 'dismiss': el.closest('.toast')?.remove(); break;
     case 'say': note(el.dataset.what); break;
+    case 'set-pane': S.setPane=t; render(); $('#h-set')?.focus({preventScroll:true}); break;
+    case 'set-sw': { const mac=Object.assign({login:true,notif:true},S.mac); mac[t]=!mac[t]; S.mac=mac; render(); live(`${t==='login'?'Launch at login':'Notifications'} is ${mac[t]?'on':'off'}.`); break; }
+    case 'win-theme': S.theme=t||''; render(); live(`Theme is ${t==='light'?'Light':t==='dark'?'Dark':'System'}.`); break;
+    case 'open-palette': { if(!S.pal){ const enabled=PAL.map((c,i)=>({i,dis:palDisabled(c)})).filter(x=>!x.dis); palIx=enabled.some(x=>x.i===2)?2:(enabled[0]?enabled[0].i:0); } S.pal=true; render(); break; }
+    case 'open-settings': setView('settings-workspaces'); S.setPane=t||'account'; render(); seeView(); break;
+    case 'side-fold': S.folded=!S.folded; render(); $('#side-fold')?.focus({preventScroll:true}); break;
   }
 }
 document.addEventListener('click',e=>{
@@ -1259,6 +1436,36 @@ $('#groups').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; if(
 $('#themeseg').onclick=e=>{ const b=e.target.closest('button'); if(b){ S.theme=b.dataset.t; render(); } };
 $('#tg-reset').onclick=()=>{ $('#toasts').innerHTML=''; setView(DEFAULT_VIEW); S.theme=''; render(); seeView(); note('Reset.'); };
 window.addEventListener('hashchange',()=>{ const p=new URLSearchParams(location.hash.slice(1)); if(p.get('view')!==S.view||(p.get('theme')||'system')!==(S.theme||'system')) applyHash(); });
+const THEME_ICON={
+  system:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  light:'<circle cx="12" cy="12" r="3"/><path d="M12 2v2.2M12 19.8V22M2 12h2.2M19.8 12H22M4.2 4.2l1.6 1.6M18.2 18.2l1.6 1.6M4.2 19.8l1.6-1.6M18.2 5.8 19.8 4.2"/>',
+  dark:'<path d="M16 3.5A8.5 8.5 0 1 0 20.5 16 6.5 6.5 0 0 1 16 3.5z"/>'
+};
+function paintTheme(){
+  const btn=$('#theme-btn'); if(!btn) return;
+  const cur=S.theme==='light'?'light':S.theme==='dark'?'dark':'system';
+  const next=cur==='system'?'light':cur==='light'?'dark':'';
+  const label=cur==='light'?'Light':cur==='dark'?'Dark':'System';
+  btn.dataset.t=next;
+  btn.setAttribute('aria-label','Theme · '+label);
+  btn.dataset.tip='Theme · '+label;
+  const svg=btn.querySelector('svg'); if(svg) svg.innerHTML=THEME_ICON[cur];
+  if(btn.matches(':hover')) showTip(btn);
+}
+function hideTip(){ const tip=$('#tip'); if(tip) tip.hidden=true; }
+function showTip(el){
+  const tip=$('#tip'); if(!tip||!el||!el.dataset||!el.dataset.tip){ hideTip(); return; }
+  if(el.classList.contains('nav')&&!el.classList.contains('side-fold')&&!$('#win').classList.contains('folded')){ hideTip(); return; }
+  tip.textContent=el.dataset.tip; tip.hidden=false;
+  const r=el.getBoundingClientRect(), host=$('#win').getBoundingClientRect(), up=!!el.closest('.dock');
+  tip.dataset.place=up?'up':'right';
+  tip.style.left=(up?r.left+r.width/2-host.left:r.right-host.left+8)+'px';
+  tip.style.top=(up?r.top-host.top-6:r.top+r.height/2-host.top)+'px';
+}
+$('#win').addEventListener('mouseover',e=>{ const el=e.target.closest('[data-tip]'); if(el&&$('#win').contains(el)) showTip(el); });
+$('#win').addEventListener('mouseout',e=>{ const el=e.target.closest('[data-tip]'); if(!el) return; const next=e.relatedTarget&&e.relatedTarget.closest&&e.relatedTarget.closest('[data-tip]'); if(next!==el) hideTip(); });
+$('#win').addEventListener('focusin',e=>{ const el=e.target.closest('[data-tip]'); if(el) showTip(el); });
+$('#win').addEventListener('focusout',e=>{ if(!e.relatedTarget||!e.relatedTarget.closest||!e.relatedTarget.closest('[data-tip]')) hideTip(); });
 applyHash();
 })();
 </script>

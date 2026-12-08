@@ -4,7 +4,7 @@
 // one. The marked entry carries `aria-current="page"`. Every entry takes the same props (`TabProps`): the workspace
 // read (`GET /loomwright/workspaces/:id`), how to read it again, and the deep link's action and args.
 import { useEffect, useState } from "react";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { TextField } from "../../components/Input/Input";
 import type { LoomwrightWorkspaceResponse, StudioBridge } from "../../api/contract";
 import { ActionsArea } from "./ActionsArea";
@@ -15,6 +15,7 @@ import { InsightsTab } from "./InsightsTab";
 import { ManagerStatus } from "./ManagerStatus";
 import { ProjectSettingsTab } from "./ProjectSettings";
 import { RunQueueTab } from "./RunQueue";
+import { readinessCount, runningView } from "./model";
 import { Note } from "./parts";
 import { RunsTab } from "./RunsTab";
 import { SetupTab } from "./SetupTab";
@@ -69,6 +70,32 @@ export interface ProjectTabsProps extends Omit<TabProps, "data" | "query"> {
   readonly state: string;
 }
 
+/** The mockup's tab marks: live runs, and readiness checks still not ready. */
+function tabMark(id: LoomwrightTab, data: LoomwrightWorkspaceResponse | undefined): ReactNode {
+  if (data === undefined) return null;
+  if (id === "runs") {
+    const view = runningView(data.running);
+    const live = view.runs.length + view.lanes.length + view.sessions.length;
+    if (live === 0) return null;
+    return (
+      <span className="badge" data-tone="accent" aria-label={`${live} live`}>
+        {live}
+      </span>
+    );
+  }
+  if (id === "setup") {
+    const count = readinessCount(data.readiness);
+    if (count === null || count.ready >= count.total) return null;
+    const left = count.total - count.ready;
+    return (
+      <span className="badge" data-tone="attention" aria-label={`${left} not ready`}>
+        {left}
+      </span>
+    );
+  }
+  return null;
+}
+
 export function ProjectTabs({ tab, data, state, ...props }: ProjectTabsProps) {
   const current = PROJECT_TABS.find((t) => t.id === tab) ?? (PROJECT_TABS[0] as TabEntry);
   // lc-8: one search box for every tab; it keeps its text across tabs and starts empty on another workspace.
@@ -78,16 +105,20 @@ export function ProjectTabs({ tab, data, state, ...props }: ProjectTabsProps) {
     <div className="loomwright-project" data-testid="loomwright-project">
       <ManagerStatus api={props.api} workspace={props.workspace} pollMs={props.pollMs} />
       <nav className="loomwright-tabs" aria-label="Project">
-        {PROJECT_TABS.map((t) => (
-          <a
-            key={t.id}
-            href={workspaceLink(props.workspace, t.id)}
-            className={t.id === "actions" ? "loomwright-tab loomwright-tab-actions" : "loomwright-tab"}
-            aria-current={t.id === current.id ? "page" : undefined}
-          >
-            {t.label}
-          </a>
-        ))}
+        {PROJECT_TABS.map((t) => {
+          const mark = tabMark(t.id, data);
+          return (
+            <a
+              key={t.id}
+              href={workspaceLink(props.workspace, t.id)}
+              className={t.id === "actions" ? "loomwright-tab loomwright-tab-actions" : "loomwright-tab"}
+              aria-current={t.id === current.id ? "page" : undefined}
+            >
+              {t.label}
+              {mark === null ? null : <> {mark}</>}
+            </a>
+          );
+        })}
       </nav>
       <div className="loomwright-search" data-testid="loomwright-search" hidden={current.noSearch === true}>
         <TextField

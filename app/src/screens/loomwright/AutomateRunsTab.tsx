@@ -23,7 +23,7 @@ import { safe } from "../settings/model";
 import { readAutomateRuns, readManagerAnswers, readRunDetail, replyProblem, usePolledRead } from "./cockpit-api";
 import { agoText, boardStates, matchesSearch, planView, searchTerms, stateWords, timeText } from "./model";
 import type { PlanView } from "./model";
-import { Note } from "./parts";
+import { Chevron, Note } from "./parts";
 import { AnswerItem } from "./ProjectSettings";
 import { StartButton, StartNote, useStartContext } from "./PageStart";
 import type { StartContext } from "./PageStart";
@@ -186,15 +186,19 @@ function RunRow({ api, workspace, pollMs, run, meta, open, toggle }: { readonly 
   const listId = `loomwright-automate-${run.run_id}`;
   return (
     <li className="loomwright-group loomwright-run" data-testid="loomwright-automate-run" data-run={run.run_id} data-status={run.status}>
-      <button type="button" className="loomwright-group-toggle" aria-expanded={open} aria-controls={listId} onClick={toggle}>
+      <div className="loomwright-item-main">
         <Badge tone={statusBadge(run).tone}>{statusBadge(run).words}</Badge>
-        <span className="loomwright-mono"> {safe(run.run_id)}</span>
-        {run.title === "" ? null : <span>{` ${safe(run.title)}`}</span>}
-      </button>
+        <span className="loomwright-mono">{safe(run.run_id)}</span>
+        {run.title === "" ? null : <span>{safe(run.title)}</span>}
+      </div>
       <p className="loomwright-quiet" data-testid="loomwright-automate-facts">
         {runFacts(run, meta)}
       </p>
       {run.status === "paused" && run.pause_reason !== null ? <p className="loomwright-problem">{`Paused: ${safe(run.pause_reason)}`}</p> : null}
+      <button type="button" className="loomwright-disclose" aria-expanded={open} aria-controls={listId} onClick={toggle}>
+        <Chevron />
+        Items and timeline
+      </button>
       {open ? (
         <div id={listId}>
           {run.items.length === 0 ? (
@@ -243,15 +247,19 @@ function PlanRow({ workspace, plan, view, open, toggle, start }: { readonly work
   return (
     <li className="loomwright-group loomwright-run" data-testid="loomwright-plan" data-plan={plan.path} data-pending={view.pending} data-never-run={view.neverRun ? "true" : undefined}>
       <div className="loomwright-plan-head">
-        <button type="button" className="loomwright-group-toggle" aria-expanded={open} aria-controls={listId} onClick={toggle}>
+        <span className="loomwright-item-main">
           <Badge tone={planBadge(view).tone}>{planBadge(view).words}</Badge>
-          <span>{plan.kind === "folder" ? ` Folder: ${safe(plan.title)}` : ` ${plan.title === "" ? safe(name) : safe(plan.title)}`}</span>
-        </button>
+          <span>{plan.kind === "folder" ? `Folder: ${safe(plan.title)}` : plan.title === "" ? safe(name) : safe(plan.title)}</span>
+        </span>
         {start === undefined ? null : <StartButton ctx={start} plan={plan} />}
       </div>
       <p className="loomwright-quiet" data-testid="loomwright-plan-facts">
         {`${folder === "" ? "" : `${safe(folder)}${PLAN_SUMMARY_SEP}`}${planSummary(plan, view)}${plan.origin === "meta" ? `${PLAN_SUMMARY_SEP}read from the meta branch` : ""}`}
       </p>
+      <button type="button" className="loomwright-disclose" aria-expanded={open} aria-controls={listId} onClick={toggle}>
+        <Chevron />
+        Items
+      </button>
       {open ? (
         <ul className="loomwright-items" id={listId} aria-label={`Items of ${safe(name)}`}>
           {view.items.map((item, index) => (

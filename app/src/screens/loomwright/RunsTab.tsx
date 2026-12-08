@@ -1,11 +1,14 @@
 // The Loomwright screen's Runs tab (lc-3, AC2): what runs in the workspace now (its Loomwright run state, the live
 // runs and lanes, the kernel sessions in it, from the read's `running`), and its recent cockpit action runs (each
 // action's last run, newest first). Run ids, outcomes and agent names are untrusted text, shown as text.
+import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { safe } from "../settings/model";
 import { RUN_STATUS_WORDS } from "./ActionCard";
 import { NoMatch, Note } from "./parts";
 import { matchesSearch, runningView, searchTerms, timeText } from "./model";
 import type { TabProps } from "./ProjectTabs";
+
+const STATUS_TONE: Readonly<Record<string, BadgeTone>> = { done: "neutral", running: "accent", awaiting_approval: "attention", failed: "danger", denied: "neutral", refused: "danger", inert: "neutral" };
 
 export function RunsTab({ data, query = "" }: TabProps) {
   const terms = searchTerms(query);
@@ -29,14 +32,32 @@ export function RunsTab({ data, query = "" }: TabProps) {
         )}
         <ul className="loomwright-items" aria-label="Runs and lanes">
           {view.runs.map((id) => (
-            <li key={id} className="loomwright-item loomwright-mono" data-testid="loomwright-live-run">{`Run ${id}`}</li>
+            <li key={id} className="loomwright-item" data-testid="loomwright-live-run">
+              <span className="loomwright-item-main">
+                <Badge tone="accent">Run</Badge>
+                <span className="loomwright-mono">{` ${id}`}</span>
+              </span>
+            </li>
           ))}
           {view.lanes.map((id) => (
-            <li key={id} className="loomwright-item loomwright-mono" data-testid="loomwright-live-lane">{`Lane ${id}`}</li>
+            <li key={id} className="loomwright-item" data-testid="loomwright-live-lane">
+              <span className="loomwright-item-main">
+                <Badge tone="accent">Lane</Badge>
+                <span className="loomwright-mono">{` ${id}`}</span>
+              </span>
+            </li>
           ))}
           {view.sessions.map((s) => (
             <li key={s} className="loomwright-item" data-testid="loomwright-live-session">
-              {s}
+              <span className="loomwright-item-main">
+                <Badge tone="neutral">Session</Badge>
+                <span>{s}</span>
+              </span>
+              <span className="loomwright-item-side">
+                <a className="loomwright-link" href="#/sessions">
+                  Open in Sessions
+                </a>
+              </span>
             </li>
           ))}
         </ul>
@@ -49,7 +70,13 @@ export function RunsTab({ data, query = "" }: TabProps) {
           <ul className="loomwright-items">
             {recent.map((run) => (
               <li key={run.id} className="loomwright-item" data-testid="loomwright-recent-run">
-                {`${safe(run.action)} · ${timeText(run.started_at)} · ${RUN_STATUS_WORDS[run.status] ?? safe(run.status)}`}
+                <span className="loomwright-item-main">
+                  <span className="loomwright-strong">{safe(run.action)}</span>
+                  <span className="loomwright-quiet">{` · ${timeText(run.started_at)} · run ${run.id}`}</span>
+                </span>
+                <span className="loomwright-item-side">
+                  <Badge tone={STATUS_TONE[run.status] ?? "neutral"}>{RUN_STATUS_WORDS[run.status] ?? safe(run.status)}</Badge>
+                </span>
                 {run.outcome === null ? null : <span className="loomwright-quiet loomwright-item-evidence">{safe(run.outcome)}</span>}
               </li>
             ))}

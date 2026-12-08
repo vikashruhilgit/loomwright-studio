@@ -25,6 +25,7 @@ import { commandRegistry } from "../commands/registry";
 import type { CommandRegistry, RegisteredCommand } from "../commands/registry";
 import { CommandPalette } from "../components/CommandPalette/CommandPalette";
 import { menubarActions } from "../screens/menubar/MenubarHost";
+import { OPEN_PALETTE_EVENT } from "./palette-event";
 import type { MenubarActions } from "../screens/menubar/MenubarHost";
 
 /** The Keyboard map screen's id (`#/keymap`). */
@@ -263,6 +264,7 @@ export function KeyboardHost({ registry = commandRegistry, onGo, actions = menub
       else goRef.current(KEYMAP_SCREEN);
     };
     target.addEventListener("keydown", onBareKey, true);
+    window.addEventListener(OPEN_PALETTE_EVENT, openPalette);
 
     // The kill confirm opened some other way while the palette was up: the palette goes, nothing stacks.
     const offActions = actions.subscribe(() => {
@@ -272,6 +274,7 @@ export function KeyboardHost({ registry = commandRegistry, onGo, actions = menub
     return () => {
       disposed = true;
       target.removeEventListener("keydown", onBareKey, true);
+      window.removeEventListener(OPEN_PALETTE_EVENT, openPalette);
       offActions();
       uninstallMap();
       for (const settle of [...waiting]) settle();

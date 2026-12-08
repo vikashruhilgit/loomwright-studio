@@ -31,9 +31,12 @@ body {
    window, and the wheel scrolled the whole window (live 2026-11-19, Settings' workspaces region). */
 .window {
   display: grid;
-  grid-template-columns: var(--sidebar-width) 1fr;
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   height: 100%;
+}
+.window.folded {
+  grid-template-columns: 68px minmax(0, 1fr);
 }
 
 .sidebar {
@@ -118,35 +121,149 @@ body {
   color: var(--ink-tertiary);
 }
 
-/* The bottom row (the mockup's `.side .foot`): the kernel's state word with its dot, and the ⌘K hint. */
-.sidebar-foot {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: none;
+.sidebar-fold {
   margin-top: auto;
-  padding: var(--space-2);
+  flex: none;
+}
+.window.folded .sidebar {
+  overflow: visible;
+  align-items: stretch;
+}
+.window.folded .nav-item {
+  justify-content: center;
+  padding: 0;
+  gap: 0;
+}
+.window.folded .nav-text,
+.window.folded .nav-key,
+.vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.window.folded .sidebar-fold svg {
+  transform: scaleX(-1);
+}
+.window.folded .nav-item:hover::after,
+.window.folded .nav-item:focus-visible::after,
+.dock-btn:hover::after,
+.dock-btn:focus-visible::after,
+.dock-health:hover::after,
+.dock-health:focus-visible::after {
+  content: attr(data-tip);
+  position: absolute;
+  z-index: 40;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--ink);
+  color: var(--ground);
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
-  color: var(--ink-tertiary);
+  white-space: nowrap;
+  pointer-events: none;
 }
-.sidebar-status {
+.window.folded .nav-item {
+  position: relative;
+}
+.window.folded .nav-item:hover::after,
+.window.folded .nav-item:focus-visible::after {
+  left: calc(100% + var(--space-2));
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+/* The bottom bar: one row of icons, vertically centred. Words live on hover. */
+.dock {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
+  height: var(--row-height);
+  padding: 0 var(--space-2);
+  border-top: 1px solid var(--hairline);
+  background: var(--surface);
   min-width: 0;
-  flex: 1;
 }
-.sidebar-kbd {
-  padding: 0 var(--space-1);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-xs);
-  background: var(--surface-sunken);
-  font-family: var(--type-kbd-family);
-  font-size: var(--type-kbd-size);
-  line-height: var(--type-kbd-line);
-  font-weight: var(--type-kbd-weight);
+.dock-health,
+.dock-group,
+.dock-end {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  flex: none;
+}
+.dock-health {
+  position: relative;
+  min-width: 22px;
   color: var(--ink-tertiary);
+}
+.dock-health[data-state="working"] {
+  color: var(--working);
+}
+.dock-health[data-state="paused"] {
+  color: var(--parked);
+}
+.dock-health[data-state="failed"] {
+  color: var(--danger);
+}
+.dock-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-secondary);
+}
+.dock-btn:hover {
+  background: var(--surface-sunken);
+  color: var(--ink);
+}
+.dock-btn:disabled {
+  color: var(--ink-disabled);
+}
+.dock-btn-badge {
+  width: auto;
+  padding: 0 var(--space-1);
+  gap: var(--space-1);
+}
+.dock-btn:hover::after,
+.dock-btn:focus-visible::after,
+.dock-health:hover::after,
+.dock-health:focus-visible::after {
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translate(-50%, 0);
+}
+.dock-glyph {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+.dock-badge {
+  height: 16px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--attention-soft);
+  color: var(--attention);
+  font-size: var(--type-caption-size);
+  line-height: 16px;
+}
+.dock-end {
+  margin-left: auto;
+}
+.dock-group + .dock-group {
+  margin-left: var(--space-1);
+  padding-left: var(--space-1);
+  border-left: 1px solid var(--hairline);
 }
 
 .main {
