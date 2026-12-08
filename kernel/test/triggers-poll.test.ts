@@ -628,6 +628,11 @@ describe("a missing connector parks the poll and notifies once per outage (AC8)"
     setConnector(store, "expired");
     await firePollTriggers(store, github, new Date(plus(t3, INTERVAL + 1)));
     expect(count(store, "SELECT count(*) FROM notifications")).toBe(2);
+    // The second outage is a new episode (a fire came between) and its row links its notification.
+    expect(events(store, "trigger_missed").map((e) => e.payload)).toEqual([
+      expect.objectContaining({ connector_status: "disconnected", notification_id: 1 }),
+      expect.objectContaining({ connector_status: "expired", notification_id: 2 }),
+    ]);
   });
 
   it("no client wired: a due poll records connector_missing (client: false), never throws", async () => {
