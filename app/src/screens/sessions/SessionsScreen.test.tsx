@@ -11,6 +11,7 @@ import type {
   ApiResult,
   Approval,
   EventFrame,
+  LaneSessionRow,
   RosterEntry,
   SessionOutputKind,
   SessionOutputRow,
@@ -79,6 +80,8 @@ function roster(id: string): RosterEntry {
 
 interface Kernel {
   sessions: SessionSummary[];
+  /** `GET /loomwright/lane-sessions`: a parallel run's lane sessions, nested under their coordinator. */
+  lanes: LaneSessionRow[];
   output: Map<number, SessionOutputRow[]>;
   killUnconfirmed: StatusBody["kill_unconfirmed"][number][];
   orphaned: StatusBody["orphaned"][number][];
@@ -119,12 +122,13 @@ interface Mounted {
 }
 
 async function mount(initial: Partial<Kernel> = {}, registry: CommandRegistry = createCommandRegistry()): Promise<Mounted> {
-  const kernel: Kernel = { sessions: [], output: new Map(), killUnconfirmed: [], orphaned: [], approvals: [], ...initial };
+  const kernel: Kernel = { sessions: [], lanes: [], output: new Map(), killUnconfirmed: [], orphaned: [], approvals: [], ...initial };
   const fake = fakeBridge();
   fake.route("GET /status", () => ok(statusBody(kernel)));
   fake.route("GET /sessions", () => ok({ sessions: [...kernel.sessions] }));
   fake.route("GET /approvals", () => ok({ approvals: [...kernel.approvals] }));
   fake.route("GET /agents", () => ok({ agents: [roster("ada"), roster("mason")] }));
+  fake.route("GET /loomwright/lane-sessions", () => ok({ sessions: [...kernel.lanes] }));
   fake.route(OUTPUT, (req) => {
     const id = Number(req.params?.id);
     const after = Number(req.query?.after ?? "0");
@@ -137,13 +141,16 @@ async function mount(initial: Partial<Kernel> = {}, registry: CommandRegistry = 
   return { fake, kernel, registry, unmount: view.unmount };
 }
 
+/** The session rows (not a lane session's nested row). */
+const sessionRows = (): HTMLElement[] => screen.queryAllByRole("option").filter((row) => row.hasAttribute("data-key"));
+
 /** The rows' session ids, in display order. */
 function rowIds(): number[] {
-  return screen.queryAllByRole("option").map((row) => Number(row.getAttribute("data-key")));
+  return sessionRows().map((row) => Number(row.getAttribute("data-key")));
 }
 
 function selectedId(): number | undefined {
-  const row = screen.queryAllByRole("option").find((r) => r.getAttribute("aria-selected") === "true");
+  const row = sessionRows().find((r) => r.getAttribute("aria-selected") === "true");
   return row === undefined ? undefined : Number(row.getAttribute("data-key"));
 }
 
@@ -661,7 +668,7 @@ describe("the list's other states", () => {
     await waitFor(() => expect(screen.getByTestId("sessions-none-waiting").textContent).toBe("None"));
     cleanup();
 
-    const kernel: Kernel = { sessions: [running(31)], output: new Map(), killUnconfirmed: [], orphaned: [], approvals: [] };
+    const kernel: Kernel = { sessions: [running(31)], lanes: [], output: new Map(), killUnconfirmed: [], orphaned: [], approvals: [] };
     const fake = fakeBridge();
     fake.route("GET /status", () => ok(statusBody(kernel)));
     fake.route("GET /sessions", () => ok({ sessions: [...kernel.sessions] }));
@@ -681,7 +688,7 @@ describe("the list's other states", () => {
 describe("the output, before and after a read answers", () => {
   it("an ended session never says No output while its first read is in flight or failed; Read again reads after the last seq", async () => {
     const fake = fakeBridge();
-    const kernel: Kernel = { sessions: [session(30, { tokens: null })], output: new Map(), killUnconfirmed: [], orphaned: [], approvals: [] };
+    const kernel: Kernel = { sessions: [session(30, { tokens: null })], lanes: [], output: new Map(), killUnconfirmed: [], orphaned: [], approvals: [] };
     fake.route("GET /status", () => ok(statusBody(kernel)));
     fake.route("GET /sessions", () => ok({ sessions: [...kernel.sessions] }));
     fake.route("GET /approvals", () => ok({ approvals: [] }));
@@ -940,5 +947,67 @@ describe("commands", () => {
     press(".", { metaKey: true });
     expect(selectedId()).toBe(31);
     expect(posts(fake, "POST /sessions/:id/stop")).toHaveLength(0);
+  });
+});
+
+describe("a parallel run's lane sessions", () => {
+  const lane = (id: string, over: Partial<LaneSessionRow> = {}): LaneSessionRow => ({
+    claude_session: id,
+    coordinator_session: 31,
+    lane_run: 1,
+    parent_run_id: "automate-2026-12-08-223227",
+    lane: "L1",
+    source: "lane",
+    api_key_source: "none",
+    seen_at: "2026-12-08T17:05:00.000Z",
+    workspace_id: 5,
+    ...over,
+  });
+
+  it("nests each lane session read-only under its coordinator and opens its stream log", async () => {
+    const lanes = [lane("s-2", { lane: "L2", source: "phase:launch-pad" }), lane("s-1")];
+    const { fake } = await mount({ sessions: [running(31), session(30)], lanes });
+    fake.route("GET /loomwright/lane-sessions/:session/log", (req) => {
+      expect(req.params).toEqual({ session: "s-1" });
+      return ok({ session: lanes[1], cut: false, lines: [{ kind: "tool", at: "2026-12-08T17:11:00.000Z", tool: "Bash", text: "Check the tree", session: "s-1" }] });
+    });
+    const options = await waitFor(() => {
+      const all = screen.queryAllByRole("option").map((o) => o.getAttribute("data-key") ?? o.getAttribute("data-testid"));
+      expect(all).toEqual(["31", "lane-session-row-s-1", "lane-session-row-s-2", "30"]);
+      return all;
+    });
+    expect(options).toHaveLength(4);
+    expect(screen.getByTestId("lane-session-row-s-2").textContent).toMatch(/L2 · launch-pad phase/);
+    fireEvent.click(screen.getByTestId("lane-session-row-s-1"));
+    expect((await screen.findByTestId("lane-session-log")).textContent).toMatch(/Bash Check the tree/);
+    expect(screen.getByTestId("lane-session-readonly").textContent).toMatch(/read-only here: under coordinator session #31/);
+    expect(screen.getByTestId("lane-session-lanes-link").getAttribute("href")).toBe("#/loomwright/5/lanes?run=automate-2026-12-08-223227");
+    expect(screen.getByTestId("lane-session-row-s-1").getAttribute("aria-selected")).toBe("true");
+    expect(selectedId()).toBeUndefined();
+  });
+
+  it("while a lane session is open, Stop and Kill act on nothing; picking a session row closes it", async () => {
+    const { fake, registry } = await mount({ sessions: [running(31)], lanes: [lane("s-1")] });
+    fake.route("GET /loomwright/lane-sessions/:session/log", () => ok({ session: lane("s-1"), cut: false, lines: [] }));
+    expect(registry.get(SESSION_COMMANDS.stop)?.enabled?.()).toBe(true);
+    fireEvent.click(await screen.findByTestId("lane-session-row-s-1"));
+    await screen.findByTestId("lane-session-detail");
+    expect(registry.get(SESSION_COMMANDS.stop)?.enabled?.()).toBe(false);
+    expect(registry.get(SESSION_COMMANDS.kill)?.enabled?.()).toBe(false);
+    press(".", { metaKey: true });
+    await act(async () => new Promise((done) => setTimeout(done, 20)));
+    expect(posts(fake, "POST /sessions/:id/stop")).toHaveLength(0);
+    fireEvent.click(rowOf(31));
+    expect(screen.queryByTestId("lane-session-detail")).toBeNull();
+    expect(selectedId()).toBe(31);
+    expect(registry.get(SESSION_COMMANDS.stop)?.enabled?.()).toBe(true);
+  });
+
+  it("says why a lane log can't be read, and shows no lane rows when the kernel has none", async () => {
+    const { fake } = await mount({ sessions: [running(31)], lanes: [lane("s-1", { workspace_id: null })] });
+    fake.route("GET /loomwright/lane-sessions/:session/log", () => ({ ok: false, status: 409, body: { error: "log_unreadable", message: "the stream log of L1 (lane) can't be read now" } }));
+    fireEvent.click(await screen.findByTestId("lane-session-row-s-1"));
+    expect((await screen.findByTestId("lane-session-error")).textContent).toMatch(/can't be read now/);
+    expect(screen.getByTestId("lane-session-readonly").textContent).toMatch(/Stop the lane from its project's Lanes page/);
   });
 });

@@ -403,8 +403,12 @@ export interface LaneCounts {
   readonly stopped: number;
 }
 
+/** Where one lane stands, as `readLanesOf` reads it: in flight (`running`, `awaiting_input`, `resuming`) or not (`done`, `abandoned`, `stopped`). */
+export type LaneKernelState = LiveLane["state"] | "done" | "abandoned" | "stopped";
+
 /**
- * The lanes of `parentRunId`, read from its `.lanes` table: those still in flight and the count of all. A lane is in
+ * The lanes of `parentRunId`, read from its `.lanes` table: those still in flight, each lane's state (`states`, in
+ * table order) and the count of all. A lane is in
  * flight when its row is neither `removed` nor `abandoned` (Loomwright's own "the wave is still going" rule) and its
  * `_lane-run` wrapper passes Loomwright's liveness proof, its inbox holds a pending question, or it was answered within
  * the resume grace. A lane whose process ended with no question and no fresh answer (it died, stalled or parked) is
@@ -417,10 +421,11 @@ export function readLanesOf(
   parentRunId: string,
   ps: PsRead = psRead,
   nowMs: number = Date.now(),
-): { readonly live: LiveLane[]; readonly counts: LaneCounts | null } | undefined {
+): { readonly live: LiveLane[]; readonly states: readonly { readonly lane: string; readonly state: LaneKernelState }[]; readonly counts: LaneCounts | null } | undefined {
   const table = readLaneTable(checkout, parentRunId);
   if (table === undefined) return undefined;
   const live: LiveLane[] = [];
+  const states: { lane: string; state: LaneKernelState }[] = [];
   let done = 0;
   let abandoned = 0;
   let stopped = 0;
@@ -428,28 +433,32 @@ export function readLanesOf(
     for (const row of table) {
       if (row.state === "removed") {
         done += 1;
+        states.push({ lane: row.lane, state: "done" });
         continue;
       }
       if (row.state === "abandoned") {
         abandoned += 1;
+        states.push({ lane: row.lane, state: "abandoned" });
         continue;
       }
       if (laneProcAlive(row, ps)) {
         live.push({ lane: row.lane, state: "running" });
+        states.push({ lane: row.lane, state: "running" });
         continue;
       }
       // A path outside this run's lanes folder is never read.
       const inbox = isLaneDirOf(row.path, checkout, parentRunId) ? inboxOf(row.path, nowMs) : { pending: 0, recentAnswer: false };
-      if (inbox.pending > 0) live.push({ lane: row.lane, state: "awaiting_input" });
-      else if (inbox.recentAnswer) live.push({ lane: row.lane, state: "resuming" });
-      else stopped += 1;
+      const state: LaneKernelState = inbox.pending > 0 ? "awaiting_input" : inbox.recentAnswer ? "resuming" : "stopped";
+      if (state === "stopped") stopped += 1;
+      else live.push({ lane: row.lane, state });
+      states.push({ lane: row.lane, state });
     }
   } catch {
     return undefined;
   }
-  if (table.length === 0) return { live, counts: null };
+  if (table.length === 0) return { live, states, counts: null };
   const waiting = live.filter((l) => l.state === "awaiting_input").length;
-  return { live, counts: { total: table.length, running: live.length - waiting, waiting, done, abandoned, stopped } };
+  return { live, states, counts: { total: table.length, running: live.length - waiting, waiting, done, abandoned, stopped } };
 }
 
 /** The lanes of `parentRunId` still in flight (`readLanesOf`'s `live`); `[]` with no table, `undefined` when unreadable. */

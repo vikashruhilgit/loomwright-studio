@@ -1,0 +1,334 @@
+// The Lanes page: one kernel-started parallel `/automate` run, one block per lane. Everything here is a read of what
+// already exists, joined per lane; nothing is derived twice:
+//
+// - where each lane stands: the kernel's own `readLanesOf` (`./lanes.ts`), the same read that keeps a run with lanes in
+//   flight from reading stranded and the Tasks card's lane summary (`LaneCounts`);
+// - Loomwright's own view of each lane: `lane-status <parent> --json` by exact install path (its step timeline, start
+//   and end times, item, branch, PR, CI slot, reason) and the run's waves (`waves`, `next_wave`), as Loomwright reports
+//   them;
+// - tokens: the kernel's count from the lanes' stream logs (`lane_usage`, `../automate/lane-usage.ts`);
+// - recent progress: the end of the lane's newest stream log (`./lane-log.ts`), the logs the lane watch reads;
+// - CI: the PR's CI state the kernel's PR tracker last read (`pr_tracks`), only when it tracks that PR; no GitHub read here;
+// - pending questions: `lane-status --inbox --json`, a scope hold with the Queue tab's own scope view (`questionViews`),
+//   answered through the existing `POST …/lanes/answer`.
+//
+// The only write is `stopLaneRoute`'s, the owner's Stop on one lane: Loomwright's `lane-remove <lane> --stop` through
+// the existing `stopLane` (never a kill; the lane stays resumable when Loomwright refuses), with one `lane_stop_owner`
+// event. Not a `lane_stop`: the lane watch reads a `lane_stop` on the coordinator as "this run's lanes were stopped" and
+// would then skip stopping the rest when the owner later stops the run.
+// The API server refuses it to a kernel-started session (`isLaneStopWrite`). Everything read from Loomwright is data
+// (invariant 3).
+
+import { resolvedPath } from "../protected-paths.js";
+import { appendEvent } from "../loop/internal.js";
+import type { Store } from "../store/store.js";
+import { laneUsageOf } from "../automate/lane-usage.js";
+import { isRunId } from "../automate/run-state.js";
+import { firstLine, isLaneName, laneInbox, laneScriptOf, parentRunFileOf, parseLaneStatus, psRead, readLaneTable, readLanesOf, realStopDeps, runScript, stopLane } from "./lanes.js";
+import type { LaneCounts, LaneKernelState, LaneStopOutcome, PsRead, ScriptRun, StopLaneDeps } from "./lanes.js";
+import { laneProgress } from "./lane-log.js";
+import type { LaneLogLine } from "./lane-log.js";
+import type { LaneRunRow } from "./lane-watch.js";
+import { questionViews } from "./lane-view.js";
+import type { LaneQuestionView, LaneViewDeps } from "./lane-view.js";
+
+/** The event the owner's Stop on one lane records (never `lane_stop`: see the module comment). */
+export const LANE_STOP_OWNER_EVENT = "lane_stop_owner";
+
+/** Whether `method path` is the owner's Stop on one lane: refused to a marked session by the API server. */
+export function isLaneStopWrite(method: string | undefined, path: string): boolean {
+  return method !== undefined && method !== "GET" && method !== "HEAD" && /^\/loomwright\/workspaces\/[^/]+\/lanes\/stop$/.test(path);
+}
+
+/** One step of a lane's timeline, as Loomwright reports it. */
+export interface LaneStep {
+  readonly id: string;
+  readonly name: string;
+  /** Loomwright's word: `done`, `active`, `waiting`, `held`, `trouble`, `pending`. */
+  readonly state: string;
+  readonly started_at: string | null;
+  readonly ended_at: string | null;
+}
+
+/** The wave a lane belongs to: a built wave (its PR and state) or the wave being worked now. */
+export interface LaneWave {
+  readonly wave: number | null;
+  /** `open` / `merged` for a built wave (Loomwright's word), `working` for the wave being worked now. */
+  readonly state: string | null;
+  readonly pr: string | null;
+  readonly branch: string | null;
+}
+
+/** One lane block on the Lanes page. */
+export interface LaneDetail {
+  readonly lane: string;
+  /** The kernel's own read (`readLanesOf`), or `null` when the table names no such lane. */
+  readonly kernel_state: LaneKernelState | null;
+  /** Loomwright's `lane-status` state word (finer: `scope_hold`, `died`, `ready_for_release`, …), or `null` unread. */
+  readonly state: string | null;
+  readonly reason: string | null;
+  readonly item: string | null;
+  readonly branch: string | null;
+  readonly pr: string | null;
+  readonly pr_state: string | null;
+  /** The kernel's PR tracker's CI read of `pr` (`green`, `pending`, `failing`, `none`), `null` when it doesn't track it. */
+  readonly ci: string | null;
+  /** Loomwright's CI-slot word (`holding`, `waiting`, `none`, `unknown`) and the queue position when waiting. */
+  readonly ci_slot: { readonly state: string; readonly position: number | null } | null;
+  readonly started_at: string | null;
+  readonly ended_at: string | null;
+  readonly steps: readonly LaneStep[];
+  readonly wave: LaneWave | null;
+  readonly counted_tokens: number;
+  readonly partial: boolean;
+  readonly progress: readonly LaneLogLine[];
+  readonly questions: readonly LaneQuestionView[];
+}
+
+/** The Lanes page of one run. */
+export interface LanePageView {
+  readonly lane_run: number;
+  readonly parent_run_id: string;
+  readonly coordinator_session: number;
+  readonly agent: string;
+  readonly settled: boolean;
+  readonly counts: LaneCounts | null;
+  /** Loomwright's `generated_at` of the read, and the run's start. */
+  readonly generated_at: string | null;
+  readonly run_started_at: string | null;
+  readonly lanes: readonly LaneDetail[];
+  /** Why Loomwright's lane state or inbox could not be read now (the kernel's own reads still show). */
+  readonly read_error: string | null;
+}
+
+/** Text from Loomwright, one line, bounded; `-`, empty or not a string reads `null`. */
+function text(value: unknown, max = 300): string | null {
+  if (typeof value !== "string") return null;
+  const t = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  return t === "" || t === "-" ? null : t.slice(0, max);
+}
+
+const rec = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+const intOrNull = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null);
+
+/** Loomwright's per-lane detail beyond `LaneRow`, read from one `lane-status --json` lane object. Pure. */
+interface LoomwrightLane {
+  readonly lane: string;
+  readonly state: string | null;
+  readonly reason: string | null;
+  readonly item: string | null;
+  readonly branch: string | null;
+  readonly pr: string | null;
+  readonly pr_state: string | null;
+  readonly ci_slot: LaneDetail["ci_slot"];
+  readonly started_at: string | null;
+  readonly ended_at: string | null;
+  readonly steps: readonly LaneStep[];
+}
+
+/** The parts of a `lane-status --json` document the page shows. Pure; `undefined` when it does not parse. */
+export function parseLaneStatusDetail(out: string): { readonly generated_at: string | null; readonly run_started_at: string | null; readonly lanes: LoomwrightLane[]; readonly waves: { readonly wave: number | null; readonly state: string | null; readonly pr: string | null; readonly branch: string | null; readonly lanes: readonly string[] }[]; readonly next_wave: { readonly wave: number | null; readonly lanes: readonly string[] } | null } | undefined {
+  const rows = parseLaneStatus(out);
+  if (rows === undefined) return undefined;
+  let doc: Record<string, unknown>;
+  try {
+    doc = rec(JSON.parse(out.trim().split("\n").filter((l) => l.startsWith("{")).pop() ?? ""));
+  } catch {
+    return undefined;
+  }
+  const raw = Array.isArray(doc.lanes) ? (doc.lanes as unknown[]).map(rec) : [];
+  const lanes: LoomwrightLane[] = rows.map((row) => {
+    const r = raw.find((x) => x.lane === row.lane) ?? {};
+    const tl = rec(r.timeline);
+    const steps = Array.isArray(tl.steps)
+      ? (tl.steps as unknown[]).slice(0, 12).map((s) => {
+          const o = rec(s);
+          return { id: text(o.id, 40) ?? "", name: text(o.name, 40) ?? "", state: text(o.state, 20) ?? "pending", started_at: text(o.started_at, 40), ended_at: text(o.ended_at, 40) };
+        })
+      : [];
+    const ci = rec(r.ci_slot);
+    return {
+      lane: row.lane,
+      state: row.state,
+      reason: row.reason,
+      item: row.item,
+      branch: text(r.branch, 200),
+      pr: row.pr,
+      pr_state: text(r.pr_state, 60),
+      ci_slot: typeof ci.state === "string" ? { state: text(ci.state, 20) ?? "unknown", position: intOrNull(ci.position) } : null,
+      started_at: text(r.started_at, 40),
+      ended_at: text(r.ended_at, 40),
+      steps: steps.filter((s) => s.name !== ""),
+    };
+  });
+  const lanesOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => isLaneName(x)) : []);
+  const waves = Array.isArray(doc.waves)
+    ? (doc.waves as unknown[]).slice(0, 50).map((w) => {
+        const o = rec(w);
+        return { wave: intOrNull(o.wave), state: text(o.state, 20), pr: text(o.pr, 300), branch: text(o.branch, 200), lanes: lanesOf(o.lanes) };
+      })
+    : [];
+  const nw = rec(doc.next_wave);
+  return {
+    generated_at: text(doc.generated_at, 40),
+    run_started_at: text(doc.run_started_at, 40),
+    lanes,
+    waves,
+    next_wave: Array.isArray(nw.lanes) ? { wave: intOrNull(nw.wave), lanes: lanesOf(nw.lanes) } : null,
+  };
+}
+
+/** A github.com pull request URL's repo and number. */
+function prRef(pr: string | null): { readonly repo: string; readonly number: number } | undefined {
+  const m = pr === null ? null : /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/.exec(pr);
+  return m === null ? undefined : { repo: m[1] as string, number: Number(m[2]) };
+}
+
+/** The PR tracker's CI state for `pr`, or `null` when it does not track it. */
+function trackedCi(store: Store, pr: string | null): string | null {
+  const ref = prRef(pr);
+  if (ref === undefined) return null;
+  return store.prepare<[string, number], string | null>("SELECT ci_state FROM pr_tracks WHERE lower(repo) = lower(?) AND number = ?").pluck().get(ref.repo, ref.number) ?? null;
+}
+
+/** The linked run `parentRunId` in `checkout`. */
+function laneRunOf(store: Store, checkout: string, parentRunId: string): LaneRunRow | undefined {
+  return store
+    .prepare<[string, string], LaneRunRow>("SELECT id, checkout, parent_run_id, coordinator_session, agent, owner_command, settled_at FROM lane_runs WHERE checkout = ? AND parent_run_id = ?")
+    .get(resolvedPath(checkout), parentRunId);
+}
+
+export interface LanePageDeps extends LaneViewDeps {
+  readonly ps?: PsRead;
+  readonly nowMs?: () => number;
+}
+
+/** The Lanes page of linked run `parentRunId` in `checkout`, or `undefined` when no such run is linked. Never throws for a Loomwright read. */
+export async function lanePage(store: Store, checkout: string, parentRunId: string, deps: LanePageDeps): Promise<LanePageView | undefined> {
+  if (!isRunId(parentRunId)) return undefined;
+  const r = laneRunOf(store, checkout, parentRunId);
+  if (r === undefined) return undefined;
+  const run = deps.run ?? runScript;
+  const kernel = readLanesOf(r.checkout, r.parent_run_id, deps.ps ?? psRead, deps.nowMs?.() ?? Date.now());
+  const usage = new Map(laneUsageOf(store, r.id).map((u) => [u.lane, u]));
+  let detail: ReturnType<typeof parseLaneStatusDetail>;
+  let questions: LaneQuestionView[] = [];
+  let readError: string | null = kernel === undefined ? "the lane table or a lane's inbox can't be read" : null;
+  const install = deps.installOf(r.coordinator_session);
+  if (r.settled_at !== null) {
+    // A settled run: its lanes are closed out; the kernel's counts and tokens are the record.
+  } else if (install === undefined) {
+    readError = readError ?? "the coordinator session's Loomwright install is not recorded";
+  } else {
+    const status = await run(laneScriptOf(install), ["lane-status", parentRunFileOf(r.parent_run_id), "--json"], { cwd: r.checkout, timeoutMs: 30_000 });
+    detail = parseLaneStatusDetail(status.stdout);
+    if (detail === undefined) readError = readError ?? `lane_status_unreadable: ${firstLine(status.stdout) || firstLine(status.stderr) || `exit ${String(status.code)}`}`;
+    const inbox = await laneInbox(run, install, r.checkout, r.parent_run_id);
+    if (inbox.ok) questions = await questionViews(run, install, r, inbox.questions, parseLaneStatus(status.stdout) ?? []);
+    else readError = readError ?? inbox.reason;
+  }
+  const kernelStates = new Map((kernel?.states ?? []).map((s) => [s.lane, s.state]));
+  const table = readLaneTable(r.checkout, r.parent_run_id) ?? [];
+  const names = [...new Set([...table.map((t) => t.lane), ...(detail?.lanes ?? []).map((l) => l.lane), ...usage.keys()])].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+  const lanes: LaneDetail[] = names.map((name) => {
+    const lw = detail?.lanes.find((l) => l.lane === name);
+    const row = table.find((t) => t.lane === name);
+    const u = usage.get(name);
+    const built = detail?.waves.find((w) => w.lanes.includes(name));
+    const wave: LaneWave | null =
+      built !== undefined
+        ? { wave: built.wave, state: built.state, pr: built.pr, branch: built.branch }
+        : detail?.next_wave?.lanes.includes(name) === true
+          ? { wave: detail.next_wave.wave, state: "working", pr: null, branch: null }
+          : null;
+    let progress: LaneLogLine[] = [];
+    try {
+      progress = laneProgress(r, name);
+    } catch {
+      // unreadable now: the next read tries again
+    }
+    const pr = lw?.pr ?? null;
+    return {
+      lane: name,
+      kernel_state: kernelStates.get(name) ?? null,
+      state: lw?.state ?? null,
+      reason: lw?.reason ?? null,
+      item: lw?.item ?? row?.item ?? null,
+      branch: lw?.branch ?? null,
+      pr,
+      pr_state: lw?.pr_state ?? null,
+      ci: trackedCi(store, pr),
+      ci_slot: lw?.ci_slot ?? null,
+      started_at: lw?.started_at ?? null,
+      ended_at: lw?.ended_at ?? null,
+      steps: lw?.steps ?? [],
+      wave,
+      counted_tokens: u?.counted_tokens ?? 0,
+      partial: u?.partial ?? false,
+      progress,
+      questions: questions.filter((q) => q.lane === name),
+    };
+  });
+  return {
+    lane_run: r.id,
+    parent_run_id: r.parent_run_id,
+    coordinator_session: r.coordinator_session,
+    agent: r.agent,
+    settled: r.settled_at !== null,
+    counts: kernel?.counts ?? null,
+    generated_at: detail?.generated_at ?? null,
+    run_started_at: detail?.run_started_at ?? null,
+    lanes,
+    read_error: readError,
+  };
+}
+
+/** The owner's Stop on one lane. */
+export interface LaneStopInput {
+  readonly parent_run_id: string;
+  readonly lane: string;
+}
+
+/** Checks the body's shape. Pure. */
+export function laneStopInputOf(body: unknown): LaneStopInput | { readonly error: string } {
+  const b = rec(body);
+  if (!isRunId(b.parent_run_id)) return { error: "parent_run_id, a Loomwright run id" };
+  if (!isLaneName(b.lane)) return { error: "lane, L1 to L99" };
+  return { parent_run_id: b.parent_run_id, lane: b.lane };
+}
+
+/**
+ * Stop one lane of linked run `input.parent_run_id` in `checkout` through the existing `stopLane` (mode `stop`, never a
+ * kill), and append one `lane_stop_owner` event naming its outcome. Refused for an unlinked run, a
+ * settled one, a lane the table does not name or one already removed or abandoned.
+ */
+export async function stopOneLane(
+  store: Store,
+  checkout: string,
+  input: LaneStopInput,
+  deps: LaneViewDeps & { readonly now: () => Date; readonly stop?: StopLaneDeps },
+): Promise<{ readonly ok: true; readonly outcome: LaneStopOutcome } | { readonly ok: false; readonly error: string; readonly message: string }> {
+  const r = laneRunOf(store, checkout, input.parent_run_id);
+  if (r === undefined) return { ok: false, error: "lane_run_unknown", message: `no kernel-started parallel run ${input.parent_run_id} in this workspace` };
+  if (r.settled_at !== null) return { ok: false, error: "lane_run_settled", message: `${input.parent_run_id} has finished; its lanes are closed out` };
+  const install = deps.installOf(r.coordinator_session);
+  if (install === undefined) return { ok: false, error: "loomwright_unavailable", message: "the coordinator session's Loomwright install is not recorded" };
+  const table = readLaneTable(r.checkout, r.parent_run_id);
+  if (table === undefined) return { ok: false, error: "lane_table_unreadable", message: "the run's lane table can't be read now" };
+  const row = table.find((t) => t.lane === input.lane);
+  if (row === undefined) return { ok: false, error: "lane_unknown", message: `${input.parent_run_id} has no lane ${input.lane}` };
+  if (row.state === "removed" || row.state === "abandoned") return { ok: false, error: "lane_not_live", message: `${input.lane} is already ${row.state}` };
+  const outcome = await stopLane(deps.stop ?? realStopDeps, install, r.checkout, r.parent_run_id, row, "stop");
+  try {
+    appendEvent(
+      store,
+      LANE_STOP_OWNER_EVENT,
+      { sessionId: r.coordinator_session, taskId: null },
+      { lane_run: r.id, parent_run_id: r.parent_run_id, checkout: r.checkout, mode: "stop", by: "owner", lane: outcome.lane, outcome: outcome.outcome, detail: outcome.detail },
+      deps.now().toISOString(),
+    );
+  } catch {
+    // The stop ran either way.
+  }
+  return { ok: true, outcome };
+}

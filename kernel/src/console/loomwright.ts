@@ -72,6 +72,10 @@ import { cachedReportBodies, parseReportScheduleInput, readJsonPointer, refreshR
 import type { ReportInstall, ReportRunner, ReportsDeps, ServedReportBody } from "../loomwright/reports.js";
 import type { RunStateRead } from "../automate/run-state.js";
 import { answerLane, installOfSession, laneAnswerInputOf, laneQuestionsDue, workspaceLanes } from "../loomwright/lane-view.js";
+import { lanePage, laneStopInputOf, stopOneLane } from "../loomwright/lane-page.js";
+import { isClaudeSessionId, laneSessionLog, laneSessionRows } from "../loomwright/lane-log.js";
+import type { LaneSessionRow } from "../loomwright/lane-log.js";
+import { resolvedPath } from "../protected-paths.js";
 import { laneWatchDue } from "../loomwright/lane-watch.js";
 import { coordinatorWakeDue, scopeHoldNotice } from "../loomwright/coordinator-wake.js";
 import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
@@ -111,6 +115,10 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "GET", path: "/loomwright/workspaces/:id/manager/answers" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer" },
+  { method: "GET", path: "/loomwright/workspaces/:id/lanes/:run_id" },
+  { method: "POST", path: "/loomwright/workspaces/:id/lanes/stop" },
+  { method: "GET", path: "/loomwright/lane-sessions" },
+  { method: "GET", path: "/loomwright/lane-sessions/:session/log" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check" },
   { method: "POST", path: "/loomwright/workspaces/:id/ready-check" },
   { method: "GET", path: "/loomwright/plugin-update" },
@@ -755,6 +763,45 @@ const laneAnswerRoute = withEngine(async (engine, req) => {
   return { status: 200, body: { ok: true, line: answered.line, ...(answered.status === undefined ? {} : { status: answered.status }), ...(answered.lines === undefined ? {} : { lines: answered.lines }) } };
 });
 
+/** The Lanes page: one kernel-started parallel run, one block per lane (`../loomwright/lane-page.ts`). */
+const lanePageRoute = withEngine(async (_engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const runId = req.params.run_id ?? "";
+  const view = await lanePage(req.store, ws.path, runId, { installOf: (id) => installOfSession(req.store, id) });
+  return view === undefined ? refusal("not_found", `no kernel-started parallel run ${runId} in this workspace`) : { status: 200, body: { workspace_id: ws.id, run: view } };
+});
+
+/** The owner's Stop on one lane, through the existing `stopLane` (mode stop). The API server refuses it to a session. */
+const laneStopRoute = withEngine(async (engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const input = laneStopInputOf(req.body);
+  if ("error" in input) return refusal("invalid_input", `the body needs ${input.error}`);
+  const stopped = await stopOneLane(req.store, ws.path, input, { installOf: (id) => installOfSession(req.store, id), now: engine.deps.now });
+  return stopped.ok ? { status: 200, body: { ok: true, outcome: stopped.outcome } } : refusal(stopped.error, stopped.message);
+});
+
+/** A lane session row as the page gets it: the saved workspace's id for its checkout instead of the path. */
+function laneSessionView(row: LaneSessionRow, workspaces: readonly SavedWorkspace[]): Omit<LaneSessionRow, "checkout"> & { readonly workspace_id: number | null } {
+  const { checkout, ...rest } = row;
+  return { ...rest, workspace_id: workspaces.find((ws) => resolvedPath(ws.path) === checkout)?.id ?? null };
+}
+
+/** The Sessions page's lane sessions (`lane_sessions`), each with its coordinator session, newest first. */
+const laneSessionsRoute = withEngine((_engine, req) => {
+  const workspaces = listSavedWorkspaces(req.store);
+  return { status: 200, body: { sessions: laneSessionRows(req.store).map((r) => laneSessionView(r, workspaces)) } };
+});
+
+/** One lane session's stream log, as display lines (read-only; never a tool result's content). */
+const laneSessionLogRoute = withEngine((_engine, req) => {
+  const id = req.params.session;
+  if (!isClaudeSessionId(id)) return refusal("invalid_input", "session, a lane session id");
+  const read = laneSessionLog(req.store, id);
+  return read.ok ? { status: 200, body: { session: laneSessionView(read.session, listSavedWorkspaces(req.store)), lines: read.lines, cut: read.cut } } : refusal(read.error, read.message);
+});
+
 /**
  * D61: the project's Ready check, read only: base branch, checkout branch, local base against GitHub's (`git
  * ls-remote`, cached), open run files and unsettled parallel runs. `POST` is the owner's "Check again": it reads GitHub
@@ -808,6 +855,10 @@ const startPluginUpdateRoute = withEngine((engine) => {
 const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.freeze({
   "GET /loomwright/workspaces/:id/lanes": lanesRoute,
   "POST /loomwright/workspaces/:id/lanes/answer": laneAnswerRoute,
+  "GET /loomwright/workspaces/:id/lanes/:run_id": lanePageRoute,
+  "POST /loomwright/workspaces/:id/lanes/stop": laneStopRoute,
+  "GET /loomwright/lane-sessions": laneSessionsRoute,
+  "GET /loomwright/lane-sessions/:session/log": laneSessionLogRoute,
   "GET /loomwright/overview": overviewRoute,
   "GET /loomwright/workspaces/:id": workspaceRoute,
   "POST /loomwright/workspaces/:id/refresh": refreshRoute,

@@ -1,0 +1,323 @@
+// The Lanes page (`#/loomwright/<id>/lanes?run=<parent run id>`): one kernel-started parallel `/automate` run, one block
+// per lane (`GET …/lanes/:run_id`, `kernel/src/loomwright/lane-page.ts`). Each block shows:
+//
+//   - where the lane stands (the kernel's own `readLanesOf`, the read behind the Tasks card's lane summary) and
+//     Loomwright's finer word when it says more;
+//   - its step strip (Loomwright's timeline: Pick, Plan, Build, Heal, Drain, Decide, Merge), start time and elapsed;
+//   - tokens (the kernel's count from the lane's stream logs), its wave, branch, PR and CI (the kernel's PR tracker,
+//     only for a PR it tracks; Loomwright's CI slot when the lane queues for one);
+//   - recent progress lines from the lane's newest stream log;
+//   - its pending question, answered with the Queue tab's own `QuestionRow` (a scope hold with its `ScopeHoldRow`), through
+//     `POST …/lanes/answer`, the one answer path;
+//   - Stop, the one control: the kernel's `stopLane` (Loomwright's `lane-remove --stop`, never a kill), asked first.
+//
+// With no `?run=`, the page lists this checkout's kernel-started parallel runs to pick from. Everything from Loomwright
+// and the logs renders as React text only; PR links only for github.com URLs. The page never merges, never edits a lane
+// or a run file, and the kernel refuses its Stop to a kernel-started session.
+import { useEffect, useState } from "react";
+import type { LaneDetail, LaneLogLine, LanePageView, LaneStopResponse } from "../../api/contract";
+import { Badge } from "../../components/Badge/Badge";
+import type { BadgeTone } from "../../components/Badge/Badge";
+import { Button } from "../../components/Button/Button";
+import { safe } from "../settings/model";
+import { durationText } from "../sessions/model";
+import { laneSummary } from "../tasks/ParkedRunCard";
+import { readLanePage, readLanes, replyProblem, stopOneLane, usePolledRead } from "./cockpit-api";
+import { PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, tokenWords } from "./LaneRuns";
+import type { ScopeOutcome } from "./LaneRuns";
+import { timeText } from "./model";
+import { Note } from "./parts";
+import type { TabProps } from "./ProjectTabs";
+import { lanesLink, workspaceLink } from "./route";
+
+/** Where a lane stands, in the owner's words, and its badge tone. */
+const KERNEL_STATE: Readonly<Record<string, { readonly words: string; readonly tone: BadgeTone }>> = Object.freeze({
+  running: { words: "running", tone: "accent" },
+  awaiting_input: { words: "waiting on you", tone: "attention" },
+  resuming: { words: "resuming from your answer", tone: "accent" },
+  done: { words: "done", tone: "ok" },
+  abandoned: { words: "abandoned", tone: "neutral" },
+  stopped: { words: "stopped", tone: "parked" },
+});
+
+/** A lane-stop outcome in words. */
+const STOP_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
+  removed: "Loomwright stopped and removed it",
+  stopped: "it stopped; Loomwright kept its work, so it can be continued",
+  term_sent: "asked to stop; it still runs",
+  not_running: "it was not running",
+  failed: "it could not be stopped",
+});
+
+/** The CI word of the kernel's PR tracker. */
+const CI_WORDS: Readonly<Record<string, string>> = Object.freeze({ green: "passing", pending: "running", failing: "failing", none: "no checks" });
+
+/** A lane's step strip mark per Loomwright step state. */
+const STEP_MARK: Readonly<Record<string, string>> = Object.freeze({ done: "✓", active: "●", waiting: "?", held: "‖", trouble: "!", pending: "○" });
+
+/** Whether the lane may still be stopped: on the table and neither removed nor abandoned. */
+function stoppable(lane: LaneDetail, settled: boolean): boolean {
+  return !settled && lane.kernel_state !== null && lane.kernel_state !== "done" && lane.kernel_state !== "abandoned";
+}
+
+/** Milliseconds of an ISO time, NaN when it does not parse. */
+const ms = (iso: string | null): number => (iso === null ? Number.NaN : new Date(iso).getTime());
+
+/** The lane's elapsed time: start to end, or to now while it is in flight. */
+export function laneElapsed(lane: Pick<LaneDetail, "started_at" | "ended_at" | "kernel_state">, now: number): string {
+  const start = ms(lane.started_at);
+  if (!Number.isFinite(start)) return "—";
+  const end = ms(lane.ended_at);
+  if (Number.isFinite(end)) return durationText(end - start);
+  const live = lane.kernel_state === "running" || lane.kernel_state === "awaiting_input" || lane.kernel_state === "resuming";
+  return live ? durationText(now - start) : "—";
+}
+
+/** The wave line: `Wave 2 (open), PR #41` or `Wave 3, being worked now`. */
+export function waveText(wave: LaneDetail["wave"]): string | null {
+  if (wave === null) return null;
+  const name = wave.wave === null ? "A wave" : `Wave ${wave.wave}`;
+  if (wave.state === "working") return `${name}, being worked now`;
+  return `${name}${wave.state === null ? "" : ` (${safe(wave.state)})`}`;
+}
+
+/** Ticks every second while `on`, for the live elapsed time. */
+function useNow(on: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return undefined;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [on]);
+  return now;
+}
+
+function StepStrip({ lane }: { readonly lane: LaneDetail }) {
+  if (lane.steps.length === 0) return <p className="loomwright-quiet" data-testid="lanes-steps-none">Loomwright reports no steps for this lane yet.</p>;
+  return (
+    <ol className="lanes-steps" aria-label={`Steps of ${safe(lane.lane)}`} data-testid="lanes-steps">
+      {lane.steps.map((s) => (
+        <li key={s.id === "" ? s.name : s.id} className="lanes-step" data-state={s.state} data-testid="lanes-step" title={s.started_at === null ? safe(s.state) : `${safe(s.state)} since ${timeText(s.started_at)}`}>
+          <span aria-hidden="true">{STEP_MARK[s.state] ?? "·"}</span> {safe(s.name)}
+          <span className="lanes-visually-hidden">{` (${safe(s.state)})`}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function ProgressLines({ lines }: { readonly lines: readonly LaneLogLine[] }) {
+  if (lines.length === 0) return <p className="loomwright-quiet" data-testid="lanes-progress-none">No progress lines in its stream log yet.</p>;
+  return (
+    <ol className="lanes-progress" aria-label="Recent progress" data-testid="lanes-progress">
+      {lines.map((l, i) => (
+        <li key={`${i}:${l.at ?? ""}`} className="lanes-progress-line" data-kind={l.kind}>
+          {l.at === null ? null : <span className="loomwright-quiet">{`${timeText(l.at)} `}</span>}
+          {l.kind === "tool" ? <span className="loomwright-mono">{`${safe(l.tool ?? "tool")} `}</span> : null}
+          {safe(l.text)}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** Stop on one lane: asks first, then the kernel's `stopLane`; shows the outcome. */
+function StopLane({ api, workspace, parentRunId, lane, onStopped }: { readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly onStopped: () => void }) {
+  const [phase, setPhase] = useState<"idle" | "asking" | "busy">("idle");
+  const [said, setSaid] = useState<{ readonly text: string; readonly problem: boolean } | null>(null);
+  const stop = async (): Promise<void> => {
+    setPhase("busy");
+    const reply = await stopOneLane(api, workspace, { parent_run_id: parentRunId, lane });
+    setPhase("idle");
+    if (reply.kind === "ok") {
+      const o: LaneStopResponse["outcome"] = reply.body.outcome;
+      setSaid({ text: `${safe(lane)}: ${STOP_OUTCOME[o.outcome] ?? safe(o.outcome)}${o.detail === "" ? "" : ` (${safe(o.detail)})`}.`, problem: o.outcome === "failed" });
+    } else if (reply.kind === "refused") setSaid({ text: safe(reply.message ?? reply.error), problem: true });
+    else setSaid({ text: replyProblem("POST …/lanes/stop", reply), problem: true });
+    onStopped();
+  };
+  return (
+    <span className="lanes-stop" data-testid="lanes-stop">
+      {phase === "asking" ? (
+        <>
+          <span>{`Stop ${safe(lane)}? Loomwright stops it; if its work isn't safe yet, it keeps the lane so it can be continued.`}</span>
+          <Button size="row" variant="danger" onClick={() => void stop()} data-testid="lanes-stop-confirm">
+            {`Stop ${safe(lane)}`}
+          </Button>
+          <Button size="row" variant="ghost" onClick={() => setPhase("idle")}>
+            Cancel
+          </Button>
+        </>
+      ) : (
+        <Button size="row" variant="secondary" loading={phase === "busy"} disabled={phase === "busy"} onClick={() => setPhase("asking")} data-testid="lanes-stop-ask">
+          Stop
+        </Button>
+      )}
+      {said === null ? null : (
+        <span className={said.problem ? "loomwright-problem" : "loomwright-quiet"} role={said.problem ? "alert" : "status"} data-testid="lanes-stop-said">
+          {said.text}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function LaneBlock({ api, workspace, run, lane, now, onChanged }: { readonly api: TabProps["api"]; readonly workspace: number; readonly run: LanePageView; readonly lane: LaneDetail; readonly now: number; readonly onChanged: () => void }) {
+  const ks = lane.kernel_state === null ? null : KERNEL_STATE[lane.kernel_state];
+  const wave = waveText(lane.wave);
+  const [outcome, setOutcome] = useState<ScopeOutcome | null>(null);
+  return (
+    <li className="loomwright-row lanes-lane" data-testid="lanes-lane" data-lane={lane.lane} data-state={lane.kernel_state ?? "unknown"}>
+      <div className="loomwright-row-head">
+        <h3 className="loomwright-row-name loomwright-mono">{safe(lane.lane)}</h3>
+        {ks === undefined || ks === null ? <Badge tone="neutral">not on the lane table</Badge> : <Badge tone={ks.tone}>{ks.words}</Badge>}
+        {lane.state === null || lane.state === lane.kernel_state ? null : <span className="loomwright-quiet" data-testid="lanes-lw-state">{`Loomwright: ${safe(lane.state.replace(/_/g, " "))}`}</span>}
+        {stoppable(lane, run.settled) ? <StopLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} onStopped={onChanged} /> : <span />}
+      </div>
+      {lane.item === null ? null : <p className="loomwright-mono loomwright-quiet" data-testid="lanes-item">{safe(lane.item)}</p>}
+      <StepStrip lane={lane} />
+      <dl className="loomwright-facts">
+        <div>
+          <dt>Started</dt>
+          <dd data-testid="lanes-started">{lane.started_at === null ? "—" : timeText(lane.started_at)}</dd>
+        </div>
+        <div>
+          <dt>Elapsed</dt>
+          <dd data-testid="lanes-elapsed">{laneElapsed(lane, now)}</dd>
+        </div>
+        <div>
+          <dt>Tokens</dt>
+          <dd data-testid="lanes-tokens">{`${tokenWords(lane.counted_tokens)}${lane.partial ? " or more" : ""}`}</dd>
+        </div>
+        <div>
+          <dt>Wave</dt>
+          <dd data-testid="lanes-wave">
+            {wave ?? "—"}
+            {lane.wave?.pr == null ? null : (
+              <>
+                {" "}
+                <PrLink pr={lane.wave.pr} />
+              </>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>Branch</dt>
+          <dd className="loomwright-mono" data-testid="lanes-branch">{lane.branch === null ? "—" : safe(lane.branch)}</dd>
+        </div>
+        <div>
+          <dt>PR</dt>
+          <dd data-testid="lanes-pr">
+            {lane.pr === null ? "—" : <PrLink pr={lane.pr} />}
+            {lane.pr_state === null ? null : <span className="loomwright-quiet">{` ${safe(lane.pr_state)}`}</span>}
+          </dd>
+        </div>
+        <div>
+          <dt>CI</dt>
+          <dd data-testid="lanes-ci">
+            {lane.ci !== null ? (CI_WORDS[lane.ci] ?? safe(lane.ci)) : lane.pr === null ? "—" : "not tracked by Studio"}
+            {lane.ci_slot?.state === "waiting" ? <span className="loomwright-quiet">{` (waiting for a CI slot${lane.ci_slot.position === null ? "" : `, position ${lane.ci_slot.position}`})`}</span> : null}
+          </dd>
+        </div>
+      </dl>
+      {lane.reason === null ? null : <p className="loomwright-quiet" data-testid="lanes-reason">{safe(lane.reason)}</p>}
+      {lane.questions.length === 0 ? null : (
+        <ul className="loomwright-items" aria-label={`Questions from ${safe(lane.lane)}`} data-testid="lanes-questions">
+          {lane.questions.map((q) =>
+            q.scope === undefined ? (
+              <QuestionRow key={q.tool_use_id} api={api} workspace={workspace} parentRunId={run.parent_run_id} q={q} onAnswered={onChanged} />
+            ) : (
+              <ScopeHoldRow
+                key={q.tool_use_id}
+                api={api}
+                workspace={workspace}
+                parentRunId={run.parent_run_id}
+                q={q}
+                scope={q.scope}
+                onAnswered={(o) => {
+                  setOutcome(o);
+                  onChanged();
+                }}
+              />
+            ),
+          )}
+        </ul>
+      )}
+      {outcome === null ? null : <ScopeOutcomeNote outcome={outcome} />}
+      <h4 className="loomwright-label">Recent progress</h4>
+      <ProgressLines lines={lane.progress} />
+    </li>
+  );
+}
+
+/** One run's Lanes page. */
+function RunLanesPage({ api, workspace, runId, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly pollMs: number }) {
+  const { read, reload } = usePolledRead(`lane-page:${workspace}:${runId}`, () => readLanePage(api, workspace, runId), (body) => !body.run.settled, pollMs);
+  const run = read.lastOk?.run;
+  const live = run !== undefined && !run.settled && run.lanes.some((l) => l.kernel_state === "running" || l.kernel_state === "awaiting_input" || l.kernel_state === "resuming");
+  const now = useNow(live);
+  const failed = read.latest !== undefined && read.latest.kind !== "ok" ? read.latest : undefined;
+  if (run === undefined) {
+    return (
+      <Note testId="lanes-state">
+        {failed === undefined ? "Reading the run's lanes…" : failed.kind === "refused" ? safe(failed.message ?? failed.error) : `The lanes can't be read: ${replyProblem("GET …/lanes/:run_id", failed)}.`}
+      </Note>
+    );
+  }
+  const counts = run.counts === null ? null : laneSummary(run.counts);
+  const tokens = run.lanes.reduce((n, l) => n + l.counted_tokens, 0);
+  return (
+    <section className="loomwright-area" aria-label={`Lanes of ${safe(run.parent_run_id)}`} data-testid="lanes-page" data-run={run.parent_run_id}>
+      <div className="loomwright-bar">
+        <span className="loomwright-mono">{safe(run.parent_run_id)}</span>
+        {run.settled ? <Badge tone="neutral">Finished</Badge> : null}
+        <span className="loomwright-quiet" data-testid="lanes-summary">
+          {counts === null ? "No lane on the table yet." : `${counts.lead}${counts.waiting}${counts.tail}.`}
+        </span>
+        <span className="loomwright-quiet" data-testid="lanes-total-tokens">{`${tokenWords(tokens)} across lanes, counted against ${safe(run.agent)}`}</span>
+      </div>
+      {failed === undefined ? null : <Note testId="lanes-stale">{`The lanes can't be read again: ${replyProblem("GET …/lanes/:run_id", failed)}. Showing the last read.`}</Note>}
+      {run.read_error === null ? null : <Note testId="lanes-read-error">{`Loomwright's lane state can't be read now (${safe(run.read_error)}); the kernel's own reads still show.`}</Note>}
+      {run.lanes.length === 0 ? (
+        <Note testId="lanes-none">No lane has started yet.</Note>
+      ) : (
+        <ul className="loomwright-rows" data-testid="lanes-list">
+          {run.lanes.map((l) => (
+            <LaneBlock key={l.lane} api={api} workspace={workspace} run={run} lane={l} now={now} onChanged={reload} />
+          ))}
+        </ul>
+      )}
+      <p className="loomwright-quiet">
+        Answers and the run's own controls are also on the <a className="loomwright-link" href={workspaceLink(workspace, "queue")}>Queue tab</a>.
+      </p>
+    </section>
+  );
+}
+
+/** No run picked: this checkout's kernel-started parallel runs, newest first, each a link to its Lanes page. */
+function PickRun({ api, workspace, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly pollMs: number }) {
+  const { read } = usePolledRead(`lanes:${workspace}`, () => readLanes(api, workspace), () => false, pollMs);
+  const runs = read.lastOk?.runs;
+  if (runs === undefined) {
+    return <Note testId="lanes-state">{read.latest === undefined || read.latest.kind === "ok" ? "Reading the parallel runs…" : `The parallel runs can't be read: ${replyProblem("GET …/lanes", read.latest)}.`}</Note>;
+  }
+  if (runs.length === 0) return <Note testId="lanes-no-runs">No parallel run started from Studio in this project yet. A run started with --parallel shows its lanes here.</Note>;
+  return (
+    <ul className="loomwright-items" aria-label="Parallel runs" data-testid="lanes-runs">
+      {runs.map((r) => (
+        <li key={r.lane_run} className="loomwright-item">
+          <a className="loomwright-link loomwright-mono" href={lanesLink(workspace, r.parent_run_id)}>
+            {safe(r.parent_run_id)}
+          </a>
+          <span className="loomwright-quiet">{` ${r.lanes.length} ${r.lanes.length === 1 ? "lane" : "lanes"}${r.settled ? ", finished" : ""}`}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The project's Lanes page: `?run=` picks the run. */
+export function LanesTab({ api, workspace, args, pollMs }: TabProps) {
+  const runId = args.run;
+  return runId === undefined || runId === "" ? <PickRun api={api} workspace={workspace} pollMs={pollMs} /> : <RunLanesPage api={api} workspace={workspace} runId={runId} pollMs={pollMs} />;
+}
