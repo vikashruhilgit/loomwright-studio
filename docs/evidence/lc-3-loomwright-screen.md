@@ -73,6 +73,8 @@ This step can't be done under Loomwright 18.3.0, for the reasons lc-2 recorded i
 
 So no Ask card can be raised for a janitor row. This step is not claimed done and is not owner-pending. It is unblocked when Loomwright drops `manual_only` for `janitor-act`, or admits a read-only janitor entry point (lc-2 lists both). Then the walk is: set `janitor-act` to Ask on its card, press Run on one Cleanup row, follow "Open approval card N" to `#/approvals/N`, approve it once, and record that the run reads Done on the row and the row is gone after the next refresh.
 
+**Superseded 2026-12-08 (owner decision, PR #392; see lc-2's note of the same date).** `manual_only` now reads as contract v2 defines it, "only the owner may start it": the owner's own Run starts it at once, with no Ask card, and Wright's and a signal's starts still get the Manual step. So the Ask walk above can't happen by design, not only under the pin. The card's mode control now reads "Only you start it: Run starts it now. Wright and signals never do, and it has no Ask or Auto." Pressing Run on a Cleanup row runs `janitor-act` on that row now. `ProjectTabs.test.tsx` covers the request and the run's progress and outcome under the row. When the run ends, the kernel re-reads the janitor report, so the row drops off without a refresh. Observed 2026-12-08 on workspace 3 (Loomwright 18.11.0): run 7 `janitor-act act --confirm fin-723cf762`, `started_by: owner`, `mode_at_start: auto`, no approval and no session, outcome "done 1 of 1 rows", and the row was gone at the next read.
+
 ### 4. `/loomwright:backlog` in Auto (observed 2026-12-04)
 
 1. Open the workspace's Actions tab and find the `backlog` card. Its badge reads "Pushes or opens PRs", because the 18.3.0 pin declares `backlog` `outward`.

@@ -96,11 +96,29 @@ describe("Cleanup", () => {
     expect(within(rows[0] as HTMLElement).getByTestId("loomwright-row-changes").textContent).toContain("On row reg-1: lane process pid 10 (reap).");
   });
 
-  it("a row's Run starts the guarded action with that row's id, and its answer shows under the row", async () => {
+  it("a row's Run starts the guarded action with that row's id; the owner's start of a manual_only action runs at once, its progress and outcome under the row", async () => {
     const fake = fakeBridge();
-    fake.route("POST /loomwright/workspaces/:id/actions/:action/start", () =>
-      ok({ mode: "manual", run: null, step: "Studio does not run Loomwright's janitor-act action in repo-1 because Loomwright marks it as one only you run.", inputs: [], forced_manual: "manual_only" }),
-    );
+    // What the kernel answers the owner's start of `janitor-act` (manual_only): it runs now, no step and no card.
+    const run = (status: "running" | "done", outcome: string | null): Record<string, unknown> => ({
+      id: 7,
+      workspace_id: 1,
+      action: "janitor-act",
+      args: null,
+      started_by: "owner",
+      mode_at_start: "auto",
+      approval_id: null,
+      session_id: null,
+      status,
+      outcome,
+      started_at: "2026-12-08T12:47:35.371Z",
+      finished_at: status === "done" ? "2026-12-08T12:47:42.017Z" : null,
+    });
+    fake.route("POST /loomwright/workspaces/:id/actions/:action/start", () => ok({ mode: "auto", run: run("running", null), step: null, deduped: false }));
+    let reads = 0;
+    fake.route("GET /loomwright/action-runs/:id", () => {
+      reads += 1;
+      return ok({ run: reads < 2 ? run("running", null) : run("done", "done 1 of 1 rows") });
+    });
     const panel = within(show("cleanup", workspace(1), fake));
     await act(async () => {
       fireEvent.click(panel.getByRole("button", { name: "Run janitor-act on reg-1" }));
@@ -109,7 +127,10 @@ describe("Cleanup", () => {
     const sent = fake.requestsTo("POST /loomwright/workspaces/:id/actions/:action/start")[0]?.req;
     expect(sent?.params).toEqual({ id: 1, action: "janitor-act" });
     expect(sent?.body).toEqual({ input: { ids: "reg-1" } });
-    expect((await panel.findByTestId("loomwright-step")).textContent).toContain("marks it as one only you run");
+    expect((await panel.findByTestId("loomwright-run-status")).textContent).toBe("Run 7: Running");
+    await waitFor(() => expect(panel.getByTestId("loomwright-outcome").textContent).toBe("Run 7: Done · done 1 of 1 rows"));
+    expect(panel.queryByTestId("loomwright-step")).toBeNull();
+    expect(panel.queryByTestId("loomwright-approval-link")).toBeNull();
   });
 
   it("with no action that acts on janitor rows, no row has a Run", () => {

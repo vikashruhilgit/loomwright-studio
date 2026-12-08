@@ -49,6 +49,8 @@ export interface CockpitCatalogueEntry {
   /** The owner's stored mode (no row: `manual`); `forced_manual` set means it is always `manual` whatever this says. */
   readonly mode: LoomwrightActionMode;
   readonly forced_manual: ForcedManualReason | null;
+  /** For a command Studio cannot run, the guarded action that does its work from the kernel (`CockpitActionDef.handled_by`); else null. */
+  readonly handled_by: string | null;
   /** What running it changes: the same sentence the Ask card shows (`changesOf`). */
   readonly changes: string;
   /** The workspace's latest run of it, or null. */
@@ -97,6 +99,7 @@ export function cockpitCatalogueOf(
       source: a.source,
       mode: mode?.mode ?? "manual",
       forced_manual: mode?.forced_manual ?? null,
+      handled_by: a.handled_by,
       changes: changesOf(a, project),
       last_run: runId === undefined ? null : (getCockpitRun(deps.store, runId) ?? null),
       unavailable: a.exclusive ? drain : null,

@@ -205,6 +205,14 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
       const ws = getSavedWorkspace(store, run.workspace_id);
       if (ws === undefined) return;
       if (readinessFixActions(readinessOf(store, ws).result).has(run.action)) startReadiness(store, ws)?.done.catch(() => undefined);
+      // A guarded action that ran (`done` or `failed`) changed the rows its report lists: re-read that report now, so
+      // the page shows what is left instead of the rows it just cleared until the next refresh. A `denied` or `inert`
+      // run changed nothing, and with the kill switch engaged no report starts.
+      if ((run.status !== "done" && run.status !== "failed") || killSwitchEngaged()) return;
+      const target = targetOf(ws.id);
+      if ("error" in target) return;
+      const report = target.contract.actions.find((a) => a.name === run.action)?.report;
+      if (typeof report === "string") refreshReports(reports, { id: ws.id, path: ws.path }, [report]);
     },
   };
   const unregisterReadiness = registerReadiness({

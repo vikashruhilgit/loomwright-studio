@@ -2865,6 +2865,11 @@ export interface LoomwrightCatalogueEntry {
   /** The owner's stored mode (no stored mode: `manual`); when `forced_manual` is set it runs as `manual` whatever this says. */
   readonly mode: LoomwrightActionMode;
   readonly forced_manual: LoomwrightForcedManual | null;
+  /**
+   * For a command Studio cannot run (`policy_blocked`), the guarded action the kernel runs instead: the one the install
+   * declares on the report of the command's name (`janitor` → `janitor-act`). Null otherwise.
+   */
+  readonly handled_by: string | null;
   /** What running it changes, in one sentence: the same text its Ask approval card shows (`payload.changes`). */
   readonly changes: string;
   /** The workspace's latest run of it, or null. */
