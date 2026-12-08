@@ -1,0 +1,206 @@
+// @vitest-environment jsdom
+// The Lanes page: one block per lane of a parallel run (state, step strip, times, tokens, wave, branch, PR, CI, recent
+// progress), its question answered through the Queue tab's own answer route, Stop asked first and sent through the
+// owner's one-lane stop route, and with no run picked the runs to pick from.
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { LaneDetail, LanePageView, LoomwrightWorkspaceResponse } from "../../api/contract";
+import { fakeBridge, ok } from "../../store/fake-bridge";
+import { LanesTab, laneElapsed, waveText } from "./LanesTab";
+import { refused } from "./test-fixtures";
+
+afterEach(cleanup);
+
+const RUN = "automate-2026-12-08-223227";
+
+function lane(over: Partial<LaneDetail> = {}): LaneDetail {
+  return {
+    lane: "L1",
+    kernel_state: "running",
+    state: "running",
+    reason: null,
+    item: ".supervisor/requirements/a.md",
+    branch: "lw/item-a",
+    pr: "https://github.com/o/r/pull/41",
+    pr_state: "open",
+    ci: "pending",
+    ci_slot: { state: "none", position: null },
+    started_at: "2026-12-08T17:05:00Z",
+    ended_at: null,
+    steps: [
+      { id: "pick", name: "Pick", state: "done", started_at: null, ended_at: null },
+      { id: "plan", name: "Plan", state: "active", started_at: "2026-12-08T17:06:00Z", ended_at: null },
+      { id: "build", name: "Build", state: "pending", started_at: null, ended_at: null },
+    ],
+    wave: { wave: 1, state: "open", pr: "https://github.com/o/r/pull/40", branch: "lw/automate/w1" },
+    counted_tokens: 1500,
+    partial: false,
+    progress: [
+      { kind: "text", at: "2026-12-08T17:10:00Z", tool: null, text: "Reading the requirement.", session: "s-1" },
+      { kind: "tool", at: null, tool: "Bash", text: "Check the tree", session: "s-1" },
+    ],
+    questions: [],
+    ...over,
+  };
+}
+
+function page(over: Partial<LanePageView> = {}): LanePageView {
+  return {
+    lane_run: 1,
+    parent_run_id: RUN,
+    coordinator_session: 339,
+    agent: "lw-manager",
+    settled: false,
+    counts: { total: 3, running: 1, waiting: 1, done: 1, abandoned: 0, stopped: 0 },
+    generated_at: null,
+    run_started_at: null,
+    lanes: [
+      lane(),
+      lane({
+        lane: "L2",
+        kernel_state: "awaiting_input",
+        state: "awaiting_input",
+        pr: null,
+        ci: null,
+        branch: null,
+        ci_slot: { state: "waiting", position: 2 },
+        steps: [],
+        wave: { wave: 2, state: "working", pr: null, branch: null },
+        progress: [],
+        questions: [{ lane: "L2", tool_use_id: "toolu_2", question: "Save it?", header: "LP-SAVE-NOTE", options: ["Save and exit", "Discard"], asked_at: null }],
+      }),
+      lane({ lane: "L3", kernel_state: "done", state: null, steps: [], wave: null, progress: [], counted_tokens: 0 }),
+    ],
+    read_error: null,
+    ...over,
+  };
+}
+
+const data = {} as LoomwrightWorkspaceResponse;
+const props = (api: ReturnType<typeof fakeBridge>["bridge"], args: Record<string, string>) => ({ api, workspace: 5, data, reload: () => undefined, action: null, args, pollMs: 60_000 });
+
+describe("the Lanes page", () => {
+  it("shows one block per lane: state, steps, times, tokens, wave, branch, PR, CI and recent progress", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", (req) => {
+      expect(req.params).toEqual({ id: 5, run_id: RUN });
+      return ok({ workspace_id: 5, run: page() });
+    });
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const blocks = await screen.findAllByTestId("lanes-lane");
+    expect(blocks.map((b) => [b.getAttribute("data-lane"), b.getAttribute("data-state")])).toEqual([["L1", "running"], ["L2", "awaiting_input"], ["L3", "done"]]);
+    expect(screen.getByTestId("lanes-summary").textContent).toBe("3 lanes: 1 running, 1 waiting on you, 1 done.");
+    const l1 = within(blocks[0] as HTMLElement);
+    expect(l1.getAllByTestId("lanes-step").map((s) => [s.textContent, s.getAttribute("data-state")])).toEqual([
+      ["✓ Pick (done)", "done"],
+      ["● Plan (active)", "active"],
+      ["○ Build (pending)", "pending"],
+    ]);
+    expect(l1.getByTestId("lanes-tokens").textContent).toBe("1,500 tokens");
+    expect(l1.getByTestId("lanes-wave").textContent).toBe("Wave 1 (open) PR #40");
+    expect(l1.getByTestId("lanes-branch").textContent).toBe("lw/item-a");
+    expect(within(l1.getByTestId("lanes-pr")).getByRole("link").getAttribute("href")).toBe("https://github.com/o/r/pull/41");
+    expect(l1.getByTestId("lanes-ci").textContent).toBe("running");
+    expect(l1.getByTestId("lanes-progress").textContent).toMatch(/Reading the requirement\..*Bash Check the tree/);
+    const l2 = within(blocks[1] as HTMLElement);
+    expect(l2.getByTestId("lanes-wave").textContent).toBe("Wave 2, being worked now");
+    expect(l2.getByTestId("lanes-ci").textContent).toBe("— (waiting for a CI slot, position 2)");
+    expect(l2.getByTestId("lanes-steps-none")).toBeTruthy();
+    // A done lane has no Stop.
+    expect(within(blocks[2] as HTMLElement).queryByTestId("lanes-stop")).toBeNull();
+  });
+
+  it("answers a lane's question through the Queue tab's own answer route", async () => {
+    const fake = fakeBridge();
+    let answered = false;
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: answered ? page({ lanes: [lane()] }) : page() }));
+    fake.route("POST /loomwright/workspaces/:id/lanes/answer", (req) => {
+      expect(req.body).toEqual({ parent_run_id: RUN, lane: "L2", tool_use_id: "toolu_2", label: "Save and exit" });
+      answered = true;
+      return ok({ ok: true, line: "lane-answer: resumed L2" });
+    });
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    fireEvent.click(await screen.findByText("Save and exit"));
+    await waitFor(() => expect(screen.queryByTestId("loomwright-lane-question")).toBeNull());
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")).toHaveLength(1);
+  });
+
+  it("answers a lane held scope_hold with the Queue tab's own scope row, through the same route", async () => {
+    const fake = fakeBridge();
+    const held = {
+      lane: "L2",
+      tool_use_id: "scope_hold",
+      question: "L2 is held before its Supervisor phase (scope_hold)",
+      header: "AUT-OVERLAP",
+      options: ["Continue in parallel", "Serialize", "Defer to next wave", "Revise"],
+      asked_at: null,
+      scope: { gate: "AUT-OVERLAP" as const, waits_for: null, after: ["L1"], check: ["shares app/x.ts with L1"] },
+    };
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [lane(), lane({ lane: "L2", kernel_state: "stopped", questions: [held] })] }) }));
+    fake.route("POST /loomwright/workspaces/:id/lanes/answer", (req) => {
+      expect(req.body).toEqual({ parent_run_id: RUN, lane: "L2", tool_use_id: "scope_hold", label: "Serialize", after: "L1" });
+      return ok({ ok: true, line: "L2 waits for L1.", status: "held" });
+    });
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const row = await screen.findByTestId("loomwright-lane-scope-hold");
+    expect(within(row).getByTestId("loomwright-lane-scope-check").textContent).toBe("shares app/x.ts with L1");
+    fireEvent.click(within(row).getByText("Serialize after L1"));
+    expect((await screen.findByTestId("loomwright-lane-scope-outcome")).textContent).toBe("L2 waits for L1.");
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")).toHaveLength(1);
+  });
+
+  it("asks before Stop, sends the one-lane stop, and says what happened", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
+    fake.route("POST /loomwright/workspaces/:id/lanes/stop", (req) => {
+      expect(req.body).toEqual({ parent_run_id: RUN, lane: "L1" });
+      return ok({ ok: true, outcome: { lane: "L1", outcome: "stopped", detail: "lane-remove: refused — dirty working tree" } });
+    });
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const l1 = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    fireEvent.click(l1.getByTestId("lanes-stop-ask"));
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/stop")).toHaveLength(0);
+    fireEvent.click(l1.getByTestId("lanes-stop-confirm"));
+    await waitFor(() => expect(l1.getByTestId("lanes-stop-said").textContent).toMatch(/L1: it stopped; Loomwright kept its work/));
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/stop")).toHaveLength(1);
+  });
+
+  it("shows a refused stop and an unknown run in the kernel's words", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => refused(404, "not_found", "no kernel-started parallel run x in this workspace"));
+    render(<LanesTab {...props(fake.bridge, { run: "x" })} />);
+    await waitFor(() => expect(screen.getByTestId("lanes-state").textContent).toBe("no kernel-started parallel run x in this workspace"));
+    cleanup();
+    const fake2 = fakeBridge();
+    fake2.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
+    fake2.route("POST /loomwright/workspaces/:id/lanes/stop", () => refused(409, "lane_not_live", "L1 is already removed"));
+    render(<LanesTab {...props(fake2.bridge, { run: RUN })} />);
+    const l1 = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    fireEvent.click(l1.getByTestId("lanes-stop-ask"));
+    fireEvent.click(l1.getByTestId("lanes-stop-confirm"));
+    await waitFor(() => expect(l1.getByRole("alert").textContent).toBe("L1 is already removed"));
+  });
+
+  it("with no run picked, lists this checkout's parallel runs as links to their Lanes page", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes", () =>
+      ok({
+        workspace_id: 5,
+        runs: [{ lane_run: 1, parent_run_id: RUN, coordinator_session: 339, agent: "lw-manager", settled: false, coordinator_tokens: 0, lane_tokens: 0, lanes: [], questions: [], read_error: null, not_cli_login: [], last_stop: null }],
+      }),
+    );
+    render(<LanesTab {...props(fake.bridge, {})} />);
+    const link = within(await screen.findByTestId("lanes-runs")).getByRole("link");
+    expect(link.getAttribute("href")).toBe(`#/loomwright/5/lanes?run=${RUN}`);
+  });
+
+  it("words elapsed time and the wave", () => {
+    const now = Date.parse("2026-12-08T17:15:30Z");
+    expect(laneElapsed({ started_at: "2026-12-08T17:05:00Z", ended_at: null, kernel_state: "running" }, now)).toBe("10m 30s");
+    expect(laneElapsed({ started_at: "2026-12-08T17:05:00Z", ended_at: "2026-12-08T19:05:00Z", kernel_state: "done" }, now)).toBe("2h 00m");
+    expect(laneElapsed({ started_at: "2026-12-08T17:05:00Z", ended_at: null, kernel_state: "stopped" }, now)).toBe("—");
+    expect(laneElapsed({ started_at: null, ended_at: null, kernel_state: "running" }, now)).toBe("—");
+    expect(waveText(null)).toBeNull();
+    expect(waveText({ wave: null, state: "merged", pr: null, branch: null })).toBe("A wave (merged)");
+  });
+});

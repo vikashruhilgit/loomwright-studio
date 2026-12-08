@@ -16,6 +16,7 @@ import { countText } from "../../components/format";
 import { safe } from "../settings/model";
 import { answerLane, readLanes, replyProblem, usePolledRead } from "./cockpit-api";
 import { Note } from "./parts";
+import { lanesLink } from "./route";
 
 /** Tokens in the owner's words: `12,345 tokens`. */
 export function tokenWords(n: number): string {
@@ -40,7 +41,7 @@ const WHY_WORDS: Readonly<Record<string, string>> = Object.freeze({
 });
 
 /** A PR link only for a github.com pull request URL; anything else is text. */
-function PrLink({ pr }: { readonly pr: string | null }) {
+export function PrLink({ pr }: { readonly pr: string | null }) {
   if (pr === null) return null;
   return /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(pr) ? (
     <a className="loomwright-link" href={pr} target="_blank" rel="noreferrer">
@@ -51,14 +52,14 @@ function PrLink({ pr }: { readonly pr: string | null }) {
   );
 }
 
-/** One pending lane question with its options as buttons. */
-function QuestionRow({ api, workspace, run, q, onAnswered }: { readonly api: StudioBridge; readonly workspace: number; readonly run: LaneRunView; readonly q: LaneQuestion; readonly onAnswered: () => void }) {
+/** One pending lane question with its options as buttons: the one answer path (the Queue tab and the Lanes page). */
+export function QuestionRow({ api, workspace, parentRunId, q, onAnswered }: { readonly api: StudioBridge; readonly workspace: number; readonly parentRunId: string; readonly q: LaneQuestion; readonly onAnswered: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const answer = async (label: string): Promise<void> => {
     setBusy(label);
     setProblem(null);
-    const reply = await answerLane(api, workspace, { parent_run_id: run.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label });
+    const reply = await answerLane(api, workspace, { parent_run_id: parentRunId, lane: q.lane, tool_use_id: q.tool_use_id, label });
     setBusy(null);
     if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
     else if (reply.kind !== "ok") setProblem(replyProblem("POST …/lanes/answer", reply));
@@ -89,7 +90,7 @@ function QuestionRow({ api, workspace, run, q, onAnswered }: { readonly api: Stu
 }
 
 /** What the owner's last scope answer came to: kept on the run, since the held lane's row may be gone after it. */
-interface ScopeOutcome {
+export interface ScopeOutcome {
   readonly lane: string;
   readonly answer: LaneAnswerResponse;
 }
@@ -101,15 +102,15 @@ function scopeHoldWords(q: LaneQuestion, scope: ScopeHoldView): string {
   return `${q.lane} saved its plan and is held before it writes code: its files may overlap another lane of this wave.`;
 }
 
-/** A lane held before it writes code: Loomwright's re-check, its options, and Serialize after a lane the owner picks. */
-function ScopeHoldRow({ api, workspace, run, q, scope, onAnswered }: { readonly api: StudioBridge; readonly workspace: number; readonly run: LaneRunView; readonly q: LaneQuestion; readonly scope: ScopeHoldView; readonly onAnswered: (outcome: ScopeOutcome | null) => void }) {
+/** A lane held before it writes code: Loomwright's re-check, its options, and Serialize after a lane the owner picks (the Queue tab and the Lanes page). */
+export function ScopeHoldRow({ api, workspace, parentRunId, q, scope, onAnswered }: { readonly api: StudioBridge; readonly workspace: number; readonly parentRunId: string; readonly q: LaneQuestion; readonly scope: ScopeHoldView; readonly onAnswered: (outcome: ScopeOutcome | null) => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [after, setAfter] = useState<string>(scope.after[0] ?? "");
   const answer = async (label: string, afterLane?: string): Promise<void> => {
     setBusy(label);
     setProblem(null);
-    const reply = await answerLane(api, workspace, { parent_run_id: run.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label, ...(afterLane === undefined ? {} : { after: afterLane }) });
+    const reply = await answerLane(api, workspace, { parent_run_id: parentRunId, lane: q.lane, tool_use_id: q.tool_use_id, label, ...(afterLane === undefined ? {} : { after: afterLane }) });
     setBusy(null);
     if (reply.kind === "ok") onAnswered({ lane: q.lane, answer: reply.body });
     else {
@@ -178,7 +179,7 @@ function ScopeHoldRow({ api, workspace, run, q, scope, onAnswered }: { readonly 
 }
 
 /** The owner's last scope answer: its outcome in words, and Loomwright's own lines (a merge to run, for one). */
-function ScopeOutcomeNote({ outcome }: { readonly outcome: ScopeOutcome }) {
+export function ScopeOutcomeNote({ outcome }: { readonly outcome: ScopeOutcome }) {
   const lines = outcome.answer.status === "integrate" ? (outcome.answer.lines ?? []) : [];
   return (
     <div className="loomwright-item" role="status" data-testid="loomwright-lane-scope-outcome" data-status={outcome.answer.status ?? "done"}>
@@ -203,7 +204,10 @@ function LaneRunCard({ api, workspace, run, onChanged }: { readonly api: StudioB
     <div className="loomwright-lane-run" data-testid="loomwright-lane-run" data-run={run.parent_run_id}>
       <p className="loomwright-item">
         <span className="loomwright-mono">{safe(run.parent_run_id)}</span>
-        {run.settled ? <Badge tone="neutral">Finished</Badge> : <Badge tone="accent">Lanes</Badge>}
+        {run.settled ? <Badge tone="neutral">Finished</Badge> : <Badge tone="accent">Lanes</Badge>}{" "}
+        <a className="loomwright-link" href={lanesLink(workspace, run.parent_run_id)} data-testid="loomwright-lane-run-open">
+          Open the Lanes page
+        </a>
         <span className="loomwright-quiet" data-testid="loomwright-lane-tokens">{` Lanes ${tokenWords(run.lane_tokens)}, coordinator ${tokenWords(run.coordinator_tokens)}; both count against ${safe(run.agent)}.`}</span>
       </p>
       {run.not_cli_login.length === 0 ? null : (
@@ -233,13 +237,13 @@ function LaneRunCard({ api, workspace, run, onChanged }: { readonly api: StudioB
         <ul className="loomwright-items" aria-label="Lane questions" data-testid="loomwright-lane-questions">
           {run.questions.map((q) =>
             q.scope === undefined ? (
-              <QuestionRow key={`${q.lane}:${q.tool_use_id}`} api={api} workspace={workspace} run={run} q={q} onAnswered={onChanged} />
+              <QuestionRow key={`${q.lane}:${q.tool_use_id}`} api={api} workspace={workspace} parentRunId={run.parent_run_id} q={q} onAnswered={onChanged} />
             ) : (
               <ScopeHoldRow
                 key={`${q.lane}:${q.tool_use_id}`}
                 api={api}
                 workspace={workspace}
-                run={run}
+                parentRunId={run.parent_run_id}
                 q={q}
                 scope={q.scope}
                 onAnswered={(o) => {

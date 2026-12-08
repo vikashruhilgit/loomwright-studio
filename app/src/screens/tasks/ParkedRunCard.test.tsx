@@ -108,7 +108,7 @@ describe("the card's fields", () => {
     expect(card.textContent).toContain("lanes running (3)");
     const summary = screen.getByTestId("parked-run-lanes");
     expect(summary.textContent).toBe("4 lanes: 2 running, 1 waiting on you, 0 done, 1 stopped");
-    expect(summary.getAttribute("href")).toBe("#/loomwright/7/queue");
+    expect(summary.getAttribute("href")).toBe("#/loomwright/7/lanes?run=2026-11-16-tickets");
     expect(screen.getByTestId("parked-run-lanes-waiting").textContent).toBe("1 waiting on you");
     expect(resumeButton().disabled).toBe(true);
   });

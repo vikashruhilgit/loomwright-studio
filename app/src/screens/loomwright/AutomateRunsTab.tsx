@@ -31,6 +31,7 @@ import { AnswerItem } from "./ProjectSettings";
 import { StartButton, StartNote, useStartContext } from "./PageStart";
 import type { StartContext } from "./PageStart";
 import type { TabProps } from "./ProjectTabs";
+import { lanesLink } from "./route";
 
 /** Runs per page. */
 export const AUTOMATE_RUNS_PAGE = 50;
@@ -106,6 +107,13 @@ export function RunLanes({ api, workspace, runId, pollMs }: { readonly api: TabP
   const lanes = read.lastOk?.runs.find((r) => r.parent_run_id === runId)?.lanes ?? [];
   if (lanes.length === 0) return null;
   return (
+    <>
+    <p className="loomwright-item">
+      <a className="loomwright-link" href={lanesLink(workspace, runId)} data-testid="loomwright-automate-lanes-open">
+        Open the Lanes page
+      </a>
+      <span className="loomwright-quiet"> for each lane's steps, progress, tokens, wave, PR and CI.</span>
+    </p>
     <ul className="loomwright-items" aria-label={`Lanes of ${safe(runId)}`} data-testid="loomwright-automate-lanes">
       {lanes.map((l) => (
         <li key={l.lane} className="loomwright-item" data-testid="loomwright-automate-lane" data-lane={l.lane} data-state={l.state}>
@@ -121,6 +129,7 @@ export function RunLanes({ api, workspace, runId, pollMs }: { readonly api: TabP
         </li>
       ))}
     </ul>
+    </>
   );
 }
 

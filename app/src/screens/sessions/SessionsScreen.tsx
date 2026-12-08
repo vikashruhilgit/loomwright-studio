@@ -21,13 +21,14 @@
 // The shell hands screens no bridge, so the exported component reads
 // `window.api` itself and calls no store hook before that check: with no
 // bridge (a unit test of the shell) it renders a plain state, never a throw.
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import type {
   AbandonResponse,
   ApiRequest,
   ApiResult,
   EventFrame,
+  LaneSessionRow,
   RosterEntry,
   SessionControlResponse,
   SessionSummary,
@@ -48,6 +49,7 @@ import { StreamingLog } from "../../components/StreamingLog/StreamingLog";
 import { liveStoreFor, useLiveStore, useResource } from "../../store/react";
 import type { ResourceError } from "../../store/store";
 import { printable } from "../approvals/printable";
+import { LaneSessionDetail, LaneSessionRowView, useLaneSessions } from "./LaneSessions";
 import {
   type ControlState,
   type ControlVerb,
@@ -269,6 +271,8 @@ function SessionsView({ api, registry }: { readonly api: StudioBridge; readonly 
   const readerFor = useOutputReaders(api);
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  /** The open lane session (a read-only row nested under its coordinator), or null. */
+  const [laneSel, setLaneSel] = useState<string | null>(null);
   const [controls, setControls] = useState<ReadonlyMap<number, ControlState>>(new Map());
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
   /** The sessions with a control request in flight: the one guard Stop, ⌘. and the commands share. */
@@ -295,6 +299,9 @@ function SessionsView({ api, registry }: { readonly api: StudioBridge; readonly 
   const ordered = useMemo(() => displayOrder(groups), [groups]);
   const anyLive = ordered.some((s) => isLive(s.status));
   const now = useNow(anyLive);
+  const laneSessions = useLaneSessions(api, list);
+  const openLane = laneSel === null ? undefined : [...laneSessions.values()].flat().find((r) => r.claude_session === laneSel);
+  const laneShown = openLane !== undefined;
 
   const rowFor = useCallback(
     (session: SessionSummary): Row => {
@@ -452,9 +459,10 @@ function SessionsView({ api, registry }: { readonly api: StudioBridge; readonly 
     if (was && !dialogOpen) recoverFocus("region");
   }, [dialogOpen, recoverFocus]);
 
-  const latest = useRef({ selected, ordered, dialogOpen, statusBody, controls });
+  // While a lane session is open, the controls act on nothing: the coordinator is not what is on show.
+  const latest = useRef({ selected: laneShown ? undefined : selected, cursor: selected, ordered, dialogOpen, statusBody, controls });
   useLayoutEffect(() => {
-    latest.current = { selected, ordered, dialogOpen, statusBody, controls };
+    latest.current = { selected: laneShown ? undefined : selected, cursor: selected, ordered, dialogOpen, statusBody, controls };
   });
 
   const canStop = useCallback((): boolean => {
@@ -536,10 +544,11 @@ function SessionsView({ api, registry }: { readonly api: StudioBridge; readonly 
   );
 
   const moveSelection = useCallback((delta: 1 | -1): boolean => {
-    const { selected: current, ordered: rows } = latest.current;
+    const { cursor: current, ordered: rows } = latest.current;
     if (rows.length === 0) return false;
     const at = current === undefined ? -1 : rows.findIndex((s) => s.id === current.id);
     const next = rows[Math.min(rows.length - 1, Math.max(0, at + delta))];
+    setLaneSel(null);
     if (next !== undefined) setSelectedId(next.id);
     return true;
   }, []);
@@ -679,17 +688,28 @@ function SessionsView({ api, registry }: { readonly api: StudioBridge; readonly 
             <SessionList
               groups={groups}
               rowFor={rowFor}
-              selectedId={selected?.id ?? null}
+              selectedId={laneShown ? null : (selected?.id ?? null)}
               waitingNote={waitingNote}
               watchRow={watchRow}
-              onSelect={setSelectedId}
+              onSelect={(id) => {
+                setLaneSel(null);
+                setSelectedId(id);
+              }}
               onMove={moveSelection}
+              lanesOf={(id) => laneSessions.get(id) ?? []}
+              laneSelected={laneShown ? laneSel : null}
+              onSelectLane={(id, coordinator) => {
+                setLaneSel(id);
+                setSelectedId(coordinator);
+              }}
             />
           )}
         </div>
         <div className="sessions-detail-pane">
           {state === "loading" ? (
             <div className="sessions-detail" aria-hidden="true" />
+          ) : openLane !== undefined ? (
+            <LaneSessionDetail api={api} row={openLane} />
           ) : goneId !== null ? (
             <section
               className="sessions-detail"
@@ -739,13 +759,18 @@ interface SessionListProps {
   readonly watchRow: FocusWatch;
   readonly onSelect: (id: number) => void;
   readonly onMove: (delta: 1 | -1) => boolean;
+  /** A coordinator session's lane sessions, shown as read-only rows under it. */
+  readonly lanesOf: (sessionId: number) => readonly LaneSessionRow[];
+  /** The open lane session, or null. */
+  readonly laneSelected: string | null;
+  readonly onSelectLane: (claudeSession: string, coordinator: number) => void;
 }
 
 /**
  * One `listbox` over the three groups, so J / K and the arrows walk every row in display order. A roving
  * tabindex: Tab reaches the selected row; focus follows a selection that moves while it is inside.
  */
-function SessionList({ groups, rowFor, selectedId, waitingNote, watchRow, onSelect, onMove }: SessionListProps) {
+function SessionList({ groups, rowFor, selectedId, waitingNote, watchRow, onSelect, onMove, lanesOf, laneSelected, onSelectLane }: SessionListProps) {
   const idBase = useId();
   const listRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef(new Map<number, HTMLDivElement>());
@@ -785,14 +810,12 @@ function SessionList({ groups, rowFor, selectedId, waitingNote, watchRow, onSele
               </div>
             ) : (
               group.sessions.map((session) => (
-                <SessionRow
-                  key={session.id}
-                  row={rowFor(session)}
-                  selected={session.id === selectedId}
-                  onRowRef={onRowRef}
-                  watchRow={watchRow}
-                  onSelect={onSelect}
-                />
+                <Fragment key={session.id}>
+                  <SessionRow row={rowFor(session)} selected={session.id === selectedId} onRowRef={onRowRef} watchRow={watchRow} onSelect={onSelect} />
+                  {lanesOf(session.id).map((lane) => (
+                    <LaneSessionRowView key={lane.claude_session} row={lane} selected={lane.claude_session === laneSelected} onSelect={(id) => onSelectLane(id, session.id)} />
+                  ))}
+                </Fragment>
               ))
             )}
           </div>

@@ -1071,3 +1071,68 @@ button.loomwright-link:focus-visible {
   font-family: var(--font-mono);
   font-size: var(--type-caption-size);
 }
+
+/* The Lanes page: one block per lane of a parallel run (`LanesTab.tsx`). */
+.lanes-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lanes-step {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--ink-tertiary);
+  font-family: var(--type-caption-family);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.lanes-step[data-state="done"] {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+.lanes-step[data-state="active"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.lanes-step[data-state="waiting"],
+.lanes-step[data-state="held"] {
+  color: var(--attention);
+  background: var(--attention-soft);
+}
+.lanes-step[data-state="trouble"] {
+  color: var(--danger);
+}
+.lanes-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  overflow-wrap: anywhere;
+}
+.lanes-progress-line[data-kind="error"] {
+  color: var(--danger);
+}
+.lanes-stop {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.lanes-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

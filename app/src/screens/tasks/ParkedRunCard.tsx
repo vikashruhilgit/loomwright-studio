@@ -45,7 +45,7 @@ import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { Icon } from "../../components/icons";
 import { printable } from "../approvals/printable";
-import { workspaceLink } from "../loomwright/route";
+import { lanesLink } from "../loomwright/route";
 import { DiscardAttempt } from "./DiscardAttempt";
 import type { DiscardCalls } from "./DiscardAttempt";
 import { clockText, table } from "./model";
@@ -195,8 +195,8 @@ export function canReply(run: PausedRunView): boolean {
   return last !== undefined && last !== null && last.status !== "running" && last.status !== "starting" && (run.blocked === null || run.blocked === "lock_settling");
 }
 
-/** The lane summary as a link to the run's lanes on the Loomwright page (its Queue tab), or text when the checkout is no saved workspace. */
-function LaneSummaryLine({ counts, workspace }: { readonly counts: LaneCounts; readonly workspace: number | null }) {
+/** The lane summary as a link to the run's Lanes page on the Loomwright page, or text when the checkout is no saved workspace. */
+function LaneSummaryLine({ counts, workspace, runId }: { readonly counts: LaneCounts; readonly workspace: number | null; readonly runId: string }) {
   const parts = laneSummary(counts);
   const text = (
     <>
@@ -214,7 +214,7 @@ function LaneSummaryLine({ counts, workspace }: { readonly counts: LaneCounts; r
   return workspace === null ? (
     <span data-testid="parked-run-lanes">{text}</span>
   ) : (
-    <a className="parked-run-lanes-link" href={workspaceLink(workspace, "queue")} title="Open this run's lanes" data-testid="parked-run-lanes">
+    <a className="parked-run-lanes-link" href={lanesLink(workspace, runId)} title="Open this run's Lanes page" data-testid="parked-run-lanes">
       {text}
     </a>
   );
@@ -366,7 +366,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
         )}
         <span className="tasks-card-why" data-testid="parked-run-reason">
           {laned && counts !== null ? (
-            <LaneSummaryLine counts={counts} workspace={run.workspace_id ?? null} />
+            <LaneSummaryLine counts={counts} workspace={run.workspace_id ?? null} runId={run.run_id} />
           ) : laned
             ? lanesText(lanes)
             : run.stranded
