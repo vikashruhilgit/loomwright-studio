@@ -13,6 +13,10 @@
 //     and, after a READY drain, `- ready_sha: <sha> | ready_at: <ISO> | termination_reason: <t>`.
 //   - the run lock: `<checkout>/.supervisor/run.lock/meta` (tab-separated `key<TAB>value`,
 //     with a `pid` key), `scripts/run-lock.sh`.
+//   - a parallel run's lanes: `<checkout>/.supervisor/automate/<run_id>.lanes`, read for
+//     every run not `done` through `../loomwright/lanes.ts` `liveLanesOf`. A parallel
+//     run's coordinator launches its lanes and ends, releasing the lock, while the lanes
+//     run on detached: a `running` run with lanes in flight is running, never stranded.
 //
 // Fail closed: a folder, file or lock this module cannot read answers
 // `{ok: false, reason}`, never "no runs", so a caller never reads an unreadable
@@ -21,9 +25,12 @@
 // control characters before it is returned, and never run or interpolated.
 //
 // The `studio` CLI loads this module through the feature registry, so it imports
-// only `node:` builtins: never the Agent SDK, the session manager or `kernel.ts`.
+// only `node:` builtins and `../loomwright/lanes.ts` (itself only builtins): never
+// the Agent SDK, the session manager or `kernel.ts`.
 import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { liveLanesOf, psRead } from "../loomwright/lanes.js";
+import type { LiveLane, PsRead } from "../loomwright/lanes.js";
 import { oneLine } from "./text-rules.js";
 
 /** The title line that makes a file in `.supervisor/automate/` a run file. */
@@ -71,6 +78,16 @@ export interface RunFile {
    * step), and `current` is `null` then.
    */
   readonly pause_reason: string | null;
+  /**
+   * A parallel run's lanes still in flight (`liveLanesOf`): running, waiting on the owner's answer, or resuming from
+   * one. Absent or empty when the run has no lane table, none is in flight, or the run is `done`.
+   */
+  readonly lanes?: readonly LiveLane[];
+}
+
+/** The lanes of `run` in flight, `[]` when none (or the field is absent). */
+export function lanesInFlight(run: Pick<RunFile, "lanes">): readonly LiveLane[] {
+  return run.lanes ?? [];
 }
 
 /** The run lock, as read. `held` is true when its recorded holder is alive. */
@@ -234,7 +251,7 @@ function readLock(checkout: string): RunLock {
  * read (the folder, a candidate file, an oversize run file, a run file whose name
  * is not a usable run id, the lock) is `{ok: false}` with the reason. Never throws.
  */
-export function readRunState(checkout: string): RunStateRead {
+export function readRunState(checkout: string, opts: { readonly ps?: PsRead; readonly nowMs?: number } = {}): RunStateRead {
   try {
     const dir = join(checkout, ".supervisor", "automate");
     let names: string[];
@@ -255,7 +272,15 @@ export function readRunState(checkout: string): RunStateRead {
       if (!isRunId(runId)) return { ok: false, reason: "run_file_name_unusable" };
       if (lstatSync(path).size > MAX_RUN_FILE_BYTES) return { ok: false, reason: "run_file_too_large" };
       const run = parseRunFile(runId, readFileSync(path, "utf8"));
-      if (run !== undefined) runs.push(run);
+      if (run === undefined) continue;
+      if (run.status === "done") {
+        runs.push(run);
+        continue;
+      }
+      // A lane table this cannot read fails the whole read closed: a run whose lanes may be working is never read idle.
+      const lanes = liveLanesOf(checkout, runId, opts.ps ?? psRead, opts.nowMs ?? Date.now());
+      if (lanes === undefined) return { ok: false, reason: "lane_table_unreadable" };
+      runs.push(lanes.length === 0 ? run : { ...run, lanes });
     }
     return { ok: true, runs, lock: readLock(checkout) };
   } catch {
@@ -271,9 +296,10 @@ export function parsePullUrl(url: string | null): { readonly repo: string; reado
 }
 
 /**
- * `live` when a run file reads `running` or the run lock's holder is alive (a second
- * run is refused either way: single drain); else `parked` when a paused run's
- * current item is not done; else `idle`. Parked items are listed in every case.
+ * `live` when a run file reads `running`, the run lock's holder is alive, or a run has
+ * lanes in flight (a second run is refused each way: single drain); else `parked`
+ * when a paused run's current item is not done; else `idle`. Parked items are
+ * listed in every case.
  */
 export function summarizeRuns(read: Extract<RunStateRead, { ok: true }>): RunSummary {
   const running = read.runs.find((r) => r.status === "running");
@@ -293,7 +319,8 @@ export function summarizeRuns(read: Extract<RunStateRead, { ok: true }>): RunSum
       ready_at: cur.ready_at,
     });
   }
-  if (running !== undefined || read.lock.held) return { state: "live", run_id: running?.run_id ?? null, parked };
+  const laned = read.runs.find((r) => lanesInFlight(r).length > 0);
+  if (running !== undefined || read.lock.held || laned !== undefined) return { state: "live", run_id: running?.run_id ?? laned?.run_id ?? null, parked };
   return { state: parked.length > 0 ? "parked" : "idle", run_id: null, parked };
 }
 
@@ -301,6 +328,9 @@ export function summarizeRuns(read: Extract<RunStateRead, { ok: true }>): RunSum
  * A run the owner's Resume shows and acts on (23j, 23l): a `paused` run file, or
  * a stranded one (`stranded: true`): its file still reads `running` while the
  * run lock has no live holder, because the session that ran it ended mid-item.
+ * A `running` parallel run whose coordinator ended while its lanes go on is listed
+ * too, never stranded: `lanes` names them, and nothing may resume, retire or
+ * discard it until they settle (`resumeWouldDoubleDrain`).
  */
 export interface PausedRun {
   readonly run_id: string;
@@ -310,6 +340,8 @@ export interface PausedRun {
   readonly item: string | null;
   readonly pr: string | null;
   readonly stranded: boolean;
+  /** The run's lanes in flight; `[]` when none. Non-empty means the run is going, not stranded or paused for good. */
+  readonly lanes: readonly LiveLane[];
 }
 
 /**
@@ -317,7 +349,9 @@ export interface PausedRun {
  * file, whether or not it names a current item (`summarizeRuns` lists only those
  * that do), and, only while the run lock has no live holder, each `running` one
  * (23l: stranded). A live holder means the run is running, so it is never listed
- * then. Whether a kernel session is still starting it is the caller's check.
+ * then. A `running` run with lanes in flight is listed with them and
+ * `stranded: false`: its coordinator ended, its lanes did not. Whether a kernel
+ * session is still starting it is the caller's check.
  */
 export function pausedRuns(read: Extract<RunStateRead, { ok: true }>): PausedRun[] {
   return read.runs
@@ -328,18 +362,41 @@ export function pausedRuns(read: Extract<RunStateRead, { ok: true }>): PausedRun
       pause_reason: r.pause_reason,
       item: r.current?.item ?? null,
       pr: r.current?.pr ?? null,
-      stranded: r.status === "running",
+      stranded: r.status === "running" && lanesInFlight(r).length === 0,
+      lanes: lanesInFlight(r),
     }));
 }
 
 /**
  * Whether resuming `runId` would start a second drain (23l): the run lock has a
- * live holder, or another run file reads `running`. Unlike `summarizeRuns`, the
- * run's own `running` status does not count: with no live holder it is stranded,
- * and resuming it is how it continues.
+ * live holder, another run file reads `running`, or any run, this one included,
+ * has lanes in flight (a parallel run's coordinator ended while its lanes go on:
+ * a resume, retire or discard would act under them). Unlike `summarizeRuns`, the
+ * run's own `running` status does not count: with no live holder and no lane in
+ * flight it is stranded, and resuming it is how it continues.
  */
 export function resumeWouldDoubleDrain(read: Extract<RunStateRead, { ok: true }>, runId: string): boolean {
-  return read.lock.held || read.runs.some((r) => r.status === "running" && r.run_id !== runId);
+  return read.lock.held || read.runs.some((r) => (r.status === "running" && r.run_id !== runId) || lanesInFlight(r).length > 0);
+}
+
+/**
+ * Why resuming `runId` would start a second drain, as the launch and the run queue word it, or `undefined` when it
+ * would not: `run_live: run lock held`, `lanes_running: <run_id> (L1 awaiting_input, …)` (a run's lanes in flight, no
+ * lock held), or `run_live: <run_id>` (another run file reads `running`).
+ */
+export function doubleDrainReason(read: Extract<RunStateRead, { ok: true }>, runId: string): string | undefined {
+  if (!resumeWouldDoubleDrain(read, runId)) return undefined;
+  if (read.lock.held) return "run_live: run lock held";
+  const laned = runWithLanes(read);
+  if (laned !== undefined) return `lanes_running: ${laned.run_id} (${laned.lanes.map((l) => `${l.lane} ${l.state}`).join(", ")})`;
+  const other = read.runs.find((r) => r.status === "running" && r.run_id !== runId);
+  return `run_live: ${other?.run_id ?? "run lock held"}`;
+}
+
+/** The first run in `read` with lanes in flight, and those lanes, or `undefined`. */
+export function runWithLanes(read: Extract<RunStateRead, { ok: true }>): { readonly run_id: string; readonly lanes: readonly LiveLane[] } | undefined {
+  const run = read.runs.find((r) => lanesInFlight(r).length > 0);
+  return run === undefined ? undefined : { run_id: run.run_id, lanes: lanesInFlight(run) };
 }
 
 /**

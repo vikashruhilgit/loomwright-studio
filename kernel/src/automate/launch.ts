@@ -125,7 +125,7 @@ import { resolvedPath } from "../protected-paths.js";
 import { AdmissionRefusedError, SessionError, TERMINAL_STATUSES, isContinuableStatus, isTerminalStatus } from "../sessions/types.js";
 import type { SessionHandle, ToolPolicy } from "../sessions/types.js";
 import { studioClaimHolder } from "../sessions/kernel-env.js";
-import { isRunId, pausedRuns, resumeWouldDoubleDrain, summarizeRuns } from "./run-state.js";
+import { doubleDrainReason, isRunId, pausedRuns, summarizeRuns } from "./run-state.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { deadLockOf, releaseKernelLock } from "../loomwright/run-lock.js";
 import { discardRunningIn } from "./discard-guard.js";
@@ -907,10 +907,9 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
     // finished or gone, or that a live lock holder is running, is not resumed. Its own stranded `running` status
     // is not a second drain; a held lock or another `running` run file is.
     if (!pausedRuns(state).some((p) => p.run_id === run.run_id)) return skip(`run_not_paused: ${run.run_id}`);
-    if (resumeWouldDoubleDrain(state, run.run_id)) {
-      const other = state.runs.find((r) => r.status === "running" && r.run_id !== run.run_id);
-      return skip(`run_live: ${state.lock.held ? "run lock held" : (other?.run_id ?? "run lock held")}`);
-    }
+    // A parallel run whose coordinator ended while its lanes go on is not stranded: nothing resumes under them.
+    const busy = doubleDrainReason(state, run.run_id);
+    if (busy !== undefined) return skip(busy);
   } else {
     const summary = summarizeRuns(state);
     if (summary.state === "live") return skip(`run_live: ${summary.run_id ?? "run lock held"}`);

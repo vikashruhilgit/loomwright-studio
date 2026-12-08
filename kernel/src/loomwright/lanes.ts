@@ -7,6 +7,9 @@
 //   Studio-only branch-mode rule; Loomwright decides).
 // - `laneStatus` / `laneInbox`: `lane-status <parent run file> --json` and `--inbox --json`, read-only.
 // - `readLaneTable`: the parent's `.lanes` table (TSV), for the pid and `ps -o lstart=` Loomwright recorded at launch.
+// - `liveLanesOf`: which lanes of a run are still in flight with no coordinator in front of them (a live `_lane-run`
+//   wrapper, a pending question, or a fresh answer), read from the table, `ps` and each lane's inbox; `../automate/
+//   run-state.ts` reads it so a parallel run whose coordinator ended is never read stranded while its lanes go on.
 // - `stopLane`: `lane-remove <lane_dir> --stop` first; it refuses before it signals when the lane's work is not safe
 //   yet (an open question, a dirty tree, unpushed commits or metadata), so for a refused lane the kernel uses the stop
 //   Loomwright records for that lane's process (its process registry's stop hint: TERM the `_lane-run` wrapper, which
@@ -18,7 +21,7 @@
 //   resumes the lane's `claude -p`, so its env is the caller's (`SessionManager.laneCommandEnv`: the coordinator's own provider's env, no credential on `cli-login`).
 
 import { execFile, execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 
 /** Loomwright's lane script under an install. */
@@ -290,6 +293,84 @@ export function laneProcAlive(row: LaneTableRow, ps: PsRead): boolean {
   const seen = ps(row.pid);
   if (seen === undefined) return false;
   return fold(seen.lstart) === fold(row.pid_start) && seen.command.includes("automate-lanes.sh") && seen.command.includes(`_lane-run ${row.path} `);
+}
+
+/**
+ * A lane still in flight with no coordinator in front of it: its process runs (`running`), it waits on the owner's
+ * answer (`awaiting_input`), or an answer was written so recently that its resumed session may not have started yet
+ * (`resuming`, Loomwright's answer-relaunch gap).
+ */
+export interface LiveLane {
+  readonly lane: string;
+  readonly state: "running" | "awaiting_input" | "resuming";
+}
+
+/** How long after an answer a lane with no live process still reads `resuming` (Loomwright's `LOOMWRIGHT_LANES_RESUME_GRACE_S` default, 120). */
+export const LANE_RESUME_GRACE_MS = 120_000;
+
+/** A question file's id: `<tool_use_id>.json`. */
+const QUESTION_FILE = /^([A-Za-z0-9_-]{1,120})\.json$/;
+
+/**
+ * The lane's question ids with no answer file, as Loomwright's one pending-question reader (`_lanes_pending_questions`)
+ * reads `<lane>/.supervisor/inbox`: every `questions/<id>.json` with no `answers/<id>.json` (a superseded question has
+ * moved to `questions/superseded/`, which this never reads). And whether an answer was written within
+ * `LANE_RESUME_GRACE_MS` of `nowMs`. A missing inbox is none; any other read failure throws.
+ */
+function inboxOf(laneDir: string, nowMs: number): { readonly pending: number; readonly recentAnswer: boolean } {
+  const inbox = join(laneDir, ".supervisor", "inbox");
+  const list = (dir: string): string[] => {
+    try {
+      return readdirSync(dir);
+    } catch (err) {
+      const code = (err as { code?: unknown }).code;
+      if (code === "ENOENT" || code === "ENOTDIR") return [];
+      throw err;
+    }
+  };
+  const answers = new Set(list(join(inbox, "answers")));
+  let pending = 0;
+  for (const name of list(join(inbox, "questions"))) {
+    if (QUESTION_FILE.test(name) && !answers.has(name) && statSync(join(inbox, "questions", name)).isFile()) pending += 1;
+  }
+  let recentAnswer = false;
+  for (const name of answers) {
+    if (!QUESTION_FILE.test(name)) continue;
+    const st = statSync(join(inbox, "answers", name));
+    if (st.isFile() && nowMs - st.mtimeMs <= LANE_RESUME_GRACE_MS) recentAnswer = true;
+  }
+  return { pending, recentAnswer };
+}
+
+/**
+ * The lanes of `parentRunId` still in flight, read from its `.lanes` table: a row neither `removed` nor `abandoned`
+ * (Loomwright's own "the wave is still going" rule) whose `_lane-run` wrapper passes Loomwright's liveness proof, whose
+ * inbox holds a pending question, or that was answered within the resume grace. A lane whose process ended with no
+ * question and no fresh answer (it died, stalled or parked) is not in flight: nothing will move it without the
+ * coordinator. `[]` with no table. `undefined` when the table or an inbox can't be read, for the caller to fail closed.
+ * Reads only: `ps` and the lane's inbox; never a script.
+ */
+export function liveLanesOf(checkout: string, parentRunId: string, ps: PsRead = psRead, nowMs: number = Date.now()): LiveLane[] | undefined {
+  const table = readLaneTable(checkout, parentRunId);
+  if (table === undefined) return undefined;
+  const live: LiveLane[] = [];
+  try {
+    for (const row of table) {
+      if (row.state === "removed" || row.state === "abandoned") continue;
+      if (laneProcAlive(row, ps)) {
+        live.push({ lane: row.lane, state: "running" });
+        continue;
+      }
+      // A path outside this run's lanes folder is never read.
+      if (!isLaneDirOf(row.path, checkout, parentRunId)) continue;
+      const inbox = inboxOf(row.path, nowMs);
+      if (inbox.pending > 0) live.push({ lane: row.lane, state: "awaiting_input" });
+      else if (inbox.recentAnswer) live.push({ lane: row.lane, state: "resuming" });
+    }
+  } catch {
+    return undefined;
+  }
+  return live;
 }
 
 /** What a lane stop did. */

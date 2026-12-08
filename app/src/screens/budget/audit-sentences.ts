@@ -484,6 +484,10 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `You answered ${g("lane") ?? "a lane"}'s question in run ${g("parent_run_id") ?? ""}: ${g("label") ?? ""}${withText(g("line"), "; Loomwright said: ")}.`;
   },
+  lane_question_notified: (p) => {
+    const g = reader(p);
+    return `The kernel told you ${g("lane") ?? "a lane"} of run ${g("parent_run_id") ?? ""} is asking ${g("header") ?? "a question"}.`;
+  },
   // 27b: the owner's Retire on a Parked run card (`kernel/src/automate/retired-runs.ts`): `{checkout, run_id, items}`,
   // and since 28c `loomwright: {abandoned, close: {outcome, …}}` (absent on older records).
   automate_run_retired: (p) => {

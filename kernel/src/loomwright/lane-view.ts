@@ -5,8 +5,11 @@
 // instead of the CLI login (D60). Write: `lane-answer` with one of the question's own labels, run with the lane command
 // env (the coordinator's own provider's env, no credential for a run on `cli-login`, and its host switch), and one
 // `lane_answered` event. Both are owner routes; the API server refuses the
-// write to a kernel-started session (`isLaneAnswerWrite`). Everything read from Loomwright is data (invariant 3).
+// write to a kernel-started session (`isLaneAnswerWrite`). Notify: each question that becomes pending in a linked run's
+// lane inbox records one owner notification (`notifyLaneQuestions`, the cockpit's due work), as a held approval of the
+// coordinator's does. Everything read from Loomwright is data (invariant 3).
 
+import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
@@ -14,7 +17,7 @@ import { readSessionLoomwright } from "../sessions/loomwright-path.js";
 import { isLaneName, isToolUseId, laneAnswer, laneInbox, laneStatus, lanesRootOf, runScript } from "./lanes.js";
 import type { LaneQuestion, LaneRow, ScriptRun } from "./lanes.js";
 import { laneUsageOf } from "../automate/lane-usage.js";
-import { LANE_STOP_EVENT, nonCliLoginSessions } from "./lane-watch.js";
+import { LANE_STOP_EVENT, LANE_WATCH_MS, nonCliLoginSessions, openLaneRuns } from "./lane-watch.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { isRunId } from "../automate/run-state.js";
 
@@ -227,4 +230,91 @@ export function installOfSession(store: Store, id: number): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** The event that records a lane question's notification: one per run, lane and question id, ever. */
+export const LANE_QUESTION_NOTIFIED_EVENT = "lane_question_notified";
+/** The notification source of a lane question. */
+export const LANE_QUESTION_SOURCE = "kernel:lane-question";
+
+/** Whether the question `toolUseId` of `lane` in linked run `laneRun` was already notified. */
+function questionNotified(store: Store, run: LaneRunRow, lane: string, toolUseId: string): boolean {
+  return (
+    store
+      .prepare<[number, string, number, string, string], number>(
+        `SELECT 1 FROM events WHERE session_id = ? AND kind = ? AND json_extract(payload_json, '$.lane_run') = ?
+           AND json_extract(payload_json, '$.lane') = ? AND json_extract(payload_json, '$.tool_use_id') = ? LIMIT 1`,
+      )
+      .pluck()
+      .get(run.coordinator_session, LANE_QUESTION_NOTIFIED_EVENT, run.id, lane, toolUseId) !== undefined
+  );
+}
+
+/** The notification's text for question `q` of `run`. Every part from Loomwright is untrusted text, shown, never run. */
+export function laneQuestionNotice(run: Pick<LaneRunRow, "parent_run_id">, q: LaneQuestion): { readonly title: string; readonly body: string } {
+  const title = `Lane ${q.lane} asks: ${q.header ?? "a question"}`.slice(0, MAX_NOTIFICATION_TITLE);
+  const lines = [
+    q.question ?? "(Loomwright recorded no question text.)",
+    q.options.length > 0 ? `Options: ${q.options.join(" / ")}` : "",
+    `Answer it on the Loomwright page, Queue tab, lane ${q.lane} of run ${run.parent_run_id}. The lane waits until you do.`,
+  ].filter((l) => l !== "");
+  return { title, body: lines.join("\n").slice(0, MAX_NOTIFICATION_BODY) };
+}
+
+/**
+ * Record one owner notification for every pending question in an open linked run's lane inbox that has none yet (the
+ * coordinator's own questions notify when their approval is held; a lane's question is relayed through Loomwright's
+ * inbox instead, so it is read here). Once per run, lane and question id: a `lane_question_notified` event in the same
+ * transaction as the notification is the record, so a later read of the same pending question adds nothing. A run whose
+ * install or inbox can't be read now is read again on a later pass. Answers how many it recorded; never throws.
+ */
+export async function notifyLaneQuestions(store: Store, deps: LaneViewDeps & { readonly now: () => Date }): Promise<number> {
+  const run = deps.run ?? runScript;
+  let recorded = 0;
+  for (const r of openLaneRuns(store)) {
+    try {
+      const install = deps.installOf(r.coordinator_session);
+      if (install === undefined) continue;
+      const inbox = await laneInbox(run, install, r.checkout, r.parent_run_id);
+      if (!inbox.ok) continue;
+      for (const q of inbox.questions) {
+        const at = deps.now();
+        const wrote = store.transaction(() => {
+          if (questionNotified(store, r, q.lane, q.tool_use_id)) return false;
+          const notice = laneQuestionNotice(r, q);
+          const row = recordNotification(store, { source: LANE_QUESTION_SOURCE, title: notice.title, body: notice.body, sessionId: r.coordinator_session }, at);
+          appendEvent(
+            store,
+            LANE_QUESTION_NOTIFIED_EVENT,
+            { sessionId: r.coordinator_session, taskId: null },
+            { lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, header: q.header, notification_id: row.id },
+            at.toISOString(),
+          );
+          return true;
+        });
+        if (wrote) recorded += 1;
+      }
+    } catch {
+      // A run that can't be read or recorded now is tried again on a later pass; it never fails the due work.
+    }
+  }
+  return recorded;
+}
+
+/** One pass at a time per store, at most every `LANE_WATCH_MS`. */
+const questionPass = new WeakMap<Store, { last: number; running: boolean }>();
+
+/** The due-work entry: start `notifyLaneQuestions` off the tick (never awaited), throttled and one pass at a time. */
+export function laneQuestionsDue(store: Store, deps: LaneViewDeps & { readonly now: () => Date }): void {
+  const nowMs = deps.now().getTime();
+  const state = questionPass.get(store) ?? { last: Number.NEGATIVE_INFINITY, running: false };
+  if (state.running || nowMs - state.last < LANE_WATCH_MS) return;
+  state.last = nowMs;
+  state.running = true;
+  questionPass.set(store, state);
+  void notifyLaneQuestions(store, deps)
+    .catch(() => 0)
+    .finally(() => {
+      state.running = false;
+    });
 }

@@ -87,7 +87,7 @@ export const FINDINGS_DIR = "loomwright-findings";
 const MAX_UNTRACKED = 50;
 
 /** Why a listed run can't be discarded now. A pending approval is no block: the Discard withdraws it. */
-export type DiscardBlock = "run_live" | "resume_queued" | "continuation_queued" | "run_state_unreadable";
+export type DiscardBlock = "lanes_running" | "run_live" | "resume_queued" | "continuation_queued" | "run_state_unreadable";
 
 /** What `GET …/discard-plan` serves, and what `POST …/discard` must name by `plan_id`. */
 export interface DiscardPlan {
@@ -315,7 +315,7 @@ interface DiscardBody {
 /**
  * `POST /automate/paused-runs/:run_id/discard {agent, checkout, plan_id, remote}` (AC2-AC4): 200 `{run_id, agent,
  * checkout, steps}`, or why not: 400 `invalid_run_id` / `invalid_body`; 404 `not_found` (not listed, a retired run
- * included); 409 `run_live`, `resume_queued`, `continuation_queued`, `run_state_unreadable`, `discard_running`,
+ * included); 409 `lanes_running`, `run_live`, `resume_queued`, `continuation_queued`, `run_state_unreadable`, `discard_running`,
  * `retire_running` (a Retire of a run in the checkout is closing it, 28c) or `plan_changed`, each with nothing deleted, withdrawn, acted on or written.
  */
 async function discardRoute(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {

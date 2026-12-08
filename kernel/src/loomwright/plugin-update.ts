@@ -39,6 +39,7 @@ import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { stripCredentialEnv } from "../auth/credential-env.js";
 import { readActiveRunState } from "../automate/retired-runs.js";
+import { lanesInFlight } from "../automate/run-state.js";
 import type { RunStateRead } from "../automate/run-state.js";
 import type { Store } from "../store/store.js";
 import { readBounded } from "./bounded-read.js";
@@ -241,7 +242,8 @@ const MAX_NAMED_RUNS = 5;
  * recorded holder is alive, so a run is executing; this covers `/automate` started outside Studio), a run state that
  * can't be read (fail closed), and the kernel sessions working in it; then every running cockpit action run. A run
  * file that reads `running` with no live lock holder is stranded, not running: like a paused run it goes in `waiting`,
- * never in `blockers` (the same rule as Resume's `stranded`, `../automate/run-state.ts`). Reads only.
+ * never in `blockers` (the same rule as Resume's `stranded`, `../automate/run-state.ts`), unless it has lanes in
+ * flight: a parallel run's coordinator ends while its lanes go on, and those are a blocker. Reads only.
  */
 export function updateCheck(
   store: Store,
@@ -260,7 +262,11 @@ export function updateCheck(
       const ids = read.runs.filter((r) => r.status === "running").map((r) => r.run_id);
       blockers.push({ workspace_id: ws.id, text: `${ws.path}: a Loomwright run is running${ids.length > 0 ? ` (${ids.slice(0, 3).join(", ")})` : ""} (the run lock is held${read.lock.pid === null ? "" : ` by pid ${read.lock.pid}`})` });
     } else {
-      const stranded = read.runs.filter((r) => r.status === "running").map((r) => r.run_id);
+      // A parallel run's lanes in flight are work running now, whether or not its coordinator still holds the lock.
+      for (const r of read.runs.filter((x) => lanesInFlight(x).length > 0)) {
+        blockers.push({ workspace_id: ws.id, text: `${ws.path}: Loomwright run ${r.run_id} has lanes running (${lanesInFlight(r).map((l) => `${l.lane} ${l.state.replace("_", " ")}`).join(", ")})` });
+      }
+      const stranded = read.runs.filter((r) => r.status === "running" && lanesInFlight(r).length === 0).map((r) => r.run_id);
       const paused = read.runs.filter((r) => r.status === "paused").map((r) => r.run_id);
       if (stranded.length + paused.length > 0) waiting.push({ workspace_id: ws.id, path: ws.path, stranded: stranded.slice(0, MAX_NAMED_RUNS), paused: paused.slice(0, MAX_NAMED_RUNS) });
     }

@@ -71,7 +71,7 @@ import type { CockpitToolBody } from "../loomwright/cockpit-tools.js";
 import { cachedReportBodies, parseReportScheduleInput, readJsonPointer, refreshReports, runDueReportRefreshes, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
 import type { ReportInstall, ReportRunner, ReportsDeps, ServedReportBody } from "../loomwright/reports.js";
 import type { RunStateRead } from "../automate/run-state.js";
-import { answerLane, installOfSession, laneAnswerInputOf, workspaceLanes } from "../loomwright/lane-view.js";
+import { answerLane, installOfSession, laneAnswerInputOf, laneQuestionsDue, workspaceLanes } from "../loomwright/lane-view.js";
 import { laneWatchDue } from "../loomwright/lane-watch.js";
 import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
 import { fetchMetaMirror, metaReadOf } from "../loomwright/meta-mirror.js";
@@ -877,6 +877,8 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
   if (engine.deps.lanes !== undefined) {
     const lanes = engine.deps.lanes;
     laneWatchDue(engine.store, { getSession: (id) => engine.deps.sessions.getSession(id), stopSession: lanes.stopSession }, engine.deps.now());
+    // A lane's question notifies the owner once, as the coordinator's held questions do (read off the tick, never awaited).
+    laneQuestionsDue(engine.store, { installOf: (id) => installOfSession(engine.store, id), now: engine.deps.now });
   }
   await settleCockpitApprovals(engine.actions);
   const due = runDueReportRefreshes({ ...engine.reports, listWorkspaces: listSavedWorkspaces });

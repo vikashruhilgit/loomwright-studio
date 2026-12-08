@@ -82,6 +82,18 @@ describe("the card's fields", () => {
     expect((screen.getByTestId("parked-run-resume") as HTMLButtonElement).disabled).toBe(false);
   });
 
+  // Seen live 2026-12-08 (automate-2026-12-08-223227): the coordinator of a parallel run ended while lane L1 waited on
+  // the owner's answer, and the card called the run stranded and offered Resume. It is going: badged lanes running.
+  it("badges a run with lanes in flight `lanes running`, names its lanes, and keeps Resume off", () => {
+    draw(run({ stranded: false, pause_reason: null, blocked: "lanes_running", lanes: [{ lane: "L1", state: "awaiting_input" }, { lane: "L2", state: "running" }] }));
+    const card = screen.getByTestId("parked-run-2026-11-16-tickets");
+    expect(card.textContent).toContain("lanes running");
+    expect(card.textContent).not.toContain("stranded");
+    expect(screen.getByTestId("parked-run-reason").textContent).toBe("Lanes still working: L1 waiting for your answer on the Loomwright page's Queue tab, L2 running");
+    expect(resumeButton().disabled).toBe(true);
+    expect(screen.getByTestId("parked-run-blocked").textContent).toBe("Its lanes are still working; wait for them to finish");
+  });
+
   it("names the run by its id when its title is empty", () => {
     draw(run({ title: "  " }));
     expect(screen.getByTestId("parked-run-title").textContent).toBe("Run 2026-11-16-tickets");
@@ -127,6 +139,7 @@ describe("Resume", () => {
   const BLOCK_ROWS = {
     discard_running: "A discard in this workspace is already running",
     retire_running: "A retire in this workspace is still closing its run",
+    lanes_running: "Its lanes are still working; wait for them to finish",
     run_live: "A run is going in this workspace",
     no_kernel_run: "Studio didn't start this run",
     resume_queued: "Resume queued",
@@ -346,7 +359,7 @@ describe("Retire (27b)", () => {
     expect(screen.queryByTestId("parked-run-retire-error")).toBeNull();
   });
 
-  it.each(["run_live", "resume_queued", "continuation_queued", "discard_running", "retire_running"] as const)("Retire disabled while the run is %s", (block) => {
+  it.each(["lanes_running", "run_live", "resume_queued", "continuation_queued", "discard_running", "retire_running"] as const)("Retire disabled while the run is %s", (block) => {
     const onRetire = drawWithRetire(run({ blocked: block }));
     expect(retireButton().disabled).toBe(true);
     fireEvent.click(retireButton());

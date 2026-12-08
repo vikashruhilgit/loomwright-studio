@@ -113,7 +113,7 @@ describe("GET /automate/paused-runs (23j)", () => {
     const res = await call("GET");
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
-      runs: [{ agent: "mason", checkout, repo: "o/r", run_id: RUN_ID, title: "Studio tickets — cheer.sh", pause_reason: "trail_pr_open", item: null, pr: null, stranded: false, blocked: null, resume_at: null, last_session: null }],
+      runs: [{ agent: "mason", checkout, repo: "o/r", run_id: RUN_ID, title: "Studio tickets — cheer.sh", pause_reason: "trail_pr_open", item: null, pr: null, stranded: false, lanes: [], blocked: null, resume_at: null, last_session: null }],
       unreadable: [],
     });
   });
@@ -333,6 +333,7 @@ describe("a stranded run is visible and resumable (23l)", () => {
         item: ".supervisor/requirements/studio/ticket-clickup-86bd3z76t-dd54c20e.md",
         pr: null,
         stranded: true,
+        lanes: [],
         blocked: null,
         resume_at: null,
         last_session: null,

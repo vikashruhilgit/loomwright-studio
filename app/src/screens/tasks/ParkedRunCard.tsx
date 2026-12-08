@@ -1,7 +1,9 @@
 // A paused Loomwright run on the Tasks board (phase 8 item 23j): the "Parked run" card in the Parked column, and its
 // Resume. A run that parks before it picked an item (for example `pause_reason: trail_pr_open`) has no task and no PR,
 // so no other card shows it; this one is the owner's only way to continue it. A stranded run (23l: its session ended
-// mid-item, so its file still reads `running` with no live lock holder) is drawn the same way, badged `stranded`.
+// mid-item, so its file still reads `running` with no live lock holder) is drawn the same way, badged `stranded`. A
+// parallel run whose coordinator ended while its lanes go on is drawn badged `lanes running`, naming its lanes; the
+// kernel blocks it `lanes_running`, so Resume, Reply, Retire and Discard are all off until the lanes settle.
 //
 // - The data is the kernel's `GET /automate/paused-runs` (`kernel/src/gui/paused-runs.ts`), read by `./TasksScreen.tsx`
 //   on the board's own cadence (every refetch of `GET /tasks`).
@@ -120,6 +122,7 @@ export const DISCARD_RUNNING_TEXT = "A discard in this workspace is already runn
 const BLOCK_WORDS = table<string>({
   discard_running: DISCARD_RUNNING_TEXT,
   retire_running: "A retire in this workspace is still closing its run",
+  lanes_running: "Its lanes are still working; wait for them to finish",
   no_kernel_run: "Studio didn't start this run",
   run_live: "A run is going in this workspace",
   resume_queued: "Resume queued",
@@ -148,7 +151,7 @@ export function resumeErrorText(result: ApiResult<unknown>): string {
 }
 
 /** The blocks that also stop a Retire: the run is live, a launch of it is queued, or a Discard or Retire is acting on its workspace (28c). */
-const RETIRE_BLOCKS: ReadonlySet<PausedRunBlock> = new Set<PausedRunBlock>(["run_live", "resume_queued", "continuation_queued", "discard_running", "retire_running"]);
+const RETIRE_BLOCKS: ReadonlySet<PausedRunBlock> = new Set<PausedRunBlock>(["lanes_running", "run_live", "resume_queued", "continuation_queued", "discard_running", "retire_running"]);
 
 /** Whether the list says the run can't be retired now (the kernel checks again on the POST). */
 export function retireBlocked(run: Pick<PausedRunView, "blocked">): boolean {
@@ -186,6 +189,14 @@ export function replyErrorText(result: ApiResult<unknown>): string {
 export function canReply(run: PausedRunView): boolean {
   const last = run.last_session;
   return last !== undefined && last !== null && last.status !== "running" && last.status !== "starting" && (run.blocked === null || run.blocked === "lock_settling");
+}
+
+/** A lane's state in the owner's words. */
+const LANE_STATE_WORDS = table<string>({ running: "running", awaiting_input: "waiting for your answer on the Loomwright page's Queue tab", resuming: "resuming from your answer" });
+
+/** What a run with lanes in flight is doing, in one line: `Lanes still working: L1 running, L2 waiting for …`. */
+export function lanesText(lanes: NonNullable<PausedRunView["lanes"]>): string {
+  return `Lanes still working: ${lanes.map((l) => `${printable(l.lane)} ${LANE_STATE_WORDS[l.state] ?? printable(l.state)}`).join(", ")}`;
 }
 
 /** The card's React key: a run id is unique only within its agent's checkout. */
@@ -267,6 +278,8 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
   const title = untitled ? `Run ${printable(run.run_id)}` : printable(run.title);
   const where = printable(run.repo ?? run.checkout);
   const blocked = run.blocked;
+  const lanes = run.lanes ?? [];
+  const laned = lanes.length > 0;
 
   const resume = async (): Promise<void> => {
     if (offline || blocked !== null || pending) return;
@@ -297,7 +310,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
             Parked run
           </span>
           <span className="tasks-card-state">
-            <Badge tone="parked">{run.stranded ? "stranded" : "paused"}</Badge>
+            <Badge tone="parked">{laned ? "lanes running" : run.stranded ? "stranded" : "paused"}</Badge>
           </span>
         </span>
         <span className="tasks-card-title" data-testid="parked-run-title">
@@ -310,7 +323,9 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
           </span>
         )}
         <span className="tasks-card-why" data-testid="parked-run-reason">
-          {run.stranded
+          {laned
+            ? lanesText(lanes)
+            : run.stranded
             ? "Stopped mid-item: its session ended while the run was going"
             : run.pause_reason === null
               ? "Paused"
