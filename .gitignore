@@ -40,3 +40,6 @@ probes/node_modules/
 !.supervisor/memory/
 */**/.supervisor/
 # <<< loomwright /setup memory END <<<
+
+# Design-tool workspace (impeccable live preview: server token, absolute paths)
+.impeccable/

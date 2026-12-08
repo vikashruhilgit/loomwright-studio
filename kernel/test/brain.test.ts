@@ -772,6 +772,8 @@ describe("the context a session gets (AC4, AC7)", () => {
     const ok = loomwrightSummaryOf(() => ({ status: "ok", install_path: pluginDir, plugin_version: "x", contract_schema_version: 1, host_switch: true }));
     expect(ok.ok).toBe(true);
     expect((ok as { summary: string }).summary).toMatch(/^Loomwright \S+ \(contract \d+\)\nAgents: /);
+    // With the data dir and no Catch up on file: the same cockpit as without it.
+    expect(loomwrightSummaryOf(() => ({ status: "ok", install_path: pluginDir, plugin_version: "x", contract_schema_version: 1, host_switch: true }), dataDir)).toEqual(ok);
   });
 
   it("the Loomwright manifest summary is plugin-authored data: wrapped once as source loomwright, a closing tag in a description defused", () => {

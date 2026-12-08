@@ -642,7 +642,7 @@ export function crewPlaybookPrompt(input: CrewPlaybookPromptInput): string {
 export interface PlaybookRunDeps {
   readonly now: () => Date;
   readonly timeZone: () => string;
-  readonly loomwright: (sessions: EventSessions | undefined) => LoomwrightSummary;
+  readonly loomwright: (sessions: EventSessions | undefined, dataDir: string) => LoomwrightSummary;
 }
 
 /** An admission refusal (code `admission_refused`), told by its code (the session layer is never imported at runtime). */
@@ -819,7 +819,7 @@ export async function handlePlaybookMessage(ctx: EventContext, deps: PlaybookRun
         kind: e.kind,
         scheduledAt: e.scheduledAt,
         item: e.item,
-        loomwright: deps.loomwright(sessions),
+        loomwright: deps.loomwright(sessions, dataDir),
         now: deps.now(),
         timeZone: deps.timeZone(),
         ...(ctx.catalogue === undefined ? {} : { catalogue: ctx.catalogue }),

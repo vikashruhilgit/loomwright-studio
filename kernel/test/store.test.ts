@@ -681,31 +681,26 @@ describe("events (append-only audit log)", () => {
   });
 });
 
-describe("migration 35: compact repeated playbook_not_enabled misses", () => {
+describe("migration 35: deletes nothing (events is append-only)", () => {
   const V34 = migrations.slice(0, 34);
 
-  it("keeps the newest of each fact, leaves every other event, and puts the delete guard back", () => {
+  it("keeps every repeated miss and every other event, and the delete guard is never dropped", () => {
     const v34 = open({ migrations: V34 });
     const miss = (at: string, payload: Record<string, unknown>): void => {
       v34.prepare("INSERT INTO events (at, kind, actor, payload_json) VALUES (?, 'trigger_missed', 'kernel', ?)").run(at, JSON.stringify(payload));
     };
     miss("2026-10-01T00:00:00.000Z", { trigger_id: 1, reason: "playbook_not_enabled", playbook_status: "draft" });
     miss("2026-10-02T00:00:00.000Z", { trigger_id: 1, reason: "playbook_not_enabled", playbook_status: "draft" });
-    miss("2026-10-03T00:00:00.000Z", { trigger_id: 1, reason: "playbook_not_enabled", playbook_status: "archived" });
-    miss("2026-10-04T00:00:00.000Z", { trigger_id: 2, reason: "playbook_not_enabled", playbook_status: "draft" });
     miss("2026-10-05T00:00:00.000Z", { trigger_id: 1, reason: "source_error", error: "client_error" });
     v34.prepare("INSERT INTO events (kind) VALUES ('kill_switch_engaged')").run();
+    const guard = v34.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'events_no_delete'").pluck().get();
+    const before = v34.prepare("SELECT id, kind, payload_json FROM events ORDER BY id").all();
     v34.close();
 
     const store = open();
     expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([35, "compact_playbook_misses"]);
-    expect(store.prepare("SELECT payload_json FROM events WHERE kind = 'trigger_missed' ORDER BY id").pluck().all()).toEqual([
-      JSON.stringify({ trigger_id: 1, reason: "playbook_not_enabled", playbook_status: "draft" }),
-      JSON.stringify({ trigger_id: 1, reason: "playbook_not_enabled", playbook_status: "archived" }),
-      JSON.stringify({ trigger_id: 2, reason: "playbook_not_enabled", playbook_status: "draft" }),
-      JSON.stringify({ trigger_id: 1, reason: "source_error", error: "client_error" }),
-    ]);
-    expect(store.prepare("SELECT kind FROM events WHERE kind = 'kill_switch_engaged'").pluck().all()).toEqual(["kill_switch_engaged"]);
+    expect(store.prepare("SELECT id, kind, payload_json FROM events ORDER BY id").all()).toEqual(before);
+    expect(store.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'events_no_delete'").pluck().get()).toBe(guard);
     expect(() => store.prepare("DELETE FROM events").run()).toThrow(/append-only/);
   });
 });

@@ -6,7 +6,7 @@
 // from this checkout or from the meta branch: in branch mode the plan and its requirements live on the meta branch,
 // and `/automate` pulls them into the working tree at the start of the run and syncs them back. A folder backlog
 // says why not. Start is off, with the reason, while the project has no Manager. Kernel text renders as React text only.
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { LoomwrightActionMode, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse, RunQueueResponse, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
@@ -202,6 +202,11 @@ export function StartButton({ ctx, plan }: { readonly ctx: StartContext; readonl
   const checked = startFlagArgs(canParallel ? flags : { ...flags, parallel: "" });
   const problems = "problems" in checked ? checked.problems : {};
   const why = own ?? ctx.blocked ?? ("problems" in checked ? "Fix the run options first." : null);
+  // Why Start is off is never only a tooltip (keyboard, touch and screen readers never see `title`). The row's own
+  // reason (a folder backlog, the options) shows under the buttons; the project-wide reason is already shown once
+  // above the list (StartNote), so the row repeats it only to assistive tech. Either way the button names it.
+  const whyId = useId();
+  const whyShown = why !== null && why !== ctx.blocked;
   const name = plan.title === "" ? plan.path.slice(plan.path.lastIndexOf("/") + 1) : plan.title;
   const set = (key: keyof StartFlagsText) => (e: { readonly target: { readonly value: string } }) => setFlags({ ...flags, [key]: e.target.value });
   const start = async (): Promise<void> => {
@@ -221,14 +226,21 @@ export function StartButton({ ctx, plan }: { readonly ctx: StartContext; readonl
   return (
     <span className="loomwright-start" data-testid="loomwright-plan-start" data-plan={plan.path}>
       <span className="loomwright-start-actions">
-        <Button size="row" variant="secondary" loading={busy} disabled={why !== null} title={why ?? undefined} aria-label={`Start a run of ${safe(name)}`} onClick={() => void start()} data-testid="loomwright-plan-start-button">
+        <Button size="row" variant="secondary" loading={busy} disabled={why !== null} title={why ?? undefined} aria-describedby={why === null ? undefined : whyId} aria-label={`Start a run of ${safe(name)}`} onClick={() => void start()} data-testid="loomwright-plan-start-button">
           Start
         </Button>
-        <Button size="row" variant="ghost" aria-expanded={options} onClick={() => setOptions(!options)} data-testid="loomwright-plan-start-options">
-          {options ? "Hide options" : "Options"}
-        </Button>
+        {own === null ? (
+          <Button size="row" variant="ghost" aria-expanded={options} onClick={() => setOptions(!options)} data-testid="loomwright-plan-start-options">
+            {options ? "Hide options" : "Options"}
+          </Button>
+        ) : null}
       </span>
-      {options ? (
+      {why === null ? null : (
+        <span id={whyId} className={whyShown ? "loomwright-quiet" : "loomwright-sr-only"} data-testid="loomwright-plan-start-why">
+          {why}
+        </span>
+      )}
+      {own === null && options ? (
         <span className="loomwright-start-flags" data-testid="loomwright-plan-start-flags">
           <TextField label="Limit" hint="Items this run processes. Empty: Loomwright's default (5)." inputMode="numeric" value={flags.limit} error={problems.limit} onChange={set("limit")} data-testid="loomwright-start-limit" />
           {canParallel ? (
