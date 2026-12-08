@@ -70,7 +70,8 @@ export type RouteOrigin =
   | "lq2"
   | "lq3"
   | "lq8"
-  | "d61";
+  | "d61"
+  | "d62";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -251,6 +252,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer", origin: "lq8" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check", origin: "d61" },
   { method: "POST", path: "/loomwright/workspaces/:id/ready-check", origin: "d61" },
+  { method: "GET", path: "/loomwright/plugin-update", origin: "d62" },
+  { method: "POST", path: "/loomwright/plugin-update", origin: "d62" },
 ]);
 
 // ---- Shared shapes -------------------------------------------------------------
@@ -2109,6 +2112,8 @@ export interface ContractRouteMap {
   "POST /loomwright/workspaces/:id/lanes/answer": Route<NoQuery, LaneAnswerBody, LaneAnswerResponse>;
   "GET /loomwright/workspaces/:id/ready-check": Route<NoQuery, undefined, ReadyCheckResponse>;
   "POST /loomwright/workspaces/:id/ready-check": Route<NoQuery, undefined, ReadyCheckResponse>;
+  "GET /loomwright/plugin-update": Route<NoQuery, undefined, PluginUpdateResponse>;
+  "POST /loomwright/plugin-update": Route<NoQuery, undefined, PluginUpdateResponse>;
 }
 
 /** lq8 (D60): one lane of a kernel-started parallel run, as Loomwright's `lane-status` and the kernel's usage count report it. */
@@ -3316,4 +3321,50 @@ export interface ReadyCheckResponse {
   readonly remote: { readonly checked_at: IsoTime; readonly commit: string | null; readonly reason: string | null } | null;
   readonly remote_running: boolean;
   readonly attention: number;
+}
+
+/** D62: a version read from one of Claude Code's plugin files, or why there is none. */
+export interface PluginVersionRead {
+  readonly version: string | null;
+  readonly reason: string | null;
+}
+
+/** D62: one of Update Loomwright's two commands as it ran (`command` is for display; it never runs through a shell). */
+export interface PluginUpdateStep {
+  readonly step: "marketplace" | "plugin";
+  readonly command: string;
+  readonly exit: number | null;
+  readonly timed_out: boolean;
+  readonly output: string;
+}
+
+/** D62: the current or last Update Loomwright. */
+export interface PluginUpdateRun {
+  readonly state: "running" | "updated" | "up_to_date" | "unchanged" | "refused" | "failed";
+  readonly started_at: IsoTime;
+  readonly finished_at: IsoTime | null;
+  readonly step: "marketplace" | "plugin" | null;
+  readonly before: string | null;
+  readonly marketplace: string | null;
+  readonly after: string | null;
+  readonly steps: readonly PluginUpdateStep[];
+  readonly message: string | null;
+  readonly note: { readonly path: string | null; readonly notification_id: number | null } | null;
+  readonly pinned: boolean | null;
+}
+
+/** D62: `GET`/`POST /loomwright/plugin-update`: the versions, the two commands, what blocks an update now, and the current or last one. */
+export interface PluginUpdateResponse {
+  readonly plugin: string;
+  readonly marketplace_name: string;
+  readonly installed: PluginVersionRead;
+  readonly marketplace: PluginVersionRead;
+  readonly installed_pinned: boolean | null;
+  readonly binary: string | null;
+  readonly commands: readonly string[];
+  readonly blockers: readonly { readonly workspace_id: number | null; readonly text: string }[];
+  /** Paused and stranded runs per workspace: they don't block, and resume on whichever version is installed then. */
+  readonly waiting: readonly { readonly workspace_id: number; readonly path: string; readonly stranded: readonly string[]; readonly paused: readonly string[] }[];
+  readonly configured_dir: string | null;
+  readonly run: PluginUpdateRun | null;
 }

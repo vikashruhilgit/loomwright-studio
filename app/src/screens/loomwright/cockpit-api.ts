@@ -30,6 +30,7 @@ import type {
   ProjectQuestionSettingsBody,
   ProjectQuestionSettingsResponse,
   ReadyCheckResponse,
+  PluginUpdateResponse,
   RunLimitResponse,
   RunQueueResponse,
   RunQueueWriteResponse,
@@ -123,6 +124,12 @@ export const answerLane = (api: StudioBridge, id: number, body: LaneAnswerBody):
 /** D61: the project's Ready check (read only; GitHub's answer is cached up to five minutes). */
 export const readReadyCheck = (api: StudioBridge, id: number): Promise<Reply<ReadyCheckResponse>> =>
   send(api, { method: "GET", path: "/loomwright/workspaces/:id/ready-check", params: { id } });
+
+/** D62: the Update Loomwright panel's read: versions, the two commands, what blocks it, the current or last update. */
+export const readPluginUpdate = (api: StudioBridge): Promise<Reply<PluginUpdateResponse>> => send(api, { method: "GET", path: "/loomwright/plugin-update" });
+
+/** D62: the owner's Update Loomwright (sent only from the panel's confirm step). */
+export const startPluginUpdate = (api: StudioBridge): Promise<Reply<PluginUpdateResponse>> => send(api, { method: "POST", path: "/loomwright/plugin-update" });
 
 /** D61: the owner's "Check again": asks GitHub now; writes nothing. */
 export const recheckReady = (api: StudioBridge, id: number): Promise<Reply<ReadyCheckResponse>> =>
