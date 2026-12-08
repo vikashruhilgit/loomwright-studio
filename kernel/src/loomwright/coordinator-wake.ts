@@ -234,6 +234,70 @@ export function wakeBlock(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
   return undefined;
 }
 
+/**
+ * Blocks that will clear by themselves (a wake follows once they do); every other block means no wake is coming for now
+ * (the kill switch, Manual mode, the owner's Stop or Kill, a failed coordinator, a run that is not running, ...).
+ */
+const PASSING_BLOCKS: readonly string[] = Object.freeze(["coordinator_live", "run_session_live", "run_lock_held", "run_state_unreadable"]);
+
+/** The latest `coordinator_wake` event of linked run `laneRun` that names `key`: its queued resume. */
+function wakeFor(store: Store, laneRun: number, key: string): { readonly queue_id: number } | undefined {
+  const rows = store
+    .prepare<[string, number], string>(`SELECT payload_json FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id DESC`)
+    .pluck()
+    .all(COORDINATOR_WAKE_EVENT, laneRun);
+  for (const raw of rows) {
+    const p = JSON.parse(raw) as { keys?: unknown; queue_id?: unknown };
+    if (Array.isArray(p.keys) && p.keys.includes(key) && typeof p.queue_id === "number") return { queue_id: p.queue_id };
+  }
+  return undefined;
+}
+
+/**
+ * Whether the owner's notification of `lane`'s `scope_hold` in `run` (`./lane-view.ts`) goes out now (`notify`) or waits
+ * for the coordinator Studio wakes for it (`hold`), D63 with the owner's follow-up of 2026-12-08: a scope hold is the
+ * coordinator's re-gate, and Loomwright asks the owner only when the check is not clear, so the owner hears of a hold
+ * only once the woken coordinator's turn has ended with the lane still held (Loomwright left it to the owner).
+ * - The hold's wake is recorded (`seenKeys` holds `state <lane> scope_hold`): `hold` until the resume carrying it has
+ *   started and its session has ended; then `notify`, unless that session holds a pending approval (the coordinator
+ *   asked the owner itself, AUT-OVERLAP or LP-SCOPE: that card is the owner's notice), or while a later run session of
+ *   the run is queued or live (the continuation of that card, once decided). A resume that started no session
+ *   (a stored skip) is `notify`.
+ * - No wake recorded yet: `hold` while a wake is coming (nothing blocks it, or only a block that clears by itself);
+ *   `notify` when none is (the kill switch, Manual mode, the owner's Stop or Kill, ...), as before D63.
+ * Reads only.
+ */
+export function scopeHoldNotice(store: Store, run: LaneRunRow, lane: string, deps: Pick<CoordinatorWakeDeps, "getSession" | "killSwitchEngaged">): "notify" | "hold" {
+  const key = `state ${lane} scope_hold`;
+  if (seenKeys(store, run.id).has(key)) {
+    const wake = wakeFor(store, run.id, key);
+    if (wake === undefined) return "notify";
+    const step = store.prepare<[string], string | null>("SELECT result_json FROM work_steps WHERE key = ? AND status = 'done'").pluck().get(`event:${wake.queue_id}:automate-run`);
+    if (step === undefined) {
+      // Not started yet: still queued (it will run), or the event failed or was dropped (nothing will).
+      const status = store.prepare<[number], string>("SELECT status FROM event_queue WHERE id = ?").pluck().get(wake.queue_id);
+      return status === "pending" || status === "processing" ? "hold" : "notify";
+    }
+    let session: unknown;
+    try {
+      session = (JSON.parse(step ?? "{}") as { session_id?: unknown }).session_id;
+    } catch {
+      return "notify";
+    }
+    if (typeof session !== "number") return "notify";
+    const row = deps.getSession(session);
+    if (row !== undefined && !isTerminalStatus(row.status as SessionStatus)) return "hold";
+    const asked = store.prepare<[number], number>("SELECT 1 FROM approvals WHERE requesting_session = ? AND status = 'pending' LIMIT 1").pluck().get(session);
+    if (asked !== undefined) return "hold";
+    // The owner decided that card: its continuation (a `continue` of the same run) is queued or running and will act.
+    if (queuedLaunchOf(store, run.parent_run_id, run.checkout) !== undefined) return "hold";
+    if (liveRunSessions(store).some((s) => s.checkout === resolvedPath(run.checkout))) return "hold";
+    return "notify";
+  }
+  const block = wakeBlock(store, run, { run_status: "running", lanes: [], waves: [] }, deps);
+  return block === undefined || PASSING_BLOCKS.some((b) => block === b || block.startsWith(`${b}:`)) ? "hold" : "notify";
+}
+
 /** The attribution fields a resume carries, copied from the coordinator's own checked launch payload. */
 const ATTRIBUTION = ["repo", "checkout", "playbook", "playbook_version", "task", "source_session", "workspace_id", "started_by"] as const;
 

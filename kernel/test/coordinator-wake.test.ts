@@ -10,8 +10,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath } from "../src/agents/index.js";
 import { AUTOMATE_PARALLEL_RUN_POLICY, AUTOMATE_RUN_KEY, handleAutomateRun } from "../src/automate/launch.js";
 import { checkoutBusy, queuedRuns } from "../src/automate/run-queue.js";
-import { COORDINATOR_WAKE_EVENT, applyWake, seenKeys, parseWakeDoc, wakeCoordinators, wakeKeysOf } from "../src/loomwright/coordinator-wake.js";
+import { COORDINATOR_WAKE_EVENT, applyWake, scopeHoldNotice, seenKeys, parseWakeDoc, wakeCoordinators, wakeKeysOf } from "../src/loomwright/coordinator-wake.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "../src/loomwright/coordinator-wake.js";
+import { notifyLaneQuestions } from "../src/loomwright/lane-view.js";
 import { openLaneRuns } from "../src/loomwright/lane-watch.js";
 import type { LaneRunRow } from "../src/loomwright/lane-watch.js";
 import { lanesRootOf } from "../src/loomwright/lanes.js";
@@ -289,5 +290,94 @@ describe("the launch runs a wake under the run's own lanes (D63), and nothing el
     enqueueEvent(store, { kind: "message", payload: { agent: "mason", [AUTOMATE_RUN_KEY]: { kind: "resume", run_id: RUN, repo: "o/r", checkout, playbook: 5, playbook_version: 2, task: null, source_session: CALLER.id, coordinator_wake: "1" } } });
     expect(await loop.tick()).toMatchObject({ failed: 1 });
     expect(starts).toEqual([]);
+  });
+});
+
+describe("a scope hold notifies the owner only when Loomwright leaves it to them (scopeHoldNotice)", () => {
+  // `lane-status --inbox --json` lists a held lane as a question with the id `scope_hold` (Loomwright 18.11.4).
+  const HELD = { lane: "L1", tool_use_id: "scope_hold", question: "L1 is held before its Supervisor phase (scope_hold): run lane-scope-check L1", asked_at: "2026-12-08T22:51:02Z", header: "AUT-OVERLAP", options: ["Serialize", "Continue in parallel", "Defer to next wave", "Revise"] };
+  const inboxOf = (questions: unknown[]): ScriptRun => async () => ({ code: 0, stdout: `${JSON.stringify({ schema_version: 1, parent_run_id: RUN, questions })}\n`, stderr: "" });
+  const notifications = (): number => store.prepare("SELECT COUNT(*) FROM notifications").pluck().get() as number;
+  const notify = (questions: unknown[] = [HELD]) =>
+    notifyLaneQuestions(store, { run: inboxOf(questions), installOf: () => "/lw", now: () => NOW, scopeHoldNotice: (r, lane) => scopeHoldNotice(store, r, lane, deps()) });
+  /** The wake's queued resume started session `id` (status `status`): its launch step is done. */
+  const started = (id: number, status: string): void => {
+    const queueId = queuedRuns(store)[0]?.queue_id as number;
+    store.prepare("UPDATE event_queue SET status = 'done' WHERE id = ?").run(queueId);
+    store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run(`event:${queueId}:automate-run`, JSON.stringify({ session_id: id }));
+    store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (?, 'mason', ?, ?)").run(id, status, checkout);
+    sessionStatus.set(id, status);
+  };
+
+  it("holds the notice while the wake is coming, queued, or its coordinator turn runs", async () => {
+    const run = coordinator();
+    expect(scopeHoldNotice(store, run, "L1", deps())).toBe("hold");
+    expect(await notify()).toBe(0);
+    applyWake(store, run, doc([["L1", "scope_hold"]]), deps());
+    expect(scopeHoldNotice(store, run, "L1", deps())).toBe("hold");
+    started(401, "running");
+    expect(scopeHoldNotice(store, run, "L1", deps())).toBe("hold");
+    expect(await notify()).toBe(0);
+    expect(notifications()).toBe(0);
+  });
+
+  it("notifies once when the woken coordinator's turn ended with the lane still held (Loomwright left it to the owner)", async () => {
+    const run = coordinator();
+    applyWake(store, run, doc([["L1", "scope_hold"]]), deps());
+    started(401, "completed");
+    expect(scopeHoldNotice(store, run, "L1", deps())).toBe("notify");
+    expect(await notify()).toBe(1);
+    expect(await notify()).toBe(0);
+    expect(notifications()).toBe(1);
+  });
+
+  it("never notifies a hold the coordinator settled: the lane left scope_hold, so the inbox no longer lists it", async () => {
+    const run = coordinator();
+    applyWake(store, run, doc([["L1", "scope_hold"]]), deps());
+    started(401, "running");
+    expect(await notify()).toBe(0);
+    // `lane-scope-decide L1 continue` released it; the session ended and the next reads show L1 running.
+    sessionStatus.set(401, "completed");
+    store.prepare("UPDATE sessions SET status = 'completed' WHERE id = 401").run();
+    applyWake(store, run, doc([["L1", "running"]]), deps());
+    expect(await notify([])).toBe(0);
+    expect(notifications()).toBe(0);
+  });
+
+  it("holds while the woken coordinator's own AUT-OVERLAP card is pending, and while its continuation is queued", () => {
+    const run = coordinator();
+    applyWake(store, run, doc([["L1", "scope_hold"]]), deps());
+    started(401, "completed");
+    const approval = Number(store.prepare("INSERT INTO approvals (requesting_agent, requesting_session, action, payload_json) VALUES ('mason', 401, 'AskUserQuestion', '{}')").run().lastInsertRowid);
+    expect(scopeHoldNotice(store, run, "L1", deps())).toBe("hold");
+    store.prepare("UPDATE approvals SET status = 'approved' WHERE id = ?").run(approval);
+    enqueueEvent(store, { kind: "message", payload: { agent: "mason", [AUTOMATE_RUN_KEY]: { kind: "continue", of: "resume", run_id: RUN, checkout, session: 401, prompt: "x" } } });
+    expect(scopeHoldNotice(store, run, "L1", deps())).toBe("hold");
+  });
+
+  it("notifies at once when no wake is coming: Manual mode, the kill switch, the owner's Stop or Kill", async () => {
+    const run = coordinator();
+    expect(scopeHoldNotice(store, run, "L1", deps({ killSwitchEngaged: () => true }))).toBe("notify");
+    store.prepare("INSERT INTO saved_workspaces (id, path, repo, added_at, last_used_at) VALUES (3, ?, 'o/r', 't', 't')").run(checkout);
+    store.prepare("INSERT INTO loomwright_action_modes (workspace_id, action, mode, set_at, set_by) VALUES (3, 'automate', 'manual', ?, 'owner')").run(NOW.toISOString());
+    expect(scopeHoldNotice(store, run, "L1", deps())).toBe("notify");
+    expect(await notify()).toBe(1);
+    store.prepare("UPDATE loomwright_action_modes SET mode = 'auto'").run();
+    store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'session_status', 'kernel', ?, ?)").run(NOW.toISOString(), COORD, JSON.stringify({ reason: "owner_stop" }));
+    expect(scopeHoldNotice(store, run, "L1", deps())).toBe("notify");
+  });
+
+  it("notifies when the wake started no session (the launch skipped it)", () => {
+    const run = coordinator();
+    applyWake(store, run, doc([["L1", "scope_hold"]]), deps());
+    const queueId = queuedRuns(store)[0]?.queue_id as number;
+    store.prepare("UPDATE event_queue SET status = 'done' WHERE id = ?").run(queueId);
+    store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run(`event:${queueId}:automate-run`, JSON.stringify({ session_id: null, skipped: "coordinator_wake_stale: x" }));
+    expect(scopeHoldNotice(store, run, "L1", deps())).toBe("notify");
+  });
+
+  it("without the gate (no wake wiring), every hold notifies at once, as before D63", async () => {
+    coordinator();
+    expect(await notifyLaneQuestions(store, { run: inboxOf([HELD]), installOf: () => "/lw", now: () => NOW })).toBe(1);
   });
 });

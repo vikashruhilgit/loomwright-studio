@@ -384,6 +384,12 @@ A page start may pass Loomwright's own `--limit N`, `--parallel N` (1 to 10) and
   5. **When it does not wake** (nothing is recorded, so the key wakes once this clears): the kill switch is engaged; the project's Automate mode (the cockpit's `automate` action) is Manual; the run file or `lane-status` doesn't read `running`; the run lock has a live holder; a kernel run session is live in the checkout; the coordinator's last session ended other than `completed`, or `owner_stop` / `owner_kill`; or its lanes were stopped (`lane_stop`). Budgets, the cap and admission apply at the launch, as for any run.
   6. **At launch.** A wake resume is the coordinator's own `--resume`, which Loomwright never guards with `pick-guard`. So `doubleDrainReason(…, { coordinator: true })` does not count the run's own lanes in flight. A held lock, another `running` run and another run's lanes still block. The owner's plain Resume keeps the `lanes_running` block. The launch also skips a stale wake (`coordinator_wake_stale`: the linked run is gone, settled, names another run, or the run no longer reads `running`).
 
+  7. **The owner hears of a scope hold only when Loomwright leaves it to them** (owner follow-up, 2026-12-08). For a run Studio wakes, the `scope_hold` notification above waits (`scopeHoldNotice`, passed to `notifyLaneQuestions`):
+     - While the hold's wake is coming, queued, or its coordinator session runs, nothing is sent.
+     - Once that session has ended with the lane still held, the notice goes out, once, as before. It does not go out while that session's own AUT-OVERLAP or LP-SCOPE card is pending (that card is the owner's notice) or while a continuation of the run is queued or live.
+     - A hold the coordinator settled is never notified: the lane leaves `scope_hold`, so the inbox no longer lists it.
+     - A run that gets no wake (the kill switch, Manual mode, the owner's Stop or Kill, a failed coordinator, a skipped wake) notifies at once, as before.
+
   The kernel never answers a lane question, never runs a lane subcommand that writes, and never decides a re-gate. The woken coordinator, which is Loomwright, runs `lane-scope-check` and `lane-scope-decide`, asks AUT-OVERLAP or LP-SCOPE when Loomwright says to, resumes a stalled lane once, builds the wave, and closes it after the merge.
 - **Honest limits.**
   - Nothing here has run live yet: lq6's walk on `vikashruhilgit/studio-sandbox` is the first. Untested in a kernel session:
