@@ -119,7 +119,7 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
       ) : null}
       {confirming ? (
         <div className="loomwright-update-confirm" data-testid="loomwright-update-confirm">
-          <p>This runs, in order, and changes the Loomwright install every Claude Code session on this Mac uses:</p>
+          <p>This runs, in order, and changes the Loomwright install every session on this Mac uses:</p>
           <ol>
             {body.commands.map((c, i) => (
               <li key={c}>

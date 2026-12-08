@@ -70,6 +70,8 @@ describe("UpdateLoomwright", () => {
     const confirm = screen.getByTestId("loomwright-update-confirm");
     expect(confirm.querySelectorAll("code")).toHaveLength(2);
     expect([...confirm.querySelectorAll("code")].map((c) => c.textContent)).toEqual(COMMANDS);
+    // Invariant 7: nothing in Studio's own UI says "Claude Code" (the commands name the `claude` CLI, which is not branding).
+    expect(screen.getByTestId("loomwright-update").textContent).not.toMatch(/claude code/i);
     fireEvent.click(screen.getByTestId("loomwright-update-cancel"));
     expect(fake.requestsTo("POST /loomwright/plugin-update")).toHaveLength(0);
     fireEvent.click(screen.getByTestId("loomwright-update-start"));
@@ -109,6 +111,7 @@ describe("UpdateLoomwright", () => {
     expect(link.getAttribute("href")).toBe("#/memory");
     expect(link.textContent).toBe("memory/shared/loomwright-updates/18.11.0-to-18.12.0.md");
     expect(screen.getByTestId("loomwright-update-output").textContent).toContain("✔ Updated loomwright to 18.12.0");
+    expect(screen.getByTestId("loomwright-update").textContent).not.toMatch(/claude code/i);
   });
 
   it("calls onUpdated once when the update it started ends", async () => {
