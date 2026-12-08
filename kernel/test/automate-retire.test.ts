@@ -27,7 +27,7 @@ import { BACKLOG_FILE, STUDIO_ITEMS_DIR, itemFileName } from "../src/automate/ti
 import type { ContributedRouteResponse } from "../src/features/contribution.js";
 import { discardAttemptRoutes } from "../src/gui/discard-attempt.js";
 import { listPausedRuns, resumeRoutes } from "../src/gui/paused-runs.js";
-import { RETIRE_REASON, parseNextStep, recordedClaimHolder, uncheckedQueueItems } from "../src/loomwright/run-close.js";
+import { RETIRE_REASON, parseFleetCloseout, parseNextStep, recordedClaimHolder, runParallelOf, uncheckedQueueItems } from "../src/loomwright/run-close.js";
 import { studioClaimHolder } from "../src/sessions/kernel-env.js";
 import { enqueueEvent } from "../src/loop/index.js";
 import { toolEnv, writeRunLock } from "./fixtures/loomwright-run-files/harness.js";
@@ -71,7 +71,7 @@ function queueSourceLaunch(): void {
   env.store.prepare("UPDATE event_queue SET status = 'done' WHERE id = ?").run(id);
 }
 
-async function post(action: "retire" | "resume" | "reply", body: unknown, runId = RUN_ID): Promise<ContributedRouteResponse> {
+async function post(action: "retire" | "resume" | "reply" | "close", body: unknown, runId = RUN_ID): Promise<ContributedRouteResponse> {
   const route = resumeRoutes.find((r) => r.path === `/automate/paused-runs/:run_id/${action}`);
   if (route === undefined) throw new Error(`no ${action} route`);
   return route.handler({ params: { run_id: runId }, query: {}, body, store: env.store, now: () => new Date("2026-11-25T09:00:00.000Z") } as never);
@@ -287,6 +287,21 @@ describe("Retire closes the run for Loomwright through its abandon path (28c)", 
         "",
       ].join("\n"),
     );
+    // `automate-lanes.sh` (a parallel run's close): logs, prints `lanes.out`, writes `## Status: done` into the run
+    // file it is given with `lanes.done`, and exits `lanes.exit`.
+    writeFileSync(
+      join(lw, "scripts", "automate-lanes.sh"),
+      [
+        "#!/usr/bin/env bash",
+        `LW=${JSON.stringify(lw)}`,
+        log("automate-lanes.sh"),
+        'printf \'%s\\n\' "${LOOMWRIGHT_CLAIM_HOLDER:-unset}" >> "$LW/holder.log"',
+        'if [ -f "$LW/lanes.done" ]; then f="$2"; awk \'/^## Status:/{print "## Status: done"; next} {print}\' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; fi',
+        'cat "$LW/lanes.out" 2>/dev/null',
+        'exit "$(cat "$LW/lanes.exit" 2>/dev/null || echo 0)"',
+        "",
+      ].join("\n"),
+    );
   }
 
   /** A kernel run session in the checkout that recorded `lw` as its Loomwright install. */
@@ -332,6 +347,106 @@ describe("Retire closes the run for Loomwright through its abandon path (28c)", 
     expect(text).toContain("## Status: done");
     expect(listPausedRuns(env.store).runs).toEqual([]);
     expect(await retire()).toMatchObject({ status: 404, body: { error: "not_found" } });
+  });
+
+  describe("a --parallel parent run is closed by fleet-closeout, never the per-item driver", () => {
+    /** The run as a `--parallel 3` parent reads (`## Run Config` gains `- parallel: N`, lanes.md §14). */
+    const PARALLEL_RUN = RUN.replace("## Queue", "## Run Config\n- parallel: 3\n## Queue");
+    /** fleet-closeout's lines as it printed them live on 2026-12-08 (run automate-2026-12-08-223227, Loomwright 18.11.4). */
+    const CLOSED_OUT = [
+      "fleet-closeout: pull — pulled loomwright-meta",
+      "fleet-closeout: lane — L1 abandoned",
+      "fleet-closeout: sync — pulled main",
+      "fleet-closeout: leaks — leaks: none",
+      "fleet-closeout: main health — ci success on origin/main 1166b0773a4d",
+      "fleet-closeout: finalize — finalized (## Status: done, pause_reason: null, wave line cleared)",
+      "fleet-closeout: finalize — trail-pr: meta-pushed loomwright-meta",
+      "fleet-closeout: wave closed — lock released",
+      "",
+    ].join("\n");
+    /** The per-item driver's answer on such a run, as seen live the same day: `done`, while writing nothing. */
+    const COORDINATOR_RUN_LINE = JSON.stringify({ do: "done", step: "rebuild", run_id: RUN_ID, status: "stopped", stop: "coordinator_run", parallel: 3 });
+    const fleet = (): string[] => ["automate-lanes.sh", cwd(), "fleet-closeout", runPath()];
+
+    beforeEach(() => {
+      writeRun(PARALLEL_RUN);
+      // Were the driver ever run, it would answer as it did live: done, writing nothing.
+      set("next.out", `${COORDINATOR_RUN_LINE}\n`);
+    });
+
+    it("checks each item off, then runs fleet-closeout once and never the driver; its wave closed line is done", async () => {
+      set("lanes.out", CLOSED_OUT);
+      set("lanes.done", "");
+      const res = await retire();
+      expect(calls()).toEqual([checkoff(Q21), checkoff(Q12), fleet()]);
+      expect(holders()).toEqual([studioClaimHolder("o/r", hostname())]);
+      expect(res).toMatchObject({ status: 200, body: { loomwright_closed: true, note: null, loomwright: { abandoned: [Q21, Q12], close: { outcome: "done" } } } });
+      expect(readFileSync(runPath(), "utf8")).toContain("## Status: done");
+    });
+
+    it("a wave closed line while the run file still reads running is not believed: failed run_file_not_done", async () => {
+      set("lanes.out", CLOSED_OUT);
+      const res = await retire();
+      expect(res).toMatchObject({ status: 200, body: { loomwright_closed: false, loomwright: { close: { outcome: "failed", reason: expect.stringContaining("run_file_not_done") } } } });
+    });
+
+    it("a lane it must wait for is parked lanes_waiting, and the answer says Loomwright did not close it", async () => {
+      set("lanes.out", "fleet-closeout: pull — pulled loomwright-meta\nfleet-closeout: lane — waiting — L2 awaiting_merge\n");
+      const res = await retire();
+      expect(res).toMatchObject({ status: 200, body: { loomwright_closed: false, loomwright: { close: { outcome: "parked", pause_reason: "lanes_waiting" } }, note: expect.stringContaining("lanes_waiting") } });
+    });
+
+    it("a FAILED step line is failed with that step, even on exit 0", async () => {
+      set("lanes.out", "fleet-closeout: finalize — finalize FAILED — trail-pr refused\n");
+      const res = await retire();
+      expect(res).toMatchObject({ body: { loomwright_closed: false, loomwright: { close: { outcome: "failed", reason: expect.stringContaining("fleet_closeout_failed") } } } });
+    });
+
+    it("today's case end to end: Retire fails to close, the run stays listed unclosed, and Try closing again closes it", async () => {
+      // The first close: fleet-closeout prints its wave closed line but the run file is left running.
+      set("lanes.out", CLOSED_OUT);
+      expect(await retire()).toMatchObject({ body: { loomwright_closed: false } });
+      expect(listPausedRuns(env.store).runs).toEqual([]);
+      expect(listPausedRuns(env.store).unclosed).toEqual([
+        { agent: "mason", checkout: env.checkout, run_id: RUN_ID, title: "Studio tickets — o/r", outcome: "failed", reason: expect.stringContaining("run_file_not_done"), pause_reason: null },
+      ]);
+      // Try closing again: the queue is already checked off, so only fleet-closeout runs, and now it finalizes.
+      set("lanes.done", "");
+      const again = await post("close", { agent: "mason", checkout: env.checkout });
+      expect(calls()).toEqual([checkoff(Q21), checkoff(Q12), fleet(), fleet()]);
+      expect(again).toMatchObject({ status: 200, body: { run_id: RUN_ID, loomwright_closed: true, note: null, items: [itemFileName("o/r#7"), NAME_21, NAME_12] } });
+      // One newer record holds the new outcome; the run is no longer unclosed, and a second close is 404.
+      expect(retiredRows().map((r) => (r.payload as { loomwright: { close: { outcome: string } } }).loomwright.close.outcome)).toEqual(["failed", "done"]);
+      expect(listPausedRuns(env.store).unclosed).toEqual([]);
+      expect(await post("close", { agent: "mason", checkout: env.checkout })).toMatchObject({ status: 404, body: { error: "not_found" } });
+    });
+
+    it("an install without automate-lanes.sh is unsupported for a parallel run, and the driver is not run in its place", async () => {
+      rmSync(join(lw, "scripts", "automate-lanes.sh"));
+      const res = await retire();
+      expect(calls()).toEqual([checkoff(Q21), checkoff(Q12)]);
+      expect(res).toMatchObject({ body: { loomwright_closed: false, loomwright: { close: { outcome: "unsupported", reason: expect.stringContaining("automate-lanes.sh") } } } });
+    });
+  });
+
+  it("close again: a run never retired, a closed one and a bad body run nothing; a live run is refused 409", async () => {
+    expect(await post("close", { agent: "mason", checkout: env.checkout })).toMatchObject({ status: 404, body: { error: "not_found" } });
+    expect(await post("close", { agent: "mason" })).toMatchObject({ status: 400, body: { error: "invalid_body" } });
+    expect(await post("close", { agent: "mason", checkout: env.checkout }, "../x")).toMatchObject({ status: 400, body: { error: "invalid_run_id" } });
+    set("next.out", `${DONE_LINE}\n`);
+    set("next.done", "");
+    expect(await retire()).toMatchObject({ body: { loomwright_closed: true } });
+    expect(listPausedRuns(env.store).unclosed).toEqual([]);
+    expect(await post("close", { agent: "mason", checkout: env.checkout })).toMatchObject({ status: 404 });
+    expect(calls().filter((c) => c[0] === "automate-next-step.sh")).toHaveLength(1);
+  });
+
+  it("close again on a sequential run: the driver runs again (no checkoff left), and a live lock holder refuses it 409", async () => {
+    set("next.out", `${DONE_LINE}\n`);
+    expect(await retire()).toMatchObject({ body: { loomwright_closed: false, loomwright: { close: { reason: expect.stringContaining("run_file_not_done") } } } });
+    writeRunLock(env.checkout, process.pid);
+    expect(await post("close", { agent: "mason", checkout: env.checkout })).toMatchObject({ status: 409 });
+    expect(calls().filter((c) => c[0] === "automate-next-step.sh")).toHaveLength(1);
   });
 
   it("28h: the driver runs with the holder the run file records, and recordedClaimHolder reads only a valid one in ## Run Config", async () => {
@@ -478,6 +593,24 @@ describe("the Loomwright close's parsers (28c)", () => {
     expect(parseNextStep({ ...ok(""), code: null, timedOut: true })).toEqual({ outcome: "failed", reason: "timeout" });
     expect(parseNextStep({ ...ok(""), code: null, tooLarge: true })).toEqual({ outcome: "failed", reason: "output_too_large" });
     expect(parseNextStep({ ...ok(DONE_JSON), code: 1 })).toEqual({ outcome: "failed", reason: "exit 1" });
+  });
+
+  it("runParallelOf reads ## Run Config's parallel only, 1 included", () => {
+    expect(runParallelOf("## Run Config\n- parallel: 3\n## Queue\n")).toBe(3);
+    expect(runParallelOf("## Run Config\n- parallel: 1\n")).toBe(1);
+    expect(runParallelOf("## Queue\n- parallel: 3\n")).toBeNull();
+    expect(runParallelOf("## Run Config\n- parallel: x\n")).toBeNull();
+    expect(runParallelOf(OLD_RUN)).toBeNull();
+  });
+
+  it("parseFleetCloseout: done only on wave closed; waiting is parked; FAILED, a non-zero exit or silence is failed", () => {
+    const r = (stdout: string, code: number | null = 0) => ({ code, stdout, stderr: "", timedOut: false, tooLarge: false });
+    expect(parseFleetCloseout(r("fleet-closeout: wave closed — lock released\n"))).toEqual({ outcome: "done", do: "done", status: "done" });
+    expect(parseFleetCloseout(r("fleet-closeout: lane — waiting — L2 escalated\n"))).toMatchObject({ outcome: "parked", pause_reason: "lanes_waiting" });
+    expect(parseFleetCloseout(r("fleet-closeout: finalize — finalize FAILED — x\nfleet-closeout: wave closed — lock released\n"))).toMatchObject({ outcome: "failed" });
+    expect(parseFleetCloseout(r("fleet-closeout: wave closed — lock released\n", 2))).toMatchObject({ outcome: "failed" });
+    expect(parseFleetCloseout(r("fleet-closeout: lock kept — 1 Queue item(s) remain unchecked\n"))).toMatchObject({ outcome: "failed", reason: expect.stringContaining("not_closed") });
+    expect(parseFleetCloseout({ ...r(""), timedOut: true })).toEqual({ outcome: "failed", reason: "timeout" });
   });
 
   it("uncheckedQueueItems reads only ## Queue's unchecked lines, exactly", () => {

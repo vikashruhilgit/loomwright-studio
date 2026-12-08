@@ -6,7 +6,7 @@
 // word) is untrusted and passes through `./model.ts`'s escaping.
 import { memo, useCallback, useId } from "react";
 import type { ReactNode, Ref } from "react";
-import type { ApiResult, Approval, PausedRunView, RosterEntry, TaskBoardItem } from "../../api/contract";
+import type { ApiResult, Approval, PausedRunRetireResponse, PausedRunView, RosterEntry, TaskBoardItem, UnclosedRunView } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
 import type { AvatarAgent, AvatarState } from "../../components/Avatar/Avatar";
 import { Badge } from "../../components/Badge/Badge";
@@ -17,7 +17,7 @@ import { printable } from "../approvals/printable";
 import { KIND_LABEL, NO_AGENT, cardAgent, cardLabel, cardOrder, cardTitle, metaText, reasonText, stateText, toneOf } from "./model";
 import type { Board, BoardCard, ColumnId, SessionTitles } from "./model";
 import type { DiscardCalls } from "./DiscardAttempt";
-import { ParkedRunCard, parkedRunKey } from "./ParkedRunCard";
+import { ParkedRunCard, UnclosedRunCard, parkedRunKey } from "./ParkedRunCard";
 import { TicketPrCard, ticketAvatarState, waitingApprovalOf } from "./TicketPrCard";
 import "./tasks.css";
 
@@ -284,6 +284,10 @@ interface BoardViewProps {
   readonly titles: SessionTitles;
   /** The kernel's paused Loomwright runs (`GET /automate/paused-runs`): each a Parked run card after the Parked column's cards. */
   readonly pausedRuns?: readonly PausedRunView[];
+  /** Retired runs Loomwright did not close (`GET /automate/paused-runs`'s `unclosed`): each a Retired run card in the Parked column. */
+  readonly unclosedRuns?: readonly UnclosedRunView[];
+  /** A Retired run card's "Try closing again" (`TasksScreen.tsx` sends it and reads the board again). Absent: no such card. */
+  readonly onCloseAgain?: (run: UnclosedRunView) => Promise<ApiResult<PausedRunRetireResponse>>;
   /** A Parked run card's Resume (`TasksScreen.tsx` sends it and reads the board again). */
   readonly onResume?: (run: PausedRunView) => Promise<ApiResult<unknown>>;
   /** A Parked run card's reply to the run's last message (`TasksScreen.tsx` sends it and reads the board again). */
@@ -305,7 +309,7 @@ interface BoardViewProps {
 
 const NO_RESUME = async (): Promise<ApiResult<unknown>> => ({ ok: false, status: 0, connection: { state: "unreachable", reason: "connection_failed" } });
 
-export function BoardView({ board, day, roster, approvals, titles, pausedRuns = [], onResume = NO_RESUME, onReply, onRetire, onDiscard, parkNote, onDismissParkNote, offline, activeKey, onOpen, onFocused, onFocusLost }: BoardViewProps) {
+export function BoardView({ board, day, roster, approvals, titles, pausedRuns = [], unclosedRuns = [], onCloseAgain, onResume = NO_RESUME, onReply, onRetire, onDiscard, parkNote, onDismissParkNote, offline, activeKey, onOpen, onFocused, onFocusLost }: BoardViewProps) {
   const idBase = useId();
   const order = cardOrder(board);
   const tabKey = order.some((c) => c.key === activeKey) ? activeKey : (order[0]?.key ?? null);
@@ -315,6 +319,7 @@ export function BoardView({ board, day, roster, approvals, titles, pausedRuns = 
         {board.columns.map(({ column, cards }) => {
           const labelId = `${idBase}-${column.id}`;
           const runs = column.id === "park" ? pausedRuns : [];
+          const unclosed = column.id === "park" && onCloseAgain !== undefined ? unclosedRuns : [];
           return (
             <section
               key={column.id}
@@ -328,7 +333,7 @@ export function BoardView({ board, day, roster, approvals, titles, pausedRuns = 
                 <h2 className="tasks-col-label" id={labelId}>
                   {column.label}
                 </h2>
-                <Badge>{String(cards.length + runs.length)}</Badge>
+                <Badge>{String(cards.length + runs.length + unclosed.length)}</Badge>
               </div>
               {column.id !== "park" || parkNote === undefined ? null : (
                 <p className="tasks-park-note" role="status" data-tone="warn" data-testid="parked-run-retire-note">
@@ -340,7 +345,7 @@ export function BoardView({ board, day, roster, approvals, titles, pausedRuns = 
                   )}
                 </p>
               )}
-              {cards.length + runs.length === 0 ? (
+              {cards.length + runs.length + unclosed.length === 0 ? (
                 <p className="tasks-none">{column.none}</p>
               ) : (
                 <ul className="tasks-cards">
@@ -362,6 +367,9 @@ export function BoardView({ board, day, roster, approvals, titles, pausedRuns = 
                   {runs.map((run) => (
                     <ParkedRunCard key={parkedRunKey(run)} run={run} agent={avatarAgent(run.agent, roster)} offline={offline} onResume={onResume} {...(onReply === undefined ? {} : { onReply })} {...(onRetire === undefined ? {} : { onRetire })} {...(onDiscard === undefined ? {} : { onDiscard })} onFocusLost={onFocusLost} />
                   ))}
+                  {onCloseAgain === undefined
+                    ? null
+                    : unclosed.map((run) => <UnclosedRunCard key={`unclosed:${parkedRunKey(run)}`} run={run} offline={offline} onCloseAgain={onCloseAgain} />)}
                 </ul>
               )}
             </section>

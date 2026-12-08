@@ -1741,14 +1741,17 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     expect(text).not.toMatch(/"--force-unlock"/);
   });
 
-  it("run-close.ts (28c) runs only `bash <install>/scripts/automate-helpers.sh queue-checkoff … abandoned` and `automate-next-step.sh --resume … --run … --session-id … --inline-phases`", () => {
+  it("run-close.ts (28c) runs only `bash <install>/scripts/automate-helpers.sh queue-checkoff … abandoned`, `automate-lanes.sh fleet-closeout <runfile>` (a parallel run) and `automate-next-step.sh --resume … --run … --session-id … --inline-phases`", () => {
     const text = readFileSync(new URL("../src/loomwright/run-close.ts", import.meta.url), "utf8");
     expect(text.match(/execFile\(/g)).toHaveLength(1);
     expect(text).toMatch(/execFile\("bash", \[script, \.\.\.args\]/);
     expect(text).toMatch(/join\(loomwrightPath, "scripts", "automate-helpers\.sh"\)/);
     expect(text).toMatch(/join\(loomwrightPath, "scripts", "automate-next-step\.sh"\)/);
+    expect(text).toMatch(/join\(loomwrightPath, "scripts", "automate-lanes\.sh"\)/);
     expect(text.match(/run\(scripts\.\w+, \[[^\]]*\]/g)).toEqual([
       'run(scripts.helpers, ["queue-checkoff", runFile, item, RETIRE_REASON, "abandoned"]',
+      // A --parallel parent run: Loomwright's wave close, never the per-item driver.
+      'run(scripts.lanes, ["fleet-closeout", runFile]',
       // 28h: the close resumes in the phase mode every Studio run is launched in.
       'run(scripts.nextStep, ["--resume", automateDir, "--run", runId, "--session-id", `studio-retire-${runId}`, "--inline-phases"]',
     ]);

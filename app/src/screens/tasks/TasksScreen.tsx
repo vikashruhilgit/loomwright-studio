@@ -35,7 +35,7 @@
 //
 // `index.tsx` hands this screen the bridge, so no store hook runs without one.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ApiResult, PausedRunView, StudioBridge, TasksResponse } from "../../api/contract";
+import type { ApiResult, PausedRunRetireResponse, PausedRunView, StudioBridge, TasksResponse, UnclosedRunView } from "../../api/contract";
 import { isComposingKey, isEditableTarget } from "../../commands/keyboard";
 import { commandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
@@ -48,7 +48,7 @@ import { printable } from "../approvals/printable";
 import { TaskDetail } from "./TaskDetail";
 import { discardAttempt, readDiscardPlan } from "./DiscardAttempt";
 import type { DiscardCalls } from "./DiscardAttempt";
-import { readPausedRuns, replyToRun, resumePausedRun, retirePausedRun } from "./ParkedRunCard";
+import { closeRetiredRun, readPausedRuns, replyToRun, resumePausedRun, retirePausedRun } from "./ParkedRunCard";
 import { ticketColumnOf, waitingApprovalOf } from "./TicketPrCard";
 import { KIND_LABEL, agentText, buildBoard, cardAgent, cardOrder, refetchMark, sessionTitles, skippedText, startOfDay, startOfToday } from "./model";
 import type { Board, BoardCard } from "./model";
@@ -163,6 +163,8 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
   const [data, setData] = useState<TasksResponse | undefined>(() => getLastBoard(api));
   const [readError, setReadError] = useState<ReadError | undefined>();
   const [pausedRuns, setPausedRuns] = useState<readonly PausedRunView[]>([]);
+  // Retired runs Loomwright did not close: each keeps a card with "Try closing again" until Loomwright closes it.
+  const [unclosedRuns, setUnclosedRuns] = useState<readonly UnclosedRunView[]>([]);
   // 28c: the kernel's plain words after a Retire Loomwright did not close; the retired run's card has gone, so the
   // Parked column shows them until the owner dismisses them or retires another run.
   const [retireNote, setRetireNote] = useState<string | undefined>();
@@ -188,7 +190,11 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
     const mine = seq.current;
     const [result, paused] = await Promise.all([readTasks(api), readPausedRuns(api)]);
     if (!mounted.current || mine !== seq.current) return;
-    if (paused.ok) setPausedRuns((last) => sameJson(last, paused.body.runs) ? last : paused.body.runs);
+    if (paused.ok) {
+      setPausedRuns((last) => sameJson(last, paused.body.runs) ? last : paused.body.runs);
+      const unclosed = paused.body.unclosed ?? [];
+      setUnclosedRuns((last) => (sameJson(last, unclosed) ? last : unclosed));
+    }
     // Only an answered board is remembered for the next mount.
     if (result.ok) setLastBoard(api, result.body);
     // A read the kernel did not answer (or refused) never replaces what is on screen; an answer equal to what is on
@@ -220,7 +226,10 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
     if (!pausedShown) return;
     const timer = window.setInterval(() => {
       void readPausedRuns(api).then((paused) => {
-        if (mounted.current && paused.ok) setPausedRuns((last) => (sameJson(last, paused.body.runs) ? last : paused.body.runs));
+        if (!mounted.current || !paused.ok) return;
+        setPausedRuns((last) => (sameJson(last, paused.body.runs) ? last : paused.body.runs));
+        const unclosed = paused.body.unclosed ?? [];
+        setUnclosedRuns((last) => (sameJson(last, unclosed) ? last : unclosed));
       });
     }, PAUSED_RUNS_POLL_MS);
     return () => window.clearInterval(timer);
@@ -258,6 +267,18 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
     [api, refetch],
   );
   const dismissRetireNote = useCallback((): void => setRetireNote(undefined), []);
+
+  // A Retired run card's "Try closing again": the close runs again, then the board is read again so a run Loomwright
+  // has now closed leaves; the card itself shows the kernel's words when it still did not.
+  const closeAgain = useCallback(
+    async (run: UnclosedRunView): Promise<ApiResult<PausedRunRetireResponse>> => {
+      const result = await closeRetiredRun(api, run);
+      if (result.ok && result.body.loomwright_closed && mounted.current) setRetireNote(undefined);
+      if (result.status !== 0 && mounted.current) void refetch();
+      return result;
+    },
+    [api, refetch],
+  );
 
   // 23s: a Parked run card's Discard attempt: the plan read, and the Discard, then the board read again.
   const discardRun = useMemo(
@@ -475,7 +496,7 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
   }
 
   const skipped = skippedText(data.skipped);
-  if (board.total === 0 && pausedRuns.length === 0) return <TasksEmpty />;
+  if (board.total === 0 && pausedRuns.length === 0 && unclosedRuns.length === 0) return <TasksEmpty />;
 
   return (
     <TasksFrame state="populated" rootRef={rootRef}>
@@ -497,7 +518,7 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
           {skipped}
         </p>
       )}
-      <BoardView board={board} day={startOfDay(now)} roster={roster} approvals={approvals} titles={titles} pausedRuns={pausedRuns} onResume={resumeRun} onReply={replyRun} onRetire={retireRun} onDiscard={discardRun} {...(retireNote === undefined ? {} : { parkNote: retireNote, onDismissParkNote: dismissRetireNote })} offline={offline} activeKey={activeKey} onOpen={openCard} onFocused={setActiveKey} onFocusLost={onFocusLost} />
+      <BoardView board={board} day={startOfDay(now)} roster={roster} approvals={approvals} titles={titles} pausedRuns={pausedRuns} unclosedRuns={unclosedRuns} onCloseAgain={closeAgain} onResume={resumeRun} onReply={replyRun} onRetire={retireRun} onDiscard={discardRun} {...(retireNote === undefined ? {} : { parkNote: retireNote, onDismissParkNote: dismissRetireNote })} offline={offline} activeKey={activeKey} onOpen={openCard} onFocused={setActiveKey} onFocusLost={onFocusLost} />
     </TasksFrame>
   );
 }

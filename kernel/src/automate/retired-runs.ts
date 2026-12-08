@@ -106,8 +106,19 @@ function retiredRecords(store: Store, checkout: string): RunRetired[] {
   for (const row of rows) {
     const rec = parsedRecord(row.payload_json, want);
     if (rec === undefined || !isRunId(rec.p["run_id"])) continue;
-    out.push({ checkout: rec.checkout, run_id: rec.p["run_id"], items: rec.items });
+    const lw = rec.p["loomwright"] as LoomwrightRetire | undefined;
+    out.push({ checkout: rec.checkout, run_id: rec.p["run_id"], items: rec.items, ...(lw !== undefined && validLoomwright(lw) ? { loomwright: lw } : {}) });
   }
+  return out;
+}
+
+/**
+ * The newest retired-run record per run id in `checkout`: a Retire whose Loomwright close did not reach `done` can be
+ * closed again (`POST /automate/paused-runs/:run_id/close`), which appends a newer record. Reads only.
+ */
+export function latestRetiredRecords(store: Store, checkout: string): Map<string, RunRetired> {
+  const out = new Map<string, RunRetired>();
+  for (const r of retiredRecords(store, checkout)) out.set(r.run_id, r);
   return out;
 }
 

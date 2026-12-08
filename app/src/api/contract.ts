@@ -218,6 +218,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/automate/paused-runs/:run_id/resume", origin: "p8-item-23" },
   { method: "POST", path: "/automate/paused-runs/:run_id/reply", origin: "d42" },
   { method: "POST", path: "/automate/paused-runs/:run_id/retire", origin: "p8-item-27" },
+  { method: "POST", path: "/automate/paused-runs/:run_id/close", origin: "p8-item-27" },
   { method: "GET", path: "/automate/paused-runs/:run_id/discard-plan", origin: "p8-item-23" },
   { method: "POST", path: "/automate/paused-runs/:run_id/discard", origin: "p8-item-23" },
   { method: "GET", path: "/automate/run-queue", origin: "lq1" },
@@ -2078,6 +2079,7 @@ export interface ContractRouteMap {
   "POST /automate/paused-runs/:run_id/resume": Route<NoQuery, PausedRunResumeBody, PausedRunResumeResponse>;
   "POST /automate/paused-runs/:run_id/reply": Route<NoQuery, PausedRunReplyBody, PausedRunReplyResponse>;
   "POST /automate/paused-runs/:run_id/retire": Route<NoQuery, PausedRunRetireBody, PausedRunRetireResponse>;
+  "POST /automate/paused-runs/:run_id/close": Route<NoQuery, PausedRunRetireBody, PausedRunRetireResponse>;
   "GET /automate/paused-runs/:run_id/discard-plan": Route<DiscardPlanQuery, undefined, DiscardPlanResponse>;
   "POST /automate/paused-runs/:run_id/discard": Route<NoQuery, DiscardBody, DiscardResponse>;
   "GET /automate/run-queue": Route<NoQuery, undefined, RunQueueResponse>;
@@ -2546,6 +2548,22 @@ export interface RunQueueWriteResponse {
 export interface PausedRunsResponse {
   readonly runs: readonly PausedRunView[];
   readonly unreadable: readonly PausedRunUnreadable[];
+  /**
+   * Runs the owner retired that Loomwright has not closed (its run file is still there and not `done`), each with the
+   * recorded close's outcome; `POST …/:run_id/close` runs the close again. Absent from an older kernel: read as `[]`.
+   */
+  readonly unclosed?: readonly UnclosedRunView[];
+}
+
+/** One retired run Loomwright did not close (`kernel/src/gui/paused-runs.ts` `UnclosedRunView`). `title`, `reason` and `pause_reason` are run-file or script text: untrusted, render as text only. */
+export interface UnclosedRunView {
+  readonly agent: string;
+  readonly checkout: string;
+  readonly run_id: string;
+  readonly title: string;
+  readonly outcome: "parked" | "failed" | "unsupported";
+  readonly reason: string | null;
+  readonly pause_reason: string | null;
 }
 
 /**

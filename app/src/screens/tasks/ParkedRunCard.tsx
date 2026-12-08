@@ -38,7 +38,7 @@
 // untrusted: it passes through `printable` and is a text child only. The PR URL is shown as text, never an `href`
 // (the window opens no links, as `../chat/integrationCards.tsx` does it).
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { ApiResult, PausedRunBlock, PausedRunReplyResponse, PausedRunResumeResponse, PausedRunRetireResponse, PausedRunView, PausedRunsResponse, StudioBridge } from "../../api/contract";
+import type { ApiResult, PausedRunBlock, PausedRunReplyResponse, PausedRunResumeResponse, PausedRunRetireResponse, PausedRunView, PausedRunsResponse, StudioBridge, UnclosedRunView } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
 import type { AvatarAgent } from "../../components/Avatar/Avatar";
 import { Badge } from "../../components/Badge/Badge";
@@ -89,6 +89,20 @@ export async function retirePausedRun(api: StudioBridge, run: Pick<PausedRunView
     return await api.request<PausedRunRetireResponse>({
       method: "POST",
       path: "/automate/paused-runs/:run_id/retire",
+      params: { run_id: run.run_id },
+      body: { agent: run.agent, checkout: run.checkout },
+    });
+  } catch {
+    return NO_ANSWER;
+  }
+}
+
+/** Runs a retired run's Loomwright close again: the body is exactly `{agent, checkout}`, the run id a path param. */
+export async function closeRetiredRun(api: StudioBridge, run: Pick<UnclosedRunView, "agent" | "checkout" | "run_id">): Promise<ApiResult<PausedRunRetireResponse>> {
+  try {
+    return await api.request<PausedRunRetireResponse>({
+      method: "POST",
+      path: "/automate/paused-runs/:run_id/close",
       params: { run_id: run.run_id },
       body: { agent: run.agent, checkout: run.checkout },
     });
@@ -487,6 +501,91 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
             {replyNote.text}
           </span>
         )}
+      </div>
+    </li>
+  );
+}
+
+// ---- a retired run Loomwright did not close ----------------------------------------------------
+
+/** Why Loomwright left a retired run open, in plain words (`reason` and `pause_reason` are script text: `printable`). */
+export function unclosedText(run: Pick<UnclosedRunView, "outcome" | "reason" | "pause_reason">): string {
+  const why = run.reason ?? run.pause_reason;
+  const tail = why === null ? "" : `: ${printable(why)}`;
+  switch (run.outcome) {
+    case "parked":
+      return `Loomwright paused it instead of closing it${tail}`;
+    case "unsupported":
+      return `Studio couldn't ask Loomwright to close it${tail}`;
+    case "failed":
+      return `Closing it for Loomwright failed${tail}`;
+  }
+}
+
+/** What a refused or failed "Try closing again" says in the card. */
+export function closeAgainErrorText(result: ApiResult<unknown>): string {
+  if (result.ok) return "";
+  if ("connection" in result) return "Couldn't reach the kernel; nothing was run.";
+  const code = String(result.body.error);
+  if (result.status === 409) return `Couldn't try again now: ${RETIRE_WORDS[code] ?? blockText(code)}.`;
+  if (result.status === 404) return "Loomwright has closed this run already.";
+  const message = typeof result.body.message === "string" ? `: ${printable(result.body.message)}` : "";
+  return `The kernel refused (${result.status} ${printable(code)})${message}.`;
+}
+
+export interface UnclosedRunCardProps {
+  readonly run: UnclosedRunView;
+  readonly offline: boolean;
+  /** Runs the close again (`closeRetiredRun`) and, when the kernel answered, reads the board again. */
+  readonly onCloseAgain: (run: UnclosedRunView) => Promise<ApiResult<PausedRunRetireResponse>>;
+}
+
+/**
+ * A run the owner retired whose Loomwright close did not finish: Loomwright still reads it unfinished (its next
+ * `/automate` start asks about it, and its lanes card stays), so the card stays here with "Try closing again".
+ */
+export function UnclosedRunCard({ run, offline, onCloseAgain }: UnclosedRunCardProps) {
+  const [pending, setPending] = useState(false);
+  const [note, setNote] = useState<string | undefined>();
+  const title = printable(run.title).trim() === "" ? printable(run.run_id) : printable(run.title);
+  const tryAgain = async (): Promise<void> => {
+    if (offline || pending) return;
+    setPending(true);
+    setNote(undefined);
+    const result = await onCloseAgain(run);
+    setPending(false);
+    if (!result.ok) setNote(closeAgainErrorText(result));
+    else if (!result.body.loomwright_closed) setNote(typeof result.body.note === "string" && result.body.note !== "" ? printable(result.body.note) : "Loomwright still did not close it.");
+  };
+  return (
+    <li className="ticket-card" data-testid={`unclosed-run-${run.run_id}`}>
+      <div className="tasks-card ticket-face parked-run-face">
+        <span className="tasks-card-kind">
+          <span className="tasks-card-label">
+            <Icon name="run" className="tasks-glyph" />
+            Retired run
+          </span>
+          <span className="tasks-card-state">
+            <Badge tone="parked">not closed</Badge>
+          </span>
+        </span>
+        <span className="tasks-card-title" data-testid="unclosed-run-title">
+          {title}
+        </span>
+        <span className="tasks-card-meta parked-run-text">{`Run ${printable(run.run_id)}`}</span>
+        <span className="tasks-card-why" data-testid="unclosed-run-reason">
+          {`You retired it, but Loomwright still has it open. ${unclosedText(run)}`}
+        </span>
+      </div>
+      <div className="ticket-foot" data-testid="unclosed-run-foot">
+        {note === undefined ? null : (
+          <span className="ticket-foot-note" role="status" data-testid="unclosed-run-note">
+            {note}
+          </span>
+        )}
+        <Button variant="primary" size="row" loading={pending} aria-disabled={offline ? true : undefined} data-testid="unclosed-run-close" onClick={() => void tryAgain()}>
+          Try closing again
+        </Button>
       </div>
     </li>
   );

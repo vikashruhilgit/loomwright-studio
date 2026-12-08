@@ -89,8 +89,8 @@ import type { Store } from "../store/index.js";
 import { AUTOMATE_RUN_KEY, pausedPlaybook, type ResumeRunPayload } from "../automate/launch.js";
 import { deadLockOf } from "../loomwright/run-lock.js";
 import { pageRunRefusal } from "../loomwright/project-crew.js";
-import { readActiveRunState, recordRunRetired } from "../automate/retired-runs.js";
-import { MAX_RUN_FILE_BYTES, isRunId, pausedRuns, resumeWouldDoubleDrain, runWithLanes } from "../automate/run-state.js";
+import { latestRetiredRecords, readActiveRunState, recordRunRetired } from "../automate/retired-runs.js";
+import { MAX_RUN_FILE_BYTES, isRunId, pausedRuns, readRunState, resumeWouldDoubleDrain, runWithLanes } from "../automate/run-state.js";
 import type { LaneCounts, LiveLane } from "../loomwright/lanes.js";
 import { MAX_BACKLOG_ITEMS, STUDIO_ITEMS_DIR, isItemName } from "../automate/tickets-to-items.js";
 import { RUN_REPLY_MAX, continuePayloadOf, lastSessionMessage, latestRunSessionOf, runLaunchOf, runReplyPrompt } from "../automate/run-sessions.js";
@@ -146,6 +146,38 @@ export interface PausedRunView {
    * run id (a backlog launch names none). `message` is model text: untrusted data, never interpreted.
    */
   readonly last_session: { readonly id: number; readonly status: string; readonly message: string | null } | null;
+}
+
+/**
+ * A run the owner retired whose Loomwright close did not reach `done` (its newest `automate_run_retired` record says
+ * `parked`, `failed` or `unsupported`) while its run file is still there and does not read `done`: Loomwright still
+ * counts it unfinished, so the Tasks screen keeps it, with "Try closing again" (`POST …/:run_id/close`). `reason` and
+ * `pause_reason` are the recorded close's short cleaned fields: script-derived, untrusted.
+ */
+export interface UnclosedRunView {
+  readonly agent: string;
+  readonly checkout: string;
+  readonly run_id: string;
+  readonly title: string;
+  readonly outcome: "parked" | "failed" | "unsupported";
+  readonly reason: string | null;
+  readonly pause_reason: string | null;
+}
+
+/** The runs retired in `checkout` that Loomwright has not closed (`UnclosedRunView`), listed under `agent`. Reads only. */
+export function unclosedRetiredRuns(store: Store, agent: string, checkout: string): UnclosedRunView[] {
+  const latest = latestRetiredRecords(store, checkout);
+  if (latest.size === 0) return [];
+  const raw = readRunState(checkout);
+  if (!raw.ok) return [];
+  const out: UnclosedRunView[] = [];
+  for (const run of raw.runs) {
+    const close = latest.get(run.run_id)?.loomwright?.close;
+    // A record written before 28c (no close) and a run Loomwright did close are not listed.
+    if (close === undefined || close.outcome === "done" || run.status === "done") continue;
+    out.push({ agent, checkout, run_id: run.run_id, title: run.title, outcome: close.outcome, reason: close.reason ?? null, pause_reason: close.pause_reason ?? null });
+  }
+  return out;
 }
 
 /** The attribution a resume copies: the newest kernel run event's for the agent and checkout. */
@@ -285,8 +317,9 @@ function savedWorkspaceOf(store: Store, checkout: string): number | null {
 }
 
 /** The paused runs and the workspaces whose run state could not be read. */
-export function listPausedRuns(store: Store): { runs: PausedRunView[]; unreadable: { agent: string; checkout: string; reason: string }[] } {
+export function listPausedRuns(store: Store): { runs: PausedRunView[]; unreadable: { agent: string; checkout: string; reason: string }[]; unclosed: UnclosedRunView[] } {
   const runs: PausedRunView[] = [];
+  const unclosed: UnclosedRunView[] = [];
   const unreadable: { agent: string; checkout: string; reason: string }[] = [];
   // One checkout can be several crew members' workspace; its run files are listed once, under the crew member whose
   // kernel run last drained it (the newest `automate_run` event among them), else under the first that lists it.
@@ -307,6 +340,7 @@ export function listPausedRuns(store: Store): { runs: PausedRunView[]; unreadabl
       unreadable.push({ agent, checkout, reason: read.reason });
       continue;
     }
+    unclosed.push(...unclosedRetiredRuns(store, agent, checkout));
     const listed = pausedRuns(read);
     // D46: a dead holder's lock that is not the kernel's own waits out Loomwright's reclaim age (read only here).
     const dead = listed.length === 0 ? ({ kind: "none" } as const) : deadLockOf(store, checkout);
@@ -323,7 +357,7 @@ export function listPausedRuns(store: Store): { runs: PausedRunView[]; unreadabl
       runs.push({ agent, checkout, repo: owner.source?.repo ?? null, ...run, workspace_id: workspaceId, blocked, resume_at: blocked === "lock_settling" ? resumeAt : null, last_session: lastSessionOf(store, checkout, run.run_id) });
     }
   }
-  return { runs, unreadable };
+  return { runs, unreadable, unclosed };
 }
 
 /** Whether Loomwright's run state in `checkout` reads a second drain for `runId` (a live lock holder or another running run). */
@@ -633,14 +667,59 @@ async function retireRoute(req: ContributedRouteRequest): Promise<ContributedRou
   }
 }
 
+/**
+ * `POST /automate/paused-runs/:run_id/close {agent, checkout}`: runs a retired run's Loomwright close again
+ * (`closeRunForLoomwright`, the same steps Retire runs) for a run `listPausedRuns` lists `unclosed`, then appends one
+ * newer `automate_run_retired` event with the same items and the new outcome. 200 as Retire answers; 400
+ * `invalid_run_id` / `invalid_body`; 404 `not_found` (not listed unclosed for that agent and checkout: Loomwright closed
+ * it, or it was never retired); 409 `discard_running` / `retire_running` (owner work on the checkout is running) or a
+ * `RetireBlock` (a run live in the checkout: the close would race it). Nothing runs on a refusal.
+ */
+async function closeAgainRoute(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+  const runId = req.params.run_id ?? "";
+  if (!isRunId(runId)) return { status: 400, body: { error: "invalid_run_id" } };
+  const body = req.body;
+  if (!isBodyObject(body) || typeof body.agent !== "string" || typeof body.checkout !== "string" || Object.keys(body).length !== 2) {
+    return { status: 400, body: { error: "invalid_body", message: "the body is {agent, checkout}" } };
+  }
+  const { agent, checkout } = body as { agent: string; checkout: string };
+  const mark = beginCheckoutWork(checkout, "retire");
+  if (mark === null) return { status: 409, body: { error: checkoutWorkBlockIn(checkout) ?? "retire_running" } };
+  try {
+    const checked = req.store.transaction((): ContributedRouteResponse | { items: readonly string[]; install: string | null; repo: string | null } => {
+      const view = listPausedRuns(req.store).unclosed.find((r) => r.agent === agent && r.checkout === checkout && r.run_id === runId);
+      if (view === undefined) return { status: 404, body: { error: "not_found", message: `no retired run ${runId} left unclosed for ${agent} in ${checkout}` } };
+      const block = retireBlockOf(req.store, agent, checkout, runId);
+      if (block !== null) return { status: 409, body: { error: block } };
+      const items = latestRetiredRecords(req.store, checkout).get(runId)?.items ?? [];
+      return { items, install: newestLoomwrightPath(req.store, checkout), repo: sourceOf(req.store, agent, checkout)?.source.repo ?? null };
+    });
+    if ("status" in checked) return checked;
+    const loomwright = await closeRunForLoomwright(checked.install, checkout, runId, checked.repo);
+    const record = recordRunRetired(req.store, { checkout, run_id: runId, items: [...checked.items], loomwright }, req.now().toISOString());
+    return {
+      status: 200,
+      body: { run_id: runId, agent, checkout, items: record.items, loomwright, loomwright_closed: loomwright.close.outcome === "done", note: retireNote(loomwright) },
+    };
+  } finally {
+    endDiscard(mark);
+    try {
+      wakeDiscardDeferred(req.store, req.now().toISOString());
+    } catch {
+      // The parked rows still run at `not_before`.
+    }
+  }
+}
+
 export const resumeRoutes: readonly ContributedRoute[] = Object.freeze([
   { method: "GET", path: "/automate/paused-runs", handler: async (req: ContributedRouteRequest) => ({ status: 200, body: listPausedRuns(req.store) }) },
   { method: "POST", path: "/automate/paused-runs/:run_id/resume", handler: resumeRoute },
   { method: "POST", path: "/automate/paused-runs/:run_id/reply", handler: replyRoute },
   { method: "POST", path: "/automate/paused-runs/:run_id/retire", handler: retireRoute },
+  { method: "POST", path: "/automate/paused-runs/:run_id/close", handler: closeAgainRoute },
 ]);
 
-/** The paused-runs part (23j): four owner routes (list, resume, reply, retire), no tool, no handler. */
+/** The paused-runs part (23j): five owner routes (list, resume, reply, retire, close again), no tool, no handler. */
 export const pausedRunsPart: GuiPart = Object.freeze({
   name: "paused-runs",
   tools: Object.freeze([]),
