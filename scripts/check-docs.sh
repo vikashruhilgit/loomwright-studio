@@ -70,5 +70,13 @@ if [ -d "$av" ]; then
   fi
 fi
 
+# 5. A design artefact loads nothing from a server. Found after PR #388: a live-preview design tool
+#    injected `<script src="http://localhost:8400/live.js?token=…">` into the approved cockpit mockup,
+#    and it merged, token and all. A mockup is a self-contained file; any external script or a live-preview
+#    tool's marker comment is refused.
+if grep -rnE "<script[^>]+src=[\"']?(https?:)?//|impeccable-live" docs/design --include='*.html' 2>/dev/null; then
+  err "a design artefact under docs/design loads an external script or carries a live-preview marker; mockups are self-contained"
+fi
+
 if [ "$fail" -eq 0 ]; then note "check-docs: OK"; fi
 exit "$fail"
