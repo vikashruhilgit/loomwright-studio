@@ -425,7 +425,7 @@ export interface InstallResult extends ServiceResult {
   readonly appDir: string;
   /** The copied kernel's `package.json` version. */
   readonly version: string;
-  /** Where install found each of `SERVICE_TOOLS` (23h) and `RUN_CHECK_TOOLS` (27a), or `null`. */
+  /** Where install found each of `SERVICE_TOOLS` (23h), `RUN_CHECK_TOOLS` (27a) and `AGENT_TOOLS`, or `null`. */
   readonly tools: Readonly<Record<ResolvedTool, string | null>>;
   /** The plist's `PATH`, which every kernel-started session inherits. */
   readonly path: string;
