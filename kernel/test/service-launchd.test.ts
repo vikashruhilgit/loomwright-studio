@@ -34,8 +34,10 @@ import {
   productionModules,
   removeOldKernelApps,
   renderPlist,
+  AGENT_TOOLS,
   RUN_CHECK_TOOLS,
   resolveServiceToolPath,
+  agentToolWarning,
   runCheckToolWarning,
   serviceToolWarning,
   uninstallService,
@@ -320,7 +322,7 @@ describe("renderPlist", () => {
 function toolsBin(): string {
   const dir = join(tmp, "tools-bin");
   mkdirSync(dir, { recursive: true });
-  for (const tool of ["gh", "git", "npm", "node"]) {
+  for (const tool of ["gh", "git", "npm", "node", "claude"]) {
     writeFileSync(join(dir, tool), "#!/bin/sh\n");
     chmodSync(join(dir, tool), 0o755);
   }
@@ -343,7 +345,7 @@ describe("resolveServiceToolPath (23h)", () => {
     // A tool in neither SERVICE_TOOLS nor RUN_CHECK_TOOLS: its dir must not leak.
     const other = binDir("other", { python3: 0o755 });
     const r = resolveServiceToolPath(`${other}:${brew}:/usr/bin:/bin`);
-    expect(r.found).toEqual({ gh: join(brew, "gh"), git: join(brew, "git"), npm: null, node: null });
+    expect(r.found).toEqual({ gh: join(brew, "gh"), git: join(brew, "git"), npm: null, node: null, claude: null });
     expect(r.path).toBe(`${brew}:${LAUNCHD_DEFAULT_PATH}`);
     expect(r.path).not.toContain(other);
   });
@@ -376,7 +378,7 @@ describe("resolveServiceToolPath (23h)", () => {
     const brew = binDir("brew", { gh: 0o755, git: 0o755 });
     const unrelated = binDir("unrelated", { python3: 0o755 });
     const r = resolveServiceToolPath(`${unrelated}:${nvm}:/nowhere:${brew}:/usr/bin`);
-    expect(r.found).toEqual({ gh: join(brew, "gh"), git: join(brew, "git"), npm: join(nvm, "npm"), node: join(nvm, "node") });
+    expect(r.found).toEqual({ gh: join(brew, "gh"), git: join(brew, "git"), npm: join(nvm, "npm"), node: join(nvm, "node"), claude: null });
     expect(r.path).toBe(`${nvm}:${brew}:${LAUNCHD_DEFAULT_PATH}`);
     expect(r.path).not.toContain(unrelated);
     expect(r.path).not.toContain("/nowhere");
@@ -389,11 +391,29 @@ describe("resolveServiceToolPath (23h)", () => {
     const nodes = binDir("nodes", { node: 0o755, npm: 0o755 });
     const installer = `${npmOnly}:${nodes}`;
     const r = resolveServiceToolPath(installer);
-    expect(r.found).toEqual({ gh: null, git: null, npm: join(npmOnly, "npm"), node: join(nodes, "node") });
+    expect(r.found).toEqual({ gh: null, git: null, npm: join(npmOnly, "npm"), node: join(nodes, "node"), claude: null });
     expect(r.path).toBe(`${npmOnly}:${nodes}:${LAUNCHD_DEFAULT_PATH}`);
     for (const tool of RUN_CHECK_TOOLS) {
       expect(resolveServiceToolPath(r.path).found[tool]).toBe(resolveServiceToolPath(installer).found[tool]);
     }
+  });
+
+  it("claude in its own ~/.local/bin is put on the PATH, so the CLI login's health and Loomwright's `claude -p` lanes find it", () => {
+    expect(AGENT_TOOLS).toEqual(["claude"]);
+    // The standalone installer's layout: claude alone in ~/.local/bin, which no other tool's dir covers.
+    const local = binDir(join("home", ".local", "bin"), { claude: 0o755 });
+    const brew = binDir("brew", { gh: 0o755, git: 0o755 });
+    const installer = `${brew}:${local}:/usr/bin`;
+    const r = resolveServiceToolPath(installer);
+    expect(r.found.claude).toBe(join(local, "claude"));
+    expect(r.path).toBe(`${brew}:${local}:${LAUNCHD_DEFAULT_PATH}`);
+    expect(resolveServiceToolPath(r.path).found.claude).toBe(resolveServiceToolPath(installer).found.claude);
+  });
+
+  it("claude missing is one warning line naming what fails", () => {
+    expect(agentToolWarning("claude")).toBe(
+      "studio service: warning: claude is not on this shell's PATH, so Settings reads the CLI login as error and a parallel run's lanes can't start; install it, then run service install again",
+    );
   });
 
   it("a tool found nowhere (or no PATH at all) leaves launchd's default alone", () => {
@@ -416,7 +436,7 @@ describe("installService", () => {
       dataDir,
       appDir: join(dataDir, "app", VERSION),
       version: VERSION,
-      tools: { gh: null, git: null, npm: null, node: null },
+      tools: { gh: null, git: null, npm: null, node: null, claude: null },
       path: LAUNCHD_DEFAULT_PATH,
     });
     expect(readdirSync(agents).sort()).toEqual([SIBLING, `${SERVICE_LABEL}.plist`].sort());
@@ -438,7 +458,7 @@ describe("installService", () => {
     const l = launchctl();
     const bin = toolsBin();
     const result = installService({ dataDir, sourceRoot, env: { PATH: `/nowhere:${bin}:/usr/bin` } }, l.deps);
-    expect(result.tools).toEqual({ gh: join(bin, "gh"), git: join(bin, "git"), npm: join(bin, "npm"), node: join(bin, "node") });
+    expect(result.tools).toEqual({ gh: join(bin, "gh"), git: join(bin, "git"), npm: join(bin, "npm"), node: join(bin, "node"), claude: join(bin, "claude") });
     expect(result.path).toBe(`${bin}:${LAUNCHD_DEFAULT_PATH}`);
     expect(plistString(readFileSync(plistPath(homeDir), "utf8"), "PATH")).toBe(result.path);
     expect(l.warnings).toEqual([]);
@@ -447,7 +467,7 @@ describe("installService", () => {
   it("23h: a tool not on the installer's PATH is one warning line each, and the install goes on", () => {
     const l = launchctl();
     const result = installService({ dataDir, sourceRoot, env: {} }, l.deps);
-    expect(l.warnings).toEqual([serviceToolWarning("gh"), serviceToolWarning("git"), runCheckToolWarning("npm"), runCheckToolWarning("node")]);
+    expect(l.warnings).toEqual([serviceToolWarning("gh"), serviceToolWarning("git"), runCheckToolWarning("npm"), runCheckToolWarning("node"), agentToolWarning("claude")]);
     expect(result.path).toBe(LAUNCHD_DEFAULT_PATH);
     expect(l.verbs()).toContain("bootstrap");
   });
@@ -471,8 +491,8 @@ describe("installService", () => {
     }
     const l = launchctl();
     const result = installService({ dataDir, sourceRoot, env: { PATH: bin } }, l.deps);
-    expect(l.warnings).toEqual([runCheckToolWarning("node")]);
-    expect(result.tools).toEqual({ gh: join(bin, "gh"), git: join(bin, "git"), npm: join(bin, "npm"), node: null });
+    expect(l.warnings).toEqual([runCheckToolWarning("node"), agentToolWarning("claude")]);
+    expect(result.tools).toEqual({ gh: join(bin, "gh"), git: join(bin, "git"), npm: join(bin, "npm"), node: null, claude: null });
     expect(result.path).toBe(`${bin}:${LAUNCHD_DEFAULT_PATH}`);
     expect(l.verbs()).toContain("bootstrap");
   });

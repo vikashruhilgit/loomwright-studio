@@ -13,7 +13,9 @@
 // holds no Homebrew `gh`, so a kernel-started Loomwright run parked at its
 // first GitHub step. Install resolves `SERVICE_TOOLS` (`gh`, `git`) and
 // `RUN_CHECK_TOOLS` (`npm`, `node`: item 27a, so a run can run the `npm test` its
-// declared checks admit) through the installing shell's PATH, the one the owner
+// declared checks admit) and `AGENT_TOOLS` (`claude`: the CLI login's health
+// check runs `claude auth status`, and Loomwright starts its lanes and review
+// drains as `claude -p` from PATH) through the installing shell's PATH, the one the owner
 // uses, and writes the dirs they were found in (in that PATH's order) followed by
 // launchd's default. It never copies the installer's PATH: only the dirs holding
 // those tools, so each resolves in a session to the same file it does in the
@@ -151,11 +153,21 @@ export type ServiceTool = (typeof SERVICE_TOOLS)[number];
 export const RUN_CHECK_TOOLS = ["npm", "node"] as const;
 export type RunCheckTool = (typeof RUN_CHECK_TOOLS)[number];
 
-/** Every tool install resolves onto the plist's PATH: `SERVICE_TOOLS`, then `RUN_CHECK_TOOLS`. */
-export type ResolvedTool = ServiceTool | RunCheckTool;
+/**
+ * The Claude Code CLI a kernel-started run needs on its PATH: the `cli-login` provider's health is `claude auth status`
+ * from the kernel's PATH (`auth/cli-login.ts`), and Loomwright starts a parallel run's lanes and its review drains as
+ * `claude -p` looked up on PATH (`automate-lanes.sh`, `dispatch-pr-review.sh`). The standalone installer puts it in
+ * `~/.local/bin`, which no other tool's dir covers, so without it the CLI login reads `error` and a lane can't start.
+ * Resolved exactly as `SERVICE_TOOLS` are.
+ */
+export const AGENT_TOOLS = ["claude"] as const;
+export type AgentTool = (typeof AGENT_TOOLS)[number];
+
+/** Every tool install resolves onto the plist's PATH: `SERVICE_TOOLS`, then `RUN_CHECK_TOOLS`, then `AGENT_TOOLS`. */
+export type ResolvedTool = ServiceTool | RunCheckTool | AgentTool;
 
 export interface ServiceToolPath {
-  /** The plist's PATH: the dirs holding `SERVICE_TOOLS` and `RUN_CHECK_TOOLS` in the installer's PATH order, then `LAUNCHD_DEFAULT_PATH`, no dir twice. */
+  /** The plist's PATH: the dirs holding `SERVICE_TOOLS`, `RUN_CHECK_TOOLS` and `AGENT_TOOLS` in the installer's PATH order, then `LAUNCHD_DEFAULT_PATH`, no dir twice. */
   readonly path: string;
   /** Where each tool was found (the PATH entry joined with its name, never a resolved symlink, so an upgrade keeps working), or `null`. */
   readonly found: Readonly<Record<ResolvedTool, string | null>>;
@@ -185,7 +197,7 @@ export function resolveServiceToolPath(installerPath: string | undefined): Servi
     .filter((dir) => isAbsolute(dir) && !dir.split("/").includes("..") && !/[\r\n\0]/.test(dir));
   const found = {} as Record<ResolvedTool, string | null>;
   const at = new Set<number>();
-  for (const tool of [...SERVICE_TOOLS, ...RUN_CHECK_TOOLS]) {
+  for (const tool of [...SERVICE_TOOLS, ...RUN_CHECK_TOOLS, ...AGENT_TOOLS]) {
     const index = entries.findIndex((dir) => isExecutableFile(join(dir, tool)));
     found[tool] = index < 0 ? null : join(entries[index] as string, tool);
     if (index >= 0) at.add(index);
@@ -209,6 +221,11 @@ const RUN_CHECK_TOOL_USES: Readonly<Record<RunCheckTool, string>> = Object.freez
 /** One warning line for a run-check tool install did not find (27a), naming the declared checks a run then can't run. */
 export function runCheckToolWarning(tool: RunCheckTool): string {
   return `studio service: warning: ${tool} is not on this shell's PATH, so a run Studio starts can't run a declared check that uses it (${RUN_CHECK_TOOL_USES[tool]}); install it, then run service install again`;
+}
+
+/** One warning line for an agent tool install did not find, naming what then fails. */
+export function agentToolWarning(tool: AgentTool): string {
+  return `studio service: warning: ${tool} is not on this shell's PATH, so Settings reads the CLI login as error and a parallel run's lanes can't start; install it, then run service install again`;
 }
 
 export interface PlistParams {
@@ -741,6 +758,7 @@ export function installService(options: ServiceOptions = {}, deps: ServiceDeps =
   if (warning !== undefined) r.warn(warning);
   for (const tool of SERVICE_TOOLS) if (tools.found[tool] === null) r.warn(serviceToolWarning(tool));
   for (const tool of RUN_CHECK_TOOLS) if (tools.found[tool] === null) r.warn(runCheckToolWarning(tool));
+  for (const tool of AGENT_TOOLS) if (tools.found[tool] === null) r.warn(agentToolWarning(tool));
 
   copyKernelApp(sourceRoot, appRoot, version, r.copy);
   const logs = join(dataDir, "logs");
