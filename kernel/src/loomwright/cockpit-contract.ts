@@ -505,6 +505,34 @@ const COCKPIT_18_3_0 = Object.freeze<PinnedCockpitContract>({
   ]),
 });
 
+/**
+ * 18.11.4's cockpit: 18.3.0's, except that the janitor can now push. Line numbers cited below are 18.11.4's.
+ * `scripts/janitor-report.sh` adds a `runfin` row for a paused run file whose Queue is all checked off, with the
+ * action `run-finalize` (:116, :825-834). `act` runs it as `automate-helpers.sh finalize-empty <runfile>` (:168,
+ * :1136), and finalize-empty's run end calls `trail-pr --reason done` and, in branch mode, `trail-pr --settle`
+ * (`scripts/automate-trail.d/finalize.sh`:243, :266). trail-pr pushes the run's trail and opens its trail PR
+ * (`gh pr create`, `scripts/automate-trail.d/trail-pr.sh`:767-790). So `janitor-act`, and the `janitor` command
+ * that acts through it, are `outward` here, although `commands/janitor.md`:5 still says "never pushes". It still
+ * never merges. On the owner's workspace the 18.11.4 report offered one such row (`runfin-4a658523`), where 18.11.0
+ * offered none (`docs/evidence/pin-loomwright-18.11.4.md`). Nothing else changes: the same 22 commands, and only
+ * `janitor` gains a new executor (`finalize-empty`, :43). `review-pr` adds a sentence to its flags table.
+ */
+const COCKPIT_18_11_4 = Object.freeze<PinnedCockpitContract>({
+  ...COCKPIT_18_3_0,
+  commands: Object.freeze<PinnedCockpitContract["commands"]>({
+    ...COCKPIT_18_3_0.commands,
+    // commands/janitor.md:43 adds `finalize-empty` to the executors `act` calls; its run end pushes (above).
+    janitor: { effect: "outward", exclusive: false },
+  }),
+  actions: Object.freeze(
+    COCKPIT_18_3_0.actions.map((a) =>
+      a.name === "janitor-act"
+        ? Object.freeze({ ...a, effect: "outward" as const, refuses: "acts only on the picked row ids and never merges; a picked run-finalize row pushes that run's trail and may open its trail PR" })
+        : a,
+    ),
+  ),
+});
+
 export const PINNED_COCKPIT_CONTRACTS: Readonly<Record<string, PinnedCockpitContract>> = Object.freeze({
   "18.3.0": COCKPIT_18_3_0,
   // 18.7.1 (2026-12-05) declares no cockpit either (`capabilities.json` `cockpit: null`). Checked against 18.3.0: the same
@@ -522,6 +550,8 @@ export const PINNED_COCKPIT_CONTRACTS: Readonly<Record<string, PinnedCockpitCont
   // versions on the real workspace, gave the same JSON shape and left `git status --porcelain --ignored` unchanged
   // (`docs/evidence/pin-loomwright-18.11.0.md`; command scripts: `test/fixtures/loomwright/command-scripts-18.11.0.json`).
   "18.11.0": COCKPIT_18_3_0,
+  // 18.11.4 (2026-12-08) declares no cockpit either. Checked against 18.11.0: see COCKPIT_18_11_4.
+  "18.11.4": COCKPIT_18_11_4,
 });
 
 // ---- Resolution ---------------------------------------------------------------------------------------------------

@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { changesOf, cockpitActionsOf } from "../src/loomwright/actions.js";
 import { loomwrightCapabilities } from "../src/loomwright/capabilities.js";
 import { PINNED_COCKPIT_CONTRACTS, resolveCockpitContract } from "../src/loomwright/cockpit-contract.js";
 import { LoomwrightContractError, readLoomwrightContract } from "../src/loomwright/contract.js";
@@ -121,6 +122,35 @@ describe("18.3.0 with no cockpit fields resolves from the pinned table", () => {
     const cockpit = resolveCockpitContract({ plugin_version: "18.3.0", commands: [{ name: "propose" }] });
     expect(cockpit.reports).toHaveLength(6);
     expect(cockpit.commands).toEqual([{ name: "propose", effect: "local-write", exclusive: false, interactive: null, source: "pinned" }]);
+  });
+});
+
+describe("18.11.4's pin: 18.3.0's, except that the janitor can push", () => {
+  it("janitor and janitor-act are outward; every other entry is 18.3.0's", () => {
+    const base = PINNED_COCKPIT_CONTRACTS["18.3.0"]!;
+    const pin = PINNED_COCKPIT_CONTRACTS["18.11.4"]!;
+    // A `run-finalize` row runs finalize-empty, whose run end runs trail-pr: it pushes the trail and may open a PR.
+    expect(pin.commands.janitor).toEqual({ effect: "outward", exclusive: false });
+    expect({ ...pin.commands, janitor: base.commands.janitor }).toEqual(base.commands);
+    expect(pin.actions).toHaveLength(1);
+    const act = pin.actions[0]!;
+    expect(act).toMatchObject({ name: "janitor-act", effect: "outward", manual_only: true });
+    expect(act.refuses).toContain("never merges");
+    expect(act.refuses).not.toContain("never merges or pushes");
+    expect({ ...act, effect: "local-write", refuses: base.actions[0]!.refuses }).toEqual(base.actions[0]);
+    expect([pin.reports, pin.signals, pin.setup]).toEqual([base.reports, base.signals, base.setup]);
+    // 18.11.0 keeps 18.3.0's local-write janitor: its act has no run-finalize row.
+    expect(PINNED_COCKPIT_CONTRACTS["18.11.0"]).toBe(base);
+  });
+
+  it("the approval card for 18.11.4's janitor-act says it may push and never merges", () => {
+    const cockpit = resolveCockpitContract({ plugin_version: "18.11.4", commands: Object.keys(PINNED_COCKPIT_CONTRACTS["18.11.4"]!.commands).map((name) => ({ name })) });
+    const act = cockpitActionsOf(cockpit).find((a) => a.name === "janitor-act")!;
+    const text = changesOf(act, "/w");
+    expect(text).toContain("It may push branches and open or update pull requests for /w on GitHub; it never merges.");
+    expect(text).toContain("run-finalize");
+    expect(text).not.toContain("pushes nothing");
+    expect(cockpitActionsOf(cockpit).find((a) => a.name === "janitor")?.handled_by).toBe("janitor-act");
   });
 });
 

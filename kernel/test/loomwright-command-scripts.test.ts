@@ -14,7 +14,7 @@ import type { CockpitEffect } from "../src/loomwright/cockpit-contract.js";
 type CommandScripts = { plugin_version: string; commands: Record<string, string[]> };
 /**
  * Every pinned version's fixture (`commands/<name>.md`, every `<name>.sh` it names); 18.7.1's lists equal 18.3.0's, and
- * 18.11.0 adds `launch-pad`'s and `review-pr`'s usage-budget scripts.
+ * 18.11.0 adds `launch-pad`'s and `review-pr`'s usage-budget scripts; 18.11.4's equal 18.11.0's.
  */
 const FIXTURES: Readonly<Record<string, CommandScripts>> = Object.fromEntries(
   Object.keys(PINNED_COCKPIT_CONTRACTS).map((v) => [v, JSON.parse(readFileSync(join(__dirname, "fixtures", "loomwright", `command-scripts-${v}.json`), "utf8")) as CommandScripts]),
@@ -79,6 +79,20 @@ function gapsOfIn(name: string, effect: CockpitEffect | null, fixture: CommandSc
   return (fixture.commands[name] ?? []).filter((s) => !s.startsWith("test-") && !admitted.has(s) && !listed.has(s) && !mentioned.has(s));
 }
 
+// The list is shared by every pinned version, so an entry is live while ANY pinned version still has that gap. Checked
+// per version it broke on 18.11.4: its `janitor` is `outward` (the `run-finalize` row pushes), and the run policy
+// admits `automate-helpers.sh` and `run-lock.sh`, which 18.3.0's to 18.11.0's `local-write` janitor is still denied.
+it("lc-5: NEEDS_A_RULING holds only live gaps (a gap in some pinned version), so a fixed one must leave the list", () => {
+  for (const [name, scripts] of Object.entries(NEEDS_A_RULING)) {
+    const gaps = new Set(
+      Object.entries(PINNED_COCKPIT_CONTRACTS).flatMap(([version, c]) =>
+        gapsOfIn(name, (c.commands as Record<string, { effect: CockpitEffect | null }>)[name]?.effect ?? null, FIXTURES[version]!),
+      ),
+    );
+    for (const s of scripts) expect([...gaps], `${name} ${s} is no longer a gap in any pinned version: remove it`).toContain(s);
+  }
+});
+
 describe.each(Object.keys(PINNED_COCKPIT_CONTRACTS))("lc-5 (%s): every script a pinned command names is admitted, left out on purpose, or awaiting a ruling", (version) => {
   const pinned = PINNED_COCKPIT_CONTRACTS[version]!.commands as Record<string, { effect: CockpitEffect | null }>;
   const FIXTURE = FIXTURES[version]!;
@@ -106,13 +120,6 @@ describe.each(Object.keys(PINNED_COCKPIT_CONTRACTS))("lc-5 (%s): every script a 
       const match = row?.match as { type: string; scripts?: readonly string[] } | undefined;
       expect(match?.type, ruling.row).toBe("script");
       for (const s of ruling.scripts) expect(match?.scripts ?? [], `${ruling.row} does not name ${s}`).toContain(s);
-    }
-  });
-
-  it("NEEDS_A_RULING holds only live gaps, so a fixed one must leave the list", () => {
-    for (const [name, scripts] of Object.entries(NEEDS_A_RULING)) {
-      const gaps = gapsOf(name, pinned[name]?.effect ?? null);
-      for (const s of scripts) expect(gaps, `${name} ${s} is no longer a gap: remove it`).toContain(s);
     }
   });
 
