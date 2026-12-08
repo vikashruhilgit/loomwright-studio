@@ -71,7 +71,7 @@ import type { CockpitToolBody } from "../loomwright/cockpit-tools.js";
 import { cachedReportBodies, parseReportScheduleInput, readJsonPointer, refreshReports, runDueReportRefreshes, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
 import type { ReportInstall, ReportRunner, ReportsDeps, ServedReportBody } from "../loomwright/reports.js";
 import type { RunStateRead } from "../automate/run-state.js";
-import { answerLane, installOfSession, laneAnswerInputOf, workspaceLanes } from "../loomwright/lane-view.js";
+import { answerLane, installOfSession, laneAnswerInputOf, laneQuestionsDue, workspaceLanes } from "../loomwright/lane-view.js";
 import { laneWatchDue } from "../loomwright/lane-watch.js";
 import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
 import { fetchMetaMirror, metaReadOf } from "../loomwright/meta-mirror.js";
@@ -741,7 +741,7 @@ const lanesRoute = withEngine(async (_engine, req) => {
   return { status: 200, body: { workspace_id: ws.id, runs: await workspaceLanes(req.store, ws.path, { installOf: (id) => installOfSession(req.store, id) }) } };
 });
 
-/** lq8 (D60): the owner's answer to one lane question (`lane-answer`, with the lane command env). The API server refuses it to a session. */
+/** lq8 (D60): the owner's answer to one lane question (`lane-answer`, or `lane-scope-decide` for a lane held `scope_hold`, with the lane command env). The API server refuses it to a session. */
 const laneAnswerRoute = withEngine(async (engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
@@ -750,7 +750,8 @@ const laneAnswerRoute = withEngine(async (engine, req) => {
   const input = laneAnswerInputOf(req.body);
   if ("error" in input) return refusal("invalid_input", `the body needs ${input.error}`);
   const answered = await answerLane(req.store, ws.path, input, { installOf: (id) => installOfSession(req.store, id), envOf: lanes.laneCommandEnv, now: engine.deps.now });
-  return answered.ok ? { status: 200, body: { ok: true, line: answered.line } } : refusal(answered.error, answered.message);
+  if (!answered.ok) return refusal(answered.error, answered.message, answered.lines === undefined ? {} : { lines: answered.lines });
+  return { status: 200, body: { ok: true, line: answered.line, ...(answered.status === undefined ? {} : { status: answered.status }), ...(answered.lines === undefined ? {} : { lines: answered.lines }) } };
 });
 
 /**
@@ -877,6 +878,8 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
   if (engine.deps.lanes !== undefined) {
     const lanes = engine.deps.lanes;
     laneWatchDue(engine.store, { getSession: (id) => engine.deps.sessions.getSession(id), stopSession: lanes.stopSession }, engine.deps.now());
+    // A lane's question notifies the owner once, as the coordinator's held questions do (read off the tick, never awaited).
+    laneQuestionsDue(engine.store, { installOf: (id) => installOfSession(engine.store, id), now: engine.deps.now });
   }
   await settleCockpitApprovals(engine.actions);
   const due = runDueReportRefreshes({ ...engine.reports, listWorkspaces: listSavedWorkspaces });

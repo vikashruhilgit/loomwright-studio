@@ -14,13 +14,16 @@
 // 28r: the meta branch is read from the kernel's own mirror once a Refresh has fetched it, else from the checkout's
 // refs; the note says which, and when it was fetched, and the tab reads again after a Refresh.
 //
+// A parallel run that has not finished lists its lanes under its row (`GET …/lanes`, the Queue tab's read): each lane's
+// state, item, Loomwright's reason and its pending questions, which are answered on the Queue tab. Read only here.
+//
 // Words: a run is a run, an item is an item. "Job" means only the Launch Pad brief an item's stamp names.
 import { useEffect, useRef, useState } from "react";
 import type { LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightMetaFreshness, LoomwrightMetaState, LoomwrightRunItem } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
-import { readAutomateRuns, readManagerAnswers, readRunDetail, replyProblem, usePolledRead } from "./cockpit-api";
+import { readAutomateRuns, readLanes, readManagerAnswers, readRunDetail, replyProblem, usePolledRead } from "./cockpit-api";
 import { agoText, boardStates, matchesSearch, planView, searchTerms, stateWords, timeText } from "./model";
 import type { PlanView } from "./model";
 import { Chevron, Note } from "./parts";
@@ -92,6 +95,33 @@ function ItemRow({ api, item }: { readonly api: TabProps["api"]; readonly item: 
 function statusBadge(run: Run): { readonly tone: BadgeTone; readonly words: string } {
   if (run.status === "running" && run.origin === "meta") return { tone: "neutral", words: "Running (not live here)" };
   return { tone: STATUS_TONE[run.status] ?? "neutral", words: STATUS_WORDS[run.status] ?? safe(run.status) };
+}
+
+/**
+ * A parallel run's lanes as the kernel reads them (`GET …/lanes`, a kernel-started run only): one line per lane with its
+ * state, item, Loomwright's reason and pending questions. Nothing when the kernel links no lanes to this run.
+ */
+export function RunLanes({ api, workspace, runId, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly pollMs: number }) {
+  const { read } = usePolledRead(`run-lanes:${workspace}:${runId}`, () => readLanes(api, workspace), (body) => body.runs.some((r) => r.parent_run_id === runId && !r.settled), pollMs);
+  const lanes = read.lastOk?.runs.find((r) => r.parent_run_id === runId)?.lanes ?? [];
+  if (lanes.length === 0) return null;
+  return (
+    <ul className="loomwright-items" aria-label={`Lanes of ${safe(runId)}`} data-testid="loomwright-automate-lanes">
+      {lanes.map((l) => (
+        <li key={l.lane} className="loomwright-item" data-testid="loomwright-automate-lane" data-lane={l.lane} data-state={l.state}>
+          <span className="loomwright-mono">{safe(l.lane)}</span>
+          {` ${safe(l.state.replace(/_/g, " "))}`}
+          {l.item === null ? null : <span className="loomwright-quiet loomwright-mono">{` ${safe(l.item)}`}</span>}
+          {l.reason === null ? null : <span className="loomwright-quiet">{` (${safe(l.reason)})`}</span>}
+          {l.questions === 0 ? null : (
+            <span className="loomwright-problem loomwright-item-evidence" data-testid="loomwright-automate-lane-question">
+              {`${l.questions === 1 ? "A question waits" : `${l.questions} questions wait`} for your answer on the Queue tab.`}
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /** lq5: the project Manager's answers to this run's questions (lq3), newest first; nothing when it gave none. */
@@ -195,6 +225,7 @@ function RunRow({ api, workspace, pollMs, run, meta, open, toggle }: { readonly 
         {runFacts(run, meta)}
       </p>
       {run.status === "paused" && run.pause_reason !== null ? <p className="loomwright-problem">{`Paused: ${safe(run.pause_reason)}`}</p> : null}
+      {run.parallel !== null && run.origin === "checkout" && run.status !== "done" ? <RunLanes api={api} workspace={workspace} runId={run.run_id} pollMs={pollMs} /> : null}
       <button type="button" className="loomwright-disclose" aria-expanded={open} aria-controls={listId} onClick={toggle}>
         <Chevron />
         Items and timeline

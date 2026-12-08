@@ -1652,8 +1652,11 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     // <subcommand> …`), reads `ps`, and signals only the verified `_lane-run` wrapper with SIGTERM; nothing else.
     const lanes = readFileSync(new URL("lanes.ts", dir), "utf8");
     expect(lanes).toContain('return join(installPath, "scripts", "automate-lanes.sh");');
-    expect(lanes.match(/\bexecFile\(/g)).toHaveLength(1);
-    expect(lanes).toContain('execFile(\n      "/bin/bash",\n      [script, ...args],');
+    // 2026-12-08: the lane script runs through one `spawn` of `/bin/bash`, no shell, in its own process group, so a lane
+    // `lane-answer` relaunches never joins the kernel's launchd group (killed with the kernel otherwise).
+    expect(lanes.match(/\bspawn\(/g)).toHaveLength(1);
+    expect(lanes).toContain('spawn("/bin/bash", [script, ...args], { cwd: opts.cwd, env: opts.env ?? process.env, detached: true, stdio: ["pipe", "pipe", "pipe"] })');
+    expect(lanes).not.toMatch(/\bexecFile\(|shell:\s*true/);
     expect(lanes.match(/\bexecFileSync\(/g)).toHaveLength(3);
     expect(lanes).toContain('execFileSync("/bin/bash", [laneScriptOf(installPath), "init-check", "--parallel", String(n)]');
     expect(lanes).toContain('execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], opts)');
@@ -1661,7 +1664,10 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     expect(lanes.match(/process\.kill\(/g)).toHaveLength(1);
     expect(lanes).toContain('signal: (pid, signal) => process.kill(pid, signal),');
     expect(lanes).toContain('readonly signal: (pid: number, signal: "SIGTERM") => void;');
-    expect(lanes).not.toMatch(/SIGKILL|\bspawn(Sync)?\(|child_process\.exec\b|\bexecSync\(/);
+    expect(lanes).not.toMatch(/SIGKILL|\bspawnSync\(|child_process\.exec\b|\bexecSync\(/);
+    // The script's timeout ends only its own pid (never its group, which may hold a lane it just launched).
+    expect(lanes.match(/child\.kill\(/g)).toHaveLength(1);
+    expect(lanes).toContain('child.kill("SIGTERM");');
     // lq3: the gate catalog runs exactly one read, `bash <install>/scripts/lane-policy.sh catalog`.
     const gates = readFileSync(new URL("gate-catalog.ts", dir), "utf8");
     expect(gates.match(/execFileSync\(/g)).toHaveLength(1);

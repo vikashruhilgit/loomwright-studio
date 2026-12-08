@@ -82,6 +82,45 @@ describe("the card's fields", () => {
     expect((screen.getByTestId("parked-run-resume") as HTMLButtonElement).disabled).toBe(false);
   });
 
+  // Seen live 2026-12-08 (automate-2026-12-08-223227): the coordinator of a parallel run ended while lane L1 waited on
+  // the owner's answer, and the card called the run stranded and offered Resume. It is going: badged lanes running.
+  it("badges a run with lanes in flight `lanes running`, names its lanes, and keeps Resume off", () => {
+    draw(run({ stranded: false, pause_reason: null, blocked: "lanes_running", lanes: [{ lane: "L1", state: "awaiting_input" }, { lane: "L2", state: "running" }] }));
+    const card = screen.getByTestId("parked-run-2026-11-16-tickets");
+    expect(card.textContent).toContain("lanes running (2)");
+    expect(card.textContent).not.toContain("stranded");
+    expect(screen.getByTestId("parked-run-reason").textContent).toBe("Lanes still working: L1 waiting for your answer on the Loomwright page's Queue tab, L2 running");
+    expect(resumeButton().disabled).toBe(true);
+    expect(screen.getByTestId("parked-run-blocked").textContent).toBe("Its lanes are still working; wait for them to finish");
+  });
+
+  it("sums up every lane in one line, the waiting count highlighted, linking to the run's lanes", () => {
+    draw(
+      run({
+        stranded: false,
+        blocked: "lanes_running",
+        lanes: [{ lane: "L1", state: "awaiting_input" }, { lane: "L2", state: "running" }, { lane: "L3", state: "resuming" }],
+        lane_counts: { total: 4, running: 2, waiting: 1, done: 0, abandoned: 0, stopped: 1 },
+        workspace_id: 7,
+      }),
+    );
+    const card = screen.getByTestId("parked-run-2026-11-16-tickets");
+    expect(card.textContent).toContain("lanes running (3)");
+    const summary = screen.getByTestId("parked-run-lanes");
+    expect(summary.textContent).toBe("4 lanes: 2 running, 1 waiting on you, 0 done, 1 stopped");
+    expect(summary.getAttribute("href")).toBe("#/loomwright/7/queue");
+    expect(screen.getByTestId("parked-run-lanes-waiting").textContent).toBe("1 waiting on you");
+    expect(resumeButton().disabled).toBe(true);
+  });
+
+  it("does not highlight 0 waiting, and is text when the checkout is no saved workspace", () => {
+    draw(run({ blocked: "lanes_running", lanes: [{ lane: "L1", state: "running" }], lane_counts: { total: 1, running: 1, waiting: 0, done: 0, abandoned: 0, stopped: 0 }, workspace_id: null }));
+    const summary = screen.getByTestId("parked-run-lanes");
+    expect(summary.textContent).toBe("1 lane: 1 running, 0 waiting on you, 0 done");
+    expect(summary.tagName).toBe("SPAN");
+    expect(screen.queryByTestId("parked-run-lanes-waiting")).toBeNull();
+  });
+
   it("names the run by its id when its title is empty", () => {
     draw(run({ title: "  " }));
     expect(screen.getByTestId("parked-run-title").textContent).toBe("Run 2026-11-16-tickets");
@@ -127,6 +166,7 @@ describe("Resume", () => {
   const BLOCK_ROWS = {
     discard_running: "A discard in this workspace is already running",
     retire_running: "A retire in this workspace is still closing its run",
+    lanes_running: "Its lanes are still working; wait for them to finish",
     run_live: "A run is going in this workspace",
     no_kernel_run: "Studio didn't start this run",
     resume_queued: "Resume queued",
@@ -346,7 +386,7 @@ describe("Retire (27b)", () => {
     expect(screen.queryByTestId("parked-run-retire-error")).toBeNull();
   });
 
-  it.each(["run_live", "resume_queued", "continuation_queued", "discard_running", "retire_running"] as const)("Retire disabled while the run is %s", (block) => {
+  it.each(["lanes_running", "run_live", "resume_queued", "continuation_queued", "discard_running", "retire_running"] as const)("Retire disabled while the run is %s", (block) => {
     const onRetire = drawWithRetire(run({ blocked: block }));
     expect(retireButton().disabled).toBe(true);
     fireEvent.click(retireButton());

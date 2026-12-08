@@ -90,7 +90,8 @@ import { AUTOMATE_RUN_KEY, pausedPlaybook, type ResumeRunPayload } from "../auto
 import { deadLockOf } from "../loomwright/run-lock.js";
 import { pageRunRefusal } from "../loomwright/project-crew.js";
 import { readActiveRunState, recordRunRetired } from "../automate/retired-runs.js";
-import { MAX_RUN_FILE_BYTES, isRunId, pausedRuns, resumeWouldDoubleDrain } from "../automate/run-state.js";
+import { MAX_RUN_FILE_BYTES, isRunId, pausedRuns, resumeWouldDoubleDrain, runWithLanes } from "../automate/run-state.js";
+import type { LaneCounts, LiveLane } from "../loomwright/lanes.js";
 import { MAX_BACKLOG_ITEMS, STUDIO_ITEMS_DIR, isItemName } from "../automate/tickets-to-items.js";
 import { RUN_REPLY_MAX, continuePayloadOf, lastSessionMessage, latestRunSessionOf, runLaunchOf, runReplyPrompt } from "../automate/run-sessions.js";
 import type { RunLaunch } from "../automate/run-sessions.js";
@@ -107,11 +108,12 @@ const SOURCE_SCAN_LIMIT = 500;
 /**
  * Why a listed paused run cannot be resumed now, or `null` when it can. The list names one block, the first that
  * holds, in this order (`blockOf`): `discard_running` or `retire_running` (a Discard of the run's checkout, 23s, or a
- * Retire of a run in it, 28c, is running; every run in that checkout reads it), `no_kernel_run`, `kill_switch_engaged`, `agent_not_active`, `playbook_not_live`,
+ * Retire of a run in it, 28c, is running; every run in that checkout reads it), `lanes_running` (a parallel run in the
+ * checkout has lanes in flight: its coordinator ended, its lanes did not), `no_kernel_run`, `kill_switch_engaged`, `agent_not_active`, `playbook_not_live`,
  * `run_live`, `resume_queued`, `continuation_queued`, `lock_settling`. Since lq1 (D55) `run_live` means only the run's own
  * newest session has not ended; another run live in the checkout does not block a Resume, which is queued behind it.
  */
-export type ResumeBlock = "discard_running" | "retire_running" | "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "manager_not_assigned" | "agent_not_active" | "kill_switch_engaged" | "lock_settling" | null;
+export type ResumeBlock = "discard_running" | "retire_running" | "lanes_running" | "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "manager_not_assigned" | "agent_not_active" | "kill_switch_engaged" | "lock_settling" | null;
 
 /** One paused run as `GET /automate/paused-runs` serves it. */
 export interface PausedRunView {
@@ -124,8 +126,14 @@ export interface PausedRunView {
   readonly pause_reason: string | null;
   readonly item: string | null;
   readonly pr: string | null;
-  /** True when the run file still reads `running` with no live lock holder (23l): its session ended mid-item. */
+  /** True when the run file still reads `running` with no live lock holder and no lane in flight (23l): its session ended mid-item. */
   readonly stranded: boolean;
+  /** The run's own lanes in flight (`[]` when none): with any, the run is going and reads `blocked: "lanes_running"`. */
+  readonly lanes: readonly LiveLane[];
+  /** Every lane of a parallel run counted by where it stands (running, waiting on the owner, done, …), or `null` for a run with no lane. */
+  readonly lane_counts: LaneCounts | null;
+  /** The saved Loomwright workspace whose folder is the checkout (the card links to its lanes there), or `null` when none is saved. */
+  readonly workspace_id: number | null;
   readonly blocked: ResumeBlock;
   /**
    * With `blocked: "lock_settling"` (D46): when Loomwright reclaims the dead holder's run lock (ISO 8601), or
@@ -228,9 +236,10 @@ export function runSessionLive(store: Store, agent: string, checkout: string): b
  * routes test `checkoutWorkBlockIn` before `view.blocked`. The list's `blocked` is a convenience for the board; each POST
  * keeps its own check, and no Discard path reads it (`runActivityBlockOf` stays mark-free).
  */
-function blockOf(store: Store, agent: string, agentStatus: string, live: boolean, settling: boolean, runId: string, checkout: string, source: Source | undefined): ResumeBlock {
+function blockOf(store: Store, agent: string, agentStatus: string, live: boolean, settling: boolean, laned: boolean, runId: string, checkout: string, source: Source | undefined): ResumeBlock {
   const work = checkoutWorkBlockIn(checkout);
   if (work !== undefined) return work;
+  if (laned) return "lanes_running";
   if (source === undefined) return "no_kernel_run";
   if (isKillSwitchEngaged(store)) return "kill_switch_engaged";
   if (agentStatus !== "active") return "agent_not_active";
@@ -268,6 +277,13 @@ function workspaces(store: Store): { agent: string; status: string; checkout: st
   return out;
 }
 
+/** The saved workspace whose folder is `checkout` (compared resolved), or `null`. */
+function savedWorkspaceOf(store: Store, checkout: string): number | null {
+  const want = resolve(checkout);
+  const rows = store.prepare<[], { id: number; path: string }>("SELECT id, path FROM saved_workspaces ORDER BY id").all();
+  return rows.find((w) => resolve(w.path) === want)?.id ?? null;
+}
+
 /** The paused runs and the workspaces whose run state could not be read. */
 export function listPausedRuns(store: Store): { runs: PausedRunView[]; unreadable: { agent: string; checkout: string; reason: string }[] } {
   const runs: PausedRunView[] = [];
@@ -295,13 +311,16 @@ export function listPausedRuns(store: Store): { runs: PausedRunView[]; unreadabl
     // D46: a dead holder's lock that is not the kernel's own waits out Loomwright's reclaim age (read only here).
     const dead = listed.length === 0 ? ({ kind: "none" } as const) : deadLockOf(store, checkout);
     const settling = dead.kind === "foreign" && (dead.reclaimAt === null || Date.now() / 1000 < dead.reclaimAt);
+    // A parallel run's lanes in flight block every run's Resume in the checkout, as the launch refuses it.
+    const laned = runWithLanes(read) !== undefined;
+    const workspaceId = listed.length === 0 ? null : savedWorkspaceOf(store, checkout);
     const resumeAt = dead.kind === "foreign" && dead.reclaimAt !== null ? new Date(dead.reclaimAt * 1000).toISOString() : null;
     for (const run of listed) {
       // lq1 (D55): only the run's own live session blocks its Resume (a second Resume of a run already resuming);
       // another run live in the checkout no longer does: the Resume is queued behind it (`automate/run-queue.ts`).
       const live = ownSessionLive(store, checkout, run.run_id);
-      const blocked = blockOf(store, agent, status, live, settling, run.run_id, checkout, owner.source);
-      runs.push({ agent, checkout, repo: owner.source?.repo ?? null, ...run, blocked, resume_at: blocked === "lock_settling" ? resumeAt : null, last_session: lastSessionOf(store, checkout, run.run_id) });
+      const blocked = blockOf(store, agent, status, live, settling, laned, run.run_id, checkout, owner.source);
+      runs.push({ agent, checkout, repo: owner.source?.repo ?? null, ...run, workspace_id: workspaceId, blocked, resume_at: blocked === "lock_settling" ? resumeAt : null, last_session: lastSessionOf(store, checkout, run.run_id) });
     }
   }
   return { runs, unreadable };
@@ -411,7 +430,7 @@ async function replyRoute(req: ContributedRouteRequest): Promise<ContributedRout
 }
 
 /** Why a listed run can't be retired now: it is live, a launch of it is queued, or a decision would continue it. */
-type RetireBlock = "run_live" | "resume_queued" | "continuation_queued" | "approval_pending" | "run_state_unreadable";
+type RetireBlock = "lanes_running" | "run_live" | "resume_queued" | "continuation_queued" | "approval_pending" | "run_state_unreadable";
 
 /**
  * Whether a continuation of a kernel run session of `agent` in `checkout` whose launch names no run id (a backlog
@@ -472,6 +491,7 @@ export function runActivityBlockOf(store: Store, agent: string, checkout: string
   // 28c: another run the owner retired is not a second drain, whatever its file still reads.
   const read = readActiveRunState(store, checkout);
   if (!read.ok) return "run_state_unreadable";
+  if (runWithLanes(read) !== undefined) return "lanes_running";
   if (runSessionLive(store, agent, checkout) || resumeWouldDoubleDrain(read, runId)) return "run_live";
   const queued = queuedLaunchOf(store, runId, checkout);
   if (queued === "resume") return "resume_queued";
@@ -566,7 +586,7 @@ export function retireNote(lw: LoomwrightRetire): string | null {
  * recorded whatever the close's outcome; `loomwright_closed` is true only when Loomwright reached `done`, and `note`
  * says plainly otherwise (`null` when it did). 400 `invalid_run_id` / `invalid_body`; 404 `not_found` (not listed for
  * that agent and checkout, a run already retired included); 409 `discard_running` or `retire_running` (owner work on
- * the checkout is running), `run_live`, `resume_queued`, `continuation_queued` or `approval_pending` (a held call of a
+ * the checkout is running), `lanes_running`, `run_live`, `resume_queued`, `continuation_queued` or `approval_pending` (a held call of a
  * run session in the checkout), `run_state_unreadable` or `run_file_unreadable` (it changed since the list read it),
  * or `too_many_items`: each with no Loomwright script run and nothing recorded. Any other block (no kernel run, a
  * playbook or crew member off, the kill switch, a settling lock) does not stop a retire: it starts no session.

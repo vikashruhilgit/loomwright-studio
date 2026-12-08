@@ -163,3 +163,14 @@
   min-height: 3em;
   width: 100%;
 }
+
+/* A parallel run's lane summary: a link to its lanes, the waiting count highlighted. */
+.parked-run-lanes-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.parked-run-waiting {
+  color: var(--attention);
+  font-weight: var(--type-body-strong-weight);
+}

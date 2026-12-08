@@ -3,7 +3,7 @@
 // their check-off or reason, the live item, their PRs (opened only through the bridge) and the job each stamp records.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { LoomwrightAutomateRun, LoomwrightAutomateRunsResponse, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse } from "../../api/contract";
+import type { LaneRunView, LoomwrightAutomateRun, LoomwrightAutomateRunsResponse, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { AUTOMATE_RUNS_PAGE, AutomateRunsTab, metaWords } from "./AutomateRunsTab";
 import { entry, workspace } from "./test-fixtures";
@@ -128,6 +128,56 @@ describe("AutomateRunsTab", () => {
     fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ({ ok: false, status: 409, body: { error: "workspace_unavailable", message: "/x reads missing" } }));
     render(<AutomateRunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10} />);
     await waitFor(() => expect(screen.getByTestId("loomwright-automate-runs-state").textContent).toContain("The runs can't be read"));
+  });
+});
+
+// ---- a parallel run's lanes on its row ------------------------------------------------------------------------------
+
+describe("a parallel run's lanes", () => {
+  const RUNNING: LoomwrightAutomateRun = { ...DONE, run_id: "automate-2026-12-08-223227", status: "running", parallel: 3, items: [], checked: 0 };
+  const lane = (over: Partial<LaneRunView["lanes"][number]>): LaneRunView["lanes"][number] => ({ lane: "L1", item: ".supervisor/requirements/a.md", state: "running", reason: null, pr: null, questions: 0, counted_tokens: 0, partial: false, ...over });
+  const laneRun = (runId: string, lanes: LaneRunView["lanes"]): LaneRunView => ({
+    lane_run: 1,
+    parent_run_id: runId,
+    coordinator_session: 339,
+    agent: "lw-manager",
+    settled: false,
+    coordinator_tokens: 0,
+    lane_tokens: 0,
+    lanes,
+    questions: [],
+    read_error: null,
+    not_cli_login: [],
+    last_stop: null,
+  });
+
+  it("lists each lane of a running parallel run under its row, with its state, item, reason and a waiting question", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok(page([RUNNING, DONE])));
+    fake.route("GET /loomwright/workspaces/:id/lanes", () =>
+      ok({ workspace_id: 5, runs: [laneRun(RUNNING.run_id, [lane({ state: "awaiting_input", reason: "question toolu_1", questions: 1 }), lane({ lane: "L2", item: null, state: "scope_hold" })])] }),
+    );
+    render(<AutomateRunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10} />);
+    const lanes = await screen.findAllByTestId("loomwright-automate-lane");
+    expect(lanes.map((l) => [l.getAttribute("data-lane"), l.getAttribute("data-state")])).toEqual([
+      ["L1", "awaiting_input"],
+      ["L2", "scope_hold"],
+    ]);
+    expect(lanes[0]?.textContent).toBe("L1 awaiting input .supervisor/requirements/a.md (question toolu_1)A question waits for your answer on the Queue tab.");
+    expect(lanes[1]?.textContent).toBe("L2 scope hold");
+    // A finished run reads no lanes.
+    const [, done] = screen.getAllByTestId("loomwright-automate-run");
+    expect(within(done as HTMLElement).queryByTestId("loomwright-automate-lanes")).toBeNull();
+  });
+
+  it("shows nothing when the kernel links no lanes to the run", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok(page([RUNNING])));
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [laneRun("automate-other", [lane({})])] }));
+    render(<AutomateRunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10} />);
+    await screen.findByTestId("loomwright-automate-run");
+    await waitFor(() => expect(fake.requestsTo("GET /loomwright/workspaces/:id/lanes").length).toBeGreaterThan(0));
+    expect(screen.queryByTestId("loomwright-automate-lanes")).toBeNull();
   });
 });
 

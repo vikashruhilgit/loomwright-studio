@@ -2137,6 +2137,20 @@ export interface LaneQuestion {
   readonly header: string | null;
   readonly options: readonly string[];
   readonly asked_at: string | null;
+  /** Only for a lane held `scope_hold` (Loomwright's scope re-gate, `tool_use_id` `scope_hold`), answered by `lane-scope-decide`. */
+  readonly scope?: ScopeHoldView;
+}
+
+/**
+ * A lane held before it writes code because its files may overlap another lane of the wave. `gate` is the question it
+ * answers (`null`: none Studio can offer); `waits_for` the lane a chosen Serialize waits for (choosing Serialize again
+ * re-checks it); `after` the lanes a Serialize may wait for; `check` Loomwright's read-only re-check lines.
+ */
+export interface ScopeHoldView {
+  readonly gate: "AUT-OVERLAP" | "LP-SCOPE" | null;
+  readonly waits_for: string | null;
+  readonly after: readonly string[];
+  readonly check: readonly string[] | null;
 }
 
 /** lq8 (D60): one kernel-started parallel run in the workspace's checkout. */
@@ -2166,11 +2180,19 @@ export interface LaneAnswerBody {
   readonly lane: string;
   readonly tool_use_id: string;
   readonly label: string;
+  /** A scope hold's Serialize only: the lane it waits for. */
+  readonly after?: string;
 }
 
+/** What a scope hold's answer came to (`lane-scope-decide`). */
+export type ScopeAnswerStatus = "released" | "relaunch_not_started" | "held" | "integrate" | "deferred" | "dropped" | "done";
+
+/** `line`: Loomwright's last line, or for a scope hold the outcome in words, with Loomwright's own `lines`. A refusal may carry `lines` too. */
 export interface LaneAnswerResponse {
   readonly ok: true;
   readonly line: string;
+  readonly status?: ScopeAnswerStatus;
+  readonly lines?: readonly string[];
 }
 
 /**
@@ -2348,18 +2370,21 @@ export interface RemoveWorkspaceResponse {
 // `kernel/src/gui/paused-runs.ts`. A run that parks (for example `pause_reason: trail_pr_open`
 // before it picked an item, so with no PR) is listed from each crew member's workspaces; Resume
 // queues the kernel's own resume run for it. A stranded run (23l: its file still reads `running`
-// while its run lock has no live holder) is listed the same way, with `stranded: true`.
+// while its run lock has no live holder) is listed the same way, with `stranded: true`. A parallel
+// run whose coordinator ended while its lanes go on is listed with `lanes` and `stranded: false`,
+// blocked `lanes_running` (Resume, Reply, Retire and Discard all answer 409) until they settle.
 // Run-file text (title, pause reason, item, PR) is
 // untrusted data: render it as text only.
 
 /**
  * Why a listed paused run can't be resumed now; `null` when Resume is allowed. The same words are the 409 `error`. The
  * kernel names the first that holds, in this order: `discard_running` or `retire_running` (a Discard of the run's
- * checkout, 23s, or a Retire of a run in it, 28c, is running; every run in that checkout reads it), `no_kernel_run`,
+ * checkout, 23s, or a Retire of a run in it, 28c, is running; every run in that checkout reads it), `lanes_running` (a
+ * parallel run in the checkout has lanes in flight), `no_kernel_run`,
  * `kill_switch_engaged`, `agent_not_active`, `playbook_not_live`, `run_live`, `resume_queued`, `continuation_queued`,
  * `lock_settling`. A mirror of the kernel's `ResumeBlock` (`kernel/src/gui/paused-runs.ts`).
  */
-export type PausedRunBlock = "discard_running" | "retire_running" | "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "manager_not_assigned" | "agent_not_active" | "kill_switch_engaged" | "lock_settling";
+export type PausedRunBlock = "discard_running" | "retire_running" | "lanes_running" | "no_kernel_run" | "run_live" | "resume_queued" | "continuation_queued" | "playbook_not_live" | "manager_not_assigned" | "agent_not_active" | "kill_switch_engaged" | "lock_settling";
 
 /** One paused run in a crew member's workspace. */
 export interface PausedRunView {
@@ -2374,8 +2399,21 @@ export interface PausedRunView {
   readonly item: string | null;
   /** The current item's PR URL, as the run file wrote it (untrusted). */
   readonly pr: string | null;
-  /** 23l: the run file still reads `running` but no lock holder is alive (its session ended mid-item). */
+  /** 23l: the run file still reads `running` but no lock holder is alive and no lane is in flight (its session ended mid-item). */
   readonly stranded: boolean;
+  /**
+   * A parallel run's lanes in flight (its coordinator ended, they did not): running, waiting on the owner's answer, or
+   * resuming from one. `[]` when none. Absent from an older kernel.
+   */
+  readonly lanes?: readonly { readonly lane: string; readonly state: "running" | "awaiting_input" | "resuming" }[];
+  /**
+   * Every lane of a parallel run counted by where it stands: in flight (`running`, resuming included, and `waiting` on
+   * the owner), `done` (closed out), `abandoned`, `stopped` (ended with no question: parked, stalled or died). `null`
+   * for a run with no lane. Absent from an older kernel.
+   */
+  readonly lane_counts?: { readonly total: number; readonly running: number; readonly waiting: number; readonly done: number; readonly abandoned: number; readonly stopped: number } | null;
+  /** The saved Loomwright workspace whose folder is the run's checkout, or `null`. Absent from an older kernel. */
+  readonly workspace_id?: number | null;
   readonly blocked: PausedRunBlock | null;
   /**
    * D46: with `blocked: "lock_settling"`, when Loomwright takes back the stopped holder's run lock (ISO 8601), or
@@ -2556,7 +2594,7 @@ export interface PausedRunResumeResponse {
  * or resumable, and no later handover carries its unfinished items. The retire is recorded whatever Loomwright did;
  * `note` says plainly when Loomwright did not close the run. It can take a minute (Loomwright's driver is slow).
  * Refused with 400 `invalid_run_id` / `invalid_body`, 404 `not_found`, or 409 `discard_running`, `retire_running`,
- * `run_live`, `resume_queued`, `continuation_queued`, `approval_pending`, `run_state_unreadable`,
+ * `lanes_running`, `run_live`, `resume_queued`, `continuation_queued`, `approval_pending`, `run_state_unreadable`,
  * `run_file_unreadable` or `too_many_items`, each with nothing run. Any other `PausedRunBlock` does not stop a retire.
  */
 export interface PausedRunRetireBody {
@@ -2604,7 +2642,7 @@ export interface DiscardPlanQuery {
 export type DiscardRefusal = "base_branch" | "checked_out" | "checked_out_worktree" | "pr_named" | "pr_at_tip" | "pr_heads_unreadable" | "not_run_file_branch" | "not_a_branch_name" | "worktrees_unreadable";
 
 /** Why a listed run can't be discarded now (the kernel's `DiscardBlock`); a pending approval is no block. */
-export type DiscardBlock = "run_live" | "resume_queued" | "continuation_queued" | "run_state_unreadable";
+export type DiscardBlock = "lanes_running" | "run_live" | "resume_queued" | "continuation_queued" | "run_state_unreadable";
 
 /** A janitor row the Discard acts on through `janitor-report.sh act` (`config-restore` or `lock-reclaim`). */
 export interface DiscardLeftover {

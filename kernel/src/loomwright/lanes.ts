@@ -7,6 +7,9 @@
 //   Studio-only branch-mode rule; Loomwright decides).
 // - `laneStatus` / `laneInbox`: `lane-status <parent run file> --json` and `--inbox --json`, read-only.
 // - `readLaneTable`: the parent's `.lanes` table (TSV), for the pid and `ps -o lstart=` Loomwright recorded at launch.
+// - `liveLanesOf`: which lanes of a run are still in flight with no coordinator in front of them (a live `_lane-run`
+//   wrapper, a pending question, or a fresh answer), read from the table, `ps` and each lane's inbox; `../automate/
+//   run-state.ts` reads it so a parallel run whose coordinator ended is never read stranded while its lanes go on.
 // - `stopLane`: `lane-remove <lane_dir> --stop` first; it refuses before it signals when the lane's work is not safe
 //   yet (an open question, a dirty tree, unpushed commits or metadata), so for a refused lane the kernel uses the stop
 //   Loomwright records for that lane's process (its process registry's stop hint: TERM the `_lane-run` wrapper, which
@@ -16,9 +19,19 @@
 //   question d).
 // - `laneAnswer`: `lane-answer <lane_dir> <tool_use_id> --owner-command '<the run's command>'`, stdin the answer. It
 //   resumes the lane's `claude -p`, so its env is the caller's (`SessionManager.laneCommandEnv`: the coordinator's own provider's env, no credential on `cli-login`).
+// - `laneScopeCheck` / `laneScopeDecide`: a lane held `scope_hold` (an N > 1 lane parked after its Launch Pad save, before
+//   it writes code) is no relayed question: `lane-status --inbox` lists it with the id `scope_hold`, and `lane-answer`
+//   refuses it (`no recorded question`). Its answer is `lane-scope-decide <lane_dir> <decision> --gate <gate>
+//   [--after L<m>] [--owner-command '<cmd>']` (Loomwright 18.11.4, `automate-lanes.d/scope.sh`); `lane-scope-check
+//   <lane_dir>` is its read-only re-check, shown to the owner beside the question.
+//
+// Every script runs in its own process group (`runScript`, `detached`). `lane-answer` relaunches the lane with
+// `nohup … &`, which keeps the group of whoever ran it; run from the kernel's own group, the lane would sit in the
+// launchd job's group, and launchd kills every process left in that group when the job exits (`launchd.plist(5)`
+// `AbandonProcessGroup`), so a kernel restart or reinstall would kill a lane the owner had just answered.
 
-import { execFile, execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 
 /** Loomwright's lane script under an install. */
@@ -40,20 +53,57 @@ export type ScriptRun = (
   opts: { readonly cwd: string; readonly env?: NodeJS.ProcessEnv; readonly input?: string; readonly timeoutMs: number },
 ) => Promise<ScriptResult>;
 
-/** The real runner: `/bin/bash <script> <args>`, no shell, bounded output and time. Never rejects. */
+/** The most bytes kept from each of a script's stdout and stderr; past it the script is ended and reads `code: null`. */
+export const SCRIPT_OUTPUT_MAX = 4 * 1024 * 1024;
+
+/**
+ * The real runner: `/bin/bash <script> <args>`, no shell, bounded output and time, in its OWN process group
+ * (`detached`), so a lane it launches never joins the kernel's launchd group (module comment). The timeout and the
+ * output bound end only the script's own pid, never its group, which may hold a lane it just launched. Never rejects.
+ */
 export const runScript: ScriptRun = (script, args, opts) =>
   new Promise((done) => {
-    const child = execFile(
-      "/bin/bash",
-      [script, ...args],
-      { cwd: opts.cwd, env: opts.env ?? process.env, timeout: opts.timeoutMs, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" },
-      (err, stdout, stderr) => {
-        const code = err === null ? 0 : typeof (err as { code?: unknown }).code === "number" ? ((err as { code: number }).code) : null;
-        done({ code, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
-      },
-    );
-    if (opts.input !== undefined) child.stdin?.end(opts.input);
-    else child.stdin?.end();
+    let settled = false;
+    let ended = false;
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    let outBytes = 0;
+    let errBytes = 0;
+    const finish = (code: number | null): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      done({ code: ended ? null : code, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") });
+    };
+    const child = spawn("/bin/bash", [script, ...args], { cwd: opts.cwd, env: opts.env ?? process.env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+    // Ended: answer at once with what was read. A process the script left behind can hold its pipes open, so waiting
+    // for them to close could wait as long as that process runs.
+    const end = (): void => {
+      ended = true;
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // already gone
+      }
+      child.stdout.destroy();
+      child.stderr.destroy();
+      finish(null);
+    };
+    const timer = setTimeout(end, opts.timeoutMs);
+    child.stdout.on("data", (d: Buffer) => {
+      outBytes += d.length;
+      if (outBytes > SCRIPT_OUTPUT_MAX) end();
+      else out.push(d);
+    });
+    child.stderr.on("data", (d: Buffer) => {
+      errBytes += d.length;
+      if (errBytes > SCRIPT_OUTPUT_MAX) end();
+      else err.push(d);
+    });
+    child.on("error", () => finish(null));
+    child.on("close", (code) => finish(typeof code === "number" ? code : null));
+    child.stdin.on("error", () => undefined);
+    child.stdin.end(opts.input ?? "");
   });
 
 /** The first line of `text`, trimmed, at most 300 characters. */
@@ -292,6 +342,121 @@ export function laneProcAlive(row: LaneTableRow, ps: PsRead): boolean {
   return fold(seen.lstart) === fold(row.pid_start) && seen.command.includes("automate-lanes.sh") && seen.command.includes(`_lane-run ${row.path} `);
 }
 
+/**
+ * A lane still in flight with no coordinator in front of it: its process runs (`running`), it waits on the owner's
+ * answer (`awaiting_input`), or an answer was written so recently that its resumed session may not have started yet
+ * (`resuming`, Loomwright's answer-relaunch gap).
+ */
+export interface LiveLane {
+  readonly lane: string;
+  readonly state: "running" | "awaiting_input" | "resuming";
+}
+
+/** How long after an answer a lane with no live process still reads `resuming` (Loomwright's `LOOMWRIGHT_LANES_RESUME_GRACE_S` default, 120). */
+export const LANE_RESUME_GRACE_MS = 120_000;
+
+/** A question file's id: `<tool_use_id>.json`. */
+const QUESTION_FILE = /^([A-Za-z0-9_-]{1,120})\.json$/;
+
+/**
+ * The lane's question ids with no answer file, as Loomwright's one pending-question reader (`_lanes_pending_questions`)
+ * reads `<lane>/.supervisor/inbox`: every `questions/<id>.json` with no `answers/<id>.json` (a superseded question has
+ * moved to `questions/superseded/`, which this never reads). And whether an answer was written within
+ * `LANE_RESUME_GRACE_MS` of `nowMs`. A missing inbox is none; any other read failure throws.
+ */
+function inboxOf(laneDir: string, nowMs: number): { readonly pending: number; readonly recentAnswer: boolean } {
+  const inbox = join(laneDir, ".supervisor", "inbox");
+  const list = (dir: string): string[] => {
+    try {
+      return readdirSync(dir);
+    } catch (err) {
+      const code = (err as { code?: unknown }).code;
+      if (code === "ENOENT" || code === "ENOTDIR") return [];
+      throw err;
+    }
+  };
+  const answers = new Set(list(join(inbox, "answers")));
+  let pending = 0;
+  for (const name of list(join(inbox, "questions"))) {
+    if (QUESTION_FILE.test(name) && !answers.has(name) && statSync(join(inbox, "questions", name)).isFile()) pending += 1;
+  }
+  let recentAnswer = false;
+  for (const name of answers) {
+    if (!QUESTION_FILE.test(name)) continue;
+    const st = statSync(join(inbox, "answers", name));
+    if (st.isFile() && nowMs - st.mtimeMs <= LANE_RESUME_GRACE_MS) recentAnswer = true;
+  }
+  return { pending, recentAnswer };
+}
+
+/**
+ * Every lane of a run counted by where it stands: in flight (`running`, which includes `resuming`, and `waiting` on the
+ * owner's answer), `done` (Loomwright removed it: closed out), `abandoned`, and `stopped` (its process ended with no
+ * question and no fresh answer: parked for the coordinator, stalled or died).
+ */
+export interface LaneCounts {
+  readonly total: number;
+  readonly running: number;
+  readonly waiting: number;
+  readonly done: number;
+  readonly abandoned: number;
+  readonly stopped: number;
+}
+
+/**
+ * The lanes of `parentRunId`, read from its `.lanes` table: those still in flight and the count of all. A lane is in
+ * flight when its row is neither `removed` nor `abandoned` (Loomwright's own "the wave is still going" rule) and its
+ * `_lane-run` wrapper passes Loomwright's liveness proof, its inbox holds a pending question, or it was answered within
+ * the resume grace. A lane whose process ended with no question and no fresh answer (it died, stalled or parked) is
+ * not in flight: nothing will move it without the coordinator. `{live: [], counts: null}` with no table or no lane
+ * row. `undefined` when the table or an inbox can't be read, for the caller to fail closed. Reads only: `ps` and the
+ * lane's inbox; never a script.
+ */
+export function readLanesOf(
+  checkout: string,
+  parentRunId: string,
+  ps: PsRead = psRead,
+  nowMs: number = Date.now(),
+): { readonly live: LiveLane[]; readonly counts: LaneCounts | null } | undefined {
+  const table = readLaneTable(checkout, parentRunId);
+  if (table === undefined) return undefined;
+  const live: LiveLane[] = [];
+  let done = 0;
+  let abandoned = 0;
+  let stopped = 0;
+  try {
+    for (const row of table) {
+      if (row.state === "removed") {
+        done += 1;
+        continue;
+      }
+      if (row.state === "abandoned") {
+        abandoned += 1;
+        continue;
+      }
+      if (laneProcAlive(row, ps)) {
+        live.push({ lane: row.lane, state: "running" });
+        continue;
+      }
+      // A path outside this run's lanes folder is never read.
+      const inbox = isLaneDirOf(row.path, checkout, parentRunId) ? inboxOf(row.path, nowMs) : { pending: 0, recentAnswer: false };
+      if (inbox.pending > 0) live.push({ lane: row.lane, state: "awaiting_input" });
+      else if (inbox.recentAnswer) live.push({ lane: row.lane, state: "resuming" });
+      else stopped += 1;
+    }
+  } catch {
+    return undefined;
+  }
+  if (table.length === 0) return { live, counts: null };
+  const waiting = live.filter((l) => l.state === "awaiting_input").length;
+  return { live, counts: { total: table.length, running: live.length - waiting, waiting, done, abandoned, stopped } };
+}
+
+/** The lanes of `parentRunId` still in flight (`readLanesOf`'s `live`); `[]` with no table, `undefined` when unreadable. */
+export function liveLanesOf(checkout: string, parentRunId: string, ps: PsRead = psRead, nowMs: number = Date.now()): LiveLane[] | undefined {
+  return readLanesOf(checkout, parentRunId, ps, nowMs)?.live;
+}
+
 /** What a lane stop did. */
 export interface LaneStopOutcome {
   readonly lane: string;
@@ -377,4 +542,53 @@ export async function laneAnswer(
   });
   const last = (r.stdout + "\n" + r.stderr).split("\n").filter((l) => l.trim() !== "").pop()?.trim() ?? "";
   return { ok: r.code === 0, line: last.slice(0, 300) };
+}
+
+/** The id `lane-status --inbox` gives a lane held `scope_hold`: not a relayed question, answered by `lane-scope-decide`. */
+export const SCOPE_HOLD_ID = "scope_hold";
+
+/** `lane-scope-decide`'s decisions (Loomwright 18.11.4). */
+export type ScopeDecision = "continue" | "serialize" | "defer" | "drop" | "revise";
+
+/** The question a scope decision answers (`--gate`). */
+export type ScopeGate = "AUT-OVERLAP" | "LP-SCOPE";
+
+/** The most lines kept from a scope read or decision. */
+export const SCOPE_LINES_MAX = 20;
+
+/** A script's non-empty output lines, stdout first, each cut to 300 characters, at most `SCOPE_LINES_MAX`. */
+function outputLines(r: ScriptResult): string[] {
+  return (r.stdout + "\n" + r.stderr)
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "")
+    .slice(0, SCOPE_LINES_MAX)
+    .map((l) => l.slice(0, 300));
+}
+
+/** `lane-scope-check <lane_dir>`, read-only: its lines (`overlap — …`, `unreadable — …`, `clear`, `widening — …`), or `undefined` when it failed. */
+export async function laneScopeCheck(run: ScriptRun, installPath: string, checkout: string, laneDir: string): Promise<string[] | undefined> {
+  const r = await run(laneScriptOf(installPath), ["lane-scope-check", laneDir], { cwd: checkout, timeoutMs: 60_000 });
+  return r.code === 0 ? outputLines(r) : undefined;
+}
+
+/**
+ * `lane-scope-decide <lane_dir> <decision> --gate <gate> [--after L<m>] [--owner-command '<cmd>']`: the owner's answer
+ * to a held lane. `ownerCommand` only for the decisions that relaunch (continue, serialize, revise); `env` is the lane
+ * command env, as for `lane-answer`. Answers Loomwright's exit code (0 done or held, 1 refused, 3 BLOCKED) and its lines.
+ */
+export async function laneScopeDecide(
+  run: ScriptRun,
+  installPath: string,
+  checkout: string,
+  laneDir: string,
+  decision: ScopeDecision,
+  opts: { readonly gate: ScopeGate; readonly after?: string; readonly ownerCommand?: string },
+  env: NodeJS.ProcessEnv,
+): Promise<{ readonly code: number | null; readonly lines: readonly string[] }> {
+  const args = ["lane-scope-decide", laneDir, decision, "--gate", opts.gate];
+  if (opts.after !== undefined) args.push("--after", opts.after);
+  if (opts.ownerCommand !== undefined) args.push("--owner-command", opts.ownerCommand);
+  const r = await run(laneScriptOf(installPath), args, { cwd: checkout, env, timeoutMs: 180_000 });
+  return { code: r.code, lines: outputLines(r) };
 }

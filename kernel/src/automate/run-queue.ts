@@ -58,7 +58,7 @@ import { TERMINAL_STATUSES } from "../sessions/types.js";
 import type { Store } from "../store/index.js";
 import { writeFileAtomic } from "../tools/handoff.js";
 import { readActiveRunState } from "./retired-runs.js";
-import { pausedRuns, resumeWouldDoubleDrain, summarizeRuns } from "./run-state.js";
+import { doubleDrainReason, pausedRuns, summarizeRuns } from "./run-state.js";
 import { AUTOMATE_RUN_KEY } from "./run-sessions.js";
 
 /** The launch kinds that wait in the queue. A continuation, a merge and a PR drain are a run's own steps: never queued. */
@@ -220,11 +220,7 @@ export function checkoutBusy(store: Store, checkout: string, launch: { readonly 
   const state = readActiveRunState(store, checkout);
   if (!state.ok) return `run_state_unreadable: ${state.reason}`;
   if (launch.kind === "resume") {
-    if (typeof launch.run_id === "string" && resumeWouldDoubleDrain(state, launch.run_id)) {
-      const other = state.runs.find((r) => r.status === "running" && r.run_id !== launch.run_id);
-      return `run_live: ${state.lock.held ? "run lock held" : (other?.run_id ?? "run lock held")}`;
-    }
-    return undefined;
+    return typeof launch.run_id === "string" ? doubleDrainReason(state, launch.run_id) : undefined;
   }
   const summary = summarizeRuns(state);
   if (summary.state !== "live") return undefined;

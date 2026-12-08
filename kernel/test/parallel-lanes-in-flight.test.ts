@@ -1,0 +1,314 @@
+// A parallel `/automate` run's coordinator launches its lanes and ends, releasing the run lock, while the lanes run on
+// detached. Such a run is going, not stranded: it is listed as "lanes running", and nothing resumes, replies to,
+// retires or discards it, or updates Loomwright under it, until its lanes settle (bug A). A lane's question notifies
+// the owner once, as the coordinator's held questions do (bug B).
+//
+// The fixtures mirror the live run of 2026-12-08 (`automate-2026-12-08-223227`, read-only): at 23:07 its one lane L1
+// had no process and one pending LP-SAVE-NOTE question (lanes running, not stranded); after the answer it parked at
+// `scope_hold` with no process and no question (nothing moves it without the coordinator: stranded, Resume offered).
+// Never a real Loomwright, lane process or model: `ps` and the lane script are fakes.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
+import { checkoutBusy } from "../src/automate/run-queue.js";
+import { pausedRuns, readRunState, resumeWouldDoubleDrain, summarizeRuns } from "../src/automate/run-state.js";
+import { discardAttemptRoutes } from "../src/gui/discard-attempt.js";
+import { listPausedRuns, resumeRoutes } from "../src/gui/paused-runs.js";
+import { LANE_QUESTION_NOTIFIED_EVENT, LANE_QUESTION_SOURCE, laneQuestionNotice, notifyLaneQuestions } from "../src/loomwright/lane-view.js";
+import { LANE_RESUME_GRACE_MS, lanesRootOf, liveLanesOf, readLanesOf, runScript } from "../src/loomwright/lanes.js";
+import type { PsRead, ScriptRun } from "../src/loomwright/lanes.js";
+import { updateCheck } from "../src/loomwright/plugin-update.js";
+import { enqueueEvent } from "../src/loop/index.js";
+import { toolEnv } from "./fixtures/loomwright-run-files/harness.js";
+import type { ToolEnv } from "./fixtures/loomwright-run-files/harness.js";
+
+const RUN = "automate-2026-12-08-223227";
+const Q = "toolu_01AxtfSBAXhicxHs6VMumDT4";
+const START = "Tue Dec 8 22:34:05 2026";
+
+let env: ToolEnv;
+const dir = (): string => join(env.checkout, ".supervisor", "automate");
+const laneDir = (lane: string): string => join(lanesRootOf(env.checkout, RUN), lane);
+
+function runFile(status = "running"): void {
+  mkdirSync(dir(), { recursive: true });
+  writeFileSync(join(dir(), `${RUN}.md`), `# Automate Run: ${RUN} — all open backlog items (parallel 3)\n## Status: ${status}\n## Run Config\n- mode: safe | limit: 43\n- parallel: 3\n## Current\n- item: null | status: null | pr: null | branch: null\n- pause_reason: null\n`);
+}
+
+/** The `.lanes` table: one row per lane, `[lane, pid, state]`. */
+function table(rows: readonly (readonly [string, string, string])[]): void {
+  const head = "#lane\tpath\titem\trun_id\tpid\tpid_start\tsession_id\tstate\tlast_launch_utc\tblocked_reason\n";
+  const body = rows.map(([lane, pid, state]) => `${lane}\t${laneDir(lane)}\t.supervisor/requirements/${lane}.md\t${RUN}-${lane}\t${pid}\t${START}\ts-${lane}\t${state}\t2026-12-08T17:04:05Z\t-\n`).join("");
+  writeFileSync(join(dir(), `${RUN}.lanes`), head + body);
+}
+
+/** A question recorded in `lane`'s inbox, answered (with the answer's mtime `answeredAgoMs` back) or not. */
+function question(lane: string, id: string, answeredAgoMs?: number): void {
+  const inbox = join(laneDir(lane), ".supervisor", "inbox");
+  mkdirSync(join(inbox, "questions"), { recursive: true });
+  mkdirSync(join(inbox, "answers"), { recursive: true });
+  writeFileSync(join(inbox, "questions", `${id}.json`), "{}");
+  if (answeredAgoMs !== undefined) {
+    const path = join(inbox, "answers", `${id}.json`);
+    writeFileSync(path, "{}");
+    const t = (Date.now() - answeredAgoMs) / 1000;
+    utimesSync(path, t, t);
+  }
+}
+
+/** `ps` that sees `pid` as `lane`'s own `_lane-run` wrapper, started when the table says. */
+const psSeeing = (pid: number, lane: string): PsRead => (p) =>
+  p === pid ? { lstart: START, command: `bash /lw/scripts/automate-lanes.sh _lane-run ${laneDir(lane)} --owner-command x` } : undefined;
+const psNone: PsRead = () => undefined;
+
+beforeEach(() => {
+  env = toolEnv("studio-lanes-in-flight-");
+  env.store.prepare("INSERT INTO agents (id, display_name, avatar_shape, avatar_hue, status, created_by, charter_json) VALUES ('mason', 'Mason', 'crab', 'crew-teal', 'active', 'owner', '{}')").run();
+  runFile();
+});
+afterEach(() => env.close());
+
+describe("which lanes are in flight (liveLanesOf)", () => {
+  it("reads a lane running when Loomwright's liveness proof holds, and never for a recycled pid", () => {
+    table([["L1", "4242", "launched"]]);
+    expect(liveLanesOf(env.checkout, RUN, psSeeing(4242, "L1"))).toEqual([{ lane: "L1", state: "running" }]);
+    expect(liveLanesOf(env.checkout, RUN, (p) => (p === 4242 ? { lstart: "Mon Dec 7 01:00:00 2026", command: `automate-lanes.sh _lane-run ${laneDir("L1")} x` } : undefined))).toEqual([]);
+  });
+
+  it("reads a lane with no process and a pending question as awaiting the owner (the live run at 23:07)", () => {
+    table([["L1", "56226", "launched"]]);
+    question("L1", Q);
+    expect(liveLanesOf(env.checkout, RUN, psNone)).toEqual([{ lane: "L1", state: "awaiting_input" }]);
+  });
+
+  it("reads a lane answered within the resume grace as resuming, and one answered before it as not in flight", () => {
+    table([["L1", "56226", "launched"]]);
+    question("L1", Q, 5_000);
+    expect(liveLanesOf(env.checkout, RUN, psNone)).toEqual([{ lane: "L1", state: "resuming" }]);
+    question("L1", Q, LANE_RESUME_GRACE_MS + 60_000);
+    expect(liveLanesOf(env.checkout, RUN, psNone)).toEqual([]);
+  });
+
+  it("never counts a removed or abandoned lane, a lane parked with no question (scope_hold), or a table path outside the run", () => {
+    table([["L1", "1", "removed"], ["L2", "2", "abandoned"], ["L3", "40959", "launched"]]);
+    question("L1", "q1");
+    question("L2", "q2");
+    expect(liveLanesOf(env.checkout, RUN, psNone)).toEqual([]);
+    writeFileSync(join(dir(), `${RUN}.lanes`), `L4\t/tmp/elsewhere/L4\tx.md\tr\t-\t-\t-\tlaunched\t-\t-\n`);
+    expect(liveLanesOf(env.checkout, RUN, psNone)).toEqual([]);
+  });
+
+  it("counts every lane by where it stands: running (resuming included), waiting on the owner, done, abandoned, stopped", () => {
+    table([["L1", "4242", "launched"], ["L2", "56226", "launched"], ["L3", "7", "launched"], ["L4", "8", "launched"], ["L5", "1", "removed"], ["L6", "2", "abandoned"]]);
+    question("L2", Q);
+    question("L3", "q3", 5_000);
+    expect(readLanesOf(env.checkout, RUN, psSeeing(4242, "L1"))).toEqual({
+      live: [
+        { lane: "L1", state: "running" },
+        { lane: "L2", state: "awaiting_input" },
+        { lane: "L3", state: "resuming" },
+      ],
+      counts: { total: 6, running: 2, waiting: 1, done: 1, abandoned: 1, stopped: 1 },
+    });
+    expect(readLanesOf(env.checkout, RUN, psNone)).toMatchObject({ counts: { running: 1, waiting: 1, stopped: 2 } });
+  });
+
+  it("is [] with no table and undefined when the table can't be read", () => {
+    expect(liveLanesOf(env.checkout, RUN, psNone)).toEqual([]);
+    mkdirSync(join(dir(), `${RUN}.lanes`));
+    expect(liveLanesOf(env.checkout, RUN, psNone)).toBeUndefined();
+  });
+});
+
+describe("a running run with lanes in flight is not stranded (bug A)", () => {
+  it("lists it with its lanes, not stranded; it is live and blocks a resume, its own included", () => {
+    table([["L1", "56226", "launched"]]);
+    question("L1", Q);
+    const read = readRunState(env.checkout, { ps: psNone });
+    if (!read.ok) throw new Error(read.reason);
+    expect(read.lock.held).toBe(false);
+    expect(pausedRuns(read)).toEqual([
+      expect.objectContaining({ run_id: RUN, stranded: false, lanes: [{ lane: "L1", state: "awaiting_input" }], lane_counts: { total: 1, running: 0, waiting: 1, done: 0, abandoned: 0, stopped: 0 } }),
+    ]);
+    expect(summarizeRuns(read)).toMatchObject({ state: "live", run_id: RUN });
+    expect(resumeWouldDoubleDrain(read, RUN)).toBe(true);
+  });
+
+  it("is stranded again once no lane is in flight (the live run after the answer: L1 parked at scope_hold)", () => {
+    table([["L1", "40959", "launched"]]);
+    question("L1", Q, LANE_RESUME_GRACE_MS + 60_000);
+    const read = readRunState(env.checkout, { ps: psNone });
+    if (!read.ok) throw new Error(read.reason);
+    expect(pausedRuns(read)).toEqual([expect.objectContaining({ run_id: RUN, stranded: true, lanes: [], lane_counts: { total: 1, running: 0, waiting: 0, done: 0, abandoned: 0, stopped: 1 } })]);
+    expect(resumeWouldDoubleDrain(read, RUN)).toBe(false);
+  });
+
+  it("a paused run's live lanes block a resume as well", () => {
+    runFile("paused");
+    table([["L1", "56226", "launched"]]);
+    question("L1", Q);
+    const read = readRunState(env.checkout, { ps: psNone });
+    if (!read.ok) throw new Error(read.reason);
+    expect(summarizeRuns(read).state).toBe("live");
+    expect(resumeWouldDoubleDrain(read, RUN)).toBe(true);
+  });
+
+  it("fails the read closed when a run's lane table can't be read, and never reads lanes of a done run", () => {
+    mkdirSync(join(dir(), `${RUN}.lanes`));
+    expect(readRunState(env.checkout, { ps: psNone })).toEqual({ ok: false, reason: "lane_table_unreadable" });
+    runFile("done");
+    expect(readRunState(env.checkout, { ps: psNone }).ok).toBe(true);
+  });
+
+  describe("the owner's routes refuse it 409 lanes_running", () => {
+    const post = async (action: "retire" | "resume" | "reply", body: Record<string, unknown> = {}) => {
+      const route = resumeRoutes.find((r) => r.path === `/automate/paused-runs/:run_id/${action}`);
+      return route?.handler({ params: { run_id: RUN }, query: {}, body: { agent: "mason", checkout: env.checkout, ...body }, store: env.store, now: () => new Date() } as never);
+    };
+    const queueSource = (): void => {
+      const run = { repo: "o/r", backlog: join(env.checkout, "_BACKLOG.md"), checkout: env.checkout, playbook: env.playbook("live"), playbook_version: 1, task: null, source_session: 99 };
+      const id = enqueueEvent(env.store, { kind: "message", payload: { agent: "mason", [AUTOMATE_RUN_KEY]: run } }).id;
+      env.store.prepare("UPDATE event_queue SET status = 'done' WHERE id = ?").run(id);
+    };
+
+    it("lists it blocked lanes_running ahead of every other block, and Resume, Reply, Retire and Discard answer 409", async () => {
+      table([["L1", "56226", "launched"]]);
+      question("L1", Q);
+      // A run Studio never started still reads lanes_running first: the owner sees why, not "Studio didn't start this run".
+      expect(listPausedRuns(env.store).runs).toEqual([expect.objectContaining({ run_id: RUN, stranded: false, blocked: "lanes_running", lanes: [{ lane: "L1", state: "awaiting_input" }], workspace_id: null })]);
+      // The card links to the lanes of the saved workspace whose folder is the checkout.
+      const ws = Number(env.store.prepare("INSERT INTO saved_workspaces (path, added_at, last_used_at) VALUES (?, ?, ?)").run(env.checkout, new Date().toISOString(), new Date().toISOString()).lastInsertRowid);
+      expect(listPausedRuns(env.store).runs[0]?.workspace_id).toBe(ws);
+      queueSource();
+      expect(listPausedRuns(env.store).runs[0]?.blocked).toBe("lanes_running");
+      expect(await post("resume")).toEqual({ status: 409, body: { error: "lanes_running" } });
+      expect(await post("reply", { text: "Go on." })).toEqual({ status: 409, body: { error: "lanes_running" } });
+      expect(await post("retire")).toEqual({ status: 409, body: { error: "lanes_running" } });
+      const discard = discardAttemptRoutes.find((r) => r.method === "POST");
+      expect(await discard?.handler({ params: { run_id: RUN }, query: {}, body: { agent: "mason", checkout: env.checkout, plan_id: "x", remote: false }, store: env.store, now: () => new Date() } as never)).toEqual({ status: 409, body: { error: "lanes_running" } });
+      // Nothing was queued or recorded.
+      expect(env.store.prepare("SELECT COUNT(*) FROM event_queue WHERE status = 'pending'").pluck().get()).toBe(0);
+      // The queue holds a resume behind it, naming the run.
+      expect(checkoutBusy(env.store, env.checkout, { kind: "resume", run_id: RUN })).toBe(`lanes_running: ${RUN} (L1 awaiting_input)`);
+    });
+
+    it("offers Resume again once its lanes settle (stranded, nothing blocks)", async () => {
+      table([["L1", "40959", "launched"]]);
+      queueSource();
+      expect(listPausedRuns(env.store).runs).toEqual([expect.objectContaining({ run_id: RUN, stranded: true, blocked: null, lanes: [] })]);
+      expect((await post("resume"))?.status).toBe(200);
+    });
+  });
+
+  it("a Loomwright update is blocked by a run with lanes in flight, and waits on a stranded one", () => {
+    table([["L1", "56226", "launched"]]);
+    question("L1", Q);
+    const read = readRunState(env.checkout, { ps: psNone });
+    const check = updateCheck(env.store, [{ id: 1, path: env.checkout }], () => read);
+    expect(check.blockers).toEqual([{ workspace_id: 1, text: `${env.checkout}: Loomwright run ${RUN} has lanes running (L1 awaiting input)` }]);
+    expect(check.waiting).toEqual([]);
+    question("L1", Q, LANE_RESUME_GRACE_MS + 60_000);
+    const after = readRunState(env.checkout, { ps: psNone });
+    expect(updateCheck(env.store, [{ id: 1, path: env.checkout }], () => after)).toEqual({ blockers: [], waiting: [{ workspace_id: 1, path: env.checkout, stranded: [RUN], paused: [] }] });
+  });
+});
+
+describe("a lane's question notifies the owner once (bug B)", () => {
+  const COORD = 339;
+  let inbox: unknown[];
+  const run: ScriptRun = async (_script, args) => ({ code: 0, stdout: args.includes("--inbox") ? `${JSON.stringify({ schema_version: 1, parent_run_id: RUN, questions: inbox })}\n` : "", stderr: "" });
+  const deps = { run, installOf: (id: number) => (id === COORD ? "/lw-install" : undefined), now: () => new Date("2026-12-08T17:23:40.000Z") };
+  const q1 = { lane: "L1", tool_use_id: Q, question: "Save it to .supervisor/jobs/pending/?", asked_at: "2026-12-08T17:23:36Z", header: "LP-SAVE-NOTE", options: ["Save and exit", "Discard"] };
+
+  beforeEach(() => {
+    inbox = [];
+    env.store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (?, 'lw-manager', 'completed', ?)").run(COORD, env.checkout);
+    env.store
+      .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, 'lw-manager', '/loomwright:automate --backlog b --parallel 3', ?)")
+      .run(env.checkout, RUN, COORD, "2026-12-08T17:04:12.978Z");
+  });
+
+  const notifications = () => env.store.prepare<[string], { title: string; body: string; delivery_status: string }>("SELECT title, body, delivery_status FROM notifications WHERE source = ? ORDER BY id").all(LANE_QUESTION_SOURCE);
+
+  it("records one pending notification per question, however many passes read it pending", async () => {
+    inbox = [q1];
+    expect(await notifyLaneQuestions(env.store, deps)).toBe(1);
+    expect(await notifyLaneQuestions(env.store, deps)).toBe(0);
+    expect(notifications()).toEqual([
+      {
+        title: "Lane L1 asks: LP-SAVE-NOTE",
+        body: `Save it to .supervisor/jobs/pending/?\nOptions: Save and exit / Discard\nAnswer it on the Loomwright page, Queue tab, lane L1 of run ${RUN}. The lane waits until you do.`,
+        delivery_status: "pending",
+      },
+    ]);
+    const ev = env.store.prepare<[string], { session_id: number; payload_json: string }>("SELECT session_id, payload_json FROM events WHERE kind = ?").all(LANE_QUESTION_NOTIFIED_EVENT);
+    expect(ev).toHaveLength(1);
+    expect(ev[0]?.session_id).toBe(COORD);
+    expect(JSON.parse(ev[0]?.payload_json ?? "{}")).toMatchObject({ parent_run_id: RUN, lane: "L1", tool_use_id: Q, header: "LP-SAVE-NOTE" });
+  });
+
+  it("notifies a new question (another id, or another lane) and nothing once none is pending", async () => {
+    inbox = [q1];
+    await notifyLaneQuestions(env.store, deps);
+    inbox = [q1, { ...q1, tool_use_id: "toolu_2" }, { ...q1, lane: "L2" }];
+    expect(await notifyLaneQuestions(env.store, deps)).toBe(2);
+    inbox = [];
+    expect(await notifyLaneQuestions(env.store, deps)).toBe(0);
+    expect(notifications()).toHaveLength(3);
+  });
+
+  it("reads no settled run, no run without a recorded install, and no unreadable inbox", async () => {
+    inbox = [q1];
+    const broken: ScriptRun = async () => ({ code: 1, stdout: "", stderr: "boom" });
+    expect(await notifyLaneQuestions(env.store, { ...deps, run: broken })).toBe(0);
+    expect(await notifyLaneQuestions(env.store, { ...deps, installOf: () => undefined })).toBe(0);
+    env.store.prepare("UPDATE lane_runs SET settled_at = ?").run("2026-12-09T00:00:00Z");
+    expect(await notifyLaneQuestions(env.store, deps)).toBe(0);
+    expect(notifications()).toEqual([]);
+  });
+
+  it("words a question with no header or text plainly", () => {
+    expect(laneQuestionNotice({ parent_run_id: RUN }, { lane: "L3", tool_use_id: "t", question: null, header: null, options: [], asked_at: null })).toEqual({
+      title: "Lane L3 asks: a question",
+      body: `(Loomwright recorded no question text.)\nAnswer it on the Loomwright page, Queue tab, lane L3 of run ${RUN}. The lane waits until you do.`,
+    });
+  });
+});
+
+// A lane the owner answers through Studio is relaunched by `lane-answer` with `nohup … &`, which keeps the group of
+// whoever ran it. Run from the kernel's group, launchd would kill it with the kernel (AbandonProcessGroup unset).
+describe("a lane script runs in its own process group", () => {
+  const pgidOf = (pid: number): number => Number(execFileSync("/bin/ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }).trim());
+  let tmp: string;
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), "lane-script-"));
+  });
+  afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+
+  it("a process the script launches with nohup & is outside the caller's group, and outlives the script", async () => {
+    const script = join(tmp, "launch.sh");
+    writeFileSync(script, "nohup sleep 30 >/dev/null 2>&1 &\necho \"$!\"\n");
+    const r = await runScript(script, [], { cwd: tmp, timeoutMs: 10_000 });
+    expect(r.code).toBe(0);
+    const pid = Number(r.stdout.trim());
+    try {
+      expect(pgidOf(pid)).not.toBe(pgidOf(process.pid));
+    } finally {
+      process.kill(pid, "SIGTERM");
+    }
+  });
+
+  it("passes stdin, reads stdout, stderr and the exit code, and ends a script past its timeout", async () => {
+    const script = join(tmp, "echo.sh");
+    writeFileSync(script, 'read -r line; echo "got $line"; echo oops >&2; exit 3\n');
+    expect(await runScript(script, [], { cwd: tmp, input: "hello\n", timeoutMs: 10_000 })).toEqual({ code: 3, stdout: "got hello\n", stderr: "oops\n" });
+    const slow = join(tmp, "slow.sh");
+    writeFileSync(slow, "sleep 20\n");
+    const started = Date.now();
+    expect((await runScript(slow, [], { cwd: tmp, timeoutMs: 300 })).code).toBeNull();
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+});
