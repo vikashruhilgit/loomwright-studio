@@ -2,7 +2,7 @@
 // owner's user-scope one, shared by every project). It reads `GET /loomwright/plugin-update` (the installed and
 // marketplace versions, the two commands, what blocks an update now, and the current or last update) and reads it
 // again while an update runs. The update is the owner's `POST`, sent only from the confirm step, which names both
-// commands; the press is the consent (D62). After an update the panel says plainly whether Studio has a cockpit pin
+// commands and lists the paused and stranded runs that would resume on a new version; the press is the consent (D62). After an update the panel says plainly whether Studio has a cockpit pin
 // for the new version and links the version watcher's note. Kernel text renders as React text only.
 import { useEffect, useState } from "react";
 import type { PluginUpdateResponse, PluginUpdateRun, StudioBridge } from "../../api/contract";
@@ -122,21 +122,6 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
           </ul>
         </div>
       ) : null}
-      {body.waiting.length === 0 ? null : (
-        <div data-testid="loomwright-update-waiting">
-          <p>These runs aren't running now, so they don't stop an update. Whichever resumes will run on the version installed then; retire one in Queue if it shouldn't.</p>
-          <ul>
-            {body.waiting.map((w) => (
-              <li key={w.workspace_id}>
-                {waitingText(w)}{" "}
-                <a className="loomwright-link" href={workspaceLink(w.workspace_id, "queue")} data-testid="loomwright-update-waiting-queue">
-                  Open Queue
-                </a>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
       {noBinary ? (
         <p className="loomwright-problem" data-testid="loomwright-update-nobinary">
           No claude command was found on this Mac, so Studio can't run the update.
@@ -153,6 +138,23 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
               </li>
             ))}
           </ol>
+          {/* Only here: before the marketplace update Studio can't know a newer version exists, so on the panel itself
+              this list read as a warning even when Loomwright was up to date. */}
+          {body.waiting.length === 0 ? null : (
+            <div data-testid="loomwright-update-waiting">
+              <p>These runs aren't running now, so they don't stop an update. If it installs a new version, whichever resumes runs on it; retire one in Queue if it shouldn't.</p>
+              <ul>
+                {body.waiting.map((w) => (
+                  <li key={w.workspace_id}>
+                    {waitingText(w)}{" "}
+                    <a className="loomwright-link" href={workspaceLink(w.workspace_id, "queue")} data-testid="loomwright-update-waiting-queue">
+                      Open Queue
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div className="loomwright-ready-foot">
             <Button size="row" variant="primary" loading={sending} onClick={() => void start()} data-testid="loomwright-update-confirm-run">
               Update now
