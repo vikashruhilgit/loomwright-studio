@@ -1,0 +1,184 @@
+{
+  "plugin_version": "18.11.0",
+  "source": "commands/<name>.md, every <name>.sh it names, bare or under scripts/ (lc-5)",
+  "commands": {
+    "agent-help": [
+      "classify-risk.sh"
+    ],
+    "automate": [
+      "automate-helpers.sh",
+      "automate-next-step.sh",
+      "gate-auto.sh",
+      "lane-policy.sh",
+      "setup-memory.sh"
+    ],
+    "autonomous": [
+      "read-token-ledger.sh",
+      "send-webhook.sh"
+    ],
+    "backlog": [
+      "automate-helpers.sh",
+      "backlog.sh",
+      "meta-sync.sh",
+      "setup-memory.sh",
+      "test-automate-helpers.sh"
+    ],
+    "capability-check": [
+      "resolve-routing.sh"
+    ],
+    "code-reviewer": [
+      "check-command-sync.sh",
+      "resolve-routing.sh"
+    ],
+    "dreaming": [
+      "add-orientation.sh",
+      "add-rule.sh",
+      "curation-status.sh",
+      "harvest-conventions.sh",
+      "resolve-routing.sh",
+      "write-agent-memory.sh",
+      "write-lessons.sh",
+      "write-project-memory.sh"
+    ],
+    "handoff": [
+      "build-handoff.sh",
+      "read-lessons.sh",
+      "read-project-memory.sh",
+      "test-build-handoff.sh"
+    ],
+    "insights": [
+      "build-feature-scorecard.sh",
+      "build-insights.sh",
+      "build-loop-evidence.sh",
+      "curation-status.sh",
+      "emit-token-ledger.sh",
+      "measure-heal-signal.sh",
+      "phase-timing.sh",
+      "run-eval.sh",
+      "test-insights.sh",
+      "test-measure-heal-signal.sh"
+    ],
+    "janitor": [
+      "automate-helpers.sh",
+      "ci-slot.sh",
+      "janitor-report.sh",
+      "proc-registry.sh",
+      "retention-sweep.sh",
+      "run-lock.sh",
+      "test-janitor-report.sh"
+    ],
+    "launch-pad": [
+      "automate-budget.sh",
+      "automate-lanes.sh",
+      "gate-auto.sh",
+      "launch-pad-phase.sh",
+      "read-rules.sh",
+      "usage-budget.sh"
+    ],
+    "obsidian": [
+      "build-insights.sh",
+      "build-vault.sh",
+      "test-build-vault.sh"
+    ],
+    "orchestrator": [
+      "automate-helpers.sh",
+      "meta-sync.sh",
+      "setup-memory.sh"
+    ],
+    "pr-postmortem": [
+      "automate-helpers.sh",
+      "curation-status.sh",
+      "pr-postmortem-gather.sh"
+    ],
+    "product-owner": [
+      "automate-helpers.sh",
+      "meta-sync.sh",
+      "propose-product.sh",
+      "read-product.sh",
+      "read-rules.sh",
+      "resolve-routing.sh",
+      "setup-memory.sh"
+    ],
+    "propose": [
+      "automate-helpers.sh",
+      "build-feature-scorecard.sh",
+      "build-floor.sh",
+      "propose-common.sh",
+      "propose-domain.sh",
+      "propose-from-verify.sh",
+      "propose-product.sh",
+      "propose-scorecard.sh",
+      "propose-work.sh",
+      "read-product.sh",
+      "test-propose-domain.sh",
+      "test-propose-from-verify.sh",
+      "test-propose-scorecard.sh",
+      "test-propose-work.sh"
+    ],
+    "red-team-reviewer": [
+      "resolve-routing.sh"
+    ],
+    "review-pr": [
+      "automate-budget.sh",
+      "ci-run-probe.sh",
+      "dispatch-pr-review.sh",
+      "drain-rounds.sh",
+      "pr-claim.sh",
+      "review-heal-next-step.sh",
+      "usage-budget.sh"
+    ],
+    "rules": [
+      "add-orientation.sh",
+      "add-rule.sh",
+      "audit-rules.sh",
+      "curate-postmortem.sh",
+      "exec-acceptance-lib.sh",
+      "harvest-conventions.sh",
+      "prove-rule-check.sh",
+      "read-rules.sh",
+      "rules-audit-line.sh",
+      "rules-check.sh",
+      "rules-gate-verdict.sh",
+      "run-ground-truth.sh",
+      "test-add-rule.sh",
+      "test-audit-rules.sh",
+      "validate-entry.sh",
+      "worker-rule-selfcheck.sh",
+      "write-agent-memory.sh",
+      "write-lessons.sh"
+    ],
+    "setup": [
+      "add-rule.sh",
+      "seed-rules.sh",
+      "send-webhook.sh",
+      "set-otel-resource-attrs.sh",
+      "setup-base-branch.sh",
+      "setup-memory.sh",
+      "setup-routing.sh",
+      "setup-statusline.sh",
+      "test-setup-module-registry.sh",
+      "test-setup-statusline.sh"
+    ],
+    "supervisor": [
+      "build-state.sh",
+      "classify-risk.sh",
+      "dispatch-pr-review.sh",
+      "emit-progress-event.sh",
+      "fix-floor.sh",
+      "guard-finalize-publish.sh",
+      "lens-run.sh",
+      "read-token-ledger.sh",
+      "reconcile-resume-state.sh",
+      "resolve-base-branch.sh",
+      "resolve-routing.sh",
+      "run-lock.sh",
+      "supervisor-next-step.sh"
+    ],
+    "telemetry": [
+      "resolve-egress-config.sh",
+      "send-telemetry-core.sh",
+      "send-telemetry.sh",
+      "setup-memory.sh"
+    ]
+  }
+}

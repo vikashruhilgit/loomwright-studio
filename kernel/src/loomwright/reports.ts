@@ -105,6 +105,8 @@ export const HOST_MODE_UNSAFE_REPORTS: Readonly<Record<string, readonly string[]
   "18.3.0": Object.freeze([]),
   // 18.7.1: the same report scripts, run on a real workspace, left `git status --porcelain --ignored` unchanged.
   "18.7.1": Object.freeze([]),
+  // 18.11.0: each report, run on a real workspace, left `git status --porcelain --ignored` unchanged.
+  "18.11.0": Object.freeze([]),
 });
 
 // ---- Small pure helpers ---------------------------------------------------------------------------------------------

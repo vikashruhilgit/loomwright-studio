@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loomwrightPart, registerLoomwrightCockpit } from "../src/console/loomwright.js";
-import { PIN_ADOPTION_FILE } from "../src/loomwright/pin-adoption.js";
+import { PIN_ADOPTION_FILE, PIN_CATCH_UP_FROM } from "../src/loomwright/pin-adoption.js";
 import { Store } from "../src/store/index.js";
 
 const T0 = new Date("2026-12-08T09:00:00.000Z");
@@ -44,7 +44,7 @@ function register(opts: { readonly version?: string; readonly kill?: boolean; re
     resolveInstall: (path: string) => {
       const installPath = opts.installOf?.(path) ?? join(tmp, "install");
       if (installPath === "none") throw new Error("not installed");
-      return { installPath, contract: contractOf(opts.version ?? "18.11.0") as never };
+      return { installPath, contract: contractOf(opts.version ?? "99.0.0") as never };
     },
     reportRunner: async () => "{}",
     setupRunner: async () => "",
@@ -67,7 +67,7 @@ beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), "studio-catch-up-route-"));
   dataDir = join(tmp, "data");
   mkdirSync(join(tmp, "install", "scripts"), { recursive: true });
-  // Not 18.7.1's bytes: every scripted entry is withheld; `providers` (the pin runs no script) is adopted.
+  // Not the catch-up source pin's bytes: every scripted entry is withheld; `providers` (the pin runs no script) is adopted.
   writeFileSync(join(tmp, "install", "scripts", "janitor-report.sh"), "not the pinned janitor\n");
   store = new Store({ dataDir });
   unregister = () => undefined;
@@ -88,7 +88,7 @@ describe("POST /loomwright/workspaces/:id/catch-up", () => {
     const answer = await catchUp(req(a));
     expect(answer.status).toBe(200);
     const body = answer.body as CatchUpBody;
-    expect(body.from_version).toBe("18.7.1");
+    expect(body.from_version).toBe(PIN_CATCH_UP_FROM);
     expect(body.adopted.map((i) => `${i.kind}:${i.name}`)).toEqual(["setup:providers"]);
     expect(body.withheld.find((i) => i.name === "janitor-act")?.reason).toMatch(/differs/);
     expect(body.projects.map((p) => p.workspace_id).sort()).toEqual([a, b].sort());

@@ -216,6 +216,10 @@ export const PINNED_SETUP_STATUS: Readonly<Record<string, readonly PinnedSetupSt
   "18.3.0": SETUP_STATUS_18_3_0,
   // 18.7.1: every setup-*.sh above is byte-identical to 18.3.0's (`docs/evidence/pin-loomwright-18.7.1.md`).
   "18.7.1": SETUP_STATUS_18_3_0,
+  // 18.11.0: setup-base-branch.sh and setup-statusline.sh and what they run are byte-identical; setup-routing.sh's
+  // change is on `apply` only, and setup-memory.sh's is in scripts `check` does not run. Each `status`/`check` above
+  // printed the same lines as on 18.7.1 (`docs/evidence/pin-loomwright-18.11.0.md`).
+  "18.11.0": SETUP_STATUS_18_3_0,
 });
 
 // ---- The checks -------------------------------------------------------------------------------------------------
