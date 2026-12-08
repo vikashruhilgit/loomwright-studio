@@ -4,7 +4,7 @@
 // question answered with one of its own options through the owner's route.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { LaneRunView, LoomwrightBacklogPlan } from "../../api/contract";
+import type { LaneQuestion, LaneRunView, LoomwrightBacklogPlan } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { LaneRuns, tokenWords } from "./LaneRuns";
 import { NO_FLAGS, StartButton, parallelOffered, startFlagArgs, startRefusalText } from "./PageStart";
@@ -165,7 +165,7 @@ describe("the Queue tab's lanes", () => {
   });
 
   describe("a lane held before it writes code (scope_hold)", () => {
-    const hold = (over: Record<string, unknown> = {}) => ({
+    const hold = (over: Partial<LaneQuestion> = {}): LaneQuestion => ({
       lane: "L1",
       tool_use_id: "scope_hold",
       question: "L1 is held before its Supervisor phase (scope_hold): run lane-scope-check L1 …",
