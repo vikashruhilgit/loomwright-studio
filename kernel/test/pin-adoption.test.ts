@@ -207,7 +207,7 @@ describe(`the ${PIN_CATCH_UP_FROM} pin, against the installed ${PIN_CATCH_UP_FRO
     }
   });
 
-  // 18.7.1 stands in for a newer version whose helpers changed: its janitor helpers differ from the 18.11.0 pin while
+  // 18.7.1 stands in for a newer version whose helpers changed: its janitor helpers differ from the catch-up source pin (`PIN_CATCH_UP_FROM`) while
   // machine-load is byte-identical, the same split #383 found going the other way.
   const older = join(root, "18.7.1");
   const hasOlder = present && existsSync(join(older, "scripts"));
