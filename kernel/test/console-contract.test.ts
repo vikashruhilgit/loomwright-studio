@@ -195,6 +195,7 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "POST", path: "/automate/paused-runs/:run_id/resume", origin: "p8-item-23" },
   { method: "POST", path: "/automate/paused-runs/:run_id/reply", origin: "d42" },
   { method: "POST", path: "/automate/paused-runs/:run_id/retire", origin: "p8-item-27" },
+  { method: "POST", path: "/automate/paused-runs/:run_id/close", origin: "p8-item-27" },
   { method: "GET", path: "/automate/paused-runs/:run_id/discard-plan", origin: "p8-item-23" },
   { method: "POST", path: "/automate/paused-runs/:run_id/discard", origin: "p8-item-23" },
   { method: "GET", path: "/automate/run-queue", origin: "lq1" },
@@ -303,7 +304,7 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     expect(phase7.filter(isExisting)).toEqual([]);
   });
 
-  it("lists phase 8's nineteen routes, each GET or POST: items 03, 06, 08, 17, 18, 23 and 27 serve theirs", () => {
+  it("lists phase 8's twenty routes, each GET or POST: items 03, 06, 08, 17, 18, 23 and 27 serve theirs", () => {
     const phase8 = routes.filter((r) => r.origin.startsWith("p8-"));
     expect(phase8.map((r) => [r.origin, key(r)])).toEqual([
       ["p8-item-03", "GET /connectors/github/app/upgrade"],
@@ -323,6 +324,7 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
       ["p8-item-23", "GET /automate/paused-runs"],
       ["p8-item-23", "POST /automate/paused-runs/:run_id/resume"],
       ["p8-item-27", "POST /automate/paused-runs/:run_id/retire"],
+      ["p8-item-27", "POST /automate/paused-runs/:run_id/close"],
       ["p8-item-23", "GET /automate/paused-runs/:run_id/discard-plan"],
       ["p8-item-23", "POST /automate/paused-runs/:run_id/discard"],
     ]);
@@ -330,7 +332,7 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     expect(phase8.every((r) => r.method === "GET" || r.method === "POST")).toBe(true);
   });
 
-  it("phase 8's served routes: item 06's three, item 03's upgrade route, item 08's three, item 17's four, item 18's three, item 23's four (the paused-runs list, Resume, Discard plan and Discard) and item 27's one (the paused-runs Retire) are in the shipped composition", () => {
+  it("phase 8's served routes: item 06's three, item 03's upgrade route, item 08's three, item 17's four, item 18's three, item 23's four (the paused-runs list, Resume, Discard plan and Discard) and item 27's two (the paused-runs Retire and its close again) are in the shipped composition", () => {
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     const served = new Set(merged.routes.map(key));
     const phase8 = routes.filter((r) => r.origin.startsWith("p8-"));
@@ -341,7 +343,7 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     expect(servedBy("p8-item-17")).toEqual(["POST /threads/:agent/:thread/summarize", "GET /threads/:agent/:thread/summary", "POST /threads/:agent/:thread/start-fresh", "POST /threads/:agent/:thread/rename"]);
     expect(servedBy("p8-item-18")).toEqual(["GET /workspaces", "POST /workspaces", "POST /workspaces/:id/remove"]);
     expect(servedBy("p8-item-23")).toEqual(["GET /automate/paused-runs", "POST /automate/paused-runs/:run_id/resume", "GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard"]);
-    expect(servedBy("p8-item-27")).toEqual(["POST /automate/paused-runs/:run_id/retire"]);
+    expect(servedBy("p8-item-27")).toEqual(["POST /automate/paused-runs/:run_id/retire", "POST /automate/paused-runs/:run_id/close"]);
   });
 
   it("lc-1's seven routes are the Loomwright cockpit's, each served by the console's loomwright part, and its one PUT is the mode write", () => {

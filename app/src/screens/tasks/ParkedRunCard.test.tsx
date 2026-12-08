@@ -5,9 +5,9 @@
 // run is live or a launch of it is queued, its POST's exact body, and a refusal in the card.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ApiResult, PausedRunBlock, PausedRunView } from "../../api/contract";
+import type { ApiResult, PausedRunBlock, PausedRunRetireResponse, PausedRunView, UnclosedRunView } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { ParkedRunCard, blockText, readPausedRuns, replyToRun, resumeErrorText, resumePausedRun, retireErrorText, retirePausedRun } from "./ParkedRunCard";
+import { ParkedRunCard, UnclosedRunCard, blockText, closeAgainErrorText, closeRetiredRun, readPausedRuns, replyToRun, resumeErrorText, resumePausedRun, retireErrorText, retirePausedRun, unclosedText } from "./ParkedRunCard";
 
 const ESC = String.fromCharCode(0x1b);
 const RLO = "‮";
@@ -492,5 +492,69 @@ describe("Retire (27b)", () => {
       { method: "POST", path: "/automate/paused-runs/:run_id/retire", params: { run_id: "2026-11-16-tickets" }, body: { agent: "mason", checkout: "/Users/owner/code/sandbox" } },
     ]);
     expect(Object.keys(sent[0]?.body as object)).toEqual(["agent", "checkout"]);
+  });
+});
+
+describe("a retired run Loomwright did not close", () => {
+  const unclosed = (o: Partial<UnclosedRunView> = {}): UnclosedRunView => ({
+    agent: "mason",
+    checkout: "/Users/owner/code/sandbox",
+    run_id: "automate-2026-12-08-223227",
+    title: "All open items",
+    outcome: "failed",
+    reason: "run_file_not_done: Loomwright answered done but the run file does not read ## Status: done",
+    pause_reason: null,
+    ...o,
+  });
+  const answer = (closed: boolean, note: string | null = null): PausedRunRetireResponse => ({
+    run_id: "automate-2026-12-08-223227",
+    agent: "mason",
+    checkout: "/x",
+    items: [],
+    loomwright: { abandoned: [], close: { outcome: closed ? "done" : "failed" } },
+    loomwright_closed: closed,
+    note,
+  });
+
+  it("says why, in plain words, with script text escaped", () => {
+    expect(unclosedText(unclosed())).toBe("Closing it for Loomwright failed: run_file_not_done: Loomwright answered done but the run file does not read ## Status: done");
+    expect(unclosedText(unclosed({ outcome: "parked", reason: null, pause_reason: "lanes_waiting" }))).toBe("Loomwright paused it instead of closing it: lanes_waiting");
+    expect(unclosedText(unclosed({ outcome: "unsupported", reason: `x${ESC}` }))).toBe("Studio couldn't ask Loomwright to close it: x\\x1b");
+  });
+
+  it("Try closing again posts exactly {agent, checkout} to the run's close path", async () => {
+    const fake = fakeBridge();
+    fake.route("POST /automate/paused-runs/:run_id/close", () => ok(answer(true)));
+    expect((await closeRetiredRun(fake.bridge, unclosed())).ok).toBe(true);
+    expect(fake.requestsTo("POST /automate/paused-runs/:run_id/close").map((r) => r.req)).toEqual([
+      { method: "POST", path: "/automate/paused-runs/:run_id/close", params: { run_id: "automate-2026-12-08-223227" }, body: { agent: "mason", checkout: "/Users/owner/code/sandbox" } },
+    ]);
+  });
+
+  it("the card shows the run and why, and its button runs the close; a close that still fails shows the kernel's note", async () => {
+    const onCloseAgain = vi.fn(async (): Promise<ApiResult<PausedRunRetireResponse>> => ok(answer(false, "Studio retired the run, but closing it for Loomwright failed (x).")));
+    render(<ul><UnclosedRunCard run={unclosed()} offline={false} onCloseAgain={onCloseAgain} /></ul>);
+    expect(screen.getByTestId("unclosed-run-title").textContent).toBe("All open items");
+    expect(screen.getByTestId("unclosed-run-reason").textContent).toContain("You retired it, but Loomwright still has it open.");
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("unclosed-run-close"));
+    });
+    expect(onCloseAgain).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("unclosed-run-note").textContent).toBe("Studio retired the run, but closing it for Loomwright failed (x).");
+  });
+
+  it("offline, the button runs nothing; a refusal is worded in the card", async () => {
+    const onCloseAgain = vi.fn(async (): Promise<ApiResult<PausedRunRetireResponse>> => ({ ok: false, status: 409, body: { error: "run_live" } }));
+    const { rerender } = render(<ul><UnclosedRunCard run={unclosed()} offline={true} onCloseAgain={onCloseAgain} /></ul>);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("unclosed-run-close"));
+    });
+    expect(onCloseAgain).not.toHaveBeenCalled();
+    rerender(<ul><UnclosedRunCard run={unclosed()} offline={false} onCloseAgain={onCloseAgain} /></ul>);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("unclosed-run-close"));
+    });
+    expect(screen.getByTestId("unclosed-run-note").textContent).toMatch(/^Couldn't try again now: /);
+    expect(closeAgainErrorText({ ok: false, status: 404, body: { error: "not_found" } })).toBe("Loomwright has closed this run already.");
   });
 });

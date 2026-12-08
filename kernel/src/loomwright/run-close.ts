@@ -16,6 +16,10 @@
 //    It prints one JSON object on its last stdout line: `{"do":"done","step":"terminate",…,"status":"done"}` when it
 //    closed the run (observed on the owner's sandbox 2026-12-03, ~50 s), `{"do":"park",…,"pause_reason":"…"}` when it
 //    paused it instead (for example `trail_pr_open`), or it exits non-zero with a `next-step: <reason>` line.
+//    A `--parallel` parent run (its `## Run Config` reads `- parallel: N`, `lanes.md` §14) is closed instead by
+//    `automate-lanes.sh fleet-closeout <runfile>` (same cwd and holder): the per-item driver never picks such a run (it
+//    answers `do: done` with `stop: coordinator_run` and writes nothing), while `fleet-closeout` closes out the lanes
+//    and, the Queue empty, finalizes the parent and releases the run lock, printing `fleet-closeout: wave closed — …`.
 // 3. `done` is believed only when the run file then reads `## Status: done` (read again here), or is gone.
 //
 // The outcome is one of `done`, `parked`, `failed` or `unsupported` (no install recorded, or its scripts missing).
@@ -103,16 +107,71 @@ export interface LoomwrightRetire {
   readonly close: RunClose;
 }
 
-/** `<loomwright_path>/scripts/{automate-helpers.sh, automate-next-step.sh}` when both are regular files under an absolute path. */
-export function automateScriptsOf(loomwrightPath: string | null): { helpers: string; nextStep: string } | undefined {
+/**
+ * `<loomwright_path>/scripts/{automate-helpers.sh, automate-next-step.sh}` when both are regular files under an absolute
+ * path, with `automate-lanes.sh` as `lanes` when it is one too (`null` otherwise: only a parallel run's close needs it).
+ */
+export function automateScriptsOf(loomwrightPath: string | null): { helpers: string; nextStep: string; lanes: string | null } | undefined {
   if (loomwrightPath === null || !isAbsolute(loomwrightPath)) return undefined;
   const helpers = join(loomwrightPath, "scripts", "automate-helpers.sh");
   const nextStep = join(loomwrightPath, "scripts", "automate-next-step.sh");
+  const lanesScript = join(loomwrightPath, "scripts", "automate-lanes.sh");
   try {
-    return lstatSync(helpers).isFile() && lstatSync(nextStep).isFile() ? { helpers, nextStep } : undefined;
+    if (!lstatSync(helpers).isFile() || !lstatSync(nextStep).isFile()) return undefined;
   } catch {
     return undefined;
   }
+  let lanes: string | null = null;
+  try {
+    lanes = lstatSync(lanesScript).isFile() ? lanesScript : null;
+  } catch {
+    lanes = null;
+  }
+  return { helpers, nextStep, lanes };
+}
+
+/**
+ * The `- parallel: N` of the run file's `## Run Config` (Loomwright writes it on every `--parallel` parent run, `1`
+ * included, and never on a sequential run or inside a lane: `lanes.md` §14), or `null`. Pure.
+ */
+export function runParallelOf(text: string): number | null {
+  let inConfig = false;
+  for (const line of text.split("\n")) {
+    if (line.startsWith("## ")) {
+      inConfig = line.trimEnd() === "## Run Config";
+      continue;
+    }
+    if (!inConfig) continue;
+    const m = /^- parallel: ([0-9]{1,3})\s*$/.exec(line);
+    if (m !== null) return Number(m[1]);
+  }
+  return null;
+}
+
+/** The line `fleet-closeout` prints once it finalized the parent run and released the lock (18.11.4's `automate-lanes.sh` header and `lanes.md` "Wave close" step 6). */
+const FLEET_CLOSED = /^fleet-closeout: wave closed\b/;
+/** `fleet-closeout: <step> — waiting — …` / `fleet-closeout: … waiting — L<n> <state>`: a lane it must wait for. */
+const FLEET_WAITING = /^fleet-closeout: .*\bwaiting\b/;
+/** `fleet-closeout: finalize — finalize FAILED — <reason>` (and any other `FAILED` step line). */
+const FLEET_FAILED = /^fleet-closeout: .*\bFAILED\b/;
+
+/**
+ * `fleet-closeout`'s outcome from its result (pure). It prints one `fleet-closeout: <step> — <detail>` line per step
+ * and stops at the first that must wait. `done` only on its `wave closed` line; a `waiting` line is `parked`
+ * (`lanes_waiting`), a `FAILED` line, a non-zero exit or no `wave closed` line is `failed`. Only a short cleaned
+ * reason is kept, never the raw output.
+ */
+export function parseFleetCloseout(res: ScriptResult): RunClose {
+  if (res.timedOut || res.tooLarge) return { outcome: "failed", reason: scriptFailure(res) };
+  const lines = res.stdout.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("fleet-closeout: "));
+  const failed = lines.find((l) => FLEET_FAILED.test(l));
+  if (failed !== undefined) return { outcome: "failed", reason: `fleet_closeout_failed: ${oneReason(failed.slice("fleet-closeout: ".length))}` };
+  if (res.code !== 0) return { outcome: "failed", reason: scriptFailure(res) };
+  if (lines.some((l) => FLEET_CLOSED.test(l))) return { outcome: "done", do: "done", status: "done" };
+  const waiting = lines.find((l) => FLEET_WAITING.test(l));
+  if (waiting !== undefined) return { outcome: "parked", pause_reason: "lanes_waiting", reason: oneReason(waiting.slice("fleet-closeout: ".length)) };
+  const last = lines.at(-1);
+  return { outcome: "failed", reason: `not_closed: fleet-closeout printed no wave closed line${last === undefined ? "" : ` (last: ${oneReason(last.slice("fleet-closeout: ".length))})`}` };
 }
 
 /** The run file's text, or `undefined` when it is not a regular file within `MAX_RUN_FILE_BYTES`. Reads only. */
@@ -239,12 +298,20 @@ export async function closeRunForLoomwright(loomwrightPath: string | null, check
 
   // 28h: the run's own holder, else the repo's (what a run without one records at PICK); with neither, none is set.
   const holder = recordedClaimHolder(after) ?? (repo === null ? undefined : studioClaimHolder(repo, hostname()));
-  const close = parseNextStep(
-    await run(scripts.nextStep, ["--resume", automateDir, "--run", runId, "--session-id", `studio-retire-${runId}`, "--inline-phases"], checkout, holder === undefined ? {} : { [CLAIM_HOLDER_ENV]: holder }),
-  );
+  const holderEnv: Readonly<Record<string, string>> = holder === undefined ? {} : { [CLAIM_HOLDER_ENV]: holder };
+  // A `--parallel` parent run is closed by `fleet-closeout`, never the per-item driver: on such a run the driver
+  // answers `{"do":"done",…,"stop":"coordinator_run"}` and writes nothing (18.11.4, seen live 2026-12-08 on run
+  // automate-2026-12-08-223227, whose retire was then recorded `run_file_not_done`). `fleet-closeout` closes out
+  // every lane it can and, the Queue empty, finalizes the parent (`## Status: done`) and releases the run lock.
+  const close =
+    runParallelOf(after) !== null
+      ? scripts.lanes === null
+        ? ({ outcome: "unsupported", reason: "scripts_missing: the recorded Loomwright install has no automate-lanes.sh to close a parallel run" } as const)
+        : parseFleetCloseout(await run(scripts.lanes, ["fleet-closeout", runFile], checkout, holderEnv))
+      : parseNextStep(await run(scripts.nextStep, ["--resume", automateDir, "--run", runId, "--session-id", `studio-retire-${runId}`, "--inline-phases"], checkout, holderEnv));
   if (close.outcome !== "done") return { abandoned, close };
   // A run file Loomwright moved away after closing it no longer lists the run either, so only a file still there must read done.
   const final = existsSync(runFile) ? readRunFile(runFile) : "## Status: done";
-  if (final === undefined || statusOf(final) !== "done") return { abandoned, close: { ...close, outcome: "failed", reason: "run_file_not_done: the driver answered done but the run file does not read ## Status: done" } };
+  if (final === undefined || statusOf(final) !== "done") return { abandoned, close: { ...close, outcome: "failed", reason: "run_file_not_done: Loomwright answered done but the run file does not read ## Status: done" } };
   return { abandoned, close };
 }
