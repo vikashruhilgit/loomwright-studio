@@ -131,16 +131,16 @@ export interface BrainHandlerDeps {
    * the install `ctx.sessions.loomwrightStatus()` names (the kernel's session
    * manager has it), or "isn't available" when there is no such function.
    */
-  readonly loomwright?: (sessions: EventSessions | undefined) => LoomwrightSummary;
+  readonly loomwright?: (sessions: EventSessions | undefined, dataDir: string) => LoomwrightSummary;
 }
 
 /** The session manager as the kernel passes it: `EventSessions`, and the adapter status `GET /status` reports. */
 type SessionsWithLoomwright = EventSessions & { readonly loomwrightStatus?: () => LoomwrightAdapterStatus };
 
-function defaultLoomwright(sessions: EventSessions | undefined): LoomwrightSummary {
+function defaultLoomwright(sessions: EventSessions | undefined, dataDir: string): LoomwrightSummary {
   const s = sessions as SessionsWithLoomwright | undefined;
   const status = typeof s?.loomwrightStatus === "function" ? () => (s.loomwrightStatus as () => LoomwrightAdapterStatus).call(s) : undefined;
-  return loomwrightSummaryOf(status);
+  return loomwrightSummaryOf(status, dataDir);
 }
 
 /**
@@ -451,7 +451,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // Studio right now: read once, at one instant, and given to every prompt below (a fresh start, a resume, a replay).
     const studio = await studioView(store, agent, { now: now(), timeZone: timeZone(), self: session.self });
     const contextOf = (extra: Pick<ContextInput, "history" | "resumed">): string =>
-      buildContext({ dataDir, agent, source: row.source, text: row.text, loomwright: loomwright(sessions), now: now(), timeZone: timeZone(), ...guideOf, studio, ...extra });
+      buildContext({ dataDir, agent, source: row.source, text: row.text, loomwright: loomwright(sessions, dataDir), now: now(), timeZone: timeZone(), ...guideOf, studio, ...extra });
     const refs = plan === undefined || plan.references.length === 0 ? {} : { history: plan.references };
     const continuing = plan !== undefined && plan.replay !== undefined;
     const prompt = continuing ? "" : contextOf(refs);

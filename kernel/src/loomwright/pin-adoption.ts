@@ -3,16 +3,17 @@
 // it has none (`resolveCockpitContract`). 18.11.0 still publishes no cockpit section, and the pin stops at 18.7.1,
 // so Cleanup, Insights and Setup go empty even though the scripts are still in the install.
 //
-// Catch-up does not invent a pin. It adopts an entry from the newest pinned version only when that entry's script
-// bytes are the bytes the pin was read from (`PIN_SCRIPT_SHA256`, 18.7.1, hashed 2026-12-07). A script that differs,
-// or is missing, is withheld and named. Command effects are never adopted: an unread effect stays the strongest
+// Catch-up does not invent a pin. It adopts an entry from the newest pinned version only when that entry's script,
+// and every script and module folder it runs (`PIN_SCRIPT_CLOSURE`), are the bytes the pin was read from
+// (`PIN_SCRIPT_SHA256`, 18.7.1). A script that differs, or runs something that differs or is missing, is withheld
+// and named. Command effects are never adopted: an unread effect stays the strongest
 // (`outward`). A setup module the pin never runs (`script: null`, providers) is adopted with the pin, because
 // catch-up still does not run it.
 //
 // The owner's press writes `<dataDir>/config/loomwright-pin-adoption.json` (inspectable, `config/` is protected).
 // Later reads adopt only names in that file whose script still matches. Nothing here is applied until the press.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isInsideResolved } from "../protected-paths.js";
 import { writeFileAtomic } from "../tools/handoff.js";
@@ -56,20 +57,43 @@ export const CATCH_UP_SOURCE: readonly CatchUpEntry[] = Object.freeze([
 ]);
 
 /**
- * sha256 of each pinned script at 18.7.1 (`/Users/<name>/.claude/plugins/cache/atelier/loomwright/18.7.1/`),
- * hashed 2026-12-07. Keyed by the install-relative path.
+ * What each pinned script runs at 18.7.1, besides itself: every script it names by path (`$HERE/x.sh`,
+ * `$script_dir/x.sh`, `. "$dir/x.sh"`), followed transitively, comments dropped. A path ending in `/` is a module
+ * folder (`automate-helpers.d/`) the script loads by name at run time, so every file in it counts, and a module added
+ * or removed changes the digest. Found in review of #383: on 18.11.0 `janitor-report.sh` was byte-identical to
+ * 18.7.1 while the `automate-helpers.sh` and `run-lock.sh` it runs had changed, and checking the entry script alone
+ * adopted `janitor-act`. `kernel/test/pin-adoption.test.ts` re-derives this table and the digests below from an
+ * 18.7.1 install when one is on the machine.
+ */
+export const PIN_SCRIPT_CLOSURE: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  "scripts/automate-helpers.sh": Object.freeze(["scripts/automate-dismissed.sh", "scripts/automate-helpers.d/", "scripts/automate-lanes.d/", "scripts/automate-lanes.sh", "scripts/automate-merge-watch.sh", "scripts/automate-trail.d/", "scripts/automate-trail.sh", "scripts/automate-wave.sh", "scripts/brief-pointer.sh", "scripts/build-capabilities.sh", "scripts/ci-slot.sh", "scripts/classify-risk.sh", "scripts/contained-path-lib.sh", "scripts/emit-script-event.sh", "scripts/host-mode.sh", "scripts/lane-policy.sh", "scripts/machine-load.sh", "scripts/meta-sync.d/", "scripts/meta-sync.sh", "scripts/notify-click-target.sh", "scripts/notify-desktop.sh", "scripts/phase-timing.sh", "scripts/proc-registry.sh", "scripts/progress-line-match.sh", "scripts/propose-common.sh", "scripts/protection-paid-plan.sh", "scripts/read-token-ledger.sh", "scripts/reconcile-jobs.sh", "scripts/required-checks-named.sh", "scripts/required-checks-rulesets.sh", "scripts/requirement-heading.sh", "scripts/resolve-base-branch.sh", "scripts/resolve-egress-config.sh", "scripts/resolve-loomwright-root.sh", "scripts/rules-check.sh", "scripts/rules-gate-verdict.sh", "scripts/rules-replay-lib.sh", "scripts/run-lock.sh", "scripts/run-root.sh", "scripts/send-telemetry-core.sh", "scripts/send-telemetry.sh", "scripts/send-webhook.sh", "scripts/setup-memory.d/", "scripts/setup-memory.sh", "scripts/token-ledger-call-kinds.sh", "scripts/wait-for-checks-line.sh", "scripts/wait-for-checks.sh", "scripts/worktree-salvage.sh"]),
+  "scripts/janitor-report.sh": Object.freeze(["scripts/automate-dismissed.sh", "scripts/automate-helpers.d/", "scripts/automate-helpers.sh", "scripts/automate-lanes.d/", "scripts/automate-lanes.sh", "scripts/automate-merge-watch.sh", "scripts/automate-trail.d/", "scripts/automate-trail.sh", "scripts/automate-wave.sh", "scripts/brief-pointer.sh", "scripts/build-capabilities.sh", "scripts/ci-slot.sh", "scripts/classify-risk.sh", "scripts/contained-path-lib.sh", "scripts/curation-status.sh", "scripts/emit-script-event.sh", "scripts/host-mode.sh", "scripts/lane-policy.sh", "scripts/machine-load.sh", "scripts/meta-sync.d/", "scripts/meta-sync.sh", "scripts/notify-click-target.sh", "scripts/notify-desktop.sh", "scripts/phase-timing.sh", "scripts/proc-registry.sh", "scripts/progress-line-match.sh", "scripts/propose-common.sh", "scripts/protection-paid-plan.sh", "scripts/read-token-ledger.sh", "scripts/reconcile-jobs.sh", "scripts/required-checks-named.sh", "scripts/required-checks-rulesets.sh", "scripts/requirement-heading.sh", "scripts/resolve-base-branch.sh", "scripts/resolve-egress-config.sh", "scripts/resolve-loomwright-root.sh", "scripts/retention-sweep.sh", "scripts/rules-check.sh", "scripts/rules-gate-verdict.sh", "scripts/rules-replay-lib.sh", "scripts/run-lock.sh", "scripts/run-root.sh", "scripts/send-telemetry-core.sh", "scripts/send-telemetry.sh", "scripts/send-webhook.sh", "scripts/setup-memory.d/", "scripts/setup-memory.sh", "scripts/token-ledger-call-kinds.sh", "scripts/wait-for-checks-line.sh", "scripts/wait-for-checks.sh", "scripts/worktree-salvage.sh"]),
+  "scripts/build-feature-scorecard.sh": Object.freeze([]),
+  "scripts/curation-status.sh": Object.freeze([]),
+  "scripts/machine-load.sh": Object.freeze([]),
+  "scripts/build-loop-evidence.sh": Object.freeze([]),
+  "scripts/setup-base-branch.sh": Object.freeze(["scripts/contained-path-lib.sh", "scripts/drain-gh-read.sh", "scripts/protection-paid-plan.sh", "scripts/required-checks-named.sh", "scripts/required-checks-rulesets.sh", "scripts/resolve-base-branch.sh"]),
+  "scripts/setup-memory.sh": Object.freeze(["scripts/contained-path-lib.sh", "scripts/emit-script-event.sh", "scripts/host-mode.sh", "scripts/resolve-egress-config.sh", "scripts/run-root.sh", "scripts/send-telemetry-core.sh", "scripts/send-telemetry.sh", "scripts/setup-memory.d/"]),
+  "scripts/setup-routing.sh": Object.freeze(["scripts/contained-path-lib.sh", "scripts/resolve-egress-config.sh", "scripts/resolve-routing.sh", "scripts/setup-providers.sh"]),
+  "scripts/setup-statusline.sh": Object.freeze(["scripts/status-line.sh"]),
+});
+
+/**
+ * The 18.7.1 digest of each pinned script together with everything it runs (`PIN_SCRIPT_CLOSURE`), computed
+ * 2026-12-08 from `~/.claude/plugins/cache/atelier/loomwright/18.7.1/` by `closureSha256`. Keyed by the
+ * install-relative entry script.
  */
 export const PIN_SCRIPT_SHA256: Readonly<Record<string, string>> = Object.freeze({
-  "scripts/automate-helpers.sh": "ff656ea9af157432d005d85f2c99eac4ec1416f85ebbbe30a38f99a2668f1d23",
-  "scripts/janitor-report.sh": "e7f795428901da4857a14737dbe8e22ffa025856cf24a9695d33193c7712bb42",
-  "scripts/build-feature-scorecard.sh": "f44784339694034055b03b16510308b4cc922feae86bc99dca745865227f6660",
-  "scripts/curation-status.sh": "598e45eef951f4bd3540a1504d3ab99bdc2b73bfd07ad9cc38b11d32c603ae22",
-  "scripts/machine-load.sh": "77aeab9c7693079bda56ad5ea0d482a27543cf8fbdb6ded27569b96ddc2a25f2",
-  "scripts/build-loop-evidence.sh": "8d62e79dbfa701df0c207baab419a41e9e3cebb0487e141a631f2c4a14709f98",
-  "scripts/setup-base-branch.sh": "4a468615db25ce2678c6c719112304804f5e80de83523156e10a798332619e1f",
-  "scripts/setup-memory.sh": "e4e9fdb0c0b0ba6e857be3f49f4a529fbd1700c44a97f51f0a29878993b91c83",
-  "scripts/setup-routing.sh": "7c0975bf1c13c713ef4ee33983d3b7871cdf8e1aa6fec4f057abf0b9b5216309",
-  "scripts/setup-statusline.sh": "d024f87929e8740fa4a2f1b3120a4d7aedbeb4136942de917772fa1a3647fce5",
+  "scripts/automate-helpers.sh": "5d4cb6d968658e5a1950e6ecb444bab657cb60b29888f0c1f330c516247802e2",
+  "scripts/janitor-report.sh": "188a360171d4cb3e6de6f6f1d8caf55cc4988204ce28926486422e78c85be870",
+  "scripts/build-feature-scorecard.sh": "91bd7dec760971c1f60f3026675b123043a0b36d250438c6be381591257401a9",
+  "scripts/curation-status.sh": "cbe8e06e69cba7db5ae421f808b4bc471e14fa17a6389d6063b14dde6aff6ce4",
+  "scripts/machine-load.sh": "5b07c1bd8d4fb072731bb89340a7bba44830e8d97f1328417e07858de5cf3333",
+  "scripts/build-loop-evidence.sh": "dd7c94de0e25093be8d1a4006d51def81ef238f3c616e8b4e63aa39cc374b1bb",
+  "scripts/setup-base-branch.sh": "040abacf2d9cbb2c32f72bd0c6f6b277dbb0b577a1d8cd86cd57dfae3937a207",
+  "scripts/setup-memory.sh": "bf9f5dd4ca88e58a5ea86c7d4f87368bd2eb86d9b48e1a95bd12b78be087c7d0",
+  "scripts/setup-routing.sh": "cabd4b0940186a993ec4e00477726c988b4ea88ca33b1cc13143aff00bddfafb",
+  "scripts/setup-statusline.sh": "43f143f5b016461e2a723e63c9c47f1c13c9355edcb47a3d0e5f8e15f5c0f858",
 });
 
 /** Where the owner's catch-up is kept, under the data dir. */
@@ -191,11 +215,62 @@ export function planCatchUp(input: {
   return { from_version: PIN_CATCH_UP_FROM, effects: input.effects, pending, withheld, adoptable };
 }
 
-function sha256File(installPath: string, script: string): string | null {
-  const abs = resolve(installPath, script);
-  if (!isInsideResolved(abs, installPath)) return null;
+/** The digests catch-up compares against, and what each pinned script runs. Tests pass their own. */
+export interface PinHashes {
+  readonly sha256: Readonly<Record<string, string>>;
+  readonly closure: Readonly<Record<string, readonly string[]>>;
+}
+
+export const PIN_HASHES: PinHashes = Object.freeze({ sha256: PIN_SCRIPT_SHA256, closure: PIN_SCRIPT_CLOSURE });
+
+/** One file's sha256, cached by path, size, mtime and inode so a cockpit read does not re-hash an unchanged install. */
+const fileHashCache = new Map<string, { readonly stamp: string; readonly sha256: string }>();
+
+function fileSha256(abs: string): string {
+  const st = statSync(abs);
+  const stamp = `${st.size}:${st.mtimeMs}:${st.ino}`;
+  const cached = fileHashCache.get(abs);
+  if (cached !== undefined && cached.stamp === stamp) return cached.sha256;
+  const sha256 = createHash("sha256").update(readFileSync(abs)).digest("hex");
+  fileHashCache.set(abs, { stamp, sha256 });
+  return sha256;
+}
+
+/** Every file under an install-relative folder (`scripts/x.d/`), sorted, as install-relative paths. */
+function filesUnder(installPath: string, folder: string): string[] {
+  const out: string[] = [];
+  const walk = (rel: string): void => {
+    for (const entry of readdirSync(resolve(installPath, rel), { withFileTypes: true })) {
+      const path = `${rel}${entry.name}`;
+      if (entry.isDirectory()) walk(`${path}/`);
+      else out.push(path);
+    }
+  };
+  walk(folder);
+  return out;
+}
+
+/**
+ * The digest of `script` with everything it runs (`closure[script]`, else the script alone): the files, folders
+ * expanded, sorted, one `<path>\0<sha256>\n` line each, hashed. Null when any of them is missing, unreadable, or
+ * resolves outside the install (a symlink out of it included), so it can never equal a pinned digest.
+ */
+export function closureSha256(installPath: string, script: string, closure: Readonly<Record<string, readonly string[]>> = PIN_SCRIPT_CLOSURE): string | null {
+  const members = [script, ...(Object.hasOwn(closure, script) ? (closure[script] ?? []) : [])];
   try {
-    return createHash("sha256").update(readFileSync(abs)).digest("hex");
+    const files = new Set<string>();
+    for (const member of members) {
+      const abs = resolve(installPath, member);
+      if (!isInsideResolved(abs, installPath)) return null;
+      for (const file of member.endsWith("/") ? filesUnder(installPath, member) : [member]) files.add(file);
+    }
+    const hash = createHash("sha256");
+    for (const file of [...files].sort()) {
+      const abs = resolve(installPath, file);
+      if (!isInsideResolved(abs, installPath)) return null;
+      hash.update(`${file}\0${fileSha256(abs)}\n`);
+    }
+    return hash.digest("hex");
   } catch {
     return null;
   }
@@ -244,13 +319,13 @@ function writeAdoptions(dataDir: string, rows: readonly StoredAdoption[]): void 
 }
 
 /** The stored catch-up for this install and version whose scripts still match, or null. */
-export function verifiedAdoption(dataDir: string, pluginVersion: string, installPath: string, expectedSha256: Readonly<Record<string, string>> = PIN_SCRIPT_SHA256): StoredAdoption | null {
+export function verifiedAdoption(dataDir: string, pluginVersion: string, installPath: string, pin: PinHashes = PIN_HASHES): StoredAdoption | null {
   const row = readAdoptions(dataDir).find((r) => r.plugin_version === pluginVersion && r.install_path === installPath && r.from_version === PIN_CATCH_UP_FROM);
   if (row === undefined) return null;
   const matches = (entry: CatchUpEntry): boolean => {
     if (entry.script === null) return true;
-    const expected = Object.hasOwn(expectedSha256, entry.script) ? expectedSha256[entry.script] : undefined;
-    return expected !== undefined && sha256File(installPath, entry.script) === expected;
+    const expected = Object.hasOwn(pin.sha256, entry.script) ? pin.sha256[entry.script] : undefined;
+    return expected !== undefined && closureSha256(installPath, entry.script, pin.closure) === expected;
   };
   const keep = (kind: CatchUpEntry["kind"], names: readonly string[]): string[] =>
     names.filter((name) => {
@@ -278,15 +353,15 @@ function alreadyKeys(row: StoredAdoption | null): Set<string> {
 }
 
 /** The plan for this install, given what is already verified on disk. */
-export function catchUpPlan(contract: CockpitContractInput, installPath: string, dataDir: string, expectedSha256: Readonly<Record<string, string>> = PIN_SCRIPT_SHA256): CatchUpPlan {
-  const saved = verifiedAdoption(dataDir, contract.plugin_version, installPath, expectedSha256);
+export function catchUpPlan(contract: CockpitContractInput, installPath: string, dataDir: string, pin: PinHashes = PIN_HASHES): CatchUpPlan {
+  const saved = verifiedAdoption(dataDir, contract.plugin_version, installPath, pin);
   return planCatchUp({
     pluginVersion: contract.plugin_version,
     declared: declaredSections(contract),
     effects: effectsOf(contract),
     entries: CATCH_UP_SOURCE,
-    sha256: (script) => sha256File(installPath, script),
-    expectedSha256,
+    sha256: (script) => closureSha256(installPath, script, pin.closure),
+    expectedSha256: pin.sha256,
     already: alreadyKeys(saved),
   });
 }
@@ -312,8 +387,8 @@ function names(items: readonly CatchUpItem[], kind: CatchUpEntry["kind"]): strin
  * Write the adoptable entries for this install (the press). Returns the plan after the write, so `pending` is empty
  * when the write landed. An exact pin or a contract that declares every section writes nothing.
  */
-export function applyCatchUp(dataDir: string, contract: CockpitContractInput, installPath: string, at: Date, expectedSha256: Readonly<Record<string, string>> = PIN_SCRIPT_SHA256): CatchUpPlan {
-  const plan = catchUpPlan(contract, installPath, dataDir, expectedSha256);
+export function applyCatchUp(dataDir: string, contract: CockpitContractInput, installPath: string, at: Date, pin: PinHashes = PIN_HASHES): CatchUpPlan {
+  const plan = catchUpPlan(contract, installPath, dataDir, pin);
   if (plan.from_version === null) return plan;
   const next: StoredAdoption = {
     plugin_version: contract.plugin_version,
@@ -344,9 +419,9 @@ function sourceCockpit(): ResolvedCockpitContract {
  * The cockpit Studio reads for an install: the contract or the exact pin, and, when the owner has caught up, the
  * adopted entries whose scripts still match. Command effects are unchanged (never adopted).
  */
-export function resolveInstallCockpit(contract: CockpitContractInput, installPath: string, dataDir: string, expectedSha256: Readonly<Record<string, string>> = PIN_SCRIPT_SHA256): ResolvedCockpitContract {
+export function resolveInstallCockpit(contract: CockpitContractInput, installPath: string, dataDir: string, pin: PinHashes = PIN_HASHES): ResolvedCockpitContract {
   const base = resolveCockpitContract(contract);
-  const saved = verifiedAdoption(dataDir, contract.plugin_version, installPath, expectedSha256);
+  const saved = verifiedAdoption(dataDir, contract.plugin_version, installPath, pin);
   if (saved === null || isExactCockpitPin(contract.plugin_version)) return base;
   const declared = declaredSections(contract);
   const source = sourceCockpit();

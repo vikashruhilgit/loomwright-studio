@@ -52,6 +52,7 @@ import type { ToolCatalogue } from "../features/catalogue.js";
 import { readLoomwrightContract } from "../loomwright/contract.js";
 import { loomwrightManifestSummary } from "../loomwright/capabilities.js";
 import { resolveCockpitContract } from "../loomwright/cockpit-contract.js";
+import { resolveInstallCockpit } from "../loomwright/pin-adoption.js";
 import type { ResolvedCockpitContract } from "../loomwright/cockpit-contract.js";
 import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
 import { formatZoned } from "../triggers/cron.js";
@@ -85,17 +86,19 @@ export type LoomwrightSummary = { readonly ok: true; readonly summary: string; r
 
 /**
  * The manifest summary of the install `status` names, and its resolved
- * cockpit (`resolveCockpitContract`, from the same one read of the contract).
+ * cockpit (from the same one read of the contract). With `dataDir`, the cockpit is the one the Loomwright page and
+ * `kernel_loomwright_capabilities` show (`resolveInstallCockpit`: the owner's Catch up included), so Wright's guide
+ * names the same reports, actions and signals; without it, the contract or exact pin alone (`resolveCockpitContract`).
  * `status` absent (no adapter to ask), an error status, or a contract that
  * fails to read gives `{ok: false, reason}`. Never throws.
  */
-export function loomwrightSummaryOf(status: (() => LoomwrightAdapterStatus) | undefined): LoomwrightSummary {
+export function loomwrightSummaryOf(status: (() => LoomwrightAdapterStatus) | undefined, dataDir?: string): LoomwrightSummary {
   if (status === undefined) return { ok: false, reason: "the kernel has no Loomwright adapter to ask" };
   try {
     const s = status();
     if (s.status !== "ok") return { ok: false, reason: `${s.reason} (${oneLine(s.message)})` };
     const contract = readLoomwrightContract(s.install_path);
-    return { ok: true, summary: loomwrightManifestSummary(contract, { maxChars: MAX_MANIFEST_CHARS }), cockpit: resolveCockpitContract(contract) };
+    return { ok: true, summary: loomwrightManifestSummary(contract, { maxChars: MAX_MANIFEST_CHARS }), cockpit: dataDir === undefined ? resolveCockpitContract(contract) : resolveInstallCockpit(contract, s.install_path, dataDir) };
   } catch (err) {
     return { ok: false, reason: oneLine(err instanceof Error ? err.message : String(err)) };
   }
