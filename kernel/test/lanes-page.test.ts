@@ -125,6 +125,14 @@ describe("the Lanes page read (lanePage)", () => {
     expect(l3).toMatchObject({ lane: "L3", kernel_state: "done", state: null, progress: [] });
   });
 
+  it("gives a lane held scope_hold the Queue tab's own scope view (questionViews), so both answer it the same way", async () => {
+    const hold = { lane: "L2", tool_use_id: "scope_hold", question: "L2 is held before its Supervisor phase (scope_hold)", header: "AUT-OVERLAP", options: ["Continue in parallel", "Serialize"], asked_at: null };
+    const scoped: ScriptRun = async (_s, args) => ({ code: 0, stdout: args.includes("--inbox") ? j({ ...INBOX, questions: [hold] }) : args[0] === "lane-scope-check" ? "shares app/x.ts with L1\n" : j(STATUS), stderr: "" });
+    const view = await lanePage(env.store, env.checkout, RUN, { ...deps, run: scoped });
+    const q = view?.lanes.find((l) => l.lane === "L2")?.questions[0];
+    expect(q?.scope).toMatchObject({ gate: "AUT-OVERLAP", waits_for: null, after: ["L1"] });
+  });
+
   it("is undefined for a run the kernel did not link, and keeps the kernel's own reads when Loomwright can't be read", async () => {
     expect(await lanePage(env.store, env.checkout, "automate-2026-01-01-000000", deps)).toBeUndefined();
     expect(await lanePage(env.store, env.checkout, "../x", deps)).toBeUndefined();

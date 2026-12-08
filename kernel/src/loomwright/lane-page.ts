@@ -9,7 +9,8 @@
 // - tokens: the kernel's count from the lanes' stream logs (`lane_usage`, `../automate/lane-usage.ts`);
 // - recent progress: the end of the lane's newest stream log (`./lane-log.ts`), the logs the lane watch reads;
 // - CI: the PR's CI state the kernel's PR tracker last read (`pr_tracks`), only when it tracks that PR; no GitHub read here;
-// - pending questions: `lane-status --inbox --json`, answered through the existing `POST …/lanes/answer`.
+// - pending questions: `lane-status --inbox --json`, a scope hold with the Queue tab's own scope view (`questionViews`),
+//   answered through the existing `POST …/lanes/answer`.
 //
 // The only write is `stopLaneRoute`'s, the owner's Stop on one lane: Loomwright's `lane-remove <lane> --stop` through
 // the existing `stopLane` (never a kill; the lane stays resumable when Loomwright refuses), with one `lane_stop_owner`
@@ -24,11 +25,12 @@ import type { Store } from "../store/store.js";
 import { laneUsageOf } from "../automate/lane-usage.js";
 import { isRunId } from "../automate/run-state.js";
 import { firstLine, isLaneName, laneInbox, laneScriptOf, parentRunFileOf, parseLaneStatus, psRead, readLaneTable, readLanesOf, realStopDeps, runScript, stopLane } from "./lanes.js";
-import type { LaneCounts, LaneKernelState, LaneQuestion, LaneStopOutcome, PsRead, ScriptRun, StopLaneDeps } from "./lanes.js";
+import type { LaneCounts, LaneKernelState, LaneStopOutcome, PsRead, ScriptRun, StopLaneDeps } from "./lanes.js";
 import { laneProgress } from "./lane-log.js";
 import type { LaneLogLine } from "./lane-log.js";
 import type { LaneRunRow } from "./lane-watch.js";
-import type { LaneViewDeps } from "./lane-view.js";
+import { questionViews } from "./lane-view.js";
+import type { LaneQuestionView, LaneViewDeps } from "./lane-view.js";
 
 /** The event the owner's Stop on one lane records (never `lane_stop`: see the module comment). */
 export const LANE_STOP_OWNER_EVENT = "lane_stop_owner";
@@ -80,7 +82,7 @@ export interface LaneDetail {
   readonly counted_tokens: number;
   readonly partial: boolean;
   readonly progress: readonly LaneLogLine[];
-  readonly questions: readonly LaneQuestion[];
+  readonly questions: readonly LaneQuestionView[];
 }
 
 /** The Lanes page of one run. */
@@ -210,7 +212,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
   const kernel = readLanesOf(r.checkout, r.parent_run_id, deps.ps ?? psRead, deps.nowMs?.() ?? Date.now());
   const usage = new Map(laneUsageOf(store, r.id).map((u) => [u.lane, u]));
   let detail: ReturnType<typeof parseLaneStatusDetail>;
-  let questions: LaneQuestion[] = [];
+  let questions: LaneQuestionView[] = [];
   let readError: string | null = kernel === undefined ? "the lane table or a lane's inbox can't be read" : null;
   const install = deps.installOf(r.coordinator_session);
   if (r.settled_at !== null) {
@@ -222,7 +224,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
     detail = parseLaneStatusDetail(status.stdout);
     if (detail === undefined) readError = readError ?? `lane_status_unreadable: ${firstLine(status.stdout) || firstLine(status.stderr) || `exit ${String(status.code)}`}`;
     const inbox = await laneInbox(run, install, r.checkout, r.parent_run_id);
-    if (inbox.ok) questions = inbox.questions;
+    if (inbox.ok) questions = await questionViews(run, install, r, inbox.questions, parseLaneStatus(status.stdout) ?? []);
     else readError = readError ?? inbox.reason;
   }
   const kernelStates = new Map((kernel?.states ?? []).map((s) => [s.lane, s.state]));
