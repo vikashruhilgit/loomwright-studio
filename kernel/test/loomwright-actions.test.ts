@@ -242,14 +242,31 @@ describe("AC8: manual, ask and auto", () => {
     expect(store.prepare("SELECT count(*) FROM approvals").pluck().get()).toBe(0);
   });
 
-  it("manual_only forces manual whatever the stored mode", async () => {
-    // Pin: deleting the manual_only check runs the pinned janitor-act in auto.
+  it("manual_only: only the owner starts it; Wright gets the Manual step and a signal runs nothing, whatever the stored mode", async () => {
+    // Pin: deleting the startedBy check lets Wright or a signal run the pinned janitor-act.
     const e = env({ janitorRunner: vi.fn(async () => "{}") });
     setMode("janitor-act", "auto");
-    const r = await start(e, { action: "janitor-act", input: { ids: "r1" } });
-    expect(r).toMatchObject({ ok: true, mode: "manual", run: null, forced_manual: "manual_only" });
+    const wright = await start(e, { action: "janitor-act", startedBy: "wright", input: { ids: "r1" } });
+    expect(wright).toMatchObject({ ok: true, mode: "manual", run: null, forced_manual: "manual_only" });
+    const signal = await start(e, { action: "janitor-act", startedBy: "signal", signal: { id: "janitor-actionable", fingerprint: "fp-1" } });
+    // The pinned janitor-actionable signal names no rows, so its start is refused before the mode applies; either way it runs nothing.
+    expect(signal).toMatchObject({ ok: false, error: "invalid_input" });
     expect(e.deps.janitorRunner).not.toHaveBeenCalled();
     expect(runRows()).toEqual([]);
+  });
+
+  it("manual_only: the owner's own start runs now, whatever the stored mode, with no card (contract v2: only the owner may start it)", async () => {
+    // Pin: restoring "manual_only is always manual" leaves the Cleanup tab's Run answering "run it yourself".
+    for (const stored of ["manual", "ask"] as const) {
+      const jan = janitorStub([{ id: "r1", action: "config-restore" }]);
+      const e = env({ janitorRunner: jan.runner });
+      setMode("janitor-act", stored);
+      const r = await start(e, { action: "janitor-act", startedBy: "owner", input: { ids: "r1" } });
+      if (!r.ok || r.mode !== "auto") throw new Error(JSON.stringify(r));
+      expect(await r.done).toMatchObject({ status: "done", started_by: "owner", session_id: null });
+      expect(e.fake.sessions.startSession).not.toHaveBeenCalled();
+    }
+    expect(store.prepare("SELECT count(*) FROM approvals").pluck().get()).toBe(0);
   });
 
   it("never_from_host and a secret setup input force manual too; a secret action lists no input", async () => {

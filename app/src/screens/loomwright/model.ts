@@ -57,7 +57,7 @@ export function effectiveMode(entry: Pick<LoomwrightCatalogueEntry, "mode" | "fo
 export function forcedManualWords(reason: LoomwrightForcedManual): string {
   switch (reason) {
     case "manual_only":
-      return "Always Manual: Loomwright marks it as one only you run.";
+      return "Only you start it: Run starts it now. Wright and signals never do, and it has no Ask or Auto.";
     case "never_from_host":
       return "Always Manual: Loomwright says it must never run from Studio.";
     case "secret_input":

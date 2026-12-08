@@ -75,7 +75,7 @@ describe("what a card shows", () => {
     const fake = kernel();
     const el = card(fake, JANITOR_ACT({ mode: "auto" }));
     const c = within(el);
-    expect(c.getByTestId("loomwright-forced").textContent).toBe("Always Manual: Loomwright marks it as one only you run.");
+    expect(c.getByTestId("loomwright-forced").textContent).toBe("Only you start it: Run starts it now. Wright and signals never do, and it has no Ask or Auto.");
     expect((c.getByRole("radio", { name: "Manual" }) as HTMLInputElement).checked).toBe(true);
     for (const radio of c.getAllByRole("radio")) expect((radio as HTMLInputElement).disabled).toBe(true);
   });

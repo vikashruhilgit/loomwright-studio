@@ -15,9 +15,11 @@
 // `loomwright_action_modes` (tested).
 //
 // How a start runs (AC8). The effective mode is the owner's stored mode (no row: `manual`), except that an action
-// marked `manual_only` or `never_from_host`, one that is the fix of a setup module whose input is secret, or a command
-// whose session policy leaves out a script it cannot run without (`policy_blocked`, `cockpitBlockedScripts`: 18.3.0's
-// `janitor`, which needs `janitor-report.sh` and `proc-registry.sh`), is always `manual`:
+// marked `manual_only` runs at once when the owner starts it and is `manual` for Wright and a signal (contract v2:
+// "only the owner may start it"), and an action marked `never_from_host`, one that is the fix of a setup module whose
+// input is secret, or a command whose session policy leaves out a script it cannot run without (`policy_blocked`,
+// `cockpitBlockedScripts`: 18.3.0's `janitor`, which needs `janitor-report.sh` and `proc-registry.sh`), is always
+// `manual`:
 // - `manual`: nothing runs and no row is written; the answer is one plain-words step (never a kernel id or a CLI
 //   line) and the names of any non-secret inputs it needs.
 // - `ask`: one approval card holds the run (`requestApproval` with no session, agent `wright`), naming the project,
@@ -513,7 +515,7 @@ function manualStep(action: CockpitActionDef, project: string, forced: ForcedMan
   const what = action.kind === "command" ? `Loomwright's ${action.name} command` : `Loomwright's ${action.name} action`;
   const why =
     forced === "manual_only"
-      ? "Loomwright marks it as one only you run"
+      ? "Loomwright marks it as one only you start: press its Run on the Loomwright page"
       : forced === "never_from_host"
         ? "Loomwright says it must never run from Studio"
         : forced === "secret_input"
@@ -771,7 +773,11 @@ export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitSt
   // policy admits, so it answers a Manual step instead of starting a session that is denied its first script call.
   const startBlocked = action.kind === "command" ? cockpitBlockedScriptsForStart(action.effect, action.name, words.args) : [];
   const forced = forcedManualReason(action) ?? (startBlocked.length > 0 ? "policy_blocked" : null);
-  const mode: LoomwrightActionMode = forced !== null ? "manual" : readLoomwrightActionMode(deps.store, target.workspace.id, action.name);
+  // `manual_only` means "only the owner may start it" (contract v2, `docs/architecture/loomwright-contract-v2.md`):
+  // the owner's own Run starts it now, the press being the consent; Wright's and a signal's starts answer the Manual
+  // step. Its stored mode never applies, so it can never run in Auto or from a card nobody pressed.
+  const ownerStart = forced === "manual_only" && req.startedBy === "owner";
+  const mode: LoomwrightActionMode = ownerStart ? "auto" : forced !== null ? "manual" : readLoomwrightActionMode(deps.store, target.workspace.id, action.name);
   if (mode === "manual") {
     const blocked = startBlocked.length > 0 ? startBlocked : action.blocked_scripts;
     return { ok: true, mode, run: null, step: manualStep(action, project, forced, blocked), inputs: forced === "secret_input" ? [] : [...action.needs_input], forced_manual: forced };
