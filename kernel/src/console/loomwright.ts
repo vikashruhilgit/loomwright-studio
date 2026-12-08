@@ -71,6 +71,7 @@ import { answerLane, installOfSession, laneAnswerInputOf, workspaceLanes } from 
 import { laneWatchDue } from "../loomwright/lane-watch.js";
 import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
 import { fetchMetaMirror, metaReadOf } from "../loomwright/meta-mirror.js";
+import { readyCheck } from "../loomwright/ready-check.js";
 import type { MetaFetchAnswer } from "../loomwright/meta-mirror.js";
 import type { Store } from "../store/store.js";
 import { emptyConsolePart } from "./types.js";
@@ -102,6 +103,8 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "GET", path: "/loomwright/workspaces/:id/manager/answers" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer" },
+  { method: "GET", path: "/loomwright/workspaces/:id/ready-check" },
+  { method: "POST", path: "/loomwright/workspaces/:id/ready-check" },
 ]);
 
 // ---- The engine registry (Design decision 2) --------------------------------------------------------------------
@@ -728,6 +731,20 @@ const laneAnswerRoute = withEngine(async (engine, req) => {
   return answered.ok ? { status: 200, body: { ok: true, line: answered.line } } : refusal(answered.error, answered.message);
 });
 
+/**
+ * D61: the project's Ready check, read only: base branch, checkout branch, local base against GitHub's (`git
+ * ls-remote`, cached), open run files and unsettled parallel runs. `POST` is the owner's "Check again": it reads GitHub
+ * now (the API server refuses it to a kernel-started session). Neither fixes anything.
+ */
+function readyCheckRoute(recheck: boolean): ContributedRoute["handler"] {
+  return withEngine((engine, req) => {
+    const ws = workspaceParam(req);
+    if (isResponse(ws)) return ws;
+    if (ws.state !== "ready") return refusal("workspace_unavailable", `${ws.path} reads ${ws.state}`);
+    return { status: 200, body: readyCheck({ id: ws.id, path: ws.path, repo: ws.repo }, { store: req.store, now: engine.deps.now }, recheck) };
+  });
+}
+
 const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.freeze({
   "GET /loomwright/workspaces/:id/lanes": lanesRoute,
   "POST /loomwright/workspaces/:id/lanes/answer": laneAnswerRoute,
@@ -751,6 +768,8 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "GET /loomwright/workspaces/:id/manager/questions": questionSettingsRoute,
   "PUT /loomwright/workspaces/:id/manager/questions": setQuestionSettingsRoute,
   "GET /loomwright/workspaces/:id/manager/answers": managerAnswersRoute,
+  "GET /loomwright/workspaces/:id/ready-check": readyCheckRoute(false),
+  "POST /loomwright/workspaces/:id/ready-check": readyCheckRoute(true),
 });
 
 const routes: readonly ContributedRoute[] = Object.freeze(

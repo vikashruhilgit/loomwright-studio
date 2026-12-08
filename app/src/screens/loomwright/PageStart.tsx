@@ -11,7 +11,7 @@ import type { LoomwrightActionMode, LoomwrightBacklogPlan, LoomwrightWorkspaceRe
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
-import { readManager, replyProblem, startAction, usePolledRead } from "./cockpit-api";
+import { readManager, readReadyCheck, replyProblem, startAction, usePolledRead } from "./cockpit-api";
 import { effectiveMode } from "./model";
 import { actionLink, workspaceLink } from "./route";
 
@@ -163,11 +163,29 @@ export function StartNote({ ctx }: { readonly ctx: StartContext }) {
   }
   if (ctx.mode === null) return null;
   return (
-    <p className="loomwright-quiet" data-testid="loomwright-start-mode" data-mode={ctx.mode}>
-      {MODE_WORDS[ctx.mode]}{" "}
-      <a className="loomwright-link" href={actionLink(ctx.workspace, PAGE_RUN_ACTION)}>
-        Change it in Actions
-      </a>
+    <>
+      <p className="loomwright-quiet" data-testid="loomwright-start-mode" data-mode={ctx.mode}>
+        {MODE_WORDS[ctx.mode]}{" "}
+        <a className="loomwright-link" href={actionLink(ctx.workspace, PAGE_RUN_ACTION)}>
+          Change it in Actions
+        </a>
+      </p>
+      <ReadyHint api={ctx.api} workspace={ctx.workspace} />
+    </>
+  );
+}
+
+/**
+ * D61: one line beside Start when the Ready check has rows to look at. It never blocks Start (what counts as ready is
+ * the owner's); it points at the panel above the tabs. Nothing when the check reads clean or can't be read.
+ */
+export function ReadyHint({ api, workspace }: { readonly api: StudioBridge; readonly workspace: number }) {
+  const { read } = usePolledRead(`start-ready:${workspace}`, () => readReadyCheck(api, workspace), () => false, 0);
+  const body = read.lastOk;
+  if (body === undefined || body.attention === 0) return null;
+  return (
+    <p className="loomwright-note" data-testid="loomwright-start-ready" data-attention={body.attention}>
+      {`Ready check: ${body.attention} thing${body.attention === 1 ? "" : "s"} to check first, in the panel above the tabs. Start still works.`}
     </p>
   );
 }

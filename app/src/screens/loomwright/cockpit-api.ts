@@ -29,6 +29,7 @@ import type {
   ProjectManagerResponse,
   ProjectQuestionSettingsBody,
   ProjectQuestionSettingsResponse,
+  ReadyCheckResponse,
   RunLimitResponse,
   RunQueueResponse,
   RunQueueWriteResponse,
@@ -118,6 +119,14 @@ export const readLanes = (api: StudioBridge, id: number): Promise<Reply<Workspac
 /** lq8 (D60): the owner answers one lane question with one of its own labels (Loomwright's `lane-answer`). */
 export const answerLane = (api: StudioBridge, id: number, body: LaneAnswerBody): Promise<Reply<LaneAnswerResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer", params: { id }, body });
+
+/** D61: the project's Ready check (read only; GitHub's answer is cached up to five minutes). */
+export const readReadyCheck = (api: StudioBridge, id: number): Promise<Reply<ReadyCheckResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/ready-check", params: { id } });
+
+/** D61: the owner's "Check again": asks GitHub now; writes nothing. */
+export const recheckReady = (api: StudioBridge, id: number): Promise<Reply<ReadyCheckResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/workspaces/:id/ready-check", params: { id } });
 
 /** lq1/lq5: the run queue across every checkout (the page keeps its own checkout's rows). */
 export const readRunQueue = (api: StudioBridge): Promise<Reply<RunQueueResponse>> => send(api, { method: "GET", path: "/automate/run-queue" });

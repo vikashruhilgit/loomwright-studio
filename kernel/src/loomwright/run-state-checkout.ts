@@ -591,6 +591,50 @@ export function committedReads(cwd: GitPlace): CommittedReads {
   };
 }
 
+// ---- D61: the Ready check's reads of the checkout -------------------------------------------------------------------
+//
+// Committed objects and refs only, each `committedGit`'s shape (`safe.bareRepository=explicit`,
+// `--no-replace-objects`), never the working tree, the index or a fetch: `git status` would run `core.fsmonitor` and
+// clean filters, which a run session can set in the checkout's config.
+
+/** The branch the checkout at absolute `cwd` has checked out; `null` when HEAD is detached; `undefined` when git can't say. */
+export function checkoutHeadBranch(cwd: string): string | null | undefined {
+  if (!cwd.startsWith("/")) return undefined;
+  try {
+    const ref = committedGit(cwd, ["symbolic-ref", "--quiet", "HEAD"]).trim();
+    return ref.startsWith("refs/heads/") && !ref.includes("\n") ? ref.slice("refs/heads/".length) : undefined;
+  } catch {
+    // `symbolic-ref --quiet` exits 1 on a detached HEAD; any other failure is "can't say".
+    try {
+      return COMMIT_ID.test(committedGit(cwd, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).trim()) ? null : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+/** Whether the checkout at absolute `cwd` has commit `sha` in its object store. */
+export function checkoutHasCommit(cwd: string, sha: string): boolean {
+  if (!cwd.startsWith("/") || !COMMIT_ID.test(sha)) return false;
+  try {
+    committedGit(cwd, ["cat-file", "-e", "--end-of-options", `${sha}^{commit}`]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** How many commits `to` has that `from` doesn't (`git rev-list --count from..to`); `undefined` when git can't say. */
+export function commitsBetween(cwd: string, from: string, to: string): number | undefined {
+  if (!cwd.startsWith("/") || !COMMIT_ID.test(from) || !COMMIT_ID.test(to)) return undefined;
+  try {
+    const out = committedGit(cwd, ["rev-list", "--count", "--end-of-options", `${from}..${to}`]).trim();
+    return /^\d+$/.test(out) ? Number(out) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // ---- lc-7: a checkout's Loomwright meta branch, read through git ----------------------------------------------------
 //
 // A checkout in Loomwright's branch mode keeps its run history on a metadata branch, named by a marked line in its

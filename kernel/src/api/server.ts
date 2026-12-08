@@ -20,6 +20,7 @@ import type { ContributedBrowserAnswer, KillSwitchView, OwnedRoute, StatusView }
 import { awayState, countsAsOwnerSeen, isAwayWrite, markOwnerSeen, seenClientOf } from "../console/away.js";
 import { isRunQueueWrite } from "../automate/run-queue.js";
 import { isLaneAnswerWrite } from "../loomwright/lane-view.js";
+import { isReadyRecheck } from "../loomwright/ready-check.js";
 import { isManagerSlotWrite } from "../loomwright/project-crew.js";
 import type { AwayState } from "../console/away.js";
 import { isPaused, pauseOrigin, releasePause } from "../console/pause.js";
@@ -782,6 +783,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // lq8 (D60): a lane's question is the owner's to answer from the page; a kernel-started session never answers it here.
       req.resume();
       send(res, 403, { error: "session_refused", message: "a lane's question is the owner's to answer: a session can't answer it through this route" });
+      return;
+    }
+    if (isReadyRecheck(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D61: "Check again" reads GitHub on the owner's click; a kernel-started session reads the cached check (GET) only.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "Check again is the owner's: a session can read the Ready check but not ask GitHub again" });
       return;
     }
     const abandonMatch = ABANDON_PATH.exec(path);

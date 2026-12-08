@@ -25,6 +25,16 @@ export function Chevron() {
   );
 }
 
+/** A checklist row's mark (Setup's readiness checks, D61's Ready check): a tick when `state` is `ok`, else a notice. */
+export function CheckMark({ state }: { readonly state: string }) {
+  const ok = state === "ok";
+  return (
+    <svg className="loomwright-check-mark" data-state={state} viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+      {ok ? <path d="m5 12.5 4.5 4.5L19 7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /> : <path d="M12 8v5M12 16h.01" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />}
+    </svg>
+  );
+}
+
 /** One plain line: why an area has nothing to show, or a state. */
 export function Note({ testId, children }: { readonly testId?: string; readonly children: string }) {
   return (
