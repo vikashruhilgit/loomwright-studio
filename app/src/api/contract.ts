@@ -2384,6 +2384,14 @@ export interface PausedRunView {
    * resuming from one. `[]` when none. Absent from an older kernel.
    */
   readonly lanes?: readonly { readonly lane: string; readonly state: "running" | "awaiting_input" | "resuming" }[];
+  /**
+   * Every lane of a parallel run counted by where it stands: in flight (`running`, resuming included, and `waiting` on
+   * the owner), `done` (closed out), `abandoned`, `stopped` (ended with no question: parked, stalled or died). `null`
+   * for a run with no lane. Absent from an older kernel.
+   */
+  readonly lane_counts?: { readonly total: number; readonly running: number; readonly waiting: number; readonly done: number; readonly abandoned: number; readonly stopped: number } | null;
+  /** The saved Loomwright workspace whose folder is the run's checkout, or `null`. Absent from an older kernel. */
+  readonly workspace_id?: number | null;
   readonly blocked: PausedRunBlock | null;
   /**
    * D46: with `blocked: "lock_settling"`, when Loomwright takes back the stopped holder's run lock (ISO 8601), or

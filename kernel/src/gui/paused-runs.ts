@@ -91,7 +91,7 @@ import { deadLockOf } from "../loomwright/run-lock.js";
 import { pageRunRefusal } from "../loomwright/project-crew.js";
 import { readActiveRunState, recordRunRetired } from "../automate/retired-runs.js";
 import { MAX_RUN_FILE_BYTES, isRunId, pausedRuns, resumeWouldDoubleDrain, runWithLanes } from "../automate/run-state.js";
-import type { LiveLane } from "../loomwright/lanes.js";
+import type { LaneCounts, LiveLane } from "../loomwright/lanes.js";
 import { MAX_BACKLOG_ITEMS, STUDIO_ITEMS_DIR, isItemName } from "../automate/tickets-to-items.js";
 import { RUN_REPLY_MAX, continuePayloadOf, lastSessionMessage, latestRunSessionOf, runLaunchOf, runReplyPrompt } from "../automate/run-sessions.js";
 import type { RunLaunch } from "../automate/run-sessions.js";
@@ -130,6 +130,10 @@ export interface PausedRunView {
   readonly stranded: boolean;
   /** The run's own lanes in flight (`[]` when none): with any, the run is going and reads `blocked: "lanes_running"`. */
   readonly lanes: readonly LiveLane[];
+  /** Every lane of a parallel run counted by where it stands (running, waiting on the owner, done, …), or `null` for a run with no lane. */
+  readonly lane_counts: LaneCounts | null;
+  /** The saved Loomwright workspace whose folder is the checkout (the card links to its lanes there), or `null` when none is saved. */
+  readonly workspace_id: number | null;
   readonly blocked: ResumeBlock;
   /**
    * With `blocked: "lock_settling"` (D46): when Loomwright reclaims the dead holder's run lock (ISO 8601), or
@@ -273,6 +277,13 @@ function workspaces(store: Store): { agent: string; status: string; checkout: st
   return out;
 }
 
+/** The saved workspace whose folder is `checkout` (compared resolved), or `null`. */
+function savedWorkspaceOf(store: Store, checkout: string): number | null {
+  const want = resolve(checkout);
+  const rows = store.prepare<[], { id: number; path: string }>("SELECT id, path FROM saved_workspaces ORDER BY id").all();
+  return rows.find((w) => resolve(w.path) === want)?.id ?? null;
+}
+
 /** The paused runs and the workspaces whose run state could not be read. */
 export function listPausedRuns(store: Store): { runs: PausedRunView[]; unreadable: { agent: string; checkout: string; reason: string }[] } {
   const runs: PausedRunView[] = [];
@@ -302,13 +313,14 @@ export function listPausedRuns(store: Store): { runs: PausedRunView[]; unreadabl
     const settling = dead.kind === "foreign" && (dead.reclaimAt === null || Date.now() / 1000 < dead.reclaimAt);
     // A parallel run's lanes in flight block every run's Resume in the checkout, as the launch refuses it.
     const laned = runWithLanes(read) !== undefined;
+    const workspaceId = listed.length === 0 ? null : savedWorkspaceOf(store, checkout);
     const resumeAt = dead.kind === "foreign" && dead.reclaimAt !== null ? new Date(dead.reclaimAt * 1000).toISOString() : null;
     for (const run of listed) {
       // lq1 (D55): only the run's own live session blocks its Resume (a second Resume of a run already resuming);
       // another run live in the checkout no longer does: the Resume is queued behind it (`automate/run-queue.ts`).
       const live = ownSessionLive(store, checkout, run.run_id);
       const blocked = blockOf(store, agent, status, live, settling, laned, run.run_id, checkout, owner.source);
-      runs.push({ agent, checkout, repo: owner.source?.repo ?? null, ...run, blocked, resume_at: blocked === "lock_settling" ? resumeAt : null, last_session: lastSessionOf(store, checkout, run.run_id) });
+      runs.push({ agent, checkout, repo: owner.source?.repo ?? null, ...run, workspace_id: workspaceId, blocked, resume_at: blocked === "lock_settling" ? resumeAt : null, last_session: lastSessionOf(store, checkout, run.run_id) });
     }
   }
   return { runs, unreadable };

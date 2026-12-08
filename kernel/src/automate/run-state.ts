@@ -29,8 +29,8 @@
 // the Agent SDK, the session manager or `kernel.ts`.
 import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { liveLanesOf, psRead } from "../loomwright/lanes.js";
-import type { LiveLane, PsRead } from "../loomwright/lanes.js";
+import { psRead, readLanesOf } from "../loomwright/lanes.js";
+import type { LaneCounts, LiveLane, PsRead } from "../loomwright/lanes.js";
 import { oneLine } from "./text-rules.js";
 
 /** The title line that makes a file in `.supervisor/automate/` a run file. */
@@ -83,6 +83,8 @@ export interface RunFile {
    * one. Absent or empty when the run has no lane table, none is in flight, or the run is `done`.
    */
   readonly lanes?: readonly LiveLane[];
+  /** Every lane of a parallel run counted by where it stands (`readLanesOf`); absent with no lane row or for a `done` run. */
+  readonly lane_counts?: LaneCounts;
 }
 
 /** The lanes of `run` in flight, `[]` when none (or the field is absent). */
@@ -278,9 +280,9 @@ export function readRunState(checkout: string, opts: { readonly ps?: PsRead; rea
         continue;
       }
       // A lane table this cannot read fails the whole read closed: a run whose lanes may be working is never read idle.
-      const lanes = liveLanesOf(checkout, runId, opts.ps ?? psRead, opts.nowMs ?? Date.now());
+      const lanes = readLanesOf(checkout, runId, opts.ps ?? psRead, opts.nowMs ?? Date.now());
       if (lanes === undefined) return { ok: false, reason: "lane_table_unreadable" };
-      runs.push(lanes.length === 0 ? run : { ...run, lanes });
+      runs.push({ ...run, ...(lanes.live.length === 0 ? {} : { lanes: lanes.live }), ...(lanes.counts === null ? {} : { lane_counts: lanes.counts }) });
     }
     return { ok: true, runs, lock: readLock(checkout) };
   } catch {
@@ -342,6 +344,8 @@ export interface PausedRun {
   readonly stranded: boolean;
   /** The run's lanes in flight; `[]` when none. Non-empty means the run is going, not stranded or paused for good. */
   readonly lanes: readonly LiveLane[];
+  /** Every lane of the run counted by where it stands, or `null` when it has none (a sequential run). */
+  readonly lane_counts: LaneCounts | null;
 }
 
 /**
@@ -364,6 +368,7 @@ export function pausedRuns(read: Extract<RunStateRead, { ok: true }>): PausedRun
       pr: r.current?.pr ?? null,
       stranded: r.status === "running" && lanesInFlight(r).length === 0,
       lanes: lanesInFlight(r),
+      lane_counts: r.lane_counts ?? null,
     }));
 }
 

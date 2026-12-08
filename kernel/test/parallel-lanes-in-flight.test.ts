@@ -18,7 +18,7 @@ import { pausedRuns, readRunState, resumeWouldDoubleDrain, summarizeRuns } from 
 import { discardAttemptRoutes } from "../src/gui/discard-attempt.js";
 import { listPausedRuns, resumeRoutes } from "../src/gui/paused-runs.js";
 import { LANE_QUESTION_NOTIFIED_EVENT, LANE_QUESTION_SOURCE, laneQuestionNotice, notifyLaneQuestions } from "../src/loomwright/lane-view.js";
-import { LANE_RESUME_GRACE_MS, lanesRootOf, liveLanesOf, runScript } from "../src/loomwright/lanes.js";
+import { LANE_RESUME_GRACE_MS, lanesRootOf, liveLanesOf, readLanesOf, runScript } from "../src/loomwright/lanes.js";
 import type { PsRead, ScriptRun } from "../src/loomwright/lanes.js";
 import { updateCheck } from "../src/loomwright/plugin-update.js";
 import { enqueueEvent } from "../src/loop/index.js";
@@ -101,6 +101,21 @@ describe("which lanes are in flight (liveLanesOf)", () => {
     expect(liveLanesOf(env.checkout, RUN, psNone)).toEqual([]);
   });
 
+  it("counts every lane by where it stands: running (resuming included), waiting on the owner, done, abandoned, stopped", () => {
+    table([["L1", "4242", "launched"], ["L2", "56226", "launched"], ["L3", "7", "launched"], ["L4", "8", "launched"], ["L5", "1", "removed"], ["L6", "2", "abandoned"]]);
+    question("L2", Q);
+    question("L3", "q3", 5_000);
+    expect(readLanesOf(env.checkout, RUN, psSeeing(4242, "L1"))).toEqual({
+      live: [
+        { lane: "L1", state: "running" },
+        { lane: "L2", state: "awaiting_input" },
+        { lane: "L3", state: "resuming" },
+      ],
+      counts: { total: 6, running: 2, waiting: 1, done: 1, abandoned: 1, stopped: 1 },
+    });
+    expect(readLanesOf(env.checkout, RUN, psNone)).toMatchObject({ counts: { running: 1, waiting: 1, stopped: 2 } });
+  });
+
   it("is [] with no table and undefined when the table can't be read", () => {
     expect(liveLanesOf(env.checkout, RUN, psNone)).toEqual([]);
     mkdirSync(join(dir(), `${RUN}.lanes`));
@@ -115,7 +130,9 @@ describe("a running run with lanes in flight is not stranded (bug A)", () => {
     const read = readRunState(env.checkout, { ps: psNone });
     if (!read.ok) throw new Error(read.reason);
     expect(read.lock.held).toBe(false);
-    expect(pausedRuns(read)).toEqual([expect.objectContaining({ run_id: RUN, stranded: false, lanes: [{ lane: "L1", state: "awaiting_input" }] })]);
+    expect(pausedRuns(read)).toEqual([
+      expect.objectContaining({ run_id: RUN, stranded: false, lanes: [{ lane: "L1", state: "awaiting_input" }], lane_counts: { total: 1, running: 0, waiting: 1, done: 0, abandoned: 0, stopped: 0 } }),
+    ]);
     expect(summarizeRuns(read)).toMatchObject({ state: "live", run_id: RUN });
     expect(resumeWouldDoubleDrain(read, RUN)).toBe(true);
   });
@@ -125,7 +142,7 @@ describe("a running run with lanes in flight is not stranded (bug A)", () => {
     question("L1", Q, LANE_RESUME_GRACE_MS + 60_000);
     const read = readRunState(env.checkout, { ps: psNone });
     if (!read.ok) throw new Error(read.reason);
-    expect(pausedRuns(read)).toEqual([expect.objectContaining({ run_id: RUN, stranded: true, lanes: [] })]);
+    expect(pausedRuns(read)).toEqual([expect.objectContaining({ run_id: RUN, stranded: true, lanes: [], lane_counts: { total: 1, running: 0, waiting: 0, done: 0, abandoned: 0, stopped: 1 } })]);
     expect(resumeWouldDoubleDrain(read, RUN)).toBe(false);
   });
 
@@ -161,7 +178,10 @@ describe("a running run with lanes in flight is not stranded (bug A)", () => {
       table([["L1", "56226", "launched"]]);
       question("L1", Q);
       // A run Studio never started still reads lanes_running first: the owner sees why, not "Studio didn't start this run".
-      expect(listPausedRuns(env.store).runs).toEqual([expect.objectContaining({ run_id: RUN, stranded: false, blocked: "lanes_running", lanes: [{ lane: "L1", state: "awaiting_input" }] })]);
+      expect(listPausedRuns(env.store).runs).toEqual([expect.objectContaining({ run_id: RUN, stranded: false, blocked: "lanes_running", lanes: [{ lane: "L1", state: "awaiting_input" }], workspace_id: null })]);
+      // The card links to the lanes of the saved workspace whose folder is the checkout.
+      const ws = Number(env.store.prepare("INSERT INTO saved_workspaces (path, added_at, last_used_at) VALUES (?, ?, ?)").run(env.checkout, new Date().toISOString(), new Date().toISOString()).lastInsertRowid);
+      expect(listPausedRuns(env.store).runs[0]?.workspace_id).toBe(ws);
       queueSource();
       expect(listPausedRuns(env.store).runs[0]?.blocked).toBe("lanes_running");
       expect(await post("resume")).toEqual({ status: 409, body: { error: "lanes_running" } });

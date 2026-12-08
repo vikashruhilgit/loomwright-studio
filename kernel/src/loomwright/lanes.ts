@@ -385,34 +385,71 @@ function inboxOf(laneDir: string, nowMs: number): { readonly pending: number; re
 }
 
 /**
- * The lanes of `parentRunId` still in flight, read from its `.lanes` table: a row neither `removed` nor `abandoned`
- * (Loomwright's own "the wave is still going" rule) whose `_lane-run` wrapper passes Loomwright's liveness proof, whose
- * inbox holds a pending question, or that was answered within the resume grace. A lane whose process ended with no
- * question and no fresh answer (it died, stalled or parked) is not in flight: nothing will move it without the
- * coordinator. `[]` with no table. `undefined` when the table or an inbox can't be read, for the caller to fail closed.
- * Reads only: `ps` and the lane's inbox; never a script.
+ * Every lane of a run counted by where it stands: in flight (`running`, which includes `resuming`, and `waiting` on the
+ * owner's answer), `done` (Loomwright removed it: closed out), `abandoned`, and `stopped` (its process ended with no
+ * question and no fresh answer: parked for the coordinator, stalled or died).
  */
-export function liveLanesOf(checkout: string, parentRunId: string, ps: PsRead = psRead, nowMs: number = Date.now()): LiveLane[] | undefined {
+export interface LaneCounts {
+  readonly total: number;
+  readonly running: number;
+  readonly waiting: number;
+  readonly done: number;
+  readonly abandoned: number;
+  readonly stopped: number;
+}
+
+/**
+ * The lanes of `parentRunId`, read from its `.lanes` table: those still in flight and the count of all. A lane is in
+ * flight when its row is neither `removed` nor `abandoned` (Loomwright's own "the wave is still going" rule) and its
+ * `_lane-run` wrapper passes Loomwright's liveness proof, its inbox holds a pending question, or it was answered within
+ * the resume grace. A lane whose process ended with no question and no fresh answer (it died, stalled or parked) is
+ * not in flight: nothing will move it without the coordinator. `{live: [], counts: null}` with no table or no lane
+ * row. `undefined` when the table or an inbox can't be read, for the caller to fail closed. Reads only: `ps` and the
+ * lane's inbox; never a script.
+ */
+export function readLanesOf(
+  checkout: string,
+  parentRunId: string,
+  ps: PsRead = psRead,
+  nowMs: number = Date.now(),
+): { readonly live: LiveLane[]; readonly counts: LaneCounts | null } | undefined {
   const table = readLaneTable(checkout, parentRunId);
   if (table === undefined) return undefined;
   const live: LiveLane[] = [];
+  let done = 0;
+  let abandoned = 0;
+  let stopped = 0;
   try {
     for (const row of table) {
-      if (row.state === "removed" || row.state === "abandoned") continue;
+      if (row.state === "removed") {
+        done += 1;
+        continue;
+      }
+      if (row.state === "abandoned") {
+        abandoned += 1;
+        continue;
+      }
       if (laneProcAlive(row, ps)) {
         live.push({ lane: row.lane, state: "running" });
         continue;
       }
       // A path outside this run's lanes folder is never read.
-      if (!isLaneDirOf(row.path, checkout, parentRunId)) continue;
-      const inbox = inboxOf(row.path, nowMs);
+      const inbox = isLaneDirOf(row.path, checkout, parentRunId) ? inboxOf(row.path, nowMs) : { pending: 0, recentAnswer: false };
       if (inbox.pending > 0) live.push({ lane: row.lane, state: "awaiting_input" });
       else if (inbox.recentAnswer) live.push({ lane: row.lane, state: "resuming" });
+      else stopped += 1;
     }
   } catch {
     return undefined;
   }
-  return live;
+  if (table.length === 0) return { live, counts: null };
+  const waiting = live.filter((l) => l.state === "awaiting_input").length;
+  return { live, counts: { total: table.length, running: live.length - waiting, waiting, done, abandoned, stopped } };
+}
+
+/** The lanes of `parentRunId` still in flight (`readLanesOf`'s `live`); `[]` with no table, `undefined` when unreadable. */
+export function liveLanesOf(checkout: string, parentRunId: string, ps: PsRead = psRead, nowMs: number = Date.now()): LiveLane[] | undefined {
+  return readLanesOf(checkout, parentRunId, ps, nowMs)?.live;
 }
 
 /** What a lane stop did. */

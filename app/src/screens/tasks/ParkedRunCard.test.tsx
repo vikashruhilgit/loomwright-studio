@@ -87,11 +87,38 @@ describe("the card's fields", () => {
   it("badges a run with lanes in flight `lanes running`, names its lanes, and keeps Resume off", () => {
     draw(run({ stranded: false, pause_reason: null, blocked: "lanes_running", lanes: [{ lane: "L1", state: "awaiting_input" }, { lane: "L2", state: "running" }] }));
     const card = screen.getByTestId("parked-run-2026-11-16-tickets");
-    expect(card.textContent).toContain("lanes running");
+    expect(card.textContent).toContain("lanes running (2)");
     expect(card.textContent).not.toContain("stranded");
     expect(screen.getByTestId("parked-run-reason").textContent).toBe("Lanes still working: L1 waiting for your answer on the Loomwright page's Queue tab, L2 running");
     expect(resumeButton().disabled).toBe(true);
     expect(screen.getByTestId("parked-run-blocked").textContent).toBe("Its lanes are still working; wait for them to finish");
+  });
+
+  it("sums up every lane in one line, the waiting count highlighted, linking to the run's lanes", () => {
+    draw(
+      run({
+        stranded: false,
+        blocked: "lanes_running",
+        lanes: [{ lane: "L1", state: "awaiting_input" }, { lane: "L2", state: "running" }, { lane: "L3", state: "resuming" }],
+        lane_counts: { total: 4, running: 2, waiting: 1, done: 0, abandoned: 0, stopped: 1 },
+        workspace_id: 7,
+      }),
+    );
+    const card = screen.getByTestId("parked-run-2026-11-16-tickets");
+    expect(card.textContent).toContain("lanes running (3)");
+    const summary = screen.getByTestId("parked-run-lanes");
+    expect(summary.textContent).toBe("4 lanes: 2 running, 1 waiting on you, 0 done, 1 stopped");
+    expect(summary.getAttribute("href")).toBe("#/loomwright/7/queue");
+    expect(screen.getByTestId("parked-run-lanes-waiting").textContent).toBe("1 waiting on you");
+    expect(resumeButton().disabled).toBe(true);
+  });
+
+  it("does not highlight 0 waiting, and is text when the checkout is no saved workspace", () => {
+    draw(run({ blocked: "lanes_running", lanes: [{ lane: "L1", state: "running" }], lane_counts: { total: 1, running: 1, waiting: 0, done: 0, abandoned: 0, stopped: 0 }, workspace_id: null }));
+    const summary = screen.getByTestId("parked-run-lanes");
+    expect(summary.textContent).toBe("1 lane: 1 running, 0 waiting on you, 0 done");
+    expect(summary.tagName).toBe("SPAN");
+    expect(screen.queryByTestId("parked-run-lanes-waiting")).toBeNull();
   });
 
   it("names the run by its id when its title is empty", () => {
