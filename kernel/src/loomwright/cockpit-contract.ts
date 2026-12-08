@@ -422,8 +422,9 @@ const signal = (id: string, reportName: string, field: string, op: SignalOp, val
  * as it declares the section (Loomwright PR A/B).
  */
 /**
- * 18.3.0's cockpit, read by hand from that install. Line numbers cited below are 18.3.0's. 18.7.1 reuses it unchanged
- * (`PINNED_COCKPIT_CONTRACTS`); the evidence is `docs/evidence/pin-loomwright-18.7.1.md`.
+ * 18.3.0's cockpit, read by hand from that install. Line numbers cited below are 18.3.0's. 18.7.1 and 18.11.0 reuse it
+ * unchanged (`PINNED_COCKPIT_CONTRACTS`); the evidence is `docs/evidence/pin-loomwright-18.7.1.md` and
+ * `docs/evidence/pin-loomwright-18.11.0.md`.
  */
 const COCKPIT_18_3_0 = Object.freeze<PinnedCockpitContract>({
   commands: Object.freeze<PinnedCockpitContract["commands"]>({
@@ -512,6 +513,15 @@ export const PINNED_COCKPIT_CONTRACTS: Readonly<Record<string, PinnedCockpitCont
   // real workspace with `git status --porcelain --ignored` unchanged; the signals' fields present; every command
   // names the same scripts (`test/fixtures/loomwright/command-scripts-18.7.1.json`).
   "18.7.1": COCKPIT_18_3_0,
+  // 18.11.0 (2026-12-08) declares no cockpit either. Checked against 18.7.1: the same 22 commands; `automate` rewords
+  // a resume line, `launch-pad` and `review-pr` gain a usage-budget start check (`automate-budget.sh check`, local
+  // only), so no effect or run lock changes. Of the pinned scripts, `automate-helpers.sh` (backlog, and through it the
+  // janitor) only gains a `run-archive` dispatch to `automate-trail.sh`, which neither report nor `act` calls;
+  // `setup-routing.sh` adds a repo check on `apply` only (`status` unchanged); `setup-memory.sh`'s change is in
+  // `run-root.sh` and `send-telemetry.sh`, which `check` does not reach. Each report and setup check, run under both
+  // versions on the real workspace, gave the same JSON shape and left `git status --porcelain --ignored` unchanged
+  // (`docs/evidence/pin-loomwright-18.11.0.md`; command scripts: `test/fixtures/loomwright/command-scripts-18.11.0.json`).
+  "18.11.0": COCKPIT_18_3_0,
 });
 
 // ---- Resolution ---------------------------------------------------------------------------------------------------

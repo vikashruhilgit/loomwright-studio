@@ -306,7 +306,7 @@ function cockpitOf(engine: Engine, ws: SavedWorkspace): ResolvedWorkspaceCockpit
   }
 }
 
-/** Setup modules the owner's catch-up adopted, as the 18.7.1 pin defines them (judges included). */
+/** Setup modules the owner's catch-up adopted, as the catch-up source pin (`PIN_CATCH_UP_FROM`) defines them (judges included). */
 function adoptedSetupOf(dataDir: string, version: string, installPath: string) {
   const names = new Set(adoptedSetupModuleNames(dataDir, version, installPath));
   if (names.size === 0) return undefined;

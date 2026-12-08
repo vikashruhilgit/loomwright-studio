@@ -7,11 +7,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS, COCKPIT_COMMAND_SCRIPT_NEEDS, cockpitCommandPolicy } from "../src/loomwright/action-policy.js";
+import { RUN_EXCLUSIONS } from "../src/automate/run-exclusions.js";
 import { PINNED_COCKPIT_CONTRACTS } from "../src/loomwright/cockpit-contract.js";
 import type { CockpitEffect } from "../src/loomwright/cockpit-contract.js";
 
 type CommandScripts = { plugin_version: string; commands: Record<string, string[]> };
-/** Every pinned version's fixture (`commands/<name>.md`, every `<name>.sh` it names); 18.7.1's lists equal 18.3.0's. */
+/**
+ * Every pinned version's fixture (`commands/<name>.md`, every `<name>.sh` it names); 18.7.1's lists equal 18.3.0's, and
+ * 18.11.0 adds `launch-pad`'s and `review-pr`'s usage-budget scripts.
+ */
 const FIXTURES: Readonly<Record<string, CommandScripts>> = Object.fromEntries(
   Object.keys(PINNED_COCKPIT_CONTRACTS).map((v) => [v, JSON.parse(readFileSync(join(__dirname, "fixtures", "loomwright", `command-scripts-${v}.json`), "utf8")) as CommandScripts]),
 );
@@ -43,10 +47,36 @@ const NEEDS_A_RULING: Readonly<Record<string, readonly string[]>> = {
   "telemetry": ["send-telemetry-core.sh", "send-telemetry.sh", "setup-memory.sh"],
 };
 
+/**
+ * Scripts a command file names but never tells the session to run, ruled so by reading the line: a pointer to where
+ * something is documented. A script here is not admitted; a session that ran it would still be denied.
+ */
+const MENTIONED_ONLY: Readonly<Record<string, readonly string[]>> = {
+  // 18.11.0 commands/launch-pad.md:62 "The settings (kill switch, budget source, watchdog) are listed in
+  // `scripts/adapters/usage-budget.sh`'s header"; launch-pad runs it only inside `automate-budget.sh`.
+  "launch-pad": ["usage-budget.sh"],
+  // 18.11.0 commands/review-pr.md:40 "A detached drain (`review-pr-runner` launched by `scripts/dispatch-pr-review.sh`)
+  // never runs this check" and the same pointer to `usage-budget.sh`'s header. Neither is a step of the command;
+  // `dispatch-pr-review.sh` starts a headless `claude` the kernel does not own, so it stays out of every policy.
+  "review-pr": ["dispatch-pr-review.sh", "usage-budget.sh"],
+};
+
+/**
+ * Scripts the owner has ruled no session may call directly, by the run-exclusion row that records the ruling. The
+ * row must exist and name the script, so the ruling has one home. 28q (2026-12-06): `automate-budget.sh` reaches an
+ * external budget CLI and history store past the kernel; denied, Loomwright reads the check as unknown and fails open.
+ * 18.11.0's `launch-pad` and `review-pr` name it for their one start check.
+ */
+const RULED_OUT: Readonly<Record<string, { readonly row: string; readonly scripts: readonly string[] }>> = {
+  "launch-pad": { row: "automate-budget", scripts: ["automate-budget.sh"] },
+  "review-pr": { row: "automate-budget", scripts: ["automate-budget.sh"] },
+};
+
 function gapsOfIn(name: string, effect: CockpitEffect | null, fixture: CommandScripts): string[] {
   const admitted = new Set(cockpitCommandPolicy(effect, name).loomwrightScripts ?? []);
   const listed = new Set([...(COCKPIT_COMMAND_SCRIPT_NEEDS[name] ?? []), ...Object.values(COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS[name] ?? {}).flat()]);
-  return (fixture.commands[name] ?? []).filter((s) => !s.startsWith("test-") && !admitted.has(s) && !listed.has(s));
+  const mentioned = new Set([...(MENTIONED_ONLY[name] ?? []), ...(RULED_OUT[name]?.scripts ?? [])]);
+  return (fixture.commands[name] ?? []).filter((s) => !s.startsWith("test-") && !admitted.has(s) && !listed.has(s) && !mentioned.has(s));
 }
 
 describe.each(Object.keys(PINNED_COCKPIT_CONTRACTS))("lc-5 (%s): every script a pinned command names is admitted, left out on purpose, or awaiting a ruling", (version) => {
@@ -66,6 +96,16 @@ describe.each(Object.keys(PINNED_COCKPIT_CONTRACTS))("lc-5 (%s): every script a 
     for (const [name, c] of Object.entries(pinned)) {
       const unexplained = gapsOf(name, c.effect).filter((s) => !(NEEDS_A_RULING[name] ?? []).includes(s));
       expect(unexplained, `${name} names scripts its cockpit session would be denied`).toEqual([]);
+    }
+  });
+
+  it("each ruled-out script has its run-exclusion row", () => {
+    for (const [name, ruling] of Object.entries(RULED_OUT)) {
+      const row = RUN_EXCLUSIONS.find((r) => r.id === ruling.row);
+      expect(row, `${name}: no run-exclusion row ${ruling.row}`).toBeDefined();
+      const match = row?.match as { type: string; scripts?: readonly string[] } | undefined;
+      expect(match?.type, ruling.row).toBe("script");
+      for (const s of ruling.scripts) expect(match?.scripts ?? [], `${ruling.row} does not name ${s}`).toContain(s);
     }
   });
 

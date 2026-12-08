@@ -1,11 +1,11 @@
 // Catch-up for a Loomwright version Studio has no cockpit pin for (the owner presses Catch up on the Loomwright
 // page). Studio reads a cockpit from the contract, else from `PINNED_COCKPIT_CONTRACTS` for that exact version, else
-// it has none (`resolveCockpitContract`). 18.11.0 still publishes no cockpit section, and the pin stops at 18.7.1,
-// so Cleanup, Insights and Setup go empty even though the scripts are still in the install.
+// it has none (`resolveCockpitContract`). Loomwright still publishes no cockpit section (18.11.0), so a version newer
+// than the last pin gets empty Cleanup, Insights and Setup even though the scripts are still in the install.
 //
 // Catch-up does not invent a pin. It adopts an entry from the newest pinned version only when that entry's script,
 // and every script and module folder it runs (`PIN_SCRIPT_CLOSURE`), are the bytes the pin was read from
-// (`PIN_SCRIPT_SHA256`, 18.7.1). A script that differs, or runs something that differs or is missing, is withheld
+// (`PIN_SCRIPT_SHA256`, 18.11.0). A script that differs, or runs something that differs or is missing, is withheld
 // and named. Command effects are never adopted: an unread effect stays the strongest
 // (`outward`). A setup module the pin never runs (`script: null`, providers) is adopted with the pin, because
 // catch-up still does not run it.
@@ -21,7 +21,7 @@ import { PINNED_COCKPIT_CONTRACTS, resolveCockpitContract } from "./cockpit-cont
 import type { CockpitContractInput, ResolvedCockpitContract } from "./cockpit-contract.js";
 
 /** The pinned version catch-up copies from. The newest key of `PINNED_COCKPIT_CONTRACTS`. */
-export const PIN_CATCH_UP_FROM = "18.7.1";
+export const PIN_CATCH_UP_FROM = "18.11.0";
 
 /** One cockpit entry catch-up can adopt or withhold. `script` null: the pin never runs it. */
 export interface CatchUpEntry {
@@ -34,7 +34,7 @@ export interface CatchUpEntry {
 }
 
 /**
- * The 18.7.1 pin's entries, in pin order. A test checks these names and scripts against `PINNED_COCKPIT_CONTRACTS`
+ * The catch-up source pin's entries (`PIN_CATCH_UP_FROM`), in pin order. A test checks these names and scripts against `PINNED_COCKPIT_CONTRACTS`
  * and `PINNED_SETUP_STATUS`, so a pin edit that is not reflected here fails.
  */
 export const CATCH_UP_SOURCE: readonly CatchUpEntry[] = Object.freeze([
@@ -57,13 +57,14 @@ export const CATCH_UP_SOURCE: readonly CatchUpEntry[] = Object.freeze([
 ]);
 
 /**
- * What each pinned script runs at 18.7.1, besides itself: every script it names by path (`$HERE/x.sh`,
- * `$script_dir/x.sh`, `. "$dir/x.sh"`), followed transitively, comments dropped. A path ending in `/` is a module
+ * What each pinned script runs at `PIN_CATCH_UP_FROM` (the same at 18.7.1 and 18.11.0), besides itself: every
+ * script it names by path (`$HERE/x.sh`, `$script_dir/x.sh`, `. "$dir/x.sh"`), followed transitively, comments
+ * dropped. A path ending in `/` is a module
  * folder (`automate-helpers.d/`) the script loads by name at run time, so every file in it counts, and a module added
  * or removed changes the digest. Found in review of #383: on 18.11.0 `janitor-report.sh` was byte-identical to
  * 18.7.1 while the `automate-helpers.sh` and `run-lock.sh` it runs had changed, and checking the entry script alone
- * adopted `janitor-act`. `kernel/test/pin-adoption.test.ts` re-derives this table and the digests below from an
- * 18.7.1 install when one is on the machine.
+ * adopted `janitor-act`. `kernel/test/pin-adoption.test.ts` re-derives this table and the digests below from the
+ * `PIN_CATCH_UP_FROM` install when one is on the machine.
  */
 export const PIN_SCRIPT_CLOSURE: Readonly<Record<string, readonly string[]>> = Object.freeze({
   "scripts/automate-helpers.sh": Object.freeze(["scripts/automate-dismissed.sh", "scripts/automate-helpers.d/", "scripts/automate-lanes.d/", "scripts/automate-lanes.sh", "scripts/automate-merge-watch.sh", "scripts/automate-trail.d/", "scripts/automate-trail.sh", "scripts/automate-wave.sh", "scripts/brief-pointer.sh", "scripts/build-capabilities.sh", "scripts/ci-slot.sh", "scripts/classify-risk.sh", "scripts/contained-path-lib.sh", "scripts/emit-script-event.sh", "scripts/host-mode.sh", "scripts/lane-policy.sh", "scripts/machine-load.sh", "scripts/meta-sync.d/", "scripts/meta-sync.sh", "scripts/notify-click-target.sh", "scripts/notify-desktop.sh", "scripts/phase-timing.sh", "scripts/proc-registry.sh", "scripts/progress-line-match.sh", "scripts/propose-common.sh", "scripts/protection-paid-plan.sh", "scripts/read-token-ledger.sh", "scripts/reconcile-jobs.sh", "scripts/required-checks-named.sh", "scripts/required-checks-rulesets.sh", "scripts/requirement-heading.sh", "scripts/resolve-base-branch.sh", "scripts/resolve-egress-config.sh", "scripts/resolve-loomwright-root.sh", "scripts/rules-check.sh", "scripts/rules-gate-verdict.sh", "scripts/rules-replay-lib.sh", "scripts/run-lock.sh", "scripts/run-root.sh", "scripts/send-telemetry-core.sh", "scripts/send-telemetry.sh", "scripts/send-webhook.sh", "scripts/setup-memory.d/", "scripts/setup-memory.sh", "scripts/token-ledger-call-kinds.sh", "scripts/wait-for-checks-line.sh", "scripts/wait-for-checks.sh", "scripts/worktree-salvage.sh"]),
@@ -79,20 +80,21 @@ export const PIN_SCRIPT_CLOSURE: Readonly<Record<string, readonly string[]>> = O
 });
 
 /**
- * The 18.7.1 digest of each pinned script together with everything it runs (`PIN_SCRIPT_CLOSURE`), computed
- * 2026-12-08 from `~/.claude/plugins/cache/atelier/loomwright/18.7.1/` by `closureSha256`. Keyed by the
- * install-relative entry script.
+ * The 18.11.0 digest of each pinned script together with everything it runs (`PIN_SCRIPT_CLOSURE`), computed
+ * 2026-12-08 from `~/.claude/plugins/cache/atelier/loomwright/18.11.0/` by `closureSha256`. Keyed by the
+ * install-relative entry script. Moved from 18.7.1 when 18.11.0 was pinned: four differ (automate-helpers,
+ * janitor-report, setup-memory, setup-routing; `docs/evidence/pin-loomwright-18.11.0.md`), the rest are unchanged.
  */
 export const PIN_SCRIPT_SHA256: Readonly<Record<string, string>> = Object.freeze({
-  "scripts/automate-helpers.sh": "5d4cb6d968658e5a1950e6ecb444bab657cb60b29888f0c1f330c516247802e2",
-  "scripts/janitor-report.sh": "188a360171d4cb3e6de6f6f1d8caf55cc4988204ce28926486422e78c85be870",
+  "scripts/automate-helpers.sh": "66269c93762d97280b4d39a9f0159441d0d9b587b20a87973604f59d5045c78d",
+  "scripts/janitor-report.sh": "6db5224a7aec587e0a603e4f1ab830b6b4423e5dfa445f670eb53548f386652d",
   "scripts/build-feature-scorecard.sh": "91bd7dec760971c1f60f3026675b123043a0b36d250438c6be381591257401a9",
   "scripts/curation-status.sh": "cbe8e06e69cba7db5ae421f808b4bc471e14fa17a6389d6063b14dde6aff6ce4",
   "scripts/machine-load.sh": "5b07c1bd8d4fb072731bb89340a7bba44830e8d97f1328417e07858de5cf3333",
   "scripts/build-loop-evidence.sh": "dd7c94de0e25093be8d1a4006d51def81ef238f3c616e8b4e63aa39cc374b1bb",
   "scripts/setup-base-branch.sh": "040abacf2d9cbb2c32f72bd0c6f6b277dbb0b577a1d8cd86cd57dfae3937a207",
-  "scripts/setup-memory.sh": "bf9f5dd4ca88e58a5ea86c7d4f87368bd2eb86d9b48e1a95bd12b78be087c7d0",
-  "scripts/setup-routing.sh": "cabd4b0940186a993ec4e00477726c988b4ea88ca33b1cc13143aff00bddfafb",
+  "scripts/setup-memory.sh": "8cd09a807977191636f95b392b0f3020d39e0cde3471f16bed8f5b615a8f4e3c",
+  "scripts/setup-routing.sh": "3bc781b653581c4b3b0cae9d2da957ad92d44eec9e099133153047ceb9cfe261",
   "scripts/setup-statusline.sh": "43f143f5b016461e2a723e63c9c47f1c13c9355edcb47a3d0e5f8e15f5c0f858",
 });
 
