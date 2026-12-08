@@ -1016,3 +1016,28 @@ button.loomwright-link:focus-visible {
 .loomwright-lane-run + .loomwright-lane-run {
   margin-top: var(--space-3);
 }
+
+/* D61: the project's Ready check, above the tabs: a closed line when every row is ok, open on a row to check. Its rows
+   are Setup's checklist (`.loomwright-checks`). */
+.loomwright-ready {
+  margin: 0 0 var(--space-2);
+}
+.loomwright-ready > summary {
+  cursor: pointer;
+  padding: var(--space-1) 0;
+}
+.loomwright-ready-title {
+  font-weight: var(--type-body-strong-weight);
+}
+.loomwright-ready-rows {
+  margin: var(--space-2) 0;
+}
+.loomwright-check-mark[data-state="warn"] {
+  color: var(--attention);
+}
+.loomwright-ready-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}

@@ -7,21 +7,12 @@ import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
 import { checkReadiness, replyProblem } from "./cockpit-api";
-import { NoMatch, Note } from "./parts";
+import { CheckMark, NoMatch, Note } from "./parts";
 import { checkStateWords, linkArgs, matchesSearch, readinessChecks, readinessCount, readinessText, searchTerms } from "./model";
 import type { TabProps } from "./ProjectTabs";
 import { actionLink } from "./route";
 
 const TONE: Readonly<Record<string, BadgeTone>> = { ok: "ok", missing: "attention", partial: "attention", unknown: "neutral" };
-
-function CheckMark({ state }: { readonly state: string }) {
-  const ok = state === "ok";
-  return (
-    <svg className="loomwright-check-mark" data-state={state} viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-      {ok ? <path d="m5 12.5 4.5 4.5L19 7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /> : <path d="M12 8v5M12 16h.01" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />}
-    </svg>
-  );
-}
 
 function CheckSetup({ api, workspace, running, again, reload }: Pick<TabProps, "api" | "workspace" | "reload"> & { readonly running: boolean; readonly again: boolean }) {
   const [busy, setBusy] = useState(false);

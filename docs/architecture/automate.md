@@ -383,6 +383,18 @@ A page start may pass Loomwright's own `--limit N`, `--parallel N` (1 to 10) and
   - The CLI login is the Mac's own CLI login, the owner's work org's Max login: a deliberate exception to CLAUDE.md's "personal accounts" convention, chosen with that conflict named (owner, 2026-12-07; recorded in D60). Its cap is tracked per provider, so a capped run waits for its reset and never moves to Studio's key. `claude auth status` must be on the kernel's PATH for its health, else it reads `login_status_unreadable`.
   - Whether an isolated session can refresh an expired stored token is NEEDS VERIFICATION (p18 ran on a valid token; `docs/OPEN_QUESTIONS.md`). Until then a run may end `failed:auth` after the token expires while the provider's health still reads `ok`.
 
+## The Ready check (D61)
+
+A project page shows one panel above its tabs: what to look at before starting `/automate` in that checkout. It reports and links; it never fixes, and it never blocks Start. `GET /loomwright/workspaces/:id/ready-check` (`kernel/src/loomwright/ready-check.ts`) answers five rows, each `ok`, `warn` or `unknown`:
+
+- **Base branch:** `.supervisor/config.json`'s `base_branch`, else `main`. A config that is not JSON or names something that is not a plain branch name falls back to `main` and reads `warn`, linking Setup.
+- **Checkout branch:** the branch HEAD names (`symbolic-ref`), or detached.
+- **GitHub:** local `refs/heads/<base>` against GitHub's, as `git ls-remote https://github.com/<saved repo>.git refs/heads/<base>` answers. It's a match, N behind or ahead, split, or "GitHub has commits this checkout hasn't fetched" when GitHub's commit isn't in the checkout's object store (no count then). Loomwright pulls the base itself (`git pull --ff-only`) when a run picks an item, so the row says so rather than offering a pull.
+- **Runs:** the run files in `.supervisor/automate/` not marked done, and the run lock if held. Links to Queue, where Retire and Resume are.
+- **Lanes:** `lane_runs` rows not yet settled. Links to Queue.
+
+The GitHub read is never a fetch in the checkout. A run session can write the checkout's `.git/config`, and a fetch there runs what it says (`meta-mirror.ts`). `ls-remote` runs outside any repository (cwd `<data dir>/loomwright-meta`, `GIT_CEILING_DIRECTORIES` above it, `safe.bareRepository=explicit`), https only, with every inherited `GIT_*` dropped, no prompt and a 30 s timeout. Each workspace's answer is cached in memory: a `GET` reuses one younger than five minutes and otherwise starts a fresh read in the background (`remote_running`; the page reads again until it lands). `POST …/ready-check` is the owner's **Check again**, which reads GitHub now. The API server refuses it to a kernel-started session (`403 session_refused`). The checkout is read through committed objects only (refs, `cat-file -e`, `rev-list --count`), never its working tree, so the check can't report uncommitted changes: `git status` would run `core.fsmonitor` and clean filters from session-writable config.
+
 ## Known limits
 
 - **The kernel builds every Loomwright prompt it starts.** The ticket run (`--inline-phases`, no `--auto-merge`, no `--parallel`; a page run may pass `--limit`, `--parallel` and `--max-tokens`, [lq8](#parallel-page-runs-lq8-d60)), the fix (`/loomwright:review-pr <pr url>`, no flag, followed only for the owner's own triaged comment by the kernel's instruction line and that comment as wrapped data, D49) and the merge (`--merge-parked <run_id>`, plus only the owner's recorded trust flag) are built from checked fields, so a crew session cannot change them (see [the kernel-launched run](#the-kernel-launched-run-d44)); `merge_check` and Loomwright's own gate are the guard for the merge.

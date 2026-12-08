@@ -69,7 +69,8 @@ export type RouteOrigin =
   | "lq1"
   | "lq2"
   | "lq3"
-  | "lq8";
+  | "lq8"
+  | "d61";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -248,6 +249,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/workspaces/:id/manager/answers", origin: "lq3" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes", origin: "lq8" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer", origin: "lq8" },
+  { method: "GET", path: "/loomwright/workspaces/:id/ready-check", origin: "d61" },
+  { method: "POST", path: "/loomwright/workspaces/:id/ready-check", origin: "d61" },
 ]);
 
 // ---- Shared shapes -------------------------------------------------------------
@@ -2104,6 +2107,8 @@ export interface ContractRouteMap {
   "GET /loomwright/workspaces/:id/manager/answers": Route<NoQuery, undefined, ManagerAnswersResponse>;
   "GET /loomwright/workspaces/:id/lanes": Route<NoQuery, undefined, WorkspaceLanesResponse>;
   "POST /loomwright/workspaces/:id/lanes/answer": Route<NoQuery, LaneAnswerBody, LaneAnswerResponse>;
+  "GET /loomwright/workspaces/:id/ready-check": Route<NoQuery, undefined, ReadyCheckResponse>;
+  "POST /loomwright/workspaces/:id/ready-check": Route<NoQuery, undefined, ReadyCheckResponse>;
 }
 
 /** lq8 (D60): one lane of a kernel-started parallel run, as Loomwright's `lane-status` and the kernel's usage count report it. */
@@ -3287,4 +3292,23 @@ export interface RunsProviderChoiceResponse {
   readonly in_use: string | null;
   readonly chosen: string | null;
   readonly restarting: boolean;
+}
+
+/** D61: one Ready check row; `fix_tab` names the project tab that has its fix (null: none to link). */
+export interface ReadyCheckRow {
+  readonly id: "base_branch" | "checkout_branch" | "github" | "runs" | "lanes";
+  readonly state: "ok" | "warn" | "unknown";
+  readonly text: string;
+  readonly fix_tab: "queue" | "setup" | null;
+}
+
+/** D61: `GET`/`POST /loomwright/workspaces/:id/ready-check`: the checkout's Ready check (`POST` reads GitHub again now). */
+export interface ReadyCheckResponse {
+  readonly workspace_id: number;
+  readonly base_branch: string;
+  readonly base_source: "config" | "default";
+  readonly rows: readonly ReadyCheckRow[];
+  readonly remote: { readonly checked_at: IsoTime; readonly commit: string | null; readonly reason: string | null } | null;
+  readonly remote_running: boolean;
+  readonly attention: number;
 }

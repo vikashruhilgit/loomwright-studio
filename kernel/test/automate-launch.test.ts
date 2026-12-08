@@ -1645,8 +1645,9 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     const files = readdirSync(dir).filter((f) => f.endsWith(".ts"));
     const importers = files.filter((f) => /from\s+["']node:child_process["']/.test(readFileSync(new URL(f, dir), "utf8")));
     // 23s added the Discard's git and janitor modules, 28c the Retire's close of a run for Loomwright, and lc-2 the
-    // cockpit's read-only report runner and its readiness check's `gh` read, 28r the meta mirror's fetch, lq8 the lane commands, each pinned below.
-    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "gate-catalog.ts", "lanes.ts", "meta-mirror.ts", "readiness.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts"]);
+    // cockpit's read-only report runner and its readiness check's `gh` read, 28r the meta mirror's fetch, lq8 the lane commands,
+    // D61 the Ready check's `git ls-remote`, each pinned below.
+    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "gate-catalog.ts", "lanes.ts", "meta-mirror.ts", "readiness.ts", "ready-check.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts"]);
     // lq8 (D60): lanes.ts runs Loomwright's lane script by exact install path (`/bin/bash <install>/scripts/automate-lanes.sh
     // <subcommand> …`), reads `ps`, and signals only the verified `_lane-run` wrapper with SIGTERM; nothing else.
     const lanes = readFileSync(new URL("lanes.ts", dir), "utf8");
@@ -1686,6 +1687,18 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     for (const c of ["protocol.allow=never", "protocol.https.allow=always", "core.hooksPath=/dev/null", "safe.bareRepository=explicit"]) expect(text).toContain(`"${c}"`);
     expect(text).not.toMatch(/"-C"/);
     expect(text).toContain('if (!k.startsWith("GIT_") && v !== undefined) env[k] = v;');
+  });
+
+  it("ready-check.ts (D61) runs only a hardened `git ls-remote`, outside any repository: never in the checkout, never a fetch", () => {
+    const text = readFileSync(new URL("../src/loomwright/ready-check.ts", import.meta.url), "utf8");
+    expect(text.match(/\bexecFile\(/g)).toHaveLength(1);
+    expect(text).toContain('execFile("git", args, { cwd, env: gitEnv(dirname(cwd)), timeout: LS_REMOTE_TIMEOUT_MS');
+    expect(text).toContain("const cwd = metaMirrorRoot(dataDir);");
+    for (const c of ["safe.bareRepository=explicit", "protocol.allow=never", "protocol.https.allow=always", "core.hooksPath=/dev/null"]) expect(text).toContain(`"${c}"`);
+    expect(text).toContain('"ls-remote",\n    "--heads",\n    "--",\n    url,');
+    expect(text).toContain('if (!k.startsWith("GIT_") && v !== undefined) env[k] = v;');
+    expect(text).toContain("env.GIT_CEILING_DIRECTORIES = ceiling;");
+    expect(text).not.toMatch(/"-C"|"fetch"|"pull"|"--git-dir"|execFileSync|\bspawn(Sync)?\(|\bexecSync\(/);
   });
 
   it("readiness.ts (lc-2) runs only `gh repo view <repo> --json name` (its setup status scripts go through reports.ts's runner)", () => {

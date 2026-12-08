@@ -14,6 +14,7 @@ import { CleanupTab } from "./CleanupTab";
 import { InsightsTab } from "./InsightsTab";
 import { ManagerStatus } from "./ManagerStatus";
 import { ProjectSettingsTab } from "./ProjectSettings";
+import { ReadyCheck } from "./ReadyCheck";
 import { RunQueueTab } from "./RunQueue";
 import { readinessCount, runningView } from "./model";
 import { Note } from "./parts";
@@ -104,6 +105,7 @@ export function ProjectTabs({ tab, data, state, ...props }: ProjectTabsProps) {
   return (
     <div className="loomwright-project" data-testid="loomwright-project">
       <ManagerStatus api={props.api} workspace={props.workspace} pollMs={props.pollMs} />
+      <ReadyCheck api={props.api} workspace={props.workspace} pollMs={props.pollMs} />
       <nav className="loomwright-tabs" aria-label="Project">
         {PROJECT_TABS.map((t) => {
           const mark = tabMark(t.id, data);
