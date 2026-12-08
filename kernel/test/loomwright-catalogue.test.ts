@@ -147,13 +147,14 @@ describe("cockpitCatalogueOf", () => {
       source: "pinned",
       mode: "manual",
       forced_manual: null,
+      handled_by: null,
       changes: "It may push branches and open or update pull requests for my-project on GitHub; it never merges.",
       last_run: null,
       unavailable: null,
     });
     expect(entry(list, "automate")).toMatchObject({ kind: "command", effect: "outward", exclusive: true, unavailable: null });
     expect(entry(list, "agent-help").changes).toBe("It only reads my-project; it changes nothing.");
-    expect(entry(list, "janitor")).toMatchObject({ effect: "local-write", forced_manual: "policy_blocked" });
+    expect(entry(list, "janitor")).toMatchObject({ effect: "local-write", forced_manual: "policy_blocked", handled_by: "janitor-act" });
   });
 
   it("the 18.3.0 janitor-act entry reads forced_manual manual_only, a guarded action with no description and its refuses line", () => {
@@ -172,6 +173,7 @@ describe("cockpitCatalogueOf", () => {
       source: "pinned",
       mode: "manual",
       forced_manual: "manual_only",
+      handled_by: null,
       changes: "It may change files in my-project on this Mac; it pushes nothing. Loomwright says it acts only on the picked row ids; never merges or pushes.",
       last_run: null,
       unavailable: null,

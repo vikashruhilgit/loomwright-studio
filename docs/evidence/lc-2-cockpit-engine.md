@@ -145,6 +145,8 @@ What unblocks it, each a Loomwright change outside this PR:
 
 Until one of them ships in a pinned or contract-declared version, this AC14 step stays unreachable and is not owner-pending.
 
+**Superseded 2026-12-08 (owner decision, PR #392).** The kernel had read `manual_only` as "never runs from Studio", but contract v2 defines it as "Only the owner may start it". The owner chose the contract's meaning. An owner's own start of a `manual_only` action, such as the Cleanup tab's Run on a janitor row, now runs at once through `actJanitor`: the press is the consent, a fresh read comes first, and a `force-unlock` row is still refused. Wright's start answers the Manual step, a signal start runs nothing, the mode stays locked, and it never runs from a card or in Auto. The `janitor` command card points to the Cleanup tab (`handled_by`).
+
 ### `/loomwright:backlog` in Auto (observed 2026-12-04)
 
 This spends tokens.

@@ -53,6 +53,7 @@ const automateEntry: LoomwrightCatalogueEntry = {
   source: "pinned",
   mode: "auto",
   forced_manual: null,
+  handled_by: null,
   changes: "It may push branches and open or update pull requests.",
   last_run: null,
   unavailable: null,

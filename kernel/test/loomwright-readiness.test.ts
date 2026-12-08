@@ -18,6 +18,7 @@ import type { LoomwrightCockpitDeps } from "../src/console/loomwright.js";
 import { workspacesPartWith } from "../src/console/workspaces.js";
 import type { ContributedRouteRequest, ContributedRouteResponse } from "../src/features/contribution.js";
 import { getCockpitRun } from "../src/loomwright/actions.js";
+import type { JanitorRunner } from "../src/loomwright/attempt-leftovers.js";
 import type { LoomwrightContract } from "../src/loomwright/contract.js";
 import { PINNED_SETUP_STATUS, READINESS_CHECKS, READINESS_STATES, readinessOf, runReadiness, startReadiness } from "../src/loomwright/readiness.js";
 import type { GhRunner, ReadinessCheck, ReadinessDeps, ReadinessResult } from "../src/loomwright/readiness.js";
@@ -499,6 +500,43 @@ describe("readiness re-runs (AC12)", () => {
     fake.end(500, "completed");
     await vi.waitFor(() => expect(getCockpitRun(store, runId)?.status).toBe("done"));
     await vi.waitFor(() => expect(readinessOf(store, ws).result?.checks.find((c) => c.id === "base_branch")?.state).toBe("ok"));
+  });
+});
+
+describe("a guarded action's run re-reads its report when it ends", () => {
+  /** janitor's --json lists `listed`; act drops the ids it is given. */
+  function janitor(ids: string[]): JanitorRunner {
+    let listed = [...ids];
+    return async (_script, args) => {
+      if (args[0] === "--json") return JSON.stringify({ groups: [{ rows: listed.map((id) => ({ id, action: "prune", what: id, evidence: "", reason: "" })) }] });
+      const acted = args.slice(4);
+      listed = listed.filter((id) => !acted.includes(id));
+      return acted.map((id) => `janitor: act ${id} — prune: ok`).join("\n");
+    };
+  }
+
+  it("the owner's janitor-act run ends → the janitor report runs again, so the page drops the rows it cleared", async () => {
+    const reports = reportRunner();
+    register({ reportRunner: reports.run, janitorRunner: janitor(["r1", "r2"]) });
+    const ws = saveRow();
+    const started = await route("POST", "/loomwright/workspaces/:id/actions/:action/start")(req({ id: String(ws.id), action: "janitor-act" }, { input: { ids: "r1" } }));
+    expect(started.body).toMatchObject({ mode: "auto", run: { action: "janitor-act" } });
+    const runId = (started.body as { run: { id: number } }).run.id;
+    await vi.waitFor(() => expect(getCockpitRun(store, runId)?.status).toBe("done"));
+    await vi.waitFor(() => expect(reports.calls).toEqual(["janitor-report.sh"]));
+  });
+
+  it("with the kill switch engaged no report starts after the run", async () => {
+    const reports = reportRunner();
+    let engaged = false;
+    register({ reportRunner: reports.run, janitorRunner: janitor(["r1"]), killSwitchEngaged: () => engaged });
+    const ws = saveRow();
+    const started = await route("POST", "/loomwright/workspaces/:id/actions/:action/start")(req({ id: String(ws.id), action: "janitor-act" }, { input: { ids: "r1" } }));
+    engaged = true;
+    const runId = (started.body as { run: { id: number } }).run.id;
+    await vi.waitFor(() => expect(getCockpitRun(store, runId)?.status).not.toBe("running"));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(reports.calls).toEqual([]);
   });
 });
 

@@ -81,6 +81,7 @@ export function entry(name: string, over: Partial<LoomwrightCatalogueEntry> = {}
     source: "pinned",
     mode: "manual",
     forced_manual: null,
+    handled_by: null,
     changes: "It only reads repo-1; it changes nothing.",
     last_run: null,
     unavailable: null,
