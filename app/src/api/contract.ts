@@ -2137,6 +2137,20 @@ export interface LaneQuestion {
   readonly header: string | null;
   readonly options: readonly string[];
   readonly asked_at: string | null;
+  /** Only for a lane held `scope_hold` (Loomwright's scope re-gate, `tool_use_id` `scope_hold`), answered by `lane-scope-decide`. */
+  readonly scope?: ScopeHoldView;
+}
+
+/**
+ * A lane held before it writes code because its files may overlap another lane of the wave. `gate` is the question it
+ * answers (`null`: none Studio can offer); `waits_for` the lane a chosen Serialize waits for (choosing Serialize again
+ * re-checks it); `after` the lanes a Serialize may wait for; `check` Loomwright's read-only re-check lines.
+ */
+export interface ScopeHoldView {
+  readonly gate: "AUT-OVERLAP" | "LP-SCOPE" | null;
+  readonly waits_for: string | null;
+  readonly after: readonly string[];
+  readonly check: readonly string[] | null;
 }
 
 /** lq8 (D60): one kernel-started parallel run in the workspace's checkout. */
@@ -2166,11 +2180,19 @@ export interface LaneAnswerBody {
   readonly lane: string;
   readonly tool_use_id: string;
   readonly label: string;
+  /** A scope hold's Serialize only: the lane it waits for. */
+  readonly after?: string;
 }
 
+/** What a scope hold's answer came to (`lane-scope-decide`). */
+export type ScopeAnswerStatus = "released" | "relaunch_not_started" | "held" | "integrate" | "deferred" | "dropped" | "done";
+
+/** `line`: Loomwright's last line, or for a scope hold the outcome in words, with Loomwright's own `lines`. A refusal may carry `lines` too. */
 export interface LaneAnswerResponse {
   readonly ok: true;
   readonly line: string;
+  readonly status?: ScopeAnswerStatus;
+  readonly lines?: readonly string[];
 }
 
 /**

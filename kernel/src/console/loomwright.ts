@@ -741,7 +741,7 @@ const lanesRoute = withEngine(async (_engine, req) => {
   return { status: 200, body: { workspace_id: ws.id, runs: await workspaceLanes(req.store, ws.path, { installOf: (id) => installOfSession(req.store, id) }) } };
 });
 
-/** lq8 (D60): the owner's answer to one lane question (`lane-answer`, with the lane command env). The API server refuses it to a session. */
+/** lq8 (D60): the owner's answer to one lane question (`lane-answer`, or `lane-scope-decide` for a lane held `scope_hold`, with the lane command env). The API server refuses it to a session. */
 const laneAnswerRoute = withEngine(async (engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
@@ -750,7 +750,8 @@ const laneAnswerRoute = withEngine(async (engine, req) => {
   const input = laneAnswerInputOf(req.body);
   if ("error" in input) return refusal("invalid_input", `the body needs ${input.error}`);
   const answered = await answerLane(req.store, ws.path, input, { installOf: (id) => installOfSession(req.store, id), envOf: lanes.laneCommandEnv, now: engine.deps.now });
-  return answered.ok ? { status: 200, body: { ok: true, line: answered.line } } : refusal(answered.error, answered.message);
+  if (!answered.ok) return refusal(answered.error, answered.message, answered.lines === undefined ? {} : { lines: answered.lines });
+  return { status: 200, body: { ok: true, line: answered.line, ...(answered.status === undefined ? {} : { status: answered.status }), ...(answered.lines === undefined ? {} : { lines: answered.lines }) } };
 });
 
 /**

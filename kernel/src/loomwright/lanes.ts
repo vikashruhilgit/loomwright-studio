@@ -19,6 +19,11 @@
 //   question d).
 // - `laneAnswer`: `lane-answer <lane_dir> <tool_use_id> --owner-command '<the run's command>'`, stdin the answer. It
 //   resumes the lane's `claude -p`, so its env is the caller's (`SessionManager.laneCommandEnv`: the coordinator's own provider's env, no credential on `cli-login`).
+// - `laneScopeCheck` / `laneScopeDecide`: a lane held `scope_hold` (an N > 1 lane parked after its Launch Pad save, before
+//   it writes code) is no relayed question: `lane-status --inbox` lists it with the id `scope_hold`, and `lane-answer`
+//   refuses it (`no recorded question`). Its answer is `lane-scope-decide <lane_dir> <decision> --gate <gate>
+//   [--after L<m>] [--owner-command '<cmd>']` (Loomwright 18.11.4, `automate-lanes.d/scope.sh`); `lane-scope-check
+//   <lane_dir>` is its read-only re-check, shown to the owner beside the question.
 //
 // Every script runs in its own process group (`runScript`, `detached`). `lane-answer` relaunches the lane with
 // `nohup … &`, which keeps the group of whoever ran it; run from the kernel's own group, the lane would sit in the
@@ -537,4 +542,53 @@ export async function laneAnswer(
   });
   const last = (r.stdout + "\n" + r.stderr).split("\n").filter((l) => l.trim() !== "").pop()?.trim() ?? "";
   return { ok: r.code === 0, line: last.slice(0, 300) };
+}
+
+/** The id `lane-status --inbox` gives a lane held `scope_hold`: not a relayed question, answered by `lane-scope-decide`. */
+export const SCOPE_HOLD_ID = "scope_hold";
+
+/** `lane-scope-decide`'s decisions (Loomwright 18.11.4). */
+export type ScopeDecision = "continue" | "serialize" | "defer" | "drop" | "revise";
+
+/** The question a scope decision answers (`--gate`). */
+export type ScopeGate = "AUT-OVERLAP" | "LP-SCOPE";
+
+/** The most lines kept from a scope read or decision. */
+export const SCOPE_LINES_MAX = 20;
+
+/** A script's non-empty output lines, stdout first, each cut to 300 characters, at most `SCOPE_LINES_MAX`. */
+function outputLines(r: ScriptResult): string[] {
+  return (r.stdout + "\n" + r.stderr)
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "")
+    .slice(0, SCOPE_LINES_MAX)
+    .map((l) => l.slice(0, 300));
+}
+
+/** `lane-scope-check <lane_dir>`, read-only: its lines (`overlap — …`, `unreadable — …`, `clear`, `widening — …`), or `undefined` when it failed. */
+export async function laneScopeCheck(run: ScriptRun, installPath: string, checkout: string, laneDir: string): Promise<string[] | undefined> {
+  const r = await run(laneScriptOf(installPath), ["lane-scope-check", laneDir], { cwd: checkout, timeoutMs: 60_000 });
+  return r.code === 0 ? outputLines(r) : undefined;
+}
+
+/**
+ * `lane-scope-decide <lane_dir> <decision> --gate <gate> [--after L<m>] [--owner-command '<cmd>']`: the owner's answer
+ * to a held lane. `ownerCommand` only for the decisions that relaunch (continue, serialize, revise); `env` is the lane
+ * command env, as for `lane-answer`. Answers Loomwright's exit code (0 done or held, 1 refused, 3 BLOCKED) and its lines.
+ */
+export async function laneScopeDecide(
+  run: ScriptRun,
+  installPath: string,
+  checkout: string,
+  laneDir: string,
+  decision: ScopeDecision,
+  opts: { readonly gate: ScopeGate; readonly after?: string; readonly ownerCommand?: string },
+  env: NodeJS.ProcessEnv,
+): Promise<{ readonly code: number | null; readonly lines: readonly string[] }> {
+  const args = ["lane-scope-decide", laneDir, decision, "--gate", opts.gate];
+  if (opts.after !== undefined) args.push("--after", opts.after);
+  if (opts.ownerCommand !== undefined) args.push("--owner-command", opts.ownerCommand);
+  const r = await run(laneScriptOf(installPath), args, { cwd: checkout, env, timeoutMs: 180_000 });
+  return { code: r.code, lines: outputLines(r) };
 }

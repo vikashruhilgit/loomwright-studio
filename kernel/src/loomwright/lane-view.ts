@@ -4,7 +4,9 @@
 // each lane's usage (`lane_usage`), the coordinator's own tokens, the last `lane_stop` and any lane that ran on a key
 // instead of the CLI login (D60). Write: `lane-answer` with one of the question's own labels, run with the lane command
 // env (the coordinator's own provider's env, no credential for a run on `cli-login`, and its host switch), and one
-// `lane_answered` event. Both are owner routes; the API server refuses the
+// `lane_answered` event. A lane held `scope_hold` is listed in the inbox like a question but is none: its answer runs
+// `lane-scope-decide` instead (the decision, `--gate` and `--after` read from the question and the owner's pick), and
+// the view adds `lane-scope-check`'s read-only lines so the owner sees what the lane shares and with whom. Both are owner routes; the API server refuses the
 // write to a kernel-started session (`isLaneAnswerWrite`). Notify: each question that becomes pending in a linked run's
 // lane inbox records one owner notification (`notifyLaneQuestions`, the cockpit's due work), as a held approval of the
 // coordinator's does. Everything read from Loomwright is data (invariant 3).
@@ -14,8 +16,8 @@ import { resolvedPath } from "../protected-paths.js";
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { readSessionLoomwright } from "../sessions/loomwright-path.js";
-import { isLaneName, isToolUseId, laneAnswer, laneInbox, laneStatus, lanesRootOf, runScript } from "./lanes.js";
-import type { LaneQuestion, LaneRow, ScriptRun } from "./lanes.js";
+import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneAnswer, laneInbox, laneScopeCheck, laneScopeDecide, laneStatus, lanesRootOf, runScript } from "./lanes.js";
+import type { LaneQuestion, LaneRow, ScopeDecision, ScopeGate, ScriptRun } from "./lanes.js";
 import { laneUsageOf } from "../automate/lane-usage.js";
 import { LANE_STOP_EVENT, LANE_WATCH_MS, nonCliLoginSessions, openLaneRuns } from "./lane-watch.js";
 import type { LaneRunRow } from "./lane-watch.js";
@@ -41,6 +43,22 @@ export interface LaneView {
   readonly partial: boolean;
 }
 
+/**
+ * A lane held `scope_hold` (Loomwright's scope re-gate), beside its inbox entry. `gate` is the question it answers
+ * (`null` when the inbox header names neither, so no button can be offered); `waits_for` the lane a Serialize answer
+ * waits for (the hold is decided, and choosing Serialize again re-checks it); `after` the lanes a Serialize answer may
+ * wait for; `check` `lane-scope-check`'s lines (`null` when not read or unreadable).
+ */
+export interface ScopeHoldView {
+  readonly gate: ScopeGate | null;
+  readonly waits_for: string | null;
+  readonly after: readonly string[];
+  readonly check: readonly string[] | null;
+}
+
+/** A pending question in the view: a scope hold carries `scope`. */
+export type LaneQuestionView = LaneQuestion & { readonly scope?: ScopeHoldView };
+
 /** One linked parallel run in the view. */
 export interface LaneRunView {
   readonly lane_run: number;
@@ -51,7 +69,7 @@ export interface LaneRunView {
   readonly coordinator_tokens: number;
   readonly lane_tokens: number;
   readonly lanes: readonly LaneView[];
-  readonly questions: readonly LaneQuestion[];
+  readonly questions: readonly LaneQuestionView[];
   /** Why the lanes or questions could not be read now (`lanes` then holds only the counted ones). */
   readonly read_error: string | null;
   readonly not_cli_login: readonly { readonly lane: string; readonly api_key_source: string | null }[];
@@ -123,6 +141,8 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
       if (inbox.ok) questions = inbox.questions;
       else readError = readError ?? inbox.reason;
     }
+    const viewed: LaneQuestionView[] = [];
+    for (const q of questions) viewed.push(q.tool_use_id === SCOPE_HOLD_ID && install !== undefined ? { ...q, scope: await scopeHoldView(run, install, r, q, rows) } : q);
     const names = [...new Set([...rows.map((l) => l.lane), ...usage.keys()])].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
     const lanes: LaneView[] = names.map((name) => {
       const row = rows.find((l) => l.lane === name);
@@ -147,7 +167,7 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
       coordinator_tokens: coordinatorTokens(store, r.coordinator_session),
       lane_tokens: lanes.reduce((n, l) => n + l.counted_tokens, 0),
       lanes,
-      questions,
+      questions: viewed,
       read_error: readError,
       not_cli_login: nonCliLoginSessions(store, r.id).map((s) => ({ lane: s.lane, api_key_source: s.api_key_source })),
       last_stop: lastStop(store, r.id),
@@ -156,12 +176,50 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
   return out;
 }
 
-/** The owner's answer to a lane's question. */
+/** Lane-table states after which a lane can never be waited for (Loomwright refuses a Serialize after one). */
+const ENDED_LANE_STATES = new Set(["removed", "abandoned", "escalated", "failed", "died", "gone", "lost_to_reset", "drain_died", "no_pr_stop", "missing", "closed"]);
+
+/** `L1 waits for L2 (Serialize): …`: the lane a decided Serialize waits for. Pure. */
+export function scopeWaitOf(q: Pick<LaneQuestion, "lane" | "question">): string | null {
+  const m = /^(L[0-9]{1,2}) waits for (L[0-9]{1,2}) \(Serialize\)/.exec(q.question ?? "");
+  return m !== null && m[1] === q.lane ? (m[2] as string) : null;
+}
+
+/** The gate a scope hold answers, from its inbox header (`scope_wait` is a decided AUT-OVERLAP Serialize). Pure. */
+export function scopeGateOf(q: Pick<LaneQuestion, "header">): ScopeGate | null {
+  if (q.header === "AUT-OVERLAP" || q.header === "scope_wait") return "AUT-OVERLAP";
+  if (q.header === "LP-SCOPE") return "LP-SCOPE";
+  return null;
+}
+
+/** Each gate's option labels (Loomwright's gate catalog, `lane-policy.sh catalog`) and the decision each one is. */
+export const SCOPE_DECISIONS: Readonly<Record<ScopeGate, Readonly<Record<string, ScopeDecision>>>> = Object.freeze({
+  "AUT-OVERLAP": Object.freeze({ "Continue in parallel": "continue", Serialize: "serialize", "Defer to next wave": "defer", Revise: "revise" }),
+  "LP-SCOPE": Object.freeze({ "Extend Touches": "continue", "Revise plan": "revise", Stop: "drop" }),
+});
+
+/** A held lane's view: its gate, the lanes a Serialize may wait for, and the read-only re-check (an undecided hold only). */
+async function scopeHoldView(run: ScriptRun, install: string, r: LaneRunRow, q: LaneQuestion, rows: readonly LaneRow[]): Promise<ScopeHoldView> {
+  const waits = scopeWaitOf(q);
+  const after = rows.filter((l) => l.lane !== q.lane && !ENDED_LANE_STATES.has(l.state)).map((l) => l.lane);
+  let check: string[] | null = null;
+  if (waits === null) {
+    try {
+      check = (await laneScopeCheck(run, install, r.checkout, `${lanesRootOf(r.checkout, r.parent_run_id)}/${q.lane}`)) ?? null;
+    } catch {
+      check = null;
+    }
+  }
+  return { gate: scopeGateOf(q), waits_for: waits, after, check };
+}
+
+/** The owner's answer to a lane's question. `after` only for a scope hold's Serialize: the lane it waits for. */
 export interface LaneAnswerInput {
   readonly parent_run_id: string;
   readonly lane: string;
   readonly tool_use_id: string;
   readonly label: string;
+  readonly after?: string;
 }
 
 /** Checks the body's shape. Pure. */
@@ -171,7 +229,8 @@ export function laneAnswerInputOf(body: unknown): LaneAnswerInput | { readonly e
   if (!isLaneName(b.lane)) return { error: "lane, L1 to L99" };
   if (!isToolUseId(b.tool_use_id)) return { error: "tool_use_id, the question's id" };
   if (typeof b.label !== "string" || b.label === "" || b.label.length > 200) return { error: "label, one of the question's options" };
-  return { parent_run_id: b.parent_run_id, lane: b.lane, tool_use_id: b.tool_use_id, label: b.label };
+  if (b.after !== undefined && !isLaneName(b.after)) return { error: "after, the lane to wait for (L1 to L99)" };
+  return { parent_run_id: b.parent_run_id, lane: b.lane, tool_use_id: b.tool_use_id, label: b.label, ...(b.after === undefined ? {} : { after: b.after }) };
 }
 
 export interface LaneAnswerDeps extends LaneViewDeps {
@@ -180,17 +239,49 @@ export interface LaneAnswerDeps extends LaneViewDeps {
   readonly now: () => Date;
 }
 
+/** What a scope answer came to, for the owner: `released` (relaunched), `relaunch_not_started` (released, relaunch held or blocked), `held` (waits for another lane), `integrate` (a merge to run by hand), `deferred`, `dropped`, `done`. */
+export type ScopeAnswerStatus = "released" | "relaunch_not_started" | "held" | "integrate" | "deferred" | "dropped" | "done";
+
+/** An answer's outcome. `line` is for the owner (plain words for a scope answer); `lines` Loomwright's own (scope answers). */
+export type LaneAnswerResult =
+  | { readonly ok: true; readonly line: string; readonly status?: ScopeAnswerStatus; readonly lines?: readonly string[] }
+  | { readonly ok: false; readonly error: string; readonly message: string; readonly lines?: readonly string[] };
+
+/** `lane-scope-decide`'s output in the owner's words. Pure. */
+export function scopeOutcome(lane: string, decision: ScopeDecision, after: string | undefined, code: number | null, lines: readonly string[]): LaneAnswerResult {
+  const find = (re: RegExp): string | undefined => lines.find((l) => re.test(l));
+  if (code === null) return { ok: false, error: "lane_scope_failed", message: `Loomwright's lane-scope-decide did not finish for ${lane}; read the lane again before answering again.`, lines };
+  if (code === 3 || find(/^lane-scope-decide: BLOCKED/) !== undefined)
+    return { ok: false, error: "lane_scope_blocked", message: `Loomwright needs this run's own command to relaunch ${lane}, and Studio has none recorded for it, so nothing changed.`, lines };
+  if (code !== 0) {
+    const refused = find(/^lane-scope-decide: refused — /);
+    const why = refused?.replace(/^lane-scope-decide: refused — L[0-9]{1,2} — /, "") ?? lines[lines.length - 1] ?? "no reason given";
+    return { ok: false, error: "lane_scope_refused", message: `Loomwright didn't change ${lane}: ${why}`, lines };
+  }
+  if (find(/^lane-scope-decide: held — /) !== undefined)
+    return { ok: true, status: "held", line: `${lane} waits for ${after ?? "the other lane"}. When ${after ?? "it"} is ready for release, choose Serialize again to bring its work into ${lane}.`, lines };
+  if (find(/^lane-scope-decide: integrate — /) !== undefined)
+    return { ok: true, status: "integrate", line: `${lane} stays held. ${after ?? "The other lane"}'s pull request is fetched into ${lane}; merge it there with the git command below (a conflict is yours to resolve), then choose Serialize again.`, lines };
+  const relaunch = find(/^lane-scope-decide: relaunch — /);
+  if (find(/^lane-scope-decide: released /) !== undefined) {
+    if (relaunch !== undefined && /\b(HELD|BLOCKED)\b/.test(relaunch))
+      return { ok: true, status: "relaunch_not_started", line: `${lane} is released, but Loomwright did not relaunch it yet: ${relaunch.replace(/^lane-scope-decide: relaunch — /, "")}`, lines };
+    const how = decision === "revise" ? " to plan its item again" : decision === "serialize" ? ` with ${after ?? "the other lane"}'s work merged in` : "";
+    return { ok: true, status: "released", line: `${lane} is released and relaunched${how}.`, lines };
+  }
+  if (find(/^lane-scope-decide: deferred /) !== undefined)
+    return { ok: true, status: "deferred", line: `${lane} left this wave: its item stays open for the next wave, the lane is removed and its work kept in salvage.`, lines };
+  if (find(/^lane-scope-decide: dropped /) !== undefined)
+    return { ok: true, status: "dropped", line: `${lane} is stopped: its item is checked off as skipped, the lane is removed and its work kept in salvage.`, lines };
+  return { ok: true, status: "done", line: lines[lines.length - 1] ?? `Loomwright answered ${lane}.`, lines };
+}
+
 /**
  * Answer a lane's pending question with one of its own labels: the run is linked in `checkout`, the lane and question
  * are pending in Loomwright's inbox now, and the label is one of the question's options (Loomwright checks it again).
- * Answers `{ok, line}` (Loomwright's last line) or an error code.
+ * A scope hold (`scope_hold`) runs `lane-scope-decide`, never `lane-answer`. Answers `{ok, line}` or an error code.
  */
-export async function answerLane(
-  store: Store,
-  checkout: string,
-  input: LaneAnswerInput,
-  deps: LaneAnswerDeps,
-): Promise<{ readonly ok: true; readonly line: string } | { readonly ok: false; readonly error: string; readonly message: string }> {
+export async function answerLane(store: Store, checkout: string, input: LaneAnswerInput, deps: LaneAnswerDeps): Promise<LaneAnswerResult> {
   const r = store
     .prepare<[string, string], LaneRunRow>("SELECT id, checkout, parent_run_id, coordinator_session, agent, owner_command, settled_at FROM lane_runs WHERE checkout = ? AND parent_run_id = ?")
     .get(resolvedPath(checkout), input.parent_run_id);
@@ -202,6 +293,7 @@ export async function answerLane(
   if (!inbox.ok) return { ok: false, error: "lane_inbox_unreadable", message: inbox.reason };
   const q = inbox.questions.find((x) => x.lane === input.lane && x.tool_use_id === input.tool_use_id);
   if (q === undefined) return { ok: false, error: "question_not_pending", message: `${input.lane} has no pending question ${input.tool_use_id}` };
+  if (q.tool_use_id === SCOPE_HOLD_ID) return answerScopeHold(store, r, install, q, input, deps);
   if (!q.options.includes(input.label)) return { ok: false, error: "invalid_label", message: "the answer must be one of the question's own options" };
   let env: NodeJS.ProcessEnv;
   try {
@@ -219,6 +311,47 @@ export async function answerLane(
     deps.now().toISOString(),
   );
   return answered.ok ? { ok: true, line: answered.line } : { ok: false, error: "lane_answer_refused", message: answered.line || "Loomwright's lane-answer did not succeed" };
+}
+
+/**
+ * The owner's answer to a held lane: `lane-scope-decide` with the decision the label names under the question's gate.
+ * An undecided hold takes one of its own labels; a decided Serialize (`scope_wait`) takes Serialize again, after the
+ * lane it waits for. `--owner-command` only for a decision that relaunches; Loomwright checks everything again.
+ */
+async function answerScopeHold(store: Store, r: LaneRunRow, install: string, q: LaneQuestion, input: LaneAnswerInput, deps: LaneAnswerDeps): Promise<LaneAnswerResult> {
+  const gate = scopeGateOf(q);
+  if (gate === null) return { ok: false, error: "scope_gate_unknown", message: `${q.lane} is held, but Loomwright names no question it answers (${q.header ?? "no header"}); answer it with Loomwright` };
+  const waits = scopeWaitOf(q);
+  const offered = waits !== null ? ["Serialize"] : q.options;
+  const decision = offered.includes(input.label) ? SCOPE_DECISIONS[gate][input.label] : undefined;
+  if (decision === undefined) return { ok: false, error: "invalid_label", message: "the answer must be one of the question's own options" };
+  const after = decision === "serialize" ? (waits ?? input.after) : undefined;
+  if (decision === "serialize" && after === undefined) return { ok: false, error: "invalid_input", message: "Serialize needs the lane to wait for (after)" };
+  if (after === q.lane) return { ok: false, error: "invalid_input", message: "a lane can't wait for itself" };
+  let env: NodeJS.ProcessEnv;
+  try {
+    env = deps.envOf(r.coordinator_session);
+  } catch (err) {
+    return { ok: false, error: "lane_env_unavailable", message: err instanceof Error ? err.message.split("\n")[0] ?? "unavailable" : "unavailable" };
+  }
+  const relaunches = decision === "continue" || decision === "serialize" || decision === "revise";
+  const ownerCommand = relaunches && r.owner_command !== "" ? r.owner_command : undefined;
+  const run = deps.run ?? runScript;
+  const laneDir = `${lanesRootOf(r.checkout, r.parent_run_id)}/${q.lane}`;
+  const decided = await laneScopeDecide(run, install, r.checkout, laneDir, decision, { gate, ...(after === undefined ? {} : { after }), ...(ownerCommand === undefined ? {} : { ownerCommand }) }, env);
+  const outcome = scopeOutcome(q.lane, decision, after, decided.code, decided.lines);
+  appendEvent(
+    store,
+    "lane_answered",
+    { sessionId: r.coordinator_session, taskId: null },
+    {
+      by: "owner", lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: input.label,
+      via: "lane-scope-decide", decision, gate, after: after ?? null, code: decided.code, ok: outcome.ok,
+      line: (decided.lines[decided.lines.length - 1] ?? "").slice(0, 300),
+    },
+    deps.now().toISOString(),
+  );
+  return outcome;
 }
 
 /** The recorded install path of session `id`, read from the store, as the view's `installOf`. */
@@ -252,6 +385,13 @@ function questionNotified(store: Store, run: LaneRunRow, lane: string, toolUseId
 
 /** The notification's text for question `q` of `run`. Every part from Loomwright is untrusted text, shown, never run. */
 export function laneQuestionNotice(run: Pick<LaneRunRow, "parent_run_id">, q: LaneQuestion): { readonly title: string; readonly body: string } {
+  if (q.tool_use_id === SCOPE_HOLD_ID) {
+    const opts = q.options.length > 0 ? q.options.join(", ") : "an answer";
+    return {
+      title: `Lane ${q.lane} is held: it may share files with another lane`.slice(0, MAX_NOTIFICATION_TITLE),
+      body: `${q.lane} of run ${run.parent_run_id} saved its plan and is held before it writes code, because its files may overlap another lane of this wave. Choose ${opts} on the Loomwright page, Queue tab. The lane waits until you do.`.slice(0, MAX_NOTIFICATION_BODY),
+    };
+  }
   const title = `Lane ${q.lane} asks: ${q.header ?? "a question"}`.slice(0, MAX_NOTIFICATION_TITLE);
   const lines = [
     q.question ?? "(Loomwright recorded no question text.)",
@@ -278,16 +418,20 @@ export async function notifyLaneQuestions(store: Store, deps: LaneViewDeps & { r
       const inbox = await laneInbox(run, install, r.checkout, r.parent_run_id);
       if (!inbox.ok) continue;
       for (const q of inbox.questions) {
+        // A scope hold is keyed by when it was held, so a lane held again (after Revise) notifies again; a decided
+        // Serialize (`scope_wait`) waits on another lane, not on the owner, so it notifies nothing.
+        if (q.tool_use_id === SCOPE_HOLD_ID && scopeWaitOf(q) !== null) continue;
+        const key = q.tool_use_id === SCOPE_HOLD_ID ? `${SCOPE_HOLD_ID}@${q.asked_at ?? "unknown"}` : q.tool_use_id;
         const at = deps.now();
         const wrote = store.transaction(() => {
-          if (questionNotified(store, r, q.lane, q.tool_use_id)) return false;
+          if (questionNotified(store, r, q.lane, key)) return false;
           const notice = laneQuestionNotice(r, q);
           const row = recordNotification(store, { source: LANE_QUESTION_SOURCE, title: notice.title, body: notice.body, sessionId: r.coordinator_session }, at);
           appendEvent(
             store,
             LANE_QUESTION_NOTIFIED_EVENT,
             { sessionId: r.coordinator_session, taskId: null },
-            { lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, header: q.header, notification_id: row.id },
+            { lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: key, header: q.header, notification_id: row.id },
             at.toISOString(),
           );
           return true;
