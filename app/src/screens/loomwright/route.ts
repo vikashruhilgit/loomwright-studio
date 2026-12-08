@@ -6,6 +6,8 @@
 //                                                        one saved workspace's tab (default Backlog), and on the
 //                                                        Actions area the action it opens with and its inputs
 //   #/loomwright/<workspace id>/automate-runs[?run=<run id>]
+//   #/loomwright/<workspace id>/lanes[?run=<parent run id>]
+//                                                        one parallel run's Lanes page (no run: the runs to pick from)
 //   #/loomwright/<workspace id>/queue[?plan=<plan doc path>]
 //                                                        lq5: the run queue, and the plan doc its Start picker opens on
 //                                                        lc-6: every /automate run, and the run that opens expanded
@@ -16,7 +18,7 @@
 // looks up in the resolved contract; nothing here runs anything.
 
 /** The project tabs and the Actions area, in the order the tab strip shows them. */
-export const LOOMWRIGHT_TABS = ["backlog", "runs", "automate-runs", "queue", "run-settings", "cleanup", "setup", "insights", "actions"] as const;
+export const LOOMWRIGHT_TABS = ["backlog", "runs", "automate-runs", "queue", "lanes", "run-settings", "cleanup", "setup", "insights", "actions"] as const;
 
 export type LoomwrightTab = (typeof LOOMWRIGHT_TABS)[number];
 
@@ -82,6 +84,11 @@ export function parseLoomwrightHash(hash: string): LoomwrightRoute {
 /** The hash of `workspace`'s `tab` (default Backlog): `#/loomwright/<id>/<tab>`. */
 export function workspaceLink(workspace: number, tab: LoomwrightTab = DEFAULT_LOOMWRIGHT_TAB): string {
   return `#/loomwright/${encodeURIComponent(String(workspace))}/${tab}`;
+}
+
+/** The Lanes page of parallel run `runId` in `workspace`: `#/loomwright/<id>/lanes?run=<run id>`. */
+export function lanesLink(workspace: number, runId: string): string {
+  return `${workspaceLink(workspace, "lanes")}?run=${encodeURIComponent(runId)}`;
 }
 
 /**

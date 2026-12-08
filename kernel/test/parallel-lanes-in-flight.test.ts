@@ -111,6 +111,14 @@ describe("which lanes are in flight (liveLanesOf)", () => {
         { lane: "L2", state: "awaiting_input" },
         { lane: "L3", state: "resuming" },
       ],
+      states: [
+        { lane: "L1", state: "running" },
+        { lane: "L2", state: "awaiting_input" },
+        { lane: "L3", state: "resuming" },
+        { lane: "L4", state: "stopped" },
+        { lane: "L5", state: "done" },
+        { lane: "L6", state: "abandoned" },
+      ],
       counts: { total: 6, running: 2, waiting: 1, done: 1, abandoned: 1, stopped: 1 },
     });
     expect(readLanesOf(env.checkout, RUN, psNone)).toMatchObject({ counts: { running: 1, waiting: 1, stopped: 2 } });

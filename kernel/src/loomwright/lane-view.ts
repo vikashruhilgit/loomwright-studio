@@ -141,8 +141,7 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
       if (inbox.ok) questions = inbox.questions;
       else readError = readError ?? inbox.reason;
     }
-    const viewed: LaneQuestionView[] = [];
-    for (const q of questions) viewed.push(q.tool_use_id === SCOPE_HOLD_ID && install !== undefined ? { ...q, scope: await scopeHoldView(run, install, r, q, rows) } : q);
+    const viewed = await questionViews(run, install, r, questions, rows);
     const names = [...new Set([...rows.map((l) => l.lane), ...usage.keys()])].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
     const lanes: LaneView[] = names.map((name) => {
       const row = rows.find((l) => l.lane === name);
@@ -174,6 +173,13 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
     });
   }
   return out;
+}
+
+/** The pending questions as the owner sees them: a scope hold (`scope_hold`) carries its `scope` view (the Queue tab and the Lanes page read the same). */
+export async function questionViews(run: ScriptRun, install: string | undefined, r: LaneRunRow, questions: readonly LaneQuestion[], rows: readonly LaneRow[]): Promise<LaneQuestionView[]> {
+  const viewed: LaneQuestionView[] = [];
+  for (const q of questions) viewed.push(q.tool_use_id === SCOPE_HOLD_ID && install !== undefined ? { ...q, scope: await scopeHoldView(run, install, r, q, rows) } : q);
+  return viewed;
 }
 
 /** Lane-table states after which a lane can never be waited for (Loomwright refuses a Serialize after one). */

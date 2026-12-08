@@ -251,6 +251,10 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/workspaces/:id/manager/answers", origin: "lq3" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes", origin: "lq8" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer", origin: "lq8" },
+  { method: "GET", path: "/loomwright/workspaces/:id/lanes/:run_id", origin: "lq8" },
+  { method: "POST", path: "/loomwright/workspaces/:id/lanes/stop", origin: "lq8" },
+  { method: "GET", path: "/loomwright/lane-sessions", origin: "lq8" },
+  { method: "GET", path: "/loomwright/lane-sessions/:session/log", origin: "lq8" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check", origin: "d61" },
   { method: "POST", path: "/loomwright/workspaces/:id/ready-check", origin: "d61" },
   { method: "GET", path: "/loomwright/plugin-update", origin: "d62" },
@@ -2112,6 +2116,10 @@ export interface ContractRouteMap {
   "GET /loomwright/workspaces/:id/manager/answers": Route<NoQuery, undefined, ManagerAnswersResponse>;
   "GET /loomwright/workspaces/:id/lanes": Route<NoQuery, undefined, WorkspaceLanesResponse>;
   "POST /loomwright/workspaces/:id/lanes/answer": Route<NoQuery, LaneAnswerBody, LaneAnswerResponse>;
+  "GET /loomwright/workspaces/:id/lanes/:run_id": Route<NoQuery, undefined, LanePageResponse>;
+  "POST /loomwright/workspaces/:id/lanes/stop": Route<NoQuery, LaneStopBody, LaneStopResponse>;
+  "GET /loomwright/lane-sessions": Route<NoQuery, undefined, LaneSessionsResponse>;
+  "GET /loomwright/lane-sessions/:session/log": Route<NoQuery, undefined, LaneSessionLogResponse>;
   "GET /loomwright/workspaces/:id/ready-check": Route<NoQuery, undefined, ReadyCheckResponse>;
   "POST /loomwright/workspaces/:id/ready-check": Route<NoQuery, undefined, ReadyCheckResponse>;
   "GET /loomwright/plugin-update": Route<NoQuery, undefined, PluginUpdateResponse>;
@@ -2195,6 +2203,106 @@ export interface LaneAnswerResponse {
   readonly line: string;
   readonly status?: ScopeAnswerStatus;
   readonly lines?: readonly string[];
+}
+
+/** One display line of a lane stream log (`kernel/src/loomwright/lane-log.ts`): never a tool result's content. */
+export interface LaneLogLine {
+  readonly kind: "start" | "text" | "tool" | "ok" | "error";
+  readonly at: string | null;
+  readonly tool: string | null;
+  readonly text: string;
+  readonly session: string | null;
+}
+
+/** Where a lane stands, as the kernel's `readLanesOf` reads it (the same read as the Tasks card's lane summary). */
+export type LaneKernelState = "running" | "awaiting_input" | "resuming" | "done" | "abandoned" | "stopped";
+
+/** One step of a lane's timeline, as Loomwright's `lane-status --json` reports it. */
+export interface LaneStep {
+  readonly id: string;
+  readonly name: string;
+  /** Loomwright's word: `done`, `active`, `waiting`, `held`, `trouble`, `pending`. */
+  readonly state: string;
+  readonly started_at: string | null;
+  readonly ended_at: string | null;
+}
+
+/** One lane block of the Lanes page (`GET …/lanes/:run_id`). */
+export interface LaneDetail {
+  readonly lane: string;
+  readonly kernel_state: LaneKernelState | null;
+  readonly state: string | null;
+  readonly reason: string | null;
+  readonly item: string | null;
+  readonly branch: string | null;
+  readonly pr: string | null;
+  readonly pr_state: string | null;
+  /** The kernel's PR tracker's CI read (`green`, `pending`, `failing`, `none`), null when it doesn't track the PR. */
+  readonly ci: string | null;
+  readonly ci_slot: { readonly state: string; readonly position: number | null } | null;
+  readonly started_at: string | null;
+  readonly ended_at: string | null;
+  readonly steps: readonly LaneStep[];
+  readonly wave: { readonly wave: number | null; readonly state: string | null; readonly pr: string | null; readonly branch: string | null } | null;
+  readonly counted_tokens: number;
+  readonly partial: boolean;
+  readonly progress: readonly LaneLogLine[];
+  readonly questions: readonly LaneQuestion[];
+}
+
+export interface LanePageView {
+  readonly lane_run: number;
+  readonly parent_run_id: string;
+  readonly coordinator_session: number;
+  readonly agent: string;
+  readonly settled: boolean;
+  readonly counts: { readonly total: number; readonly running: number; readonly waiting: number; readonly done: number; readonly abandoned: number; readonly stopped: number } | null;
+  readonly generated_at: string | null;
+  readonly run_started_at: string | null;
+  readonly lanes: readonly LaneDetail[];
+  readonly read_error: string | null;
+}
+
+export interface LanePageResponse {
+  readonly workspace_id: number;
+  readonly run: LanePageView;
+}
+
+/** The owner's Stop on one lane: Loomwright's `lane-remove --stop` through the kernel's `stopLane`. Owner-only. */
+export interface LaneStopBody {
+  readonly parent_run_id: string;
+  readonly lane: string;
+}
+
+export interface LaneStopResponse {
+  readonly ok: true;
+  readonly outcome: { readonly lane: string; readonly outcome: "removed" | "stopped" | "term_sent" | "not_running" | "failed"; readonly detail: string };
+}
+
+/** One lane session (`lane_sessions`), nested under its coordinator on the Sessions page. */
+export interface LaneSessionRow {
+  readonly claude_session: string;
+  readonly coordinator_session: number;
+  readonly lane_run: number;
+  readonly parent_run_id: string;
+  readonly lane: string;
+  /** `lane` or `phase:<launch-pad|supervisor|drain>`. */
+  readonly source: string;
+  readonly api_key_source: string | null;
+  readonly seen_at: string;
+  /** The saved workspace whose checkout the run is in, for a link to its Lanes page; null when none is saved. */
+  readonly workspace_id: number | null;
+}
+
+export interface LaneSessionsResponse {
+  readonly sessions: readonly LaneSessionRow[];
+}
+
+export interface LaneSessionLogResponse {
+  readonly session: LaneSessionRow;
+  readonly lines: readonly LaneLogLine[];
+  /** The log is longer than the end that was read. */
+  readonly cut: boolean;
 }
 
 /**

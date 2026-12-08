@@ -23,6 +23,9 @@ import type {
   LoomwrightWorkspaceResponse,
   LaneAnswerBody,
   LaneAnswerResponse,
+  LanePageResponse,
+  LaneStopBody,
+  LaneStopResponse,
   ManagerAnswersResponse,
   WorkspaceLanesResponse,
   PauseResponse,
@@ -120,6 +123,14 @@ export const readLanes = (api: StudioBridge, id: number): Promise<Reply<Workspac
 /** lq8 (D60): the owner answers one lane question with one of its own labels (Loomwright's `lane-answer`). */
 export const answerLane = (api: StudioBridge, id: number, body: LaneAnswerBody): Promise<Reply<LaneAnswerResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer", params: { id }, body });
+
+/** The Lanes page: one kernel-started parallel run, one block per lane. */
+export const readLanePage = (api: StudioBridge, id: number, runId: string): Promise<Reply<LanePageResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/lanes/:run_id", params: { id, run_id: runId } });
+
+/** The owner's Stop on one lane (Loomwright's `lane-remove --stop` through the kernel's `stopLane`; never a kill). */
+export const stopOneLane = (api: StudioBridge, id: number, body: LaneStopBody): Promise<Reply<LaneStopResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/workspaces/:id/lanes/stop", params: { id }, body });
 
 /** D61: the project's Ready check (read only; GitHub's answer is cached up to five minutes). */
 export const readReadyCheck = (api: StudioBridge, id: number): Promise<Reply<ReadyCheckResponse>> =>
