@@ -140,7 +140,9 @@ export interface QueuedRun {
   readonly repo: string | null;
   readonly backlog: string | null;
   readonly run_id: string | null;
-  /** `playbook`: a ticket playbook's run; `manual`: the owner started it (a Resume or a page start). */
+  /** D63: the linked parallel run (`lane_runs.id`) a kernel coordinator wake resumes; `null` for any other launch. */
+  readonly coordinator_wake: number | null;
+  /** `playbook`: a ticket playbook's run; `manual`: the owner started it (a Resume or a page start), or the run's coordinator wake (D63). */
   readonly source: "playbook" | "manual";
   readonly enqueued_at: string;
   readonly not_before: string | null;
@@ -189,6 +191,7 @@ export function queuedRuns(store: Store): QueuedRun[] {
       repo: typeof run.repo === "string" ? run.repo : null,
       backlog: typeof run.backlog === "string" ? run.backlog : null,
       run_id: typeof run.run_id === "string" ? run.run_id : null,
+      coordinator_wake: typeof run.coordinator_wake === "number" ? run.coordinator_wake : null,
       source: kind === "backlog" && typeof run.playbook === "number" && run.started_by !== "owner" ? "playbook" : "manual",
       enqueued_at: row.enqueued_at,
       not_before: row.not_before,
@@ -213,14 +216,15 @@ export function liveRunSessions(store: Store): { readonly id: number; readonly a
 }
 
 /** What a checkout is busy with for a launch of `kind` (and, for a resume, its run id), or `undefined` when it is free. */
-export function checkoutBusy(store: Store, checkout: string, launch: { readonly kind: string; readonly run_id?: string | null }, except?: number): string | undefined {
+export function checkoutBusy(store: Store, checkout: string, launch: { readonly kind: string; readonly run_id?: string | null; readonly coordinator_wake?: number | null }, except?: number): string | undefined {
   const want = resolvedPath(checkout);
   const live = liveRunSessions(store).find((s) => s.checkout === want && s.id !== except);
   if (live !== undefined) return `run_session_live: session ${live.id}`;
   const state = readActiveRunState(store, checkout);
   if (!state.ok) return `run_state_unreadable: ${state.reason}`;
   if (launch.kind === "resume") {
-    return typeof launch.run_id === "string" ? doubleDrainReason(state, launch.run_id) : undefined;
+    // D63: a coordinator wake resumes the run under its own lanes; any other resume waits for them.
+    return typeof launch.run_id === "string" ? doubleDrainReason(state, launch.run_id, { coordinator: typeof launch.coordinator_wake === "number" }) : undefined;
   }
   const summary = summarizeRuns(state);
   if (summary.state !== "live") return undefined;
