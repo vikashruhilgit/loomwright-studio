@@ -81,14 +81,18 @@ describe("UpdateLoomwright", () => {
     await waitFor(() => expect(screen.getByTestId("loomwright-update-result-text").textContent).toBe("Updating the atelier marketplace…"));
   });
 
-  it("lists paused and stranded runs with a Queue link, and still lets the owner start", async () => {
+  it("lists paused and stranded runs with a Queue link only in the confirm step, and still lets the owner start", async () => {
     const fake = fakeBridge();
     const w = { workspace_id: 3, path: "/w", stranded: ["automate-2026-10-20-112616-L2"], paused: ["automate-2026-11-02"] };
-    fake.route("GET /loomwright/plugin-update", () => ok(view({ waiting: [w] })));
+    fake.route("GET /loomwright/plugin-update", () => ok(view({ waiting: [w], run: updated({ state: "up_to_date", after: "18.11.0", marketplace: "18.11.0" }) })));
     render(<UpdateLoomwright api={fake.bridge} pollMs={10_000} />);
     const start = await screen.findByTestId("loomwright-update-start");
     expect((start as HTMLButtonElement).disabled).toBe(false);
+    // Up to date, not confirming: no warning about runs a new version would reach (the owner's 2026-12-08 report).
+    expect(screen.queryByTestId("loomwright-update-waiting")).toBeNull();
+    fireEvent.click(start);
     expect(waitingText(w)).toBe("/w: stranded (no run holds the lock): automate-2026-10-20-112616-L2; paused: automate-2026-11-02.");
+    expect(screen.getByTestId("loomwright-update-confirm").contains(screen.getByTestId("loomwright-update-waiting"))).toBe(true);
     expect(screen.getByTestId("loomwright-update-waiting").textContent).toContain(waitingText(w));
     expect(screen.getByTestId("loomwright-update-waiting-queue").getAttribute("href")).toBe("#/loomwright/3/queue");
   });
