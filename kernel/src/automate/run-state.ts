@@ -380,8 +380,18 @@ export function pausedRuns(read: Extract<RunStateRead, { ok: true }>): PausedRun
  * run's own `running` status does not count: with no live holder and no lane in
  * flight it is stranded, and resuming it is how it continues.
  */
-export function resumeWouldDoubleDrain(read: Extract<RunStateRead, { ok: true }>, runId: string): boolean {
-  return read.lock.held || read.runs.some((r) => (r.status === "running" && r.run_id !== runId) || lanesInFlight(r).length > 0);
+export function resumeWouldDoubleDrain(read: Extract<RunStateRead, { ok: true }>, runId: string, opts: ResumeAs = {}): boolean {
+  return read.lock.held || read.runs.some((r) => (r.status === "running" && r.run_id !== runId) || (lanesInFlight(r).length > 0 && !(opts.coordinator === true && r.run_id === runId)));
+}
+
+/**
+ * How a resume is asked for. `coordinator: true` is the kernel's coordinator wake (D63): the run's own coordinator
+ * resumed to handle its lanes' events, which Loomwright's lane protocol does on every `/automate --resume <run_id>`
+ * while the lanes run (`skills/automate-loop/lanes.md` per-wave loop step 8). Its own lanes in flight are then not a
+ * second drain; a held lock, another `running` run and another run's lanes still are.
+ */
+export interface ResumeAs {
+  readonly coordinator?: boolean;
 }
 
 /**
@@ -389,10 +399,10 @@ export function resumeWouldDoubleDrain(read: Extract<RunStateRead, { ok: true }>
  * would not: `run_live: run lock held`, `lanes_running: <run_id> (L1 awaiting_input, …)` (a run's lanes in flight, no
  * lock held), or `run_live: <run_id>` (another run file reads `running`).
  */
-export function doubleDrainReason(read: Extract<RunStateRead, { ok: true }>, runId: string): string | undefined {
-  if (!resumeWouldDoubleDrain(read, runId)) return undefined;
+export function doubleDrainReason(read: Extract<RunStateRead, { ok: true }>, runId: string, opts: ResumeAs = {}): string | undefined {
+  if (!resumeWouldDoubleDrain(read, runId, opts)) return undefined;
   if (read.lock.held) return "run_live: run lock held";
-  const laned = runWithLanes(read);
+  const laned = opts.coordinator === true ? runWithLanes({ ...read, runs: read.runs.filter((r) => r.run_id !== runId) }) : runWithLanes(read);
   if (laned !== undefined) return `lanes_running: ${laned.run_id} (${laned.lanes.map((l) => `${l.lane} ${l.state}`).join(", ")})`;
   const other = read.runs.find((r) => r.status === "running" && r.run_id !== runId);
   return `run_live: ${other?.run_id ?? "run lock held"}`;

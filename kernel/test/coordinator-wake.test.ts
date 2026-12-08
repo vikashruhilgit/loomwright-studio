@@ -1,0 +1,293 @@
+// D63: a lane event that is the coordinator's wakes the parallel run's coordinator once (`/automate --resume <run_id>`),
+// instead of sitting for the owner. The fixtures mirror the live run of 2026-12-08 (`automate-2026-12-08-223227`,
+// read-only): its coordinator session 339 launched L1 and completed; L1 then parked `scope_hold` (a single-lane wave,
+// so Loomwright's `lane-scope-check` reads `clear`) and waited for a coordinator that was gone. Never a real Loomwright,
+// lane process or model: `lane-status` and the session manager are fakes.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { agentSettingsPath } from "../src/agents/index.js";
+import { AUTOMATE_PARALLEL_RUN_POLICY, AUTOMATE_RUN_KEY, handleAutomateRun } from "../src/automate/launch.js";
+import { checkoutBusy, queuedRuns } from "../src/automate/run-queue.js";
+import { COORDINATOR_WAKE_EVENT, applyWake, seenKeys, parseWakeDoc, wakeCoordinators, wakeKeysOf } from "../src/loomwright/coordinator-wake.js";
+import type { CoordinatorWakeDeps, WakeDoc } from "../src/loomwright/coordinator-wake.js";
+import { openLaneRuns } from "../src/loomwright/lane-watch.js";
+import type { LaneRunRow } from "../src/loomwright/lane-watch.js";
+import { lanesRootOf } from "../src/loomwright/lanes.js";
+import type { ScriptRun } from "../src/loomwright/lanes.js";
+import { EventLoop, enqueueEvent, getWorkStep } from "../src/loop/index.js";
+import type { EventSessions } from "../src/loop/types.js";
+import type { SessionHandle, SessionRow, StartSessionParams } from "../src/sessions/index.js";
+import { Store } from "../src/store/index.js";
+import { makeCheckout } from "./fixtures/loomwright-run-files/harness.js";
+
+const RUN = "automate-2026-12-08-223227";
+const COORD = 339;
+const NOW = new Date("2026-12-08T17:30:00.000Z");
+const CALLER = { id: 210, agent: "mason", playbook: 5, playbook_version: 2, task_id: null, model: "claude-sonnet-5-5", status: "completed" } as const;
+
+let tmp: string;
+let store: Store;
+let checkout: string;
+const sessionStatus = new Map<number, string>();
+
+const dir = (): string => join(checkout, ".supervisor", "automate");
+const laneDir = (lane: string): string => join(lanesRootOf(checkout, RUN), lane);
+
+function runFile(status = "running"): void {
+  mkdirSync(dir(), { recursive: true });
+  writeFileSync(join(dir(), `${RUN}.md`), `# Automate Run: ${RUN} — all open backlog items (parallel 3)\n## Status: ${status}\n## Run Config\n- mode: safe | limit: 43\n- parallel: 3\n## Current\n- item: null | status: null | pr: null | branch: null\n- pause_reason: null\n`);
+}
+
+/** The `.lanes` table: one row per lane, no live process (`-` pid). */
+function table(lanes: readonly string[]): void {
+  const head = "#lane\tpath\titem\trun_id\tpid\tpid_start\tsession_id\tstate\tlast_launch_utc\tblocked_reason\n";
+  writeFileSync(join(dir(), `${RUN}.lanes`), head + lanes.map((l) => `${l}\t${laneDir(l)}\t.supervisor/requirements/${l}.md\t${RUN}-${l}\t-\t-\ts-${l}\tlaunched\t2026-12-08T17:04:05Z\t-\n`).join(""));
+}
+
+/** A pending question in `lane`'s inbox (the lane reads `awaiting_input`, in flight). */
+function question(lane: string, id: string): void {
+  const inbox = join(laneDir(lane), ".supervisor", "inbox");
+  mkdirSync(join(inbox, "questions"), { recursive: true });
+  mkdirSync(join(inbox, "answers"), { recursive: true });
+  writeFileSync(join(inbox, "questions", `${id}.json`), "{}");
+}
+
+/** The coordinator's own launch (a parallel backlog start, playbook attribution) and its session, ended as `status`. */
+function coordinator(status = "completed", reason = "result_success"): LaneRunRow {
+  const run = { repo: "o/r", backlog: join(checkout, ".supervisor", "requirements", "_BACKLOG.md"), checkout, playbook: 5, playbook_version: 2, task: null, source_session: CALLER.id, flags: { limit: 43, parallel: 3 } };
+  const q = enqueueEvent(store, { kind: "message", payload: { agent: "mason", [AUTOMATE_RUN_KEY]: run } }, NOW).id;
+  store.prepare("UPDATE event_queue SET status = 'done' WHERE id = ?").run(q);
+  store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (?, 'mason', ?, ?)").run(COORD, status, checkout);
+  store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run(`event:${q}:automate-run`, JSON.stringify({ session_id: COORD }));
+  store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'session_status', 'kernel', ?, ?)").run(NOW.toISOString(), COORD, JSON.stringify({ from: "running", to: status, reason }));
+  sessionStatus.set(COORD, status);
+  store
+    .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, 'mason', ?, ?)")
+    .run(checkout, RUN, COORD, `/loomwright:automate --backlog b --limit 43 --parallel 3`, NOW.toISOString());
+  return openLaneRuns(store)[0] as LaneRunRow;
+}
+
+const doc = (lanes: readonly (readonly [string, string])[], extra: Partial<WakeDoc> = {}): WakeDoc => ({ run_status: "running", lanes: lanes.map(([lane, state]) => ({ lane, state })), waves: [], ...extra });
+
+const deps = (over: Partial<CoordinatorWakeDeps> = {}): CoordinatorWakeDeps => ({
+  installOf: () => "/lw",
+  getSession: (id) => (sessionStatus.has(id) ? { status: sessionStatus.get(id) as string } : undefined),
+  now: () => NOW,
+  killSwitchEngaged: () => false,
+  ...over,
+});
+
+/** The queued wakes: each pending `automate_run` resume payload. */
+function queuedWakes(): Record<string, unknown>[] {
+  return store
+    .prepare<[], string>("SELECT payload_json FROM event_queue WHERE status = 'pending' ORDER BY id")
+    .pluck()
+    .all()
+    .map((p) => (JSON.parse(p) as Record<string, Record<string, unknown>>)[AUTOMATE_RUN_KEY] as Record<string, unknown>)
+    .filter((r) => r.kind === "resume");
+}
+
+beforeEach(() => {
+  tmp = mkdtempSync(join(tmpdir(), "studio-coordinator-wake-"));
+  const dataDir = join(tmp, "data");
+  store = new Store({ dataDir });
+  checkout = makeCheckout(tmp, "loomwright");
+  const file = agentSettingsPath(dataDir, "mason");
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, JSON.stringify({ model: "claude-sonnet-5-5", permission_mode: "default", tool_policy: { allowedTools: ["Read"], allowedBashPrefixes: [] }, connectors: { github: "write" }, workspaces: [checkout] }));
+  store.prepare("INSERT INTO agents (id, display_name, avatar_shape, avatar_hue, status, created_by, charter_json) VALUES ('mason', 'Mason', 'crab', 'crew-teal', 'active', 'owner', '{}')").run();
+  store.prepare("INSERT INTO playbooks (id, slug, name, owning_agent, intent, version, mode, merge_requirement, status) VALUES (5, 'pb5', 'pb5', 'mason', 'Hand tickets over', 2, 'live', 'none', 'enabled')").run();
+  sessionStatus.clear();
+  runFile();
+  table(["L1"]);
+});
+
+afterEach(() => {
+  store.close();
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+describe("which lane events are the coordinator's (wakeKeysOf, mirroring Loomwright's lane-wait)", () => {
+  it("wakes for a scope hold, a stall, a park, a wave end, a merge, a held answer or launch, and an unknown state", () => {
+    const keys = wakeKeysOf(
+      doc(
+        [["L1", "scope_hold"], ["L2", "stalled"], ["L3", "escalated"], ["L4", "ready_for_release"], ["L5", "merged"], ["L6", "answer_pending"], ["L7", "held_for_load"], ["L8", "unknown"]],
+        { waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged" }, { pr: "https://github.com/o/r/pull/8", state: "open" }] },
+      ),
+    );
+    expect(keys).toEqual([
+      "state L1 scope_hold", "state L2 stalled", "state L3 escalated", "state L4 ready_for_release", "state L5 merged", "state L6 answer_pending", "state L7 held_for_load", "state L8 unknown",
+      "wave https://github.com/o/r/pull/9 merged",
+    ].sort());
+  });
+
+  it("never wakes for a working lane, one the coordinator drives, or the owner's own lane question", () => {
+    const quiet = [["L1", "created"], ["L2", "running"], ["L3", "awaiting_merge"], ["L4", "awaiting_go"], ["L5", "done"], ["L6", "removed"], ["L7", "abandoned"], ["L8", "awaiting_input"]] as const;
+    expect(wakeKeysOf(doc(quiet))).toEqual([]);
+  });
+
+  it("reads lane-status --json's run status, lanes and waves, and nothing from a document that does not parse", () => {
+    const out = `${JSON.stringify({ schema_version: 1, parent_run_id: RUN, lanes: [{ lane: "L1", state: "scope_hold", reason: "held" }, { lane: "x", state: "running" }], waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged" }], run_status: "running" })}\n`;
+    expect(parseWakeDoc(out)).toEqual({ run_status: "running", lanes: [{ lane: "L1", state: "scope_hold" }], waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged" }] });
+    expect(parseWakeDoc("lane-status: no lane table")).toBeUndefined();
+  });
+});
+
+describe("waking the coordinator (applyWake)", () => {
+  it("a clear single-lane scope_hold (the live run) wakes the coordinator with one resume, and makes no owner card", () => {
+    const run = coordinator();
+    const out = applyWake(store, run, doc([["L1", "scope_hold"]]), deps());
+    expect(out).toMatchObject({ woke: true, keys: ["state L1 scope_hold"] });
+    // One resume of the run, attributed as its coordinator's launch, naming the linked run it wakes.
+    expect(queuedWakes()).toEqual([{ kind: "resume", run_id: RUN, coordinator_wake: run.id, repo: "o/r", checkout, playbook: 5, playbook_version: 2, task: null, source_session: CALLER.id }]);
+    expect(store.prepare("SELECT source_ref FROM event_queue WHERE status = 'pending'").pluck().get()).toBe(`lw-coordinator-wake:${run.id}:1`);
+    const ev = store.prepare<[string], string>("SELECT payload_json FROM events WHERE kind = ?").pluck().get(COORDINATOR_WAKE_EVENT);
+    expect(JSON.parse(ev as string)).toMatchObject({ lane_run: run.id, parent_run_id: RUN, keys: ["state L1 scope_hold"], joined: false });
+    // Not an owner card: no notification, no approval. Loomwright's coordinator decides the re-gate (lane-scope-check).
+    expect(store.prepare("SELECT COUNT(*) FROM notifications").pluck().get()).toBe(0);
+    expect(store.prepare("SELECT COUNT(*) FROM approvals").pluck().get()).toBe(0);
+  });
+
+  it("wakes once per event: the same state again adds nothing; a lane that leaves it and comes back wakes again", () => {
+    const run = coordinator();
+    applyWake(store, run, doc([["L1", "scope_hold"]]), deps());
+    store.prepare("UPDATE event_queue SET status = 'done' WHERE status = 'pending'").run();
+    expect(applyWake(store, run, doc([["L1", "scope_hold"]]), deps())).toMatchObject({ woke: false, why: "nothing_new" });
+    expect(applyWake(store, run, doc([["L1", "running"]]), deps())).toMatchObject({ woke: false, why: "nothing_new" });
+    expect([...seenKeys(store, run.id)]).toEqual([]);
+    expect(applyWake(store, run, doc([["L1", "scope_hold"]]), deps())).toMatchObject({ woke: true });
+    expect(store.prepare("SELECT source_ref FROM event_queue WHERE status = 'pending'").pluck().get()).toBe(`lw-coordinator-wake:${run.id}:2`);
+  });
+
+  it("several events in one read are one wake; a new event while a wake is queued joins it", () => {
+    const run = coordinator();
+    expect(applyWake(store, run, doc([["L1", "scope_hold"], ["L2", "stalled"]]), deps())).toMatchObject({ woke: true, keys: ["state L1 scope_hold", "state L2 stalled"] });
+    expect(applyWake(store, run, doc([["L1", "scope_hold"], ["L2", "stalled"], ["L3", "died"]]), deps())).toMatchObject({ woke: false, why: expect.stringMatching(/^joined_queued: /), keys: ["state L3 died"] });
+    expect(queuedWakes()).toHaveLength(1);
+  });
+
+  it("the owner's merge of the wave PR wakes the coordinator to close the wave (wake-on-merge)", () => {
+    const run = coordinator();
+    const out = applyWake(store, run, doc([["L1", "merged"]], { waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged" }] }), deps());
+    expect(out).toMatchObject({ woke: true, keys: ["state L1 merged", "wave https://github.com/o/r/pull/9 merged"] });
+  });
+
+  it("wakes nothing, and records nothing, while the coordinator is live, the kill switch is on, or the run is not running", () => {
+    const run = coordinator("running");
+    expect(applyWake(store, run, doc([["L1", "scope_hold"]]), deps())).toMatchObject({ woke: false, why: "coordinator_live" });
+    sessionStatus.set(COORD, "completed");
+    // The session manager's view and the sessions table can lag each other: a live row in the checkout blocks too.
+    expect(applyWake(store, run, doc([["L1", "scope_hold"]]), deps())).toMatchObject({ woke: false, why: `run_session_live: session ${COORD}` });
+    store.prepare("UPDATE sessions SET status = 'completed' WHERE id = ?").run(COORD);
+    expect(applyWake(store, run, doc([["L1", "scope_hold"]]), deps({ killSwitchEngaged: () => true }))).toMatchObject({ woke: false, why: "kill_switch" });
+    expect(applyWake(store, run, doc([["L1", "scope_hold"]], { run_status: "paused" }), deps())).toMatchObject({ woke: false, why: "run_not_running: paused" });
+    runFile("paused");
+    expect(applyWake(store, run, doc([["L1", "scope_hold"]]), deps())).toMatchObject({ woke: false, why: "run_not_running: running" });
+    expect([...seenKeys(store, run.id)]).toEqual([]);
+    expect(queuedWakes()).toEqual([]);
+    runFile("running");
+    expect(applyWake(store, run, doc([["L1", "scope_hold"]]), deps())).toMatchObject({ woke: true });
+  });
+
+  it("never wakes a coordinator the owner stopped or killed, one that failed, or one whose lanes were stopped", () => {
+    const run = coordinator("stopped", "owner_stop");
+    expect(applyWake(store, run, doc([["L1", "stalled"]]), deps())).toMatchObject({ woke: false, why: "coordinator_stopped" });
+    sessionStatus.set(COORD, "completed");
+    store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'session_status', 'kernel', ?, ?)").run(NOW.toISOString(), COORD, JSON.stringify({ reason: "owner_kill" }));
+    expect(applyWake(store, run, doc([["L1", "stalled"]]), deps())).toMatchObject({ woke: false, why: "owner_kill" });
+    store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'session_status', 'kernel', ?, ?)").run(NOW.toISOString(), COORD, JSON.stringify({ reason: "result_success" }));
+    store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'lane_stop', 'kernel', ?, ?)").run(NOW.toISOString(), COORD, JSON.stringify({ lane_run: run.id }));
+    expect(applyWake(store, run, doc([["L1", "stalled"]]), deps())).toMatchObject({ woke: false, why: "lanes_stopped" });
+    sessionStatus.set(COORD, "failed");
+    expect(applyWake(store, run, doc([["L1", "stalled"]]), deps())).toMatchObject({ woke: false, why: "coordinator_failed" });
+  });
+
+  it("respects the project's Automate mode: Manual wakes nothing (the owner drives it), Ask and Auto wake", () => {
+    const run = coordinator();
+    store.prepare("INSERT INTO saved_workspaces (id, path, repo, added_at, last_used_at) VALUES (3, ?, 'o/r', 't', 't')").run(checkout);
+    store.prepare("INSERT INTO loomwright_action_modes (workspace_id, action, mode, set_at, set_by) VALUES (3, 'automate', 'manual', ?, 'owner')").run(NOW.toISOString());
+    expect(applyWake(store, run, doc([["L1", "scope_hold"]]), deps())).toMatchObject({ woke: false, why: "automate_mode_manual" });
+    store.prepare("UPDATE loomwright_action_modes SET mode = 'ask'").run();
+    expect(applyWake(store, run, doc([["L1", "scope_hold"]]), deps())).toMatchObject({ woke: true });
+  });
+
+  it("never wakes for the owner's lane question (Studio relays it); a working lane alone wakes nothing", () => {
+    const run = coordinator();
+    expect(applyWake(store, run, doc([["L1", "awaiting_input"], ["L2", "running"]]), deps())).toMatchObject({ woke: false, why: "nothing_new" });
+    expect(queuedWakes()).toEqual([]);
+  });
+});
+
+describe("the pass (wakeCoordinators) reads lane-status --json", () => {
+  it("wakes from Loomwright's own status document, and an unreadable one changes nothing", async () => {
+    const run = coordinator();
+    const calls: string[][] = [];
+    const status: ScriptRun = async (script, args) => {
+      calls.push([script, ...args]);
+      return { code: 0, stdout: `${JSON.stringify({ schema_version: 1, parent_run_id: RUN, lanes: [{ lane: "L1", state: "scope_hold" }], waves: [], run_status: "running" })}\n`, stderr: "" };
+    };
+    const broken: ScriptRun = async () => ({ code: 1, stdout: "", stderr: "boom" });
+    expect(await wakeCoordinators(store, deps({ run: broken }))).toEqual([{ lane_run: run.id, woke: false, why: "lane_status_unreadable: boom", keys: [] }]);
+    expect(await wakeCoordinators(store, deps({ run: status }))).toMatchObject([{ woke: true, keys: ["state L1 scope_hold"] }]);
+    expect(calls[0]).toEqual(["/lw/scripts/automate-lanes.sh", "lane-status", `.supervisor/automate/${RUN}.md`, "--json"]);
+  });
+});
+
+describe("the launch runs a wake under the run's own lanes (D63), and nothing else", () => {
+  function loopWith(starts: StartSessionParams[]): EventLoop {
+    store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (?, 'mason', 'completed', ?)").run(CALLER.id, checkout);
+    const sessions: EventSessions = {
+      async startSession(params) {
+        starts.push(params);
+        return { id: 400 + starts.length } as unknown as SessionHandle;
+      },
+      resumeSession: () => Promise.reject(new Error("unexpected resume")),
+      getSession: (id) => (id === CALLER.id ? ({ ...CALLER } as unknown as SessionRow) : undefined),
+      // D60: a parallel run's sessions start only on the CLI login.
+      runAuthProviderId: "cli-login",
+    };
+    return new EventLoop({ store, handlers: { message: handleAutomateRun }, sessions });
+  }
+
+  it("starts the coordinator's bare --resume while another of its lanes waits on the owner; the owner's own Resume still waits", async () => {
+    table(["L1", "L2"]);
+    question("L2", "toolu_q2");
+    const run = coordinator();
+    const starts: StartSessionParams[] = [];
+    const loop = loopWith(starts);
+    // The owner's plain resume of the same run: L2 is in flight, so it waits in the queue (#397's guard stands).
+    const plain = { kind: "resume", run_id: RUN, repo: "o/r", checkout, playbook: 5, playbook_version: 2, task: null, source_session: CALLER.id };
+    expect(checkoutBusy(store, checkout, plain)).toMatch(/^lanes_running: /);
+    // The wake: the run's own lanes are not a second drain.
+    applyWake(store, run, doc([["L1", "scope_hold"], ["L2", "awaiting_input"]]), deps());
+    const wake = queuedRuns(store)[0];
+    expect(wake).toMatchObject({ kind: "resume", run_id: RUN, coordinator_wake: run.id });
+    expect(checkoutBusy(store, checkout, wake as NonNullable<typeof wake>)).toBeUndefined();
+    await loop.tick();
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toMatchObject({ prompt: `/loomwright:automate --resume ${RUN}`, cwd: checkout, policy: { loomwrightLaneCoordinator: AUTOMATE_PARALLEL_RUN_POLICY.loomwrightLaneCoordinator } });
+  });
+
+  it("a wake that went stale before it ran (the run parked) starts nothing", async () => {
+    const run = coordinator();
+    const starts: StartSessionParams[] = [];
+    const loop = loopWith(starts);
+    applyWake(store, run, doc([["L1", "scope_hold"]]), deps());
+    const queueId = queuedRuns(store)[0]?.queue_id as number;
+    runFile("paused");
+    await loop.tick();
+    expect(starts).toEqual([]);
+    expect(getWorkStep(store, `event:${queueId}:automate-run`)?.result).toEqual({ session_id: null, skipped: `coordinator_wake_stale: ${RUN} reads paused` });
+  });
+
+  it("refuses a malformed coordinator_wake", async () => {
+    coordinator();
+    const starts: StartSessionParams[] = [];
+    const loop = loopWith(starts);
+    enqueueEvent(store, { kind: "message", payload: { agent: "mason", [AUTOMATE_RUN_KEY]: { kind: "resume", run_id: RUN, repo: "o/r", checkout, playbook: 5, playbook_version: 2, task: null, source_session: CALLER.id, coordinator_wake: "1" } } });
+    expect(await loop.tick()).toMatchObject({ failed: 1 });
+    expect(starts).toEqual([]);
+  });
+});

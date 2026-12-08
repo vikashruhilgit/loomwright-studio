@@ -73,6 +73,7 @@ import type { ReportInstall, ReportRunner, ReportsDeps, ServedReportBody } from 
 import type { RunStateRead } from "../automate/run-state.js";
 import { answerLane, installOfSession, laneAnswerInputOf, laneQuestionsDue, workspaceLanes } from "../loomwright/lane-view.js";
 import { laneWatchDue } from "../loomwright/lane-watch.js";
+import { coordinatorWakeDue } from "../loomwright/coordinator-wake.js";
 import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
 import { fetchMetaMirror, metaReadOf } from "../loomwright/meta-mirror.js";
 import { readyCheck } from "../loomwright/ready-check.js";
@@ -880,6 +881,14 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
     laneWatchDue(engine.store, { getSession: (id) => engine.deps.sessions.getSession(id), stopSession: lanes.stopSession }, engine.deps.now());
     // A lane's question notifies the owner once, as the coordinator's held questions do (read off the tick, never awaited).
     laneQuestionsDue(engine.store, { installOf: (id) => installOfSession(engine.store, id), now: engine.deps.now });
+    // D63: a lane event that is the coordinator's (a scope hold, a stall, a park, a wave end, a merged wave) wakes the
+    // run's coordinator once, as Loomwright's `lane-wait` would have (read off the tick, never awaited).
+    coordinatorWakeDue(engine.store, {
+      installOf: (id) => installOfSession(engine.store, id),
+      getSession: (id) => engine.deps.sessions.getSession(id),
+      now: engine.deps.now,
+      killSwitchEngaged: engine.actions.killSwitchEngaged,
+    });
   }
   await settleCockpitApprovals(engine.actions);
   const due = runDueReportRefreshes({ ...engine.reports, listWorkspaces: listSavedWorkspaces });
