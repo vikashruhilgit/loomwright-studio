@@ -429,14 +429,16 @@ const TOUR: readonly TourStop[] = [
       await expect(byId(page, SETTINGS.login)).toBeEnabled();
     },
     keys: async (page) => {
-      // Tab reaches each Copy, Reveal, both switches and the three theme buttons, in that order (settings.spec AC8).
+      // Account shows the three Copy buttons. Reveal, the switches and the theme buttons are on their own panes (settings.spec AC8).
       await tabToId(page, SETTINGS.copy);
       const seen: string[] = [];
-      for (let i = 0; i < 8; i += 1) {
+      for (let i = 0; i < 2; i += 1) {
         await page.keyboard.press("Tab");
         seen.push(await focusedId(page));
       }
-      expect(seen).toEqual([SETTINGS.copy, SETTINGS.copy, SETTINGS.reveal, SETTINGS.login, SETTINGS.notifications, SETTINGS.themeSystem, SETTINGS.themeLight, SETTINGS.themeDark]);
+      expect(seen).toEqual([SETTINGS.copy, SETTINGS.copy]);
+      await page.keyboard.press("Tab");
+      expect(await page.evaluate(() => document.activeElement?.closest('[data-testid="dock"]') !== null), "after the copies, focus continues into the dock").toBe(true);
     },
   },
 ];

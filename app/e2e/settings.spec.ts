@@ -249,7 +249,7 @@ test("AC2: the provider, its account, health, token created and life, the three 
   expect(await page.evaluate(() => document.body.innerText)).not.toContain(FIXTURE_SECRET);
   // The shell draws the one heading; the screen's own are h2 and below.
   expect(await page.locator("h1").allTextContents()).toEqual(["Settings"]);
-  await expect(page.getByRole("button", { name: /^Settings/ })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByTestId("sidebar").getByRole("navigation", { name: "Screens" }).getByRole("button", { name: /^Settings/ })).toHaveAttribute("aria-current", "page");
   // Populated has no subtitle: the title alone (the mockup's `R.sub` is ''); "last known" is only for the unreachable view.
   expect(await textOf(page, SUBTITLE)).toBe("");
   await expect(byId(page, IDS.lastKnown)).toHaveCount(0);
@@ -519,6 +519,7 @@ test("AC7: when the kernel stops the shared band shows over the last data, 'last
   await expect(byId(page, IDS.error)).toHaveCount(0);
   await expect(byId(page, SUBTITLE)).toHaveText("last known");
   expect(await rows(), "the remounted rows are the last read").toEqual(before);
+  await showPane(page, "Kernel");
   await expect(reveal).toBeDisabled();
   await expect(reveal).toHaveAttribute("title", "Needs the kernel");
   await expectHealthMarked();
@@ -612,7 +613,15 @@ test("the window never scrolls: Settings scrolls inside its pane, and an absolut
   const doc = () => page.evaluate(() => ({ scrollHeight: document.scrollingElement!.scrollHeight, clientHeight: document.scrollingElement!.clientHeight, scrollTop: document.scrollingElement!.scrollTop }));
   const at = await doc();
   expect(at.scrollHeight, "the document is no taller than the window").toBe(at.clientHeight);
-  await page.mouse.move(800, 400);
+  // Account fits the default window. A short window is what makes the pane overflow, so the wheel has a scroller to move.
+  await app?.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setContentSize(1180, 360);
+  });
+  const shrunk = await doc();
+  expect(shrunk.scrollHeight, "the document stays within the short window").toBe(shrunk.clientHeight);
+  const box = await page.locator(".content").boundingBox();
+  expect(box).not.toBeNull();
+  if (box !== null) await page.mouse.move(box.x + box.width / 2, box.y + Math.min(40, box.height / 2));
   for (let i = 0; i < 10; i += 1) await page.mouse.wheel(0, 800);
   await expect.poll(async () => (await doc()).scrollTop, { message: "the wheel never scrolls the window" }).toBe(0);
   await expect.poll(() => page.locator(".content").evaluate((el) => el.scrollTop), { message: "the pane scrolled instead" }).toBeGreaterThan(0);
