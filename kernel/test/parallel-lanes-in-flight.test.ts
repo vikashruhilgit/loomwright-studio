@@ -7,7 +7,9 @@
 // had no process and one pending LP-SAVE-NOTE question (lanes running, not stranded); after the answer it parked at
 // `scope_hold` with no process and no question (nothing moves it without the coordinator: stranded, Resume offered).
 // Never a real Loomwright, lane process or model: `ps` and the lane script are fakes.
-import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
@@ -16,7 +18,7 @@ import { pausedRuns, readRunState, resumeWouldDoubleDrain, summarizeRuns } from 
 import { discardAttemptRoutes } from "../src/gui/discard-attempt.js";
 import { listPausedRuns, resumeRoutes } from "../src/gui/paused-runs.js";
 import { LANE_QUESTION_NOTIFIED_EVENT, LANE_QUESTION_SOURCE, laneQuestionNotice, notifyLaneQuestions } from "../src/loomwright/lane-view.js";
-import { LANE_RESUME_GRACE_MS, lanesRootOf, liveLanesOf } from "../src/loomwright/lanes.js";
+import { LANE_RESUME_GRACE_MS, lanesRootOf, liveLanesOf, runScript } from "../src/loomwright/lanes.js";
 import type { PsRead, ScriptRun } from "../src/loomwright/lanes.js";
 import { updateCheck } from "../src/loomwright/plugin-update.js";
 import { enqueueEvent } from "../src/loop/index.js";
@@ -253,5 +255,40 @@ describe("a lane's question notifies the owner once (bug B)", () => {
       title: "Lane L3 asks: a question",
       body: `(Loomwright recorded no question text.)\nAnswer it on the Loomwright page, Queue tab, lane L3 of run ${RUN}. The lane waits until you do.`,
     });
+  });
+});
+
+// A lane the owner answers through Studio is relaunched by `lane-answer` with `nohup … &`, which keeps the group of
+// whoever ran it. Run from the kernel's group, launchd would kill it with the kernel (AbandonProcessGroup unset).
+describe("a lane script runs in its own process group", () => {
+  const pgidOf = (pid: number): number => Number(execFileSync("/bin/ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }).trim());
+  let tmp: string;
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), "lane-script-"));
+  });
+  afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+
+  it("a process the script launches with nohup & is outside the caller's group, and outlives the script", async () => {
+    const script = join(tmp, "launch.sh");
+    writeFileSync(script, "nohup sleep 30 >/dev/null 2>&1 &\necho \"$!\"\n");
+    const r = await runScript(script, [], { cwd: tmp, timeoutMs: 10_000 });
+    expect(r.code).toBe(0);
+    const pid = Number(r.stdout.trim());
+    try {
+      expect(pgidOf(pid)).not.toBe(pgidOf(process.pid));
+    } finally {
+      process.kill(pid, "SIGTERM");
+    }
+  });
+
+  it("passes stdin, reads stdout, stderr and the exit code, and ends a script past its timeout", async () => {
+    const script = join(tmp, "echo.sh");
+    writeFileSync(script, 'read -r line; echo "got $line"; echo oops >&2; exit 3\n');
+    expect(await runScript(script, [], { cwd: tmp, input: "hello\n", timeoutMs: 10_000 })).toEqual({ code: 3, stdout: "got hello\n", stderr: "oops\n" });
+    const slow = join(tmp, "slow.sh");
+    writeFileSync(slow, "sleep 20\n");
+    const started = Date.now();
+    expect((await runScript(slow, [], { cwd: tmp, timeoutMs: 300 })).code).toBeNull();
+    expect(Date.now() - started).toBeLessThan(5_000);
   });
 });

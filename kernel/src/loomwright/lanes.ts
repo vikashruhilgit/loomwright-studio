@@ -19,8 +19,13 @@
 //   question d).
 // - `laneAnswer`: `lane-answer <lane_dir> <tool_use_id> --owner-command '<the run's command>'`, stdin the answer. It
 //   resumes the lane's `claude -p`, so its env is the caller's (`SessionManager.laneCommandEnv`: the coordinator's own provider's env, no credential on `cli-login`).
+//
+// Every script runs in its own process group (`runScript`, `detached`). `lane-answer` relaunches the lane with
+// `nohup … &`, which keeps the group of whoever ran it; run from the kernel's own group, the lane would sit in the
+// launchd job's group, and launchd kills every process left in that group when the job exits (`launchd.plist(5)`
+// `AbandonProcessGroup`), so a kernel restart or reinstall would kill a lane the owner had just answered.
 
-import { execFile, execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 
@@ -43,20 +48,57 @@ export type ScriptRun = (
   opts: { readonly cwd: string; readonly env?: NodeJS.ProcessEnv; readonly input?: string; readonly timeoutMs: number },
 ) => Promise<ScriptResult>;
 
-/** The real runner: `/bin/bash <script> <args>`, no shell, bounded output and time. Never rejects. */
+/** The most bytes kept from each of a script's stdout and stderr; past it the script is ended and reads `code: null`. */
+export const SCRIPT_OUTPUT_MAX = 4 * 1024 * 1024;
+
+/**
+ * The real runner: `/bin/bash <script> <args>`, no shell, bounded output and time, in its OWN process group
+ * (`detached`), so a lane it launches never joins the kernel's launchd group (module comment). The timeout and the
+ * output bound end only the script's own pid, never its group, which may hold a lane it just launched. Never rejects.
+ */
 export const runScript: ScriptRun = (script, args, opts) =>
   new Promise((done) => {
-    const child = execFile(
-      "/bin/bash",
-      [script, ...args],
-      { cwd: opts.cwd, env: opts.env ?? process.env, timeout: opts.timeoutMs, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" },
-      (err, stdout, stderr) => {
-        const code = err === null ? 0 : typeof (err as { code?: unknown }).code === "number" ? ((err as { code: number }).code) : null;
-        done({ code, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
-      },
-    );
-    if (opts.input !== undefined) child.stdin?.end(opts.input);
-    else child.stdin?.end();
+    let settled = false;
+    let ended = false;
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    let outBytes = 0;
+    let errBytes = 0;
+    const finish = (code: number | null): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      done({ code: ended ? null : code, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") });
+    };
+    const child = spawn("/bin/bash", [script, ...args], { cwd: opts.cwd, env: opts.env ?? process.env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+    // Ended: answer at once with what was read. A process the script left behind can hold its pipes open, so waiting
+    // for them to close could wait as long as that process runs.
+    const end = (): void => {
+      ended = true;
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // already gone
+      }
+      child.stdout.destroy();
+      child.stderr.destroy();
+      finish(null);
+    };
+    const timer = setTimeout(end, opts.timeoutMs);
+    child.stdout.on("data", (d: Buffer) => {
+      outBytes += d.length;
+      if (outBytes > SCRIPT_OUTPUT_MAX) end();
+      else out.push(d);
+    });
+    child.stderr.on("data", (d: Buffer) => {
+      errBytes += d.length;
+      if (errBytes > SCRIPT_OUTPUT_MAX) end();
+      else err.push(d);
+    });
+    child.on("error", () => finish(null));
+    child.on("close", (code) => finish(typeof code === "number" ? code : null));
+    child.stdin.on("error", () => undefined);
+    child.stdin.end(opts.input ?? "");
   });
 
 /** The first line of `text`, trimmed, at most 300 characters. */
