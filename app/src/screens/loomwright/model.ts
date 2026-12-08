@@ -67,6 +67,22 @@ export function forcedManualWords(reason: LoomwrightForcedManual): string {
   }
 }
 
+/** The project tab that shows a report's rows, where the page has one (the janitor report is the Cleanup tab). */
+export function reportTab(report: string): "cleanup" | "backlog" | null {
+  return report === "janitor" ? "cleanup" : report === "backlog" ? "backlog" : null;
+}
+
+/**
+ * For a command Studio cannot run whose work a guarded action does from the kernel (`handled_by`), what the card says
+ * instead of "run it yourself"; null when there is no such action.
+ */
+export function handledByWords(entry: Pick<LoomwrightCatalogueEntry, "name" | "handled_by">): string | null {
+  if (typeof entry.handled_by !== "string" || entry.handled_by === "") return null;
+  const tab = reportTab(entry.name);
+  const where = tab === "cleanup" ? " on the Cleanup tab" : tab === "backlog" ? " on the Backlog tab" : "";
+  return `Studio runs ${entry.name}'s report itself and clears the rows you pick${where}, through Loomwright's ${entry.handled_by} action. Its own session is not allowed the scripts it needs.`;
+}
+
 /** Where a secret input is set: never in Studio. */
 export const SECRET_INPUT_WORDS =
   "It needs a secret only you can enter. Set it yourself in a terminal in this project, with Loomwright's own setup. Studio never asks for it and offers no field for it.";

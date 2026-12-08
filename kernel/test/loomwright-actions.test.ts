@@ -829,6 +829,16 @@ describe("policy_blocked: a command its session policy can never complete is alw
     expect(cockpitActionsOf(pinned()).find((a) => a.name === "janitor")).toMatchObject({ kind: "command", blocked_scripts: ["janitor-report.sh", "proc-registry.sh"] });
   });
 
+  it("janitor's work is handled by janitor-act, the guarded action on the janitor report; nothing else is", () => {
+    const actions = cockpitActionsOf(pinned());
+    expect(actions.find((a) => a.name === "janitor")?.handled_by).toBe("janitor-act");
+    // Only a blocked command gets a handler, and a guarded action never has one.
+    for (const a of actions.filter((x) => x.name !== "janitor")) expect(a.handled_by, a.name).toBeNull();
+    // Derived from the contract: with no guarded action on its report, a blocked command has no handler.
+    const bare = { ...pinned(), actions: [] };
+    expect(cockpitActionsOf(bare).find((a) => a.name === "janitor")).toMatchObject({ blocked_scripts: ["janitor-report.sh", "proc-registry.sh"], handled_by: null });
+  });
+
   it("an owner start and the backlog-stale-runs signal start of janitor, in Ask or Auto, answer a plain step naming the scripts; no session, no card, no row", async () => {
     // Pin: deleting the policy_blocked check starts a janitor session the policy denies its first script call.
     const e = env();
@@ -838,6 +848,8 @@ describe("policy_blocked: a command its session policy can never complete is alw
       expect(owner).toMatchObject({ ok: true, mode: "manual", run: null, forced_manual: "policy_blocked" });
       if (!owner.ok || owner.mode !== "manual") throw new Error("expected manual");
       expect(owner.step).toContain("janitor-report.sh, proc-registry.sh");
+      expect(owner.step).toContain("through Loomwright's janitor-act action instead");
+      expect(owner.step).not.toContain("Run it yourself");
       const sig = await start(e, { action: "janitor", startedBy: "signal", signal: { id: "backlog-stale-runs", fingerprint: "fp-1" } });
       expect(sig).toMatchObject({ ok: true, mode: "manual", run: null, forced_manual: "policy_blocked" });
     }

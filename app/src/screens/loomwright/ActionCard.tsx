@@ -23,6 +23,7 @@ import { TextField } from "../../components/Input/Input";
 import { approvalHash } from "../menubar/links";
 import { isRecord, safe } from "../settings/model";
 import { readActionRun, replyProblem, setMode, startAction } from "./cockpit-api";
+import { workspaceLink } from "./route";
 import {
   type ChangeRow,
   MODES,
@@ -33,6 +34,8 @@ import {
   effectWords,
   effectiveMode,
   forcedManualWords,
+  handledByWords,
+  reportTab,
   timeText,
   unavailableWords,
   wordsOf,
@@ -250,6 +253,10 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
   const effective = effectiveMode(shown);
   const forced = entry.forced_manual;
   const unavailable = unavailableWords(entry);
+  // A command Studio cannot run whose work a guarded action does from the kernel: say so, and open that report's tab
+  // instead of offering a Run that can only answer "run it yourself".
+  const handled = forced === "policy_blocked" ? handledByWords(entry) : null;
+  const handledTab = handled !== null ? reportTab(entry.name) : null;
   const secret = forced === "secret_input" || entry.secret_input;
   const name = safe(entry.name);
   // The named inputs a start takes: a guarded action's rows (`ids`, when it acts on a report) and each named input;
@@ -327,7 +334,7 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
         </p>
         {forced === null ? null : (
           <p className="loomwright-quiet" data-testid="loomwright-forced">
-            {forcedManualWords(forced)}
+            {handled ?? forcedManualWords(forced)}
           </p>
         )}
         {unavailable === null ? null : (
@@ -383,9 +390,15 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
         </div>
       ) : null}
       <div className="loomwright-card-actions">
-        <Button size="row" variant="secondary" loading={busy} disabled={runDisabled} onClick={run} data-role="run" data-testid="loomwright-run">
-          {`Run ${name}`}
-        </Button>
+        {handledTab !== null ? (
+          <Button size="row" variant="secondary" onClick={() => (window.location.hash = workspaceLink(workspace, handledTab))} data-testid="loomwright-open-tab">
+            {handledTab === "cleanup" ? "Open Cleanup" : "Open Backlog"}
+          </Button>
+        ) : (
+          <Button size="row" variant="secondary" loading={busy} disabled={runDisabled} onClick={run} data-role="run" data-testid="loomwright-run">
+            {`Run ${name}`}
+          </Button>
+        )}
       </div>
       <div className="loomwright-action-after">
         <RunOutcome outcome={outcome} />

@@ -180,6 +180,12 @@ export interface CockpitActionDef {
   readonly needs_input: readonly string[];
   /** The scripts a command needs that its session policy does not admit (`cockpitBlockedScripts`); empty for a guarded action. */
   readonly blocked_scripts: readonly string[];
+  /**
+   * For a command Studio cannot run (`blocked_scripts` non-empty): the guarded action the same contract declares on the
+   * report of the command's own name, which the kernel runs itself instead (18.3.0+: `janitor` → `janitor-act`, acting
+   * on rows of the `janitor` report). Null otherwise. Derived from the contract, never a name list.
+   */
+  readonly handled_by: string | null;
   readonly source: CockpitSource | null;
   /** A guarded action's install-relative script, args template and report; `null` for a command. */
   readonly script: string | null;
@@ -195,23 +201,29 @@ export interface CockpitActionDef {
  */
 export function cockpitActionsOf(contract: ResolvedCockpitContract): CockpitActionDef[] {
   const secretFixes = new Set((contract.setup?.modules ?? []).filter((m) => m.input_is_secret && m.fix !== null).map((m) => m.fix as string));
-  const out: CockpitActionDef[] = contract.commands.map((c) => ({
-    name: c.name,
-    kind: "command",
-    effect: c.effect,
-    exclusive: c.exclusive === true,
-    interactive: c.interactive === true,
-    manual_only: false,
-    never_from_host: false,
-    secret_input: secretFixes.has(c.name),
-    needs_input: [],
-    blocked_scripts: cockpitBlockedScripts(c.effect, c.name),
-    source: c.source,
-    script: null,
-    args_template: [],
-    report: null,
-    refuses: null,
-  }));
+  const commandNames = new Set(contract.commands.map((c) => c.name));
+  const out: CockpitActionDef[] = contract.commands.map((c) => {
+    const blocked = cockpitBlockedScripts(c.effect, c.name);
+    const handler = blocked.length === 0 ? undefined : contract.actions.find((a) => a.report === c.name && !commandNames.has(a.name));
+    return {
+      name: c.name,
+      kind: "command",
+      effect: c.effect,
+      exclusive: c.exclusive === true,
+      interactive: c.interactive === true,
+      manual_only: false,
+      never_from_host: false,
+      secret_input: secretFixes.has(c.name),
+      needs_input: [],
+      blocked_scripts: blocked,
+      handled_by: handler?.name ?? null,
+      source: c.source,
+      script: null,
+      args_template: [],
+      report: null,
+      refuses: null,
+    };
+  });
   const names = new Set(out.map((a) => a.name));
   for (const a of contract.actions) {
     if (names.has(a.name)) continue;
@@ -227,6 +239,7 @@ export function cockpitActionsOf(contract: ResolvedCockpitContract): CockpitActi
       secret_input: secretFixes.has(a.name),
       needs_input: [...a.needs_input],
       blocked_scripts: [],
+      handled_by: null,
       source: a.source,
       script: a.script,
       args_template: [...a.args],
@@ -509,6 +522,9 @@ function manualStep(action: CockpitActionDef, project: string, forced: ForcedMan
             ? `Studio's session for it is not allowed the Loomwright scripts it needs (${blocked.join(", ")}), so it could not finish`
             : "its mode is manual";
   const how = forced === null ? " To have Studio run it, set its mode to Ask or Auto." : "";
+  if (forced === "policy_blocked" && action.handled_by !== null) {
+    return `Studio does not run ${what} in ${project} because ${why}. Studio reads the ${action.name} report itself and clears the rows you pick through Loomwright's ${action.handled_by} action instead.`;
+  }
   return `Studio does not run ${what} in ${project} because ${why}. Run it yourself in that project when you are ready.${how}`;
 }
 

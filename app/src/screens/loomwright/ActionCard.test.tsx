@@ -80,6 +80,25 @@ describe("what a card shows", () => {
     for (const radio of c.getAllByRole("radio")) expect((radio as HTMLInputElement).disabled).toBe(true);
   });
 
+  it("a command Studio cannot run whose work a guarded action does says so and opens that report's tab instead of Run", () => {
+    const fake = kernel();
+    const el = card(fake, entry("janitor", { effect: "local-write", forced_manual: "policy_blocked", handled_by: "janitor-act" }));
+    const c = within(el);
+    expect(c.getByTestId("loomwright-forced").textContent).toBe(
+      "Studio runs janitor's report itself and clears the rows you pick on the Cleanup tab, through Loomwright's janitor-act action. Its own session is not allowed the scripts it needs.",
+    );
+    expect(c.queryByTestId("loomwright-run")).toBeNull();
+    fireEvent.click(c.getByTestId("loomwright-open-tab"));
+    expect(window.location.hash).toBe("#/loomwright/1/cleanup");
+  });
+
+  it("a blocked command with no guarded action keeps its Run and the plain reason", () => {
+    const fake = kernel();
+    const el = card(fake, entry("setup", { effect: "local-write", forced_manual: "policy_blocked" }));
+    expect(within(el).getByTestId("loomwright-forced").textContent).toBe("Always Manual: Studio's session for it is not allowed the Loomwright scripts it needs, so it could not finish.");
+    expect(within(el).getByTestId("loomwright-run")).toBeTruthy();
+  });
+
   it("an exclusive action single drain refuses names the live run, and Run is disabled outside Manual", () => {
     const fake = kernel();
     const el = card(fake, entry("automate", { mode: "auto", exclusive: true, unavailable: { error: "run_live", message: "Loomwright run automate-2026-12-03-1 is live" } }));
