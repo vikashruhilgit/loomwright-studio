@@ -17,6 +17,7 @@ import { useLoomwrightCommands } from "./commands";
 import { Overview, WorkspaceSummary, workspaceName } from "./Overview";
 import { ProjectTabs } from "./ProjectTabs";
 import { parseLoomwrightHash, workspaceLink } from "./route";
+import { UpdateLoomwright } from "./UpdateLoomwright";
 
 /** `window.location.hash`, kept current. */
 function useHash(): string {
@@ -126,9 +127,20 @@ export function LoomwrightScreen({ api, registry = commandRegistry, pollMs = POL
     }
   });
 
+  const afterUpdate = (): void => {
+    overview.reload();
+    page.reload();
+  };
+  const update = <UpdateLoomwright api={api} pollMs={pollMs} onUpdated={afterUpdate} />;
+
   let content;
   if (route.kind === "overview") {
-    content = <Overview read={overview.read} refreshing={refreshing} catching={catching} offline={offline} onRefresh={(id) => void refresh([id])} onCatchUp={(id) => void catchUp(id)} onRefreshAll={refreshAll} notice={notice} noticeTone={noticeTone} />;
+    content = (
+      <>
+        {update}
+        <Overview read={overview.read} refreshing={refreshing} catching={catching} offline={offline} onRefresh={(id) => void refresh([id])} onCatchUp={(id) => void catchUp(id)} onRefreshAll={refreshAll} notice={notice} noticeTone={noticeTone} />
+      </>
+    );
   } else {
     const data = page.read.lastOk;
     const latest = page.read.latest;
@@ -155,6 +167,7 @@ export function LoomwrightScreen({ api, registry = commandRegistry, pollMs = POL
             <WorkspaceSummary row={data} refreshing={refreshing.has(route.workspace)} catching={catching.has(route.workspace)} offline={offline} onRefresh={() => void refresh([route.workspace])} onCatchUp={() => void catchUp(route.workspace)} linked={false} showCatchUpNote />
           </div>
         )}
+        {update}
         {notice === undefined ? null : (
           <p className={noticeTone === "note" ? "loomwright-note" : "loomwright-problem"} role="alert" data-testid="loomwright-notice">
             {notice}

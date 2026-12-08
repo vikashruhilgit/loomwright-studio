@@ -1051,3 +1051,23 @@ button.loomwright-link:focus-visible {
   align-items: center;
   gap: var(--space-2);
 }
+
+/* D62: Update Loomwright, on the overview and every project page: a closed line until there is something to say. */
+.loomwright-update {
+  margin: 0 0 var(--space-2);
+}
+.loomwright-update > summary {
+  cursor: pointer;
+  padding: var(--space-1) 0;
+}
+.loomwright-update-confirm,
+.loomwright-update-result {
+  margin: var(--space-2) 0;
+}
+.loomwright-update-pre {
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+}

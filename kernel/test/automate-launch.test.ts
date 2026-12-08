@@ -1646,8 +1646,8 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     const importers = files.filter((f) => /from\s+["']node:child_process["']/.test(readFileSync(new URL(f, dir), "utf8")));
     // 23s added the Discard's git and janitor modules, 28c the Retire's close of a run for Loomwright, and lc-2 the
     // cockpit's read-only report runner and its readiness check's `gh` read, 28r the meta mirror's fetch, lq8 the lane commands,
-    // D61 the Ready check's `git ls-remote`, each pinned below.
-    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "gate-catalog.ts", "lanes.ts", "meta-mirror.ts", "readiness.ts", "ready-check.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts"]);
+    // D61 the Ready check's `git ls-remote`, D62 Update Loomwright's two `claude plugin` commands, each pinned below.
+    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "gate-catalog.ts", "lanes.ts", "meta-mirror.ts", "plugin-update.ts", "readiness.ts", "ready-check.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts"]);
     // lq8 (D60): lanes.ts runs Loomwright's lane script by exact install path (`/bin/bash <install>/scripts/automate-lanes.sh
     // <subcommand> …`), reads `ps`, and signals only the verified `_lane-run` wrapper with SIGTERM; nothing else.
     const lanes = readFileSync(new URL("lanes.ts", dir), "utf8");
@@ -1699,6 +1699,19 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     expect(text).toContain('if (!k.startsWith("GIT_") && v !== undefined) env[k] = v;');
     expect(text).toContain("env.GIT_CEILING_DIRECTORIES = ceiling;");
     expect(text).not.toMatch(/"-C"|"fetch"|"pull"|"--git-dir"|execFileSync|\bspawn(Sync)?\(|\bexecSync\(/);
+  });
+
+  it("plugin-update.ts (D62) runs only `claude plugin marketplace update atelier` and `claude plugin update loomwright@atelier`, by absolute path, never a shell", () => {
+    const text = readFileSync(new URL("../src/loomwright/plugin-update.ts", import.meta.url), "utf8");
+    expect(text.match(/\bexecFile\(/g)).toHaveLength(1);
+    expect(text).toContain("execFile(file, [...args], { env: options.env, timeout: options.timeoutMs, maxBuffer: 4 * 1024 * 1024, encoding: \"utf8\", shell: false }");
+    expect(text).toContain('Object.freeze(["plugin", "marketplace", "update", UPDATE_MARKETPLACE])');
+    expect(text).toContain('Object.freeze(["plugin", "update", UPDATE_PLUGIN])');
+    expect(text).toContain('export const UPDATE_MARKETPLACE = "atelier";');
+    expect(text).toContain('export const UPDATE_PLUGIN = "loomwright@atelier";');
+    // Two runner calls, each with one of the two constant argvs; never `-y` (a marketplace-declared command is the owner's to accept in a terminal).
+    expect(text.match(/await step\(/g)).toHaveLength(2);
+    expect(text).not.toMatch(/"-y"|"--yes"|"--accept-command"|execFileSync|\bspawn(Sync)?\(|\bexecSync\(|shell: true/);
   });
 
   it("readiness.ts (lc-2) runs only `gh repo view <repo> --json name` (its setup status scripts go through reports.ts's runner)", () => {
