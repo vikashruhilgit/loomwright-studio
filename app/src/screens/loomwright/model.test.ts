@@ -262,7 +262,7 @@ describe("Insights readings", () => {
       unregistered: [],
     });
     if (view.kind !== "ok") throw new Error("not read");
-    expect(view.summary).toBe("1 worth a look, 1 could not be read, 1 to keep, 1 not enough to judge.");
+    expect(view.summary).toBe("1 worth a look, 1 could not be read, 1 to keep, 1 with no record yet.");
     expect(view.features.map((f) => f.label)).toEqual(["Could not read", "Worth a look", "Keep", "No record"]);
     expect(view.features[1]).toMatchObject({ id: "review-heal", words: "It has run enough times and caught nothing." });
     expect(view.features[1]?.detail).toContain("Cost not known.");
@@ -275,13 +275,40 @@ describe("Insights readings", () => {
     expect(scorecardChart(view.features).map((row) => [row.label, row.text])).toEqual([
       ["Worth a look", "1"],
       ["Keep", "1"],
-      ["Not enough", "1"],
+      ["No record", "1"],
       ["Could not read", "1"],
     ]);
     expect(caughtChart(view.features).map((row) => [row.label, row.text])).toEqual([["Orientation", "2"]]);
     expect(caughtNothing(view.features)).toBe(1);
     expect(scorecardFigures(view.features).map((figure) => figure.value)).toEqual(["1", "1"]);
     expect(readScorecard({ features: ["<b>x</b>"] }).kind).toBe("not_understood");
+  });
+
+  it("counts a check with no record apart from one with too few runs", () => {
+    const only = readScorecard({ features: [{ id: "dream-log", verdict: "no record" }, { id: "new-gate", verdict: "no record" }] });
+    if (only.kind !== "ok") throw new Error("not read");
+    expect(only.summary).toBe("2 with no record yet.");
+    expect(scorecardChart(only.features).map((row) => [row.label, row.text])).toEqual([["No record", "2"]]);
+
+    const mix = readScorecard({
+      features: [
+        { id: "a", verdict: "insufficient data" },
+        { id: "b", verdict: "no record" },
+        { id: "c", verdict: "no record" },
+        { id: "d", verdict: "keep" },
+        { id: "e", verdict: "" },
+        { id: "f", verdict: "retire soon" },
+      ],
+    });
+    if (mix.kind !== "ok") throw new Error("not read");
+    expect(mix.summary).toBe("1 to keep, 1 not enough to judge, 2 with no record yet, 1 with no suggestion, 1 with another suggestion.");
+    expect(scorecardChart(mix.features).map((row) => [row.label, row.text])).toEqual([
+      ["Keep", "1"],
+      ["Not enough", "1"],
+      ["No record", "2"],
+      ["No suggestion", "1"],
+      ["Other", "1"],
+    ]);
   });
 
   it("reads curation cadence without inventing a figure", () => {

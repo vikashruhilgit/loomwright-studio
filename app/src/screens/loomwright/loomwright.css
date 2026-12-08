@@ -984,6 +984,16 @@ button.loomwright-link:focus-visible {
   gap: var(--space-2);
   min-width: 0;
 }
+/* Read to assistive tech only: a disabled Start's reason that is already shown once above the list. */
+.loomwright-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .loomwright-start > .loomwright-note,
 .loomwright-start > .loomwright-problem,
 .loomwright-start > .loomwright-quiet {

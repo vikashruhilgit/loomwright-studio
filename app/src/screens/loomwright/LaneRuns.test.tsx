@@ -57,6 +57,44 @@ describe("a Start's Loomwright flags", () => {
   });
 });
 
+describe("why a Start is off, out loud", () => {
+  const plan = (over: Partial<Pick<LoomwrightBacklogPlan, "kind" | "origin" | "path" | "title" | "items">> = {}): Pick<LoomwrightBacklogPlan, "kind" | "origin" | "path" | "title" | "items"> => ({ kind: "plan", origin: "checkout", path: "p/_BACKLOG.md", title: "P", items: [{ path: "a", checked: false }], ...over });
+  const ctx = (blocked: string | null = null): StartContext => ({ api: fakeBridge().bridge, workspace: 5, blocked, mode: "auto", queue: undefined });
+
+  it("shows a folder backlog's reason as text the button points at, and offers no Options", () => {
+    render(<StartButton ctx={ctx()} plan={plan({ kind: "folder", path: ".supervisor/requirements/f", title: "" })} />);
+    const button = screen.getByTestId("loomwright-plan-start-button") as HTMLButtonElement;
+    const why = screen.getByTestId("loomwright-plan-start-why");
+    expect(button.disabled).toBe(true);
+    expect(why.textContent).toMatch(/A folder backlog can't be started from the page/);
+    expect(why.className).toBe("loomwright-quiet");
+    expect(button.getAttribute("aria-describedby")).toBe(why.id);
+    expect(screen.getByRole("button", { name: /Start a run of f/, description: /folder backlog/ })).toBe(button);
+    expect(screen.queryByTestId("loomwright-plan-start-options")).toBeNull();
+  });
+
+  it("names a project-wide reason to assistive tech only, since the note above the list already shows it", () => {
+    render(<StartButton ctx={ctx("Start needs a Manager: pick one first.")} plan={plan()} />);
+    const button = screen.getByTestId("loomwright-plan-start-button") as HTMLButtonElement;
+    const why = screen.getByTestId("loomwright-plan-start-why");
+    expect(why.className).toBe("loomwright-sr-only");
+    expect(button.getAttribute("aria-describedby")).toBe(why.id);
+    expect(screen.getByTestId("loomwright-plan-start-options")).toBeTruthy();
+  });
+
+  it("says the options need fixing even with them hidden, and nothing when Start is on", () => {
+    render(<StartButton ctx={ctx()} plan={plan()} />);
+    expect(screen.queryByTestId("loomwright-plan-start-why")).toBeNull();
+    expect(screen.getByTestId("loomwright-plan-start-button").getAttribute("aria-describedby")).toBeNull();
+    fireEvent.click(screen.getByTestId("loomwright-plan-start-options"));
+    fireEvent.change(screen.getByTestId("loomwright-start-limit"), { target: { value: "x" } });
+    fireEvent.click(screen.getByTestId("loomwright-plan-start-options"));
+    expect(screen.queryByTestId("loomwright-plan-start-flags")).toBeNull();
+    expect(screen.getByTestId("loomwright-plan-start-why").textContent).toBe("Fix the run options first.");
+    expect(screen.getByTestId("loomwright-plan-start-why").className).toBe("loomwright-quiet");
+  });
+});
+
 const laneRun = (over: Partial<LaneRunView> = {}): LaneRunView => ({
   lane_run: 1,
   parent_run_id: "automate-2026-12-07-100000",

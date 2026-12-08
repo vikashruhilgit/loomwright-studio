@@ -795,17 +795,41 @@ function scorecardDetail(raw: Record<string, unknown>): string {
   return parts.join(" ");
 }
 
+/** Each check counted once, in the group its own verdict names. A printed verdict outside the 18.3.0 vocabulary is "other", never "not enough". */
+interface ScorecardTally {
+  readonly look: number;
+  readonly unread: number;
+  readonly keep: number;
+  readonly notEnough: number;
+  readonly noRecord: number;
+  readonly noSuggestion: number;
+  readonly other: number;
+}
+
+function tallyScorecard(features: readonly ScorecardFeature[]): ScorecardTally {
+  const count = (test: (f: ScorecardFeature) => boolean): number => features.filter(test).length;
+  return {
+    look: count((f) => f.attention && f.label !== "Could not read"),
+    unread: count((f) => f.label === "Could not read"),
+    keep: count((f) => f.label === "Keep"),
+    notEnough: count((f) => f.label === "Not enough"),
+    noRecord: count((f) => f.label === "No record"),
+    noSuggestion: count((f) => f.label === "No suggestion"),
+    other: count((f) => f.label === "Suggestion"),
+  };
+}
+
 function scorecardSummary(features: readonly ScorecardFeature[]): string {
   if (features.length === 0) return "No checks are listed.";
-  const unread = features.filter((f) => f.label === "Could not read").length;
-  const look = features.filter((f) => f.attention && f.label !== "Could not read").length;
-  const keep = features.filter((f) => f.label === "Keep").length;
-  const rest = features.length - unread - look - keep;
+  const t = tallyScorecard(features);
   const parts: string[] = [];
-  if (look > 0) parts.push(`${look} worth a look`);
-  if (unread > 0) parts.push(`${unread} could not be read`);
-  if (keep > 0) parts.push(`${keep} to keep`);
-  if (rest > 0) parts.push(`${rest} not enough to judge`);
+  if (t.look > 0) parts.push(`${t.look} worth a look`);
+  if (t.unread > 0) parts.push(`${t.unread} could not be read`);
+  if (t.keep > 0) parts.push(`${t.keep} to keep`);
+  if (t.notEnough > 0) parts.push(`${t.notEnough} not enough to judge`);
+  if (t.noRecord > 0) parts.push(`${t.noRecord} with no record yet`);
+  if (t.noSuggestion > 0) parts.push(`${t.noSuggestion} with no suggestion`);
+  if (t.other > 0) parts.push(`${t.other} with another suggestion`);
   return `${parts.join(", ")}.`;
 }
 
@@ -849,15 +873,15 @@ function chartRows(pairs: readonly (readonly [string, number])[], textOf: (value
 /** Suggestion counts as bars. A group of zero is left off the chart; the headline numbers still say zero. */
 export function scorecardChart(features: readonly ScorecardFeature[]): ChartRow[] {
   if (features.length === 0) return [];
-  const look = features.filter((f) => f.attention && f.label !== "Could not read").length;
-  const keep = features.filter((f) => f.label === "Keep").length;
-  const unread = features.filter((f) => f.label === "Could not read").length;
-  const rest = features.length - look - keep - unread;
+  const t = tallyScorecard(features);
   const pairs: [string, number][] = [
-    ["Worth a look", look],
-    ["Keep", keep],
-    ["Not enough", rest],
-    ["Could not read", unread],
+    ["Worth a look", t.look],
+    ["Keep", t.keep],
+    ["Not enough", t.notEnough],
+    ["No record", t.noRecord],
+    ["No suggestion", t.noSuggestion],
+    ["Other", t.other],
+    ["Could not read", t.unread],
   ];
   return chartRows(pairs.filter((pair) => pair[1] > 0));
 }
