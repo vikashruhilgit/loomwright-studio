@@ -107,6 +107,9 @@ export const HOST_MODE_UNSAFE_REPORTS: Readonly<Record<string, readonly string[]
   "18.7.1": Object.freeze([]),
   // 18.11.0: each report, run on a real workspace, left `git status --porcelain --ignored` unchanged.
   "18.11.0": Object.freeze([]),
+  // 18.11.4: each report, run on a real workspace, left `git status --porcelain --ignored` unchanged. The janitor
+  // report runs `finalize-empty --check` for its new `runfin` row, which returns before the run lock and writes nothing.
+  "18.11.4": Object.freeze([]),
 });
 
 // ---- Small pure helpers ---------------------------------------------------------------------------------------------

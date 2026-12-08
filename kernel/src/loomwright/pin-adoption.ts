@@ -1,11 +1,11 @@
 // Catch-up for a Loomwright version Studio has no cockpit pin for (the owner presses Catch up on the Loomwright
 // page). Studio reads a cockpit from the contract, else from `PINNED_COCKPIT_CONTRACTS` for that exact version, else
-// it has none (`resolveCockpitContract`). Loomwright still publishes no cockpit section (18.11.0), so a version newer
+// it has none (`resolveCockpitContract`). Loomwright still publishes no cockpit section (18.11.4), so a version newer
 // than the last pin gets empty Cleanup, Insights and Setup even though the scripts are still in the install.
 //
 // Catch-up does not invent a pin. It adopts an entry from the newest pinned version only when that entry's script,
 // and every script and module folder it runs (`PIN_SCRIPT_CLOSURE`), are the bytes the pin was read from
-// (`PIN_SCRIPT_SHA256`, 18.11.0). A script that differs, or runs something that differs or is missing, is withheld
+// (`PIN_SCRIPT_SHA256`, 18.11.4). A script that differs, or runs something that differs or is missing, is withheld
 // and named. Command effects are never adopted: an unread effect stays the strongest
 // (`outward`). A setup module the pin never runs (`script: null`, providers) is adopted with the pin, because
 // catch-up still does not run it.
@@ -21,7 +21,7 @@ import { PINNED_COCKPIT_CONTRACTS, resolveCockpitContract } from "./cockpit-cont
 import type { CockpitContractInput, ResolvedCockpitContract } from "./cockpit-contract.js";
 
 /** The pinned version catch-up copies from. The newest key of `PINNED_COCKPIT_CONTRACTS`. */
-export const PIN_CATCH_UP_FROM = "18.11.0";
+export const PIN_CATCH_UP_FROM = "18.11.4";
 
 /** One cockpit entry catch-up can adopt or withhold. `script` null: the pin never runs it. */
 export interface CatchUpEntry {
@@ -57,7 +57,7 @@ export const CATCH_UP_SOURCE: readonly CatchUpEntry[] = Object.freeze([
 ]);
 
 /**
- * What each pinned script runs at `PIN_CATCH_UP_FROM` (the same at 18.7.1 and 18.11.0), besides itself: every
+ * What each pinned script runs at `PIN_CATCH_UP_FROM` (the same at 18.7.1, 18.11.0 and 18.11.4), besides itself: every
  * script it names by path (`$HERE/x.sh`, `$script_dir/x.sh`, `. "$dir/x.sh"`), followed transitively, comments
  * dropped. A path ending in `/` is a module
  * folder (`automate-helpers.d/`) the script loads by name at run time, so every file in it counts, and a module added
@@ -80,14 +80,15 @@ export const PIN_SCRIPT_CLOSURE: Readonly<Record<string, readonly string[]>> = O
 });
 
 /**
- * The 18.11.0 digest of each pinned script together with everything it runs (`PIN_SCRIPT_CLOSURE`), computed
- * 2026-12-08 from `~/.claude/plugins/cache/atelier/loomwright/18.11.0/` by `closureSha256`. Keyed by the
- * install-relative entry script. Moved from 18.7.1 when 18.11.0 was pinned: four differ (automate-helpers,
- * janitor-report, setup-memory, setup-routing; `docs/evidence/pin-loomwright-18.11.0.md`), the rest are unchanged.
+ * The 18.11.4 digest of each pinned script together with everything it runs (`PIN_SCRIPT_CLOSURE`), computed
+ * 2026-12-08 from `~/.claude/plugins/cache/atelier/loomwright/18.11.4/` by `closureSha256`. Keyed by the
+ * install-relative entry script. Moved from 18.11.0 when 18.11.4 was pinned: two differ (automate-helpers and
+ * janitor-report, through `automate-trail.d/` and the janitor's new `run-finalize`;
+ * `docs/evidence/pin-loomwright-18.11.4.md`), the rest are unchanged.
  */
 export const PIN_SCRIPT_SHA256: Readonly<Record<string, string>> = Object.freeze({
-  "scripts/automate-helpers.sh": "66269c93762d97280b4d39a9f0159441d0d9b587b20a87973604f59d5045c78d",
-  "scripts/janitor-report.sh": "6db5224a7aec587e0a603e4f1ab830b6b4423e5dfa445f670eb53548f386652d",
+  "scripts/automate-helpers.sh": "3a77826b34434366b6448cf113e4840f70b6dea40ba19e3bef53072f851cde05",
+  "scripts/janitor-report.sh": "87184e5b79da1c87ee486348ff1902da67ddfb28df24b971d8bc488ff2c7686d",
   "scripts/build-feature-scorecard.sh": "91bd7dec760971c1f60f3026675b123043a0b36d250438c6be381591257401a9",
   "scripts/curation-status.sh": "cbe8e06e69cba7db5ae421f808b4bc471e14fa17a6389d6063b14dde6aff6ce4",
   "scripts/machine-load.sh": "5b07c1bd8d4fb072731bb89340a7bba44830e8d97f1328417e07858de5cf3333",
