@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it } from "vitest";
 import type { PluginUpdateResponse, PluginUpdateRun } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { UpdateLoomwright, notePathText, runResultText, updateSummary } from "./UpdateLoomwright";
+import { UpdateLoomwright, notePathText, runResultText, updateSummary, waitingText } from "./UpdateLoomwright";
 
 afterEach(cleanup);
 
@@ -21,6 +21,7 @@ const view = (extra: Partial<PluginUpdateResponse> = {}): PluginUpdateResponse =
   binary: "/Users/me/.local/bin/claude",
   commands: COMMANDS,
   blockers: [],
+  waiting: [],
   configured_dir: null,
   run: null,
   ...extra,
@@ -78,6 +79,18 @@ describe("UpdateLoomwright", () => {
     fireEvent.click(screen.getByTestId("loomwright-update-confirm-run"));
     await waitFor(() => expect(fake.requestsTo("POST /loomwright/plugin-update")).toHaveLength(1));
     await waitFor(() => expect(screen.getByTestId("loomwright-update-result-text").textContent).toBe("Updating the atelier marketplace…"));
+  });
+
+  it("lists paused and stranded runs with a Queue link, and still lets the owner start", async () => {
+    const fake = fakeBridge();
+    const w = { workspace_id: 3, path: "/w", stranded: ["automate-2026-10-20-112616-L2"], paused: ["automate-2026-11-02"] };
+    fake.route("GET /loomwright/plugin-update", () => ok(view({ waiting: [w] })));
+    render(<UpdateLoomwright api={fake.bridge} pollMs={10_000} />);
+    const start = await screen.findByTestId("loomwright-update-start");
+    expect((start as HTMLButtonElement).disabled).toBe(false);
+    expect(waitingText(w)).toBe("/w: stranded (no run holds the lock): automate-2026-10-20-112616-L2; paused: automate-2026-11-02.");
+    expect(screen.getByTestId("loomwright-update-waiting").textContent).toContain(waitingText(w));
+    expect(screen.getByTestId("loomwright-update-waiting-queue").getAttribute("href")).toBe("#/loomwright/3/queue");
   });
 
   it("can't start while Loomwright is in use, and says what is running", async () => {

@@ -9,6 +9,7 @@ import type { PluginUpdateResponse, PluginUpdateRun, StudioBridge } from "../../
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { readPluginUpdate, replyProblem, startPluginUpdate, usePolledRead } from "./cockpit-api";
+import { workspaceLink } from "./route";
 
 /** The note's path from `memory/` on (the Memory screen's tree), or the path as given. Pure. */
 export function notePathText(path: string): string {
@@ -23,6 +24,15 @@ export function updateSummary(body: Pick<PluginUpdateResponse, "installed" | "ma
   if (installed === null) return `Loomwright's installed version can't be read${body.installed.reason === null ? "" : `: ${body.installed.reason}`}.`;
   if (offered === null || offered === installed) return `Loomwright ${installed} is installed.`;
   return `Loomwright ${installed} is installed; the marketplace last offered ${offered}.`;
+}
+
+/** One workspace's paused and stranded runs, as the panel lists them. Pure. */
+export function waitingText(w: PluginUpdateResponse["waiting"][number]): string {
+  const parts = [
+    ...(w.stranded.length === 0 ? [] : [`stranded (no run holds the lock): ${w.stranded.join(", ")}`]),
+    ...(w.paused.length === 0 ? [] : [`paused: ${w.paused.join(", ")}`]),
+  ];
+  return `${w.path}: ${parts.join("; ")}.`;
 }
 
 const STEP_WORDS: Readonly<Record<"marketplace" | "plugin", string>> = Object.freeze({ marketplace: "Updating the atelier marketplace…", plugin: "Updating loomwright@atelier…" });
@@ -104,7 +114,7 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
       )}
       {blocked ? (
         <div data-testid="loomwright-update-blockers">
-          <p>Not while Loomwright is in use: an update swaps the scripts a run is using.</p>
+          <p>Not while Loomwright is running: its next step would start on the new version.</p>
           <ul>
             {body.blockers.map((b, i) => (
               <li key={i}>{b.text}</li>
@@ -112,6 +122,21 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
           </ul>
         </div>
       ) : null}
+      {body.waiting.length === 0 ? null : (
+        <div data-testid="loomwright-update-waiting">
+          <p>These runs aren't running now, so they don't stop an update. Whichever resumes will run on the version installed then; retire one in Queue if it shouldn't.</p>
+          <ul>
+            {body.waiting.map((w) => (
+              <li key={w.workspace_id}>
+                {waitingText(w)}{" "}
+                <a className="loomwright-link" href={workspaceLink(w.workspace_id, "queue")} data-testid="loomwright-update-waiting-queue">
+                  Open Queue
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {noBinary ? (
         <p className="loomwright-problem" data-testid="loomwright-update-nobinary">
           No claude command was found on this Mac, so Studio can't run the update.

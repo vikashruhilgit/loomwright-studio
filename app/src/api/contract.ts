@@ -3358,6 +3358,8 @@ export interface PluginUpdateResponse {
   readonly binary: string | null;
   readonly commands: readonly string[];
   readonly blockers: readonly { readonly workspace_id: number | null; readonly text: string }[];
+  /** Paused and stranded runs per workspace: they don't block, and resume on whichever version is installed then. */
+  readonly waiting: readonly { readonly workspace_id: number; readonly path: string; readonly stranded: readonly string[]; readonly paused: readonly string[] }[];
   readonly configured_dir: string | null;
   readonly run: PluginUpdateRun | null;
 }

@@ -13,9 +13,11 @@
 // it. The click is the consent (D62 says why there is no approval card).
 //
 // When it refuses: while one is already running; while the kill switch is engaged; and while anything runs in a saved
-// workspace (`updateBlockers`): a Loomwright run that reads live (a run file `running` or the run lock held), a run
-// state that can't be read (fail closed), a kernel session working in it, or a cockpit action run. An update mid-run
-// swaps the scripts a single drain is running from under it. The check runs before each of the two commands.
+// workspace (`updateCheck`): a Loomwright run that is running (the run lock held by a live process), a run state that
+// can't be read (fail closed), a kernel session working in it, or a cockpit action run. An update mid-run would start
+// the run's next session on a new version. A paused or stranded run (its file reads `running` with no live lock holder)
+// runs nothing, so it doesn't block: the page names it, since it resumes on whatever version is installed then. The
+// check runs before each of the two commands.
 //
 // What it reads (read only, bounded): the installed version from `~/.claude/plugins/installed_plugins.json`
 // (`loomwright@atelier`, its user-scope entry) and the marketplace's from
@@ -36,6 +38,7 @@ import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { stripCredentialEnv } from "../auth/credential-env.js";
+import { readActiveRunState } from "../automate/retired-runs.js";
 import type { RunStateRead } from "../automate/run-state.js";
 import type { Store } from "../store/store.js";
 import { readBounded } from "./bounded-read.js";
@@ -214,31 +217,70 @@ export interface UpdateBlocker {
 }
 
 /**
- * What runs now that an update would swap Loomwright's scripts under: per saved workspace, a live Loomwright run (or a
- * run state that can't be read: fail closed) and the kernel sessions working in it; then every running cockpit action
- * run. Reads only.
+ * Runs not marked done in one workspace that nothing is running now: a paused run, or a stranded one (its file reads
+ * `running` while the run lock has no live holder, so the session that ran it ended mid-item). They don't block an
+ * update; whichever resumes does so on the version installed then, so the page names them.
  */
+export interface UpdateWaitingRuns {
+  readonly workspace_id: number;
+  readonly path: string;
+  readonly stranded: readonly string[];
+  readonly paused: readonly string[];
+}
+
+/** What blocks an update now, and the runs that will resume on whichever version is installed. */
+export interface UpdateCheck {
+  readonly blockers: readonly UpdateBlocker[];
+  readonly waiting: readonly UpdateWaitingRuns[];
+}
+
+const MAX_NAMED_RUNS = 5;
+
+/**
+ * Work that is running now, which an update would change the version under, per saved workspace: a held run lock (its
+ * recorded holder is alive, so a run is executing; this covers `/automate` started outside Studio), a run state that
+ * can't be read (fail closed), and the kernel sessions working in it; then every running cockpit action run. A run
+ * file that reads `running` with no live lock holder is stranded, not running: like a paused run it goes in `waiting`,
+ * never in `blockers` (the same rule as Resume's `stranded`, `../automate/run-state.ts`). Reads only.
+ */
+export function updateCheck(
+  store: Store,
+  workspaces: readonly { readonly id: number; readonly path: string }[],
+  readRunState?: (checkout: string) => RunStateRead,
+): UpdateCheck {
+  const blockers: UpdateBlocker[] = [];
+  const waiting: UpdateWaitingRuns[] = [];
+  for (const ws of workspaces) {
+    // One read per workspace: the run lock and run files below, and the sessions through `workspaceRunningOf`.
+    const read = (readRunState ?? ((checkout: string) => readActiveRunState(store, checkout)))(ws.path);
+    const running = workspaceRunningOf(store, ws.path, () => read);
+    if (!read.ok) {
+      if ("error" in running.loomwright) blockers.push({ workspace_id: ws.id, text: `${ws.path}: ${running.loomwright.message}` });
+    } else if (read.lock.held) {
+      const ids = read.runs.filter((r) => r.status === "running").map((r) => r.run_id);
+      blockers.push({ workspace_id: ws.id, text: `${ws.path}: a Loomwright run is running${ids.length > 0 ? ` (${ids.slice(0, 3).join(", ")})` : ""} (the run lock is held${read.lock.pid === null ? "" : ` by pid ${read.lock.pid}`})` });
+    } else {
+      const stranded = read.runs.filter((r) => r.status === "running").map((r) => r.run_id);
+      const paused = read.runs.filter((r) => r.status === "paused").map((r) => r.run_id);
+      if (stranded.length + paused.length > 0) waiting.push({ workspace_id: ws.id, path: ws.path, stranded: stranded.slice(0, MAX_NAMED_RUNS), paused: paused.slice(0, MAX_NAMED_RUNS) });
+    }
+    if (running.sessions.length > 0) {
+      const ids = running.sessions.slice(0, 3).map((s) => `#${s.id} ${s.agent}`);
+      blockers.push({ workspace_id: ws.id, text: `${ws.path}: ${running.sessions.length} kernel session${running.sessions.length === 1 ? "" : "s"} running (${ids.join(", ")})` });
+    }
+  }
+  const actionRuns = store.prepare<[], { id: number; workspace_id: number; action: string }>("SELECT id, workspace_id, action FROM loomwright_action_runs WHERE status = 'running' ORDER BY id").all();
+  for (const r of actionRuns) blockers.push({ workspace_id: r.workspace_id, text: `cockpit action ${r.action} is running (run ${r.id})` });
+  return { blockers, waiting };
+}
+
+/** `updateCheck`'s blockers only. */
 export function updateBlockers(
   store: Store,
   workspaces: readonly { readonly id: number; readonly path: string }[],
   readRunState?: (checkout: string) => RunStateRead,
 ): UpdateBlocker[] {
-  const out: UpdateBlocker[] = [];
-  for (const ws of workspaces) {
-    const running = workspaceRunningOf(store, ws.path, readRunState);
-    if ("error" in running.loomwright) out.push({ workspace_id: ws.id, text: `${ws.path}: ${running.loomwright.message}` });
-    else if (running.loomwright.state === "live") {
-      const ids = running.loomwright.run_ids;
-      out.push({ workspace_id: ws.id, text: `${ws.path}: a Loomwright run is live${ids.length > 0 ? ` (${ids.slice(0, 3).join(", ")})` : " (the run lock is held)"}` });
-    }
-    if (running.sessions.length > 0) {
-      const ids = running.sessions.slice(0, 3).map((s) => `#${s.id} ${s.agent}`);
-      out.push({ workspace_id: ws.id, text: `${ws.path}: ${running.sessions.length} kernel session${running.sessions.length === 1 ? "" : "s"} running (${ids.join(", ")})` });
-    }
-  }
-  const actionRuns = store.prepare<[], { id: number; workspace_id: number; action: string }>("SELECT id, workspace_id, action FROM loomwright_action_runs WHERE status = 'running' ORDER BY id").all();
-  for (const r of actionRuns) out.push({ workspace_id: r.workspace_id, text: `cockpit action ${r.action} is running (run ${r.id})` });
-  return out;
+  return [...updateCheck(store, workspaces, readRunState).blockers];
 }
 
 // ---- The update ----------------------------------------------------------------------------------------------------
@@ -290,6 +332,8 @@ export interface PluginUpdateView {
   readonly binary: string | null;
   readonly commands: readonly string[];
   readonly blockers: readonly UpdateBlocker[];
+  /** Paused and stranded runs, per workspace: they don't block, and resume on whichever version is installed then. */
+  readonly waiting: readonly UpdateWaitingRuns[];
   /** A configured Loomwright folder wins over the user install (D32): an update then doesn't change what Studio runs. */
   readonly configured_dir: string | null;
   readonly run: UpdateRun | null;
@@ -339,7 +383,7 @@ export function pluginUpdateView(deps: PluginUpdateDeps): PluginUpdateView {
     installed_pinned: installed.version === null ? null : isExactCockpitPin(installed.version),
     binary: resolveClaudeBinary(deps.env ?? process.env, paths.home, deps.isExecutable),
     commands: UPDATE_COMMANDS,
-    blockers: updateBlockers(deps.store, deps.workspaces(), deps.readRunState),
+    ...updateCheck(deps.store, deps.workspaces(), deps.readRunState),
     configured_dir: configured,
     run: RUNS.get(deps.store) ?? null,
   };

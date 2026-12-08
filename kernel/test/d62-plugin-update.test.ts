@@ -231,15 +231,27 @@ describe("an update", () => {
 });
 
 describe("what refuses it (single drain)", () => {
-  it("refuses while a Loomwright run is live, the lock is held, or the run state can't be read; nothing runs", () => {
+  it("refuses while a run is running (the run lock held by a live process) or the run state can't be read; nothing runs", () => {
     const live: RunStateRead = { ok: true, runs: [{ run_id: "r-1", title: "t", status: "running", current: null, pause_reason: null }], lock: { held: true, pid: 9 } };
     for (const read of [live, { ...IDLE, lock: { held: true, pid: 9 } }, { ok: false, reason: "unreadable" } as RunStateRead]) {
       const started = startPluginUpdate(deps({ readRunState: () => read }));
       expect(started).toMatchObject({ ok: false, error: "busy" });
       if (!started.ok) expect(started.blockers?.[0]?.workspace_id).toBe(3);
     }
-    expect(pluginUpdateView(deps({ readRunState: () => live })).blockers[0]?.text).toContain("a Loomwright run is live (r-1)");
+    expect(pluginUpdateView(deps({ readRunState: () => live })).blockers[0]?.text).toContain("a Loomwright run is running (r-1) (the run lock is held by pid 9)");
+    expect(pluginUpdateView(deps({ readRunState: () => live })).waiting).toEqual([]);
     expect(calls).toEqual([]);
+  });
+
+  it("does not refuse for a stranded run (file running, no live lock holder) or a paused one: it names them as waiting", async () => {
+    const run = (run_id: string, status: "running" | "paused" | "done") => ({ run_id, title: "t", status, current: null, pause_reason: null });
+    const read: RunStateRead = { ok: true, runs: [run("s-1", "running"), run("p-1", "paused"), run("d-1", "done")], lock: { held: false, pid: null } };
+    const view = pluginUpdateView(deps({ readRunState: () => read }));
+    expect(view.blockers).toEqual([]);
+    expect(view.waiting).toEqual([{ workspace_id: 3, path: ws, stranded: ["s-1"], paused: ["p-1"] }]);
+    const started = startPluginUpdate(deps({ readRunState: () => read }));
+    if (!started.ok) throw new Error(started.message);
+    expect((await started.done).state).toBe("updated");
   });
 
   it("refuses while a kernel session works in a saved workspace or a cockpit action runs", () => {
