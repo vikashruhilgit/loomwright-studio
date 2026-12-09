@@ -473,7 +473,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
 export function RunReply({ run, offline, onReply }: { readonly run: PausedRunView; readonly offline: boolean; readonly onReply: (run: PausedRunView, text: string) => Promise<ApiResult<unknown>> }) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
-  const [replyNote, setReplyNote] = useState<{ readonly ok: boolean; readonly text: string } | undefined>();
+  const [replyNote, setReplyNote] = useState<{ readonly tone: "ok" | "attention" | "danger"; readonly text: string } | undefined>();
   const replyId = useId();
   const replyable = canReply(run);
   const laned = (run.lanes ?? []).length > 0;
@@ -486,8 +486,9 @@ export function RunReply({ run, offline, onReply }: { readonly run: PausedRunVie
     setSending(false);
     if (result.ok) {
       setDraft("");
-      setReplyNote({ ok: true, text: "Sent. The run carries on from where it stopped." });
-    } else setReplyNote({ ok: false, text: replyErrorText(result) });
+      // S9: a laned run's reply reaches its coordinator only; Loomwright can't pass a message on to a lane.
+      setReplyNote(laned ? { tone: "attention", text: "Sent to the coordinator. Not delivered to any lane: the coordinator can't pass it on." } : { tone: "ok", text: "Sent. The run carries on from where it stopped." });
+    } else setReplyNote({ tone: "danger", text: replyErrorText(result) });
   };
   return (
     <>
@@ -508,6 +509,11 @@ export function RunReply({ run, offline, onReply }: { readonly run: PausedRunVie
               Its lanes keep working. Your reply goes to the session that runs them, which carries on from it.
             </span>
           ) : null}
+          {laned ? (
+            <span className="ticket-foot-note" role="status" data-tone="attention" data-testid="parked-run-reply-lane-limit">
+              Not delivered to lanes: Loomwright has no way to pass a message to a lane, so the coordinator can&apos;t pass your reply on. To steer a lane, answer its own question on the Lanes tab.
+            </span>
+          ) : null}
           <textarea
             id={replyId}
             className="field-control parked-run-reply-text"
@@ -525,7 +531,7 @@ export function RunReply({ run, offline, onReply }: { readonly run: PausedRunVie
         </form>
       )}
       {replyNote === undefined ? null : (
-        <span className="ticket-foot-note ticket-foot-full" role="status" data-tone={replyNote.ok ? "ok" : "danger"} data-testid="parked-run-reply-note">
+        <span className="ticket-foot-note ticket-foot-full" role="status" data-tone={replyNote.tone} data-testid="parked-run-reply-note">
           {replyNote.text}
         </span>
       )}

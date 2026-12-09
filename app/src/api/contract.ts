@@ -558,7 +558,7 @@ export interface Approval {
   readonly answers?: Readonly<Record<string, string>>;
   /** 28o: the owner's notes on those answers, by question text. */
   readonly notes?: Readonly<Record<string, string>>;
-  /** 28o: why the kernel withdrew an owner question before it was answered (`session_ended`, `kernel_start`). */
+  /** 28o: why the kernel withdrew an owner question before it was answered (`session_ended`, `kernel_start`; S5, a lane question's card: `lane_question_gone`, `lane_run_closed`). */
   readonly withdrawn_question?: string;
 }
 
@@ -2208,7 +2208,8 @@ export type ScopeAnswerStatus = "released" | "relaunch_not_started" | "held" | "
 export interface LaneAnswerResponse {
   readonly ok: true;
   readonly line: string;
-  readonly status?: ScopeAnswerStatus;
+  /** A scope answer's status, or `kept` (S4): Loomwright kept the answer until the run's load allows the lane's relaunch. */
+  readonly status?: ScopeAnswerStatus | "kept";
   readonly lines?: readonly string[];
 }
 

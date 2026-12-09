@@ -18,7 +18,7 @@
 // With no `?run=`, the page lists this checkout's kernel-started parallel runs to pick from. Everything from Loomwright
 // and the logs renders as React text only; PR links only for github.com URLs. The page never merges, never edits a lane
 // or a run file, and the kernel refuses its Stop to a kernel-started session.
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { LaneDetail, LaneLogLine, LanePageView, LaneStopResponse, PausedRunsResponse } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import type { BadgeTone } from "../../components/Badge/Badge";
@@ -249,9 +249,37 @@ function LaneBlock({ api, workspace, run, lane, now, onChanged }: { readonly api
         </ul>
       )}
       {outcome === null ? null : <ScopeOutcomeNote outcome={outcome} />}
+      {lane.kernel_state === "done" || lane.kernel_state === "abandoned" ? null : <TellLane lane={lane.lane} />}
       <h4 className="loomwright-label">Recent progress</h4>
       <ProgressLines lines={lane.progress} />
     </li>
+  );
+}
+
+/** Why nothing can be told to a lane (S9): Loomwright has no channel for it (`docs/OPEN_QUESTIONS.md`). */
+export const TELL_LANE_UNAVAILABLE =
+  "Can't be sent: Loomwright has no way to pass a message to a lane. Its coordinator can't pass one on either. To steer this lane, answer its own question when it asks one.";
+
+/**
+ * S9: the place a note to one lane would go. Disabled, with the reason as a visible status, until Loomwright offers a
+ * channel (for example a note `lane-launch --resume-run` / `--continue` records and the lane reads on resume); Studio
+ * would only pass the note on.
+ */
+function TellLane({ lane }: { readonly lane: string }) {
+  const id = useId();
+  return (
+    <section className="loomwright-area" aria-label={`Tell ${safe(lane)}`} data-testid="lanes-tell">
+      <label className="loomwright-label" htmlFor={id}>
+        Tell this lane
+      </label>
+      <textarea id={id} className="field-control" rows={2} disabled aria-describedby={`${id}-why`} data-testid="lanes-tell-text" />
+      <Button variant="secondary" size="row" disabled data-testid="lanes-tell-send">
+        Send to lane
+      </Button>
+      <p id={`${id}-why`} className="loomwright-problem" role="status" data-tone="attention" data-testid="lanes-tell-status">
+        {TELL_LANE_UNAVAILABLE}
+      </p>
+    </section>
   );
 }
 

@@ -291,6 +291,22 @@ describe("a card delivery cut off by a killed kernel (invariant 2)", () => {
     expect(answers).toHaveLength(0);
   });
 
+  // Review of #407: a kept answer (S4: lane-answer exit 4 or 3, answer-pending.json) records `ok: false, kept: true`.
+  // Read back after a stop, it is Loomwright holding the answer for the coordinator's poll, not a refusal.
+  it("killed after the kernel recorded a kept answer: the retry reports it delivered (kept), sends nothing and tells no failure", async () => {
+    const id = card();
+    answer(id, "Keep parked");
+    const ev = (kind: string, payload: object) =>
+      store.prepare("INSERT INTO events (at, kind, actor, task_id, session_id, payload_json) VALUES (?, ?, 'kernel', NULL, ?, ?)").run(T1.toISOString(), kind, coord, JSON.stringify(payload));
+    ev("lane_card_delivery", { approval_id: id, kind: "claimed", boot: "kernel-1", parent_run_id: RUN, lane: "L3", tool_use_id: "toolu_0162JAiUQTqr6KLbiLEnxX44" });
+    const kept = `lane-answer: answer kept pending (${RUN}.L3.answer-pending.json) — L3 reads answer_pending; the next /automate --resume poll delivers it`;
+    ev("lane_answered", { by: "owner", approval_id: id, lane_run: 1, parent_run_id: RUN, lane: "L3", tool_use_id: "toolu_0162JAiUQTqr6KLbiLEnxX44", label: "Keep parked", ok: false, kept: true, line: kept });
+    // A kept answer leaves the question pending in Loomwright's inbox.
+    expect(await deliverCardAnswer(store, id, deps("kernel-2"))).toMatchObject({ kind: "delivered", lane: "L3", line: kept });
+    expect(answers).toHaveLength(0);
+    expect(store.prepare("SELECT COUNT(*) FROM notifications WHERE source = 'kernel:lane-card'").pluck().get()).toBe(0);
+  });
+
   it("a delivery still running in this kernel is never sent a second time", async () => {
     const id = card();
     answer(id, "Keep parked");

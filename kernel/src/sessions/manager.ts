@@ -2963,12 +2963,28 @@ export class SessionManager {
           const answers = ownerAnswersOf(this.#store, approvalId);
           if (answers === undefined) return { behavior: "deny", message: WITHDRAWN_TEXT };
           // S1: a card that mirrors a lane's question reaches that lane first; the session is told it was delivered.
-          let kernelNote: string | undefined;
-          try {
-            kernelNote = await this.#questionAnswered?.(live.id, approvalId);
-          } catch {
-            kernelNote = undefined;
-          }
+          // A stop ends the wait at once (Loomwright's lane-answer may take up to 120 s): the delivery goes on and
+          // records its own outcome, and the stopping session gets the owner's answer without the kernel's line.
+          let settled = false;
+          const delivery = Promise.resolve()
+            .then(() => this.#questionAnswered?.(live.id, approvalId))
+            .catch(() => undefined)
+            .finally(() => {
+              settled = true;
+            });
+          // A real timer and the abort event, never the injected sleep: a sleep that returns at once would spin this
+          // watcher on microtasks and starve the delivery's own subprocess I/O.
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const stopped = new Promise<undefined>((resolve) => {
+            const check = (): void => {
+              if (settled || options.signal.aborted || live.stopping || isTerminalStatus(live.status)) resolve(undefined);
+              else timer = setTimeout(check, Math.max(this.#questionPollMs, 50));
+            };
+            options.signal.addEventListener("abort", () => resolve(undefined), { once: true });
+            check();
+          });
+          const kernelNote = await Promise.race([delivery, stopped]);
+          clearTimeout(timer);
           return { behavior: "allow", updatedInput: answeredInput(input, withKernelNote(read.questions, answers, kernelNote)) };
         }
         if (row.status === "denied") return { behavior: "deny", message: row.decided_by === "owner" ? DECLINED_TEXT : WITHDRAWN_TEXT };

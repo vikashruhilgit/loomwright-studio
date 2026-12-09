@@ -326,6 +326,11 @@ export interface ApprovalRequest {
    * subject (`withdrawReplaced`). 1 to `MAX_APPROVAL_SUBJECT` characters.
    */
   readonly subject?: string;
+  /**
+   * `false`: record no `kernel:approval` notification (S5: a lane question's card, whose caller records the lane
+   * question's own notification once, in the same transaction). Absent: the notification, as before.
+   */
+  readonly notify?: false;
 }
 
 /** The session's agent, or `null` when it has none. */
@@ -406,6 +411,7 @@ function insertApproval(store: Store, request: ApprovalRequest, now: Date): { ro
     appendEvent(store, "approval_requested", { sessionId, taskId: null }, requested, at);
     // The owner's 2026-11-11 decision 1: a newer version withdraws the older pending one (a deny, never an approval).
     const withdrawn = subject !== undefined ? withdrawReplaced(store, subject, id, at) : [];
+    if (request.notify === false) return { row: getApproval(store, id) as ApprovalRow, withdrawn };
     recordNotification(
       store,
       {
@@ -711,14 +717,21 @@ function ownerModeProblem(decision: ApprovalDecision, tool: string | undefined, 
 export const KERNEL_HELD_CARD_SOURCE = "cockpit" as const;
 
 /**
+ * The payload `source` of a card the kernel holds for a lane's question (S5: held by `../loomwright/lane-view.ts`, delivered by `../loomwright/lane-card.ts`): no session
+ * waits on it; the kernel delivers its answer to the lane through Loomwright's `lane-answer`.
+ */
+export const LANE_QUESTION_CARD_SOURCE = "lane-question" as const;
+
+/**
  * Whether `row` is a card the kernel holds itself: no requesting session (only the kernel can request one) and the
- * payload marked `source: KERNEL_HELD_CARD_SOURCE`. Its decision queues no message: the kernel acts on it, so no
+ * payload marked `source: KERNEL_HELD_CARD_SOURCE` or `LANE_QUESTION_CARD_SOURCE`. Its decision queues no message: the kernel acts on it, so no
  * agent turn follows (and none could read it as leave to act itself).
  */
 function isKernelHeldCard(row: ApprovalRow): boolean {
   if (row.requesting_session !== null) return false;
   const payload = parsed(row.payload_json);
-  return typeof payload === "object" && payload !== null && (payload as { source?: unknown }).source === KERNEL_HELD_CARD_SOURCE;
+  const source = typeof payload === "object" && payload !== null ? (payload as { source?: unknown }).source : undefined;
+  return source === KERNEL_HELD_CARD_SOURCE || source === LANE_QUESTION_CARD_SOURCE;
 }
 
 /** The decision's message text (Design 2's table): what happened, and whether the agent repeats the call. */

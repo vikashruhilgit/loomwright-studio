@@ -79,12 +79,17 @@ export function withdrawReplaced(store: Store, subject: string, newId: number, a
   });
 }
 
-/** Why the kernel withdrew a pending owner question (28o): its session ended while it waited, or a kernel start found it. */
-export type QuestionWithdrawReason = "session_ended" | "kernel_start";
+/**
+ * Why the kernel withdrew a pending owner question (28o): its session ended while it waited, or a kernel start found it;
+ * or (S5) a lane question's card whose question Loomwright no longer lists as pending (answered on the Lanes tab or by
+ * the Manager, asked again under a new id, or its lane gone), or whose run closed.
+ */
+export type QuestionWithdrawReason = "session_ended" | "kernel_start" | "lane_question_gone" | "lane_run_closed";
 
 /**
  * Withdraw the pending owner-question approvals (28o: payload `kind` `owner_question`) of session `sessionId`, or
- * of every session when it is `null` (a kernel start: no session is live yet, so none can still be waiting on one).
+ * of every session when it is `null` (a kernel start: no session is live yet, so none can still be waiting on one). A
+ * lane question's card (S5, payload `source: "lane-question"`) is never one: it waits on the lane, not on a session.
  * The same withdraw as `withdrawReplaced`: each becomes `denied` by the kernel and gets one `approval_decided`
  * event `{id, decision: "deny", by: "kernel", action, withdrawn_question: <reason>}`. It answers nothing and queues
  * no message (the session that asked is gone or going). Returns the withdrawn ids, oldest first.
@@ -95,7 +100,7 @@ export function withdrawOwnerQuestions(store: Store, sessionId: number | null, r
       .prepare<[number | null, number | null], { id: number; action: string; requesting_session: number | null }>(
         `SELECT id, action, requesting_session FROM approvals
           WHERE status = 'pending' AND json_valid(payload_json) AND json_extract(payload_json, '$.kind') = 'owner_question'
-            AND (? IS NULL OR requesting_session = ?) ORDER BY id`,
+            AND COALESCE(json_extract(payload_json, '$.source'), '') <> 'lane-question' AND (? IS NULL OR requesting_session = ?) ORDER BY id`,
       )
       .all(sessionId, sessionId);
     const withdrawn: number[] = [];
@@ -166,4 +171,27 @@ export function withdrawnNote(ids: readonly number[]): string {
   }
   const named = `${ids.slice(0, -1).join(", ")} and ${ids[ids.length - 1]}`;
   return ` The kernel withdrew approvals ${named} (the older pending versions of this call); they need no decision, so do not ask the owner to approve or reject them.`;
+}
+
+/**
+ * Withdraw the pending lane-question cards `ids` (S5; called by `notifyLaneQuestions`, `../loomwright/lane-view.ts`): the same withdraw as
+ * `withdrawOwnerQuestions` (denied by the kernel, one `approval_decided` event with `withdrawn_question: <reason>`, no
+ * message). The `status = 'pending'` guard leaves a card the owner decided in between as it is. Returns the withdrawn
+ * ids, in the order given.
+ */
+export function withdrawLaneCards(store: Store, ids: readonly number[], reason: "lane_question_gone" | "lane_run_closed", at: string): number[] {
+  return store.transaction(() => {
+    const withdrawn: number[] = [];
+    for (const id of ids) {
+      const row = store.prepare<[number], { action: string; requesting_session: number | null }>("SELECT action, requesting_session FROM approvals WHERE id = ? AND status = 'pending'").get(id);
+      if (row === undefined) continue;
+      const changed = store
+        .prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'")
+        .run(WITHDRAWN_BY, at, id).changes;
+      if (changed !== 1) continue;
+      appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision: "deny", by: WITHDRAWN_BY, action: row.action, withdrawn_question: reason }, at);
+      withdrawn.push(id);
+    }
+    return withdrawn;
+  });
 }

@@ -13,7 +13,9 @@
 
 import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
-import { MAX_NOTE } from "../sessions/owner-question.js";
+import { MAX_NOTE, parseOwnerQuestions, questionPayload } from "../sessions/owner-question.js";
+import { withdrawLaneCards } from "../approvals/replace.js";
+import { LANE_QUESTION_CARD_SOURCE, requestApproval } from "../approvals/store.js";
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { readSessionLoomwright } from "../sessions/loomwright-path.js";
@@ -269,9 +271,12 @@ export interface LaneAnswerDeps extends LaneViewDeps {
 /** What a scope answer came to, for the owner: `released` (relaunched), `relaunch_not_started` (released, relaunch held or blocked), `held` (waits for another lane), `integrate` (a merge to run by hand), `deferred`, `dropped`, `done`. */
 export type ScopeAnswerStatus = "released" | "relaunch_not_started" | "held" | "integrate" | "deferred" | "dropped" | "done";
 
+/** What an owner's answer came to: a scope answer's status, or `kept` (S4: Loomwright kept a lane answer until the run's load allows the lane's relaunch). */
+export type LaneAnswerStatus = ScopeAnswerStatus | "kept";
+
 /** An answer's outcome. `line` is for the owner (plain words for a scope answer); `lines` Loomwright's own (scope answers). */
 export type LaneAnswerResult =
-  | { readonly ok: true; readonly line: string; readonly status?: ScopeAnswerStatus; readonly lines?: readonly string[] }
+  | { readonly ok: true; readonly line: string; readonly status?: LaneAnswerStatus; readonly lines?: readonly string[] }
   | { readonly ok: false; readonly error: string; readonly message: string; readonly lines?: readonly string[] };
 
 /** `lane-scope-decide`'s output in the owner's words. Pure. */
@@ -341,10 +346,15 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
     {
       by: deps.by ?? "owner", ...(deps.client === undefined ? {} : { client: deps.client }), ...(deps.approvalId === undefined ? {} : { approval_id: deps.approvalId }),
       lane_run: r.id, parent_run_id: r.parent_run_id, lane: input.lane, tool_use_id: input.tool_use_id, label: input.label,
-      ...(input.note === undefined ? {} : { note: input.note }), ok: answered.ok, line: answered.line,
+      ...(input.note === undefined ? {} : { note: input.note }), ok: answered.ok, ...(answered.kept ? { kept: true } : {}), line: answered.line,
     },
     deps.now().toISOString(),
   );
+  // S4: a kept answer is not a refusal. The question stays pending in Loomwright's inbox (so `ok` stays false on the
+  // record) until the coordinator's poll delivers it; the coordinator wake starts that poll (`./coordinator-wake.ts`).
+  if (answered.kept) {
+    return { ok: true, status: "kept", line: `Loomwright kept your answer for ${input.lane}. It relaunches the lane once the run's load allows; nothing else to do. (${answered.line})`.slice(0, 600) };
+  }
   return answered.ok ? { ok: true, line: answered.line } : { ok: false, error: "lane_answer_refused", message: answered.line || "Loomwright's lane-answer did not succeed" };
 }
 
@@ -405,21 +415,85 @@ export const LANE_QUESTION_NOTIFIED_EVENT = "lane_question_notified";
 /** The notification source of a lane question. */
 export const LANE_QUESTION_SOURCE = "kernel:lane-question";
 
-/** Whether the question `toolUseId` of `lane` in linked run `laneRun` was already notified. */
+/**
+ * Whether the question `toolUseId` of `lane` in linked run `laneRun` was already notified, by any coordinator session
+ * of the run: a resume's session becomes the coordinator (`lane_runs.coordinator_session`), and before S5 the read was
+ * keyed by it, so every resume notified each still-pending question again (seen live: L3-NEXT three times).
+ */
 function questionNotified(store: Store, run: LaneRunRow, lane: string, toolUseId: string): boolean {
   return (
     store
-      .prepare<[number, string, number, string, string], number>(
-        `SELECT 1 FROM events WHERE session_id = ? AND kind = ? AND json_extract(payload_json, '$.lane_run') = ?
+      .prepare<[string, number, string, string], number>(
+        `SELECT 1 FROM events WHERE kind = ? AND json_extract(payload_json, '$.lane_run') = ?
            AND json_extract(payload_json, '$.lane') = ? AND json_extract(payload_json, '$.tool_use_id') = ? LIMIT 1`,
       )
       .pluck()
-      .get(run.coordinator_session, LANE_QUESTION_NOTIFIED_EVENT, run.id, lane, toolUseId) !== undefined
+      .get(LANE_QUESTION_NOTIFIED_EVENT, run.id, lane, toolUseId) !== undefined
+  );
+}
+
+/** Where a lane question's card sends its answer (S5): the linked run, the lane and the question. */
+export interface LaneCardTarget {
+  readonly lane_run: number;
+  readonly parent_run_id: string;
+  readonly lane: string;
+  readonly tool_use_id: string;
+}
+
+/** The card the kernel holds for lane question `q` of run `r`: `undefined` when no card can ask it (a scope hold, or a shape an owner-question card can't hold: fewer than 2 or more than 4 options, a repeated label). Pure. */
+export function laneCardPayload(r: Pick<LaneRunRow, "id" | "parent_run_id">, q: LaneQuestion): Record<string, unknown> | undefined {
+  if (q.tool_use_id === SCOPE_HOLD_ID) return undefined;
+  const questions = [{ question: q.question ?? `Lane ${q.lane} asks a question with no text. Read it on the Lanes tab.`, header: q.header ?? "Lane question", multiSelect: false, options: q.options.map((label) => ({ label, description: "" })) }];
+  const checked = parseOwnerQuestions({ questions });
+  if ("error" in checked) return undefined;
+  const target: LaneCardTarget = { lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id };
+  return { ...questionPayload(checked.questions), source: LANE_QUESTION_CARD_SOURCE, ...target };
+}
+
+/** The lane target of a lane question card's payload, or `undefined` for any other payload. Pure. */
+export function laneCardTargetOf(payload: unknown): LaneCardTarget | undefined {
+  if (typeof payload !== "object" || payload === null) return undefined;
+  const p = payload as Record<string, unknown>;
+  if (p.source !== LANE_QUESTION_CARD_SOURCE || typeof p.lane_run !== "number" || !isRunId(p.parent_run_id) || !isLaneName(p.lane) || !isToolUseId(p.tool_use_id)) return undefined;
+  return { lane_run: p.lane_run, parent_run_id: p.parent_run_id, lane: p.lane, tool_use_id: p.tool_use_id };
+}
+
+/** Every lane question card the kernel holds (S5), any status, oldest first. */
+export function laneCardsOf(store: Store): ({ readonly approval_id: number } & LaneCardTarget)[] {
+  const rows = store
+    .prepare<[string], { id: number; payload_json: string }>(
+      `SELECT id, payload_json FROM approvals WHERE requesting_session IS NULL AND json_valid(payload_json) AND json_extract(payload_json, '$.source') = ? ORDER BY id`,
+    )
+    .all(LANE_QUESTION_CARD_SOURCE);
+  const out: ({ approval_id: number } & LaneCardTarget)[] = [];
+  for (const row of rows) {
+    const t = laneCardTargetOf(JSON.parse(row.payload_json) as unknown);
+    if (t !== undefined) out.push({ approval_id: row.id, ...t });
+  }
+  return out;
+}
+
+/** The pending lane question cards (S5), with their target. */
+function pendingLaneCards(store: Store): ({ readonly approval_id: number } & LaneCardTarget)[] {
+  const pending = new Set(store.prepare<[], number>("SELECT id FROM approvals WHERE status = 'pending' AND requesting_session IS NULL").pluck().all());
+  return laneCardsOf(store).filter((c) => pending.has(c.approval_id));
+}
+
+/** Whether lane question `toolUseId` of `lane` in linked run `laneRun` already has its card (any status). */
+function laneCardExists(store: Store, laneRun: number, lane: string, toolUseId: string): boolean {
+  return (
+    store
+      .prepare<[string, number, string, string], number>(
+        `SELECT 1 FROM approvals WHERE requesting_session IS NULL AND json_valid(payload_json) AND json_extract(payload_json, '$.source') = ?
+           AND json_extract(payload_json, '$.lane_run') = ? AND json_extract(payload_json, '$.lane') = ? AND json_extract(payload_json, '$.tool_use_id') = ? LIMIT 1`,
+      )
+      .pluck()
+      .get(LANE_QUESTION_CARD_SOURCE, laneRun, lane, toolUseId) !== undefined
   );
 }
 
 /** The notification's text for question `q` of `run`. Every part from Loomwright is untrusted text, shown, never run. */
-export function laneQuestionNotice(run: Pick<LaneRunRow, "parent_run_id">, q: LaneQuestion): { readonly title: string; readonly body: string } {
+export function laneQuestionNotice(run: Pick<LaneRunRow, "parent_run_id">, q: LaneQuestion, card = false): { readonly title: string; readonly body: string } {
   if (q.tool_use_id === SCOPE_HOLD_ID) {
     const opts = q.options.length > 0 ? q.options.join(", ") : "an answer";
     return {
@@ -431,7 +505,9 @@ export function laneQuestionNotice(run: Pick<LaneRunRow, "parent_run_id">, q: La
   const lines = [
     q.question ?? "(Loomwright recorded no question text.)",
     q.options.length > 0 ? `Options: ${q.options.join(" / ")}` : "",
-    `Answer it on the Loomwright page, Queue tab, lane ${q.lane} of run ${run.parent_run_id}. The lane waits until you do.`,
+    card
+      ? `Answer it in Approvals, or on the Loomwright page, Queue tab, lane ${q.lane} of run ${run.parent_run_id}. The lane waits until you do.`
+      : `Answer it on the Loomwright page, Queue tab, lane ${q.lane} of run ${run.parent_run_id}. The lane waits until you do.`,
   ].filter((l) => l !== "");
   return { title, body: lines.join("\n").slice(0, MAX_NOTIFICATION_BODY) };
 }
@@ -456,12 +532,23 @@ export async function notifyLaneQuestions(
 ): Promise<number> {
   const run = deps.run ?? runScript;
   let recorded = 0;
-  for (const r of openLaneRuns(store)) {
+  const open = openLaneRuns(store);
+  // S5: a closed run's lane cards can't be answered any more.
+  try {
+    const closed = pendingLaneCards(store).filter((c) => !open.some((r) => r.id === c.lane_run));
+    if (closed.length > 0) withdrawLaneCards(store, closed.map((c) => c.approval_id), "lane_run_closed", deps.now().toISOString());
+  } catch {
+    // Tried again on a later pass.
+  }
+  for (const r of open) {
     try {
       const install = deps.installOf(r.coordinator_session);
       if (install === undefined) continue;
       const inbox = await laneInbox(run, install, r.checkout, r.parent_run_id);
       if (!inbox.ok) continue;
+      // S5: a card whose question Loomwright no longer lists (answered elsewhere, asked again, lane gone) is withdrawn.
+      const gone = pendingLaneCards(store).filter((c) => c.lane_run === r.id && !inbox.questions.some((q) => q.lane === c.lane && q.tool_use_id === c.tool_use_id));
+      if (gone.length > 0) withdrawLaneCards(store, gone.map((c) => c.approval_id), "lane_question_gone", deps.now().toISOString());
       for (const q of inbox.questions) {
         // A scope hold is keyed by when it was held, so a lane held again (after Revise) notifies again; a decided
         // Serialize (`scope_wait`) waits on another lane, not on the owner, so it notifies nothing.
@@ -471,8 +558,16 @@ export async function notifyLaneQuestions(
         if (q.tool_use_id === SCOPE_HOLD_ID && deps.scopeHoldNotice?.(r, q.lane) === "hold") continue;
         const at = deps.now();
         const wrote = store.transaction(() => {
-          if (questionNotified(store, r, q.lane, key)) return false;
-          const notice = laneQuestionNotice(r, q);
+          const notified = questionNotified(store, r, q.lane, key);
+          // S5: the question's Approvals card, once per question, ever (also for one notified before cards existed).
+          const payload = laneCardPayload(r, q);
+          const card = payload !== undefined && !laneCardExists(store, r.id, q.lane, q.tool_use_id);
+          if (notified && !card) return false;
+          const approvalId = card
+            ? requestApproval(store, { agent: r.agent, sessionId: null, action: `Lane ${q.lane} asks: ${q.header ?? "a question"}`.slice(0, 200), payload, source: "tool", notify: false }, at).id
+            : undefined;
+          if (notified) return false;
+          const notice = laneQuestionNotice(r, q, payload !== undefined);
           const row = recordNotification(store, { source: LANE_QUESTION_SOURCE, title: notice.title, body: notice.body, sessionId: r.coordinator_session }, at);
           appendEvent(
             store,
@@ -480,6 +575,7 @@ export async function notifyLaneQuestions(
             { sessionId: r.coordinator_session, taskId: null },
             {
               lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: key, header: q.header, notification_id: row.id,
+              ...(approvalId === undefined ? {} : { approval_id: approvalId }),
               // D64: the Manager's wake (`../automate/run-events.ts`) shows these, as data.
               question: (q.question ?? "").slice(0, 2000), options: q.options.slice(0, 10).map((o) => o.slice(0, 200)),
             },

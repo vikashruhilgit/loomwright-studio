@@ -309,7 +309,8 @@ describe("a lane's question notifies the owner once (bug B)", () => {
     expect(notifications()).toEqual([
       {
         title: "Lane L1 asks: LP-SAVE-NOTE",
-        body: `Save it to .supervisor/jobs/pending/?\nOptions: Save and exit / Discard\nAnswer it on the Loomwright page, Queue tab, lane L1 of run ${RUN}. The lane waits until you do.`,
+        // S5: the question is also an Approvals card, so the notice names both places.
+        body: `Save it to .supervisor/jobs/pending/?\nOptions: Save and exit / Discard\nAnswer it in Approvals, or on the Loomwright page, Queue tab, lane L1 of run ${RUN}. The lane waits until you do.`,
         delivery_status: "pending",
       },
     ]);

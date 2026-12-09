@@ -322,12 +322,21 @@ describe("reply to the run's last message", () => {
     const onReply = drawWithReply(lanes);
     expect(resumeButton().disabled).toBe(true);
     expect(screen.getByTestId("parked-run-reply").textContent).toContain("Reply to the run's coordinator");
+    // S9 (2026-12-09): the coordinator can't pass a reply on to a parked lane (Loomwright has no channel for it), so the card says so.
     expect(screen.getByTestId("parked-run-reply-lanes").textContent).toBe("Its lanes keep working. Your reply goes to the session that runs them, which carries on from it.");
+    const limit = screen.getByTestId("parked-run-reply-lane-limit");
+    expect(limit.getAttribute("role")).toBe("status");
+    expect(limit.getAttribute("data-tone")).toBe("attention");
+    expect(limit.textContent).toBe("Not delivered to lanes: Loomwright has no way to pass a message to a lane, so the coordinator can't pass your reply on. To steer a lane, answer its own question on the Lanes tab.");
     fireEvent.change(screen.getByTestId("parked-run-reply-text"), { target: { value: "Relaunch L2." } });
     await act(async () => {
       fireEvent.click(screen.getByTestId("parked-run-reply-send"));
     });
     expect(onReply.mock.calls[0]?.[1]).toBe("Relaunch L2.");
+    // S9: what was sent says where it went, as a visible status: the coordinator, not a lane.
+    const sent = screen.getByTestId("parked-run-reply-note");
+    expect(sent.getAttribute("data-tone")).toBe("attention");
+    expect(sent.textContent).toBe("Sent to the coordinator. Not delivered to any lane: the coordinator can't pass it on.");
   });
 
   it("follows the kernel's reply_blocked over blocked: a held lock or live session (run_live) offers no reply", () => {

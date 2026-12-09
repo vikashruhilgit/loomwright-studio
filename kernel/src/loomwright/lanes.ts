@@ -534,7 +534,10 @@ export async function stopLane(
  * the answer carries one. Loomwright records it and gives it to the lane as the answer's annotation, never as the
  * decision: read off Loomwright 18.11.9's `automate-lanes.d/relay.sh` (`lane-answer` reads `.note`; the resume puts it
  * in `updatedInput.annotations` only) and its own test AI8/AI9b, not yet seen live (`docs/OPEN_QUESTIONS.md`). `env` is the lane command env (`SessionManager.laneCommandEnv`). Answers Loomwright's last line and
- * whether it exited 0.
+ * whether it exited 0. `kept` (S4): Loomwright held the resume (exit 4, admission; or exit 3, a missing gate opt-out)
+ * and kept the validated answer coordinator-side (`<parent>.<lane>.answer-pending.json`, the lane reads
+ * `answer_pending`); the coordinator's `--resume` poll delivers it, and the kernel's coordinator wake starts that poll.
+ * The codes and the `answer kept pending` line are read off 18.11.9's `relay.sh`, not seen live (`docs/OPEN_QUESTIONS.md`).
  */
 export async function laneAnswer(
   run: ScriptRun,
@@ -546,15 +549,17 @@ export async function laneAnswer(
   ownerCommand: string,
   env: NodeJS.ProcessEnv,
   note?: string,
-): Promise<{ readonly ok: boolean; readonly line: string }> {
+): Promise<{ readonly ok: boolean; readonly kept: boolean; readonly line: string }> {
   const r = await run(laneScriptOf(installPath), ["lane-answer", laneDir, toolUseId, "--owner-command", ownerCommand], {
     cwd: checkout,
     env,
     input: JSON.stringify(note === undefined || note.trim() === "" ? { answers: { "0": label } } : { answers: { "0": label }, note }),
     timeoutMs: 120_000,
   });
-  const last = (r.stdout + "\n" + r.stderr).split("\n").filter((l) => l.trim() !== "").pop()?.trim() ?? "";
-  return { ok: r.code === 0, line: last.slice(0, 300) };
+  const lines = (r.stdout + "\n" + r.stderr).split("\n").filter((l) => l.trim() !== "");
+  const last = lines[lines.length - 1]?.trim() ?? "";
+  const kept = (r.code === 4 || r.code === 3) && lines.some((l) => /^lane-answer: answer kept pending /.test(l.trim()));
+  return { ok: r.code === 0, kept, line: last.slice(0, 300) };
 }
 
 /** The id `lane-status --inbox` gives a lane held `scope_hold`: not a relayed question, answered by `lane-scope-decide`. */

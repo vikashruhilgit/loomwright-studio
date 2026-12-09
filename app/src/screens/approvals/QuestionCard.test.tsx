@@ -100,3 +100,28 @@ describe("QuestionCard", () => {
     expect(screen.getByTestId("question-gate").textContent).toMatch(/Withdrawn by the kernel/);
   });
 });
+
+// S5 (2026-12-09): a lane's question held by the kernel itself (no session). The run that waits is the lane, and the kernel
+// sends the answer there; the gate line says so, and why the kernel withdrew one.
+describe("a lane question's card (S5)", () => {
+  const LANE = { kind: "owner_question", tool: "AskUserQuestion", questions: [ONE], source: "lane-question", lane_run: 2, parent_run_id: "automate-2026-12-09-005520", lane: "L3", tool_use_id: "toolu_01A" };
+  const laneCard = (overrides: Partial<Approval> = {}): Approval => held([ONE], { requesting_session: null, action: "Lane L3 asks: AUT-QUEUE", payload: LANE, ...overrides });
+
+  it("says the lane waits and that Answer sends the choice to the lane", () => {
+    render(<QuestionCard approval={laneCard()} questions={[ONE]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} />);
+    expect(screen.getByTestId("question-gate").textContent).toBe(
+      "Lane L3 of run automate-2026-12-09-005520 waits until you answer. Answer sends your choice to the lane. Decline leaves the lane waiting; you can still answer it on the Loomwright page, Lanes tab.",
+    );
+  });
+
+  it("once answered, says it went to the lane; once withdrawn, says why", () => {
+    render(<QuestionCard approval={laneCard({ status: "approved", decision: "once", answers: { [ONE.question]: "Process" } })} questions={[ONE]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} />);
+    expect(screen.getByTestId("question-gate").textContent).toBe("Studio sends your answer to lane L3. If it can't, you get a notification.");
+    cleanup();
+    render(<QuestionCard approval={laneCard({ status: "denied", decision: "deny", decided_by: "kernel", withdrawn_question: "lane_question_gone" })} questions={[ONE]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} />);
+    expect(screen.getByTestId("question-gate").textContent).toBe("Withdrawn: lane L3 no longer asks this. It was answered elsewhere, or asked again as a new question.");
+    cleanup();
+    render(<QuestionCard approval={laneCard({ status: "denied", decision: "deny", decided_by: "kernel", withdrawn_question: "lane_run_closed" })} questions={[ONE]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} />);
+    expect(screen.getByTestId("question-gate").textContent).toBe("Withdrawn: the run closed before you answered.");
+  });
+});

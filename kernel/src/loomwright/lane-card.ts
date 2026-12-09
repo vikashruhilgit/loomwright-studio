@@ -34,8 +34,10 @@ import { resolvedPath } from "../protected-paths.js";
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import type { OwnerQuestion } from "../sessions/owner-question.js";
 import type { Store } from "../store/store.js";
-import { LANE_QUESTION_NOTIFIED_EVENT, answerLane } from "./lane-view.js";
-import type { LaneAnswerDeps } from "./lane-view.js";
+import { LANE_QUESTION_NOTIFIED_EVENT, answerLane, laneCardTargetOf, laneCardsOf } from "./lane-view.js";
+import type { LaneAnswerDeps, LaneCardTarget } from "./lane-view.js";
+
+export { laneCardsOf };
 import { SCOPE_HOLD_ID, laneInbox, runScript } from "./lanes.js";
 import type { LaneQuestion } from "./lanes.js";
 import { openLaneRuns } from "./lane-watch.js";
@@ -97,15 +99,19 @@ function priorDelivery(store: Store, approvalId: number): { readonly id: number;
   return p === undefined ? undefined : { id: p.id, payload: JSON.parse(p.payload_json) as Record<string, unknown> };
 }
 
-/** The answer `answerLane` recorded for card `approvalId` itself (`lane_answered` with its `approval_id`), if any. */
+/**
+ * The answer `answerLane` recorded for card `approvalId` itself (`lane_answered` with its `approval_id`), if any. `ok`
+ * is Loomwright's acceptance, or a kept answer (S4: `ok: false, kept: true`, held for the coordinator's poll), which
+ * `answerLane` itself reports as accepted; never read as a refusal.
+ */
 function cardLaneAnswer(store: Store, approvalId: number): { readonly ok: boolean; readonly line: string } | undefined {
   const p = store
     .prepare<[number], string>(`SELECT payload_json FROM events WHERE kind = 'lane_answered' AND json_extract(payload_json, '$.approval_id') = ? ORDER BY id DESC LIMIT 1`)
     .pluck()
     .get(approvalId);
   if (p === undefined) return undefined;
-  const e = JSON.parse(p) as { ok?: unknown; line?: unknown };
-  return { ok: e.ok === true || e.ok === 1, line: typeof e.line === "string" ? e.line : "" };
+  const e = JSON.parse(p) as { ok?: unknown; kept?: unknown; line?: unknown };
+  return { ok: e.ok === true || e.ok === 1 || e.kept === true || e.kept === 1, line: typeof e.line === "string" ? e.line : "" };
 }
 
 /** The last accepted answer to lane question `toolUseId` of `lane` in linked run `r`, from `lane_answered`. */
@@ -171,9 +177,14 @@ function staleOf(c: Claim): { readonly parent_run_id: string; readonly lane: str
  */
 export async function deliverCardAnswer(store: Store, approvalId: number, deps: CardDeliveryDeps): Promise<CardDelivery> {
   const row = getApproval(store, approvalId);
-  if (row === undefined || row.status !== "approved" || row.requesting_session === null) return { kind: "not_mirrored" };
-  const sessionId = row.requesting_session;
-  const questions = ownerQuestionsOf(JSON.parse(row.payload_json) as unknown);
+  if (row === undefined || row.status !== "approved") return { kind: "not_mirrored" };
+  const payload = JSON.parse(row.payload_json) as unknown;
+  // S5: a card the kernel holds for a lane question names its question itself; no session and no matching.
+  const held: LaneCardTarget | undefined = row.requesting_session === null ? laneCardTargetOf(payload) : undefined;
+  const heldRun = held === undefined ? undefined : laneRunById(store, held.lane_run);
+  if (row.requesting_session === null && heldRun === undefined) return { kind: "not_mirrored" };
+  const sessionId = heldRun?.coordinator_session ?? (row.requesting_session as number);
+  const questions = ownerQuestionsOf(payload);
   const card = questions?.length === 1 ? questions[0] : undefined;
   if (card === undefined || card.multiSelect) return { kind: "not_mirrored" };
   const owner = ownerAnswersOf(store, approvalId);
@@ -210,21 +221,30 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
     }
   }
 
-  const cwd = store.prepare<[number], string | null>("SELECT cwd FROM sessions WHERE id = ?").pluck().get(sessionId);
-  if (typeof cwd !== "string") return { kind: "not_mirrored" };
-  let checkout: string;
-  try {
-    checkout = resolvedPath(cwd);
-  } catch {
-    return { kind: "not_mirrored" };
+  let runs: LaneRunRow[];
+  if (heldRun !== undefined) {
+    runs = heldRun.settled_at === null ? [heldRun] : [];
+  } else {
+    const cwd = store.prepare<[number], string | null>("SELECT cwd FROM sessions WHERE id = ?").pluck().get(sessionId);
+    if (typeof cwd !== "string") return { kind: "not_mirrored" };
+    let checkout: string;
+    try {
+      checkout = resolvedPath(cwd);
+    } catch {
+      return { kind: "not_mirrored" };
+    }
+    // The card's own run only: the one its session coordinates (the link follows a resumed run's newer session). Another
+    // open run on this checkout (one killed before it read done keeps its row and its lanes' files) is never answered.
+    // A stale claim finishes the run it claimed, whose coordinator may since have changed.
+    runs = openLaneRuns(store).filter((r) => r.checkout === checkout && (stale === undefined ? r.coordinator_session === sessionId : r.parent_run_id === stale.parent_run_id));
   }
-  // The card's own run only: the one its session coordinates (the link follows a resumed run's newer session). Another
-  // open run on this checkout (one killed before it read done keeps its row and its lanes' files) is never answered.
-  // A stale claim finishes the run it claimed, whose coordinator may since have changed.
-  const runs = openLaneRuns(store).filter((r) => r.checkout === checkout && (stale === undefined ? r.coordinator_session === sessionId : r.parent_run_id === stale.parent_run_id));
   if (runs.length === 0) {
-    if (stale === undefined) return { kind: "not_mirrored" };
-    return record(store, approvalId, sessionId, { ...staleOf(stale), kind: "interrupted", message: "the run was closed before the delivery could be finished" }, deps.now());
+    if (stale !== undefined) return record(store, approvalId, sessionId, { ...staleOf(stale), kind: "interrupted", message: "the run was closed before the delivery could be finished" }, deps.now());
+    if (held === undefined) return { kind: "not_mirrored" };
+    return record(store, approvalId, sessionId, { ...heldTarget(held), kind: "failed", message: "the run was closed before your answer could be sent" }, deps.now(), {
+      title: `Your answer didn't reach lane ${held.lane}`,
+      body: `Run ${held.parent_run_id} closed before Studio could send your "${label}" answer to lane ${held.lane}. Nothing was sent.`,
+    });
   }
 
   const exec = deps.run ?? runScript;
@@ -242,8 +262,9 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
       continue;
     }
     const asked = inbox.questions.filter((x) => x.tool_use_id !== SCOPE_HOLD_ID);
-    // A stale claim finishes only its own question, never a new one the card might also mirror now.
-    const mirrored = stale === undefined ? mirroredOf(card, asked) : asked.filter((x) => x.lane === stale.lane && x.tool_use_id === stale.tool_use_id);
+    // A stale claim finishes only its own question, never a new one the card might also mirror now; a lane card only its own.
+    const own = stale ?? held;
+    const mirrored = own === undefined ? mirroredOf(card, asked) : asked.filter((x) => x.lane === own.lane && x.tool_use_id === own.tool_use_id);
     for (const q of mirrored) pending.push({ r, q });
   }
 
@@ -267,6 +288,23 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
       kind: "interrupted",
       message: "Studio was stopped while it sent this answer, and Loomwright no longer lists the question as pending, so it took this answer or another one",
     }, at);
+  }
+
+  if (pending.length === 0 && held !== undefined) {
+    const r = runs[0] as LaneRunRow;
+    const before = answeredBefore(store, r, held.lane, held.tool_use_id);
+    if (before !== undefined) return record(store, approvalId, sessionId, { ...heldTarget(held), kind: "already_answered", by: before.by, label: before.label }, at);
+    if (unread.length > 0) {
+      const message = unread.join("; ").slice(0, 600);
+      return record(store, approvalId, sessionId, { kind: "unreadable", message }, at, {
+        title: `Studio couldn't send your "${card.header}" answer to lane ${held.lane}`,
+        body: `Loomwright's lane inbox couldn't be read (${message}). Nothing was sent. Answer it on the Loomwright page, Lanes tab, if the lane still asks.`,
+      });
+    }
+    return record(store, approvalId, sessionId, { ...heldTarget(held), kind: "failed", message: "Loomwright no longer lists this question as pending" }, at, {
+      title: `Your answer didn't reach lane ${held.lane}`,
+      body: `Lane ${held.lane} of run ${held.parent_run_id} no longer asks "${card.header}" (it was answered elsewhere or asked again), so Studio sent your "${label}" answer nowhere. Check the Loomwright page, Lanes tab.`,
+    });
   }
 
   if (pending.length === 0) {
@@ -315,6 +353,61 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
     title: `Your answer didn't reach lane ${q.lane}`,
     body: `Studio sent your "${label}" answer on the "${card.header}" card to lane ${q.lane} of run ${r.parent_run_id}, and Loomwright refused it: ${answered.message.slice(0, 400)}. Answer it again on the Loomwright page, Lanes tab, if the lane still asks.`,
   });
+}
+
+/** Linked run `id`, settled or not. */
+function laneRunById(store: Store, id: number): LaneRunRow | undefined {
+  return store.prepare<[number], LaneRunRow>("SELECT id, checkout, parent_run_id, coordinator_session, agent, owner_command, settled_at FROM lane_runs WHERE id = ?").get(id);
+}
+
+/** A lane card's question, as an outcome's place. Pure. */
+function heldTarget(t: LaneCardTarget): { readonly parent_run_id: string; readonly lane: string; readonly tool_use_id: string } {
+  return { parent_run_id: t.parent_run_id, lane: t.lane, tool_use_id: t.tool_use_id };
+}
+
+/**
+ * S5: deliver every lane question card the owner (or the Manager) approved and the kernel has not settled: no delivery
+ * record yet, or a claim another kernel left with no outcome (invariant 2). A claim of this kernel's own is a delivery
+ * still running and is skipped. Each goes through `deliverCardAnswer`, so a card is sent at most once. Answers what each
+ * came to. Never throws: a card that fails to read is tried on a later pass.
+ */
+export async function settleLaneCards(store: Store, deps: CardDeliveryDeps): Promise<({ readonly approval_id: number } & CardDelivery)[]> {
+  const boot = deps.boot ?? KERNEL_BOOT;
+  const out: ({ readonly approval_id: number } & CardDelivery)[] = [];
+  let due: number[];
+  try {
+    const approved = new Set(store.prepare<[], number>("SELECT id FROM approvals WHERE status = 'approved' AND requesting_session IS NULL").pluck().all());
+    due = laneCardsOf(store)
+      .map((c) => c.approval_id)
+      .filter((id) => {
+        if (!approved.has(id)) return false;
+        const prior = priorDelivery(store, id);
+        return prior === undefined || (prior.payload.kind === "claimed" && prior.payload.boot !== boot);
+      });
+  } catch {
+    return out;
+  }
+  for (const id of due) {
+    try {
+      const d = await deliverCardAnswer(store, id, deps);
+      if (d.kind !== "not_mirrored") out.push({ approval_id: id, ...d });
+    } catch {
+      // Tried again on a later pass.
+    }
+  }
+  return out;
+}
+
+/** One pass at a time per store. */
+const settling = new WeakMap<Store, boolean>();
+
+/** The due-work entry: start `settleLaneCards` off the tick (never awaited), one pass at a time. */
+export function laneCardsDue(store: Store, deps: CardDeliveryDeps): void {
+  if (settling.get(store) === true) return;
+  settling.set(store, true);
+  void settleLaneCards(store, deps)
+    .catch(() => [])
+    .finally(() => settling.set(store, false));
 }
 
 /**
