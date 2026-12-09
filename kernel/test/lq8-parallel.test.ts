@@ -140,7 +140,7 @@ describe("Loomwright's lane reads (D60)", () => {
     expect(parseLaneStatus(status)).toEqual([{ lane: "L1", path: "/w-lanes/r/L1", item: "01-a.md", run_id: "automate-l1", state: "running", reason: null, pid: "123", session_id: "s1", pr: null, questions: 0 }]);
     expect(parseLaneStatus("lane-status: unknown — status unreadable")).toBeUndefined();
     const inbox = JSON.stringify({ schema_version: 1, questions: [{ lane: "L2", tool_use_id: "toolu_1", question: "Which?", header: "LP-APPROACH", options: ["A", "B"], asked_at: null }] });
-    expect(parseLaneInbox(inbox)).toEqual([{ lane: "L2", tool_use_id: "toolu_1", question: "Which?", header: "LP-APPROACH", options: ["A", "B"], asked_at: null }]);
+    expect(parseLaneInbox(inbox)).toEqual([{ lane: "L2", tool_use_id: "toolu_1", question: "Which?", header: "LP-APPROACH", options: ["A", "B"], asked_at: null, parts: [{ question: "Which?", header: "LP-APPROACH", options: ["A", "B"] }] }]);
     expect(parseLaneInbox(JSON.stringify({ questions: null }))).toBeUndefined();
   });
 

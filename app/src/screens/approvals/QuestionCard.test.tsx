@@ -125,3 +125,49 @@ describe("a lane question's card (S5)", () => {
     expect(screen.getByTestId("question-gate").textContent).toBe("Withdrawn: the run closed before you answered.");
   });
 });
+
+// S10 (2026-12-09): the card the kernel holds for a lane question with several parts asks each part as its own question
+// (run automate-2026-12-09-005520, L3's toolu_01MzHe5ycVhbAJtxBfj9RMyX had 3). Answer needs a pick for every part, and
+// the body carries all three, which the kernel sends to the lane as one lane-answer.
+describe("a several-part lane question's card (S10)", () => {
+  const PARTS: OwnerQuestion[] = [
+    { question: "Which branch should L3 rebase onto?", header: "L3-BASE", multiSelect: false, options: [{ label: "main", description: "" }, { label: "the wave branch", description: "" }] },
+    { question: "Keep the stale finalize marker?", header: "L3-MARKER", multiSelect: false, options: [{ label: "Re-write it", description: "" }, { label: "Delete it", description: "" }, { label: "Keep it", description: "" }] },
+    { question: "Push after the rebase?", header: "L3-PUSH", multiSelect: false, options: [{ label: "Push", description: "" }, { label: "Don't push", description: "" }] },
+  ];
+  const card = held(PARTS, {
+    requesting_session: null,
+    action: "Lane L3 asks: L3-BASE",
+    payload: { kind: "owner_question", tool: "AskUserQuestion", questions: PARTS, source: "lane-question", lane_run: 2, parent_run_id: "automate-2026-12-09-005520", lane: "L3", tool_use_id: "toolu_01MzHe5ycVhbAJtxBfj9RMyX" },
+  });
+
+  function Harness({ onDraft }: { readonly onDraft: (d: QuestionDraft) => void }) {
+    const [draft, setDraft] = useState<QuestionDraft>(EMPTY_DRAFT);
+    return (
+      <QuestionCard
+        approval={card}
+        questions={PARTS}
+        draft={draft}
+        onChange={(d) => {
+          setDraft(d);
+          onDraft(d);
+        }}
+        disabled={false}
+      />
+    );
+  }
+
+  it("shows every part, and is complete only once each part has a pick; the body carries all three", () => {
+    expect(ownerQuestionsOf(card)).toEqual(PARTS);
+    let draft: QuestionDraft = EMPTY_DRAFT;
+    render(<Harness onDraft={(d) => (draft = d)} />);
+    expect(screen.getAllByTestId("question-header").map((h) => h.textContent)).toEqual(["L3-BASE", "L3-MARKER", "L3-PUSH"]);
+    expect(questionComplete(PARTS, draft)).toBe(false);
+    fireEvent.click(screen.getByLabelText("the wave branch"));
+    fireEvent.click(screen.getByLabelText("Re-write it"));
+    expect(questionComplete(PARTS, draft)).toBe(false);
+    fireEvent.click(screen.getByLabelText("Don't push"));
+    expect(questionComplete(PARTS, draft)).toBe(true);
+    expect(questionBody(PARTS, draft).answers).toEqual({ [PARTS[0]?.question as string]: "the wave branch", [PARTS[1]?.question as string]: "Re-write it", [PARTS[2]?.question as string]: "Don't push" });
+  });
+});

@@ -3,7 +3,7 @@
 // progress), its question answered through the Queue tab's own answer route, Stop asked first and sent through the
 // owner's one-lane stop route, and with no run picked the runs to pick from.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LaneDetail, LanePageView, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { LanesTab, laneElapsed, waveText } from "./LanesTab";
@@ -80,6 +80,18 @@ const data = {} as LoomwrightWorkspaceResponse;
 const props = (api: ReturnType<typeof fakeBridge>["bridge"], args: Record<string, string>) => ({ api, workspace: 5, data, reload: () => undefined, action: null, args, pollMs: 60_000 });
 
 describe("the Lanes page", () => {
+  it("S11: the wave's PR and the lane's PR open in the browser through api.openExternal", async () => {
+    const fake = fakeBridge();
+    const openExternal = vi.fn(async () => true);
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
+    render(<LanesTab {...props({ ...fake.bridge, openExternal }, { run: RUN })} />);
+    const l1 = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    fireEvent.click(within(l1.getByTestId("lanes-wave")).getByRole("link", { name: "PR #40" }));
+    await waitFor(() => expect(openExternal).toHaveBeenCalledWith("https://github.com/o/r/pull/40"));
+    fireEvent.click(within(l1.getByTestId("lanes-pr")).getByRole("link", { name: "PR #41" }));
+    await waitFor(() => expect(openExternal).toHaveBeenCalledWith("https://github.com/o/r/pull/41"));
+  });
+
   it("shows one block per lane: state, steps, times, tokens, wave, branch, PR, CI and recent progress", async () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", (req) => {

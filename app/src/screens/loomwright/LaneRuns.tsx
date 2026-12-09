@@ -7,13 +7,16 @@
 // records the note and resumes the lane).
 // A lane held before it writes code (Loomwright's scope re-gate, `scope_hold`) is shown in the owner's words with
 // Loomwright's re-check, a lane picker for Serialize, and the answer's outcome in words (`lane-scope-decide`).
-// Everything read from Loomwright renders as React text only; PR links only for github.com URLs.
-import { useState } from "react";
-import type { LaneAnswerResponse, LaneQuestion, LaneRunView, ScopeHoldView, StudioBridge } from "../../api/contract";
+// A question with several parts (S10) is one card: one choice per part, one Submit that sends every part together.
+// Everything read from Loomwright renders as React text only; PR links only for github.com URLs, opened in the browser
+// through the allowlisted `openExternal` channel (S11: the window itself opens no new window).
+import { useId, useState } from "react";
+import type { LaneAnswerResponse, LaneQuestion, LaneQuestionPart, LaneRunView, ScopeHoldView, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { countText } from "../../components/format";
+import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
 import { answerLane, readLanes, replyProblem, usePolledRead } from "./cockpit-api";
 import { Note } from "./parts";
@@ -41,11 +44,22 @@ const WHY_WORDS: Readonly<Record<string, string>> = Object.freeze({
   lane_auth_not_cli_login: "a lane used a key instead of the CLI login",
 });
 
-/** A PR link only for a github.com pull request URL; anything else is text. */
-export function PrLink({ pr }: { readonly pr: string | null }) {
+/**
+ * A PR link only for a github.com pull request URL; anything else is text. S11: a click opens it in the browser through
+ * `openExternalUrl` (the main process's allowlisted channel), as `integrations/parts.tsx` `ExternalLink` does: the window
+ * denies every new window and navigation (`lockDown`), so a plain new-window anchor did nothing.
+ */
+export function PrLink({ api, pr }: { readonly api: StudioBridge; readonly pr: string | null }) {
   if (pr === null) return null;
   return /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(pr) ? (
-    <a className="loomwright-link" href={pr} target="_blank" rel="noreferrer">
+    <a
+      className="loomwright-link"
+      href={pr}
+      onClick={(event) => {
+        event.preventDefault();
+        void openExternalUrl(api, pr);
+      }}
+    >
       {`PR #${pr.slice(pr.lastIndexOf("/") + 1)}`}
     </a>
   ) : (
@@ -61,7 +75,12 @@ export const LANE_NOTE_MAX = 2000;
  * S2: an optional note, typed before an option is chosen, goes with the answer to Loomwright's `lane-answer`, which
  * records it word for word and gives it to the lane (an AUT-WAIVE records it as the waiver's words).
  */
-export function QuestionRow({ api, workspace, parentRunId, q, onAnswered }: { readonly api: StudioBridge; readonly workspace: number; readonly parentRunId: string; readonly q: LaneQuestion; readonly onAnswered: () => void }) {
+export function QuestionRow(props: { readonly api: StudioBridge; readonly workspace: number; readonly parentRunId: string; readonly q: LaneQuestion; readonly onAnswered: () => void }) {
+  return (props.q.parts?.length ?? 1) > 1 ? <PartsQuestionRow {...props} parts={props.q.parts ?? []} /> : <OnePartQuestionRow {...props} />;
+}
+
+/** A one-part question: each option is a button that answers it. */
+function OnePartQuestionRow({ api, workspace, parentRunId, q, onAnswered }: { readonly api: StudioBridge; readonly workspace: number; readonly parentRunId: string; readonly q: LaneQuestion; readonly onAnswered: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [note, setNote] = useState("");
@@ -101,6 +120,85 @@ export function QuestionRow({ api, workspace, parentRunId, q, onAnswered }: { re
           </Button>
         ))}
         {q.options.length === 0 ? <span className="loomwright-quiet">No options can be read; answer it with Loomwright.</span> : null}
+        {problem === null ? null : (
+          <span className="loomwright-problem" role="alert">
+            {problem}
+          </span>
+        )}
+      </span>
+    </li>
+  );
+}
+
+/**
+ * S10: a question with several parts, as one card. Each part is its own group of choices; Submit stays off until every
+ * part has one, then sends them all together with the optional note (`labels`, in order: Loomwright's `lane-answer`
+ * takes one answer per part and refuses anything less).
+ */
+function PartsQuestionRow({ api, workspace, parentRunId, q, parts, onAnswered }: { readonly api: StudioBridge; readonly workspace: number; readonly parentRunId: string; readonly q: LaneQuestion; readonly parts: readonly LaneQuestionPart[]; readonly onAnswered: () => void }) {
+  const id = useId();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  const [chosen, setChosen] = useState<readonly (string | undefined)[]>(() => parts.map(() => undefined));
+  const answerable = parts.every((p) => p.options.length > 0);
+  const labels = chosen.filter((c): c is string => c !== undefined);
+  const complete = labels.length === parts.length;
+  const submit = async (): Promise<void> => {
+    if (!complete) return;
+    setBusy(true);
+    setProblem(null);
+    const reply = await answerLane(api, workspace, { parent_run_id: parentRunId, lane: q.lane, tool_use_id: q.tool_use_id, label: labels[0] as string, labels, ...(note.trim() === "" ? {} : { note }) });
+    setBusy(false);
+    if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
+    else if (reply.kind !== "ok") setProblem(replyProblem("POST …/lanes/answer", reply));
+    onAnswered();
+  };
+  return (
+    <li className="loomwright-item" data-testid="loomwright-lane-question" data-lane={q.lane}>
+      <span>
+        <Badge tone="attention">{`${safe(q.lane)} asks`}</Badge>
+        {` ${parts.length} questions, answered together.`}
+      </span>
+      {parts.map((p, i) => (
+        <fieldset key={i} className="loomwright-lane-part" data-testid="loomwright-lane-part" disabled={busy || !answerable}>
+          <legend>
+            {`${i + 1}.`}
+            {p.header === null ? null : <span className="loomwright-mono">{` ${safe(p.header)}`}</span>}
+            {` ${p.question === null ? "(the question can't be read)" : safe(p.question)}`}
+          </legend>
+          <span className="loomwright-lane-part-options">
+            {p.options.map((label) => (
+              <label key={label} className="loomwright-lane-part-option">
+                <input type="radio" name={`${id}-part${i}`} value={label} checked={chosen[i] === label} onChange={() => setChosen((c) => c.map((x, j) => (j === i ? label : x)))} />
+                {safe(label)}
+              </label>
+            ))}
+          </span>
+        </fieldset>
+      ))}
+      <span className="loomwright-start">
+        {answerable ? (
+          <span className="loomwright-lane-note">
+            <TextField
+              label="Note (optional)"
+              hint="Goes to the lane with your answers, word for word."
+              maxLength={LANE_NOTE_MAX}
+              value={note}
+              disabled={busy}
+              onChange={(e) => setNote(e.currentTarget.value)}
+              data-testid="loomwright-lane-note"
+            />
+          </span>
+        ) : null}
+        {answerable ? (
+          <Button size="row" variant="secondary" loading={busy} disabled={busy || !complete} onClick={() => void submit()} data-testid="loomwright-lane-submit">
+            Submit
+          </Button>
+        ) : (
+          <span className="loomwright-quiet">Some parts have no options Studio can read; answer it with Loomwright.</span>
+        )}
+        {answerable && !complete ? <span className="loomwright-quiet">{`Choose one option for each of the ${parts.length} parts, then Submit.`}</span> : null}
         {problem === null ? null : (
           <span className="loomwright-problem" role="alert">
             {problem}
@@ -248,7 +346,7 @@ function LaneRunCard({ api, workspace, run, onChanged }: { readonly api: StudioB
               {` ${safe(l.state)}`}
               {l.item === null ? null : <span className="loomwright-quiet">{` ${safe(l.item)}`}</span>}
               {" "}
-              <PrLink pr={l.pr} />
+              <PrLink api={api} pr={l.pr} />
               <span className="loomwright-quiet">{` ${tokenWords(l.counted_tokens)}${l.partial ? " or more (a session ended with no result)" : ""}`}</span>
               {l.reason === null ? null : <span className="loomwright-quiet">{` (${safe(l.reason)})`}</span>}
             </li>

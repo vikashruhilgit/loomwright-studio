@@ -13,7 +13,7 @@
 
 import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
-import { MAX_NOTE, parseOwnerQuestions, questionPayload } from "../sessions/owner-question.js";
+import { MAX_NOTE, MAX_QUESTIONS, parseOwnerQuestions, questionPayload } from "../sessions/owner-question.js";
 import { withdrawLaneCards } from "../approvals/replace.js";
 import { LANE_QUESTION_CARD_SOURCE, requestApproval } from "../approvals/store.js";
 import { appendEvent } from "../loop/internal.js";
@@ -225,6 +225,9 @@ async function scopeHoldView(run: ScriptRun, install: string, r: LaneRunRow, q: 
 /** The longest note an answer may carry to a lane (the approval card's own bound, `MAX_NOTE`). */
 export const MAX_LANE_NOTE = MAX_NOTE;
 
+/** The most parts a lane question has (an `AskUserQuestion` call asks 1 to `MAX_QUESTIONS`). */
+export const MAX_LANE_PARTS = MAX_QUESTIONS;
+
 /**
  * The owner's answer to a lane's question. `after` only for a scope hold's Serialize: the lane it waits for. `note`
  * only for a relayed question (`lane-answer` takes it; `lane-scope-decide` takes none): free text Loomwright records
@@ -234,7 +237,10 @@ export interface LaneAnswerInput {
   readonly parent_run_id: string;
   readonly lane: string;
   readonly tool_use_id: string;
+  /** The first part's choice (the only one for a one-part question or a scope hold). */
   readonly label: string;
+  /** S10: one choice per part, in order, for a question with several parts; `labels[0]` is `label`. */
+  readonly labels?: readonly string[];
   readonly after?: string;
   readonly note?: string;
 }
@@ -245,12 +251,21 @@ export function laneAnswerInputOf(body: unknown): LaneAnswerInput | { readonly e
   if (!isRunId(b.parent_run_id)) return { error: "parent_run_id, a Loomwright run id" };
   if (!isLaneName(b.lane)) return { error: "lane, L1 to L99" };
   if (!isToolUseId(b.tool_use_id)) return { error: "tool_use_id, the question's id" };
-  if (typeof b.label !== "string" || b.label === "" || b.label.length > 200) return { error: "label, one of the question's options" };
+  const isLabel = (v: unknown): v is string => typeof v === "string" && v !== "" && v.length <= 200;
+  let labels: readonly string[] | undefined;
+  if (b.labels !== undefined) {
+    if (!Array.isArray(b.labels) || b.labels.length < 1 || b.labels.length > MAX_LANE_PARTS || !b.labels.every(isLabel)) return { error: `labels, one of each part's options (1 to ${MAX_LANE_PARTS} parts)` };
+    labels = b.labels as string[];
+    if (b.label !== undefined && b.label !== labels[0]) return { error: "label, the first part's choice (labels[0]) when labels is given" };
+  }
+  const label = labels?.[0] ?? b.label;
+  if (!isLabel(label)) return { error: "label, one of the question's options" };
   if (b.after !== undefined && !isLaneName(b.after)) return { error: "after, the lane to wait for (L1 to L99)" };
   if (b.note !== undefined && (typeof b.note !== "string" || b.note.length > MAX_LANE_NOTE || b.note.includes("\u0000"))) return { error: `note, at most ${MAX_LANE_NOTE} characters` };
   const note = typeof b.note === "string" && b.note.trim() !== "" ? b.note : undefined;
   return {
-    parent_run_id: b.parent_run_id, lane: b.lane, tool_use_id: b.tool_use_id, label: b.label,
+    parent_run_id: b.parent_run_id, lane: b.lane, tool_use_id: b.tool_use_id, label,
+    ...(labels === undefined ? {} : { labels }),
     ...(b.after === undefined ? {} : { after: b.after }),
     ...(note === undefined ? {} : { note }),
   };
@@ -328,9 +343,17 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
   if (q.tool_use_id === SCOPE_HOLD_ID) {
     // `lane-scope-decide` takes no note, so a note would be dropped without the owner knowing: refused instead.
     if (input.note !== undefined) return { ok: false, error: "invalid_input", message: "a held lane's decision takes no note" };
+    if (input.labels !== undefined && input.labels.length !== 1) return { ok: false, error: "invalid_input", message: "a held lane's decision is one choice" };
     return answerScopeHold(store, r, install, q, input, deps);
   }
-  if (!q.options.includes(input.label)) return { ok: false, error: "invalid_label", message: "the answer must be one of the question's own options" };
+  // S10: one choice per part, each one of its own part's options; Loomwright checks it again.
+  const labels = input.labels ?? [input.label];
+  if (labels.length !== q.parts.length) {
+    return { ok: false, error: "parts_mismatch", message: q.parts.length === 1 ? "This question has one part. Choose one option." : `This question has ${q.parts.length} parts. Choose one option for each part.` };
+  }
+  if (labels.some((l, i) => !(q.parts[i]?.options ?? []).includes(l))) {
+    return { ok: false, error: "invalid_label", message: q.parts.length === 1 ? "the answer must be one of the question's own options" : "each answer must be one of its own part's options" };
+  }
   let env: NodeJS.ProcessEnv;
   try {
     env = deps.envOf(r.coordinator_session);
@@ -338,14 +361,15 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
     return { ok: false, error: "lane_env_unavailable", message: err instanceof Error ? err.message.split("\n")[0] ?? "unavailable" : "unavailable" };
   }
   const laneDir = `${lanesRootOf(r.checkout, r.parent_run_id)}/${input.lane}`;
-  const answered = await laneAnswer(run, install, r.checkout, laneDir, input.tool_use_id, input.label, r.owner_command, env, input.note);
+  const answered = await laneAnswer(run, install, r.checkout, laneDir, input.tool_use_id, labels, r.owner_command, env, input.note);
   appendEvent(
     store,
     "lane_answered",
     { sessionId: r.coordinator_session, taskId: null },
     {
       by: deps.by ?? "owner", ...(deps.client === undefined ? {} : { client: deps.client }), ...(deps.approvalId === undefined ? {} : { approval_id: deps.approvalId }),
-      lane_run: r.id, parent_run_id: r.parent_run_id, lane: input.lane, tool_use_id: input.tool_use_id, label: input.label,
+      lane_run: r.id, parent_run_id: r.parent_run_id, lane: input.lane, tool_use_id: input.tool_use_id, label: labels.join(" / "),
+      ...(labels.length > 1 ? { labels } : {}),
       ...(input.note === undefined ? {} : { note: input.note }), ok: answered.ok, ...(answered.kept ? { kept: true } : {}), line: answered.line,
     },
     deps.now().toISOString(),
@@ -443,7 +467,8 @@ export interface LaneCardTarget {
 /** The card the kernel holds for lane question `q` of run `r`: `undefined` when no card can ask it (a scope hold, or a shape an owner-question card can't hold: fewer than 2 or more than 4 options, a repeated label). Pure. */
 export function laneCardPayload(r: Pick<LaneRunRow, "id" | "parent_run_id">, q: LaneQuestion): Record<string, unknown> | undefined {
   if (q.tool_use_id === SCOPE_HOLD_ID) return undefined;
-  const questions = [{ question: q.question ?? `Lane ${q.lane} asks a question with no text. Read it on the Lanes tab.`, header: q.header ?? "Lane question", multiSelect: false, options: q.options.map((label) => ({ label, description: "" })) }];
+  // S10: every part is its own question on the card, in order; the card's answers go back as one `lane-answer`.
+  const questions = q.parts.map((p) => ({ question: p.question ?? `Lane ${q.lane} asks a question with no text. Read it on the Lanes tab.`, header: p.header ?? "Lane question", multiSelect: false, options: p.options.map((label) => ({ label, description: "" })) }));
   const checked = parseOwnerQuestions({ questions });
   if ("error" in checked) return undefined;
   const target: LaneCardTarget = { lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id };
@@ -501,10 +526,12 @@ export function laneQuestionNotice(run: Pick<LaneRunRow, "parent_run_id">, q: La
       body: `${q.lane} of run ${run.parent_run_id} saved its plan and is held before it writes code, because its files may overlap another lane of this wave. Choose ${opts} on the Loomwright page, Queue tab. The lane waits until you do.`.slice(0, MAX_NOTIFICATION_BODY),
     };
   }
-  const title = `Lane ${q.lane} asks: ${q.header ?? "a question"}`.slice(0, MAX_NOTIFICATION_TITLE);
+  const title = `Lane ${q.lane} asks: ${q.header ?? "a question"}${q.parts.length > 1 ? ` (${q.parts.length} parts)` : ""}`.slice(0, MAX_NOTIFICATION_TITLE);
   const lines = [
-    q.question ?? "(Loomwright recorded no question text.)",
-    q.options.length > 0 ? `Options: ${q.options.join(" / ")}` : "",
+    ...q.parts.flatMap((p, i) => [
+      `${q.parts.length > 1 ? `${i + 1}. ` : ""}${p.question ?? "(Loomwright recorded no question text.)"}`,
+      p.options.length > 0 ? `Options: ${p.options.join(" / ")}` : "",
+    ]),
     card
       ? `Answer it in Approvals, or on the Loomwright page, Queue tab, lane ${q.lane} of run ${run.parent_run_id}. The lane waits until you do.`
       : `Answer it on the Loomwright page, Queue tab, lane ${q.lane} of run ${run.parent_run_id}. The lane waits until you do.`,
@@ -578,6 +605,7 @@ export async function notifyLaneQuestions(
               ...(approvalId === undefined ? {} : { approval_id: approvalId }),
               // D64: the Manager's wake (`../automate/run-events.ts`) shows these, as data.
               question: (q.question ?? "").slice(0, 2000), options: q.options.slice(0, 10).map((o) => o.slice(0, 200)),
+              ...(q.parts.length > 1 ? { parts: q.parts.map((p) => ({ header: p.header, question: (p.question ?? "").slice(0, 2000), options: p.options.slice(0, 10).map((o) => o.slice(0, 200)) })) } : {}),
             },
             at.toISOString(),
           );
