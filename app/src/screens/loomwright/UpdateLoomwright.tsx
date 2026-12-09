@@ -37,17 +37,35 @@ export function waitingText(w: PluginUpdateResponse["waiting"][number]): string 
 
 const STEP_WORDS: Readonly<Record<"marketplace" | "plugin", string>> = Object.freeze({ marketplace: "Updating the atelier marketplace…", plugin: "Updating loomwright@atelier…" });
 
-/** The result line of an ended update. Pure. */
-export function runResultText(run: PluginUpdateRun): string {
+/** An instant as `YYYY-MM-DD HH:MM UTC`, or the text as given when it is no ISO instant. Pure. */
+export function minuteText(iso: string): string {
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(iso);
+  return m === null ? iso : `${m[1]} ${m[2]} UTC`;
+}
+
+/**
+ * S7: whether the marketplace's version read now differs from the one the ended `run` saw. The kernel keeps the last
+ * update's record until the next one, while `marketplace` is read fresh on every view, so a record from an earlier click
+ * can name a version the marketplace no longer offers. Pure.
+ */
+export function offeredSince(run: PluginUpdateRun, now: Pick<PluginUpdateResponse, "marketplace">): string | null {
+  const offered = now.marketplace.version;
+  return run.state !== "running" && offered !== null && run.marketplace !== null && offered !== run.marketplace ? offered : null;
+}
+
+/** The result line of an update, dated once it ended, and what the marketplace offers since (`now`, the fresh read). Pure. */
+export function runResultText(run: PluginUpdateRun, now?: Pick<PluginUpdateResponse, "marketplace">): string {
+  if (run.state === "running") return run.step === null ? "Updating…" : STEP_WORDS[run.step];
+  const when = run.finished_at === null ? "" : ` (${minuteText(run.finished_at)})`;
+  const since = now === undefined ? null : offeredSince(run, now);
+  const after = since === null ? "" : ` Since then the marketplace offers ${since}: Update Loomwright again to install it.`;
   switch (run.state) {
-    case "running":
-      return run.step === null ? "Updating…" : STEP_WORDS[run.step];
     case "updated":
-      return `Updated: Loomwright ${run.before ?? "(unknown)"} → ${run.after ?? "(unknown)"}. Sessions already running keep the old version until they restart.`;
+      return `Updated${when}: Loomwright ${run.before ?? "(unknown)"} → ${run.after ?? "(unknown)"}. Sessions already running keep the old version until they restart.${after}`;
     case "up_to_date":
-      return `Up to date: the marketplace offers ${run.marketplace ?? "the installed version"}, which is installed. The plugin update did not run.`;
+      return `Up to date when last checked${when}: the marketplace offered ${run.marketplace ?? "the installed version"}, which was installed. The plugin update did not run.${after}`;
     default:
-      return run.message ?? "The update did not finish.";
+      return `${run.message ?? "The update did not finish."}${when === "" ? "" : ` ${when.trim()}`}${after}`;
   }
 }
 
@@ -102,7 +120,7 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
   };
 
   return (
-    <details className="loomwright-update" data-testid="loomwright-update" open={running || confirming || (run !== null && run.state !== "up_to_date") || problem !== null}>
+    <details className="loomwright-update" data-testid="loomwright-update" open={running || confirming || (run !== null && (run.state !== "up_to_date" || offeredSince(run, body) !== null)) || problem !== null}>
       <summary>
         <span className="loomwright-ready-title">Update Loomwright</span> <span data-testid="loomwright-update-summary">{updateSummary(body)}</span>{" "}
         {body.installed_pinned === false ? <Badge tone="attention">No cockpit pin</Badge> : null}
@@ -176,18 +194,18 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
           {problem}
         </p>
       )}
-      {run === null ? null : <RunResult run={run} />}
+      {run === null ? null : <RunResult run={run} now={body} />}
     </details>
   );
 }
 
-function RunResult({ run }: { readonly run: PluginUpdateRun }) {
+function RunResult({ run, now }: { readonly run: PluginUpdateRun; readonly now: Pick<PluginUpdateResponse, "marketplace"> }) {
   const ended = run.state !== "running";
   const tone = run.state === "failed" || run.state === "refused" ? "loomwright-problem" : "loomwright-note";
   return (
     <div className="loomwright-update-result" data-testid="loomwright-update-result" data-state={run.state}>
       <p className={ended ? tone : "loomwright-quiet"} role={ended ? "status" : undefined} data-testid="loomwright-update-result-text">
-        {runResultText(run)}
+        {runResultText(run, now)}
       </p>
       {run.state === "updated" && run.pinned === false ? (
         <p className="loomwright-problem" data-testid="loomwright-update-nopin">
