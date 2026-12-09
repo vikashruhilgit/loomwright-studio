@@ -1028,6 +1028,24 @@ button.loomwright-link:focus-visible {
   flex-basis: 100%;
   min-width: 0;
 }
+/* S10: one part of a several-part lane question: its question, then its options as one choice. */
+.loomwright-lane-part {
+  border: none;
+  margin: 0;
+  padding: var(--space-2) 0 0;
+  min-width: 0;
+}
+.loomwright-lane-part-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin-top: var(--space-1);
+}
+.loomwright-lane-part-option {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: baseline;
+}
 .loomwright-lane-run + .loomwright-lane-run {
   margin-top: var(--space-3);
 }

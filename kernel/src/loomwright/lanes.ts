@@ -205,14 +205,23 @@ export function parseLaneStatus(out: string): LaneRow[] | undefined {
   return rows;
 }
 
-/** One pending lane question as `lane-status --inbox --json` reports it. */
-export interface LaneQuestion {
-  readonly lane: string;
-  readonly tool_use_id: string;
+/** One part of a lane question: one `AskUserQuestion` question, answered with one of its own labels. */
+export interface LaneQuestionPart {
   readonly question: string | null;
   readonly header: string | null;
   readonly options: readonly string[];
+}
+
+/**
+ * One pending lane question. `lane-status --inbox --json` lists one entry per part, each with the lane and the same
+ * `tool_use_id`; they are grouped here, in Loomwright's order (part i is `lane-answer`'s answer key "i"). `question`,
+ * `header` and `options` are the first part's (S10).
+ */
+export interface LaneQuestion extends LaneQuestionPart {
+  readonly lane: string;
+  readonly tool_use_id: string;
   readonly asked_at: string | null;
+  readonly parts: readonly LaneQuestionPart[];
 }
 
 /** A tool-use id Loomwright names a question file by. */
@@ -229,12 +238,23 @@ export function parseLaneInbox(out: string): LaneQuestion[] | undefined {
   const qs = typeof doc === "object" && doc !== null ? (doc as { questions?: unknown }).questions : undefined;
   if (!Array.isArray(qs)) return undefined;
   const out2: LaneQuestion[] = [];
+  const parts = new Map<string, LaneQuestionPart[]>();
   for (const raw of qs) {
     if (typeof raw !== "object" || raw === null) continue;
     const r = raw as Record<string, unknown>;
     if (!isLaneName(r.lane) || !isToolUseId(r.tool_use_id)) continue;
     const options = Array.isArray(r.options) ? r.options.map((o) => text(o, 200)).filter((o): o is string => o !== null) : [];
-    out2.push({ lane: r.lane, tool_use_id: r.tool_use_id, question: text(r.question, 2000), header: text(r.header, 60), options, asked_at: text(r.asked_at, 40) });
+    const part: LaneQuestionPart = { question: text(r.question, 2000), header: text(r.header, 60), options };
+    // S10: a later entry of the same lane and id is the question's next part.
+    const key = `${r.lane}\u0000${r.tool_use_id}`;
+    const known = parts.get(key);
+    if (known !== undefined) {
+      known.push(part);
+      continue;
+    }
+    const own = [part];
+    parts.set(key, own);
+    out2.push({ lane: r.lane, tool_use_id: r.tool_use_id, ...part, asked_at: text(r.asked_at, 40), parts: own });
   }
   return out2;
 }
@@ -530,7 +550,9 @@ export async function stopLane(
 }
 
 /**
- * `lane-answer <lane_dir> <tool_use_id> --owner-command '<cmd>'`, stdin `{"answers":{"0":<label>}}`, plus `"note"` when
+ * `lane-answer <lane_dir> <tool_use_id> --owner-command '<cmd>'`, stdin `{"answers":{"0":<label>,…}}`, one key per part
+ * of the question in order (S10: `labels[i]` answers part i; read off Loomwright 18.12.0's `_lanes_validate_answers`,
+ * which refuses anything but exactly the keys "0" to "n-1"), plus `"note"` when
  * the answer carries one. Loomwright records it and gives it to the lane as the answer's annotation, never as the
  * decision: read off Loomwright 18.11.9's `automate-lanes.d/relay.sh` (`lane-answer` reads `.note`; the resume puts it
  * in `updatedInput.annotations` only) and its own test AI8/AI9b, not yet seen live (`docs/OPEN_QUESTIONS.md`). `env` is the lane command env (`SessionManager.laneCommandEnv`). Answers Loomwright's last line and
@@ -545,15 +567,16 @@ export async function laneAnswer(
   checkout: string,
   laneDir: string,
   toolUseId: string,
-  label: string,
+  labels: readonly string[],
   ownerCommand: string,
   env: NodeJS.ProcessEnv,
   note?: string,
 ): Promise<{ readonly ok: boolean; readonly kept: boolean; readonly line: string }> {
+  const answers = Object.fromEntries(labels.map((l, i) => [String(i), l]));
   const r = await run(laneScriptOf(installPath), ["lane-answer", laneDir, toolUseId, "--owner-command", ownerCommand], {
     cwd: checkout,
     env,
-    input: JSON.stringify(note === undefined || note.trim() === "" ? { answers: { "0": label } } : { answers: { "0": label }, note }),
+    input: JSON.stringify(note === undefined || note.trim() === "" ? { answers } : { answers, note }),
     timeoutMs: 120_000,
   });
   const lines = (r.stdout + "\n" + r.stderr).split("\n").filter((l) => l.trim() !== "");

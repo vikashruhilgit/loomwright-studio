@@ -3,7 +3,7 @@
 // and a parallel run's lanes on the Queue tab: state, tokens, a lane not on the API key, the last stop, and each lane
 // question answered with one of its own options through the owner's route.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LaneQuestion, LaneRunView, LoomwrightBacklogPlan } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { LaneRuns, tokenWords } from "./LaneRuns";
@@ -247,5 +247,89 @@ describe("the Queue tab's lanes", () => {
   it("words tokens", () => {
     expect(tokenWords(1)).toBe("1 token");
     expect(tokenWords(12345)).toBe("12,345 tokens");
+  });
+});
+
+// S10 (owner, 2026-12-09): run automate-2026-12-09-005520, L3's question toolu_01MzHe5ycVhbAJtxBfj9RMyX had 3 parts, and
+// each button sent one answer, which Loomwright's lane-answer refused ("need exactly one answer for each of the 3
+// question(s)"). A question with several parts is one card: one choice per part, one Submit, all parts sent together.
+describe("a lane question with several parts (S10)", () => {
+  const ID = "toolu_01MzHe5ycVhbAJtxBfj9RMyX";
+  const PARTS = [
+    { question: "Which branch should L3 rebase onto?", header: "L3-BASE", options: ["main", "the wave branch"] },
+    { question: "Keep the stale finalize marker?", header: "L3-MARKER", options: ["Re-write it", "Delete it", "Keep it"] },
+    { question: "Push after the rebase?", header: "L3-PUSH", options: ["Push", "Don't push"] },
+  ];
+  const threeParts: LaneQuestion = { lane: "L3", tool_use_id: ID, ...(PARTS[0] as (typeof PARTS)[number]), asked_at: null, parts: PARTS };
+  const withThreeParts = () => laneRun({ lanes: [{ lane: "L3", item: "03-c.md", state: "awaiting_input", reason: null, pr: null, questions: 1, counted_tokens: 10, partial: false }], questions: [threeParts] });
+
+  it("shows one card with every part's options, and Submit stays off until each part has a choice", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [withThreeParts()] }));
+    render(<LaneRuns api={fake.bridge} workspace={5} pollMs={10_000} />);
+    const q = await screen.findByTestId("loomwright-lane-question");
+    expect(screen.getAllByTestId("loomwright-lane-question")).toHaveLength(1);
+    const parts = within(q).getAllByTestId("loomwright-lane-part");
+    expect(parts.map((p) => within(p).getAllByRole("radio").map((r) => r.getAttribute("value")))).toEqual(PARTS.map((p) => p.options));
+    expect(parts[1]?.textContent).toMatch(/L3-MARKER/);
+    expect(parts[1]?.textContent).toMatch(/Keep the stale finalize marker\?/);
+    const submit = within(q).getByTestId("loomwright-lane-submit") as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    expect(q.textContent).toMatch(/Choose one option for each of the 3 parts/);
+    fireEvent.click(within(parts[0] as HTMLElement).getByLabelText("main"));
+    fireEvent.click(within(parts[1] as HTMLElement).getByLabelText("Delete it"));
+    expect(submit.disabled).toBe(true);
+    fireEvent.click(within(parts[2] as HTMLElement).getByLabelText("Push"));
+    expect(submit.disabled).toBe(false);
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")).toHaveLength(0);
+  });
+
+  it("Submit sends every part together, in order, with the optional note", async () => {
+    const fake = fakeBridge();
+    let answered = false;
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [answered ? laneRun({ questions: [] }) : withThreeParts()] }));
+    fake.route("POST /loomwright/workspaces/:id/lanes/answer", () => {
+      answered = true;
+      return ok({ ok: true, line: "lane-launch: launched L3" });
+    });
+    render(<LaneRuns api={fake.bridge} workspace={5} pollMs={10_000} />);
+    const q = await screen.findByTestId("loomwright-lane-question");
+    const parts = within(q).getAllByTestId("loomwright-lane-part");
+    fireEvent.click(within(parts[0] as HTMLElement).getByLabelText("the wave branch"));
+    fireEvent.click(within(parts[1] as HTMLElement).getByLabelText("Re-write it"));
+    fireEvent.click(within(parts[2] as HTMLElement).getByLabelText("Don't push"));
+    fireEvent.change(within(q).getByTestId("loomwright-lane-note"), { target: { value: "rebase first" } });
+    fireEvent.click(within(q).getByTestId("loomwright-lane-submit"));
+    await waitFor(() => expect(screen.queryByTestId("loomwright-lane-question")).toBeNull());
+    const sent = fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.req.body).toEqual({ parent_run_id: "automate-2026-12-07-100000", lane: "L3", tool_use_id: ID, label: "the wave branch", labels: ["the wave branch", "Re-write it", "Don't push"], note: "rebase first" });
+  });
+
+  it("a one-part question keeps its one-click buttons", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [laneRun()] }));
+    render(<LaneRuns api={fake.bridge} workspace={5} pollMs={10_000} />);
+    const q = await screen.findByTestId("loomwright-lane-question");
+    expect(within(q).queryByTestId("loomwright-lane-submit")).toBeNull();
+    expect(within(q).getAllByTestId("loomwright-lane-answer").map((b) => b.textContent)).toEqual(["Plan A", "Plan B"]);
+  });
+});
+
+// S11 (owner, 2026-12-09): a lane's PR link did nothing. The window denies every new window and navigation (`lockDown`
+// in electron/main.ts), so a plain `target="_blank"` anchor was swallowed; a PR opens through the allowlisted channel.
+describe("a lane's PR link (S11)", () => {
+  it("opens the PR in the browser through api.openExternal, and the window never navigates", async () => {
+    const fake = fakeBridge();
+    const openExternal = vi.fn(async () => true);
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [laneRun()] }));
+    render(<LaneRuns api={{ ...fake.bridge, openExternal }} workspace={5} pollMs={10_000} />);
+    const lanes = await screen.findAllByTestId("loomwright-lane");
+    const link = within(lanes[0] as HTMLElement).getByRole("link", { name: "PR #7" });
+    expect(link.getAttribute("target")).toBeNull();
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    link.dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(true);
+    await waitFor(() => expect(openExternal).toHaveBeenCalledWith("https://github.com/o/r/pull/7"));
   });
 });

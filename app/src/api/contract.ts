@@ -2142,13 +2142,23 @@ export interface LaneView {
 }
 
 /** lq8 (D60): a lane's pending question (Loomwright's `lane-status --inbox --json`), data only. */
+/** One part of a lane question (S10): one question of the lane's `AskUserQuestion` call, answered with one of its own labels. */
+export interface LaneQuestionPart {
+  readonly question: string | null;
+  readonly header: string | null;
+  readonly options: readonly string[];
+}
+
 export interface LaneQuestion {
   readonly lane: string;
   readonly tool_use_id: string;
+  /** The first part's text, header and options. */
   readonly question: string | null;
   readonly header: string | null;
   readonly options: readonly string[];
   readonly asked_at: string | null;
+  /** S10: every part, in order; absent from a kernel before S10 (then the question is its one part). */
+  readonly parts?: readonly LaneQuestionPart[];
   /** Only for a lane held `scope_hold` (Loomwright's scope re-gate, `tool_use_id` `scope_hold`), answered by `lane-scope-decide`. */
   readonly scope?: ScopeHoldView;
 }
@@ -2191,7 +2201,10 @@ export interface LaneAnswerBody {
   readonly parent_run_id: string;
   readonly lane: string;
   readonly tool_use_id: string;
+  /** The first part's choice (the only one for a one-part question). */
   readonly label: string;
+  /** S10: one choice per part, in order, for a question with several parts; `labels[0]` is `label`. Sent together as one answer. */
+  readonly labels?: readonly string[];
   /** A scope hold's Serialize only: the lane it waits for. */
   readonly after?: string;
   /**

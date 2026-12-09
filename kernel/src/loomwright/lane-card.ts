@@ -8,9 +8,11 @@
 // the coordinator's lane command env), the same route the Lanes tab buttons take, with the card's note.
 //
 // Which lane question a card mirrors: the card's session coordinates an open linked run (`lane_runs`) in its checkout, the
-// card asks one single-select question, and exactly one pending question in that run's lane inbox has the card's header,
-// the same option labels and its question text (the whole card text, or quoted in it). A scope hold is never one: its re-gate is the
-// coordinator's own `lane-scope-decide`, which needs no stdin (D63). Anything else is no mirror, and nothing is sent.
+// card asks single-select questions only, and exactly one pending question in that run's lane inbox has as many parts,
+// each with the header, the option labels and the question text (the whole text, or quoted in it) of the card question
+// in the same place. S10: a lane question with several parts is answered as one `lane-answer`, every part at once. A
+// scope hold is never one: its re-gate is the coordinator's own `lane-scope-decide`, which needs no stdin (D63). Anything
+// else is no mirror, and nothing is sent.
 //
 // Exactly once, whichever surface answers first: a card is delivered at most once (a `lane_card_delivery` event claims it
 // before Loomwright runs), `answerLane` sends only to a question still pending in Loomwright's inbox, and Loomwright
@@ -91,6 +93,34 @@ export function mirroredOf<T extends { readonly header: string | null; readonly 
   return same.filter((q) => card.question.includes((q.question as string).trim()));
 }
 
+/** A question's parts: its own `parts`, or itself as its one part (a record from before S10). Pure. */
+function partsOf(q: { readonly header: string | null; readonly question: string | null; readonly options: readonly string[]; readonly parts?: readonly { readonly header: string | null; readonly question: string | null; readonly options: readonly string[] }[] }) {
+  return q.parts ?? [q];
+}
+
+/**
+ * S10: the candidates among `qs` that a card with questions `cards` mirrors. One question: `mirroredOf`, among one-part
+ * questions only (a card asking one part of a several-part question can't answer it). Several: a question with as many
+ * parts, each part mirrored by the card question in the same place. Pure.
+ */
+export function mirroredPartsOf<T extends Parameters<typeof partsOf>[0]>(cards: readonly OwnerQuestion[], qs: readonly T[]): T[] {
+  const [first] = cards;
+  if (first === undefined) return [];
+  if (cards.length === 1) return mirroredOf(first, qs.filter((q) => partsOf(q).length === 1));
+  return qs.filter((q) => {
+    const parts = partsOf(q);
+    return parts.length === cards.length && cards.every((c, i) => mirroredOf(c, [parts[i] as (typeof parts)[number]]).length === 1);
+  });
+}
+
+/** The note sent with a card's answers: the one note, or each part's note under its header (S10). Pure. */
+function cardNote(cards: readonly OwnerQuestion[], notes: Readonly<Record<string, string>> | undefined): string | undefined {
+  const given = cards.map((c) => ({ c, note: notes?.[c.question] })).filter((x): x is { c: OwnerQuestion; note: string } => x.note !== undefined && x.note.trim() !== "");
+  if (given.length === 0) return undefined;
+  if (cards.length === 1 || given.length === 1) return given[0]?.note;
+  return given.map((x) => `${x.c.header}: ${x.note}`).join("\n");
+}
+
 /** The last `lane_card_delivery` record of card `approvalId` (its claim or its outcome), with its event id, if any. */
 function priorDelivery(store: Store, approvalId: number): { readonly id: number; readonly payload: Record<string, unknown> } | undefined {
   const p = store
@@ -130,17 +160,24 @@ function answeredBefore(store: Store, r: LaneRunRow, lane: string, toolUseId: st
 }
 
 /** The questions of linked run `r` the kernel notified (`lane_question_notified`), as data. */
-function notifiedQuestions(store: Store, r: LaneRunRow): { readonly lane: string; readonly tool_use_id: string; readonly header: string | null; readonly question: string | null; readonly options: readonly string[] }[] {
+type NotifiedPart = { readonly header: string | null; readonly question: string | null; readonly options: readonly string[] };
+function notifiedQuestions(store: Store, r: LaneRunRow): (NotifiedPart & { readonly lane: string; readonly tool_use_id: string; readonly parts?: readonly NotifiedPart[] })[] {
   const rows = store
     .prepare<[string, number], string>(`SELECT payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id`)
     .pluck()
     .all(LANE_QUESTION_NOTIFIED_EVENT, r.id);
-  const out: { lane: string; tool_use_id: string; header: string | null; question: string | null; options: string[] }[] = [];
+  const out: (NotifiedPart & { lane: string; tool_use_id: string; parts?: NotifiedPart[] })[] = [];
+  const partOf = (e: Record<string, unknown>): NotifiedPart => ({
+    header: typeof e.header === "string" ? e.header : null,
+    question: typeof e.question === "string" ? e.question : null,
+    options: Array.isArray(e.options) ? e.options.filter((o): o is string => typeof o === "string") : [],
+  });
   for (const p of rows) {
     const e = JSON.parse(p) as Record<string, unknown>;
     if (typeof e.lane !== "string" || typeof e.tool_use_id !== "string" || e.tool_use_id.startsWith(SCOPE_HOLD_ID)) continue;
-    const options = Array.isArray(e.options) ? e.options.filter((o): o is string => typeof o === "string") : [];
-    out.push({ lane: e.lane, tool_use_id: e.tool_use_id, header: typeof e.header === "string" ? e.header : null, question: typeof e.question === "string" ? e.question : null, options });
+    // S10: a several-part question's notified record carries every part.
+    const parts = Array.isArray(e.parts) ? e.parts.filter((p): p is Record<string, unknown> => typeof p === "object" && p !== null).map(partOf) : undefined;
+    out.push({ lane: e.lane, tool_use_id: e.tool_use_id, ...partOf(e), ...(parts === undefined ? {} : { parts }) });
   }
   return out;
 }
@@ -184,13 +221,16 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
   const heldRun = held === undefined ? undefined : laneRunById(store, held.lane_run);
   if (row.requesting_session === null && heldRun === undefined) return { kind: "not_mirrored" };
   const sessionId = heldRun?.coordinator_session ?? (row.requesting_session as number);
-  const questions = ownerQuestionsOf(payload);
-  const card = questions?.length === 1 ? questions[0] : undefined;
-  if (card === undefined || card.multiSelect) return { kind: "not_mirrored" };
+  // S10: every question of the card is one part of the lane's question, in order, each answered with one label.
+  const cards = ownerQuestionsOf(payload) ?? [];
+  const card = cards[0];
+  if (card === undefined || cards.some((c) => c.multiSelect)) return { kind: "not_mirrored" };
   const owner = ownerAnswersOf(store, approvalId);
-  const label = owner?.answers[card.question];
-  if (label === undefined) return { kind: "not_mirrored" };
-  const note = owner?.notes?.[card.question];
+  const labels = cards.map((c) => owner?.answers[c.question]);
+  if (labels.some((l) => l === undefined)) return { kind: "not_mirrored" };
+  const answerLabels = labels as string[];
+  const label = answerLabels.join(" / ");
+  const note = cardNote(cards, owner?.notes);
 
   const boot = deps.boot ?? KERNEL_BOOT;
   const prior = priorDelivery(store, approvalId);
@@ -264,7 +304,7 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
     const asked = inbox.questions.filter((x) => x.tool_use_id !== SCOPE_HOLD_ID);
     // A stale claim finishes only its own question, never a new one the card might also mirror now; a lane card only its own.
     const own = stale ?? held;
-    const mirrored = own === undefined ? mirroredOf(card, asked) : asked.filter((x) => x.lane === own.lane && x.tool_use_id === own.tool_use_id);
+    const mirrored = own === undefined ? mirroredPartsOf(cards, asked) : asked.filter((x) => x.lane === own.lane && x.tool_use_id === own.tool_use_id);
     for (const q of mirrored) pending.push({ r, q });
   }
 
@@ -310,7 +350,7 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
   if (pending.length === 0) {
     // Answered already (the Lanes tab or the Manager's lane path)? The notified record ties the card to the question.
     for (const r of runs) {
-      for (const q of mirroredOf(card, notifiedQuestions(store, r))) {
+      for (const q of mirroredPartsOf(cards, notifiedQuestions(store, r))) {
         const before = answeredBefore(store, r, q.lane, q.tool_use_id);
         if (before !== undefined) {
           return record(store, approvalId, sessionId, { kind: "already_answered", parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, by: before.by, label: before.label }, at);
@@ -340,7 +380,7 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
   const answered = await answerLane(
     store,
     r.checkout,
-    { parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label, ...(note === undefined ? {} : { note }) },
+    { parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: answerLabels[0] as string, ...(answerLabels.length > 1 ? { labels: answerLabels } : {}), ...(note === undefined ? {} : { note }) },
     { ...deps, by: row.decided_by ?? "owner", approvalId, ...(client === undefined ? {} : { client }) },
   );
   const done = deps.now();

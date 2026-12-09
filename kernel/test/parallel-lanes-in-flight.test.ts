@@ -341,7 +341,7 @@ describe("a lane's question notifies the owner once (bug B)", () => {
   });
 
   it("words a question with no header or text plainly", () => {
-    expect(laneQuestionNotice({ parent_run_id: RUN }, { lane: "L3", tool_use_id: "t", question: null, header: null, options: [], asked_at: null })).toEqual({
+    expect(laneQuestionNotice({ parent_run_id: RUN }, { lane: "L3", tool_use_id: "t", question: null, header: null, options: [], asked_at: null, parts: [{ question: null, header: null, options: [] }] })).toEqual({
       title: "Lane L3 asks: a question",
       body: `(Loomwright recorded no question text.)\nAnswer it on the Loomwright page, Queue tab, lane L3 of run ${RUN}. The lane waits until you do.`,
     });

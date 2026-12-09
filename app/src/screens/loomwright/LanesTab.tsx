@@ -201,7 +201,7 @@ function LaneBlock({ api, workspace, run, lane, now, onChanged }: { readonly api
             {lane.wave?.pr == null ? null : (
               <>
                 {" "}
-                <PrLink pr={lane.wave.pr} />
+                <PrLink api={api} pr={lane.wave.pr} />
               </>
             )}
           </dd>
@@ -213,7 +213,7 @@ function LaneBlock({ api, workspace, run, lane, now, onChanged }: { readonly api
         <div>
           <dt>PR</dt>
           <dd data-testid="lanes-pr">
-            {lane.pr === null ? "—" : <PrLink pr={lane.pr} />}
+            {lane.pr === null ? "—" : <PrLink api={api} pr={lane.pr} />}
             {lane.pr_state === null ? null : <span className="loomwright-quiet">{` ${safe(lane.pr_state)}`}</span>}
           </dd>
         </div>
