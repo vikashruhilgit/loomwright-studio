@@ -287,6 +287,18 @@ describe("the sentences", () => {
     expect(auditSentence("automate_run_retired", { ...base, loomwright: { close: { outcome: "<b>odd</b>" } } }, refs())).toBe(old);
   });
 
+  it("S1: a lane answer says who answered and whether it came from a card; a card's delivery says what it came to", () => {
+    const base = { lane: "L3", parent_run_id: "automate-2026-12-09-005520", label: "Keep parked", line: "lane-launch: launched L3" };
+    expect(auditSentence("lane_answered", { ...base, by: "owner" }, refs())).toBe("You answered L3's question in run automate-2026-12-09-005520: Keep parked; Loomwright said: lane-launch: launched L3.");
+    expect(auditSentence("lane_answered", { ...base, by: "lwm", approval_id: 108, note: "run Validation 2 first" }, refs())).toBe(
+      "lwm answered L3's question in run automate-2026-12-09-005520 on approval card #108: Keep parked, with a note; Loomwright said: lane-launch: launched L3.",
+    );
+    expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "delivered", lane: "L3", line: "ok" }, refs())).toBe("The kernel sent the answer on card #108 to L3's question; Loomwright said: ok.");
+    expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "already_answered", lane: "L3" }, refs())).toBe("L3's question was already answered, so the answer on card #108 was not sent again.");
+    expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "ambiguous", lanes: ["L2", "L3"] }, refs())).toBe("Several lanes ask the question on card #108, so the kernel sent its answer to none.");
+    expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "failed", lane: "L3", message: "refused" }, refs())).toBe("The kernel sent the answer on card #108 to L3, and Loomwright refused it: refused.");
+  });
+
   it("automate_attempt_discarded and loomwright_finding_filed have sentences", () => {
     const kinds = kernelKinds();
     expect([...(kinds.get("automate_attempt_discarded") ?? [])]).toEqual(["gui/discard-attempt.ts"]);

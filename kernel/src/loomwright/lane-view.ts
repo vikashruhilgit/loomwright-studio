@@ -13,6 +13,7 @@
 
 import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
+import { MAX_NOTE } from "../sessions/owner-question.js";
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { readSessionLoomwright } from "../sessions/loomwright-path.js";
@@ -219,13 +220,21 @@ async function scopeHoldView(run: ScriptRun, install: string, r: LaneRunRow, q: 
   return { gate: scopeGateOf(q), waits_for: waits, after, check };
 }
 
-/** The owner's answer to a lane's question. `after` only for a scope hold's Serialize: the lane it waits for. */
+/** The longest note an answer may carry to a lane (the approval card's own bound, `MAX_NOTE`). */
+export const MAX_LANE_NOTE = MAX_NOTE;
+
+/**
+ * The owner's answer to a lane's question. `after` only for a scope hold's Serialize: the lane it waits for. `note`
+ * only for a relayed question (`lane-answer` takes it; `lane-scope-decide` takes none): free text Loomwright records
+ * and gives the lane with the answer, never the decision itself.
+ */
 export interface LaneAnswerInput {
   readonly parent_run_id: string;
   readonly lane: string;
   readonly tool_use_id: string;
   readonly label: string;
   readonly after?: string;
+  readonly note?: string;
 }
 
 /** Checks the body's shape. Pure. */
@@ -236,7 +245,13 @@ export function laneAnswerInputOf(body: unknown): LaneAnswerInput | { readonly e
   if (!isToolUseId(b.tool_use_id)) return { error: "tool_use_id, the question's id" };
   if (typeof b.label !== "string" || b.label === "" || b.label.length > 200) return { error: "label, one of the question's options" };
   if (b.after !== undefined && !isLaneName(b.after)) return { error: "after, the lane to wait for (L1 to L99)" };
-  return { parent_run_id: b.parent_run_id, lane: b.lane, tool_use_id: b.tool_use_id, label: b.label, ...(b.after === undefined ? {} : { after: b.after }) };
+  if (b.note !== undefined && (typeof b.note !== "string" || b.note.length > MAX_LANE_NOTE || b.note.includes("\u0000"))) return { error: `note, at most ${MAX_LANE_NOTE} characters` };
+  const note = typeof b.note === "string" && b.note.trim() !== "" ? b.note : undefined;
+  return {
+    parent_run_id: b.parent_run_id, lane: b.lane, tool_use_id: b.tool_use_id, label: b.label,
+    ...(b.after === undefined ? {} : { after: b.after }),
+    ...(note === undefined ? {} : { note }),
+  };
 }
 
 export interface LaneAnswerDeps extends LaneViewDeps {
@@ -247,6 +262,8 @@ export interface LaneAnswerDeps extends LaneViewDeps {
   readonly by?: string;
   /** D65: the channel the owner's answer came in on (`app` or `cli`), recorded on `lane_answered`. */
   readonly client?: string;
+  /** The approval card the answer came from, when the owner (or the Manager) answered a card that mirrors this question (`./lane-card.ts`). */
+  readonly approvalId?: number;
 }
 
 /** What a scope answer came to, for the owner: `released` (relaunched), `relaunch_not_started` (released, relaunch held or blocked), `held` (waits for another lane), `integrate` (a merge to run by hand), `deferred`, `dropped`, `done`. */
@@ -303,7 +320,11 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
   if (!inbox.ok) return { ok: false, error: "lane_inbox_unreadable", message: inbox.reason };
   const q = inbox.questions.find((x) => x.lane === input.lane && x.tool_use_id === input.tool_use_id);
   if (q === undefined) return { ok: false, error: "question_not_pending", message: `${input.lane} has no pending question ${input.tool_use_id}` };
-  if (q.tool_use_id === SCOPE_HOLD_ID) return answerScopeHold(store, r, install, q, input, deps);
+  if (q.tool_use_id === SCOPE_HOLD_ID) {
+    // `lane-scope-decide` takes no note, so a note would be dropped without the owner knowing: refused instead.
+    if (input.note !== undefined) return { ok: false, error: "invalid_input", message: "a held lane's decision takes no note" };
+    return answerScopeHold(store, r, install, q, input, deps);
+  }
   if (!q.options.includes(input.label)) return { ok: false, error: "invalid_label", message: "the answer must be one of the question's own options" };
   let env: NodeJS.ProcessEnv;
   try {
@@ -312,12 +333,16 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
     return { ok: false, error: "lane_env_unavailable", message: err instanceof Error ? err.message.split("\n")[0] ?? "unavailable" : "unavailable" };
   }
   const laneDir = `${lanesRootOf(r.checkout, r.parent_run_id)}/${input.lane}`;
-  const answered = await laneAnswer(run, install, r.checkout, laneDir, input.tool_use_id, input.label, r.owner_command, env);
+  const answered = await laneAnswer(run, install, r.checkout, laneDir, input.tool_use_id, input.label, r.owner_command, env, input.note);
   appendEvent(
     store,
     "lane_answered",
     { sessionId: r.coordinator_session, taskId: null },
-    { by: deps.by ?? "owner", ...(deps.client === undefined ? {} : { client: deps.client }), lane_run: r.id, parent_run_id: r.parent_run_id, lane: input.lane, tool_use_id: input.tool_use_id, label: input.label, ok: answered.ok, line: answered.line },
+    {
+      by: deps.by ?? "owner", ...(deps.client === undefined ? {} : { client: deps.client }), ...(deps.approvalId === undefined ? {} : { approval_id: deps.approvalId }),
+      lane_run: r.id, parent_run_id: r.parent_run_id, lane: input.lane, tool_use_id: input.tool_use_id, label: input.label,
+      ...(input.note === undefined ? {} : { note: input.note }), ok: answered.ok, line: answered.line,
+    },
     deps.now().toISOString(),
   );
   return answered.ok ? { ok: true, line: answered.line } : { ok: false, error: "lane_answer_refused", message: answered.line || "Loomwright's lane-answer did not succeed" };

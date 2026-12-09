@@ -45,6 +45,8 @@ import type { SessionTokenMint } from "./sessions/github-session-auth.js";
 import { SessionManager } from "./sessions/manager.js";
 import type { AdmissionDecision, AdmissionRequest, SessionManagerDeps, SessionManagerOptions } from "./sessions/types.js";
 import { Store, resolveDataDir } from "./store/store.js";
+import { cardDeliveryNote, deliverCardAnswer } from "./loomwright/lane-card.js";
+import { installOfSession } from "./loomwright/lane-view.js";
 import { KERNEL_MCP_SERVER_NAME, approvalApplierOf, assertKernelToolsList, createKernelMcpServer, heldToolCheckOf, kernelToolCatalogue } from "./tools/server.js";
 import { writeFileAtomic } from "./tools/handoff.js";
 
@@ -542,6 +544,10 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         },
         // The gate's pre-hold check, from the same contributed tools the server registers (it can only narrow).
         heldToolCheck: heldToolCheckOf(contributions.tools, (sessionId) => ({ store, sessions: manager, sessionId, now, ...githubOf }), toolCatalogue),
+        // S1: an approved card that mirrors a lane's question is delivered to that lane by the kernel (the Lanes tab's
+        // own path, with the coordinator's lane command env), and the waiting session is told so.
+        questionAnswered: async (_sessionId, approvalId) =>
+          cardDeliveryNote(await deliverCardAnswer(store, approvalId, { installOf: (id) => installOfSession(store, id), envOf: (id) => manager.laneCommandEnv(id), now })),
       },
       { now, ...deps.sessionDeps },
     );

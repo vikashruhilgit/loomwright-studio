@@ -530,8 +530,10 @@ export async function stopLane(
 }
 
 /**
- * `lane-answer <lane_dir> <tool_use_id> --owner-command '<cmd>'`, stdin `{"answers":{"0":<label>}}`. `env` is the
- * lane command env (`SessionManager.laneCommandEnv`). Answers Loomwright's last line and whether it exited 0.
+ * `lane-answer <lane_dir> <tool_use_id> --owner-command '<cmd>'`, stdin `{"answers":{"0":<label>}}`, plus `"note"` when
+ * the answer carries one (Loomwright records it and gives it to the lane as the answer's annotation, never as the
+ * decision). `env` is the lane command env (`SessionManager.laneCommandEnv`). Answers Loomwright's last line and
+ * whether it exited 0.
  */
 export async function laneAnswer(
   run: ScriptRun,
@@ -542,11 +544,12 @@ export async function laneAnswer(
   label: string,
   ownerCommand: string,
   env: NodeJS.ProcessEnv,
+  note?: string,
 ): Promise<{ readonly ok: boolean; readonly line: string }> {
   const r = await run(laneScriptOf(installPath), ["lane-answer", laneDir, toolUseId, "--owner-command", ownerCommand], {
     cwd: checkout,
     env,
-    input: JSON.stringify({ answers: { "0": label } }),
+    input: JSON.stringify(note === undefined || note.trim() === "" ? { answers: { "0": label } } : { answers: { "0": label }, note }),
     timeoutMs: 120_000,
   });
   const last = (r.stdout + "\n" + r.stderr).split("\n").filter((l) => l.trim() !== "").pop()?.trim() ?? "";

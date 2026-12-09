@@ -1023,6 +1023,11 @@ button.loomwright-link:focus-visible {
   flex: 1 1 10rem;
   min-width: 0;
 }
+/* S2: a lane question's optional note, on its own line above the option buttons. */
+.loomwright-start > .loomwright-lane-note {
+  flex-basis: 100%;
+  min-width: 0;
+}
 .loomwright-lane-run + .loomwright-lane-run {
   margin-top: var(--space-3);
 }

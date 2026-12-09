@@ -21,6 +21,7 @@ import {
   OWNER_QUESTION_TOOL,
   WITHDRAWN_TEXT,
   answeredInput,
+  withKernelNote,
   ownerQuestionsEnabled,
   parseOwnerQuestions,
   questionAction,
@@ -807,6 +808,7 @@ export class SessionManager {
   readonly #admission: ((request: AdmissionRequest) => AdmissionDecision) | undefined;
   readonly #mcpServers: SessionManagerOptions["mcpServers"];
   readonly #heldToolCheck: HeldToolCheck | undefined;
+  readonly #questionAnswered: SessionManagerOptions["questionAnswered"];
   readonly #connectorsFor: SessionManagerOptions["connectorsFor"];
   readonly #mcpProxyToolsFor: SessionManagerOptions["mcpProxyToolsFor"];
   readonly #githubWriteFor: SessionManagerOptions["githubWriteFor"];
@@ -856,6 +858,7 @@ export class SessionManager {
     this.#admission = options.admission;
     this.#mcpServers = options.mcpServers;
     this.#heldToolCheck = options.heldToolCheck;
+    this.#questionAnswered = options.questionAnswered;
     this.#connectorsFor = options.connectorsFor;
     this.#mcpProxyToolsFor = options.mcpProxyToolsFor;
 
@@ -2911,7 +2914,9 @@ export class SessionManager {
    * An `AskUserQuestion` call the gate admitted as an owner question is held as one pending approval
    * (`questionPayload`, source `rail`, `ALWAYS_HELD_TOOLS` so no standing grant answers it) and the call waits, reading
    * the approval every `#questionPollMs`, until the owner decides it or the session's signal aborts:
-   * - approved: the owner's answers (`ownerAnswersOf`) go back as the tool's `answers` (`answeredInput`);
+   * - approved: the owner's answers (`ownerAnswersOf`) go back as the tool's `answers` (`answeredInput`), after
+   *   `questionAnswered` (S1: a card that mirrors a lane's question is delivered to that lane first), whose line is
+   *   added to the answer's note (`withKernelNote`);
    * - denied by the owner: the call is denied with `DECLINED_TEXT`;
    * - withdrawn by the kernel, aborted (Stop, Kill) or unreadable: the call is denied with `WITHDRAWN_TEXT`, and an
    *   abort withdraws the card itself (`#settle` and a kernel start withdraw any left).
@@ -2956,7 +2961,15 @@ export class SessionManager {
         if (row === undefined) return { behavior: "deny", message: WITHDRAWN_TEXT };
         if (row.status === "approved") {
           const answers = ownerAnswersOf(this.#store, approvalId);
-          return answers === undefined ? { behavior: "deny", message: WITHDRAWN_TEXT } : { behavior: "allow", updatedInput: answeredInput(input, answers) };
+          if (answers === undefined) return { behavior: "deny", message: WITHDRAWN_TEXT };
+          // S1: a card that mirrors a lane's question reaches that lane first; the session is told it was delivered.
+          let kernelNote: string | undefined;
+          try {
+            kernelNote = await this.#questionAnswered?.(live.id, approvalId);
+          } catch {
+            kernelNote = undefined;
+          }
+          return { behavior: "allow", updatedInput: answeredInput(input, withKernelNote(read.questions, answers, kernelNote)) };
         }
         if (row.status === "denied") return { behavior: "deny", message: row.decided_by === "owner" ? DECLINED_TEXT : WITHDRAWN_TEXT };
         await this.#sleep(this.#questionPollMs);

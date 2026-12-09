@@ -1519,6 +1519,34 @@ describe.skipIf(!notifierGuardInstalled())("the kernel starts the run (AC3, AC4,
     expect(r.store.prepare("SELECT COUNT(*) FROM approvals").pluck().get()).toBe(1);
   });
 
+  it("S1: a card that mirrors a lane's question reaches that lane through lane-answer, with its note, before the session gets the answer, which tells it so", async () => {
+    const r = await rig();
+    const l = await launch(r, "mason");
+    const RUN_ID = "automate-2026-12-09-005520";
+    const checkout = sessionRow(r, l.runId)?.cwd as string;
+    r.store
+      .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, 'mason', '/loomwright:automate --parallel 2', ?)")
+      .run(realpathSync(checkout), RUN_ID, l.runId, START);
+    // A fake Loomwright lane script: L3 asks the card's own question; lane-answer keeps its stdin for the test to read.
+    const stdin = join(tmp, "lane-answer.stdin");
+    const inbox = JSON.stringify({ schema_version: 1, parent_run_id: RUN_ID, questions: [{ lane: "L3", tool_use_id: "toolu_lane3", question: QUESTION.question, header: QUESTION.header, asked_at: START, options: ["Process", "Skip"] }] });
+    writeFileSync(
+      join(r.pluginDir, "scripts", "automate-lanes.sh"),
+      `#!/bin/bash\ncase "$1" in\n  lane-status) echo '${inbox}' ;;\n  lane-answer) /bin/cat > '${stdin}'; echo "lane-launch: launched L3 (pid 1)" ;;\n  *) exit 1 ;;\nesac\n`,
+    );
+    await gateOf(l.run)("AskUserQuestion", QUESTION_INPUT);
+    const waiting = (canOf(l.run) as CanUseTool)("AskUserQuestion", QUESTION_INPUT, SIGNAL());
+    const row = await approvalRow(r.store);
+    decideApproval(r.store, { id: row.id, decision: "once", by: "owner", answers: { "Process the queue?": "Skip" }, notes: { "Process the queue?": "run Validation 2 first" } }, new Date(START));
+    const got = (await waiting) as { behavior: string; updatedInput: { answers: unknown; annotations: Record<string, { notes: string }> } };
+    expect(got.behavior).toBe("allow");
+    expect(got.updatedInput.answers).toEqual({ "Process the queue?": "Skip" });
+    const note = got.updatedInput.annotations["Process the queue?"]?.notes ?? "";
+    expect(note.startsWith("run Validation 2 first\n\n[Studio] Studio delivered this answer to lane L3's question toolu_lane3 itself")).toBe(true);
+    expect(JSON.parse(readFileSync(stdin, "utf8"))).toEqual({ answers: { "0": "Skip" }, note: "run Validation 2 first" });
+    expect(events(r.store, "lane_answered").map((e) => e.payload)).toEqual([expect.objectContaining({ by: "owner", approval_id: row.id, lane: "L3", label: "Skip", ok: true })]);
+  });
+
   it("AC12 (28o): always, a missing answer, an answer that is no option, or answers on another approval are refused and write nothing", async () => {
     const r = await rig();
     const l = await launch(r, "mason");

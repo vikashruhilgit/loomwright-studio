@@ -388,4 +388,13 @@ describe("the owner's lane answer route (D60)", () => {
     expect(laneAnswerInputOf({ parent_run_id: "../x", lane: "L1", tool_use_id: "t", label: "A" })).toHaveProperty("error");
     expect(laneAnswerInputOf({ parent_run_id: "automate-1", lane: "L0", tool_use_id: "t", label: "A" })).toHaveProperty("error");
   });
+
+  it("S2: takes an optional note, kept verbatim; a blank note is dropped, and a note that is no string or too long is refused", () => {
+    const base = { parent_run_id: "automate-1", lane: "L1", tool_use_id: "toolu_1", label: "A" };
+    expect(laneAnswerInputOf({ ...base, note: "  run Validation 2 first\n" })).toEqual({ ...base, note: "  run Validation 2 first\n" });
+    expect(laneAnswerInputOf({ ...base, note: "   " })).toEqual(base);
+    expect(laneAnswerInputOf({ ...base, note: 7 })).toMatchObject({ error: expect.stringContaining("note") });
+    expect(laneAnswerInputOf({ ...base, note: "x".repeat(2001) })).toMatchObject({ error: expect.stringContaining("2000") });
+    expect(laneAnswerInputOf({ ...base, note: "x".repeat(2000) })).toEqual({ ...base, note: "x".repeat(2000) });
+  });
 });
