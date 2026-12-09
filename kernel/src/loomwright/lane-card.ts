@@ -7,7 +7,7 @@
 // approved, the kernel delivers the answer itself through the owner's own lane path (`answerLane`: `lane-answer`, with
 // the coordinator's lane command env), the same route the Lanes tab buttons take, with the card's note.
 //
-// Which lane question a card mirrors: the card's session runs in the checkout of an open linked run (`lane_runs`), the
+// Which lane question a card mirrors: the card's session coordinates an open linked run (`lane_runs`) in its checkout, the
 // card asks one single-select question, and exactly one pending question in that run's lane inbox has the card's header,
 // the same option labels and its question text (the whole card text, or quoted in it). A scope hold is never one: its re-gate is the
 // coordinator's own `lane-scope-decide`, which needs no stdin (D63). Anything else is no mirror, and nothing is sent.
@@ -233,7 +233,10 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
     } catch {
       return { kind: "not_mirrored" };
     }
-    runs = openLaneRuns(store).filter((r) => r.checkout === checkout && (stale === undefined || r.parent_run_id === stale.parent_run_id));
+    // The card's own run only: the one its session coordinates (the link follows a resumed run's newer session). Another
+    // open run on this checkout (one killed before it read done keeps its row and its lanes' files) is never answered.
+    // A stale claim finishes the run it claimed, whose coordinator may since have changed.
+    runs = openLaneRuns(store).filter((r) => r.checkout === checkout && (stale === undefined ? r.coordinator_session === sessionId : r.parent_run_id === stale.parent_run_id));
   }
   if (runs.length === 0) {
     if (stale !== undefined) return record(store, approvalId, sessionId, { ...staleOf(stale), kind: "interrupted", message: "the run was closed before the delivery could be finished" }, deps.now());

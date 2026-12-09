@@ -2972,11 +2972,19 @@ export class SessionManager {
             .finally(() => {
               settled = true;
             });
-          const stopped = (async (): Promise<undefined> => {
-            while (!settled && !(options.signal.aborted || live.stopping || isTerminalStatus(live.status))) await this.#sleep(this.#questionPollMs);
-            return undefined;
-          })();
+          // A real timer and the abort event, never the injected sleep: a sleep that returns at once would spin this
+          // watcher on microtasks and starve the delivery's own subprocess I/O.
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const stopped = new Promise<undefined>((resolve) => {
+            const check = (): void => {
+              if (settled || options.signal.aborted || live.stopping || isTerminalStatus(live.status)) resolve(undefined);
+              else timer = setTimeout(check, Math.max(this.#questionPollMs, 50));
+            };
+            options.signal.addEventListener("abort", () => resolve(undefined), { once: true });
+            check();
+          });
           const kernelNote = await Promise.race([delivery, stopped]);
+          clearTimeout(timer);
           return { behavior: "allow", updatedInput: answeredInput(input, withKernelNote(read.questions, answers, kernelNote)) };
         }
         if (row.status === "denied") return { behavior: "deny", message: row.decided_by === "owner" ? DECLINED_TEXT : WITHDRAWN_TEXT };
