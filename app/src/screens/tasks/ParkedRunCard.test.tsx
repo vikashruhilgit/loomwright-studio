@@ -315,6 +315,29 @@ describe("reply to the run's last message", () => {
     expect(screen.getByTestId("parked-run-reply")).toBeTruthy();
   });
 
+  // Live, 2026-12-09 08:50 IST: a parallel run's coordinator (session 368) ended its turn asking how to handle a stalled
+  // lane; its lanes kept the run `lanes_running`, so the card offered nowhere to answer.
+  it("offers the coordinator a reply while the run's own lanes work (reply_blocked null), saying where it goes", async () => {
+    const lanes = run({ blocked: "lanes_running", reply_blocked: null, lanes: [{ lane: "L2", state: "running" }], last_session: { id: 368, status: "completed", message: "L2 stalled. Relaunch it?" } });
+    const onReply = drawWithReply(lanes);
+    expect(resumeButton().disabled).toBe(true);
+    expect(screen.getByTestId("parked-run-reply").textContent).toContain("Reply to the run's coordinator");
+    expect(screen.getByTestId("parked-run-reply-lanes").textContent).toBe("Its lanes keep working. Your reply goes to the session that runs them, which carries on from it.");
+    fireEvent.change(screen.getByTestId("parked-run-reply-text"), { target: { value: "Relaunch L2." } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("parked-run-reply-send"));
+    });
+    expect(onReply.mock.calls[0]?.[1]).toBe("Relaunch L2.");
+  });
+
+  it("follows the kernel's reply_blocked over blocked: a held lock or live session (run_live) offers no reply", () => {
+    for (const block of ["run_live", "continuation_queued", "lanes_running"] as const) {
+      drawWithReply(run({ blocked: null, reply_blocked: block, last_session: ASKED }));
+      expect(screen.queryByTestId("parked-run-reply"), block).toBeNull();
+      cleanup();
+    }
+  });
+
   it("shows a refusal in plain words and keeps the draft", async () => {
     const onReply = vi.fn<OnReply>(async () => ({ ok: false, status: 409, body: { error: "no_run_session" } }));
     drawWithReply(run({ last_session: ASKED }), onReply);

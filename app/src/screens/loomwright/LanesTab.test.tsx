@@ -204,3 +204,66 @@ describe("the Lanes page", () => {
     expect(waveText({ wave: null, state: "merged", pr: null, branch: null })).toBe("A wave (merged)");
   });
 });
+
+describe("the run's coordinator on the Lanes page", () => {
+  const coordinator = (over: Record<string, unknown> = {}) => ({
+    agent: "lw-manager",
+    checkout: "/Users/owner/studio-work/loomwright",
+    repo: "o/r",
+    run_id: RUN,
+    title: "all open backlog items",
+    pause_reason: null,
+    item: null,
+    pr: null,
+    stranded: false,
+    lanes: [{ lane: "L1", state: "running" }],
+    lane_counts: null,
+    workspace_id: 5,
+    blocked: "lanes_running",
+    resume_at: null,
+    last_session: { id: 368, status: "completed", message: "L2 stalled after the outage.\nRelaunch it, or leave it?" },
+    reply_blocked: null,
+    ...over,
+  });
+
+  it("shows its last message and sends the owner's reply to that session (live, 2026-12-09, session 368)", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
+    fake.route("GET /automate/paused-runs", () => ok({ runs: [coordinator()], unreadable: [], unclosed: [] }));
+    fake.route("POST /automate/paused-runs/:run_id/reply", () => ok({ queue_id: 9, session: 368, run_id: RUN, agent: "lw-manager", checkout: "/x" }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const section = await screen.findByTestId("lanes-coordinator");
+    expect(section.textContent).toContain("session #368");
+    expect(screen.getByTestId("lanes-coordinator-last").textContent).toBe("L2 stalled after the outage.\nRelaunch it, or leave it?");
+    fireEvent.change(within(section).getByTestId("parked-run-reply-text"), { target: { value: "Relaunch L2 from its last step." } });
+    fireEvent.click(within(section).getByTestId("parked-run-reply-send"));
+    await waitFor(() => expect(fake.requestsTo("POST /automate/paused-runs/:run_id/reply")).toHaveLength(1));
+    expect(fake.requestsTo("POST /automate/paused-runs/:run_id/reply")[0]?.req).toEqual({
+      method: "POST",
+      path: "/automate/paused-runs/:run_id/reply",
+      params: { run_id: RUN },
+      body: { agent: "lw-manager", checkout: "/Users/owner/studio-work/loomwright", text: "Relaunch L2 from its last step." },
+    });
+    expect((await screen.findByTestId("parked-run-reply-note")).textContent).toContain("carries on");
+  });
+
+  it("offers no reply while the kernel says one can't be sent, and says why in plain words", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
+    fake.route("GET /automate/paused-runs", () => ok({ runs: [coordinator({ reply_blocked: "run_live" })], unreadable: [], unclosed: [] }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    await screen.findByTestId("lanes-coordinator");
+    expect(screen.queryByTestId("parked-run-reply")).toBeNull();
+    expect(screen.getByTestId("lanes-coordinator-blocked").textContent).toBe("It is working now, or something else holds the run; you can reply once its turn ends.");
+  });
+
+  it("shows nothing for a run of another project or with no session to reply to", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
+    fake.route("GET /automate/paused-runs", () => ok({ runs: [coordinator({ workspace_id: 6 }), coordinator({ run_id: "other", last_session: null })], unreadable: [], unclosed: [] }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    await screen.findAllByTestId("lanes-lane");
+    await waitFor(() => expect(fake.requestsTo("GET /automate/paused-runs")).toHaveLength(1));
+    expect(screen.queryByTestId("lanes-coordinator")).toBeNull();
+  });
+});

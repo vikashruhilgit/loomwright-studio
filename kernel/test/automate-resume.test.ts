@@ -113,7 +113,7 @@ describe("GET /automate/paused-runs (23j)", () => {
     const res = await call("GET");
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
-      runs: [{ agent: "mason", checkout, repo: "o/r", run_id: RUN_ID, title: "Studio tickets — cheer.sh", pause_reason: "trail_pr_open", item: null, pr: null, stranded: false, lanes: [], lane_counts: null, workspace_id: null, blocked: null, resume_at: null, last_session: null }],
+      runs: [{ agent: "mason", checkout, repo: "o/r", run_id: RUN_ID, title: "Studio tickets — cheer.sh", pause_reason: "trail_pr_open", item: null, pr: null, stranded: false, lanes: [], lane_counts: null, workspace_id: null, blocked: null, resume_at: null, last_session: null, reply_blocked: null }],
       unreadable: [],
       unclosed: [],
     });
@@ -340,6 +340,7 @@ describe("a stranded run is visible and resumable (23l)", () => {
         blocked: null,
         resume_at: null,
         last_session: null,
+        reply_blocked: null,
       },
     ]);
   });
@@ -1038,6 +1039,20 @@ describe("the owner replies to a run's last message", () => {
     expect(await loop.tick()).toMatchObject({ done: 1, failed: 0 });
     expect(starts).toHaveLength(2);
     expect(listPausedRuns(store).runs[0]?.blocked).not.toBe("continuation_queued");
+  });
+
+  // Single drain (invariant 4): a run lock that gained a live holder between the reply and its launch means something
+  // else drives the checkout, so the continuation is not started (a second coordinator); the route refused it first.
+  it("a reply whose launch finds the run lock held by a live holder is skipped run_live, never started", async () => {
+    const starts: StartSessionParams[] = [];
+    const loop = loopWith(starts);
+    await askingRunSession(loop);
+    expect(await reply({ agent: "mason", checkout, text: "Redo it." })).toMatchObject({ status: 200 });
+    writeRunLock(checkout, process.pid);
+    expect(await loop.tick()).toMatchObject({ failed: 0 });
+    expect(starts).toHaveLength(1);
+    const skipped = store.prepare<[], string>("SELECT result_json FROM work_steps WHERE key LIKE 'event:%:automate-run' ORDER BY rowid DESC LIMIT 1").pluck().get() ?? "";
+    expect(skipped).toContain("run_live: run lock held");
   });
 
   it("after a later Resume the list points the next reply at the newer session (the launch refuses a superseded one, 23s gap 3)", async () => {

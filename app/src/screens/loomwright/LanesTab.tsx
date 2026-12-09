@@ -11,18 +11,23 @@
 //     `POST …/lanes/answer`, the one answer path;
 //   - Stop, the one control: the kernel's `stopLane` (Loomwright's `lane-remove --stop`, never a kill), asked first.
 //
+// Above the lanes, the run's coordinator: its newest session's last message and, once that turn has ended, the Tasks
+// card's own reply box (`RunReply`, `POST /automate/paused-runs/:run_id/reply`), which continues that session. The
+// kernel refuses it while a run lock is held or a run session is live (never a second coordinator), and says why.
+//
 // With no `?run=`, the page lists this checkout's kernel-started parallel runs to pick from. Everything from Loomwright
 // and the logs renders as React text only; PR links only for github.com URLs. The page never merges, never edits a lane
 // or a run file, and the kernel refuses its Stop to a kernel-started session.
 import { useEffect, useState } from "react";
-import type { LaneDetail, LaneLogLine, LanePageView, LaneStopResponse } from "../../api/contract";
+import type { LaneDetail, LaneLogLine, LanePageView, LaneStopResponse, PausedRunsResponse } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import type { BadgeTone } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
+import { printable } from "../approvals/printable";
 import { safe } from "../settings/model";
 import { durationText } from "../sessions/model";
-import { laneSummary } from "../tasks/ParkedRunCard";
-import { readLanePage, readLanes, replyProblem, stopOneLane, usePolledRead } from "./cockpit-api";
+import { RunReply, laneSummary, replyToRun } from "../tasks/ParkedRunCard";
+import { readLanePage, readLanes, replyProblem, send, stopOneLane, usePolledRead } from "./cockpit-api";
 import { PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, tokenWords } from "./LaneRuns";
 import type { ScopeOutcome } from "./LaneRuns";
 import { timeText } from "./model";
@@ -250,6 +255,48 @@ function LaneBlock({ api, workspace, run, lane, now, onChanged }: { readonly api
   );
 }
 
+/** Why a reply can't be sent now, in the owner's words (the kernel's `reply_blocked`). */
+const REPLY_BLOCK_WORDS: Readonly<Record<string, string>> = Object.freeze({
+  run_live: "It is working now, or something else holds the run; you can reply once its turn ends.",
+  continuation_queued: "Your reply is queued; the run carries on from it next.",
+  resume_queued: "The run is about to carry on by itself; you can reply after that turn.",
+  lanes_running: "Another run's lanes are working in this project; you can reply once they finish.",
+  kill_switch_engaged: "Everything is stopped; turn the stop off to reply.",
+});
+
+/** The run's coordinator: its last message and the reply box, from the Tasks card's own read (`GET /automate/paused-runs`). */
+function CoordinatorReply({ api, workspace, runId, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly pollMs: number }) {
+  const { read, reload } = usePolledRead(`lane-coordinator:${workspace}:${runId}`, () => send<PausedRunsResponse>(api, { method: "GET", path: "/automate/paused-runs" }), () => true, pollMs);
+  const run = read.lastOk?.runs.find((r) => r.run_id === runId && r.workspace_id === workspace);
+  const last = run?.last_session ?? null;
+  if (run === undefined || last === null) return null;
+  const blocked = run.reply_blocked;
+  return (
+    <section className="loomwright-area" aria-label="The run's coordinator" data-testid="lanes-coordinator">
+      <h4 className="loomwright-label">{`The run's coordinator (session #${last.id})`}</h4>
+      {last.message === null ? null : (
+        <p className="loomwright-quiet parked-run-last-text" data-testid="lanes-coordinator-last">
+          {printable(last.message, true)}
+        </p>
+      )}
+      <RunReply
+        run={run}
+        offline={false}
+        onReply={async (r, text) => {
+          const result = await replyToRun(api, r, text);
+          reload();
+          return result;
+        }}
+      />
+      {blocked === undefined || blocked === null || last.status === "running" || last.status === "starting" ? null : (
+        <p className="loomwright-quiet" data-testid="lanes-coordinator-blocked">
+          {REPLY_BLOCK_WORDS[blocked] ?? "You can't reply to it now."}
+        </p>
+      )}
+    </section>
+  );
+}
+
 /** One run's Lanes page. */
 function RunLanesPage({ api, workspace, runId, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly pollMs: number }) {
   const { read, reload } = usePolledRead(`lane-page:${workspace}:${runId}`, () => readLanePage(api, workspace, runId), (body) => !body.run.settled, pollMs);
@@ -278,6 +325,7 @@ function RunLanesPage({ api, workspace, runId, pollMs }: { readonly api: TabProp
       </div>
       {failed === undefined ? null : <Note testId="lanes-stale">{`The lanes can't be read again: ${replyProblem("GET …/lanes/:run_id", failed)}. Showing the last read.`}</Note>}
       {run.read_error === null ? null : <Note testId="lanes-read-error">{`Loomwright's lane state can't be read now (${safe(run.read_error)}); the kernel's own reads still show.`}</Note>}
+      {run.settled ? null : <CoordinatorReply api={api} workspace={workspace} runId={run.parent_run_id} pollMs={pollMs} />}
       {run.lanes.length === 0 ? (
         <Note testId="lanes-none">No lane has started yet.</Note>
       ) : (

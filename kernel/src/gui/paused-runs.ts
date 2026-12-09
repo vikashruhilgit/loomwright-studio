@@ -146,6 +146,13 @@ export interface PausedRunView {
    * run id (a backlog launch names none). `message` is model text: untrusted data, never interpreted.
    */
   readonly last_session: { readonly id: number; readonly status: string; readonly message: string | null } | null;
+  /**
+   * Why the owner can't reply to `last_session` now, or `null` when a reply would be queued (`replyBlockOf`). Unlike
+   * `blocked`, the run's OWN lanes in flight don't block a reply: it continues the run's own coordinator session, the
+   * one Loomwright's lane protocol has handle its lanes (D63's wake resumes it the same way). A held run lock, any live
+   * run session in the checkout, another running run and another run's lanes still do (single drain, invariant 4).
+   */
+  readonly reply_blocked: ResumeBlock;
 }
 
 /**
@@ -291,6 +298,22 @@ function blockOf(store: Store, agent: string, agentStatus: string, live: boolean
   return null;
 }
 
+/**
+ * Why the owner can't reply to run `runId`'s newest session now, or `null`: `blockOf`'s order, with two differences.
+ * Only ANOTHER run's lanes in flight block (`lanes_running`): a reply continues this run's own coordinator, which
+ * Loomwright has handle its own lanes (the same exception D63's coordinator wake gets, `ResumeAs.coordinator`). And a
+ * settling lock does not block, since the continuation's own launch releases or waits on it. Then single drain: any
+ * live kernel run session of `agent` in the checkout, a run lock with a live holder, or another `running` run file
+ * reads `run_live`, so a reply never starts a second coordinator (invariant 4).
+ */
+function replyBlockOf(store: Store, read: Extract<ReturnType<typeof readActiveRunState>, { ok: true }>, agent: string, agentStatus: string, live: boolean, runId: string, checkout: string, source: Source | undefined): ResumeBlock {
+  const otherLaned = runWithLanes({ ...read, runs: read.runs.filter((r) => r.run_id !== runId) }) !== undefined;
+  const block = blockOf(store, agent, agentStatus, live, false, otherLaned, runId, checkout, source);
+  if (block !== null) return block;
+  if (runSessionLive(store, agent, checkout) || resumeWouldDoubleDrain(read, runId, { coordinator: true })) return "run_live";
+  return null;
+}
+
 /** Every crew member's workspaces, as their settings list them (an unreadable settings file lists none). */
 function workspaces(store: Store): { agent: string; status: string; checkout: string }[] {
   const out: { agent: string; status: string; checkout: string }[] = [];
@@ -354,16 +377,11 @@ export function listPausedRuns(store: Store): { runs: PausedRunView[]; unreadabl
       // another run live in the checkout no longer does: the Resume is queued behind it (`automate/run-queue.ts`).
       const live = ownSessionLive(store, checkout, run.run_id);
       const blocked = blockOf(store, agent, status, live, settling, laned, run.run_id, checkout, owner.source);
-      runs.push({ agent, checkout, repo: owner.source?.repo ?? null, ...run, workspace_id: workspaceId, blocked, resume_at: blocked === "lock_settling" ? resumeAt : null, last_session: lastSessionOf(store, checkout, run.run_id) });
+      const replyBlocked = replyBlockOf(store, read, agent, status, live, run.run_id, checkout, owner.source);
+      runs.push({ agent, checkout, repo: owner.source?.repo ?? null, ...run, workspace_id: workspaceId, blocked, resume_at: blocked === "lock_settling" ? resumeAt : null, last_session: lastSessionOf(store, checkout, run.run_id), reply_blocked: replyBlocked });
     }
   }
   return { runs, unreadable, unclosed };
-}
-
-/** Whether Loomwright's run state in `checkout` reads a second drain for `runId` (a live lock holder or another running run). */
-function otherRunLive(store: Store, checkout: string, runId: string): boolean {
-  const read = readActiveRunState(store, checkout);
-  return !read.ok || resumeWouldDoubleDrain(read, runId);
 }
 
 /** Whether run `runId`'s own newest kernel run session (a resume's or a continuation's) in `checkout` has not ended. */
@@ -427,9 +445,10 @@ async function resumeRoute(req: ContributedRouteRequest): Promise<ContributedRou
 /**
  * `POST /automate/paused-runs/:run_id/reply {agent, checkout, text}`: 200 `{queue_id, session}`, or why not. 400
  * `invalid_run_id` / `invalid_body` (text 1 to `RUN_REPLY_MAX` characters after trimming); 404 `not_found`; 409 the
- * same blocks as Resume (a live run, a queued resume, the kill switch, the crew member or playbook off; a settling
- * lock does not block, since the continuation's own launch releases or waits on it), `no_run_session` (the kernel
- * started no session for this run) or `not_kernel_run` (that session's launch is unreadable).
+ * list's `reply_blocked` (`replyBlockOf`: Resume's blocks except the run's own lanes in flight and a settling lock, then
+ * `run_live` for a held run lock or a live run session), `no_run_session` (the kernel started no session for this run)
+ * or `not_kernel_run` (that session's launch is unreadable). So the owner can answer a parallel run's coordinator
+ * while its lanes work (live, 2026-12-09: session 368 ended its turn asking how to handle a stalled lane).
  */
 async function replyRoute(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
   const runId = req.params.run_id ?? "";
@@ -446,10 +465,10 @@ async function replyRoute(req: ContributedRouteRequest): Promise<ContributedRout
     if (view === undefined) return { status: 404, body: { error: "not_found", message: `no paused run ${runId} for ${agent} in ${checkout}` } };
     const work = checkoutWorkBlockIn(checkout);
     if (work !== undefined) return { status: 409, body: { error: work } };
-    if (view.blocked !== null && view.blocked !== "lock_settling") return { status: 409, body: { error: view.blocked } };
-    // A reply continues a session, which is never queued (lq1): while another run is live in the checkout the
-    // continuation would only be refused, dropping the owner's words, so the reply is refused instead.
-    if (runSessionLive(req.store, agent, checkout) || otherRunLive(req.store, checkout, runId)) return { status: 409, body: { error: "run_live" } };
+    // A reply continues a session, which is never queued (lq1): while a run lock is held, a run session is live or
+    // another run drains the checkout, the continuation would only be refused, dropping the owner's words, so the reply
+    // is refused instead. The run's own lanes in flight don't block it: it reaches the run's own coordinator.
+    if (view.reply_blocked !== null) return { status: 409, body: { error: view.reply_blocked } };
     if (view.last_session === null) return { status: 409, body: { error: "no_run_session" } };
     const session = view.last_session.id;
     const launch = runLaunchOf(req.store, session);

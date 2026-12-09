@@ -3,7 +3,8 @@
 // so no other card shows it; this one is the owner's only way to continue it. A stranded run (23l: its session ended
 // mid-item, so its file still reads `running` with no live lock holder) is drawn the same way, badged `stranded`. A
 // parallel run whose coordinator ended while its lanes go on is drawn badged `lanes running`, naming its lanes; the
-// kernel blocks it `lanes_running`, so Resume, Reply, Retire and Discard are all off until the lanes settle. Its
+// kernel blocks it `lanes_running`, so Resume, Retire and Discard are off until the lanes settle. Reply stays on (the
+// kernel's `reply_blocked`): it continues the run's own coordinator, never a second one. Its
 // reason line is one summary of every lane (`3 lanes: 2 running, 1 waiting on you, 0 done`), the waiting count
 // highlighted when it is not 0, and links to the run's lanes on the Loomwright page when the checkout is a saved
 // workspace there.
@@ -203,10 +204,17 @@ export function replyErrorText(result: ApiResult<unknown>): string {
   return `The kernel refused the reply (${result.status} ${printable(code)}).`;
 }
 
-/** Whether the card offers a reply: the kernel started a session for this run, it has ended, and nothing but a settling lock blocks. */
+/**
+ * Whether the card offers a reply: the kernel started a session for this run, it has ended, and the kernel's
+ * `reply_blocked` is `null`. So a parallel run's coordinator gets a reply while its own lanes work (live, 2026-12-09:
+ * the coordinator ended its turn asking how to handle a stalled lane, and the card offered nowhere to answer). An older
+ * kernel without `reply_blocked`: nothing but a settling lock blocks.
+ */
 export function canReply(run: PausedRunView): boolean {
   const last = run.last_session;
-  return last !== undefined && last !== null && last.status !== "running" && last.status !== "starting" && (run.blocked === null || run.blocked === "lock_settling");
+  if (last === undefined || last === null || last.status === "running" || last.status === "starting") return false;
+  if (run.reply_blocked !== undefined) return run.reply_blocked === null;
+  return run.blocked === null || run.blocked === "lock_settling";
 }
 
 /** The lane summary as a link to the run's Lanes page on the Loomwright page, or text when the checkout is no saved workspace. */
@@ -285,10 +293,6 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
   const [confirmRetire, setConfirmRetire] = useState(false);
   const [retiring, setRetiring] = useState(false);
   const [retireError, setRetireError] = useState<string | undefined>();
-  const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
-  const [replyNote, setReplyNote] = useState<{ readonly ok: boolean; readonly text: string } | undefined>();
-  const replyId = useId();
   const footRef = useRef<HTMLDivElement>(null);
   const retireRef = useRef<HTMLButtonElement>(null);
   const confirmYesRef = useRef<HTMLButtonElement>(null);
@@ -315,20 +319,6 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
     [cardKey, onFocusLost],
   );
   const last = run.last_session ?? null;
-  const replyable = onReply !== undefined && canReply(run);
-
-  const send = async (): Promise<void> => {
-    const text = draft.trim();
-    if (onReply === undefined || offline || !replyable || sending || text === "" || text.length > RUN_REPLY_MAX) return;
-    setSending(true);
-    setReplyNote(undefined);
-    const result = await onReply(run, text);
-    setSending(false);
-    if (result.ok) {
-      setDraft("");
-      setReplyNote({ ok: true, text: "Sent. The run carries on from where it stopped." });
-    } else setReplyNote({ ok: false, text: replyErrorText(result) });
-  };
   const untitled = run.title.trim() === "";
   const title = untitled ? `Run ${printable(run.run_id)}` : printable(run.title);
   const where = printable(run.repo ?? run.checkout);
@@ -468,41 +458,78 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
           </span>
         )}
         {onDiscard === undefined ? null : <DiscardAttempt run={run} calls={onDiscard} off={retireOff || blocked === "discard_running"} />}
-        {!replyable ? null : (
-          <form
-            className="parked-run-reply ticket-foot-full"
-            data-testid="parked-run-reply"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void send();
-            }}
-          >
-            <label className="field-label" htmlFor={replyId}>
-              Reply to the run
-            </label>
-            <textarea
-              id={replyId}
-              className="field-control parked-run-reply-text"
-              rows={2}
-              maxLength={RUN_REPLY_MAX}
-              disabled={sending || offline}
-              placeholder="Answer its last message, for example: Redo it."
-              value={draft}
-              data-testid="parked-run-reply-text"
-              onChange={(event) => setDraft(event.currentTarget.value)}
-            />
-            <Button variant="secondary" size="row" type="submit" loading={sending} disabled={offline || draft.trim() === ""} data-testid="parked-run-reply-send">
-              Send reply
-            </Button>
-          </form>
-        )}
-        {replyNote === undefined ? null : (
-          <span className="ticket-foot-note ticket-foot-full" role="status" data-tone={replyNote.ok ? "ok" : "danger"} data-testid="parked-run-reply-note">
-            {replyNote.text}
-          </span>
-        )}
+        {onReply === undefined ? null : <RunReply run={run} offline={offline} onReply={onReply} />}
       </div>
     </li>
+  );
+}
+
+/**
+ * The reply box for a run's newest session (`canReply`), on the Tasks and Queue cards and the Lanes page: Send is
+ * `onReply` (`replyToRun`), which continues THAT session with the owner's words; a refusal shows in words. For a
+ * parallel run it says the reply reaches the session that runs the lanes, while they keep working. Draws nothing when
+ * the kernel says a reply can't be sent now.
+ */
+export function RunReply({ run, offline, onReply }: { readonly run: PausedRunView; readonly offline: boolean; readonly onReply: (run: PausedRunView, text: string) => Promise<ApiResult<unknown>> }) {
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [replyNote, setReplyNote] = useState<{ readonly ok: boolean; readonly text: string } | undefined>();
+  const replyId = useId();
+  const replyable = canReply(run);
+  const laned = (run.lanes ?? []).length > 0;
+  const send = async (): Promise<void> => {
+    const text = draft.trim();
+    if (offline || !replyable || sending || text === "" || text.length > RUN_REPLY_MAX) return;
+    setSending(true);
+    setReplyNote(undefined);
+    const result = await onReply(run, text);
+    setSending(false);
+    if (result.ok) {
+      setDraft("");
+      setReplyNote({ ok: true, text: "Sent. The run carries on from where it stopped." });
+    } else setReplyNote({ ok: false, text: replyErrorText(result) });
+  };
+  return (
+    <>
+      {!replyable ? null : (
+        <form
+          className="parked-run-reply ticket-foot-full"
+          data-testid="parked-run-reply"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void send();
+          }}
+        >
+          <label className="field-label" htmlFor={replyId}>
+            {laned ? "Reply to the run's coordinator" : "Reply to the run"}
+          </label>
+          {laned ? (
+            <span className="ticket-foot-note" data-testid="parked-run-reply-lanes">
+              Its lanes keep working. Your reply goes to the session that runs them, which carries on from it.
+            </span>
+          ) : null}
+          <textarea
+            id={replyId}
+            className="field-control parked-run-reply-text"
+            rows={2}
+            maxLength={RUN_REPLY_MAX}
+            disabled={sending || offline}
+            placeholder="Answer its last message, for example: Redo it."
+            value={draft}
+            data-testid="parked-run-reply-text"
+            onChange={(event) => setDraft(event.currentTarget.value)}
+          />
+          <Button variant="secondary" size="row" type="submit" loading={sending} disabled={offline || draft.trim() === ""} data-testid="parked-run-reply-send">
+            Send reply
+          </Button>
+        </form>
+      )}
+      {replyNote === undefined ? null : (
+        <span className="ticket-foot-note ticket-foot-full" role="status" data-tone={replyNote.ok ? "ok" : "danger"} data-testid="parked-run-reply-note">
+          {replyNote.text}
+        </span>
+      )}
+    </>
   );
 }
 
