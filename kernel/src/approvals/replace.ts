@@ -174,7 +174,7 @@ export function withdrawnNote(ids: readonly number[]): string {
 }
 
 /**
- * Withdraw the pending lane-question cards `ids` (S5, `../loomwright/lane-card.ts`): the same withdraw as
+ * Withdraw the pending lane-question cards `ids` (S5; called by `notifyLaneQuestions`, `../loomwright/lane-view.ts`): the same withdraw as
  * `withdrawOwnerQuestions` (denied by the kernel, one `approval_decided` event with `withdrawn_question: <reason>`, no
  * message). The `status = 'pending'` guard leaves a card the owner decided in between as it is. Returns the withdrawn
  * ids, in the order given.

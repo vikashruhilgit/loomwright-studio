@@ -717,7 +717,7 @@ function ownerModeProblem(decision: ApprovalDecision, tool: string | undefined, 
 export const KERNEL_HELD_CARD_SOURCE = "cockpit" as const;
 
 /**
- * The payload `source` of a card the kernel holds for a lane's question (S5, `../loomwright/lane-card.ts`): no session
+ * The payload `source` of a card the kernel holds for a lane's question (S5: held by `../loomwright/lane-view.ts`, delivered by `../loomwright/lane-card.ts`): no session
  * waits on it; the kernel delivers its answer to the lane through Loomwright's `lane-answer`.
  */
 export const LANE_QUESTION_CARD_SOURCE = "lane-question" as const;

@@ -537,6 +537,7 @@ export async function stopLane(
  * whether it exited 0. `kept` (S4): Loomwright held the resume (exit 4, admission; or exit 3, a missing gate opt-out)
  * and kept the validated answer coordinator-side (`<parent>.<lane>.answer-pending.json`, the lane reads
  * `answer_pending`); the coordinator's `--resume` poll delivers it, and the kernel's coordinator wake starts that poll.
+ * The codes and the `answer kept pending` line are read off 18.11.9's `relay.sh`, not seen live (`docs/OPEN_QUESTIONS.md`).
  */
 export async function laneAnswer(
   run: ScriptRun,
