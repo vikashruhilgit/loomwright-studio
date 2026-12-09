@@ -531,8 +531,9 @@ export async function stopLane(
 
 /**
  * `lane-answer <lane_dir> <tool_use_id> --owner-command '<cmd>'`, stdin `{"answers":{"0":<label>}}`, plus `"note"` when
- * the answer carries one (Loomwright records it and gives it to the lane as the answer's annotation, never as the
- * decision). `env` is the lane command env (`SessionManager.laneCommandEnv`). Answers Loomwright's last line and
+ * the answer carries one. Loomwright records it and gives it to the lane as the answer's annotation, never as the
+ * decision: read off Loomwright 18.11.9's `automate-lanes.d/relay.sh` (`lane-answer` reads `.note`; the resume puts it
+ * in `updatedInput.annotations` only) and its own test AI8/AI9b, not yet seen live (`docs/OPEN_QUESTIONS.md`). `env` is the lane command env (`SessionManager.laneCommandEnv`). Answers Loomwright's last line and
  * whether it exited 0.
  */
 export async function laneAnswer(
