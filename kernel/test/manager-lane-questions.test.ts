@@ -18,6 +18,7 @@ import { resolvedPath } from "../src/protected-paths.js";
 import { questionAction, questionPayload } from "../src/sessions/owner-question.js";
 import { Store } from "../src/store/index.js";
 import { installRunFiles, makeCheckout } from "./fixtures/loomwright-run-files/harness.js";
+import { writeManagerSettings } from "./fixtures/manager-settings.js";
 
 const T0 = new Date("2026-12-09T00:00:00.000Z");
 const T1 = new Date("2026-12-09T01:00:00.000Z");
@@ -79,6 +80,7 @@ beforeEach(() => {
     store.prepare("INSERT INTO agents (id, display_name, avatar_shape, avatar_hue, status, created_by, charter_json) VALUES (?, ?, 'crab', 'crew-teal', 'active', 'owner', '{}')").run(id, id);
   }
   store.prepare("INSERT INTO loomwright_project_crew (workspace_id, manager, set_at) VALUES (?, ?, ?)").run(ws, MANAGER, T0.toISOString());
+  writeManagerSettings(store.dataDir, MANAGER);
   coord = session(MANAGER, "completed");
   store
     .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, ?, ?, ?)")

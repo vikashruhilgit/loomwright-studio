@@ -215,6 +215,11 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
           ? "The Manager answers nothing here: every question stays yours. Pick kinds to let it answer."
           : `The Manager may answer ${settings.allowed_kinds.length} ${settings.allowed_kinds.length === 1 ? "kind" : "kinds"}, ${settings.answer_cap === null ? "with no limit per run" : `at most ${settings.answer_cap} per run`}, each with a citation.`}
       </p>
+      {settings.answers_nothing || (settings.manager_grant_missing ?? []).length === 0 ? null : (
+        <Note testId="loomwright-settings-grant-missing">
+          The Manager can't answer or hand a question back to you yet: its charter doesn't include the job "Answer run questions", so Studio doesn't wake it for questions. Wright has been asked to draft that change; approve it in Approvals and the Manager starts answering.
+        </Note>
+      )}
       {"error" in settings.catalog ? <Note testId="loomwright-settings-catalog-error">{`Loomwright's question catalog can't be read (${safe(settings.catalog.error)}), so only "a run stops on a question" can be picked.`}</Note> : <p className="loomwright-quiet">{`From Loomwright ${safe(settings.catalog.version)}'s question catalog.`}</p>}
       <fieldset className="loomwright-kinds" disabled={busy}>
         <legend className="loomwright-label">{`The Manager may answer these (${pickable.length})`}</legend>

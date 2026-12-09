@@ -29,7 +29,9 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { z } from "zod";
 import { agentMemoryDir } from "../agents/memory.js";
+import { readAgentSettings } from "../agents/settings.js";
 import { ApprovalError, decideApproval, getApproval } from "../approvals/store.js";
+import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
 import { defineTool } from "../features/contribution.js";
 import type { ContributedTool } from "../features/contribution.js";
 import { catalogLabel, labelsMatch, offeredLabel, policyAnswerable, readGateCatalog } from "../loomwright/gate-catalog.js";
@@ -118,6 +120,7 @@ export function kindState(kind: string, catalog: CatalogRead): KindState {
 /** What the owner's settings route shows: the saved kinds with their state now, the cap, and what may be chosen. */
 export function settingsView(store: Store, workspaceId: number, catalog: CatalogRead): Record<string, unknown> {
   const s = questionSettings(store, workspaceId);
+  const managerOf = projectManager(store, workspaceId)?.manager;
   const selectable = [RUN_STOP_QUESTION, ...(catalog.ok ? catalog.rows.filter(policyAnswerable).map((r) => r.code) : [])];
   return {
     workspace_id: workspaceId,
@@ -126,6 +129,9 @@ export function settingsView(store: Store, workspaceId: number, catalog: Catalog
     set_at: s?.set_at ?? null,
     // D64: an unset cap is no limit; only an empty allowed list answers nothing.
     answers_nothing: s === undefined || s.allowed_kinds.length === 0,
+    // The answer tools the project's Manager's own charter does not grant (`[]` with none missing or no Manager): while
+    // any is missing the permission check refuses the call, so the Manager is never woken (`managerCanAct`).
+    manager_grant_missing: managerOf === undefined ? [] : managerGrantMissing(store, managerOf),
     selectable,
     catalog: catalog.ok ? { version: catalog.version, codes: catalog.rows.map((r) => ({ code: r.code, policy: r.policy, labels: r.labels.map(catalogLabel) })) } : { error: catalog.reason },
   };
@@ -725,3 +731,25 @@ export const QUESTION_TOOLS: readonly ContributedTool[] = Object.freeze([
     handler: (args, ctx) => result(suggestRunNext(ctx.store, ctx.sessionId, args, ctx.now())),
   }),
 ]);
+
+/**
+ * The three tools as a charter's `allowedTools` lists them (`mcp__kernel__<name>`), derived from `QUESTION_TOOLS` so a
+ * renamed or added tool can't drift from what the kernel checks a Manager for.
+ */
+export const MANAGER_ANSWER_TOOLS: readonly string[] = Object.freeze(QUESTION_TOOLS.map((t) => `${KERNEL_TOOL_PREFIX}${t.name}`));
+
+/**
+ * The answer tools crew member `agent`'s own settings do not grant, in `MANAGER_ANSWER_TOOLS` order (`[]` when it holds
+ * them all; all of them for an unreadable file, which grants nothing). A session's permission check reads the same
+ * `allowedTools` (`decideToolUse`), so a missing tool is refused there `tool_not_allowed` whatever the wake asked.
+ *
+ * Why this exists (live, 2026-12-09, event 99438): the owner's Manager was approved on 2026-12-06 before lq3 added these
+ * tools, and a crew member's tools come only from its approved charter (the kernel rewrites no crew file), so its
+ * settings never gained them. Every wake asked it to answer or escalate, and every such call was refused.
+ */
+export function managerGrantMissing(store: Store, agent: string): readonly string[] {
+  const read = readAgentSettings(store.dataDir, agent);
+  if (!read.ok) return MANAGER_ANSWER_TOOLS;
+  const held = new Set(read.settings.policy.allowedTools);
+  return MANAGER_ANSWER_TOOLS.filter((tool) => !held.has(tool));
+}

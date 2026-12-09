@@ -22,7 +22,7 @@ import { LANE_RESUME_GRACE_MS, lanesRootOf, liveLanesOf, readLanesOf, runScript 
 import type { PsRead, ScriptRun } from "../src/loomwright/lanes.js";
 import { updateCheck } from "../src/loomwright/plugin-update.js";
 import { enqueueEvent } from "../src/loop/index.js";
-import { toolEnv } from "./fixtures/loomwright-run-files/harness.js";
+import { toolEnv, writeRunLock } from "./fixtures/loomwright-run-files/harness.js";
 import type { ToolEnv } from "./fixtures/loomwright-run-files/harness.js";
 
 const RUN = "automate-2026-12-08-223227";
@@ -193,7 +193,9 @@ describe("a running run with lanes in flight is not stranded (bug A)", () => {
       queueSource();
       expect(listPausedRuns(env.store).runs[0]?.blocked).toBe("lanes_running");
       expect(await post("resume")).toEqual({ status: 409, body: { error: "lanes_running" } });
-      expect(await post("reply", { text: "Go on." })).toEqual({ status: 409, body: { error: "lanes_running" } });
+      // The run's own lanes don't block a reply (it reaches the run's own coordinator), but Studio started no session for it.
+      expect(listPausedRuns(env.store).runs[0]?.reply_blocked).toBeNull();
+      expect(await post("reply", { text: "Go on." })).toEqual({ status: 409, body: { error: "no_run_session" } });
       expect(await post("retire")).toEqual({ status: 409, body: { error: "lanes_running" } });
       const discard = discardAttemptRoutes.find((r) => r.method === "POST");
       expect(await discard?.handler({ params: { run_id: RUN }, query: {}, body: { agent: "mason", checkout: env.checkout, plan_id: "x", remote: false }, store: env.store, now: () => new Date() } as never)).toEqual({ status: 409, body: { error: "lanes_running" } });
@@ -201,6 +203,61 @@ describe("a running run with lanes in flight is not stranded (bug A)", () => {
       expect(env.store.prepare("SELECT COUNT(*) FROM event_queue WHERE status = 'pending'").pluck().get()).toBe(0);
       // The queue holds a resume behind it, naming the run.
       expect(checkoutBusy(env.store, env.checkout, { kind: "resume", run_id: RUN })).toBe(`lanes_running: ${RUN} (L1 awaiting_input)`);
+    });
+
+    /** The coordinator, session 368: a resume of the run whose turn ended asking the owner how to handle a stalled lane. */
+    function coordinatorEnded(status = "completed"): void {
+      queueSource();
+      const run = { kind: "resume", run_id: RUN, repo: "o/r", checkout: env.checkout, playbook: env.playbook("live"), playbook_version: 1, task: null, source_session: 99 };
+      const q = enqueueEvent(env.store, { kind: "message", payload: { agent: "mason", [AUTOMATE_RUN_KEY]: run } }).id;
+      env.store.prepare("UPDATE event_queue SET status = 'done' WHERE id = ?").run(q);
+      env.store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (368, 'mason', ?, ?)").run(status, env.checkout);
+      env.store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run(`event:${q}:automate-run`, JSON.stringify({ session_id: 368 }));
+      env.store.prepare("INSERT INTO session_output (session_id, seq, kind, payload_json) VALUES (368, 1, 'assistant_text', ?)").run(JSON.stringify({ text: "L2 stalled after the outage. Relaunch it, or leave it?" }));
+    }
+    const pendingContinues = (): unknown[] =>
+      env.store.prepare<[], string>("SELECT payload_json FROM event_queue WHERE status = 'pending' AND json_extract(payload_json, '$.automate_run.kind') = 'continue'").pluck().all().map((p) => JSON.parse(p));
+
+    it("a reply reaches the run's coordinator while its own lanes work (live, 2026-12-09 session 368); Resume still waits", async () => {
+      table([["L1", "56226", "launched"]]);
+      question("L1", Q);
+      coordinatorEnded();
+      const view = listPausedRuns(env.store).runs[0];
+      expect(view).toMatchObject({ run_id: RUN, blocked: "lanes_running", reply_blocked: null, last_session: { id: 368, status: "completed", message: "L2 stalled after the outage. Relaunch it, or leave it?" } });
+      expect(await post("resume")).toEqual({ status: 409, body: { error: "lanes_running" } });
+      expect(await post("reply", { text: "Relaunch L2 with lane-launch --continue." })).toMatchObject({ status: 200, body: { session: 368, run_id: RUN } });
+      expect(pendingContinues()).toEqual([expect.objectContaining({ agent: "mason", automate_run: expect.objectContaining({ kind: "continue", session: 368, run_id: RUN }) })]);
+      // A second reply waits for the first: the run carries on from it next.
+      expect(listPausedRuns(env.store).runs[0]?.reply_blocked).toBe("continuation_queued");
+      expect(await post("reply", { text: "Also L3." })).toEqual({ status: 409, body: { error: "continuation_queued" } });
+    });
+
+    it("never a second coordinator: a held run lock or a live coordinator refuses the reply, and nothing is queued", async () => {
+      table([["L1", "56226", "launched"]]);
+      question("L1", Q);
+      coordinatorEnded("running");
+      expect(listPausedRuns(env.store).runs[0]?.reply_blocked).toBe("run_live");
+      expect(await post("reply", { text: "Go on." })).toEqual({ status: 409, body: { error: "run_live" } });
+      env.store.prepare("UPDATE sessions SET status = 'completed' WHERE id = 368").run();
+      expect(listPausedRuns(env.store).runs[0]?.reply_blocked).toBeNull();
+      // Another run's lanes in flight still block it, as they block the coordinator's own wake.
+      writeFileSync(join(dir(), "automate-2026-12-08-000001.md"), "# Automate Run: automate-2026-12-08-000001 — other\n## Status: paused\n## Current\n- item: null | status: null | pr: null | branch: null\n- pause_reason: x\n");
+      writeFileSync(join(dir(), "automate-2026-12-08-000001.lanes"), `#lane\tpath\titem\trun_id\tpid\tpid_start\tsession_id\tstate\tlast_launch_utc\tblocked_reason\nL1\t${join(lanesRootOf(env.checkout, "automate-2026-12-08-000001"), "L1")}\tx.md\tr-L1\t1\t${START}\ts\tlaunched\t2026-12-08T17:04:05Z\t-\n`);
+      mkdirSync(join(lanesRootOf(env.checkout, "automate-2026-12-08-000001"), "L1", ".supervisor", "inbox", "questions"), { recursive: true });
+      writeFileSync(join(lanesRootOf(env.checkout, "automate-2026-12-08-000001"), "L1", ".supervisor", "inbox", "questions", "toolu_x.json"), "{}");
+      expect(listPausedRuns(env.store).runs.find((r) => r.run_id === RUN)?.reply_blocked).toBe("lanes_running");
+      expect(pendingContinues()).toEqual([]);
+    });
+
+    it("a held run lock refuses the reply run_live", async () => {
+      table([["L1", "56226", "launched"]]);
+      question("L1", Q);
+      coordinatorEnded();
+      writeRunLock(env.checkout, process.pid);
+      // A live holder means the run is running, so it is not listed at all and the reply finds nothing to continue.
+      expect(listPausedRuns(env.store).runs).toEqual([]);
+      expect((await post("reply", { text: "Go on." }))?.status).toBe(404);
+      expect(pendingContinues()).toEqual([]);
     });
 
     it("offers Resume again once its lanes settle (stranded, nothing blocks)", async () => {

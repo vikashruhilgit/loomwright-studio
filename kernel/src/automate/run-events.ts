@@ -17,10 +17,17 @@
 // Loomwright's branch mode (run files on the meta branch) wakes on its questions and stops, not on park or finish
 // (honest limit). The wake text carries the question as fenced data; what the Manager may do is checked again by the
 // kernel when it answers (`question-routing.ts`).
+//
+// A Manager whose own charter lacks any of the three answer tools (`managerGrantMissing`) is not woken at all: the
+// session's permission check would refuse every answer and escalation `tool_not_allowed` (live, event 99438), so a wake
+// only spends a session. Instead, while the owner allows at least one kind, Wright gets ONE message per Manager and
+// missing set (`lw-manager-grant:<manager>:<tools>`) asking it to draft the charter change for the owner to approve, as
+// lq2 asks it for any other Manager charter change; the kernel never edits a crew member's tools itself (D22).
 
 import { statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { DueWorkFn } from "../features/contribution.js";
+import { WRIGHT_ID } from "../agents/settings.js";
 import { enqueueEvent } from "../loop/queue.js";
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import { CONTINUABLE_STATUSES } from "../sessions/types.js";
@@ -37,6 +44,7 @@ import {
   kindRefusal,
   kindState,
   laneQuestionKind,
+  managerGrantMissing,
   questionSettings,
   readGateCatalog,
   runContextOf,
@@ -240,12 +248,34 @@ function wakeRunFiles(store: Store, p: Project, now: Date): number {
 export function wakeManagersOnRunEvents(store: Store, now: Date, catalog: CatalogRead = readGateCatalog()): number {
   let n = 0;
   for (const p of projects(store)) {
+    const missing = managerGrantMissing(store, p.manager);
+    if (missing.length > 0) {
+      if (p.settings.allowed_kinds.length > 0) askWrightForGrant(store, p, missing, now);
+      continue;
+    }
     n += wakeCards(store, p, catalog, now);
     n += wakeStops(store, p, catalog, now);
     n += wakeRunFiles(store, p, now);
     n += wakeLaneQuestions(store, p, catalog, now);
   }
   return n;
+}
+
+/** The `source_ref` prefix of Wright's grant request (one per Manager and missing set, ever). */
+export const MANAGER_GRANT_REF = "lw-manager-grant";
+
+/**
+ * Ask Wright, once per Manager and missing set, to draft the charter change that grants the Manager the answer tools
+ * it lacks. Nothing changes until the owner approves it; a denied draft is not asked for again for the same set.
+ */
+function askWrightForGrant(store: Store, p: Project, missing: readonly string[], now: Date): boolean {
+  const text = [
+    `The owner allows ${p.manager}, the Manager of the Loomwright project ${p.path}, to answer run questions (${p.settings.allowed_kinds.join(", ")}),`,
+    `but its charter does not grant ${missing.join(", ")}, so the kernel's permission check refuses those calls and the Manager can neither answer nor hand a question back to the owner.`,
+    `The kernel does not wake it until it has them. Draft the charter change (the job "Answer run questions") with kernel_agent_update for the owner to approve, changing nothing else.`,
+    "A Manager never edits its own charter, and nothing changes until the owner approves.",
+  ].join(" ");
+  return enqueueEvent(store, { kind: "message", payload: { text, agent: WRIGHT_ID }, sourceRef: `${MANAGER_GRANT_REF}:${p.manager}:${missing.join(",")}` }, now).created;
 }
 
 /** Forget the run-file sweep's clock (tests). */

@@ -2325,6 +2325,12 @@ export interface ProjectQuestionSettingsResponse {
   readonly set_at: string | null;
   /** True while no settings are saved or the list is empty: every question stays the owner's. An unset cap is no limit (D64). */
   readonly answers_nothing: boolean;
+  /**
+   * The answer tools the project's Manager's own charter does not grant (`[]` when none or no Manager). While any is
+   * missing the Manager can't answer or hand a question back, the kernel doesn't wake it, and Wright is asked once to
+   * draft the charter change for the owner's approval. Absent from an older kernel.
+   */
+  readonly manager_grant_missing?: readonly string[];
   /** What the owner may choose now: `run_stop_question` and every policy-answerable catalog code. */
   readonly selectable: readonly string[];
   readonly catalog:
@@ -2535,6 +2541,12 @@ export interface PausedRunView {
    * when the kernel started none for this run id. Absent from an older kernel.
    */
   readonly last_session?: { readonly id: number; readonly status: string; readonly message: string | null } | null;
+  /**
+   * Why the owner can't reply to `last_session` now, or `null` when a reply would be queued. Unlike `blocked`, the run's
+   * own lanes in flight don't block it: a reply continues the run's own coordinator. A held run lock or a live run
+   * session reads `run_live`. Absent from an older kernel (the card then reads `blocked`).
+   */
+  readonly reply_blocked?: PausedRunBlock | null;
 }
 
 /** A workspace whose run state could not be read. */

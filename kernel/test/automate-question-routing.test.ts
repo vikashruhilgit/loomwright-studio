@@ -33,6 +33,7 @@ import { questionAction, questionPayload } from "../src/sessions/owner-question.
 import type { OwnerQuestion } from "../src/sessions/owner-question.js";
 import { Store } from "../src/store/index.js";
 import { LIVE_RUN_ID, installRunFiles, makeCheckout } from "./fixtures/loomwright-run-files/harness.js";
+import { writeManagerSettings } from "./fixtures/manager-settings.js";
 
 const T0 = new Date("2026-12-06T10:00:00.000Z");
 const T1 = new Date("2026-12-06T10:05:00.000Z");
@@ -68,6 +69,7 @@ beforeEach(() => {
   agent(MANAGER);
   agent("other");
   store.prepare("INSERT INTO loomwright_project_crew (workspace_id, manager, set_at) VALUES (?, ?, ?)").run(ws, MANAGER, T0.toISOString());
+  writeManagerSettings(store.dataDir, MANAGER);
   run = runSession(MANAGER, "running");
 });
 

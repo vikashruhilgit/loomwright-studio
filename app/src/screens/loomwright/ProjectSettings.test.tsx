@@ -144,6 +144,23 @@ describe("Run settings", () => {
     expect(screen.getByText(/Empty: no limit\./)).toBeTruthy();
   });
 
+  // Live, 2026-12-09 (event 99438): a Manager approved before the answer tools existed could neither answer nor escalate.
+  it("says in plain words when the Manager's charter can't answer yet, and only while some kind is allowed", async () => {
+    const fake = kernel();
+    fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answers_nothing: false, manager_grant_missing: ["mcp__kernel__kernel_run_question_escalate"] });
+    mount(fake);
+    const note = await screen.findByTestId("loomwright-settings-grant-missing");
+    expect(note.textContent).toContain('the job "Answer run questions"');
+    expect(note.textContent).toContain("approve it in Approvals");
+    expect(note.textContent).not.toMatch(/mcp__|kernel_/);
+    cleanup();
+    const none = kernel();
+    none.state.settings = settings({ manager_grant_missing: ["mcp__kernel__kernel_run_question_escalate"] });
+    mount(none);
+    await screen.findByTestId("loomwright-settings-questions-summary");
+    expect(screen.queryByTestId("loomwright-settings-grant-missing")).toBeNull();
+  });
+
   it("shows a refused save in words, and a catalog that can't be read", async () => {
     const fake = kernel();
     fake.state.settings = settings({ catalog: { error: "lane-policy.sh missing" }, selectable: ["run_stop_question"] });

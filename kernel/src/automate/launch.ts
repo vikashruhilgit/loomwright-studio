@@ -933,8 +933,11 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
   const state = readActiveRunState(store, checkout);
   if (!state.ok) return skip(`run_state_unreadable: ${state.reason}`);
   if (continuation !== undefined) {
-    // The run file still reads `running` (the session ended its turn mid-item, holding the approval): that is this
-    // run, not a second drain. Another live kernel run session for the checkout still blocks it (below).
+    // The run file still reads `running` (the session ended its turn mid-item, holding the approval, or a parallel
+    // run's coordinator ended its turn while its lanes work): that is this run, not a second drain. A run lock with a
+    // live holder is: something else drives the checkout, so the continuation would be a second coordinator (single
+    // drain, invariant 4; the owner's reply route refuses it first). Another live kernel run session still blocks it (below).
+    if (state.lock.held) return skip("run_live: run lock held");
   } else if (run.kind === "resume") {
     // 23j: a resume continues exactly the run the owner chose, paused or stranded (23l); one that has since
     // finished or gone, or that a live lock holder is running, is not resumed. Its own stranded `running` status
