@@ -99,15 +99,19 @@ function priorDelivery(store: Store, approvalId: number): { readonly id: number;
   return p === undefined ? undefined : { id: p.id, payload: JSON.parse(p.payload_json) as Record<string, unknown> };
 }
 
-/** The answer `answerLane` recorded for card `approvalId` itself (`lane_answered` with its `approval_id`), if any. */
+/**
+ * The answer `answerLane` recorded for card `approvalId` itself (`lane_answered` with its `approval_id`), if any. `ok`
+ * is Loomwright's acceptance, or a kept answer (S4: `ok: false, kept: true`, held for the coordinator's poll), which
+ * `answerLane` itself reports as accepted; never read as a refusal.
+ */
 function cardLaneAnswer(store: Store, approvalId: number): { readonly ok: boolean; readonly line: string } | undefined {
   const p = store
     .prepare<[number], string>(`SELECT payload_json FROM events WHERE kind = 'lane_answered' AND json_extract(payload_json, '$.approval_id') = ? ORDER BY id DESC LIMIT 1`)
     .pluck()
     .get(approvalId);
   if (p === undefined) return undefined;
-  const e = JSON.parse(p) as { ok?: unknown; line?: unknown };
-  return { ok: e.ok === true || e.ok === 1, line: typeof e.line === "string" ? e.line : "" };
+  const e = JSON.parse(p) as { ok?: unknown; kept?: unknown; line?: unknown };
+  return { ok: e.ok === true || e.ok === 1 || e.kept === true || e.kept === 1, line: typeof e.line === "string" ? e.line : "" };
 }
 
 /** The last accepted answer to lane question `toolUseId` of `lane` in linked run `r`, from `lane_answered`. */
