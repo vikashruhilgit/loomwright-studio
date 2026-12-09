@@ -182,6 +182,28 @@ describe("a card that mirrors a lane's question (S1)", () => {
     expect(answers).toHaveLength(0);
   });
 
+  it("only the card's own run is answered: another open run on the same checkout, asking the same question, gets nothing", async () => {
+    // Run X was killed before it read done, so its row stays open and its lane L3 still lists the question on disk.
+    const OLD = "automate-2026-12-08-220000";
+    const other = session("killed");
+    store
+      .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, 'lwm', ?, ?)")
+      .run(resolvedPath(checkout), OLD, other, OWNER_CMD, T0.toISOString());
+    const byRun = run;
+    const scoped: ScriptRun = async (script, args, opts) => {
+      // This run's lane already answered (gone from its inbox); only the killed run's L3 still lists the question.
+      if (args[0] === "lane-status" && args.includes("--inbox")) {
+        const id = args.some((a) => a.includes(OLD)) ? OLD : RUN;
+        return { code: 0, stdout: `${JSON.stringify({ schema_version: 1, parent_run_id: id, questions: id === OLD ? [waive()] : [] })}\n`, stderr: "" };
+      }
+      return byRun(script, args, opts);
+    };
+    const id = card();
+    answer(id, "Keep parked");
+    expect(await deliverCardAnswer(store, id, { ...deps(), run: scoped, installOf: () => "/lw-install" })).toEqual({ kind: "not_mirrored" });
+    expect(answers).toHaveLength(0);
+  });
+
   it("two lanes asking the same question is ambiguous: nothing is sent, and the owner is told to answer in the Lanes tab", async () => {
     inbox = [waive("L2", "toolu_a"), waive("L3", "toolu_b")];
     const id = card();
