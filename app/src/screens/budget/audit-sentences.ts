@@ -312,6 +312,20 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `New work was resumed${withText(g("by"), " by ")}${paren(g("via"))}.`;
   },
+  plugin_update_started: (p) => {
+    const g = reader(p);
+    const who = g("by") === "unattended" ? "on its own (unattended updates are on)" : "by you";
+    return `A Loomwright update started ${who}${withText(g("before"), " from ")}${withText(g("pending"), "; the marketplace offered ")}.`;
+  },
+  plugin_update_ended: (p) => {
+    const g = reader(p);
+    const who = g("by") === "unattended" ? "The unattended Loomwright update" : "Your Loomwright update";
+    const state = g("state");
+    if (state === "updated") return `${who} installed ${g("after") ?? "a new version"}${withText(g("before"), " over ")}.`;
+    if (state === "up_to_date") return `${who} found Loomwright up to date${withText(g("after"), " at ")}.`;
+    return `${who} ended ${words(state) ?? "without installing"}${withText(g("message"), ": ")}.`;
+  },
+  plugin_update_unattended_set: (p) => (fields(p).enabled === true ? "Unattended Loomwright updates were turned on." : "Unattended Loomwright updates were turned off."),
   playbook_created: (p, r) => {
     const g = reader(p);
     return `Playbook ${playbookOf(p, r) ?? "unknown"} was created${withText(g("by"), " by ")}.`;

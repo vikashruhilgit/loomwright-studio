@@ -24,11 +24,13 @@ const view = (extra: Partial<PluginUpdateResponse> = {}): PluginUpdateResponse =
   waiting: [],
   configured_dir: null,
   run: null,
+  unattended: { enabled: false, set_at: null },
   ...extra,
 });
 
 const updated = (extra: Partial<PluginUpdateRun> = {}): PluginUpdateRun => ({
   state: "updated",
+  by: "owner",
   started_at: "2026-12-08T10:00:00.000Z",
   finished_at: "2026-12-08T10:00:20.000Z",
   step: null,
@@ -81,6 +83,41 @@ describe("S7: a past check is never shown as the marketplace's version now", () 
   });
 });
 
+describe("D66: the unattended switch and S6's waiting lanes", () => {
+  it("names a lane awaiting the owner's input as waiting, not running", () => {
+    expect(waitingText({ workspace_id: 3, path: "/w", stranded: [], paused: [], lanes_awaiting_input: ["automate-2026-12-09-005520 L3"] })).toBe(
+      "/w: lanes awaiting your answer (they relaunch on the version installed then): automate-2026-12-09-005520 L3.",
+    );
+  });
+
+  it("the owner turns unattended updates on and off with one PUT each; while blocked it says the update waits for a safe point", async () => {
+    const fake = fakeBridge();
+    let current = view({ blockers: [{ workspace_id: 3, text: "/w: Loomwright run r has lanes running (L1 running)" }] });
+    fake.route("GET /loomwright/plugin-update", () => ok(current));
+    fake.route("PUT /loomwright/plugin-update/unattended", (req) => {
+      const enabled = (req.body as { enabled: boolean }).enabled;
+      current = view({ ...current, unattended: enabled ? { enabled: true, set_at: "2026-12-09T15:00:00.000Z" } : { enabled: false, set_at: null } });
+      return ok(current);
+    });
+    render(<UpdateLoomwright api={fake.bridge} pollMs={10_000} />);
+    const box = (await screen.findByTestId("loomwright-update-unattended")) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(screen.queryByTestId("loomwright-update-unattended-waits")).toBeNull();
+    fireEvent.click(box);
+    await waitFor(() => expect(fake.requestsTo("PUT /loomwright/plugin-update/unattended")).toHaveLength(1));
+    expect(fake.requestsTo("PUT /loomwright/plugin-update/unattended")[0]?.req.body).toEqual({ enabled: true });
+    await waitFor(() => expect((screen.getByTestId("loomwright-update-unattended") as HTMLInputElement).checked).toBe(true));
+    expect(screen.getByTestId("loomwright-update-unattended-waits").textContent).toContain("installs on its own once nothing is running");
+    fireEvent.click(screen.getByTestId("loomwright-update-unattended"));
+    await waitFor(() => expect(fake.requestsTo("PUT /loomwright/plugin-update/unattended")).toHaveLength(2));
+    expect(fake.requestsTo("PUT /loomwright/plugin-update/unattended")[1]?.req.body).toEqual({ enabled: false });
+  });
+
+  it("says when an update was the unattended one", () => {
+    expect(runResultText(updated({ by: "unattended" }))).toContain("Updated on its own (2026-12-08 10:00 UTC)");
+  });
+});
+
 describe("UpdateLoomwright", () => {
   it("sends the POST only from the confirm step, which names both commands; Cancel sends nothing", async () => {
     const fake = fakeBridge();
@@ -107,7 +144,7 @@ describe("UpdateLoomwright", () => {
 
   it("lists paused and stranded runs with a Queue link only in the confirm step, and still lets the owner start", async () => {
     const fake = fakeBridge();
-    const w = { workspace_id: 3, path: "/w", stranded: ["automate-2026-10-20-112616-L2"], paused: ["automate-2026-11-02"] };
+    const w = { workspace_id: 3, path: "/w", stranded: ["automate-2026-10-20-112616-L2"], paused: ["automate-2026-11-02"], lanes_awaiting_input: [] };
     fake.route("GET /loomwright/plugin-update", () => ok(view({ waiting: [w], run: updated({ state: "up_to_date", after: "18.11.0", marketplace: "18.11.0" }) })));
     render(<UpdateLoomwright api={fake.bridge} pollMs={10_000} />);
     const start = await screen.findByTestId("loomwright-update-start");

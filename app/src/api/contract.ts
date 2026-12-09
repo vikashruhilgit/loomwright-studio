@@ -71,7 +71,8 @@ export type RouteOrigin =
   | "lq3"
   | "lq8"
   | "d61"
-  | "d62";
+  | "d62"
+  | "d66";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -259,6 +260,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/loomwright/workspaces/:id/ready-check", origin: "d61" },
   { method: "GET", path: "/loomwright/plugin-update", origin: "d62" },
   { method: "POST", path: "/loomwright/plugin-update", origin: "d62" },
+  { method: "PUT", path: "/loomwright/plugin-update/unattended", origin: "d66" },
 ]);
 
 // ---- Shared shapes -------------------------------------------------------------
@@ -3532,6 +3534,8 @@ export interface PluginUpdateStep {
 /** D62: the current or last Update Loomwright. */
 export interface PluginUpdateRun {
   readonly state: "running" | "updated" | "up_to_date" | "unchanged" | "refused" | "failed";
+  /** D66: the owner's click, or the kernel at a safe point under the owner's unattended switch. */
+  readonly by: "owner" | "unattended";
   readonly started_at: IsoTime;
   readonly finished_at: IsoTime | null;
   readonly step: "marketplace" | "plugin" | null;
@@ -3554,8 +3558,24 @@ export interface PluginUpdateResponse {
   readonly binary: string | null;
   readonly commands: readonly string[];
   readonly blockers: readonly { readonly workspace_id: number | null; readonly text: string }[];
-  /** Paused and stranded runs per workspace: they don't block, and resume on whichever version is installed then. */
-  readonly waiting: readonly { readonly workspace_id: number; readonly path: string; readonly stranded: readonly string[]; readonly paused: readonly string[] }[];
+  /**
+   * Paused and stranded runs, and (S6) lanes awaiting the owner's answer (`<run_id> <lane>`), per workspace: they don't
+   * block, and resume on whichever version is installed then.
+   */
+  readonly waiting: readonly {
+    readonly workspace_id: number;
+    readonly path: string;
+    readonly stranded: readonly string[];
+    readonly paused: readonly string[];
+    readonly lanes_awaiting_input: readonly string[];
+  }[];
   readonly configured_dir: string | null;
   readonly run: PluginUpdateRun | null;
+  /** D66: the owner's unattended-update switch (off by default). */
+  readonly unattended: { readonly enabled: boolean; readonly set_at: IsoTime | null };
+}
+
+/** D66: `PUT /loomwright/plugin-update/unattended`, the owner's switch. Answers `PluginUpdateResponse`. */
+export interface PluginUpdateUnattendedBody {
+  readonly enabled: boolean;
 }

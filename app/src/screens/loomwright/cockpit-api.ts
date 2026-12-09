@@ -139,6 +139,10 @@ export const readReadyCheck = (api: StudioBridge, id: number): Promise<Reply<Rea
 /** D62: the Update Loomwright panel's read: versions, the two commands, what blocks it, the current or last update. */
 export const readPluginUpdate = (api: StudioBridge): Promise<Reply<PluginUpdateResponse>> => send(api, { method: "GET", path: "/loomwright/plugin-update" });
 
+/** D66: the owner's unattended-update switch. */
+export const setUnattendedUpdate = (api: StudioBridge, enabled: boolean): Promise<Reply<PluginUpdateResponse>> =>
+  send(api, { method: "PUT", path: "/loomwright/plugin-update/unattended", body: { enabled } });
+
 /** D62: the owner's Update Loomwright (sent only from the panel's confirm step). */
 export const startPluginUpdate = (api: StudioBridge): Promise<Reply<PluginUpdateResponse>> => send(api, { method: "POST", path: "/loomwright/plugin-update" });
 
