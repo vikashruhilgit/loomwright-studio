@@ -78,7 +78,7 @@ function session(status: string): number {
 
 const notifications = () => store.prepare<[], { source: string; title: string }>("SELECT source, title FROM notifications ORDER BY id").all();
 const pendingCards = () => laneCardsOf(store).filter((c) => getApproval(store, c.approval_id)?.status === "pending");
-const messages = () => store.prepare<[], number>("SELECT COUNT(*) FROM queue WHERE kind = 'message'").pluck().get() as number;
+const messages = () => store.prepare<[], number>("SELECT COUNT(*) FROM event_queue WHERE kind = 'message'").pluck().get() as number;
 
 function approve(id: number, label: string, note?: string): void {
   decideApproval(store, { id, decision: "once", by: "owner", client: "app", answers: { [PG_TEXT]: label }, ...(note === undefined ? {} : { notes: { [PG_TEXT]: note } }) }, T0);

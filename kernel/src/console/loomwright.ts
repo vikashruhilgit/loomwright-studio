@@ -78,6 +78,7 @@ import type { LaneSessionRow } from "../loomwright/lane-log.js";
 import { resolvedPath } from "../protected-paths.js";
 import { laneWatchDue } from "../loomwright/lane-watch.js";
 import { coordinatorWakeDue, scopeHoldNotice } from "../loomwright/coordinator-wake.js";
+import { laneCardsDue } from "../loomwright/lane-card.js";
 import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
 import { fetchMetaMirror, metaReadOf } from "../loomwright/meta-mirror.js";
 import { readyCheck } from "../loomwright/ready-check.js";
@@ -938,6 +939,8 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
       scopeHoldNotice: (run, lane) =>
         scopeHoldNotice(engine.store, run, lane, { getSession: (id) => engine.deps.sessions.getSession(id), killSwitchEngaged: engine.actions.killSwitchEngaged }),
     });
+    // S5: a lane question's Approvals card the owner (or the Manager) answered is delivered to its lane, once (off the tick).
+    laneCardsDue(engine.store, { installOf: (id) => installOfSession(engine.store, id), envOf: lanes.laneCommandEnv, now: engine.deps.now });
     // D63: a lane event that is the coordinator's (a scope hold, a stall, a park, a wave end, a merged wave) wakes the
     // run's coordinator once, as Loomwright's `lane-wait` would have (read off the tick, never awaited).
     coordinatorWakeDue(engine.store, {

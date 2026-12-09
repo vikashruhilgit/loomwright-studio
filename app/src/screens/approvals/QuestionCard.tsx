@@ -60,6 +60,28 @@ export function ownerQuestionsOf(a: Approval): readonly OwnerQuestion[] | undefi
   return out.length === 0 ? undefined : out;
 }
 
+/**
+ * S5: the lane a kernel-held lane question card asks for (`{lane, run}`), or `undefined` for any other card. The kernel
+ * holds it with no session (payload `source: "lane-question"`) and sends the answer to the lane itself.
+ */
+export function laneQuestionOf(a: Approval): { readonly lane: string; readonly run: string } | undefined {
+  const p = a.payload;
+  if (a.requesting_session !== null || !isRecord(p) || p.source !== "lane-question" || typeof p.lane !== "string" || typeof p.parent_run_id !== "string") return undefined;
+  return { lane: p.lane, run: p.parent_run_id };
+}
+
+/** The gate line of a lane question card (S5), by its state. Every value read from the payload goes through `printable`. */
+function laneGateText(a: Approval, lane: { readonly lane: string; readonly run: string }): string {
+  const l = printable(lane.lane);
+  if (a.status === "pending") {
+    return `Lane ${l} of run ${printable(lane.run)} waits until you answer. Answer sends your choice to the lane. Decline leaves the lane waiting; you can still answer it on the Loomwright page, Lanes tab.`;
+  }
+  if (a.withdrawn_question === "lane_question_gone") return `Withdrawn: lane ${l} no longer asks this. It was answered elsewhere, or asked again as a new question.`;
+  if (a.withdrawn_question === "lane_run_closed") return "Withdrawn: the run closed before you answered.";
+  if (a.status === "denied") return `You declined to answer. Lane ${l} still waits; answer it on the Loomwright page, Lanes tab.`;
+  return `Studio sends your answer to lane ${l}. If it can't, you get a notification.`;
+}
+
 /** Whether `a` is an owner question (the screen's no-Always gate and its Answer / Decline buttons key on this). */
 export function isOwnerQuestion(a: Approval): boolean {
   return ownerQuestionsOf(a) !== undefined;
@@ -106,6 +128,7 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
   const titleId = useId();
   const groupId = useId();
   const pending = a.status === "pending";
+  const lane = laneQuestionOf(a);
   return (
     <section className="approvals-merge" aria-labelledby={titleId} data-testid="question-card">
       <header className="approvals-merge-head">
@@ -169,7 +192,9 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
         );
       })}
       <p className="approvals-merge-gate" data-testid="question-gate">
-        {pending ? (
+        {lane !== undefined ? (
+          laneGateText(a, lane)
+        ) : pending ? (
           <>
             <strong>The run waits until you answer.</strong> Answer sends your choice back to it; Decline tells it you won't answer, and it stops at this step. Stopping the session withdraws this card.
           </>

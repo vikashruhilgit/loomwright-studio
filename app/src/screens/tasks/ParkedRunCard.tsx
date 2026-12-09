@@ -505,7 +505,7 @@ export function RunReply({ run, offline, onReply }: { readonly run: PausedRunVie
           </label>
           {laned ? (
             <span className="ticket-foot-note" data-testid="parked-run-reply-lanes">
-              Its lanes keep working. Your reply goes to the session that runs them, which carries on from it.
+              Its lanes keep working. Your reply goes to the session that runs them, which carries on from it. It can&apos;t reach a lane that has stopped or is waiting: Loomwright has no way to pass a message to a lane. To steer a lane, answer its own question on the Lanes tab.
             </span>
           ) : null}
           <textarea

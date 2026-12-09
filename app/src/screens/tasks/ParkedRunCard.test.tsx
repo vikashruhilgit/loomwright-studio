@@ -322,7 +322,10 @@ describe("reply to the run's last message", () => {
     const onReply = drawWithReply(lanes);
     expect(resumeButton().disabled).toBe(true);
     expect(screen.getByTestId("parked-run-reply").textContent).toContain("Reply to the run's coordinator");
-    expect(screen.getByTestId("parked-run-reply-lanes").textContent).toBe("Its lanes keep working. Your reply goes to the session that runs them, which carries on from it.");
+    // S9 (2026-12-09): the coordinator can't pass a reply on to a parked lane (Loomwright has no channel for it), so the card says so.
+    expect(screen.getByTestId("parked-run-reply-lanes").textContent).toBe(
+      "Its lanes keep working. Your reply goes to the session that runs them, which carries on from it. It can't reach a lane that has stopped or is waiting: Loomwright has no way to pass a message to a lane. To steer a lane, answer its own question on the Lanes tab.",
+    );
     fireEvent.change(screen.getByTestId("parked-run-reply-text"), { target: { value: "Relaunch L2." } });
     await act(async () => {
       fireEvent.click(screen.getByTestId("parked-run-reply-send"));
