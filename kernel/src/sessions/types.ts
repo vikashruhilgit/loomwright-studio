@@ -725,6 +725,13 @@ export interface SessionManagerOptions {
    */
   readonly heldToolCheck?: HeldToolCheck;
   /**
+   * S1: called once when the owner (or the project's Manager) approved session `sessionId`'s owner-question card
+   * `approvalId`, before the waiting call gets its answer. The kernel delivers a card that mirrors a lane's question
+   * to that lane here (`../loomwright/lane-card.ts`) and answers a line for the session, added to the answer's note so
+   * the session doesn't try to pass it on itself; `undefined` adds nothing. A throw adds nothing and never fails the answer.
+   */
+  readonly questionAnswered?: (sessionId: number, approvalId: number) => Promise<string | undefined>;
+  /**
    * The connectors the owner granted `agent` (phase 6; the kernel reads them
    * from the agent's settings file). Asked at each start and resume; the
    * answer becomes the session's `ToolPolicy.connectors` and the `mcpServers`

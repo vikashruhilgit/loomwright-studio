@@ -146,6 +146,29 @@ describe("the Queue tab's lanes", () => {
     expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")).toHaveLength(1);
   });
 
+  it("S2: a note typed before an option goes with the answer, word for word; a blank one is not sent", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [laneRun()] }));
+    fake.route("POST /loomwright/workspaces/:id/lanes/answer", () => refused(409, "question_not_pending", "L2 has no pending question toolu_9"));
+    render(<LaneRuns api={fake.bridge} workspace={5} pollMs={10_000} />);
+    const q = await screen.findByTestId("loomwright-lane-question");
+    const note = within(q).getByTestId("loomwright-lane-note") as HTMLInputElement;
+    expect(within(q).getByLabelText("Note (optional)")).toBe(note);
+    expect(note.maxLength).toBe(2000);
+    expect(q.textContent).toMatch(/Goes to the lane with the option you choose, word for word\./);
+    fireEvent.change(note, { target: { value: "  run Validation 2 first" } });
+    fireEvent.click(within(q).getByText("Plan B"));
+    await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")).toHaveLength(1));
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")[0]?.req.body).toEqual({ parent_run_id: "automate-2026-12-07-100000", lane: "L2", tool_use_id: "toolu_9", label: "Plan B", note: "  run Validation 2 first" });
+    // The note stays after a refusal, so it can be sent again; a blank one is never sent.
+    await waitFor(() => expect(note.disabled).toBe(false));
+    expect(note.value).toBe("  run Validation 2 first");
+    fireEvent.change(note, { target: { value: "   " } });
+    fireEvent.click(within(q).getByText("Plan A"));
+    await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")).toHaveLength(2));
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")[1]?.req.body).not.toHaveProperty("note");
+  });
+
   it("shows a refused answer, a lane not on the API key and the last stop's outcomes in words", async () => {
     const fake = fakeBridge();
     const r = laneRun({
@@ -213,6 +236,8 @@ describe("the Queue tab's lanes", () => {
       const row = await screen.findByTestId("loomwright-lane-scope-hold");
       expect(row.textContent).toMatch(/L1 waits for L2 \(you chose Serialize\)/);
       expect(within(row).queryAllByTestId("loomwright-lane-answer")).toHaveLength(0);
+      // S2: a held lane's decision takes no note (lane-scope-decide has none), so none is offered.
+      expect(within(row).queryByTestId("loomwright-lane-note")).toBeNull();
       fireEvent.click(within(row).getByTestId("loomwright-lane-scope-recheck"));
       await waitFor(() => expect(within(row).getByRole("alert").textContent).toBe("Loomwright didn't change L1: L2 ended escalated"));
       expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")[0]?.req.body).toMatchObject({ label: "Serialize" });

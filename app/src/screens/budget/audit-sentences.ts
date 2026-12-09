@@ -480,9 +480,38 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `A lane of run ${g("parent_run_id") ?? ""} ran on a key instead of the CLI login, so the kernel stopped the run.`;
   },
+  // `by`: the owner, or the project's Manager (D64); `approval_id` when the answer came from a card that mirrors the
+  // lane's question (S1, `kernel/src/loomwright/lane-card.ts`); `note` when the answer carried one.
   lane_answered: (p) => {
+    const f = fields(p);
     const g = reader(p);
-    return `You answered ${g("lane") ?? "a lane"}'s question in run ${g("parent_run_id") ?? ""}: ${g("label") ?? ""}${withText(g("line"), "; Loomwright said: ")}.`;
+    const who = g("by") === undefined || g("by") === "owner" ? "You" : g("by");
+    const card = typeof f.approval_id === "number" && Number.isFinite(f.approval_id) ? ` on approval card #${f.approval_id}` : "";
+    const note = g("note") === undefined ? "" : ", with a note";
+    return `${who} answered ${g("lane") ?? "a lane"}'s question in run ${g("parent_run_id") ?? ""}${card}: ${g("label") ?? ""}${note}${withText(g("line"), "; Loomwright said: ")}.`;
+  },
+  // S1: what an approved card that mirrors a lane's question came to (`kernel/src/loomwright/lane-card.ts`).
+  lane_card_delivery: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const card = typeof f.approval_id === "number" && Number.isFinite(f.approval_id) ? `card #${f.approval_id}` : "a card";
+    const lane = g("lane") ?? "a lane";
+    switch (g("kind")) {
+      case "claimed":
+        return `The kernel is sending the answer on ${card} to ${lane}'s question.`;
+      case "delivered":
+        return `The kernel sent the answer on ${card} to ${lane}'s question${withText(g("line"), "; Loomwright said: ")}.`;
+      case "already_answered":
+        return `${lane}'s question was already answered, so the answer on ${card} was not sent again.`;
+      case "ambiguous":
+        return `Several lanes ask the question on ${card}, so the kernel sent its answer to none.`;
+      case "failed":
+        return `The kernel sent the answer on ${card} to ${lane}, and Loomwright refused it${withText(g("message"), ": ")}.`;
+      case "interrupted":
+        return `Studio stopped while it sent the answer on ${card} to ${lane}, and couldn't finish it${withText(g("message"), ": ")}.`;
+      default:
+        return `The kernel couldn't check whether ${card} answers a lane's question${withText(g("message"), ": ")}.`;
+    }
   },
   // The owner's Stop on one lane from the Lanes page (`kernel/src/loomwright/lane-page.ts`).
   lane_stop_owner: (p) => {

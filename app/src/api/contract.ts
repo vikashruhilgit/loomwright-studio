@@ -2192,6 +2192,11 @@ export interface LaneAnswerBody {
   readonly label: string;
   /** A scope hold's Serialize only: the lane it waits for. */
   readonly after?: string;
+  /**
+   * S2: a relayed question only (a scope hold takes none): the owner's note, at most 2000 characters, passed to
+   * Loomwright's `lane-answer` as its note (recorded verbatim and given to the lane with the answer, never the decision).
+   */
+  readonly note?: string;
 }
 
 /** What a scope hold's answer came to (`lane-scope-decide`). */

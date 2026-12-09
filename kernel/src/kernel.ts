@@ -45,6 +45,8 @@ import type { SessionTokenMint } from "./sessions/github-session-auth.js";
 import { SessionManager } from "./sessions/manager.js";
 import type { AdmissionDecision, AdmissionRequest, SessionManagerDeps, SessionManagerOptions } from "./sessions/types.js";
 import { Store, resolveDataDir } from "./store/store.js";
+import { cardDeliveryNote, deliverCardAnswer, recoverCardDeliveries } from "./loomwright/lane-card.js";
+import { installOfSession } from "./loomwright/lane-view.js";
 import { KERNEL_MCP_SERVER_NAME, approvalApplierOf, assertKernelToolsList, createKernelMcpServer, heldToolCheckOf, kernelToolCatalogue } from "./tools/server.js";
 import { writeFileAtomic } from "./tools/handoff.js";
 
@@ -542,6 +544,10 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         },
         // The gate's pre-hold check, from the same contributed tools the server registers (it can only narrow).
         heldToolCheck: heldToolCheckOf(contributions.tools, (sessionId) => ({ store, sessions: manager, sessionId, now, ...githubOf }), toolCatalogue),
+        // S1: an approved card that mirrors a lane's question is delivered to that lane by the kernel (the Lanes tab's
+        // own path, with the coordinator's lane command env), and the waiting session is told so.
+        questionAnswered: async (_sessionId, approvalId) =>
+          cardDeliveryNote(await deliverCardAnswer(store, approvalId, { installOf: (id) => installOfSession(store, id), envOf: (id) => manager.laneCommandEnv(id), now })),
       },
       { now, ...deps.sessionDeps },
     );
@@ -549,6 +555,9 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     await manager.reapOrphans();
     // 28o: no session is live yet, so a question card still pending from before this start can never be answered.
     withdrawOwnerQuestions(store, null, "kernel_start", now().toISOString());
+    // S1, invariant 2: a card delivery a stopped kernel claimed and never finished is finished now (in the background:
+    // it runs Loomwright's lane commands, and never throws).
+    void recoverCardDeliveries(store, { installOf: (id) => installOfSession(store, id), envOf: (id) => manager.laneCommandEnv(id), now });
 
     // The session manager's own Loomwright install settings: the due work, the cockpit and `/status` resolve one install.
     const loomwrightSettings = { configured: options.sessions?.loomwrightPath, installedPluginsPath: options.sessions?.installedPluginsPath };
