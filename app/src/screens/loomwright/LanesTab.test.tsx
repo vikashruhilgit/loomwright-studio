@@ -244,7 +244,7 @@ describe("the run's coordinator on the Lanes page", () => {
       params: { run_id: RUN },
       body: { agent: "lw-manager", checkout: "/Users/owner/studio-work/loomwright", text: "Relaunch L2 from its last step." },
     });
-    expect((await screen.findByTestId("parked-run-reply-note")).textContent).toContain("carries on");
+    expect((await screen.findByTestId("parked-run-reply-note")).textContent).toBe("Sent to the coordinator. Not delivered to any lane: the coordinator can't pass it on.");
   });
 
   it("offers no reply while the kernel says one can't be sent, and says why in plain words", async () => {
@@ -265,5 +265,29 @@ describe("the run's coordinator on the Lanes page", () => {
     await screen.findAllByTestId("lanes-lane");
     await waitFor(() => expect(fake.requestsTo("GET /automate/paused-runs")).toHaveLength(1));
     expect(screen.queryByTestId("lanes-coordinator")).toBeNull();
+  });
+});
+
+// S9 (2026-12-09): run automate-2026-12-09-005520, the owner's instruction for L1 went to the coordinator, which
+// relaunched L1 with `lane-launch --resume-run` and no message. Loomwright has no channel for a note to a lane, so the
+// box is there but disabled, and the reason is a visible status, not prose.
+describe("Tell this lane (S9)", () => {
+  it("each lane still in the run has a disabled Tell this lane box with the reason as a status; a done lane has none", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const blocks = await screen.findAllByTestId("lanes-lane");
+    for (const b of blocks.slice(0, 2)) {
+      const l = within(b);
+      expect((l.getByLabelText("Tell this lane") as HTMLTextAreaElement).disabled).toBe(true);
+      expect((l.getByTestId("lanes-tell-send") as HTMLButtonElement).disabled).toBe(true);
+      const status = l.getByTestId("lanes-tell-status");
+      expect(status.getAttribute("role")).toBe("status");
+      expect(status.getAttribute("data-tone")).toBe("attention");
+      expect(status.textContent).toBe(
+        "Can't be sent: Loomwright has no way to pass a message to a lane. Its coordinator can't pass one on either. To steer this lane, answer its own question when it asks one.",
+      );
+    }
+    expect(within(blocks[2] as HTMLElement).queryByTestId("lanes-tell")).toBeNull();
   });
 });
