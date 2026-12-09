@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS project_question_settings (
  *   the saved workspace);
  * - `allowed_kinds`: a JSON array of kinds, each a Loomwright gate-catalog code or `run_stop_question`. No default
  *   ships (invariant 1); an empty array answers nothing;
- * - `answer_cap`: the most Manager answers per run; `NULL` (unset) answers nothing (owner, 2026-12-06);
+ * - `answer_cap`: the most Manager answers per run; `NULL` (unset) is no limit (D64, owner 2026-12-09; was "answers nothing" under D57, owner 2026-12-06);
  * - `set_at`: ISO-8601 from the kernel clock. Run events before it wake nobody (no backfill).
  *
  * Only the owner's route writes it (`PUT /loomwright/workspaces/:id/manager/questions`): no kernel tool or session
