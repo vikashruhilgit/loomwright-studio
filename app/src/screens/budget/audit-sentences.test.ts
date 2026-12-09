@@ -297,6 +297,7 @@ describe("the sentences", () => {
     expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "already_answered", lane: "L3" }, refs())).toBe("L3's question was already answered, so the answer on card #108 was not sent again.");
     expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "ambiguous", lanes: ["L2", "L3"] }, refs())).toBe("Several lanes ask the question on card #108, so the kernel sent its answer to none.");
     expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "failed", lane: "L3", message: "refused" }, refs())).toBe("The kernel sent the answer on card #108 to L3, and Loomwright refused it: refused.");
+    expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "interrupted", lane: "L3", message: "the run was closed" }, refs())).toBe("Studio stopped while it sent the answer on card #108 to L3, and couldn't finish it: the run was closed.");
   });
 
   it("automate_attempt_discarded and loomwright_finding_filed have sentences", () => {

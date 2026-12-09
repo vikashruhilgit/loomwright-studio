@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { decideApproval, requestApproval } from "../src/approvals/store.js";
-import { deliverCardAnswer } from "../src/loomwright/lane-card.js";
+import { deliverCardAnswer, recoverCardDeliveries } from "../src/loomwright/lane-card.js";
 import { answerLane } from "../src/loomwright/lane-view.js";
 import { lanesRootOf } from "../src/loomwright/lanes.js";
 import type { ScriptResult, ScriptRun } from "../src/loomwright/lanes.js";
@@ -49,19 +49,23 @@ let coord: number;
 let inbox: unknown[];
 let answers: { args: readonly string[]; input: string | undefined }[];
 let laneAnswerResult: ScriptResult;
+/** A kernel killed while `lane-answer` runs: "before" dies before Loomwright takes the answer, "after" once it has. */
+let killed: "before" | "after" | undefined;
 
 const run: ScriptRun = async (_script, args, opts) => {
   if (args[0] === "lane-status") return { code: 0, stdout: `${JSON.stringify(args.includes("--inbox") ? { schema_version: 1, parent_run_id: RUN, questions: inbox } : { lanes: [] })}\n`, stderr: "" };
   if (args[0] === "lane-answer") {
     answers.push({ args, input: opts?.input });
+    if (killed === "before") return new Promise<ScriptResult>(() => {});
     // Loomwright's own record: once answered, the question leaves the inbox.
     if (laneAnswerResult.code === 0) inbox = inbox.filter((q) => (q as { tool_use_id: string }).tool_use_id !== args[2]);
+    if (killed === "after") return new Promise<ScriptResult>(() => {});
     return laneAnswerResult;
   }
   return { code: 1, stdout: "", stderr: "unexpected" };
 };
 const installOf = (id: number): string | undefined => (id === coord ? "/lw-install" : undefined);
-const deps = () => ({ run, installOf, envOf: () => ({ PATH: "/usr/bin" }), now: () => T1 });
+const deps = (boot = "kernel-1") => ({ run, installOf, envOf: () => ({ PATH: "/usr/bin" }), now: () => T1, boot });
 
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), "studio-lane-card-"));
@@ -74,6 +78,7 @@ beforeEach(() => {
     .run(resolvedPath(checkout), RUN, coord, OWNER_CMD, T0.toISOString());
   inbox = [waive()];
   answers = [];
+  killed = undefined;
   laneAnswerResult = { code: 0, stdout: "lane-answer: note recorded and delivered to the lane as an annotation (never the decision)\nlane-launch: launched L3 (pid 25275)\n", stderr: "" };
 });
 
@@ -116,7 +121,8 @@ describe("a card that mirrors a lane's question (S1)", () => {
     const id = card();
     answer(id, "Waive this step", NOTE);
     await deliverCardAnswer(store, id, deps());
-    expect(await deliverCardAnswer(store, id, deps())).toMatchObject({ kind: "already_answered", lane: "L3" });
+    // The recorded outcome is answered again; nothing is sent.
+    expect(await deliverCardAnswer(store, id, deps())).toMatchObject({ kind: "delivered", lane: "L3" });
     const tab = await answerLane(store, checkout, { parent_run_id: RUN, lane: "L3", tool_use_id: "toolu_0162JAiUQTqr6KLbiLEnxX44", label: "Keep parked" }, deps());
     expect(tab).toMatchObject({ ok: false, error: "question_not_pending" });
     expect(answers).toHaveLength(1);
@@ -196,5 +202,81 @@ describe("a card that mirrors a lane's question (S1)", () => {
     expect(answers).toHaveLength(1);
     const n = store.prepare("SELECT title FROM notifications ORDER BY id DESC LIMIT 1").pluck().get() as string;
     expect(n).toContain("L3");
+  });
+});
+
+// Invariant 2: a kernel killed between a card's claim and its outcome loses at most that step. The kernel that starts
+// next on the same data finishes the delivery, exactly once: it sends the answer only to a question Loomwright still
+// lists as pending, and never a second time to one it already took.
+describe("a card delivery cut off by a killed kernel (invariant 2)", () => {
+  /** The killed kernel: its delivery claimed the card, then never returned (`lane-answer` hangs, as a kill -9 leaves it). */
+  async function killDuringDelivery(id: number, when: "before" | "after"): Promise<void> {
+    killed = when;
+    void deliverCardAnswer(store, id, deps("kernel-1"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(answers).toHaveLength(1);
+    killed = undefined;
+    const kinds = (store.prepare("SELECT json_extract(payload_json, '$.kind') FROM events WHERE kind = 'lane_card_delivery'").pluck().all() as string[]);
+    expect(kinds).toEqual(["claimed"]);
+    // The next kernel opens the same data.
+    store.close();
+    store = new Store({ dataDir: join(tmp, "data") });
+  }
+
+  it("killed before Loomwright took the answer: the next kernel's retry delivers it, once", async () => {
+    const id = card();
+    answer(id, "Keep parked", NOTE);
+    await killDuringDelivery(id, "before");
+    expect(await deliverCardAnswer(store, id, deps("kernel-2"))).toMatchObject({ kind: "delivered", lane: "L3" });
+    expect(answers).toHaveLength(2);
+    expect(JSON.parse(answers[1]?.input ?? "null")).toEqual({ answers: { "0": "Keep parked" }, note: NOTE });
+    expect(await deliverCardAnswer(store, id, deps("kernel-2"))).toMatchObject({ kind: "delivered" });
+    expect(answers).toHaveLength(2);
+    expect(laneAnswered()).toEqual([expect.objectContaining({ approval_id: id, label: "Keep parked", ok: true })]);
+  });
+
+  it("killed before Loomwright took the answer: the next kernel's start delivers it, once", async () => {
+    const id = card();
+    answer(id, "Waive this step", NOTE);
+    await killDuringDelivery(id, "before");
+    const done = await recoverCardDeliveries(store, deps("kernel-2"));
+    expect(done).toEqual([expect.objectContaining({ approval_id: id, kind: "delivered", lane: "L3" })]);
+    expect(answers).toHaveLength(2);
+    expect(await recoverCardDeliveries(store, deps("kernel-2"))).toEqual([]);
+    expect(await deliverCardAnswer(store, id, deps("kernel-3"))).toMatchObject({ kind: "delivered" });
+    expect(answers).toHaveLength(2);
+  });
+
+  it("killed after Loomwright took the answer: nothing is sent again, and the card is not reported as sent nowhere", async () => {
+    const id = card();
+    answer(id, "Keep parked");
+    await killDuringDelivery(id, "after");
+    const out = await deliverCardAnswer(store, id, deps("kernel-2"));
+    expect(out).toMatchObject({ kind: "interrupted", lane: "L3", message: expect.stringContaining("no longer lists the question as pending") });
+    expect(answers).toHaveLength(1);
+  });
+
+  it("killed after the kernel recorded Loomwright's acceptance: the retry reports it delivered and sends nothing", async () => {
+    const id = card();
+    answer(id, "Keep parked");
+    // What the killed kernel left: its claim, and `lane_answered` for the card, but no outcome (events are append-only).
+    const ev = (kind: string, payload: object) =>
+      store.prepare("INSERT INTO events (at, kind, actor, task_id, session_id, payload_json) VALUES (?, ?, 'kernel', NULL, ?, ?)").run(T1.toISOString(), kind, coord, JSON.stringify(payload));
+    ev("lane_card_delivery", { approval_id: id, kind: "claimed", boot: "kernel-1", parent_run_id: RUN, lane: "L3", tool_use_id: "toolu_0162JAiUQTqr6KLbiLEnxX44" });
+    ev("lane_answered", { by: "owner", approval_id: id, lane_run: 1, parent_run_id: RUN, lane: "L3", tool_use_id: "toolu_0162JAiUQTqr6KLbiLEnxX44", label: "Keep parked", ok: true, line: "lane-answer: delivered" });
+    inbox = [];
+    expect(await deliverCardAnswer(store, id, deps("kernel-2"))).toMatchObject({ kind: "delivered", lane: "L3", line: "lane-answer: delivered" });
+    expect(answers).toHaveLength(0);
+  });
+
+  it("a delivery still running in this kernel is never sent a second time", async () => {
+    const id = card();
+    answer(id, "Keep parked");
+    killed = "before";
+    void deliverCardAnswer(store, id, deps("kernel-1"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await deliverCardAnswer(store, id, deps("kernel-1"))).toMatchObject({ kind: "already_answered", lane: "L3" });
+    expect(await recoverCardDeliveries(store, deps("kernel-1"))).toEqual([]);
+    expect(answers).toHaveLength(1);
   });
 });

@@ -15,11 +15,18 @@
 // Exactly once, whichever surface answers first: a card is delivered at most once (a `lane_card_delivery` event claims it
 // before Loomwright runs), `answerLane` sends only to a question still pending in Loomwright's inbox, and Loomwright
 // refuses a second answer to one question itself. A question the Lanes tab (or the Manager's lane path, D64) answered
-// first is reported as already answered, with who answered it. Who answered the card is recorded on `lane_answered`
+// first is reported as already answered, with who answered it.
+//
+// A kill between the claim and its outcome (invariant 2) loses at most that step: the claim names the kernel that wrote
+// it (`boot`), and a claim with no outcome from another kernel is stale. The next kernel finishes it, at its start
+// (`recoverCardDeliveries`) or on any later delivery of the card: an answer `lane_answered` already records for the card
+// is the outcome; else the claimed question, still pending in Loomwright's inbox, is answered now; else it was answered
+// (by the card before the kill, or elsewhere), and nothing is sent again. Who answered the card is recorded on `lane_answered`
 // (`by`: the approval's `decided_by`, the owner or the Manager; `client`; `approval_id`). Mechanism only (invariant 1):
 // the kernel never picks an answer; it carries the one the owner (or the Manager the owner allowed) chose. Everything
 // read from Loomwright or the card is data (invariant 3).
 
+import { randomUUID } from "node:crypto";
 import { getApproval, ownerAnswersOf } from "../approvals/store.js";
 import { appendEvent } from "../loop/internal.js";
 import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
@@ -39,6 +46,9 @@ export const LANE_CARD_DELIVERY_EVENT = "lane_card_delivery";
 /** The notification source when a mirrored card's answer could not be delivered. */
 export const LANE_CARD_SOURCE = "kernel:lane-card";
 
+/** This kernel's own name on the claims it writes: a claim with no outcome under another name was cut off by a stop. */
+export const KERNEL_BOOT = randomUUID();
+
 /** What a card's answer came to. */
 export type CardDelivery =
   | { readonly kind: "not_mirrored" }
@@ -46,10 +56,17 @@ export type CardDelivery =
   | { readonly kind: "already_answered"; readonly parent_run_id: string; readonly lane: string; readonly tool_use_id: string; readonly by: string | null; readonly label: string | null }
   | { readonly kind: "ambiguous"; readonly lanes: readonly string[] }
   | { readonly kind: "failed"; readonly parent_run_id: string; readonly lane: string; readonly tool_use_id: string; readonly message: string }
-  | { readonly kind: "unreadable"; readonly message: string };
+  | { readonly kind: "unreadable"; readonly message: string }
+  | { readonly kind: "interrupted"; readonly parent_run_id: string; readonly lane: string; readonly tool_use_id: string; readonly message: string };
 
 /** The deps of a delivery: the lane path's, without who answered (read from the approval itself). */
-export type CardDeliveryDeps = Omit<LaneAnswerDeps, "by" | "client" | "approvalId">;
+export type CardDeliveryDeps = Omit<LaneAnswerDeps, "by" | "client" | "approvalId"> & {
+  /** The kernel's name on its claims; `KERNEL_BOOT` by default (tests name two kernels). */
+  readonly boot?: string;
+};
+
+/** A claim's place: the question it went to. */
+type Claim = { readonly id: number; readonly boot: string | null; readonly parent_run_id: string; readonly lane: string; readonly tool_use_id: string };
 
 /** Whether two label lists hold the same labels. Pure. */
 function sameLabels(a: readonly string[], b: readonly string[]): boolean {
@@ -72,13 +89,23 @@ export function mirroredOf<T extends { readonly header: string | null; readonly 
   return same.filter((q) => card.question.includes((q.question as string).trim()));
 }
 
-/** The recorded outcome of an earlier delivery of card `approvalId`, if any. */
-function priorDelivery(store: Store, approvalId: number): Record<string, unknown> | undefined {
+/** The last `lane_card_delivery` record of card `approvalId` (its claim or its outcome), with its event id, if any. */
+function priorDelivery(store: Store, approvalId: number): { readonly id: number; readonly payload: Record<string, unknown> } | undefined {
   const p = store
-    .prepare<[string, number], string>(`SELECT payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.approval_id') = ? ORDER BY id DESC LIMIT 1`)
-    .pluck()
+    .prepare<[string, number], { id: number; payload_json: string }>(`SELECT id, payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.approval_id') = ? ORDER BY id DESC LIMIT 1`)
     .get(LANE_CARD_DELIVERY_EVENT, approvalId);
-  return p === undefined ? undefined : (JSON.parse(p) as Record<string, unknown>);
+  return p === undefined ? undefined : { id: p.id, payload: JSON.parse(p.payload_json) as Record<string, unknown> };
+}
+
+/** The answer `answerLane` recorded for card `approvalId` itself (`lane_answered` with its `approval_id`), if any. */
+function cardLaneAnswer(store: Store, approvalId: number): { readonly ok: boolean; readonly line: string } | undefined {
+  const p = store
+    .prepare<[number], string>(`SELECT payload_json FROM events WHERE kind = 'lane_answered' AND json_extract(payload_json, '$.approval_id') = ? ORDER BY id DESC LIMIT 1`)
+    .pluck()
+    .get(approvalId);
+  if (p === undefined) return undefined;
+  const e = JSON.parse(p) as { ok?: unknown; line?: unknown };
+  return { ok: e.ok === true || e.ok === 1, line: typeof e.line === "string" ? e.line : "" };
 }
 
 /** The last accepted answer to lane question `toolUseId` of `lane` in linked run `r`, from `lane_answered`. */
@@ -132,6 +159,11 @@ function record(store: Store, approvalId: number, sessionId: number, out: CardDe
   return out;
 }
 
+/** The question a stale claim went to. Pure. */
+function staleOf(c: Claim): { readonly parent_run_id: string; readonly lane: string; readonly tool_use_id: string } {
+  return { parent_run_id: c.parent_run_id, lane: c.lane, tool_use_id: c.tool_use_id };
+}
+
 /**
  * Deliver approved owner-question card `approvalId` to the lane question it mirrors, if it mirrors one (see the header).
  * Never throws for Loomwright's or the store's sake: an unreadable inbox or a refused answer is an outcome, told to the
@@ -149,13 +181,33 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
   if (label === undefined) return { kind: "not_mirrored" };
   const note = owner?.notes?.[card.question];
 
+  const boot = deps.boot ?? KERNEL_BOOT;
   const prior = priorDelivery(store, approvalId);
+  let stale: Claim | undefined;
   if (prior !== undefined) {
-    if (prior.kind === "delivered" || prior.kind === "claimed") {
-      return { kind: "already_answered", parent_run_id: String(prior.parent_run_id), lane: String(prior.lane), tool_use_id: String(prior.tool_use_id), by: row.decided_by, label };
+    const p = prior.payload;
+    if (p.kind === "claimed") {
+      const claim: Claim = { id: prior.id, boot: typeof p.boot === "string" ? p.boot : null, parent_run_id: String(p.parent_run_id), lane: String(p.lane), tool_use_id: String(p.tool_use_id) };
+      // This kernel's own claim is a delivery still running: never a second send.
+      if (claim.boot === boot) return { kind: "already_answered", parent_run_id: claim.parent_run_id, lane: claim.lane, tool_use_id: claim.tool_use_id, by: row.decided_by, label };
+      stale = claim;
+    } else {
+      const { approval_id: _id, boot: _boot, ...rest } = p;
+      return rest as unknown as CardDelivery;
     }
-    const { approval_id: _id, ...rest } = prior;
-    return rest as unknown as CardDelivery;
+  }
+
+  if (stale !== undefined) {
+    // Cut off by a stop: did the killed kernel's `lane-answer` finish and get recorded?
+    const ours = cardLaneAnswer(store, approvalId);
+    const at = deps.now();
+    if (ours?.ok === true) return record(store, approvalId, sessionId, { kind: "delivered", parent_run_id: stale.parent_run_id, lane: stale.lane, tool_use_id: stale.tool_use_id, line: ours.line }, at);
+    if (ours !== undefined) {
+      return record(store, approvalId, sessionId, { kind: "failed", parent_run_id: stale.parent_run_id, lane: stale.lane, tool_use_id: stale.tool_use_id, message: ours.line.slice(0, 600) || "Loomwright's lane-answer did not succeed" }, at, {
+        title: `Your answer didn't reach lane ${stale.lane}`,
+        body: `Studio sent your "${label}" answer on the "${card.header}" card to lane ${stale.lane} of run ${stale.parent_run_id}, and Loomwright refused it. Answer it again on the Loomwright page, Lanes tab, if the lane still asks.`,
+      });
+    }
   }
 
   const cwd = store.prepare<[number], string | null>("SELECT cwd FROM sessions WHERE id = ?").pluck().get(sessionId);
@@ -166,8 +218,11 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
   } catch {
     return { kind: "not_mirrored" };
   }
-  const runs = openLaneRuns(store).filter((r) => r.checkout === checkout);
-  if (runs.length === 0) return { kind: "not_mirrored" };
+  const runs = openLaneRuns(store).filter((r) => r.checkout === checkout && (stale === undefined || r.parent_run_id === stale.parent_run_id));
+  if (runs.length === 0) {
+    if (stale === undefined) return { kind: "not_mirrored" };
+    return record(store, approvalId, sessionId, { ...staleOf(stale), kind: "interrupted", message: "the run was closed before the delivery could be finished" }, deps.now());
+  }
 
   const exec = deps.run ?? runScript;
   const pending: { readonly r: LaneRunRow; readonly q: LaneQuestion }[] = [];
@@ -183,7 +238,10 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
       unread.push(`${r.parent_run_id}: ${inbox.reason}`);
       continue;
     }
-    for (const q of mirroredOf(card, inbox.questions.filter((x) => x.tool_use_id !== SCOPE_HOLD_ID))) pending.push({ r, q });
+    const asked = inbox.questions.filter((x) => x.tool_use_id !== SCOPE_HOLD_ID);
+    // A stale claim finishes only its own question, never a new one the card might also mirror now.
+    const mirrored = stale === undefined ? mirroredOf(card, asked) : asked.filter((x) => x.lane === stale.lane && x.tool_use_id === stale.tool_use_id);
+    for (const q of mirrored) pending.push({ r, q });
   }
 
   const at = deps.now();
@@ -193,6 +251,19 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
       title: `Your answer to "${card.header}" was not sent to a lane`,
       body: `Lanes ${lanes.join(", ")} each ask this same question, so Studio can't tell which one your card answered, and sent it to none. Answer each lane on the Loomwright page, Lanes tab.`,
     });
+  }
+
+  if (pending.length === 0 && stale !== undefined) {
+    // An unreadable inbox records nothing: the claim stays stale, and the next start tries again.
+    if (unread.length > 0) return { kind: "unreadable", message: unread.join("; ").slice(0, 600) };
+    const r = runs[0] as LaneRunRow;
+    const before = answeredBefore(store, r, stale.lane, stale.tool_use_id);
+    if (before !== undefined) return record(store, approvalId, sessionId, { ...staleOf(stale), kind: "already_answered", by: before.by, label: before.label }, at);
+    return record(store, approvalId, sessionId, {
+      ...staleOf(stale),
+      kind: "interrupted",
+      message: "Studio was stopped while it sent this answer, and Loomwright no longer lists the question as pending, so it took this answer or another one",
+    }, at);
   }
 
   if (pending.length === 0) {
@@ -218,8 +289,8 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
   const { r, q } = pending[0] as { r: LaneRunRow; q: LaneQuestion };
   // The claim: once per card, before Loomwright runs, so a second delivery of this card sends nothing.
   const claimed = store.transaction(() => {
-    if (priorDelivery(store, approvalId) !== undefined) return false;
-    appendEvent(store, LANE_CARD_DELIVERY_EVENT, { sessionId, taskId: null }, { approval_id: approvalId, kind: "claimed", parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id }, at.toISOString());
+    if (priorDelivery(store, approvalId)?.id !== prior?.id) return false;
+    appendEvent(store, LANE_CARD_DELIVERY_EVENT, { sessionId, taskId: null }, { approval_id: approvalId, kind: "claimed", boot, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id }, at.toISOString());
     return true;
   });
   if (!claimed) return { kind: "already_answered", parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, by: row.decided_by, label };
@@ -244,6 +315,39 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
 }
 
 /**
+ * At a kernel start: finish every card delivery a stopped kernel claimed and never recorded an outcome for (invariant 2),
+ * each through `deliverCardAnswer`. Returns what each came to. Never throws: a card that fails to read is left for the
+ * next start.
+ */
+export async function recoverCardDeliveries(store: Store, deps: CardDeliveryDeps): Promise<({ readonly approval_id: number } & CardDelivery)[]> {
+  const boot = deps.boot ?? KERNEL_BOOT;
+  let ids: number[];
+  try {
+    ids = store
+      .prepare<[string, string], string>(
+        `SELECT e.payload_json FROM events e WHERE e.kind = ? AND e.id = (SELECT MAX(x.id) FROM events x WHERE x.kind = ?
+           AND json_extract(x.payload_json, '$.approval_id') = json_extract(e.payload_json, '$.approval_id')) ORDER BY e.id`,
+      )
+      .pluck()
+      .all(LANE_CARD_DELIVERY_EVENT, LANE_CARD_DELIVERY_EVENT)
+      .map((p) => JSON.parse(p) as { approval_id?: unknown; kind?: unknown; boot?: unknown })
+      .filter((p) => p.kind === "claimed" && p.boot !== boot && typeof p.approval_id === "number")
+      .map((p) => p.approval_id as number);
+  } catch {
+    return [];
+  }
+  const out: ({ readonly approval_id: number } & CardDelivery)[] = [];
+  for (const id of ids) {
+    try {
+      out.push({ approval_id: id, ...(await deliverCardAnswer(store, id, deps)) });
+    } catch {
+      // Left for the next start.
+    }
+  }
+  return out;
+}
+
+/**
  * What the waiting coordinator is told with the answer (added to its annotation), so it doesn't try `lane-answer`
  * itself. `undefined` when the card mirrors no lane question. Pure.
  */
@@ -261,5 +365,7 @@ export function cardDeliveryNote(d: CardDelivery): string | undefined {
       return `Studio tried to deliver this answer to lane ${d.lane} and Loomwright refused it: ${d.message}. The owner was told. Don't run lane-answer for it.`;
     case "unreadable":
       return `Studio couldn't read the lane inbox to deliver this answer (${d.message}). The owner was told.`;
+    case "interrupted":
+      return `Studio's delivery of this answer to lane ${d.lane}'s question ${d.tool_use_id} was cut off: ${d.message}. Don't run lane-answer for it.`;
   }
 }

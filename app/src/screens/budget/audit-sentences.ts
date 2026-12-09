@@ -507,6 +507,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
         return `Several lanes ask the question on ${card}, so the kernel sent its answer to none.`;
       case "failed":
         return `The kernel sent the answer on ${card} to ${lane}, and Loomwright refused it${withText(g("message"), ": ")}.`;
+      case "interrupted":
+        return `Studio stopped while it sent the answer on ${card} to ${lane}, and couldn't finish it${withText(g("message"), ": ")}.`;
       default:
         return `The kernel couldn't check whether ${card} answers a lane's question${withText(g("message"), ": ")}.`;
     }
