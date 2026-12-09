@@ -227,6 +227,12 @@ export interface UpdateWaitingRuns {
   readonly path: string;
   readonly stranded: readonly string[];
   readonly paused: readonly string[];
+  /**
+   * S6: lanes that wait on the owner's answer, as `<run_id> <lane>`. Such a lane's `_lane-run` process has ended (a
+   * live one reads `running`), so it runs nothing: `lane-answer` relaunches it through the active install's lane
+   * script, on whichever version is installed then, as a paused run resumes.
+   */
+  readonly lanes_awaiting_input: readonly string[];
 }
 
 /** What blocks an update now, and the runs that will resume on whichever version is installed. */
@@ -236,6 +242,16 @@ export interface UpdateCheck {
 }
 
 const MAX_NAMED_RUNS = 5;
+
+/**
+ * S6: the lanes of `run` that block an update: a live `_lane-run` process (`running`), or an answer written so recently
+ * that its relaunch may be starting (`resuming`, Loomwright's answer-relaunch grace). Never a lane awaiting the owner's
+ * input: its process has ended (`../loomwright/lanes.ts` `readLanesOf` reads a live process as `running` first), and
+ * its answer relaunches it through the active install, as a paused run resumes on the version installed then.
+ */
+export function lanesRunning(run: Pick<RunStateRead & { ok: true }, "runs">["runs"][number]): readonly { readonly lane: string; readonly state: "running" | "resuming" }[] {
+  return lanesInFlight(run).flatMap((l) => (l.state === "awaiting_input" ? [] : [{ lane: l.lane, state: l.state }]));
+}
 
 /**
  * Work that is running now, which an update would change the version under, per saved workspace: a held run lock (its
@@ -262,13 +278,18 @@ export function updateCheck(
       const ids = read.runs.filter((r) => r.status === "running").map((r) => r.run_id);
       blockers.push({ workspace_id: ws.id, text: `${ws.path}: a Loomwright run is running${ids.length > 0 ? ` (${ids.slice(0, 3).join(", ")})` : ""} (the run lock is held${read.lock.pid === null ? "" : ` by pid ${read.lock.pid}`})` });
     } else {
-      // A parallel run's lanes in flight are work running now, whether or not its coordinator still holds the lock.
-      for (const r of read.runs.filter((x) => lanesInFlight(x).length > 0)) {
-        blockers.push({ workspace_id: ws.id, text: `${ws.path}: Loomwright run ${r.run_id} has lanes running (${lanesInFlight(r).map((l) => `${l.lane} ${l.state.replace("_", " ")}`).join(", ")})` });
+      // A parallel run's lanes whose process runs, or was just answered and is about to relaunch (`resuming`), are work
+      // running now, whether or not its coordinator still holds the lock. A lane awaiting the owner's input is not (S6).
+      for (const r of read.runs) {
+        const busy = lanesRunning(r);
+        if (busy.length > 0) blockers.push({ workspace_id: ws.id, text: `${ws.path}: Loomwright run ${r.run_id} has lanes running (${busy.map((l) => `${l.lane} ${l.state}`).join(", ")})` });
       }
       const stranded = read.runs.filter((r) => r.status === "running" && lanesInFlight(r).length === 0).map((r) => r.run_id);
       const paused = read.runs.filter((r) => r.status === "paused").map((r) => r.run_id);
-      if (stranded.length + paused.length > 0) waiting.push({ workspace_id: ws.id, path: ws.path, stranded: stranded.slice(0, MAX_NAMED_RUNS), paused: paused.slice(0, MAX_NAMED_RUNS) });
+      const awaiting = read.runs.flatMap((r) => lanesInFlight(r).filter((l) => l.state === "awaiting_input").map((l) => `${r.run_id} ${l.lane}`));
+      if (stranded.length + paused.length + awaiting.length > 0) {
+        waiting.push({ workspace_id: ws.id, path: ws.path, stranded: stranded.slice(0, MAX_NAMED_RUNS), paused: paused.slice(0, MAX_NAMED_RUNS), lanes_awaiting_input: awaiting.slice(0, MAX_NAMED_RUNS) });
+      }
     }
     if (running.sessions.length > 0) {
       const ids = running.sessions.slice(0, 3).map((s) => `#${s.id} ${s.agent}`);
