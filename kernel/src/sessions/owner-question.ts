@@ -175,3 +175,18 @@ export function answeredInput(input: Record<string, unknown>, owner: OwnerAnswer
     owner.notes === undefined ? undefined : Object.fromEntries(Object.entries(owner.notes).map(([q, notes]) => [q, { notes }] as const));
   return { ...input, answers: { ...owner.answers }, ...(annotations === undefined ? {} : { annotations }) };
 }
+
+/** The prefix of a line the kernel adds to an answer's note, so it never reads as the owner's own words. */
+export const KERNEL_NOTE_PREFIX = "[Studio] ";
+
+/**
+ * `owner` with the kernel's line `kernelNote` added to the first question's note (after the owner's own note, which is
+ * kept verbatim), or `owner` unchanged when there is none. Pure.
+ */
+export function withKernelNote(questions: readonly OwnerQuestion[], owner: OwnerAnswers, kernelNote: string | undefined): OwnerAnswers {
+  const key = questions[0]?.question;
+  if (kernelNote === undefined || kernelNote === "" || key === undefined) return owner;
+  const own = owner.notes?.[key];
+  const line = `${KERNEL_NOTE_PREFIX}${kernelNote}`;
+  return { answers: owner.answers, notes: { ...(owner.notes ?? {}), [key]: own === undefined ? line : `${own}\n\n${line}` } };
+}

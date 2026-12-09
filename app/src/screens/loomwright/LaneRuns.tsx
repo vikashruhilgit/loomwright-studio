@@ -3,7 +3,8 @@
 // lanes on Stop all and Kill through Loomwright's own commands, and stops the run if a lane ran on a key instead
 // of the CLI login (D60). This section shows that per run (`GET …/lanes`): each lane's state, item, PR and counted
 // tokens, the coordinator's tokens, a lane that ran on a key, the last stop with each lane's outcome, and each pending lane question with its
-// own options as buttons (`POST …/lanes/answer`, the owner's route; Loomwright's `lane-answer` resumes the lane).
+// own options as buttons and an optional note (`POST …/lanes/answer`, the owner's route; Loomwright's `lane-answer`
+// records the note and resumes the lane).
 // A lane held before it writes code (Loomwright's scope re-gate, `scope_hold`) is shown in the owner's words with
 // Loomwright's re-check, a lane picker for Serialize, and the answer's outcome in words (`lane-scope-decide`).
 // Everything read from Loomwright renders as React text only; PR links only for github.com URLs.
@@ -11,7 +12,7 @@ import { useState } from "react";
 import type { LaneAnswerResponse, LaneQuestion, LaneRunView, ScopeHoldView, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
-import { SelectField } from "../../components/Input/Input";
+import { SelectField, TextField } from "../../components/Input/Input";
 import { countText } from "../../components/format";
 import { safe } from "../settings/model";
 import { answerLane, readLanes, replyProblem, usePolledRead } from "./cockpit-api";
@@ -52,14 +53,22 @@ export function PrLink({ pr }: { readonly pr: string | null }) {
   );
 }
 
-/** One pending lane question with its options as buttons: the one answer path (the Queue tab and the Lanes page). */
+/** The longest note the kernel takes with a lane answer (an approval card's own bound). */
+export const LANE_NOTE_MAX = 2000;
+
+/**
+ * One pending lane question with its options as buttons: the one answer path (the Queue tab and the Lanes page).
+ * S2: an optional note, typed before an option is chosen, goes with the answer to Loomwright's `lane-answer`, which
+ * records it word for word and gives it to the lane (an AUT-WAIVE records it as the waiver's words).
+ */
 export function QuestionRow({ api, workspace, parentRunId, q, onAnswered }: { readonly api: StudioBridge; readonly workspace: number; readonly parentRunId: string; readonly q: LaneQuestion; readonly onAnswered: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [note, setNote] = useState("");
   const answer = async (label: string): Promise<void> => {
     setBusy(label);
     setProblem(null);
-    const reply = await answerLane(api, workspace, { parent_run_id: parentRunId, lane: q.lane, tool_use_id: q.tool_use_id, label });
+    const reply = await answerLane(api, workspace, { parent_run_id: parentRunId, lane: q.lane, tool_use_id: q.tool_use_id, label, ...(note.trim() === "" ? {} : { note }) });
     setBusy(null);
     if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
     else if (reply.kind !== "ok") setProblem(replyProblem("POST …/lanes/answer", reply));
@@ -73,6 +82,19 @@ export function QuestionRow({ api, workspace, parentRunId, q, onAnswered }: { re
         {` ${q.question === null ? "(the question can't be read)" : safe(q.question)}`}
       </span>
       <span className="loomwright-start">
+        {q.options.length === 0 ? null : (
+          <span className="loomwright-lane-note">
+            <TextField
+              label="Note (optional)"
+              hint="Goes to the lane with the option you choose, word for word."
+              maxLength={LANE_NOTE_MAX}
+              value={note}
+              disabled={busy !== null}
+              onChange={(e) => setNote(e.currentTarget.value)}
+              data-testid="loomwright-lane-note"
+            />
+          </span>
+        )}
         {q.options.map((label) => (
           <Button key={label} size="row" variant="secondary" loading={busy === label} disabled={busy !== null} onClick={() => void answer(label)} data-testid="loomwright-lane-answer">
             {safe(label)}

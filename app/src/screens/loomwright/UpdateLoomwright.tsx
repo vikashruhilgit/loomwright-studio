@@ -3,12 +3,14 @@
 // marketplace versions, the two commands, what blocks an update now, and the current or last update) and reads it
 // again while an update runs. The update is the owner's `POST`, sent only from the confirm step, which names both
 // commands and lists the paused and stranded runs that would resume on a new version; the press is the consent (D62). After an update the panel says plainly whether Studio has a cockpit pin
-// for the new version and links the version watcher's note. Kernel text renders as React text only.
+// for the new version and links the version watcher's note. D66: the owner's unattended switch (off by default) lets the
+// kernel run the same update on its own at a safe point; the panel shows it and sends its one PUT. Kernel text renders
+// as React text only.
 import { useEffect, useState } from "react";
 import type { PluginUpdateResponse, PluginUpdateRun, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
-import { readPluginUpdate, replyProblem, startPluginUpdate, usePolledRead } from "./cockpit-api";
+import { readPluginUpdate, replyProblem, setUnattendedUpdate, startPluginUpdate, usePolledRead } from "./cockpit-api";
 import { workspaceLink } from "./route";
 
 /** The note's path from `memory/` on (the Memory screen's tree), or the path as given. Pure. */
@@ -31,23 +33,42 @@ export function waitingText(w: PluginUpdateResponse["waiting"][number]): string 
   const parts = [
     ...(w.stranded.length === 0 ? [] : [`stranded (no run holds the lock): ${w.stranded.join(", ")}`]),
     ...(w.paused.length === 0 ? [] : [`paused: ${w.paused.join(", ")}`]),
+    ...(w.lanes_awaiting_input.length === 0 ? [] : [`lanes awaiting your answer (they relaunch on the version installed then): ${w.lanes_awaiting_input.join(", ")}`]),
   ];
   return `${w.path}: ${parts.join("; ")}.`;
 }
 
 const STEP_WORDS: Readonly<Record<"marketplace" | "plugin", string>> = Object.freeze({ marketplace: "Updating the atelier marketplace…", plugin: "Updating loomwright@atelier…" });
 
-/** The result line of an ended update. Pure. */
-export function runResultText(run: PluginUpdateRun): string {
+/** An instant as `YYYY-MM-DD HH:MM UTC`, or the text as given when it is no ISO instant. Pure. */
+export function minuteText(iso: string): string {
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(iso);
+  return m === null ? iso : `${m[1]} ${m[2]} UTC`;
+}
+
+/**
+ * S7: whether the marketplace's version read now differs from the one the ended `run` saw. The kernel keeps the last
+ * update's record until the next one, while `marketplace` is read fresh on every view, so a record from an earlier click
+ * can name a version the marketplace no longer offers. Pure.
+ */
+export function offeredSince(run: PluginUpdateRun, now: Pick<PluginUpdateResponse, "marketplace">): string | null {
+  const offered = now.marketplace.version;
+  return run.state !== "running" && offered !== null && run.marketplace !== null && offered !== run.marketplace ? offered : null;
+}
+
+/** The result line of an update, dated once it ended, and what the marketplace offers since (`now`, the fresh read). Pure. */
+export function runResultText(run: PluginUpdateRun, now?: Pick<PluginUpdateResponse, "marketplace">): string {
+  if (run.state === "running") return run.step === null ? "Updating…" : STEP_WORDS[run.step];
+  const when = run.finished_at === null ? "" : ` (${minuteText(run.finished_at)})`;
+  const since = now === undefined ? null : offeredSince(run, now);
+  const after = since === null ? "" : ` Since then the marketplace offers ${since}: Update Loomwright again to install it.`;
   switch (run.state) {
-    case "running":
-      return run.step === null ? "Updating…" : STEP_WORDS[run.step];
     case "updated":
-      return `Updated: Loomwright ${run.before ?? "(unknown)"} → ${run.after ?? "(unknown)"}. Sessions already running keep the old version until they restart.`;
+      return `Updated${run.by === "unattended" ? " on its own" : ""}${when}: Loomwright ${run.before ?? "(unknown)"} → ${run.after ?? "(unknown)"}. Sessions already running keep the old version until they restart.${after}`;
     case "up_to_date":
-      return `Up to date: the marketplace offers ${run.marketplace ?? "the installed version"}, which is installed. The plugin update did not run.`;
+      return `Up to date when last checked${when}: the marketplace offered ${run.marketplace ?? "the installed version"}, which was installed. The plugin update did not run.${after}`;
     default:
-      return run.message ?? "The update did not finish.";
+      return `${run.message ?? "The update did not finish."}${when === "" ? "" : ` ${when.trim()}`}${after}`;
   }
 }
 
@@ -63,6 +84,7 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [watching, setWatching] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const { read, reload } = usePolledRead(
     "plugin-update",
     () => readPluginUpdate(api),
@@ -101,11 +123,21 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
     reload();
   };
 
+  const toggleUnattended = async (enabled: boolean): Promise<void> => {
+    setSwitching(true);
+    setProblem(null);
+    const reply = await setUnattendedUpdate(api, enabled);
+    setSwitching(false);
+    if (reply.kind !== "ok") setProblem(reply.kind === "refused" ? (reply.message ?? reply.error) : replyProblem("PUT /loomwright/plugin-update/unattended", reply));
+    reload();
+  };
+
   return (
-    <details className="loomwright-update" data-testid="loomwright-update" open={running || confirming || (run !== null && run.state !== "up_to_date") || problem !== null}>
+    <details className="loomwright-update" data-testid="loomwright-update" open={running || confirming || (run !== null && (run.state !== "up_to_date" || offeredSince(run, body) !== null)) || problem !== null}>
       <summary>
         <span className="loomwright-ready-title">Update Loomwright</span> <span data-testid="loomwright-update-summary">{updateSummary(body)}</span>{" "}
-        {body.installed_pinned === false ? <Badge tone="attention">No cockpit pin</Badge> : null}
+        {body.installed_pinned === false ? <Badge tone="attention">No cockpit pin</Badge> : null}{" "}
+        {body.unattended.enabled ? <Badge>Updates on its own</Badge> : null}
       </summary>
       {body.configured_dir === null ? null : (
         <p className="loomwright-quiet" data-testid="loomwright-update-configured">
@@ -120,8 +152,23 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
               <li key={i}>{b.text}</li>
             ))}
           </ul>
+          {body.unattended.enabled ? (
+            <p className="loomwright-quiet" data-testid="loomwright-update-unattended-waits">
+              Unattended updates are on: a newer version installs on its own once nothing is running.
+            </p>
+          ) : null}
         </div>
       ) : null}
+      <label className="loomwright-quiet" data-testid="loomwright-update-unattended-label">
+        <input
+          type="checkbox"
+          checked={body.unattended.enabled}
+          disabled={switching}
+          onChange={(e) => void toggleUnattended(e.currentTarget.checked)}
+          data-testid="loomwright-update-unattended"
+        />{" "}
+        Install newer versions on its own, when nothing is running. Studio runs the same two commands as Update Loomwright, installs only a newer version, and notifies you of each one. Off until you turn it on.
+      </label>
       {noBinary ? (
         <p className="loomwright-problem" data-testid="loomwright-update-nobinary">
           No claude command was found on this Mac, so Studio can't run the update.
@@ -176,18 +223,18 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
           {problem}
         </p>
       )}
-      {run === null ? null : <RunResult run={run} />}
+      {run === null ? null : <RunResult run={run} now={body} />}
     </details>
   );
 }
 
-function RunResult({ run }: { readonly run: PluginUpdateRun }) {
+function RunResult({ run, now }: { readonly run: PluginUpdateRun; readonly now: Pick<PluginUpdateResponse, "marketplace"> }) {
   const ended = run.state !== "running";
   const tone = run.state === "failed" || run.state === "refused" ? "loomwright-problem" : "loomwright-note";
   return (
     <div className="loomwright-update-result" data-testid="loomwright-update-result" data-state={run.state}>
       <p className={ended ? tone : "loomwright-quiet"} role={ended ? "status" : undefined} data-testid="loomwright-update-result-text">
-        {runResultText(run)}
+        {runResultText(run, now)}
       </p>
       {run.state === "updated" && run.pinned === false ? (
         <p className="loomwright-problem" data-testid="loomwright-update-nopin">

@@ -120,6 +120,11 @@ describe("a scope_hold answer runs lane-scope-decide, never lane-answer", () => 
     expect(decideCalls()).toEqual([]);
   });
 
+  it("S2: refuses a note on a held lane's decision (lane-scope-decide takes none), and runs nothing", async () => {
+    expect(await answer("Defer to next wave", { note: "after L2" })).toMatchObject({ ok: false, error: "invalid_input", message: expect.stringContaining("no note") });
+    expect(decideCalls()).toEqual([]);
+  });
+
   it("reads an optional after lane in the body", () => {
     expect(laneAnswerInputOf({ parent_run_id: RUN, lane: "L1", tool_use_id: "scope_hold", label: "Serialize", after: "L2" })).toEqual({ parent_run_id: RUN, lane: "L1", tool_use_id: "scope_hold", label: "Serialize", after: "L2" });
     expect(laneAnswerInputOf({ parent_run_id: RUN, lane: "L1", tool_use_id: "scope_hold", label: "Serialize", after: "../x" })).toHaveProperty("error");

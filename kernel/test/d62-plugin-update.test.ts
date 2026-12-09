@@ -248,10 +248,35 @@ describe("what refuses it (single drain)", () => {
     const read: RunStateRead = { ok: true, runs: [run("s-1", "running"), run("p-1", "paused"), run("d-1", "done")], lock: { held: false, pid: null } };
     const view = pluginUpdateView(deps({ readRunState: () => read }));
     expect(view.blockers).toEqual([]);
-    expect(view.waiting).toEqual([{ workspace_id: 3, path: ws, stranded: ["s-1"], paused: ["p-1"] }]);
+    expect(view.waiting).toEqual([{ workspace_id: 3, path: ws, stranded: ["s-1"], paused: ["p-1"], lanes_awaiting_input: [] }]);
     const started = startPluginUpdate(deps({ readRunState: () => read }));
     if (!started.ok) throw new Error(started.message);
     expect((await started.done).state).toBe("updated");
+  });
+
+  it("S6: a lane only awaiting the owner's input runs nothing, so it doesn't block; a running or resuming lane does", async () => {
+    const parallel = (lanes: { lane: string; state: "running" | "awaiting_input" | "resuming" }[]): RunStateRead => ({
+      ok: true,
+      runs: [{ run_id: "automate-2026-12-09-005520", title: "t", status: "running", current: null, pause_reason: null, lanes }],
+      lock: { held: false, pid: null },
+    });
+    // Run automate-2026-12-09-005520: L3 waited on PUSH-GUARD for hours and the update stayed refused.
+    const waitingOnly = parallel([{ lane: "L3", state: "awaiting_input" }]);
+    const view = pluginUpdateView(deps({ readRunState: () => waitingOnly }));
+    expect(view.blockers).toEqual([]);
+    expect(view.waiting).toEqual([{ workspace_id: 3, path: ws, stranded: [], paused: [], lanes_awaiting_input: ["automate-2026-12-09-005520 L3"] }]);
+    const started = startPluginUpdate(deps({ readRunState: () => waitingOnly }));
+    if (!started.ok) throw new Error(started.message);
+    expect((await started.done).state).toBe("updated");
+
+    resetPluginUpdateForTests(store);
+    for (const state of ["running", "resuming"] as const) {
+      const read = parallel([{ lane: "L1", state }, { lane: "L3", state: "awaiting_input" }]);
+      const refused = startPluginUpdate(deps({ readRunState: () => read }));
+      expect(refused).toMatchObject({ ok: false, error: "busy" });
+      if (!refused.ok) expect(refused.message).toContain(`has lanes running (L1 ${state})`);
+      if (!refused.ok) expect(refused.message).not.toContain("L3");
+    }
   });
 
   it("refuses while a kernel session works in a saved workspace or a cockpit action runs", () => {
