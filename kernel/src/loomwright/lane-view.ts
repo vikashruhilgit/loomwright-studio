@@ -243,6 +243,8 @@ export interface LaneAnswerDeps extends LaneViewDeps {
   /** The lane command env for the coordinator session (`SessionManager.laneCommandEnv`); throws when it cannot be built. */
   readonly envOf: (sessionId: number) => NodeJS.ProcessEnv;
   readonly now: () => Date;
+  /** Who answers, recorded on `lane_answered`: the owner (the default, the Lanes page) or the project's Manager (D64). */
+  readonly by?: string;
 }
 
 /** What a scope answer came to, for the owner: `released` (relaunched), `relaunch_not_started` (released, relaunch held or blocked), `held` (waits for another lane), `integrate` (a merge to run by hand), `deferred`, `dropped`, `done`. */
@@ -313,7 +315,7 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
     store,
     "lane_answered",
     { sessionId: r.coordinator_session, taskId: null },
-    { by: "owner", lane_run: r.id, parent_run_id: r.parent_run_id, lane: input.lane, tool_use_id: input.tool_use_id, label: input.label, ok: answered.ok, line: answered.line },
+    { by: deps.by ?? "owner", lane_run: r.id, parent_run_id: r.parent_run_id, lane: input.lane, tool_use_id: input.tool_use_id, label: input.label, ok: answered.ok, line: answered.line },
     deps.now().toISOString(),
   );
   return answered.ok ? { ok: true, line: answered.line } : { ok: false, error: "lane_answer_refused", message: answered.line || "Loomwright's lane-answer did not succeed" };
@@ -351,7 +353,7 @@ async function answerScopeHold(store: Store, r: LaneRunRow, install: string, q: 
     "lane_answered",
     { sessionId: r.coordinator_session, taskId: null },
     {
-      by: "owner", lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: input.label,
+      by: deps.by ?? "owner", lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: input.label,
       via: "lane-scope-decide", decision, gate, after: after ?? null, code: decided.code, ok: outcome.ok,
       line: (decided.lines[decided.lines.length - 1] ?? "").slice(0, 300),
     },
@@ -449,7 +451,11 @@ export async function notifyLaneQuestions(
             store,
             LANE_QUESTION_NOTIFIED_EVENT,
             { sessionId: r.coordinator_session, taskId: null },
-            { lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: key, header: q.header, notification_id: row.id },
+            {
+              lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: key, header: q.header, notification_id: row.id,
+              // D64: the Manager's wake (`../automate/run-events.ts`) shows these, as data.
+              question: (q.question ?? "").slice(0, 2000), options: q.options.slice(0, 10).map((o) => o.slice(0, 200)),
+            },
             at.toISOString(),
           );
           return true;

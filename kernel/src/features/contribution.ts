@@ -156,6 +156,11 @@ export interface ContributedToolContext {
      * result naming that.
      */
     startSession?(params: StartSessionParams): Promise<SessionHandle>;
+    /**
+     * The env for a Loomwright lane command run for a coordinator session (`SessionManager.laneCommandEnv`): the
+     * Manager's lane answer (D64) runs the owner's own `lane-answer` path with it. Optional, as `startSession`.
+     */
+    laneCommandEnv?(id: number): Record<string, string>;
   };
   /** The `sessions` row this server instance serves. */
   readonly sessionId: number;

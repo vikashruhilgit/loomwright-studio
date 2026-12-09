@@ -7,7 +7,7 @@
 //   Questions   the kinds the Manager may answer and the per-run cap (lq3, D57), `PUT …/manager/questions`. The choices
 //               are the active install's gate catalog: policy-answerable codes are selectable, human-only and
 //               policy-exempt codes are listed but can't be picked, plus Studio's "a run stops on a question". No
-//               default ships: an empty list or no cap answers nothing, and the tab says so.
+//               default ships: an empty list answers nothing, and the tab says so; an empty cap is no limit (D64).
 //   Run limit   runs at once across every project (lq1, D55), `PUT /automate/run-queue/limit`; unset is one at a time.
 //   Merging     not set up in Studio (the owner parked lq4/lq7 on 2026-12-06): a placeholder that says to merge by hand.
 //   Answers     every answer the Manager gave, with its question, citations, run and time (lq3), read only.
@@ -32,7 +32,7 @@ export const RUN_STOP_QUESTION = "run_stop_question";
 /** The run limit's bounds (`PUT /automate/run-queue/limit`). */
 export const RUN_LIMIT_MAX = 32;
 
-/** The answer cap's bounds: the kernel's `MAX_ANSWER_CAP` (`setQuestionSettings` takes 1 to 50, or null for none). */
+/** The answer cap's bounds: the kernel's `MAX_ANSWER_CAP` (`setQuestionSettings` takes 1 to 50, or null for no limit, D64). */
 export const ANSWER_CAP_MAX = 50;
 
 /** A refusal in words: the kernel's message when it sent one, else its code. */
@@ -212,8 +212,8 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
     <div data-testid="loomwright-settings-questions" data-answers-nothing={settings.answers_nothing ? "true" : undefined}>
       <p data-testid="loomwright-settings-questions-summary">
         {settings.answers_nothing
-          ? "The Manager answers nothing here: every question stays yours. Pick kinds and set a cap to let it answer."
-          : `The Manager may answer ${settings.allowed_kinds.length} ${settings.allowed_kinds.length === 1 ? "kind" : "kinds"}, at most ${settings.answer_cap} per run, each with a citation.`}
+          ? "The Manager answers nothing here: every question stays yours. Pick kinds to let it answer."
+          : `The Manager may answer ${settings.allowed_kinds.length} ${settings.allowed_kinds.length === 1 ? "kind" : "kinds"}, ${settings.answer_cap === null ? "with no limit per run" : `at most ${settings.answer_cap} per run`}, each with a citation.`}
       </p>
       {"error" in settings.catalog ? <Note testId="loomwright-settings-catalog-error">{`Loomwright's question catalog can't be read (${safe(settings.catalog.error)}), so only "a run stops on a question" can be picked.`}</Note> : <p className="loomwright-quiet">{`From Loomwright ${safe(settings.catalog.version)}'s question catalog.`}</p>}
       <fieldset className="loomwright-kinds" disabled={busy}>
@@ -245,7 +245,7 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
       <div className="loomwright-queue-start-row">
         <TextField
           label="Most answers per run"
-          hint="How many questions the Manager may answer in one run. Empty: it answers nothing."
+          hint="How many questions the Manager may answer in one run. Empty: no limit."
           inputMode="numeric"
           value={cap}
           error={capValue === undefined ? `A whole number from 1 to ${ANSWER_CAP_MAX}, or empty.` : undefined}

@@ -2307,7 +2307,7 @@ export interface LaneSessionLogResponse {
 
 /**
  * lq3 (D57): a project's question routing. `allowed_kinds` are Loomwright gate-catalog codes the active install marks
- * policy-answerable, or `run_stop_question`; `answer_cap: null` answers nothing. Owner-only: the API server refuses
+ * policy-answerable, or `run_stop_question`; `answer_cap: null` is no limit per run (D64). Owner-only: the API server refuses
  * the PUT to a kernel-started session (`403 session_refused`).
  */
 export interface ProjectQuestionSettingsBody {
@@ -2323,7 +2323,7 @@ export interface ProjectQuestionSettingsResponse {
   readonly allowed_kinds: readonly { readonly kind: string; readonly state: QuestionKindState }[];
   readonly answer_cap: number | null;
   readonly set_at: string | null;
-  /** True while the list is empty or the cap unset: every question stays the owner's. */
+  /** True while no settings are saved or the list is empty: every question stays the owner's. An unset cap is no limit (D64). */
   readonly answers_nothing: boolean;
   /** What the owner may choose now: `run_stop_question` and every policy-answerable catalog code. */
   readonly selectable: readonly string[];

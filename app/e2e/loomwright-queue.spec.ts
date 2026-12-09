@@ -167,7 +167,7 @@ function routes(s: State) {
     "PUT /loomwright/workspaces/:id/manager/questions": (req: FixtureRequest) => {
       s.saves.push(req.body);
       const body = req.body as { allowed_kinds: string[]; answer_cap: number | null };
-      s.questions = { ...s.questions, allowed_kinds: body.allowed_kinds.map((kind) => ({ kind, state: "selectable" as const })), answer_cap: body.answer_cap, answers_nothing: body.allowed_kinds.length === 0 || body.answer_cap === null };
+      s.questions = { ...s.questions, allowed_kinds: body.allowed_kinds.map((kind) => ({ kind, state: "selectable" as const })), answer_cap: body.answer_cap, answers_nothing: body.allowed_kinds.length === 0 };
       return ok(s.questions);
     },
     "GET /loomwright/workspaces/:id/manager/answers": ok(answers),

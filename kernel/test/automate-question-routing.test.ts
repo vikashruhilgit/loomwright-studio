@@ -118,8 +118,9 @@ describe("the owner's settings (owner route only)", () => {
       expect(setQuestionSettings(store, ws, body, CATALOG, T0)).toMatchObject({ ok: false, error: "invalid_input" });
     }
     expect(questionSettings(store, ws)).toBeUndefined();
+    // D64 (superseding D57's cap clause): an unset cap is no limit, so a saved list with no cap answers.
     allow([RUN_STOP_QUESTION, "AUT-SUMMARY"], null);
-    expect(settingsView(store, ws, CATALOG)).toMatchObject({ answer_cap: null, answers_nothing: true });
+    expect(settingsView(store, ws, CATALOG)).toMatchObject({ answer_cap: null, answers_nothing: false });
   });
 
   it("a saved code later removed or reclassified reads its state, and is never answered", () => {

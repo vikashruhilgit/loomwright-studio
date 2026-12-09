@@ -5,7 +5,13 @@
 // - `lw-manager-question:<approval>`: a run session's question card (an owner-question approval) is pending;
 // - `lw-manager-stop:<session>`: the run's newest session ended a turn with no held call while its run is not done
 //   (a run file reads `paused` or `running` with no live lock holder);
-// - `lw-manager-run:<workspace>:<run_id>:paused:<reason>` / `…:done`: a run parked or finished.
+// - `lw-manager-run:<workspace>:<run_id>:paused:<reason>` / `…:done`: a run parked or finished;
+// - `lw-manager-lane:<lane_run>:<lane>:<question key>` (D64): a parallel run's lane question is pending. Lanes run outside
+//   the kernel and ask through Loomwright's lane inbox, which the cockpit's due work reads and records once per
+//   question as a `lane_question_notified` event (`../loomwright/lane-view.ts`); that event is what wakes here. Unlike a
+//   card, a lane question wakes the Manager only when it may answer it now: its kind (the header, or a scope hold's gate)
+//   is allowed for the project, policy-answerable in the active catalog, and the run's cap (if set) is not reached. A
+//   question the owner (or the Manager) already answered (`lane_answered`) wakes nobody.
 // Only projects with a Manager AND saved question settings are swept, and only events at or after the settings'
 // `set_at` wake (no backfill of older runs). A park or finish is read from the run file's own mtime, so a run in
 // Loomwright's branch mode (run files on the meta branch) wakes on its questions and stops, not on park or finish
@@ -19,12 +25,18 @@ import { enqueueEvent } from "../loop/queue.js";
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import { CONTINUABLE_STATUSES } from "../sessions/types.js";
 import type { Store } from "../store/index.js";
+import { LANE_QUESTION_NOTIFIED_EVENT } from "../loomwright/lane-view.js";
+import { SCOPE_HOLD_ID } from "../loomwright/lanes.js";
+import { resolvedPath } from "../protected-paths.js";
 import {
   RUN_STOP_QUESTION,
-  answersInRun,
+  answersLeft,
   activeRunId,
+  capRefusal,
   continuationQueued,
+  kindRefusal,
   kindState,
+  laneQuestionKind,
   questionSettings,
   readGateCatalog,
   runContextOf,
@@ -66,13 +78,19 @@ function projects(store: Store): Project[] {
 /** What the Manager may do with a question of `kind` now, as one line for its wake. */
 function standing(store: Store, p: Project, kind: string, catalog: CatalogRead): string {
   const s = p.settings;
-  if (s.answer_cap === null || s.allowed_kinds.length === 0) return "The owner has not allowed you to answer any question in this project: leave it to the owner.";
+  if (s.allowed_kinds.length === 0) return "The owner has not allowed you to answer any question in this project: leave it to the owner.";
   if (!s.allowed_kinds.includes(kind)) return `The owner has not allowed ${kind}: leave it to the owner (or escalate with a reason).`;
   const state = kindState(kind, catalog);
   if (state !== "selectable") return `${kind} reads ${state} in Loomwright's catalog: only the owner answers it.`;
   const runId = activeRunId(store, p.path);
-  const left = runId === undefined ? "unknown" : String(s.answer_cap - answersInRun(store, p.workspaceId, runId));
-  return `The owner allows you to answer ${kind} (answers left in this run: ${left}). Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/) or your memory, with kernel_run_question_answer; otherwise call kernel_run_question_escalate. Never guess.`;
+  const left = runId === undefined ? (s.answer_cap === null ? null : undefined) : answersLeft(store, s, p.workspaceId, runId);
+  return `The owner allows you to answer ${kind} (${leftText(left)}). Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/) or your memory, with kernel_run_question_answer; otherwise call kernel_run_question_escalate. Never guess.`;
+}
+
+/** The cap part of a wake: `null` no limit, `undefined` unknown. */
+function leftText(left: number | null | undefined): string {
+  if (left === null) return "no answer cap";
+  return `answers left in this run: ${left === undefined ? "unknown" : String(left)}`;
 }
 
 function wake(store: Store, p: Project, sourceRef: string, lines: readonly string[], now: Date): boolean {
@@ -131,6 +149,61 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date): n
   return n;
 }
 
+/** Rows of `lane_question_notified` for this project's open linked runs, at or after the settings. */
+interface NotifiedLaneQuestion {
+  readonly id: number;
+  readonly lane_run: number;
+  readonly parent_run_id: string;
+  readonly coordinator_session: number;
+  readonly payload_json: string;
+}
+
+/**
+ * D64: a parallel run's lane questions the Manager may answer now. The question was recorded once by the cockpit's
+ * lane-inbox read (`notifyLaneQuestions`); this reads those records, so it needs no Loomwright call of its own. Only a
+ * kind the Manager may answer wakes it (a disallowed or owner-only kind stays with the owner's notification).
+ */
+function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: Date): number {
+  if (p.settings.allowed_kinds.length === 0) return 0;
+  const rows = store
+    .prepare<[string, string, string], NotifiedLaneQuestion>(
+      `SELECT e.id, r.id AS lane_run, r.parent_run_id, r.coordinator_session, e.payload_json FROM events e
+         JOIN lane_runs r ON r.id = json_extract(e.payload_json, '$.lane_run')
+        WHERE e.kind = ? AND r.checkout = ? AND r.settled_at IS NULL AND e.at >= ? AND json_valid(e.payload_json) ORDER BY e.id`,
+    )
+    .all(LANE_QUESTION_NOTIFIED_EVENT, resolvedPath(p.path), p.settings.set_at);
+  let n = 0;
+  for (const row of rows) {
+    const e = JSON.parse(row.payload_json) as { lane?: unknown; tool_use_id?: unknown; header?: unknown; question?: unknown; options?: unknown };
+    if (typeof e.lane !== "string" || typeof e.tool_use_id !== "string") continue;
+    const key = e.tool_use_id;
+    const toolUseId = key.startsWith(`${SCOPE_HOLD_ID}@`) ? SCOPE_HOLD_ID : key;
+    const question = typeof e.question === "string" ? e.question : null;
+    const kind = laneQuestionKind({ lane: e.lane, tool_use_id: toolUseId, header: typeof e.header === "string" ? e.header : null, question });
+    if (typeof kind !== "string") continue;
+    if (kindRefusal(p.settings, kind, catalog) !== undefined || capRefusal(store, p.settings, p.workspaceId, row.parent_run_id) !== undefined) continue;
+    // Already answered (by the owner on the Lanes page, or by the Manager), with Loomwright's acceptance: nothing to wake
+    // for. A relayed question's id is unique; a scope hold's id is not, so only an answer after this hold was recorded counts.
+    const answered = store
+      .prepare<[number, number, number, string, string], number>(
+        `SELECT 1 FROM events WHERE kind = 'lane_answered' AND id > ? AND session_id = ? AND json_extract(payload_json, '$.lane_run') = ?
+           AND json_extract(payload_json, '$.lane') = ? AND json_extract(payload_json, '$.tool_use_id') = ? AND json_extract(payload_json, '$.ok') = 1 LIMIT 1`,
+      )
+      .pluck()
+      .get(toolUseId === SCOPE_HOLD_ID ? row.id : 0, row.coordinator_session, row.lane_run, e.lane, toolUseId);
+    if (answered !== undefined) continue;
+    const options = Array.isArray(e.options) ? e.options.filter((o): o is string => typeof o === "string") : [];
+    const lane = { parent_run_id: row.parent_run_id, lane: e.lane, tool_use_id: toolUseId };
+    const lines = [
+      `Lane ${e.lane} of parallel run ${row.parent_run_id} in project ${p.path} asks ${kind}.`,
+      fence(`${kind}: ${question ?? "(Loomwright recorded no question text)"}\nOptions: ${options.join(" | ")}`),
+      `The owner allows you to answer ${kind} (${leftText(answersLeft(store, p.settings, p.workspaceId, row.parent_run_id))}). Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/, or the lane's own under the lane directory) or your memory, with kernel_run_question_answer and lane ${JSON.stringify(lane)}${toolUseId === SCOPE_HOLD_ID ? " (a Serialize also needs lane.after, the lane to wait for)" : ""}; otherwise call kernel_run_question_escalate with the same lane. Never guess.`,
+    ];
+    if (wake(store, p, `lw-manager-lane:${row.lane_run}:${e.lane}:${key}`, lines, now)) n++;
+  }
+  return n;
+}
+
 const lastRunFileSweep = new Map<number, number>();
 
 /** Runs of this project that parked or finished at or after the settings (read from the run file's mtime). */
@@ -170,6 +243,7 @@ export function wakeManagersOnRunEvents(store: Store, now: Date, catalog: Catalo
     n += wakeCards(store, p, catalog, now);
     n += wakeStops(store, p, catalog, now);
     n += wakeRunFiles(store, p, now);
+    n += wakeLaneQuestions(store, p, catalog, now);
   }
   return n;
 }

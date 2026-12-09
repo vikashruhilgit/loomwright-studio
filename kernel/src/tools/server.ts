@@ -79,7 +79,7 @@ export function kernelStepKey(toolName: string, sessionId: number, idempotencyKe
 export interface KernelToolContext {
   readonly store: Store;
   /** `startSession` is optional: a contributed tool that needs it (a playbook's dry run) refuses without it. */
-  readonly sessions: Pick<SessionManager, "stopSession" | "getSession"> & Partial<Pick<SessionManager, "startSession">>;
+  readonly sessions: Pick<SessionManager, "stopSession" | "getSession"> & Partial<Pick<SessionManager, "startSession" | "laneCommandEnv">>;
   /** The `sessions` row this server instance serves. */
   readonly sessionId: number;
   /** Defaults to `() => new Date()`. */
