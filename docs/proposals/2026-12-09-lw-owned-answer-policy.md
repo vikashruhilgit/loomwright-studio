@@ -93,12 +93,13 @@ Read from `~/.loomwright-studio/studio.db` with `sqlite3 -readonly`, and from th
 - **The saved settings** (workspace 3) are:
   - `allowed_kinds` = `run_stop_question, AUT-RESUME, AUT-QUEUE, AUT-SUMMARY, LP-SAVE, SUP-CHILDREN`;
   - `answer_cap` = 50.
-- **19 `lane_question_notified` records** (events 98620 to 101195):
-  - 15 `lane_answered`, all `by: owner`;
-  - 2 `run_question_escalated` by `lw-manager` (100893, 101126);
-  - 0 `run_question_answered`.
+- **Questions came in two ways**, and this section counts each source separately:
+  - **Lane inbox:** 19 `lane_question_notified` records (events 98620 to 101195). They cover 16 distinct lane questions (lane plus `tool_use_id`), because a resume re-records an open one. They got 15 `lane_answered`, all `by: owner`.
+  - **Owner-question cards** in the coordinator's run sessions (`approvals`, `action` `Question: …`, sessions 341 to 397): 9 cards (ids 99 to 108, except 104, the grant card). Their headers are LP-SCOPE ×2, L1-ADOPT, L3-NEXT ×2, AUT-LANES ×2, SUP-CHILDREN and AUT-WAIVE. All 9 were decided `by: owner`. Several relay a lane question that is also in the inbox (L1-ADOPT, L3-NEXT, SUP-CHILDREN, AUT-WAIVE).
+  - **The Manager:** 2 `run_question_escalated` (100893, 101126), and 0 `run_question_answered`.
+- **These counts are not D65's.** D65 records "19 run questions (8 cards, 11 lane questions)" for this run, and it doesn't say how it counted. The figures above are read from the store, as the queries above describe. Neither count changes the reading below: most questions were either human-only codes or headers with no catalog code.
 
-Each question by header:
+Each lane-inbox question by header:
 
 | Header | Tier in Loomwright | n | What happened | Under D65 | Under this proposal |
 |---|---|---|---|---|---|
@@ -107,13 +108,22 @@ Each question by header:
 | SUP-OVERLAP | human-only | 1 | The owner (after ~5.5 h) | The Manager answers | Same as LP-CLARIFY |
 | SUP-CHILDREN | `allowed` | 2 | The Manager escalated it (100893: "shell is not allowed to me" and nothing quotable). The owner answered. | The Manager answers | Loomwright's `allowed` policy, or option B's seat |
 | AUT-WAIVE, AUT-DISMISS | human-only | 2 | The owner | The Manager answers, with a reason and post-merge validation | Loomwright, with the same rules moved into it |
-| Ad-hoc: `L2 push`, L3-RESUME, L1-ADOPT ×2, L3-NEXT ×3, `L2 drain`, PUSH-GUARD, L1-MARKER | none ("always human") | 10 | The owner. Most were recovery from Loomwright faults (LW-B push guard, LW-C stale `state.md`). | The Manager answers | **The Manager keeps these** |
+| Ad-hoc: `L2 push`, L3-RESUME, L1-ADOPT ×2, L3-NEXT ×3, `L2 drain`, PUSH-GUARD, L1-MARKER | none ("always human") | 10 | The owner. Each asked how to recover a stalled lane. Four name a refused push in their own text: `L2 drain`, PUSH-GUARD and L1-MARKER (events 100779, 101152, 101195) name the finalize-publish guard. | The Manager answers | **The Manager keeps these** |
+| (cards only) LP-SCOPE ×2, AUT-LANES ×2 | LP-SCOPE human-only; AUT-LANES none | 4 | The owner | The Manager answers | LP-SCOPE as LP-CLARIFY; AUT-LANES stays the Manager's |
 
 Some ad-hoc questions are repeats (`L1-ADOPT` ×2, `L3-NEXT` ×3, `SUP-CHILDREN` ×2): the same question was re-recorded after a resume.
 
+**LW-A to LW-C** are the run watcher's fix items, filed for Loomwright on 2026-12-09 alongside this one. They are not recorded in this repo yet:
+
+- LW-A: resume a run the owner started without a click.
+- LW-B: the fix-now re-drain push is denied by `finalize_publish_guard`.
+- LW-C: a stale `state.md` after Supervisor completes, suspected (not shown) to be LW-B's cause.
+
+They are named here only as the open work that could remove some ad-hoc questions. No cause is established for any of them here. `docs/evidence/catch-up-after-update-2026-12-09.md` likewise found nothing that links the lane-resume stalls to a cause.
+
 Two readings follow:
 
-- **The biggest share was neither tier's.** 10 of 19 questions had no catalog code. They were the coordinator's or driver's own recovery questions. Under any option they stay outside Loomwright's catalog until Loomwright catalogs them or fixes their cause (LW-A to LW-C). That is why the Manager keeps ad-hoc questions in the proposal.
+- **The biggest share was neither tier's.** 10 of 19 lane-inbox records (and both AUT-LANES cards) had no catalog code. They were the coordinator's or driver's own recovery questions. Under any option they stay outside Loomwright's catalog until Loomwright catalogs them or removes what made it ask. That is why the Manager keeps ad-hoc questions in the proposal.
 - **The Manager failed for reasons a move to Loomwright would not fix.**
   - It had no answer grant until card #104 (D65's evidence).
   - It could not read the brief (100893).
@@ -202,7 +212,7 @@ Each of these is to be probed or asked before building, not assumed.
    - `gate-auto.sh record` is "NOT concurrency-safe" (`gate-auto.sh:44-47`).
    - The Progress line is a reserved prefix, but not a documented cross-tool contract.
    - Studio would need it pinned: the memory note "read a contract, not its internals" applies.
-6. **Ad-hoc headers.** In run 005520, 10 of 19 questions had none. Loomwright's `check-gate-headers.sh` checks engine prose, not a coordinator model's improvised asks. Unknown: whether Loomwright will catalog these or remove their causes (LW-A to LW-C).
+6. **Ad-hoc headers.** In run 005520, 10 of 19 lane-inbox records and 2 of 9 cards had none. Loomwright's `check-gate-headers.sh` checks engine prose, not a coordinator model's improvised asks. Unknown: whether Loomwright will catalog these or remove what made the coordinator ask (LW-A to LW-C are candidates, not established causes).
 
 ## Risks
 
