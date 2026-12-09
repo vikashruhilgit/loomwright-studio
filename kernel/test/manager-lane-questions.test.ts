@@ -242,6 +242,33 @@ describe("the Manager's lane answer goes through the owner's lane path (D64)", (
     expect(await ask()).toMatchObject({ ok: false, error: "cap_reached" });
   });
 
+  it("two answers in flight at once for one run never pass a cap of 1 between them (PR #401 review)", async () => {
+    allow(["LP-SAVE"], 1);
+    inbox = [lsave("L1", "toolu_a"), lsave("L2", "toolu_b")];
+    const caller = session(MANAGER, "running");
+    const [a, b] = await Promise.all([
+      answerLaneQuestion(store, caller, { ...laneOf("L1", "toolu_a"), answer: "Save and exit", citations: cite }, CATALOG, laneDeps()),
+      answerLaneQuestion(store, caller, { ...laneOf("L2", "toolu_b"), answer: "Save and exit", citations: cite }, CATALOG, laneDeps()),
+    ]);
+    expect([a, b].filter((r) => r.ok)).toHaveLength(1);
+    expect([a, b].find((r) => !r.ok)).toMatchObject({ error: "cap_reached" });
+    expect(calls.filter((c) => c[0] === "lane-answer")).toHaveLength(1);
+    expect(store.prepare("SELECT COUNT(*) FROM events WHERE kind = ?").pluck().get(ANSWERED_EVENT)).toBe(1);
+  });
+
+  it("the same lane question answered twice at once runs Loomwright once", async () => {
+    allow(["LP-SAVE"], null);
+    const caller = session(MANAGER, "running");
+    const both = await Promise.all([0, 1].map(() => answerLaneQuestion(store, caller, { ...laneOf(), answer: "Save and exit", citations: cite }, CATALOG, laneDeps())));
+    expect(both.filter((r) => r.ok)).toHaveLength(1);
+    expect(both.find((r) => !r.ok)).toMatchObject({ error: "answer_in_flight" });
+    expect(calls.filter((c) => c[0] === "lane-answer")).toHaveLength(1);
+  });
+
+  it("escalating a lane question with a malformed lane is refused", () => {
+    expect(escalateRunQuestion(store, session(MANAGER, "running"), { lane: { parent_run_id: RUN, lane: "X9", tool_use_id: "bad id!" }, reason: "x" }, T1)).toMatchObject({ ok: false, error: "invalid_input" });
+  });
+
   it("a quote from the lane's own brief counts; Loomwright's refusal is not counted as an answer", async () => {
     allow(["LP-SAVE"], null);
     mkdirSync(join(laneDir("L1"), ".supervisor", "jobs"), { recursive: true });

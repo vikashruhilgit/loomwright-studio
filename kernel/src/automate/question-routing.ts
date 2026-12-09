@@ -326,10 +326,31 @@ export function kindRefusal(settings: QuestionSettings | undefined, kind: string
   return undefined;
 }
 
-/** Whether the owner's cap, if set, is reached for run `runId` (D64: an unset cap is no limit). */
+/**
+ * Lane answers in flight (D64, PR #401 review): a lane answer awaits Loomwright between its cap check and its
+ * `run_question_answered` event, so two calls in flight at once could both pass a cap of 1. Each holds a slot per run,
+ * taken in the same synchronous step as its cap check and counted by every cap check, and a claim on its question.
+ * In-process only: the kernel is one process, and a restart leaves no answer in flight.
+ */
+interface InFlight {
+  readonly perRun: Map<string, number>;
+  readonly questions: Set<string>;
+}
+const inFlight = new WeakMap<Store, InFlight>();
+function inFlightOf(store: Store): InFlight {
+  let f = inFlight.get(store);
+  if (f === undefined) {
+    f = { perRun: new Map(), questions: new Set() };
+    inFlight.set(store, f);
+  }
+  return f;
+}
+const runKey = (workspaceId: number, runId: string): string => `${workspaceId}\u0000${runId}`;
+
+/** Whether the owner's cap, if set, is reached for run `runId`, answers in flight counted (D64: an unset cap is no limit). */
 export function capRefusal(store: Store, settings: QuestionSettings, workspaceId: number, runId: string): ManagerResult | undefined {
   if (settings.answer_cap === null) return undefined;
-  if (answersInRun(store, workspaceId, runId) >= settings.answer_cap) return no("cap_reached", `the owner's cap of ${settings.answer_cap} answers for run ${runId} is reached`);
+  if (answersInRun(store, workspaceId, runId) + (inFlightOf(store).perRun.get(runKey(workspaceId, runId)) ?? 0) >= settings.answer_cap) return no("cap_reached", `the owner's cap of ${settings.answer_cap} answers for run ${runId} is reached`);
   return undefined;
 }
 
@@ -497,6 +518,36 @@ export async function answerLaneQuestion(store: Store, callerSession: number, in
   }
   const found = laneRunOf(store, input.parent_run_id, agent);
   if ("ok" in found) return found;
+  const flight = inFlightOf(store);
+  const questionKey = `${found.run.id}\u0000${input.lane}\u0000${input.tool_use_id}`;
+  if (flight.questions.has(questionKey)) return no("answer_in_flight", `an answer to ${input.lane}'s question ${input.tool_use_id} is already in flight`);
+  flight.questions.add(questionKey);
+  let slot: string | undefined;
+  try {
+    return await answerClaimedLaneQuestion(store, agent, found, input, catalog, deps, (key) => {
+      slot = key;
+      flight.perRun.set(key, (flight.perRun.get(key) ?? 0) + 1);
+    });
+  } finally {
+    flight.questions.delete(questionKey);
+    if (slot !== undefined) {
+      const left = (flight.perRun.get(slot) ?? 1) - 1;
+      if (left <= 0) flight.perRun.delete(slot);
+      else flight.perRun.set(slot, left);
+    }
+  }
+}
+
+/** `answerLaneQuestion` once its question is claimed; `reserve` takes the run's in-flight slot right after the cap check. */
+async function answerClaimedLaneQuestion(
+  store: Store,
+  agent: string,
+  found: { run: LaneRunRow; workspaceId: number; checkout: string },
+  input: LaneRef & { readonly answer: string; readonly note?: string; readonly citations: readonly Citation[] },
+  catalog: CatalogRead,
+  deps: LaneAnswerPathDeps,
+  reserve: (key: string) => void,
+): Promise<ManagerResult> {
   const { run: lr, workspaceId, checkout } = found;
   if (lr.settled_at !== null) return no("question_not_pending", `run ${lr.parent_run_id} is settled`);
   const settings = questionSettings(store, workspaceId);
@@ -516,6 +567,8 @@ export async function answerLaneQuestion(store: Store, callerSession: number, in
   if (refused !== undefined || settings === undefined) return refused ?? no("answers_nothing", "no settings");
   const capped = capRefusal(store, settings, workspaceId, lr.parent_run_id);
   if (capped !== undefined) return capped;
+  // No await between the cap check and the reservation: a second call in flight sees this one counted.
+  reserve(runKey(workspaceId, lr.parent_run_id));
   if (!labelsMatch(q.options, row)) return no("labels_mismatch", `the question's options are not exactly ${kind}'s catalog labels`);
   const label = q.options.find((o) => o === input.answer || offeredLabel(o) === input.answer);
   if (label === undefined) return no("not_an_option", "the answer must be exactly one of the question's options");
@@ -548,6 +601,7 @@ export function escalateRunQuestion(store: Store, callerSession: number, input: 
   if (typeof agent !== "string") return agent;
   if ([input.approval_id, input.session_id, input.lane].filter((v) => v !== undefined).length !== 1) return no("invalid_input", "name the question by exactly one of approval_id, session_id or lane");
   if (input.lane !== undefined) {
+    if (!isRunId(input.lane.parent_run_id) || !isLaneName(input.lane.lane) || !isToolUseId(input.lane.tool_use_id)) return no("invalid_input", "lane is {parent_run_id, lane (L1 to L99), tool_use_id}");
     const found = laneRunOf(store, input.lane.parent_run_id, agent);
     if ("ok" in found) return found;
     const { lane, tool_use_id } = input.lane;
