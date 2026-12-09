@@ -339,6 +339,18 @@ export interface ContributedRouteRequest {
    * composition that wires none: those routes then answer a typed refusal.
    */
   readonly auth?: AuthControl;
+  /**
+   * D65: the channel the request came in on, from its headers (`seenClientOf`): `app` (no client label), `cli` (the
+   * `studio` CLI) or `session` (a kernel-started session's `x-studio-session` marker). A label, not a credential: every
+   * request is token-authenticated, and the kernel can't tell the owner from another agent that holds the token. The
+   * API server always sets it; a route records it so an answer's audit says how it arrived.
+   */
+  readonly caller?: RouteCaller;
+}
+
+/** D65: how a request reached the API (`ContributedRouteRequest.caller`). */
+export interface RouteCaller {
+  readonly client: "app" | "cli" | "session";
 }
 
 /** A contributed route's read-only view of the kill switch: it can read the state, never change it. */

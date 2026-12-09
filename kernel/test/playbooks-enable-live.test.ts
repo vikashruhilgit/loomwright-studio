@@ -145,7 +145,7 @@ describe("Allow once with Live enables it live at the approved version (AC2)", (
     expect(payloadsOf("playbook_updated")).toHaveLength(updatedBefore);
     expect(payloadsOf("playbook_enabled")).toEqual([{ playbook_id: id, version: 1, approval_id: approvalId, by: "owner", mode: "live" }]);
     const applied = `The kernel enabled playbook ${slug} (#${id}) at version 1 on approval ${approvalId}, in live mode: the owner chose Live, so its outward calls now go through the approval gate.`;
-    expect(payloadsOf("approval_decided")).toEqual([{ id: approvalId, decision: "once", by: "owner", action: ENABLE_TOOL_NAME, applied, mode: "live" }]);
+    expect(payloadsOf("approval_decided")).toEqual([{ id: approvalId, decision: "once", by: "owner", client: "app", action: ENABLE_TOOL_NAME, applied, mode: "live" }]);
     expect((res.body.approval as Record<string, unknown>).applied).toBe(applied);
     expect(messageText(approvalId)).toBe(`approved approval ${approvalId}: ${ENABLE_TOOL_NAME}. ${applied} Nothing to repeat.`);
   });
@@ -165,7 +165,7 @@ describe("Allow once with Draft is today's enable, byte for byte (AC2)", () => {
     expect(modeOf(id)).toEqual({ status: "enabled", version: 1, mode: "draft", mode_set_by: null });
     const applied = `The kernel enabled playbook ${slug} (#${id}) at version 1 on approval ${approvalId}.`;
     expect(JSON.stringify(payloadsOf("playbook_enabled"))).toBe(JSON.stringify([{ playbook_id: id, version: 1, approval_id: approvalId, by: "owner" }]));
-    expect(JSON.stringify(payloadsOf("approval_decided"))).toBe(JSON.stringify([{ id: approvalId, decision: "once", by: "owner", action: ENABLE_TOOL_NAME, applied }]));
+    expect(JSON.stringify(payloadsOf("approval_decided"))).toBe(JSON.stringify([{ id: approvalId, decision: "once", by: "owner", client: "app", action: ENABLE_TOOL_NAME, applied }]));
     expect(messageText(approvalId)).toBe(`approved approval ${approvalId}: ${ENABLE_TOOL_NAME}. ${applied} Nothing to repeat.`);
   });
 });

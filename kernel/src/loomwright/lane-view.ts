@@ -245,6 +245,8 @@ export interface LaneAnswerDeps extends LaneViewDeps {
   readonly now: () => Date;
   /** Who answers, recorded on `lane_answered`: the owner (the default, the Lanes page) or the project's Manager (D64). */
   readonly by?: string;
+  /** D65: the channel the owner's answer came in on (`app` or `cli`), recorded on `lane_answered`. */
+  readonly client?: string;
 }
 
 /** What a scope answer came to, for the owner: `released` (relaunched), `relaunch_not_started` (released, relaunch held or blocked), `held` (waits for another lane), `integrate` (a merge to run by hand), `deferred`, `dropped`, `done`. */
@@ -315,7 +317,7 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
     store,
     "lane_answered",
     { sessionId: r.coordinator_session, taskId: null },
-    { by: deps.by ?? "owner", lane_run: r.id, parent_run_id: r.parent_run_id, lane: input.lane, tool_use_id: input.tool_use_id, label: input.label, ok: answered.ok, line: answered.line },
+    { by: deps.by ?? "owner", ...(deps.client === undefined ? {} : { client: deps.client }), lane_run: r.id, parent_run_id: r.parent_run_id, lane: input.lane, tool_use_id: input.tool_use_id, label: input.label, ok: answered.ok, line: answered.line },
     deps.now().toISOString(),
   );
   return answered.ok ? { ok: true, line: answered.line } : { ok: false, error: "lane_answer_refused", message: answered.line || "Loomwright's lane-answer did not succeed" };
@@ -353,7 +355,7 @@ async function answerScopeHold(store: Store, r: LaneRunRow, install: string, q: 
     "lane_answered",
     { sessionId: r.coordinator_session, taskId: null },
     {
-      by: deps.by ?? "owner", lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: input.label,
+      by: deps.by ?? "owner", ...(deps.client === undefined ? {} : { client: deps.client }), lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: input.label,
       via: "lane-scope-decide", decision, gate, after: after ?? null, code: decided.code, ok: outcome.ok,
       line: (decided.lines[decided.lines.length - 1] ?? "").slice(0, 300),
     },

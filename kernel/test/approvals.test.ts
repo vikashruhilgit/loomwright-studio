@@ -1643,7 +1643,7 @@ describe("the /approvals routes and studio approvals / approve / deny", () => {
     const id = seed("wright", { tool: "Bash", command: PUSH, cwd: "/repo" });
     expect(await studio("approve", String(id), "once")).toEqual({ code: 0, stderr: "", stdout: "studio: approval 1 approved once: git push; the requesting agent gets a message\n" });
     expect(getApproval(env.store, id)).toMatchObject({ status: "approved", decision: "once", decided_by: "owner", decided_at: "2026-10-02T10:00:00.000Z" });
-    expect(events(env.store, "approval_decided").map((e) => e.payload)).toEqual([{ id, decision: "once", by: "owner", action: "git push" }]);
+    expect(events(env.store, "approval_decided").map((e) => e.payload)).toEqual([{ id, decision: "once", by: "owner", client: "cli", action: "git push" }]);
     const queued = env.store.prepare<[], { kind: string; payload_json: string; source_ref: string }>("SELECT kind, payload_json, source_ref FROM event_queue").all();
     expect(queued).toEqual([
       {

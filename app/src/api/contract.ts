@@ -2313,6 +2313,8 @@ export interface LaneSessionLogResponse {
 export interface ProjectQuestionSettingsBody {
   readonly allowed_kinds: readonly string[];
   readonly answer_cap: number | null;
+  /** D65: the owner's auto mode. Absent keeps the saved value (off for a new project). Sent only to a kernel that reports it. */
+  readonly auto_mode?: boolean;
 }
 
 /** How a saved kind reads against the active catalog now. */
@@ -2323,7 +2325,13 @@ export interface ProjectQuestionSettingsResponse {
   readonly allowed_kinds: readonly { readonly kind: string; readonly state: QuestionKindState }[];
   readonly answer_cap: number | null;
   readonly set_at: string | null;
-  /** True while no settings are saved or the list is empty: every question stays the owner's. An unset cap is no limit (D64). */
+  /**
+   * D65: auto mode. On, the Manager answers every run question (Loomwright's human-only codes and a coordinator's own
+   * questions included) and hands the owner only a risky one or a diversion; approval cards stay the owner's. Off by
+   * default. Absent from an older kernel.
+   */
+  readonly auto_mode?: boolean;
+  /** True while no settings are saved or the list is empty (and auto mode is off): every question stays the owner's. An unset cap is no limit (D64). */
   readonly answers_nothing: boolean;
   /**
    * The answer tools the project's Manager's own charter does not grant (`[]` when none or no Manager). While any is
@@ -2351,6 +2359,13 @@ export interface ManagerAnswer {
   readonly question: string;
   readonly answer: string;
   readonly citations: readonly { readonly file: string; readonly quote: string }[];
+  /** D65: `auto` for an answer given in auto mode, `allowed` under the allowed list. Absent from an older kernel. */
+  readonly mode?: "auto" | "allowed";
+  /** D65: the Manager's reason (required for an abandon, delete, dismiss or waive answer in auto mode). Untrusted text. */
+  readonly reason?: string;
+  /** D65: a waive's check to run after the merge, and its tracked follow-up task. */
+  readonly post_merge_validation?: string;
+  readonly follow_up_task?: number;
 }
 
 /** lq5: the Manager's newest "run next" suggestion for one queued run (a `run_next_suggested` event). The order is the owner's. */

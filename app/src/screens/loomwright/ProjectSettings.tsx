@@ -8,6 +8,9 @@
 //               are the active install's gate catalog: policy-answerable codes are selectable, human-only and
 //               policy-exempt codes are listed but can't be picked, plus Studio's "a run stops on a question". No
 //               default ships: an empty list answers nothing, and the tab says so; an empty cap is no limit (D64).
+//               Auto mode (D65), off by default: the Manager answers every run question, human-only ones included, and
+//               hands the owner only risky ones or diversions; approval cards stay the owner's. Shown only when the
+//               kernel reports it, and sent only then.
 //   Run limit   runs at once across every project (lq1, D55), `PUT /automate/run-queue/limit`; unset is one at a time.
 //   Merging     not set up in Studio (the owner parked lq4/lq7 on 2026-12-06): a placeholder that says to merge by hand.
 //   Answers     every answer the Manager gave, with its question, citations, run and time (lq3), read only.
@@ -163,6 +166,7 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
   const settings = read.lastOk;
   const [kinds, setKinds] = useState<ReadonlySet<string>>(new Set());
   const [cap, setCap] = useState("");
+  const [auto, setAuto] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -171,6 +175,7 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
     if (settings === undefined) return;
     setKinds(new Set(settings.allowed_kinds.map((k) => k.kind)));
     setCap(settings.answer_cap === null ? "" : String(settings.answer_cap));
+    setAuto(settings.auto_mode === true);
   }, [settings]);
   if (settings === undefined) {
     const latest = read.latest;
@@ -183,7 +188,9 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
   // Whether the form differs from what the kernel holds (only pickable kinds are ever sent).
   const savedKinds = new Set(settings.allowed_kinds.filter((k) => pickable.some((r) => r.kind === k.kind)).map((k) => k.kind));
   const tickedKinds = pickable.filter((r) => kinds.has(r.kind)).map((r) => r.kind);
-  const dirty = tickedKinds.length !== savedKinds.size || tickedKinds.some((k) => !savedKinds.has(k)) || capValue !== settings.answer_cap;
+  // D65: a kernel that reports auto mode takes it; an older one never sees the key.
+  const autoKnown = settings.auto_mode !== undefined;
+  const dirty = tickedKinds.length !== savedKinds.size || tickedKinds.some((k) => !savedKinds.has(k)) || capValue !== settings.answer_cap || (autoKnown && auto !== settings.auto_mode);
   const toggle = (kind: string): void => {
     const next = new Set(kinds);
     if (next.has(kind)) next.delete(kind);
@@ -202,7 +209,7 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
     setSaved(false);
     // Only kinds the owner can pick now are sent; a saved kind the catalog no longer offers is dropped on save.
     const allowed = rows.filter((r) => r.selectable && kinds.has(r.kind)).map((r) => r.kind);
-    const reply = await saveQuestionSettings(api, workspace, { allowed_kinds: allowed, answer_cap: capValue });
+    const reply = await saveQuestionSettings(api, workspace, { allowed_kinds: allowed, answer_cap: capValue, ...(autoKnown ? { auto_mode: auto } : {}) });
     setBusy(false);
     if (reply.kind !== "ok") setProblem(refusalText(reply, "PUT /loomwright/workspaces/:id/manager/questions"));
     else setSaved(true);
@@ -210,8 +217,30 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
   };
   return (
     <div data-testid="loomwright-settings-questions" data-answers-nothing={settings.answers_nothing ? "true" : undefined}>
-      <p data-testid="loomwright-settings-questions-summary">
-        {settings.answers_nothing
+      {autoKnown ? (
+        <fieldset className="loomwright-kinds" disabled={busy} data-testid="loomwright-settings-auto">
+          <legend className="loomwright-label">Auto mode</legend>
+          <label className="loomwright-kind">
+            <input
+              type="checkbox"
+              checked={auto}
+              onChange={() => {
+                setAuto(!auto);
+                setSaved(false);
+              }}
+              data-testid="loomwright-settings-auto-toggle"
+            />
+            <span>Let the Manager answer every run question for this project</span>
+          </label>
+          <p className="loomwright-quiet" data-testid="loomwright-settings-auto-words">
+            This includes the questions Loomwright marks human-only, which only you answer otherwise (for example LP-CLARIFY, LP-APPROACH, SUP-OVERLAP, AUT-WAIVE and AUT-DISMISS), and the coordinator's own questions. The Manager hands you only the ones it judges risky or a diversion from the plan. Every answer quotes the run, its lanes, Loomwright's state or the PR's facts. Abandoning, deleting, dismissing or waiving needs a stated reason, and a waived step gets a check to run after the merge. Approval cards (push, pull request, merge, settings, charter changes) always stay yours. Off unless you switch it on.
+          </p>
+        </fieldset>
+      ) : null}
+      <p data-testid="loomwright-settings-questions-summary" data-auto={settings.auto_mode === true ? "true" : undefined}>
+        {settings.auto_mode === true
+          ? `Auto mode is on: the Manager answers every run question, human-only ones included, ${settings.answer_cap === null ? "with no limit per run" : `at most ${settings.answer_cap} per run`}, each with a citation. It hands you only risky questions and diversions; approval cards stay yours.`
+          : settings.answers_nothing
           ? "The Manager answers nothing here: every question stays yours. Pick kinds to let it answer."
           : `The Manager may answer ${settings.allowed_kinds.length} ${settings.allowed_kinds.length === 1 ? "kind" : "kinds"}, ${settings.answer_cap === null ? "with no limit per run" : `at most ${settings.answer_cap} per run`}, each with a citation.`}
       </p>
@@ -223,6 +252,7 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
       {"error" in settings.catalog ? <Note testId="loomwright-settings-catalog-error">{`Loomwright's question catalog can't be read (${safe(settings.catalog.error)}), so only "a run stops on a question" can be picked.`}</Note> : <p className="loomwright-quiet">{`From Loomwright ${safe(settings.catalog.version)}'s question catalog.`}</p>}
       <fieldset className="loomwright-kinds" disabled={busy}>
         <legend className="loomwright-label">{`The Manager may answer these (${pickable.length})`}</legend>
+        {auto ? <p className="loomwright-quiet" data-testid="loomwright-settings-kinds-auto">Auto mode answers every question, so these ticks apply only when you switch it off.</p> : null}
         <div className="loomwright-bar loomwright-kinds-bar">
           <span className="loomwright-quiet" data-testid="loomwright-settings-kinds-count">{`${pickable.filter((r) => kinds.has(r.kind)).length} of ${pickable.length} ticked`}</span>
           <span>
@@ -241,7 +271,7 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
       {locked.length === 0 ? null : (
         <fieldset className="loomwright-kinds loomwright-kinds-locked" disabled>
           <legend className="loomwright-label">{`Only you answer these (${locked.length})`}</legend>
-          <p className="loomwright-quiet">Loomwright never lets a policy answer these, so they can't be ticked.</p>
+          <p className="loomwright-quiet">{auto ? "Loomwright never lets a policy answer these, so they can't be ticked. Auto mode answers them anyway." : "Loomwright never lets a policy answer these, so they can't be ticked."}</p>
           {locked.map((r) => (
             <KindLabel key={r.kind} row={r} checked={false} onToggle={() => undefined} />
           ))}
@@ -264,7 +294,7 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
           Save question settings
         </Button>
       </div>
-      <p className="loomwright-quiet">Saves the ticked questions and the per-run cap for this project only. Nothing changes until you save.</p>
+      <p className="loomwright-quiet">{`Saves ${autoKnown ? "auto mode, " : ""}the ticked questions and the per-run cap for this project only. Nothing changes until you save.`}</p>
       {saved ? (
         <p className="loomwright-note" role="status">
           Saved.
@@ -340,12 +370,16 @@ function RunLimit({ api, pollMs }: Pick<TabProps, "api" | "pollMs">) {
 export function AnswerItem({ answer, showRun }: { readonly answer: ManagerAnswer; readonly showRun: boolean }) {
   return (
     <li className="loomwright-item loomwright-answer" data-testid="loomwright-answer" data-answer={answer.id}>
-      <span className="loomwright-quiet">{`${timeText(answer.at)} · ${safe(answer.by)} answered ${answer.kind === RUN_STOP_QUESTION ? "a run's question" : safe(answer.kind)}${showRun ? ` in ${safe(answer.run_id)}` : ""}`}</span>
+      <span className="loomwright-quiet">{`${timeText(answer.at)} · ${safe(answer.by)} answered ${answer.kind === RUN_STOP_QUESTION ? "a run's question" : safe(answer.kind)}${showRun ? ` in ${safe(answer.run_id)}` : ""}${answer.mode === "auto" ? " (auto mode)" : ""}`}</span>
       <span className="loomwright-item-evidence">{`Q: ${safe(answer.question)}`}</span>
       <span className="loomwright-item-evidence">
         <Badge tone="ok">Answer</Badge>
         {` ${safe(answer.answer)}`}
       </span>
+      {answer.reason === undefined ? null : <span className="loomwright-item-evidence" data-testid="loomwright-answer-reason">{`Why: ${safe(answer.reason)}`}</span>}
+      {answer.post_merge_validation === undefined ? null : (
+        <span className="loomwright-item-evidence" data-testid="loomwright-answer-follow-up">{`Check after the merge: ${safe(answer.post_merge_validation)}${answer.follow_up_task === undefined ? "" : ` (task ${answer.follow_up_task})`}`}</span>
+      )}
       {answer.citations.map((c, i) => (
         <span key={i} className="loomwright-item-evidence loomwright-quiet" data-testid="loomwright-answer-citation">
           <span className="loomwright-mono">{safe(c.file)}</span>

@@ -23,6 +23,14 @@
 // nothing: the run's next outward call is held for the owner as always. Every answer is an event and an owner
 // notification.
 //
+// D65, auto mode (owner-set per project, off by default): the Manager answers EVERY run question, whatever its header
+// (a human-only or policy-exempt catalog code, a coordinator's ad-hoc header, a lane question with none), and escalates
+// only a risky one or a diversion (`ground`). The shape checks stay (one single-select question, an offered option, a
+// catalog code's own labels); an answer that abandons, deletes, dismisses or waives needs a `reason`, and a waive needs
+// `post_merge_validation`, recorded as a tracked follow-up (`tasks`, kind `post_merge_validation`). Citations may then
+// come from the run's whole checkout, its lane checkouts, Loomwright's host state under the data dir, and the kernel's
+// PR facts (`pr:<repo>#<n>`). Approval cards stay the owner's: only an owner question is ever decided, in either mode.
+//
 // Every text here is untrusted data (question text, model output, ticket text): checked and shown, never run.
 
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -70,6 +78,21 @@ export const MIN_QUOTE = 12;
 export const MAX_QUOTE = 2000;
 export const MAX_CITED_FILE_BYTES = 1_048_576;
 export const MAX_REASON = 1000;
+/** D65: the shortest reason an abandon, delete, dismiss or waive answer takes, and the post-merge check a waive takes. */
+export const MIN_REASON = 12;
+export const MAX_VALIDATION = 2000;
+/**
+ * D65: Loomwright's host state root under the Studio data dir, the session manager's `LOOMWRIGHT_STATE_DIR` (this module
+ * may not import the session manager: `kernel/test/feature-seams.test.ts`; a test pins the two equal).
+ */
+export const LOOMWRIGHT_STATE_ROOT = "loomwright-state";
+/** D65: the follow-up task a waive records. */
+export const POST_MERGE_TASK_KIND = "post_merge_validation";
+/** D65: why the Manager hands a question to the owner (required in auto mode). */
+export const ESCALATION_GROUNDS = ["risky", "diversion", "cannot_answer", "explain_approval"] as const;
+export type EscalationGround = (typeof ESCALATION_GROUNDS)[number];
+/** D65: the kind a lane question with no header answers as, in auto mode. */
+export const LANE_NO_HEADER = "lane_question";
 
 /** The event kinds this module appends (one per answer, escalation and suggestion). */
 export const ANSWERED_EVENT = "run_question_answered";
@@ -85,13 +108,15 @@ export interface QuestionSettings {
   readonly allowed_kinds: readonly string[];
   readonly answer_cap: number | null;
   readonly set_at: string;
+  /** D65: the owner's auto mode (off unless the owner switched it on). */
+  readonly auto_mode: boolean;
 }
 
 /** The project's saved settings, or `undefined` when the owner saved none. */
 export function questionSettings(store: Store, workspaceId: number): QuestionSettings | undefined {
   const row = store
-    .prepare<[number], { workspace_id: number; allowed_kinds: string; answer_cap: number | null; set_at: string }>(
-      "SELECT workspace_id, allowed_kinds, answer_cap, set_at FROM project_question_settings WHERE workspace_id = ?",
+    .prepare<[number], { workspace_id: number; allowed_kinds: string; answer_cap: number | null; set_at: string; auto_mode: number }>(
+      "SELECT workspace_id, allowed_kinds, answer_cap, set_at, auto_mode FROM project_question_settings WHERE workspace_id = ?",
     )
     .get(workspaceId);
   if (row === undefined) return undefined;
@@ -102,7 +127,7 @@ export function questionSettings(store: Store, workspaceId: number): QuestionSet
     kinds = [];
   }
   const allowed = Array.isArray(kinds) ? kinds.filter((k): k is string => typeof k === "string") : [];
-  return { workspace_id: row.workspace_id, allowed_kinds: allowed, answer_cap: row.answer_cap, set_at: row.set_at };
+  return { workspace_id: row.workspace_id, allowed_kinds: allowed, answer_cap: row.answer_cap, set_at: row.set_at, auto_mode: row.auto_mode === 1 };
 }
 
 /** How a kind reads against the active catalog: answerable, or why not (a code removed or reclassified since it was saved). */
@@ -127,8 +152,10 @@ export function settingsView(store: Store, workspaceId: number, catalog: Catalog
     allowed_kinds: (s?.allowed_kinds ?? []).map((kind) => ({ kind, state: kindState(kind, catalog) })),
     answer_cap: s?.answer_cap ?? null,
     set_at: s?.set_at ?? null,
-    // D64: an unset cap is no limit; only an empty allowed list answers nothing.
-    answers_nothing: s === undefined || s.allowed_kinds.length === 0,
+    // D65: auto mode answers every run question (human-only codes included) and escalates only a risky one or a diversion.
+    auto_mode: s?.auto_mode ?? false,
+    // D64: an unset cap is no limit; only an empty allowed list answers nothing (and only while auto mode is off).
+    answers_nothing: s === undefined || (!s.auto_mode && s.allowed_kinds.length === 0),
     // The answer tools the project's Manager's own charter does not grant (`[]` with none missing or no Manager): while
     // any is missing the permission check refuses the call, so the Manager is never woken (`managerCanAct`).
     manager_grant_missing: managerOf === undefined ? [] : managerGrantMissing(store, managerOf),
@@ -140,16 +167,19 @@ export function settingsView(store: Store, workspaceId: number, catalog: Catalog
 export type SettingsWrite = { readonly ok: true } | { readonly ok: false; readonly error: string; readonly message: string };
 
 /**
- * The owner's write of a project's settings, `{allowed_kinds, answer_cap}`. Refused, writing nothing: `invalid_input`;
+ * The owner's write of a project's settings, `{allowed_kinds, answer_cap, auto_mode?}` (`auto_mode` absent keeps the
+ * saved value, off for a new row: D65). Refused, writing nothing: `invalid_input`;
  * `human_only_code` / `policy_exempt_code` for a code Loomwright never lets a policy answer; `unknown_kind` for a code
  * the active catalog lacks; `catalog_unreadable` when a code is given and the catalog can't be read.
  */
 export function setQuestionSettings(store: Store, workspaceId: number, body: unknown, catalog: CatalogRead, at: Date): SettingsWrite {
   const bad = (message: string): SettingsWrite => ({ ok: false, error: "invalid_input", message });
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return bad("the body is {allowed_kinds, answer_cap}");
-  const keys = Object.keys(body).sort();
-  if (keys.length !== 2 || keys[0] !== "allowed_kinds" || keys[1] !== "answer_cap") return bad("the body is exactly {allowed_kinds, answer_cap}");
-  const { allowed_kinds: kinds, answer_cap: cap } = body as { allowed_kinds: unknown; answer_cap: unknown };
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return bad("the body is {allowed_kinds, answer_cap, auto_mode?}");
+  const keys = Object.keys(body).filter((k) => k !== "auto_mode").sort();
+  if (keys.length !== 2 || keys[0] !== "allowed_kinds" || keys[1] !== "answer_cap") return bad("the body is exactly {allowed_kinds, answer_cap} and an optional auto_mode");
+  const { allowed_kinds: kinds, answer_cap: cap, auto_mode: autoRaw } = body as { allowed_kinds: unknown; answer_cap: unknown; auto_mode?: unknown };
+  if (autoRaw !== undefined && typeof autoRaw !== "boolean") return bad("auto_mode is true or false");
+  const auto = autoRaw ?? questionSettings(store, workspaceId)?.auto_mode ?? false;
   if (!Array.isArray(kinds) || kinds.length > MAX_ALLOWED_KINDS || kinds.some((k) => typeof k !== "string" || k === "")) return bad(`allowed_kinds is a list of at most ${MAX_ALLOWED_KINDS} kinds`);
   if (new Set(kinds).size !== kinds.length) return bad("allowed_kinds names a kind twice");
   if (cap !== null && (typeof cap !== "number" || !Number.isInteger(cap) || cap < 1 || cap > MAX_ANSWER_CAP)) return bad(`answer_cap is null (no limit) or a whole number from 1 to ${MAX_ANSWER_CAP}`);
@@ -162,11 +192,11 @@ export function setQuestionSettings(store: Store, workspaceId: number, body: unk
   }
   store
     .prepare(
-      `INSERT INTO project_question_settings (workspace_id, allowed_kinds, answer_cap, set_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT (workspace_id) DO UPDATE SET allowed_kinds = excluded.allowed_kinds, answer_cap = excluded.answer_cap, set_at = excluded.set_at`,
+      `INSERT INTO project_question_settings (workspace_id, allowed_kinds, answer_cap, set_at, auto_mode) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (workspace_id) DO UPDATE SET allowed_kinds = excluded.allowed_kinds, answer_cap = excluded.answer_cap, set_at = excluded.set_at, auto_mode = excluded.auto_mode`,
     )
-    .run(workspaceId, JSON.stringify(kinds), cap, at.toISOString());
-  appendEvent(store, "question_settings_set", { sessionId: null, taskId: null }, { workspace_id: workspaceId, allowed_kinds: kinds, answer_cap: cap }, at.toISOString());
+    .run(workspaceId, JSON.stringify(kinds), cap, at.toISOString(), auto ? 1 : 0);
+  appendEvent(store, "question_settings_set", { sessionId: null, taskId: null }, { workspace_id: workspaceId, allowed_kinds: kinds, answer_cap: cap, auto_mode: auto }, at.toISOString());
   return { ok: true };
 }
 
@@ -243,14 +273,59 @@ function citationRoots(store: Store, checkout: string, manager: string, extra: r
 }
 
 /**
+ * D65: the wider roots auto mode cites from: the run's whole checkout, its lane checkouts (`<checkout>-lanes/<run>`),
+ * and Loomwright's host state dirs under the Studio data dir. The Manager's memory is always a root.
+ */
+export function autoCitationRoots(store: Store, checkout: string, runId: string): string[] {
+  return [checkout, lanesRootOf(checkout, runId), join(store.dataDir, LOOMWRIGHT_STATE_ROOT)];
+}
+
+/** D65: a run's lane checkouts root (`<checkout>-lanes/<run>`), for the Manager's wake text. */
+export function lanesRootFor(checkout: string, runId: string): string {
+  return lanesRootOf(checkout, runId);
+}
+
+/** D65: a PR fact's citation name, `pr:<owner>/<repo>#<n>`. */
+const PR_FACT = /^pr:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([1-9][0-9]{0,9})$/;
+
+/** D65: the kernel's facts about a tracked PR, one `field: value` line each, as a PR citation is quoted from. */
+export function prFactsText(row: Readonly<Record<string, unknown>>): string {
+  const fields = ["repo", "number", "state", "head_sha", "ci_state", "approvals", "required", "owner_kind", "ticket_ref", "run_file", "item_id", "merged_by_gate", "updated"];
+  return fields.map((f) => `${f}: ${row[f] === null || row[f] === undefined ? "" : String(row[f])}`).join("\n");
+}
+
+/** The PR facts a `pr:` citation names, or why not (D65: only the project's own repo, only a PR the kernel tracks). */
+function prFactsOf(store: Store, name: string, repo: string | null): string | { readonly problem: string } {
+  const m = PR_FACT.exec(name);
+  if (m === null) return { problem: `${name} is not a PR fact name (pr:<owner>/<repo>#<number>)` };
+  if (repo === null || m[1]?.toLowerCase() !== repo.toLowerCase()) return { problem: `${name} is not a PR of this project's repo` };
+  const row = store.prepare<[string, number], Record<string, unknown>>("SELECT * FROM pr_tracks WHERE repo = ? COLLATE NOCASE AND number = ?").get(m[1] as string, Number(m[2]));
+  if (row === undefined) return { problem: `the kernel holds no facts about ${name}` };
+  return prFactsText(row);
+}
+
+/** D65: what auto mode adds to a citation check: the wider roots, and the project's repo for `pr:` facts. */
+export interface WiderEvidence {
+  readonly roots: readonly string[];
+  readonly repo: string | null;
+}
+
+/**
  * Why `citations` are refused, or `undefined`: each file resolves (symlinks followed) inside a root, and holds its quote
  * verbatim. `extraRoots`: a lane's own `.supervisor/requirements/` and `.supervisor/jobs/` for a lane question (D64).
+ * `wider` (D65, auto mode only): more roots, and `pr:<repo>#<n>` facts quoted from the kernel's `pr_tracks` row.
  */
-export function citationProblem(store: Store, citations: readonly Citation[], checkout: string, manager: string, extraRoots: readonly string[] = []): string | undefined {
+export function citationProblem(store: Store, citations: readonly Citation[], checkout: string, manager: string, extraRoots: readonly string[] = [], wider?: WiderEvidence): string | undefined {
   if (citations.length === 0) return "an answer needs at least one citation; with nothing to cite, escalate";
-  const roots = citationRoots(store, checkout, manager, extraRoots);
+  const roots = citationRoots(store, checkout, manager, [...extraRoots, ...(wider?.roots ?? [])]);
   for (const c of citations) {
     if (c.quote.trim().length < MIN_QUOTE) return `a quote is at least ${MIN_QUOTE} characters`;
+    if (wider !== undefined && c.file.startsWith("pr:")) {
+      const facts = prFactsOf(store, c.file, wider.repo);
+      if (typeof facts !== "string") return facts.problem;
+      if (!facts.includes(c.quote)) return `the quote is not found verbatim in the kernel's facts about ${c.file}`;
+      continue;
+    }
     let real: string;
     try {
       real = realpathSync(isAbsolute(c.file) ? c.file : join(checkout, c.file));
@@ -258,7 +333,9 @@ export function citationProblem(store: Store, citations: readonly Citation[], ch
       return `${c.file} does not exist`;
     }
     if (!roots.some((r) => real === r || real.startsWith(r + sep))) {
-      return `${c.file} is not the run's backlog item or brief (under .supervisor/requirements/ or .supervisor/jobs/) or the Manager's memory`;
+      return wider === undefined
+        ? `${c.file} is not the run's backlog item or brief (under .supervisor/requirements/ or .supervisor/jobs/) or the Manager's memory`
+        : `${c.file} is not in the run's checkout, its lane checkouts, Loomwright's state under the Studio data dir, or the Manager's memory`;
     }
     const st = statSync(real);
     if (!st.isFile() || st.size > MAX_CITED_FILE_BYTES) return `${c.file} is not a readable file of at most ${MAX_CITED_FILE_BYTES} bytes`;
@@ -325,6 +402,8 @@ export function continuationQueued(store: Store, sessionId: number): boolean {
  * non-empty allowed list naming `kind`, and `kind` still policy-answerable in the active catalog. `undefined` = yes.
  */
 export function kindRefusal(settings: QuestionSettings | undefined, kind: string, catalog: CatalogRead): ManagerResult | undefined {
+  // D65: auto mode answers every kind, human-only and policy-exempt codes and ad-hoc headers included.
+  if (settings?.auto_mode === true) return undefined;
   if (settings === undefined || settings.allowed_kinds.length === 0) return no("answers_nothing", "the owner has not allowed any kind for this project");
   if (!settings.allowed_kinds.includes(kind)) return no("kind_not_allowed", `the owner has not allowed ${kind} for this project`);
   const state = kindState(kind, catalog);
@@ -398,6 +477,88 @@ export interface AnswerInput {
   readonly answer: string;
   readonly note?: string;
   readonly citations: readonly Citation[];
+  /** D65: why, required (auto mode) for an answer that abandons, deletes, dismisses or waives. */
+  readonly reason?: string;
+  /** D65: what to validate after the merge, required (auto mode) for a waive; recorded as a tracked follow-up. */
+  readonly post_merge_validation?: string;
+}
+
+/** D65: the words that make an answer need a reason (abandon, delete, dismiss, waive, in any form). */
+const NEEDS_REASON = /\b(abandon|delet|dismiss|waiv)/i;
+/** D65: a waive, which also needs its post-merge validation. */
+const IS_WAIVE = /\bwaiv/i;
+
+/** D65: what an answer's text (the chosen option, or a stop answer) needs beyond its citation. Pure. */
+export function answerNeeds(text: string): { readonly reason: boolean; readonly validation: boolean } {
+  return { reason: NEEDS_REASON.test(text), validation: IS_WAIVE.test(text) };
+}
+
+interface AnswerExtras {
+  readonly reason?: string;
+  readonly validation?: string;
+}
+
+/** D65 (auto mode): the reason and post-merge validation `text` needs, or the refusal. Outside auto mode none is checked. */
+function extrasOf(auto: boolean, text: string, input: { readonly reason?: string; readonly post_merge_validation?: string }): AnswerExtras | ManagerResult {
+  const reason = input.reason?.trim() ?? "";
+  const validation = input.post_merge_validation?.trim() ?? "";
+  if (!auto) return reason === "" ? {} : { reason: reason.slice(0, MAX_REASON) };
+  const needs = answerNeeds(text);
+  if (needs.reason && reason.length < MIN_REASON) return no("reason_required", `an answer that abandons, deletes, dismisses or waives needs a reason of at least ${MIN_REASON} characters`);
+  if (needs.validation && validation.length < MIN_REASON) {
+    return no("post_merge_validation_required", "waive is for validation: validate before the merge when you can; waive only what can be checked only after the merge, and say what to check (post_merge_validation)");
+  }
+  return { ...(reason === "" ? {} : { reason: reason.slice(0, MAX_REASON) }), ...(needs.validation ? { validation: validation.slice(0, MAX_VALIDATION) } : {}) };
+}
+
+/**
+ * D65: a waive's post-merge validation as a tracked follow-up: one `tasks` row of kind `post_merge_validation`, assigned
+ * to the Manager, linked to the run and the question (one per question: its `dedupe_key`), and a `task_created` event.
+ */
+export function recordPostMergeFollowUp(
+  store: Store,
+  f: { readonly agent: string; readonly callerSession: number; readonly workspaceId: number; readonly runId: string; readonly ref: string; readonly question: string; readonly answer: string; readonly validation: string; readonly reason?: string },
+  at: string,
+): number {
+  const key = `post-merge:${f.workspaceId}:${f.runId}:${f.ref}`;
+  const existing = store.prepare<[string, string], number>("SELECT id FROM tasks WHERE kind = ? AND dedupe_key = ?").pluck().get(POST_MERGE_TASK_KIND, key);
+  if (existing !== undefined) return existing;
+  const title = `Validate after merge (run ${f.runId}): ${f.validation}`.slice(0, 300);
+  const links = {
+    workspace_id: f.workspaceId, run_id: f.runId, question_ref: f.ref, question: f.question.slice(0, 1000), answer: f.answer, validation: f.validation,
+    ...(f.reason === undefined ? {} : { reason: f.reason }), on_failure: "a failed check becomes a fix item for the owner",
+  };
+  const id = Number(
+    store
+      .prepare("INSERT INTO tasks (title, kind, state, assignee_agent, links_json, dedupe_key, created_at, updated_at) VALUES (?, ?, 'after_merge', ?, ?, ?, ?, ?)")
+      .run(title, POST_MERGE_TASK_KIND, f.agent, JSON.stringify(links), key, at, at).lastInsertRowid,
+  );
+  appendEvent(store, "task_created", { sessionId: f.callerSession, taskId: id }, { title, state: "after_merge", kind: POST_MERGE_TASK_KIND }, at);
+  return id;
+}
+
+/** The open post-merge follow-ups of run `runId` (D65), oldest first. */
+export function openPostMergeFollowUps(store: Store, workspaceId: number, runId: string): { readonly id: number; readonly validation: string }[] {
+  return store
+    .prepare<[string, number, string], { id: number; links_json: string }>(
+      `SELECT id, links_json FROM tasks WHERE kind = ? AND state = 'after_merge' AND json_valid(links_json)
+         AND json_extract(links_json, '$.workspace_id') = ? AND json_extract(links_json, '$.run_id') = ? ORDER BY id`,
+    )
+    .all(POST_MERGE_TASK_KIND, workspaceId, runId)
+    .map((r) => ({ id: r.id, validation: String((JSON.parse(r.links_json) as { validation?: unknown }).validation ?? "") }));
+}
+
+/** The answer record's and notification's D65 parts. */
+function extrasRecord(auto: boolean, extras: AnswerExtras, task: number | undefined): Record<string, unknown> {
+  return { mode: auto ? "auto" : "allowed", ...(extras.reason === undefined ? {} : { reason: extras.reason }), ...(extras.validation === undefined ? {} : { post_merge_validation: extras.validation }), ...(task === undefined ? {} : { follow_up_task: task }) };
+}
+function extrasLines(extras: AnswerExtras, task: number | undefined): string[] {
+  return [...(extras.reason === undefined ? [] : [`Why: ${extras.reason}`]), ...(extras.validation === undefined ? [] : [`Validate after the merge: ${extras.validation} (follow-up task ${task ?? "?"})`])];
+}
+
+/** The project's repo (for D65's `pr:` facts). */
+function repoOf(store: Store, workspaceId: number): string | null {
+  return store.prepare<[number], string | null>("SELECT repo FROM saved_workspaces WHERE id = ?").pluck().get(workspaceId) ?? null;
 }
 
 /** The Manager's answer to a run's question (a held card by `approval_id`, or a turn-ending question by `session_id`). */
@@ -413,16 +574,20 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
     if (questions.length !== 1) return no("batched", "the card asks several questions: Loomwright asks one gate per card, so it stays the owner's");
     const q = questions[0] as OwnerQuestion;
     if (q.multiSelect) return no("multi_select", "a multi-select question stays the owner's");
-    const kind = q.header;
-    if (!catalog.ok) return no("catalog_unreadable", `Loomwright's gate catalog can't be read (${catalog.reason})`);
-    const row = catalog.rows.find((r) => r.code === kind);
-    if (row === undefined) return no("not_a_gate_code", "a question whose header is not a catalog code is always the owner's");
+    const auto = questionSettings(store, ctx.workspaceId)?.auto_mode === true;
+    const kind = q.header.trim() === "" ? "(no header)" : q.header;
+    // D57: a catalog code only. D65 (auto mode): any header; a catalog code still keeps its own labels.
+    if (!auto && !catalog.ok) return no("catalog_unreadable", `Loomwright's gate catalog can't be read (${catalog.reason})`);
+    const row = catalog.ok ? catalog.rows.find((r) => r.code === kind) : undefined;
+    if (!auto && row === undefined) return no("not_a_gate_code", "a question whose header is not a catalog code is always the owner's");
     const g = gate(store, ctx, agent, kind, catalog);
     if ("ok" in g) return g;
-    if (!labelsMatch(q.options.map((o) => o.label), row)) return no("labels_mismatch", `the card's options are not exactly ${kind}'s catalog labels`);
+    if (row !== undefined && !labelsMatch(q.options.map((o) => o.label), row)) return no("labels_mismatch", `the card's options are not exactly ${kind}'s catalog labels`);
     const picked = q.options.find((o) => o.label === input.answer || offeredLabel(o.label) === input.answer);
     if (picked === undefined) return no("not_an_option", "the answer must be exactly one of the card's options");
-    const problem = citationProblem(store, input.citations, ctx.checkout, agent);
+    const extras = extrasOf(auto, picked.label, input);
+    if ("ok" in extras) return extras;
+    const problem = citationProblem(store, input.citations, ctx.checkout, agent, [], auto ? { roots: autoCitationRoots(store, ctx.checkout, g.runId), repo: repoOf(store, ctx.workspaceId) } : undefined);
     if (problem !== undefined) return no("citation_refused", problem);
     try {
       decideApproval(store, { id: input.approval_id, decision: "once", by: agent, answers: { [q.question]: picked.label }, ...(input.note === undefined || input.note.trim() === "" ? {} : { notes: { [q.question]: input.note } }) }, now);
@@ -430,10 +595,11 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
       if (err instanceof ApprovalError) return no(err.code, err.message);
       throw err;
     }
-    const record = { by: agent, kind, workspace_id: ctx.workspaceId, run_id: g.runId, session, approval_id: input.approval_id, question: q.question, answer: picked.label, citations: input.citations };
-    appendEvent(store, ANSWERED_EVENT, { sessionId: session, taskId: null }, record, at);
-    notifyOwner(store, `${agent} answered ${kind} for you`, [`Run ${g.runId}: ${q.question}`, `Answer: ${picked.label}`, ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
-    return { ok: true, answered: "card", approval_id: input.approval_id, run_id: g.runId, answers_left: answersLeft(store, g.settings, ctx.workspaceId, g.runId) };
+    const task = extras.validation === undefined ? undefined : recordPostMergeFollowUp(store, { agent, callerSession, workspaceId: ctx.workspaceId, runId: g.runId, ref: `approval:${input.approval_id}`, question: q.question, answer: picked.label, validation: extras.validation, ...(extras.reason === undefined ? {} : { reason: extras.reason }) }, at);
+    const record = { by: agent, kind, workspace_id: ctx.workspaceId, run_id: g.runId, session, approval_id: input.approval_id, question: q.question, answer: picked.label, citations: input.citations, ...extrasRecord(auto, extras, task) };
+    appendEvent(store, ANSWERED_EVENT, { sessionId: session, taskId: task ?? null }, record, at);
+    notifyOwner(store, `${agent} answered ${kind} for you${auto ? " (auto mode)" : ""}`, [`Run ${g.runId}: ${q.question}`, `Answer: ${picked.label}`, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
+    return { ok: true, answered: "card", approval_id: input.approval_id, run_id: g.runId, answers_left: answersLeft(store, g.settings, ctx.workspaceId, g.runId), ...(task === undefined ? {} : { follow_up_task: task }) };
   }
   const sessionId = input.session_id as number;
   const stopped = stoppedSession(store, sessionId);
@@ -443,15 +609,19 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
   if ("ok" in g) return g;
   const answer = input.answer.trim();
   if (answer === "" || answer.length > RUN_REPLY_MAX) return no("invalid_input", `the answer is 1 to ${RUN_REPLY_MAX} characters`);
-  const problem = citationProblem(store, input.citations, ctx.checkout, agent);
+  const auto = g.settings.auto_mode;
+  const extras = extrasOf(auto, answer, input);
+  if ("ok" in extras) return extras;
+  const problem = citationProblem(store, input.citations, ctx.checkout, agent, [], auto ? { roots: autoCitationRoots(store, ctx.checkout, g.runId), repo: repoOf(store, ctx.workspaceId) } : undefined);
   if (problem !== undefined) return no("citation_refused", problem);
   const payload = { agent: ctx.launch.agent, [AUTOMATE_RUN_KEY]: continuePayloadOf(ctx.launch, sessionId, managerReplyPrompt(agent, answer)) };
   const queued = enqueueEvent(store, { kind: "message", payload, sourceRef: `lw-manager-reply:${sessionId}` }, now);
   if (!queued.created) return no("continuation_queued", "this session was already answered");
   const question = lastSessionMessage(store, sessionId) ?? "";
-  const record = { by: agent, kind: RUN_STOP_QUESTION, workspace_id: ctx.workspaceId, run_id: g.runId, session: sessionId, question, answer, citations: input.citations };
-  appendEvent(store, ANSWERED_EVENT, { sessionId, taskId: null }, record, at);
-  notifyOwner(store, `${agent} answered a run's question for you`, [`Run ${g.runId}: ${question.slice(0, 500)}`, `Answer: ${answer.slice(0, 1000)}`, ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
+  const task = extras.validation === undefined ? undefined : recordPostMergeFollowUp(store, { agent, callerSession, workspaceId: ctx.workspaceId, runId: g.runId, ref: `session:${sessionId}`, question, answer: answer.slice(0, 1000), validation: extras.validation, ...(extras.reason === undefined ? {} : { reason: extras.reason }) }, at);
+  const record = { by: agent, kind: RUN_STOP_QUESTION, workspace_id: ctx.workspaceId, run_id: g.runId, session: sessionId, question, answer, citations: input.citations, ...extrasRecord(auto, extras, task) };
+  appendEvent(store, ANSWERED_EVENT, { sessionId, taskId: task ?? null }, record, at);
+  notifyOwner(store, `${agent} answered a run's question for you${auto ? " (auto mode)" : ""}`, [`Run ${g.runId}: ${question.slice(0, 500)}`, `Answer: ${answer.slice(0, 1000)}`, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
   return { ok: true, answered: "stop_question", session_id: sessionId, queue_id: queued.id, run_id: g.runId };
 }
 
@@ -464,6 +634,9 @@ export interface LaneRef {
   readonly tool_use_id: string;
   readonly after?: string;
 }
+
+/** A lane answer as the Manager gives it (D64), with D65's reason and post-merge validation. */
+export type LaneAnswerFull = LaneRef & { readonly answer: string; readonly note?: string; readonly citations: readonly Citation[]; readonly reason?: string; readonly post_merge_validation?: string };
 
 /** What the lane answer path needs beyond the store: the script runner, the install, the lane command env, the clock. */
 export interface LaneAnswerPathDeps {
@@ -499,15 +672,15 @@ function laneRunOf(store: Store, parentRunId: string, agent: string): { run: Lan
   return other === undefined ? no("no_manager", "the run's checkout is not a saved Loomwright project with a Manager") : no("not_the_manager", `only the project's Manager (${other}) answers its runs' questions`);
 }
 
-/** The lane question's kind: its header, or for a scope hold the gate it answers. */
-export function laneQuestionKind(q: { readonly tool_use_id: string; readonly header: string | null; readonly question: string | null; readonly lane: string }): string | ManagerResult {
+/** The lane question's kind: its header, or for a scope hold the gate it answers. `auto` (D65): a question with no header answers as `lane_question`. */
+export function laneQuestionKind(q: { readonly tool_use_id: string; readonly header: string | null; readonly question: string | null; readonly lane: string }, auto = false): string | ManagerResult {
   if (q.tool_use_id === SCOPE_HOLD_ID) {
     // A decided Serialize waits on another lane, not on an answer: re-choosing it stays the owner's.
     if (scopeWaitOf(q) !== null) return no("scope_wait", `${q.lane} waits for another lane after Serialize: only the owner chooses Serialize again`);
     const gate = scopeGateOf(q);
     return gate ?? no("not_a_gate_code", `${q.lane} is held, but Loomwright names no gate it answers`);
   }
-  return q.header ?? no("not_a_gate_code", "a lane question with no header is always the owner's");
+  return q.header ?? (auto ? LANE_NO_HEADER : no("not_a_gate_code", "a lane question with no header is always the owner's"));
 }
 
 /**
@@ -516,7 +689,7 @@ export function laneQuestionKind(q: { readonly tool_use_id: string; readonly hea
  * row's and the answer is one of them, every citation is verbatim, the cap if any is not reached), then the owner's
  * own lane path (`answerLane`: `lane-answer`, or `lane-scope-decide` for a scope hold), recorded `by` the Manager.
  */
-export async function answerLaneQuestion(store: Store, callerSession: number, input: LaneRef & { readonly answer: string; readonly note?: string; readonly citations: readonly Citation[] }, catalog: CatalogRead, deps: LaneAnswerPathDeps): Promise<ManagerResult> {
+export async function answerLaneQuestion(store: Store, callerSession: number, input: LaneAnswerFull, catalog: CatalogRead, deps: LaneAnswerPathDeps): Promise<ManagerResult> {
   const agent = callerAgent(store, callerSession);
   if (typeof agent !== "string") return agent;
   if (!isRunId(input.parent_run_id) || !isLaneName(input.lane) || !isToolUseId(input.tool_use_id) || (input.after !== undefined && !isLaneName(input.after))) {
@@ -530,7 +703,7 @@ export async function answerLaneQuestion(store: Store, callerSession: number, in
   flight.questions.add(questionKey);
   let slot: string | undefined;
   try {
-    return await answerClaimedLaneQuestion(store, agent, found, input, catalog, deps, (key) => {
+    return await answerClaimedLaneQuestion(store, callerSession, agent, found, input, catalog, deps, (key) => {
       slot = key;
       flight.perRun.set(key, (flight.perRun.get(key) ?? 0) + 1);
     });
@@ -547,9 +720,10 @@ export async function answerLaneQuestion(store: Store, callerSession: number, in
 /** `answerLaneQuestion` once its question is claimed; `reserve` takes the run's in-flight slot right after the cap check. */
 async function answerClaimedLaneQuestion(
   store: Store,
+  callerSession: number,
   agent: string,
   found: { run: LaneRunRow; workspaceId: number; checkout: string },
-  input: LaneRef & { readonly answer: string; readonly note?: string; readonly citations: readonly Citation[] },
+  input: LaneAnswerFull,
   catalog: CatalogRead,
   deps: LaneAnswerPathDeps,
   reserve: (key: string) => void,
@@ -557,6 +731,7 @@ async function answerClaimedLaneQuestion(
   const { run: lr, workspaceId, checkout } = found;
   if (lr.settled_at !== null) return no("question_not_pending", `run ${lr.parent_run_id} is settled`);
   const settings = questionSettings(store, workspaceId);
+  const auto = settings?.auto_mode === true;
   const install = deps.installOf(lr.coordinator_session);
   if (install === undefined) return no("loomwright_unavailable", "the coordinator session's Loomwright install is not recorded");
   const run = deps.run ?? runScript;
@@ -564,22 +739,26 @@ async function answerClaimedLaneQuestion(
   if (!inbox.ok) return no("lane_inbox_unreadable", inbox.reason);
   const q = inbox.questions.find((x) => x.lane === input.lane && x.tool_use_id === input.tool_use_id);
   if (q === undefined) return no("question_not_pending", `${input.lane} has no pending question ${input.tool_use_id}`);
-  const kind = laneQuestionKind(q);
+  const kind = laneQuestionKind(q, auto);
   if (typeof kind !== "string") return kind;
-  if (!catalog.ok) return no("catalog_unreadable", `Loomwright's gate catalog can't be read (${catalog.reason})`);
-  const row = catalog.rows.find((r) => r.code === kind);
-  if (row === undefined) return no("not_a_gate_code", "a question whose header is not a catalog code is always the owner's");
+  // D57/D64: a catalog code only. D65 (auto mode): any header; a catalog code still keeps its own labels.
+  if (!auto && !catalog.ok) return no("catalog_unreadable", `Loomwright's gate catalog can't be read (${catalog.reason})`);
+  const row = catalog.ok ? catalog.rows.find((r) => r.code === kind) : undefined;
+  if (!auto && row === undefined) return no("not_a_gate_code", "a question whose header is not a catalog code is always the owner's");
   const refused = kindRefusal(settings, kind, catalog);
   if (refused !== undefined || settings === undefined) return refused ?? no("answers_nothing", "no settings");
   const capped = capRefusal(store, settings, workspaceId, lr.parent_run_id);
   if (capped !== undefined) return capped;
   // No await between the cap check and the reservation: a second call in flight sees this one counted.
   reserve(runKey(workspaceId, lr.parent_run_id));
-  if (!labelsMatch(q.options, row)) return no("labels_mismatch", `the question's options are not exactly ${kind}'s catalog labels`);
+  if (row !== undefined && !labelsMatch(q.options, row)) return no("labels_mismatch", `the question's options are not exactly ${kind}'s catalog labels`);
   const label = q.options.find((o) => o === input.answer || offeredLabel(o) === input.answer);
   if (label === undefined) return no("not_an_option", "the answer must be exactly one of the question's options");
+  const extras = extrasOf(auto, label, input);
+  if ("ok" in extras) return extras;
   const laneDir = `${lanesRootOf(lr.checkout, lr.parent_run_id)}/${q.lane}`;
-  const problem = citationProblem(store, input.citations, checkout, agent, [join(laneDir, ".supervisor", "requirements"), join(laneDir, ".supervisor", "jobs")]);
+  const wider = auto ? { roots: autoCitationRoots(store, lr.checkout, lr.parent_run_id), repo: repoOf(store, workspaceId) } : undefined;
+  const problem = citationProblem(store, input.citations, checkout, agent, [join(laneDir, ".supervisor", "requirements"), join(laneDir, ".supervisor", "jobs")], wider);
   if (problem !== undefined) return no("citation_refused", problem);
   const envOf = deps.envOf;
   if (envOf === undefined) return no("lane_env_unavailable", "the kernel has no session manager to build the lane command env");
@@ -592,38 +771,83 @@ async function answerClaimedLaneQuestion(
   );
   if (!answered.ok) return no(answered.error, answered.message);
   const now = deps.now();
+  const at = now.toISOString();
+  const task =
+    extras.validation === undefined
+      ? undefined
+      : recordPostMergeFollowUp(store, { agent, callerSession, workspaceId, runId: lr.parent_run_id, ref: `lane:${q.lane}:${q.tool_use_id}`, question: q.question ?? "", answer: label, validation: extras.validation, ...(extras.reason === undefined ? {} : { reason: extras.reason }) }, at);
   const record = {
     by: agent, kind, workspace_id: workspaceId, run_id: lr.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, question: q.question ?? "",
     answer: label, after: input.after ?? null, ...(input.note === undefined || input.note.trim() === "" ? {} : { note: input.note }), citations: input.citations, line: answered.line,
+    ...extrasRecord(auto, extras, task),
   };
-  appendEvent(store, ANSWERED_EVENT, { sessionId: lr.coordinator_session, taskId: null }, record, now.toISOString());
-  notifyOwner(store, `${agent} answered ${kind} for lane ${q.lane}`, [`Run ${lr.parent_run_id}, lane ${q.lane}: ${(q.question ?? "").slice(0, 500)}`, `Answer: ${label}`, answered.line, ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
-  return { ok: true, answered: "lane", lane: q.lane, run_id: lr.parent_run_id, line: answered.line, ...(answered.status === undefined ? {} : { status: answered.status }), answers_left: answersLeft(store, settings, workspaceId, lr.parent_run_id) };
+  appendEvent(store, ANSWERED_EVENT, { sessionId: lr.coordinator_session, taskId: task ?? null }, record, at);
+  notifyOwner(store, `${agent} answered ${kind} for lane ${q.lane}${auto ? " (auto mode)" : ""}`, [`Run ${lr.parent_run_id}, lane ${q.lane}: ${(q.question ?? "").slice(0, 500)}`, `Answer: ${label}`, answered.line, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
+  return { ok: true, answered: "lane", lane: q.lane, run_id: lr.parent_run_id, line: answered.line, ...(answered.status === undefined ? {} : { status: answered.status }), answers_left: answersLeft(store, settings, workspaceId, lr.parent_run_id), ...(task === undefined ? {} : { follow_up_task: task }) };
 }
 
-/** The Manager hands a run's question to the owner: one event and one owner notification; the question stays as it is. */
-export function escalateRunQuestion(store: Store, callerSession: number, input: { approval_id?: number; session_id?: number; lane?: LaneRef; reason: string }, now: Date): ManagerResult {
+/** D65: the ground a project's settings need on an escalation, or the refusal: required in auto mode, `explain_approval` only for an approval card. */
+function groundProblem(store: Store, workspaceId: number, ground: EscalationGround | undefined, approval: { readonly question: boolean } | undefined): ManagerResult | undefined {
+  if (ground === undefined) {
+    return questionSettings(store, workspaceId)?.auto_mode === true ? no("ground_required", `in auto mode an escalation names its ground: ${ESCALATION_GROUNDS.join(", ")}`) : undefined;
+  }
+  if (!(ESCALATION_GROUNDS as readonly string[]).includes(ground)) return no("invalid_input", `ground is one of ${ESCALATION_GROUNDS.join(", ")}`);
+  if (ground === "explain_approval" && (approval === undefined || approval.question)) return no("invalid_input", "explain_approval is for an approval card (a push, PR, merge or settings change) named by approval_id");
+  return undefined;
+}
+
+/** How an escalation's ground reads to the owner. */
+function groundText(ground: EscalationGround | undefined): string {
+  switch (ground) {
+    case "risky":
+      return " (risky)";
+    case "diversion":
+      return " (a diversion from the plan)";
+    case "cannot_answer":
+      return " (it can't answer it)";
+    case "explain_approval":
+      return " (an approval card only you decide)";
+    default:
+      return "";
+  }
+}
+
+/**
+ * The Manager hands a run's question to the owner: one event and one owner notification; the question stays as it is.
+ * D65: in auto mode it names its `ground` (risky, diversion, cannot_answer); `explain_approval` explains an approval card
+ * the owner alone decides, which stays pending.
+ */
+export function escalateRunQuestion(store: Store, callerSession: number, input: { approval_id?: number; session_id?: number; lane?: LaneRef; reason: string; ground?: EscalationGround }, now: Date): ManagerResult {
   const agent = callerAgent(store, callerSession);
   if (typeof agent !== "string") return agent;
   if ([input.approval_id, input.session_id, input.lane].filter((v) => v !== undefined).length !== 1) return no("invalid_input", "name the question by exactly one of approval_id, session_id or lane");
+  const ground = input.ground;
+  const why = groundText(ground);
   if (input.lane !== undefined) {
     if (!isRunId(input.lane.parent_run_id) || !isLaneName(input.lane.lane) || !isToolUseId(input.lane.tool_use_id)) return no("invalid_input", "lane is {parent_run_id, lane (L1 to L99), tool_use_id}");
     const found = laneRunOf(store, input.lane.parent_run_id, agent);
     if ("ok" in found) return found;
+    const refused = groundProblem(store, found.workspaceId, ground, undefined);
+    if (refused !== undefined) return refused;
     const { lane, tool_use_id } = input.lane;
     const reason = input.reason.trim().slice(0, MAX_REASON);
-    appendEvent(store, ESCALATED_EVENT, { sessionId: found.run.coordinator_session, taskId: null }, { by: agent, workspace_id: found.workspaceId, run_id: found.run.parent_run_id, lane, tool_use_id, reason }, now.toISOString());
-    notifyOwner(store, `${agent} left lane ${lane}'s question for you`, [`Run ${found.run.parent_run_id}, lane ${lane}: answer it on the Lanes page.`, `Why: ${reason}`], now);
+    appendEvent(store, ESCALATED_EVENT, { sessionId: found.run.coordinator_session, taskId: null }, { by: agent, workspace_id: found.workspaceId, run_id: found.run.parent_run_id, lane, tool_use_id, reason, ground: ground ?? null }, now.toISOString());
+    notifyOwner(store, `${agent} left lane ${lane}'s question for you${why}`, [`Run ${found.run.parent_run_id}, lane ${lane}: answer it on the Lanes page.`, `Why: ${reason}`], now);
     return { ok: true, escalated: true };
   }
-  const sessionId = input.approval_id !== undefined ? getApproval(store, input.approval_id)?.requesting_session : input.session_id;
+  const approval = input.approval_id === undefined ? undefined : getApproval(store, input.approval_id);
+  const sessionId = input.approval_id !== undefined ? approval?.requesting_session : input.session_id;
   if (sessionId === undefined || sessionId === null) return no("not_found", "no such question");
   const ctx = runContextOf(store, sessionId);
   if ("error" in ctx) return no(ctx.error, ctx.message);
   if (agent !== ctx.manager) return no("not_the_manager", `only the project's Manager (${ctx.manager}) escalates its runs' questions`);
+  const isQuestion = approval === undefined ? undefined : { question: ownerQuestionsOf(JSON.parse(approval.payload_json) as unknown) !== undefined };
+  const refused = groundProblem(store, ctx.workspaceId, ground, isQuestion);
+  if (refused !== undefined) return refused;
   const reason = input.reason.trim().slice(0, MAX_REASON);
-  appendEvent(store, ESCALATED_EVENT, { sessionId, taskId: null }, { by: agent, workspace_id: ctx.workspaceId, session: sessionId, approval_id: input.approval_id ?? null, reason }, now.toISOString());
-  notifyOwner(store, `${agent} left a run's question for you`, [input.approval_id !== undefined ? `Approval ${input.approval_id} waits in Approvals.` : `Session ${sessionId} waits for your Reply.`, `Why: ${reason}`], now);
+  appendEvent(store, ESCALATED_EVENT, { sessionId, taskId: null }, { by: agent, workspace_id: ctx.workspaceId, session: sessionId, approval_id: input.approval_id ?? null, reason, ground: ground ?? null }, now.toISOString());
+  const where = input.approval_id === undefined ? `Session ${sessionId} waits for your Reply.` : ground === "explain_approval" ? `Approval ${input.approval_id} waits in Approvals: only you decide it.` : `Approval ${input.approval_id} waits in Approvals.`;
+  notifyOwner(store, ground === "explain_approval" ? `${agent} explains approval ${input.approval_id} for you` : `${agent} left a run's question for you${why}`, [where, `${ground === "explain_approval" ? "Explanation" : "Why"}: ${reason}`], now);
   return { ok: true, escalated: true };
 }
 
@@ -700,7 +924,7 @@ export const QUESTION_TOOLS: readonly ContributedTool[] = Object.freeze([
   defineTool({
     name: "kernel_run_question_answer",
     job: "answer_run_questions",
-    description: "Manager: answer an allowed run question (approval_id, session_id, or a parallel run's lane question) with an option and verbatim citations {file, quote}.",
+    description: "Manager: answer a run question (approval_id, session_id or lane) with an option and verbatim citations {file, quote}; reason and post_merge_validation as the wake says.",
     shape: {
       approval_id: z.number().int().positive().optional(),
       session_id: z.number().int().positive().optional(),
@@ -708,19 +932,28 @@ export const QUESTION_TOOLS: readonly ContributedTool[] = Object.freeze([
       answer: z.string().min(1).max(RUN_REPLY_MAX),
       note: z.string().max(2000).optional(),
       citations: z.array(citationShape).min(1).max(MAX_CITATIONS),
+      reason: z.string().max(MAX_REASON).optional(),
+      post_merge_validation: z.string().max(MAX_VALIDATION).optional(),
     },
     handler: async (args, ctx) => {
       const { lane, ...rest } = args;
       if (lane === undefined) return result(answerRunQuestion(ctx.store, ctx.sessionId, rest, readGateCatalog(), ctx.now()));
       if (rest.approval_id !== undefined || rest.session_id !== undefined) return result(no("invalid_input", "name the question by exactly one of approval_id, session_id or lane"));
-      return result(await answerLaneQuestion(ctx.store, ctx.sessionId, { ...lane, answer: rest.answer, ...(rest.note === undefined ? {} : { note: rest.note }), citations: rest.citations }, readGateCatalog(), laneDepsOf(ctx)));
+      const { approval_id: _a, session_id: _s, ...answer } = rest;
+      return result(await answerLaneQuestion(ctx.store, ctx.sessionId, { ...lane, ...answer }, readGateCatalog(), laneDepsOf(ctx)));
     },
   }),
   defineTool({
     name: "kernel_run_question_escalate",
     job: "answer_run_questions",
-    description: "Manager: leave a run question to the owner, with why.",
-    shape: { approval_id: z.number().int().positive().optional(), session_id: z.number().int().positive().optional(), lane: laneShape.optional(), reason: z.string().min(1).max(MAX_REASON) },
+    description: "Manager: leave a run question to the owner, with why and its ground.",
+    shape: {
+      approval_id: z.number().int().positive().optional(),
+      session_id: z.number().int().positive().optional(),
+      lane: laneShape.optional(),
+      reason: z.string().min(1).max(MAX_REASON),
+      ground: z.enum(ESCALATION_GROUNDS).optional(),
+    },
     handler: (args, ctx) => result(escalateRunQuestion(ctx.store, ctx.sessionId, args, ctx.now())),
   }),
   defineTool({
