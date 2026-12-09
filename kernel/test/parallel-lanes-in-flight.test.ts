@@ -268,16 +268,20 @@ describe("a running run with lanes in flight is not stranded (bug A)", () => {
     });
   });
 
-  it("a Loomwright update is blocked by a run with lanes in flight, and waits on a stranded one", () => {
+  it("a Loomwright update is blocked by a lane that runs or is resuming, not by one awaiting input (S6, D66), and waits on a stranded one", () => {
     table([["L1", "56226", "launched"]]);
     question("L1", Q);
-    const read = readRunState(env.checkout, { ps: psNone });
-    const check = updateCheck(env.store, [{ id: 1, path: env.checkout }], () => read);
-    expect(check.blockers).toEqual([{ workspace_id: 1, text: `${env.checkout}: Loomwright run ${RUN} has lanes running (L1 awaiting input)` }]);
-    expect(check.waiting).toEqual([]);
+    const ws = [{ id: 1, path: env.checkout }];
+    // Awaiting the owner's answer: no lane process runs, so the update may go; the lane is named as waiting.
+    const waiting = readRunState(env.checkout, { ps: psNone });
+    expect(updateCheck(env.store, ws, () => waiting)).toEqual({ blockers: [], waiting: [{ workspace_id: 1, path: env.checkout, stranded: [], paused: [], lanes_awaiting_input: [`${RUN} L1`] }] });
+    // Just answered: its relaunch may be starting (resuming), so the update waits.
+    question("L1", Q, 1_000);
+    const resuming = readRunState(env.checkout, { ps: psNone });
+    expect(updateCheck(env.store, ws, () => resuming).blockers).toEqual([{ workspace_id: 1, text: `${env.checkout}: Loomwright run ${RUN} has lanes running (L1 resuming)` }]);
     question("L1", Q, LANE_RESUME_GRACE_MS + 60_000);
     const after = readRunState(env.checkout, { ps: psNone });
-    expect(updateCheck(env.store, [{ id: 1, path: env.checkout }], () => after)).toEqual({ blockers: [], waiting: [{ workspace_id: 1, path: env.checkout, stranded: [RUN], paused: [] }] });
+    expect(updateCheck(env.store, ws, () => after)).toEqual({ blockers: [], waiting: [{ workspace_id: 1, path: env.checkout, stranded: [RUN], paused: [], lanes_awaiting_input: [] }] });
   });
 });
 

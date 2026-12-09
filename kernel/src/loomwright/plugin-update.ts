@@ -8,9 +8,12 @@
 // two commands are Claude Code's, the arguments are the constants below (never text from a request, a charter or a
 // report), and the binary is an absolute path resolved here and run with `execFile` (never a shell string).
 //
-// Who starts it: only the owner's `POST /loomwright/plugin-update`. The API server refuses it to a kernel-started
-// session (`isPluginUpdateStart`), no tool or `studio` subcommand reaches it, and no signal, mode or schedule starts
-// it. The click is the consent (D62 says why there is no approval card).
+// Who starts it: the owner's `POST /loomwright/plugin-update`, and (D66) the kernel's due work while the owner's
+// unattended switch is on (`unattendedUpdateDue`). The API server refuses the `POST` and the switch's `PUT` to a
+// kernel-started session (`isPluginUpdateStart`), no tool or `studio` subcommand reaches either, and no signal, mode or
+// schedule starts it. The click is the consent (D62 says why there is no approval card); for an unattended update the
+// owner's switch is (D66). Both go through `startPluginUpdate`: the same two commands, version reads, refusals and
+// events (`plugin_update_started`, `plugin_update_ended`, with `by`).
 //
 // When it refuses: while one is already running; while the kill switch is engaged; and while anything runs in a saved
 // workspace (`updateCheck`): a Loomwright run that is running (the run lock held by a live process), a run state that
@@ -31,17 +34,28 @@
 // falls back to Catch up and treats every command as outward until a pin is written
 // (`docs/evidence/pin-loomwright-18.11.0.md`).
 //
+// D66, the unattended update (S8): an owner switch, `<dataDir>/config/loomwright-unattended-update.json`, absent = off
+// (the default; `config/` is protected from every session). While it is on, each loop tick checks for a safe point
+// (`updateCheck` names no blocker, no kill switch, no pause, no update running) and starts the same update when the
+// local marketplace copy offers a newer release than the installed one, or at most hourly to refresh the marketplace.
+// It installs only a newer `MAJOR.MINOR.PATCH` (never a downgrade, never a version it can't read), backs off
+// `UNATTENDED_RETRY_MS` after a failed attempt, and notifies the owner of what it installed and why, or once of a
+// failure. It never resumes a run: that is Loomwright's (D66).
+//
 // State: the current or last update is kept in memory per store. A kernel stopped mid-update loses only that record
 // (invariant 2); the versions are re-read from disk on every view.
 import { execFile } from "node:child_process";
-import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { stripCredentialEnv } from "../auth/credential-env.js";
 import { readActiveRunState } from "../automate/retired-runs.js";
 import { lanesInFlight } from "../automate/run-state.js";
-import type { RunStateRead } from "../automate/run-state.js";
+import type { RunFile, RunStateRead } from "../automate/run-state.js";
 import type { Store } from "../store/store.js";
+import { NO_REF, appendEvent } from "../loop/internal.js";
+import { recordNotification } from "../notifications/record.js";
+import { writeFileAtomic } from "../tools/handoff.js";
 import { readBounded } from "./bounded-read.js";
 import { workspaceRunningOf } from "./catalogue.js";
 import { isExactCockpitPin } from "./pin-adoption.js";
@@ -227,6 +241,12 @@ export interface UpdateWaitingRuns {
   readonly path: string;
   readonly stranded: readonly string[];
   readonly paused: readonly string[];
+  /**
+   * S6: lanes that wait on the owner's answer, as `<run_id> <lane>`. Such a lane's `_lane-run` process has ended (a
+   * live one reads `running`), so it runs nothing: `lane-answer` relaunches it through the active install's lane
+   * script, on whichever version is installed then, as a paused run resumes.
+   */
+  readonly lanes_awaiting_input: readonly string[];
 }
 
 /** What blocks an update now, and the runs that will resume on whichever version is installed. */
@@ -236,6 +256,16 @@ export interface UpdateCheck {
 }
 
 const MAX_NAMED_RUNS = 5;
+
+/**
+ * S6: the lanes of `run` that block an update: a live `_lane-run` process (`running`), or an answer written so recently
+ * that its relaunch may be starting (`resuming`, Loomwright's answer-relaunch grace). Never a lane awaiting the owner's
+ * input: its process has ended (`../loomwright/lanes.ts` `readLanesOf` reads a live process as `running` first), and
+ * its answer relaunches it through the active install, as a paused run resumes on the version installed then.
+ */
+export function lanesRunning(run: Pick<RunFile, "lanes">): readonly { readonly lane: string; readonly state: "running" | "resuming" }[] {
+  return lanesInFlight(run).flatMap((l) => (l.state === "awaiting_input" ? [] : [{ lane: l.lane, state: l.state }]));
+}
 
 /**
  * Work that is running now, which an update would change the version under, per saved workspace: a held run lock (its
@@ -262,13 +292,18 @@ export function updateCheck(
       const ids = read.runs.filter((r) => r.status === "running").map((r) => r.run_id);
       blockers.push({ workspace_id: ws.id, text: `${ws.path}: a Loomwright run is running${ids.length > 0 ? ` (${ids.slice(0, 3).join(", ")})` : ""} (the run lock is held${read.lock.pid === null ? "" : ` by pid ${read.lock.pid}`})` });
     } else {
-      // A parallel run's lanes in flight are work running now, whether or not its coordinator still holds the lock.
-      for (const r of read.runs.filter((x) => lanesInFlight(x).length > 0)) {
-        blockers.push({ workspace_id: ws.id, text: `${ws.path}: Loomwright run ${r.run_id} has lanes running (${lanesInFlight(r).map((l) => `${l.lane} ${l.state.replace("_", " ")}`).join(", ")})` });
+      // A parallel run's lanes whose process runs, or was just answered and is about to relaunch (`resuming`), are work
+      // running now, whether or not its coordinator still holds the lock. A lane awaiting the owner's input is not (S6).
+      for (const r of read.runs) {
+        const busy = lanesRunning(r);
+        if (busy.length > 0) blockers.push({ workspace_id: ws.id, text: `${ws.path}: Loomwright run ${r.run_id} has lanes running (${busy.map((l) => `${l.lane} ${l.state}`).join(", ")})` });
       }
       const stranded = read.runs.filter((r) => r.status === "running" && lanesInFlight(r).length === 0).map((r) => r.run_id);
       const paused = read.runs.filter((r) => r.status === "paused").map((r) => r.run_id);
-      if (stranded.length + paused.length > 0) waiting.push({ workspace_id: ws.id, path: ws.path, stranded: stranded.slice(0, MAX_NAMED_RUNS), paused: paused.slice(0, MAX_NAMED_RUNS) });
+      const awaiting = read.runs.flatMap((r) => lanesInFlight(r).filter((l) => l.state === "awaiting_input").map((l) => `${r.run_id} ${l.lane}`));
+      if (stranded.length + paused.length + awaiting.length > 0) {
+        waiting.push({ workspace_id: ws.id, path: ws.path, stranded: stranded.slice(0, MAX_NAMED_RUNS), paused: paused.slice(0, MAX_NAMED_RUNS), lanes_awaiting_input: awaiting.slice(0, MAX_NAMED_RUNS) });
+      }
     }
     if (running.sessions.length > 0) {
       const ids = running.sessions.slice(0, 3).map((s) => `#${s.id} ${s.agent}`);
@@ -293,6 +328,9 @@ export function updateBlockers(
 
 export type UpdateStepName = "marketplace" | "plugin";
 
+/** Who started an update (D66). */
+export type UpdateStartedBy = "owner" | "unattended";
+
 /** One of the two commands as it ran. */
 export interface UpdateStepRecord {
   readonly step: UpdateStepName;
@@ -311,6 +349,8 @@ export interface UpdateStepRecord {
  */
 export interface UpdateRun {
   readonly state: "running" | "updated" | "up_to_date" | "unchanged" | "refused" | "failed";
+  /** Who started it: the owner's click, or the kernel at a safe point under the owner's unattended switch (D66). */
+  readonly by: UpdateStartedBy;
   readonly started_at: string;
   readonly finished_at: string | null;
   /** The step running now; null once it ended. */
@@ -343,6 +383,8 @@ export interface PluginUpdateView {
   /** A configured Loomwright folder wins over the user install (D32): an update then doesn't change what Studio runs. */
   readonly configured_dir: string | null;
   readonly run: UpdateRun | null;
+  /** D66: the owner's unattended switch. */
+  readonly unattended: UnattendedUpdateSetting;
 }
 
 export interface PluginUpdateDeps {
@@ -392,6 +434,7 @@ export function pluginUpdateView(deps: PluginUpdateDeps): PluginUpdateView {
     ...updateCheck(deps.store, deps.workspaces(), deps.readRunState),
     configured_dir: configured,
     run: RUNS.get(deps.store) ?? null,
+    unattended: readUnattendedUpdate(deps.store.dataDir),
   };
 }
 
@@ -413,12 +456,22 @@ function findNote(store: Store, before: string | null, after: string): { readonl
   return notification === undefined && path === null ? null : { path, notification_id: notification ?? null };
 }
 
+/** How an update is started: by whom, and (D66) whether it may install only a newer release. */
+export interface StartOptions {
+  readonly by?: UpdateStartedBy;
+  /** Install only a `MAJOR.MINOR.PATCH` newer than the installed one (the unattended update). */
+  readonly newerOnly?: boolean;
+  /** The local marketplace copy's version that made an unattended update pending, for its event; null for a refresh. */
+  readonly pending?: string | null;
+}
+
 /**
- * The owner's click. Refuses (nothing runs) while an update runs, while the kill switch is engaged, without a `claude`
+ * The owner's click, or (D66) the unattended update. Refuses (nothing runs) while an update runs, while the kill switch is engaged, without a `claude`
  * binary, or while `updateBlockers` names anything. Otherwise answers the `running` record at once and runs the two
  * steps in the background (`done`).
  */
-export function startPluginUpdate(deps: PluginUpdateDeps): StartPluginUpdate {
+export function startPluginUpdate(deps: PluginUpdateDeps, opts: StartOptions = {}): StartPluginUpdate {
+  const by = opts.by ?? "owner";
   const current = RUNS.get(deps.store);
   if (current?.state === "running") return { ok: false, error: "update_running", message: "an update of Loomwright is already running" };
   if (deps.killSwitchEngaged()) return { ok: false, error: "kill_switch_engaged", message: "the kill switch is engaged: nothing starts until it is released" };
@@ -429,14 +482,23 @@ export function startPluginUpdate(deps: PluginUpdateDeps): StartPluginUpdate {
   if (blockers.length > 0) return { ok: false, error: "busy", message: `Loomwright is in use: ${blockers.map((b) => b.text).join("; ")}`, blockers };
 
   const before = readInstalledVersion(paths.installed).version;
-  let run: UpdateRun = { state: "running", started_at: deps.now().toISOString(), finished_at: null, step: "marketplace", before, marketplace: null, after: null, steps: [], message: null, note: null, pinned: null };
+  let run: UpdateRun = { state: "running", by, started_at: deps.now().toISOString(), finished_at: null, step: "marketplace", before, marketplace: null, after: null, steps: [], message: null, note: null, pinned: null };
   RUNS.set(deps.store, run);
+  appendEvent(deps.store, UPDATE_STARTED_EVENT, NO_REF, { by, before, pending: opts.pending ?? null }, run.started_at);
   const set = (patch: Partial<UpdateRun>): UpdateRun => {
     run = { ...run, ...patch };
     RUNS.set(deps.store, run);
     return run;
   };
-  const end = (state: UpdateRun["state"], message: string | null, patch: Partial<UpdateRun> = {}): UpdateRun => set({ ...patch, state, message, step: null, finished_at: deps.now().toISOString() });
+  const end = (state: UpdateRun["state"], message: string | null, patch: Partial<UpdateRun> = {}): UpdateRun => {
+    const ended = set({ ...patch, state, message, step: null, finished_at: deps.now().toISOString() });
+    try {
+      appendEvent(deps.store, UPDATE_ENDED_EVENT, NO_REF, { by, state, before: ended.before, marketplace: ended.marketplace, after: ended.after, message }, ended.finished_at ?? ended.started_at);
+    } catch {
+      // A closed store (the kernel stopping) loses only the event; the record above is kept.
+    }
+    return ended;
+  };
   const runner = deps.runner ?? runClaudeCommand;
   const env = updateEnv(deps.env ?? process.env);
 
@@ -457,6 +519,9 @@ export function startPluginUpdate(deps: PluginUpdateDeps): StartPluginUpdate {
       set({ marketplace: offered.version });
       if (offered.version === null) return end("failed", `the marketplace's version can't be read: ${offered.reason ?? "unknown"}`);
       if (before !== null && offered.version === before) return end("up_to_date", `Loomwright ${before} is the marketplace's version: the plugin update did not run`, { after: before });
+      if (opts.newerOnly === true && (before === null || !isNewerRelease(before, offered.version))) {
+        return end("refused", `the marketplace offers ${offered.version}, not newer than the installed ${before ?? "(unreadable)"}: an unattended update installs only a newer version, so the plugin update did not run`, { after: before });
+      }
       // The marketplace refresh took time: re-check that nothing started before the scripts are swapped.
       const now = updateBlockers(deps.store, deps.workspaces(), deps.readRunState);
       if (now.length > 0) return end("refused", `something started while the marketplace updated, so the plugin update did not run: ${now.map((b) => b.text).join("; ")}`);
@@ -484,10 +549,211 @@ export function startPluginUpdate(deps: PluginUpdateDeps): StartPluginUpdate {
 
 /** Whether `method path` is the owner's update click: refused to a kernel-started session by the API server. */
 export function isPluginUpdateStart(method: string | undefined, path: string): boolean {
-  return method !== undefined && method !== "GET" && method !== "HEAD" && path === "/loomwright/plugin-update";
+  return method !== undefined && method !== "GET" && method !== "HEAD" && (path === "/loomwright/plugin-update" || path === UNATTENDED_ROUTE);
 }
 
 /** Tests only: forget `store`'s update record. */
 export function resetPluginUpdateForTests(store: Store): void {
   RUNS.delete(store);
 }
+
+// ---- D66: the unattended update ------------------------------------------------------------------------------------
+
+/** Appended when an update starts (payload `{by, before, pending}`), by the owner's click or the unattended update. */
+export const UPDATE_STARTED_EVENT = "plugin_update_started";
+/** Appended when an update ends (payload `{by, state, before, marketplace, after, message}`). */
+export const UPDATE_ENDED_EVENT = "plugin_update_ended";
+/** Appended when the owner sets the unattended switch (payload `{enabled}`). */
+export const UNATTENDED_SET_EVENT = "plugin_update_unattended_set";
+/** The unattended update's notification source. */
+export const UPDATE_NOTIFICATION_SOURCE = "kernel:loomwright_update";
+/** The owner's switch, under the data dir. Absent: off. */
+export const UNATTENDED_UPDATE_FILE = join("config", "loomwright-unattended-update.json");
+/** The switch's owner-only route (the API server refuses its write to a session, `isPluginUpdateStart`). */
+export const UNATTENDED_ROUTE = "/loomwright/plugin-update/unattended";
+/** After an unattended attempt that failed (or ran and changed nothing), the next waits this long. */
+export const UNATTENDED_RETRY_MS = 30 * 60_000;
+/** With nothing pending, the marketplace is refreshed (the full update) at most this often, from the switch or the last update. */
+export const UNATTENDED_REFRESH_MS = 60 * 60_000;
+
+/** The owner's unattended switch. */
+export interface UnattendedUpdateSetting {
+  readonly enabled: boolean;
+  /** When the owner switched it on; null while off. */
+  readonly set_at: string | null;
+}
+
+/** The switch as `<dataDir>/config/loomwright-unattended-update.json` reads: exactly `{enabled: true, set_at}`, else off. */
+export function readUnattendedUpdate(dataDir: string): UnattendedUpdateSetting {
+  try {
+    const value: unknown = JSON.parse(readFileSync(join(dataDir, UNATTENDED_UPDATE_FILE), "utf8"));
+    if (isObject(value) && value.enabled === true && typeof value.set_at === "string" && Object.keys(value).length === 2) return { enabled: true, set_at: value.set_at };
+  } catch {
+    // Absent or unreadable: off.
+  }
+  return { enabled: false, set_at: null };
+}
+
+/** The owner's write of the switch: on writes the file, off removes it; either appends `plugin_update_unattended_set`. */
+export function setUnattendedUpdate(store: Store, enabled: boolean, now: Date): UnattendedUpdateSetting {
+  const file = join(store.dataDir, UNATTENDED_UPDATE_FILE);
+  const at = now.toISOString();
+  if (enabled) writeFileAtomic(file, `${JSON.stringify({ enabled: true, set_at: at })}\n`);
+  else rmSync(file, { force: true });
+  appendEvent(store, UNATTENDED_SET_EVENT, NO_REF, { enabled }, at);
+  return readUnattendedUpdate(store.dataDir);
+}
+
+/** The switch's body, exactly `{enabled: boolean}`. */
+export function parseUnattendedBody(body: unknown): { readonly ok: true; readonly enabled: boolean } | { readonly ok: false; readonly message: string } {
+  if (!isObject(body) || Object.keys(body).length !== 1 || typeof body.enabled !== "boolean") return { ok: false, message: "the body is exactly {enabled: true | false}" };
+  return { ok: true, enabled: body.enabled };
+}
+
+const RELEASE = /^(\d{1,15})\.(\d{1,15})\.(\d{1,15})$/;
+
+/** Whether `to` is a higher `MAJOR.MINOR.PATCH` than `from`. Anything else (a pre-release, an unreadable text) is never newer. */
+export function isNewerRelease(from: string, to: string): boolean {
+  const a = RELEASE.exec(from);
+  const b = RELEASE.exec(to);
+  if (a === null || b === null) return false;
+  for (let i = 1; i <= 3; i++) {
+    const x = Number(a[i]);
+    const y = Number(b[i]);
+    if (x !== y) return y > x;
+  }
+  return false;
+}
+
+/** An unattended start's deps: the update's, plus whether the owner paused the kernel. */
+export interface UnattendedDeps extends PluginUpdateDeps {
+  readonly paused: () => boolean;
+}
+
+/** What one tick of the unattended update did. */
+export type UnattendedOutcome =
+  | { readonly kind: "off" }
+  | { readonly kind: "not_now"; readonly reason: string }
+  | { readonly kind: "started"; readonly run: UpdateRun; readonly done: Promise<UpdateRun> };
+
+interface EndedEvent {
+  readonly at: string;
+  readonly by: string;
+  readonly state: string;
+  readonly marketplace: string | null;
+}
+
+function lastEnded(store: Store, by?: UpdateStartedBy): EndedEvent | undefined {
+  const rows = store
+    .prepare<[string], { at: string; payload_json: string }>("SELECT at, payload_json FROM events WHERE kind = ? ORDER BY id DESC LIMIT 50")
+    .all(UPDATE_ENDED_EVENT);
+  for (const r of rows) {
+    try {
+      const p = JSON.parse(r.payload_json) as Record<string, unknown>;
+      const e: EndedEvent = { at: r.at, by: String(p.by), state: String(p.state), marketplace: typeof p.marketplace === "string" ? p.marketplace : null };
+      if (by === undefined || e.by === by) return e;
+    } catch {
+      // A row this module did not write: skipped.
+    }
+  }
+  return undefined;
+}
+
+/** Attempts that did not install: the next unattended one waits `UNATTENDED_RETRY_MS`. */
+const BACKOFF_STATES: ReadonlySet<string> = new Set(["failed", "unchanged"]);
+
+const ms = (iso: string): number => {
+  const t = Date.parse(iso);
+  return Number.isNaN(t) ? 0 : t;
+};
+
+/**
+ * D66: one tick of the unattended update. Off (the default) it reads nothing else and does nothing. On, it starts the
+ * same update as the owner's click (`startPluginUpdate`, `by: unattended`, newer releases only) at a safe point, when
+ * the local marketplace copy offers a newer release than the installed one (pending) or, with nothing pending, when the
+ * last update or the switch is `UNATTENDED_REFRESH_MS` old (the marketplace refresh finds a newer one). Never while the
+ * kill switch is engaged, the kernel is paused, an update runs, or `updateCheck` names a blocker: a pending update
+ * waits there for the next safe point. When it ends it notifies the owner of what it installed and why, or once per
+ * version of a failure.
+ */
+export function unattendedUpdateDue(deps: UnattendedDeps): UnattendedOutcome {
+  const setting = readUnattendedUpdate(deps.store.dataDir);
+  if (!setting.enabled) return { kind: "off" };
+  if (deps.killSwitchEngaged()) return { kind: "not_now", reason: "the kill switch is engaged" };
+  if (deps.paused()) return { kind: "not_now", reason: "the kernel is paused" };
+  if (RUNS.get(deps.store)?.state === "running") return { kind: "not_now", reason: "an update is already running" };
+  const paths = pathsOf(deps);
+  const installed = readInstalledVersion(paths.installed).version;
+  if (installed === null) return { kind: "not_now", reason: "the installed version can't be read" };
+  const offered = readMarketplaceVersion(paths.marketplace).version;
+  const pending = offered !== null && isNewerRelease(installed, offered) ? offered : null;
+  const nowMs = deps.now().getTime();
+  if (pending !== null) {
+    const mine = lastEnded(deps.store, "unattended");
+    if (mine !== undefined && BACKOFF_STATES.has(mine.state) && nowMs - ms(mine.at) < UNATTENDED_RETRY_MS) {
+      return { kind: "not_now", reason: `the last unattended attempt ${mine.state}; the next retry is ${UNATTENDED_RETRY_MS / 60_000} minutes after it` };
+    }
+  } else {
+    const last = lastEnded(deps.store);
+    const since = Math.max(ms(setting.set_at ?? ""), last === undefined ? 0 : ms(last.at));
+    if (nowMs - since < UNATTENDED_REFRESH_MS) return { kind: "not_now", reason: "nothing pending, and the marketplace was refreshed within the hour" };
+  }
+  const check = updateCheck(deps.store, deps.workspaces(), deps.readRunState);
+  if (check.blockers.length > 0) return { kind: "not_now", reason: `not a safe point: ${check.blockers.map((b) => b.text).join("; ")}` };
+  const started = startPluginUpdate(deps, { by: "unattended", newerOnly: true, pending });
+  if (!started.ok) return { kind: "not_now", reason: started.message };
+  const done = started.done.then((run) => {
+    try {
+      notifyUnattended(deps.store, run, setting, check.waiting, deps.now());
+    } catch {
+      // The events above already record the update; a notification that can't be written is not retried.
+    }
+    return run;
+  });
+  return { kind: "started", run: started.run, done };
+}
+
+function waitingLines(waiting: readonly UpdateWaitingRuns[]): string[] {
+  return waiting.flatMap((w) => [
+    ...w.lanes_awaiting_input.map((l) => `- ${w.path}: lane ${l} awaits your answer; it relaunches on the version installed then`),
+    ...w.paused.map((r) => `- ${w.path}: paused run ${r}`),
+    ...w.stranded.map((r) => `- ${w.path}: stranded run ${r}`),
+  ]);
+}
+
+function notifyUnattended(store: Store, run: UpdateRun, setting: UnattendedUpdateSetting, waiting: readonly UpdateWaitingRuns[], now: Date): void {
+  const why = `Installed because unattended updates are on (you switched them on ${setting.set_at ?? "earlier"}; D66) and the marketplace offered ${run.marketplace ?? "a newer version"}. It ran at a safe point: nothing was running in a saved workspace.`;
+  if (run.state === "updated") {
+    const lines = waitingLines(waiting);
+    const body = [
+      why,
+      `The same two commands as Update Loomwright ran: ${UPDATE_COMMANDS.join(", then ")}.`,
+      run.pinned === true ? `Studio has a cockpit pin for ${run.after}.` : `Studio has no cockpit pin for ${run.after}: project pages fall back to Catch up, and every Loomwright command counts as outward until one is written.`,
+      ...(lines.length === 0 ? [] : ["Waiting work that resumes on the new version (Loomwright resumes it, not Studio):", ...lines]),
+      ...(run.note?.path == null ? [] : [`What changed: ${run.note.path}`]),
+    ].join("\n");
+    recordNotification(store, { source: UPDATE_NOTIFICATION_SOURCE, title: `Loomwright updated on its own: ${run.before ?? "(unknown)"} → ${run.after ?? "(unknown)"}`, body: clip(body) }, now);
+    return;
+  }
+  if (!BACKOFF_STATES.has(run.state)) return;
+  // Once per version: an earlier unattended failure at the same marketplace version already told the owner.
+  const sameBefore = store
+    .prepare<[string], string>("SELECT payload_json FROM events WHERE kind = ? ORDER BY id DESC LIMIT 50")
+    .pluck()
+    .all(UPDATE_ENDED_EVENT)
+    .slice(1)
+    .some((p) => {
+      try {
+        const e = JSON.parse(p) as Record<string, unknown>;
+        return e.by === "unattended" && typeof e.state === "string" && BACKOFF_STATES.has(e.state) && e.marketplace === run.marketplace;
+      } catch {
+        return false;
+      }
+    });
+  if (sameBefore) return;
+  const body = [`Unattended updates are on, and the update to ${run.marketplace ?? "a newer version"} did not install: ${run.message ?? run.state}.`, `It retries every ${UNATTENDED_RETRY_MS / 60_000} minutes at a safe point; Update Loomwright on the Loomwright page shows each command's output.`].join("\n");
+  recordNotification(store, { source: UPDATE_NOTIFICATION_SOURCE, title: `Loomwright did not update on its own (${run.before ?? "(unknown)"} → ${run.marketplace ?? "(unknown)"})`, body: clip(body) }, now);
+}
+
+const MAX_BODY = 3_000;
+const clip = (text: string): string => (text.length > MAX_BODY ? `${text.slice(0, MAX_BODY - 1)}…` : text);

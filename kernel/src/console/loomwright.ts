@@ -25,6 +25,8 @@
 //                                                         loomwright@atelier, the two commands, what blocks an update now,
 //                                                         and the current or last update
 //   POST /loomwright/plugin-update                        D62: the owner's Update Loomwright (refused to a session)
+//   PUT  /loomwright/plugin-update/unattended             D66: the owner's unattended-update switch ({enabled}),
+//                                                         refused to a session
 //   GET  /loomwright/workspaces/:id/automate-runs/:run_id  lc-9, read only: one run's details (config, current block, its
 //                                                         whole Progress timeline), checkout first, else the meta branch
 //
@@ -81,7 +83,8 @@ import { coordinatorWakeDue, scopeHoldNotice } from "../loomwright/coordinator-w
 import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
 import { fetchMetaMirror, metaReadOf } from "../loomwright/meta-mirror.js";
 import { readyCheck } from "../loomwright/ready-check.js";
-import { pluginUpdateView, startPluginUpdate } from "../loomwright/plugin-update.js";
+import { parseUnattendedBody, pluginUpdateView, setUnattendedUpdate, startPluginUpdate, unattendedUpdateDue } from "../loomwright/plugin-update.js";
+import { isPaused } from "./pause.js";
 import type { PluginUpdateDeps, UpdateRunner } from "../loomwright/plugin-update.js";
 import { checkLoomwrightVersion } from "../loomwright/version-note.js";
 import type { MetaFetchAnswer } from "../loomwright/meta-mirror.js";
@@ -123,6 +126,7 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "POST", path: "/loomwright/workspaces/:id/ready-check" },
   { method: "GET", path: "/loomwright/plugin-update" },
   { method: "POST", path: "/loomwright/plugin-update" },
+  { method: "PUT", path: "/loomwright/plugin-update/unattended" },
 ]);
 
 // ---- The engine registry (Design decision 2) --------------------------------------------------------------------
@@ -852,6 +856,14 @@ const startPluginUpdateRoute = withEngine((engine) => {
   return { status: 200, body: pluginUpdateView(deps) };
 });
 
+/** D66: the owner's unattended-update switch. Answers the view, which carries the switch. */
+const unattendedRoute = withEngine((engine, req) => {
+  const parsed = parseUnattendedBody(req.body);
+  if (!parsed.ok) return refusal("invalid_input", parsed.message);
+  setUnattendedUpdate(engine.store, parsed.enabled, engine.deps.now());
+  return { status: 200, body: pluginUpdateView(pluginUpdateDeps(engine)) };
+});
+
 const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.freeze({
   "GET /loomwright/workspaces/:id/lanes": lanesRoute,
   "POST /loomwright/workspaces/:id/lanes/answer": laneAnswerRoute,
@@ -883,6 +895,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "POST /loomwright/workspaces/:id/ready-check": readyCheckRoute(true),
   "GET /loomwright/plugin-update": pluginUpdateRoute,
   "POST /loomwright/plugin-update": startPluginUpdateRoute,
+  "PUT /loomwright/plugin-update/unattended": unattendedRoute,
 });
 
 const routes: readonly ContributedRoute[] = Object.freeze(
@@ -954,6 +967,10 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
     const ws = getSavedWorkspace(engine.store, workspace_id);
     if (ws !== undefined) metaFetchOf(engine, ws)?.catch(() => undefined);
   }
+  // D66: with the owner's unattended switch on, a pending Loomwright update installs at a safe point (off: reads nothing
+  // more). Never awaited: the update runs its two commands in the background.
+  const update = unattendedUpdateDue({ ...pluginUpdateDeps(engine), paused: () => isPaused(engine.store) });
+  if (update.kind === "started") update.done.catch(() => undefined);
   if ((engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)))()) return;
   await startSignalActions(engine, listSavedWorkspaces(engine.store));
 }

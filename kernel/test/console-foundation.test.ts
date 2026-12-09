@@ -156,6 +156,7 @@ describe("the console contribution", () => {
       "POST /loomwright/workspaces/:id/ready-check",
       "GET /loomwright/plugin-update",
       "POST /loomwright/plugin-update",
+      "PUT /loomwright/plugin-update/unattended",
       "GET /usage-window",
       "PUT /usage-window",
     ]);
