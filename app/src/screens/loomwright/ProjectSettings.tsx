@@ -291,9 +291,12 @@ function RunLimit({ api, pollMs }: Pick<TabProps, "api" | "pollMs">) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // Reset the box only when the stored limit changes, not on every read: a re-read of the same limit (a read still in
+  // flight when the owner starts typing) must not overwrite the owner's draft. Seen as a CI flake on #402.
+  const stored = limit === undefined ? undefined : limit.runs_at_once;
   useEffect(() => {
-    if (limit !== undefined) setText(limit.runs_at_once === null ? "" : String(limit.runs_at_once));
-  }, [limit]);
+    if (stored !== undefined) setText(stored === null ? "" : String(stored));
+  }, [stored]);
   if (limit === undefined) {
     const latest = read.latest;
     return <Note testId="loomwright-settings-limit-state">{latest === undefined || latest.kind === "ok" ? "Reading the run limit…" : `The run limit can't be read: ${replyProblem("GET /automate/run-queue", latest)}.`}</Note>;
