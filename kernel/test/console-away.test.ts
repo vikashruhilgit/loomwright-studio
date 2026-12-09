@@ -472,8 +472,6 @@ describe("the session marker (the owner's amendment: seen is strict)", () => {
       ["POST", "/pause"],
       ["POST", "/resume"],
       ["POST", "/ask", { text: "hello" }],
-      ["POST", "/approvals/:n/approve", { decision: "once" }],
-      ["POST", "/approvals/:n/deny"],
       ["POST", "/stop-all"],
     ];
     let approval = 1;
@@ -488,6 +486,28 @@ describe("the session marker (the owner's amendment: seen is strict)", () => {
         expect(readOwnerSeen(dataDir), `${method} ${path}`).toBe(T0);
       }
     }
+  });
+
+  it("(1a) D65: a marked approve or deny is refused 403 session_refused, so an owner's decision is never a session's", async () => {
+    const { call, store } = await setup();
+    await turnOn(call);
+    const sessionId = Number(store.prepare("INSERT INTO sessions (agent, status) VALUES ('wright', 'running')").run().lastInsertRowid);
+    const id = requestApproval(store, { agent: "wright", sessionId, action: "git push", payload: { tool: "Bash", command: "git push" }, source: "rail" }, clock).id;
+    const markedHeaders: Record<string, string>[] = [{ [SESSION_MARKER_HEADER]: "7" }, { [SESSION_MARKER_HEADER]: "7", "x-studio-client": "cli" }];
+    for (const headers of markedHeaders) {
+      for (const [path, body] of [[`/approvals/${id}/approve`, { decision: "once" }], [`/approvals/${id}/deny`, undefined]] as const) {
+        const res = await call("POST", path, { headers, ...(body === undefined ? {} : { body }) });
+        expect(res.status, path).toBe(403);
+        expect(((await res.json()) as { error: string }).error).toBe("session_refused");
+      }
+    }
+    expect(store.prepare("SELECT status FROM approvals WHERE id = ?").pluck().get(id)).toBe("pending");
+    expect(readOwnerSeen(dataDir)).toBe(T0);
+    // The owner's own CLI decision goes through, and records its channel.
+    clock = new Date(clock.getTime() + HOUR);
+    expect((await call("POST", `/approvals/${id}/deny`, { headers: { "x-studio-client": "cli" } })).status).toBe(200);
+    const decided = JSON.parse(store.prepare("SELECT payload_json FROM events WHERE kind = 'approval_decided'").pluck().get() as string) as { by: string; client: string };
+    expect(decided).toMatchObject({ by: "owner", client: "cli" });
   });
 
   it("(1b) a marked request can't change the setting or answer its ask: 403 session_refused, nothing stored", async () => {

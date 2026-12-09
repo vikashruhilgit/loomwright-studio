@@ -342,6 +342,7 @@ describe("migrations", () => {
       [33, "lane_runs"],
       [34, "events_read_index"],
       [35, "compact_playbook_misses"],
+      [36, "question_auto_mode"],
     ]);
     expect(columns(store, "auth_providers")).toEqual(["id", "account", "token_created_at", "updated_at", "rejected_at", "rejected_fingerprint"]);
     expect(columns(store, "session_groups")).toEqual([
@@ -676,7 +677,7 @@ describe("events (append-only audit log)", () => {
     v7.close();
 
     const store = open();
-    expect(store.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]);
+    expect(store.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36]);
     expect(store.prepare(ROWS).raw().all()).toEqual(before);
   });
 });
@@ -698,7 +699,7 @@ describe("migration 35: deletes nothing (events is append-only)", () => {
     v34.close();
 
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([35, "compact_playbook_misses"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([36, "question_auto_mode"]);
     expect(store.prepare("SELECT id, kind, payload_json FROM events ORDER BY id").all()).toEqual(before);
     expect(store.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'events_no_delete'").pluck().get()).toBe(guard);
     expect(() => store.prepare("DELETE FROM events").run()).toThrow(/append-only/);
@@ -748,7 +749,7 @@ describe("migration 9: cap keys on the provider id", () => {
     const before = inspect(tmp, (db) => db.prepare(EVENTS).raw().all());
 
     const store = open();
-    expect(store.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]);
+    expect(store.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36]);
     expect(store.prepare(CAP_ROWS).all()).toEqual([
       { account: "subscription-token", rate_limit_type: "five_hour", status: "rejected", resets_at: RESET, reset_source: "event", notified_resets_at: RESET, warned_resets_at: null },
       { account: "subscription-token", rate_limit_type: "seven_day", status: "allowed", resets_at: null, reset_source: "event", notified_resets_at: null, warned_resets_at: null },
@@ -928,7 +929,7 @@ describe("migration 9: cap keys on the provider id", () => {
     cap(first, "subscription-token", "five_hour", "rejected", "2026-10-02T16:20:00.000Z");
     first.close();
     const store = open();
-    expect(store.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]);
+    expect(store.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36]);
     expect(store.prepare("SELECT account, status FROM cap_state").all()).toEqual([{ account: "subscription-token", status: "rejected" }]);
   });
 });
@@ -1051,7 +1052,7 @@ describe("migration 11: the phase 2 tables", () => {
       });
     const before = snap();
     const reopened = open();
-    expect(reopened.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]);
+    expect(reopened.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36]);
     reopened.close();
     expect(snap()).toEqual(before);
 
@@ -1059,7 +1060,7 @@ describe("migration 11: the phase 2 tables", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 11");
     db.close();
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]);
+    expect(rerun.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36]);
     rerun.close();
     expect(snap()).toEqual(before);
   });
@@ -1073,7 +1074,7 @@ describe("migration 12: brain_messages", () => {
     v11.close();
 
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([35, "compact_playbook_misses"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([36, "question_auto_mode"]);
     expect(store.prepare("SELECT count(*) FROM event_queue").pluck().get()).toBe(1);
     expect(store.prepare("SELECT count(*) FROM notifications").pluck().get()).toBe(1);
     expect(columns(store, "brain_messages")).toEqual([
@@ -1308,7 +1309,7 @@ describe("migration 13: playbooks", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 13");
     db.close();
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([35, "compact_playbook_misses"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([36, "question_auto_mode"]);
     rerun.close();
     expect(snap()).toEqual(before);
   });
@@ -1505,7 +1506,7 @@ describe("migration 14: agents", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 14");
     db.close();
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([35, "compact_playbook_misses"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([36, "question_auto_mode"]);
     rerun.close();
     expect(snap()).toEqual(before);
   });
@@ -1721,7 +1722,7 @@ describe("migration 21: playbook_merge_requirement", () => {
     v20.close();
 
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([35, "compact_playbook_misses"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([36, "question_auto_mode"]);
     // Migration 23 (playbook_jobs) adds jobs_json after them.
     expect(columns(store, "playbooks")).toEqual([...before, ...NEW, "jobs_json", "target_repo", "archived_at"]);
     expect(store.prepare("SELECT slug, mode, mode_set_by, merge_requirement, merge_requirement_set_by FROM playbooks").all()).toEqual([
@@ -1754,7 +1755,7 @@ describe("migration 21: playbook_merge_requirement", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 21");
     db.close();
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([35, "compact_playbook_misses"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([36, "question_auto_mode"]);
     expect(columns(rerun, "playbooks").filter((c) => NEW.includes(c))).toEqual(NEW);
     rerun.close();
     expect(snap()).toEqual(before);
@@ -1765,12 +1766,12 @@ describe("migration 23: playbook_jobs", () => {
   const V22 = migrations.slice(0, 22);
 
   it("is version 23, named playbook_jobs, directly below 24 (saved_workspaces) and 25 (playbook_target_repo, the last migration)", () => {
-    expect(migrations.at(-13)).toBe(playbookJobs);
-    expect(migrations.at(-12)).toBe(savedWorkspaces);
-    expect(migrations.at(-11)).toBe(playbookTargetRepo);
-    expect(migrations.at(-10)).toBe(authProviderRejection);
-    expect(migrations.at(-9)).toBe(loomwrightCockpit);
-    expect(migrations.at(-8)).toBe(loomwrightModeReset);
+    expect(migrations.at(-14)).toBe(playbookJobs);
+    expect(migrations.at(-13)).toBe(savedWorkspaces);
+    expect(migrations.at(-12)).toBe(playbookTargetRepo);
+    expect(migrations.at(-11)).toBe(authProviderRejection);
+    expect(migrations.at(-10)).toBe(loomwrightCockpit);
+    expect(migrations.at(-9)).toBe(loomwrightModeReset);
     expect([playbookJobs.version, playbookJobs.name]).toEqual([23, "playbook_jobs"]);
   });
 
@@ -1782,7 +1783,7 @@ describe("migration 23: playbook_jobs", () => {
     v22.close();
 
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([35, "compact_playbook_misses"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([36, "question_auto_mode"]);
     expect(columns(store, "playbooks")).toEqual([...before, "jobs_json", "target_repo", "archived_at"]);
     expect(columns(store, "playbooks")).not.toContain("jobs_set_by");
     expect(store.prepare("SELECT slug, merge_requirement, merge_requirement_set_by, jobs_json FROM playbooks").all()).toEqual([
@@ -1812,7 +1813,7 @@ describe("migration 23: playbook_jobs", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 23");
     db.close();
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([35, "compact_playbook_misses"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([36, "question_auto_mode"]);
     expect(columns(rerun, "playbooks").filter((c) => c === "jobs_json")).toEqual(["jobs_json"]);
     rerun.close();
     expect(snap()).toEqual(before);
@@ -1835,10 +1836,10 @@ describe("migration 27: loomwright_cockpit", () => {
 
   it("is version 27, named loomwright_cockpit, directly above 26 (auth_provider_rejection) and below 28 (loomwright_mode_reset, the last migration)", () => {
     expect([loomwrightCockpit.version, loomwrightCockpit.name]).toEqual([27, "loomwright_cockpit"]);
-    expect(migrations.at(-9)).toBe(loomwrightCockpit);
-    expect(migrations.at(-8)).toBe(loomwrightModeReset);
-    expect(migrations.at(-10)).toBe(authProviderRejection);
-    expect(migrations.map((m) => m.version)).toEqual(Array.from({ length: 35 }, (_, i) => i + 1));
+    expect(migrations.at(-10)).toBe(loomwrightCockpit);
+    expect(migrations.at(-9)).toBe(loomwrightModeReset);
+    expect(migrations.at(-11)).toBe(authProviderRejection);
+    expect(migrations.map((m) => m.version)).toEqual(Array.from({ length: 36 }, (_, i) => i + 1));
   });
 
   it("creates the three cockpit tables with exactly their columns and keys, no SQL trigger, and leaves events alone", () => {
@@ -1926,7 +1927,7 @@ describe("migration 27: loomwright_cockpit", () => {
     v26.close();
 
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([35, "compact_playbook_misses"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([36, "question_auto_mode"]);
     expect(tableNames(store)).toEqual([...beforeTables, ...COCKPIT_TABLES, "automate_run_order", "loomwright_project_crew", "project_question_settings", "lane_runs", "lane_usage", "lane_log_reads", "lane_sessions"].sort());
     expect(store.prepare("SELECT path, repo FROM saved_workspaces").all()).toEqual([{ path: "/w/a", repo: "o/r" }]);
     for (const table of COCKPIT_TABLES) expect(store.prepare(`SELECT count(*) FROM ${table}`).pluck().get(), table).toBe(0);
@@ -1952,7 +1953,7 @@ describe("migration 27: loomwright_cockpit", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 27");
     db.close();
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([35, "compact_playbook_misses"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([36, "question_auto_mode"]);
     expect(readLoomwrightActionMode(rerun, 1, "janitor-act")).toBe("ask");
     rerun.close();
     expect(snap()).toEqual(before);
@@ -1974,9 +1975,9 @@ describe("migration 28: loomwright_mode_reset", () => {
 
   it("is version 28, named loomwright_mode_reset, directly above 27 (loomwright_cockpit) and below 29 (archive, the last migration); above 27 (loomwright_cockpit)", () => {
     expect([loomwrightModeReset.version, loomwrightModeReset.name]).toEqual([28, "loomwright_mode_reset"]);
-    expect(migrations.at(-8)).toBe(loomwrightModeReset);
-    expect(migrations.at(-9)).toBe(loomwrightCockpit);
-    expect(migrations.map((m) => m.version)).toEqual(Array.from({ length: 35 }, (_, i) => i + 1));
+    expect(migrations.at(-9)).toBe(loomwrightModeReset);
+    expect(migrations.at(-10)).toBe(loomwrightCockpit);
+    expect(migrations.map((m) => m.version)).toEqual(Array.from({ length: 36 }, (_, i) => i + 1));
   });
 
   it("set_by admits owner and kernel, still refuses wright (and anything else); mode and the key are closed as before", () => {
@@ -2008,7 +2009,7 @@ describe("migration 28: loomwright_mode_reset", () => {
     v27.close();
 
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([35, "compact_playbook_misses"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([36, "question_auto_mode"]);
     expect(modes(store)).toEqual(before);
     expect(tableNames(store)).toEqual([...beforeTables, "automate_run_order", "loomwright_project_crew", "project_question_settings", "lane_runs", "lane_usage", "lane_log_reads", "lane_sessions"].sort());
     expect(store.prepare("SELECT path, repo FROM saved_workspaces").all()).toEqual([{ path: "/w/a", repo: "o/r" }]);
@@ -2032,7 +2033,7 @@ describe("migration 28: loomwright_mode_reset", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 28");
     db.close();
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([35, "compact_playbook_misses"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([36, "question_auto_mode"]);
     rerun.close();
     expect(snap()).toEqual(before);
   });
@@ -2176,7 +2177,7 @@ describe("Store: integrity check at open", () => {
       open().close();
       tamper("DELETE FROM schema_migrations WHERE version = 1; DROP TRIGGER events_no_update;");
       expect(refusal(StoreIntegrityError).problems).toEqual([
-        "schema_migrations records versions 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, not a contiguous run from 1",
+        "schema_migrations records versions 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, not a contiguous run from 1",
         "trigger events_no_update is missing",
       ]);
     });
@@ -2185,7 +2186,7 @@ describe("Store: integrity check at open", () => {
       open().close();
       tamper("DELETE FROM schema_migrations WHERE version = 3");
       expect(refusal(StoreIntegrityError).problems).toEqual([
-        "schema_migrations records versions 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, not a contiguous run from 1",
+        "schema_migrations records versions 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, not a contiguous run from 1",
       ]);
     });
 
@@ -2214,7 +2215,7 @@ describe("Store: integrity check at open", () => {
       open().close();
       tamper("DELETE FROM schema_migrations WHERE version >= 8; DROP TRIGGER events_no_explicit_id;");
       const store = open();
-      expect(store.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]);
+      expect(store.appliedMigrations().map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36]);
       expect(() => store.prepare("INSERT INTO events (id, kind) VALUES (5, 'x')").run()).toThrow(/append-only/);
     });
   });
@@ -2225,7 +2226,7 @@ describe("Store: integrity check at open", () => {
     const err = refusal(StoreSchemaTooNewError);
     expect(err.code).toBe("STORE_SCHEMA_TOO_NEW");
     expect(err.unknownVersions).toEqual([99]);
-    expect(err.knownVersion).toBe(35);
+    expect(err.knownVersion).toBe(36);
     expect(err.message).toContain("99");
     inspect(tmp, (db) =>
       expect(db.prepare("SELECT version FROM schema_migrations ORDER BY version").pluck().all()).toEqual([

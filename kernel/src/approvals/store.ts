@@ -557,6 +557,8 @@ export interface DecisionInput {
    */
   readonly answers?: unknown;
   readonly notes?: unknown;
+  /** D65: the channel an owner's decision came in on (`app` or `cli`), recorded on `approval_decided`. Absent for the kernel's and the Manager's. */
+  readonly client?: string;
 }
 
 /** The agent the decision's message is addressed to: the requesting session's agent (`null` for a session with none). */
@@ -841,7 +843,7 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
     // D50: the owner's Live is recorded only when the enable was applied; Draft (no mode change) records nothing, as before.
     const live = ownerMode === "live" && record !== undefined && "applied" in record ? { mode: "live" } : {};
     const answers = answered === undefined ? {} : { answers: answered.answers, ...(answered.notes === undefined ? {} : { notes: answered.notes }) };
-    appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision, by, action: row.action, ...record, ...granted, ...live, ...answers }, at);
+    appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision, by, ...(input.client === undefined ? {} : { client: input.client }), action: row.action, ...record, ...granted, ...live, ...answers }, at);
     // 23o: a decision on a kernel run session's held call continues THAT session (`../automate/launch.ts`, kind
     // `continue`), so its Supervisor carries on from the held step; it never wakes the crew member's own thread, whose
     // session would try the run's call itself. lc-2: a kernel-held card (no session) queues nothing: the kernel reads

@@ -222,3 +222,49 @@ describe("Run settings, select all", () => {
     expect(save.disabled).toBe(true);
   });
 });
+
+describe("Run settings, auto mode (D65)", () => {
+  it("is hidden for a kernel that doesn't report it, and the save body then keeps its two keys", async () => {
+    const fake = kernel();
+    mount(fake);
+    await screen.findByTestId("loomwright-settings-questions-save");
+    expect(screen.queryByTestId("loomwright-settings-auto")).toBeNull();
+  });
+
+  it("is off by default, says it answers human-only questions and that approval cards stay the owner's, and saves auto_mode on", async () => {
+    const fake = kernel();
+    fake.state.settings = settings({ auto_mode: false });
+    const sent: unknown[] = [];
+    fake.route("PUT /loomwright/workspaces/:id/manager/questions", (req) => {
+      sent.push(req.body);
+      fake.state.settings = settings({ auto_mode: true, answers_nothing: false });
+      return ok(fake.state.settings);
+    });
+    mount(fake);
+    const toggle = (await screen.findByTestId("loomwright-settings-auto-toggle")) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    const words = screen.getByTestId("loomwright-settings-auto-words").textContent ?? "";
+    expect(words).toMatch(/human-only/);
+    expect(words).toMatch(/risky or a diversion/);
+    expect(words).toMatch(/Approval cards .* always stay yours/);
+    const save = screen.getByTestId("loomwright-settings-questions-save") as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.click(toggle);
+    expect(save.disabled).toBe(false);
+    expect(screen.getByTestId("loomwright-settings-kinds-auto")).toBeTruthy();
+    fireEvent.click(save);
+    await waitFor(() => expect(sent).toEqual([{ allowed_kinds: [], answer_cap: null, auto_mode: true }]));
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-questions-summary").getAttribute("data-auto")).toBe("true"));
+    expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/Auto mode is on: the Manager answers every run question, human-only ones included/);
+  });
+
+  it("an auto-mode answer shows its mode, reason and post-merge check", async () => {
+    const fake = kernel();
+    fake.state.answers = [{ ...answer(9, "r1"), kind: "AUT-WAIVE", answer: "Waive this step", mode: "auto", reason: "The e2e needs the deployed app.", post_merge_validation: "Run the app e2e on main", follow_up_task: 12 }];
+    mount(fake);
+    const item = await screen.findByTestId("loomwright-answer");
+    expect(item.textContent).toMatch(/answered AUT-WAIVE.*\(auto mode\)/);
+    expect(within(item).getByTestId("loomwright-answer-reason").textContent).toBe("Why: The e2e needs the deployed app.");
+    expect(within(item).getByTestId("loomwright-answer-follow-up").textContent).toBe("Check after the merge: Run the app e2e on main (task 12)");
+  });
+});

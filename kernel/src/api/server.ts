@@ -24,6 +24,7 @@ import { isLaneStopWrite } from "../loomwright/lane-page.js";
 import { isReadyRecheck } from "../loomwright/ready-check.js";
 import { isPluginUpdateStart } from "../loomwright/plugin-update.js";
 import { isManagerSlotWrite } from "../loomwright/project-crew.js";
+import { isApprovalDecideWrite } from "../approvals/routes.js";
 import type { AwayState } from "../console/away.js";
 import { isPaused, pauseOrigin, releasePause } from "../console/pause.js";
 import type { PauseOrigin, ReleaseVia } from "../console/pause.js";
@@ -799,6 +800,13 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       send(res, 403, { error: "session_refused", message: "Check again is the owner's: a session can read the Ready check but not ask GitHub again" });
       return;
     }
+    if (isApprovalDecideWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D65: an approval is the owner's to decide, so `decided_by: owner` is never a session's (the Manager included,
+      // which answers a run's question only through its own tool, recorded by name).
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "an approval is the owner's to decide: a session can't decide it" });
+      return;
+    }
     if (isPluginUpdateStart(req.method, path) && seenClientOf(req.headers) === "session") {
       // D62: Update Loomwright changes the user-scope plugin install on the owner's click only; a session reads its view (GET).
       req.resume();
@@ -921,6 +929,7 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
         body,
         store,
         now,
+        caller: { client: seenClientOf(req.headers) },
         killSwitch,
         status: statusView,
         serialized,

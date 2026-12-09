@@ -491,7 +491,7 @@ describe("kernel_playbook_enable (AC2-AC5)", () => {
     expect(getPlaybook(h.store, id)).toMatchObject({ status: "enabled", version: 1 });
     expect(events(h.store, "playbook_enabled").map((e) => [e.session_id, e.payload])).toEqual([[h.wright.id, { playbook_id: id, version: 1, approval_id: 1, by: "owner" }]]);
     expect(events(h.store, "approval_used").map((e) => [e.session_id, e.payload])).toEqual([[h.wright.id, { id: 1, tool: ENABLE, by: "kernel" }]]);
-    expect(events(h.store, "approval_decided").map((e) => e.payload)).toEqual([{ id: 1, decision: "once", by: "owner", action: "kernel_playbook_enable", applied }]);
+    expect(events(h.store, "approval_decided").map((e) => e.payload)).toEqual([{ id: 1, decision: "once", by: "owner", client: "cli", action: "kernel_playbook_enable", applied }]);
     expect(h.decisionMessage(1)).toBe(`approved approval 1: kernel_playbook_enable. ${applied} Nothing to repeat.`);
     // The mirror is rewritten once the decision committed.
     expect(readFileSync(mirrorPath(dataDir, slug), "utf8")).toContain("- Status: `enabled`");

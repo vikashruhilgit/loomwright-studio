@@ -23,6 +23,11 @@
 // only spends a session. Instead, while the owner allows at least one kind, Wright gets ONE message per Manager and
 // missing set (`lw-manager-grant:<manager>:<tools>`) asking it to draft the charter change for the owner to approve, as
 // lq2 asks it for any other Manager charter change; the kernel never edits a crew member's tools itself (D22).
+//
+// D65, auto mode: every card, stop and lane question wakes the Manager (its kind is not checked against the allowed list),
+// with the auto-mode standing: answer it, escalating only a risky one or a diversion. A run session's pending approval
+// card (an outward or persistent call) also wakes it once (`lw-manager-approval:<id>`), only to explain it to the owner;
+// the owner alone decides it. A finished run's wake lists its open post-merge follow-ups (a waive's validation).
 
 import { statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -37,8 +42,11 @@ import { SCOPE_HOLD_ID } from "../loomwright/lanes.js";
 import { resolvedPath } from "../protected-paths.js";
 import {
   RUN_STOP_QUESTION,
+  LANE_NO_HEADER,
   answersLeft,
   activeRunId,
+  lanesRootFor,
+  openPostMergeFollowUps,
   capRefusal,
   continuationQueued,
   kindRefusal,
@@ -83,9 +91,28 @@ function projects(store: Store): Project[] {
   return out;
 }
 
+/**
+ * D65: what auto mode asks of the Manager, as the wake's standing. `runId`: the run whose lane checkouts may be cited.
+ * Says what the kernel enforces (a citation, a reason, a post-merge check, the ground) and what stays the owner's.
+ */
+export function autoStanding(p: { readonly path: string }, runId: string | undefined, left: number | null | undefined, how: string): string {
+  return [
+    `Auto mode is on for this project (${leftText(left)}): the owner wants you to answer this yourself, whatever its header (a human-only code or a coordinator's own question included), with kernel_run_question_answer ${how}.`,
+    'Escalate with kernel_run_question_escalate only when answering would be risky (ground "risky") or would divert the run from its plan (ground "diversion"); with nothing you can quote, or a card the kernel won\'t answer, use ground "cannot_answer". Never guess.',
+    `Every answer needs a verbatim citation from the run's checkout (${p.path}), its lane checkouts (${runId === undefined ? `${p.path}-lanes/<run>/L*` : `${lanesRootFor(p.path, runId)}/L*`}), Loomwright's state under the Studio data dir, a PR fact the kernel holds (file "pr:<owner>/<repo>#<n>", quoted as "field: value", for example "ci_state: success"), or your memory.`,
+    "An answer that abandons, deletes, dismisses or waives needs a reason. Waive is for validation: if the step can be validated before the merge, validate it and don't waive; waive only what can be checked only after the merge, and give post_merge_validation (what to check after the merge), which becomes a tracked follow-up.",
+    "Approval cards (push, PR, merge, settings, charter or tool changes) stay the owner's: never try to decide one.",
+  ].join(" ");
+}
+
 /** What the Manager may do with a question of `kind` now, as one line for its wake. */
-function standing(store: Store, p: Project, kind: string, catalog: CatalogRead): string {
+function standing(store: Store, p: Project, kind: string, catalog: CatalogRead, how = "naming it as above"): string {
   const s = p.settings;
+  if (s.auto_mode) {
+    const runId = activeRunId(store, p.path);
+    const left = runId === undefined ? (s.answer_cap === null ? null : undefined) : answersLeft(store, s, p.workspaceId, runId);
+    return autoStanding(p, runId, left, how);
+  }
   if (s.allowed_kinds.length === 0) return "The owner has not allowed you to answer any question in this project: leave it to the owner.";
   if (!s.allowed_kinds.includes(kind)) return `The owner has not allowed ${kind}: leave it to the owner (or escalate with a reason).`;
   const state = kindState(kind, catalog);
@@ -124,9 +151,40 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date): n
     const lines = [
       `A run in project ${p.path} asks a question (approval ${row.id}, session ${row.requesting_session}).`,
       fence(body),
-      questions.length === 1 ? standing(store, p, kind, catalog) : "It asks several questions on one card: only the owner answers it.",
+      questions.length === 1
+        ? standing(store, p, kind, catalog, `and approval_id ${row.id}`)
+        : p.settings.auto_mode
+          ? `It asks several questions on one card, which the kernel answers only one at a time: call kernel_run_question_escalate with approval_id ${row.id} and ground "cannot_answer".`
+          : "It asks several questions on one card: only the owner answers it.",
     ];
     if (wake(store, p, `lw-manager-question:${row.id}`, lines, now)) n++;
+  }
+  return n;
+}
+
+/**
+ * D65 (auto mode only): a run session's pending approval card (an outward or persistent call: push, PR, merge, settings)
+ * wakes the Manager once, to explain it to the owner. Only the owner decides it; the Manager's answer tool refuses it.
+ */
+function wakeApprovalCards(store: Store, p: Project, now: Date): number {
+  if (!p.settings.auto_mode) return 0;
+  const rows = store
+    .prepare<[string], { id: number; requesting_session: number; action: string; payload_json: string }>(
+      `SELECT id, requesting_session, action, payload_json FROM approvals
+        WHERE status = 'pending' AND requesting_session IS NOT NULL AND requested_at >= ?
+          AND NOT (json_valid(payload_json) AND COALESCE(json_extract(payload_json, '$.kind'), '') = 'owner_question') ORDER BY id`,
+    )
+    .all(p.settings.set_at);
+  let n = 0;
+  for (const row of rows) {
+    const ctx = runContextOf(store, row.requesting_session);
+    if ("error" in ctx || ctx.workspaceId !== p.workspaceId) continue;
+    const lines = [
+      `A run in project ${p.path} waits on an approval card (approval ${row.id}, session ${row.requesting_session}): ${row.action.slice(0, 200)}.`,
+      fence(row.payload_json),
+      `Only the owner decides an approval card, even in auto mode: never try to decide it. You may explain it to the owner (what it does, why the run needs it, what you checked) with kernel_run_question_escalate, approval_id ${row.id} and ground "explain_approval".`,
+    ];
+    if (wake(store, p, `lw-manager-approval:${row.id}`, lines, now)) n++;
   }
   return n;
 }
@@ -150,7 +208,7 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date): n
     const lines = [
       `A run in project ${p.path} stopped: session ${id} ended its turn with no held call, and its run is not done. Its last words:`,
       fence(lastSessionMessage(store, id) ?? "(nothing)"),
-      `If it asks a question: ${standing(store, p, RUN_STOP_QUESTION, catalog)} Name it by session_id ${id}.`,
+      `If it asks a question: ${standing(store, p, RUN_STOP_QUESTION, catalog, `and session_id ${id}`)} Name it by session_id ${id}.`,
     ];
     if (wake(store, p, `lw-manager-stop:${id}`, lines, now)) n++;
   }
@@ -172,7 +230,8 @@ interface NotifiedLaneQuestion {
  * kind the Manager may answer wakes it (a disallowed or owner-only kind stays with the owner's notification).
  */
 function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: Date): number {
-  if (p.settings.allowed_kinds.length === 0) return 0;
+  const auto = p.settings.auto_mode;
+  if (!auto && p.settings.allowed_kinds.length === 0) return 0;
   const rows = store
     .prepare<[string, string, string], NotifiedLaneQuestion>(
       `SELECT e.id, r.id AS lane_run, r.parent_run_id, r.coordinator_session, e.payload_json FROM events e
@@ -187,7 +246,7 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
     const key = e.tool_use_id;
     const toolUseId = key.startsWith(`${SCOPE_HOLD_ID}@`) ? SCOPE_HOLD_ID : key;
     const question = typeof e.question === "string" ? e.question : null;
-    const kind = laneQuestionKind({ lane: e.lane, tool_use_id: toolUseId, header: typeof e.header === "string" ? e.header : null, question });
+    const kind = laneQuestionKind({ lane: e.lane, tool_use_id: toolUseId, header: typeof e.header === "string" ? e.header : null, question }, auto);
     if (typeof kind !== "string") continue;
     if (kindRefusal(p.settings, kind, catalog) !== undefined || capRefusal(store, p.settings, p.workspaceId, row.parent_run_id) !== undefined) continue;
     // Already answered (by the owner on the Lanes page, or by the Manager), with Loomwright's acceptance: nothing to wake
@@ -202,10 +261,13 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
     if (answered !== undefined) continue;
     const options = Array.isArray(e.options) ? e.options.filter((o): o is string => typeof o === "string") : [];
     const lane = { parent_run_id: row.parent_run_id, lane: e.lane, tool_use_id: toolUseId };
+    const serialize = toolUseId === SCOPE_HOLD_ID ? " (a Serialize also needs lane.after, the lane to wait for)" : "";
     const lines = [
-      `Lane ${e.lane} of parallel run ${row.parent_run_id} in project ${p.path} asks ${kind}.`,
+      `Lane ${e.lane} of parallel run ${row.parent_run_id} in project ${p.path} asks ${kind === LANE_NO_HEADER ? "a question with no header" : kind}.`,
       fence(`${kind}: ${question ?? "(Loomwright recorded no question text)"}\nOptions: ${options.join(" | ")}`),
-      `The owner allows you to answer ${kind} (${leftText(answersLeft(store, p.settings, p.workspaceId, row.parent_run_id))}). Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/, or the lane's own under the lane directory) or your memory, with kernel_run_question_answer and lane ${JSON.stringify(lane)}${toolUseId === SCOPE_HOLD_ID ? " (a Serialize also needs lane.after, the lane to wait for)" : ""}; otherwise call kernel_run_question_escalate with the same lane. Never guess.`,
+      auto
+        ? autoStanding(p, row.parent_run_id, answersLeft(store, p.settings, p.workspaceId, row.parent_run_id), `and lane ${JSON.stringify(lane)}${serialize}, or escalate with the same lane`)
+        : `The owner allows you to answer ${kind} (${leftText(answersLeft(store, p.settings, p.workspaceId, row.parent_run_id))}). Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/, or the lane's own under the lane directory) or your memory, with kernel_run_question_answer and lane ${JSON.stringify(lane)}${serialize}; otherwise call kernel_run_question_escalate with the same lane. Never guess.`,
     ];
     if (wake(store, p, `lw-manager-lane:${row.lane_run}:${e.lane}:${key}`, lines, now)) n++;
   }
@@ -234,10 +296,17 @@ function wakeRunFiles(store: Store, p: Project, now: Date): number {
     if (mtime < since) continue;
     const what = run.status === "done" ? "finished" : `parked (${run.pause_reason ?? "no reason recorded"})`;
     const ref = run.status === "done" ? `lw-manager-run:${p.workspaceId}:${run.run_id}:done` : `lw-manager-run:${p.workspaceId}:${run.run_id}:paused:${run.pause_reason ?? "none"}`;
+    const followUps = run.status === "done" ? openPostMergeFollowUps(store, p.workspaceId, run.run_id) : [];
     const lines = [
       `Run ${run.run_id} in project ${p.path} ${what}.`,
       fence(`${run.title}${run.current?.pr ? `\nPR: ${run.current.pr}` : ""}`),
-      "Nothing is asked of you. You may suggest which queued run should start next with kernel_run_next_suggest; only the owner changes the order, merges and resumes.",
+      ...(followUps.length === 0
+        ? []
+        : [
+            `You waived ${followUps.length === 1 ? "a step" : `${followUps.length} steps`} in this run to validate after the merge (D65). Once the item's PR is merged, run each check; when one fails, draft a fix item (a requirement) for the owner and say so. Follow-up tasks:`,
+            fence(followUps.map((f) => `task ${f.id}: ${f.validation}`).join("\n")),
+          ]),
+      "Nothing else is asked of you. You may suggest which queued run should start next with kernel_run_next_suggest; only the owner changes the order, merges and resumes.",
     ];
     if (wake(store, p, ref, lines, now)) n++;
   }
@@ -250,10 +319,11 @@ export function wakeManagersOnRunEvents(store: Store, now: Date, catalog: Catalo
   for (const p of projects(store)) {
     const missing = managerGrantMissing(store, p.manager);
     if (missing.length > 0) {
-      if (p.settings.allowed_kinds.length > 0) askWrightForGrant(store, p, missing, now);
+      if (p.settings.auto_mode || p.settings.allowed_kinds.length > 0) askWrightForGrant(store, p, missing, now);
       continue;
     }
     n += wakeCards(store, p, catalog, now);
+    n += wakeApprovalCards(store, p, now);
     n += wakeStops(store, p, catalog, now);
     n += wakeRunFiles(store, p, now);
     n += wakeLaneQuestions(store, p, catalog, now);
@@ -270,7 +340,7 @@ export const MANAGER_GRANT_REF = "lw-manager-grant";
  */
 function askWrightForGrant(store: Store, p: Project, missing: readonly string[], now: Date): boolean {
   const text = [
-    `The owner allows ${p.manager}, the Manager of the Loomwright project ${p.path}, to answer run questions (${p.settings.allowed_kinds.join(", ")}),`,
+    `The owner allows ${p.manager}, the Manager of the Loomwright project ${p.path}, to answer run questions (${p.settings.auto_mode ? "auto mode: every run question" : p.settings.allowed_kinds.join(", ")}),`,
     `but its charter does not grant ${missing.join(", ")}, so the kernel's permission check refuses those calls and the Manager can neither answer nor hand a question back to the owner.`,
     `The kernel does not wake it until it has them. Draft the charter change (the job "Answer run questions") with kernel_agent_update for the owner to approve, changing nothing else.`,
     "A Manager never edits its own charter, and nothing changes until the owner approves.",

@@ -88,6 +88,11 @@ function answersOf(body: unknown): { readonly answers?: unknown; readonly notes?
   return { ...(b?.answers === undefined ? {} : { answers: b.answers }), ...(b?.notes === undefined ? {} : { notes: b.notes }) };
 }
 
+/** D65: an approve or deny of one approval, which the API server refuses to a kernel-started session. */
+export function isApprovalDecideWrite(method: string | undefined, path: string): boolean {
+  return method === "POST" && /^\/approvals\/[^/]+\/(?:approve|deny)$/.test(path);
+}
+
 function decide(approve: boolean): (req: ContributedRouteRequest) => Promise<ContributedRouteResponse> {
   return async (req) => {
     const id = idOf(req);
@@ -105,6 +110,8 @@ function decide(approve: boolean): (req: ContributedRouteRequest) => Promise<Con
         id,
         decision,
         by: OWNER,
+        // D65: the channel it came in on, recorded on `approval_decided` (a session's request never reaches here).
+        ...(req.caller === undefined ? {} : { client: req.caller.client }),
         ...(owner.grant === undefined ? {} : { ownerGrant: owner.grant }),
         ...(chosen.mode === undefined ? {} : { ownerMode: chosen.mode }),
         // 28o: the owner's answers to a question card, checked by `decideApproval` against the card's own options.

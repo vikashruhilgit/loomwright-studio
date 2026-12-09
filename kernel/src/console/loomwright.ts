@@ -758,7 +758,7 @@ const laneAnswerRoute = withEngine(async (engine, req) => {
   if (lanes === undefined) return UNAVAILABLE;
   const input = laneAnswerInputOf(req.body);
   if ("error" in input) return refusal("invalid_input", `the body needs ${input.error}`);
-  const answered = await answerLane(req.store, ws.path, input, { installOf: (id) => installOfSession(req.store, id), envOf: lanes.laneCommandEnv, now: engine.deps.now });
+  const answered = await answerLane(req.store, ws.path, input, { installOf: (id) => installOfSession(req.store, id), envOf: lanes.laneCommandEnv, now: engine.deps.now, ...(req.caller === undefined ? {} : { client: req.caller.client }) });
   if (!answered.ok) return refusal(answered.error, answered.message, answered.lines === undefined ? {} : { lines: answered.lines });
   return { status: 200, body: { ok: true, line: answered.line, ...(answered.status === undefined ? {} : { status: answered.status }), ...(answered.lines === undefined ? {} : { lines: answered.lines }) } };
 });
