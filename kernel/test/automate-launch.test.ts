@@ -1547,6 +1547,40 @@ describe.skipIf(!notifierGuardInstalled())("the kernel starts the run (AC3, AC4,
     expect(events(r.store, "lane_answered").map((e) => e.payload)).toEqual([expect.objectContaining({ by: "owner", approval_id: row.id, lane: "L3", label: "Skip", ok: true })]);
   });
 
+  // Review of #407: once a card is approved, the session waited on the lane delivery (Loomwright's lane-answer, up to
+  // 120 s) with no way for a stop to cut it short. A stop now ends the wait at once; the delivery goes on and records
+  // its own outcome (its claim is the kernel's, invariant 2).
+  it("S1: a stop while a mirrored card's lane delivery runs ends the session's wait at once, with the owner's answer", async () => {
+    const r = await rig();
+    const l = await launch(r, "mason");
+    const RUN_ID = "automate-2026-12-09-005520";
+    const checkout = sessionRow(r, l.runId)?.cwd as string;
+    r.store
+      .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, 'mason', '/loomwright:automate --parallel 2', ?)")
+      .run(realpathSync(checkout), RUN_ID, l.runId, START);
+    const inbox = JSON.stringify({ schema_version: 1, parent_run_id: RUN_ID, questions: [{ lane: "L3", tool_use_id: "toolu_lane3", question: QUESTION.question, header: QUESTION.header, asked_at: START, options: ["Process", "Skip"] }] });
+    // lane-answer hangs: Loomwright's slow relaunch.
+    writeFileSync(join(r.pluginDir, "scripts", "automate-lanes.sh"), `#!/bin/bash
+case "$1" in
+  lane-status) echo '${inbox}' ;;
+  lane-answer) exec /bin/sleep 6 ;;
+  *) exit 1 ;;
+esac
+`);
+    await gateOf(l.run)("AskUserQuestion", QUESTION_INPUT);
+    const ac = new AbortController();
+    const waiting = (canOf(l.run) as CanUseTool)("AskUserQuestion", QUESTION_INPUT, { signal: ac.signal, toolUseID: "toolu_1", requestId: "req_1" });
+    const row = await approvalRow(r.store);
+    decideApproval(r.store, { id: row.id, decision: "once", by: "owner", answers: { "Process the queue?": "Skip" } }, new Date(START));
+    // Wait until the delivery has claimed the card (lane-answer is running), then stop.
+    for (let i = 0; i < 400 && events(r.store, "lane_card_delivery").length === 0; i += 1) await new Promise((res) => setTimeout(res, 5));
+    expect(events(r.store, "lane_card_delivery")).toHaveLength(1);
+    const t0 = Date.now();
+    ac.abort();
+    expect(await waiting).toEqual({ behavior: "allow", updatedInput: { ...QUESTION_INPUT, answers: { "Process the queue?": "Skip" } } });
+    expect(Date.now() - t0).toBeLessThan(2_000);
+  }, 20_000);
+
   it("AC12 (28o): always, a missing answer, an answer that is no option, or answers on another approval are refused and write nothing", async () => {
     const r = await rig();
     const l = await launch(r, "mason");
