@@ -24,8 +24,9 @@
 // fails toward a wake. Two differences, both because Studio has no in-session poll: `answer_pending` and
 // `held_for_load` (live for `lane-wait`, which runs beside a coordinator that re-polls them) wake too, since only a
 // coordinator `--resume` delivers a held answer (`lane-answer --deliver-pending`) or retries a held launch; and a lane
-// question (`awaiting_input`) does NOT wake, because it is the owner's and Studio already relays it (the Queue tab's
-// lane answer and the `kernel:lane-question` notification, `./lane-view.ts`); a woken coordinator would only ask it
+// question (`awaiting_input`) does NOT wake, because it is the owner's (or, for a kind the owner allowed, the project
+// Manager's, D64) and Studio already relays it (the Queue tab's lane answer, the `kernel:lane-question` notification,
+// `./lane-view.ts`, and the Manager's wake, `../automate/run-events.ts`); a woken coordinator would only ask it
 // again as a second card. A wave PR the owner merged (`waves[].state` `merged`) wakes too.
 //
 // Once per event: a key (`state L1 scope_hold`, `wave <pr> merged`) wakes once, recorded by the `coordinator_wake`

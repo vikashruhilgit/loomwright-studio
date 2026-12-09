@@ -134,6 +134,16 @@ describe("Run settings", () => {
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/may answer 1 kind, at most 2 per run/));
   });
 
+  it("D64: an empty cap is no limit, never answers nothing", async () => {
+    const fake = kernel();
+    fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answer_cap: null, answers_nothing: false });
+    mount(fake);
+    const summary = await screen.findByTestId("loomwright-settings-questions-summary");
+    await waitFor(() => expect(summary.textContent).toMatch(/may answer 1 kind, with no limit per run/));
+    expect(summary.textContent).not.toMatch(/answers nothing/);
+    expect(screen.getByText(/Empty: no limit\./)).toBeTruthy();
+  });
+
   it("shows a refused save in words, and a catalog that can't be read", async () => {
     const fake = kernel();
     fake.state.settings = settings({ catalog: { error: "lane-policy.sh missing" }, selectable: ["run_stop_question"] });

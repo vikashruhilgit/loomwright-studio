@@ -724,7 +724,7 @@ const questionSettingsRoute = withEngine((_engine, req) => {
 
 /**
  * lq3 (D57): the owner's write of the project's question routing, `{allowed_kinds, answer_cap}` (`answer_cap: null`
- * answers nothing). The only writer; the API server refuses it to a kernel-started session (`isManagerSlotWrite`).
+ * is no limit per run, D64). The only writer; the API server refuses it to a kernel-started session (`isManagerSlotWrite`).
  * Refused, writing nothing: `invalid_input`, `human_only_code`, `policy_exempt_code`, `unknown_kind`, `catalog_unreadable`.
  */
 const setQuestionSettingsRoute = withEngine((_engine, req) => {
