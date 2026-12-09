@@ -94,7 +94,10 @@ Read from `~/.loomwright-studio/studio.db` with `sqlite3 -readonly`, and from th
   - `allowed_kinds` = `run_stop_question, AUT-RESUME, AUT-QUEUE, AUT-SUMMARY, LP-SAVE, SUP-CHILDREN`;
   - `answer_cap` = 50.
 - **Questions came in two ways**, and this section counts each source separately:
-  - **Lane inbox:** 19 `lane_question_notified` records (events 98620 to 101195). They cover 16 distinct lane questions (lane plus `tool_use_id`), because a resume re-records an open one. They got 15 `lane_answered`, all `by: owner`.
+  - **Lane inbox:** 19 `lane_question_notified` records (events 98620 to 101195), read at about 16:10Z on 2026-12-09.
+    - They cover 15 distinct lane questions (lane plus `tool_use_id`), because a resume re-records an open one: L1-ADOPT ×2, L3-NEXT ×3 and SUP-CHILDREN ×2 are each one question.
+    - They got 15 `lane_answered`, all `by: owner`.
+    - The run was still live. A further AUT-WAIVE on L3 (event 101198, 16:16Z, a new `tool_use_id`) and its owner answer (101199) came after that read, and they are not in the table below.
   - **Owner-question cards** in the coordinator's run sessions (`approvals`, `action` `Question: …`, sessions 341 to 397): 9 cards (ids 99 to 108, except 104, the grant card). Their headers are LP-SCOPE ×2, L1-ADOPT, L3-NEXT ×2, AUT-LANES ×2, SUP-CHILDREN and AUT-WAIVE. All 9 were decided `by: owner`. Several relay a lane question that is also in the inbox (L1-ADOPT, L3-NEXT, SUP-CHILDREN, AUT-WAIVE).
   - **The Manager:** 2 `run_question_escalated` (100893, 101126), and 0 `run_question_answered`.
 - **These counts are not D65's.** D65 records "19 run questions (8 cards, 11 lane questions)" for this run, and it doesn't say how it counted. The figures above are read from the store, as the queries above describe. Neither count changes the reading below: most questions were either human-only codes or headers with no catalog code.
