@@ -36,7 +36,7 @@ import { resolvedPath } from "../protected-paths.js";
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import type { OwnerQuestion } from "../sessions/owner-question.js";
 import type { Store } from "../store/store.js";
-import { LANE_QUESTION_NOTIFIED_EVENT, answerLane, laneCardTargetOf, laneCardsOf } from "./lane-view.js";
+import { LANE_QUESTION_NOTIFIED_EVENT, answerLane, answeredBefore, laneCardTargetOf, laneCardsOf } from "./lane-view.js";
 import type { LaneAnswerDeps, LaneCardTarget } from "./lane-view.js";
 
 export { laneCardsOf };
@@ -142,21 +142,6 @@ function cardLaneAnswer(store: Store, approvalId: number): { readonly ok: boolea
   if (p === undefined) return undefined;
   const e = JSON.parse(p) as { ok?: unknown; kept?: unknown; line?: unknown };
   return { ok: e.ok === true || e.ok === 1 || e.kept === true || e.kept === 1, line: typeof e.line === "string" ? e.line : "" };
-}
-
-/** The last accepted answer to lane question `toolUseId` of `lane` in linked run `r`, from `lane_answered`. */
-function answeredBefore(store: Store, r: LaneRunRow, lane: string, toolUseId: string): { readonly by: string | null; readonly label: string | null } | undefined {
-  const p = store
-    .prepare<[number, string, string], string>(
-      `SELECT payload_json FROM events WHERE kind = 'lane_answered' AND json_extract(payload_json, '$.lane_run') = ?
-         AND json_extract(payload_json, '$.lane') = ? AND json_extract(payload_json, '$.tool_use_id') = ?
-         AND json_extract(payload_json, '$.ok') = 1 ORDER BY id DESC LIMIT 1`,
-    )
-    .pluck()
-    .get(r.id, lane, toolUseId);
-  if (p === undefined) return undefined;
-  const e = JSON.parse(p) as { by?: unknown; label?: unknown };
-  return { by: typeof e.by === "string" ? e.by : null, label: typeof e.label === "string" ? e.label : null };
 }
 
 /** The questions of linked run `r` the kernel notified (`lane_question_notified`), as data. */
@@ -321,7 +306,7 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
     // An unreadable inbox records nothing: the claim stays stale, and the next start tries again.
     if (unread.length > 0) return { kind: "unreadable", message: unread.join("; ").slice(0, 600) };
     const r = runs[0] as LaneRunRow;
-    const before = answeredBefore(store, r, stale.lane, stale.tool_use_id);
+    const before = answeredBefore(store, r.id, stale.lane, stale.tool_use_id);
     if (before !== undefined) return record(store, approvalId, sessionId, { ...staleOf(stale), kind: "already_answered", by: before.by, label: before.label }, at);
     return record(store, approvalId, sessionId, {
       ...staleOf(stale),
@@ -332,7 +317,7 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
 
   if (pending.length === 0 && held !== undefined) {
     const r = runs[0] as LaneRunRow;
-    const before = answeredBefore(store, r, held.lane, held.tool_use_id);
+    const before = answeredBefore(store, r.id, held.lane, held.tool_use_id);
     if (before !== undefined) return record(store, approvalId, sessionId, { ...heldTarget(held), kind: "already_answered", by: before.by, label: before.label }, at);
     if (unread.length > 0) {
       const message = unread.join("; ").slice(0, 600);
@@ -351,7 +336,7 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
     // Answered already (the Lanes tab or the Manager's lane path)? The notified record ties the card to the question.
     for (const r of runs) {
       for (const q of mirroredPartsOf(cards, notifiedQuestions(store, r))) {
-        const before = answeredBefore(store, r, q.lane, q.tool_use_id);
+        const before = answeredBefore(store, r.id, q.lane, q.tool_use_id);
         if (before !== undefined) {
           return record(store, approvalId, sessionId, { kind: "already_answered", parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, by: before.by, label: before.label }, at);
         }
@@ -386,7 +371,7 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
   const done = deps.now();
   if (answered.ok) return record(store, approvalId, sessionId, { kind: "delivered", parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, line: answered.line }, done);
   if (answered.error === "question_not_pending") {
-    const before = answeredBefore(store, r, q.lane, q.tool_use_id);
+    const before = answeredBefore(store, r.id, q.lane, q.tool_use_id);
     return record(store, approvalId, sessionId, { kind: "already_answered", parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, by: before?.by ?? null, label: before?.label ?? null }, done);
   }
   return record(store, approvalId, sessionId, { kind: "failed", parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, message: answered.message.slice(0, 600) }, done, {

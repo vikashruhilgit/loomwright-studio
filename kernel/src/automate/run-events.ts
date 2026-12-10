@@ -32,17 +32,20 @@
 import { statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { DueWorkFn } from "../features/contribution.js";
-import { WRIGHT_ID } from "../agents/settings.js";
+import { WRIGHT_ID, readAgentSettings } from "../agents/settings.js";
+import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
+import { SCOPE_HOLD_ID, lanesRootOf } from "../loomwright/lanes.js";
 import { enqueueEvent } from "../loop/queue.js";
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import { CONTINUABLE_STATUSES } from "../sessions/types.js";
 import type { Store } from "../store/index.js";
 import { LANE_QUESTION_NOTIFIED_EVENT } from "../loomwright/lane-view.js";
-import { SCOPE_HOLD_ID } from "../loomwright/lanes.js";
 import { resolvedPath } from "../protected-paths.js";
 import {
   RUN_STOP_QUESTION,
   LANE_NO_HEADER,
+  LOOMWRIGHT_STATE_ROOT,
+  MANAGER_ANSWER_TOOLS,
   answersLeft,
   activeRunId,
   lanesRootFor,
@@ -108,6 +111,64 @@ export function autoStanding(p: { readonly path: string }, runId: string | undef
   ].join(" ");
 }
 
+/**
+ * Item 16: how the Manager can look things up, from its own charter, and where. Woken for card 121 (L6 SUP-CHILDREN),
+ * Manager session 439 tried one Bash `grep` its charter does not grant (`allowedBashPrefixes: []`, denied
+ * `bash_prefix_not_allowed`) and escalated without trying Grep, though the evidence was in the lane's logs: the wake
+ * named neither its tools nor where a lane's evidence lives. Every tool named here is read from the crew member's own
+ * settings (`readAgentSettings`), never a fixed list, and nothing here widens them (D22: the charter is the owner's).
+ * `evidence`: absolute paths, each with what it holds.
+ */
+export function lookupGuide(store: Store, manager: string, evidence: readonly string[]): string {
+  const read = readAgentSettings(store.dataDir, manager);
+  const tools = read.ok ? read.settings.policy.allowedTools : [];
+  const prefixes = read.ok ? read.settings.policy.allowedBashPrefixes.filter((x) => x.trim() !== "") : [];
+  const answerTools = new Set(MANAGER_ANSWER_TOOLS);
+  const fileTools = tools.filter((t) => !t.startsWith(KERNEL_TOOL_PREFIX) && !t.startsWith("mcp__") && t !== "Bash" && t !== "Monitor");
+  const kernelReads = tools.filter((t) => t.startsWith(KERNEL_TOOL_PREFIX) && !answerTools.has(t)).map((t) => t.slice(KERNEL_TOOL_PREFIX.length));
+  const how = [["Grep", "search with Grep (it takes a path and a glob, such as *.jsonl)"], ["Glob", "list with Glob"], ["Read", "read with Read"]]
+    .filter(([t]) => fileTools.includes(t as string))
+    .map(([, h]) => h as string);
+  const lines = [
+    fileTools.length === 0 ? "Your charter grants no tool that reads files, so you cannot look in the run's files." : `Your charter's tools for looking: ${fileTools.join(", ")}.`,
+    ...(kernelReads.length === 0 ? [] : [`Kernel tools it grants: ${kernelReads.join(", ")}.`]),
+    prefixes.length === 0
+      ? `You have no shell: your charter grants no Bash command, so a Bash call (grep, cat, ls, find) is refused.${how.length === 0 ? "" : ` ${how.map((h, i) => (i === 0 ? h.charAt(0).toUpperCase() + h.slice(1) : h)).join(", ")}.`}`
+      : `Bash only for commands that start with: ${prefixes.join(", ")} (no pipes, ;, $ or redirects).`,
+    `Where the evidence is (absolute paths): ${evidence.join("; ")}.`,
+    "If the kernel refuses a tool call, that is not a dead end: retry the same lookup with a tool listed above before you escalate. Escalate as cannot_answer only after the tools you hold found nothing to quote.",
+  ];
+  return lines.join(" ");
+}
+
+/** Item 16: a run's evidence in checkout `checkout` (absolute), with its run file when the run is known. */
+function runEvidence(store: Store, checkout: string, runId: string | undefined): string[] {
+  const sup = join(checkout, ".supervisor");
+  return [
+    runId === undefined ? `the run files ${join(sup, "automate")}/<run>.md` : `the run file ${join(sup, "automate", `${runId}.md`)}`,
+    `the Supervisor's session logs ${join(sup, "logs", "*.jsonl")} (worker heartbeats, stops and returns)`,
+    `its state ${join(sup, "state.md")}`,
+    `the Launch Pad briefs and requirements under ${join(sup, "jobs")} and ${join(sup, "requirements")}`,
+    `Loomwright's state under ${join(store.dataDir, LOOMWRIGHT_STATE_ROOT)} (gate logs, per session)`,
+  ];
+}
+
+/** Item 16: lane `lane` of parallel run `runId` (checkout `checkout`, absolute): its own evidence first, then the run's. */
+function laneEvidence(store: Store, checkout: string, runId: string, lane: string, toolUseId: string): string[] {
+  const dir = join(lanesRootOf(checkout, runId), lane);
+  const sup = join(dir, ".supervisor");
+  const inbox = join(sup, "inbox");
+  return [
+    `the parent run file ${join(checkout, ".supervisor", "automate", `${runId}.md`)}`,
+    `the lane's run file ${join(sup, "automate", `${runId}-${lane}.md`)} (and its .phase, .next-step.json and result files beside it)`,
+    `the lane's Supervisor session logs ${join(sup, "logs", "*.jsonl")} (worker heartbeats, subagent stops, task returns)`,
+    `the lane's state ${join(sup, "state.md")}`,
+    toolUseId === SCOPE_HOLD_ID ? `the lane's inbox ${inbox}` : `the lane's inbox question ${join(inbox, "questions", `${toolUseId}.json`)} (answers in ${join(inbox, "answers")})`,
+    `the lane's checkout ${dir} (its branch's files)`,
+    `Loomwright's state under ${join(store.dataDir, LOOMWRIGHT_STATE_ROOT)} (gate logs, per session)`,
+  ];
+}
+
 /** What the Manager may do with a question of `kind` now, as one line for its wake. */
 function standing(store: Store, p: Project, kind: string, catalog: CatalogRead, how = "naming it as above"): string {
   const s = p.settings;
@@ -159,6 +220,7 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date): n
         : p.settings.auto_mode
           ? `It asks several questions on one card, which the kernel answers only one at a time: call kernel_run_question_escalate with approval_id ${row.id} and ground "cannot_answer".`
           : "It asks several questions on one card: only the owner answers it.",
+      lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
     ];
     if (wake(store, p, `lw-manager-question:${row.id}`, lines, now)) n++;
   }
@@ -212,6 +274,7 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date): n
       `A run in project ${p.path} stopped: session ${id} ended its turn with no held call, and its run is not done. Its last words:`,
       fence(lastSessionMessage(store, id) ?? "(nothing)"),
       `If it asks a question: ${standing(store, p, RUN_STOP_QUESTION, catalog, `and session_id ${id}`)} Name it by session_id ${id}.`,
+      lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
     ];
     if (wake(store, p, `lw-manager-stop:${id}`, lines, now)) n++;
   }
@@ -224,6 +287,8 @@ interface NotifiedLaneQuestion {
   readonly lane_run: number;
   readonly parent_run_id: string;
   readonly coordinator_session: number;
+  /** The linked run's checkout, resolved (`lane_runs.checkout`). */
+  readonly checkout: string;
   readonly payload_json: string;
 }
 
@@ -237,7 +302,7 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
   if (!auto && p.settings.allowed_kinds.length === 0) return 0;
   const rows = store
     .prepare<[string, string, string], NotifiedLaneQuestion>(
-      `SELECT e.id, r.id AS lane_run, r.parent_run_id, r.coordinator_session, e.payload_json FROM events e
+      `SELECT e.id, r.id AS lane_run, r.parent_run_id, r.coordinator_session, r.checkout, e.payload_json FROM events e
          JOIN lane_runs r ON r.id = json_extract(e.payload_json, '$.lane_run')
         WHERE e.kind = ? AND r.checkout = ? AND r.settled_at IS NULL AND e.at >= ? AND json_valid(e.payload_json) ORDER BY e.id`,
     )
@@ -271,6 +336,7 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
       auto
         ? autoStanding(p, row.parent_run_id, answersLeft(store, p.settings, p.workspaceId, row.parent_run_id), `and lane ${JSON.stringify(lane)}${serialize}, or escalate with the same lane`)
         : `The owner allows you to answer ${kind} (${leftText(answersLeft(store, p.settings, p.workspaceId, row.parent_run_id))}). Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/, or the lane's own under the lane directory) or your memory, with kernel_run_question_answer and lane ${JSON.stringify(lane)}${serialize}; otherwise call kernel_run_question_escalate with the same lane. Never guess.`,
+      lookupGuide(store, p.manager, laneEvidence(store, row.checkout, row.parent_run_id, e.lane, toolUseId)),
     ];
     if (wake(store, p, `lw-manager-lane:${row.lane_run}:${e.lane}:${key}`, lines, now)) n++;
   }

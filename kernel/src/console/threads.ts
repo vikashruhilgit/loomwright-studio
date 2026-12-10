@@ -95,6 +95,7 @@ import { getAgent } from "../agents/registry.js";
 import { threadSummarizeHintTokens } from "../agents/settings.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { shown } from "../approvals/cli.js";
+import { answeredElsewhereText, laneAnsweredElsewhereOf } from "../approvals/replace.js";
 import { approvalView, getApproval } from "../approvals/store.js";
 import type { ApprovalRow, ApprovalView } from "../approvals/store.js";
 import { readThreadSummary, threadSummaryRelativePath, writeThreadSummary } from "../brain/memory.js";
@@ -393,6 +394,9 @@ function eventItemOf(row: ThreadEventRow): ThreadEventItem {
       const name = id !== null ? `Approval ${id}` : "An approval";
       const action = isText(p.action) ? `: ${shown(p.action)}` : "";
       if (row.kind === "approval_requested") return card(`${name} requested${action}`, { approval_id: id });
+      // Item 11: a lane question answered without its card is not a denial: say where it was answered, and with what.
+      const elsewhere = p.withdrawn_question === "lane_question_answered" ? laneAnsweredElsewhereOf(p.answered_elsewhere) : undefined;
+      if (elsewhere !== undefined) return card(`${name} ${shown(answeredElsewhereText(elsewhere))}${isText(p.action) ? ` (${shown(p.action)})` : ""}`, { approval_id: id });
       const decided = isText(p.decision) ? (DECISIONS[p.decision] ?? `decided ${shown(p.decision)}`) : "decided";
       return card(`${name} ${decided}${action}`, { approval_id: id });
     }
