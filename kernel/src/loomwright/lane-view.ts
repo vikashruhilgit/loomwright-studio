@@ -456,19 +456,29 @@ export function laneReadInstallOf(store: Store, activeInstall: () => string): (s
 }
 
 /**
- * Who answered lane question `toolUseId` of `lane` in linked run `laneRun` through Studio (item 11): the `by` of the last
- * `lane_answered` Loomwright accepted or kept (the owner on the Lanes tab, or the Manager), else `null` (Studio sent none).
+ * The last answer to lane question `toolUseId` of `lane` in linked run `laneRun` that Studio sent and Loomwright accepted
+ * (`lane_answered` with `ok`; with `kept`, also one Loomwright kept for later): who sent it (the owner on the Lanes tab, a
+ * card, or the Manager) and its label. `undefined` when Studio sent none. The one reader of this, for the card's delivery
+ * (`./lane-card.ts`) and for a card closed as answered elsewhere (item 11).
  */
-function studioAnswerBy(store: Store, laneRun: number, lane: string, toolUseId: string): string | null {
-  const by = store
-    .prepare<[number, string, string], unknown>(
-      `SELECT json_extract(payload_json, '$.by') FROM events WHERE kind = 'lane_answered' AND json_extract(payload_json, '$.lane_run') = ?
+export function answeredBefore(
+  store: Store,
+  laneRun: number,
+  lane: string,
+  toolUseId: string,
+  opts: { readonly kept?: boolean } = {},
+): { readonly by: string | null; readonly label: string | null } | undefined {
+  const p = store
+    .prepare<[number, string, string, number], string>(
+      `SELECT payload_json FROM events WHERE kind = 'lane_answered' AND json_extract(payload_json, '$.lane_run') = ?
          AND json_extract(payload_json, '$.lane') = ? AND json_extract(payload_json, '$.tool_use_id') = ?
-         AND (json_extract(payload_json, '$.ok') = 1 OR json_extract(payload_json, '$.kept') = 1) ORDER BY id DESC LIMIT 1`,
+         AND (json_extract(payload_json, '$.ok') = 1 OR (? = 1 AND json_extract(payload_json, '$.kept') = 1)) ORDER BY id DESC LIMIT 1`,
     )
     .pluck()
-    .get(laneRun, lane, toolUseId);
-  return typeof by === "string" ? by : null;
+    .get(laneRun, lane, toolUseId, opts.kept === true ? 1 : 0);
+  if (p === undefined) return undefined;
+  const e = JSON.parse(p) as { by?: unknown; label?: unknown };
+  return { by: typeof e.by === "string" ? e.by : null, label: typeof e.label === "string" ? e.label : null };
 }
 
 /** The event that records a lane question's notification: one per run, lane and question id, ever. */
@@ -618,7 +628,7 @@ export async function notifyLaneQuestions(
       for (const c of gone) {
         const answer = readLaneAnswer(`${lanesRootOf(r.checkout, r.parent_run_id)}/${c.lane}`, c.tool_use_id);
         if (answer === undefined) stillGone.push(c.approval_id);
-        else closeAnsweredLaneCard(store, c.approval_id, { ...answer, studio_by: studioAnswerBy(store, r.id, c.lane, c.tool_use_id) }, deps.now().toISOString());
+        else closeAnsweredLaneCard(store, c.approval_id, { ...answer, studio_by: answeredBefore(store, r.id, c.lane, c.tool_use_id, { kept: true })?.by ?? null }, deps.now().toISOString());
       }
       if (stillGone.length > 0) withdrawLaneCards(store, stillGone, "lane_question_gone", deps.now().toISOString());
       for (const q of inbox.questions) {

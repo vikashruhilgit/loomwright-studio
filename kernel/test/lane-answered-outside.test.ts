@@ -29,10 +29,13 @@ let tmp: string;
 let store: Store;
 let checkout: string;
 let inbox: unknown[];
+let keepAnswer = false;
 
 const run: ScriptRun = async (_script, args) => {
   if (args[0] === "lane-status") return { code: 0, stdout: `${JSON.stringify(args.includes("--inbox") ? { schema_version: 1, parent_run_id: RUN, questions: inbox } : { lanes: [] })}\n`, stderr: "" };
   if (args[0] === "lane-answer") {
+    // Exit 4: Loomwright kept the answer for later (held for load); the question stays pending until it delivers it.
+    if (keepAnswer) return { code: 4, stdout: "lane-answer: answer kept pending — the next /automate --resume poll delivers it\n", stderr: "" };
     inbox = [];
     return { code: 0, stdout: `lane-launch: launched L5 (pid 1, session s) (resume after answer ${ID} via app)\n`, stderr: "" };
   }
@@ -56,6 +59,7 @@ beforeEach(() => {
   store
     .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, 'lw-manager', ?, ?)")
     .run(resolvedPath(checkout), RUN, coord, "/loomwright:automate --backlog b --parallel 3", "2026-12-10T10:00:00.000Z");
+  keepAnswer = false;
   inbox = [{ lane: "L5", tool_use_id: ID, question: TEXT, asked_at: "2026-12-10T13:00:00Z", header: "LP-SAVE-NOTE", options: OPTIONS }];
 });
 
@@ -111,6 +115,17 @@ describe("a lane question answered outside Studio closes its card as answered, n
     await notifyLaneQuestions(store, deps());
     expect(getApprovalView(store, cardId())?.answered_elsewhere).toEqual({ label: "Save and exit", source: "human", via: "app", studio_by: "owner" });
     expect(threadLines()).toContain(`Approval ${cardId()} answered in Studio by owner: Save and exit (Lane L5 asks: LP-SAVE-NOTE)`);
+  });
+
+  it("an answer Loomwright kept for later and then delivered still counts as Studio's (kept, not only ok)", async () => {
+    await notifyLaneQuestions(store, deps());
+    keepAnswer = true;
+    expect(await answerLane(store, checkout, { parent_run_id: RUN, lane: "L5", tool_use_id: ID, label: "Save and exit" }, deps())).toMatchObject({ ok: true, status: "kept" });
+    // The coordinator's poll delivers it later: the question leaves the inbox and its answer file is written.
+    inbox = [];
+    answerFile({ answers: { [TEXT]: "Save and exit" }, note: null, source: "human", via: "app", at: "2026-12-10T13:06:00Z" });
+    await notifyLaneQuestions(store, deps());
+    expect(getApprovalView(store, cardId())?.answered_elsewhere).toEqual({ label: "Save and exit", source: "human", via: "app", studio_by: "owner" });
   });
 
   it("a question gone with no answer file (asked again, lane removed) is still withdrawn as gone", async () => {
