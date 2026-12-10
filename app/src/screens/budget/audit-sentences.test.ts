@@ -319,6 +319,16 @@ describe("the sentences", () => {
     );
   });
 
+  it("D69: a merged wave Loomwright's resumer holds, and a claim the kernel could not use, read as what happened", () => {
+    const run = "automate-2026-12-09-005520";
+    expect(auditSentence("coordinator_wake", { lane_run: 3, parent_run_id: run, keys: ["wave https://x/pull/9 merged"], deferred_to: "loomwright_auto_resume", lines: ["auto-resume: held — claimed by pid 59303"] }, refs())).toBe(
+      `The lanes of run ${run} changed (wave https://x/pull/9 merged); Loomwright's own resumer holds the run, so the kernel queued nothing.`,
+    );
+    expect(auditSentence("coordinator_wake_unlaunched", { lane_run: 3, parent_run_id: run, why: "kill_switch", lines: ["auto-resume: wave_closed — resumed the coordinator (pid 4242) — x"] }, refs())).toBe(
+      `Loomwright let the kernel resume run ${run} after a merged wave, but it started nothing (kill_switch); the merge wakes the run again once that clears.`,
+    );
+  });
+
   it("automate_attempt_discarded and loomwright_finding_filed have sentences", () => {
     const kinds = kernelKinds();
     expect([...(kinds.get("automate_attempt_discarded") ?? [])]).toEqual(["gui/discard-attempt.ts"]);
