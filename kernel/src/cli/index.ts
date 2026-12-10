@@ -437,10 +437,11 @@ export function formatStatus(status: StatusBody): string {
  * the exit code or the error line.
  * `service install` copies the kernel and loads the agent (a version-manager
  * `node` ⇒ one warning line on stderr), then runs the start check
- * (`verifyServiceStart`, 15 s): passing ⇒ older install copies removed and
- * one stdout line naming the kernel version, the install copy and the plist,
- * 0; failing ⇒ the check's failure output on stderr (the agent booted out and
- * its plist removed), 1. `service uninstall` ⇒ one stdout line, 0. Any other
+ * (`verifyServiceStart`: 15 s, up to 120 s while the new kernel's process is
+ * alive): passing ⇒ older install copies removed and one stdout line naming
+ * the kernel version, the install copy and the plist, 0; failing ⇒ the
+ * check's failure output on stderr (the new agent booted out, the previous
+ * one restored and checked, ending with which kernel runs now), 1. `service uninstall` ⇒ one stdout line, 0. Any other
  * failure (not macOS, no built daemon, a protected install target,
  * launchctl failed) ⇒ one stderr line, 1.
  * `session abandon <id>` asks for confirmation after the `api.json` pid check
@@ -522,7 +523,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
         const serviceDeps = { warn: (line: string) => void stderr.write(`${line}\n`), ...service.deps };
         const r = installService(options, serviceDeps);
         const check = await verifyServiceStart(
-          { dataDir: r.dataDir },
+          { dataDir: r.dataDir, errLogOffset: r.errLogOffset, previous: r.previous },
           { keychain: deps.keychain ?? securityCliKeychain(), fetch: deps.fetch ?? fetch, isPidAlive: deps.isPidAlive ?? defaultIsPidAlive },
           serviceDeps,
         );
