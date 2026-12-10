@@ -564,6 +564,18 @@ function bootstrap(r: Resolved, path: string): void {
   if (result.status !== 0) throw launchctlFailed(`bootstrap gui/${r.uid}`, result);
 }
 
+/** Temp file in the same dir, then rename. */
+function writeFileAtomic(path: string, content: string): void {
+  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.tmp`);
+  try {
+    writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600 });
+    renameSync(tmp, path);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
+}
+
 /** Temp file in the same dir, then rename: a reader never sees a half-written plist. */
 function writePlistAtomic(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true });
@@ -658,6 +670,16 @@ export function previousCopyDir(appRoot: string, version: string): string {
   return join(appRoot, `.${version}.previous`);
 }
 
+/** `<appRoot>/.previous.plist`: the plist install replaced, kept on disk until the start check passes or it is restored. */
+export const PREVIOUS_PLIST_FILENAME = ".previous.plist";
+
+/**
+ * Install's warning when it finds a rollback point (a kept copy or a saved plist) an earlier install left: that install
+ * was interrupted before its start check ended, so its kernel was never verified and the rollback point stays.
+ */
+export const INTERRUPTED_INSTALL_WARNING =
+  "studio service: warning: an earlier service install was interrupted before its start check ended; if this one fails, it restores the kernel from before that install, not that install's unverified one";
+
 /**
  * Copy the built kernel at `sourceRoot` (`dist/`, `package.json` and every
  * `productionModules` entry) to `<appRoot>/<version>` (H07). Atomic: the copy
@@ -665,7 +687,8 @@ export function previousCopyDir(appRoot: string, version: string): string {
  * half-written copy is never used. An existing `<version>` dir (a same-version
  * reinstall) is renamed aside, the new one renamed in, then the old one
  * removed, or with `keepReplaced` kept at `previousCopyDir` (install does, so a
- * failed start can put it back). A failure removes the temp dir and leaves an
+ * failed start can put it back) unless a copy is already kept there: that one,
+ * an interrupted install's rollback point, stays and the replaced copy is removed. A failure removes the temp dir and leaves an
  * existing copy as it was. Other versions are never touched here
  * (`removeOldKernelApps`, after a verified start). Returns the copy's path.
  */
@@ -680,7 +703,10 @@ export function copyKernelApp(
   const modules = productionModules(sourceRoot);
   const target = join(appRoot, version);
   const tmp = join(appRoot, `.${version}.${process.pid}.tmp`);
-  const aside = keepReplaced ? previousCopyDir(appRoot, version) : join(appRoot, `.${version}.${process.pid}.old`);
+  // A kept copy already there is an earlier, unverified install's rollback point: it stays, and the copy being replaced
+  // (that install's, never verified) is dropped like any other.
+  const keep = keepReplaced && !existsSync(previousCopyDir(appRoot, version));
+  const aside = keep ? previousCopyDir(appRoot, version) : join(appRoot, `.${version}.${process.pid}.old`);
   mkdirSync(appRoot, { recursive: true });
   rmSync(tmp, { recursive: true, force: true });
   try {
@@ -706,7 +732,7 @@ export function copyKernelApp(
     rmSync(tmp, { recursive: true, force: true });
     throw new ServiceError(`studio service: moving the kernel copy into ${target} failed: ${firstLine(err)}`);
   }
-  if (!keepReplaced) rmSync(aside, { recursive: true, force: true });
+  if (!keep) rmSync(aside, { recursive: true, force: true });
   return target;
 }
 
@@ -794,9 +820,26 @@ export function installService(options: ServiceOptions = {}, deps: ServiceDeps =
   for (const tool of CLAUDE_CLI_TOOLS) if (tools.found[tool] === null) r.warn(claudeCliToolWarning(tool));
 
   const path = plistPath(r.homeDir);
-  const previousPlist = readFileIfPresent(path);
-  copyKernelApp(sourceRoot, appRoot, version, r.copy, true);
+  // The rollback point lives on disk until a verified start removes it (`removeOldKernelApps`) or a rollback uses it,
+  // so an install interrupted before its check ends (Ctrl-C, a dropped session) never loses it: the next install finds
+  // it, keeps it, and warns.
   const kept = previousCopyDir(appRoot, version);
+  const savedPlistPath = join(appRoot, PREVIOUS_PLIST_FILENAME);
+  const savedPlist = readFileIfPresent(savedPlistPath);
+  if (savedPlist !== undefined || existsSync(kept)) r.warn(INTERRUPTED_INSTALL_WARNING);
+  const previousPlist = savedPlist ?? readFileIfPresent(path);
+  const saving = savedPlist === undefined && previousPlist !== undefined;
+  if (saving) {
+    mkdirSync(appRoot, { recursive: true });
+    writeFileAtomic(savedPlistPath, previousPlist);
+  }
+  try {
+    copyKernelApp(sourceRoot, appRoot, version, r.copy, true);
+  } catch (err) {
+    // Nothing was replaced: the plist is as it was, so there is no rollback point to keep.
+    if (saving) rmSync(savedPlistPath, { force: true });
+    throw err;
+  }
   const logs = join(dataDir, "logs");
   mkdirSync(logs, { recursive: true, mode: 0o700 });
   chmodSync(logs, 0o700);
@@ -846,6 +889,8 @@ function restorePreviousFiles(r: Resolved, previous: PreviousAgent & { plist: st
     renameSync(previous.keptCopy, previous.appDir);
   }
   writePlistAtomic(plistPath(r.homeDir), previous.plist);
+  // Used: the rollback point is gone, so the next install saves what runs now.
+  rmSync(join(dirname(previous.appDir), PREVIOUS_PLIST_FILENAME), { force: true });
 }
 
 /**

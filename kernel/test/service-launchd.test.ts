@@ -15,6 +15,7 @@ import {
   BOOTOUT_POLL_MS,
   BOOTOUT_WAIT_MS,
   BOOTSTRAP_RETRY_DELAY_MS,
+  INTERRUPTED_INSTALL_WARNING,
   KEYCHAIN_PROMPT_HINT,
   LAUNCHCTL_PATH,
   LAUNCHD_DEFAULT_PATH,
@@ -797,7 +798,7 @@ describe("the install copy (H07, A1)", () => {
     makeSourceKernel(sourceRoot, "1.2.4");
     const r = installService({ dataDir, sourceRoot, env: {} }, launchctl({ loaded: true }).deps);
     expect(r.version).toBe("1.2.4");
-    expect(readdirSync(join(dataDir, "app")).sort()).toEqual([VERSION, "1.2.4"]);
+    expect(readdirSync(join(dataDir, "app")).sort()).toEqual([".previous.plist", VERSION, "1.2.4"]);
     expect(readFileSync(plistPath(homeDir), "utf8")).toContain(join(dataDir, "app", "1.2.4", "dist", "daemon.js"));
     mkdirSync(join(dataDir, "app", ".1.2.4.999.tmp"));
     expect(removeOldKernelApps(dataDir, "1.2.4")).toEqual([]);
@@ -872,6 +873,8 @@ describe("a version-manager node (A4)", () => {
         `studio service: warning: node ${nodePath} is under ~/${dir}; the agent stops working if that Node version is removed (then run service install again with another node)`,
       ]);
       expect(l.verbs()).toContain("bootstrap");
+      // As after a verified start: the next install is not one that follows an interrupted one.
+      removeOldKernelApps(dataDir, VERSION);
     }
     expect(VERSION_MANAGER_DIRS).toEqual([".nvm", ".volta", ".asdf", ".fnm", ".nodenv", join(".local", "share", "fnm")]);
     const other = launchctl();
@@ -1117,6 +1120,40 @@ describe("verifyServiceStart (H07, A3)", () => {
     expect(readFileSync(installedDaemon, "utf8")).toBe("// built daemon\n");
     expect(l.verbs().filter((v) => v === "bootstrap")).toHaveLength(2);
     expect(readdirSync(join(dataDir, "app"))).toEqual([VERSION]);
+  });
+
+  // Review of #420: an install interrupted after its copy (Ctrl-C, a dropped SSH session) never consumed its rollback
+  // point, and the next same-version install overwrote it with the interrupted attempt's unverified copy and plist.
+  it("14: an install interrupted before its check keeps the rollback point; the next failed install restores that, not the unverified attempt", async () => {
+    installService({ dataDir, sourceRoot, nodePath: "/usr/local/bin/node", env: {} }, launchctl().deps);
+    const goodPlist = readFileSync(plistPath(homeDir), "utf8");
+    // The interrupted attempt: copied, plist written, loaded; its start check never ran.
+    writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// interrupted attempt\n");
+    installService({ dataDir, sourceRoot, nodePath: "/opt/interrupted/node", env: {} }, launchctl({ loaded: true }).deps);
+    // The next attempt fails its check; the restored kernel answers.
+    writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// next attempt\n");
+    const l = launchctl({ loaded: true, pid: (_clock, boots) => (boots >= 2 ? PID : undefined) });
+    const r = installService({ dataDir, sourceRoot, nodePath: "/opt/next/node", env: {} }, l.deps);
+    expect(l.warnings).toContain(INTERRUPTED_INSTALL_WARNING);
+    writeApiInfo(PID);
+    const result = await verifyServiceStart({ dataDir, errLogOffset: r.errLogOffset, previous: r.previous }, probe().value, l.deps);
+    expect(result.ok ? undefined : result.running).toEqual({ pid: PID, version: "1.2.3" });
+    expect(readFileSync(installedDaemon, "utf8")).toBe("// built daemon\n");
+    expect(readFileSync(plistPath(homeDir), "utf8")).toBe(goodPlist);
+    // The rollback point was consumed: the next install starts clean.
+    expect(readdirSync(join(dataDir, "app"))).toEqual([VERSION]);
+  });
+
+  it("14: a verified start clears the rollback point, so the next install saves the kernel that just passed", () => {
+    installService({ dataDir, sourceRoot, nodePath: "/usr/local/bin/node", env: {} }, launchctl().deps);
+    installService({ dataDir, sourceRoot, nodePath: "/opt/second/node", env: {} }, launchctl({ loaded: true }).deps);
+    expect(readdirSync(join(dataDir, "app")).sort()).toEqual([".1.2.3.previous", ".previous.plist", VERSION]);
+    expect(removeOldKernelApps(dataDir, VERSION)).toEqual([]);
+    const second = readFileSync(plistPath(homeDir), "utf8");
+    const l = launchctl({ loaded: true });
+    const r = installService({ dataDir, sourceRoot, nodePath: "/opt/third/node", env: {} }, l.deps);
+    expect(r.previous.plist).toBe(second);
+    expect(l.warnings).not.toContain(INTERRUPTED_INSTALL_WARNING);
   });
 
   it("14: a failed upgrade to another version restores the previous plist, which still runs the previous version's copy", async () => {
