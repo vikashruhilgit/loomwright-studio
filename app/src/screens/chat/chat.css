@@ -649,3 +649,17 @@
   border-bottom: 1px solid var(--hairline);
   border-radius: var(--radius-md) var(--radius-md) 0 0;
 }
+
+/* Item 12: a question in the thread reuses the Approvals screen's QuestionCard inside the inline approval. The inline
+   card already has the attention edge and its "Waiting on you" header, so the inner card drops its own frame and head. */
+.chat-approval .approvals-merge {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+.chat-approval .approvals-merge-head {
+  display: none;
+}
+.chat-approval .approvals-merge-gate {
+  margin: var(--space-2) 0 0;
+}

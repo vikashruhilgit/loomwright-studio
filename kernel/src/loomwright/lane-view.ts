@@ -14,12 +14,12 @@
 import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
 import { MAX_NOTE, MAX_QUESTIONS, parseOwnerQuestions, questionPayload } from "../sessions/owner-question.js";
-import { withdrawLaneCards } from "../approvals/replace.js";
+import { closeAnsweredLaneCard, withdrawLaneCards } from "../approvals/replace.js";
 import { LANE_QUESTION_CARD_SOURCE, requestApproval } from "../approvals/store.js";
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { readSessionLoomwright } from "../sessions/loomwright-path.js";
-import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneAnswer, laneInbox, laneScopeCheck, laneScopeDecide, laneStatus, lanesRootOf, runScript } from "./lanes.js";
+import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneAnswer, laneInbox, laneScopeCheck, laneScopeDecide, laneStatus, lanesRootOf, readLaneAnswer, runScript } from "./lanes.js";
 import type { LaneQuestion, LaneRow, ScopeDecision, ScopeGate, ScriptRun } from "./lanes.js";
 import { laneUsageOf } from "../automate/lane-usage.js";
 import { LANE_STOP_EVENT, LANE_WATCH_MS, nonCliLoginSessions, openLaneRuns } from "./lane-watch.js";
@@ -455,6 +455,22 @@ export function laneReadInstallOf(store: Store, activeInstall: () => string): (s
   };
 }
 
+/**
+ * Who answered lane question `toolUseId` of `lane` in linked run `laneRun` through Studio (item 11): the `by` of the last
+ * `lane_answered` Loomwright accepted or kept (the owner on the Lanes tab, or the Manager), else `null` (Studio sent none).
+ */
+function studioAnswerBy(store: Store, laneRun: number, lane: string, toolUseId: string): string | null {
+  const by = store
+    .prepare<[number, string, string], unknown>(
+      `SELECT json_extract(payload_json, '$.by') FROM events WHERE kind = 'lane_answered' AND json_extract(payload_json, '$.lane_run') = ?
+         AND json_extract(payload_json, '$.lane') = ? AND json_extract(payload_json, '$.tool_use_id') = ?
+         AND (json_extract(payload_json, '$.ok') = 1 OR json_extract(payload_json, '$.kept') = 1) ORDER BY id DESC LIMIT 1`,
+    )
+    .pluck()
+    .get(laneRun, lane, toolUseId);
+  return typeof by === "string" ? by : null;
+}
+
 /** The event that records a lane question's notification: one per run, lane and question id, ever. */
 export const LANE_QUESTION_NOTIFIED_EVENT = "lane_question_notified";
 /** The notification source of a lane question. */
@@ -595,8 +611,16 @@ export async function notifyLaneQuestions(
       const inbox = await laneInbox(run, install, r.checkout, r.parent_run_id);
       if (!inbox.ok) continue;
       // S5: a card whose question Loomwright no longer lists (answered elsewhere, asked again, lane gone) is withdrawn.
+      // Item 11: one answered without its card (Loomwright's `lane-answer` CLI, its policy, the Lanes tab or the Manager)
+      // has its answer file in the lane's inbox, and closes as answered there, with the label; only one with none is gone.
       const gone = pendingLaneCards(store).filter((c) => c.lane_run === r.id && !inbox.questions.some((q) => q.lane === c.lane && q.tool_use_id === c.tool_use_id));
-      if (gone.length > 0) withdrawLaneCards(store, gone.map((c) => c.approval_id), "lane_question_gone", deps.now().toISOString());
+      const stillGone: number[] = [];
+      for (const c of gone) {
+        const answer = readLaneAnswer(`${lanesRootOf(r.checkout, r.parent_run_id)}/${c.lane}`, c.tool_use_id);
+        if (answer === undefined) stillGone.push(c.approval_id);
+        else closeAnsweredLaneCard(store, c.approval_id, { ...answer, studio_by: studioAnswerBy(store, r.id, c.lane, c.tool_use_id) }, deps.now().toISOString());
+      }
+      if (stillGone.length > 0) withdrawLaneCards(store, stillGone, "lane_question_gone", deps.now().toISOString());
       for (const q of inbox.questions) {
         // A scope hold is keyed by when it was held, so a lane held again (after Revise) notifies again; a decided
         // Serialize (`scope_wait`) waits on another lane, not on the owner, so it notifies nothing.

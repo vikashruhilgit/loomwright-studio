@@ -124,6 +124,26 @@ describe("a lane question's card (S5)", () => {
     render(<QuestionCard approval={laneCard({ status: "denied", decision: "deny", decided_by: "kernel", withdrawn_question: "lane_run_closed" })} questions={[ONE]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} />);
     expect(screen.getByTestId("question-gate").textContent).toBe("Withdrawn: the run closed before you answered.");
   });
+
+  // Item 11 (cards 114-116): answered with Loomwright's `lane-answer` CLI, the card read as denied. Now it reads answered.
+  it("once answered outside Studio, shows the lane's answer and says where it was answered, never 'declined'", () => {
+    const elsewhere = (e: { source: string | null; via: string | null; studio_by: string | null }) =>
+      laneCard({ status: "denied", decision: "deny", decided_by: "kernel", withdrawn_question: "lane_question_answered", answers: { [ONE.question]: "Process" }, answered_elsewhere: { label: "Process", ...e } });
+    render(<QuestionCard approval={elsewhere({ source: "human", via: "cli", studio_by: null })} questions={[ONE]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} />);
+    expect(screen.getByTestId("question-answer").textContent).toBe("Answered: Process");
+    expect(screen.getByTestId("question-gate").textContent).toBe("Answered outside Studio (cli): Process. Lane L3 has its answer; this card sent nothing.");
+    cleanup();
+    render(<QuestionCard approval={elsewhere({ source: "policy", via: "policy", studio_by: null })} questions={[ONE]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} />);
+    expect(screen.getByTestId("question-gate").textContent).toBe("Answered by Loomwright's policy: Process. Lane L3 has its answer; this card sent nothing.");
+    cleanup();
+    render(<QuestionCard approval={elsewhere({ source: "human", via: "app", studio_by: "lw-manager" })} questions={[ONE]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} />);
+    expect(screen.getByTestId("question-gate").textContent).toBe("Answered in Studio by lw-manager: Process. Lane L3 has its answer; this card sent nothing.");
+  });
+
+  it("Chat's card names its own button in the gate line (item 12)", () => {
+    render(<QuestionCard approval={laneCard()} questions={[ONE]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} verb="Submit" />);
+    expect(screen.getByTestId("question-gate").textContent).toContain("Submit sends your choice to the lane.");
+  });
 });
 
 // S10 (2026-12-09): the card the kernel holds for a lane question with several parts asks each part as its own question
