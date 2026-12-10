@@ -19,7 +19,8 @@ export const MANAGER_RUN_REF = "lw-manager-run";
  */
 export function staleManagerRunWake(store: Store, sourceRef: string | null): string | undefined {
   if (sourceRef === null || !sourceRef.startsWith(`${MANAGER_RUN_REF}:`)) return undefined;
-  const m = /^lw-manager-run:([1-9]\d*):([^:]+):(done|paused:(.*))$/.exec(sourceRef);
+  // `<workspace>:<run_id>:done|paused:<reason>` after the prefix, matched on the rest so the prefix lives only in MANAGER_RUN_REF.
+  const m = /^([1-9]\d*):([^:]+):(done|paused:(.*))$/.exec(sourceRef.slice(MANAGER_RUN_REF.length + 1));
   if (m === null) return undefined;
   const path = store.prepare<[number], string>("SELECT path FROM saved_workspaces WHERE id = ?").pluck().get(Number(m[1]));
   if (path === undefined) return "stale_wake: the project is no longer saved";
