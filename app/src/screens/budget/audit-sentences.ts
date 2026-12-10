@@ -563,9 +563,17 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     const keys = Array.isArray(f.keys) ? f.keys.filter((k): k is string => typeof k === "string") : [];
     const what = keys.length === 0 ? "its lanes changed" : keys.join(", ");
-    const how = f.joined === true ? "joined the resume already queued" : "queued a resume of its coordinator";
     const run = withText(g("parent_run_id"), " of run ");
+    // D69: a merged wave Loomwright's own resumer holds (`deferred_to`) queues nothing.
+    if (f.deferred_to === "loomwright_auto_resume") return `The lanes${run} changed (${what}); Loomwright's own resumer holds the run, so the kernel queued nothing.`;
+    const how = f.joined === true ? "joined the resume already queued" : "queued a resume of its coordinator";
     return `The lanes${run} changed (${what}), so the kernel ${how}${typeof f.queue_id === "number" && Number.isFinite(f.queue_id) ? ` (queue ${f.queue_id})` : ""}.`;
+  },
+  // D69: Loomwright's resumer answered "resumed" for a merged wave, but a block (the kill switch, Manual mode, the
+  // owner's Stop) landed first: `{lane_run, parent_run_id, checkout, why, lines}`. The merge wakes again once it clears.
+  coordinator_wake_unlaunched: (p) => {
+    const g = reader(p);
+    return `Loomwright let the kernel resume run ${g("parent_run_id") ?? ""} after a merged wave, but it started nothing (${g("why") ?? "blocked"}); the merge wakes the run again once that clears.`;
   },
   coordinator_wake_cleared: (p) => {
     const f = fields(p);

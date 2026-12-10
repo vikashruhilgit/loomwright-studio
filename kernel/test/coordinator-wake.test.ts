@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath } from "../src/agents/index.js";
 import { AUTOMATE_PARALLEL_RUN_POLICY, AUTOMATE_RUN_KEY, handleAutomateRun } from "../src/automate/launch.js";
 import { checkoutBusy, queuedRuns } from "../src/automate/run-queue.js";
-import { COORDINATOR_WAKE_EVENT, applyWake, scopeHoldNotice, seenKeys, parseWakeDoc, wakeCoordinators, wakeKeysOf } from "../src/loomwright/coordinator-wake.js";
+import { COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_UNLAUNCHED_EVENT, FIRE_RETRY_MS, applyWake, fireAnswer, scopeHoldNotice, seenKeys, parseWakeDoc, wakeCoordinators, wakeKeysOf } from "../src/loomwright/coordinator-wake.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "../src/loomwright/coordinator-wake.js";
 import { notifyLaneQuestions } from "../src/loomwright/lane-view.js";
 import { openLaneRuns } from "../src/loomwright/lane-watch.js";
@@ -77,6 +77,7 @@ const deps = (over: Partial<CoordinatorWakeDeps> = {}): CoordinatorWakeDeps => (
   getSession: (id) => (sessionStatus.has(id) ? { status: sessionStatus.get(id) as string } : undefined),
   now: () => NOW,
   killSwitchEngaged: () => false,
+  holderAlive: () => true,
   ...over,
 });
 
@@ -115,7 +116,7 @@ describe("which lane events are the coordinator's (wakeKeysOf, mirroring Loomwri
     const keys = wakeKeysOf(
       doc(
         [["L1", "scope_hold"], ["L2", "stalled"], ["L3", "escalated"], ["L4", "ready_for_release"], ["L5", "merged"], ["L6", "answer_pending"], ["L7", "held_for_load"], ["L8", "unknown"]],
-        { waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged" }, { pr: "https://github.com/o/r/pull/8", state: "open" }] },
+        { waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged", lanes: [] }, { pr: "https://github.com/o/r/pull/8", state: "open", lanes: [] }] },
       ),
     );
     expect(keys).toEqual([
@@ -130,8 +131,8 @@ describe("which lane events are the coordinator's (wakeKeysOf, mirroring Loomwri
   });
 
   it("reads lane-status --json's run status, lanes and waves, and nothing from a document that does not parse", () => {
-    const out = `${JSON.stringify({ schema_version: 1, parent_run_id: RUN, lanes: [{ lane: "L1", state: "scope_hold", reason: "held" }, { lane: "x", state: "running" }], waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged" }], run_status: "running" })}\n`;
-    expect(parseWakeDoc(out)).toEqual({ run_status: "running", lanes: [{ lane: "L1", state: "scope_hold" }], waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged" }] });
+    const out = `${JSON.stringify({ schema_version: 1, parent_run_id: RUN, lanes: [{ lane: "L1", state: "scope_hold", reason: "held" }, { lane: "x", state: "running" }], waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged", lanes: ["L1", "not a lane", 7] }], run_status: "running" })}\n`;
+    expect(parseWakeDoc(out)).toEqual({ run_status: "running", lanes: [{ lane: "L1", state: "scope_hold" }], waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged", lanes: ["L1"] }] });
     expect(parseWakeDoc("lane-status: no lane table")).toBeUndefined();
   });
 });
@@ -171,7 +172,7 @@ describe("waking the coordinator (applyWake)", () => {
 
   it("the owner's merge of the wave PR wakes the coordinator to close the wave (wake-on-merge)", () => {
     const run = coordinator();
-    const out = applyWake(store, run, doc([["L1", "merged"]], { waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged" }] }), deps());
+    const out = applyWake(store, run, doc([["L1", "merged"]], { waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged", lanes: [] }] }), deps());
     expect(out).toMatchObject({ woke: true, keys: ["state L1 merged", "wave https://github.com/o/r/pull/9 merged"] });
   });
 
@@ -379,5 +380,235 @@ describe("a scope hold notifies the owner only when Loomwright leaves it to them
   it("without the gate (no wake wiring), every hold notifies at once, as before D63", async () => {
     coordinator();
     expect(await notifyLaneQuestions(store, { run: inboxOf([HELD]), installOf: () => "/lw", now: () => NOW })).toBe(1);
+  });
+});
+
+// Bug 6 (run automate-2026-12-09-005520, 2026-12-10): one merge of wave PR #1148 (12:43:51Z) started two coordinators.
+// The kernel's wake queued session 431 at 12:44:01Z ("wave … merged"), and Loomwright's own wave watcher (armed by
+// wave-build, `automate-auto-resume.sh watch-wave`) fired `wave_closed` at 12:44:15Z and spawned a detached `claude -p`
+// (pid 59303). Loomwright's resumers share one O_EXCL resume claim and also check `run-lock.sh probe`; the kernel's wake
+// took neither, and session 431 had not yet taken the run lock, so each side saw the run free. A merged wave is
+// Loomwright's `wave_closed` trigger: the kernel now fires it through Loomwright's script, under its claim, and starts
+// its own session only when Loomwright says it resumed the coordinator (the host launcher seam).
+describe("a merged wave resumes the coordinator once, under Loomwright's resume claim (bug 6)", () => {
+  const WAVE = "https://github.com/vikashruhilgit/loomwright/pull/1148";
+  const merged = JSON.stringify({ schema_version: 1, parent_run_id: RUN, lanes: [{ lane: "L1", state: "merged" }], waves: [{ pr: WAVE, state: "merged" }], run_status: "running" });
+  let install: string;
+  beforeEach(() => {
+    install = join(tmp, "lw-18.13.1");
+    mkdirSync(join(install, "scripts"), { recursive: true });
+    writeFileSync(join(install, "scripts", "automate-auto-resume.sh"), "#!/bin/bash\n");
+  });
+
+  /** lane-status reads the merged wave; `fire` answers `fireOut` (exit `fireCode`). Records every call and env. */
+  function scripts(fireOut: string, fireCode = 0) {
+    const calls: { argv: string[]; env: NodeJS.ProcessEnv | undefined }[] = [];
+    const run: ScriptRun = async (script, args, opts) => {
+      calls.push({ argv: [script, ...args], env: opts.env });
+      if (args[0] === "lane-status") return { code: 0, stdout: `${merged}\n`, stderr: "" };
+      return { code: fireCode, stdout: fireOut, stderr: "" };
+    };
+    return { calls, run };
+  }
+  const env = { LOOMWRIGHT_HOST_MODE: "1", PATH: "/usr/bin" };
+  const withResumer = (run: ScriptRun): Partial<CoordinatorWakeDeps> => ({ run, installOf: () => install, envOf: () => env });
+
+  it("the live race: Loomwright's watcher holds the claim, so the kernel starts no second coordinator, now or on a later pass", async () => {
+    const run = coordinator();
+    const s = scripts("auto-resume: held — claimed by pid 59303 (wave_closed, since 2026-12-10T12:44:15Z)\n");
+    expect(await wakeCoordinators(store, deps(withResumer(s.run)))).toMatchObject([{ woke: false, why: expect.stringMatching(/^loomwright_resumer_held: /) }]);
+    expect(queuedWakes()).toEqual([]);
+    expect(s.calls[1]?.argv).toEqual([join(install, "scripts", "automate-auto-resume.sh"), "fire", `.supervisor/automate/${RUN}.md`, "--trigger", "wave_closed", "--pr", WAVE]);
+    expect([...seenKeys(store, run.id)].sort()).toEqual(["state L1 merged", `wave ${WAVE} merged`]);
+    expect(await wakeCoordinators(store, deps(withResumer(s.run)))).toMatchObject([{ woke: false, why: "nothing_new" }]);
+    expect(s.calls.filter((c) => c.argv[1] === "fire")).toHaveLength(1);
+    expect(queuedWakes()).toEqual([]);
+  });
+
+  it("the kernel fires first: Loomwright records the resume under its claim (host launcher), and the kernel starts the one coordinator", async () => {
+    coordinator();
+    const s = scripts(`auto-resume: wave_closed — resumed the coordinator (pid 4242) — ${WAVE} merged\n`);
+    expect(await wakeCoordinators(store, deps(withResumer(s.run)))).toMatchObject([{ woke: true, keys: ["state L1 merged", `wave ${WAVE} merged`] }]);
+    expect(queuedWakes()).toEqual([expect.objectContaining({ kind: "resume", run_id: RUN })]);
+    const fire = s.calls.find((c) => c.argv[1] === "fire");
+    // The coordinator's own lane command env, plus the host launcher: Loomwright spawns no claude -p of its own.
+    expect(fire?.env).toMatchObject({ ...env, LOOMWRIGHT_AUTO_RESUME_LAUNCHER: "/usr/bin/true" });
+  });
+
+  it("a resumer that could not run records nothing: the next pass fires again", async () => {
+    const run = coordinator();
+    const s = scripts("", 1);
+    expect(await wakeCoordinators(store, deps(withResumer(s.run)))).toMatchObject([{ woke: false, why: expect.stringMatching(/^loomwright_resumer_failed: /) }]);
+    expect(seenKeys(store, run.id).size).toBe(0);
+    expect(queuedWakes()).toEqual([]);
+  });
+
+  it("a merge the script could not confirm (its PR read failed) is retried, not recorded as handled", async () => {
+    const run = coordinator();
+    const s = scripts(`auto-resume: held — ${WAVE} is not merged (unreadable)\n`);
+    expect(await wakeCoordinators(store, deps(withResumer(s.run)))).toMatchObject([{ woke: false, why: expect.stringMatching(/^loomwright_resumer_failed: .*not merged/) }]);
+    expect(seenKeys(store, run.id).size).toBe(0);
+  });
+
+  it("the kernel's own off switches still apply before any fire (the owner's Stop: no fire, nothing recorded)", async () => {
+    coordinator("completed", "owner_stop");
+    const s = scripts("auto-resume: wave_closed — resumed the coordinator (pid 1) — x\n");
+    expect(await wakeCoordinators(store, deps(withResumer(s.run)))).toMatchObject([{ woke: false, why: "owner_stop" }]);
+    expect(s.calls.filter((c) => c.argv[1] === "fire")).toEqual([]);
+  });
+
+  // Review of #415: the script answered "resumed" (it took the claim for the kernel), then a block landed while `fire`
+  // ran. The block wins (no coordinator), and the unused claim is recorded, so the merge is not lost: until Loomwright's
+  // claim grace runs out, the kernel's own claim answering "held" is not another resumer's, and nothing is recorded as
+  // handled; once the grace is over, the next fire reclaims the dead claim and resumes.
+  it("a block that lands during the fire wins, but the claim it leaves unused never strands the merge", async () => {
+    const run = coordinator();
+    let killed = false;
+    let fireOut = `auto-resume: wave_closed — resumed the coordinator (pid 4242) — ${WAVE} merged\n`;
+    const calls: string[] = [];
+    const s: ScriptRun = async (_script, args) => {
+      calls.push(args[0] ?? "");
+      if (args[0] === "lane-status") return { code: 0, stdout: `${merged}\n`, stderr: "" };
+      killed = true; // the kill switch is engaged while the script runs
+      return { code: 0, stdout: fireOut, stderr: "" };
+    };
+    let now = NOW;
+    const d = () => deps({ ...withResumer(s), killSwitchEngaged: () => killed, now: () => now });
+    expect(await wakeCoordinators(store, d())).toMatchObject([{ woke: false, why: "kill_switch" }]);
+    expect(queuedWakes()).toEqual([]);
+    expect(seenKeys(store, run.id).size).toBe(0);
+    const unused = store.prepare<[string], { payload_json: string }>("SELECT payload_json FROM events WHERE kind = ?").all(COORDINATOR_WAKE_UNLAUNCHED_EVENT);
+    expect(unused.map((e) => JSON.parse(e.payload_json))).toEqual([expect.objectContaining({ lane_run: run.id, why: "kill_switch", lines: [expect.stringContaining("resumed the coordinator")] })]);
+
+    // The owner releases the kill switch inside the claim's grace: the script now finds the kernel's own claim.
+    killed = false;
+    fireOut = "auto-resume: held — claimed by pid 4242 (wave_closed, since 2026-12-10T12:44:15Z)\n";
+    now = new Date(NOW.getTime() + 60_000);
+    const d2 = () => deps({ ...withResumer(async (sc, args, o) => (args[0] === "fire" ? { code: 0, stdout: fireOut, stderr: "" } : s(sc, args, o))), now: () => now, holderAlive: (pid) => pid !== 4242 });
+    expect(await wakeCoordinators(store, d2())).toMatchObject([{ woke: false, why: expect.stringMatching(/^own_claim_grace: /) }]);
+    expect(seenKeys(store, run.id).size).toBe(0);
+
+    // Past the grace, Loomwright reclaims the dead claim and resumes: the kernel starts the one coordinator.
+    now = new Date(NOW.getTime() + 301_000);
+    fireOut = `auto-resume: wave_closed — resumed the coordinator (pid 4243) — ${WAVE} merged\n`;
+    expect(await wakeCoordinators(store, d2())).toMatchObject([{ woke: true }]);
+    expect(queuedWakes()).toHaveLength(1);
+  });
+
+  // Review of #415: the kernel branches on `fire`'s words, so they are the real script's, probed on Loomwright 18.13.1
+  // (docs/evidence/auto-resume-wave-closed-fire-probe-2026-12-10.md), and only a hold that hands the run to someone
+  // else records the merge as handled. Anything else, an unknown line included, is retried.
+  it("reads the probed answers of Loomwright 18.13.1's fire: resumed, a hold that hands the run over, or retry", () => {
+    const pr = "https://github.com/o/r/pull/9";
+    expect(fireAnswer([`auto-resume: wave_closed — resumed the coordinator (pid 41741) — ${pr} merged`])).toBe("resumed");
+    for (const l of [
+      "auto-resume: held — claimed by pid 41741 (wave_closed, since 2026-12-10T14:32:04Z)",
+      "auto-resume: held — pause_after_wave is on — the owner resumes each wave (/automate --resume automate-2099-01-01-000000)",
+      "auto-resume: held — a question to the owner is open (L1 question)",
+      "auto-resume: held — another driver is live (run_lock_held pid 7)",
+    ]) expect(fireAnswer([l])).toBe("held");
+    for (const l of [
+      `auto-resume: held — ${pr} is not merged (OPEN)`,
+      `auto-resume: held — ${pr} is not merged (unreadable)`,
+      "auto-resume: held — lane status unreadable (fail closed)",
+      "auto-resume: held — run status is paused, not running",
+      "auto-resume: held — not a run file: .supervisor/automate/automate-2099-01-01-000000.md",
+      "auto-resume: held — a reason a later Loomwright adds",
+      "auto-resume: Wave_closed — Resumed the coordinator",
+    ]) expect(fireAnswer([l])).toBeUndefined();
+  });
+
+  it("an answer the kernel does not know is retried, no sooner than FIRE_RETRY_MS (each fire writes the run's Progress)", async () => {
+    const run = coordinator();
+    const s = scripts("auto-resume: held — lane status unreadable (fail closed)\n");
+    let now = NOW;
+    const d = () => deps({ ...withResumer(s.run), now: () => now });
+    expect(await wakeCoordinators(store, d())).toMatchObject([{ woke: false, why: expect.stringMatching(/^loomwright_resumer_failed: .*lane status unreadable/) }]);
+    expect(seenKeys(store, run.id).size).toBe(0);
+    now = new Date(NOW.getTime() + 15_000);
+    expect(await wakeCoordinators(store, d())).toMatchObject([{ woke: false, why: expect.stringMatching(/^loomwright_resumer_failed: retry_wait: /) }]);
+    expect(s.calls.filter((c) => c.argv[1] === "fire")).toHaveLength(1);
+    now = new Date(NOW.getTime() + FIRE_RETRY_MS);
+    await wakeCoordinators(store, d());
+    expect(s.calls.filter((c) => c.argv[1] === "fire")).toHaveLength(2);
+    expect(seenKeys(store, run.id).size).toBe(0);
+  });
+
+  it("a hold records only the wave fire named: a second wave merged in the same read is fired on its own", async () => {
+    const run = coordinator();
+    const WAVE2 = "https://github.com/vikashruhilgit/loomwright/pull/1149";
+    const two = JSON.stringify({ schema_version: 1, parent_run_id: RUN, lanes: [{ lane: "L1", state: "merged" }], waves: [{ pr: WAVE, state: "merged" }, { pr: WAVE2, state: "merged" }], run_status: "running" });
+    const fired: string[] = [];
+    const s: ScriptRun = async (_script, args) => {
+      if (args[0] === "lane-status") return { code: 0, stdout: `${two}\n`, stderr: "" };
+      fired.push(args[args.length - 1] ?? "");
+      return { code: 0, stdout: "auto-resume: held — claimed by pid 59303 (wave_closed, since 2026-12-10T12:44:15Z)\n", stderr: "" };
+    };
+    await wakeCoordinators(store, deps(withResumer(s)));
+    expect([...seenKeys(store, run.id)].sort()).toEqual(["state L1 merged", `wave ${WAVE} merged`]);
+    await wakeCoordinators(store, deps(withResumer(s)));
+    expect(fired).toEqual([WAVE, WAVE2]);
+    expect([...seenKeys(store, run.id)].sort()).toEqual(["state L1 merged", `wave ${WAVE} merged`, `wave ${WAVE2} merged`]);
+  });
+
+  // Review of #415: the merge decision governs only the merge's own keys. Another lane's event in the same read (a scope
+  // hold the owner hears of only once its wake is spent, `scopeHoldNotice`) still wakes the coordinator that pass.
+  describe("another lane's event in the same read is never held back by the merge", () => {
+    const mixed = JSON.stringify({ schema_version: 1, parent_run_id: RUN, lanes: [{ lane: "L1", state: "merged" }, { lane: "L2", state: "scope_hold" }], waves: [{ pr: WAVE, state: "merged" }], run_status: "running" });
+    const withFire = (fireOut: string, fireCode = 0): ScriptRun => async (_script, args) =>
+      args[0] === "lane-status" ? { code: 0, stdout: `${mixed}\n`, stderr: "" } : { code: fireCode, stdout: fireOut, stderr: "" };
+
+    it("a fire the kernel retries: the scope hold wakes now, the merge keys wait for the retry", async () => {
+      const run = coordinator();
+      expect(await wakeCoordinators(store, deps(withResumer(withFire("auto-resume: held — lane status unreadable (fail closed)\n"))))).toMatchObject([{ woke: true, keys: ["state L2 scope_hold"] }]);
+      expect(queuedWakes()).toHaveLength(1);
+      expect([...seenKeys(store, run.id)]).toEqual(["state L2 scope_hold"]);
+    });
+
+    it("a hold: the merge is recorded as Loomwright's, and the scope hold wakes in the same pass", async () => {
+      const run = coordinator();
+      const out = await wakeCoordinators(store, deps(withResumer(withFire("auto-resume: held — pause_after_wave is on — the owner resumes each wave (/automate --resume x)\n"))));
+      expect(out).toMatchObject([{ woke: true, keys: ["state L2 scope_hold"] }]);
+      expect([...seenKeys(store, run.id)].sort()).toEqual(["state L1 merged", "state L2 scope_hold", `wave ${WAVE} merged`]);
+    });
+  });
+
+  // Review of #415 (invariant 2): a kernel killed after `fire` answered "resumed" and before its transaction recorded
+  // anything leaves Loomwright's claim handed to the host launcher, an exited pid, for its grace window. The restarted
+  // kernel's fire reads "held — claimed by pid <that pid>": a holder that is not running drives nothing, so nothing is
+  // recorded and the merge is fired again; past the grace, Loomwright reclaims the claim and resumes.
+  it("a crash between the fire's answer and the kernel's record never strands the merge (the claim's holder has exited)", async () => {
+    const run = coordinator();
+    let fireOut = "auto-resume: held — claimed by pid 4242 (wave_closed, since 2026-12-10T12:44:15Z)\n";
+    const s: ScriptRun = async (_script, args) =>
+      args[0] === "lane-status" ? { code: 0, stdout: `${merged}\n`, stderr: "" } : { code: 0, stdout: fireOut, stderr: "" };
+    const d = () => deps({ ...withResumer(s), holderAlive: (pid) => pid !== 4242 });
+    expect(await wakeCoordinators(store, d())).toMatchObject([{ woke: false, why: expect.stringMatching(/^own_claim_grace: /) }]);
+    expect(seenKeys(store, run.id).size).toBe(0);
+    fireOut = `auto-resume: wave_closed — resumed the coordinator (pid 4243) — ${WAVE} merged\n`;
+    expect(await wakeCoordinators(store, d())).toMatchObject([{ woke: true }]);
+    expect(queuedWakes()).toHaveLength(1);
+  });
+
+  // Review of #415: a hold credits only the fired wave's own lanes (`waves[].lanes`); another wave's lane `merged` key in
+  // the same read is recorded with that wave's own fire.
+  it("a hold credits only the fired wave's own lanes; the other wave's lane is recorded with its own fire", async () => {
+    const run = coordinator();
+    const WAVE2 = "https://github.com/vikashruhilgit/loomwright/pull/1149";
+    const two = JSON.stringify({ schema_version: 1, parent_run_id: RUN, lanes: [{ lane: "L1", state: "merged" }, { lane: "L2", state: "merged" }], waves: [{ pr: WAVE, state: "merged", lanes: ["L1"] }, { pr: WAVE2, state: "merged", lanes: ["L2"] }], run_status: "running" });
+    const s: ScriptRun = async (_script, args) =>
+      args[0] === "lane-status" ? { code: 0, stdout: `${two}\n`, stderr: "" } : { code: 0, stdout: "auto-resume: held — claimed by pid 59303 (wave_closed, since 2026-12-10T12:44:15Z)\n", stderr: "" };
+    await wakeCoordinators(store, deps(withResumer(s)));
+    expect([...seenKeys(store, run.id)].sort()).toEqual(["state L1 merged", `wave ${WAVE} merged`]);
+    await wakeCoordinators(store, deps(withResumer(s)));
+    expect([...seenKeys(store, run.id)].sort()).toEqual(["state L1 merged", "state L2 merged", `wave ${WAVE} merged`, `wave ${WAVE2} merged`]);
+  });
+
+  it("an install without Loomwright's resumer keeps the kernel's own wake on a merge", async () => {
+    coordinator();
+    rmSync(join(install, "scripts", "automate-auto-resume.sh"));
+    const s = scripts("");
+    expect(await wakeCoordinators(store, deps(withResumer(s.run)))).toMatchObject([{ woke: true }]);
+    expect(s.calls.filter((c) => c.argv[1] === "fire")).toEqual([]);
   });
 });
