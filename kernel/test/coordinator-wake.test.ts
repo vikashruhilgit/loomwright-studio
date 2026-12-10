@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath } from "../src/agents/index.js";
 import { AUTOMATE_PARALLEL_RUN_POLICY, AUTOMATE_RUN_KEY, handleAutomateRun } from "../src/automate/launch.js";
 import { checkoutBusy, queuedRuns } from "../src/automate/run-queue.js";
-import { COORDINATOR_WAKE_EVENT, applyWake, scopeHoldNotice, seenKeys, parseWakeDoc, wakeCoordinators, wakeKeysOf } from "../src/loomwright/coordinator-wake.js";
+import { COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_UNLAUNCHED_EVENT, applyWake, scopeHoldNotice, seenKeys, parseWakeDoc, wakeCoordinators, wakeKeysOf } from "../src/loomwright/coordinator-wake.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "../src/loomwright/coordinator-wake.js";
 import { notifyLaneQuestions } from "../src/loomwright/lane-view.js";
 import { openLaneRuns } from "../src/loomwright/lane-watch.js";
@@ -454,6 +454,44 @@ describe("a merged wave resumes the coordinator once, under Loomwright's resume 
     const s = scripts("auto-resume: wave_closed — resumed the coordinator (pid 1) — x\n");
     expect(await wakeCoordinators(store, deps(withResumer(s.run)))).toMatchObject([{ woke: false, why: "owner_stop" }]);
     expect(s.calls.filter((c) => c.argv[1] === "fire")).toEqual([]);
+  });
+
+  // Review of #415: the script answered "resumed" (it took the claim for the kernel), then a block landed while `fire`
+  // ran. The block wins (no coordinator), and the unused claim is recorded, so the merge is not lost: until Loomwright's
+  // claim grace runs out, the kernel's own claim answering "held" is not another resumer's, and nothing is recorded as
+  // handled; once the grace is over, the next fire reclaims the dead claim and resumes.
+  it("a block that lands during the fire wins, but the claim it leaves unused never strands the merge", async () => {
+    const run = coordinator();
+    let killed = false;
+    let fireOut = `auto-resume: wave_closed — resumed the coordinator (pid 4242) — ${WAVE} merged\n`;
+    const calls: string[] = [];
+    const s: ScriptRun = async (_script, args) => {
+      calls.push(args[0] ?? "");
+      if (args[0] === "lane-status") return { code: 0, stdout: `${merged}\n`, stderr: "" };
+      killed = true; // the kill switch is engaged while the script runs
+      return { code: 0, stdout: fireOut, stderr: "" };
+    };
+    let now = NOW;
+    const d = () => deps({ ...withResumer(s), killSwitchEngaged: () => killed, now: () => now });
+    expect(await wakeCoordinators(store, d())).toMatchObject([{ woke: false, why: "kill_switch" }]);
+    expect(queuedWakes()).toEqual([]);
+    expect(seenKeys(store, run.id).size).toBe(0);
+    const unused = store.prepare<[string], { payload_json: string }>("SELECT payload_json FROM events WHERE kind = ?").all(COORDINATOR_WAKE_UNLAUNCHED_EVENT);
+    expect(unused.map((e) => JSON.parse(e.payload_json))).toEqual([expect.objectContaining({ lane_run: run.id, why: "kill_switch", lines: [expect.stringContaining("resumed the coordinator")] })]);
+
+    // The owner releases the kill switch inside the claim's grace: the script now finds the kernel's own claim.
+    killed = false;
+    fireOut = "auto-resume: held — claimed by pid 4242 (wave_closed, since 2026-12-10T12:44:15Z)\n";
+    now = new Date(NOW.getTime() + 60_000);
+    const d2 = () => deps({ ...withResumer(async (sc, args, o) => (args[0] === "fire" ? { code: 0, stdout: fireOut, stderr: "" } : s(sc, args, o))), now: () => now });
+    expect(await wakeCoordinators(store, d2())).toMatchObject([{ woke: false, why: expect.stringMatching(/^own_claim_grace: /) }]);
+    expect(seenKeys(store, run.id).size).toBe(0);
+
+    // Past the grace, Loomwright reclaims the dead claim and resumes: the kernel starts the one coordinator.
+    now = new Date(NOW.getTime() + 301_000);
+    fireOut = `auto-resume: wave_closed — resumed the coordinator (pid 4243) — ${WAVE} merged\n`;
+    expect(await wakeCoordinators(store, d2())).toMatchObject([{ woke: true }]);
+    expect(queuedWakes()).toHaveLength(1);
   });
 
   it("an install without Loomwright's resumer keeps the kernel's own wake on a merge", async () => {

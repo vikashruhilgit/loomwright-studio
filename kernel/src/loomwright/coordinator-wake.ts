@@ -65,6 +65,12 @@ import type { ScriptRun } from "./lanes.js";
 export const COORDINATOR_WAKE_EVENT = "coordinator_wake";
 /** The event that drops keys whose lane has left that state, so re-entering it is an event again. */
 export const COORDINATOR_WAKE_CLEARED_EVENT = "coordinator_wake_cleared";
+/**
+ * The event of a resume claim the kernel asked Loomwright for and did not use: `fire` answered "resumed" (the claim now
+ * names the kernel's host launcher), but a block (the kill switch, Manual mode, the owner's Stop) landed while it ran.
+ * Records no key, so the merge wakes again once the block clears; see `ownClaim`.
+ */
+export const COORDINATOR_WAKE_UNLAUNCHED_EVENT = "coordinator_wake_unlaunched";
 /** The queue `source_ref` prefix of a wake (`lw-coordinator-wake:<lane_run>:<n>`). */
 export const COORDINATOR_WAKE_REF = "lw-coordinator-wake";
 /** The cockpit command whose Automate mode the wake respects (`../loomwright/actions.ts` `PAGE_RUN_COMMAND`). */
@@ -357,9 +363,17 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
       return { lane_run: run.id, woke: false, why: `joined_queued: ${queued}`, keys: fresh };
     }
     const block = wakeBlock(store, run, doc, deps);
-    if (block !== undefined) return { lane_run: run.id, woke: false, why: block, keys: fresh };
+    if (block !== undefined) {
+      // The block wins. A claim Loomwright handed the kernel for this pass goes unused: say so, so it is not lost.
+      if (merge?.kind === "resumed") appendEvent(store, COORDINATOR_WAKE_UNLAUNCHED_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, why: block, lines: merge.lines }, at);
+      return { lane_run: run.id, woke: false, why: block, keys: fresh };
+    }
     if (merge?.kind === "failed") return { lane_run: run.id, woke: false, why: `loomwright_resumer_failed: ${merge.why}`, keys: fresh };
     if (merge?.kind === "held") {
+      // The holder is the kernel's own unused claim (its launcher was /usr/bin/true, so nothing drives the run): not
+      // another resumer. Record nothing; once Loomwright's claim grace runs out, the next fire reclaims it and resumes.
+      const own = ownClaim(store, run.id, merge.lines);
+      if (own !== undefined) return { lane_run: run.id, woke: false, why: `own_claim_grace: ${own}`, keys: [] };
       // Loomwright's resumer owns the wave close: its claim's holder (or the live driver) reconciles every lane. The
       // merge keys are recorded as handled, so no later pass wakes a second coordinator for them; other keys wait.
       const handled = fresh.filter(isMergeKey);
@@ -375,6 +389,33 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
     appendEvent(store, COORDINATOR_WAKE_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: fresh, queue_id: q.id, joined: false, ...(merge?.kind === "resumed" ? { via: "loomwright_auto_resume", lines: merge.lines } : {}) }, at);
     return { lane_run: run.id, woke: true, queue_id: q.id, keys: fresh };
   });
+}
+
+/** The pid in a `fire` line: `resumed the coordinator (pid <n>)` or `held — claimed by pid <n>`. */
+function claimPidOf(lines: readonly string[], re: RegExp): string | undefined {
+  for (const l of lines) {
+    const m = re.exec(l);
+    if (m?.[1] !== undefined) return m[1];
+  }
+  return undefined;
+}
+
+/**
+ * When a held `fire` names, as the claim's holder, the pid of the run's last unused kernel claim
+ * (`COORDINATOR_WAKE_UNLAUNCHED_EVENT`), answers that held line; else `undefined`. Loomwright's script checks the
+ * holder's liveness (pid and start time, plus the grace window), so a matching pid it still calls live is that claim.
+ */
+function ownClaim(store: Store, laneRun: number, lines: readonly string[]): string | undefined {
+  const held = claimPidOf(lines, /claimed by pid (\d+)/);
+  if (held === undefined) return undefined;
+  const last = store
+    .prepare<[string, number], string>("SELECT payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id DESC LIMIT 1")
+    .pluck()
+    .get(COORDINATOR_WAKE_UNLAUNCHED_EVENT, laneRun);
+  if (last === undefined) return undefined;
+  const unused = (JSON.parse(last) as { lines?: unknown }).lines;
+  const mine = Array.isArray(unused) ? claimPidOf(unused.filter((l): l is string => typeof l === "string"), /resumed the coordinator \(pid (\d+)\)/) : undefined;
+  return mine === held ? (lines.find((l) => l.includes(`claimed by pid ${held}`)) ?? "held") : undefined;
 }
 
 /**
