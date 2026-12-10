@@ -19,6 +19,7 @@ import {
   LAUNCHCTL_PATH,
   LAUNCHD_DEFAULT_PATH,
   SERVICE_LABEL,
+  START_CHECK_LIVE_TIMEOUT_MS,
   START_CHECK_POLL_MS,
   START_CHECK_TIMEOUT_MS,
   START_FAILURE_LOG_LINES,
@@ -147,7 +148,8 @@ const OK: ServiceExecResult = { status: 0, stderr: "" };
  * scripts the statuses of successive bootstraps (then 0). A failure writes
  * `stderr`. `sleep` and `delay` advance a fake clock and are recorded: nothing
  * waits. A loaded agent's `print` with stdout captured reports `pid` (a
- * number, or a function of the fake clock; none ⇒ no pid line) and
+ * number, or a function of the fake clock and of how many bootstraps have
+ * loaded it so far; none ⇒ no pid line) and
  * `lastExitCode`. `warn` lines are collected.
  */
 function launchctl(
@@ -158,7 +160,7 @@ function launchctl(
     bootout?: number;
     bootstrap?: number[];
     stderr?: string;
-    pid?: number | ((clock: number) => number | undefined);
+    pid?: number | ((clock: number, boots: number) => number | undefined);
     lastExitCode?: string;
   } = {},
 ) {
@@ -170,10 +172,11 @@ function launchctl(
   let loaded = o.loaded === true;
   let stillLoaded = o.stillLoaded ?? 0;
   let bootedOut = false;
+  let boots = 0;
   const bootstraps = [...(o.bootstrap ?? [])];
   const failed = (status: number): ServiceExecResult => (status === 0 ? OK : { status, stderr: o.stderr ?? "" });
   const printOut = (): string => {
-    const pid = typeof o.pid === "function" ? o.pid(clock) : o.pid;
+    const pid = typeof o.pid === "function" ? o.pid(clock, boots) : o.pid;
     const lines = [`gui/${UID}/${SERVICE_LABEL} = {`, "\tactive count = 1", "\tstate = running"];
     if (pid !== undefined) lines.push(`\tpid = ${pid}`);
     lines.push(`\tlast exit code = ${o.lastExitCode ?? "(never exited)"}`, "}");
@@ -196,6 +199,7 @@ function launchctl(
         if (status === 0) {
           loaded = true;
           bootedOut = false;
+          boots++;
         }
         return failed(status);
       }
@@ -438,6 +442,8 @@ describe("installService", () => {
       version: VERSION,
       tools: { gh: null, git: null, npm: null, node: null, claude: null },
       path: LAUNCHD_DEFAULT_PATH,
+      previous: { plist: undefined, loaded: false, keptCopy: undefined, appDir: join(dataDir, "app", VERSION) },
+      errLogOffset: 0,
     });
     expect(readdirSync(agents).sort()).toEqual([SIBLING, `${SERVICE_LABEL}.plist`].sort());
     siblingUnchanged();
@@ -551,6 +557,8 @@ describe("installService", () => {
 
   it("any other failing bootout throws one line with its status and stderr line: no poll, no bootstrap", () => {
     for (const status of [5, 1, 35, 37, -1]) {
+      // No previous plist: each iteration is a first install (a previous one is restored, below).
+      rmSync(plistPath(homeDir), { force: true });
       const l = launchctl({ loaded: true, bootout: status, stderr: `Boot-out failed: ${status}: boom\n` });
       expect(thrown(() => installService({ dataDir, sourceRoot, env: {} }, l.deps))).toBe(
         `studio service: launchctl bootout gui/${UID}/${SERVICE_LABEL} failed (exit status ${status}): Boot-out failed: ${status}: boom`,
@@ -583,12 +591,37 @@ describe("installService", () => {
     );
     siblingUnchanged();
 
+    rmSync(plistPath(homeDir));
     const other = launchctl({ bootstrap: [37], stderr: "boom" });
     expect(thrown(() => installService({ dataDir, sourceRoot, env: {} }, other.deps))).toBe(
       `studio service: launchctl bootstrap gui/${UID} failed (exit status 37): boom`,
     );
     expect(other.verbs()).toEqual(["print", "bootstrap"]);
     expect(other.slept).toEqual([]);
+  });
+
+  it("14: a bootstrap that fails after the previous agent was booted out restores its plist and copy and loads it again", () => {
+    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    const previousPlist = readFileSync(plistPath(homeDir), "utf8");
+    writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// rebuilt daemon\n");
+    const l = launchctl({ loaded: true, bootstrap: [37], stderr: "boom" });
+    expect(thrown(() => installService({ dataDir, sourceRoot, nodePath: "/opt/node/bin/node", env: {} }, l.deps))).toBe(
+      `studio service: launchctl bootstrap gui/${UID} failed (exit status 37): boom; restored the previous agent (${plistPath(homeDir)}) and loaded it again (not checked: run studio status)`,
+    );
+    expect(l.verbs()).toEqual(["print", "bootout", "print", "bootstrap", "print", "bootstrap"]);
+    expect(readFileSync(plistPath(homeDir), "utf8")).toBe(previousPlist);
+    expect(readFileSync(installedDaemon, "utf8")).toBe("// built daemon\n");
+  });
+
+  it("14: an agent still stopping after the bound gets its previous plist back and is not loaded twice", () => {
+    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    const previousPlist = readFileSync(plistPath(homeDir), "utf8");
+    const l = launchctl({ loaded: true, stillLoaded: Number.POSITIVE_INFINITY });
+    expect(thrown(() => installService({ dataDir, sourceRoot, nodePath: "/opt/node/bin/node", env: {} }, l.deps))).toMatch(
+      /still loaded 5 s after bootout.*; restored the previous .*; the previous kernel is still loaded$/,
+    );
+    expect(l.verbs()).not.toContain("bootstrap");
+    expect(readFileSync(plistPath(homeDir), "utf8")).toBe(previousPlist);
   });
 
   it("launchctl's stderr line is cut to a bounded length", () => {
@@ -709,13 +742,16 @@ describe("the install copy (H07, A1)", () => {
     );
   });
 
-  it("re-installing the same version replaces the copy", () => {
+  it("re-installing the same version replaces the copy, keeping the replaced one aside until a verified start removes it (14)", () => {
     installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     writeFileSync(join(dataDir, "app", VERSION, "stale.txt"), "from the previous copy");
     writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// rebuilt daemon\n");
-    installService({ dataDir, sourceRoot, env: {} }, launchctl({ loaded: true }).deps);
+    const r = installService({ dataDir, sourceRoot, env: {} }, launchctl({ loaded: true }).deps);
     expect(readFileSync(installedDaemon, "utf8")).toBe("// rebuilt daemon\n");
     expect(existsSync(join(dataDir, "app", VERSION, "stale.txt"))).toBe(false);
+    expect(r.previous.keptCopy).toBe(join(dataDir, "app", `.${VERSION}.previous`));
+    expect(existsSync(join(dataDir, "app", `.${VERSION}.previous`, "stale.txt"))).toBe(true);
+    expect(removeOldKernelApps(dataDir, VERSION)).toEqual([]);
     expect(readdirSync(join(dataDir, "app"))).toEqual([VERSION]);
   });
 
@@ -874,8 +910,8 @@ describe("verifyServiceStart (H07, A3)", () => {
 
   function installed(o: Parameters<typeof launchctl>[0] = {}) {
     const l = launchctl(o);
-    installService({ dataDir, sourceRoot, env: {} }, l.deps);
-    return l;
+    const install = installService({ dataDir, sourceRoot, env: {} }, l.deps);
+    return { ...l, install };
   }
 
   it("passes once the new kernel answers GET /status with 200, with the Keychain token", async () => {
@@ -923,9 +959,10 @@ describe("verifyServiceStart (H07, A3)", () => {
     expect(result.ok).toBe(false);
     expect(p.reads).toEqual([]);
     expect(p.fetchFn).not.toHaveBeenCalled();
-    expect(l.waited.reduce((a, b) => a + b, 0)).toBe(START_CHECK_TIMEOUT_MS);
+    // The job's own process is alive (13): a kernel still starting, so the longer bound applies.
+    expect(l.waited.reduce((a, b) => a + b, 0)).toBe(START_CHECK_LIVE_TIMEOUT_MS);
     expect(result.ok ? [] : result.lines[0]).toBe(
-      `studio service: the kernel did not answer GET /status within 15 s (last: api.json names pid ${PID}, not the agent's pid 5555)`,
+      `studio service: the kernel did not answer GET /status within 120 s; its process (pid 5555) was still running (last: api.json names pid ${PID}, not the agent's pid 5555)`,
     );
   });
 
@@ -937,7 +974,7 @@ describe("verifyServiceStart (H07, A3)", () => {
     expect(p.reads).toEqual([]);
   });
 
-  it("failing: prints the reason, last exit code and the log's last 20 lines, boots the agent out, removes the plist, keeps the copy and the data", async () => {
+  it("failing: prints the reason, last exit code and the last 20 lines the start wrote, boots the agent out, removes the plist, keeps the copy and the data", async () => {
     const l = installed({ lastExitCode: "1" });
     const log = join(dataDir, "logs", "kernel.err.log");
     writeFileSync(log, `${Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join("\n")}\n`);
@@ -947,9 +984,10 @@ describe("verifyServiceStart (H07, A3)", () => {
       lines: [
         "studio service: the kernel did not answer GET /status within 15 s (last: the agent has no running process)",
         "studio service: launchctl print: last exit code = 1",
-        `studio service: last ${START_FAILURE_LOG_LINES} lines of ${log}:`,
+        `studio service: last ${START_FAILURE_LOG_LINES} lines written to ${log} during this start:`,
         ...Array.from({ length: 20 }, (_, i) => `  line ${i + 11}`),
         `studio service: ${SERVICE_LABEL} booted out and ${plistPath(homeDir)} removed; the install copy and ${dataDir} are kept`,
+        "studio service: no Studio kernel is running now",
       ],
     });
     expect(l.verbs().slice(-3)).toEqual(["print", "print", "bootout"]);
@@ -973,7 +1011,7 @@ describe("verifyServiceStart (H07, A3)", () => {
     rmSync(join(dataDir, "logs", "kernel.err.log"));
     const none = await verifyServiceStart({ dataDir }, probe().value, quiet.deps);
     expect(none.ok ? [] : none.lines).not.toContain(KEYCHAIN_PROMPT_HINT);
-    expect(none.ok ? [] : none.lines).toContain(`studio service: nothing in ${join(dataDir, "logs", "kernel.err.log")}`);
+    expect(none.ok ? [] : none.lines).toContain(`studio service: nothing was written to ${join(dataDir, "logs", "kernel.err.log")} during this start`);
   });
 
   it("a bootout that fails during the rollback is reported, and the plist is still removed", async () => {
@@ -984,6 +1022,145 @@ describe("verifyServiceStart (H07, A3)", () => {
       `studio service: launchctl bootout gui/${UID}/${SERVICE_LABEL} failed (exit status 5): Boot-out failed: 5: Input/output error; run studio service uninstall`,
     );
     expect(lines.at(-1)).toBe(`studio service: ${plistPath(homeDir)} removed; the install copy and ${dataDir} are kept`);
+    expect(existsSync(plistPath(homeDir))).toBe(false);
+  });
+
+  // 13: a fixed 15 s bound failed a live kernel on a machine at load 44 on 12 cores (2026-12-10 19:23 IST): its
+  // kernel.out.log said "listening", but GET /status had not answered in 15 s. A live job pid is progress.
+  it("13: a kernel whose process stays alive but answers only after 40 s still counts as started", async () => {
+    const l = installed({ pid: PID });
+    const p = probe();
+    const deps: ServiceDeps = {
+      ...l.deps,
+      delay: async (ms) => {
+        await l.deps.delay?.(ms);
+        if (l.deps.now?.() === 40_000) writeApiInfo(PID);
+      },
+    };
+    expect(await verifyServiceStart({ dataDir }, p.value, deps)).toEqual({ ok: true, pid: PID, version: "1.2.3" });
+    expect(l.waited.reduce((a, b) => a + b, 0)).toBe(40_000);
+    expect(l.verbs()).not.toContain("bootout");
+    expect(existsSync(plistPath(homeDir))).toBe(true);
+  });
+
+  it("13: a live process that never answers fails at the longer bound, naming how long it waited and that the process was alive", async () => {
+    const l = installed({ pid: PID });
+    const result = await verifyServiceStart({ dataDir }, probe().value, l.deps);
+    expect(START_CHECK_LIVE_TIMEOUT_MS).toBe(120_000);
+    expect(l.waited.reduce((a, b) => a + b, 0)).toBe(START_CHECK_LIVE_TIMEOUT_MS);
+    expect(result.ok ? "" : result.lines[0]).toBe(
+      `studio service: the kernel did not answer GET /status within 120 s; its process (pid ${PID}) was still running (last: no readable ${join(dataDir, "api.json")})`,
+    );
+  });
+
+  it("13: a process that dies after the first 15 s fails at once, not at the longer bound", async () => {
+    const l = installed({ pid: (clock) => (clock < 30_000 ? PID : undefined) });
+    const result = await verifyServiceStart({ dataDir }, probe().value, l.deps);
+    expect(l.waited.reduce((a, b) => a + b, 0)).toBe(30_000);
+    expect(result.ok ? "" : result.lines[0]).toBe(
+      "studio service: the kernel did not answer GET /status within 30 s (last: the agent has no running process)",
+    );
+  });
+
+  // 15: the failure printed kernel.err.log's last 20 lines, last written two days earlier (an old Node 22 EPERM).
+  it("15: only lines written to kernel.err.log during this start are shown; older ones never are, nor do they add the Keychain hint", async () => {
+    const log = join(dataDir, "logs", "kernel.err.log");
+    mkdirSync(dirname(log), { recursive: true });
+    const old = 'Error: EPERM: operation not permitted (node 22)\nstudio kernel: Keychain read of service "x" failed (timed out)\n';
+    writeFileSync(log, old);
+    const quiet = installed();
+    const none = await verifyServiceStart({ dataDir, errLogOffset: quiet.install.errLogOffset }, probe().value, quiet.deps);
+    const noneLines = none.ok ? [] : none.lines;
+    expect(noneLines).toContain(`studio service: nothing was written to ${log} during this start`);
+    expect(noneLines.join("\n")).not.toContain("EPERM");
+    expect(noneLines).not.toContain(KEYCHAIN_PROMPT_HINT);
+
+    writeFileSync(log, old);
+    const l = installed();
+    writeFileSync(log, `${old}studio kernel: cannot open the store\n`);
+    const result = await verifyServiceStart({ dataDir, errLogOffset: l.install.errLogOffset }, probe().value, l.deps);
+    const lines = result.ok ? [] : result.lines;
+    expect(lines).toContain(`studio service: 1 line written to ${log} during this start:`);
+    expect(lines).toContain("  studio kernel: cannot open the store");
+    expect(lines.join("\n")).not.toContain("EPERM");
+  });
+
+  it("15: a log cut shorter than its size at the start (rotated or truncated) is read from its start", async () => {
+    const log = join(dataDir, "logs", "kernel.err.log");
+    mkdirSync(dirname(log), { recursive: true });
+    writeFileSync(log, "x".repeat(500));
+    const l = installed();
+    writeFileSync(log, "fresh failure\n");
+    const result = await verifyServiceStart({ dataDir, errLogOffset: l.install.errLogOffset }, probe().value, l.deps);
+    expect(result.ok ? [] : result.lines).toContain("  fresh failure");
+  });
+
+  // 14: a failed start check booted the new agent out and removed the plist, so the owner had no kernel at all.
+  it("14: a failed upgrade of the same version restores the previous copy and plist, loads it again, and says it is running", async () => {
+    installService({ dataDir, sourceRoot, nodePath: "/usr/local/bin/node", env: {} }, launchctl().deps);
+    const previousPlist = readFileSync(plistPath(homeDir), "utf8");
+    writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// rebuilt daemon\n");
+    // The previous agent is loaded; the new one never gets a process; the restored one runs as PID.
+    const l = launchctl({ loaded: true, pid: (_clock, boots) => (boots >= 2 ? PID : undefined) });
+    const r = installService({ dataDir, sourceRoot, nodePath: "/opt/node/bin/node", env: {} }, l.deps);
+    expect(readFileSync(installedDaemon, "utf8")).toBe("// rebuilt daemon\n");
+    writeApiInfo(PID);
+    const result = await verifyServiceStart({ dataDir, errLogOffset: r.errLogOffset, previous: r.previous }, probe().value, l.deps);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.running).toEqual({ pid: PID, version: "1.2.3" });
+    expect(result.lines.slice(-2)).toEqual([
+      `studio service: restored the previous agent: ${plistPath(homeDir)} and its install copy ${join(dataDir, "app", VERSION)}, loaded again`,
+      `studio service: the previous kernel is running: kernel 1.2.3 (pid ${PID}); the new one was not installed`,
+    ]);
+    expect(readFileSync(plistPath(homeDir), "utf8")).toBe(previousPlist);
+    expect(readFileSync(installedDaemon, "utf8")).toBe("// built daemon\n");
+    expect(l.verbs().filter((v) => v === "bootstrap")).toHaveLength(2);
+    expect(readdirSync(join(dataDir, "app"))).toEqual([VERSION]);
+  });
+
+  it("14: a failed upgrade to another version restores the previous plist, which still runs the previous version's copy", async () => {
+    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    const previousPlist = readFileSync(plistPath(homeDir), "utf8");
+    makeSourceKernel(sourceRoot, "1.2.4");
+    const l = launchctl({ loaded: true, pid: (_clock, boots) => (boots >= 2 ? PID : undefined) });
+    const r = installService({ dataDir, sourceRoot, env: {} }, l.deps);
+    writeApiInfo(PID);
+    const result = await verifyServiceStart({ dataDir, errLogOffset: r.errLogOffset, previous: r.previous }, probe().value, l.deps);
+    expect(result.ok ? undefined : result.running).toEqual({ pid: PID, version: "1.2.3" });
+    expect(readFileSync(plistPath(homeDir), "utf8")).toBe(previousPlist);
+    expect(previousPlist).toContain(installedDaemon);
+  });
+
+  it("14: a restored previous kernel that does not answer either is reported, and stays loaded as it was", async () => {
+    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    const l = launchctl({ loaded: true });
+    const r = installService({ dataDir, sourceRoot, env: {} }, l.deps);
+    const result = await verifyServiceStart({ dataDir, errLogOffset: r.errLogOffset, previous: r.previous }, probe().value, l.deps);
+    expect(result.ok ? null : result.running).toBeUndefined();
+    expect(result.ok ? "" : result.lines.at(-1)).toBe(
+      "studio service: the restored previous kernel did not answer GET /status within 15 s either (last: the agent has no running process); no Studio kernel is answering now",
+    );
+    expect(existsSync(plistPath(homeDir))).toBe(true);
+    expect(l.verbs().at(-1)).not.toBe("bootout");
+  });
+
+  it("14: a previous plist that was not loaded is restored as a file and left unloaded, as it was", async () => {
+    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    const previousPlist = readFileSync(plistPath(homeDir), "utf8");
+    writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// rebuilt daemon\n");
+    const l = launchctl();
+    const r = installService({ dataDir, sourceRoot, nodePath: "/opt/node/bin/node", env: {} }, l.deps);
+    const result = await verifyServiceStart({ dataDir, errLogOffset: r.errLogOffset, previous: r.previous }, probe().value, l.deps);
+    expect(readFileSync(plistPath(homeDir), "utf8")).toBe(previousPlist);
+    expect(l.verbs().filter((v) => v === "bootstrap")).toHaveLength(1);
+    expect(result.ok ? "" : result.lines.at(-1)).toBe("studio service: no Studio kernel is running now");
+  });
+
+  it("14: a first install that fails says no kernel is running", async () => {
+    const l = installed();
+    const result = await verifyServiceStart({ dataDir }, probe().value, l.deps);
+    expect(result.ok ? "" : result.lines.at(-1)).toBe("studio service: no Studio kernel is running now");
     expect(existsSync(plistPath(homeDir))).toBe(false);
   });
 });

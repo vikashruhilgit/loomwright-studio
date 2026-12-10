@@ -486,24 +486,29 @@ describe("studio service (item 09, AC1; H07)", () => {
   /**
    * Injected launchctl, homeDir and sleep/delay/clock: never the real
    * launchctl, home or a real wait. `print` answers 113 until a bootstrap
-   * loads the agent, then 0 with `pid = <pid>` (default the API server's
-   * 4242) when stdout is captured.
+   * loads the agent (or from the start with `loaded`), then 0 with `pid = <pid>` (default the API server's
+   * 4242; from the second bootstrap on, a restored previous agent, `restoredPid`) when stdout is captured.
    */
-  function serviceDeps(o: { fail?: string; stderr?: string; platform?: NodeJS.Platform; pid?: number } = {}) {
+  function serviceDeps(o: { fail?: string; stderr?: string; platform?: NodeJS.Platform; pid?: number; loaded?: boolean; restoredPid?: number } = {}) {
     const homeDir = join(tmp, "home");
     const launchctl: string[][] = [];
     let clock = 0;
-    let loaded = false;
+    let loaded = o.loaded === true;
+    let boots = 0;
     const deps: ServiceDeps = {
       exec: (_file, args, options) => {
         launchctl.push([...args]);
         if (args[0] === "print") {
           if (!loaded) return { status: 113, stderr: "" };
-          const out = `\tpid = ${o.pid ?? SERVICE_PID}\n\tlast exit code = 1\n`;
+          const pid = boots >= 2 && o.restoredPid !== undefined ? o.restoredPid : (o.pid ?? SERVICE_PID);
+          const out = `\tpid = ${pid}\n\tlast exit code = 1\n`;
           return options?.captureStdout === true ? { status: 0, stderr: "", stdout: out } : { status: 0, stderr: "" };
         }
         if (args[0] === o.fail) return { status: 5, stderr: o.stderr ?? "" };
-        if (args[0] === "bootstrap") loaded = true;
+        if (args[0] === "bootstrap") {
+          loaded = true;
+          boots++;
+        }
         if (args[0] === "bootout") loaded = false;
         return { status: 0, stderr: "" };
       },
@@ -548,7 +553,7 @@ describe("studio service (item 09, AC1; H07)", () => {
     return dir;
   }
 
-  function serviceCli(o: { fail?: string; stderr?: string; platform?: NodeJS.Platform; pid?: number; nodePath?: string; version?: string; env?: Record<string, string> } = {}) {
+  function serviceCli(o: { fail?: string; stderr?: string; platform?: NodeJS.Platform; pid?: number; loaded?: boolean; restoredPid?: number; nodePath?: string; version?: string; env?: Record<string, string> } = {}) {
     const sourceRoot = sourceKernel(o.version);
     const { homeDir, launchctl, deps } = serviceDeps(o);
     const serviceData = join(tmp, "service-data");
@@ -594,26 +599,42 @@ describe("studio service (item 09, AC1; H07)", () => {
     expect(u.stderr.text()).toBe("");
   });
 
-  it("a start check that fails: the failure output on stderr, the agent booted out, the plist removed, the previous copy kept, exit 1", async () => {
-    // A stale api.json: it names 4242, the job runs as 5555.
-    const first = serviceCli();
-    expect(await first.run("service", "install")).toBe(0);
-    const c = serviceCli({ pid: 5555, version: "1.2.4" });
+  it("a first install whose start check fails: the failure output on stderr, the agent booted out, the plist removed, no kernel running, exit 1", async () => {
+    // A stale api.json: it names 4242, the job runs as 5555 (alive, so the 120 s bound applies).
+    const c = serviceCli({ pid: 5555 });
     expect(await c.run("service", "install")).toBe(1);
     expect(c.stdout.text()).toBe("");
     const lines = c.stderr.text().trimEnd().split("\n");
     expect(lines[0]).toBe(
-      `studio service: the kernel did not answer GET /status within 15 s (last: api.json names pid ${SERVICE_PID}, not the agent's pid 5555)`,
+      `studio service: the kernel did not answer GET /status within 120 s; its process (pid 5555) was still running (last: api.json names pid ${SERVICE_PID}, not the agent's pid 5555)`,
     );
     expect(lines).toContain("studio service: launchctl print: last exit code = 1");
-    expect(lines.at(-1)).toBe(
+    expect(lines.slice(-2)).toEqual([
       `studio service: ${SERVICE_LABEL} booted out and ${plistPath(c.homeDir)} removed; the install copy and ${c.serviceData} are kept`,
-    );
+      "studio service: no Studio kernel is running now",
+    ]);
     expect(c.launchctl.at(-1)).toEqual(["bootout", `gui/501/${SERVICE_LABEL}`]);
     expect(existsSync(plistPath(c.homeDir))).toBe(false);
-    expect(readdirSync(join(c.serviceData, "app")).sort()).toEqual([VERSION, "1.2.4"]);
     expect(c.reads).toEqual([]);
     expect(c.fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("14: a failed upgrade restores the previous agent, checks it answers, and says it is the kernel running now, exit 1", async () => {
+    const first = serviceCli();
+    expect(await first.run("service", "install")).toBe(0);
+    const previousPlist = readFileSync(plistPath(first.homeDir), "utf8");
+    // The new 1.2.4 job runs as 5555 and never matches api.json; the restored previous one runs as 4242.
+    const c = serviceCli({ pid: 5555, version: "1.2.4", loaded: true, restoredPid: SERVICE_PID });
+    expect(await c.run("service", "install")).toBe(1);
+    expect(c.stdout.text()).toBe("");
+    const lines = c.stderr.text().trimEnd().split("\n");
+    expect(lines.slice(-2)).toEqual([
+      `studio service: restored the previous agent: ${plistPath(c.homeDir)}, loaded again`,
+      `studio service: the previous kernel is running: kernel ${kernelVersion()} (pid ${SERVICE_PID}); the new one was not installed`,
+    ]);
+    expect(readFileSync(plistPath(c.homeDir), "utf8")).toBe(previousPlist);
+    expect(readdirSync(join(c.serviceData, "app")).sort()).toEqual([VERSION, "1.2.4"]);
+    expect(c.launchctl.map((a) => a[0]).filter((v) => v === "bootstrap")).toHaveLength(2);
   });
 
   it("a verified start removes the older install copies", async () => {
