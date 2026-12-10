@@ -2544,7 +2544,7 @@ export interface HealthResponse {
   readonly holds?: readonly HealthHoldRun[];
 }
 
-/** `POST /health/kill`: the identity `GET /health` gave. 409 `gone`/`changed`/`not_offered` after the kernel's re-check. */
+/** `POST /health/kill`: the owner's ask, with the identity `GET /health` gave. 403 from a session, 409 `gone`/`changed`/`not_offered` after the kernel's re-check. */
 export interface HealthKillBody {
   readonly pid: number;
   readonly started_at: IsoTime;

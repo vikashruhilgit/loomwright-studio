@@ -436,6 +436,18 @@ describe("killing a leftover (POST /health/kill and its due work)", () => {
     store.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, NULL, ?, ?)").run(CHECKOUT, "2026-12-01T00:00:00Z", "2026-12-01T00:00:00Z");
     expect((await kill?.handler(req(LEAK)))?.body).toMatchObject({ approval_id: expect.any(Number), deduped: false });
   });
+
+  it("the route refuses a kernel session with 403 and raises no card, even for a real leftover", async () => {
+    const part = makeHealthPart({ deps: deps({ "/bin/ps": LEAK_PS, "/usr/sbin/lsof": LEAK_CWD }) });
+    const kill = part.routes.find((r) => r.path === "/health/kill");
+    const req = (body: unknown, client: string) => ({ params: {}, query: {}, body, store, now: () => new Date(NOW), caller: { client } }) as unknown as ContributedRouteRequest;
+    store.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, NULL, ?, ?)").run(CHECKOUT, "2026-12-01T00:00:00Z", "2026-12-01T00:00:00Z");
+    expect(await kill?.handler(req(LEAK, "session"))).toEqual({ status: 403, body: { error: "owner_only", message: expect.any(String) } });
+    expect(store.prepare("SELECT count(*) FROM approvals").pluck().get()).toBe(0);
+    expect(store.prepare("SELECT count(*) FROM events WHERE kind = 'health_kill_requested'").pluck().get()).toBe(0);
+    // The same leftover from the app (the owner) still gets its card.
+    expect((await kill?.handler(req(LEAK, "app")))?.body).toMatchObject({ approval_id: expect.any(Number), deduped: false });
+  });
 });
 
 describe("the Optimise list's storage rows (GET /health/storage)", () => {

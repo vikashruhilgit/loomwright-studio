@@ -1,4 +1,5 @@
-// Killing a leftover process from System health (D70, invariant 3). The owner asks; the kernel holds one approval card
+// Killing a leftover process from System health (D70, invariant 3). The owner asks (`POST /health/kill` refuses a
+// kernel session, so a card it raises is always the owner's own ask); the kernel holds one approval card
 // naming the pid, the command (cut at 200 characters), the owner, the age, %CPU and RSS, and what is lost; only on the
 // owner's `once` does the kernel act, and before it signals it re-checks the pid's start time and command hash and that
 // the process is still a leftover (a saved checkout's, worktree's or lane's, with no live session on its parent chain).

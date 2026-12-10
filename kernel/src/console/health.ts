@@ -6,7 +6,8 @@
 //           GET /health/summary   {summary: HealthSummary}: the Dock's numbers only (no process table)
 //           POST /health/kill     body {pid, started_at, cmd_hash}: the owner asks to kill a leftover; the kernel
 //                                  re-checks it and holds one approval card (`../health/kill.ts`), and answers
-//                                  {approval_id, deduped}, or 409 {error: gone|changed|not_offered, message}
+//                                  {approval_id, deduped}, or 409 {error: gone|changed|not_offered, message}; the
+//                                  owner's command only (403 owner_only from a kernel session)
 //           GET /health/storage   {storage: StorageReading}: the Optimise list's storage rows, measured on demand
 //           POST /health/hold     body {lane_run, verb: hold|release, reason?}: only when the active Loomwright has
 //                                  automate-hold.sh; calls it as the owner's command (refused from a kernel session)
@@ -91,6 +92,7 @@ export function makeHealthPart(options: HealthPartOptions = {}): ConsolePart {
       method: "POST",
       path: "/health/kill",
       async handler(req): Promise<ContributedRouteResponse> {
+        if (req.caller?.client === "session") return { status: 403, body: { error: "owner_only", message: "Kill is the owner's command from System health; a session can't ask for one." } };
         if (!isKillTarget(req.body)) return { status: 400, body: { error: "invalid_input", message: "body must be {pid, started_at, cmd_hash} as GET /health gave them" } };
         const { pid, started_at, cmd_hash } = req.body;
         const answer = await requestKill(req.store, { pid, started_at, cmd_hash }, healthContextOf(req.store, lwOf(req)), { ...deps, now: req.now });
