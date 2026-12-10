@@ -1,0 +1,227 @@
+// One System health reading (D70). When the active Loomwright has `scripts/machine-health.sh`, its `--json` sample is
+// the numbers (so Loomwright's holds and this page never disagree about a number) and the kernel adds only what
+// Loomwright can't know: Studio's own sessions. Otherwise the kernel reads its own minimal sample: Node `os` for load,
+// CPUs and memory, `sysctl` (macOS) or `/proc/meminfo` (Linux) for swap and pressure, `df` for disk, `ps` and `lsof`
+// for the top processes. Every tool runs with `LC_ALL=C TZ=UTC`, a timeout, and never a shell. A tool that fails
+// leaves its field null and says so; a reading never throws. Deterministic and token-free (no model is involved).
+import { execFile } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { cpus, freemem, homedir, loadavg, platform, tmpdir, totalmem } from "node:os";
+import { join, resolve } from "node:path";
+import { type LiveStudioSession, attributeProcesses, topPids } from "./attribute.js";
+import { readLoomwrightMachine } from "./loomwright-sample.js";
+import { PS_ARGS, parseDf, parseLsofCwd, parseMeminfo, parsePressureLevel, parsePs, parseSwapUsage } from "./parse.js";
+import type { PsRow } from "./parse.js";
+import type { AdmissionReading, DiskReading, HealthReading, LoadReading, LoomwrightHealthCapability, MemoryReading, ProcessReading } from "./types.js";
+
+/** How many of the heaviest processes by CPU, and by RSS, are read (merged, so at most twice this). */
+export const PROCESS_TOP_N = 12;
+
+/** Each tool's time limit. */
+const TOOL_TIMEOUT_MS = 10_000;
+
+export interface ExecResult {
+  readonly ok: boolean;
+  readonly stdout: string;
+  /** Why it failed (`ok: false`), or "". */
+  readonly message: string;
+}
+
+/** Runs one program with arguments (never a shell). Resolves always; a failure is `ok: false`. */
+export type ExecFn = (file: string, args: readonly string[]) => Promise<ExecResult>;
+
+export const realExec: ExecFn = (file, args) =>
+  new Promise((done) => {
+    execFile(file, [...args], { encoding: "utf8", timeout: TOOL_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }, (err, stdout, stderr) => {
+      // `lsof` exits 1 when one pid of several can't be read, yet prints the others: its stdout is kept either way.
+      done({ ok: err === null, stdout: String(stdout ?? ""), message: err === null ? "" : String(stderr ?? "").trim() || err.message });
+    });
+  });
+
+export interface OsView {
+  readonly platform: NodeJS.Platform;
+  readonly loadavg: () => readonly number[];
+  readonly cpus: () => number;
+  readonly totalmem: () => number;
+  readonly freemem: () => number;
+  readonly homedir: string;
+  readonly tmpdir: string;
+}
+
+export const REAL_OS: OsView = {
+  platform: platform(),
+  loadavg,
+  cpus: () => cpus().length,
+  totalmem,
+  freemem,
+  homedir: homedir(),
+  tmpdir: tmpdir(),
+};
+
+export interface HealthDeps {
+  readonly exec: ExecFn;
+  readonly os: OsView;
+  readonly readText: (path: string) => string | undefined;
+  readonly fileExists: (path: string) => boolean;
+  readonly now: () => Date;
+  /** The kernel's own pid: its `ps` and `lsof` children are left out of the table. */
+  readonly selfPid: number;
+}
+
+export const REAL_DEPS: HealthDeps = {
+  exec: realExec,
+  os: REAL_OS,
+  readText: (path) => {
+    try {
+      return readFileSync(path, "utf8");
+    } catch {
+      return undefined;
+    }
+  },
+  fileExists: existsSync,
+  now: () => new Date(),
+  selfPid: process.pid,
+};
+
+/** What the kernel knows that the machine doesn't: the owner's checkouts, Studio's live sessions, the active Loomwright. */
+export interface HealthContext {
+  readonly checkouts: readonly string[];
+  readonly sessions: readonly LiveStudioSession[];
+  /** The active install's folder and version, or why there is none. */
+  readonly loomwright: { readonly status: "ok"; readonly install_path: string; readonly version: string } | { readonly status: "absent" | "error"; readonly message: string };
+  /** Leave the process table out (the Dock's summary reads only the numbers). */
+  readonly withoutProcesses?: boolean;
+}
+
+/** Which of the page's Loomwright tools the active install has: found by script, never guessed. */
+export function loomwrightCapability(ctx: HealthContext["loomwright"], fileExists: (p: string) => boolean): LoomwrightHealthCapability {
+  if (ctx.status !== "ok") return { status: ctx.status, version: null, machine_health: false, hold: false, message: ctx.message };
+  return {
+    status: "ok",
+    version: ctx.version,
+    machine_health: fileExists(join(ctx.install_path, "scripts", "machine-health.sh")),
+    hold: fileExists(join(ctx.install_path, "scripts", "automate-hold.sh")),
+    message: null,
+  };
+}
+
+function kernelLoad(os: OsView): LoadReading | null {
+  const [one, five, fifteen] = os.loadavg();
+  // Windows answers zeros: no reading, not an idle machine.
+  if (os.platform === "win32" || one === undefined || five === undefined || fifteen === undefined) return null;
+  return { one: round2(one), five: round2(five), fifteen: round2(fifteen) };
+}
+
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+async function kernelMemory(deps: HealthDeps): Promise<MemoryReading> {
+  const total_mb = Math.round(deps.os.totalmem() / 1048576);
+  if (deps.os.platform === "darwin") {
+    const [swap, pressure] = await Promise.all([deps.exec("/usr/sbin/sysctl", ["-n", "vm.swapusage"]), deps.exec("/usr/sbin/sysctl", ["-n", "kern.memorystatus_vm_pressure_level"])]);
+    const s = swap.ok ? parseSwapUsage(swap.stdout) : { used_mb: null, total_mb: null };
+    return { total_mb, free_mb: Math.round(deps.os.freemem() / 1048576), pressure: pressure.ok ? parsePressureLevel(pressure.stdout) : null, swap_used_mb: s.used_mb, swap_total_mb: s.total_mb };
+  }
+  const meminfo = deps.os.platform === "linux" ? deps.readText("/proc/meminfo") : undefined;
+  const m = meminfo === undefined ? undefined : parseMeminfo(meminfo);
+  return {
+    total_mb,
+    free_mb: m?.available_mb ?? Math.round(deps.os.freemem() / 1048576),
+    pressure: null,
+    swap_used_mb: m?.swap_used_mb ?? null,
+    swap_total_mb: m?.swap_total_mb ?? null,
+  };
+}
+
+const DISK_FOLDERS: readonly { readonly label: string; readonly path: (os: OsView) => string }[] = [
+  { label: "home", path: (os) => os.homedir },
+  { label: "root", path: () => "/" },
+  { label: "tmp", path: (os) => os.tmpdir },
+];
+
+async function kernelDisks(deps: HealthDeps): Promise<DiskReading[]> {
+  const folders = DISK_FOLDERS.map((f) => resolve(f.path(deps.os)));
+  const df = await deps.exec("/bin/df", ["-kP", ...folders]);
+  if (df.stdout === "") return [];
+  const byMount = new Map<string, { holds: string[]; free_mb: number; total_mb: number }>();
+  for (const row of parseDf(df.stdout, folders)) {
+    const label = DISK_FOLDERS[folders.indexOf(row.folder)]?.label ?? row.folder;
+    const seen = byMount.get(row.mount);
+    if (seen === undefined) byMount.set(row.mount, { holds: [label], free_mb: row.free_mb, total_mb: row.total_mb });
+    else if (!seen.holds.includes(label)) seen.holds.push(label);
+  }
+  return [...byMount.entries()].map(([mount, d]) => ({ mount, holds: d.holds, free_mb: d.free_mb, total_mb: d.total_mb }));
+}
+
+/** Every process once, or why not. */
+export async function readProcessTable(deps: HealthDeps): Promise<{ readonly table: PsRow[]; readonly note: string | null }> {
+  const ps = await deps.exec("/bin/ps", PS_ARGS);
+  const table = parsePs(ps.stdout);
+  if (table.length === 0) return { table, note: `ps gave no process table${ps.message === "" ? "" : `: ${ps.message.slice(0, 200)}`}` };
+  return { table, note: null };
+}
+
+async function readCwds(deps: HealthDeps, pids: readonly number[]): Promise<Map<number, string>> {
+  if (pids.length === 0) return new Map();
+  const lsof = await deps.exec("/usr/sbin/lsof", ["-a", "-d", "cwd", "-Fn", "-p", pids.join(",")]);
+  return parseLsofCwd(lsof.stdout);
+}
+
+/** Loomwright's lane-admission state (`machine-load.sh --json`), a fact about Loomwright, or null. */
+async function readAdmission(deps: HealthDeps, ctx: HealthContext): Promise<AdmissionReading | null> {
+  if (ctx.loomwright.status !== "ok") return null;
+  const script = join(ctx.loomwright.install_path, "scripts", "machine-load.sh");
+  if (!deps.fileExists(script)) return null;
+  const run = await deps.exec("/bin/bash", [script, "--json"]);
+  try {
+    const j = JSON.parse(run.stdout) as { state?: unknown; busy_at?: unknown; overloaded_at?: unknown };
+    if (typeof j.state !== "string") return null;
+    const levels = typeof j.busy_at === "number" && typeof j.overloaded_at === "number" ? `its defaults: busy at load ${j.busy_at}, overloaded at ${j.overloaded_at}` : null;
+    return { state: j.state, reason: levels };
+  } catch {
+    return null;
+  }
+}
+
+async function kernelProcesses(deps: HealthDeps, ctx: HealthContext): Promise<{ processes: ProcessReading[]; note: string | null }> {
+  const { table, note } = await readProcessTable(deps);
+  if (table.length === 0) return { processes: [], note };
+  const exclude = new Set(table.filter((r) => r.ppid === deps.selfPid && /(^|\/)(ps|lsof|df|sysctl)(\s|$)/.test(r.args)).map((r) => r.pid));
+  const pids = topPids(table, PROCESS_TOP_N, exclude);
+  const cwds = await readCwds(deps, pids);
+  return { processes: attributeProcesses({ table, pids, cwds, checkouts: ctx.checkouts, sessions: ctx.sessions, nowMs: deps.now().getTime() }), note: null };
+}
+
+/** One reading. Never throws. */
+export async function readHealth(ctx: HealthContext, deps: HealthDeps = REAL_DEPS): Promise<HealthReading> {
+  const at = deps.now().toISOString();
+  const loomwright = loomwrightCapability(ctx.loomwright, deps.fileExists);
+  const admissionP = readAdmission(deps, ctx);
+  let fallback_reason: string | null = null;
+  if (loomwright.machine_health && ctx.loomwright.status === "ok") {
+    const lw = await readLoomwrightMachine(deps, ctx, join(ctx.loomwright.install_path, "scripts", "machine-health.sh"));
+    if (lw.ok) {
+      return { schema_version: 1, at, source: "loomwright", fallback_reason: null, loomwright, ...lw.reading, admission: lw.reading.admission ?? (await admissionP) };
+    }
+    fallback_reason = lw.reason;
+  }
+  const [memory, disks, procs, admission] = await Promise.all([
+    kernelMemory(deps),
+    kernelDisks(deps),
+    ctx.withoutProcesses === true ? Promise.resolve({ processes: [], note: null }) : kernelProcesses(deps, ctx),
+    admissionP,
+  ]);
+  return {
+    schema_version: 1,
+    at,
+    source: "kernel",
+    fallback_reason,
+    loomwright,
+    load: kernelLoad(deps.os),
+    cpus: deps.os.cpus(),
+    memory,
+    disks,
+    processes: procs.processes,
+    processes_note: procs.note,
+    admission,
+  };
+}

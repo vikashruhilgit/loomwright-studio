@@ -72,7 +72,8 @@ export type RouteOrigin =
   | "lq8"
   | "d61"
   | "d62"
-  | "d66";
+  | "d66"
+  | "d70";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -262,6 +263,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/plugin-update", origin: "d62" },
   { method: "POST", path: "/loomwright/plugin-update", origin: "d62" },
   { method: "PUT", path: "/loomwright/plugin-update/unattended", origin: "d66" },
+  { method: "GET", path: "/health", origin: "d70" },
+  { method: "GET", path: "/health/summary", origin: "d70" },
 ]);
 
 // ---- Shared shapes -------------------------------------------------------------
@@ -2128,6 +2131,8 @@ export interface ContractRouteMap {
   "POST /loomwright/workspaces/:id/ready-check": Route<NoQuery, undefined, ReadyCheckResponse>;
   "GET /loomwright/plugin-update": Route<NoQuery, undefined, PluginUpdateResponse>;
   "POST /loomwright/plugin-update": Route<NoQuery, undefined, PluginUpdateResponse>;
+  "GET /health": Route<NoQuery, undefined, HealthResponse>;
+  "GET /health/summary": Route<NoQuery, undefined, HealthSummaryResponse>;
 }
 
 /** lq8 (D60): one lane of a kernel-started parallel run, as Loomwright's `lane-status` and the kernel's usage count report it. */
@@ -2439,6 +2444,80 @@ export interface ManagerAnswersResponse {
 }
 
 export type RouteKey = keyof ContractRouteMap;
+
+// ---- D70: System health (read-only) ------------------------------------------------------
+// Mirrors `kernel/src/health/types.ts`. Numbers and facts only: no threshold ships (invariant 1), so nothing here is
+// a verdict. Loomwright's own admission state is Loomwright's, shown as its behaviour.
+
+export type HealthMemoryPressure = "normal" | "warn" | "critical";
+
+export type HealthProcessOwner =
+  | { readonly kind: "studio_session"; readonly session_id: number; readonly agent: string | null }
+  | { readonly kind: "lane"; readonly checkout: string; readonly run_id: string; readonly lane: string }
+  | { readonly kind: "checkout"; readonly checkout: string; readonly worktree: string | null }
+  | { readonly kind: "loomwright"; readonly detail: string }
+  | { readonly kind: "host_session" }
+  | { readonly kind: "other" };
+
+export interface HealthProcess {
+  readonly pid: number;
+  readonly ppid: number;
+  readonly started_at: IsoTime;
+  readonly age_s: number;
+  readonly cpu_pct: number;
+  readonly rss_mb: number;
+  readonly command: string;
+  readonly cmd_hash: string;
+  readonly cwd: string | null;
+  readonly owner: HealthProcessOwner;
+  readonly session_on_chain: boolean;
+  readonly kill: { readonly offered: boolean; readonly why: string };
+}
+
+export interface HealthReading {
+  readonly schema_version: 1;
+  readonly at: IsoTime;
+  readonly source: "loomwright" | "kernel";
+  readonly fallback_reason: string | null;
+  readonly loomwright: {
+    readonly status: "ok" | "absent" | "error";
+    readonly version: string | null;
+    readonly machine_health: boolean;
+    readonly hold: boolean;
+    readonly message: string | null;
+  };
+  readonly load: { readonly one: number; readonly five: number; readonly fifteen: number } | null;
+  readonly cpus: number;
+  readonly memory: {
+    readonly total_mb: number;
+    readonly free_mb: number | null;
+    readonly pressure: HealthMemoryPressure | null;
+    readonly swap_used_mb: number | null;
+    readonly swap_total_mb: number | null;
+  };
+  readonly disks: readonly { readonly mount: string; readonly holds: readonly string[]; readonly free_mb: number; readonly total_mb: number }[];
+  readonly processes: readonly HealthProcess[];
+  readonly processes_note: string | null;
+  readonly admission: { readonly state: string; readonly reason: string | null } | null;
+}
+
+/** `GET /health`. */
+export interface HealthResponse {
+  readonly health: HealthReading;
+}
+
+export interface HealthSummary {
+  readonly at: IsoTime;
+  readonly load1: number | null;
+  readonly cpus: number;
+  readonly swap_used_mb: number | null;
+  readonly pressure: HealthMemoryPressure | null;
+}
+
+/** `GET /health/summary`: the Dock's numbers. */
+export interface HealthSummaryResponse {
+  readonly summary: HealthSummary;
+}
 
 // ---- Phase 8 item 17: summarize a thread, start fresh from its summary, rename it -------
 // `:thread` is a thread id (its first message's id). Summarize and start-fresh each queue

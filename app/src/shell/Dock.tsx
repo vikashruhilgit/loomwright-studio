@@ -1,4 +1,7 @@
 // The window's bottom bar, from the cockpit mockup: icons only, each one's words on hover.
+// The first icon is System health (D70): a button that opens its page, whose words are the kernel word and the
+// machine's numbers ("System health · working · load 44/12, swap 2.8 GB"). No threshold ships, so its colour is the
+// kernel word's only, never a judgement of the numbers. The kernel word stays a status ("Kernel: idle") beside it.
 // The kernel word stays the status name ("Kernel: idle"). Dollars, when a usage read has them,
 // are today's estimate and this calendar month so far, always "at API rates" (D24), never a limit.
 // The month is the day of the month (1–31), inside the kernel's 1–90 day ceiling. The budget
@@ -12,6 +15,8 @@ import { daySeries } from "../screens/budget/model";
 import { usePreferences } from "../screens/settings/useSettings";
 import { useUsageRead } from "../screens/budget/useUsage";
 import { useLiveStore, useResource } from "../store/react";
+import { dockHealthTip } from "../screens/health/model";
+import { useHealthSummary } from "../screens/health/useHealthSummary";
 import { requestPalette } from "./palette-event";
 import { kernelWord } from "./Sidebar";
 import type { KernelWord } from "./Sidebar";
@@ -110,6 +115,7 @@ export function Dock({ api, onGo }: DockProps) {
   const todayEstimate = todayCost === null ? null : formatEstimate(todayCost);
   const monthEstimate = monthCost === null ? null : formatEstimate(monthCost);
   const tokenCount = tokensToday(status);
+  const health = useHealthSummary(api, connection.state === "live");
 
   const nextTheme = (): void => {
     if (preferences.prefs === undefined) return;
@@ -120,12 +126,14 @@ export function Dock({ api, onGo }: DockProps) {
 
   return (
     <footer className="dock" aria-label="Status, budget and account" data-testid="dock">
-      <div className="dock-health" role="status" aria-label={`Kernel: ${word}`} data-state={HEALTH_STATE[word]} data-tip={`System health · ${word}`}>
+      <button type="button" className="dock-health" aria-label="System health" data-state={HEALTH_STATE[word]} data-tip={dockHealthTip(word, health)} onClick={() => onGo("health")}>
         <Glyph className="dock-glyph">
           <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
         </Glyph>
-        <span className="vh">{word}</span>
-      </div>
+      </button>
+      <span className="vh" role="status" aria-label={`Kernel: ${word}`}>
+        {word}
+      </span>
       <div className="dock-group" role="group" aria-label="Quick actions">
         <DockButton tip={waiting > 0 ? `Approvals, ${waiting} waiting` : "Approvals"} label="Approvals" onClick={() => onGo("approvals")} badge={waiting > 0 ? waiting : undefined} icon={<path d="M4 6h16M4 12h10M4 18h7" />} />
         <DockButton

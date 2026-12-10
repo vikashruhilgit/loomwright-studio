@@ -15,7 +15,8 @@
 // `POST /away/off` and `POST /away/keep`, the `studio away` subcommand and
 // its one due work, which asks and then engages the pause) and loomwright
 // (the Loomwright cockpit's nine `/loomwright/…` routes, declared by lc-1 and
-// built by lc-2, and its one due work),
+// built by lc-2, and its one due work), usage (hk-1's window) and health
+// (D70's read-only `GET /health` and `GET /health/summary`),
 // so the contribution is its name, those routes, those subcommands and those
 // two due works: no tools or handlers (the app's live feed
 // socket is
@@ -34,6 +35,7 @@ import type { EventHandler, EventKind } from "../loop/types.js";
 import { awayPart } from "./away.js";
 import { controlPart } from "./control.js";
 import { eventsPart } from "./events.js";
+import { healthPart } from "./health.js";
 import { loomwrightPart } from "./loomwright.js";
 import { outputPart } from "./output.js";
 import { pausePart } from "./pause.js";
@@ -46,7 +48,7 @@ import { workspacesPart } from "./workspaces.js";
 export const CONSOLE_NAME = "console";
 
 /** Every part, in merge order: tools, routes, subcommands and due work keep this order. */
-export const CONSOLE_PARTS: readonly ConsolePart[] = Object.freeze([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart]);
+export const CONSOLE_PARTS: readonly ConsolePart[] = Object.freeze([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart]);
 
 /** The parts joined: tools, routes, subcommands and due work in part order, and the handlers. */
 export interface MergedConsoleParts {

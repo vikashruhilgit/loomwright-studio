@@ -199,7 +199,14 @@ body {
 .dock-health {
   position: relative;
   min-width: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
   color: var(--ink-tertiary);
+}
+.dock-health:hover {
+  background: var(--surface-sunken);
 }
 .dock-health[data-state="working"] {
   color: var(--working);
@@ -242,6 +249,12 @@ body {
   bottom: calc(100% + 6px);
   left: 50%;
   transform: translate(-50%, 0);
+}
+/* The first icon sits at the window's left edge: its words open rightwards, so a long tip is never cut off. */
+.dock-health:hover::after,
+.dock-health:focus-visible::after {
+  left: 0;
+  transform: none;
 }
 .dock-glyph {
   width: 16px;

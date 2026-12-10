@@ -1,0 +1,147 @@
+// System health (D70) in the built app against the fixture kernel: the Dock's first icon is a button whose words are
+// the kernel word and the machine's numbers, and it opens the page; the page shows load against cores, memory pressure
+// as the OS's, RAM and swap, disk per volume, Loomwright's admission as Loomwright's, what Pause all and a hold each
+// pause, and the heaviest processes with their owners, a leftover marked with the kernel's reason. It writes the
+// page's light and dark screenshots: to the test's output dir, or to `HEALTH_SHOTS=<dir>`. Run `npm run build` first.
+//
+// The e2e project has no `jsx`, so the test ids below are repeated from `src/screens/health/model.ts`.
+import { mkdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "@playwright/test";
+import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
+import type { HealthProcess, HealthReading, HealthSummaryResponse } from "../src/api/contract";
+import { launchApp } from "./electron-harness";
+import { cannedStatus, startFixtureKernel } from "./fixture-kernel";
+import type { FixtureKernel } from "./fixture-kernel";
+
+const THEMES = ["light", "dark"] as const;
+const CHECKOUT = "/Users/owner/code/studio";
+
+let app: ElectronApplication | undefined;
+let fixture: FixtureKernel | undefined;
+const pageErrors: string[] = [];
+
+test.afterEach(async () => {
+  await app?.close();
+  app = undefined;
+  await fixture?.close();
+  fixture = undefined;
+  expect(pageErrors.splice(0), "the window logged no uncaught page errors").toEqual([]);
+});
+
+const proc = (over: Partial<HealthProcess>): HealthProcess => ({
+  pid: 10550,
+  ppid: 1,
+  started_at: "2026-12-09T17:00:00.000Z",
+  age_s: 75_600,
+  cpu_pct: 98.4,
+  rss_mb: 512,
+  command: "/usr/local/bin/node node_modules/vitest/dist/workers/forks.js",
+  cmd_hash: "0123456789abcdef",
+  cwd: `${CHECKOUT}/.claude/worktrees/lane-inbox-e26c25`,
+  owner: { kind: "checkout", checkout: CHECKOUT, worktree: `${CHECKOUT}/.claude/worktrees/lane-inbox-e26c25` },
+  session_on_chain: false,
+  kill: { offered: true, why: `No live session on its parent chain: a leftover in ${CHECKOUT}/.claude/worktrees/lane-inbox-e26c25.` },
+  ...over,
+});
+
+const READING: HealthReading = {
+  schema_version: 1,
+  at: "2026-12-10T13:53:00.000Z",
+  source: "kernel",
+  fallback_reason: null,
+  loomwright: { status: "ok", version: "18.13.1", machine_health: false, hold: false, message: null },
+  load: { one: 44.1, five: 38.6, fifteen: 27.2 },
+  cpus: 12,
+  memory: { total_mb: 24576, free_mb: 423, pressure: "warn", swap_used_mb: 2867, swap_total_mb: 4096 },
+  disks: [
+    { mount: "/System/Volumes/Data", holds: ["home", "tmp"], free_mb: 41984, total_mb: 471482 },
+    { mount: "/", holds: ["root"], free_mb: 41984, total_mb: 471482 },
+  ],
+  processes: [
+    proc({}),
+    proc({ pid: 56497, age_s: 75_400, cpu_pct: 97.1 }),
+    proc({
+      pid: 61144,
+      cpu_pct: 72.2,
+      rss_mb: 522,
+      age_s: 3_600,
+      command: "/Applications/Xcode.app/Contents/MacOS/Xcode",
+      cwd: "/",
+      owner: { kind: "other" },
+      kill: { offered: false, why: "Not Studio's or Loomwright's: report only. Close it in its own app or in Activity Monitor." },
+    }),
+    proc({
+      pid: 70211,
+      cpu_pct: 41.5,
+      rss_mb: 380,
+      age_s: 1_260,
+      command: "claude -p --output-format stream-json",
+      cwd: `${CHECKOUT}-lanes/automate-2026-12-09-005520/L6`,
+      owner: { kind: "lane", checkout: CHECKOUT, run_id: "automate-2026-12-09-005520", lane: "L6" },
+      session_on_chain: true,
+      kill: { offered: false, why: "Lane L6's live session owns it: Loomwright stops a lane (lane-remove --stop)." },
+    }),
+    proc({
+      pid: 70400,
+      cpu_pct: 12.3,
+      rss_mb: 210,
+      age_s: 540,
+      command: "/usr/local/bin/node build.js",
+      cwd: `${CHECKOUT}/app`,
+      owner: { kind: "studio_session", session_id: 412, agent: "wright" },
+      session_on_chain: true,
+      kill: { offered: false, why: "Studio session 412's process: stop it from that session." },
+    }),
+  ],
+  processes_note: null,
+  admission: { state: "overloaded", reason: "its defaults: busy at load 24, overloaded at 36" },
+};
+
+const SUMMARY: HealthSummaryResponse = { summary: { at: READING.at, load1: 44.1, cpus: 12, swap_used_mb: 2867, pressure: "warn" } };
+
+const ok = (body: unknown) => ({ status: 200, body });
+
+async function open(): Promise<Page> {
+  fixture = await startFixtureKernel({ routes: { "GET /status": ok(cannedStatus()), "GET /health": ok({ health: READING }), "GET /health/summary": ok(SUMMARY) } as never });
+  app = await launchApp(fixture.env);
+  const page = await app.firstWindow();
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  return page;
+}
+
+async function screenshots(page: Page, name: string, testInfo: TestInfo): Promise<void> {
+  const dir = process.env.HEALTH_SHOTS;
+  if (dir !== undefined) mkdirSync(dir, { recursive: true });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const theme of THEMES) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.theme = value;
+    }, theme);
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(theme);
+    const file = `system-health-${name}-${theme}.png`;
+    const path = dir === undefined ? testInfo.outputPath(file) : join(dir, file);
+    await page.screenshot({ path, fullPage: true, animations: "disabled" });
+    expect(statSync(path).size, `${file} was written`).toBeGreaterThan(1000);
+  }
+}
+
+test("System health: the Dock's first icon says the machine's numbers and opens the page, which shows them with each process's owner", async ({}, testInfo) => {
+  const page = await open();
+  const health = page.getByRole("button", { name: "System health" });
+  await expect(health).toHaveAttribute("data-tip", "System health · idle · load 44/12, swap 2.8 GB");
+  await health.click();
+  await expect(page.getByTestId("health-screen")).toBeVisible();
+  await expect(page.getByTestId("health-load")).toContainText("44 on 12 cores");
+  await expect(page.getByTestId("health-memory")).toContainText("Memory pressure (the OS's own level): warn");
+  await expect(page.getByTestId("health-admission")).toContainText("Loomwright is holding new lanes: overloaded");
+  await expect(page.getByTestId("health-pause")).toContainText("does not touch Loomwright's lanes");
+  const rows = page.getByTestId("health-process");
+  await expect(rows).toHaveCount(5);
+  await expect(rows.nth(0)).toHaveAttribute("data-leftover", "yes");
+  await expect(rows.nth(2)).toHaveAttribute("data-leftover", "no");
+  await expect(page.getByRole("button", { name: /kill/i })).toHaveCount(0);
+  await screenshots(page, "page", testInfo);
+});

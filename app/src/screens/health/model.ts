@@ -1,0 +1,125 @@
+// System health (D70): the words and numbers the page and the Dock show. Pure. No threshold ships (invariant 1), so
+// nothing here judges a number "high" or colours it: the page shows raw numbers, the OS's own memory-pressure word as
+// the OS's, and Loomwright's admission state as Loomwright's behaviour.
+import type { HealthProcessOwner, HealthReading, HealthSummary } from "../../api/contract";
+
+export const HEALTH_TEST_IDS = {
+  screen: "health-screen",
+  source: "health-source",
+  machine: "health-machine",
+  load: "health-load",
+  memory: "health-memory",
+  swap: "health-swap",
+  disks: "health-disks",
+  admission: "health-admission",
+  pause: "health-pause",
+  processes: "health-processes",
+  processRow: "health-process",
+  problem: "health-problem",
+  refresh: "health-refresh",
+} as const;
+
+/** How often the open page reads again. The kernel shares one sample for 4 s, so this never samples twice. */
+export const PAGE_POLL_MS = 5_000;
+
+/** How often the Dock reads the summary for its tooltip. */
+export const DOCK_POLL_MS = 15_000;
+
+/** A size in MB as people say it: `512 MB`, `2.8 GB`, `1.2 TB`. */
+export function formatMb(mb: number): string {
+  if (!Number.isFinite(mb)) return "—";
+  if (mb < 1024) return `${Math.round(mb)} MB`;
+  const gb = mb / 1024;
+  if (gb < 1024) return `${gb < 100 ? Math.round(gb * 10) / 10 : Math.round(gb)} GB`;
+  return `${Math.round((gb / 1024) * 10) / 10} TB`;
+}
+
+/** A load figure: one decimal below 10, whole above (`5.9`, `44`). */
+export function formatLoad(n: number): string {
+  return n < 10 ? String(Math.round(n * 10) / 10) : String(Math.round(n));
+}
+
+/** An age in seconds, as its two largest units: `40 s`, `12 min`, `21 h`, `3 d 4 h`. */
+export function formatAge(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return m % 60 === 0 || h >= 10 ? `${h} h` : `${h} h ${m % 60} min`;
+  const d = Math.floor(h / 24);
+  return h % 24 === 0 ? `${d} d` : `${d} d ${h % 24} h`;
+}
+
+/** The Dock's machine words: `load 44/12, swap 2.8 GB`. Numbers only, never a verdict. */
+export function dockMachineText(summary: HealthSummary | undefined): string | null {
+  if (summary === undefined) return null;
+  const parts: string[] = [];
+  if (summary.load1 !== null) parts.push(`load ${formatLoad(summary.load1)}/${summary.cpus}`);
+  if (summary.swap_used_mb !== null) parts.push(`swap ${formatMb(summary.swap_used_mb)}`);
+  return parts.length === 0 ? null : parts.join(", ");
+}
+
+/** The Dock glyph's tooltip: the kernel word, then the machine's numbers when read. */
+export function dockHealthTip(word: string, summary: HealthSummary | undefined): string {
+  const machine = dockMachineText(summary);
+  return machine === null ? `System health · ${word}` : `System health · ${word} · ${machine}`;
+}
+
+const lastSegment = (path: string): string => path.split("/").filter((p) => p !== "").pop() ?? path;
+
+/** Who a process belongs to, in a few words. */
+export function ownerText(owner: HealthProcessOwner): string {
+  switch (owner.kind) {
+    case "studio_session":
+      return owner.agent === null ? `Studio session ${owner.session_id}` : `Studio session ${owner.session_id} (${owner.agent})`;
+    case "lane":
+      return `Lane ${owner.lane} of ${owner.run_id}`;
+    case "checkout":
+      return owner.worktree === null ? `Checkout ${lastSegment(owner.checkout)}` : `Worktree ${lastSegment(owner.worktree)} in ${lastSegment(owner.checkout)}`;
+    case "loomwright":
+      return `Loomwright (${owner.detail})`;
+    case "host_session":
+      return "Claude Code session";
+    case "other":
+      return "Not Studio's or Loomwright's";
+  }
+}
+
+/** Where the numbers came from. */
+export function sourceText(reading: HealthReading): string {
+  const lw = reading.loomwright;
+  if (reading.source === "loomwright") return `Read by Loomwright ${lw.version ?? ""}'s machine-health.sh, plus Studio's own sessions.`.replace("  ", " ");
+  if (reading.fallback_reason !== null) return `The kernel's own reading. ${reading.fallback_reason}`;
+  if (lw.status === "ok") return `The kernel's own reading: Loomwright ${lw.version ?? ""} has no machine-health.sh.`.replace("  ", " ");
+  return "The kernel's own reading: no Loomwright install was found.";
+}
+
+/** The OS's memory-pressure word, said as the OS's. */
+export function pressureText(reading: HealthReading): string {
+  const p = reading.memory.pressure;
+  return p === null ? "Memory pressure: not reported on this OS" : `Memory pressure (the OS's own level): ${p}`;
+}
+
+/** Loomwright's lane-admission state, as Loomwright's behaviour, never Studio's verdict. */
+export function admissionText(reading: HealthReading): string | null {
+  const a = reading.admission;
+  if (a === null) return null;
+  const why = a.reason === null ? "" : ` (${a.reason})`;
+  if (a.state === "ok") return `Loomwright admits new lanes: ok${why}.`;
+  if (a.state === "unknown") return `Loomwright can't read the machine's load, so it treats it as ok${why}.`;
+  return `Loomwright is holding new lanes: ${a.state}${why}.`;
+}
+
+/** What the Dock's Pause all does, beside what a Loomwright hold does (D70: the page says which pauses what). */
+export const PAUSE_ALL_TEXT = "Pause all (in the bottom bar) pauses Studio's own sessions: no trigger fires and no kernel session starts. It does not touch Loomwright's lanes, which run outside the kernel.";
+
+export function holdText(reading: HealthReading): string {
+  const lw = reading.loomwright;
+  if (lw.status !== "ok") return "Hold run pauses Loomwright's lanes. No Loomwright install was found, so there is nothing to hold.";
+  if (!lw.hold) return `Hold run pauses Loomwright's lanes. Loomwright ${lw.version ?? ""} has no automate-hold.sh, so Studio can't hold a run yet; it appears here once the installed Loomwright has it.`.replace("  ", " ");
+  return "Hold run pauses Loomwright's lanes: nothing new starts in a held run, and running steps finish.";
+}
+
+export const HONEST_LIMITS =
+  "Load is a one-minute average and lags a burst. Owners are read by working directory and parent chain, so a process that changed directory reads as not Studio's. Only the heaviest processes by CPU and by memory are listed. On macOS, free memory is misleading: the OS's pressure level is the measure.";

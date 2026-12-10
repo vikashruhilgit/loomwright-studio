@@ -165,6 +165,32 @@ describe("weeklyLimitTip", () => {
   });
 });
 
+describe("the dock's System health (D70)", () => {
+  it("is a button that opens System health; its words are the kernel word and the machine's numbers, no verdict", async () => {
+    const onGo = vi.fn();
+    const fake = kernel();
+    fake.route("GET /health/summary", () => ok({ summary: { at: "2026-10-22T09:30:15.000Z", load1: 44.2, cpus: 12, swap_used_mb: 2867, pressure: "warn" } }));
+    await renderDock(fake, onGo);
+    const health = button("System health");
+    expect(health.getAttribute("data-tip")).toBe("System health · idle · load 44/12, swap 2.8 GB");
+    // The colour is the kernel word's only: no threshold ships.
+    expect(health.getAttribute("data-state")).toBe("idle");
+    expect(screen.getByRole("status", { name: "Kernel: idle" }).textContent).toBe("idle");
+    fireEvent.click(health);
+    expect(onGo).toHaveBeenCalledWith("health");
+  });
+
+  it("says the kernel word alone when the kernel has no summary route, and reads it again on its interval", async () => {
+    const fake = kernel();
+    await renderDock(fake);
+    expect(button("System health").getAttribute("data-tip")).toBe("System health · idle");
+    const before = fake.requestsTo("GET /health/summary").length;
+    expect(before).toBeGreaterThan(0);
+    await advance(15_000);
+    expect(fake.requestsTo("GET /health/summary").length).toBe(before + 1);
+  });
+});
+
 describe("the dock's jumps", () => {
   it("API key opens the account settings and Settings opens the Mac settings", async () => {
     await renderDock(kernel());

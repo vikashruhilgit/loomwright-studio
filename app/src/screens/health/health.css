@@ -1,0 +1,173 @@
+/* System health (D70). Colour comes only from tokens.css custom properties. No threshold ships, so no number has a
+   warning colour: figures are `ink`, words about them `ink-secondary`/`ink-tertiary`. The only tinted line is a failed
+   read (`danger`), which is about the read, not the machine. Focus keeps the shell's ring. */
+
+.health {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+}
+.health-tbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  min-height: calc(var(--control-height) + var(--space-2));
+  padding: 0 var(--space-5);
+}
+.health-spacer {
+  flex: 1 1 auto;
+}
+.health-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: 0 var(--space-5) var(--space-6);
+}
+.health-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.health-heading {
+  margin: 0;
+  font-size: var(--type-title-2-size);
+  line-height: var(--type-title-2-line);
+  font-weight: var(--type-title-2-weight);
+  color: var(--ink);
+}
+.health-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: var(--space-3);
+}
+.health-stat,
+.health-disks {
+  padding: var(--space-4);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.health-label {
+  margin: 0 0 var(--space-1);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  font-weight: var(--type-label-weight);
+  letter-spacing: var(--type-label-tracking);
+  text-transform: uppercase;
+  color: var(--ink-tertiary);
+}
+.health-value {
+  margin: 0;
+  font-size: var(--type-title-1-size);
+  line-height: var(--type-title-1-line);
+  font-weight: var(--type-title-1-weight);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.health-text {
+  margin: 0;
+  max-width: 72ch;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+  color: var(--ink-secondary);
+}
+.health-detail {
+  display: block;
+  margin: 0;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  letter-spacing: var(--type-caption-tracking);
+  color: var(--ink-tertiary);
+}
+.health-limits {
+  max-width: 72ch;
+}
+.health-problem {
+  margin: 0 var(--space-5) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--ink);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+}
+.health-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.health-disk {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.health-mono {
+  font-family: var(--type-mono-family);
+  font-size: var(--type-mono-size);
+  line-height: var(--type-mono-line);
+  color: var(--ink);
+  user-select: text;
+}
+.health-num {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.health-clip {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.health-owner {
+  margin-right: var(--space-1);
+  color: var(--ink);
+}
+
+.health-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.health-table th {
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  font-weight: var(--type-label-weight);
+  letter-spacing: var(--type-label-tracking);
+  text-align: left;
+  text-transform: uppercase;
+  color: var(--ink-tertiary);
+}
+.health-table th:nth-child(1) {
+  width: 64px;
+}
+.health-table th:nth-child(2) {
+  width: 34%;
+}
+.health-table th:nth-child(4),
+.health-table th:nth-child(5),
+.health-table th:nth-child(6) {
+  width: 72px;
+}
+.health-table td {
+  box-sizing: border-box;
+  padding: var(--space-2);
+  overflow: hidden;
+  border-bottom: 1px solid var(--hairline);
+  vertical-align: top;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+}
+.health-table tbody tr:hover td {
+  background: var(--surface);
+}
