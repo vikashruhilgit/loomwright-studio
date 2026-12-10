@@ -1901,6 +1901,39 @@ describe("resumeSession (AC6)", () => {
     );
   }
 
+  // Review of #417: a resume attempt whose first result is a failed confirmation must not leave a held input (and its
+  // up-to-2-hour ceiling timer) behind on the discarded attempt, where it would later record `session_input_released`.
+  it("a failed resume attempt that reported background work leaves no hold behind (D68)", async () => {
+    const store = openStore();
+    const timers: { fn: () => void; ms: number }[] = [];
+    const schedule = (fn: () => void, ms: number) => {
+      const t = { fn, ms };
+      timers.push(t);
+      return () => {
+        const i = timers.indexOf(t);
+        if (i >= 0) timers.splice(i, 1);
+      };
+    };
+    const bg = { type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "b1", task_type: "local_bash", description: "wave-build" }] } as unknown as SDKMessage;
+    const { manager } = harness({
+      store,
+      deps: { schedule },
+      script: ({ stream }, n) => {
+        stream.push(msg.init(SID));
+        if (n === 1) {
+          stream.push(bg);
+          stream.push(msg.errorResult(["No conversation found with session ID"]));
+        } else stream.push(msg.success());
+      },
+    });
+    const id = interrupted(store);
+    const handle = await manager.resumeSession(id, resumeParams);
+    expect(await handle.done).toBe("completed");
+    expect(timers.filter((t) => t.ms === 7_200_000)).toEqual([]);
+    const held = store.prepare<[number], { kind: string }>("SELECT kind FROM events WHERE session_id = ? AND kind LIKE 'session_input_%'").all(id);
+    expect(held).toEqual([]);
+  });
+
   it("retries up to 3 attempts with backoff, recording each failure's full error text", async () => {
     const longMessage = `resume failed: ${"x".repeat(5_000)} END`;
     const store = openStore();

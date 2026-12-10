@@ -2038,7 +2038,7 @@ export class SessionManager {
         return;
       }
       this.#recordResumeFailure(live, n, outcome.error, attempt.stderrTail.text());
-      attempt.input.close();
+      this.#closeInput(attempt);
       this.#closeQuery(attempt);
       await this.#reapAttemptGroup(live, attempt);
       if (live.stopping) return this.#afterStop(live);
@@ -2107,7 +2107,7 @@ export class SessionManager {
    */
   #closeOrHoldInput(live: LiveSession, attempt: Attempt): void {
     if (attempt.backgroundTasks.length === 0 || live.stopping || live.authFailed) {
-      attempt.input.close();
+      this.#closeInput(attempt);
       return;
     }
     attempt.inputHeld = true;
@@ -2128,9 +2128,16 @@ export class SessionManager {
   }
 
   /**
-   * Drop a hold without recording a release: a stop or an auth failure closes the input itself, and a held timer firing
-   * before the session concludes must not append `session_input_released` after the stop.
+   * Close an attempt's input, dropping any hold first (no release is recorded). Every close but a held input's own
+   * release goes through here (the first result's, a stop, an auth failure, a failed resume attempt), so no path leaves
+   * a hold's timers behind to record `session_input_released` after the session moved on (reviews of #417).
    */
+  #closeInput(attempt: Attempt): void {
+    this.#dropHeldInput(attempt);
+    attempt.input.close();
+  }
+
+  /** Drop a hold without recording a release: its timers are cancelled and nothing is recorded. */
   #dropHeldInput(attempt: Attempt): void {
     attempt.inputHeld = false;
     attempt.heldTimer?.();
@@ -2200,11 +2207,14 @@ export class SessionManager {
       if (attempt.inputHeld && attempt.backgroundTasks.length === 0) this.#releaseHeldInput(live, attempt, "background_done");
       if (attempt.firstResult === undefined) {
         attempt.firstResult = message;
-        if (attempt.closeInputOnResult) this.#closeOrHoldInput(live, attempt);
-        if (!attempt.confirmed && !live.stopping && !live.authFailed) {
-          if (!isSuccessResult(message)) return new Error(`resume attempt failed: ${resultErrorText(message)}`);
-          attempt.confirmed = true;
+        // A resume attempt whose first result fails is discarded (the loop retries): it closes, never holds.
+        const failedResume = !attempt.confirmed && !live.stopping && !live.authFailed && !isSuccessResult(message);
+        if (failedResume) {
+          this.#closeInput(attempt);
+          return new Error(`resume attempt failed: ${resultErrorText(message)}`);
         }
+        if (attempt.closeInputOnResult) this.#closeOrHoldInput(live, attempt);
+        if (!attempt.confirmed && !live.stopping && !live.authFailed) attempt.confirmed = true;
       }
     }
     return undefined;
@@ -2282,8 +2292,7 @@ export class SessionManager {
   #authFail(live: LiveSession, attempt: Attempt, errorStatus: number | null, error: string | undefined): void {
     if (live.authFailed || live.stopping || isTerminalStatus(live.status)) return;
     live.authFailed = true;
-    this.#dropHeldInput(attempt);
-    attempt.input.close();
+    this.#closeInput(attempt);
     attempt.abortController.abort();
     attempt.authTimer = this.#schedule(() => {
       const killed = this.#killAttemptGroup(live, attempt);
@@ -2401,8 +2410,7 @@ export class SessionManager {
   async #stop(live: LiveSession, intent: StopIntent): Promise<SessionStatus> {
     const attempt = live.attempt;
     if (attempt !== undefined) {
-      this.#dropHeldInput(attempt);
-      attempt.input.close();
+      this.#closeInput(attempt);
       // Kill is immediate: no grace. Any other stop waits it out, unless a kill cuts it short.
       if (intent !== "owner_kill") {
         const cut = new Promise<void>((resolve) => {

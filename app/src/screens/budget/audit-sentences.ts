@@ -388,7 +388,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   session_dry_run: (p, r) => `${sessionNo(r)} started as a dry run${fields(p).forceDraft === true ? " (drafts only)" : ""}.`,
   // D68 (`kernel/src/sessions/manager.ts`): the session's input is held open while its CLI reports live background work,
-  // `{tasks, ceiling_ms}`; and closed, `{reason: "background_done" | "ceiling", tasks}`.
+  // `{tasks, ceiling_ms}` (`tasks`: the live task ids); and closed, `{reason: "background_done" | "ceiling", tasks}`.
   session_input_held: (p, r) => {
     const tasks = fields(p).tasks;
     const n = Array.isArray(tasks) ? tasks.length : 0;
