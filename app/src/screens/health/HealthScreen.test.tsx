@@ -43,6 +43,7 @@ const READING: HealthReading = {
   ],
   processes_note: null,
   admission: { state: "overloaded", reason: "its defaults: busy at load 24, overloaded at 36" },
+  warnings: [],
 };
 
 beforeEach(() => {

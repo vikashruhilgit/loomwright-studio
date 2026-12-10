@@ -59,7 +59,7 @@ export function dockMachineText(summary: HealthSummary | undefined): string | nu
   const parts: string[] = [];
   if (summary.load1 !== null) parts.push(`load ${formatLoad(summary.load1)}/${summary.cpus}`);
   if (summary.swap_used_mb !== null) parts.push(`swap ${formatMb(summary.swap_used_mb)}`);
-  const warned = summary.warnings ?? [];
+  const warned = summary.warnings;
   if (warned.length > 0) parts.push(`Loomwright warns: ${warned.join("; ")}`);
   return parts.length === 0 ? null : parts.join(", ");
 }

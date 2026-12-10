@@ -9,7 +9,7 @@ describe("the System health words", () => {
   });
 
   it("puts the machine's numbers after the kernel word, and nothing when none were read", () => {
-    const summary = { at: "", load1: 44.1, cpus: 12, swap_used_mb: 2867, pressure: null };
+    const summary = { at: "", load1: 44.1, cpus: 12, swap_used_mb: 2867, pressure: null, warnings: [] };
     expect(dockMachineText(summary)).toBe("load 44/12, swap 2.8 GB");
     expect(dockHealthTip("working", summary)).toBe("System health · working · load 44/12, swap 2.8 GB");
     expect(dockHealthTip("idle", undefined)).toBe("System health · idle");

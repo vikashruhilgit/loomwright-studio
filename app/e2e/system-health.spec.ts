@@ -96,9 +96,10 @@ const READING: HealthReading = {
   ],
   processes_note: null,
   admission: { state: "overloaded", reason: "its defaults: busy at load 24, overloaded at 36" },
+  warnings: [],
 };
 
-const SUMMARY: HealthSummaryResponse = { summary: { at: READING.at, load1: 44.1, cpus: 12, swap_used_mb: 2867, pressure: "warn" } };
+const SUMMARY: HealthSummaryResponse = { summary: { at: READING.at, load1: 44.1, cpus: 12, swap_used_mb: 2867, pressure: "warn", warnings: [] } };
 
 const ok = (body: unknown) => ({ status: 200, body });
 
