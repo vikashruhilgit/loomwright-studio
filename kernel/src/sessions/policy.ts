@@ -477,7 +477,7 @@ function commandLineOf(words: readonly string[]): string {
  * `lines` (the repository's text, none holding a line break) as one fenced markdown block whose fence is longer than
  * any backtick run in them, so no line can close it and read as prose (invariant 3: untrusted input is data).
  */
-function fencedData(lines: readonly string[]): string {
+export function fencedData(lines: readonly string[]): string {
   const longest = Math.max(0, ...lines.flatMap((l) => (l.match(/`+/g) ?? []).map((run) => run.length)));
   const fence = "`".repeat(Math.max(3, longest + 1));
   return [fence, ...lines, fence].join("\n");
