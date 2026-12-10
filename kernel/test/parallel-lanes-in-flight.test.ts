@@ -460,7 +460,9 @@ describe("a lane script runs in its own process group", () => {
     writeFileSync(script, 'read -r line; echo "got $line"; echo oops >&2; exit 3\n');
     expect(await runScript(script, [], { cwd: tmp, input: "hello\n", timeoutMs: 10_000 })).toEqual({ code: 3, stdout: "got hello\n", stderr: "oops\n" });
     const slow = join(tmp, "slow.sh");
-    writeFileSync(slow, "sleep 20\n");
+    // `exec`: the timeout ends only the script's own pid (never its group, which may hold a lane), so a forked `sleep`
+    // would outlive the test (the leaked-child guard, `setup-no-leaked-children.ts`).
+    writeFileSync(slow, "exec sleep 20\n");
     const started = Date.now();
     expect((await runScript(slow, [], { cwd: tmp, timeoutMs: 300 })).code).toBeNull();
     expect(Date.now() - started).toBeLessThan(5_000);
