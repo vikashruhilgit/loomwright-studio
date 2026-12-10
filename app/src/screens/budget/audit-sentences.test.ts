@@ -293,6 +293,12 @@ describe("the sentences", () => {
     expect(auditSentence("lane_answered", { ...base, by: "lwm", approval_id: 108, note: "run Validation 2 first" }, refs())).toBe(
       "lwm answered L3's question in run automate-2026-12-09-005520 on approval card #108: Keep parked, with a note; Loomwright said: lane-launch: launched L3.",
     );
+    expect(auditSentence("lane_note_sent", { lane: "L1", parent_run_id: "automate-2026-12-09-005520", note: "secret-ish text", ok: true, note_id: "note-1" }, refs())).toBe(
+      "You told L1 of run automate-2026-12-09-005520 something; Loomwright queued your note note-1 and resumed the lane.",
+    );
+    expect(auditSentence("lane_note_sent", { lane: "L1", parent_run_id: "r", note: "x", ok: false, error: "note_lane_running", line: "lane-launch: NOTE_UNDELIVERED — L1 — lane_running" }, refs())).toBe(
+      "You tried to tell L1 of run r something, and it was not sent (note_lane_running); Loomwright said: lane-launch: NOTE_UNDELIVERED — L1 — lane_running.",
+    );
     expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "delivered", lane: "L3", line: "ok" }, refs())).toBe("The kernel sent the answer on card #108 to L3's question; Loomwright said: ok.");
     expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "already_answered", lane: "L3" }, refs())).toBe("L3's question was already answered, so the answer on card #108 was not sent again.");
     expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "ambiguous", lanes: ["L2", "L3"] }, refs())).toBe("Several lanes ask the question on card #108, so the kernel sent its answer to none.");
