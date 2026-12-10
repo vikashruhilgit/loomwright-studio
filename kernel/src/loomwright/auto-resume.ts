@@ -8,6 +8,8 @@
 // 18.13.1 installed at about 07:05Z, `decide --trigger install --installed 18.13.1` read `resume L1 resume-run — L1
 // parked escalated (check_pending) under 18.13.0; 18.13.1 handles it`, and nothing ran it. lanes.md names the fix: "a
 // host that installs an update runs `automate-auto-resume.sh scan`".
+// Probed on the real 18.13.1 script: `docs/evidence/auto-resume-host-mode-probe-2026-12-10.md` (the hook's `scan --detach`
+// returns without spawning under host mode; a plain `scan` reads the run and fires both triggers under it).
 //
 // What the kernel does, and nothing more (invariant 1: Loomwright's script decides every resume):
 // - **When.** A pass reads the active install's version for each target checkout. A version that differs from the one
