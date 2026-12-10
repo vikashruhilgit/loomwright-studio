@@ -200,6 +200,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
 /* Loomwright's own warnings (D70 ruling 2): the one tinted fact, and it is Loomwright's, labelled so. */
 .health-warnings {
   display: flex;
@@ -208,4 +209,19 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+/* Links (an approval card, the Cleanup tab) are the accent, as on the Loomwright screen. */
+.health a {
+  color: var(--accent);
+  text-underline-offset: 2px;
+}
+/* The storage table has three columns: the process table's widths don't apply. */
+.health-storage th:nth-child(1) {
+  width: 44%;
+}
+.health-storage th:nth-child(2) {
+  width: 96px;
+}
+.health-storage th:nth-child(3) {
+  width: auto;
 }

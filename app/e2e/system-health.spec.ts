@@ -180,6 +180,8 @@ test("System health: the Dock's first icon says the machine's numbers and opens 
 
 test("System health's actions: Kill… asks for an approval card, Optimise measures storage on request, and Hold shows when Loomwright has automate-hold.sh", async ({}, testInfo) => {
   const page = await open(true);
+  // Tall enough that the whole page, Optimise's storage rows included, fits one screenshot without the inner scroll.
+  await page.setViewportSize({ width: 1280, height: 2100 });
   await page.getByRole("button", { name: "System health" }).click();
   await expect(page.getByTestId("health-screen")).toBeVisible();
   await page.getByRole("button", { name: "Kill process 10550…" }).click();

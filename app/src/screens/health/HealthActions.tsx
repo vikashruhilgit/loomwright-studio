@@ -133,7 +133,7 @@ export function Optimise({ api, reading, home }: { readonly api: StudioBridge; r
         </p>
       ) : null}
       {storage === undefined || storage.rows.length === 0 ? null : (
-        <table className="health-table">
+        <table className="health-table health-storage">
           <thead>
             <tr>
               <th scope="col">Folder</th>
