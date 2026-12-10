@@ -223,6 +223,23 @@ describe("the wake: once per crossing of the owner's rule", () => {
     expect(events(store, MACHINE_WATCH_REARMED_EVENT)).toHaveLength(1);
   });
 
+  it("re-arms only after the exit side has held for the owner's calm_s; a dip shorter than that stays latched", async () => {
+    const step = MACHINE_WATCH_SAMPLE_MS;
+    const rule: HoldRule = { ...RULE, enter_for_s: 0, calm_s: 60 };
+    expect(await pass(0, sample(44), rule)).toMatchObject({ kind: "crossed" });
+    // Back below the exit side, but not for calm_s yet: still latched.
+    expect(await pass(step, sample(10), rule)).toEqual({ kind: "latched" });
+    expect(await pass(2 * step, sample(10), rule)).toEqual({ kind: "latched" });
+    // Over the exit side again restarts the calm period.
+    expect(await pass(3 * step, sample(30), rule)).toEqual({ kind: "latched" });
+    expect(await pass(4 * step, sample(10), rule)).toEqual({ kind: "latched" });
+    expect(await pass(7 * step, sample(10), rule)).toEqual({ kind: "latched" });
+    expect(events(store, MACHINE_WATCH_REARMED_EVENT)).toHaveLength(0);
+    expect(await pass(8 * step, sample(10), rule)).toEqual({ kind: "rearmed" });
+    expect(wakes()).toHaveLength(1);
+    expect(ruleSummary(rule)).toBe("over when load per CPU ≥ 3; back to normal when not (load per CPU ≥ 2) for 60 s");
+  });
+
   it("a restart while latched wakes nobody again (the latch is read from the events)", async () => {
     await pass(0, sample(44), { ...RULE, enter_for_s: 0 });
     expect(wakes()).toHaveLength(1);

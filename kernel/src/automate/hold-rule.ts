@@ -30,6 +30,7 @@ export interface HoldRule {
   readonly enter: HoldCondition;
   readonly enter_for_s: number;
   readonly exit?: HoldCondition;
+  /** How long the exit side must hold before Loomwright releases, and before the watch re-arms its wake latch. */
   readonly calm_s?: number;
   readonly scope?: string;
 }
@@ -156,5 +157,7 @@ export function ruleSummary(rule: HoldRule): string {
       .filter((x): x is string => x !== undefined)
       .join(" or ");
   const enter = `${side(rule.enter)}${rule.enter_for_s > 0 ? ` for ${rule.enter_for_s} s` : ""}`;
-  return rule.exit === undefined ? `over when ${enter}` : `over when ${enter}; back to normal when not (${side(rule.exit)})`;
+  const calm = rule.calm_s !== undefined && rule.calm_s > 0 ? ` for ${rule.calm_s} s` : "";
+  if (rule.exit !== undefined) return `over when ${enter}; back to normal when not (${side(rule.exit)})${calm}`;
+  return calm === "" ? `over when ${enter}` : `over when ${enter}; back to normal when not${calm}`;
 }

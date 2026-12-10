@@ -22,8 +22,10 @@
 //   `enter_for_s`, that is one crossing: a `machine_watch_crossed` event, and one wake of the watcher when it holds the
 //   tool (`lw-machine-watch:<crossing>`, deduped by `source_ref`). The crossing stays latched, waking nobody again, until
 //   the sample drops back below the rule (its `exit` side when the owner set one, else its `enter` side): a
-//   `machine_watch_rearmed` event. The latch is read from those events, so a kernel restart wakes nobody twice for one
-//   crossing; the `enter_for_s` streak is in memory and restarts with the kernel (honest limit).
+//   `machine_watch_rearmed` event, once it has stayed there for the owner's `calm_s` (as Loomwright's release waits for
+//   it), so a borderline machine does not wake the watcher on every dip. The latch is read from those events, so a
+//   kernel restart wakes nobody twice for one crossing; the `enter_for_s` and `calm_s` streaks are in memory and restart
+//   with the kernel (honest limit).
 // - **Limits (D24, D42):** tokens and sessions only. A wake is a session of the watcher and counts against its
 //   `tokens_per_day` and `sessions_at_once`; on the API key that is real spend, which the switch's help says. The
 //   sample, the rule and the latch spend no tokens.
@@ -277,6 +279,8 @@ export interface MachineWatchDeps {
 interface WatchMemory {
   lastSampleAt: number;
   overSince: number | undefined;
+  /** When the sample last went under the rule's exit side while latched (the owner's `calm_s` counts from here). */
+  calmSince: number | undefined;
   sample: MachineSample | undefined;
 }
 
@@ -285,7 +289,7 @@ const MEMORY = new WeakMap<Store, WatchMemory>();
 function memoryOf(store: Store): WatchMemory {
   let m = MEMORY.get(store);
   if (m === undefined) {
-    m = { lastSampleAt: Number.NEGATIVE_INFINITY, overSince: undefined, sample: undefined };
+    m = { lastSampleAt: Number.NEGATIVE_INFINITY, overSince: undefined, calmSince: undefined, sample: undefined };
     MEMORY.set(store, m);
   }
   return m;
@@ -326,6 +330,7 @@ export async function machineWatchPass(store: Store, deps: MachineWatchDeps): Pr
   const rule = deps.readRule();
   if (rule === undefined) {
     mem.overSince = undefined;
+    mem.calmSince = undefined;
     return { kind: "idle", reason: "no_rule" };
   }
   const sample = await deps.readSample();
@@ -337,13 +342,24 @@ export async function machineWatchPass(store: Store, deps: MachineWatchDeps): Pr
   const at = deps.now().toISOString();
   if (met.length === 0) {
     mem.overSince = undefined;
-    if (!latched) return { kind: "under" };
-    // Re-armed only once the sample is back below the rule: its exit side when the owner set one.
-    if (conditionMet(rule.exit ?? rule.enter, sample).length > 0) return { kind: "latched" };
+    if (!latched) {
+      mem.calmSince = undefined;
+      return { kind: "under" };
+    }
+    // Re-armed only once the sample is back below the rule (its exit side when the owner set one) and has stayed there
+    // for the owner's calm_s, as Loomwright's own release waits for it: a dip shorter than that wakes nobody again.
+    if (conditionMet(rule.exit ?? rule.enter, sample).length > 0) {
+      mem.calmSince = undefined;
+      return { kind: "latched" };
+    }
+    mem.calmSince ??= nowMs;
+    if (nowMs - mem.calmSince < (rule.calm_s ?? 0) * 1000) return { kind: "latched" };
+    mem.calmSince = undefined;
     appendEvent(store, MACHINE_WATCH_REARMED_EVENT, NO_REF, { crossing: latest?.crossing ?? null, load1: sample.load1, cpus: sample.cpus }, at);
     return { kind: "rearmed" };
   }
   mem.overSince ??= nowMs;
+  mem.calmSince = undefined;
   if (latched) return { kind: "latched" };
   if (nowMs - mem.overSince < rule.enter_for_s * 1000) return { kind: "over" };
   const crossing = new Date(mem.overSince).toISOString();
