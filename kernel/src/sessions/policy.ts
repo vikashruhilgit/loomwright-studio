@@ -753,6 +753,9 @@ export const PROTECTED_DATA_DIRS: readonly string[] = ["config", "app"];
  * - `mcp__kernel__kernel_skill_propose`: a skill file in the agent's own
  *   `memory/<agent>/skills/` persists and is listed in every later guide (D52),
  *   so the owner sees each one; the kernel writes it on `once`.
+ * - `mcp__kernel__kernel_health_propose`: a watching Manager's proposal to hold
+ *   or release a run, stop a lane, kill a pid or clean up a janitor row (D70);
+ *   the owner decides every one, and the kernel carries it out on `once`.
  */
 export const ALWAYS_HELD_TOOLS: readonly string[] = Object.freeze([
   "mcp__kernel__kernel_playbook_enable",
@@ -762,6 +765,7 @@ export const ALWAYS_HELD_TOOLS: readonly string[] = Object.freeze([
   "AskUserQuestion",
   "mcp__kernel__kernel_memory_propose",
   "mcp__kernel__kernel_skill_propose",
+  "mcp__kernel__kernel_health_propose",
 ]);
 
 /**

@@ -703,7 +703,7 @@ describe("the approval decision block (wa-f): an agent session never decides an 
 describe("ALWAYS_HELD_TOOLS (phase 3 foundation)", () => {
   const rail = { dataDir: "/data", homeDir: "/home/o", cwd: "/work" };
 
-  it("is the closed list of tools every call to which is held: kernel_playbook_enable, the two charter tools, the merge approval (phase 8 item 09), then the run's gate question (D44), the memory proposal (wa-f) and the skill proposal (D52)", () => {
+  it("is the closed list of tools every call to which is held: kernel_playbook_enable, the two charter tools, the merge approval (phase 8 item 09), then the run's gate question (D44), the memory proposal (wa-f), the skill proposal (D52) and the machine-watch proposal (D70)", () => {
     expect(ALWAYS_HELD_TOOLS).toEqual([
       "mcp__kernel__kernel_playbook_enable",
       "mcp__kernel__kernel_agent_create",
@@ -712,6 +712,7 @@ describe("ALWAYS_HELD_TOOLS (phase 3 foundation)", () => {
       "AskUserQuestion",
       "mcp__kernel__kernel_memory_propose",
       "mcp__kernel__kernel_skill_propose",
+      "mcp__kernel__kernel_health_propose",
     ]);
     expect(Object.isFrozen(ALWAYS_HELD_TOOLS)).toBe(true);
   });

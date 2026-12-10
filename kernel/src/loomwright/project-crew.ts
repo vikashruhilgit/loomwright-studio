@@ -69,11 +69,12 @@ export function projectManager(store: Store, workspaceId: number): ProjectManage
 }
 
 /**
- * Whether `method path` writes a project's Manager slot, asks for its offer, or (lq3, D57) writes its question routing:
+ * Whether `method path` writes a project's Manager slot, asks for its offer, (lq3, D57) writes its question routing, or
+ * (D70) sets its "Watch this machine" switch:
  * refused to a marked session by the API server, so the Manager can never widen what it may answer.
  */
 export function isManagerSlotWrite(method: string | undefined, path: string): boolean {
-  return method !== undefined && method !== "GET" && method !== "HEAD" && /^\/loomwright\/workspaces\/[^/]+\/manager(\/offer|\/questions)?$/.test(path);
+  return method !== undefined && method !== "GET" && method !== "HEAD" && /^\/loomwright\/workspaces\/[^/]+\/manager(\/offer|\/questions|\/watch)?$/.test(path);
 }
 
 /**

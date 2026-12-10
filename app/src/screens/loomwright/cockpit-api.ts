@@ -28,6 +28,7 @@ import type {
   LaneStopResponse,
   LaneTellBody,
   LaneTellResponse,
+  MachineWatchResponse,
   ManagerAnswersResponse,
   WorkspaceLanesResponse,
   PauseResponse,
@@ -113,6 +114,14 @@ export const readQuestionSettings = (api: StudioBridge, id: number): Promise<Rep
 /** lq3/lq5: the owner's save of both (owner route; the kernel refuses a human-only code and a session's write). */
 export const saveQuestionSettings = (api: StudioBridge, id: number, body: ProjectQuestionSettingsBody): Promise<Reply<ProjectQuestionSettingsResponse>> =>
   send(api, { method: "PUT", path: "/loomwright/workspaces/:id/manager/questions", params: { id }, body });
+
+/** D70: the project's "Watch this machine" switch and where it stands. */
+export const readMachineWatch = (api: StudioBridge, id: number): Promise<Reply<MachineWatchResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/manager/watch", params: { id } });
+
+/** D70: the owner's switch (owner route; on asks Wright to draft the charter change the owner approves). */
+export const setMachineWatch = (api: StudioBridge, id: number, enabled: boolean): Promise<Reply<MachineWatchResponse>> =>
+  send(api, { method: "PUT", path: "/loomwright/workspaces/:id/manager/watch", params: { id }, body: { enabled } });
 
 /** lq3/lq5: every answer the project's Manager gave, newest first. */
 export const readManagerAnswers = (api: StudioBridge, id: number): Promise<Reply<ManagerAnswersResponse>> =>

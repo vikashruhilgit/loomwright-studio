@@ -469,6 +469,25 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `You replied to ${sessionNo(r).toLowerCase()}${withText(g("run_id"), ", run ")}; the run carries on from where it stopped.`;
   },
+  // D70: the Manager's machine watch (`kernel/src/automate/machine-watch.ts`, `kernel/src/automate/health-propose.ts`).
+  machine_watch_set: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    return `You turned ${f.enabled === true ? "on" : "off"} the machine watch for project ${g("workspace_id") ?? "?"}${withText(g("manager"), "; its Manager is ")}.`;
+  },
+  machine_watch_crossed: (p) => {
+    const g = reader(p);
+    const met = listed(fields(p).met);
+    return `The machine crossed your hold rule${withText(met, ": ")}${withText(g("load1"), "; load ")}${withText(g("cpus"), " on ")}${g("cpus") === undefined ? "" : " CPUs"}. The kernel woke each watching Manager once.`;
+  },
+  machine_watch_rearmed: (p) => {
+    const g = reader(p);
+    return `The machine is back under your hold rule${withText(g("load1"), "; load ")}${withText(g("cpus"), " on ")}${g("cpus") === undefined ? "" : " CPUs"}. The next crossing wakes the Manager again.`;
+  },
+  machine_watch_action: (p) => {
+    const g = reader(p);
+    return `The kernel carried out the machine action you allowed${withText(words(g("action")), ": ")}${paren(g("by") === undefined ? undefined : `proposed by ${g("by")}`)}${withText(g("outcome"), "; outcome: ")}.`;
+  },
   // lq3 (D57): the project Manager's answers and the owner's settings for them (`kernel/src/automate/question-routing.ts`).
   question_settings_set: (p) => {
     const f = fields(p);

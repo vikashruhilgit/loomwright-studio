@@ -178,6 +178,8 @@ const CLOSED_VALUE_SETS: Readonly<Record<string, readonly ClosedValueSet[]>> = {
   kernel_memory_propose: [{ path: "file", enum: ["lessons", "preferences", "people"] }],
   // D52: a skill proposal has no closed set; its name grammar and bounds are pinned in `brain-skill-propose.test.ts`.
   kernel_skill_propose: [],
+  // D70: the watching Manager's proposal: its action is a closed set.
+  kernel_health_propose: [{ path: "action", enum: ["hold_run", "release_run", "stop_lane", "kill_pid", "cleanup"] }],
 };
 
 type Json = Record<string, unknown>;
@@ -245,9 +247,9 @@ afterEach(() => {
 });
 
 describe("the shipped kernel tools list through the Agent SDK", () => {
-  it("(a) every name of kernelToolNames is listed (49 in all), each with an object input schema", async () => {
+  it("(a) every name of kernelToolNames is listed (50 in all), each with an object input schema", async () => {
     const expected = kernelToolNames(SHIPPED);
-    expect(expected).toHaveLength(49);
+    expect(expected).toHaveLength(50);
     const listed = await listKernelTools(SHIPPED);
     expect(listed.map((t) => t.name).sort()).toEqual([...expected].sort());
     for (const t of listed) expect((t.inputSchema as { type?: unknown }).type, t.name).toBe("object");
@@ -276,6 +278,7 @@ describe("the shipped kernel tools list through the Agent SDK", () => {
         "kernel_approval_list",
         "kernel_event_list",
         "kernel_github_pr_diff",
+        "kernel_health_propose",
         "kernel_memory_propose",
         "kernel_merge_approval_request",
         "kernel_playbook_create",
@@ -313,8 +316,8 @@ describe("the shipped kernel tools list through the Agent SDK", () => {
     expect(() => LISTING_CTX.store.dataDir).toThrow("tool listing only");
     expect(() => LISTING_CTX.sessions.getSession(1)).toThrow("tool listing only");
     expect(() => LISTING_CTX.sessions.stopSession(1)).toThrow("tool listing only");
-    expect(kernelToolDefinitions(LISTING_CTX, SHIPPED)).toHaveLength(49);
-    await expect(listKernelTools(SHIPPED)).resolves.toHaveLength(49);
+    expect(kernelToolDefinitions(LISTING_CTX, SHIPPED)).toHaveLength(50);
+    await expect(listKernelTools(SHIPPED)).resolves.toHaveLength(50);
   });
 });
 

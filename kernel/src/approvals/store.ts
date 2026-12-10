@@ -81,6 +81,10 @@ export const APPROVAL_AUDIT_KINDS = ["approval_requested", "approval_decided", "
  * `kernel_skill_propose` is applied by the brain feature too (D52,
  * `../brain/skill-propose.ts`): the kernel writes the agent's proposed skill to
  * `memory/<agent>/skills/<name>.md` on the owner's `once`.
+ *
+ * `kernel_health_propose` is applied by the automate feature (D70,
+ * `../automate/health-propose.ts`): on the owner's `once` the kernel carries the
+ * watching Manager's proposal out through the existing guarded path.
  */
 export const KERNEL_APPLIED_ACTIONS = [
   "mcp__kernel__kernel_playbook_enable",
@@ -88,6 +92,7 @@ export const KERNEL_APPLIED_ACTIONS = [
   "mcp__kernel__kernel_agent_update",
   "mcp__kernel__kernel_memory_propose",
   "mcp__kernel__kernel_skill_propose",
+  "mcp__kernel__kernel_health_propose",
 ] as const;
 
 /**
