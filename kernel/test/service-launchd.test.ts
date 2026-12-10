@@ -227,6 +227,13 @@ function launchctl(
   return { calls, deps, slept, waited, warnings, verbs: () => calls.map((c) => c.args[0]) };
 }
 
+/** A setup install whose start check passed: as the CLI does then, its rollback point is cleared (`removeOldKernelApps`). */
+function verifiedInstall(options: Parameters<typeof installService>[0], deps: ServiceDeps) {
+  const r = installService(options, deps);
+  removeOldKernelApps(r.dataDir, r.version);
+  return r;
+}
+
 /** The message `fn` throws ("" when it does not). */
 function thrown(fn: () => unknown): string {
   try {
@@ -602,7 +609,7 @@ describe("installService", () => {
   });
 
   it("14: a bootstrap that fails after the previous agent was booted out restores its plist and copy and loads it again", () => {
-    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     const previousPlist = readFileSync(plistPath(homeDir), "utf8");
     writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// rebuilt daemon\n");
     const l = launchctl({ loaded: true, bootstrap: [37], stderr: "boom" });
@@ -615,7 +622,7 @@ describe("installService", () => {
   });
 
   it("14: an agent still stopping after the bound gets its previous plist back and is not loaded twice", () => {
-    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     const previousPlist = readFileSync(plistPath(homeDir), "utf8");
     const l = launchctl({ loaded: true, stillLoaded: Number.POSITIVE_INFINITY });
     expect(thrown(() => installService({ dataDir, sourceRoot, nodePath: "/opt/node/bin/node", env: {} }, l.deps))).toMatch(
@@ -695,7 +702,7 @@ describe("installService", () => {
   });
 
   it("an explicit dataDir with an empty env: the daemon resolves that dir, not ~/.loomwright-studio", () => {
-    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     const dirs = plistDataDirs(readFileSync(plistPath(homeDir), "utf8"), homeDir);
     expect(dirs).toEqual({ logs: dataDir, daemon: dataDir });
     expect(existsSync(join(dataDir, "logs"))).toBe(true);
@@ -724,7 +731,8 @@ describe("the install copy (H07, A1)", () => {
       expect(existsSync(join(app, rel))).toBe(false);
     }
     // No temp dir left; the plist runs the copy, never the checkout.
-    expect(readdirSync(join(dataDir, "app"))).toEqual([VERSION]);
+    // Until its start check passes, a first install keeps "no agent before" as its rollback point (14).
+    expect(readdirSync(join(dataDir, "app")).sort()).toEqual([".previous.none", VERSION]);
     const xml = readFileSync(plistPath(homeDir), "utf8");
     expect(xml).toContain(`<string>${installedDaemon}</string>`);
     expect(xml).not.toContain(sourceRoot);
@@ -744,7 +752,7 @@ describe("the install copy (H07, A1)", () => {
   });
 
   it("re-installing the same version replaces the copy, keeping the replaced one aside until a verified start removes it (14)", () => {
-    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     writeFileSync(join(dataDir, "app", VERSION, "stale.txt"), "from the previous copy");
     writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// rebuilt daemon\n");
     const r = installService({ dataDir, sourceRoot, env: {} }, launchctl({ loaded: true }).deps);
@@ -757,7 +765,7 @@ describe("the install copy (H07, A1)", () => {
   });
 
   it("a copy that fails removes its temp dir, leaves the existing copy and plist as they were, and runs no launchctl", () => {
-    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     const plist = readFileSync(plistPath(homeDir), "utf8");
     writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// rebuilt daemon\n");
     const l = launchctl();
@@ -794,7 +802,7 @@ describe("the install copy (H07, A1)", () => {
   });
 
   it("older versions stay through install; removeOldKernelApps (after a verified start) removes all but the new one", () => {
-    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     makeSourceKernel(sourceRoot, "1.2.4");
     const r = installService({ dataDir, sourceRoot, env: {} }, launchctl({ loaded: true }).deps);
     expect(r.version).toBe("1.2.4");
@@ -807,7 +815,7 @@ describe("the install copy (H07, A1)", () => {
   });
 
   it("refuses to copy an installed copy onto itself (install runs from the checkout)", () => {
-    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     const installed = join(dataDir, "app", VERSION);
     const l = launchctl();
     expect(thrown(() => installService({ dataDir, sourceRoot: installed, env: {} }, l.deps))).toBe(
@@ -1100,7 +1108,7 @@ describe("verifyServiceStart (H07, A3)", () => {
 
   // 14: a failed start check booted the new agent out and removed the plist, so the owner had no kernel at all.
   it("14: a failed upgrade of the same version restores the previous copy and plist, loads it again, and says it is running", async () => {
-    installService({ dataDir, sourceRoot, nodePath: "/usr/local/bin/node", env: {} }, launchctl().deps);
+    verifiedInstall({ dataDir, sourceRoot, nodePath: "/usr/local/bin/node", env: {} }, launchctl().deps);
     const previousPlist = readFileSync(plistPath(homeDir), "utf8");
     writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// rebuilt daemon\n");
     // The previous agent is loaded; the new one never gets a process; the restored one runs as PID.
@@ -1125,7 +1133,7 @@ describe("verifyServiceStart (H07, A3)", () => {
   // Review of #420: an install interrupted after its copy (Ctrl-C, a dropped SSH session) never consumed its rollback
   // point, and the next same-version install overwrote it with the interrupted attempt's unverified copy and plist.
   it("14: an install interrupted before its check keeps the rollback point; the next failed install restores that, not the unverified attempt", async () => {
-    installService({ dataDir, sourceRoot, nodePath: "/usr/local/bin/node", env: {} }, launchctl().deps);
+    verifiedInstall({ dataDir, sourceRoot, nodePath: "/usr/local/bin/node", env: {} }, launchctl().deps);
     const goodPlist = readFileSync(plistPath(homeDir), "utf8");
     // The interrupted attempt: copied, plist written, loaded; its start check never ran.
     writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// interrupted attempt\n");
@@ -1144,8 +1152,38 @@ describe("verifyServiceStart (H07, A3)", () => {
     expect(readdirSync(join(dataDir, "app"))).toEqual([VERSION]);
   });
 
+  // Review of #420 (at 3e1116b2): a first install interrupted before its check left an unverified plist and copy that
+  // the next install took, without a word, as the kernel to restore.
+  it("14: after an interrupted first install, the next install warns, and a failed check restores nothing: no kernel was ever verified", async () => {
+    installService({ dataDir, sourceRoot, nodePath: "/opt/interrupted/node", env: {} }, launchctl().deps);
+    writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// next attempt\n");
+    const l = launchctl({ loaded: true });
+    const r = installService({ dataDir, sourceRoot, nodePath: "/opt/next/node", env: {} }, l.deps);
+    expect(l.warnings).toContain(INTERRUPTED_INSTALL_WARNING);
+    expect(r.previous.plist).toBeUndefined();
+    const result = await verifyServiceStart({ dataDir, errLogOffset: r.errLogOffset, previous: r.previous }, probe().value, l.deps);
+    expect(result.ok ? "" : result.lines.at(-1)).toBe("studio service: no Studio kernel is running now");
+    expect(existsSync(plistPath(homeDir))).toBe(false);
+    expect(l.verbs().filter((v) => v === "bootstrap")).toHaveLength(1);
+    // The rollback point was used: nothing of it is left to mislead the next install.
+    expect(readdirSync(join(dataDir, "app"))).toEqual([VERSION]);
+    const next = launchctl();
+    installService({ dataDir, sourceRoot, env: {} }, next.deps);
+    expect(next.warnings).not.toContain(INTERRUPTED_INSTALL_WARNING);
+  });
+
+  it("14: a verified first install clears its marker, so the next install saves the kernel that passed", () => {
+    verifiedInstall({ dataDir, sourceRoot, nodePath: "/usr/local/bin/node", env: {} }, launchctl().deps);
+    expect(removeOldKernelApps(dataDir, VERSION)).toEqual([]);
+    const first = readFileSync(plistPath(homeDir), "utf8");
+    const l = launchctl({ loaded: true });
+    const r = installService({ dataDir, sourceRoot, nodePath: "/opt/second/node", env: {} }, l.deps);
+    expect(l.warnings).not.toContain(INTERRUPTED_INSTALL_WARNING);
+    expect(r.previous.plist).toBe(first);
+  });
+
   it("14: a verified start clears the rollback point, so the next install saves the kernel that just passed", () => {
-    installService({ dataDir, sourceRoot, nodePath: "/usr/local/bin/node", env: {} }, launchctl().deps);
+    verifiedInstall({ dataDir, sourceRoot, nodePath: "/usr/local/bin/node", env: {} }, launchctl().deps);
     installService({ dataDir, sourceRoot, nodePath: "/opt/second/node", env: {} }, launchctl({ loaded: true }).deps);
     expect(readdirSync(join(dataDir, "app")).sort()).toEqual([".1.2.3.previous", ".previous.plist", VERSION]);
     expect(removeOldKernelApps(dataDir, VERSION)).toEqual([]);
@@ -1157,7 +1195,7 @@ describe("verifyServiceStart (H07, A3)", () => {
   });
 
   it("14: a failed upgrade to another version restores the previous plist, which still runs the previous version's copy", async () => {
-    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     const previousPlist = readFileSync(plistPath(homeDir), "utf8");
     makeSourceKernel(sourceRoot, "1.2.4");
     const l = launchctl({ loaded: true, pid: (_clock, boots) => (boots >= 2 ? PID : undefined) });
@@ -1170,7 +1208,7 @@ describe("verifyServiceStart (H07, A3)", () => {
   });
 
   it("14: a restored previous kernel that does not answer either is reported, and stays loaded as it was", async () => {
-    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     const l = launchctl({ loaded: true });
     const r = installService({ dataDir, sourceRoot, env: {} }, l.deps);
     const result = await verifyServiceStart({ dataDir, errLogOffset: r.errLogOffset, previous: r.previous }, probe().value, l.deps);
@@ -1183,7 +1221,7 @@ describe("verifyServiceStart (H07, A3)", () => {
   });
 
   it("14: a previous plist that was not loaded is restored as a file and left unloaded, as it was", async () => {
-    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     const previousPlist = readFileSync(plistPath(homeDir), "utf8");
     writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// rebuilt daemon\n");
     const l = launchctl();
@@ -1215,7 +1253,7 @@ describe("parseLaunchctlPrint", () => {
 
 describe("uninstallService", () => {
   it("boots the label out and removes only its plist", () => {
-    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     const l = launchctl({ loaded: true });
     expect(uninstallService({ dataDir }, l.deps)).toEqual({ label: SERVICE_LABEL, plistPath: plistPath(homeDir), appRoot: join(dataDir, "app") });
     expect(l.calls).toEqual([
@@ -1227,7 +1265,7 @@ describe("uninstallService", () => {
   });
 
   it("removes <dataDir>/app/ (every install copy) and keeps the logs, the store and everything else (A6)", () => {
-    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     mkdirSync(join(dataDir, "app", "0.9.0"));
     writeFileSync(join(dataDir, "studio.db"), "store");
     writeFileSync(join(dataDir, "logs", "kernel.err.log"), "log");
@@ -1236,7 +1274,7 @@ describe("uninstallService", () => {
     expect(readdirSync(dataDir).sort()).toEqual(["logs", "studio.db"]);
     expect(readFileSync(join(dataDir, "logs", "kernel.err.log"), "utf8")).toBe("log");
     // A failing bootout removes nothing.
-    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     expect(() => uninstallService({ dataDir }, launchctl({ loaded: true, fail: "bootout" }).deps)).toThrow(/bootout/);
     expect(existsSync(installedDaemon)).toBe(true);
   });
@@ -1250,7 +1288,7 @@ describe("uninstallService", () => {
   });
 
   it("a failing bootout throws one line and keeps the plist", () => {
-    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     const l = launchctl({ loaded: true, fail: "bootout" });
     expect(thrown(() => uninstallService({ dataDir }, l.deps))).toBe(`studio service: launchctl bootout gui/${UID}/${SERVICE_LABEL} failed (exit status 5)`);
     expect(existsSync(plistPath(homeDir))).toBe(true);
@@ -1263,7 +1301,7 @@ describe("uninstallService", () => {
   });
 
   it("a bootout exiting 36 (in progress) is not a failure: the plist is removed, nothing waits", () => {
-    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     const l = launchctl({ loaded: true, bootout: 36, stderr: "Boot-out failed: 36: Operation now in progress\n" });
     expect(uninstallService({ dataDir }, l.deps)).toEqual({ label: SERVICE_LABEL, plistPath: plistPath(homeDir), appRoot: join(dataDir, "app") });
     expect(l.verbs()).toEqual(["print", "bootout"]);

@@ -674,6 +674,12 @@ export function previousCopyDir(appRoot: string, version: string): string {
 export const PREVIOUS_PLIST_FILENAME = ".previous.plist";
 
 /**
+ * `<appRoot>/.previous.none`: a first install's rollback point, "there was no agent before". Without it, a first install
+ * interrupted before its check left a plist and copy the next install took, silently, as a verified kernel to restore.
+ */
+export const NO_PREVIOUS_FILENAME = ".previous.none";
+
+/**
  * Install's warning when it finds a rollback point (a kept copy or a saved plist) an earlier install left: that install
  * was interrupted before its start check ended, so its kernel was never verified and the rollback point stays.
  */
@@ -825,19 +831,23 @@ export function installService(options: ServiceOptions = {}, deps: ServiceDeps =
   // it, keeps it, and warns.
   const kept = previousCopyDir(appRoot, version);
   const savedPlistPath = join(appRoot, PREVIOUS_PLIST_FILENAME);
-  const savedPlist = readFileIfPresent(savedPlistPath);
-  if (savedPlist !== undefined || existsSync(kept)) r.warn(INTERRUPTED_INSTALL_WARNING);
-  const previousPlist = savedPlist ?? readFileIfPresent(path);
-  const saving = savedPlist === undefined && previousPlist !== undefined;
-  if (saving) {
+  const noPreviousPath = join(appRoot, NO_PREVIOUS_FILENAME);
+  const noPrevious = existsSync(noPreviousPath);
+  const savedPlist = noPrevious ? undefined : readFileIfPresent(savedPlistPath);
+  if (noPrevious || savedPlist !== undefined || existsSync(kept)) r.warn(INTERRUPTED_INSTALL_WARNING);
+  // After an interrupted first install, the plist and copy on disk were never verified: there is still nothing to restore.
+  const previousPlist = noPrevious ? undefined : (savedPlist ?? readFileIfPresent(path));
+  const creating = noPrevious || savedPlist !== undefined ? undefined : previousPlist === undefined ? noPreviousPath : savedPlistPath;
+  if (creating !== undefined) {
     mkdirSync(appRoot, { recursive: true });
-    writeFileAtomic(savedPlistPath, previousPlist);
+    writeFileAtomic(creating, previousPlist ?? "");
   }
   try {
-    copyKernelApp(sourceRoot, appRoot, version, r.copy, true);
+    // With no previous agent, a copy this replaces is an interrupted install's, never verified: dropped, not kept.
+    copyKernelApp(sourceRoot, appRoot, version, r.copy, previousPlist !== undefined);
   } catch (err) {
     // Nothing was replaced: the plist is as it was, so there is no rollback point to keep.
-    if (saving) rmSync(savedPlistPath, { force: true });
+    if (creating !== undefined) rmSync(creating, { force: true });
     throw err;
   }
   const logs = join(dataDir, "logs");
@@ -1140,6 +1150,8 @@ function rollBack(r: Resolved, dataDir: string, previous: PreviousAgent | undefi
   if (previous === undefined || plist === undefined) {
     try {
       rmSync(path, { force: true });
+      // Used: the next install starts from "no agent", which is now true.
+      if (previous !== undefined && unloaded) rmSync(join(dirname(previous.appDir), NO_PREVIOUS_FILENAME), { force: true });
       lines.push(`studio service: ${unloaded ? `${SERVICE_LABEL} booted out and ` : ""}${path} removed; the install copy and ${dataDir} are kept`);
     } catch (err) {
       lines.push(`studio service: cannot remove ${path}: ${firstLine(err)}`);
