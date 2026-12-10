@@ -2113,7 +2113,7 @@ export class SessionManager {
     attempt.inputHeld = true;
     attempt.everHeld = true;
     attempt.heldTimer = this.#schedule(() => this.#releaseHeldInput(live, attempt, "ceiling"), this.#backgroundWaitCeilingMs);
-    this.#recordQuietly("session_input_held", live.id, { tasks: attempt.backgroundTasks, ceiling_ms: this.#backgroundWaitCeilingMs });
+    this.#recordSafely("session_input_held", live.id, { tasks: attempt.backgroundTasks, ceiling_ms: this.#backgroundWaitCeilingMs });
   }
 
   /** Close a held input once: its background work ended (`background_done`) or the ceiling passed (`ceiling`). */
@@ -2124,7 +2124,7 @@ export class SessionManager {
     attempt.heldTimer = undefined;
     this.#cancelHeldGrace(attempt);
     attempt.input.close();
-    this.#recordQuietly("session_input_released", live.id, { reason, tasks: attempt.backgroundTasks });
+    this.#recordSafely("session_input_released", live.id, { reason, tasks: attempt.backgroundTasks });
   }
 
   /**
@@ -2141,15 +2141,6 @@ export class SessionManager {
   #cancelHeldGrace(attempt: Attempt): void {
     attempt.heldGrace?.();
     attempt.heldGrace = undefined;
-  }
-
-  /** Append an event; a closed store (a stopping kernel) loses only the record. */
-  #recordQuietly(kind: string, sessionId: number, payload: Record<string, unknown>): void {
-    try {
-      this.#appendEvent(kind, sessionId, payload, this.#nowIso());
-    } catch {
-      // The store is gone; the session loop must still not break.
-    }
   }
 
   /** Returns an error when an unconfirmed resume attempt has failed. */

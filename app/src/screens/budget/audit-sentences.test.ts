@@ -319,6 +319,14 @@ describe("the sentences", () => {
     );
   });
 
+  it("D68: a session held open for its background work, and its release, read as what happened", () => {
+    const r = refs();
+    const held = auditSentence("session_input_held", { tasks: [{ task_id: "b1" }], ceiling_ms: 7_200_000 }, r);
+    expect(held).toMatch(/stayed open after its turn while a background task runs\.$/);
+    expect(auditSentence("session_input_released", { reason: "background_done", tasks: [] }, r)).toMatch(/background work ended, so it was told to finish\.$/);
+    expect(auditSentence("session_input_released", { reason: "ceiling", tasks: [{ task_id: "b1" }] }, r)).toMatch(/time limit for background work, so it was told to finish\.$/);
+  });
+
   it("automate_attempt_discarded and loomwright_finding_filed have sentences", () => {
     const kinds = kernelKinds();
     expect([...(kinds.get("automate_attempt_discarded") ?? [])]).toEqual(["gui/discard-attempt.ts"]);
