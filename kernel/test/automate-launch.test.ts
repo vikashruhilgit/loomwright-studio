@@ -1579,6 +1579,10 @@ esac
     ac.abort();
     expect(await waiting).toEqual({ behavior: "allow", updatedInput: { ...QUESTION_INPUT, answers: { "Process the queue?": "Skip" } } });
     expect(Date.now() - t0).toBeLessThan(2_000);
+    // The delivery goes on and records its own outcome. Wait for it: tearing down first left the detached lane-answer
+    // script's sleep running past the test (the leaked-child guard, `setup-no-leaked-children.ts`).
+    for (let i = 0; i < 300 && events(r.store, "lane_answered").length === 0; i += 1) await new Promise((res) => setTimeout(res, 50));
+    expect(events(r.store, "lane_answered").map((e) => e.payload)).toEqual([expect.objectContaining({ approval_id: row.id, lane: "L3" })]);
   }, 20_000);
 
   it("AC12 (28o): always, a missing answer, an answer that is no option, or answers on another approval are refused and write nothing", async () => {
