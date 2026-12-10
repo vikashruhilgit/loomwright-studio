@@ -390,6 +390,7 @@ describe("the loomwright part's cockpit routes (lc-1 declared, lc-2 built)", () 
     const ws = join(tmp, "ws");
     mkdirSync(ws);
     const id = store.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, NULL, 't', 't') RETURNING id").pluck().get(ws) as number;
+    const updateCalls: string[] = [];
     const contract = { plugin_name: "loomwright", plugin_version: "18.3.0", contract_schema_version: 1, agents: [], commands: [{ name: "backlog", description: "b" }], skills: [], result_schemas: [], hooks: [], host_switch: { env: "LOOMWRIGHT_HOST_MODE", state_dir_env: "LOOMWRIGHT_HOST_STATE_DIR", effect: "e" } };
     unregister.push(
       registerLoomwrightCockpit(store, {
@@ -405,6 +406,16 @@ describe("the loomwright part's cockpit routes (lc-1 declared, lc-2 built)", () 
         killSwitchEngaged: () => false,
         // lq8: the lane answer route needs the manager's lane env and stop; never called here (no linked run).
         lanes: { laneCommandEnv: () => ({}), stopSession: async () => undefined },
+        // D62: `POST /loomwright/plugin-update` runs Claude Code's plugin commands. Without these seams it resolved the
+        // machine's real `claude` (from the real home's fallback dirs) and ran `claude plugin marketplace update` over
+        // the network, a child that could outlive the test. A temp home, a binary that "exists" and a stub runner make
+        // the route answer the same everywhere and spawn nothing.
+        homeDir: () => tmp,
+        isExecutable: () => true,
+        updateRunner: async (file, args) => {
+          updateCalls.push([file, ...args].join(" "));
+          return { exit: 0, signal: null, timed_out: false, spawn_error: null, output: "" };
+        },
       }),
     );
     const call = await serve(store);
@@ -430,6 +441,9 @@ describe("the loomwright part's cockpit routes (lc-1 declared, lc-2 built)", () 
     expect(answers["POST /loomwright/action-runs/:id/kill"]).toMatchObject({ status: 404, body: { error: "not_found" } });
     expect(answers["GET /loomwright/workspaces/:id/automate-runs"]).toMatchObject({ status: 409, body: { error: "workspace_unavailable" } });
     expect(answers["GET /loomwright/workspaces/:id/automate-runs/:run_id"]).toMatchObject({ status: 409, body: { error: "workspace_unavailable" } });
+    // The update started and its first command went to the stub runner, not to a real `claude`.
+    expect(answers["POST /loomwright/plugin-update"]).toMatchObject({ status: 200 });
+    await vi.waitFor(() => expect(updateCalls[0]).toMatch(/\/claude plugin marketplace update atelier$/));
   });
 });
 
