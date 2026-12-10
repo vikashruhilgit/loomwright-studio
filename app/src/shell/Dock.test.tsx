@@ -169,7 +169,7 @@ describe("the dock's System health (D70)", () => {
   it("is a button that opens System health; its words are the kernel word and the machine's numbers, no verdict", async () => {
     const onGo = vi.fn();
     const fake = kernel();
-    fake.route("GET /health/summary", () => ok({ summary: { at: "2026-10-22T09:30:15.000Z", load1: 44.2, cpus: 12, swap_used_mb: 2867, pressure: "warn" } }));
+    fake.route("GET /health/summary", () => ok({ summary: { at: "2026-10-22T09:30:15.000Z", load1: 44.2, cpus: 12, swap_used_mb: 2867, pressure: "warn", warnings: [] } }));
     await renderDock(fake, onGo);
     const health = button("System health");
     expect(health.getAttribute("data-tip")).toBe("System health · idle · load 44/12, swap 2.8 GB");

@@ -111,7 +111,7 @@ function Stat({ label, value, detail, testId }: { readonly label: string; readon
 
 function Machine({ reading }: { readonly reading: HealthReading }) {
   const { load, cpus, memory } = reading;
-  const warnings = reading.warnings ?? [];
+  const warnings = reading.warnings;
   const swap = memory.swap_used_mb === null ? "not reported" : memory.swap_total_mb === null ? formatMb(memory.swap_used_mb) : `${formatMb(memory.swap_used_mb)} of ${formatMb(memory.swap_total_mb)}`;
   return (
     <section className="health-section" aria-label="Machine" data-testid={IDS.machine}>
