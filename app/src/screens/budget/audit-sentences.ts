@@ -485,9 +485,10 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const outcome = woke === undefined ? "The watcher was not woken: its charter doesn't grant kernel_health_propose yet." : `The kernel woke ${r.agent(woke)}, the watcher, once.`;
     return `The machine crossed your hold rule${withText(met, ": ")}${withText(g("load1"), "; load ")}${withText(g("cpus"), " on ")}${g("cpus") === undefined ? "" : " CPUs"}. ${outcome}`;
   },
+  // A re-arm promises no wake: whether the next crossing wakes anyone depends on the watcher's charter then (invariant 8).
   machine_watch_rearmed: (p) => {
     const g = reader(p);
-    return `The machine is back under your hold rule${withText(g("load1"), "; load ")}${withText(g("cpus"), " on ")}${g("cpus") === undefined ? "" : " CPUs"}. The next crossing wakes the watcher again.`;
+    return `The machine is back under your hold rule${withText(g("load1"), "; load ")}${withText(g("cpus"), " on ")}${g("cpus") === undefined ? "" : " CPUs"}. The watch is re-armed: the next crossing counts as a new one.`;
   },
   machine_watch_action: (p, r) => {
     const g = reader(p);

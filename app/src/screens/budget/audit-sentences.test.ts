@@ -106,6 +106,20 @@ const refs = (o: Partial<SentenceRefs> = {}): SentenceRefs => ({
   ...o,
 });
 
+describe("the machine watch's lines claim a wake only when the event records one (invariant 8)", () => {
+  it("a re-arm never promises a wake: whether the next crossing wakes anyone depends on the watcher's charter then", () => {
+    for (const payload of [{ crossing: "2026-12-10T12:00:00.000Z", load1: 10, cpus: 12 }, {}, { woke: "mason" }]) {
+      expect(auditSentence("machine_watch_rearmed", payload, refs())).not.toMatch(/\bwake|\bwoken|\bwoke/i);
+    }
+  });
+
+  it("a crossing says woken only for a recorded watcher", () => {
+    expect(auditSentence("machine_watch_crossed", { woke: null }, refs())).not.toMatch(/kernel woke/i);
+    expect(auditSentence("machine_watch_crossed", { woke: 7 }, refs())).not.toMatch(/kernel woke/i);
+    expect(auditSentence("machine_watch_crossed", { woke: "mason" }, refs())).toMatch(/The kernel woke Mason, the watcher, once\./);
+  });
+});
+
 describe("the sentences", () => {
   it("the example: a recorded draft says it was recorded, not sent", () => {
     expect(auditSentence("draft_output_recorded", { draft_output_id: 3, tool: "gh pr review", summary: "gh pr review studio-sandbox #3" }, refs({ sessionId: 41 }))).toBe(
@@ -135,7 +149,7 @@ describe("the sentences", () => {
       ["agent_renamed", { id: "mason", old: "Mason", new: "Mason the Builder" }, "Mason was renamed from Mason to Mason the Builder.", {}],
       ["machine_watch_crossed", { crossing: "2026-12-10T12:00:00.000Z", met: ["load per CPU at least 3"], load1: 44, cpus: 12, source: "test", watcher: "mason", woke: "mason" }, "The machine crossed your hold rule: load per CPU at least 3; load 44 on 12 CPUs. The kernel woke Mason, the watcher, once.", {}],
       ["machine_watch_crossed", { crossing: "2026-12-10T12:00:00.000Z", met: ["load per CPU at least 3"], load1: 44, cpus: 12, source: "test", watcher: "mason", woke: null }, "The machine crossed your hold rule: load per CPU at least 3; load 44 on 12 CPUs. The watcher was not woken: its charter doesn't grant kernel_health_propose yet.", {}],
-      ["machine_watch_rearmed", { crossing: "2026-12-10T12:00:00.000Z", load1: 10, cpus: 12 }, "The machine is back under your hold rule; load 10 on 12 CPUs. The next crossing wakes the watcher again.", {}],
+      ["machine_watch_rearmed", { crossing: "2026-12-10T12:00:00.000Z", load1: 10, cpus: 12 }, "The machine is back under your hold rule; load 10 on 12 CPUs. The watch is re-armed: the next crossing counts as a new one.", {}],
       ["machine_watch_set", { watcher: "mason", previous: null, enabled: true }, "You named Mason the watcher of this machine.", {}],
       ["machine_watch_set", { watcher: null, previous: "mason", enabled: false }, "You turned off the machine watch; the former watcher was Mason.", {}],
       ["machine_watch_action", { approval_id: 31, workspace_id: null, action: "kill_pid", by: "mason", outcome: "done" }, "The kernel carried out the machine action you allowed: kill pid (proposed by Mason); outcome: done.", {}],
