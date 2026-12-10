@@ -550,6 +550,28 @@ describe("a merged wave resumes the coordinator once, under Loomwright's resume 
     expect([...seenKeys(store, run.id)].sort()).toEqual(["state L1 merged", `wave ${WAVE} merged`, `wave ${WAVE2} merged`]);
   });
 
+  // Review of #415: the merge decision governs only the merge's own keys. Another lane's event in the same read (a scope
+  // hold the owner hears of only once its wake is spent, `scopeHoldNotice`) still wakes the coordinator that pass.
+  describe("another lane's event in the same read is never held back by the merge", () => {
+    const mixed = JSON.stringify({ schema_version: 1, parent_run_id: RUN, lanes: [{ lane: "L1", state: "merged" }, { lane: "L2", state: "scope_hold" }], waves: [{ pr: WAVE, state: "merged" }], run_status: "running" });
+    const withFire = (fireOut: string, fireCode = 0): ScriptRun => async (_script, args) =>
+      args[0] === "lane-status" ? { code: 0, stdout: `${mixed}\n`, stderr: "" } : { code: fireCode, stdout: fireOut, stderr: "" };
+
+    it("a fire the kernel retries: the scope hold wakes now, the merge keys wait for the retry", async () => {
+      const run = coordinator();
+      expect(await wakeCoordinators(store, deps(withResumer(withFire("auto-resume: held — lane status unreadable (fail closed)\n"))))).toMatchObject([{ woke: true, keys: ["state L2 scope_hold"] }]);
+      expect(queuedWakes()).toHaveLength(1);
+      expect([...seenKeys(store, run.id)]).toEqual(["state L2 scope_hold"]);
+    });
+
+    it("a hold: the merge is recorded as Loomwright's, and the scope hold wakes in the same pass", async () => {
+      const run = coordinator();
+      const out = await wakeCoordinators(store, deps(withResumer(withFire("auto-resume: held — pause_after_wave is on — the owner resumes each wave (/automate --resume x)\n"))));
+      expect(out).toMatchObject([{ woke: true, keys: ["state L2 scope_hold"] }]);
+      expect([...seenKeys(store, run.id)].sort()).toEqual(["state L1 merged", "state L2 scope_hold", `wave ${WAVE} merged`]);
+    });
+  });
+
   it("an install without Loomwright's resumer keeps the kernel's own wake on a merge", async () => {
     coordinator();
     rmSync(join(install, "scripts", "automate-auto-resume.sh"));

@@ -373,27 +373,40 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
       if (merge?.kind === "resumed") appendEvent(store, COORDINATOR_WAKE_UNLAUNCHED_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, why: block, lines: merge.lines }, at);
       return { lane_run: run.id, woke: false, why: block, keys: fresh };
     }
-    if (merge?.kind === "failed") return { lane_run: run.id, woke: false, why: `loomwright_resumer_failed: ${merge.why}`, keys: fresh };
-    if (merge?.kind === "held") {
+    // The merge decision governs only the merge's own keys; the run's other fresh keys (another lane's scope hold,
+    // stall or park) take the ordinary wake below in the same pass (review of #415: a fire the kernel retries must not
+    // hold them back, nor `scopeHoldNotice`'s notice with them).
+    let wakeKeys: readonly string[] = fresh;
+    let notWoken: Omit<Extract<WakeOutcome, { woke: false }>, "lane_run"> | undefined;
+    if (merge?.kind === "failed") {
+      wakeKeys = fresh.filter((k) => !isMergeKey(k));
+      notWoken = { woke: false, why: `loomwright_resumer_failed: ${merge.why}`, keys: fresh };
+    } else if (merge?.kind === "held") {
       // The holder is the kernel's own unused claim (its launcher was /usr/bin/true, so nothing drives the run): not
-      // another resumer. Record nothing; once Loomwright's claim grace runs out, the next fire reclaims it and resumes.
+      // another resumer. Record nothing for the merge; once Loomwright's claim grace runs out, the next fire reclaims it.
       const own = ownClaim(store, run.id, merge.lines);
-      if (own !== undefined) return { lane_run: run.id, woke: false, why: `own_claim_grace: ${own}`, keys: [] };
-      // Loomwright's resumer owns the wave close: its claim's holder (or the live driver) reconciles every lane. The
-      // merge keys are recorded as handled, so no later pass wakes a second coordinator for them; other keys wait.
-      // Only the wave `fire` named: another wave merged in the same read is fired on its own (review of #415).
-      const handled = fresh.filter((k) => k === merge.wave || (isMergeKey(k) && !k.startsWith("wave ")));
-      appendEvent(store, COORDINATOR_WAKE_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: handled, deferred_to: "loomwright_auto_resume", lines: merge.lines }, at);
-      return { lane_run: run.id, woke: false, why: `loomwright_resumer_held: ${merge.lines[0] ?? "held"}`, keys: handled };
+      if (own !== undefined) {
+        wakeKeys = fresh.filter((k) => !isMergeKey(k));
+        notWoken = { woke: false, why: `own_claim_grace: ${own}`, keys: [] };
+      } else {
+        // Loomwright's resumer owns the wave close: its claim's holder (or the live driver) reconciles every lane. The
+        // merge keys are recorded as handled, so no later pass wakes a second coordinator for them. Only the wave `fire`
+        // named: another wave merged in the same read is fired on its own.
+        const handled = fresh.filter((k) => k === merge.wave || (isMergeKey(k) && !k.startsWith("wave ")));
+        appendEvent(store, COORDINATOR_WAKE_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: handled, deferred_to: "loomwright_auto_resume", lines: merge.lines }, at);
+        wakeKeys = fresh.filter((k) => !isMergeKey(k));
+        notWoken = { woke: false, why: `loomwright_resumer_held: ${merge.lines[0] ?? "held"}`, keys: handled };
+      }
     }
+    if (wakeKeys.length === 0) return { lane_run: run.id, ...(notWoken ?? { woke: false, why: "nothing_new", keys: [] }) };
     const launch = runLaunchOf(store, run.coordinator_session);
-    if (launch === undefined) return { lane_run: run.id, woke: false, why: "no_kernel_launch", keys: fresh };
+    if (launch === undefined) return { lane_run: run.id, woke: false, why: "no_kernel_launch", keys: wakeKeys };
     const resume: Record<string, unknown> = { kind: "resume", run_id: run.parent_run_id, coordinator_wake: run.id };
     for (const f of ATTRIBUTION) if (launch.run[f] !== undefined) resume[f] = launch.run[f];
     const n = (store.prepare<[string, number], number>("SELECT COUNT(*) FROM events WHERE kind = ? AND json_extract(payload_json, '$.lane_run') = ?").pluck().get(COORDINATOR_WAKE_EVENT, run.id) ?? 0) + 1;
     const q = enqueueEvent(store, { kind: "message", payload: { agent: launch.agent, [AUTOMATE_RUN_KEY]: resume }, sourceRef: `${COORDINATOR_WAKE_REF}:${run.id}:${n}` }, deps.now());
-    appendEvent(store, COORDINATOR_WAKE_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: fresh, queue_id: q.id, joined: false, ...(merge?.kind === "resumed" ? { via: "loomwright_auto_resume", lines: merge.lines } : {}) }, at);
-    return { lane_run: run.id, woke: true, queue_id: q.id, keys: fresh };
+    appendEvent(store, COORDINATOR_WAKE_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: wakeKeys, queue_id: q.id, joined: false, ...(merge?.kind === "resumed" ? { via: "loomwright_auto_resume", lines: merge.lines } : {}) }, at);
+    return { lane_run: run.id, woke: true, queue_id: q.id, keys: wakeKeys };
   });
 }
 
