@@ -38,9 +38,12 @@ describe("watchLine, holderLines and ruleLine", () => {
     expect(waiting.text).toMatch(/waits for your approval/);
     expect(waiting.link).toEqual({ href: "#/approvals/77", label: "Review the charter change in Approvals (#77)" });
     expect(watchLine(view({ state: "awaiting_approval", enabled: true, watcher: "lw-manager" })).text).toMatch(/Wright has been asked to draft that change/);
-    const holders = holderLines(view({ holders: [{ agent: "old", pending_approval: 78 }, { agent: "older", pending_approval: null }] }));
+    const holders = holderLines(
+      view({ holders: [{ agent: "old", holds: true, pending_approval: 78 }, { agent: "older", holds: true, pending_approval: null }, { agent: "stale", holds: false, pending_approval: 90 }] }),
+    );
     expect(holders[0]?.link?.href).toBe("#/approvals/78");
     expect(holders[1]?.text).toMatch(/^older still holds kernel_health_propose; Wright has been asked/);
+    expect(holders[2]).toEqual({ text: "A request to add kernel_health_propose to stale's charter is pending, but stale is not the watcher: deny it in Approvals.", link: { href: "#/approvals/90", label: "Review the request in Approvals (#90)" } });
   });
 
   it("says that no rule means no wakes, and names a latched crossing", () => {

@@ -48,6 +48,11 @@ export function watchLine(v: MachineWatchResponse, nameOf: (id: string) => strin
 export function holderLines(v: MachineWatchResponse, nameOf: (id: string) => string = safe): { readonly text: string; readonly link?: Link }[] {
   const tool = toolName(v.tool);
   return v.holders.map((h) => {
+    if (!h.holds) {
+      const request = approvalLink(h.pending_approval, "the request");
+      const text = `A request to add ${tool} to ${nameOf(h.agent)}'s charter is pending, but ${nameOf(h.agent)} is not the watcher: deny it in Approvals.`;
+      return request === undefined ? { text } : { text, link: request };
+    }
     const link = approvalLink(h.pending_approval, "the removal");
     return link === undefined
       ? { text: `${nameOf(h.agent)} still holds ${tool}; Wright has been asked to draft the change that removes it, for you to approve. It is not woken for the machine.` }

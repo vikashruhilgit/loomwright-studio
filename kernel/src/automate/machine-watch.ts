@@ -15,7 +15,9 @@
 //   grant-missing wake ask Wright for every other charter change. The kernel holds that draft for the owner; the tool is
 //   granted only on the owner's Allow once. Until then the kernel does not wake the watcher (as `managerGrantMissing`
 //   keeps a Manager without its answer tools asleep). Turning the switch off, or naming another watcher, stops the
-//   former watcher's wakes at once and asks Wright, the same visible way, to draft the change that removes its tool.
+//   former watcher's wakes at once and asks Wright, the same visible way, to draft the change that removes its tool. A
+//   grant still pending for the outgoing watcher is withdrawn (`withdrawWatchGrants`), and the view lists any crew member
+//   other than the watcher that holds the tool or has an add pending, so no grant is left orphaned or unseen.
 // - **The wake** (invariant 2: deterministic, no model decides it): the kernel samples the machine through the one
 //   reading (`./machine-health-source.ts`) at most every `MACHINE_WATCH_SAMPLE_MS`, only while the switch is on and the
 //   owner's rule exists (`./hold-rule.ts`; no rule, no wakes, invariant 1). When the rule's `enter` side has held for its
@@ -37,6 +39,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readAgentSettings, agentSettingsPath, WRIGHT_ID } from "../agents/settings.js";
 import { listAgents } from "../agents/registry.js";
+import { withdrawWatchGrants } from "../approvals/replace.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import { enqueueEvent } from "../loop/queue.js";
 import type { Store } from "../store/index.js";
@@ -134,12 +137,38 @@ export function pendingCharterChange(store: Store, agent: string): { readonly id
   return { id: row.id, adds };
 }
 
+/** Every pending charter change for crew member `agent` that would add `kernel_health_propose`, oldest first. */
+function pendingAdds(store: Store, agent: string): number[] {
+  return store
+    .prepare<[string], { id: number; tools: string | null }>(
+      `SELECT id, json_extract(payload_json, '$.input.changes.tool_policy.allowedTools') AS tools FROM approvals
+        WHERE status = 'pending' AND json_valid(payload_json)
+          AND json_extract(payload_json, '$.tool') = 'mcp__kernel__kernel_agent_update'
+          AND json_extract(payload_json, '$.input.id') = ? ORDER BY id`,
+    )
+    .all(agent)
+    .filter((r) => {
+      try {
+        const tools: unknown = r.tools === null ? null : JSON.parse(r.tools);
+        return Array.isArray(tools) && tools.includes(HEALTH_PROPOSE_TOOL);
+      } catch {
+        return false;
+      }
+    })
+    .map((r) => r.id);
+}
+
 /** Where the watch stands, as the switch shows it. */
 export type WatchState = "off" | "awaiting_approval" | "watching";
 
-/** A crew member other than the watcher whose charter still grants the tool: its removal is the owner's to approve. */
+/**
+ * A crew member other than the watcher whose charter still grants the tool (`holds`: its removal is the owner's to
+ * approve), or for which a charter change adding it is pending (`holds: false`: a draft Wright made after the owner named
+ * someone else, which the owner should deny). Either way it is never woken for the machine.
+ */
 export interface WatchHolder {
   readonly agent: string;
+  readonly holds: boolean;
   readonly pending_approval: number | null;
 }
 
@@ -185,8 +214,13 @@ export function machineWatchView(store: Store, rule: HoldRule | undefined = read
   const pending = watcher === null ? undefined : pendingCharterChange(store, watcher);
   const holders = listAgents(store)
     .map((a) => a.id)
-    .filter((id) => id !== watcher && holdsHealthTool(store, id))
-    .map((agent) => ({ agent, pending_approval: pendingCharterChange(store, agent)?.id ?? null }));
+    .filter((id) => id !== watcher)
+    .flatMap((agent): WatchHolder[] => {
+      const holds = holdsHealthTool(store, agent);
+      if (holds) return [{ agent, holds, pending_approval: pendingCharterChange(store, agent)?.id ?? null }];
+      const adds = pendingAdds(store, agent);
+      return adds.length === 0 ? [] : [{ agent, holds, pending_approval: adds[adds.length - 1] ?? null }];
+    });
   const latest = latestCrossing(store);
   return {
     enabled: setting !== undefined,
@@ -218,6 +252,8 @@ export function setMachineWatch(store: Store, watcher: string | null, now: Date)
   if (watcher !== was) {
     writeMachineWatch(store.dataDir, watcher === null ? undefined : { watcher, set_at: at });
     appendEvent(store, MACHINE_WATCH_SET_EVENT, NO_REF, { watcher, previous: was, enabled: watcher !== null }, at);
+    // A grant the owner has not decided yet for the outgoing watcher is withdrawn, so no orphaned card can grant it later.
+    if (was !== null) withdrawWatchGrants(store, pendingAdds(store, was), was, at);
     if (was !== null && holdsHealthTool(store, was)) askWrightForCharterChange(store, was, "remove", at, now);
     if (watcher !== null && !holdsHealthTool(store, watcher)) askWrightForCharterChange(store, watcher, "add", at, now);
   }

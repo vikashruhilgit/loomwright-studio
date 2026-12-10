@@ -174,7 +174,7 @@ describe("the switch (one Studio-wide watcher, owner route only; grants nothing 
     let asks = wrightAsks();
     expect(asks.map((a) => a.source_ref)).toEqual([`lw-machine-watch-revoke:${MANAGER}:${at(1000).toISOString()}`, `lw-machine-watch-grant:other:${at(1000).toISOString()}`]);
     expect(asks[0]?.text).toMatch(/"allowedTools":\["Read"\]/);
-    expect(machineWatchView(store, RULE)).toMatchObject({ watcher: "other", state: "awaiting_approval", holders: [{ agent: MANAGER, pending_approval: null }] });
+    expect(machineWatchView(store, RULE)).toMatchObject({ watcher: "other", state: "awaiting_approval", holders: [{ agent: MANAGER, holds: true, pending_approval: null }] });
     grant("other");
     setMachineWatch(store, null, at(2000));
     asks = wrightAsks();
@@ -182,7 +182,35 @@ describe("the switch (one Studio-wide watcher, owner route only; grants nothing 
     expect(machineWatchView(store, RULE)).toMatchObject({ enabled: false, watcher: null, state: "off" });
     expect(readMachineWatch(store.dataDir)).toBeUndefined();
   });
+  const pendingAdd = (agent: string): number =>
+    Number(
+      store
+        .prepare("INSERT INTO approvals (requesting_agent, requesting_session, action, payload_json, requested_at, status) VALUES ('wright', NULL, 'x', ?, ?, 'pending')")
+        .run(JSON.stringify({ tool: "mcp__kernel__kernel_agent_update", input: { id: agent, changes: { tool_policy: { allowedTools: ["Read", HEALTH_PROPOSE_TOOL], allowedBashPrefixes: [] } } } }), T0.toISOString()).lastInsertRowid,
+    );
+
+  it("naming another watcher, or off, withdraws the outgoing watcher's pending grant: no orphaned card can grant it later", () => {
+    setMachineWatch(store, MANAGER, T0);
+    const card = pendingAdd(MANAGER);
+    addCrew("other");
+    setMachineWatch(store, "other", at(1000));
+    expect(store.prepare<[number], { status: string; decided_by: string }>("SELECT status, decided_by FROM approvals WHERE id = ?").get(card)).toEqual({ status: "denied", decided_by: "kernel" });
+    expect(events(store, "approval_decided").map((e) => e.payload)).toEqual([{ id: card, decision: "deny", by: "kernel", action: "x", withdrawn_watch_change: MANAGER }]);
+    expect(machineWatchView(store, RULE).holders).toEqual([]);
+    const other = pendingAdd("other");
+    setMachineWatch(store, null, at(2000));
+    expect(store.prepare<[number], string>("SELECT status FROM approvals WHERE id = ?").pluck().get(other)).toBe("denied");
+  });
+
+  it("a grant Wright drafts for a former watcher after the switch is shown, so the owner can deny it", () => {
+    addCrew("other");
+    setMachineWatch(store, MANAGER, T0);
+    setMachineWatch(store, "other", at(1000));
+    const late = pendingAdd(MANAGER);
+    expect(machineWatchView(store, RULE).holders).toEqual([{ agent: MANAGER, holds: false, pending_approval: late }]);
+  });
 });
+
 
 describe("the wake: once per crossing of the owner's rule", () => {
   beforeEach(() => {

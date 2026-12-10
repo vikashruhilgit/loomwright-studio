@@ -2420,8 +2420,11 @@ export interface MachineWatchResponse {
   readonly granted: boolean;
   readonly tool: string;
   readonly pending_approval: number | null;
-  /** Crew members other than the watcher that still hold the tool: each removal waits for the owner. */
-  readonly holders: readonly { readonly agent: string; readonly pending_approval: number | null }[];
+  /**
+   * Crew members other than the watcher that still hold the tool (`holds`: each removal waits for the owner), or for
+   * which a change adding it is pending (`holds: false`: the owner should deny it). None is woken for the machine.
+   */
+  readonly holders: readonly { readonly agent: string; readonly holds: boolean; readonly pending_approval: number | null }[];
   readonly rule: string | null;
   readonly crossing: { readonly at: string; readonly latched: boolean } | null;
 }

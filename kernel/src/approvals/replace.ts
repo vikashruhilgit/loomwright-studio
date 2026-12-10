@@ -195,3 +195,28 @@ export function withdrawLaneCards(store: Store, ids: readonly number[], reason: 
     return withdrawn;
   });
 }
+
+/**
+ * Withdraw the pending charter changes `ids` that would grant `kernel_health_propose` to `agent`, because the owner
+ * named another machine watcher or turned the watch off before deciding them (D70, `../automate/machine-watch.ts`):
+ * the same withdraw as `withdrawLaneCards` (denied by the kernel, one `approval_decided` event, here with
+ * `withdrawn_watch_change: <agent>`, no message), so no orphaned card can grant the tool to a crew member that is no
+ * longer the watcher. The `status = 'pending'` guard leaves a card the owner decided in between as it is. Returns the
+ * withdrawn ids, in the order given.
+ */
+export function withdrawWatchGrants(store: Store, ids: readonly number[], agent: string, at: string): number[] {
+  return store.transaction(() => {
+    const withdrawn: number[] = [];
+    for (const id of ids) {
+      const row = store.prepare<[number], { action: string; requesting_session: number | null }>("SELECT action, requesting_session FROM approvals WHERE id = ? AND status = 'pending'").get(id);
+      if (row === undefined) continue;
+      const changed = store
+        .prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'")
+        .run(WITHDRAWN_BY, at, id).changes;
+      if (changed !== 1) continue;
+      appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision: "deny", by: WITHDRAWN_BY, action: row.action, withdrawn_watch_change: agent }, at);
+      withdrawn.push(id);
+    }
+    return withdrawn;
+  });
+}
