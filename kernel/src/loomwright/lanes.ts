@@ -273,6 +273,51 @@ export async function laneInbox(run: ScriptRun, installPath: string, checkout: s
   return questions === undefined ? { ok: false, reason: `lane_inbox_unreadable: ${firstLine(r.stdout) || firstLine(r.stderr) || `exit ${String(r.code)}`}` } : { ok: true, questions };
 }
 
+/** The largest answer file `readLaneAnswer` reads: an answer is a few labels and a note, never more. */
+const MAX_ANSWER_FILE_BYTES = 64 * 1024;
+
+/**
+ * A lane question's answer as Loomwright recorded it (item 11): `<lane>/.supervisor/inbox/answers/<tool_use_id>.json`,
+ * Loomwright's documented inbox contract (`docs/result-schemas/automate-run/parallel-lanes.md`, "Lane inbox answer
+ * file"): `answers` keyed by each question's text and valued with its own option label(s) (`label[,label…]`), `note`
+ * (the owner's, or `null`), `source` (`human` for `lane-answer`, `policy` for the lane's relay hook) and `via` (the client
+ * the owner answered through, or `policy`). Every field is untrusted text: shown, never run.
+ */
+export interface LaneAnswerFile {
+  readonly answers: Readonly<Record<string, string>>;
+  /** Every part's label(s), in the file's order, joined with " / " (one part: its label). */
+  readonly label: string;
+  readonly note: string | null;
+  readonly source: string | null;
+  readonly via: string | null;
+}
+
+/**
+ * The answer file of question `toolUseId` in lane directory `laneDir`, or `undefined` when there is none, the id is not
+ * a tool-use id (so no path can be built from it), the file is too large or not JSON, or its `answers` is not a non-empty
+ * map of text. Reads one file; never throws.
+ */
+export function readLaneAnswer(laneDir: string, toolUseId: string): LaneAnswerFile | undefined {
+  if (!isToolUseId(toolUseId)) return undefined;
+  const file = join(laneDir, ".supervisor", "inbox", "answers", `${toolUseId}.json`);
+  let body: unknown;
+  try {
+    const st = statSync(file);
+    if (!st.isFile() || st.size > MAX_ANSWER_FILE_BYTES) return undefined;
+    body = JSON.parse(readFileSync(file, "utf8")) as unknown;
+  } catch {
+    return undefined;
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined;
+  const b = body as Record<string, unknown>;
+  const answers = b.answers;
+  if (typeof answers !== "object" || answers === null || Array.isArray(answers)) return undefined;
+  const values = Object.values(answers);
+  if (values.length === 0 || !values.every((v): v is string => typeof v === "string")) return undefined;
+  const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
+  return { answers: answers as Record<string, string>, label: values.join(" / "), note: text(b.note), source: text(b.source), via: text(b.via) };
+}
+
 /** One row of a parent's `.lanes` table (`automate-lanes.sh` D6: TSV, `-` empty). */
 export interface LaneTableRow {
   readonly lane: string;

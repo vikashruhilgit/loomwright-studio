@@ -84,7 +84,7 @@ import type { EnableMode, HeldEnableMode, PlaybooksRead } from "./EnableModeChoi
 import { nextOwnerGrant, trackerLine } from "./charterBlocks";
 import { MergeApprovalCard } from "./MergeApprovalCard";
 import { MEMORY_ALWAYS_REFUSED, MemoryProposalCard, isMemoryProposal, memoryProposalOf } from "./MemoryProposalCard";
-import { EMPTY_DRAFT, QUESTION_ALWAYS_REFUSED, QUESTION_INCOMPLETE, QuestionCard, isOwnerQuestion, ownerQuestionsOf, questionBody, questionComplete } from "./QuestionCard";
+import { EMPTY_DRAFT, QUESTION_ALWAYS_REFUSED, QUESTION_INCOMPLETE, QuestionCard, answeredElsewhereSentence, isOwnerQuestion, ownerQuestionsOf, questionBody, questionComplete } from "./QuestionCard";
 import type { QuestionDraft } from "./QuestionCard";
 import { SKILL_ALWAYS_REFUSED, SkillProposalCard, isSkillProposal, skillProposalOf } from "./SkillProposalCard";
 import { payloadText, printable } from "./printable";
@@ -167,6 +167,8 @@ function decisionWord(a: Approval): string {
   if (a.status === "pending") return "waiting on you";
   // 23s: the kernel withdrew it when the owner discarded its run's attempt. Stored as denied, but nobody decided it.
   if (a.withdrawn_for_discard !== undefined) return "withdrawn";
+  // Item 11: a lane question answered without its card. Stored as denied by the kernel, but the lane has its answer.
+  if (a.answered_elsewhere !== undefined) return a.answered_elsewhere.studio_by === null ? "answered outside Studio" : "answered in Studio";
   if (a.status === "denied") return "denied";
   return a.decision === "always" ? "always for this playbook" : "allowed once";
 }
@@ -175,6 +177,7 @@ function decisionSentence(a: Approval): string {
   const by = a.decided_by === null ? "" : ` by ${printable(a.decided_by)}`;
   const at = a.decided_at === null ? "" : ` at ${clock(a.decided_at)}`;
   if (a.status !== "pending" && a.withdrawn_for_discard !== undefined) return `Withdrawn: its attempt was discarded${at}.`;
+  if (a.status !== "pending" && a.answered_elsewhere !== undefined) return `${answeredElsewhereSentence(a.answered_elsewhere)}${at === "" ? "" : ` Seen${at}.`}`;
   if (a.status === "denied") return `Denied${by}${at}.`;
   return `${a.decision === "always" ? "Always allowed for this playbook" : "Allowed once"}${by}${at}.`;
 }
@@ -1144,7 +1147,7 @@ function Outcome({ approval: a, message, messagesError, focusRef }: OutcomeProps
   return (
     <div className="approvals-outcome" data-testid="approval-outcome" role="status" ref={focusRef} tabIndex={-1}>
       <p className="approvals-decision">
-        <Badge tone={a.withdrawn_for_discard !== undefined ? "neutral" : a.status === "denied" ? "danger" : "ok"}>{decisionWord(a)}</Badge>
+        <Badge tone={a.withdrawn_for_discard !== undefined || a.answered_elsewhere !== undefined ? "neutral" : a.status === "denied" ? "danger" : "ok"}>{decisionWord(a)}</Badge>
         <span>{decisionSentence(a)}</span>
       </p>
       {a.applied === undefined ? null : (

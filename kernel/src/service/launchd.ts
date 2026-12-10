@@ -33,9 +33,16 @@
 // (`~/Documents`, …), where a checkout may well live; an install target inside
 // one is refused (`PROTECTED_LOCATIONS`).
 //
+// The labels "slow start", "upgrade rollback" and "log window" below name three
+// install failures found on 2026-12-10 (fixed in #420), not roadmap items.
+//
 // Install reports success only on a verified start (`verifyServiceStart`): the
-// new kernel answers `GET /status`. A kernel that does not is booted out and
-// its plist removed, so launchd can't restart it in a loop or at next login.
+// new kernel answers `GET /status`. A kernel that does not is booted out, so
+// launchd can't restart it in a loop or at next login, and the previous agent
+// comes back (upgrade rollback): install keeps the plist it overwrote and the same-version
+// install copy it replaced until the start check passes, and a failed check (or a
+// failed bootstrap) restores both and loads the previous kernel again. With no
+// previous agent the plist is removed and the output says no kernel is running.
 //
 // launchctl's stdout is read only for `launchctl print` in the start check,
 // bounded, and only its `pid =` and `last exit code =` lines are parsed. A
@@ -102,13 +109,19 @@ export const STDERR_LOG_FILENAME = "kernel.err.log";
 /** `<dataDir>/app/`: one dir per installed kernel version (H07). */
 export const APP_DIRNAME = "app";
 
-/** How long `verifyServiceStart` waits for the new kernel to answer `GET /status`. */
+/** How long `verifyServiceStart` waits for the new kernel to answer `GET /status` while the job shows no live process. */
 export const START_CHECK_TIMEOUT_MS = 15_000;
+/**
+ * Its bound while the job's process is alive (slow start): a kernel that started on a loaded machine (load 44 on 12
+ * cores, 2026-12-10) can be listening yet slow to answer, and a live process is progress. A crash ends the extra wait
+ * at once: with no live process the 15 s bound applies again.
+ */
+export const START_CHECK_LIVE_TIMEOUT_MS = 120_000;
 /** How often it probes meanwhile. */
 export const START_CHECK_POLL_MS = 250;
-/** One `GET /status` probe's own bound (cut further to the time left). */
-export const START_CHECK_FETCH_TIMEOUT_MS = 2_000;
-/** A failed start check prints this many last lines of `kernel.err.log`. */
+/** One `GET /status` probe's own bound (cut further to the time left): long enough for a slow answer under load. */
+export const START_CHECK_FETCH_TIMEOUT_MS = 10_000;
+/** A failed start check prints at most this many last lines `kernel.err.log` got during the start. */
 export const START_FAILURE_LOG_LINES = 20;
 /** Only this many last bytes of `kernel.err.log` are read for them. */
 export const LOG_TAIL_MAX_BYTES = 64 * 1024;
@@ -418,6 +431,18 @@ export interface ServiceResult {
   readonly plistPath: string;
 }
 
+/** What install replaced, so a failed start can put it back (upgrade rollback). */
+export interface PreviousAgent {
+  /** The plist's content before install wrote its own; `undefined` when there was none (a first install). */
+  readonly plist: string | undefined;
+  /** Whether the agent was loaded when install began; only then is the restored plist loaded again. */
+  readonly loaded: boolean;
+  /** The same-version install copy the new one replaced, kept aside (`previousCopyDir`) until the start check passes. */
+  readonly keptCopy: string | undefined;
+  /** The new install copy, where `keptCopy` goes back. */
+  readonly appDir: string;
+}
+
 export interface InstallResult extends ServiceResult {
   /** The data dir the plist names. */
   readonly dataDir: string;
@@ -429,6 +454,10 @@ export interface InstallResult extends ServiceResult {
   readonly tools: Readonly<Record<ResolvedTool, string | null>>;
   /** The plist's `PATH`, which every kernel-started session inherits. */
   readonly path: string;
+  /** What install replaced: `verifyServiceStart` restores it when the new kernel does not start. */
+  readonly previous: PreviousAgent;
+  /** `kernel.err.log`'s size just before the bootstrap: a failed start shows only what was written after it (log window). */
+  readonly errLogOffset: number;
 }
 
 export interface UninstallResult extends ServiceResult {
@@ -538,6 +567,18 @@ function bootstrap(r: Resolved, path: string): void {
   if (result.status !== 0) throw launchctlFailed(`bootstrap gui/${r.uid}`, result);
 }
 
+/** Temp file in the same dir, then rename. */
+function writeFileAtomic(path: string, content: string): void {
+  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.tmp`);
+  try {
+    writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600 });
+    renameSync(tmp, path);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
+}
+
 /** Temp file in the same dir, then rename: a reader never sees a half-written plist. */
 function writePlistAtomic(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true });
@@ -627,27 +668,54 @@ export function productionModules(sourceRoot: string): string[] {
   return chosen;
 }
 
+/** Where a same-version install copy that install replaced waits until the start check passes (upgrade rollback). */
+export function previousCopyDir(appRoot: string, version: string): string {
+  return join(appRoot, `.${version}.previous`);
+}
+
+/** `<appRoot>/.previous.plist`: the plist install replaced, kept on disk until the start check passes or it is restored. */
+export const PREVIOUS_PLIST_FILENAME = ".previous.plist";
+
+/**
+ * `<appRoot>/.previous.none`: a first install's rollback point, "there was no agent before". Without it, a first install
+ * interrupted before its check left a plist and copy the next install took, silently, as a verified kernel to restore.
+ */
+export const NO_PREVIOUS_FILENAME = ".previous.none";
+
+/**
+ * Install's warning when it finds a rollback point (a kept copy or a saved plist) an earlier install left: that install
+ * was interrupted before its start check ended, so its kernel was never verified and the rollback point stays.
+ */
+export const INTERRUPTED_INSTALL_WARNING =
+  "studio service: warning: an earlier service install was interrupted before its start check ended; if this one fails, it restores the kernel from before that install, not that install's unverified one";
+
 /**
  * Copy the built kernel at `sourceRoot` (`dist/`, `package.json` and every
  * `productionModules` entry) to `<appRoot>/<version>` (H07). Atomic: the copy
  * is written to `<appRoot>/.<version>.<pid>.tmp` and renamed into place, so a
  * half-written copy is never used. An existing `<version>` dir (a same-version
  * reinstall) is renamed aside, the new one renamed in, then the old one
- * removed. A failure removes the temp dir and leaves an existing copy as it
- * was. Other versions are never touched here (`removeOldKernelApps`, after a
- * verified start). Returns the copy's path.
+ * removed, or with `keepReplaced` kept at `previousCopyDir` (install does, so a
+ * failed start can put it back) unless a copy is already kept there: that one,
+ * an interrupted install's rollback point, stays and the replaced copy is removed. A failure removes the temp dir and leaves an
+ * existing copy as it was. Other versions are never touched here
+ * (`removeOldKernelApps`, after a verified start). Returns the copy's path.
  */
 export function copyKernelApp(
   sourceRoot: string,
   appRoot: string,
   version: string,
   copy: (from: string, to: string) => void = defaultCopy,
+  keepReplaced = false,
 ): string {
   if (!VERSION_DIR.test(version)) throw new ServiceError(`studio service: ${JSON.stringify(version)} is not a usable version dir name`);
   const modules = productionModules(sourceRoot);
   const target = join(appRoot, version);
   const tmp = join(appRoot, `.${version}.${process.pid}.tmp`);
-  const aside = join(appRoot, `.${version}.${process.pid}.old`);
+  // A kept copy already there is an earlier, unverified install's rollback point: it stays, and the copy being replaced
+  // (that install's, never verified) is dropped like any other.
+  const keep = keepReplaced && !existsSync(previousCopyDir(appRoot, version));
+  const aside = keep ? previousCopyDir(appRoot, version) : join(appRoot, `.${version}.${process.pid}.old`);
   mkdirSync(appRoot, { recursive: true });
   rmSync(tmp, { recursive: true, force: true });
   try {
@@ -673,7 +741,7 @@ export function copyKernelApp(
     rmSync(tmp, { recursive: true, force: true });
     throw new ServiceError(`studio service: moving the kernel copy into ${target} failed: ${firstLine(err)}`);
   }
-  rmSync(aside, { recursive: true, force: true });
+  if (!keep) rmSync(aside, { recursive: true, force: true });
   return target;
 }
 
@@ -760,19 +828,107 @@ export function installService(options: ServiceOptions = {}, deps: ServiceDeps =
   for (const tool of RUN_CHECK_TOOLS) if (tools.found[tool] === null) r.warn(runCheckToolWarning(tool));
   for (const tool of CLAUDE_CLI_TOOLS) if (tools.found[tool] === null) r.warn(claudeCliToolWarning(tool));
 
-  copyKernelApp(sourceRoot, appRoot, version, r.copy);
+  const path = plistPath(r.homeDir);
+  // The rollback point lives on disk until a verified start removes it (`removeOldKernelApps`) or a rollback uses it,
+  // so an install interrupted before its check ends (Ctrl-C, a dropped session) never loses it: the next install finds
+  // it, keeps it, and warns.
+  const kept = previousCopyDir(appRoot, version);
+  const savedPlistPath = join(appRoot, PREVIOUS_PLIST_FILENAME);
+  const noPreviousPath = join(appRoot, NO_PREVIOUS_FILENAME);
+  const noPrevious = existsSync(noPreviousPath);
+  const savedPlist = noPrevious ? undefined : readFileIfPresent(savedPlistPath);
+  if (noPrevious || savedPlist !== undefined || existsSync(kept)) r.warn(INTERRUPTED_INSTALL_WARNING);
+  // After an interrupted first install, the plist and copy on disk were never verified: there is still nothing to restore.
+  const previousPlist = noPrevious ? undefined : (savedPlist ?? readFileIfPresent(path));
+  const creating = noPrevious || savedPlist !== undefined ? undefined : previousPlist === undefined ? noPreviousPath : savedPlistPath;
+  if (creating !== undefined) {
+    mkdirSync(appRoot, { recursive: true });
+    writeFileAtomic(creating, previousPlist ?? "");
+  }
+  try {
+    // With no previous agent, a copy this replaces is an interrupted install's, never verified: dropped, not kept.
+    copyKernelApp(sourceRoot, appRoot, version, r.copy, previousPlist !== undefined);
+  } catch (err) {
+    // Nothing was replaced: the plist is as it was, so there is no rollback point to keep.
+    if (creating !== undefined) rmSync(creating, { force: true });
+    throw err;
+  }
   const logs = join(dataDir, "logs");
   mkdirSync(logs, { recursive: true, mode: 0o700 });
   chmodSync(logs, 0o700);
-  const path = plistPath(r.homeDir);
   writePlistAtomic(path, content);
 
-  if (isLoaded(r)) {
-    bootout(r);
-    waitUntilBootedOut(r);
+  const previous: PreviousAgent = { plist: previousPlist, loaded: isLoaded(r), keptCopy: existsSync(kept) ? kept : undefined, appDir };
+  let errLogOffset: number;
+  try {
+    if (previous.loaded) {
+      bootout(r);
+      waitUntilBootedOut(r);
+    }
+    errLogOffset = fileSize(join(logs, STDERR_LOG_FILENAME));
+    bootstrap(r, path);
+  } catch (err) {
+    throw new ServiceError(`${firstLine(err)}${restoreAfterFailedLoad(r, previous)}`);
   }
-  bootstrap(r, path);
-  return { label: SERVICE_LABEL, plistPath: path, dataDir, appDir, version, tools: tools.found, path: tools.path };
+  return { label: SERVICE_LABEL, plistPath: path, dataDir, appDir, version, tools: tools.found, path: tools.path, previous, errLogOffset };
+}
+
+/** A file's content, or `undefined` when it does not exist. */
+function readFileIfPresent(path: string): string | undefined {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (err) {
+    if ((err as { code?: unknown }).code === "ENOENT") return undefined;
+    throw err;
+  }
+}
+
+/** A file's size, 0 when it does not exist or can't be read. */
+function fileSize(path: string): number {
+  try {
+    return statSync(path).size;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Put back what install replaced (upgrade rollback): the kept same-version install copy
+ * into `appDir`, then the previous plist. Throws when a step fails.
+ */
+function restorePreviousFiles(r: Resolved, previous: PreviousAgent & { plist: string }): void {
+  if (previous.keptCopy !== undefined && existsSync(previous.keptCopy)) {
+    rmSync(previous.appDir, { recursive: true, force: true });
+    renameSync(previous.keptCopy, previous.appDir);
+  }
+  writePlistAtomic(plistPath(r.homeDir), previous.plist);
+  // Used: the rollback point is gone, so the next install saves what runs now.
+  rmSync(join(dirname(previous.appDir), PREVIOUS_PLIST_FILENAME), { force: true });
+}
+
+/**
+ * Install's own rollback when the bootout or the bootstrap fails after the new
+ * plist was written: restore the previous agent's files and, when it was loaded
+ * and is gone now, load it again. Returns the clause the error line ends with
+ * ("" when there was no previous agent: the new plist stays, as before).
+ */
+function restoreAfterFailedLoad(r: Resolved, previous: PreviousAgent): string {
+  const { plist } = previous;
+  if (plist === undefined) return "";
+  const path = plistPath(r.homeDir);
+  try {
+    restorePreviousFiles(r, { ...previous, plist });
+  } catch (err) {
+    return `; restoring the previous agent failed too: ${firstLine(err)}`;
+  }
+  if (!previous.loaded) return `; restored the previous ${path} (not loaded, as before)`;
+  try {
+    if (isLoaded(r)) return `; restored the previous ${path}; the previous kernel is still loaded`;
+    bootstrap(r, path);
+  } catch (err) {
+    return `; restored the previous ${path}, but loading it failed: ${firstLine(err)}`;
+  }
+  return `; restored the previous agent (${path}) and loaded it again (not checked: run studio status)`;
 }
 
 /** What `verifyServiceStart` reads to tell the new kernel is answering; the CLI's own deps. */
@@ -786,18 +942,36 @@ export interface StartCheckProbe {
 export interface StartCheckOptions {
   /** The data dir the plist names (`InstallResult.dataDir`): its `api.json` and `logs/kernel.err.log`. */
   readonly dataDir: string;
-  /** Default `START_CHECK_TIMEOUT_MS`. */
+  /** Default `START_CHECK_TIMEOUT_MS`: the bound while the job has no live process. */
   readonly timeoutMs?: number;
+  /** Default `START_CHECK_LIVE_TIMEOUT_MS`: the bound while it has one. */
+  readonly liveTimeoutMs?: number;
   /** Default `START_CHECK_POLL_MS`. */
   readonly pollMs?: number;
+  /** `InstallResult.errLogOffset`: a failure shows only `kernel.err.log` lines past it. Default 0 (the whole file). */
+  readonly errLogOffset?: number;
+  /** `InstallResult.previous`: restored when the new kernel does not start. Absent ⇒ the plist is removed. */
+  readonly previous?: PreviousAgent;
+}
+
+/** The kernel that answers after a failed start: the restored previous one. */
+export interface RunningKernel {
+  readonly pid: number;
+  readonly version: string;
 }
 
 export type StartCheckResult =
   | { readonly ok: true; readonly pid: number; readonly version: string }
-  /** The failure output, one entry per line; the agent was booted out and its plist removed. */
-  | { readonly ok: false; readonly lines: readonly string[] };
+  /**
+   * The failure output, one entry per line, ending with which kernel runs now; the new agent was booted out and the
+   * previous one restored (or, with none, the plist removed). `running`: the restored kernel when it answered.
+   */
+  | { readonly ok: false; readonly lines: readonly string[]; readonly running?: RunningKernel };
 
-type Probe = { readonly up: true; readonly pid: number; readonly version: string } | { readonly up: false; readonly why: string };
+type Probe =
+  | { readonly up: true; readonly pid: number; readonly version: string }
+  /** `livePid`: the job's pid, when launchd reports one and it is alive (the slow-start progress). */
+  | { readonly up: false; readonly why: string; readonly livePid?: number };
 
 /** `<dataDir>/api.json`'s port and pid, or `undefined` when missing or unreadable. */
 function readApiInfoFile(dataDir: string): { port: number; pid: number } | undefined {
@@ -834,17 +1008,19 @@ async function probeOnce(r: Resolved, dataDir: string, probe: StartCheckProbe, d
   const facts = printFacts(r);
   if (facts === undefined) return { up: false, why: "the agent is not loaded" };
   if (facts.pid === undefined) return { up: false, why: "the agent has no running process" };
+  const notYet = (why: string): Probe => (probe.isPidAlive(facts.pid as number) ? { up: false, why, livePid: facts.pid } : { up: false, why });
   const info = readApiInfoFile(dataDir);
-  if (info === undefined) return { up: false, why: `no readable ${join(dataDir, API_INFO_FILENAME)}` };
-  if (info.pid !== facts.pid) return { up: false, why: `${API_INFO_FILENAME} names pid ${info.pid}, not the agent's pid ${facts.pid}` };
+  if (info === undefined) return notYet(`no readable ${join(dataDir, API_INFO_FILENAME)}`);
+  if (info.pid !== facts.pid) return notYet(`${API_INFO_FILENAME} names pid ${info.pid}, not the agent's pid ${facts.pid}`);
   if (!probe.isPidAlive(info.pid)) return { up: false, why: `pid ${info.pid} is gone` };
+  const live = (why: string): Probe => ({ up: false, why, livePid: info.pid });
   let token: string | undefined;
   try {
     token = probe.keychain.read(API_TOKEN_KEYCHAIN_SERVICE);
   } catch {
-    return { up: false, why: `Keychain read of "${API_TOKEN_KEYCHAIN_SERVICE}" failed` };
+    return live(`Keychain read of "${API_TOKEN_KEYCHAIN_SERVICE}" failed`);
   }
-  if (token === undefined || token === "") return { up: false, why: `no API token in Keychain item "${API_TOKEN_KEYCHAIN_SERVICE}" yet` };
+  if (token === undefined || token === "") return live(`no API token in Keychain item "${API_TOKEN_KEYCHAIN_SERVICE}" yet`);
   const timeoutMs = Math.max(1, Math.min(START_CHECK_FETCH_TIMEOUT_MS, deadline - r.now()));
   let res: Response;
   try {
@@ -855,25 +1031,30 @@ async function probeOnce(r: Resolved, dataDir: string, probe: StartCheckProbe, d
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
-    return { up: false, why: `GET /status on ${API_HOST}:${info.port} did not answer` };
+    return live(`GET /status on ${API_HOST}:${info.port} did not answer`);
   }
   if (res.status !== 200) {
     await res.body?.cancel().catch(() => {});
-    return { up: false, why: `GET /status answered ${res.status}` };
+    return live(`GET /status answered ${res.status}`);
   }
   let body: unknown;
   try {
     body = await res.json();
   } catch {
-    return { up: false, why: "GET /status sent an unreadable answer" };
+    return live("GET /status sent an unreadable answer");
   }
   const kernel = typeof body === "object" && body !== null ? (body as { kernel?: { version?: unknown; pid?: unknown } }).kernel : undefined;
-  if (typeof kernel?.pid === "number" && kernel.pid !== info.pid) return { up: false, why: `GET /status answered for pid ${kernel.pid}` };
+  if (typeof kernel?.pid === "number" && kernel.pid !== info.pid) return live(`GET /status answered for pid ${kernel.pid}`);
   return { up: true, pid: info.pid, version: typeof kernel?.version === "string" ? kernel.version : "unknown" };
 }
 
-/** The last `n` lines of `path` (at most `LOG_TAIL_MAX_BYTES` read, each cut to `STDERR_LINE_MAX`), or `undefined` when unreadable. */
-function tailLines(path: string, n: number): string[] | undefined {
+/**
+ * The last `n` lines `path` got past byte `offset` (log window): only what was written during this start, never an older
+ * run's lines. A file now shorter than `offset` was cut (rotated or truncated) and is read from its start. At most
+ * `LOG_TAIL_MAX_BYTES` are read, each line cut to `STDERR_LINE_MAX`; `more` when lines were left out. `undefined` when
+ * unreadable.
+ */
+function linesSince(path: string, offset: number, n: number): { lines: string[]; more: boolean } | undefined {
   let fd: number;
   try {
     fd = openSync(path, "r");
@@ -882,14 +1063,16 @@ function tailLines(path: string, n: number): string[] | undefined {
   }
   try {
     const size = fstatSync(fd).size;
-    const length = Math.min(size, LOG_TAIL_MAX_BYTES);
-    const buffer = Buffer.alloc(length);
-    const read = readSync(fd, buffer, 0, length, size - length);
+    const start = size < offset ? 0 : offset;
+    const from = Math.max(start, size - LOG_TAIL_MAX_BYTES);
+    const buffer = Buffer.alloc(size - from);
+    const read = readSync(fd, buffer, 0, buffer.length, from);
     let lines = buffer.subarray(0, read).toString("utf8").split(/\r?\n/);
     // A read that starts mid-file starts mid-line.
-    if (length < size) lines = lines.slice(1);
+    if (from > start) lines = lines.slice(1);
     while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
-    return lines.slice(-n).map((l) => (l.length > STDERR_LINE_MAX ? `${l.slice(0, STDERR_LINE_MAX)}...` : l));
+    const more = from > start || lines.length > n;
+    return { lines: lines.slice(-n).map((l) => (l.length > STDERR_LINE_MAX ? `${l.slice(0, STDERR_LINE_MAX)}...` : l)), more };
   } catch {
     return undefined;
   } finally {
@@ -906,20 +1089,58 @@ function isKeychainFailure(line: string): boolean {
 export const KEYCHAIN_PROMPT_HINT =
   "studio service: hint: a Keychain prompt for /usr/bin/security may be waiting: choose Always Allow, then run studio service install again";
 
-/** The failure output, after reading `last exit code`, the log tail, then booting the agent out and removing the plist. */
-function startFailure(r: Resolved, dataDir: string, timeoutMs: number, last: string): string[] {
-  const lines = [`studio service: the kernel did not answer GET /status within ${timeoutMs / 1000} s (last: ${last})`];
-  // Before the bootout: afterwards launchctl print knows no job.
+/** The last line when no kernel runs after a failed start (upgrade rollback). */
+const NONE_RUNNING = "studio service: no Studio kernel is running now";
+
+type Waited = { readonly up: true; readonly pid: number; readonly version: string } | { readonly up: false; readonly text: string };
+
+/**
+ * Probe every `pollMs` until the kernel answers (`probeOnce`). The bound is `timeoutMs` while the job shows no live
+ * process and `liveTimeoutMs` while it does (slow start), both from the first probe; a process that dies past
+ * `timeoutMs` ends the wait at once. A failure is described as "did not answer GET /status within <s> s".
+ */
+async function waitForAnswer(r: Resolved, dataDir: string, probe: StartCheckProbe, options: StartCheckOptions): Promise<Waited> {
+  const started = r.now();
+  const baseDeadline = started + (options.timeoutMs ?? START_CHECK_TIMEOUT_MS);
+  const liveDeadline = Math.max(baseDeadline, started + (options.liveTimeoutMs ?? START_CHECK_LIVE_TIMEOUT_MS));
+  const pollMs = options.pollMs ?? START_CHECK_POLL_MS;
+  for (;;) {
+    const result = await probeOnce(r, dataDir, probe, liveDeadline);
+    if (result.up) return result;
+    const left = (result.livePid === undefined ? baseDeadline : liveDeadline) - r.now();
+    if (left <= 0) {
+      const seconds = Math.round((r.now() - started) / 1000);
+      const alive = result.livePid === undefined ? "" : `; its process (pid ${result.livePid}) was still running`;
+      return { up: false, text: `did not answer GET /status within ${seconds} s${alive} (last: ${result.why})` };
+    }
+    await r.delay(Math.min(pollMs, left));
+  }
+}
+
+/** The failure's diagnosis: the reason, `last exit code` (read before any bootout), and what the start wrote to `kernel.err.log`. */
+function diagnose(r: Resolved, dataDir: string, text: string, errLogOffset: number): string[] {
+  const lines = [`studio service: the kernel ${text}`];
   lines.push(`studio service: launchctl print: last exit code = ${printFacts(r)?.lastExitCode ?? "unknown"}`);
   const logPath = join(dataDir, "logs", STDERR_LOG_FILENAME);
-  const tail = tailLines(logPath, START_FAILURE_LOG_LINES);
-  if (tail === undefined || tail.length === 0) {
-    lines.push(`studio service: nothing in ${logPath}`);
+  const since = linesSince(logPath, errLogOffset, START_FAILURE_LOG_LINES);
+  if (since === undefined || since.lines.length === 0) {
+    lines.push(`studio service: nothing was written to ${logPath} during this start`);
   } else {
-    lines.push(`studio service: last ${tail.length} lines of ${logPath}:`, ...tail.map((l) => `  ${l}`));
-    if (tail.some(isKeychainFailure)) lines.push(KEYCHAIN_PROMPT_HINT);
+    const count = since.lines.length;
+    const what = since.more ? `last ${count} lines` : count === 1 ? "1 line" : `${count} lines`;
+    lines.push(`studio service: ${what} written to ${logPath} during this start:`, ...since.lines.map((l) => `  ${l}`));
+    if (since.lines.some(isKeychainFailure)) lines.push(KEYCHAIN_PROMPT_HINT);
   }
-  // So launchd neither restarts it in a loop now nor starts it at the next login (RunAtLoad).
+  return lines;
+}
+
+/**
+ * Take the new agent down and put the previous one back (upgrade rollback). Returns the lines, and whether a restored agent
+ * was loaded (so it is checked next). With no previous plist (a first install) the new plist is removed, as before:
+ * launchd neither restarts a broken kernel in a loop nor starts it at the next login.
+ */
+function rollBack(r: Resolved, dataDir: string, previous: PreviousAgent | undefined): { lines: string[]; loaded: boolean } {
+  const lines: string[] = [];
   const path = plistPath(r.homeDir);
   let unloaded = true;
   try {
@@ -928,32 +1149,61 @@ function startFailure(r: Resolved, dataDir: string, timeoutMs: number, last: str
     unloaded = false;
     lines.push(`${firstLine(err)}; run studio service uninstall`);
   }
-  try {
-    rmSync(path, { force: true });
-    lines.push(
-      `studio service: ${unloaded ? `${SERVICE_LABEL} booted out and ` : ""}${path} removed; the install copy and ${dataDir} are kept`,
-    );
-  } catch (err) {
-    lines.push(`studio service: cannot remove ${path}: ${firstLine(err)}`);
+  const plist = previous?.plist;
+  if (previous === undefined || plist === undefined) {
+    try {
+      rmSync(path, { force: true });
+      // Used: the next install starts from "no agent", which is now true.
+      if (previous !== undefined && unloaded) rmSync(join(dirname(previous.appDir), NO_PREVIOUS_FILENAME), { force: true });
+      lines.push(`studio service: ${unloaded ? `${SERVICE_LABEL} booted out and ` : ""}${path} removed; the install copy and ${dataDir} are kept`);
+    } catch (err) {
+      lines.push(`studio service: cannot remove ${path}: ${firstLine(err)}`);
+    }
+    if (unloaded) lines.push(NONE_RUNNING);
+    return { lines, loaded: false };
   }
-  return lines;
+  try {
+    restorePreviousFiles(r, { ...previous, plist });
+  } catch (err) {
+    lines.push(`studio service: restoring the previous agent failed: ${firstLine(err)}`);
+    if (unloaded) lines.push(NONE_RUNNING);
+    return { lines, loaded: false };
+  }
+  const restored = `${path}${previous.keptCopy === undefined ? "" : ` and its install copy ${previous.appDir}`}`;
+  if (!unloaded) {
+    lines.push(`studio service: restored the previous agent's files (${restored}), but the new agent may still be loaded`);
+    return { lines, loaded: false };
+  }
+  if (!previous.loaded) {
+    lines.push(`studio service: restored the previous ${restored} (it was not loaded before this install, so it is not loaded now)`, NONE_RUNNING);
+    return { lines, loaded: false };
+  }
+  try {
+    waitUntilBootedOut(r);
+    bootstrap(r, path);
+  } catch (err) {
+    lines.push(`studio service: restored the previous agent (${restored}), but loading it failed: ${firstLine(err)}`, NONE_RUNNING);
+    return { lines, loaded: false };
+  }
+  lines.push(`studio service: restored the previous agent: ${restored}, loaded again`);
+  return { lines, loaded: true };
 }
 
 /**
- * The start check after `installService` (H07): probe every `pollMs` until
- * the new kernel answers `GET /status` (`probeOnce`) or `timeoutMs` (15 s)
- * runs out. A missing or unreadable `api.json`, a pid other than the job's, no
- * API token yet (a first install's kernel creates it), a refused connection
- * or a non-200 answer all mean "not up yet". The deadline is checked between
- * probes; one probe's Keychain read (`security`, at most 10 s, `keychain.ts`)
- * can't be cut short, so a hung read can run past it once.
+ * The start check after `installService` (H07): probe every `pollMs` until the new kernel answers `GET /status`
+ * (`probeOnce`). It waits `timeoutMs` (15 s) while launchd reports no live process for the job, and up to
+ * `liveTimeoutMs` (120 s) while it does (slow start): a live process is a kernel still starting, which a loaded machine
+ * slows. A missing or unreadable `api.json`, a pid other than the job's, no API token yet (a first install's kernel
+ * creates it), a refused connection or a non-200 answer all mean "not up yet". The deadline is checked between
+ * probes; one probe's Keychain read (`security`, at most 10 s, `keychain.ts`) can't be cut short, so a hung read can
+ * run past it once.
  *
- * Passing ⇒ `{ok: true, pid, version}` (from `/status`). Failing ⇒ the
- * failure output (the last probe's reason, `launchctl print`'s `last exit
- * code`, the last `START_FAILURE_LOG_LINES` lines of `kernel.err.log`, and a
- * Keychain-prompt hint when that tail shows a Keychain failure); the agent is
- * booted out and the plist removed (the install copy and the data dir are
- * kept), so launchd can't restart a broken kernel in a loop or at the next
+ * Passing ⇒ `{ok: true, pid, version}` (from `/status`). Failing ⇒ the failure output: the last probe's reason,
+ * `launchctl print`'s `last exit code`, the `kernel.err.log` lines written past `errLogOffset` (log window; or that none
+ * were) and a Keychain-prompt hint when they show a Keychain failure. Then the new agent is booted out and the
+ * previous one restored (upgrade rollback: its plist and its kept install copy, loaded again when it was loaded, then checked
+ * the same way), and the output ends by saying which kernel runs now. With no previous agent the plist is removed
+ * (the install copy and the data dir are kept), so launchd can't restart a broken kernel in a loop or at the next
  * login.
  */
 export async function verifyServiceStart(
@@ -962,19 +1212,19 @@ export async function verifyServiceStart(
   deps: ServiceDeps = {},
 ): Promise<StartCheckResult> {
   const r = resolveDeps(deps);
-  const timeoutMs = options.timeoutMs ?? START_CHECK_TIMEOUT_MS;
-  const pollMs = options.pollMs ?? START_CHECK_POLL_MS;
-  const deadline = r.now() + timeoutMs;
-  let last = "not probed";
-  for (;;) {
-    const result = await probeOnce(r, options.dataDir, probe, deadline);
-    if (result.up) return { ok: true, pid: result.pid, version: result.version };
-    last = result.why;
-    const left = deadline - r.now();
-    if (left <= 0) break;
-    await r.delay(Math.min(pollMs, left));
+  const first = await waitForAnswer(r, options.dataDir, probe, options);
+  if (first.up) return { ok: true, pid: first.pid, version: first.version };
+  const lines = diagnose(r, options.dataDir, first.text, options.errLogOffset ?? 0);
+  const rollback = rollBack(r, options.dataDir, options.previous);
+  lines.push(...rollback.lines);
+  if (!rollback.loaded) return { ok: false, lines };
+  const again = await waitForAnswer(r, options.dataDir, probe, options);
+  if (!again.up) {
+    lines.push(`studio service: the restored previous kernel ${again.text.replace(/ \(last: /, " either (last: ")}; no Studio kernel is answering now`);
+    return { ok: false, lines };
   }
-  return { ok: false, lines: startFailure(r, options.dataDir, timeoutMs, last) };
+  lines.push(`studio service: the previous kernel is running: kernel ${again.version} (pid ${again.pid}); the new one was not installed`);
+  return { ok: false, lines, running: { pid: again.pid, version: again.version } };
 }
 
 /**
