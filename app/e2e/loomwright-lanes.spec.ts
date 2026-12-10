@@ -1,0 +1,187 @@
+// The Lanes page in the built app against the fixture kernel: a parallel run whose wave 1 lanes are finished (done,
+// abandoned, merged) above wave 2's live ones. Each finished lane is one line until the owner opens it; the parked, the
+// questioned and the running lanes stay full, and a running lane's "Tell this lane" says it can be told once it parks.
+// It writes the page's light and dark screenshots: to the test's output dir, or to `LANES_SHOTS=<dir>`. Run
+// `npm run build` first.
+//
+// The e2e project has no `jsx`, so the test ids below are repeated from `LanesTab.tsx`.
+import { mkdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "@playwright/test";
+import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
+import type { LaneDetail, LanePageView, LoomwrightWorkspaceResponse, PausedRunsResponse } from "../src/api/contract";
+import { launchApp } from "./electron-harness";
+import { cannedStatus, startFixtureKernel } from "./fixture-kernel";
+import type { FixtureKernel } from "./fixture-kernel";
+
+const CHECKOUT = "/Users/owner/code/studio-sandbox";
+const RUN = "automate-2026-12-10-091500";
+const THEMES = ["light", "dark"] as const;
+
+let app: ElectronApplication | undefined;
+let fixture: FixtureKernel | undefined;
+const pageErrors: string[] = [];
+
+test.afterEach(async () => {
+  await app?.close();
+  app = undefined;
+  await fixture?.close();
+  fixture = undefined;
+  expect(pageErrors.splice(0), "the window logged no uncaught page errors").toEqual([]);
+});
+
+const workspace: LoomwrightWorkspaceResponse = {
+  workspace_id: 1,
+  path: CHECKOUT,
+  repo: "vikashruhilgit/studio-sandbox",
+  state: "ready",
+  loomwright: { plugin_version: "18.13.1" },
+  reports: [],
+  signals: [],
+  schedule: null,
+  readiness: { running: false, result: null },
+  catch_up: { plugin_version: "18.13.1", from_version: null, pending: [], withheld: [], effects: "unread" },
+  running: { loomwright: { state: "live", run_ids: [RUN] }, sessions: [] },
+  actions: [],
+  bodies: {},
+  stale_bodies: {},
+};
+
+const steps = (states: readonly string[]): LaneDetail["steps"] =>
+  ["Pick", "Plan", "Build", "Heal", "Drain", "Decide", "Merge"].map((name, i) => ({ id: name.toLowerCase(), name, state: states[i] ?? "pending", started_at: null, ended_at: null }));
+
+function lane(over: Partial<LaneDetail>): LaneDetail {
+  return {
+    lane: "L1",
+    kernel_state: "running",
+    state: "running",
+    reason: null,
+    item: ".supervisor/requirements/wave/a.md",
+    branch: "lw/item-a",
+    pr: null,
+    pr_state: null,
+    ci: null,
+    ci_slot: null,
+    started_at: "2026-12-10T09:15:00Z",
+    ended_at: null,
+    steps: steps(["done", "active"]),
+    wave: { wave: 2, state: "working", pr: null, branch: null },
+    counted_tokens: 182_400,
+    partial: false,
+    progress: [
+      { kind: "text", at: "2026-12-10T10:02:00Z", tool: null, text: "Reading the requirement.", session: "s-1" },
+      { kind: "tool", at: "2026-12-10T10:03:00Z", tool: "Bash", text: "Run the app's tests", session: "s-1" },
+    ],
+    questions: [],
+    tell: "working",
+    ...over,
+  };
+}
+
+const done = (n: number, file: string, pr: number, state: LaneDetail["kernel_state"], lw: string, prState: string | null): LaneDetail =>
+  lane({
+    lane: `L${n}`,
+    kernel_state: state,
+    state: lw,
+    item: `.supervisor/requirements/wave/${file}`,
+    branch: `lw/${file.replace(/\.md$/, "")}`,
+    pr: prState === null ? null : `https://github.com/vikashruhilgit/studio-sandbox/pull/${pr}`,
+    pr_state: prState,
+    ended_at: "2026-12-10T08:40:00Z",
+    steps: steps(["done", "done", "done", "done", "done", "done", "done"]),
+    wave: { wave: 1, state: "merged", pr: "https://github.com/vikashruhilgit/studio-sandbox/pull/120", branch: "lw/automate/w1" },
+    tell: "closed",
+  });
+
+const run: LanePageView = {
+  lane_run: 7,
+  parent_run_id: RUN,
+  coordinator_session: 412,
+  agent: "lw-manager",
+  settled: false,
+  counts: { total: 6, running: 1, waiting: 1, done: 2, abandoned: 1, stopped: 1 },
+  generated_at: "2026-12-10T10:04:00Z",
+  run_started_at: "2026-12-10T07:30:00Z",
+  lanes: [
+    done(1, "lanes-collapse.md", 121, "done", "removed", "MERGED"),
+    done(2, "note-wording.md", 122, "done", "removed", "MERGED"),
+    done(3, "dark-contrast.md", 0, "abandoned", "abandoned", null),
+    lane({
+      lane: "L4",
+      kernel_state: "awaiting_input",
+      state: "awaiting_input",
+      item: ".supervisor/requirements/wave/queue-order.md",
+      questions: [{ lane: "L4", tool_use_id: "toolu_4", question: "Two plans touch RunQueue.tsx. Go on in parallel?", header: "AUT-OVERLAP", options: ["Continue", "Stop here"], asked_at: null }],
+      steps: steps(["done", "waiting"]),
+      tell: "waiting_question",
+    }),
+    lane({ lane: "L5", item: ".supervisor/requirements/wave/lane-tell.md", pr: "https://github.com/vikashruhilgit/studio-sandbox/pull/125", pr_state: "OPEN", ci: "pending", steps: steps(["done", "done", "active"]) }),
+    lane({ lane: "L6", kernel_state: "stopped", state: "parked", item: ".supervisor/requirements/wave/settings-copy.md", steps: steps(["done", "done", "held"]), tell: "ready" }),
+  ],
+  read_error: null,
+  lane_states_read: true,
+};
+
+const ok = (body: unknown) => ({ status: 200, body });
+
+function routes() {
+  const parked: PausedRunsResponse = { runs: [], unreadable: [] };
+  return {
+    "GET /status": ok(cannedStatus()),
+    "GET /loomwright/overview": ok({ workspaces: [workspace] }),
+    "GET /loomwright/workspaces/:id": ok(workspace),
+    "GET /loomwright/workspaces/:id/lanes/:run_id": ok({ workspace_id: 1, run }),
+    "GET /automate/paused-runs": ok(parked),
+  };
+}
+
+async function open(): Promise<Page> {
+  fixture = await startFixtureKernel({ routes: routes() as never });
+  app = await launchApp(fixture.env);
+  const page = await app.firstWindow();
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 2500 });
+  await page.evaluate((hash) => {
+    window.location.hash = hash;
+  }, `#/loomwright/1/lanes?run=${RUN}`);
+  return page;
+}
+
+async function screenshots(page: Page, name: string, testInfo: TestInfo): Promise<void> {
+  const dir = process.env.LANES_SHOTS;
+  if (dir !== undefined) mkdirSync(dir, { recursive: true });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const theme of THEMES) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.theme = value;
+    }, theme);
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(theme);
+    const file = `lanes-${name}-${theme}.png`;
+    const path = dir === undefined ? testInfo.outputPath(file) : join(dir, file);
+    await page.screenshot({ path, fullPage: true, animations: "disabled" });
+    expect(statSync(path).size, `${file} was written`).toBeGreaterThan(1000);
+  }
+}
+
+test("Lanes: wave 1's finished lanes are one line each above wave 2's live lanes, and open to the full block", async ({}, testInfo) => {
+  const page = await open();
+  const lanes = page.getByTestId("lanes-lane");
+  await expect(lanes).toHaveCount(6);
+  for (const [i, collapsed] of [true, true, true, false, false, false].entries()) {
+    if (collapsed) await expect(lanes.nth(i)).toHaveAttribute("data-collapsed", "true");
+    else await expect(lanes.nth(i)).not.toHaveAttribute("data-collapsed", "true");
+  }
+  await expect(lanes.nth(0).getByTestId("lanes-lane-summary")).toContainText("PR #121 MERGED");
+  await expect(lanes.nth(0).getByTestId("lanes-progress")).toHaveCount(0);
+  // A running lane can't be told now; Loomwright refuses a note to a live session (lane_running), so the box says so.
+  await expect(lanes.nth(4).getByTestId("lanes-tell-status")).toHaveText("The lane is working; it can be told once it parks.");
+  await expect(lanes.nth(5).getByTestId("lanes-tell")).toHaveAttribute("data-tell", "ready");
+  await screenshots(page, "collapsed", testInfo);
+
+  await lanes.nth(0).getByRole("button", { name: "Show L1 in full" }).click();
+  await expect(lanes.nth(0)).not.toHaveAttribute("data-collapsed", "true");
+  await expect(lanes.nth(0).getByTestId("lanes-progress")).toBeVisible();
+  await expect(lanes.nth(1)).toHaveAttribute("data-collapsed", "true");
+  await screenshots(page, "one-opened", testInfo);
+});
