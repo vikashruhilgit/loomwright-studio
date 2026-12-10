@@ -2292,6 +2292,11 @@ export interface LanePageView {
   readonly run_started_at: string | null;
   readonly lanes: readonly LaneDetail[];
   readonly read_error: string | null;
+  /**
+   * Whether the kernel read where each lane stands now (its lane table, each lane's process and inbox). False when that
+   * read failed (for example `ps` timed out under load): every `kernel_state` is then null, never a guessed "stopped".
+   */
+  readonly lane_states_read: boolean;
 }
 
 export interface LanePageResponse {

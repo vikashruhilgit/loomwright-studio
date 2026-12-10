@@ -333,27 +333,69 @@ export function readLaneTable(checkout: string, parentRunId: string): LaneTableR
   }
 }
 
-/** What `ps` says about one pid: its `lstart` and full command line, or `undefined` when it is gone. */
+/**
+ * What `ps` says about one pid: its `lstart` and full command line, or `undefined` when no such process runs. Throws
+ * `PsReadError` when `ps` itself fails (it timed out under load, could not start, or answered something unreadable):
+ * a failed read is never "the process is gone", so a working lane never reads stopped from it.
+ */
 export type PsRead = (pid: number) => { readonly lstart: string; readonly command: string } | undefined;
 
-/** The real read: `/bin/ps -o lstart= -p <pid>` and `/bin/ps -ww -o command= -p <pid>`. */
-export const psRead: PsRead = (pid) => {
-  try {
-    const opts = { encoding: "utf8" as const, timeout: 5_000, stdio: ["ignore", "pipe", "ignore"] as ["ignore", "pipe", "ignore"] };
-    const lstart = execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], opts).trim();
-    const command = execFileSync("/bin/ps", ["-ww", "-o", "command=", "-p", String(pid)], opts).trim();
-    return lstart === "" ? undefined : { lstart, command };
-  } catch {
-    return undefined;
+/** `ps` itself failed: nothing is known about the process. */
+export class PsReadError extends Error {
+  constructor(pid: number, why: string) {
+    super(`ps -p ${String(pid)} failed: ${why}`);
+    this.name = "PsReadError";
   }
-};
+}
+
+/** One `ps -o lstart= -o command=` line: `lstart` is its first five words (`Thu Dec 10 08:39:55 2026`). Pure. */
+export function parsePsLine(line: string): { readonly lstart: string; readonly command: string } | undefined {
+  const m = /^\s*(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*\S)\s*$/.exec(line);
+  return m === null ? undefined : { lstart: m[1] as string, command: m[2] as string };
+}
+
+/** How long one `ps` may take; under load 55 to 78 on 12 CPUs (2026-12-10) a spawn took seconds. */
+export const PS_TIMEOUT_MS = 5_000;
+
+/** Runs `/bin/ps` with `args`, as `execFileSync` does: its stdout, or a throw carrying `status`, `signal`, `code`, `stdout`. */
+export type PsExec = (args: readonly string[]) => string;
+
+const realPsExec: PsExec = (args) => execFileSync("/bin/ps", [...args], { encoding: "utf8", timeout: PS_TIMEOUT_MS, stdio: ["ignore", "pipe", "ignore"] });
+
+/**
+ * A `PsRead` over `exec`: one `ps -ww -o lstart= -o command= -p <pid>` (one process spawn, not two: it runs on the
+ * event loop). `ps` exits 1 with no output for a pid that does not exist: that is `undefined`. Any other failure (a
+ * timeout's SIGTERM, a spawn error, unreadable output) throws `PsReadError`.
+ */
+export function psReadWith(exec: PsExec): PsRead {
+  return (pid) => {
+    let out: string;
+    try {
+      out = exec(["-ww", "-o", "lstart=", "-o", "command=", "-p", String(pid)]);
+    } catch (err) {
+      const e = (typeof err === "object" && err !== null ? err : {}) as { status?: unknown; signal?: unknown; code?: unknown; stdout?: unknown };
+      const quiet = e.stdout === undefined || e.stdout === null || String(e.stdout).trim() === "";
+      if (e.status === 1 && (e.signal === null || e.signal === undefined) && quiet) return undefined;
+      throw new PsReadError(pid, typeof e.code === "string" ? e.code : typeof e.signal === "string" ? `killed by ${e.signal}` : `exit ${String(e.status)}`);
+    }
+    const line = out.split("\n").find((l) => l.trim() !== "");
+    if (line === undefined) return undefined;
+    const seen = parsePsLine(line);
+    if (seen === undefined) throw new PsReadError(pid, "unreadable output");
+    return seen;
+  };
+}
+
+/** The real read. */
+export const psRead: PsRead = psReadWith(realPsExec);
 
 /** Whitespace folded, as Loomwright's `_trim_ws` compares `lstart`. */
 const fold = (s: string): string => s.replace(/\s+/g, " ").trim();
 
 /**
  * Loomwright's lane liveness proof (`lanes_proc_alive`): the recorded pid runs, its `lstart` equals the table's, and its
- * command line is this lane's `_lane-run <lane_dir>` wrapper. A recycled pid is never alive. Pure over `ps`.
+ * command line is this lane's `_lane-run <lane_dir>` wrapper. A recycled pid is never alive. Pure over `ps`; throws what
+ * `ps` throws (a failed read proves nothing either way).
  */
 export function laneProcAlive(row: LaneTableRow, ps: PsRead): boolean {
   if (row.pid === null || row.pid_start === null) return false;
@@ -433,7 +475,7 @@ export type LaneKernelState = LiveLane["state"] | "done" | "abandoned" | "stoppe
  * `_lane-run` wrapper passes Loomwright's liveness proof, its inbox holds a pending question, or it was answered within
  * the resume grace. A lane whose process ended with no question and no fresh answer (it died, stalled or parked) is
  * not in flight: nothing will move it without the coordinator. `{live: [], counts: null}` with no table or no lane
- * row. `undefined` when the table or an inbox can't be read, for the caller to fail closed. Reads only: `ps` and the
+ * row. `undefined` when the table, an inbox or `ps` can't be read, for the caller to fail closed. Reads only: `ps` and the
  * lane's inbox; never a script.
  */
 export function readLanesOf(
@@ -536,14 +578,23 @@ export async function stopLane(
     line = `lane-remove failed: ${err instanceof Error ? firstLine(err.message) : "unreadable"}`;
   }
   // Refused (or failed): Loomwright's recorded stop for the lane's process, only after its own liveness proof.
-  if (!laneProcAlive(row, deps.ps)) return { lane: row.lane, outcome: "not_running", detail: line.slice(0, 300) };
+  const alive = (): boolean | "unknown" => {
+    try {
+      return laneProcAlive(row, deps.ps);
+    } catch {
+      return "unknown";
+    }
+  };
+  const first = alive();
+  if (first === "unknown") return { lane: row.lane, outcome: "failed", detail: `${line.slice(0, 200)}; whether its process runs can't be read now (ps failed), so it was not signalled` };
+  if (!first) return { lane: row.lane, outcome: "not_running", detail: line.slice(0, 300) };
   try {
     deps.signal(row.pid as number, "SIGTERM");
   } catch (err) {
     return { lane: row.lane, outcome: "failed", detail: `${line.slice(0, 200)}; TERM failed: ${err instanceof Error ? firstLine(err.message) : "unknown"}` };
   }
   for (let waited = 0; waited < LANE_TERM_WAIT_MS; waited += 500) {
-    if (!laneProcAlive(row, deps.ps)) return { lane: row.lane, outcome: "stopped", detail: `${line.slice(0, 250)}; its _lane-run wrapper was sent TERM and ended` };
+    if (alive() === false) return { lane: row.lane, outcome: "stopped", detail: `${line.slice(0, 250)}; its _lane-run wrapper was sent TERM and ended` };
     await deps.sleep(500);
   }
   return { lane: row.lane, outcome: "term_sent", detail: `${line.slice(0, 250)}; its _lane-run wrapper was sent TERM and still runs` };

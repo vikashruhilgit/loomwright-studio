@@ -12,7 +12,7 @@ import { useId, useRef, useState } from "react";
 import type { StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
-import { NO_ANSWER_TEXT } from "../schedules/model";
+import { NO_ANSWER_TEXT, timedOutResult } from "../schedules/model";
 import { API_KEY_KEYCHAIN_ITEM, API_KEY_PROVIDER, SETTINGS_TEST_IDS as IDS, type SettingsView, healthViewOf, isRecord, providerName, providerReady, safe } from "./model";
 import { Dot } from "./parts";
 
@@ -27,8 +27,10 @@ function refusalCode(body: unknown): string | undefined {
 }
 
 /** The words for the kernel's answer to a switch. */
-export function choiceNote(status: number, body: unknown, provider: string): Note {
+export function choiceNote(status: number, body: unknown, provider: string, timedOut = false): Note {
   const name = providerName(provider);
+  // A switch restarts the kernel: an answer that ran past its deadline may still have switched (2026-12-10, a slow kernel).
+  if (status === 0 && timedOut) return { tone: "danger", text: `The kernel took too long to answer. It may still be switching to the ${name}; this reads the settings again to show what happened.` };
   if (status === 0) return { tone: "danger", text: "The kernel did not answer, so nothing was changed." };
   if (status === 202 && isRecord(body)) {
     return body.restarting === true
@@ -51,7 +53,8 @@ export function choiceNote(status: number, body: unknown, provider: string): Not
 }
 
 /** The words for the kernel's answer to a saved key. */
-export function keyNote(status: number, body: unknown): Note {
+export function keyNote(status: number, body: unknown, timedOut = false): Note {
+  if (status === 0 && timedOut) return { tone: "danger", text: "The kernel took too long to answer, so the key may or may not be stored. Check the API key's status here before entering it again." };
   if (status === 0) return { tone: "danger", text: "The kernel did not answer, so the key was not stored. Enter it again." };
   if (status === 200) return { tone: "ok", text: `Stored in the Keychain as ${API_KEY_KEYCHAIN_ITEM}. Studio never shows it again.` };
   if (refusalCode(body) === "invalid_key") return { tone: "danger", text: "That isn't a whole API key: it starts sk-ant-, is longer than 80 characters, and has no spaces. A subscription token (sk-ant-oat…) can't go here. Nothing was stored." };
@@ -101,9 +104,10 @@ export function ProviderChoice({ api, view, offline, onChanged }: ProviderChoice
     try {
       const res = await api.request({ method: "PUT", path: "/settings/auth-provider", body: { provider } });
       const body = "body" in res ? res.body : undefined;
-      setChoice(choiceNote(res.status, body, provider));
+      const slow = timedOutResult(res);
+      setChoice(choiceNote(res.status, body, provider, slow));
       if (res.status === 200) onChanged();
-      if (res.status === 202 && isRecord(body) && body.restarting === true) {
+      if (slow || (res.status === 202 && isRecord(body) && body.restarting === true)) {
         setTimeout(() => {
           setChoice(undefined);
           onChanged();
@@ -127,8 +131,9 @@ export function ProviderChoice({ api, view, offline, onChanged }: ProviderChoice
     setBusy(true);
     try {
       const res = await api.request({ method: "PUT", path: "/settings/api-key", body: { key } });
-      setSaved(keyNote(res.status, "body" in res ? res.body : undefined));
-      if (res.status === 200) onChanged();
+      const slow = timedOutResult(res);
+      setSaved(keyNote(res.status, "body" in res ? res.body : undefined, slow));
+      if (res.status === 200 || slow) onChanged();
     } catch {
       setSaved({ tone: "danger", text: NO_ANSWER_TEXT });
     } finally {

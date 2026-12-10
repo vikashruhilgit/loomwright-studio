@@ -145,6 +145,7 @@ async function send<R>(api: StudioBridge, request: ApiRequest): Promise<Reply<R>
 
 /** Why a write failed, in words: the kernel's refusal sentence (attention), or what went wrong (danger). */
 function writeFailure(what: string, request: string, reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>, paths: readonly string[], home: string | undefined): Notice {
+  if (reply.kind === "unreachable" && reply.timedOut === true) return { tone: "attention", text: `${what}: the kernel took too long to answer. It may still have made the change; check before trying again.` };
   if (reply.kind === "unreachable") return { tone: "danger", text: `${what}: the kernel could not be reached. Nothing was changed.` };
   if (reply.kind === "refused" && reply.status === 400 && reply.message !== undefined) return { tone: "attention", text: `${what}. ${plainSentence(reply.message, paths, home)}` };
   return { tone: "danger", text: `${what}: ${failureDetail(request, reply)}.` };

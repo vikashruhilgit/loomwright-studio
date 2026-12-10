@@ -126,6 +126,28 @@ describe("the answers in words", () => {
     expect(choiceNote(0, undefined, "api-key").tone).toBe("danger");
   });
 
+  it("a switch or a key whose answer timed out never says nothing changed: the kernel may still have made it", () => {
+    expect(choiceNote(0, undefined, "api-key", true).text).toMatch(/^The kernel took too long to answer\. It may still be switching to the /);
+    expect(choiceNote(0, undefined, "api-key").text).toBe("The kernel did not answer, so nothing was changed.");
+    expect(keyNote(0, undefined, true).text).toMatch(/may or may not be stored/);
+    expect(keyNote(0, undefined).text).toContain("the key was not stored");
+  });
+
+  it("reads the settings again after a timed-out switch, to show whether it happened", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const changed = vi.fn();
+      const api = { request: vi.fn(async () => ({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } })) } as unknown as StudioBridge;
+      render(<ProviderChoice api={api} view={view()} offline={false} onChanged={changed} />);
+      fireEvent.click(screen.getByTestId(IDS.choiceUse));
+      await waitFor(() => expect(screen.getByTestId(IDS.choiceNote).textContent).toMatch(/took too long to answer/));
+      vi.advanceTimersByTime(RESTART_CHECK_MS);
+      expect(changed).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("says each answer to a saved key", () => {
     expect(keyNote(200, {}).tone).toBe("ok");
     expect(keyNote(400, { error: "invalid_key" }).text).toContain("Nothing was stored");

@@ -137,10 +137,10 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
     } else if (install === undefined) {
       readError = "the coordinator session's Loomwright install is not recorded";
     } else {
-      const status = await laneStatus(run, install, r.checkout, r.parent_run_id);
+      // Independent reads, run together.
+      const [status, inbox] = await Promise.all([laneStatus(run, install, r.checkout, r.parent_run_id), laneInbox(run, install, r.checkout, r.parent_run_id)]);
       if (status.ok) rows = status.lanes;
       else readError = status.reason;
-      const inbox = await laneInbox(run, install, r.checkout, r.parent_run_id);
       if (inbox.ok) questions = inbox.questions;
       else readError = readError ?? inbox.reason;
     }
@@ -432,6 +432,27 @@ export function installOfSession(store: Store, id: number): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The install a lane read (`lane-status`, `--inbox`) runs Loomwright from: the one active now, resolved once per call,
+ * so a read right after an update uses the new install. The coordinator session's recorded install (`installOfSession`)
+ * is a fallback only when the active one can't be resolved. Seen 2026-12-09: 18.12.0 installed at 19:13Z, and the
+ * kernel went on spawning 18.11.11's `lane-status` until the next coordinator session recorded 18.12.0 (19:14Z).
+ * Lane writes (answer, stop) keep the session's install: they speak the protocol the running lane was launched with.
+ */
+export function laneReadInstallOf(store: Store, activeInstall: () => string): (sessionId: number) => string | undefined {
+  let active: string | undefined | null = null;
+  return (id) => {
+    if (active === null) {
+      try {
+        active = activeInstall();
+      } catch {
+        active = undefined;
+      }
+    }
+    return active ?? installOfSession(store, id);
+  };
 }
 
 /** The event that records a lane question's notification: one per run, lane and question id, ever. */

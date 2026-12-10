@@ -53,6 +53,18 @@ describe("Loomwright runs bill to (lq8, D60)", () => {
     expect(changed).toHaveBeenCalled();
   });
 
+  it("a change whose answer timed out never says nothing changed: it may still be restarting, so it reads the settings again", async () => {
+    const changed = vi.fn();
+    const api = { request: vi.fn(async () => ({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } })) } as unknown as StudioBridge;
+    render(<RunsProviderChoice api={api} view={view({ inUse: null, chosen: null })} offline={false} onChanged={changed} />);
+    fireEvent.click(screen.getAllByTestId("settings-runs-row")[1]?.querySelector("button") as HTMLButtonElement);
+    await waitFor(() => expect(screen.getByTestId("settings-runs-note").textContent).toMatch(/took too long to answer\. It may still be changing Loomwright runs/));
+    expect(screen.getByTestId("settings-runs-note").textContent).not.toMatch(/nothing was changed/);
+    expect(changed).toHaveBeenCalled();
+    // A failed connection still says nothing was changed.
+    expect(runsChoiceNote(0, undefined, "cli-login").text).toBe("The kernel did not answer, so nothing was changed.");
+  });
+
   it("keeps a provider whose login is not ready off", () => {
     render(<RunsProviderChoice api={bridge(200, {}).api} view={view({ inUse: null, chosen: null }, { status: "missing" })} offline={false} onChanged={() => undefined} />);
     const button = screen.getAllByTestId("settings-runs-row")[1]?.querySelector("button") as HTMLButtonElement;

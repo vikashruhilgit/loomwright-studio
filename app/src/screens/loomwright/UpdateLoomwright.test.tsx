@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it } from "vitest";
 import type { PluginUpdateResponse, PluginUpdateRun } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { UpdateLoomwright, notePathText, runResultText, updateSummary, waitingText } from "./UpdateLoomwright";
+import { UPDATE_CLICK_SLOW_TEXT, UpdateLoomwright, notePathText, runResultText, updateSummary, waitingText } from "./UpdateLoomwright";
 
 afterEach(cleanup);
 
@@ -212,5 +212,27 @@ describe("UpdateLoomwright", () => {
     current = view({ run: updated({ pinned: true }) });
     await waitFor(() => expect(calls).toBe(1));
     expect(screen.getByTestId("loomwright-update-pinned").textContent).toContain("has a cockpit pin");
+  });
+  it("a click whose answer timed out never says 'could not be reached': it watches the update's own record to its end (2026-12-09)", async () => {
+    const fake = fakeBridge();
+    // An earlier update's outcome is on show when the owner clicks: it must not be taken for this one's.
+    let current = view({ run: updated({ started_at: "2026-12-08T10:00:00.000Z", before: "18.10.0", after: "18.11.0" }), marketplace: { version: "18.12.0", reason: null } });
+    fake.route("GET /loomwright/plugin-update", () => ok(current));
+    fake.route("POST /loomwright/plugin-update", () => {
+      // The kernel started the update, then answered after the app's deadline.
+      current = view({ run: { ...updated({ started_at: "2026-12-09T19:12:40.000Z" }), state: "running", step: "plugin", finished_at: null, after: null } });
+      return { ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } };
+    });
+    let calls = 0;
+    render(<UpdateLoomwright api={fake.bridge} pollMs={20} onUpdated={() => (calls += 1)} />);
+    fireEvent.click(await screen.findByTestId("loomwright-update-start"));
+    fireEvent.click(screen.getByTestId("loomwright-update-confirm-run"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-update").textContent).toContain(UPDATE_CLICK_SLOW_TEXT));
+    expect(screen.getByTestId("loomwright-update").textContent).not.toMatch(/could not be reached/);
+    expect(calls).toBe(0);
+    current = view({ installed: { version: "18.12.0", reason: null }, marketplace: { version: "18.12.0", reason: null }, run: updated({ started_at: "2026-12-09T19:12:40.000Z", finished_at: "2026-12-09T19:13:20.000Z", before: "18.11.11" }) });
+    await waitFor(() => expect(calls).toBe(1));
+    expect(screen.getByTestId("loomwright-update-result-text").textContent).toMatch(/^Updated .*Loomwright 18\.11\.11 → 18\.12\.0/);
+    expect(screen.getByTestId("loomwright-update").textContent).not.toContain(UPDATE_CLICK_SLOW_TEXT);
   });
 });

@@ -103,6 +103,11 @@ export interface LanePageView {
   readonly lanes: readonly LaneDetail[];
   /** Why Loomwright's lane state or inbox could not be read now (the kernel's own reads still show). */
   readonly read_error: string | null;
+  /**
+   * Whether `readLanesOf` read where each lane stands now. False when its read failed (the table, a lane's inbox, or
+   * `ps` itself, which fails under heavy load): every `kernel_state` is then null, never a guessed "stopped".
+   */
+  readonly lane_states_read: boolean;
 }
 
 /** Text from Loomwright, one line, bounded; `-`, empty or not a string reads `null`. */
@@ -219,17 +224,20 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
   const usage = new Map(laneUsageOf(store, r.id).map((u) => [u.lane, u]));
   let detail: ReturnType<typeof parseLaneStatusDetail>;
   let questions: LaneQuestionView[] = [];
-  let readError: string | null = kernel === undefined ? "the lane table or a lane's inbox can't be read" : null;
+  let readError: string | null = kernel === undefined ? "where each lane stands can't be read now (its lane table, inbox or process)" : null;
   const install = deps.installOf(r.coordinator_session);
   if (r.settled_at !== null) {
     // A settled run: its lanes are closed out; the kernel's counts and tokens are the record.
   } else if (install === undefined) {
     readError = readError ?? "the coordinator session's Loomwright install is not recorded";
   } else {
-    const status = await run(laneScriptOf(install), ["lane-status", parentRunFileOf(r.parent_run_id), "--json"], { cwd: r.checkout, timeoutMs: 30_000 });
+    // The two reads are independent: run together, the page waits for the slower one, not their sum.
+    const [status, inbox] = await Promise.all([
+      run(laneScriptOf(install), ["lane-status", parentRunFileOf(r.parent_run_id), "--json"], { cwd: r.checkout, timeoutMs: 30_000 }),
+      laneInbox(run, install, r.checkout, r.parent_run_id),
+    ]);
     detail = parseLaneStatusDetail(status.stdout);
     if (detail === undefined) readError = readError ?? `lane_status_unreadable: ${firstLine(status.stdout) || firstLine(status.stderr) || `exit ${String(status.code)}`}`;
-    const inbox = await laneInbox(run, install, r.checkout, r.parent_run_id);
     if (inbox.ok) questions = await questionViews(run, install, r, inbox.questions, parseLaneStatus(status.stdout) ?? []);
     else readError = readError ?? inbox.reason;
   }
@@ -294,6 +302,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
     run_started_at: detail?.run_started_at ?? null,
     lanes,
     read_error: readError,
+    lane_states_read: kernel !== undefined,
   };
 }
 
