@@ -91,7 +91,8 @@ export const LANE_QUESTION_STATE = "awaiting_input";
 export interface WakeDoc {
   readonly run_status: string | null;
   readonly lanes: readonly { readonly lane: string; readonly state: string }[];
-  readonly waves: readonly { readonly pr: string; readonly state: string | null }[];
+  /** `lanes`: the wave's own lanes (`status-read.sh` `waves[].lanes`); empty when Loomwright did not list them. */
+  readonly waves: readonly { readonly pr: string; readonly state: string | null; readonly lanes: readonly string[] }[];
 }
 
 const oneLine = (v: unknown, max: number): string | null => {
@@ -119,12 +120,13 @@ export function parseWakeDoc(out: string): WakeDoc | undefined {
     // Loomwright's fail-safe read is `unknown`; an unreadable state is one too, and wakes (toward a wake, as lane-wait).
     lanes.push({ lane: r.lane, state: oneLine(r.state, 60) ?? "unknown" });
   }
-  const waves: { pr: string; state: string | null }[] = [];
+  const waves: { pr: string; state: string | null; lanes: string[] }[] = [];
   for (const raw of Array.isArray(d.waves) ? d.waves : []) {
     if (typeof raw !== "object" || raw === null) continue;
     const r = raw as Record<string, unknown>;
     const pr = oneLine(r.pr, 300);
-    if (pr !== null) waves.push({ pr, state: oneLine(r.state, 20) });
+    const own = Array.isArray(r.lanes) ? r.lanes.filter((l): l is string => typeof l === "string" && isLaneName(l)) : [];
+    if (pr !== null) waves.push({ pr, state: oneLine(r.state, 20), lanes: own });
   }
   return { run_status: oneLine(d.run_status, 20), lanes, waves };
 }
@@ -178,7 +180,7 @@ export const FIRE_RETRY_MS = 300_000;
  */
 export type MergeDecision =
   | { readonly kind: "resumed"; readonly lines: readonly string[] }
-  | { readonly kind: "held"; readonly wave: string; readonly lines: readonly string[] }
+  | { readonly kind: "held"; readonly wave: string; readonly lanes: readonly string[]; readonly lines: readonly string[] }
   | { readonly kind: "failed"; readonly why: string };
 
 /** A key a merged wave carries: the wave's own and its lanes' `merged` states. */
@@ -398,7 +400,10 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
         // Loomwright's resumer owns the wave close: its claim's holder (or the live driver) reconciles every lane. The
         // merge keys are recorded as handled, so no later pass wakes a second coordinator for them. Only the wave `fire`
         // named: another wave merged in the same read is fired on its own.
-        const handled = fresh.filter((k) => k === merge.wave || (isMergeKey(k) && !k.startsWith("wave ")));
+        // Its lanes' `merged` keys too, when the wave lists them; a wave that lists none credits every lane `merged`
+        // key (recording fewer would let a lane key wake a second coordinator beside the resumer that holds the run).
+        const ofWave = (k: string): boolean => (merge.lanes.length === 0 ? true : merge.lanes.some((l) => k === `state ${l} merged`));
+        const handled = fresh.filter((k) => k === merge.wave || (isMergeKey(k) && !k.startsWith("wave ") && ofWave(k)));
         appendEvent(store, COORDINATOR_WAKE_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: handled, deferred_to: "loomwright_auto_resume", lines: merge.lines }, at);
         wakeKeys = fresh.filter((k) => !isMergeKey(k));
         notWoken = { woke: false, why: `loomwright_resumer_held: ${merge.lines[0] ?? "held"}`, keys: handled };
@@ -516,7 +521,7 @@ async function mergeDecision(store: Store, r: LaneRunRow, doc: WakeDoc, install:
   // Not merged per the script's own PR read, lane status unreadable, an unknown line: retried, nothing recorded.
   if (answer === undefined) return retry(lines[0] ?? "no answer");
   ledger.delete(slot);
-  return answer === "resumed" ? { kind: "resumed", lines } : { kind: "held", wave: `wave ${wave.pr} merged`, lines };
+  return answer === "resumed" ? { kind: "resumed", lines } : { kind: "held", wave: `wave ${wave.pr} merged`, lanes: wave.lanes, lines };
 }
 
 /** One pass: read every open linked run's `lane-status --json` and wake its coordinator where an event needs it. Never throws. */

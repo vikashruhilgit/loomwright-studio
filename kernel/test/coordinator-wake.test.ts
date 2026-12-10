@@ -116,7 +116,7 @@ describe("which lane events are the coordinator's (wakeKeysOf, mirroring Loomwri
     const keys = wakeKeysOf(
       doc(
         [["L1", "scope_hold"], ["L2", "stalled"], ["L3", "escalated"], ["L4", "ready_for_release"], ["L5", "merged"], ["L6", "answer_pending"], ["L7", "held_for_load"], ["L8", "unknown"]],
-        { waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged" }, { pr: "https://github.com/o/r/pull/8", state: "open" }] },
+        { waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged", lanes: [] }, { pr: "https://github.com/o/r/pull/8", state: "open", lanes: [] }] },
       ),
     );
     expect(keys).toEqual([
@@ -131,8 +131,8 @@ describe("which lane events are the coordinator's (wakeKeysOf, mirroring Loomwri
   });
 
   it("reads lane-status --json's run status, lanes and waves, and nothing from a document that does not parse", () => {
-    const out = `${JSON.stringify({ schema_version: 1, parent_run_id: RUN, lanes: [{ lane: "L1", state: "scope_hold", reason: "held" }, { lane: "x", state: "running" }], waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged" }], run_status: "running" })}\n`;
-    expect(parseWakeDoc(out)).toEqual({ run_status: "running", lanes: [{ lane: "L1", state: "scope_hold" }], waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged" }] });
+    const out = `${JSON.stringify({ schema_version: 1, parent_run_id: RUN, lanes: [{ lane: "L1", state: "scope_hold", reason: "held" }, { lane: "x", state: "running" }], waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged", lanes: ["L1", "not a lane", 7] }], run_status: "running" })}\n`;
+    expect(parseWakeDoc(out)).toEqual({ run_status: "running", lanes: [{ lane: "L1", state: "scope_hold" }], waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged", lanes: ["L1"] }] });
     expect(parseWakeDoc("lane-status: no lane table")).toBeUndefined();
   });
 });
@@ -172,7 +172,7 @@ describe("waking the coordinator (applyWake)", () => {
 
   it("the owner's merge of the wave PR wakes the coordinator to close the wave (wake-on-merge)", () => {
     const run = coordinator();
-    const out = applyWake(store, run, doc([["L1", "merged"]], { waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged" }] }), deps());
+    const out = applyWake(store, run, doc([["L1", "merged"]], { waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged", lanes: [] }] }), deps());
     expect(out).toMatchObject({ woke: true, keys: ["state L1 merged", "wave https://github.com/o/r/pull/9 merged"] });
   });
 
@@ -588,6 +588,20 @@ describe("a merged wave resumes the coordinator once, under Loomwright's resume 
     fireOut = `auto-resume: wave_closed — resumed the coordinator (pid 4243) — ${WAVE} merged\n`;
     expect(await wakeCoordinators(store, d())).toMatchObject([{ woke: true }]);
     expect(queuedWakes()).toHaveLength(1);
+  });
+
+  // Review of #415: a hold credits only the fired wave's own lanes (`waves[].lanes`); another wave's lane `merged` key in
+  // the same read is recorded with that wave's own fire.
+  it("a hold credits only the fired wave's own lanes; the other wave's lane is recorded with its own fire", async () => {
+    const run = coordinator();
+    const WAVE2 = "https://github.com/vikashruhilgit/loomwright/pull/1149";
+    const two = JSON.stringify({ schema_version: 1, parent_run_id: RUN, lanes: [{ lane: "L1", state: "merged" }, { lane: "L2", state: "merged" }], waves: [{ pr: WAVE, state: "merged", lanes: ["L1"] }, { pr: WAVE2, state: "merged", lanes: ["L2"] }], run_status: "running" });
+    const s: ScriptRun = async (_script, args) =>
+      args[0] === "lane-status" ? { code: 0, stdout: `${two}\n`, stderr: "" } : { code: 0, stdout: "auto-resume: held — claimed by pid 59303 (wave_closed, since 2026-12-10T12:44:15Z)\n", stderr: "" };
+    await wakeCoordinators(store, deps(withResumer(s)));
+    expect([...seenKeys(store, run.id)].sort()).toEqual(["state L1 merged", `wave ${WAVE} merged`]);
+    await wakeCoordinators(store, deps(withResumer(s)));
+    expect([...seenKeys(store, run.id)].sort()).toEqual(["state L1 merged", "state L2 merged", `wave ${WAVE} merged`, `wave ${WAVE2} merged`]);
   });
 
   it("an install without Loomwright's resumer keeps the kernel's own wake on a merge", async () => {
