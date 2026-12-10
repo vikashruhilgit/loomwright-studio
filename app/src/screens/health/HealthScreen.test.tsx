@@ -123,6 +123,26 @@ describe("System health", () => {
     expect(screen.getByTestId(IDS.load).textContent).toContain("44 on 12 cores");
   });
 
+  it("shows Loomwright's own warnings as Loomwright's, and says where a low-disk warning comes from (D70 ruling 2)", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /health", () => ok({ health: { ...READING, source: "loomwright", warnings: ["disk_low: / has 41 GB free"] } }));
+    render(<HealthScreen api={fake.bridge} />);
+    await settle();
+    const warned = screen.getByTestId(IDS.warnings);
+    expect(warned.textContent).toBe("Loomwright warns disk_low: / has 41 GB free");
+    expect(warned.querySelector('[data-tone="attention"]')).not.toBeNull();
+    expect(screen.getByTestId(IDS.diskWarning).textContent).toContain("A low-disk warning is Loomwright's, at its own level");
+  });
+
+  it("with the kernel's own reading, ships no disk level and says the warning is Loomwright's", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /health", () => ok({ health: { ...READING, warnings: [] } }));
+    render(<HealthScreen api={fake.bridge} />);
+    await settle();
+    expect(screen.queryByTestId(IDS.warnings)).toBeNull();
+    expect(screen.getByTestId(IDS.diskWarning).textContent).toBe("A low-disk warning comes from Loomwright's machine-health.sh, which this install doesn't have: Studio shows the numbers only.");
+  });
+
   it("says plainly when the kernel has no System health reading", async () => {
     const fake = fakeBridge();
     render(<HealthScreen api={fake.bridge} />);

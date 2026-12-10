@@ -19,6 +19,7 @@ import {
   PAGE_POLL_MS,
   PAUSE_ALL_TEXT,
   admissionText,
+  diskWarningText,
   formatAge,
   formatLoad,
   formatMb,
@@ -100,9 +101,19 @@ function Stat({ label, value, detail, testId }: { readonly label: string; readon
 
 function Machine({ reading }: { readonly reading: HealthReading }) {
   const { load, cpus, memory } = reading;
+  const warnings = reading.warnings ?? [];
   const swap = memory.swap_used_mb === null ? "not reported" : memory.swap_total_mb === null ? formatMb(memory.swap_used_mb) : `${formatMb(memory.swap_used_mb)} of ${formatMb(memory.swap_total_mb)}`;
   return (
     <section className="health-section" aria-label="Machine" data-testid={IDS.machine}>
+      {warnings.length === 0 ? null : (
+        <ul className="health-warnings" data-testid={IDS.warnings} aria-label="Loomwright's warnings">
+          {warnings.map((w) => (
+            <li key={w}>
+              <Badge tone="attention">Loomwright warns</Badge> <span className="health-text">{w}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="health-stats">
         <Stat
           testId={IDS.load}
@@ -128,6 +139,9 @@ function Machine({ reading }: { readonly reading: HealthReading }) {
             ))}
           </ul>
         )}
+        <p className="health-detail" data-testid={IDS.diskWarning}>
+          {diskWarningText(reading)}
+        </p>
       </div>
     </section>
   );

@@ -1,7 +1,8 @@
 // The System health reading (D70): one sample of the machine and what is using it, as `GET /health` answers it and
 // the app's System health page and the Dock read it. Mechanism only (invariant 1): every field is a number or a fact,
 // never a verdict. No threshold ships, so nothing here says "high" or "low"; Loomwright's own admission state is
-// carried as Loomwright's (`admission`), labelled as its behaviour, never as Studio's judgement.
+// carried as Loomwright's (`admission`), labelled as its behaviour, never as Studio's judgement, and so are its
+// warnings (`warnings`: D70 ruling 2's default low-disk warning is Loomwright's level, not one Studio ships).
 //
 // The module is a leaf other kernel parts build on (the Manager's watch switch, D70 part 3): import the reading through
 // `./index.ts` only.
@@ -106,6 +107,12 @@ export interface HealthReading {
   /** Why `processes` is empty or partial, or null. */
   readonly processes_note: string | null;
   readonly admission: AdmissionReading | null;
+  /**
+   * Loomwright's own warnings, as its `machine-health.sh --json` words them (for example `disk_low …`: D70 ruling 2,
+   * low free disk warns by default at Loomwright's level). Studio ships no level of its own, so the kernel's own
+   * reading always carries none.
+   */
+  readonly warnings: readonly string[];
 }
 
 /** The Dock's one line: the machine's numbers, no verdict. */
@@ -115,4 +122,6 @@ export interface HealthSummary {
   readonly cpus: number;
   readonly swap_used_mb: number | null;
   readonly pressure: MemoryPressure | null;
+  /** Loomwright's warnings (`HealthReading.warnings`). */
+  readonly warnings: readonly string[];
 }

@@ -2499,6 +2499,8 @@ export interface HealthReading {
   readonly processes: readonly HealthProcess[];
   readonly processes_note: string | null;
   readonly admission: { readonly state: string; readonly reason: string | null } | null;
+  /** Loomwright's own warnings, in its words (D70 ruling 2: low free disk warns at Loomwright's level). Studio ships none. */
+  readonly warnings?: readonly string[];
 }
 
 /** `GET /health`. */
@@ -2512,6 +2514,7 @@ export interface HealthSummary {
   readonly cpus: number;
   readonly swap_used_mb: number | null;
   readonly pressure: HealthMemoryPressure | null;
+  readonly warnings?: readonly string[];
 }
 
 /** `GET /health/summary`: the Dock's numbers. */
