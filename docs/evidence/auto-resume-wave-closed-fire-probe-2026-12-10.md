@@ -1,7 +1,7 @@
 # Loomwright's `fire --trigger wave_closed`: what it answers (probe, 2026-12-10)
 
 **Status:** probed against the real script. `kernel/src/loomwright/coordinator-wake.ts` (`fireAnswer`, D69) branches on these lines.
-**Install:** `~/.claude/plugins/cache/atelier/loomwright/18.13.1`, the active install when the probe began on 2026-12-10. The resumed, claim-held and not-merged cases were re-run on 18.14.0, which became active the same day, with the same lines; the two versions print identical answer lines. The probe used a scratch git root and a throwaway run file (`automate-2099-01-01-000000`), never a real run.
+**Install:** `~/.claude/plugins/cache/atelier/loomwright/18.13.1`, the active install when the probe began on 2026-12-10. The resumed, claim-held and not-merged cases were re-run on 18.14.0, which became active the same day, with the same lines. 18.14.1 ships the same `automate-auto-resume.sh`, byte for byte. The probe used a scratch git root and a throwaway run file (`automate-2099-01-01-000000`), never a real run.
 **Why:** the review of PR #415 pointed out that the kernel decides from `fire`'s words, and that those words had been read from the script's source but never seen from a run.
 
 ## Setup
@@ -32,11 +32,21 @@
 | `## Status: paused` | `auto-resume: held — run status is paused, not running` | retry (the kernel's own check stops it first) |
 | Not a run file | `auto-resume: held — not a run file: .supervisor/automate/automate-2099-01-01-000000.md` | retry |
 
-Read from the source, not run:
-- `another driver is live (<run-lock probe line>)` and `the owner stopped auto-resume`, read as handled.
-- The token-ceiling holds, read as handled.
-- The claim-contention holds `another resumer is reclaiming the claim` (line 272 in 18.13.1 and 18.14.0) and `claim taken by another resumer` (line 276), read as handled. They are the same claim check as the probed `claimed by pid` hold, reached when two resumers race to reclaim a dead claim.
-- `FAILED to start the coordinator`, read as retry. It cannot happen under a host launcher, which never fails the script's liveness check.
+Second pass, on 18.14.0, the same setup (review of #415):
+
+| Case | Line | Kernel reads it as |
+|---|---|---|
+| `- auto_resume: off` in `## Run Config` | `auto-resume: held — the owner stopped auto-resume for this run (auto_resume: off)` | held: handled |
+| `- pause_reason: token_ceiling` in `## Current` | `auto-resume: held — the run token ceiling was hit` | held: handled |
+| A lane with `pause_reason: token_ceiling` | `auto-resume: held — the token ceiling was hit (L1)` | held: handled |
+| The run lock held (`run-lock.sh acquire --owner probe` under a live process) | `auto-resume: held — another driver is live (run_lock_held owner=probe pid=62441 age=1)` | held: handled |
+| A resumed fire, then `kill -0` on its pid, then the same fire again | `resumed the coordinator (pid 94146)`; then pid 94146 is not running; then `held — claimed by pid 94146 (wave_closed, since …)` | the holder has exited: a host handover nobody launched (`own_claim_grace`), retried |
+
+The last case is what makes a kernel crash between the answer and its record safe. The claim's holder is the host launcher (`/usr/bin/true`), which has already exited, and the script keeps the claim live only for its grace window. The kernel therefore reads a held claim whose holder isn't running as a handover that nobody launched, never as another resumer's claim. A resumer's own `claude -p` keeps running while it drives the run.
+
+Read from the source, not run (NEEDS VERIFICATION in `docs/OPEN_QUESTIONS.md`):
+- The claim-contention holds `another resumer is reclaiming the claim` (line 272 in 18.13.1 and 18.14.0) and `claim taken by another resumer` (line 276), read as handled. They come from the same claim check as the probed `claimed by pid` hold, and occur only when two resumers race to reclaim a dead claim, which a scratch run can't stage reliably. If their wording ever differs, the kernel retries every 5 minutes rather than recording the merge.
+- `FAILED to start the coordinator`, read as retry. It can't happen under a host launcher, which never fails the script's liveness check.
 
 ## Side effects that shape the kernel's retry
 
