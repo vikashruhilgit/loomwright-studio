@@ -35,6 +35,7 @@
 Read from the source, not run:
 - `another driver is live (<run-lock probe line>)` and `the owner stopped auto-resume`, read as handled.
 - The token-ceiling holds, read as handled.
+- The claim-contention holds `another resumer is reclaiming the claim` (line 272 in 18.13.1 and 18.14.0) and `claim taken by another resumer` (line 276), read as handled. They are the same claim check as the probed `claimed by pid` hold, reached when two resumers race to reclaim a dead claim.
 - `FAILED to start the coordinator`, read as retry. It cannot happen under a host launcher, which never fails the script's liveness check.
 
 ## Side effects that shape the kernel's retry

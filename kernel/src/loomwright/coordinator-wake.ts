@@ -425,8 +425,9 @@ function ownClaim(store: Store, laneRun: number, lines: readonly string[]): stri
 }
 
 /**
- * The `held — <reason>` answers of `automate-auto-resume.sh fire --trigger wave_closed` (Loomwright 18.13.1, probed
- * 2026-12-10, `docs/evidence/auto-resume-wave-closed-fire-probe-2026-12-10.md`) that mean the run is in other hands: another
+ * The `held — <reason>` answers of `automate-auto-resume.sh fire --trigger wave_closed` (Loomwright 18.13.1 and 18.14.0,
+ * `docs/evidence/auto-resume-wave-closed-fire-probe-2026-12-10.md`: probed where a scratch run could reach them, the rest
+ * read from the script's source and listed there) that mean the run is in other hands: another
  * resumer's claim, another live driver, or a rule the owner set (`pause_after_wave`, `auto_resume: off`, a token ceiling,
  * an open owner question). Only these record the merge as handled. Every other answer, an unknown one included (a later
  * Loomwright's rewording), is retried: the kernel fails toward the wake, never toward silence.
