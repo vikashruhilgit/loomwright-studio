@@ -84,7 +84,7 @@ export const APPROVAL_AUDIT_KINDS = ["approval_requested", "approval_decided", "
  *
  * `kernel_health_propose` is applied by the automate feature (D70,
  * `../automate/health-propose.ts`): on the owner's `once` the kernel carries the
- * watching Manager's proposal out through the existing guarded path.
+ * machine watcher's proposal out through the existing guarded path.
  */
 export const KERNEL_APPLIED_ACTIONS = [
   "mcp__kernel__kernel_playbook_enable",

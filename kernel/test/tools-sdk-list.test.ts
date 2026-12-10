@@ -178,7 +178,7 @@ const CLOSED_VALUE_SETS: Readonly<Record<string, readonly ClosedValueSet[]>> = {
   kernel_memory_propose: [{ path: "file", enum: ["lessons", "preferences", "people"] }],
   // D52: a skill proposal has no closed set; its name grammar and bounds are pinned in `brain-skill-propose.test.ts`.
   kernel_skill_propose: [],
-  // D70: the watching Manager's proposal: its action is a closed set.
+  // D70: the machine watcher's proposal: its action is a closed set.
   kernel_health_propose: [{ path: "action", enum: ["hold_run", "release_run", "stop_lane", "kill_pid", "cleanup"] }],
 };
 

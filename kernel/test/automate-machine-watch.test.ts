@@ -31,6 +31,7 @@ import {
 } from "../src/automate/machine-watch.js";
 import type { ContributedToolContext } from "../src/features/contribution.js";
 import { holdReleaseWith } from "../src/loomwright/health-executors.js";
+import { enqueueEvent } from "../src/loop/queue.js";
 import { Store } from "../src/store/index.js";
 import { writeManagerSettings } from "./fixtures/manager-settings.js";
 import { events } from "./loop-helpers.js";
@@ -218,6 +219,7 @@ describe("the wake: once per crossing of the owner's rule", () => {
     expect(again).toMatchObject({ kind: "crossed", crossing: at(9 * step).toISOString() });
     expect(wakes().map((w) => w.source_ref)).toEqual([`lw-machine-watch:${T0.toISOString()}`, `lw-machine-watch:${at(9 * step).toISOString()}`]);
     expect(events(store, MACHINE_WATCH_CROSSED_EVENT)).toHaveLength(2);
+    expect(events(store, MACHINE_WATCH_CROSSED_EVENT).map((e) => [e.payload.watcher, e.payload.woke])).toEqual([[MANAGER, MANAGER], [MANAGER, MANAGER]]);
     expect(events(store, MACHINE_WATCH_REARMED_EVENT)).toHaveLength(1);
   });
 
@@ -227,6 +229,13 @@ describe("the wake: once per crossing of the owner's rule", () => {
     resetMachineWatchMemory(store);
     expect(await pass(MACHINE_WATCH_SAMPLE_MS, sample(44), { ...RULE, enter_for_s: 0 })).toEqual({ kind: "latched" });
     expect(wakes()).toHaveLength(1);
+  });
+
+  it("a wake queued before a crash cut the pass short still reads as woken, and is not queued twice", async () => {
+    enqueueEvent(store, { kind: "message", payload: { text: "earlier wake", agent: MANAGER }, sourceRef: `lw-machine-watch:${T0.toISOString()}` }, T0);
+    expect(await pass(0, sample(44), { ...RULE, enter_for_s: 0 })).toEqual({ kind: "crossed", crossing: T0.toISOString(), woke: MANAGER });
+    expect(wakes()).toHaveLength(1);
+    expect(events(store, MACHINE_WATCH_CROSSED_EVENT).map((e) => e.payload.woke)).toEqual([MANAGER]);
   });
 
   it("one crossing is one wake whatever the number of projects", async () => {
@@ -271,6 +280,7 @@ describe("the wake: once per crossing of the owner's rule", () => {
     writeManagerSettings(store.dataDir, MANAGER, ["Read"]);
     expect(await pass(0, sample(44), { ...RULE, enter_for_s: 0 })).toEqual({ kind: "crossed", crossing: T0.toISOString(), woke: null });
     expect(wakes()).toEqual([]);
+    expect(events(store, MACHINE_WATCH_CROSSED_EVENT).map((e) => [e.payload.watcher, e.payload.woke])).toEqual([[MANAGER, null]]);
     grant();
     await pass(MACHINE_WATCH_SAMPLE_MS, sample(10), { ...RULE, enter_for_s: 0 });
     await pass(2 * MACHINE_WATCH_SAMPLE_MS, sample(44), { ...RULE, enter_for_s: 0 });

@@ -469,7 +469,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `You replied to ${sessionNo(r).toLowerCase()}${withText(g("run_id"), ", run ")}; the run carries on from where it stopped.`;
   },
-  // D70: the Manager's machine watch (`kernel/src/automate/machine-watch.ts`, `kernel/src/automate/health-propose.ts`).
+  // D70: the watcher's machine watch (`kernel/src/automate/machine-watch.ts`, `kernel/src/automate/health-propose.ts`).
   machine_watch_set: (p, r) => {
     const g = reader(p);
     const watcher = g("watcher");
@@ -477,10 +477,13 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const previous = former === undefined ? "" : `; the former watcher was ${r.agent(former)}`;
     return watcher === undefined ? `You turned off the machine watch${previous}.` : `You named ${r.agent(watcher)} the watcher of this machine${previous}.`;
   },
-  machine_watch_crossed: (p) => {
+  machine_watch_crossed: (p, r) => {
     const g = reader(p);
     const met = listed(fields(p).met);
-    return `The machine crossed your hold rule${withText(met, ": ")}${withText(g("load1"), "; load ")}${withText(g("cpus"), " on ")}${g("cpus") === undefined ? "" : " CPUs"}. The kernel woke the watcher once.`;
+    // Only a recorded wake is claimed: an older event without `woke`, or `woke: null`, says the watcher was not woken.
+    const woke = typeof fields(p).woke === "string" ? g("woke") : undefined;
+    const outcome = woke === undefined ? "The watcher was not woken: its charter doesn't grant kernel_health_propose yet." : `The kernel woke ${r.agent(woke)}, the watcher, once.`;
+    return `The machine crossed your hold rule${withText(met, ": ")}${withText(g("load1"), "; load ")}${withText(g("cpus"), " on ")}${g("cpus") === undefined ? "" : " CPUs"}. ${outcome}`;
   },
   machine_watch_rearmed: (p) => {
     const g = reader(p);

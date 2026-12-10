@@ -347,14 +347,18 @@ export async function machineWatchPass(store: Store, deps: MachineWatchDeps): Pr
   if (latched) return { kind: "latched" };
   if (nowMs - mem.overSince < rule.enter_for_s * 1000) return { kind: "over" };
   const crossing = new Date(mem.overSince).toISOString();
-  appendEvent(store, MACHINE_WATCH_CROSSED_EVENT, NO_REF, { crossing, met, load1: sample.load1, cpus: sample.cpus, source: sample.source ?? null }, at);
   const watcher = setting.watcher;
   // Not granted: the owner has not approved the charter change, so the watcher is not woken (it could only be refused).
+  // The wake is decided before the event is written, so the audit line records what happened, never a wake that didn't.
   let woke: string | null = null;
   if (holdsHealthTool(store, watcher)) {
     const text = wakeText(store, watcher, rule, sample, met, crossing);
-    if (enqueueEvent(store, { kind: "message", payload: { text, agent: watcher }, sourceRef: `${MACHINE_WATCH_WAKE_REF}:${crossing}` }, deps.now()).created) woke = watcher;
+    // A deduped enqueue (`created: false`) is this crossing's wake already queued before a crash cut the pass short,
+    // so it still counts as woken: the queue holds exactly one wake per crossing either way.
+    enqueueEvent(store, { kind: "message", payload: { text, agent: watcher }, sourceRef: `${MACHINE_WATCH_WAKE_REF}:${crossing}` }, deps.now());
+    woke = watcher;
   }
+  appendEvent(store, MACHINE_WATCH_CROSSED_EVENT, NO_REF, { crossing, met, load1: sample.load1, cpus: sample.cpus, source: sample.source ?? null, watcher, woke }, at);
   return { kind: "crossed", crossing, woke };
 }
 

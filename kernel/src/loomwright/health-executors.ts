@@ -1,4 +1,4 @@
-// D70: the process-level half of a watching Manager's approved proposal (`../automate/health-propose.ts` holds the card
+// D70: the process-level half of the machine watcher's approved proposal (`../automate/health-propose.ts` holds the card
 // and checks it; the automate feature starts no process itself). The cockpit registers these with `setHealthExecutors`
 // (`../console/loomwright.ts`). Each runs only after the owner's Allow once on the card, and never throws.
 //

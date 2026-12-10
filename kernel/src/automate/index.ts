@@ -74,7 +74,7 @@ export const questionsPart: AutomatePart = Object.freeze({
 });
 
 /**
- * The machine-watch part (D70): the watching Manager's always-held `kernel_health_propose` (`./health-propose.ts`) and
+ * The machine-watch part (D70): the machine watcher's always-held `kernel_health_propose` (`./health-propose.ts`) and
  * the due work that wakes it once per crossing of the owner's hold rule (`./machine-watch.ts`). The owner's switch route
  * is the cockpit's (`../console/loomwright.ts`).
  */

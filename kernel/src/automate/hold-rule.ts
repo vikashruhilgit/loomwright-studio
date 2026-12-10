@@ -1,6 +1,6 @@
 // D70: the owner's per-machine hold rule, read only. Its one writer is Loomwright's `automate-hold.sh rule set`, which
 // stores it in `${XDG_CONFIG_HOME:-$HOME/.config}/loomwright/hold-rule.json`; Studio writes it only through that writer
-// on the owner's own Save (not built here). The Manager's watch reads it to know when the owner's threshold is crossed.
+// on the owner's own Save (not built here). The machine watcher's watch reads it to know when the owner's threshold is crossed.
 // No threshold ships (invariant 1): with no rule, nothing crosses and the watch wakes nobody.
 //
 // The shape is the one the D70 requirement draft gives (`docs/proposals/2026-12-10-system-health-and-load-hold.md` §2,

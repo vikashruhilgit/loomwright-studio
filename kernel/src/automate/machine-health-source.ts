@@ -1,4 +1,4 @@
-// D70: the one seam the Manager's machine watch reads the machine through. The watch builds no reading of its own:
+// D70: the one seam the watcher's machine watch reads the machine through. The watch builds no reading of its own:
 // the System health page's sampler (Loomwright's `machine-health.sh --json` when the active install declares it, else
 // the kernel's own minimal reading) is the one reading, and it registers itself here with `setMachineHealthSource`.
 // Until it does, the default is a stub with only what Node's `os` gives (load1 and the CPU count, no processes), so the
