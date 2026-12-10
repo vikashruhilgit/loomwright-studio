@@ -60,6 +60,9 @@ import {
 import type { CatalogRead, QuestionSettings } from "./question-routing.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { lastSessionMessage, laterRunSessionOf } from "./run-sessions.js";
+import { MANAGER_RUN_REF } from "./stale-run-wake.js";
+
+export { MANAGER_RUN_REF, staleManagerRunWake } from "./stale-run-wake.js";
 
 /** How often the run-file part of the sweep reads each project's run files (the SQL parts run every tick). */
 export const RUN_FILE_SWEEP_MS = 30_000;
@@ -286,6 +289,10 @@ function wakeRunFiles(store: Store, p: Project, now: Date): number {
   const since = Date.parse(p.settings.set_at);
   let n = 0;
   for (const run of read.runs) {
+    // A converted lane's own run file (`<parent>-L<n>`, tied to its parent by the parent's `.lanes` table): the
+    // coordinator drives it (lane-convert-ready, wave-build, fleet-closeout walk it through awaiting_merge, awaiting_go
+    // and done), and its parent's card carries it (#410). Never a park or a finish of its own to wake for (bug 5).
+    if (run.lane_of !== undefined) continue;
     if (run.status !== "paused" && run.status !== "done") continue;
     let mtime: number;
     try {
@@ -295,7 +302,7 @@ function wakeRunFiles(store: Store, p: Project, now: Date): number {
     }
     if (mtime < since) continue;
     const what = run.status === "done" ? "finished" : `parked (${run.pause_reason ?? "no reason recorded"})`;
-    const ref = run.status === "done" ? `lw-manager-run:${p.workspaceId}:${run.run_id}:done` : `lw-manager-run:${p.workspaceId}:${run.run_id}:paused:${run.pause_reason ?? "none"}`;
+    const ref = run.status === "done" ? `${MANAGER_RUN_REF}:${p.workspaceId}:${run.run_id}:done` : `${MANAGER_RUN_REF}:${p.workspaceId}:${run.run_id}:paused:${run.pause_reason ?? "none"}`;
     const followUps = run.status === "done" ? openPostMergeFollowUps(store, p.workspaceId, run.run_id) : [];
     const lines = [
       `Run ${run.run_id} in project ${p.path} ${what}.`,

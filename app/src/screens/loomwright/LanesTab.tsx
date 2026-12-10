@@ -11,6 +11,10 @@
 //     `POST …/lanes/answer`, the one answer path;
 //   - Stop, the one control: the kernel's `stopLane` (Loomwright's `lane-remove --stop`, never a kill), asked first.
 //
+// A completed lane (done, which is Loomwright's `removed`, or abandoned, or one whose PR merged) with no pending question
+// is one line by default: lane, state, item, PR and its state. The owner opens it to see the full block. Live, parked
+// and questioned lanes are always full, so a wave's finished lanes don't push its working ones down the page.
+//
 // Above the lanes, the run's coordinator: its newest session's last message and, once that turn has ended, the Tasks
 // card's own reply box (`RunReply`, `POST /automate/paused-runs/:run_id/reply`), which continues that session. The
 // kernel refuses it while a run lock is held or a run session is live (never a second coordinator), and says why.
@@ -36,7 +40,7 @@ import { readLanePage, readLanes, replyProblem, send, stopOneLane, tellOneLane, 
 import { PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, tokenWords } from "./LaneRuns";
 import type { ScopeOutcome } from "./LaneRuns";
 import { timeText } from "./model";
-import { Note } from "./parts";
+import { Chevron, Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 import { lanesLink, workspaceLink } from "./route";
 
@@ -68,6 +72,20 @@ const STEP_MARK: Readonly<Record<string, string>> = Object.freeze({ done: "✓",
 /** Whether the lane may still be stopped: on the table and neither removed nor abandoned. */
 function stoppable(lane: LaneDetail, settled: boolean): boolean {
   return !settled && lane.kernel_state !== null && lane.kernel_state !== "done" && lane.kernel_state !== "abandoned";
+}
+
+/** Whether `text` is Loomwright's or GitHub's "merged", in any case. */
+const isMerged = (text: string | null): boolean => text !== null && text.toLowerCase() === "merged";
+
+/**
+ * Whether a lane is completed, so it shows as one line until the owner opens it: done (Loomwright removed it),
+ * abandoned, or not working with its PR merged. A lane with a pending question never is: the owner must see it.
+ */
+export function laneCompleted(lane: Pick<LaneDetail, "kernel_state" | "state" | "pr_state" | "questions">): boolean {
+  if (lane.questions.length > 0) return false;
+  if (lane.kernel_state === "done" || lane.kernel_state === "abandoned") return true;
+  if (lane.kernel_state === "running" || lane.kernel_state === "awaiting_input" || lane.kernel_state === "resuming") return false;
+  return isMerged(lane.pr_state) || isMerged(lane.state);
 }
 
 /** Milliseconds of an ISO time, NaN when it does not parse. */
@@ -232,87 +250,121 @@ function LaneBlock({
 }) {
   const wave = waveText(lane.wave);
   const [outcome, setOutcome] = useState<ScopeOutcome | null>(null);
+  const [opened, setOpened] = useState(false);
+  const bodyId = useId();
+  const completed = laneCompleted(lane);
+  const name = completed ? (
+    <h3 className="loomwright-row-name loomwright-mono">
+      <button type="button" className="loomwright-disclose lanes-disclose" aria-expanded={opened} aria-controls={bodyId} aria-label={`${opened ? "Hide" : "Show"} ${safe(lane.lane)} in full`} onClick={() => setOpened((o) => !o)} data-testid="lanes-lane-toggle">
+        <Chevron />
+        {safe(lane.lane)}
+      </button>
+    </h3>
+  ) : (
+    <h3 className="loomwright-row-name loomwright-mono">{safe(lane.lane)}</h3>
+  );
+  const badge = <LaneStateBadge lane={lane} statesRead={run.lane_states_read !== false} staleAt={staleAt} />;
+  const lwState = lane.state === null || lane.state === lane.kernel_state ? null : <span className="loomwright-quiet" data-testid="lanes-lw-state">{`Loomwright: ${safe(lane.state.replace(/_/g, " "))}`}</span>;
+  const rowProps = { "data-testid": "lanes-lane", "data-lane": lane.lane, "data-state": lane.kernel_state ?? "unknown", "data-stale": staleAt === null ? undefined : "true", "data-collapsed": completed && !opened ? "true" : undefined };
+  if (completed && !opened) {
+    return (
+      <li className="loomwright-row lanes-lane lanes-lane-collapsed" {...rowProps}>
+        <div className="loomwright-row-head lanes-summary-line" data-testid="lanes-lane-summary">
+          {name}
+          {badge}
+          {lwState}
+          {lane.item === null ? null : <span className="loomwright-mono loomwright-quiet lanes-summary-item" data-testid="lanes-item">{safe(lane.item)}</span>}
+          <span className="lanes-summary-pr" data-testid="lanes-pr">
+            {lane.pr === null ? <span className="loomwright-quiet">no PR</span> : <PrLink api={api} pr={lane.pr} />}
+            {lane.pr_state === null ? null : <span className="loomwright-quiet">{` ${safe(lane.pr_state)}`}</span>}
+          </span>
+        </div>
+      </li>
+    );
+  }
   return (
-    <li className="loomwright-row lanes-lane" data-testid="lanes-lane" data-lane={lane.lane} data-state={lane.kernel_state ?? "unknown"} data-stale={staleAt === null ? undefined : "true"}>
+    <li className="loomwright-row lanes-lane" {...rowProps}>
       <div className="loomwright-row-head">
-        <h3 className="loomwright-row-name loomwright-mono">{safe(lane.lane)}</h3>
-        <LaneStateBadge lane={lane} statesRead={run.lane_states_read !== false} staleAt={staleAt} />
-        {lane.state === null || lane.state === lane.kernel_state ? null : <span className="loomwright-quiet" data-testid="lanes-lw-state">{`Loomwright: ${safe(lane.state.replace(/_/g, " "))}`}</span>}
+        {name}
+        {badge}
+        {lwState}
         {stoppable(lane, run.settled) ? <StopLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} onStopped={onChanged} /> : <span />}
       </div>
-      {lane.item === null ? null : <p className="loomwright-mono loomwright-quiet" data-testid="lanes-item">{safe(lane.item)}</p>}
-      <StepStrip lane={lane} />
-      <dl className="loomwright-facts">
-        <div>
-          <dt>Started</dt>
-          <dd data-testid="lanes-started">{lane.started_at === null ? "—" : timeText(lane.started_at)}</dd>
-        </div>
-        <div>
-          <dt>Elapsed</dt>
-          <dd data-testid="lanes-elapsed">{laneElapsed(lane, now)}</dd>
-        </div>
-        <div>
-          <dt>Tokens</dt>
-          <dd data-testid="lanes-tokens">{`${tokenWords(lane.counted_tokens)}${lane.partial ? " or more" : ""}`}</dd>
-        </div>
-        <div>
-          <dt>Wave</dt>
-          <dd data-testid="lanes-wave">
-            {wave ?? "—"}
-            {lane.wave?.pr == null ? null : (
-              <>
-                {" "}
-                <PrLink api={api} pr={lane.wave.pr} />
-              </>
+      <div id={bodyId} className="lanes-lane-body">
+        {lane.item === null ? null : <p className="loomwright-mono loomwright-quiet" data-testid="lanes-item">{safe(lane.item)}</p>}
+        <StepStrip lane={lane} />
+        <dl className="loomwright-facts">
+          <div>
+            <dt>Started</dt>
+            <dd data-testid="lanes-started">{lane.started_at === null ? "—" : timeText(lane.started_at)}</dd>
+          </div>
+          <div>
+            <dt>Elapsed</dt>
+            <dd data-testid="lanes-elapsed">{laneElapsed(lane, now)}</dd>
+          </div>
+          <div>
+            <dt>Tokens</dt>
+            <dd data-testid="lanes-tokens">{`${tokenWords(lane.counted_tokens)}${lane.partial ? " or more" : ""}`}</dd>
+          </div>
+          <div>
+            <dt>Wave</dt>
+            <dd data-testid="lanes-wave">
+              {wave ?? "—"}
+              {lane.wave?.pr == null ? null : (
+                <>
+                  {" "}
+                  <PrLink api={api} pr={lane.wave.pr} />
+                </>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt>Branch</dt>
+            <dd className="loomwright-mono" data-testid="lanes-branch">{lane.branch === null ? "—" : safe(lane.branch)}</dd>
+          </div>
+          <div>
+            <dt>PR</dt>
+            <dd data-testid="lanes-pr">
+              {lane.pr === null ? "—" : <PrLink api={api} pr={lane.pr} />}
+              {lane.pr_state === null ? null : <span className="loomwright-quiet">{` ${safe(lane.pr_state)}`}</span>}
+            </dd>
+          </div>
+          <div>
+            <dt>CI</dt>
+            <dd data-testid="lanes-ci">
+              {lane.ci !== null ? (CI_WORDS[lane.ci] ?? safe(lane.ci)) : lane.pr === null ? "—" : "not tracked by Studio"}
+              {lane.ci_slot?.state === "waiting" ? <span className="loomwright-quiet">{` (waiting for a CI slot${lane.ci_slot.position === null ? "" : `, position ${lane.ci_slot.position}`})`}</span> : null}
+            </dd>
+          </div>
+        </dl>
+        {lane.reason === null ? null : <p className="loomwright-quiet" data-testid="lanes-reason">{safe(lane.reason)}</p>}
+        {lane.questions.length === 0 ? null : (
+          <ul className="loomwright-items" aria-label={`Questions from ${safe(lane.lane)}`} data-testid="lanes-questions">
+            {lane.questions.map((q) =>
+              q.scope === undefined ? (
+                <QuestionRow key={q.tool_use_id} api={api} workspace={workspace} parentRunId={run.parent_run_id} q={q} onAnswered={onChanged} />
+              ) : (
+                <ScopeHoldRow
+                  key={q.tool_use_id}
+                  api={api}
+                  workspace={workspace}
+                  parentRunId={run.parent_run_id}
+                  q={q}
+                  scope={q.scope}
+                  onAnswered={(o) => {
+                    setOutcome(o);
+                    onChanged();
+                  }}
+                />
+              ),
             )}
-          </dd>
-        </div>
-        <div>
-          <dt>Branch</dt>
-          <dd className="loomwright-mono" data-testid="lanes-branch">{lane.branch === null ? "—" : safe(lane.branch)}</dd>
-        </div>
-        <div>
-          <dt>PR</dt>
-          <dd data-testid="lanes-pr">
-            {lane.pr === null ? "—" : <PrLink api={api} pr={lane.pr} />}
-            {lane.pr_state === null ? null : <span className="loomwright-quiet">{` ${safe(lane.pr_state)}`}</span>}
-          </dd>
-        </div>
-        <div>
-          <dt>CI</dt>
-          <dd data-testid="lanes-ci">
-            {lane.ci !== null ? (CI_WORDS[lane.ci] ?? safe(lane.ci)) : lane.pr === null ? "—" : "not tracked by Studio"}
-            {lane.ci_slot?.state === "waiting" ? <span className="loomwright-quiet">{` (waiting for a CI slot${lane.ci_slot.position === null ? "" : `, position ${lane.ci_slot.position}`})`}</span> : null}
-          </dd>
-        </div>
-      </dl>
-      {lane.reason === null ? null : <p className="loomwright-quiet" data-testid="lanes-reason">{safe(lane.reason)}</p>}
-      {lane.questions.length === 0 ? null : (
-        <ul className="loomwright-items" aria-label={`Questions from ${safe(lane.lane)}`} data-testid="lanes-questions">
-          {lane.questions.map((q) =>
-            q.scope === undefined ? (
-              <QuestionRow key={q.tool_use_id} api={api} workspace={workspace} parentRunId={run.parent_run_id} q={q} onAnswered={onChanged} />
-            ) : (
-              <ScopeHoldRow
-                key={q.tool_use_id}
-                api={api}
-                workspace={workspace}
-                parentRunId={run.parent_run_id}
-                q={q}
-                scope={q.scope}
-                onAnswered={(o) => {
-                  setOutcome(o);
-                  onChanged();
-                }}
-              />
-            ),
-          )}
-        </ul>
-      )}
-      {outcome === null ? null : <ScopeOutcomeNote outcome={outcome} />}
-      {lane.kernel_state === "done" || lane.kernel_state === "abandoned" ? null : <TellLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} tell={lane.tell} onSent={onChanged} />}
-      <h4 className="loomwright-label">Recent progress</h4>
-      <ProgressLines lines={lane.progress} />
+          </ul>
+        )}
+        {outcome === null ? null : <ScopeOutcomeNote outcome={outcome} />}
+        {lane.kernel_state === "done" || lane.kernel_state === "abandoned" ? null : <TellLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} tell={lane.tell} onSent={onChanged} />}
+        <h4 className="loomwright-label">Recent progress</h4>
+        <ProgressLines lines={lane.progress} />
+      </div>
     </li>
   );
 }

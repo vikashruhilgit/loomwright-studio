@@ -1145,6 +1145,27 @@ button.loomwright-link:focus-visible {
 .lanes-progress-line[data-kind="error"] {
   color: var(--danger);
 }
+/* A completed lane, one line until the owner opens it. */
+.lanes-lane-collapsed {
+  padding-block: var(--space-2);
+}
+.lanes-summary-line {
+  flex-wrap: wrap;
+}
+.lanes-summary-item {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lanes-disclose {
+  color: inherit;
+  font: inherit;
+}
+.lanes-lane-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
 .lanes-stop {
   display: inline-flex;
   flex-wrap: wrap;
