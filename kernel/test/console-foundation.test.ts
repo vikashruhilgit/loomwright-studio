@@ -148,6 +148,8 @@ describe("the console contribution", () => {
       "GET /loomwright/workspaces/:id/manager/questions",
       "PUT /loomwright/workspaces/:id/manager/questions",
       "GET /loomwright/workspaces/:id/manager/answers",
+      "GET /loomwright/machine-watch",
+      "PUT /loomwright/machine-watch",
       "GET /loomwright/workspaces/:id/lanes",
       "POST /loomwright/workspaces/:id/lanes/answer",
       "GET /loomwright/workspaces/:id/lanes/:run_id",
