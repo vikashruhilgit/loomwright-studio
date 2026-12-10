@@ -11,8 +11,6 @@
 //               Auto mode (D65), off by default: the Manager answers every run question, human-only ones included, and
 //               hands the owner only risky ones or diversions; approval cards stay the owner's. Shown only when the
 //               kernel reports it, and sent only then.
-//   Machine     "Watch this machine" (D70), off by default, `PUT …/manager/watch` (`./MachineWatch.tsx`): shows the
-//               Manager's charter change before it asks Wright to draft it; the owner approves it in Approvals.
 //   Run limit   runs at once across every project (lq1, D55), `PUT /automate/run-queue/limit`; unset is one at a time.
 //   Merging     not set up in Studio (the owner parked lq4/lq7 on 2026-12-06): a placeholder that says to merge by hand.
 //   Answers     every answer the Manager gave, with its question, citations, run and time (lq3), read only.
@@ -27,7 +25,6 @@ import { SelectField, TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { type Reply } from "../schedules/model";
 import { readManager, readManagerAnswers, readQuestionSettings, readRunQueue, replyProblem, saveQuestionSettings, send, setManager, setRunLimit, usePolledRead } from "./cockpit-api";
-import { MachineWatch } from "./MachineWatch";
 import { timeText } from "./model";
 import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
@@ -425,10 +422,6 @@ export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
       <section className="loomwright-group" aria-label="Questions">
         <h3 className="loomwright-label">Questions the Manager answers</h3>
         <QuestionSettings api={api} workspace={workspace} pollMs={pollMs} />
-      </section>
-      <section className="loomwright-group" aria-label="Machine watch">
-        <h3 className="loomwright-label">Machine watch</h3>
-        <MachineWatch api={api} workspace={workspace} pollMs={pollMs} />
       </section>
       <section className="loomwright-group" aria-label="Run limit">
         <h3 className="loomwright-label">Run limit</h3>

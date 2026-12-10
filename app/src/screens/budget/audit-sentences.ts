@@ -471,18 +471,19 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   // D70: the Manager's machine watch (`kernel/src/automate/machine-watch.ts`, `kernel/src/automate/health-propose.ts`).
   machine_watch_set: (p) => {
-    const f = fields(p);
     const g = reader(p);
-    return `You turned ${f.enabled === true ? "on" : "off"} the machine watch for project ${g("workspace_id") ?? "?"}${withText(g("manager"), "; its Manager is ")}.`;
+    const watcher = g("watcher");
+    const previous = withText(g("previous"), "; the former watcher was ");
+    return watcher === undefined ? `You turned off the machine watch${previous}.` : `You named ${watcher} the watcher of this machine${previous}.`;
   },
   machine_watch_crossed: (p) => {
     const g = reader(p);
     const met = listed(fields(p).met);
-    return `The machine crossed your hold rule${withText(met, ": ")}${withText(g("load1"), "; load ")}${withText(g("cpus"), " on ")}${g("cpus") === undefined ? "" : " CPUs"}. The kernel woke each watching Manager once.`;
+    return `The machine crossed your hold rule${withText(met, ": ")}${withText(g("load1"), "; load ")}${withText(g("cpus"), " on ")}${g("cpus") === undefined ? "" : " CPUs"}. The kernel woke the watcher once.`;
   },
   machine_watch_rearmed: (p) => {
     const g = reader(p);
-    return `The machine is back under your hold rule${withText(g("load1"), "; load ")}${withText(g("cpus"), " on ")}${g("cpus") === undefined ? "" : " CPUs"}. The next crossing wakes the Manager again.`;
+    return `The machine is back under your hold rule${withText(g("load1"), "; load ")}${withText(g("cpus"), " on ")}${g("cpus") === undefined ? "" : " CPUs"}. The next crossing wakes the watcher again.`;
   },
   machine_watch_action: (p) => {
     const g = reader(p);

@@ -31,7 +31,7 @@ describe("CONTRACT_ROUTES", () => {
       "PUT /loomwright/workspaces/:id/schedule lc-2",
       "PUT /loomwright/workspaces/:id/manager lq2",
       "PUT /loomwright/workspaces/:id/manager/questions lq3",
-      "PUT /loomwright/workspaces/:id/manager/watch d70",
+      "PUT /loomwright/machine-watch d70",
       "PUT /loomwright/plugin-update/unattended d66",
     ]);
   });

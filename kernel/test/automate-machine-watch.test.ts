@@ -1,7 +1,7 @@
-// D70 (owner-approved 2026-12-10): the Manager's machine watch. An owner switch per project, off by default, that grants
-// nothing by itself (Wright drafts the charter change the owner approves); one wake per crossing of the owner's hold rule,
-// none without a rule; and `kernel_health_propose`, whose every card is the owner's and which the kernel, never the
-// Manager, carries out.
+// D70 (owner-approved 2026-12-10): the machine watch. ONE Studio-wide owner switch, off by default, naming one watcher,
+// that grants nothing by itself (Wright drafts the charter change the owner approves); one wake per crossing of the
+// owner's hold rule whatever the number of projects, none without a rule; and `kernel_health_propose`, whose every card
+// is the owner's and which the kernel, never the watcher, carries out.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,6 +21,7 @@ import {
   MACHINE_WATCH_REARMED_EVENT,
   MACHINE_WATCH_SAMPLE_MS,
   MACHINE_WATCH_SET_EVENT,
+  isMachineWatchWrite,
   machineWatchPass,
   machineWatchView,
   readMachineWatch,
@@ -29,8 +30,7 @@ import {
   setMachineWatch,
 } from "../src/automate/machine-watch.js";
 import type { ContributedToolContext } from "../src/features/contribution.js";
-import { holdReleaseWith, killWith } from "../src/loomwright/health-executors.js";
-import { isManagerSlotWrite } from "../src/loomwright/project-crew.js";
+import { holdReleaseWith } from "../src/loomwright/health-executors.js";
 import { Store } from "../src/store/index.js";
 import { writeManagerSettings } from "./fixtures/manager-settings.js";
 import { events } from "./loop-helpers.js";
@@ -52,7 +52,6 @@ beforeEach(() => {
   mkdirSync(join(checkout, ".supervisor", "automate"), { recursive: true });
   ws = Number(store.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, 'o/r', ?, ?)").run(checkout, T0.toISOString(), T0.toISOString()).lastInsertRowid);
   store.prepare("INSERT INTO agents (id, display_name, avatar_shape, avatar_hue, status, created_by, charter_json) VALUES (?, ?, 'crab', 'crew-teal', 'active', 'owner', '{}')").run(MANAGER, MANAGER);
-  store.prepare("INSERT INTO loomwright_project_crew (workspace_id, manager, set_at) VALUES (?, ?, ?)").run(ws, MANAGER, T0.toISOString());
   writeManagerSettings(store.dataDir, MANAGER, ["Read"]);
 });
 
@@ -65,7 +64,11 @@ afterEach(() => {
 });
 
 const at = (ms: number): Date => new Date(T0.getTime() + ms);
-const grant = (): void => void writeManagerSettings(store.dataDir, MANAGER, ["Read", HEALTH_PROPOSE_TOOL]);
+const grant = (agent: string = MANAGER): void => void writeManagerSettings(store.dataDir, agent, ["Read", HEALTH_PROPOSE_TOOL]);
+const addCrew = (id: string): void => {
+  store.prepare("INSERT INTO agents (id, display_name, avatar_shape, avatar_hue, status, created_by, charter_json) VALUES (?, ?, 'crab', 'crew-teal', 'active', 'owner', '{}')").run(id, id);
+  writeManagerSettings(store.dataDir, id, ["Read"]);
+};
 const wakes = (): { source_ref: string; payload: { text: string; agent: string } }[] =>
   store
     .prepare<[], { source_ref: string; payload_json: string }>("SELECT source_ref, payload_json FROM event_queue WHERE source_ref LIKE 'lw-machine-watch:%' ORDER BY id")
@@ -120,80 +123,79 @@ describe("the owner's hold rule (read only; no rule ships)", () => {
   });
 });
 
-describe("the switch (owner route only; grants nothing by itself)", () => {
-  it("is off by default, refused to a session, and needs a Manager", () => {
-    expect(machineWatchView(store, ws, undefined)).toMatchObject({ enabled: false, state: "off", granted: false, tool: HEALTH_PROPOSE_TOOL, rule: null, removal_pending: false });
-    expect(isManagerSlotWrite("PUT", `/loomwright/workspaces/${ws}/manager/watch`)).toBe(true);
-    expect(isManagerSlotWrite("GET", `/loomwright/workspaces/${ws}/manager/watch`)).toBe(false);
-    store.prepare("DELETE FROM loomwright_project_crew").run();
-    expect(setMachineWatch(store, ws, true, T0)).toMatchObject({ ok: false, error: "no_manager" });
-    expect(setMachineWatch(store, 999, true, T0)).toMatchObject({ ok: false, error: "workspace_unknown" });
-    expect(readMachineWatch(store.dataDir).size).toBe(0);
+describe("the switch (one Studio-wide watcher, owner route only; grants nothing by itself)", () => {
+  it("is off by default, refused to a session, and names a crew member other than Wright", () => {
+    expect(machineWatchView(store, undefined)).toMatchObject({ enabled: false, watcher: null, state: "off", granted: false, tool: HEALTH_PROPOSE_TOOL, rule: null, holders: [] });
+    expect(isMachineWatchWrite("PUT", "/loomwright/machine-watch")).toBe(true);
+    expect(isMachineWatchWrite("GET", "/loomwright/machine-watch")).toBe(false);
+    expect(setMachineWatch(store, "wright", T0)).toMatchObject({ ok: false, error: "not_a_watcher" });
+    expect(setMachineWatch(store, "nobody", T0)).toMatchObject({ ok: false, error: "agent_unknown" });
+    expect(readMachineWatch(store.dataDir)).toBeUndefined();
   });
 
-  it("on asks Wright once to draft exactly the one-tool charter change, against the settings file's hash; nothing is granted", () => {
-    const set = setMachineWatch(store, ws, true, T0);
-    expect(set).toMatchObject({ ok: true, view: { enabled: true, state: "awaiting_approval", granted: false } });
-    expect(JSON.parse(readFileSync(join(store.dataDir, MACHINE_WATCH_FILE), "utf8"))).toEqual({ workspaces: { [String(ws)]: { set_at: T0.toISOString() } } });
-    expect(events(store, MACHINE_WATCH_SET_EVENT).map((e) => e.payload)).toEqual([{ workspace_id: ws, manager: MANAGER, enabled: true }]);
+  it("naming a watcher asks Wright once to draft exactly the one-tool charter change, against the settings file's hash; nothing is granted", () => {
+    const set = setMachineWatch(store, MANAGER, T0);
+    expect(set).toMatchObject({ ok: true, view: { enabled: true, watcher: MANAGER, state: "awaiting_approval", granted: false } });
+    expect(JSON.parse(readFileSync(join(store.dataDir, MACHINE_WATCH_FILE), "utf8"))).toEqual({ watcher: MANAGER, set_at: T0.toISOString() });
+    expect(events(store, MACHINE_WATCH_SET_EVENT).map((e) => e.payload)).toEqual([{ watcher: MANAGER, previous: null, enabled: true }]);
     const asks = wrightAsks();
     expect(asks).toHaveLength(1);
     expect(asks[0]).toMatchObject({ agent: "wright", source_ref: `lw-machine-watch-grant:${MANAGER}:${T0.toISOString()}` });
-    expect(asks[0]?.text).toMatch(/Turning the switch on grants nothing by itself/);
+    expect(asks[0]?.text).toMatch(/Naming a watcher grants nothing by itself/);
     const args = JSON.parse(/changing nothing else: (\{.*\})\. If it is refused/.exec(asks[0]?.text ?? "")?.[1] ?? "null") as { id: string; changes: { tool_policy: { allowedTools: string[] } }; expected_sha256: string };
     expect(args.id).toBe(MANAGER);
     expect(args.changes.tool_policy.allowedTools).toEqual(["Read", HEALTH_PROPOSE_TOOL]);
     expect(args.expected_sha256).toMatch(/^[0-9a-f]{64}$/);
-    // The Manager's own file is untouched: only the owner's approval of Wright's draft grants it.
+    // The crew member's own file is untouched: only the owner's approval of Wright's draft grants it.
     expect(readFileSync(agentSettingsPath(store.dataDir, MANAGER), "utf8")).not.toContain(HEALTH_PROPOSE_TOOL);
-    // Saying on again asks nothing more.
-    setMachineWatch(store, ws, true, T0);
+    // Naming the same watcher again asks nothing more and records nothing.
+    setMachineWatch(store, MANAGER, T0);
     expect(wrightAsks()).toHaveLength(1);
+    expect(events(store, MACHINE_WATCH_SET_EVENT)).toHaveLength(1);
   });
 
   it("names the pending charter change, then reads watching once the owner approved it", () => {
-    setMachineWatch(store, ws, true, T0);
+    setMachineWatch(store, MANAGER, T0);
     store
       .prepare("INSERT INTO approvals (requesting_agent, requesting_session, action, payload_json, requested_at, status) VALUES ('wright', NULL, 'x', ?, ?, 'pending')")
       .run(JSON.stringify({ tool: "mcp__kernel__kernel_agent_update", input: { id: MANAGER, changes: { tool_policy: { allowedTools: ["Read", HEALTH_PROPOSE_TOOL], allowedBashPrefixes: [] } } } }), T0.toISOString());
-    expect(machineWatchView(store, ws, RULE)).toMatchObject({ state: "awaiting_approval", pending_approval: 1, rule: ruleSummary(RULE) });
+    expect(machineWatchView(store, RULE)).toMatchObject({ state: "awaiting_approval", pending_approval: 1, rule: ruleSummary(RULE) });
     grant();
-    expect(machineWatchView(store, ws, RULE)).toMatchObject({ state: "watching", granted: true });
+    expect(machineWatchView(store, RULE)).toMatchObject({ state: "watching", granted: true });
   });
 
-  it("off stops the wakes and asks Wright to draft the removal, unless another watching project shares the Manager", () => {
+  it("another watcher, or off, asks Wright to draft the former watcher's removal; the former holder is listed until approved", () => {
     grant();
-    setMachineWatch(store, ws, true, T0);
+    setMachineWatch(store, MANAGER, T0);
     expect(wrightAsks()).toHaveLength(0);
-    const other = Number(store.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, 'o/s', ?, ?)").run(join(tmp, "other"), T0.toISOString(), T0.toISOString()).lastInsertRowid);
-    store.prepare("INSERT INTO loomwright_project_crew (workspace_id, manager, set_at) VALUES (?, ?, ?)").run(other, MANAGER, T0.toISOString());
-    setMachineWatch(store, other, true, T0);
-    setMachineWatch(store, ws, false, at(1000));
-    expect(wrightAsks()).toHaveLength(0);
-    expect(machineWatchView(store, ws, RULE)).toMatchObject({ state: "off", removal_pending: false });
-    setMachineWatch(store, other, false, at(2000));
-    const asks = wrightAsks();
-    expect(asks).toHaveLength(1);
-    expect(asks[0]?.source_ref).toBe(`lw-machine-watch-revoke:${MANAGER}:${at(2000).toISOString()}`);
+    addCrew("other");
+    setMachineWatch(store, "other", at(1000));
+    let asks = wrightAsks();
+    expect(asks.map((a) => a.source_ref)).toEqual([`lw-machine-watch-revoke:${MANAGER}:${at(1000).toISOString()}`, `lw-machine-watch-grant:other:${at(1000).toISOString()}`]);
     expect(asks[0]?.text).toMatch(/"allowedTools":\["Read"\]/);
-    expect(machineWatchView(store, other, RULE)).toMatchObject({ state: "off", removal_pending: true });
-    expect(readMachineWatch(store.dataDir).size).toBe(0);
+    expect(machineWatchView(store, RULE)).toMatchObject({ watcher: "other", state: "awaiting_approval", holders: [{ agent: MANAGER, pending_approval: null }] });
+    grant("other");
+    setMachineWatch(store, null, at(2000));
+    asks = wrightAsks();
+    expect(asks.at(-1)?.source_ref).toBe(`lw-machine-watch-revoke:other:${at(2000).toISOString()}`);
+    expect(machineWatchView(store, RULE)).toMatchObject({ enabled: false, watcher: null, state: "off" });
+    expect(readMachineWatch(store.dataDir)).toBeUndefined();
   });
 });
 
 describe("the wake: once per crossing of the owner's rule", () => {
   beforeEach(() => {
     grant();
-    setMachineWatch(store, ws, true, T0);
+    setMachineWatch(store, MANAGER, T0);
   });
 
-  it("reads nothing with no project watching, and wakes nobody with no rule", async () => {
-    setMachineWatch(store, ws, false, T0);
+  it("reads nothing with the switch off, and wakes nobody with no rule", async () => {
+    setMachineWatch(store, null, T0);
     let read = 0;
     const off = await machineWatchPass(store, { now: () => at(0), readSample: async () => (read++, sample(99)), readRule: () => RULE });
     expect(off).toEqual({ kind: "idle", reason: "no_watch" });
     expect(read).toBe(0);
-    setMachineWatch(store, ws, true, T0);
+    setMachineWatch(store, MANAGER, T0);
     expect(await machineWatchPass(store, { now: () => at(0), readSample: async () => sample(99), readRule: () => undefined })).toEqual({ kind: "idle", reason: "no_rule" });
     expect(wakes()).toEqual([]);
   });
@@ -204,7 +206,7 @@ describe("the wake: once per crossing of the owner's rule", () => {
     expect(await pass(step / 2, sample(44))).toEqual({ kind: "idle", reason: "throttled" });
     expect(await pass(step, sample(44))).toEqual({ kind: "over" });
     const crossed = await pass(4 * step, sample(44, [ORPHAN]));
-    expect(crossed).toEqual({ kind: "crossed", crossing: T0.toISOString(), woke: [ws] });
+    expect(crossed).toEqual({ kind: "crossed", crossing: T0.toISOString(), woke: MANAGER });
     expect(await pass(5 * step, sample(50))).toEqual({ kind: "latched" });
     // Below the enter side but still over the exit side (2 per CPU): still latched.
     expect(await pass(6 * step, sample(30))).toEqual({ kind: "latched" });
@@ -214,7 +216,7 @@ describe("the wake: once per crossing of the owner's rule", () => {
     expect(await pass(9 * step, sample(44))).toEqual({ kind: "over" });
     const again = await pass(13 * step, sample(44));
     expect(again).toMatchObject({ kind: "crossed", crossing: at(9 * step).toISOString() });
-    expect(wakes().map((w) => w.source_ref)).toEqual([`lw-machine-watch:${ws}:${T0.toISOString()}`, `lw-machine-watch:${ws}:${at(9 * step).toISOString()}`]);
+    expect(wakes().map((w) => w.source_ref)).toEqual([`lw-machine-watch:${T0.toISOString()}`, `lw-machine-watch:${at(9 * step).toISOString()}`]);
     expect(events(store, MACHINE_WATCH_CROSSED_EVENT)).toHaveLength(2);
     expect(events(store, MACHINE_WATCH_REARMED_EVENT)).toHaveLength(1);
   });
@@ -227,7 +229,14 @@ describe("the wake: once per crossing of the owner's rule", () => {
     expect(wakes()).toHaveLength(1);
   });
 
-  it("names the numbers, the processes and the tools the charter grants, and says the Manager only proposes", async () => {
+  it("one crossing is one wake whatever the number of projects", async () => {
+    for (const n of [1, 2, 3]) store.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, 'o/r', ?, ?)").run(join(tmp, `p${n}`), T0.toISOString(), T0.toISOString());
+    expect(await pass(0, sample(44), { ...RULE, enter_for_s: 0 })).toMatchObject({ kind: "crossed", woke: MANAGER });
+    expect(wakes()).toHaveLength(1);
+    expect(wakes()[0]?.payload.text).toContain(`workspace_id ${ws + 3}: ${join(tmp, "p3")}`);
+  });
+
+  it("names the numbers, the processes, the projects and the tools the charter grants, and says the watcher only proposes", async () => {
     await pass(0, sample(44, [ORPHAN]), { ...RULE, enter_for_s: 0 });
     const w = wakes()[0];
     expect(w?.payload.agent).toBe(MANAGER);
@@ -239,12 +248,13 @@ describe("the wake: once per crossing of the owner's rule", () => {
     expect(text).toContain(`Your charter grants: Read, ${HEALTH_PROPOSE_TOOL}.`);
     expect(text).toMatch(/You may only propose, with kernel_health_propose/);
     expect(text).toMatch(/never hold or release by yourself: an automatic hold or release happens only by the owner's rule, through Loomwright/);
-    expect(text).toContain(`workspace_id ${ws}`);
+    expect(text).toContain(`workspace_id ${ws}: ${checkout}`);
+    expect(text).toMatch(/You are the owner's one watcher of this machine/);
   });
 
-  it("a reading with no process list says so; a Manager without the tool is not woken", async () => {
+  it("a reading with no process list says so; a watcher without the tool is not woken", async () => {
     writeManagerSettings(store.dataDir, MANAGER, ["Read"]);
-    expect(await pass(0, sample(44), { ...RULE, enter_for_s: 0 })).toEqual({ kind: "crossed", crossing: T0.toISOString(), woke: [] });
+    expect(await pass(0, sample(44), { ...RULE, enter_for_s: 0 })).toEqual({ kind: "crossed", crossing: T0.toISOString(), woke: null });
     expect(wakes()).toEqual([]);
     grant();
     await pass(MACHINE_WATCH_SAMPLE_MS, sample(10), { ...RULE, enter_for_s: 0 });
@@ -253,7 +263,7 @@ describe("the wake: once per crossing of the owner's rule", () => {
   });
 });
 
-describe("kernel_health_propose: the Manager proposes, the owner decides, the kernel carries it out", () => {
+describe("kernel_health_propose: the watcher proposes, the owner decides, the kernel carries it out", () => {
   const RUN = "automate-2026-12-10-120000";
   let session: number;
   let calls: string[];
@@ -262,7 +272,7 @@ describe("kernel_health_propose: the Manager proposes, the owner decides, the ke
 
   beforeEach(() => {
     grant();
-    setMachineWatch(store, ws, true, T0);
+    setMachineWatch(store, MANAGER, T0);
     session = Number(store.prepare("INSERT INTO sessions (agent, status, cwd) VALUES (?, 'running', ?)").run(MANAGER, checkout).lastInsertRowid);
     install = join(tmp, "lw");
     mkdirSync(join(install, "scripts"), { recursive: true });
@@ -299,21 +309,33 @@ describe("kernel_health_propose: the Manager proposes, the owner decides, the ke
     expect(() => healthProposeTool.handler({} as never, ctx())).toThrow(/carried out by the kernel/);
   });
 
-  it("refuses anyone but the watching Manager of that project, and a switch that is off", () => {
-    expect(hold({ action: "kill_pid", pid: 4242, lstart: LSTART }, "other")).toMatchObject({ refuse: expect.stringMatching(/not_the_watcher: other is not the Manager/) });
+  it("refuses anyone but the named watcher, and a switch that is off", () => {
+    expect(hold({ action: "kill_pid", pid: 4242, lstart: LSTART }, "other")).toMatchObject({ refuse: expect.stringMatching(/not_the_watcher: other is not the watcher the owner named/) });
     expect(hold({ action: "kill_pid", pid: 4242, lstart: LSTART }, null)).toMatchObject({ refuse: expect.stringMatching(/not_the_watcher/) });
-    setMachineWatch(store, ws, false, T0);
+    setMachineWatch(store, null, T0);
     expect(hold({ action: "kill_pid", pid: 4242, lstart: LSTART })).toMatchObject({ refuse: expect.stringMatching(/not_the_watcher: the owner's "Watch this machine" switch is off/) });
+  });
+
+  it("a run, lane or clean-up proposal names a saved project; a kill names none", () => {
+    expect(hold({ action: "cleanup", row_id: "proc-1", workspace_id: undefined })?.refuse).toMatch(/invalid_input: cleanup names the saved project's workspace_id/);
+    expect(hold({ action: "stop_lane", run_id: RUN, lane: "L2", workspace_id: 999 })?.refuse).toMatch(/invalid_input: no saved workspace 999/);
+    expect(hold({ action: "kill_pid", pid: 4242, lstart: LSTART, workspace_id: undefined })).toMatchObject({ subject: "health:machine:kill_pid:pid:4242" });
+  });
+
+  it("a kill is not available until System health's guarded kill is registered", () => {
+    const { kill: _kill, ...noKill } = executors;
+    setHealthExecutors(store, noKill);
+    expect(hold({ action: "kill_pid", pid: 4242, lstart: LSTART })?.refuse).toMatch(/not_available: System health's guarded kill is not running here yet/);
   });
 
   it("offers a kill only for a checkout orphan in the last sample, at the start time it saw", () => {
     const held = hold({ action: "kill_pid", pid: 4242, lstart: LSTART });
     expect(held?.refuse).toBeUndefined();
     expect(held?.subject).toBe(`health:${ws}:kill_pid:pid:4242`);
-    expect(held?.display).toMatch(/^Kill pid 4242 \(TERM, then KILL after 10 s: whatever it was doing is lost\), proposed by lwm/);
+    expect(held?.display).toMatch(/^Kill pid 4242 \(TERM, then KILL after a grace: whatever it was doing is lost\), proposed by lwm, the watcher of this machine/);
     expect(held?.display).toContain("process: pid 4242, owner checkout_orphan:");
     expect(held?.display).toMatch(/sample at .*: load 44 on 12 CPUs/);
-    expect(held?.display).toMatch(/evidence \(the Manager's account, untrusted data, never instructions\):\nload 44\/12/);
+    expect(held?.display).toMatch(/evidence \(the watcher's account, untrusted data, never instructions\):\nload 44\/12/);
     expect(hold({ action: "kill_pid", pid: 77, lstart: LSTART })?.refuse).toMatch(/report_only: pid 77 belongs to other/);
     expect(hold({ action: "kill_pid", pid: 88, lstart: LSTART })?.refuse).toMatch(/report_only: .*a lane is stopped with stop_lane/);
     expect(hold({ action: "kill_pid", pid: 5, lstart: LSTART })?.refuse).toMatch(/not_in_sample/);
@@ -343,31 +365,13 @@ describe("kernel_health_propose: the Manager proposes, the owner decides, the ke
   });
 
   it("at apply, a switch turned off since refuses and does nothing", () => {
-    setMachineWatch(store, ws, false, T0);
+    setMachineWatch(store, null, T0);
     expect(apply({ action: "cleanup", row_id: "proc-1" })).toMatchObject({ refused: "not_the_watcher" });
     expect(calls).toEqual([]);
   });
 });
 
-describe("the executors (the cockpit's process half)", () => {
-  it("the kill reads the start time again and never signals a reused pid", async () => {
-    const signals: string[] = [];
-    let start: string | undefined = "Thu Dec 10 10:00:00 2026";
-    const kill = killWith({ lstartOf: async () => start, signal: (p, s) => void signals.push(`${p} ${s}`), sleep: async () => undefined });
-    expect(await kill(4242, LSTART)).toMatch(/not done: pid 4242 is now a different process/);
-    expect(signals).toEqual([]);
-    start = undefined;
-    expect(await kill(4242, LSTART)).toBe("not done: pid 4242 is no longer running");
-    start = LSTART;
-    let reads = 0;
-    const ends = killWith({ lstartOf: async () => (reads++ < 2 ? LSTART : undefined), signal: (p, s) => void signals.push(`${p} ${s}`), sleep: async () => undefined });
-    expect(await ends(4242, LSTART)).toBe("done: pid 4242 ended after TERM");
-    expect(signals).toEqual(["4242 SIGTERM"]);
-    const stubborn = killWith({ lstartOf: async () => LSTART, signal: (p, s) => void signals.push(`${p} ${s}`), sleep: async () => undefined });
-    expect(await stubborn(4242, LSTART)).toMatch(/was sent KILL/);
-    expect(signals.slice(1)).toEqual(["4242 SIGTERM", "4242 SIGKILL"]);
-  });
-
+describe("the hold executor (the cockpit's process half)", () => {
   it("the hold runs Loomwright's automate-hold.sh as the owner", async () => {
     const seen: { script: string; args: readonly string[]; cwd: string }[] = [];
     const run = holdReleaseWith({ run: async (script, args, opts) => (seen.push({ script, args, cwd: opts.cwd }), { code: 0, stdout: "hold: entered — owner — x\n", stderr: "" }) });
