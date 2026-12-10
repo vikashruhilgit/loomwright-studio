@@ -79,7 +79,7 @@
 // Imports only types from the loop and the session manager (never the
 // manager itself or the Agent SDK: the `studio` CLI loads this module); its
 // runtime imports beyond its siblings (`./studio-view.js` among them) are `node:*`, the playbook runs, the
-// automate feature's launch (`../automate/launch.js`), the
+// automate feature's launch (`../automate/launch.js`) and its stale run-wake check (`../automate/stale-run-wake.js`), the
 // agents feature's SDK-free leaves (registry, settings, charter files,
 // memory), `../loop/queue.js` and `../loop/steps.js`.
 import { existsSync } from "node:fs";
@@ -90,6 +90,7 @@ import { getAgent } from "../agents/registry.js";
 import { readAgentSettings } from "../agents/settings.js";
 import type { AgentSettingsRefusal } from "../agents/settings.js";
 import { AUTOMATE_RUN_KEY, handleAutomateRun } from "../automate/launch.js";
+import { staleManagerRunWake } from "../automate/stale-run-wake.js";
 import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
 import { messageOf } from "../loop/internal.js";
 import { enqueueEvent } from "../loop/queue.js";
@@ -377,6 +378,14 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     const fields = messageFieldsOf(store, event.payload);
     const row = replayOf ?? ensureBrainMessage(store, { queueId: event.id, agent, source: messageSourceOf(event.payload), text, ...fields }, now());
     if (FINAL_MESSAGE_STATUSES.includes(row.status)) return;
+    // Bug 5: a run's park or finish wake is read again before it starts a session; one the run has moved past starts none.
+    if (row.status === "queued" || row.status === "parked") {
+      const stale = staleManagerRunWake(store, event.sourceRef);
+      if (stale !== undefined) {
+        finish(store, row, ["queued", "parked"], { status: "failed", detail: stale }, now());
+        return;
+      }
+    }
     // An approval's decision continues the conversation that asked for it (item 21f), recorded once.
     const approvalId = approvalIdOf(row.source);
     if (approvalId !== undefined && replayOf === undefined && getMessageThread(store, row.id) === undefined) {
