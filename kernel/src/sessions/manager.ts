@@ -406,6 +406,19 @@ interface Attempt {
   /** The `result` text of this attempt's last successful `result` message (`SessionHandle.result`). */
   lastSuccessText: string | undefined;
   authTimer: CancelTimer | undefined;
+  /**
+   * Bug 7: the CLI's live background tasks (`system/background_tasks_changed`, REPLACE semantics, ambient ones left
+   * out). While any is live, a result does not close the input: closing it makes the CLI kill them 5 s later.
+   */
+  backgroundTasks: readonly string[];
+  /** The input is held open past a result for live background work; `releaseHeld` closes it. */
+  inputHeld: boolean;
+  /** The input was held at least once: the verdict is then the last result, not the first. */
+  everHeld: boolean;
+  /** The kernel's ceiling on a held input (`backgroundWaitCeilingMs`). */
+  heldTimer: CancelTimer | undefined;
+  /** The background work ended while held: close at the next result, or after `NOTIFICATION_TURN_GRACE_MS` if no turn starts. */
+  heldGrace: CancelTimer | undefined;
   /** `credentialFingerprintOf` of the env this attempt was launched with: a server refusal is recorded against it. */
   readonly credentialFingerprint: string | undefined;
   /** The server answered this attempt (assistant output or a successful result): its credential works. Cleared once. */
@@ -764,6 +777,18 @@ function conversationGoneError(attempt: Attempt): string | undefined {
   return resultErrorText(first);
 }
 
+/**
+ * Bug 7: how long the kernel holds a session's input open past a result for its CLI's background work. Live: a wave-build
+ * ran 2761 s (its local CI); two hours covers that with room, and a stop, kill, budget or the kill switch ends it sooner.
+ */
+export const BACKGROUND_WAIT_CEILING_MS = 2 * 60 * 60_000;
+
+/**
+ * Bug 7: after a held session's background work ends, how long the kernel waits for the CLI to start the work's
+ * notification turn before it closes the input anyway. The probe's turn started at once (its result 3.5 s later).
+ */
+export const NOTIFICATION_TURN_GRACE_MS = 60_000;
+
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 28o: how often a waiting owner question reads its approval: a one-row read, so once a second costs nothing. */
@@ -802,6 +827,7 @@ export class SessionManager {
   readonly #baseEnv: BaseEnv;
   readonly #stopGraceMs: number;
   readonly #authTimeoutMs: number;
+  readonly #backgroundWaitCeilingMs: number;
   readonly #resumeBackoffMs: readonly number[];
   readonly #onMessage: ((sessionId: number, message: SDKMessage) => void) | undefined;
   readonly #onOutput: ((sessionId: number, message: SDKMessage) => void) | undefined;
@@ -852,6 +878,7 @@ export class SessionManager {
     this.#baseEnv = options.baseEnv ?? process.env;
     this.#stopGraceMs = options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS;
     this.#authTimeoutMs = options.authTimeoutMs ?? 30_000;
+    this.#backgroundWaitCeilingMs = options.backgroundWaitCeilingMs ?? BACKGROUND_WAIT_CEILING_MS;
     this.#resumeBackoffMs = options.resumeBackoffMs ?? [1_000, 2_000, 4_000];
     this.#onMessage = options.onMessage;
     this.#onOutput = options.onOutput;
@@ -1848,6 +1875,11 @@ export class SessionManager {
       lastResult: undefined,
       lastSuccessText: undefined,
       authTimer: undefined,
+      backgroundTasks: [],
+      inputHeld: false,
+      everHeld: false,
+      heldTimer: undefined,
+      heldGrace: undefined,
     };
     live.attempt = attempt;
 
@@ -2006,7 +2038,7 @@ export class SessionManager {
         return;
       }
       this.#recordResumeFailure(live, n, outcome.error, attempt.stderrTail.text());
-      attempt.input.close();
+      this.#closeInput(attempt);
       this.#closeQuery(attempt);
       await this.#reapAttemptGroup(live, attempt);
       if (live.stopping) return this.#afterStop(live);
@@ -2066,10 +2098,64 @@ export class SessionManager {
     return { kind: "ended" };
   }
 
+  /**
+   * Bug 7: on a session's first result, close its input (the CLI then finishes and exits), unless its CLI reports live
+   * background work: closing the input then makes the CLI kill that work (probed, SDK 0.3.284). The input is held open
+   * instead, and closed at the first result with no background task left (the work's notification turn, whose tool
+   * calls need the input: with it closed the CLI refuses each, live session 431), at `NOTIFICATION_TURN_GRACE_MS` after
+   * the work ended if no turn starts, or at the kernel's ceiling, whichever comes first. A stop or kill closes it as ever.
+   */
+  #closeOrHoldInput(live: LiveSession, attempt: Attempt): void {
+    if (attempt.backgroundTasks.length === 0 || live.stopping || live.authFailed) {
+      this.#closeInput(attempt);
+      return;
+    }
+    attempt.inputHeld = true;
+    attempt.everHeld = true;
+    attempt.heldTimer = this.#schedule(() => this.#releaseHeldInput(live, attempt, "ceiling"), this.#backgroundWaitCeilingMs);
+    this.#recordSafely("session_input_held", live.id, { tasks: attempt.backgroundTasks, ceiling_ms: this.#backgroundWaitCeilingMs });
+  }
+
+  /** Close a held input once: its background work ended (`background_done`) or the ceiling passed (`ceiling`). */
+  #releaseHeldInput(live: LiveSession, attempt: Attempt, reason: "background_done" | "ceiling"): void {
+    if (!attempt.inputHeld) return;
+    attempt.inputHeld = false;
+    attempt.heldTimer?.();
+    attempt.heldTimer = undefined;
+    this.#cancelHeldGrace(attempt);
+    attempt.input.close();
+    this.#recordSafely("session_input_released", live.id, { reason, tasks: attempt.backgroundTasks });
+  }
+
+  /**
+   * Close an attempt's input, dropping any hold first (no release is recorded). Every close but a held input's own
+   * release goes through here (the first result's, a stop, an auth failure, a failed resume attempt), so no path leaves
+   * a hold's timers behind to record `session_input_released` after the session moved on (reviews of #417).
+   */
+  #closeInput(attempt: Attempt): void {
+    this.#dropHeldInput(attempt);
+    attempt.input.close();
+  }
+
+  /** Drop a hold without recording a release: its timers are cancelled and nothing is recorded. */
+  #dropHeldInput(attempt: Attempt): void {
+    attempt.inputHeld = false;
+    attempt.heldTimer?.();
+    attempt.heldTimer = undefined;
+    this.#cancelHeldGrace(attempt);
+  }
+
+  #cancelHeldGrace(attempt: Attempt): void {
+    attempt.heldGrace?.();
+    attempt.heldGrace = undefined;
+  }
+
   /** Returns an error when an unconfirmed resume attempt has failed. */
   #handleMessage(live: LiveSession, attempt: Attempt, message: SDKMessage): Error | undefined {
     if (message.type === "system" && message.subtype === "init") {
       attempt.sawInit = true;
+      // A held session's notification turn starts (each turn opens with init): its result closes the input, not the grace.
+      if (attempt.inputHeld) this.#cancelHeldGrace(attempt);
       if (message.session_id !== live.sdkSessionId) {
         const expected = live.sdkSessionId;
         live.sdkSessionId = message.session_id;
@@ -2084,6 +2170,18 @@ export class SessionManager {
       if (live.status === "starting" && !live.stopping && !live.authFailed) this.#transition(live, "running", {});
       return undefined;
     }
+    if (message.type === "system" && message.subtype === "background_tasks_changed") {
+      attempt.backgroundTasks = message.tasks.filter((t) => t.ambient !== true).map((t) => t.task_id);
+      // The work ended: the CLI now runs its notification turn, whose tool calls need the input open (with it closed the
+      // CLI refuses every one, live session 431). Close at that turn's result; if no turn starts, after a short grace.
+      if (attempt.inputHeld && attempt.backgroundTasks.length === 0 && attempt.heldGrace === undefined) {
+        attempt.heldGrace = this.#schedule(() => this.#releaseHeldInput(live, attempt, "background_done"), NOTIFICATION_TURN_GRACE_MS);
+      }
+      if (attempt.backgroundTasks.length > 0) this.#cancelHeldGrace(attempt);
+      return undefined;
+    }
+    // A turn started (the background work's notification): its own result closes a held input, not the grace.
+    if (attempt.inputHeld && message.type === "assistant") this.#cancelHeldGrace(attempt);
     if (message.type === "system" && message.subtype === "api_retry") {
       if (message.error_status === 401 || message.error === "authentication_failed") {
         this.#authFail(live, attempt, message.error_status, message.error);
@@ -2106,13 +2204,17 @@ export class SessionManager {
         attempt.lastSuccessText = message.result;
         this.#credentialAccepted(live, attempt);
       }
+      if (attempt.inputHeld && attempt.backgroundTasks.length === 0) this.#releaseHeldInput(live, attempt, "background_done");
       if (attempt.firstResult === undefined) {
         attempt.firstResult = message;
-        if (attempt.closeInputOnResult) attempt.input.close();
-        if (!attempt.confirmed && !live.stopping && !live.authFailed) {
-          if (!isSuccessResult(message)) return new Error(`resume attempt failed: ${resultErrorText(message)}`);
-          attempt.confirmed = true;
+        // A resume attempt whose first result fails is discarded (the loop retries): it closes, never holds.
+        const failedResume = !attempt.confirmed && !live.stopping && !live.authFailed && !isSuccessResult(message);
+        if (failedResume) {
+          this.#closeInput(attempt);
+          return new Error(`resume attempt failed: ${resultErrorText(message)}`);
         }
+        if (attempt.closeInputOnResult) this.#closeOrHoldInput(live, attempt);
+        if (!attempt.confirmed && !live.stopping && !live.authFailed) attempt.confirmed = true;
       }
     }
     return undefined;
@@ -2190,7 +2292,7 @@ export class SessionManager {
   #authFail(live: LiveSession, attempt: Attempt, errorStatus: number | null, error: string | undefined): void {
     if (live.authFailed || live.stopping || isTerminalStatus(live.status)) return;
     live.authFailed = true;
-    attempt.input.close();
+    this.#closeInput(attempt);
     attempt.abortController.abort();
     attempt.authTimer = this.#schedule(() => {
       const killed = this.#killAttemptGroup(live, attempt);
@@ -2240,7 +2342,8 @@ export class SessionManager {
         // The stream may end or throw after that first error result: either way the conversation is gone, before any model turn.
         verdict = { to: "failed", payload: { reason: "conversation_gone", error: gone.slice(0, MAX_RECORDED_TEXT) } };
       } else if (outcome.kind === "ended") {
-        const result = attempt.closeInputOnResult ? attempt.firstResult : attempt.lastResult;
+        // A held input ran more turns after the first result (the background work's notification): the last one is the verdict.
+        const result = attempt.closeInputOnResult && !attempt.everHeld ? attempt.firstResult : attempt.lastResult;
         if (result === undefined) verdict = { to: "failed", payload: { reason: "ended_without_result" } };
         else if (isSuccessResult(result)) verdict = { to: "completed", payload: { reason: "result_success" } };
         else verdict = { to: "failed", payload: { reason: "result_error", error: resultErrorText(result).slice(0, MAX_RECORDED_TEXT) } };
@@ -2262,6 +2365,7 @@ export class SessionManager {
     }
     // The CLI has exited or is exiting; kill whatever is left in its group
     // (background shells outlive the leader, Q5) before saying it ended.
+    this.#dropHeldInput(attempt);
     await this.#reapAttemptGroup(live, attempt);
     attempt.authTimer?.();
     if (live.stopping) {
@@ -2306,7 +2410,7 @@ export class SessionManager {
   async #stop(live: LiveSession, intent: StopIntent): Promise<SessionStatus> {
     const attempt = live.attempt;
     if (attempt !== undefined) {
-      attempt.input.close();
+      this.#closeInput(attempt);
       // Kill is immediate: no grace. Any other stop waits it out, unless a kill cuts it short.
       if (intent !== "owner_kill") {
         const cut = new Promise<void>((resolve) => {

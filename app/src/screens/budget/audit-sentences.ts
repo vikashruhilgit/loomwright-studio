@@ -387,6 +387,17 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     return `${sessionNo(r)} started nothing for ${g("item_ref") ?? "its item"} and deferred${withText(g("run_id"), " run ")}${withText(g("reason"), ": ")}. The next poll wakes it again.`;
   },
   session_dry_run: (p, r) => `${sessionNo(r)} started as a dry run${fields(p).forceDraft === true ? " (drafts only)" : ""}.`,
+  // D68 (`kernel/src/sessions/manager.ts`): the session's input is held open while its CLI reports live background work,
+  // `{tasks, ceiling_ms}` (`tasks`: the live task ids); and closed, `{reason: "background_done" | "ceiling", tasks}`.
+  session_input_held: (p, r) => {
+    const tasks = fields(p).tasks;
+    const n = Array.isArray(tasks) ? tasks.length : 0;
+    return `${sessionNo(r)} stayed open after its turn while ${n === 1 ? "a background task runs" : n > 1 ? `${n} background tasks run` : "its background work runs"}.`;
+  },
+  session_input_released: (p, r) =>
+    reader(p)("reason") === "ceiling"
+      ? `${sessionNo(r)} reached the kernel's time limit for background work, so it was told to finish.`
+      : `${sessionNo(r)}'s background work ended, so it was told to finish.`,
   session_group_command_changed: (p, r) => `${sessionNo(r)}'s recorded process group${withText(reader(p)("pgid"), " ")} changed its command.`,
   session_group_kill_error: (p, r) => `Stopping a leftover process group${withText(reader(p)("pgid"), " ")} of ${sessionNo(r).toLowerCase()} failed${withText(reader(p)("error"), ": ")}.`,
   session_group_kill_incomplete: (p, r) => `A leftover process group${withText(reader(p)("pgid"), " ")} of ${sessionNo(r).toLowerCase()} is still running; the next reap retries.`,
