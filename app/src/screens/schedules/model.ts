@@ -90,13 +90,18 @@ export const UNREACHABLE_TEXT = "the kernel could not be reached";
 export const TIMED_OUT_TEXT = "the kernel took too long to answer";
 export const NO_ANSWER_TEXT = "no answer from the kernel";
 
+/** Whether `result` is a call that ran past its deadline: the kernel was reached and may still finish what was asked. */
+export function timedOutResult(result: ApiResult<unknown>): boolean {
+  return "connection" in result && result.connection.state === "unreachable" && result.connection.reason === "timeout";
+}
+
 /** `result` as a `Reply`; `undefined` is a failed IPC call. */
 export function replyOf<R>(result: ApiResult<R> | undefined): Reply<R> {
   if (result === undefined) return { kind: "failed", message: NO_ANSWER_TEXT };
   if (result.ok) return { kind: "ok", status: result.status, body: result.body };
   if ("connection" in result) {
     // Only a failed connection is "could not be reached": a deadline that passed is a slow kernel, never a down one.
-    return result.connection.state === "unreachable" && result.connection.reason === "timeout" ? { kind: "unreachable", message: TIMED_OUT_TEXT, timedOut: true } : { kind: "unreachable", message: UNREACHABLE_TEXT };
+    return timedOutResult(result) ? { kind: "unreachable", message: TIMED_OUT_TEXT, timedOut: true } : { kind: "unreachable", message: UNREACHABLE_TEXT };
   }
   const body: ApiError = typeof result.body === "object" && result.body !== null ? result.body : { error: `HTTP ${result.status}` };
   const error = typeof body.error === "string" && body.error !== "" ? body.error : `HTTP ${result.status}`;

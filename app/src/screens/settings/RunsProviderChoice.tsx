@@ -7,13 +7,15 @@ import { useState } from "react";
 import type { StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
-import { NO_ANSWER_TEXT } from "../schedules/model";
+import { NO_ANSWER_TEXT, timedOutResult } from "../schedules/model";
 import { type SettingsView, healthViewOf, isRecord, providerName, providerReady, safe } from "./model";
 import { Dot } from "./parts";
 
 /** The kernel's answer to a run-provider choice, in words. */
-export function runsChoiceNote(status: number, body: unknown, provider: string | null): { readonly tone: "ok" | "danger"; readonly text: string } {
+export function runsChoiceNote(status: number, body: unknown, provider: string | null, timedOut = false): { readonly tone: "ok" | "danger"; readonly text: string } {
   const name = provider === null ? "same provider as Studio's sessions" : providerName(provider);
+  // A change restarts the kernel: an answer that ran past its deadline may still have made it.
+  if (status === 0 && timedOut) return { tone: "danger", text: `The kernel took too long to answer. It may still be changing Loomwright runs to the ${name}; this reads the settings again to show what happened.` };
   if (status === 0) return { tone: "danger", text: "The kernel did not answer, so nothing was changed." };
   if (status === 202 && isRecord(body)) {
     return body.restarting === true
@@ -37,8 +39,9 @@ export function RunsProviderChoice({ api, view, offline, onChanged }: { readonly
     setBusy(true);
     try {
       const res = await api.request({ method: "PUT", path: "/settings/runs-auth-provider", body: { provider } });
-      setNote(runsChoiceNote(res.status, "body" in res ? res.body : undefined, provider));
-      if (res.status === 200 || res.status === 202) onChanged();
+      const slow = timedOutResult(res);
+      setNote(runsChoiceNote(res.status, "body" in res ? res.body : undefined, provider, slow));
+      if (res.status === 200 || res.status === 202 || slow) onChanged();
     } catch {
       setNote({ tone: "danger", text: NO_ANSWER_TEXT });
     } finally {
