@@ -30,6 +30,8 @@ import { laneProgress } from "./lane-log.js";
 import type { LaneLogLine } from "./lane-log.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { questionViews } from "./lane-view.js";
+import { laneTellState, supportsOwnerNote } from "./lane-note.js";
+import type { LaneTellState } from "./lane-note.js";
 import type { LaneQuestionView, LaneViewDeps } from "./lane-view.js";
 
 /** The event the owner's Stop on one lane records (never `lane_stop`: see the module comment). */
@@ -83,6 +85,8 @@ export interface LaneDetail {
   readonly partial: boolean;
   readonly progress: readonly LaneLogLine[];
   readonly questions: readonly LaneQuestionView[];
+  /** Whether the owner can tell this lane something now ("Tell this lane", `./lane-note.ts`), or why not. */
+  readonly tell: LaneTellState;
 }
 
 /** The Lanes page of one run. */
@@ -204,6 +208,8 @@ function laneRunOf(store: Store, checkout: string, parentRunId: string): LaneRun
 }
 
 export interface LanePageDeps extends LaneViewDeps {
+  /** The active Loomwright install's path (`undefined` when it can't be resolved): whether a note can be sent to a lane. */
+  readonly activeInstall?: () => string | undefined;
   readonly ps?: PsRead;
   readonly nowMs?: () => number;
 }
@@ -236,6 +242,13 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
     else readError = readError ?? inbox.reason;
   }
   const kernelStates = new Map((kernel?.states ?? []).map((s) => [s.lane, s.state]));
+  let noteInstall: string | undefined;
+  try {
+    noteInstall = r.settled_at === null ? deps.activeInstall?.() : undefined;
+  } catch {
+    noteInstall = undefined;
+  }
+  const noteSupported = noteInstall !== undefined && supportsOwnerNote(noteInstall);
   const table = readLaneTable(r.checkout, r.parent_run_id) ?? [];
   const names = [...new Set([...table.map((t) => t.lane), ...(detail?.lanes ?? []).map((l) => l.lane), ...usage.keys()])].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
   const lanes: LaneDetail[] = names.map((name) => {
@@ -275,6 +288,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       partial: u?.partial ?? false,
       progress,
       questions: questions.filter((q) => q.lane === name),
+      tell: laneTellState(kernelStates.get(name) ?? null, r.settled_at !== null, noteSupported),
     };
   });
   return {

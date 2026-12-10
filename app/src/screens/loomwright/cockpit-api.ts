@@ -26,6 +26,8 @@ import type {
   LanePageResponse,
   LaneStopBody,
   LaneStopResponse,
+  LaneTellBody,
+  LaneTellResponse,
   ManagerAnswersResponse,
   WorkspaceLanesResponse,
   PauseResponse,
@@ -131,6 +133,10 @@ export const readLanePage = (api: StudioBridge, id: number, runId: string): Prom
 /** The owner's Stop on one lane (Loomwright's `lane-remove --stop` through the kernel's `stopLane`; never a kill). */
 export const stopOneLane = (api: StudioBridge, id: number, body: LaneStopBody): Promise<Reply<LaneStopResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/lanes/stop", params: { id }, body });
+
+/** The owner's note to one parked lane (Loomwright's `lane-launch --resume-run --owner-note-file`, through the kernel). */
+export const tellOneLane = (api: StudioBridge, id: number, body: LaneTellBody): Promise<Reply<LaneTellResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/workspaces/:id/lanes/tell", params: { id }, body });
 
 /** D61: the project's Ready check (read only; GitHub's answer is cached up to five minutes). */
 export const readReadyCheck = (api: StudioBridge, id: number): Promise<Reply<ReadyCheckResponse>> =>

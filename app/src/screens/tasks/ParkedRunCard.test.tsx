@@ -357,12 +357,12 @@ describe("reply to the run's last message", () => {
     const onReply = drawWithReply(lanes);
     expect(resumeButton().disabled).toBe(true);
     expect(screen.getByTestId("parked-run-reply").textContent).toContain("Reply to the run's coordinator");
-    // S9 (2026-12-09): the coordinator can't pass a reply on to a parked lane (Loomwright has no channel for it), so the card says so.
+    // S9 (2026-12-09): a reply reaches the coordinator, not a lane; a lane is told from the Lanes tab (Loomwright 18.13.0's owner note).
     expect(screen.getByTestId("parked-run-reply-lanes").textContent).toBe("Its lanes keep working. Your reply goes to the session that runs them, which carries on from it.");
     const limit = screen.getByTestId("parked-run-reply-lane-limit");
     expect(limit.getAttribute("role")).toBe("status");
     expect(limit.getAttribute("data-tone")).toBe("attention");
-    expect(limit.textContent).toBe("Not delivered to lanes: Loomwright has no way to pass a message to a lane, so the coordinator can't pass your reply on. To steer a lane, answer its own question on the Lanes tab.");
+    expect(limit.textContent).toBe("Not delivered to lanes: this reply goes to the run's coordinator, not to a lane. To steer a lane, use Tell this lane on the Lanes tab, or answer its own question there.");
     fireEvent.change(screen.getByTestId("parked-run-reply-text"), { target: { value: "Relaunch L2." } });
     await act(async () => {
       fireEvent.click(screen.getByTestId("parked-run-reply-send"));

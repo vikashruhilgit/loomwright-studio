@@ -41,6 +41,7 @@ function lane(over: Partial<LaneDetail> = {}): LaneDetail {
       { kind: "tool", at: null, tool: "Bash", text: "Check the tree", session: "s-1" },
     ],
     questions: [],
+    tell: "working",
     ...over,
   };
 }
@@ -69,8 +70,9 @@ function page(over: Partial<LanePageView> = {}): LanePageView {
         wave: { wave: 2, state: "working", pr: null, branch: null },
         progress: [],
         questions: [{ lane: "L2", tool_use_id: "toolu_2", question: "Save it?", header: "LP-SAVE-NOTE", options: ["Save and exit", "Discard"], asked_at: null }],
+        tell: "waiting_question",
       }),
-      lane({ lane: "L3", kernel_state: "done", state: null, steps: [], wave: null, progress: [], counted_tokens: 0 }),
+      lane({ lane: "L3", kernel_state: "done", state: null, steps: [], wave: null, progress: [], counted_tokens: 0, tell: "closed" }),
     ],
     read_error: null,
     lane_states_read: true,
@@ -377,25 +379,79 @@ describe("the run's coordinator on the Lanes page", () => {
 });
 
 // S9 (2026-12-09): run automate-2026-12-09-005520, the owner's instruction for L1 went to the coordinator, which
-// relaunched L1 with `lane-launch --resume-run` and no message. Loomwright has no channel for a note to a lane, so the
-// box is there but disabled, and the reason is a visible status, not prose.
-describe("Tell this lane (S9)", () => {
-  it("each lane still in the run has a disabled Tell this lane box with the reason as a status; a done lane has none", async () => {
+// relaunched L1 with `lane-launch --resume-run` and no message; the owner then pasted the lane-launch command by hand.
+// Loomwright 18.13.0 adds `--owner-note-file`: the box sends the note through the kernel when the lane is parked and the
+// active install has the flag, and otherwise stays disabled with the kernel's reason as a visible status.
+describe("Tell this lane", () => {
+  /** A page with L4 parked and its tell state `tell`. */
+  const parked = (tell: LaneDetail["tell"]): LanePageView => page({ lanes: [lane({ lane: "L4", kernel_state: "stopped", state: "parked", tell })] });
+
+  it("a lane that can't be told now has a disabled box with the reason as a status; a done lane has none", async () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
     const blocks = await screen.findAllByTestId("lanes-lane");
-    for (const b of blocks.slice(0, 2)) {
+    const expected = ["The lane is working; it can be told once it parks.", "The lane is waiting on its own question: answer it, and add your note to the answer."];
+    blocks.slice(0, 2).forEach((b, i) => {
       const l = within(b);
       expect((l.getByLabelText("Tell this lane") as HTMLTextAreaElement).disabled).toBe(true);
       expect((l.getByTestId("lanes-tell-send") as HTMLButtonElement).disabled).toBe(true);
       const status = l.getByTestId("lanes-tell-status");
       expect(status.getAttribute("role")).toBe("status");
       expect(status.getAttribute("data-tone")).toBe("attention");
-      expect(status.textContent).toBe(
-        "Can't be sent: Loomwright has no way to pass a message to a lane. Its coordinator can't pass one on either. To steer this lane, answer its own question when it asks one.",
-      );
-    }
+      expect(status.textContent).toBe(expected[i]);
+    });
     expect(within(blocks[2] as HTMLElement).queryByTestId("lanes-tell")).toBeNull();
+  });
+
+  it("an install without the note path: disabled, saying it needs Loomwright 18.13.0 or later", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: parked("needs_loomwright") }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const l = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    expect((l.getByLabelText("Tell this lane") as HTMLTextAreaElement).disabled).toBe(true);
+    expect(l.getByTestId("lanes-tell-status").textContent).toBe("Can't be sent: telling a lane something needs Loomwright 18.13.0 or later. Update Loomwright, then send it.");
+  });
+
+  it("a parked lane on a capable install: sends the note through the kernel and shows Loomwright's NOTE_QUEUED", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: parked("ready") }));
+    const note = "Re-check PR #1130 at its head; don't push.";
+    fake.route("POST /loomwright/workspaces/:id/lanes/tell", (req) => {
+      expect(req.body).toEqual({ parent_run_id: RUN, lane: "L4", note });
+      return ok({ ok: true, note_id: "note-20261210T030559Z-0bd58d72", line: "lane-launch: NOTE_QUEUED — L4 — note-20261210T030559Z-0bd58d72 — queued" });
+    });
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const l = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    const box = l.getByLabelText("Tell this lane") as HTMLTextAreaElement;
+    const sendButton = l.getByTestId("lanes-tell-send") as HTMLButtonElement;
+    expect(box.disabled).toBe(false);
+    expect(sendButton.disabled).toBe(true);
+    expect(l.queryByTestId("lanes-tell-status")).toBeNull();
+    fireEvent.change(box, { target: { value: "   " } });
+    expect(sendButton.disabled).toBe(true);
+    fireEvent.change(box, { target: { value: note } });
+    expect(sendButton.disabled).toBe(false);
+    fireEvent.click(sendButton);
+    await waitFor(() => expect(l.getByTestId("lanes-tell-said").textContent).toBe("Sent to L4. Loomwright queued your note (note-20261210T030559Z-0bd58d72) and resumed the lane; it reads it once, as your input."));
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/tell")).toHaveLength(1);
+    expect(box.value).toBe("");
+  });
+
+  it("a note over 8 KiB can't be sent; a refusal shows in the kernel's words and keeps the text", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: parked("ready") }));
+    fake.route("POST /loomwright/workspaces/:id/lanes/tell", () => refused(409, "note_lane_running", "Not sent to L4: the lane is working now; it can be told once it parks."));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const l = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    const box = l.getByLabelText("Tell this lane") as HTMLTextAreaElement;
+    const sendButton = l.getByTestId("lanes-tell-send") as HTMLButtonElement;
+    fireEvent.change(box, { target: { value: "€".repeat(2731) } });
+    expect(sendButton.disabled).toBe(true);
+    expect(l.getByTestId("lanes-tell-size").textContent).toBe("8193 bytes; Loomwright takes at most 8192 (8 KiB).");
+    fireEvent.change(box, { target: { value: "carry on" } });
+    fireEvent.click(sendButton);
+    await waitFor(() => expect(l.getByRole("alert").textContent).toBe("Not sent to L4: the lane is working now; it can be told once it parks."));
+    expect(box.value).toBe("carry on");
   });
 });

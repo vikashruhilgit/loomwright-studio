@@ -21,6 +21,7 @@ import { awayState, countsAsOwnerSeen, isAwayWrite, markOwnerSeen, seenClientOf 
 import { isRunQueueWrite } from "../automate/run-queue.js";
 import { isLaneAnswerWrite } from "../loomwright/lane-view.js";
 import { isLaneStopWrite } from "../loomwright/lane-page.js";
+import { isLaneTellWrite } from "../loomwright/lane-note.js";
 import { isReadyRecheck } from "../loomwright/ready-check.js";
 import { isPluginUpdateStart } from "../loomwright/plugin-update.js";
 import { isManagerSlotWrite } from "../loomwright/project-crew.js";
@@ -792,6 +793,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // The owner's Stop on one lane from the Lanes page; a kernel-started session never stops a lane through this route.
       req.resume();
       send(res, 403, { error: "session_refused", message: "stopping a lane from the Lanes page is the owner's: a session can't stop a lane through this route" });
+      return;
+    }
+    if (isLaneTellWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // The owner's note to a parked lane from the Lanes page; a kernel-started session never relaunches a lane through this route.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "telling a lane something from the Lanes page is the owner's: a session can't send a lane a note through this route" });
       return;
     }
     if (isReadyRecheck(req.method, path) && seenClientOf(req.headers) === "session") {

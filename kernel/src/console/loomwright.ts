@@ -75,6 +75,7 @@ import type { ReportInstall, ReportRunner, ReportsDeps, ServedReportBody } from 
 import type { RunStateRead } from "../automate/run-state.js";
 import { answerLane, installOfSession, laneAnswerInputOf, laneQuestionsDue, laneReadInstallOf, workspaceLanes } from "../loomwright/lane-view.js";
 import { lanePage, laneStopInputOf, stopOneLane } from "../loomwright/lane-page.js";
+import { laneNoteInputOf, tellLane } from "../loomwright/lane-note.js";
 import { isClaudeSessionId, laneSessionLog, laneSessionRows } from "../loomwright/lane-log.js";
 import type { LaneSessionRow } from "../loomwright/lane-log.js";
 import { resolvedPath } from "../protected-paths.js";
@@ -121,6 +122,7 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes/:run_id" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/stop" },
+  { method: "POST", path: "/loomwright/workspaces/:id/lanes/tell" },
   { method: "GET", path: "/loomwright/lane-sessions" },
   { method: "GET", path: "/loomwright/lane-sessions/:session/log" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check" },
@@ -286,7 +288,7 @@ const UNAVAILABLE: ContributedRouteResponse = Object.freeze({
   body: Object.freeze({ error: "cockpit_unavailable", message: "the Loomwright cockpit runs only inside the kernel daemon" }),
 });
 
-const BAD_REQUEST: ReadonlySet<string> = new Set(["invalid_input", "unknown_report"]);
+const BAD_REQUEST: ReadonlySet<string> = new Set(["invalid_input", "unknown_report", "note_blank", "note_too_long"]);
 const NOT_FOUND: ReadonlySet<string> = new Set(["not_found", "workspace_unknown", "action_unknown"]);
 
 /** A refusal's HTTP status: 400 for a bad request, 404 for an unknown thing, 409 for every state that refuses now. */
@@ -773,7 +775,7 @@ const lanePageRoute = withEngine(async (engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
   const runId = req.params.run_id ?? "";
-  const view = await lanePage(req.store, ws.path, runId, { installOf: laneReadInstallOf(req.store, () => engine.resolveInstall(ws.path).installPath) });
+  const view = await lanePage(req.store, ws.path, runId, { installOf: laneReadInstallOf(req.store, () => engine.resolveInstall(ws.path).installPath), activeInstall: () => activeInstallOf(engine, ws.path) });
   return view === undefined ? refusal("not_found", `no kernel-started parallel run ${runId} in this workspace`) : { status: 200, body: { workspace_id: ws.id, run: view } };
 });
 
@@ -785,6 +787,34 @@ const laneStopRoute = withEngine(async (engine, req) => {
   if ("error" in input) return refusal("invalid_input", `the body needs ${input.error}`);
   const stopped = await stopOneLane(req.store, ws.path, input, { installOf: (id) => installOfSession(req.store, id), now: engine.deps.now });
   return stopped.ok ? { status: 200, body: { ok: true, outcome: stopped.outcome } } : refusal(stopped.error, stopped.message);
+});
+
+/** The active Loomwright install's path for `workspacePath`, `undefined` when it can't be resolved. */
+function activeInstallOf(engine: Engine, workspacePath: string): string | undefined {
+  try {
+    return engine.resolveInstall(workspacePath).installPath;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The owner's note to one parked lane (`../loomwright/lane-note.ts`: Loomwright's `lane-launch --resume-run --owner-note-file`). The API server refuses it to a session. */
+const laneTellRoute = withEngine(async (engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const lanes = engine.deps.lanes;
+  if (lanes === undefined) return UNAVAILABLE;
+  const input = laneNoteInputOf(req.body);
+  if ("error" in input) return refusal(input.error, input.message);
+  const told = await tellLane(req.store, ws.path, input, {
+    activeInstall: () => engine.resolveInstall(ws.path).installPath,
+    envOf: lanes.laneCommandEnv,
+    killSwitchEngaged: engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)),
+    dataDir: engine.store.dataDir,
+    now: engine.deps.now,
+    ...(req.caller === undefined ? {} : { client: req.caller.client }),
+  });
+  return told.ok ? { status: 200, body: { ok: true, note_id: told.note_id, line: told.line } } : refusal(told.error, told.message, told.line === undefined ? {} : { line: told.line });
 });
 
 /** A lane session row as the page gets it: the saved workspace's id for its checkout instead of the path. */
@@ -870,6 +900,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "POST /loomwright/workspaces/:id/lanes/answer": laneAnswerRoute,
   "GET /loomwright/workspaces/:id/lanes/:run_id": lanePageRoute,
   "POST /loomwright/workspaces/:id/lanes/stop": laneStopRoute,
+  "POST /loomwright/workspaces/:id/lanes/tell": laneTellRoute,
   "GET /loomwright/lane-sessions": laneSessionsRoute,
   "GET /loomwright/lane-sessions/:session/log": laneSessionLogRoute,
   "GET /loomwright/overview": overviewRoute,
