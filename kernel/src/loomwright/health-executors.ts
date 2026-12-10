@@ -27,7 +27,7 @@ export function holdReleaseWith(deps: Pick<ProcessDeps, "run">): HealthExecutors
   return async (install, workspacePath, action, runId, ownerCommand, reason) => {
     const args =
       action === "hold_run"
-        ? ["hold", parentRunFileOf(runId), "--by", "owner", "--reason", clip(reason, 200), "--owner-command", ownerCommand]
+        ? ["hold", parentRunFileOf(runId), "--reason", clip(reason, 200), "--owner-command", ownerCommand]
         : ["release", parentRunFileOf(runId), "--owner-command", ownerCommand];
     try {
       const r = await deps.run(join(install, HOLD_SCRIPT), args, { cwd: workspacePath, timeoutMs: 120_000 });

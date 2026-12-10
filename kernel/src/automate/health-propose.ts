@@ -5,7 +5,7 @@
 // "always" grant covers one and the watcher never decides a card (invariant 3). On the owner's Allow once the kernel, not
 // the watcher, carries it out through the existing guarded path (invariant 2):
 //
-// - `hold_run` / `release_run`: Loomwright's own `automate-hold.sh hold|release <run file> --by owner` (D70: Studio never
+// - `hold_run` / `release_run`: Loomwright's own `automate-hold.sh hold|release <run file>` (the owner recorded from `--owner-command`) (D70: Studio never
 //   holds, signals or relaunches a lane itself). Offered only when the project's active Loomwright ships the script;
 //   until Loomwright does (its requirement draft, `docs/proposals/2026-12-10-system-health-and-load-hold.md` §2), the
 //   call is refused `not_available` and nothing is held. The script's interface is the draft's: NEEDS VERIFICATION.
@@ -86,7 +86,7 @@ type ProposeArgs = {
 export interface HealthExecutors {
   /** The project's active Loomwright install, or `undefined`. */
   readonly installOf: (workspacePath: string) => string | undefined;
-  /** Loomwright's `automate-hold.sh hold|release <run file> --by owner` in the checkout. */
+  /** Loomwright's `automate-hold.sh hold|release <run file>` (the owner recorded from `--owner-command`) in the checkout. */
   readonly holdRelease: (install: string, workspacePath: string, action: "hold_run" | "release_run", runId: string, ownerCommand: string, reason: string) => Promise<string>;
   /** The owner's lane Stop. */
   readonly stopLane?: (workspace: { readonly id: number; readonly path: string }, runId: string, lane: string) => Promise<string>;

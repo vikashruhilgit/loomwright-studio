@@ -332,7 +332,7 @@ Each of these needs a probe of the real SDK or CLI, with the finding recorded.
   - **To check once Loomwright ships it:** run each verb against a scratch run file and compare the arguments and the JSON with `kernel/test/health.test.ts`.
 - [ ] **D70: the machine watch's Loomwright interfaces (NEEDS VERIFICATION).** The watch and `kernel_health_propose` read and call three Loomwright pieces that do not exist yet. Their shapes come from the D70 requirement draft (`docs/proposals/2026-12-10-system-health-and-load-hold.md` §2), not from a shipped script:
   - the hold rule at `${XDG_CONFIG_HOME:-$HOME/.config}/loomwright/hold-rule.json` (`enter`, `enter_for_s`, `exit`, `calm_s`, `scope`);
-  - `automate-hold.sh hold|release <run file> --by owner --reason … --owner-command …`;
+  - `automate-hold.sh hold <run file> --reason … --owner-command …` and `release <run file> --owner-command …` (no `--by`: Loomwright's pinned AUTOMATE_HOLD_JSON v1 records the owner from `--owner-command`; see the hold entry above);
   - `machine-health.sh --json`'s process `owner` words (`checkout_orphan:<path>` and the rest) and its `lstart`.
 
   A rule the reader can't parse reads as no rule, so the watch wakes nobody. Hold and release are refused while the active install lacks the script. To verify, once Loomwright ships them: set a rule with `automate-hold.sh rule set`, check that the kernel reads it, hold and release a scratch run from an approved card, and confirm a leaked test worker reads `checkout_orphan:`.
