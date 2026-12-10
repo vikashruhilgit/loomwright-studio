@@ -80,6 +80,7 @@ import { isClaudeSessionId, laneSessionLog, laneSessionRows } from "../loomwrigh
 import type { LaneSessionRow } from "../loomwright/lane-log.js";
 import { resolvedPath } from "../protected-paths.js";
 import { laneWatchDue } from "../loomwright/lane-watch.js";
+import { autoResumeDue } from "../loomwright/auto-resume.js";
 import { coordinatorWakeDue, scopeHoldNotice } from "../loomwright/coordinator-wake.js";
 import { laneCardsDue } from "../loomwright/lane-card.js";
 import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
@@ -992,6 +993,15 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
       getSession: (id) => engine.deps.sessions.getSession(id),
       now: engine.deps.now,
       killSwitchEngaged: engine.actions.killSwitchEngaged,
+    });
+    // Loomwright's auto-resume (`automate-auto-resume.sh scan`): its SessionStart hook does nothing under host mode ("the
+    // host scans"), so the kernel scans each running parallel run's checkout after an install and on a timer, and
+    // Loomwright decides every resume (read off the tick, never awaited).
+    autoResumeDue(engine.store, {
+      activeInstall: (checkout) => activeInstallOf(engine, checkout),
+      envOf: lanes.laneCommandEnv,
+      now: engine.deps.now,
+      ...(engine.actions.killSwitchEngaged === undefined ? {} : { killSwitchEngaged: engine.actions.killSwitchEngaged }),
     });
   }
   await settleCockpitApprovals(engine.actions);

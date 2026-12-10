@@ -306,6 +306,19 @@ describe("the sentences", () => {
     expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "interrupted", lane: "L3", message: "the run was closed" }, refs())).toBe("Studio stopped while it sent the answer on card #108 to L3, and couldn't finish it: the run was closed.");
   });
 
+  it("the kernel's auto-resume scan reads Loomwright's own lines, and a failed scan its reason", () => {
+    const kinds = kernelKinds();
+    expect([...(kinds.get("loomwright_auto_resume") ?? [])]).toEqual(["loomwright/auto-resume.ts"]);
+    const p = { checkout: "/w/lw", parent_run_ids: ["automate-2026-12-09-005520"], trigger: "install", installed: "18.13.1", lines: ["auto-resume: install — L1 resume-run (exit 0) — L1 parked escalated (check_pending)"] };
+    expect(auditSentence("loomwright_auto_resume", p, refs())).toBe(
+      "The kernel ran Loomwright's auto-resume after Loomwright 18.13.1 was installed for run automate-2026-12-09-005520: auto-resume: install — L1 resume-run (exit 0) — L1 parked escalated (check_pending).",
+    );
+    expect(auditSentence("loomwright_auto_resume", { ...p, trigger: "timer", lines: [] }, refs())).toBe("The kernel ran Loomwright's auto-resume on its timer for run automate-2026-12-09-005520: nothing to report.");
+    expect(auditSentence("loomwright_auto_resume_failed", { checkout: "/w/lw", why: "automate-auto-resume.sh scan exited 2: x" }, refs())).toBe(
+      "Loomwright's auto-resume scan did not complete in /w/lw: automate-auto-resume.sh scan exited 2: x.",
+    );
+  });
+
   it("automate_attempt_discarded and loomwright_finding_filed have sentences", () => {
     const kinds = kernelKinds();
     expect([...(kinds.get("automate_attempt_discarded") ?? [])]).toEqual(["gui/discard-attempt.ts"]);
