@@ -562,6 +562,21 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const keys = Array.isArray(f.keys) ? f.keys.filter((k): k is string => typeof k === "string") : [];
     return `The lanes${withText(g("parent_run_id"), " of run ")} moved on from ${keys.length === 0 ? "an earlier state" : keys.join(", ")}, so the same state can wake its coordinator again.`;
   },
+  // Loomwright's auto-resume scan, run by the kernel because the plugin's own hook skips under host mode
+  // (`kernel/src/loomwright/auto-resume.ts`): `{checkout, parent_run_ids, trigger, installed, lines}`, each line
+  // Loomwright's own `auto-resume: …`; and a scan that could not run or end cleanly, `{…, why}`.
+  loomwright_auto_resume: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const lines = Array.isArray(f.lines) ? f.lines.map(plain).filter((l): l is string => l !== undefined) : [];
+    const when = g("trigger") === "install" ? `after Loomwright ${g("installed") ?? ""} was installed` : "on its timer";
+    const runs = Array.isArray(f.parent_run_ids) ? f.parent_run_ids.map(plain).filter((r): r is string => r !== undefined).join(", ") : "";
+    return `The kernel ran Loomwright's auto-resume ${when}${withText(runs === "" ? undefined : runs, " for run ")}: ${lines.length === 0 ? "nothing to report" : lines.join("; ")}.`;
+  },
+  loomwright_auto_resume_failed: (p) => {
+    const g = reader(p);
+    return `Loomwright's auto-resume scan did not complete${withText(g("checkout"), " in ")}: ${g("why") ?? "no reason recorded"}.`;
+  },
   // 27b: the owner's Retire on a Parked run card (`kernel/src/automate/retired-runs.ts`): `{checkout, run_id, items}`,
   // and since 28c `loomwright: {abandoned, close: {outcome, …}}` (absent on older records).
   automate_run_retired: (p) => {

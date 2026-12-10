@@ -79,7 +79,7 @@ export function parallelOwnerCommand(run: Readonly<Record<string, unknown>>, par
 }
 
 /** The checkout's parallel parent runs: each `<run_id>.lanes` table whose run file reads and says `parallel`. */
-function parallelParents(checkout: string): { readonly runId: string; readonly status: string }[] {
+export function parallelParents(checkout: string): { readonly runId: string; readonly status: string }[] {
   const dir = join(checkout, ".supervisor", "automate");
   let names: string[];
   try {
