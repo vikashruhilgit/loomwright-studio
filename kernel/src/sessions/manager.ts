@@ -2127,6 +2127,17 @@ export class SessionManager {
     this.#recordQuietly("session_input_released", live.id, { reason, tasks: attempt.backgroundTasks });
   }
 
+  /**
+   * Drop a hold without recording a release: a stop or an auth failure closes the input itself, and a held timer firing
+   * before the session concludes must not append `session_input_released` after the stop.
+   */
+  #dropHeldInput(attempt: Attempt): void {
+    attempt.inputHeld = false;
+    attempt.heldTimer?.();
+    attempt.heldTimer = undefined;
+    this.#cancelHeldGrace(attempt);
+  }
+
   #cancelHeldGrace(attempt: Attempt): void {
     attempt.heldGrace?.();
     attempt.heldGrace = undefined;
@@ -2280,6 +2291,7 @@ export class SessionManager {
   #authFail(live: LiveSession, attempt: Attempt, errorStatus: number | null, error: string | undefined): void {
     if (live.authFailed || live.stopping || isTerminalStatus(live.status)) return;
     live.authFailed = true;
+    this.#dropHeldInput(attempt);
     attempt.input.close();
     attempt.abortController.abort();
     attempt.authTimer = this.#schedule(() => {
@@ -2353,8 +2365,7 @@ export class SessionManager {
     }
     // The CLI has exited or is exiting; kill whatever is left in its group
     // (background shells outlive the leader, Q5) before saying it ended.
-    attempt.heldTimer?.();
-    attempt.heldGrace?.();
+    this.#dropHeldInput(attempt);
     await this.#reapAttemptGroup(live, attempt);
     attempt.authTimer?.();
     if (live.stopping) {
@@ -2399,6 +2410,7 @@ export class SessionManager {
   async #stop(live: LiveSession, intent: StopIntent): Promise<SessionStatus> {
     const attempt = live.attempt;
     if (attempt !== undefined) {
+      this.#dropHeldInput(attempt);
       attempt.input.close();
       // Kill is immediate: no grace. Any other stop waits it out, unless a kill cuts it short.
       if (intent !== "owner_kill") {

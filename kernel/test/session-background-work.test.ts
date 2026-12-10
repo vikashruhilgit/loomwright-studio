@@ -137,6 +137,34 @@ describe("a session's background work outlives its first result", () => {
     ]);
   });
 
+  // Review of #417: a stop closes the input itself, so a held input's timers must go with it; else a timer firing before
+  // the session concludes appends `session_input_released` after the stop.
+  it("an owner stop of a held session drops the hold: no release is recorded after it", async () => {
+    const timers: { fn: () => void; ms: number }[] = [];
+    const schedule = (fn: () => void, ms: number): CancelTimer => {
+      const t = { fn, ms };
+      timers.push(t);
+      return () => {
+        timers.splice(timers.indexOf(t), 1);
+      };
+    };
+    const { fakes, manager } = setup(schedule, 1234);
+    const h = await manager.startSession(startParams(tmp));
+    const stream = fakes.calls[0]?.stream;
+    stream?.push(fakeMsg.init(h.sdkSessionId));
+    stream?.push(tasks({ id: "slow" }));
+    stream?.push(result("waiting"));
+    await flush();
+    const ceiling = timers.find((t) => t.ms === 1234);
+    expect(ceiling).toBeDefined();
+    const stopped = manager.stopSession(h.id);
+    expect(timers.find((t) => t.ms === 1234)).toBeUndefined();
+    ceiling?.fn(); // a timer that already fired in the window is a no-op
+    await stopped;
+    await h.done;
+    expect(kinds(h.id).map((e) => e.kind)).toEqual(["session_input_held"]);
+  });
+
   it("work that ends with no notification turn closes the input after the grace", async () => {
     const timers: { fn: () => void; ms: number }[] = [];
     const schedule = (fn: () => void, ms: number): CancelTimer => {
