@@ -562,8 +562,14 @@ export interface Approval {
   readonly answers?: Readonly<Record<string, string>>;
   /** 28o: the owner's notes on those answers, by question text. */
   readonly notes?: Readonly<Record<string, string>>;
-  /** 28o: why the kernel withdrew an owner question before it was answered (`session_ended`, `kernel_start`; S5, a lane question's card: `lane_question_gone`, `lane_run_closed`). */
+  /** 28o: why the kernel withdrew an owner question before it was answered (`session_ended`, `kernel_start`; S5, a lane question's card: `lane_question_gone`, `lane_run_closed`; item 11: `lane_question_answered`). */
   readonly withdrawn_question?: string;
+  /**
+   * Item 11: a lane question's card the kernel closed because the lane was answered without it (`withdrawn_question`
+   * `lane_question_answered`): the label, Loomwright's `source` (`human`, `policy`) and `via`, and who answered it in
+   * Studio (`null`: outside Studio). Untrusted text: render escaped.
+   */
+  readonly answered_elsewhere?: { readonly label: string; readonly source: string | null; readonly via: string | null; readonly studio_by: string | null };
 }
 
 export interface ApprovalsQuery {

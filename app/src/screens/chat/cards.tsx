@@ -13,6 +13,8 @@ import type { PolicyField } from "../../components/PlaybookPolicy/PlaybookPolicy
 import type { ResourceName } from "../../store/resources";
 import { MEMORY_ALWAYS_REFUSED, isMemoryProposal } from "../approvals/MemoryProposalCard";
 import { SKILL_ALWAYS_REFUSED, isSkillProposal } from "../approvals/SkillProposalCard";
+import { EMPTY_DRAFT, QUESTION_INCOMPLETE, QuestionCard, laneQuestionOf, ownerQuestionsOf, questionBody, questionComplete } from "../approvals/QuestionCard";
+import type { OwnerQuestion, QuestionDraft } from "../approvals/QuestionCard";
 import { MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, isMergeApproval } from "../approvals/subject";
 import { Refusal, approvalChanges, useCardAction } from "./cardActions";
 import { focusLost, navigate, rehashIfCurrent, triggerSchedule, triggerState, when, write } from "./model";
@@ -34,8 +36,75 @@ export interface ApprovalCardProps {
   readonly playbooks: readonly PlaybookListing[] | undefined;
 }
 
-/** A pending approval, inline at the end of the thread, with a link to what it is about when it names one. */
-export function ApprovalCard({ api, approval, agent, playbooks }: ApprovalCardProps) {
+/**
+ * A pending approval, inline at the end of the thread, with a link to what it is about when it names one. A question
+ * (a run's `AskUserQuestion`, or a lane question the kernel holds, item 12) is answered with its own options instead.
+ */
+export function ApprovalCard(props: ApprovalCardProps) {
+  const questions = ownerQuestionsOf(props.approval);
+  // Another agent's approval renders nothing in this thread, a question included (EventCard's own rule).
+  if (questions !== undefined) return props.approval.requesting_agent === props.agent ? <QuestionApprovalCard {...props} questions={questions} /> : null;
+  return <ActionApprovalCard {...props} />;
+}
+
+/**
+ * Item 12: a question in the thread, answered as on the Approvals screen. Before this, Chat drew every approval with
+ * Allow once / Always / Deny: Allow once posted no answers (the kernel refuses a question approved without them,
+ * `invalid_approval`) and Always can never answer one, so card 117 ("Lane L6 asks: SUP-OVERLAP") had no answer here.
+ * The Approvals screen's `QuestionCard` shows the options and the note; Submit sends the same request its Answer does
+ * (`POST /approvals/:id/approve` with `decision: "once"`, `answers`, `notes`), and Decline its deny. No Always, ever.
+ */
+function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardProps & { readonly questions: readonly OwnerQuestion[] }) {
+  const [refusal, setRefusal] = useState("");
+  const [draft, setDraft] = useState<QuestionDraft>(EMPTY_DRAFT);
+  const { busy, act } = useCardAction();
+  const changes = approvalChanges(agent);
+  const params = { id: approval.id };
+  const submit = (): void => {
+    if (!questionComplete(questions, draft)) {
+      setRefusal(QUESTION_INCOMPLETE);
+      return;
+    }
+    act("once", async () => {
+      const outcome = await write(api, "/approvals/:id/approve", params, { decision: "once", ...questionBody(questions, draft) }, changes);
+      setRefusal(outcome.ok ? "" : outcome.text);
+    });
+  };
+  const decline = (): void =>
+    act("deny", async () => {
+      const outcome = await write(api, "/approvals/:id/deny", params, undefined, changes);
+      setRefusal(outcome.ok ? "" : outcome.text);
+    });
+  return (
+    <div className="chat-approval" data-approval={approval.id}>
+      <div className="eventcard-approval" role="group" aria-label={`Question: ${approval.action}`}>
+        <div className="eventcard-approval-header">
+          <span>{`Waiting on you · ${approval.action}`}</span>
+        </div>
+        <div className="eventcard-approval-body">
+          <QuestionCard approval={approval} questions={questions} draft={draft} onChange={setDraft} disabled={busy !== null} verb="Submit" />
+          {/* A lane question has no requester in chat: the card's own line names the lane and its run. */}
+          {laneQuestionOf(approval) === undefined ? <p className="eventcard-approval-reason">{approvalSourceText(approval)}</p> : null}
+        </div>
+        <div className="eventcard-approval-actions">
+          <button type="button" className="eventcard-btn eventcard-btn-primary" disabled={busy !== null} onClick={submit}>
+            Submit
+          </button>
+          <button type="button" className="eventcard-btn eventcard-btn-danger" disabled={busy !== null} onClick={decline}>
+            Decline
+          </button>
+          <button type="button" className="eventcard-btn eventcard-btn-ghost" onClick={() => navigate("#/approvals")}>
+            Full payload
+          </button>
+        </div>
+      </div>
+      <Refusal text={refusal} />
+    </div>
+  );
+}
+
+/** Any other pending approval: EventCard's Allow once / Always / Deny. */
+function ActionApprovalCard({ api, approval, agent, playbooks }: ApprovalCardProps) {
   const [refusal, setRefusal] = useState("");
   // EventCard's approval buttons take no `loading`, so the guard only drops repeats here.
   const { act } = useCardAction();
