@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { makeHealthPart } from "../src/console/health.js";
 import type { ContributedRouteRequest } from "../src/features/contribution.js";
-import { HealthSampler, attributeProcesses, commandHash, healthContextOf, isHostSessionCommand, isHostSessionProgram, ownerOfCwd, readHealth, summaryOf, topPids } from "../src/health/index.js";
-import type { ExecFn, HealthContext, HealthDeps, HealthReading } from "../src/health/index.js";
+import { HealthSampler, attributeProcesses, commandHash, healthContextOf, healthWatchSource, machineOwnerOf, machineSampleOf, isHostSessionCommand, isHostSessionProgram, ownerOfCwd, readHealth, summaryOf, topPids } from "../src/health/index.js";
+import type { ExecFn, HealthContext, HealthDeps, HealthReading, ProcessReading } from "../src/health/index.js";
 import { KILL_GRACE_MS, KILL_LOSES, killCardDisplay, recentKills, requestKill, settleKills } from "../src/health/kill.js";
 import { readHolds } from "../src/health/hold.js";
 import { janitorHasStorage, liveLoomwrightVersions, readStorage } from "../src/health/storage.js";
@@ -313,6 +313,36 @@ describe("GET /health and GET /health/summary", () => {
     // pid 10's group is Studio session `id`'s, so it is that session's, not a leftover.
     expect(answer.health.processes.find((p) => p.pid === 10)).toMatchObject({ owner: { kind: "studio_session", session_id: id }, kill: { offered: false } });
     expect((await summary?.handler(req))?.body).toEqual({ summary: { at: new Date(NOW).toISOString(), load1: 44.1, cpus: 12, swap_used_mb: 2867, pressure: "warn", warnings: [] } });
+  });
+
+  it("is the machine watch's reading: the same sampler, in Loomwright's words, with each process's start and command hash (D70)", async () => {
+    const id = Number(store.prepare("INSERT INTO sessions (agent, status, pgid) VALUES ('wright', 'running', 10)").run().lastInsertRowid);
+    const sampler = new HealthSampler(60_000, deps(KERNEL_ANSWERS));
+    const source = healthWatchSource(sampler, store, () => undefined, () => NOW);
+    const sample = await source.read();
+    expect(sample).toMatchObject({ load1: 44.1, cpus: 12, mem_pressure: "busy", swap_used_mb: 2867, source: "kernel" });
+    const page = await sampler.read(healthContextOf(store, undefined), NOW);
+    // One sample: the watch's is the page's, process for process.
+    expect(sample?.top?.map((p) => p.pid)).toEqual(page.processes.map((p) => p.pid));
+    const ten = page.processes.find((p) => p.pid === 10);
+    expect(sample?.top?.find((p) => p.pid === 10)).toEqual({ pid: 10, command: ten?.command, owner: `studio_session:${id}`, cpu_pct: ten?.cpu_pct, rss_mb: ten?.rss_mb, lstart: ten?.started_at, cmd_hash: ten?.cmd_hash });
+    // A reading that throws, or one with no load, gives the watch nothing rather than a guess.
+    const broken = { read: () => Promise.reject(new Error("no ps")) } as unknown as HealthSampler;
+    expect(await healthWatchSource(broken, store, () => { throw new Error("no install"); }).read()).toBeUndefined();
+    expect(machineSampleOf({ ...page, load: null })).toBeUndefined();
+  });
+});
+
+describe("the machine watch's owner words", () => {
+  const p = (owner: ProcessReading["owner"], offered = false): ProcessReading => ({ pid: 5, ppid: 1, started_at: "2026-12-10T00:00:00Z", age_s: 1, cpu_pct: 1, rss_mb: 1, command: "node", cmd_hash: "0123456789abcdef", cwd: null, owner, session_on_chain: false, kill: { offered, why: "" } });
+  it("names a killable leftover checkout_orphan, and every other owner in Loomwright's words, never killable", () => {
+    expect(machineOwnerOf(p({ kind: "checkout", checkout: "/w/s", worktree: "/w/s/.claude/worktrees/x" }, true))).toBe("checkout_orphan:/w/s/.claude/worktrees/x");
+    expect(machineOwnerOf(p({ kind: "checkout", checkout: "/w/s", worktree: null }, false))).toBe("checkout:/w/s");
+    expect(machineOwnerOf(p({ kind: "lane", checkout: "/w/s", run_id: "run-7", lane: "L6" }))).toBe("lane:run-7/L6");
+    expect(machineOwnerOf(p({ kind: "studio_session", session_id: 7, agent: "wright" }))).toBe("studio_session:7");
+    expect(machineOwnerOf(p({ kind: "loomwright", detail: "ci_slot" }))).toBe("registered:ci_slot");
+    expect(machineOwnerOf(p({ kind: "host_session" }))).toBe("host_session");
+    expect(machineOwnerOf(p({ kind: "other" }))).toBe("other");
   });
 });
 

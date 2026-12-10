@@ -12,7 +12,8 @@ import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
 import type { LiveStudioSession } from "./attribute.js";
 import { readHealth } from "./sample.js";
 import type { HealthContext, HealthDeps } from "./sample.js";
-import type { HealthReading, HealthSummary } from "./types.js";
+import type { MachineHealthSource, MachineSample } from "../automate/machine-health-source.js";
+import type { HealthReading, HealthSummary, MemoryPressure, ProcessReading } from "./types.js";
 
 export type { AdmissionReading, DiskReading, HealthReading, HealthSource, HealthSummary, KillOffer, LoadReading, LoomwrightHealthCapability, MemoryPressure, MemoryReading, ProcessOwner, ProcessReading } from "./types.js";
 export type { LiveStudioSession } from "./attribute.js";
@@ -62,4 +63,68 @@ export class HealthSampler {
     this.#cache.set(key, { atMs: nowMs, reading });
     return reading;
   }
+}
+
+// ---- The machine watch's reading (D70 part 3) ---------------------------------------------------------------------------
+
+/** The kernel's pressure words in the watch's (Loomwright's) words: `warn` is `busy`, `critical` is `overloaded`. */
+const PRESSURE_WORD: Readonly<Record<MemoryPressure, string>> = Object.freeze({ normal: "normal", warn: "busy", critical: "overloaded" });
+
+/** A process's owner in Loomwright's words, which the watch shows and its kill check reads (`checkout_orphan:`). */
+export function machineOwnerOf(p: ProcessReading): string {
+  const o = p.owner;
+  switch (o.kind) {
+    case "checkout":
+      return p.kill.offered ? `checkout_orphan:${o.worktree ?? o.checkout}` : `checkout:${o.worktree ?? o.checkout}`;
+    case "lane":
+      return `lane:${o.run_id}/${o.lane}`;
+    case "studio_session":
+      return `studio_session:${o.session_id}`;
+    case "loomwright":
+      return `registered:${o.detail}`;
+    case "host_session":
+      return "host_session";
+    case "other":
+      return "other";
+  }
+}
+
+/**
+ * One reading as the machine watch's sample. `undefined` when the reading has no load (the watch then reads nothing,
+ * as it does for an unreadable machine). A process's start is its `started_at`, the identity the guarded kill re-checks.
+ */
+export function machineSampleOf(r: HealthReading): MachineSample | undefined {
+  if (r.load === null) return undefined;
+  return {
+    at: r.at,
+    load1: r.load.one,
+    cpus: r.cpus,
+    mem_pressure: r.memory.pressure === null ? null : PRESSURE_WORD[r.memory.pressure],
+    swap_used_mb: r.memory.swap_used_mb,
+    disks: r.disks.map((d) => ({ volume: d.mount, free_mb: d.free_mb, total_mb: d.total_mb })),
+    top: r.processes.map((p) => ({ pid: p.pid, command: p.command, owner: machineOwnerOf(p), cpu_pct: p.cpu_pct, rss_mb: p.rss_mb, lstart: p.started_at, cmd_hash: p.cmd_hash })),
+    source: r.source,
+  };
+}
+
+/**
+ * The machine watch's source (`setMachineHealthSource`): the System health page's own sampler, so the watch and the page
+ * read one sample and never disagree. Never throws: a failed read is `undefined`.
+ */
+export function healthWatchSource(sampler: HealthSampler, store: Store, loomwright: () => LoomwrightAdapterStatus | undefined, nowMs: () => number = () => Date.now()): MachineHealthSource {
+  return Object.freeze({
+    read: async (): Promise<MachineSample | undefined> => {
+      let lw: LoomwrightAdapterStatus | undefined;
+      try {
+        lw = loomwright();
+      } catch {
+        lw = undefined;
+      }
+      try {
+        return machineSampleOf(await sampler.read(healthContextOf(store, lw), nowMs()));
+      } catch {
+        return undefined;
+      }
+    },
+  });
 }

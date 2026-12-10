@@ -15,7 +15,8 @@
 //
 // The routes signal nothing: only the due work does, and only for a card the owner approved once. Mechanism only
 // (invariant 1): no threshold ships, so the readings are numbers and facts. One sample is shared for
-// `HEALTH_MIN_INTERVAL_MS` by every reader (`HealthSampler`); a kill always re-reads the process fresh.
+// `HEALTH_MIN_INTERVAL_MS` by every reader (`HealthSampler`), the machine watch
+// included (`HEALTH_SAMPLER`); a kill always re-reads the process fresh.
 //
 // The `studio` CLI loads this part through the feature registry, so it imports only CLI-safe leaves (`node:*`, the
 // health module, `./types.js`): never the Agent SDK.
@@ -45,6 +46,8 @@ export interface HealthPartOptions {
   readonly loomwright?: (settings: DueWorkContext["loomwright"]) => LoomwrightAdapterStatus | undefined;
   /** Storage folder reads (tests inject them). */
   readonly storage?: { readonly isDir: (p: string) => boolean; readonly listDir: (p: string) => readonly string[]; readonly uid: number };
+  /** The sampler to share; default a new one. The shipped part shares `HEALTH_SAMPLER` with the machine watch. */
+  readonly sampler?: HealthSampler;
 }
 
 /** A storage measurement serves every reader this long: `du` over gigabytes is slow. */
@@ -52,7 +55,7 @@ export const STORAGE_MIN_INTERVAL_MS = 5 * 60_000;
 
 export function makeHealthPart(options: HealthPartOptions = {}): ConsolePart {
   const deps = options.deps ?? REAL_DEPS;
-  const sampler = new HealthSampler(options.minIntervalMs ?? HEALTH_MIN_INTERVAL_MS, deps);
+  const sampler = options.sampler ?? new HealthSampler(options.minIntervalMs ?? HEALTH_MIN_INTERVAL_MS, deps);
   const lwOf = (req: ContributedRouteRequest): LoomwrightAdapterStatus | undefined => {
     try {
       return req.status?.loomwright();
@@ -149,4 +152,10 @@ export function makeHealthPart(options: HealthPartOptions = {}): ConsolePart {
   return Object.freeze({ ...emptyConsolePart("health"), routes: Object.freeze(routes), dueWork: Object.freeze([settle]) });
 }
 
-export const healthPart: ConsolePart = makeHealthPart();
+/**
+ * The one sampler the shipped part and the machine watch read (D70): `startKernel` registers it as the watch's source
+ * (`healthWatchSource`, `setMachineHealthSource`), so the page and the watch never sample twice or disagree.
+ */
+export const HEALTH_SAMPLER = new HealthSampler(HEALTH_MIN_INTERVAL_MS);
+
+export const healthPart: ConsolePart = makeHealthPart({ sampler: HEALTH_SAMPLER });
