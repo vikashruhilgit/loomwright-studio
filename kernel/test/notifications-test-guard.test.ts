@@ -1,12 +1,13 @@
 // Pins the run-wide notifier guard (`notifier-guard.ts`, installed by
 // `setup-no-real-notifier.ts` through `kernel/vitest.config.ts`): while
 // `STUDIO_LIVE` is not "1", a test run cannot spawn terminal-notifier or
-// osascript, and the test that tried fails naming the binary. (a), (b) and
-// (e) attempt a real notifier, so they skip unless the guard is installed
+// osascript (nor the real Keychain, nor a `claude plugin …` command), and the
+// test that tried fails naming the binary. (a), (a2), (a3), (b) and (e)
+// attempt a real one, so they skip unless the guard is installed
 // (it never is under `STUDIO_LIVE=1`): no run posts from this file. (b) boots a
 // kernel with the shipped contributions and runs only on macOS (elsewhere
 // the shipped notifier is `none` and never spawns; (a) is the proof there).
-// (f) and (g) guard a stand-in `child_process` through `guardChildProcess`, so
+// (f) to (i) guard a stand-in `child_process` through `guardChildProcess`, so
 // they always run. See `docs/architecture/notifications.md#testing`.
 import * as childProcess from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -18,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthProvider, KeychainReader, KeychainWriter } from "../src/auth/index.js";
 import { SECURITY_BIN, securityCliKeychain, securityCliKeychainDeleter, securityCliKeychainWriter } from "../src/auth/keychain.js";
 import { startKernel } from "../src/kernel.js";
+import { runClaudeCommand } from "../src/loomwright/plugin-update.js";
 import type { Kernel } from "../src/kernel.js";
 import { OSASCRIPT_PATH, TERMINAL_NOTIFIER_PATHS, getNotification, postNotification, recordNotification, spawnNotifier } from "../src/notifications/index.js";
 import * as guard from "./notifier-guard.js";
@@ -65,7 +67,7 @@ describe.skipIf(!notifierGuardInstalled())("the notifier guard (STUDIO_LIVE unse
 
     // What the setup's afterEach does with a refusal: throw, naming the binary (and clear).
     expect(() => childProcess.spawn(OSASCRIPT_PATH)).toThrow(REFUSED);
-    expect(() => assertNoNotifierRefusals()).toThrow(/a real notifier or Keychain was refused in this test: .*osascript/);
+    expect(() => assertNoNotifierRefusals()).toThrow(/a real notifier, Keychain or claude plugin command was refused in this test: .*osascript/);
     expect(takeNotifierRefusals()).toEqual([]);
   });
 
@@ -87,6 +89,13 @@ describe.skipIf(!notifierGuardInstalled())("the notifier guard (STUDIO_LIVE unse
     expect(r.status).toBe(0);
     expect(r.stdout).toBe("osascript\n");
     expect(takeNotifierRefusals()).toEqual([]);
+  });
+
+  it("(a3) refuses plugin-update.ts's default runner before any claude runs: the update step answers the guard's refusal", async () => {
+    await expect(runClaudeCommand("/nonexistent/claude", ["plugin", "marketplace", "update", "atelier"], { env: {}, timeoutMs: 1_000 })).rejects.toThrow(
+      "real claude plugin command refused in a test run: /nonexistent/claude plugin",
+    );
+    expect(takeNotifierRefusals()).toEqual([{ file: "/nonexistent/claude" }]);
   });
 
   it("(a2) refuses the shipped Keychain reader, writer and deleter before /usr/bin/security runs, and records each", () => {
@@ -204,6 +213,28 @@ describe("the notifier guard on a stand-in child_process", () => {
     expect(takeNotifierRefusals()).toEqual([{ file: SECURITY_BIN }, { file: "security" }, { file: SECURITY_BIN }]);
     expect(cp.calls).toEqual([]);
     expect(cp.promisedCalls).toEqual([]);
+  });
+
+  it.each(["self", "node"] as const)("(i) refuses a claude plugin command (%s) by file, through both forms and a shell string, and lets any other claude call through", async (shape) => {
+    const cp = standIn(shape);
+    guard.guardChildProcess(cp.record);
+    const execFile = cp.record.execFile as Fn;
+    const exec = cp.record.exec as Fn;
+    const PLUGIN_REFUSED = "real claude plugin command refused in a test run: ";
+
+    expect(() => execFile("/home/x/.local/bin/claude", ["plugin", "marketplace", "update", "atelier"], {}, () => undefined)).toThrow(`${PLUGIN_REFUSED}/home/x/.local/bin/claude plugin`);
+    expect(() => execFile("claude", ["plugin", "update", "loomwright@atelier"], { shell: true })).toThrow(`${PLUGIN_REFUSED}claude plugin`);
+    expect(() => exec("claude plugin update loomwright@atelier")).toThrow(`${PLUGIN_REFUSED}claude plugin`);
+    await expect(Promise.resolve().then(() => promised(execFile)("/usr/local/bin/claude", ["plugin", "list"]))).rejects.toThrow(PLUGIN_REFUSED);
+    expect(takeNotifierRefusals()).toEqual([{ file: "/home/x/.local/bin/claude" }, { file: "claude" }, { file: "claude" }, { file: "/usr/local/bin/claude" }]);
+
+    // Only `claude` with `plugin` first: a session's claude, a stub named otherwise and plain `plugin` args run.
+    expect(execFile("/tmp/fake/claude", ["--version"])).toBeUndefined();
+    expect(execFile("/bin/echo", ["plugin"])).toBeUndefined();
+    expect(exec("claude --print plugin")).toBeUndefined();
+    expect(cp.calls).toEqual(["/tmp/fake/claude", "/bin/echo", "claude --print plugin"]);
+    expect(cp.promisedCalls).toEqual([]);
+    expect(takeNotifierRefusals()).toEqual([]);
   });
 
   it("(g) applied twice (and installed again on the real module) is a no-op: each call is guarded once", async () => {
