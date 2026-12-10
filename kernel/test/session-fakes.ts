@@ -161,7 +161,9 @@ export function fakeSessions(o: FakeSessionsOptions = {}) {
     killGroup,
     isGroupAlive,
     readGroupLeader: () => ({ status: "absent" }),
-    sleep: async () => {},
+    // Instant, but always a macrotask (`session-fakes.test.ts`): a microtask-only sleep let a poll loop starve every
+    // timer and I/O callback, so a vitest worker spun for ~21 hours with its teardown never run.
+    sleep: () => new Promise<void>((resolve) => setImmediate(resolve)),
     randomUUID: () => `00000000-0000-4000-8000-${String(nextUuid++).padStart(12, "0")}`,
   };
   /** Every recorded group is gone. */
