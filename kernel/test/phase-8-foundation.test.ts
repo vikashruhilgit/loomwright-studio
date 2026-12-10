@@ -14,7 +14,7 @@ import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath, readAgentSettings, validateCharter } from "../src/agents/index.js";
 import { mergeConnectorsGrant, parseConnectorsGrant, parseMcpGrantValue } from "../src/agents/settings.js";
-import { AUTOMATE_NAME, AUTOMATE_PARTS, automateContribution, automateContributionOf, questionsPart, routingPart, runnerPart, trackerPart } from "../src/automate/index.js";
+import { AUTOMATE_NAME, AUTOMATE_PARTS, automateContribution, automateContributionOf, machineWatchPart, questionsPart, routingPart, runnerPart, trackerPart } from "../src/automate/index.js";
 import { PHASE1_RESERVED, SHIPPED_CONTRIBUTIONS, mergeContributions } from "../src/features/index.js";
 import { INTEGRATIONS_PARTS, githubAppRoutesPart, integrationsContribution, mcpPart, repoPolicyPart } from "../src/integrations/index.js";
 import { CONNECTOR_KINDS } from "../src/integrations/types.js";
@@ -522,7 +522,7 @@ describe("the automate feature (phase_8_foundation)", () => {
     expect(SHIPPED_CONTRIBUTIONS.map((c) => c.name).slice(-2)).toEqual(["gui", AUTOMATE_NAME]);
     expect(SHIPPED_CONTRIBUTIONS.at(-1)).toBe(automateContribution);
     expect(AUTOMATE_NAME).toBe("automate");
-    expect(AUTOMATE_PARTS.map((p) => p.name)).toEqual(["runner", "tracker", "routing", "questions"]);
+    expect(AUTOMATE_PARTS.map((p) => p.name)).toEqual(["runner", "tracker", "routing", "questions", "machine-watch"]);
     expect(Object.isFrozen(AUTOMATE_PARTS)).toBe(true);
     expect(AUTOMATE_PARTS[0]).toBe(runnerPart);
     // The runner part: exactly its four tools, in this order, each listed only to a write-granted agent, then 28d's
@@ -573,11 +573,13 @@ describe("the automate feature (phase_8_foundation)", () => {
       "kernel_run_question_answer",
       "kernel_run_question_escalate",
       "kernel_run_next_suggest",
+      // D70: the machine-watch part's one always-held proposal tool.
+      "kernel_health_propose",
     ]);
     const routeKeys = (m: typeof withIt): string[] => m.routes.map((r) => `${r.owner} ${r.method} ${r.path}`);
     expect(routeKeys(withIt)).toEqual(routeKeys(without));
     expect(withIt.subcommands.map((c) => c.name)).toEqual(without.subcommands.map((c) => c.name));
-    expect(withIt.dueWork.map((d) => d.run)).toEqual([...without.dueWork.map((d) => d.run), trackerPart.dueWork?.[0], questionsPart.dueWork?.[0]]);
+    expect(withIt.dueWork.map((d) => d.run)).toEqual([...without.dueWork.map((d) => d.run), trackerPart.dueWork?.[0], questionsPart.dueWork?.[0], machineWatchPart.dueWork?.[0]]);
     expect(withIt.dueWork.at(-1)?.owner).toBe("automate");
   });
 

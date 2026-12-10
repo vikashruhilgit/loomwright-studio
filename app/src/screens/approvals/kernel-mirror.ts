@@ -18,6 +18,7 @@ export const KERNEL_APPLIED_ACTIONS = {
   mcp__kernel__kernel_agent_update: "The kernel changes this crew member's charter when you allow it.",
   mcp__kernel__kernel_memory_propose: "The kernel adds this entry, dated, to the agent's memory file when you allow it.",
   mcp__kernel__kernel_skill_propose: "The kernel saves this skill to the agent's skills folder when you allow it, replacing the whole file if one is there.",
+  mcp__kernel__kernel_health_propose: "The kernel carries out this machine action (hold, release, lane stop, kill or clean-up) when you allow it, after checking it again.",
 } as const satisfies Readonly<Record<string, string>>;
 
 /**

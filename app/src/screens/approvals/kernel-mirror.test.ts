@@ -58,7 +58,7 @@ function approval(overrides: Partial<Approval> = {}): Approval {
 }
 
 describe("the kernel mirror", () => {
-  it("KERNEL_APPLIED_ACTIONS names exactly the kernel's five tools", () => {
+  it("KERNEL_APPLIED_ACTIONS names exactly the kernel's six tools", () => {
     const block = /export const KERNEL_APPLIED_ACTIONS = \[([\s\S]*?)\] as const;/.exec(approvalsStore)?.[1];
     expect(block, "kernel/src/approvals/store.ts declares KERNEL_APPLIED_ACTIONS").toBeDefined();
     const kernelNames = [...(block ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
@@ -68,6 +68,7 @@ describe("the kernel mirror", () => {
       "mcp__kernel__kernel_agent_update",
       "mcp__kernel__kernel_memory_propose",
       "mcp__kernel__kernel_skill_propose",
+      "mcp__kernel__kernel_health_propose",
     ]);
     expect(Object.keys(KERNEL_APPLIED_ACTIONS).sort()).toEqual([...kernelNames].sort());
   });

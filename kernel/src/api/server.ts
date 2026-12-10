@@ -25,6 +25,7 @@ import { isLaneTellWrite } from "../loomwright/lane-note.js";
 import { isReadyRecheck } from "../loomwright/ready-check.js";
 import { isPluginUpdateStart } from "../loomwright/plugin-update.js";
 import { isManagerSlotWrite } from "../loomwright/project-crew.js";
+import { isMachineWatchWrite } from "../automate/machine-watch.js";
 import { isApprovalDecideWrite } from "../approvals/routes.js";
 import type { AwayState } from "../console/away.js";
 import { isPaused, pauseOrigin, releasePause } from "../console/pause.js";
@@ -781,6 +782,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // lq2 (D56): a project's Manager slot is the owner's; a kernel-started session (the Manager included) never sets it.
       req.resume();
       send(res, 403, { error: "session_refused", message: "a project's Manager is the owner's to assign: a session can't set it" });
+      return;
+    }
+    if (isMachineWatchWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D70: the machine watch and its watcher are the owner's; a kernel-started session (the watcher included) never sets them.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "the machine watch is the owner's to set: a session can't name a watcher or turn it on" });
       return;
     }
     if (isLaneAnswerWrite(req.method, path) && seenClientOf(req.headers) === "session") {

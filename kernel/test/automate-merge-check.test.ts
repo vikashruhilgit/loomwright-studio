@@ -269,7 +269,7 @@ describe("AC4: a parked awaiting_merge item at the PR's head on a Solo repo, CI 
 
   it("scans: nothing under kernel/src/automate/ names a merge endpoint, the GitHub CLI's merge, a merge mutation or a way to start a process", () => {
     const files = readdirSync(AUTOMATE_SRC).filter((f) => f.endsWith(".ts"));
-    expect(files.sort()).toEqual(["carry-check.ts", "checkout.ts", "declared-checks.ts", "discard-guard.ts", "index.ts", "lane-usage.ts", "launch.ts", "merge-check.ts", "owner-comment.ts", "question-routing.ts", "retired-runs.ts", "routing.ts", "run-events.ts", "run-exclusions.ts", "run-flags.ts", "run-history.ts", "run-queue.ts", "run-sessions.ts", "run-state.ts", "runner.ts", "stale-run-wake.ts", "text-rules.ts", "tickets-to-items.ts", "tracker.ts"]);
+    expect(files.sort()).toEqual(["carry-check.ts", "checkout.ts", "declared-checks.ts", "discard-guard.ts", "health-propose.ts", "hold-rule.ts", "index.ts", "lane-usage.ts", "launch.ts", "machine-health-source.ts", "machine-watch.ts", "merge-check.ts", "owner-comment.ts", "question-routing.ts", "retired-runs.ts", "routing.ts", "run-events.ts", "run-exclusions.ts", "run-flags.ts", "run-history.ts", "run-queue.ts", "run-sessions.ts", "run-state.ts", "runner.ts", "stale-run-wake.ts", "text-rules.ts", "tickets-to-items.ts", "tracker.ts"]);
     const forbidden: readonly [string, RegExp][] = [
       ["a /merge endpoint", /\/merge(?![\w-])/],
       ["gh pr merge", /gh\s+pr\s+merge|\bgh\b.*\bmerge\b/],

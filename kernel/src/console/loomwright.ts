@@ -27,6 +27,11 @@
 //   POST /loomwright/plugin-update                        D62: the owner's Update Loomwright (refused to a session)
 //   PUT  /loomwright/plugin-update/unattended             D66: the owner's unattended-update switch ({enabled}),
 //                                                         refused to a session
+//   GET  /loomwright/machine-watch                        D70: the one Studio-wide "Watch this machine" switch and where
+//                                                         it stands
+//   PUT  /loomwright/machine-watch                        D70: the owner's switch ({watcher}), refused to a session; naming
+//                                                         a watcher asks Wright to draft its charter change, which the
+//                                                         owner approves before any wake
 //   GET  /loomwright/workspaces/:id/automate-runs/:run_id  lc-9, read only: one run's details (config, current block, its
 //                                                         whole Progress timeline), checkout first, else the meta branch
 //
@@ -62,6 +67,9 @@ import { resolveLoomwrightInstall } from "../loomwright/active-install.js";
 import { PAGE_RUN_COMMAND, cockpitModesOf, endSignalEpisode, getCockpitRun, reconcileCockpitRuns, setCockpitMode, settleCockpitApprovals, startCockpitAction, stopCockpitRun } from "../loomwright/actions.js";
 import { managerStatus, offerManagerSetup, projectManager, setProjectManager } from "../loomwright/project-crew.js";
 import { managerAnswers, managerSuggestions, readGateCatalog, setQuestionSettings, settingsView } from "../automate/question-routing.js";
+import { setHealthExecutors } from "../automate/health-propose.js";
+import { holdReleaseWith, realProcessDeps } from "../loomwright/health-executors.js";
+import { machineWatchView, setMachineWatch } from "../automate/machine-watch.js";
 import type { CockpitActionDeps, CockpitTarget, GuardedRunner } from "../loomwright/actions.js";
 import { cockpitCatalogueOf, workspaceRunningOf } from "../loomwright/catalogue.js";
 import type { ResolvedCockpitContract } from "../loomwright/cockpit-contract.js";
@@ -119,6 +127,8 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "GET", path: "/loomwright/workspaces/:id/manager/questions" },
   { method: "PUT", path: "/loomwright/workspaces/:id/manager/questions" },
   { method: "GET", path: "/loomwright/workspaces/:id/manager/answers" },
+  { method: "GET", path: "/loomwright/machine-watch" },
+  { method: "PUT", path: "/loomwright/machine-watch" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes/:run_id" },
@@ -270,13 +280,39 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
     },
     start: (req) => startCockpitAction(actions, req),
   });
+  // D70: what carries out the watcher's proposal once the owner approved its card: the owner's own lane Stop and the
+  // cockpit's janitor-act, with the project's active Loomwright for the hold script. No kill here: System health's
+  // guarded kill (`../health/kill.ts`) is registered as `kill` once it lands, so Studio keeps one kill path.
+  setHealthExecutors(store, {
+    installOf: (workspacePath) => activeInstallOf(engine, workspacePath),
+    holdRelease: holdReleaseWith(realProcessDeps),
+    stopLane: async (ws, runId, lane) => {
+      const stopped = await stopOneLane(store, ws.path, { parent_run_id: runId, lane }, { installOf: (id) => installOfSession(store, id), now: deps.now });
+      return stopped.ok ? `${stopped.outcome.outcome}: ${stopped.outcome.detail}` : `not done: ${stopped.error}: ${stopped.message}`;
+    },
+    cleanup: async (ws, rowId) => {
+      const target = targetOf(ws.id);
+      if ("error" in target) return `not done: ${target.error}: ${target.message}`;
+      const act = target.contract.actions.find((a) => a.report === "janitor");
+      if (act === undefined) return "not done: this Loomwright declares no action that acts on janitor rows";
+      const started = await startCockpitAction(actions, { workspaceId: ws.id, action: act.name, startedBy: "owner", input: { ids: rowId } });
+      if (!started.ok) return `not done: ${started.error}: ${started.message}`;
+      if (started.mode === "manual") return `not done: ${act.name} is Manual for this project: ${started.step}`;
+      if (started.mode === "ask") return `held: ${act.name} is on Ask for this project, so its own card waits for you in Approvals`;
+      const run = await started.done;
+      return `${run.status}: ${run.outcome ?? ""}`.trim();
+    },
+  });
   try {
     reconcileCockpitRuns(actions);
   } catch {
     // A run left `running` is closed at the next registration; it never stops the kernel starting.
   }
   return () => {
-    if (ENGINES.get(store) === engine) ENGINES.delete(store);
+    if (ENGINES.get(store) === engine) {
+      ENGINES.delete(store);
+      setHealthExecutors(store, undefined);
+    }
     unregisterTools();
     unregisterReadiness();
   };
@@ -290,7 +326,7 @@ const UNAVAILABLE: ContributedRouteResponse = Object.freeze({
 });
 
 const BAD_REQUEST: ReadonlySet<string> = new Set(["invalid_input", "unknown_report", "note_blank", "note_too_long"]);
-const NOT_FOUND: ReadonlySet<string> = new Set(["not_found", "workspace_unknown", "action_unknown"]);
+const NOT_FOUND: ReadonlySet<string> = new Set(["not_found", "workspace_unknown", "action_unknown", "agent_unknown"]);
 
 /** A refusal's HTTP status: 400 for a bad request, 404 for an unknown thing, 409 for every state that refuses now. */
 function refusal(error: string, message: string, extra: Record<string, unknown> = {}): ContributedRouteResponse {
@@ -751,6 +787,26 @@ const managerAnswersRoute = withEngine((_engine, req) => {
   return { status: 200, body: { workspace_id: ws.id, answers: managerAnswers(req.store, ws.id), suggestions: managerSuggestions(req.store, ws.id) } };
 });
 
+/** D70: the one Studio-wide "Watch this machine" switch, its watcher's grant, the owner's rule and the latest crossing. */
+const machineWatchRoute = withEngine((_engine, req) => ({ status: 200, body: machineWatchView(req.store) }));
+
+/**
+ * D70: the owner's switch, exactly `{watcher}`: a crew member's id, or null for off. The only writer; the API server
+ * refuses it to a kernel-started session (`isMachineWatchWrite`). Naming a watcher never grants the tool itself: it asks
+ * Wright to draft the charter change, which the owner approves in Approvals. Refused: `invalid_input`, 404
+ * `agent_unknown`, 409 `not_a_watcher` (Wright).
+ */
+const setMachineWatchRoute = withEngine((_engine, req) => {
+  const body = req.body;
+  const watcher = typeof body === "object" && body !== null && !Array.isArray(body) && Object.keys(body).length === 1 ? (body as { watcher?: unknown }).watcher : undefined;
+  if (watcher !== null && (typeof watcher !== "string" || watcher === "" || watcher.length > 200)) {
+    return refusal("invalid_input", "the body is exactly {watcher: \"<crew member id>\" | null}");
+  }
+  const set = setMachineWatch(req.store, watcher, req.now());
+  if (!set.ok) return refusal(set.error, set.message);
+  return { status: 200, body: set.view };
+});
+
 /** lq8 (D60): every kernel-started parallel run in the workspace's checkout: its lanes, questions, usage and last stop. */
 const lanesRoute = withEngine(async (engine, req) => {
   const ws = workspaceParam(req);
@@ -924,6 +980,8 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "GET /loomwright/workspaces/:id/manager/questions": questionSettingsRoute,
   "PUT /loomwright/workspaces/:id/manager/questions": setQuestionSettingsRoute,
   "GET /loomwright/workspaces/:id/manager/answers": managerAnswersRoute,
+  "GET /loomwright/machine-watch": machineWatchRoute,
+  "PUT /loomwright/machine-watch": setMachineWatchRoute,
   "GET /loomwright/workspaces/:id/ready-check": readyCheckRoute(false),
   "POST /loomwright/workspaces/:id/ready-check": readyCheckRoute(true),
   "GET /loomwright/plugin-update": pluginUpdateRoute,
