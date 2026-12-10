@@ -1,6 +1,6 @@
-# Proposal: system health, and holding a Loomwright run under load
+# Accepted proposal (D70): system health, and holding a Loomwright run under load
 
-- **Status:** proposal for the owner to rule on. Nothing here is built. It goes with the PROPOSED decision **D70** in `docs/DECISIONS.md`, which is not in force until the owner approves it.
+- **Status:** accepted. The owner approved **D70** in `docs/DECISIONS.md` on 2026-12-10 with four rulings, recorded there and under [Owner's rulings](#owners-rulings-2026-12-10) below. Nothing here is built yet.
 - **Date:** 2026-12-10.
 - **Asked by:** the owner, 2026-12-10, after load reached 44 on 12 cores during run `automate-2026-12-09-005520`. The owner wants:
   - a system health dashboard;
@@ -15,7 +15,7 @@ Loomwright paths below are relative to that install. Studio paths are relative t
 This file has two parts:
 
 1. [What exists today](#1-what-exists-today-checked-in-code): the evidence D70 is built on.
-2. [The Loomwright requirement draft](#2-loomwright-requirement-draft-run-and-lane-hold-under-load) for holding and releasing a run or lane. It is to be copied into Loomwright's requirements folder once the owner approves. No Loomwright PR is opened from here.
+2. [The Loomwright requirement draft](#2-loomwright-requirement-draft-run-and-lane-hold-under-load) for holding and releasing a run or lane. It is ready to copy into Loomwright's requirements folder (D70 approved 2026-12-10). No Loomwright PR is opened from here.
 
 ---
 
@@ -58,7 +58,7 @@ This file has two parts:
 
 ## 2. Loomwright requirement draft: run and lane hold under load
 
-> Copy this section into Loomwright's `.supervisor/requirements/` once the owner approves D70. Status values follow Loomwright's own grammar (`pending`).
+> The owner approved D70 on 2026-12-10: this section is ready to copy into Loomwright's `.supervisor/requirements/`. Status values follow Loomwright's own grammar (`pending`).
 
 ### Status: pending
 
@@ -144,7 +144,7 @@ none ──hold (owner | rule enter)──▶ held ──release (owner | rule c
 - One rule per machine, in `${XDG_CONFIG_HOME:-$HOME/.config}/loomwright/hold-rule.json`. It covers the machine rather than any repo, because load is the machine's. Its one writer is `automate-hold.sh rule set`, and `rule clear` removes it.
 - **Absent means no automatic hold.** Loomwright ships no hold thresholds (Studio invariant 1). `machine-load.sh`'s admission defaults are a different thing and stay as they are.
 - **Fields:**
-  - `enter`: any of `load_per_cpu_at_least`, `mem_pressure_at_least` (`busy`|`overloaded`), `swap_used_mb_at_least`, `free_disk_mb_below` (with `volume`);
+  - `enter`: any of `load_per_cpu_at_least`, `mem_pressure_at_least` (`busy`|`overloaded`), `swap_used_mb_at_least`, and optionally `free_disk_mb_below` (with `volume`). Disk holds only when the owner sets this field; otherwise low disk is a warning only, in `status --json` (`warnings: ["disk_low …"]`) and the host's page (owner ruling 2);
   - `enter_for_s`: how long the enter condition must hold continuously;
   - `exit`: the same keys;
   - `calm_s`: how long exit must hold continuously before release;
@@ -193,7 +193,7 @@ machine-health.sh        --json
 ### `/janitor` additions
 
 - **A `storage` group.** Each row carries `size_mb`. Rows are actionable only through a guarded helper that re-checks before it deletes:
-  - **Old plugin cache versions under `~/.claude/plugins/cache/<marketplace>/loomwright/`.** The active install (`installed_plugins.json`) and any version a live run or lane recorded are never removable. Today there are 24 kept, 615 MB.
+  - **Old plugin cache versions under `~/.claude/plugins/cache/<marketplace>/loomwright/`.** Reported; deleted only for the rows the owner ticks, each through the guarded helper after a re-check (owner ruling 3). The active install (`installed_plugins.json`) and any version a live run or lane recorded are never removable. Today there are 24 kept, 615 MB.
   - **Lane folders already reported, now with size.**
   - **Kept worktrees' `node_modules`.** Report-only unless the worktree is janitor's own.
   - **`$TMPDIR` Claude scratch roots.** Always report-only, with the native way to clear them: they belong to the host, not the plugin.
@@ -244,8 +244,11 @@ machine-health.sh        --json
 - **Changing `machine-load.sh`'s defaults or making them the hold rule.** The two are different policies: per-launch admission versus a sticky owner hold. Merging them would ship a preset hold.
 - **A per-repo rule in `.supervisor/config.json`.** Load belongs to the machine. Two checkouts on one machine with different rules would hold each other's machine differently.
 
-### Open questions for the owner
+### Owner's rulings (2026-12-10)
 
-1. **Rule scope.** The draft has one rule per machine. Do you want a per-project override?
-2. **Disk in the rule.** Should `free_disk_mb_below` hold a run (as drafted), or only warn?
-3. **Plugin cache pruning.** Is deleting old versions under `~/.claude/plugins/cache` acceptable from `/janitor`, or report-only? That directory is Claude Code's.
+The owner approved D70 on 2026-12-10 ("Yes, approve D70 with those rulings"), closing the open questions:
+
+1. **Rule scope:** one rule per machine only. No per-project override until a real case needs one.
+2. **Disk in the rule:** low free disk warns by default. It holds a run only once the owner sets `free_disk_mb_below` in the rule.
+3. **Plugin cache pruning:** `/janitor` reports old versions and deletes only the rows the owner ticks, each through its guarded helper after a re-check (janitor's existing model).
+4. **The watch switch and the tool (Studio side):** turning the watch on does not silently grant `kernel_health_propose`. Studio shows the watcher's charter change and asks the owner to approve it (D22); the tool is granted only after that yes.
