@@ -478,6 +478,32 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `You replied to ${sessionNo(r).toLowerCase()}${withText(g("run_id"), ", run ")}; the run carries on from where it stopped.`;
   },
+  // D70: the watcher's machine watch (`kernel/src/automate/machine-watch.ts`, `kernel/src/automate/health-propose.ts`).
+  machine_watch_set: (p, r) => {
+    const g = reader(p);
+    const watcher = g("watcher");
+    const former = g("previous");
+    const previous = former === undefined ? "" : `; the former watcher was ${r.agent(former)}`;
+    return watcher === undefined ? `You turned off the machine watch${previous}.` : `You named ${r.agent(watcher)} the watcher of this machine${previous}.`;
+  },
+  machine_watch_crossed: (p, r) => {
+    const g = reader(p);
+    const met = listed(fields(p).met);
+    // Only a recorded wake is claimed: an older event without `woke`, or `woke: null`, says the watcher was not woken.
+    const woke = typeof fields(p).woke === "string" ? g("woke") : undefined;
+    const outcome = woke === undefined ? "The watcher was not woken: its charter doesn't grant kernel_health_propose yet." : `The kernel woke ${r.agent(woke)}, the watcher, once.`;
+    return `The machine crossed your hold rule${withText(met, ": ")}${withText(g("load1"), "; load ")}${withText(g("cpus"), " on ")}${g("cpus") === undefined ? "" : " CPUs"}. ${outcome}`;
+  },
+  // A re-arm promises no wake: whether the next crossing wakes anyone depends on the watcher's charter then (invariant 8).
+  machine_watch_rearmed: (p) => {
+    const g = reader(p);
+    return `The machine is back under your hold rule${withText(g("load1"), "; load ")}${withText(g("cpus"), " on ")}${g("cpus") === undefined ? "" : " CPUs"}. The watch is re-armed: the next crossing counts as a new one.`;
+  },
+  machine_watch_action: (p, r) => {
+    const g = reader(p);
+    const by = g("by");
+    return `The kernel carried out the machine action you allowed${withText(words(g("action")), ": ")}${paren(by === undefined ? undefined : `proposed by ${agentOf(r, by, by)}`)}${withText(g("outcome"), "; outcome: ")}.`;
+  },
   // lq3 (D57): the project Manager's answers and the owner's settings for them (`kernel/src/automate/question-routing.ts`).
   question_settings_set: (p) => {
     const f = fields(p);

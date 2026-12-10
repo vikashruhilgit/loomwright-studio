@@ -521,7 +521,7 @@ describe.skipIf(!notifierGuardInstalled())("phase 8 exit: tickets become PRs, co
         return part;
       }),
     );
-    expect(AUTOMATE_PARTS.map((p) => p.name)).toEqual(["runner", "tracker", "routing", "questions"]);
+    expect(AUTOMATE_PARTS.map((p) => p.name)).toEqual(["runner", "tracker", "routing", "questions", "machine-watch"]);
     const triggers: FeatureContribution = Object.freeze({
       ...triggersContribution,
       dueWork: Object.freeze<DueWorkFn[]>([

@@ -21,6 +21,8 @@
 import { consoleContributionOf } from "../console/index.js";
 import type { ConsolePart } from "../console/types.js";
 import type { FeatureContribution } from "../features/contribution.js";
+import { healthProposeTool } from "./health-propose.js";
+import { machineWatchDue } from "./machine-watch.js";
 import { QUESTION_TOOLS } from "./question-routing.js";
 import { routingPart } from "./routing.js";
 import { wakeManagersDueWork } from "./run-events.js";
@@ -71,8 +73,21 @@ export const questionsPart: AutomatePart = Object.freeze({
   dueWork: Object.freeze([wakeManagersDueWork]),
 });
 
+/**
+ * The machine-watch part (D70): the machine watcher's always-held `kernel_health_propose` (`./health-propose.ts`) and
+ * the due work that wakes it once per crossing of the owner's hold rule (`./machine-watch.ts`). The owner's switch route
+ * is the cockpit's (`../console/loomwright.ts`).
+ */
+export const machineWatchPart: AutomatePart = Object.freeze({
+  name: "machine-watch",
+  tools: Object.freeze([healthProposeTool]),
+  routes: Object.freeze([]),
+  handlers: Object.freeze({}),
+  dueWork: Object.freeze([(ctx: Parameters<typeof wakeManagersDueWork>[0]) => machineWatchDue(ctx.store, ctx.now)]),
+});
+
 /** Every part, in merge order: tools, routes, subcommands and due work keep this order. */
-export const AUTOMATE_PARTS: readonly AutomatePart[] = Object.freeze([runnerPart, trackerPart, routingPart, questionsPart]);
+export const AUTOMATE_PARTS: readonly AutomatePart[] = Object.freeze([runnerPart, trackerPart, routingPart, questionsPart, machineWatchPart]);
 
 /**
  * The contribution `parts` make: `name` always, and only the non-empty keys

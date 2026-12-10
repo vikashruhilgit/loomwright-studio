@@ -251,6 +251,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/workspaces/:id/manager/questions", origin: "lq3" },
   { method: "PUT", path: "/loomwright/workspaces/:id/manager/questions", origin: "lq3" },
   { method: "GET", path: "/loomwright/workspaces/:id/manager/answers", origin: "lq3" },
+  { method: "GET", path: "/loomwright/machine-watch", origin: "d70" },
+  { method: "PUT", path: "/loomwright/machine-watch", origin: "d70" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes", origin: "lq8" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer", origin: "lq8" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes/:run_id", origin: "lq8" },
@@ -2126,6 +2128,8 @@ export interface ContractRouteMap {
   "GET /loomwright/workspaces/:id/manager/questions": Route<NoQuery, undefined, ProjectQuestionSettingsResponse>;
   "PUT /loomwright/workspaces/:id/manager/questions": Route<NoQuery, ProjectQuestionSettingsBody, ProjectQuestionSettingsResponse>;
   "GET /loomwright/workspaces/:id/manager/answers": Route<NoQuery, undefined, ManagerAnswersResponse>;
+  "GET /loomwright/machine-watch": Route<NoQuery, undefined, MachineWatchResponse>;
+  "PUT /loomwright/machine-watch": Route<NoQuery, MachineWatchBody, MachineWatchResponse>;
   "GET /loomwright/workspaces/:id/lanes": Route<NoQuery, undefined, WorkspaceLanesResponse>;
   "POST /loomwright/workspaces/:id/lanes/answer": Route<NoQuery, LaneAnswerBody, LaneAnswerResponse>;
   "GET /loomwright/workspaces/:id/lanes/:run_id": Route<NoQuery, undefined, LanePageResponse>;
@@ -2407,6 +2411,37 @@ export interface ProjectQuestionSettingsResponse {
   readonly catalog:
     | { readonly version: string; readonly codes: readonly { readonly code: string; readonly policy: string; readonly labels: readonly string[] }[] }
     | { readonly error: string };
+}
+
+/** D70: where the one Studio-wide "Watch this machine" switch stands. */
+export type MachineWatchState = "off" | "awaiting_approval" | "watching";
+
+/**
+ * D70: the one Studio-wide "Watch this machine" switch, naming one crew member as the watcher. Naming it grants no
+ * tool: Wright drafts the watcher's charter change (adding `tool`), which the owner approves in Approvals
+ * (`pending_approval`); only then is the watcher woken, once per crossing of the owner's hold rule (`rule`; null: no
+ * rule, no wakes), whatever the number of projects.
+ */
+export interface MachineWatchResponse {
+  readonly enabled: boolean;
+  readonly watcher: string | null;
+  readonly set_at: string | null;
+  readonly state: MachineWatchState;
+  readonly granted: boolean;
+  readonly tool: string;
+  readonly pending_approval: number | null;
+  /**
+   * Crew members other than the watcher that still hold the tool (`holds`: each removal waits for the owner), or for
+   * which a change adding it is pending (`holds: false`: the owner should deny it). None is woken for the machine.
+   */
+  readonly holders: readonly { readonly agent: string; readonly holds: boolean; readonly pending_approval: number | null }[];
+  readonly rule: string | null;
+  readonly crossing: { readonly at: string; readonly latched: boolean } | null;
+}
+
+/** The owner's write: the crew member to watch, or null for off. */
+export interface MachineWatchBody {
+  readonly watcher: string | null;
 }
 
 /** One answer the project's Manager gave (a `run_question_answered` event), newest first. */

@@ -477,7 +477,7 @@ function commandLineOf(words: readonly string[]): string {
  * `lines` (the repository's text, none holding a line break) as one fenced markdown block whose fence is longer than
  * any backtick run in them, so no line can close it and read as prose (invariant 3: untrusted input is data).
  */
-function fencedData(lines: readonly string[]): string {
+export function fencedData(lines: readonly string[]): string {
   const longest = Math.max(0, ...lines.flatMap((l) => (l.match(/`+/g) ?? []).map((run) => run.length)));
   const fence = "`".repeat(Math.max(3, longest + 1));
   return [fence, ...lines, fence].join("\n");
@@ -753,6 +753,9 @@ export const PROTECTED_DATA_DIRS: readonly string[] = ["config", "app"];
  * - `mcp__kernel__kernel_skill_propose`: a skill file in the agent's own
  *   `memory/<agent>/skills/` persists and is listed in every later guide (D52),
  *   so the owner sees each one; the kernel writes it on `once`.
+ * - `mcp__kernel__kernel_health_propose`: the machine watcher's proposal to hold
+ *   or release a run, stop a lane, kill a pid or clean up a janitor row (D70);
+ *   the owner decides every one, and the kernel carries it out on `once`.
  */
 export const ALWAYS_HELD_TOOLS: readonly string[] = Object.freeze([
   "mcp__kernel__kernel_playbook_enable",
@@ -762,6 +765,7 @@ export const ALWAYS_HELD_TOOLS: readonly string[] = Object.freeze([
   "AskUserQuestion",
   "mcp__kernel__kernel_memory_propose",
   "mcp__kernel__kernel_skill_propose",
+  "mcp__kernel__kernel_health_propose",
 ]);
 
 /**
