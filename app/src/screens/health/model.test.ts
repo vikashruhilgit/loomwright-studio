@@ -14,6 +14,8 @@ describe("the System health words", () => {
     expect(dockHealthTip("working", summary)).toBe("System health · working · load 44/12, swap 2.8 GB");
     expect(dockHealthTip("idle", undefined)).toBe("System health · idle");
     expect(dockHealthTip("idle", { ...summary, load1: null, swap_used_mb: null })).toBe("System health · idle");
+    // Loomwright's warnings join the numbers, in its words (D70 ruling 2).
+    expect(dockHealthTip("working", { ...summary, warnings: ["disk_low: / has 41 GB free"] })).toBe("System health · working · load 44/12, swap 2.8 GB, Loomwright warns: disk_low: / has 41 GB free");
   });
 
   it("names every owner", () => {

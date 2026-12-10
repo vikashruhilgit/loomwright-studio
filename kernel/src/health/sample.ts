@@ -223,5 +223,7 @@ export async function readHealth(ctx: HealthContext, deps: HealthDeps = REAL_DEP
     processes: procs.processes,
     processes_note: procs.note,
     admission,
+    // The kernel ships no threshold (invariant 1): a low-disk warning is Loomwright's, read only from its script.
+    warnings: [],
   };
 }

@@ -37,7 +37,7 @@ export function healthContextOf(store: Store, loomwright: LoomwrightAdapterStatu
 }
 
 export function summaryOf(reading: HealthReading): HealthSummary {
-  return { at: reading.at, load1: reading.load?.one ?? null, cpus: reading.cpus, swap_used_mb: reading.memory.swap_used_mb, pressure: reading.memory.pressure };
+  return { at: reading.at, load1: reading.load?.one ?? null, cpus: reading.cpus, swap_used_mb: reading.memory.swap_used_mb, pressure: reading.memory.pressure, warnings: reading.warnings };
 }
 
 /**

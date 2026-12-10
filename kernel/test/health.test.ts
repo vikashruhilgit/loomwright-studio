@@ -200,7 +200,7 @@ describe("readHealth", () => {
     const r = await readHealth(ctx({ withoutProcesses: true }), d);
     expect(r.processes).toEqual([]);
     expect(d.calls.some((c) => c.startsWith("/bin/ps"))).toBe(false);
-    expect(summaryOf(r)).toEqual({ at: new Date(NOW).toISOString(), load1: 44.1, cpus: 12, swap_used_mb: 2867, pressure: "warn" });
+    expect(summaryOf(r)).toEqual({ at: new Date(NOW).toISOString(), load1: 44.1, cpus: 12, swap_used_mb: 2867, pressure: "warn", warnings: [] });
   });
 
   const MACHINE = {
@@ -210,6 +210,7 @@ describe("readHealth", () => {
     memory: { pressure: "warn", free_mb: 900, swap_used_mb: 2800, swap_total_mb: 4096 },
     disks: [{ mount: "/", free_mb: 42000, total_mb: 470000 }],
     machine: { state: "overloaded", busy_at: 24, overloaded_at: 36 },
+    warnings: ["disk_low: / has 41 GB free, below Loomwright's 50 GB", 7, ""],
     top: [
       { pid: 10, ppid: 1, lstart: "Wed Dec  9 17:00:00 2026", cpu_pct: 98, rss_mb: 512, command: "node vitest", cwd: `${CHECKOUT}/.claude/worktrees/leak`, cmd_hash: "abc", owner: `checkout_orphan:${CHECKOUT}` },
       { pid: 77, ppid: 1, lstart: "Wed Dec  9 17:00:00 2026", cpu_pct: 50, rss_mb: 300, command: "claude -p", cwd: `${CHECKOUT}-lanes/automate-1/L6`, owner: "lane:automate-1/L6" },
@@ -225,6 +226,10 @@ describe("readHealth", () => {
       [77, "lane", false],
     ]);
     expect(r.processes[0]?.cmd_hash).toBe("abc");
+    // Loomwright's warnings (D70 ruling 2: low disk warns at Loomwright's default level) pass as its own words; a
+    // non-string or empty one is dropped. The kernel's own reading carries none: Studio ships no level.
+    expect(r.warnings).toEqual(["disk_low: / has 41 GB free, below Loomwright's 50 GB"]);
+    expect(summaryOf(r).warnings).toEqual(r.warnings);
     // The kernel's own sampler was not run.
     expect(d.calls.some((c) => c.includes("sysctl") || c.includes("/bin/df"))).toBe(false);
   });
@@ -283,7 +288,7 @@ describe("GET /health and GET /health/summary", () => {
     const answer = (await full?.handler(req))?.body as { health: HealthReading };
     // pid 10's group is Studio session `id`'s, so it is that session's, not a leftover.
     expect(answer.health.processes.find((p) => p.pid === 10)).toMatchObject({ owner: { kind: "studio_session", session_id: id }, kill: { offered: false } });
-    expect((await summary?.handler(req))?.body).toEqual({ summary: { at: new Date(NOW).toISOString(), load1: 44.1, cpus: 12, swap_used_mb: 2867, pressure: "warn" } });
+    expect((await summary?.handler(req))?.body).toEqual({ summary: { at: new Date(NOW).toISOString(), load1: 44.1, cpus: 12, swap_used_mb: 2867, pressure: "warn", warnings: [] } });
   });
 });
 

@@ -10,6 +10,8 @@ export const HEALTH_TEST_IDS = {
   load: "health-load",
   memory: "health-memory",
   swap: "health-swap",
+  warnings: "health-warnings",
+  diskWarning: "health-disk-warning",
   disks: "health-disks",
   admission: "health-admission",
   pause: "health-pause",
@@ -68,6 +70,8 @@ export function dockMachineText(summary: HealthSummary | undefined): string | nu
   const parts: string[] = [];
   if (summary.load1 !== null) parts.push(`load ${formatLoad(summary.load1)}/${summary.cpus}`);
   if (summary.swap_used_mb !== null) parts.push(`swap ${formatMb(summary.swap_used_mb)}`);
+  const warned = summary.warnings ?? [];
+  if (warned.length > 0) parts.push(`Loomwright warns: ${warned.join("; ")}`);
   return parts.length === 0 ? null : parts.join(", ");
 }
 
@@ -104,6 +108,12 @@ export function sourceText(reading: HealthReading): string {
   if (reading.fallback_reason !== null) return `The kernel's own reading. ${reading.fallback_reason}`;
   if (lw.status === "ok") return `The kernel's own reading: Loomwright ${lw.version ?? ""} has no machine-health.sh.`.replace("  ", " ");
   return "The kernel's own reading: no Loomwright install was found.";
+}
+
+/** Where a low-disk warning comes from: Loomwright's level (D70 ruling 2), never one Studio ships. */
+export function diskWarningText(reading: HealthReading): string {
+  if (reading.source === "loomwright") return "A low-disk warning is Loomwright's, at its own level; it shows here when Loomwright raises one.";
+  return "A low-disk warning comes from Loomwright's machine-health.sh, which this install doesn't have: Studio shows the numbers only.";
 }
 
 /** The OS's memory-pressure word, said as the OS's. */

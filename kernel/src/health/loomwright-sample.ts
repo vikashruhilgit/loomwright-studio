@@ -175,6 +175,17 @@ function readAdmissionOf(j: Obj): AdmissionReading | null {
   return { state, reason: busy !== null && over !== null ? `its defaults: busy at load ${busy}, overloaded at ${over}` : null };
 }
 
+/** At most this many of Loomwright's warnings are carried, each clipped: they are shown as text, never as markup. */
+export const WARNINGS_MAX = 8;
+
+function readWarnings(j: Obj): string[] {
+  const raw = Array.isArray(j.warnings) ? j.warnings : isObj(j.machine) && Array.isArray(j.machine.warnings) ? j.machine.warnings : [];
+  return raw
+    .filter((w): w is string => typeof w === "string" && w.trim() !== "")
+    .slice(0, WARNINGS_MAX)
+    .map((w) => w.trim().slice(0, 200));
+}
+
 export type LoomwrightMachine =
   | { readonly ok: true; readonly reading: Omit<HealthReading, "schema_version" | "at" | "source" | "fallback_reason" | "loomwright"> }
   | { readonly ok: false; readonly reason: string };
@@ -201,6 +212,7 @@ export function parseLoomwrightMachine(stdout: string, table: readonly PsRow[], 
       processes: ctx.withoutProcesses === true ? [] : readProcesses(j, table, ctx, nowMs),
       processes_note: ctx.withoutProcesses !== true && table.length === 0 ? "The kernel could not read the process table, so Studio's sessions are not marked and no kill is offered." : null,
       admission: readAdmissionOf(j),
+      warnings: readWarnings(j),
     },
   };
 }
