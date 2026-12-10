@@ -33,10 +33,13 @@
 // (`~/Documents`, …), where a checkout may well live; an install target inside
 // one is refused (`PROTECTED_LOCATIONS`).
 //
+// The labels "slow start", "upgrade rollback" and "log window" below name three
+// install failures found on 2026-12-10 (fixed in #420), not roadmap items.
+//
 // Install reports success only on a verified start (`verifyServiceStart`): the
 // new kernel answers `GET /status`. A kernel that does not is booted out, so
 // launchd can't restart it in a loop or at next login, and the previous agent
-// comes back (item 14): install keeps the plist it overwrote and the same-version
+// comes back (upgrade rollback): install keeps the plist it overwrote and the same-version
 // install copy it replaced until the start check passes, and a failed check (or a
 // failed bootstrap) restores both and loads the previous kernel again. With no
 // previous agent the plist is removed and the output says no kernel is running.
@@ -109,7 +112,7 @@ export const APP_DIRNAME = "app";
 /** How long `verifyServiceStart` waits for the new kernel to answer `GET /status` while the job shows no live process. */
 export const START_CHECK_TIMEOUT_MS = 15_000;
 /**
- * Its bound while the job's process is alive (item 13): a kernel that started on a loaded machine (load 44 on 12
+ * Its bound while the job's process is alive (slow start): a kernel that started on a loaded machine (load 44 on 12
  * cores, 2026-12-10) can be listening yet slow to answer, and a live process is progress. A crash ends the extra wait
  * at once: with no live process the 15 s bound applies again.
  */
@@ -428,7 +431,7 @@ export interface ServiceResult {
   readonly plistPath: string;
 }
 
-/** What install replaced, so a failed start can put it back (item 14). */
+/** What install replaced, so a failed start can put it back (upgrade rollback). */
 export interface PreviousAgent {
   /** The plist's content before install wrote its own; `undefined` when there was none (a first install). */
   readonly plist: string | undefined;
@@ -453,7 +456,7 @@ export interface InstallResult extends ServiceResult {
   readonly path: string;
   /** What install replaced: `verifyServiceStart` restores it when the new kernel does not start. */
   readonly previous: PreviousAgent;
-  /** `kernel.err.log`'s size just before the bootstrap: a failed start shows only what was written after it (item 15). */
+  /** `kernel.err.log`'s size just before the bootstrap: a failed start shows only what was written after it (log window). */
   readonly errLogOffset: number;
 }
 
@@ -665,7 +668,7 @@ export function productionModules(sourceRoot: string): string[] {
   return chosen;
 }
 
-/** Where a same-version install copy that install replaced waits until the start check passes (item 14). */
+/** Where a same-version install copy that install replaced waits until the start check passes (upgrade rollback). */
 export function previousCopyDir(appRoot: string, version: string): string {
   return join(appRoot, `.${version}.previous`);
 }
@@ -890,7 +893,7 @@ function fileSize(path: string): number {
 }
 
 /**
- * Put back what install replaced (item 14): the kept same-version install copy
+ * Put back what install replaced (upgrade rollback): the kept same-version install copy
  * into `appDir`, then the previous plist. Throws when a step fails.
  */
 function restorePreviousFiles(r: Resolved, previous: PreviousAgent & { plist: string }): void {
@@ -967,7 +970,7 @@ export type StartCheckResult =
 
 type Probe =
   | { readonly up: true; readonly pid: number; readonly version: string }
-  /** `livePid`: the job's pid, when launchd reports one and it is alive (item 13's progress). */
+  /** `livePid`: the job's pid, when launchd reports one and it is alive (the slow-start progress). */
   | { readonly up: false; readonly why: string; readonly livePid?: number };
 
 /** `<dataDir>/api.json`'s port and pid, or `undefined` when missing or unreadable. */
@@ -1046,7 +1049,7 @@ async function probeOnce(r: Resolved, dataDir: string, probe: StartCheckProbe, d
 }
 
 /**
- * The last `n` lines `path` got past byte `offset` (item 15): only what was written during this start, never an older
+ * The last `n` lines `path` got past byte `offset` (log window): only what was written during this start, never an older
  * run's lines. A file now shorter than `offset` was cut (rotated or truncated) and is read from its start. At most
  * `LOG_TAIL_MAX_BYTES` are read, each line cut to `STDERR_LINE_MAX`; `more` when lines were left out. `undefined` when
  * unreadable.
@@ -1086,14 +1089,14 @@ function isKeychainFailure(line: string): boolean {
 export const KEYCHAIN_PROMPT_HINT =
   "studio service: hint: a Keychain prompt for /usr/bin/security may be waiting: choose Always Allow, then run studio service install again";
 
-/** The last line when no kernel runs after a failed start (item 14). */
+/** The last line when no kernel runs after a failed start (upgrade rollback). */
 const NONE_RUNNING = "studio service: no Studio kernel is running now";
 
 type Waited = { readonly up: true; readonly pid: number; readonly version: string } | { readonly up: false; readonly text: string };
 
 /**
  * Probe every `pollMs` until the kernel answers (`probeOnce`). The bound is `timeoutMs` while the job shows no live
- * process and `liveTimeoutMs` while it does (item 13), both from the first probe; a process that dies past
+ * process and `liveTimeoutMs` while it does (slow start), both from the first probe; a process that dies past
  * `timeoutMs` ends the wait at once. A failure is described as "did not answer GET /status within <s> s".
  */
 async function waitForAnswer(r: Resolved, dataDir: string, probe: StartCheckProbe, options: StartCheckOptions): Promise<Waited> {
@@ -1132,7 +1135,7 @@ function diagnose(r: Resolved, dataDir: string, text: string, errLogOffset: numb
 }
 
 /**
- * Take the new agent down and put the previous one back (item 14). Returns the lines, and whether a restored agent
+ * Take the new agent down and put the previous one back (upgrade rollback). Returns the lines, and whether a restored agent
  * was loaded (so it is checked next). With no previous plist (a first install) the new plist is removed, as before:
  * launchd neither restarts a broken kernel in a loop nor starts it at the next login.
  */
@@ -1189,16 +1192,16 @@ function rollBack(r: Resolved, dataDir: string, previous: PreviousAgent | undefi
 /**
  * The start check after `installService` (H07): probe every `pollMs` until the new kernel answers `GET /status`
  * (`probeOnce`). It waits `timeoutMs` (15 s) while launchd reports no live process for the job, and up to
- * `liveTimeoutMs` (120 s) while it does (item 13): a live process is a kernel still starting, which a loaded machine
+ * `liveTimeoutMs` (120 s) while it does (slow start): a live process is a kernel still starting, which a loaded machine
  * slows. A missing or unreadable `api.json`, a pid other than the job's, no API token yet (a first install's kernel
  * creates it), a refused connection or a non-200 answer all mean "not up yet". The deadline is checked between
  * probes; one probe's Keychain read (`security`, at most 10 s, `keychain.ts`) can't be cut short, so a hung read can
  * run past it once.
  *
  * Passing ⇒ `{ok: true, pid, version}` (from `/status`). Failing ⇒ the failure output: the last probe's reason,
- * `launchctl print`'s `last exit code`, the `kernel.err.log` lines written past `errLogOffset` (item 15; or that none
+ * `launchctl print`'s `last exit code`, the `kernel.err.log` lines written past `errLogOffset` (log window; or that none
  * were) and a Keychain-prompt hint when they show a Keychain failure. Then the new agent is booted out and the
- * previous one restored (item 14: its plist and its kept install copy, loaded again when it was loaded, then checked
+ * previous one restored (upgrade rollback: its plist and its kept install copy, loaded again when it was loaded, then checked
  * the same way), and the output ends by saying which kernel runs now. With no previous agent the plist is removed
  * (the install copy and the data dir are kept), so launchd can't restart a broken kernel in a loop or at the next
  * login.

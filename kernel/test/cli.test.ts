@@ -619,7 +619,7 @@ describe("studio service (item 09, AC1; H07)", () => {
     expect(c.fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("14: a failed upgrade restores the previous agent, checks it answers, and says it is the kernel running now, exit 1", async () => {
+  it("upgrade rollback: a failed upgrade restores the previous agent, checks it answers, and says it is the kernel running now, exit 1", async () => {
     const first = serviceCli();
     expect(await first.run("service", "install")).toBe(0);
     const previousPlist = readFileSync(plistPath(first.homeDir), "utf8");

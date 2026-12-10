@@ -608,7 +608,7 @@ describe("installService", () => {
     expect(other.slept).toEqual([]);
   });
 
-  it("14: a bootstrap that fails after the previous agent was booted out restores its plist and copy and loads it again", () => {
+  it("upgrade rollback: a bootstrap that fails after the previous agent was booted out restores its plist and copy and loads it again", () => {
     verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     const previousPlist = readFileSync(plistPath(homeDir), "utf8");
     writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// rebuilt daemon\n");
@@ -621,7 +621,7 @@ describe("installService", () => {
     expect(readFileSync(installedDaemon, "utf8")).toBe("// built daemon\n");
   });
 
-  it("14: an agent still stopping after the bound gets its previous plist back and is not loaded twice", () => {
+  it("upgrade rollback: an agent still stopping after the bound gets its previous plist back and is not loaded twice", () => {
     verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     const previousPlist = readFileSync(plistPath(homeDir), "utf8");
     const l = launchctl({ loaded: true, stillLoaded: Number.POSITIVE_INFINITY });
@@ -731,7 +731,7 @@ describe("the install copy (H07, A1)", () => {
       expect(existsSync(join(app, rel))).toBe(false);
     }
     // No temp dir left; the plist runs the copy, never the checkout.
-    // Until its start check passes, a first install keeps "no agent before" as its rollback point (14).
+    // Until its start check passes, a first install keeps "no agent before" as its rollback point (upgrade rollback).
     expect(readdirSync(join(dataDir, "app")).sort()).toEqual([".previous.none", VERSION]);
     const xml = readFileSync(plistPath(homeDir), "utf8");
     expect(xml).toContain(`<string>${installedDaemon}</string>`);
@@ -751,7 +751,7 @@ describe("the install copy (H07, A1)", () => {
     );
   });
 
-  it("re-installing the same version replaces the copy, keeping the replaced one aside until a verified start removes it (14)", () => {
+  it("re-installing the same version replaces the copy, keeping the replaced one aside until a verified start removes it (upgrade rollback)", () => {
     verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     writeFileSync(join(dataDir, "app", VERSION, "stale.txt"), "from the previous copy");
     writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// rebuilt daemon\n");
@@ -970,7 +970,7 @@ describe("verifyServiceStart (H07, A3)", () => {
     expect(result.ok).toBe(false);
     expect(p.reads).toEqual([]);
     expect(p.fetchFn).not.toHaveBeenCalled();
-    // The job's own process is alive (13): a kernel still starting, so the longer bound applies.
+    // The job's own process is alive (slow start): a kernel still starting, so the longer bound applies.
     expect(l.waited.reduce((a, b) => a + b, 0)).toBe(START_CHECK_LIVE_TIMEOUT_MS);
     expect(result.ok ? [] : result.lines[0]).toBe(
       `studio service: the kernel did not answer GET /status within 120 s; its process (pid 5555) was still running (last: api.json names pid ${PID}, not the agent's pid 5555)`,
@@ -1036,9 +1036,9 @@ describe("verifyServiceStart (H07, A3)", () => {
     expect(existsSync(plistPath(homeDir))).toBe(false);
   });
 
-  // 13: a fixed 15 s bound failed a live kernel on a machine at load 44 on 12 cores (2026-12-10 19:23 IST): its
+  // Slow start: a fixed 15 s bound failed a live kernel on a machine at load 44 on 12 cores (2026-12-10 19:23 IST): its
   // kernel.out.log said "listening", but GET /status had not answered in 15 s. A live job pid is progress.
-  it("13: a kernel whose process stays alive but answers only after 40 s still counts as started", async () => {
+  it("slow start: a kernel whose process stays alive but answers only after 40 s still counts as started", async () => {
     const l = installed({ pid: PID });
     const p = probe();
     const deps: ServiceDeps = {
@@ -1054,7 +1054,7 @@ describe("verifyServiceStart (H07, A3)", () => {
     expect(existsSync(plistPath(homeDir))).toBe(true);
   });
 
-  it("13: a live process that never answers fails at the longer bound, naming how long it waited and that the process was alive", async () => {
+  it("slow start: a live process that never answers fails at the longer bound, naming how long it waited and that the process was alive", async () => {
     const l = installed({ pid: PID });
     const result = await verifyServiceStart({ dataDir }, probe().value, l.deps);
     expect(START_CHECK_LIVE_TIMEOUT_MS).toBe(120_000);
@@ -1064,7 +1064,7 @@ describe("verifyServiceStart (H07, A3)", () => {
     );
   });
 
-  it("13: a process that dies after the first 15 s fails at once, not at the longer bound", async () => {
+  it("slow start: a process that dies after the first 15 s fails at once, not at the longer bound", async () => {
     const l = installed({ pid: (clock) => (clock < 30_000 ? PID : undefined) });
     const result = await verifyServiceStart({ dataDir }, probe().value, l.deps);
     expect(l.waited.reduce((a, b) => a + b, 0)).toBe(30_000);
@@ -1073,8 +1073,8 @@ describe("verifyServiceStart (H07, A3)", () => {
     );
   });
 
-  // 15: the failure printed kernel.err.log's last 20 lines, last written two days earlier (an old Node 22 EPERM).
-  it("15: only lines written to kernel.err.log during this start are shown; older ones never are, nor do they add the Keychain hint", async () => {
+  // Log window: the failure printed kernel.err.log's last 20 lines, last written two days earlier (an old Node 22 EPERM).
+  it("log window: only lines written to kernel.err.log during this start are shown; older ones never are, nor do they add the Keychain hint", async () => {
     const log = join(dataDir, "logs", "kernel.err.log");
     mkdirSync(dirname(log), { recursive: true });
     const old = 'Error: EPERM: operation not permitted (node 22)\nstudio kernel: Keychain read of service "x" failed (timed out)\n';
@@ -1096,7 +1096,7 @@ describe("verifyServiceStart (H07, A3)", () => {
     expect(lines.join("\n")).not.toContain("EPERM");
   });
 
-  it("15: a log cut shorter than its size at the start (rotated or truncated) is read from its start", async () => {
+  it("log window: a log cut shorter than its size at the start (rotated or truncated) is read from its start", async () => {
     const log = join(dataDir, "logs", "kernel.err.log");
     mkdirSync(dirname(log), { recursive: true });
     writeFileSync(log, "x".repeat(500));
@@ -1106,8 +1106,8 @@ describe("verifyServiceStart (H07, A3)", () => {
     expect(result.ok ? [] : result.lines).toContain("  fresh failure");
   });
 
-  // 14: a failed start check booted the new agent out and removed the plist, so the owner had no kernel at all.
-  it("14: a failed upgrade of the same version restores the previous copy and plist, loads it again, and says it is running", async () => {
+  // Upgrade rollback: a failed start check booted the new agent out and removed the plist, so the owner had no kernel at all.
+  it("upgrade rollback: a failed upgrade of the same version restores the previous copy and plist, loads it again, and says it is running", async () => {
     verifiedInstall({ dataDir, sourceRoot, nodePath: "/usr/local/bin/node", env: {} }, launchctl().deps);
     const previousPlist = readFileSync(plistPath(homeDir), "utf8");
     writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// rebuilt daemon\n");
@@ -1132,7 +1132,7 @@ describe("verifyServiceStart (H07, A3)", () => {
 
   // Review of #420: an install interrupted after its copy (Ctrl-C, a dropped SSH session) never consumed its rollback
   // point, and the next same-version install overwrote it with the interrupted attempt's unverified copy and plist.
-  it("14: an install interrupted before its check keeps the rollback point; the next failed install restores that, not the unverified attempt", async () => {
+  it("upgrade rollback: an install interrupted before its check keeps the rollback point; the next failed install restores that, not the unverified attempt", async () => {
     verifiedInstall({ dataDir, sourceRoot, nodePath: "/usr/local/bin/node", env: {} }, launchctl().deps);
     const goodPlist = readFileSync(plistPath(homeDir), "utf8");
     // The interrupted attempt: copied, plist written, loaded; its start check never ran.
@@ -1154,7 +1154,7 @@ describe("verifyServiceStart (H07, A3)", () => {
 
   // Review of #420 (at 3e1116b2): a first install interrupted before its check left an unverified plist and copy that
   // the next install took, without a word, as the kernel to restore.
-  it("14: after an interrupted first install, the next install warns, and a failed check restores nothing: no kernel was ever verified", async () => {
+  it("upgrade rollback: after an interrupted first install, the next install warns, and a failed check restores nothing: no kernel was ever verified", async () => {
     installService({ dataDir, sourceRoot, nodePath: "/opt/interrupted/node", env: {} }, launchctl().deps);
     writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// next attempt\n");
     const l = launchctl({ loaded: true });
@@ -1172,7 +1172,7 @@ describe("verifyServiceStart (H07, A3)", () => {
     expect(next.warnings).not.toContain(INTERRUPTED_INSTALL_WARNING);
   });
 
-  it("14: a verified first install clears its marker, so the next install saves the kernel that passed", () => {
+  it("upgrade rollback: a verified first install clears its marker, so the next install saves the kernel that passed", () => {
     verifiedInstall({ dataDir, sourceRoot, nodePath: "/usr/local/bin/node", env: {} }, launchctl().deps);
     expect(removeOldKernelApps(dataDir, VERSION)).toEqual([]);
     const first = readFileSync(plistPath(homeDir), "utf8");
@@ -1182,7 +1182,7 @@ describe("verifyServiceStart (H07, A3)", () => {
     expect(r.previous.plist).toBe(first);
   });
 
-  it("14: a verified start clears the rollback point, so the next install saves the kernel that just passed", () => {
+  it("upgrade rollback: a verified start clears the rollback point, so the next install saves the kernel that just passed", () => {
     verifiedInstall({ dataDir, sourceRoot, nodePath: "/usr/local/bin/node", env: {} }, launchctl().deps);
     installService({ dataDir, sourceRoot, nodePath: "/opt/second/node", env: {} }, launchctl({ loaded: true }).deps);
     expect(readdirSync(join(dataDir, "app")).sort()).toEqual([".1.2.3.previous", ".previous.plist", VERSION]);
@@ -1194,7 +1194,7 @@ describe("verifyServiceStart (H07, A3)", () => {
     expect(l.warnings).not.toContain(INTERRUPTED_INSTALL_WARNING);
   });
 
-  it("14: a failed upgrade to another version restores the previous plist, which still runs the previous version's copy", async () => {
+  it("upgrade rollback: a failed upgrade to another version restores the previous plist, which still runs the previous version's copy", async () => {
     verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     const previousPlist = readFileSync(plistPath(homeDir), "utf8");
     makeSourceKernel(sourceRoot, "1.2.4");
@@ -1207,7 +1207,7 @@ describe("verifyServiceStart (H07, A3)", () => {
     expect(previousPlist).toContain(installedDaemon);
   });
 
-  it("14: a restored previous kernel that does not answer either is reported, and stays loaded as it was", async () => {
+  it("upgrade rollback: a restored previous kernel that does not answer either is reported, and stays loaded as it was", async () => {
     verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     const l = launchctl({ loaded: true });
     const r = installService({ dataDir, sourceRoot, env: {} }, l.deps);
@@ -1220,7 +1220,7 @@ describe("verifyServiceStart (H07, A3)", () => {
     expect(l.verbs().at(-1)).not.toBe("bootout");
   });
 
-  it("14: a previous plist that was not loaded is restored as a file and left unloaded, as it was", async () => {
+  it("upgrade rollback: a previous plist that was not loaded is restored as a file and left unloaded, as it was", async () => {
     verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
     const previousPlist = readFileSync(plistPath(homeDir), "utf8");
     writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// rebuilt daemon\n");
@@ -1232,7 +1232,7 @@ describe("verifyServiceStart (H07, A3)", () => {
     expect(result.ok ? "" : result.lines.at(-1)).toBe("studio service: no Studio kernel is running now");
   });
 
-  it("14: a first install that fails says no kernel is running", async () => {
+  it("upgrade rollback: a first install that fails says no kernel is running", async () => {
     const l = installed();
     const result = await verifyServiceStart({ dataDir }, probe().value, l.deps);
     expect(result.ok ? "" : result.lines.at(-1)).toBe("studio service: no Studio kernel is running now");
