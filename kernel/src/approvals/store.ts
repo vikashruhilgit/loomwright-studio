@@ -41,7 +41,8 @@ import { enqueueEvent } from "../loop/queue.js";
 import { recordNotification } from "../notifications/record.js";
 import { ALWAYS_HELD_TOOLS } from "../sessions/policy.js";
 import type { Store } from "../store/store.js";
-import { withdrawReplaced } from "./replace.js";
+import { laneAnsweredElsewhereOf, withdrawReplaced } from "./replace.js";
+import type { LaneAnsweredElsewhere } from "./replace.js";
 import { checkOwnerAnswers, ownerQuestionsOf } from "../sessions/owner-question.js";
 import type { OwnerAnswers } from "../sessions/owner-question.js";
 
@@ -273,6 +274,12 @@ export interface ApprovalView {
   readonly notes?: Readonly<Record<string, string>>;
   /** For an owner question the kernel withdrew (28o): why (`session_ended`, `kernel_start`). Present only then. */
   readonly withdrawn_question?: string;
+  /**
+   * Item 11: a lane question's card the kernel closed because the lane was answered without it (`withdrawn_question`
+   * `lane_question_answered`): the answer's label, Loomwright's `source` and `via`, and who answered it in Studio (or
+   * `null`: outside Studio). Present only then.
+   */
+  readonly answered_elsewhere?: LaneAnsweredElsewhere;
 }
 
 const COLUMNS = "id, requesting_agent, requesting_session, action, payload_json, requested_at, status, decision, decided_by, decided_at, playbook";
@@ -470,7 +477,7 @@ function approvalDisplay(store: Store, id: number): string | null {
 function approvalApply(
   store: Store,
   id: number,
-): Pick<ApprovalView, "applied" | "apply_refused" | "apply_detail" | "replaced_by" | "withdrawn_for_discard" | "answers" | "notes" | "withdrawn_question"> {
+): Pick<ApprovalView, "applied" | "apply_refused" | "apply_detail" | "replaced_by" | "withdrawn_for_discard" | "answers" | "notes" | "withdrawn_question" | "answered_elsewhere"> {
   const json = store
     .prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'approval_decided' AND json_extract(payload_json, '$.id') = ? ORDER BY id LIMIT 1")
     .pluck()
@@ -486,6 +493,7 @@ function approvalApply(
           answers?: unknown;
           notes?: unknown;
           withdrawn_question?: unknown;
+          answered_elsewhere?: unknown;
         } | null)
       : null;
   const replaced = typeof decided?.replaced_by === "number" ? { replaced_by: decided.replaced_by } : {};
@@ -495,6 +503,7 @@ function approvalApply(
     ...(stringRecord(decided?.answers) === undefined ? {} : { answers: stringRecord(decided?.answers) as Record<string, string> }),
     ...(stringRecord(decided?.notes) === undefined ? {} : { notes: stringRecord(decided?.notes) as Record<string, string> }),
     ...(typeof decided?.withdrawn_question === "string" ? { withdrawn_question: decided.withdrawn_question } : {}),
+    ...(laneAnsweredElsewhereOf(decided?.answered_elsewhere) === undefined ? {} : { answered_elsewhere: laneAnsweredElsewhereOf(decided?.answered_elsewhere) as LaneAnsweredElsewhere }),
   };
   if (typeof decided?.applied === "string") return { applied: decided.applied, ...replaced, ...discarded, ...answered };
   if (typeof decided?.apply_refused === "string") {

@@ -176,6 +176,15 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   approval_decided: (p) => {
     const g = reader(p);
+    // Item 11: a lane question answered without its card (the kernel closed the card; the lane has its answer).
+    // Every field goes through `reader` (escaped, clipped), as every payload string does.
+    const e = reader(fields(p).answered_elsewhere);
+    const label = e("label");
+    if (g("withdrawn_question") === "lane_question_answered" && label !== undefined) {
+      const by = e("studio_by");
+      const where = by !== undefined ? `in Studio by ${by}` : e("source") === "policy" ? "by Loomwright's policy" : "outside Studio";
+      return `${numbered("approval", g("id"))} was answered ${where}: ${label}${withText(g("action"), " · ")}.`;
+    }
     return `${numbered("approval", g("id"))} was ${g("decision") ?? "decided"}${withText(g("by"), " by ")}${withText(g("action"), " · ")}.`;
   },
   approval_grant_revoked: (p) => {
