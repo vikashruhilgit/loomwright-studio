@@ -990,6 +990,8 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
     // run's coordinator once, as Loomwright's `lane-wait` would have (read off the tick, never awaited).
     coordinatorWakeDue(engine.store, {
       installOf: (id) => installOfSession(engine.store, id),
+      // Bug 6: a merged wave is fired through Loomwright's resumer, under its claim, with the coordinator's lane env.
+      envOf: lanes.laneCommandEnv,
       getSession: (id) => engine.deps.sessions.getSession(id),
       now: engine.deps.now,
       killSwitchEngaged: engine.actions.killSwitchEngaged,
