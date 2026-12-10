@@ -1,4 +1,4 @@
-// The host's half of Loomwright's auto-resume (`scripts/automate-auto-resume.sh`, protocol `skills/automate-loop/lanes.md`
+// D67 (amends D66). The host's half of Loomwright's auto-resume (`scripts/automate-auto-resume.sh`, protocol `skills/automate-loop/lanes.md`
 // §"Auto-resume", checked in 18.13.1): Studio runs the resumer's `scan`, because under host mode nothing else does.
 //
 // Why: Loomwright calls `automate-auto-resume.sh scan --detach` only from its SessionStart hook, and the script's header
