@@ -159,6 +159,11 @@ export interface CoordinatorWakeDeps {
 export const HOST_LAUNCHER = "/usr/bin/true";
 /** One `fire --trigger wave_closed` call's ceiling (it reads the PR, `lane-status` and the run lock). */
 const FIRE_TIMEOUT_MS = 60_000;
+/**
+ * The least time between two fires for one merged wave after an answer the kernel retries. Each held `wave_closed` fire
+ * appends a line to the run file's `## Progress` (probe, 2026-12-10), so a retry every pass would flood it.
+ */
+export const FIRE_RETRY_MS = 300_000;
 
 /**
  * What Loomwright's resumer decided for a merged wave (bug 6): it resumed the coordinator under its claim (the kernel
@@ -167,7 +172,7 @@ const FIRE_TIMEOUT_MS = 60_000;
  */
 export type MergeDecision =
   | { readonly kind: "resumed"; readonly lines: readonly string[] }
-  | { readonly kind: "held"; readonly lines: readonly string[] }
+  | { readonly kind: "held"; readonly wave: string; readonly lines: readonly string[] }
   | { readonly kind: "failed"; readonly why: string };
 
 /** A key a merged wave carries: the wave's own and its lanes' `merged` states. */
@@ -376,7 +381,8 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
       if (own !== undefined) return { lane_run: run.id, woke: false, why: `own_claim_grace: ${own}`, keys: [] };
       // Loomwright's resumer owns the wave close: its claim's holder (or the live driver) reconciles every lane. The
       // merge keys are recorded as handled, so no later pass wakes a second coordinator for them; other keys wait.
-      const handled = fresh.filter(isMergeKey);
+      // Only the wave `fire` named: another wave merged in the same read is fired on its own (review of #415).
+      const handled = fresh.filter((k) => k === merge.wave || (isMergeKey(k) && !k.startsWith("wave ")));
       appendEvent(store, COORDINATOR_WAKE_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: handled, deferred_to: "loomwright_auto_resume", lines: merge.lines }, at);
       return { lane_run: run.id, woke: false, why: `loomwright_resumer_held: ${merge.lines[0] ?? "held"}`, keys: handled };
     }
@@ -419,6 +425,38 @@ function ownClaim(store: Store, laneRun: number, lines: readonly string[]): stri
 }
 
 /**
+ * The `held — <reason>` answers of `automate-auto-resume.sh fire --trigger wave_closed` (Loomwright 18.13.1, probed
+ * 2026-12-10, `docs/evidence/auto-resume-wave-closed-fire-probe-2026-12-10.md`) that mean the run is in other hands: another
+ * resumer's claim, another live driver, or a rule the owner set (`pause_after_wave`, `auto_resume: off`, a token ceiling,
+ * an open owner question). Only these record the merge as handled. Every other answer, an unknown one included (a later
+ * Loomwright's rewording), is retried: the kernel fails toward the wake, never toward silence.
+ */
+const DEFERRING_HOLDS: readonly string[] = Object.freeze([
+  "claimed by pid ",
+  "another resumer is reclaiming the claim",
+  "claim taken by another resumer",
+  "another driver is live",
+  "pause_after_wave is on",
+  "the owner stopped auto-resume",
+  "the token ceiling was hit",
+  "the run token ceiling was hit",
+  "a question to the owner is open",
+]);
+const RESUMED = /^auto-resume: wave_closed — resumed the coordinator \(pid \d+\)/;
+const HELD = "auto-resume: held — ";
+
+/** Reads `fire`'s lines: resumed, a deferring hold, or `undefined` (retry). Exported for the tests. */
+export function fireAnswer(lines: readonly string[]): "resumed" | "held" | undefined {
+  if (lines.some((l) => RESUMED.test(l))) return "resumed";
+  const held = lines.find((l) => l.startsWith(HELD));
+  if (held !== undefined && DEFERRING_HOLDS.some((h) => held.slice(HELD.length).startsWith(h))) return "held";
+  return undefined;
+}
+
+/** When each store's merged waves last got an answer the kernel retries (`<lane_run> <pr>` to epoch ms); memory only. */
+const retryAfter = new WeakMap<Store, Map<string, number>>();
+
+/**
  * Bug 6: a merged wave is Loomwright's `wave_closed` trigger, which its own wave watcher (armed by `wave-build`) also
  * fires. Two resumers must never both start a coordinator, and Loomwright's resumers share one O_EXCL resume claim
  * (`automate-auto-resume.sh` "TWO RESUMERS NEVER BOTH DRIVE A RUN"), so the kernel fires the trigger through the script,
@@ -438,21 +476,30 @@ async function mergeDecision(store: Store, r: LaneRunRow, doc: WakeDoc, install:
   if (queuedLaunchOf(store, r.parent_run_id, r.checkout) !== undefined || wakeBlock(store, r, doc, deps) !== undefined) return undefined;
   const script = autoResumeScriptOf(install);
   if (!existsSync(script)) return undefined;
+  const ledger = retryAfter.get(store) ?? new Map<string, number>();
+  retryAfter.set(store, ledger);
+  const slot = `${r.id} ${wave.pr}`;
+  const nowMs = deps.now().getTime();
+  const wait = ledger.get(slot);
+  if (wait !== undefined && nowMs < wait) return { kind: "failed", why: `retry_wait: the last answer for ${wave.pr} is retried after ${new Date(wait).toISOString()}` };
+  const retry = (why: string): MergeDecision => {
+    ledger.set(slot, nowMs + FIRE_RETRY_MS);
+    return { kind: "failed", why };
+  };
   let env: NodeJS.ProcessEnv;
   try {
     env = { ...deps.envOf(r.coordinator_session), LOOMWRIGHT_AUTO_RESUME_LAUNCHER: HOST_LAUNCHER };
   } catch (err) {
-    return { kind: "failed", why: `no lane command env: ${firstLine(err instanceof Error ? err.message : String(err))}` };
+    return retry(`no lane command env: ${firstLine(err instanceof Error ? err.message : String(err))}`);
   }
   const res = await run(script, ["fire", parentRunFileOf(r.parent_run_id), "--trigger", "wave_closed", "--pr", wave.pr], { cwd: r.checkout, env, timeoutMs: FIRE_TIMEOUT_MS });
   const lines = autoResumeLines(res.stdout);
-  if (res.code !== 0 || lines.length === 0) return { kind: "failed", why: firstLine(res.stderr) || firstLine(res.stdout) || `exit ${String(res.code)}` };
-  if (lines.some((l) => l.startsWith("auto-resume: wave_closed — resumed the coordinator"))) return { kind: "resumed", lines };
-  // The script could not confirm the merge (its `gh pr view` read another state, or none): lane-status read it merged,
-  // so this is a read that may pass next time, not the script's decision. Nothing is recorded; the next pass fires again.
-  const unconfirmed = lines.find((l) => l.includes(" is not merged ("));
-  if (unconfirmed !== undefined) return { kind: "failed", why: unconfirmed };
-  return { kind: "held", lines };
+  if (res.code !== 0 || lines.length === 0) return retry(firstLine(res.stderr) || firstLine(res.stdout) || `exit ${String(res.code)}`);
+  const answer = fireAnswer(lines);
+  // Not merged per the script's own PR read, lane status unreadable, an unknown line: retried, nothing recorded.
+  if (answer === undefined) return retry(lines[0] ?? "no answer");
+  ledger.delete(slot);
+  return answer === "resumed" ? { kind: "resumed", lines } : { kind: "held", wave: `wave ${wave.pr} merged`, lines };
 }
 
 /** One pass: read every open linked run's `lane-status --json` and wake its coordinator where an event needs it. Never throws. */
