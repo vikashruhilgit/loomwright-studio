@@ -479,7 +479,7 @@ The Loomwright overview has one Studio-wide **Watch this machine** switch, off b
 - **`kernel_health_propose`** (`kernel/src/automate/health-propose.ts`) is always held and kernel-applied. Only the named watcher may call it, and it can only propose:
   - `hold_run` and `release_run` for a project's run, offered only when that project's active Loomwright ships `automate-hold.sh`;
   - `stop_lane`, through the owner's own lane Stop;
-  - `kill_pid`, only for a process the last sample owns as `checkout_orphan:`. The kill itself is System health's one guarded kill (`kernel/src/health/kill.ts`), so Studio keeps one kill path; until the cockpit registers it, the call is refused `not_available`;
+  - `kill_pid`, only for a process the last sample owns as `checkout_orphan:`. The kill itself is System health's one guarded kill (`kernel/src/health/kill.ts`), so Studio keeps one kill path, and that kill card is the only card for a kill: once wired, the proposal raises it (`requestKill`, deduped per process) instead of holding a card of its own. Until the cockpit registers it, the call is refused `not_available`;
   - `cleanup`, one janitor row of a project through the cockpit's `janitor-act`, which holds its own card in Ask mode.
 
   The process-level half of the hold lives in `kernel/src/loomwright/health-executors.ts`, because the automate feature starts no process. Each outcome is a `machine_watch_action` event and an owner notification. Automatic holds and releases come only from the owner's rule, through Loomwright's `automate-hold.sh tick`, never from the watcher.

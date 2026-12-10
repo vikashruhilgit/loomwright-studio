@@ -12,10 +12,12 @@
 // - `stop_lane`: the owner's own lane Stop (`stopOneLane`, D60's `lane-remove --stop`), through the executor the cockpit
 //   registers.
 // - `kill_pid`: only a process the last machine sample owns as `checkout_orphan:` (D70: every other process is report-only
-//   by default). The card names the pid, its owner, command, age, CPU and memory. The kill itself is System health's one
-//   guarded kill (`kernel/src/health/kill.ts`, which re-checks the start time and command hash before it signals), so
-//   Studio has one kill path; until that lands and the cockpit registers it as the `kill` executor, the call is refused
-//   `not_available` and nothing is held.
+//   by default). The kill itself is System health's one guarded kill (`kernel/src/health/kill.ts`), so Studio has one kill
+//   path, and its card is the ONLY card for a kill (agreed with the System health session, 2026-12-10): the proposal
+//   will raise that card (`requestKill`, which re-reads the process, refuses gone / changed / not offered, and dedupes a
+//   pending card for the same identity) instead of holding one of its own, and that part's due work signals after the
+//   owner's yes. Its identity is the reading's `started_at` and `cmd_hash`, not `lstart`. Until it lands on main and the
+//   cockpit registers it as the `kill` executor, the call is refused `not_available` and nothing is held.
 // - `cleanup`: one janitor row through the cockpit's own `janitor-act` action (the Cleanup tab's path), which re-reads
 //   janitor, refuses a force-unlock row, and in the owner's Ask mode holds its own card, as D70 says.
 //
@@ -90,7 +92,11 @@ export interface HealthExecutors {
   readonly stopLane?: (workspace: { readonly id: number; readonly path: string }, runId: string, lane: string) => Promise<string>;
   /** The cockpit's `janitor-act` on one row. */
   readonly cleanup?: (workspace: { readonly id: number; readonly path: string }, rowId: string) => Promise<string>;
-  /** System health's guarded kill of `pid`, only while its start time still reads `lstart`. Unset: kill_pid is not available. */
+  /**
+   * System health's guarded kill (`kernel/src/health/kill.ts`). Unset: kill_pid is not available. When it is wired, it
+   * raises System health's own kill card at proposal time (the only card for a kill) and takes the reading's identity
+   * (`started_at`, `cmd_hash`); this placeholder shape changes with that wiring.
+   */
   readonly kill?: (pid: number, lstart: string) => Promise<string>;
 }
 
