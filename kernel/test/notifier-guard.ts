@@ -1,7 +1,11 @@
 // The test run's notifier guard: while `STUDIO_LIVE` is not "1", no test can
 // spawn `terminal-notifier` or `osascript`, nor `/usr/bin/security`, the
 // owner's real Keychain (`keychain.ts`'s `SECURITY_BIN`; a wave 2 test once
-// stored a fixture GitHub App there through a shipped default writer). `installNotifierGuard()` wraps
+// stored a fixture GitHub App there through a shipped default writer), nor a
+// `claude plugin …` command (D62's Update Loomwright, `plugin-update.ts`'s
+// default runner: on 2026-12-10 a cockpit test reached the machine's real
+// `claude` and ran `claude plugin marketplace update atelier` over the
+// network, a child that outlived the test). `installNotifierGuard()` wraps
 // `spawn`, `spawnSync`, `execFile`, `execFileSync` (the file argument, or the
 // command's first word when the options say `shell: true`) and `exec`,
 // `execSync` (the command string's first word) on `node:child_process` and
@@ -12,7 +16,8 @@
 // apply it to a stand-in. A refused call throws synchronously (no
 // process exists) and is recorded; `assertNoNotifierRefusals()` turns the
 // record into a failing test. Only the executable is looked at, never the
-// arguments: a `/bin/sh -c` whose script mentions osascript still runs.
+// arguments (but a `claude` binary whose first argument is `plugin` is
+// refused): a `/bin/sh -c` whose script mentions osascript still runs.
 //
 // No vitest hooks here: `setup-no-real-notifier.ts` (wired by
 // `kernel/vitest.config.ts`) installs it and registers the hooks. All state
@@ -66,10 +71,10 @@ export function takeNotifierRefusals(): readonly { file: string }[] {
   return record().refusals.splice(0);
 }
 
-/** Throws, naming each refused binary, when a real notifier or the real Keychain was refused since the last take (and clears the list). */
+/** Throws, naming each refused binary, when a real notifier, the real Keychain or a claude plugin command was refused since the last take (and clears the list). */
 export function assertNoNotifierRefusals(): void {
   const refused = takeNotifierRefusals();
-  if (refused.length > 0) throw new Error(`a real notifier or Keychain was refused in this test: ${refused.map((r) => r.file).join(", ")}`);
+  if (refused.length > 0) throw new Error(`a real notifier, Keychain or claude plugin command was refused in this test: ${refused.map((r) => r.file).join(", ")}`);
 }
 
 function refusedNotifier(file: string): boolean {
@@ -80,9 +85,20 @@ function refusedKeychain(file: string): boolean {
   return KEYCHAIN_NAMES.has(basename(file)) || KEYCHAIN_PATHS.has(file);
 }
 
-/** Records and throws when `file` is a notifier or the Keychain; otherwise returns. */
-function check(file: unknown): void {
+/** A Claude Code plugin command: a `claude` binary (by name, any folder) whose first argument is `plugin`. */
+function refusedPluginCommand(file: string, firstArg: unknown): boolean {
+  return basename(file) === "claude" && firstArg === "plugin";
+}
+
+/** Records and throws when `file` is a notifier, the Keychain or `claude plugin …`; otherwise returns. */
+function check(file: unknown, firstArg: unknown): void {
   if (typeof file !== "string") return;
+  if (refusedPluginCommand(file, firstArg)) {
+    record().refusals.push({ file });
+    throw new Error(
+      `real claude plugin command refused in a test run: ${file} plugin … (set STUDIO_LIVE=1 for a live harness, or inject an updateRunner: kernel/src/loomwright/plugin-update.ts)`,
+    );
+  }
   if (refusedNotifier(file)) {
     record().refusals.push({ file });
     throw new Error(
@@ -95,16 +111,18 @@ function check(file: unknown): void {
   }
 }
 
-/** The executable of a shell command string: its first word, without surrounding quotes. */
-function firstWord(command: unknown): unknown {
-  if (typeof command !== "string") return command;
-  const word = command.trim().split(/\s+/, 1)[0] ?? "";
-  return word.replace(/^(['"])(.*)\1$/, "$2");
+const unquote = (word: string): string => word.replace(/^(['"])(.*)\1$/, "$2");
+
+/** A shell command string's executable (its first word) and first argument (its second), without surrounding quotes. */
+function firstWords(command: unknown): readonly [unknown, unknown] {
+  if (typeof command !== "string") return [command, undefined];
+  const words = command.trim().split(/\s+/, 2);
+  return [unquote(words[0] ?? ""), words[1] === undefined ? undefined : unquote(words[1])];
 }
 
 type AnyFn = (...args: unknown[]) => unknown;
-/** Picks the executable a call would run from its arguments. */
-type Executable = (args: readonly unknown[]) => unknown;
+/** Picks the executable a call would run, and its first argument, from the call's arguments. */
+type Executable = (args: readonly unknown[]) => readonly [unknown, unknown];
 
 function isOptions(value: unknown): value is { shell?: unknown } {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -115,19 +133,21 @@ function isOptions(value: unknown): value is { shell?: unknown } {
  * the file, or the command's first word when `options.shell` is truthy (node
  * then joins the file and any array args into one shell command string).
  */
-function byFile(args: readonly unknown[]): unknown {
+function byFile(args: readonly unknown[]): readonly [unknown, unknown] {
   const options = isOptions(args[1]) ? args[1] : isOptions(args[2]) ? args[2] : undefined;
-  return options?.shell ? firstWord(args[0]) : args[0];
+  const list: readonly unknown[] = Array.isArray(args[1]) ? args[1] : [];
+  return options?.shell ? firstWords([args[0], ...list].join(" ")) : [args[0], list[0]];
 }
 
 /** The executable of a by-command call (`exec(command, …)`): the command's first word. */
-function byCommand(args: readonly unknown[]): unknown {
-  return firstWord(args[0]);
+function byCommand(args: readonly unknown[]): readonly [unknown, unknown] {
+  return firstWords(args[0]);
 }
 
 function guarded(original: AnyFn, executable: Executable): AnyFn {
   const wrapper = function (this: unknown, ...args: unknown[]): unknown {
-    check(executable(args));
+    const [file, firstArg] = executable(args);
+    check(file, firstArg);
     return original.apply(this, args);
   };
   Object.defineProperty(wrapper, "name", { value: original.name });
