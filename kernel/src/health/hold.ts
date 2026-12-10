@@ -1,8 +1,10 @@
 // Hold and Release of a Loomwright run from System health (D70). Studio never holds, signals or relaunches a lane
 // itself: it calls Loomwright's `scripts/automate-hold.sh` (`hold`, `release`, `status --json`), and only when the
 // active install has that script. Until then none of this is offered. The interface is the one D70's requirement draft
-// pins (`docs/proposals/2026-12-10-system-health-and-load-hold.md` §Host interface); it is not yet released in
-// Loomwright, so the status reader is tolerant and shows "not read" rather than guess.
+// pins (`docs/proposals/2026-12-10-system-health-and-load-hold.md` §Host interface), as Loomwright pinned it in
+// AUTOMATE_HOLD_JSON v1 (`docs/result-schemas/automate-hold-json.md`, not yet released on 2026-12-10): `hold <rf>
+// --reason <t> --owner-command <cmd>`, `release <rf> --owner-command <cmd>`, and `status <rf> --json` whose `hold` is
+// null or `{state: held|releasing, by: owner|rule, since, reason, scope}`. A status it can't read shows "not read".
 //
 // The runs offered are the parallel runs Studio linked (`lane_runs` not settled): `<checkout>/.supervisor/automate/
 // <parent_run_id>.md`. A sequential run is not listed (Studio has no run row for it): an honest limit the page says.
@@ -88,7 +90,7 @@ export async function runHold(store: Store, installPath: string, exec: ExecFn, l
   if (run === undefined) return { ok: false, error: "no_such_run", message: `No running Loomwright run ${laneRun} is linked in Studio.` };
   const runFile = runFileOf(run.checkout, run.parent_run_id);
   const ownerCommand = `${verb === "hold" ? "Hold" : "Release"} run ${run.parent_run_id} (Studio, System health)`;
-  const args = verb === "hold" ? ["hold", runFile, "--by", "owner", "--reason", reason, "--owner-command", ownerCommand] : ["release", runFile, "--owner-command", ownerCommand];
+  const args = verb === "hold" ? ["hold", runFile, "--reason", reason, "--owner-command", ownerCommand] : ["release", runFile, "--owner-command", ownerCommand];
   const out = await exec("/bin/bash", [holdScriptOf(installPath), ...args]);
   if (!out.ok) return { ok: false, error: "refused", message: (out.message || out.stdout).trim().slice(0, 500) || `Loomwright's automate-hold.sh ${verb} failed.` };
   return { ok: true, output: out.stdout.trim().slice(0, 500) };

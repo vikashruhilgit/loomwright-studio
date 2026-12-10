@@ -283,4 +283,15 @@ describe("System health's actions", () => {
     expect(fake.requestsTo("POST /health/hold").map((r) => r.req.body)).toEqual([{ lane_run: 5, verb: "hold" }, { lane_run: 5, verb: "release" }]);
     expect(screen.getByTestId(IDS.holdRow).getAttribute("data-held")).toBe("no");
   });
+
+  it("offers no button while Loomwright is releasing a run (waiting for calm)", async () => {
+    const fake = fakeBridge();
+    const run = { lane_run: 5, checkout: "/Users/o/work/studio", run_id: "automate-2026-12-10-1", run_file: "/x.md", status_note: null, hold: { state: "releasing", by: "rule", since: READING.at, reason: "calm" } };
+    fake.route("GET /health", () => ok({ health: { ...READING, loomwright: { ...READING.loomwright, hold: true } }, holds: [run] }));
+    render(<HealthScreen api={fake.bridge} />);
+    await settle();
+    expect(screen.getByTestId(IDS.holdRow).getAttribute("data-held")).toBe("releasing");
+    expect(screen.getByTestId(IDS.holdRow).textContent).toContain("releasing by rule: calm");
+    expect(screen.queryByTestId(IDS.holdButton)).toBeNull();
+  });
 });

@@ -1,7 +1,11 @@
-// Loomwright's `machine-health.sh --json` (D70's proposed one read-only sample), read into the page's shape. The script
-// is new in Loomwright and its schema is not pinned in `docs/result-schemas/` yet, so this reader accepts the D70
-// draft's fields under the names the draft gives and a few obvious spellings, and refuses (falls back to the kernel's
-// own reading, saying why) when the core numbers are missing. It never guesses a number.
+// Loomwright's `machine-health.sh --json` (D70's one read-only sample), read into the page's shape. The contract is
+// Loomwright's MACHINE_HEALTH_JSON v1 (`docs/result-schemas/machine-health-json.md` in Loomwright: `load{load1,load5,
+// load15}`, `top{by_cpu[],by_rss[]}`, `orphans[]`, `cpu_pct`, owners `host_session:<pid>` …), not yet released on
+// 2026-12-10. The reader gates on `schema_version` 1, still accepts the D70 draft's spellings, and refuses (falls back
+// to the kernel's own reading, saying why) when the core numbers are missing. It never guesses a number.
+//
+// A process's identity (start time, command hash) is the kernel's own `ps` read whenever the kernel has the pid, so the
+// guarded kill's re-check (`./kill.ts`), which re-reads `ps`, compares like with like.
 //
 // Studio adds only what Loomwright can't know (D70): its own sessions. A process Loomwright calls `host_session` or
 // `other` whose parent chain holds a Studio session's group reads as that session. A kill is offered only when
@@ -73,14 +77,15 @@ function readDisks(j: Obj): DiskReading[] {
     const free = num(d, "free_mb") ?? (num(d, "free_kb") === null ? null : Math.round((num(d, "free_kb") as number) / 1024));
     const total = num(d, "total_mb") ?? (num(d, "total_kb") === null ? null : Math.round((num(d, "total_kb") as number) / 1024));
     if (mount === null || free === null || total === null) continue;
-    const holds = isObj(d) && Array.isArray(d.holds) ? d.holds.filter((h): h is string => typeof h === "string") : isObj(d) && typeof d.for === "string" ? [d.for] : [];
+    const listed = isObj(d) ? (Array.isArray(d.paths) ? d.paths : Array.isArray(d.holds) ? d.holds : typeof d.for === "string" ? [d.for] : []) : [];
+    const holds = listed.filter((h): h is string => typeof h === "string");
     const seen = out.find((x) => x.mount === mount);
     if (seen === undefined) out.push({ mount, holds, free_mb: free, total_mb: total });
   }
   return out;
 }
 
-/** Loomwright's `owner` string (`lane:<run>/<L>`, `registered:<kind>`, `ci_slot`, `checkout_orphan:<path>`, `host_session`, `other`). */
+/** Loomwright's `owner` string (`lane:<run>/<L>`, `registered:<kind>`, `ci_slot`, `checkout_orphan:<path>`, `host_session:<pid>`, `other`). */
 function readOwner(raw: string | null, cwd: string | null, checkouts: readonly string[]): { owner: ProcessOwner; orphan: boolean } {
   const s = raw ?? "other";
   const lane = /^lane:([^/]+)\/(.+)$/.exec(s);
@@ -95,7 +100,7 @@ function readOwner(raw: string | null, cwd: string | null, checkouts: readonly s
   }
   if (s.startsWith("registered:")) return { owner: { kind: "loomwright", detail: s }, orphan: false };
   if (s === "ci_slot") return { owner: { kind: "loomwright", detail: "CI slot" }, orphan: false };
-  if (s === "host_session") return { owner: { kind: "host_session" }, orphan: false };
+  if (s === "host_session" || s.startsWith("host_session:")) return { owner: { kind: "host_session" }, orphan: false };
   return { owner: { kind: "other" }, orphan: false };
 }
 
@@ -103,9 +108,16 @@ function topRows(j: Obj): readonly unknown[] {
   if (Array.isArray(j.top)) return j.top;
   if (isObj(j.top)) {
     const t = j.top;
-    return [...(Array.isArray(t.by_cpu) ? t.by_cpu : []), ...(Array.isArray(t.by_rss) ? t.by_rss : []), ...(Array.isArray(t.cpu) ? t.cpu : []), ...(Array.isArray(t.rss) ? t.rss : [])];
+    return [
+      ...(Array.isArray(t.by_cpu) ? t.by_cpu : []),
+      ...(Array.isArray(t.by_rss) ? t.by_rss : []),
+      ...(Array.isArray(t.cpu) ? t.cpu : []),
+      ...(Array.isArray(t.rss) ? t.rss : []),
+      // Loomwright's leftovers, listed even when they are not among the heaviest.
+      ...(Array.isArray(j.orphans) ? j.orphans : []),
+    ];
   }
-  return [];
+  return Array.isArray(j.orphans) ? j.orphans : [];
 }
 
 function startedAt(row: unknown): number | null {
@@ -134,13 +146,18 @@ function readProcesses(j: Obj, table: readonly PsRow[], ctx: HealthContext, nowM
     const pid = num(row, "pid");
     if (pid === null || seen.has(pid)) continue;
     seen.add(pid);
-    const started = startedAt(row) ?? byPid.get(pid)?.startedAtMs ?? null;
-    const fullCommand = str(row, "command", "args", "cmd") ?? byPid.get(pid)?.args ?? "";
+    // The kernel's own ps row is the identity whenever it has the pid: the kill's re-check re-reads ps, so a hash or start
+    // time Loomwright computed another way would read as "changed" and refuse every kill.
+    const mine = byPid.get(pid);
+    const etime = num(row, "etime_s");
+    const started = mine?.startedAtMs ?? startedAt(row) ?? (etime === null ? null : nowMs - etime * 1000);
+    const fullCommand = mine?.args ?? str(row, "command", "args", "cmd") ?? "";
     const cwd = str(row, "cwd");
     const read = readOwner(str(row, "owner"), cwd, ctx.checkouts);
     const ours = table.length === 0 ? { session: undefined, host: true } : chain(pid);
     const owner: ProcessOwner = ours.session !== undefined ? { kind: "studio_session", session_id: ours.session.session_id, agent: ours.session.agent } : read.owner;
-    const offered = read.orphan && !ours.host && started !== null;
+    // Offered only when the kernel's own ps has the pid too: the kill's re-check needs that same read.
+    const offered = read.orphan && mine !== undefined && !ours.host && started !== null;
     const kill: KillOffer = offered
       ? { offered: true, why: `No live session on its parent chain (Loomwright's checkout_orphan, re-read by the kernel): a leftover in ${owner.kind === "checkout" ? (owner.worktree ?? owner.checkout) : owner.kind === "lane" ? `lane ${owner.lane}` : "a checkout"}.` }
       : owner.kind === "studio_session"
@@ -150,13 +167,13 @@ function readProcesses(j: Obj, table: readonly PsRow[], ctx: HealthContext, nowM
           : { offered: false, why: owner.kind === "other" ? "Not Studio's or Loomwright's: report only. Close it in its own app or in Activity Monitor." : owner.kind === "lane" ? `Lane ${owner.lane}'s process: Loomwright stops a lane (lane-remove --stop).` : owner.kind === "loomwright" ? "Loomwright's: stop it through Loomwright." : "A Claude Code session: report only." };
     out.push({
       pid,
-      ppid: num(row, "ppid") ?? byPid.get(pid)?.ppid ?? 0,
+      ppid: mine?.ppid ?? num(row, "ppid") ?? 0,
       started_at: started === null ? "" : new Date(started).toISOString(),
       age_s: started === null ? 0 : Math.max(0, Math.round((nowMs - started) / 1000)),
       cpu_pct: num(row, "cpu_pct", "%cpu", "pcpu", "cpu") ?? 0,
       rss_mb: num(row, "rss_mb") ?? 0,
       command: fullCommand.slice(0, COMMAND_MAX),
-      cmd_hash: str(row, "cmd_hash") ?? commandHash(fullCommand),
+      cmd_hash: mine === undefined ? (str(row, "cmd_hash") ?? commandHash(fullCommand)) : commandHash(fullCommand),
       cwd,
       owner,
       session_on_chain: ours.host,
@@ -199,6 +216,8 @@ export function parseLoomwrightMachine(stdout: string, table: readonly PsRow[], 
     return { ok: false, reason: "Loomwright's machine-health.sh printed no JSON." };
   }
   if (!isObj(j)) return { ok: false, reason: "Loomwright's machine-health.sh printed no JSON object." };
+  const version = num(j, "schema_version");
+  if (version !== null && version !== 1) return { ok: false, reason: `Loomwright's machine-health.sh answers schema ${version}; this Studio reads schema 1.` };
   const load = readLoad(j);
   const cpus = num(j, "cpus") ?? num(j.load, "cpus");
   if (load === null || cpus === null) return { ok: false, reason: "Loomwright's machine-health.sh answer has no load or CPU count this Studio reads." };

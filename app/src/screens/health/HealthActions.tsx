@@ -195,16 +195,22 @@ export function HoldControls({ api, reading, holds, home, onDone }: { readonly a
       ) : (
         <ul className="health-list">
           {holds.map((run) => {
-            const held = run.hold !== undefined && run.hold !== null && run.hold.state !== "released";
+            // Loomwright's states: `held`, or `releasing` (a release waiting for calm). A releasing run offers no button:
+            // its release is already under way, in Loomwright's hands.
+            const state = run.hold === undefined || run.hold === null ? null : run.hold.state;
+            const held = state === "held";
+            const releasing = state === "releasing";
             return (
-              <li key={run.lane_run} className="health-hold-row" data-testid={IDS.holdRow} data-run={run.run_id} data-held={held ? "yes" : "no"}>
+              <li key={run.lane_run} className="health-hold-row" data-testid={IDS.holdRow} data-run={run.run_id} data-held={held ? "yes" : releasing ? "releasing" : "no"}>
                 <span className="health-mono">{run.run_id}</span>
                 <span className="health-detail">{formatHomePath(run.checkout, home)}</span>
                 {held ? <Badge tone="neutral">held</Badge> : null}
                 <span className="health-detail">{holdWord(run)}</span>
-                <Button size="row" variant="secondary" loading={busy === run.lane_run} disabled={busy !== null && busy !== run.lane_run} onClick={() => send(run, held ? "release" : "hold")} data-testid={IDS.holdButton}>
-                  {held ? "Release" : "Hold run"}
-                </Button>
+                {releasing ? null : (
+                  <Button size="row" variant="secondary" loading={busy === run.lane_run} disabled={busy !== null && busy !== run.lane_run} onClick={() => send(run, held ? "release" : "hold")} data-testid={IDS.holdButton}>
+                    {held ? "Release" : "Hold run"}
+                  </Button>
+                )}
                 {said?.run === run.lane_run ? (
                   <span className="health-detail" role={said.failed ? "alert" : "status"}>
                     {said.text}

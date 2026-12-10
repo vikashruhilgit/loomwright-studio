@@ -203,32 +203,49 @@ describe("readHealth", () => {
     expect(summaryOf(r)).toEqual({ at: new Date(NOW).toISOString(), load1: 44.1, cpus: 12, swap_used_mb: 2867, pressure: "warn", warnings: [] });
   });
 
+  // Loomwright's MACHINE_HEALTH_JSON v1 (its docs/result-schemas/machine-health-json.md), as lw-hold-and-health pinned it.
   const MACHINE = {
     schema_version: 1,
-    load: { "1": 40.5, "5": 33, "15": 21 },
+    generated_at: "2026-12-10T14:00:00Z",
+    os: "darwin",
     cpus: 12,
-    memory: { pressure: "warn", free_mb: 900, swap_used_mb: 2800, swap_total_mb: 4096 },
-    disks: [{ mount: "/", free_mb: 42000, total_mb: 470000 }],
-    machine: { state: "overloaded", busy_at: 24, overloaded_at: 36 },
-    warnings: ["disk_low: / has 41 GB free, below Loomwright's 50 GB", 7, ""],
-    top: [
-      { pid: 10, ppid: 1, lstart: "Wed Dec  9 17:00:00 2026", cpu_pct: 98, rss_mb: 512, command: "node vitest", cwd: `${CHECKOUT}/.claude/worktrees/leak`, cmd_hash: "abc", owner: `checkout_orphan:${CHECKOUT}` },
-      { pid: 77, ppid: 1, lstart: "Wed Dec  9 17:00:00 2026", cpu_pct: 50, rss_mb: 300, command: "claude -p", cwd: `${CHECKOUT}-lanes/automate-1/L6`, owner: "lane:automate-1/L6" },
-    ],
+    load: { load1: 40.5, load5: 33, load15: 21 },
+    memory: { pressure: "warn", pressure_source: "sysctl", total_mb: 24576, free_mb: 900, available_mb: null, compressed_mb: 3000, swap_used_mb: 2800, swap_total_mb: 4096 },
+    disks: [{ mount: "/", total_mb: 470000, free_mb: 42000, used_pct: 91, paths: ["home", "tmp"], warn: false }],
+    admission: { state: "overloaded", busy_at: 24, overloaded_at: 36 },
+    thresholds: { admission: {}, disk_warn_mb: { value: 10240, source: "default" } },
+    processes: { state: "ok", note: null, seen: 400 },
+    warnings: ["disk_low / free=5120MB below 10240MB", 7, ""],
+    top: {
+      by_cpu: [
+        { pid: 10, ppid: 1, lstart: "Wed Dec  9 17:00:00 2026", etime: "21:00:00", etime_s: 75600, cpu_pct: 98, rss_mb: 512, tty: "??", command: "node vitest", cwd: `${CHECKOUT}/.claude/worktrees/leak`, cmd_hash: "loomwrights-own-hash", owner: `checkout_orphan:${CHECKOUT}` },
+        { pid: 77, ppid: 1, lstart: "Wed Dec  9 17:00:00 2026", etime_s: 3600, cpu_pct: 50, rss_mb: 300, command: "claude -p", cwd: `${CHECKOUT}-lanes/automate-1/L6`, owner: "lane:automate-1/L6" },
+      ],
+      by_rss: [{ pid: 30, ppid: 1, lstart: "Wed Dec  9 17:00:00 2026", cpu_pct: 2, rss_mb: 900, command: "/Applications/Xcode.app/Contents/MacOS/Xcode", cwd: "/", owner: "other" }],
+    },
+    // Not among the heaviest, but Loomwright lists it as a leftover.
+    orphans: [{ pid: 88, ppid: 1, lstart: "Wed Dec  9 17:00:00 2026", cpu_pct: 0, rss_mb: 40, command: "node esbuild", cwd: `${CHECKOUT}/.claude/worktrees/leak`, cmd_hash: "x", owner: `checkout_orphan:${CHECKOUT}` }],
+    checkouts: [],
   };
 
   it("reads Loomwright's machine-health.sh when the active install has it, and adds only Studio's sessions", async () => {
     const d = deps({ [`/bin/bash ${LW}/scripts/machine-health.sh --json`]: JSON.stringify(MACHINE), "/bin/ps": PS_TEXT }, [`${LW}/scripts/machine-health.sh`, `${LW}/scripts/automate-hold.sh`]);
     const r = await readHealth(ctx(), d);
     expect(r).toMatchObject({ source: "loomwright", fallback_reason: null, loomwright: { machine_health: true, hold: true }, load: { one: 40.5, five: 33, fifteen: 21 }, memory: { pressure: "warn", swap_used_mb: 2800 }, admission: { state: "overloaded" } });
+    expect(r).toMatchObject({ disks: [{ mount: "/", holds: ["home", "tmp"], free_mb: 42000, total_mb: 470000 }] });
     expect(r.processes.map((p) => [p.pid, p.owner.kind, p.kill.offered])).toEqual([
       [10, "checkout", true],
       [77, "lane", false],
+      [30, "other", false],
+      // An orphan the kernel's own ps doesn't list can't be re-checked, so it is report-only.
+      [88, "checkout", false],
     ]);
-    expect(r.processes[0]?.cmd_hash).toBe("abc");
+    // The identity is the kernel's own ps read (the kill's re-check reads ps again), not Loomwright's hash.
+    expect(r.processes[0]?.cmd_hash).toBe(commandHash("node vitest/dist/workers/forks.js"));
+    expect(r.processes[0]?.started_at).toBe(new Date(Date.UTC(2026, 11, 9, 17, 0, 0)).toISOString());
     // Loomwright's warnings (D70 ruling 2: low disk warns at Loomwright's default level) pass as its own words; a
     // non-string or empty one is dropped. The kernel's own reading carries none: Studio ships no level.
-    expect(r.warnings).toEqual(["disk_low: / has 41 GB free, below Loomwright's 50 GB"]);
+    expect(r.warnings).toEqual(["disk_low / free=5120MB below 10240MB"]);
     expect(summaryOf(r).warnings).toEqual(r.warnings);
     // The kernel's own sampler was not run.
     expect(d.calls.some((c) => c.includes("sysctl") || c.includes("/bin/df"))).toBe(false);
@@ -240,6 +257,13 @@ describe("readHealth", () => {
     expect(parsed.ok && parsed.reading.processes[0]?.kill).toMatchObject({ offered: false, why: expect.stringContaining("live session") });
     const none = parseLoomwrightMachine(JSON.stringify(MACHINE), [], ctx(), NOW, 1);
     expect(none.ok && none.reading.processes[0]?.kill.offered).toBe(false);
+  });
+
+  it("reads host_session:<pid> as a Claude Code session, and refuses a schema it doesn't read", () => {
+    const host = { ...MACHINE, top: { by_cpu: [{ pid: 5, ppid: 1, lstart: "Wed Dec  9 17:00:00 2026", cpu_pct: 9, rss_mb: 9, command: "claude", owner: "host_session:5" }], by_rss: [] }, orphans: [] };
+    const parsed = parseLoomwrightMachine(JSON.stringify(host), [], ctx(), NOW, 1);
+    expect(parsed.ok && parsed.reading.processes[0]?.owner).toEqual({ kind: "host_session" });
+    expect(parseLoomwrightMachine(JSON.stringify({ ...MACHINE, schema_version: 2 }), [], ctx(), NOW, 1)).toEqual({ ok: false, reason: "Loomwright's machine-health.sh answers schema 2; this Studio reads schema 1." });
   });
 
   it("falls back to the kernel's reading, saying why, when machine-health.sh's answer isn't read", async () => {
@@ -520,7 +544,7 @@ describe("Hold and Release (POST /health/hold), through Loomwright's automate-ho
     expect((await hold?.handler(reqOf({ lane_run: 1, verb: "pause" })))?.status).toBe(400);
     expect((await hold?.handler(reqOf({ lane_run: 2, verb: "hold" })))?.status).toBe(404);
     expect(await hold?.handler(reqOf({ lane_run: 1, verb: "hold", reason: "load 44 on 12 cpus" }))).toEqual({ status: 200, body: { output: "held" } });
-    expect(d.calls).toContain(`/bin/bash ${SCRIPT} hold ${RUN_FILE} --by owner --reason load 44 on 12 cpus --owner-command Hold run run-7 (Studio, System health)`);
+    expect(d.calls).toContain(`/bin/bash ${SCRIPT} hold ${RUN_FILE} --reason load 44 on 12 cpus --owner-command Hold run run-7 (Studio, System health)`);
     expect(await hold?.handler(reqOf({ lane_run: 1, verb: "release" }))).toEqual({ status: 200, body: { output: "released" } });
     expect(d.calls).toContain(`/bin/bash ${SCRIPT} release ${RUN_FILE} --owner-command Release run run-7 (Studio, System health)`);
   });
