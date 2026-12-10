@@ -405,6 +405,7 @@ describe("AC3: kernel_automate_state reads Loomwright's run files by their title
           reason: "awaiting_merge",
           ready_sha: HEAD,
           ready_at: READY_AT,
+          lane_runs: [],
         },
       ],
     });
