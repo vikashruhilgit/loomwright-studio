@@ -1,4 +1,4 @@
-# System health page (D70, read-only slice)
+# System health page (D70)
 
 The System health page and the Dock link from D70, in the built app against the fixture kernel (`app/e2e/system-health.spec.ts`).
 
@@ -6,6 +6,8 @@ The System health page and the Dock link from D70, in the built app against the 
 |---|---|
 | `system-health-page-light.png` | The page in the light theme, with the Dock's System health tooltip open (`System health · idle · load 44/12, swap 2.8 GB`). |
 | `system-health-page-dark.png` | The same in the dark theme. |
+| `system-health-actions-light.png` | The actions: a leftover's **Kill…** pressed (card #42 waiting in Approvals), the kills asked for, **Hold run** on a linked run (this fixture's Loomwright has `automate-hold.sh`), and the Optimise list after **Measure storage**. |
+| `system-health-actions-dark.png` | The same in the dark theme. |
 
 The fixture reproduces the 2026-12-10 evidence: load 44 on 12 cores, 2.8 GB of 4 GB swap, two leaked `vitest` workers about 21 h old in a Studio worktree (marked **leftover**), the owner's own app (report-only), a lane's live session and a Studio session.
 
@@ -14,7 +16,13 @@ What the screenshots show:
 - **No verdict colours.** No threshold ships (invariant 1), so every number is plain ink. Memory pressure is the OS's own level, labelled as such.
 - **Loomwright's admission is Loomwright's.** "Loomwright is holding new lanes: overloaded (its defaults: busy at load 24, overloaded at 36)", with a note that it's Loomwright's behaviour, not a Studio setting.
 - **Which pause pauses what.** Pause all pauses Studio's own sessions; Hold run pauses Loomwright's lanes. This install (18.13.1) has no `automate-hold.sh`, so the page says Studio can't hold a run yet.
-- **Owners.** Each process has one: a worktree, a lane, a Studio session, a Claude Code session, Loomwright, or "Not Studio's or Loomwright's". The kernel's reason is shown under it. A leftover is labelled; this slice offers no kill.
+- **Owners.** Each process has one: a worktree, a lane, a Studio session, a Claude Code session, Loomwright, or "Not Studio's or Loomwright's". The kernel's reason is shown under it. Only a leftover offers **Kill…**.
+
+What the actions screenshots show:
+
+- **Kill… only asks.** It sends the process's identity (pid, start time, command hash); the kernel re-checks it and holds one approval card naming PID, command, owner, working directory, age, CPU/memory, what is lost and how it is signalled. Nothing is signalled until the owner approves that card in Approvals, and the kernel re-checks again before TERM (then KILL after 5 s).
+- **Optimise is facts with who may act.** Leftovers point at their row's Kill…. Storage is measured only on **Measure storage**; each row says who can clear it. Loomwright's lanes link to the project's Cleanup tab (janitor's guarded rows); old plugin versions stay report-only until the installed janitor reports a storage group, and the active version is never removable. No button on the page deletes anything.
+- **Hold only where Loomwright has it.** Hold run / Release call Loomwright's `automate-hold.sh` through the kernel, per run Studio linked; with no `automate-hold.sh` the controls are not shown (the page screenshots).
 
 To regenerate:
 

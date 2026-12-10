@@ -171,3 +171,33 @@
 .health-table tbody tr:hover td {
   background: var(--surface);
 }
+
+/* Actions (D70 part 2): a leftover's Kill…, the kills asked for, the Optimise list and Hold/Release. The Kill button is
+   `secondary`, not `danger`: it only asks for an approval card; the card is where the owner decides. */
+.health-kill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+.health-kill-row,
+.health-hold-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.health-tbar-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.health-holds {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}

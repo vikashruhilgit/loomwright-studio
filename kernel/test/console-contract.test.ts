@@ -240,6 +240,9 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "PUT", path: "/loomwright/plugin-update/unattended", origin: "d66" },
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
+  { method: "POST", path: "/health/kill", origin: "d70" },
+  { method: "GET", path: "/health/storage", origin: "d70" },
+  { method: "POST", path: "/health/hold", origin: "d70" },
 ];
 
 /** A route the contract says the kernel already serves: any origin but a phase 5 item's (`item-NN`), a phase 6 item's (`p6-item-NN`), a phase 7 item's (`p7-item-NN`) or a phase 8 item's (`p8-item-NN`). */
@@ -266,9 +269,9 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     const served = new Set([...PHASE1_ROUTES.map(key), ...merged.routes.map(key)]);
     const existing = routes.filter(isExisting);
-    // 82 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes, D52's skill file delete, lc-1's seven Loomwright cockpit routes, lc-2's four, the Catch up route, lc-6's run list, lc-9's run details, hk-1's four archive and restore routes and lq1's four run queue routes and lq2's Manager slot read and write, and lq3's question settings read and write and the Manager's answers list, and lq8's lanes read and lane answer and the run-provider write, the Lanes page's run read, one-lane stop and Tell this lane, and the Sessions page's lane sessions and lane log reads, and D61's Ready check read and Check again, and D62's Update Loomwright read and start, and D66's unattended-update switch, and D70's two read-only System health reads.
-    expect(existing).toHaveLength(82);
-    expect(existing.filter((r) => r.origin === "d70").map(key)).toEqual(["GET /health", "GET /health/summary"]);
+    // 85 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes, D52's skill file delete, lc-1's seven Loomwright cockpit routes, lc-2's four, the Catch up route, lc-6's run list, lc-9's run details, hk-1's four archive and restore routes and lq1's four run queue routes and lq2's Manager slot read and write, and lq3's question settings read and write and the Manager's answers list, and lq8's lanes read and lane answer and the run-provider write, the Lanes page's run read, one-lane stop and Tell this lane, and the Sessions page's lane sessions and lane log reads, and D61's Ready check read and Check again, and D62's Update Loomwright read and start, and D66's unattended-update switch, and D70's System health reads, its guarded kill, its storage read and its Hold/Release.
+    expect(existing).toHaveLength(85);
+    expect(existing.filter((r) => r.origin === "d70").map(key)).toEqual(["GET /health", "GET /health/summary", "POST /health/kill", "GET /health/storage", "POST /health/hold"]);
     expect(existing.filter((r) => r.origin === "lq1").map(key)).toEqual(["GET /automate/run-queue", "PUT /automate/run-queue/limit", "POST /automate/run-queue/:queue_id/move", "POST /automate/run-queue/:queue_id/remove"]);
     expect(existing.filter((r) => r.origin === "hk-1").map(key)).toEqual(["POST /playbooks/:id/archive", "POST /playbooks/:id/restore", "POST /agents/:id/archive", "POST /agents/:id/restore"]);
     expect(existing.filter((r) => r.origin === "d51").map(key)).toEqual(["GET /away", "PUT /away", "POST /away/off", "POST /away/keep"]);

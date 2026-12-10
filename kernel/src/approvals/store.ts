@@ -723,15 +723,21 @@ export const KERNEL_HELD_CARD_SOURCE = "cockpit" as const;
 export const LANE_QUESTION_CARD_SOURCE = "lane-question" as const;
 
 /**
+ * The payload `source` of a kill card the owner asked for from System health (D70, `../health/kill.ts`): no session
+ * waits on it; on the owner's yes the kernel re-checks the pid's identity and signals it itself.
+ */
+export const HEALTH_KILL_CARD_SOURCE = "health-kill" as const;
+
+/**
  * Whether `row` is a card the kernel holds itself: no requesting session (only the kernel can request one) and the
- * payload marked `source: KERNEL_HELD_CARD_SOURCE` or `LANE_QUESTION_CARD_SOURCE`. Its decision queues no message: the kernel acts on it, so no
+ * payload marked `source: KERNEL_HELD_CARD_SOURCE`, `LANE_QUESTION_CARD_SOURCE` or `HEALTH_KILL_CARD_SOURCE`. Its decision queues no message: the kernel acts on it, so no
  * agent turn follows (and none could read it as leave to act itself).
  */
 function isKernelHeldCard(row: ApprovalRow): boolean {
   if (row.requesting_session !== null) return false;
   const payload = parsed(row.payload_json);
   const source = typeof payload === "object" && payload !== null ? (payload as { source?: unknown }).source : undefined;
-  return source === KERNEL_HELD_CARD_SOURCE || source === LANE_QUESTION_CARD_SOURCE;
+  return source === KERNEL_HELD_CARD_SOURCE || source === LANE_QUESTION_CARD_SOURCE || source === HEALTH_KILL_CARD_SOURCE;
 }
 
 /** The decision's message text (Design 2's table): what happened, and whether the agent repeats the call. */

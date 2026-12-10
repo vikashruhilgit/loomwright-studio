@@ -9,7 +9,7 @@ import { mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
-import type { HealthProcess, HealthReading, HealthSummaryResponse } from "../src/api/contract";
+import type { HealthHoldRun, HealthKillRecord, HealthProcess, HealthReading, HealthStorageResponse, HealthSummaryResponse } from "../src/api/contract";
 import { launchApp } from "./electron-harness";
 import { cannedStatus, startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
@@ -102,8 +102,37 @@ const SUMMARY: HealthSummaryResponse = { summary: { at: READING.at, load1: 44.1,
 
 const ok = (body: unknown) => ({ status: 200, body });
 
-async function open(): Promise<Page> {
-  fixture = await startFixtureKernel({ routes: { "GET /status": ok(cannedStatus()), "GET /health": ok({ health: READING }), "GET /health/summary": ok(SUMMARY) } as never });
+const HOLDS: HealthHoldRun[] = [
+  { lane_run: 5, checkout: CHECKOUT, run_id: "automate-2026-12-09-005520", run_file: `${CHECKOUT}/.supervisor/automate/automate-2026-12-09-005520.md`, hold: null, status_note: null },
+];
+
+const KILLS: HealthKillRecord[] = [{ approval_id: 38, pid: 48211, status: "approved", outcome: "terminated", text: "PID 48211 ended after TERM." }];
+
+const STORAGE: HealthStorageResponse = {
+  storage: {
+    at: READING.at,
+    total_mb: 31_900,
+    rows: [
+      { id: `worktrees:${CHECKOUT}`, what: "Claude Code worktrees of studio", path: `${CHECKOUT}/.claude/worktrees`, size_mb: 18_432, action: "report", why: "Claude Code's, not Studio's: remove a worktree from its own session or with git worktree remove.", workspace_id: 1 },
+      { id: `lanes:${CHECKOUT}`, what: "Loomwright lanes of studio", path: `${CHECKOUT}-lanes`, size_mb: 9_216, action: "janitor", why: "Loomwright's lanes: a finished lane's folder is a janitor row in the Cleanup tab.", workspace_id: 1 },
+      { id: "plugin-version:18.13.1", what: "Loomwright 18.13.1 in Claude Code's plugin cache", path: "/Users/owner/.claude/plugins/cache/loomwright/loomwright/18.13.1", size_mb: 38, action: "report", why: "The active install: never removable.", workspace_id: null },
+      { id: "plugin-version:17.36.2", what: "Loomwright 17.36.2 in Claude Code's plugin cache", path: "/Users/owner/.claude/plugins/cache/loomwright/loomwright/17.36.2", size_mb: 36, action: "report", why: "An old version. This Loomwright's janitor has no storage group yet, so Studio offers no delete; it appears in the Cleanup tab once janitor has one.", workspace_id: null },
+      { id: "studio-data", what: "Studio's data folder", path: "/Users/owner/.loomwright-studio", size_mb: 4_178, action: "report", why: "Studio's own database, logs and memory files: report only.", workspace_id: null },
+    ],
+  },
+};
+
+async function open(withActions = false): Promise<Page> {
+  const health = withActions ? { health: { ...READING, loomwright: { ...READING.loomwright, version: "18.20.0", hold: true } }, kills: KILLS, holds: HOLDS } : { health: READING };
+  fixture = await startFixtureKernel({
+    routes: {
+      "GET /status": ok(cannedStatus()),
+      "GET /health": ok(health),
+      "GET /health/summary": ok(SUMMARY),
+      "POST /health/kill": ok({ approval_id: 42, deduped: false }),
+      "GET /health/storage": ok(STORAGE),
+    } as never,
+  });
   app = await launchApp(fixture.env);
   const page = await app.firstWindow();
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -142,6 +171,26 @@ test("System health: the Dock's first icon says the machine's numbers and opens 
   await expect(rows).toHaveCount(5);
   await expect(rows.nth(0)).toHaveAttribute("data-leftover", "yes");
   await expect(rows.nth(2)).toHaveAttribute("data-leftover", "no");
-  await expect(page.getByRole("button", { name: /kill/i })).toHaveCount(0);
+  // Only the two leftovers offer Kill…; nothing is measured or held until the owner asks.
+  await expect(page.getByRole("button", { name: /kill/i })).toHaveCount(2);
+  await expect(page.getByTestId("health-storage-row")).toHaveCount(0);
+  await expect(page.getByTestId("health-holds")).toHaveCount(0);
   await screenshots(page, "page", testInfo);
+});
+
+test("System health's actions: Kill… asks for an approval card, Optimise measures storage on request, and Hold shows when Loomwright has automate-hold.sh", async ({}, testInfo) => {
+  const page = await open(true);
+  await page.getByRole("button", { name: "System health" }).click();
+  await expect(page.getByTestId("health-screen")).toBeVisible();
+  await page.getByRole("button", { name: "Kill process 10550…" }).click();
+  await expect(page.getByTestId("health-kill-asked")).toHaveText("Card #42 is waiting in Approvals. Nothing is signalled until you approve it.");
+  await expect(page.getByTestId("health-kill-row")).toHaveCount(1);
+  await expect(page.getByTestId("health-hold-row")).toHaveAttribute("data-held", "no");
+  await expect(page.getByTestId("health-hold-button")).toHaveText("Hold run");
+  await page.getByTestId("health-measure").click();
+  const rows = page.getByTestId("health-storage-row");
+  await expect(rows).toHaveCount(5);
+  await expect(rows.nth(1).getByRole("link", { name: "Open the Cleanup tab" })).toHaveAttribute("href", "#/loomwright/1/cleanup");
+  await expect(page.getByRole("button", { name: /delete|remove/i })).toHaveCount(0);
+  await screenshots(page, "actions", testInfo);
 });

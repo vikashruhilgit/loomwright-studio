@@ -1,7 +1,7 @@
 // System health (D70): the words and numbers the page and the Dock show. Pure. No threshold ships (invariant 1), so
 // nothing here judges a number "high" or colours it: the page shows raw numbers, the OS's own memory-pressure word as
 // the OS's, and Loomwright's admission state as Loomwright's behaviour.
-import type { HealthProcessOwner, HealthReading, HealthSummary } from "../../api/contract";
+import type { HealthProcessOwner, HealthReading, HealthSummary, HealthKillRecord } from "../../api/contract";
 
 export const HEALTH_TEST_IDS = {
   screen: "health-screen",
@@ -17,6 +17,17 @@ export const HEALTH_TEST_IDS = {
   processRow: "health-process",
   problem: "health-problem",
   refresh: "health-refresh",
+  kill: "health-kill",
+  killAsked: "health-kill-asked",
+  kills: "health-kills",
+  killRow: "health-kill-row",
+  optimise: "health-optimise",
+  leftovers: "health-leftovers",
+  measure: "health-measure",
+  storageRow: "health-storage-row",
+  holds: "health-holds",
+  holdRow: "health-hold-row",
+  holdButton: "health-hold-button",
 } as const;
 
 /** How often the open page reads again. The kernel shares one sample for 4 s, so this never samples twice. */
@@ -118,8 +129,20 @@ export function holdText(reading: HealthReading): string {
   const lw = reading.loomwright;
   if (lw.status !== "ok") return "Hold run pauses Loomwright's lanes. No Loomwright install was found, so there is nothing to hold.";
   if (!lw.hold) return `Hold run pauses Loomwright's lanes. Loomwright ${lw.version ?? ""} has no automate-hold.sh, so Studio can't hold a run yet; it appears here once the installed Loomwright has it.`.replace("  ", " ");
-  return "Hold run pauses Loomwright's lanes: nothing new starts in a held run, and running steps finish.";
+  return "Hold run pauses a Loomwright run's lanes through Loomwright's automate-hold.sh: nothing new starts in a held run, and running steps finish. Release lets it go on.";
 }
 
 export const HONEST_LIMITS =
   "Load is a one-minute average and lags a burst. Owners are read by working directory and parent chain, so a process that changed directory reads as not Studio's. Only the heaviest processes by CPU and by memory are listed. On macOS, free memory is misleading: the OS's pressure level is the measure.";
+
+/** What became of a kill card: the kernel's own words once settled, else where it stands. */
+export function killOutcomeText(k: HealthKillRecord): string {
+  if (k.text !== null) return k.text;
+  if (k.status === "pending") return "Waiting for your approval.";
+  return "Approved: the kernel re-checks the process before it signals.";
+}
+
+/** Who may clear a storage row. */
+export function storageActionText(action: "report" | "janitor"): string {
+  return action === "janitor" ? "Loomwright's janitor, on the rows you tick" : "Report only: Studio doesn't clear it";
+}

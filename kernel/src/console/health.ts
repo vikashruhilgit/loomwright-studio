@@ -4,15 +4,32 @@
 //                                  each with its owner and whether a kill card is offered, and Loomwright's own
 //                                  admission state, labelled as Loomwright's
 //           GET /health/summary   {summary: HealthSummary}: the Dock's numbers only (no process table)
+//           POST /health/kill     body {pid, started_at, cmd_hash}: the owner asks to kill a leftover; the kernel
+//                                  re-checks it and holds one approval card (`../health/kill.ts`), and answers
+//                                  {approval_id, deduped}, or 409 {error: gone|changed|not_offered, message}
+//           GET /health/storage   {storage: StorageReading}: the Optimise list's storage rows, measured on demand
+//           POST /health/hold     body {lane_run, verb: hold|release, reason?}: only when the active Loomwright has
+//                                  automate-hold.sh; calls it as the owner's command (refused from a kernel session)
+//   due     settleKills: each decided kill card one step on (re-check, TERM, KILL after the grace)
 //
-// Read-only: nothing here signals, holds or deletes. Mechanism only (invariant 1): no threshold ships, so the answer is
-// numbers and facts. One sample is shared for `HEALTH_MIN_INTERVAL_MS` by every reader (`HealthSampler`).
+// The routes signal nothing: only the due work does, and only for a card the owner approved once. Mechanism only
+// (invariant 1): no threshold ships, so the readings are numbers and facts. One sample is shared for
+// `HEALTH_MIN_INTERVAL_MS` by every reader (`HealthSampler`); a kill always re-reads the process fresh.
 //
 // The `studio` CLI loads this part through the feature registry, so it imports only CLI-safe leaves (`node:*`, the
 // health module, `./types.js`): never the Agent SDK.
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
-import { HealthSampler, healthContextOf, summaryOf } from "../health/index.js";
+import { HealthSampler, REAL_DEPS, healthContextOf, summaryOf } from "../health/index.js";
 import type { HealthDeps } from "../health/index.js";
+import { REAL_SIGNALLER, isKillTarget, recentKills, requestKill, settleKills } from "../health/kill.js";
+import type { KillSignaller } from "../health/kill.js";
+import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
+import { loomwrightAdapterStatus } from "../loomwright/active-install.js";
+import type { DueWorkContext } from "../loop/types.js";
+import { readHolds, runHold } from "../health/hold.js";
+import type { HoldRun } from "../health/hold.js";
+import { REAL_STORAGE_DEPS, claudeScratchRoots, janitorHasStorage, liveLoomwrightVersions, readStorage } from "../health/storage.js";
+import type { StorageReading } from "../health/storage.js";
 import { emptyConsolePart } from "./types.js";
 import type { ConsolePart } from "./types.js";
 
@@ -22,25 +39,45 @@ export const HEALTH_MIN_INTERVAL_MS = 4_000;
 export interface HealthPartOptions {
   readonly deps?: HealthDeps;
   readonly minIntervalMs?: number;
+  readonly signaller?: KillSignaller;
+  /** The active Loomwright for the due work, which has no request to ask. Default: `loomwrightAdapterStatus` over the loop's settings. */
+  readonly loomwright?: (settings: DueWorkContext["loomwright"]) => LoomwrightAdapterStatus | undefined;
+  /** Storage folder reads (tests inject them). */
+  readonly storage?: { readonly isDir: (p: string) => boolean; readonly listDir: (p: string) => readonly string[]; readonly uid: number };
 }
 
+/** A storage measurement serves every reader this long: `du` over gigabytes is slow. */
+export const STORAGE_MIN_INTERVAL_MS = 5 * 60_000;
+
 export function makeHealthPart(options: HealthPartOptions = {}): ConsolePart {
-  const sampler = new HealthSampler(options.minIntervalMs ?? HEALTH_MIN_INTERVAL_MS, options.deps);
-  const read = (req: ContributedRouteRequest, withoutProcesses: boolean) => {
-    let loomwright;
+  const deps = options.deps ?? REAL_DEPS;
+  const sampler = new HealthSampler(options.minIntervalMs ?? HEALTH_MIN_INTERVAL_MS, deps);
+  const lwOf = (req: ContributedRouteRequest): LoomwrightAdapterStatus | undefined => {
     try {
-      loomwright = req.status?.loomwright();
+      return req.status?.loomwright();
     } catch {
-      loomwright = undefined;
+      return undefined;
     }
-    return sampler.read(healthContextOf(req.store, loomwright, withoutProcesses), req.now().getTime());
   };
+  const read = (req: ContributedRouteRequest, withoutProcesses: boolean) => sampler.read(healthContextOf(req.store, lwOf(req), withoutProcesses), req.now().getTime());
+  let storageCache: { atMs: number; reading: Promise<StorageReading> } | undefined;
+  const installOf = (req: ContributedRouteRequest): string | null => {
+    const lw = lwOf(req);
+    return lw?.status === "ok" ? lw.install_path : null;
+  };
+  const holdInstall = (req: ContributedRouteRequest): string | null => {
+    const install = installOf(req);
+    return install !== null && deps.fileExists(`${install}/scripts/automate-hold.sh`) ? install : null;
+  };
+  const dueLoomwright = options.loomwright ?? ((settings: DueWorkContext["loomwright"]) => loomwrightAdapterStatus({ configured: settings?.configured, installedPluginsPath: settings?.installedPluginsPath }));
   const routes: ContributedRoute[] = [
     {
       method: "GET",
       path: "/health",
       async handler(req): Promise<ContributedRouteResponse> {
-        return { status: 200, body: { health: await read(req, false) } };
+        const install = holdInstall(req);
+        const holds: HoldRun[] = install === null ? [] : await readHolds(req.store, install, deps.exec);
+        return { status: 200, body: { health: await read(req, false), kills: recentKills(req.store), holds } };
       },
     },
     {
@@ -50,8 +87,64 @@ export function makeHealthPart(options: HealthPartOptions = {}): ConsolePart {
         return { status: 200, body: { summary: summaryOf(await read(req, true)) } };
       },
     },
+    {
+      method: "POST",
+      path: "/health/kill",
+      async handler(req): Promise<ContributedRouteResponse> {
+        if (!isKillTarget(req.body)) return { status: 400, body: { error: "invalid_input", message: "body must be {pid, started_at, cmd_hash} as GET /health gave them" } };
+        const { pid, started_at, cmd_hash } = req.body;
+        const answer = await requestKill(req.store, { pid, started_at, cmd_hash }, healthContextOf(req.store, lwOf(req)), { ...deps, now: req.now });
+        if (!answer.ok) return { status: 409, body: { error: answer.error, message: answer.message } };
+        return { status: 200, body: { approval_id: answer.approval_id, deduped: answer.deduped } };
+      },
+    },
+    {
+      method: "GET",
+      path: "/health/storage",
+      async handler(req): Promise<ContributedRouteResponse> {
+        const nowMs = req.now().getTime();
+        if (storageCache === undefined || nowMs - storageCache.atMs >= STORAGE_MIN_INTERVAL_MS || req.query.fresh === "1") {
+          const io = options.storage ?? { ...REAL_STORAGE_DEPS, uid: process.getuid?.() ?? 0 };
+          const ctx = healthContextOf(req.store, lwOf(req));
+          storageCache = {
+            atMs: nowMs,
+            reading: readStorage(
+              {
+                checkouts: ctx.checkouts,
+                dataDir: req.store.dataDir,
+                activeInstall: installOf(req),
+                liveVersions: liveLoomwrightVersions(req.store),
+                janitorStorage: janitorHasStorage(req.store, req.store.dataDir, deps.readText),
+                scratchRoots: claudeScratchRoots(deps.os.tmpdir, io.uid),
+                workspaceIds: Object.fromEntries(req.store.prepare<[], { id: number; path: string }>("SELECT id, path FROM saved_workspaces").all().map((w) => [w.path, w.id])),
+              },
+              { exec: deps.exec, isDir: io.isDir, listDir: io.listDir, now: req.now },
+            ),
+          };
+        }
+        return { status: 200, body: { storage: await storageCache.reading } };
+      },
+    },
+    {
+      method: "POST",
+      path: "/health/hold",
+      async handler(req): Promise<ContributedRouteResponse> {
+        if (req.caller?.client === "session") return { status: 403, body: { error: "owner_only", message: "Hold and Release are the owner's commands; a session can't send them." } };
+        const install = holdInstall(req);
+        if (install === null) return { status: 409, body: { error: "no_hold", message: "The active Loomwright has no automate-hold.sh, so Studio can't hold a run." } };
+        const b = req.body as { lane_run?: unknown; verb?: unknown; reason?: unknown } | null;
+        if (typeof b !== "object" || b === null || typeof b.lane_run !== "number" || (b.verb !== "hold" && b.verb !== "release")) return { status: 400, body: { error: "invalid_input", message: "body must be {lane_run, verb: hold|release, reason?}" } };
+        const reason = typeof b.reason === "string" && b.reason.trim() !== "" ? b.reason.trim().slice(0, 200) : "held by the owner from Studio's System health page";
+        const answer = await runHold(req.store, install, deps.exec, b.lane_run, b.verb, reason);
+        if (!answer.ok) return { status: answer.error === "no_such_run" ? 404 : 409, body: { error: answer.error, message: answer.message } };
+        return { status: 200, body: { output: answer.output } };
+      },
+    },
   ];
-  return Object.freeze({ ...emptyConsolePart("health"), routes: Object.freeze(routes) });
+  const settle = async (ctx: DueWorkContext): Promise<void> => {
+    await settleKills(ctx.store, () => healthContextOf(ctx.store, dueLoomwright(ctx.loomwright)), { ...deps, now: ctx.now, signaller: options.signaller ?? REAL_SIGNALLER });
+  };
+  return Object.freeze({ ...emptyConsolePart("health"), routes: Object.freeze(routes), dueWork: Object.freeze([settle]) });
 }
 
 export const healthPart: ConsolePart = makeHealthPart();
