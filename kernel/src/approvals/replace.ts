@@ -84,7 +84,7 @@ export function withdrawReplaced(store: Store, subject: string, newId: number, a
  * or (S5) a lane question's card whose question Loomwright no longer lists as pending (answered on the Lanes tab or by
  * the Manager, asked again under a new id, or its lane gone), or whose run closed.
  */
-export type QuestionWithdrawReason = "session_ended" | "kernel_start" | "lane_question_gone" | "lane_run_closed";
+export type QuestionWithdrawReason = "session_ended" | "kernel_start" | "lane_question_gone" | "lane_run_closed" | "lane_question_answered";
 
 /**
  * Withdraw the pending owner-question approvals (28o: payload `kind` `owner_question`) of session `sessionId`, or
@@ -194,6 +194,82 @@ export function withdrawLaneCards(store: Store, ids: readonly number[], reason: 
     }
     return withdrawn;
   });
+}
+
+/**
+ * Where a lane question's answer came from when its card was not what answered it (item 11): Loomwright's answer file
+ * (`readLaneAnswer`, `../loomwright/lanes.ts`), with who answered it in Studio (`lane_answered`'s `by`: the owner on the
+ * Lanes tab, or the Manager) or `null` when Studio sent no answer (Loomwright's `lane-answer` CLI, or its policy).
+ */
+export interface LaneAnsweredElsewhere {
+  readonly label: string;
+  readonly source: string | null;
+  readonly via: string | null;
+  readonly studio_by: string | null;
+}
+
+/** The longest label or note kept from an answer file (untrusted text, shown only). */
+const MAX_ANSWER_TEXT = 2000;
+/** The longest `source` or `via` kept (a short word from Loomwright: `human`, `policy`, `claude-code`); shown only. */
+const MAX_ANSWER_TAG = 200;
+
+/**
+ * Close the pending lane-question card `id` whose question was answered without it (item 11): the lane's inbox holds
+ * Loomwright's answer. Before this, the next inbox pass withdrew such a card as `lane_question_gone`, a kernel denial,
+ * and Chat read "Approval 114 denied" for a question answered "Save and exit" with `lane-answer`. The row is still
+ * `denied` by the kernel (Studio approved nothing and sends nothing), but its one `approval_decided` event says what
+ * happened: `withdrawn_question: "lane_question_answered"`, `answered_elsewhere` (label, source, via, studio_by), and the
+ * answers and notes the lane got, keyed by question text, so the card reads them back as answered. The `status =
+ * 'pending'` guard leaves a card decided in between as it is. Returns whether it closed the card.
+ */
+export function closeAnsweredLaneCard(
+  store: Store,
+  id: number,
+  answered: LaneAnsweredElsewhere & { readonly answers: Readonly<Record<string, string>>; readonly note: string | null },
+  at: string,
+): boolean {
+  return store.transaction(() => {
+    const row = store.prepare<[number], { action: string; requesting_session: number | null }>("SELECT action, requesting_session FROM approvals WHERE id = ? AND status = 'pending'").get(id);
+    if (row === undefined) return false;
+    const changed = store
+      .prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'")
+      .run(WITHDRAWN_BY, at, id).changes;
+    if (changed !== 1) return false;
+    const answers: Record<string, string> = {};
+    for (const [q, label] of Object.entries(answered.answers)) answers[q] = label.slice(0, MAX_ANSWER_TEXT);
+    // Loomwright's answer file has one note for the whole answer: shown under the first question, as the card asks it.
+    const first = Object.keys(answers)[0];
+    const notes = answered.note !== null && answered.note.trim() !== "" && first !== undefined ? { notes: { [first]: answered.note.slice(0, MAX_ANSWER_TEXT) } } : {};
+    const elsewhere: LaneAnsweredElsewhere = { label: answered.label.slice(0, MAX_ANSWER_TEXT), source: answered.source?.slice(0, MAX_ANSWER_TAG) ?? null, via: answered.via?.slice(0, MAX_ANSWER_TAG) ?? null, studio_by: answered.studio_by };
+    appendEvent(
+      store,
+      "approval_decided",
+      { sessionId: row.requesting_session, taskId: null },
+      { id, decision: "deny", by: WITHDRAWN_BY, action: row.action, withdrawn_question: "lane_question_answered", answered_elsewhere: elsewhere, answers, ...notes },
+      at,
+    );
+    return true;
+  });
+}
+
+/**
+ * The words for a lane question answered without its card (item 11), after the approval's name: "answered outside
+ * Studio: <label>", "answered by Loomwright's policy: <label>", or "answered in Studio by <who>: <label>". Pure; the
+ * label is untrusted text the caller shows as text.
+ */
+export function answeredElsewhereText(a: LaneAnsweredElsewhere): string {
+  if (a.studio_by !== null) return `answered in Studio by ${a.studio_by}: ${a.label}`;
+  if (a.source === "policy") return `answered by Loomwright's policy: ${a.label}`;
+  return `answered outside Studio: ${a.label}`;
+}
+
+/** `v` as a `LaneAnsweredElsewhere` when it reads as one (a stored event field), else `undefined`. Pure. */
+export function laneAnsweredElsewhereOf(v: unknown): LaneAnsweredElsewhere | undefined {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  const text = (x: unknown): string | null => (typeof x === "string" ? x : null);
+  if (typeof o.label !== "string") return undefined;
+  return { label: o.label, source: text(o.source), via: text(o.via), studio_by: text(o.studio_by) };
 }
 
 /**
