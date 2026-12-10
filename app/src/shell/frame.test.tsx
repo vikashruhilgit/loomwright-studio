@@ -65,8 +65,10 @@ async function goLive(fake: FakeBridge): Promise<void> {
 }
 
 const statusRow = (): HTMLElement => screen.getByRole("status", { name: /^Kernel: / });
+/** The System health button (D70): the health icon, whose state colour is the kernel word's. */
+const healthButton = (): HTMLElement => screen.getByRole("button", { name: "System health" });
 /** The health icon's state: `failed` is the danger colour. */
-const dotState = (): string | null => statusRow().getAttribute("data-state");
+const dotState = (): string | null => healthButton().getAttribute("data-state");
 
 describe("the title bar", () => {
   const Count = () => <>12 tasks</>;
@@ -227,7 +229,7 @@ describe("the sidebar's bottom row", () => {
     expect(statusRow().getAttribute("aria-label")).toBe("Kernel: kernel unreachable");
     expect(statusRow().textContent).toBe("kernel unreachable");
     expect(dotState()).toBe("failed");
-    expect(statusRow().querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+    expect(healthButton().querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("live, then the feed closes (the store reads reconnecting): kernel unreachable with the danger dot, as the band says", async () => {

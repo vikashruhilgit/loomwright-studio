@@ -30,6 +30,9 @@ import { registerLoomwrightCockpit } from "./console/loomwright.js";
 import { stopAllLanes } from "./loomwright/lane-watch.js";
 import { recordSessionOutput } from "./console/output.js";
 import { isPaused } from "./console/pause.js";
+import { HEALTH_SAMPLER } from "./console/health.js";
+import { setMachineHealthSource } from "./automate/machine-health-source.js";
+import { healthWatchSource } from "./health/index.js";
 import { PHASE1_RESERVED, mergeContributions } from "./features/contribution.js";
 import type { ContributedTool, FeatureContribution, MergedContributions } from "./features/contribution.js";
 import { SHIPPED_CONTRIBUTIONS } from "./features/index.js";
@@ -463,6 +466,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     if (api !== undefined) await step(() => (api as ApiServer).close());
     if (loop !== undefined) await step(() => (loop as EventLoop).stop());
     if (sessions !== undefined) await step(() => (sessions as SessionManager).stopAll({ mode: "shutdown" }));
+    setMachineHealthSource(undefined);
     await step(() => removeApiInfoIfOurs(apiInfoPath, pid));
     if (unregisterCockpit !== undefined) await step(() => (unregisterCockpit as () => void)());
     // Before the store closes, so no sink outlives its store.
@@ -553,6 +557,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     );
     sessions = manager;
     await manager.reapOrphans();
+    // D70: the machine watch reads the System health page's own sampler, not the os-only stub.
+    setMachineHealthSource(healthWatchSource(HEALTH_SAMPLER, store, () => manager.loomwrightStatus(), () => now().getTime()));
     // 28o: no session is live yet, so a question card still pending from before this start can never be answered.
     withdrawOwnerQuestions(store, null, "kernel_start", now().toISOString());
     // S1, invariant 2: a card delivery a stopped kernel claimed and never finished is finished now (in the background:

@@ -14,6 +14,7 @@ import type { AuthProvider, KeychainReader, KeychainWriter } from "../src/auth/i
 import { AUTH_CHOICE_FILE, writeAuthChoice } from "../src/auth/choice.js";
 import { daemonKernelDeps } from "../src/daemon-deps.js";
 import { SHIPPED_CONTRIBUTIONS } from "../src/features/index.js";
+import { STUB_MACHINE_HEALTH_SOURCE, machineHealthSource } from "../src/automate/machine-health-source.js";
 import { startKernel } from "../src/kernel.js";
 import type { Kernel, KernelDeps, KernelOptions } from "../src/kernel.js";
 import { EventLoop, enqueueMessage, getQueueRow } from "../src/loop/index.js";
@@ -185,6 +186,14 @@ describe("startKernel", () => {
     store.close();
     const kernel = await start();
     expect(kernel.sessions.getSession(id)?.status).toBe("interrupted");
+  });
+
+  it("registers the System health sampler as the machine watch's reading while it runs, and puts the stub back on stop (D70)", async () => {
+    expect(machineHealthSource()).toBe(STUB_MACHINE_HEALTH_SOURCE);
+    const kernel = await start();
+    expect(machineHealthSource()).not.toBe(STUB_MACHINE_HEALTH_SOURCE);
+    await kernel.stop();
+    expect(machineHealthSource()).toBe(STUB_MACHINE_HEALTH_SOURCE);
   });
 
   it("without handlers (the daemon's call) an enqueued message ends event_unhandled; daemon.ts never passes handlers", async () => {
