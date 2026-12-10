@@ -210,6 +210,8 @@ export interface LaneAnsweredElsewhere {
 
 /** The longest label or note kept from an answer file (untrusted text, shown only). */
 const MAX_ANSWER_TEXT = 2000;
+/** The longest `source` or `via` kept (a short word from Loomwright: `human`, `policy`, `claude-code`); shown only. */
+const MAX_ANSWER_TAG = 200;
 
 /**
  * Close the pending lane-question card `id` whose question was answered without it (item 11): the lane's inbox holds
@@ -238,7 +240,7 @@ export function closeAnsweredLaneCard(
     // Loomwright's answer file has one note for the whole answer: shown under the first question, as the card asks it.
     const first = Object.keys(answers)[0];
     const notes = answered.note !== null && answered.note.trim() !== "" && first !== undefined ? { notes: { [first]: answered.note.slice(0, MAX_ANSWER_TEXT) } } : {};
-    const elsewhere: LaneAnsweredElsewhere = { label: answered.label.slice(0, MAX_ANSWER_TEXT), source: answered.source, via: answered.via, studio_by: answered.studio_by };
+    const elsewhere: LaneAnsweredElsewhere = { label: answered.label.slice(0, MAX_ANSWER_TEXT), source: answered.source?.slice(0, MAX_ANSWER_TAG) ?? null, via: answered.via?.slice(0, MAX_ANSWER_TAG) ?? null, studio_by: answered.studio_by };
     appendEvent(
       store,
       "approval_decided",

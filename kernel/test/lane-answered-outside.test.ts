@@ -128,6 +128,18 @@ describe("a lane question answered outside Studio closes its card as answered, n
     expect(getApprovalView(store, cardId())?.answered_elsewhere).toEqual({ label: "Save and exit", source: "human", via: "app", studio_by: "owner" });
   });
 
+  it("every text field from the answer file is stored cut: source and via as well as label and note (review of 2438282c)", async () => {
+    await notifyLaneQuestions(store, deps());
+    // Within the 64 KiB file limit, a crafted file's source and via could each be tens of KB.
+    answerFile({ answers: { [TEXT]: "Save and exit" }, note: null, source: "s".repeat(30_000), via: "v".repeat(30_000), at: "x" });
+    inbox = [];
+    await notifyLaneQuestions(store, deps());
+    const e = getApprovalView(store, cardId())?.answered_elsewhere;
+    expect(e?.source?.length).toBe(200);
+    expect(e?.via?.length).toBe(200);
+    expect(e?.label).toBe("Save and exit");
+  });
+
   it("a question gone with no answer file (asked again, lane removed) is still withdrawn as gone", async () => {
     await notifyLaneQuestions(store, deps());
     inbox = [];
