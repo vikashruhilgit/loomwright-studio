@@ -17,6 +17,7 @@ import { checkoutBusy } from "../src/automate/run-queue.js";
 import { pausedRuns, readRunState, resumeWouldDoubleDrain, summarizeRuns } from "../src/automate/run-state.js";
 import { discardAttemptRoutes } from "../src/gui/discard-attempt.js";
 import { listPausedRuns, resumeRoutes } from "../src/gui/paused-runs.js";
+import { ownerOf, parkedItemOf } from "../src/automate/routing.js";
 import { LANE_QUESTION_NOTIFIED_EVENT, LANE_QUESTION_SOURCE, laneQuestionNotice, notifyLaneQuestions } from "../src/loomwright/lane-view.js";
 import { LANE_RESUME_GRACE_MS, lanesRootOf, liveLanesOf, readLanesOf, runScript } from "../src/loomwright/lanes.js";
 import type { PsRead, ScriptRun } from "../src/loomwright/lanes.js";
@@ -282,6 +283,89 @@ describe("a running run with lanes in flight is not stranded (bug A)", () => {
     question("L1", Q, LANE_RESUME_GRACE_MS + 60_000);
     const after = readRunState(env.checkout, { ps: psNone });
     expect(updateCheck(env.store, ws, () => after)).toEqual({ blockers: [], waiting: [{ workspace_id: 1, path: env.checkout, stranded: [RUN], paused: [], lanes_awaiting_input: [] }] });
+  });
+});
+
+// Live, 2026-12-10 (read-only): run automate-2026-12-09-005520 (parallel 3) showed two Parked run cards, the coordinator
+// and lane L2's run file `automate-2026-12-09-005520-L2.md`, which Loomwright's `lane-convert-ready` placed beside it in
+// the primary. Each offered Resume and Retire: resuming the lane's alone starts a second drain beside the coordinator.
+describe("a converted lane's run file is its parent's, never a run of its own", () => {
+  const PR_L2 = "https://github.com/o/r/pull/1129";
+
+  /** A lane's own run file in the primary, as `lane-convert-ready` leaves it: paused, awaiting merge with its PR. */
+  function laneRunFile(id: string, item = "b.md", pr = PR_L2): void {
+    writeFileSync(
+      join(dir(), `${id}.md`),
+      `# Automate Run: ${id} — .supervisor/requirements/${item}\n## Status: paused\n## Run Config\n- mode: safe | limit: 5\n## Queue\n- [ ] .supervisor/requirements/${item}\n## Current\n- item: .supervisor/requirements/${item} | status: awaiting_merge | pr: ${pr} | branch: feature/x\n- pause_reason: awaiting_merge\n- ready_sha: ${"d".repeat(40)} | ready_at: 2026-12-09T10:58:15Z | termination_reason: converged\n`,
+    );
+  }
+
+  it("lists one run with its lanes as rows (lane, state, PR); the lane file is no paused or parked run", () => {
+    table([["L1", "94304", "launched"], ["L2", "86562", "launched"], ["L3", "26648", "launched"]]);
+    laneRunFile(`${RUN}-L2`);
+    const read = readRunState(env.checkout, { ps: psSeeing(94304, "L1") });
+    if (!read.ok) throw new Error(read.reason);
+    expect(read.runs.find((r) => r.run_id === `${RUN}-L2`)?.lane_of).toEqual({ parent_run_id: RUN, lane: "L2" });
+    const listed = pausedRuns(read);
+    expect(listed.map((p) => p.run_id)).toEqual([RUN]);
+    expect(listed[0]?.lane_runs).toEqual([
+      { lane: "L1", run_id: `${RUN}-L1`, item: ".supervisor/requirements/L1.md", state: "running", pr: null },
+      { lane: "L2", run_id: `${RUN}-L2`, item: ".supervisor/requirements/b.md", state: "awaiting_merge", pr: PR_L2 },
+      { lane: "L3", run_id: `${RUN}-L3`, item: ".supervisor/requirements/L3.md", state: "stopped", pr: null },
+    ]);
+    // The lane's PR is the coordinator's: no parked item to merge or fix, and routing records only.
+    expect(summarizeRuns(read).parked).toEqual([]);
+    expect(parkedItemOf(read, "o/r", 1129)).toBeUndefined();
+    expect(ownerOf(read, "o/r", 1129, "octo", { login: "octo", appBot: null })).toBe("automate_live");
+  });
+
+  it("a paused parent with converted lane files is one parked entry carrying its lanes", () => {
+    writeFileSync(
+      join(dir(), `${RUN}.md`),
+      `# Automate Run: ${RUN} — all open backlog items (parallel 3)\n## Status: paused\n## Run Config\n- parallel: 3\n## Current\n- item: .supervisor/requirements/z.md | status: escalated | pr: null | branch: null\n- pause_reason: wave_pr_open\n`,
+    );
+    table([["L1", "1", "launched"], ["L2", "2", "launched"]]);
+    laneRunFile(`${RUN}-L1`, "a.md", "https://github.com/o/r/pull/1128");
+    laneRunFile(`${RUN}-L2`);
+    const read = readRunState(env.checkout, { ps: psNone });
+    if (!read.ok) throw new Error(read.reason);
+    const summary = summarizeRuns(read);
+    expect(summary.state).toBe("parked");
+    expect(summary.parked).toHaveLength(1);
+    expect(summary.parked[0]).toMatchObject({ run_id: RUN, lane_runs: [{ lane: "L1", state: "awaiting_merge", pr: "https://github.com/o/r/pull/1128" }, { lane: "L2", state: "awaiting_merge", pr: PR_L2 }] });
+    expect(pausedRuns(read).map((p) => p.run_id)).toEqual([RUN]);
+  });
+
+  it("a run whose id merely ends in -L2, with no parent table naming it, is listed as a run of its own", () => {
+    rmSync(join(dir(), `${RUN}.md`));
+    laneRunFile(`${RUN}-L2`);
+    const read = readRunState(env.checkout, { ps: psNone });
+    if (!read.ok) throw new Error(read.reason);
+    expect(read.runs[0]?.lane_of).toBeUndefined();
+    expect(pausedRuns(read).map((p) => p.run_id)).toEqual([`${RUN}-L2`]);
+    expect(summarizeRuns(read).parked).toEqual([expect.objectContaining({ run_id: `${RUN}-L2`, status: "awaiting_merge", lane_runs: [] })]);
+    expect(ownerOf(read, "o/r", 1129, "octo", { login: "octo", appBot: null })).toBe("automate_parked");
+  });
+
+  it("a parent table that names some other id leaves the -L2 run its own", () => {
+    table([["L1", "1", "launched"]]);
+    laneRunFile(`${RUN}-L2`);
+    const read = readRunState(env.checkout, { ps: psNone });
+    if (!read.ok) throw new Error(read.reason);
+    expect(pausedRuns(read).map((p) => p.run_id).sort()).toEqual([RUN, `${RUN}-L2`].sort());
+  });
+
+  it("the paused-runs list serves one card, and a Resume or Retire of the lane's run file is refused", async () => {
+    table([["L2", "86562", "launched"]]);
+    laneRunFile(`${RUN}-L2`);
+    const { runs } = listPausedRuns(env.store);
+    expect(runs.map((r) => r.run_id)).toEqual([RUN]);
+    expect(runs[0]?.lane_runs).toEqual([expect.objectContaining({ lane: "L2", state: "awaiting_merge", pr: PR_L2 })]);
+    for (const action of ["resume", "retire"] as const) {
+      const route = resumeRoutes.find((r) => r.path === `/automate/paused-runs/:run_id/${action}`);
+      const res = (await route?.handler({ params: { run_id: `${RUN}-L2` }, query: {}, body: { agent: "mason", checkout: env.checkout }, store: env.store, now: () => new Date() } as never)) as { status: number };
+      expect(res.status).toBeGreaterThanOrEqual(400);
+    }
   });
 });
 

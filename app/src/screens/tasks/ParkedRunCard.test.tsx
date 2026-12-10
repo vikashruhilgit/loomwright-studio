@@ -121,6 +121,41 @@ describe("the card's fields", () => {
     expect(screen.queryByTestId("parked-run-lanes-waiting")).toBeNull();
   });
 
+  // Live, 2026-12-10: run automate-2026-12-09-005520 (parallel 3) showed a second card for lane L2's run file, with its
+  // own Resume and Retire. A lane is a row of its parent's card: lane, state, PR, and no control of its own.
+  it("lists every lane as a row (lane, state, PR as text) with one Resume and one Retire for the whole run", () => {
+    render(
+      <ul>
+        <ParkedRunCard
+          run={run({
+            run_id: "automate-2026-12-09-005520",
+            stranded: true,
+            pause_reason: null,
+            lane_runs: [
+              { lane: "L1", run_id: "automate-2026-12-09-005520-L1", item: "a.md", state: "running", pr: null },
+              { lane: "L2", run_id: "automate-2026-12-09-005520-L2", item: "b.md", state: "awaiting_merge", pr: "https://github.com/o/r/pull/1129" },
+              { lane: "L3", run_id: "automate-2026-12-09-005520-L3", item: "c.md", state: "stopped", pr: null },
+            ],
+          })}
+          agent={AGENT}
+          offline={false}
+          onResume={vi.fn<OnResume>(async () => ok({ queue_id: 1 }))}
+          onRetire={vi.fn<(r: PausedRunView) => Promise<ApiResult<unknown>>>(async () => ok({ run_id: "automate-2026-12-09-005520", items: [] }))}
+        />
+      </ul>,
+    );
+    const rows = screen.getByTestId("parked-run-lane-rows");
+    expect(Array.from(rows.querySelectorAll("li")).map((li) => li.textContent)).toEqual(["L1 · running", "L2 · awaiting merge · PR: https://github.com/o/r/pull/1129", "L3 · stopped"]);
+    expect(rows.querySelector("a, button")).toBeNull();
+    expect(screen.getAllByTestId("parked-run-resume")).toHaveLength(1);
+    expect(screen.getAllByTestId("parked-run-retire")).toHaveLength(1);
+  });
+
+  it("draws no lane rows for a run with none", () => {
+    draw(run({ lane_runs: [] }));
+    expect(screen.queryByTestId("parked-run-lane-rows")).toBeNull();
+  });
+
   it("names the run by its id when its title is empty", () => {
     draw(run({ title: "  " }));
     expect(screen.getByTestId("parked-run-title").textContent).toBe("Run 2026-11-16-tickets");

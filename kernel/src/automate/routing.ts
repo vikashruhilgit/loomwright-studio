@@ -21,6 +21,9 @@
 //   1. a `running` run file whose `## Current` item's PR URL names this repo and
 //      number: `automate_live`, so the route is `automate_drain` (record only;
 //      that run's drain owns the pull request and a second drain is refused);
+//      likewise a parallel run's lane whose own run file (tied to its parent by
+//      the parent's `.lanes` table, `RunFile.lane_of`) names it, paused or not:
+//      the coordinator and its wave own a lane's PR, never a fix of its own;
 //   2. a paused run's parked item names it: `automate_parked`, so `automate_fix`
 //      with that item and the command `/loomwright:review-pr <pr url>` (Loomwright
 //      offers its own fix-now only inside `/automate`, at the park);
@@ -120,6 +123,7 @@ export function parkedItemOf(read: Extract<RunStateRead, { ok: true }>, repo: st
 export function ownerOf(read: RunStateRead | undefined, repo: string, pr: number, author: string | null, identity: OwnerIdentity): PrOwnerKind {
   if (read === undefined || !read.ok) return "other";
   if (read.runs.some((r) => r.status === "running" && namesPr(r.current?.pr ?? null, repo, pr))) return "automate_live";
+  if (read.runs.some((r) => r.lane_of !== undefined && r.status !== "done" && namesPr(r.current?.pr ?? null, repo, pr))) return "automate_live";
   if (parkedItemOf(read, repo, pr) !== undefined) return "automate_parked";
   const who = author === null || author === "" ? null : author.toLowerCase();
   const mine = who !== null && (who === identity.login?.toLowerCase() || who === identity.appBot?.toLowerCase());

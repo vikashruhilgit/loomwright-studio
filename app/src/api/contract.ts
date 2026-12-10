@@ -2564,6 +2564,13 @@ export interface PausedRunView {
    * for a run with no lane. Absent from an older kernel.
    */
   readonly lane_counts?: { readonly total: number; readonly running: number; readonly waiting: number; readonly done: number; readonly abandoned: number; readonly stopped: number } | null;
+  /**
+   * Every lane of a parallel run, in lane order, shown as rows in the run's own card: a lane's own run file (which
+   * Loomwright places beside the parent's once the lane converts) is never a run of its own, so it has no Resume or
+   * Retire. `state` is the lane's item status (`awaiting_merge`, …) or where it stands (`running`, `stopped`, …); every
+   * value is run-file text (untrusted). `[]` for a run with no lane. Absent from an older kernel.
+   */
+  readonly lane_runs?: readonly { readonly lane: string; readonly run_id: string | null; readonly item: string | null; readonly state: string; readonly pr: string | null }[];
   /** The saved Loomwright workspace whose folder is the run's checkout, or `null`. Absent from an older kernel. */
   readonly workspace_id?: number | null;
   readonly blocked: PausedRunBlock | null;

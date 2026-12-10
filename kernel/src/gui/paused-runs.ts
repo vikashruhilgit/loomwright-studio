@@ -91,6 +91,7 @@ import { deadLockOf } from "../loomwright/run-lock.js";
 import { pageRunRefusal } from "../loomwright/project-crew.js";
 import { latestRetiredRecords, readActiveRunState, recordRunRetired } from "../automate/retired-runs.js";
 import { MAX_RUN_FILE_BYTES, isRunId, pausedRuns, readRunState, resumeWouldDoubleDrain, runWithLanes } from "../automate/run-state.js";
+import type { RunLane } from "../automate/run-state.js";
 import type { LaneCounts, LiveLane } from "../loomwright/lanes.js";
 import { MAX_BACKLOG_ITEMS, STUDIO_ITEMS_DIR, isItemName } from "../automate/tickets-to-items.js";
 import { RUN_REPLY_MAX, continuePayloadOf, lastSessionMessage, latestRunSessionOf, runLaunchOf, runReplyPrompt } from "../automate/run-sessions.js";
@@ -132,6 +133,11 @@ export interface PausedRunView {
   readonly lanes: readonly LiveLane[];
   /** Every lane of a parallel run counted by where it stands (running, waiting on the owner, done, …), or `null` for a run with no lane. */
   readonly lane_counts: LaneCounts | null;
+  /**
+   * Every lane of a parallel run as a row of its card (lane, state, PR; `RunLane`), `[]` for none. A lane's own run
+   * file in the checkout is part of this run, never listed as a paused run of its own (one drain: the run's Resume).
+   */
+  readonly lane_runs: readonly RunLane[];
   /** The saved Loomwright workspace whose folder is the checkout (the card links to its lanes there), or `null` when none is saved. */
   readonly workspace_id: number | null;
   readonly blocked: ResumeBlock;

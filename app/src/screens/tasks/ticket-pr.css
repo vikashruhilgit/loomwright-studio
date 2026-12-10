@@ -164,6 +164,17 @@
   width: 100%;
 }
 
+/* A parallel run's lanes, one row each (lane, state, PR), inside the run's own card. */
+.tasks-card-meta.parked-run-lane-rows {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 /* A parallel run's lane summary: a link to its lanes, the waiting count highlighted. */
 .parked-run-lanes-link {
   color: inherit;

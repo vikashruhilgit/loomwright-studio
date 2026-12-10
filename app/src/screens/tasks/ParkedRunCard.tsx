@@ -7,7 +7,8 @@
 // kernel's `reply_blocked`): it continues the run's own coordinator, never a second one. Its
 // reason line is one summary of every lane (`3 lanes: 2 running, 1 waiting on you, 0 done`), the waiting count
 // highlighted when it is not 0, and links to the run's lanes on the Loomwright page when the checkout is a saved
-// workspace there.
+// workspace there. Every lane is a row in the run's own card (`lane_runs`: lane, state, PR): a converted lane's run
+// file is part of its parent run, never a card of its own, so the parent's Resume stays the only control (one drain).
 //
 // - The data is the kernel's `GET /automate/paused-runs` (`kernel/src/gui/paused-runs.ts`), read by `./TasksScreen.tsx`
 //   on the board's own cadence (every refetch of `GET /tasks`).
@@ -252,6 +253,12 @@ export function lanesText(lanes: NonNullable<PausedRunView["lanes"]>): string {
 
 type LaneCounts = NonNullable<PausedRunView["lane_counts"]>;
 
+/** One lane of the run as a row in its card: `L2 · awaiting merge · PR: <url>` (the PR as text, never a link). */
+export function laneRowText(l: NonNullable<PausedRunView["lane_runs"]>[number]): string {
+  const state = printable(l.state).replace(/_/g, " ");
+  return [printable(l.lane), state, l.pr === null ? "" : `PR: ${printable(l.pr)}`].filter((x) => x !== "").join(" · ");
+}
+
 /** The one-line lane summary, in parts so the waiting count can be highlighted: `3 lanes: 2 running, ` `1 waiting on you` `, 0 done`. */
 export function laneSummary(c: LaneCounts): { readonly lead: string; readonly waiting: string; readonly tail: string } {
   const extra = [c.stopped > 0 ? `${c.stopped} stopped` : "", c.abandoned > 0 ? `${c.abandoned} abandoned` : ""].filter((x) => x !== "");
@@ -326,6 +333,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
   const lanes = run.lanes ?? [];
   const laned = lanes.length > 0;
   const counts = run.lane_counts ?? null;
+  const laneRuns = run.lane_runs ?? [];
 
   const resume = async (): Promise<void> => {
     if (offline || blocked !== null || pending) return;
@@ -388,6 +396,15 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
           <span className="tasks-card-meta parked-run-text" data-testid="parked-run-pr">
             {`PR: ${printable(run.pr)}`}
           </span>
+        )}
+        {laneRuns.length === 0 ? null : (
+          <ul className="tasks-card-meta parked-run-lane-rows" aria-label="Lanes" data-testid="parked-run-lane-rows">
+            {laneRuns.map((l) => (
+              <li key={l.lane} className="parked-run-text" data-testid={`parked-run-lane-${printable(l.lane)}`}>
+                {laneRowText(l)}
+              </li>
+            ))}
+          </ul>
         )}
         {last === null || last.message === null ? null : (
           <span className="tasks-card-meta parked-run-last" data-testid="parked-run-last">

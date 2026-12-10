@@ -17,6 +17,12 @@
 //     every run not `done` through `../loomwright/lanes.ts` `liveLanesOf`. A parallel
 //     run's coordinator launches its lanes and ends, releasing the lock, while the lanes
 //     run on detached: a `running` run with lanes in flight is running, never stranded.
+//   - a lane's own run file: Loomwright 18.x's `lane-convert-ready` places a converted lane's
+//     run file, `<parent_run_id>-L<n>.md`, beside its parent's in the primary checkout
+//     (`skills/automate-loop/run-file.md` "Inside a lane"). It is part of the parent run, never
+//     a run of its own: the parent's `.lanes` table names it in its `run_id` column, and that
+//     marker (not the file name) ties it to the parent (`lane_of`), so it is never listed as a
+//     parked or paused run to resume or retire beside its coordinator (single drain).
 //
 // Fail closed: a folder, file or lock this module cannot read answers
 // `{ok: false, reason}`, never "no runs", so a caller never reads an unreadable
@@ -29,8 +35,8 @@
 // the Agent SDK, the session manager or `kernel.ts`.
 import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { psRead, readLanesOf } from "../loomwright/lanes.js";
-import type { LaneCounts, LiveLane, PsRead } from "../loomwright/lanes.js";
+import { psRead, readLaneTable, readLanesOf } from "../loomwright/lanes.js";
+import type { LaneCounts, LaneKernelState, LaneTableRow, LiveLane, PsRead } from "../loomwright/lanes.js";
 import { oneLine } from "./text-rules.js";
 
 /** The title line that makes a file in `.supervisor/automate/` a run file. */
@@ -85,6 +91,28 @@ export interface RunFile {
   readonly lanes?: readonly LiveLane[];
   /** Every lane of a parallel run counted by where it stands (`readLanesOf`); absent with no lane row or for a `done` run. */
   readonly lane_counts?: LaneCounts;
+  /**
+   * Set on a lane's own run file (`<parent_run_id>-L<n>`) when a parent run in the same folder names it in its
+   * `.lanes` table: the run is that parent's lane, never a run of its own. Absent on every other run, including one
+   * whose id merely ends in `-L<n>` with no parent naming it.
+   */
+  readonly lane_of?: { readonly parent_run_id: string; readonly lane: string };
+  /** A parallel run's every lane, in table order, as its card shows them (`RunLane`); absent with no lane row. */
+  readonly lane_runs?: readonly RunLane[];
+}
+
+/**
+ * One lane of a parallel run, as its parent's card shows it: its name, item, where it stands and its PR. `state` is
+ * the lane run file's current item status when Loomwright placed that file beside the parent's (a converted lane:
+ * `awaiting_merge`, …), else where the lane stands as `readLanesOf` reads it (`running`, `awaiting_input`, `stopped`, …).
+ * Every value is run-file or table text: data, cut to one line.
+ */
+export interface RunLane {
+  readonly lane: string;
+  readonly run_id: string | null;
+  readonly item: string | null;
+  readonly state: string;
+  readonly pr: string | null;
 }
 
 /** The lanes of `run` in flight, `[]` when none (or the field is absent). */
@@ -114,6 +142,8 @@ export interface ParkedItem {
   readonly reason: string | null;
   readonly ready_sha: string | null;
   readonly ready_at: string | null;
+  /** A parallel run's lanes (`RunFile.lane_runs`); `[]` for a run with none. A lane is never a parked item of its own. */
+  readonly lane_runs: readonly RunLane[];
 }
 
 /** `kernel_automate_state`'s answer, before the tool adds its repo. */
@@ -265,6 +295,9 @@ export function readRunState(checkout: string, opts: { readonly ps?: PsRead; rea
       names = [];
     }
     const runs: RunFile[] = [];
+    // Each run's lane table rows, and each not-done run's lane states (`readLanesOf`), for the lane pass below.
+    const tables = new Map<string, readonly LaneTableRow[]>();
+    const kernelStates = new Map<string, ReadonlyMap<string, LaneKernelState>>();
     for (const name of names) {
       const path = join(dir, name);
       // A symlink or anything but a regular file is not a run file Loomwright wrote.
@@ -276,18 +309,59 @@ export function readRunState(checkout: string, opts: { readonly ps?: PsRead; rea
       const run = parseRunFile(runId, readFileSync(path, "utf8"));
       if (run === undefined) continue;
       if (run.status === "done") {
+        // A done run's table only ties its lane files to it; one that can't be read ties none.
+        const table = readLaneTable(checkout, runId);
+        if (table !== undefined && table.length > 0) tables.set(runId, table);
         runs.push(run);
         continue;
       }
       // A lane table this cannot read fails the whole read closed: a run whose lanes may be working is never read idle.
       const lanes = readLanesOf(checkout, runId, opts.ps ?? psRead, opts.nowMs ?? Date.now());
       if (lanes === undefined) return { ok: false, reason: "lane_table_unreadable" };
+      const table = readLaneTable(checkout, runId);
+      if (table === undefined) return { ok: false, reason: "lane_table_unreadable" };
+      if (table.length > 0) tables.set(runId, table);
+      kernelStates.set(runId, new Map(lanes.states.map((l) => [l.lane, l.state])));
       runs.push({ ...run, ...(lanes.live.length === 0 ? {} : { lanes: lanes.live }), ...(lanes.counts === null ? {} : { lane_counts: lanes.counts }) });
     }
-    return { ok: true, runs, lock: readLock(checkout) };
+    return { ok: true, runs: withLanes(runs, tables, kernelStates), lock: readLock(checkout) };
   } catch {
     return { ok: false, reason: "run_state_unreadable" };
   }
+}
+
+/**
+ * `runs` with each lane's run file tied to its parent (`lane_of`) and each parent's lanes listed (`lane_runs`). A run
+ * is a lane only when another run's `.lanes` table names its id in the `run_id` column (Loomwright's own marker),
+ * never by its name alone. Pure.
+ */
+function withLanes(runs: readonly RunFile[], tables: ReadonlyMap<string, readonly LaneTableRow[]>, kernelStates: ReadonlyMap<string, ReadonlyMap<string, LaneKernelState>>): RunFile[] {
+  const byId = new Map(runs.map((r) => [r.run_id, r]));
+  const parentOf = new Map<string, { parent_run_id: string; lane: string }>();
+  for (const [parent, rows] of tables) {
+    for (const row of rows) {
+      if (row.run_id !== null && row.run_id !== parent && !tables.has(row.run_id)) parentOf.set(row.run_id, { parent_run_id: parent, lane: row.lane });
+    }
+  }
+  return runs.map((run) => {
+    const lane = parentOf.get(run.run_id);
+    const rows = tables.get(run.run_id);
+    const laneRuns =
+      rows === undefined
+        ? undefined
+        : rows.map((row): RunLane => {
+            const file = row.run_id === null || parentOf.get(row.run_id)?.parent_run_id !== run.run_id ? undefined : byId.get(row.run_id);
+            const kernel = kernelStates.get(run.run_id)?.get(row.lane);
+            return {
+              lane: row.lane,
+              run_id: row.run_id === null ? null : clean(row.run_id),
+              item: valueOf(file?.current?.item ?? row.item ?? undefined),
+              state: clean(file === undefined ? (kernel ?? row.state ?? "unknown") : file.status === "done" ? "done" : (file.current?.status ?? file.status)),
+              pr: file?.current?.pr ?? null,
+            };
+          });
+    return { ...run, ...(lane === undefined ? {} : { lane_of: lane }), ...(laneRuns === undefined ? {} : { lane_runs: laneRuns }) };
+  });
 }
 
 /** `<owner>/<repo>` and the number of a GitHub pull request URL, or `undefined`. */
@@ -308,6 +382,8 @@ export function summarizeRuns(read: Extract<RunStateRead, { ok: true }>): RunSum
   const parked: ParkedItem[] = [];
   for (const run of read.runs) {
     const cur = run.current;
+    // A lane's own run file is its parent's, never a parked item of its own (a Resume or merge of it would drain beside the coordinator).
+    if (run.lane_of !== undefined) continue;
     if (run.status !== "paused" || cur === null || cur.status === "done" || cur.status === "running") continue;
     parked.push({
       run_id: run.run_id,
@@ -319,6 +395,7 @@ export function summarizeRuns(read: Extract<RunStateRead, { ok: true }>): RunSum
       reason: cur.pause_reason,
       ready_sha: cur.ready_sha,
       ready_at: cur.ready_at,
+      lane_runs: run.lane_runs ?? [],
     });
   }
   const laned = read.runs.find((r) => lanesInFlight(r).length > 0);
@@ -346,6 +423,8 @@ export interface PausedRun {
   readonly lanes: readonly LiveLane[];
   /** Every lane of the run counted by where it stands, or `null` when it has none (a sequential run). */
   readonly lane_counts: LaneCounts | null;
+  /** Every lane of a parallel run (`RunLane`: lane, state, PR), shown as rows in the run's own card; `[]` for none. */
+  readonly lane_runs: readonly RunLane[];
 }
 
 /**
@@ -359,6 +438,8 @@ export interface PausedRun {
  */
 export function pausedRuns(read: Extract<RunStateRead, { ok: true }>): PausedRun[] {
   return read.runs
+    // A lane's own run file is listed as a row of its parent's card, never as a run to resume or retire itself.
+    .filter((r) => r.lane_of === undefined)
     .filter((r) => r.status === "paused" || (r.status === "running" && !read.lock.held))
     .map((r) => ({
       run_id: r.run_id,
@@ -369,6 +450,7 @@ export function pausedRuns(read: Extract<RunStateRead, { ok: true }>): PausedRun
       stranded: r.status === "running" && lanesInFlight(r).length === 0,
       lanes: lanesInFlight(r),
       lane_counts: r.lane_counts ?? null,
+      lane_runs: r.lane_runs ?? [],
     }));
 }
 
