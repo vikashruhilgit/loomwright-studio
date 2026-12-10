@@ -5,7 +5,7 @@
 // to the kernel's own reading, saying why) when the core numbers are missing. It never guesses a number.
 //
 // A process's identity (start time, command hash) is the kernel's own `ps` read whenever the kernel has the pid, so the
-// guarded kill's re-check (`./kill.ts`), which re-reads `ps`, compares like with like.
+// guarded kill's re-check (D70's kill cards, the next slice), which will re-read `ps`, compares like with like.
 //
 // Studio adds only what Loomwright can't know (D70): its own sessions. A process Loomwright calls `host_session` or
 // `other` whose parent chain holds a Studio session's group reads as that session. A kill is offered only when
