@@ -674,6 +674,11 @@ export interface SessionManagerOptions {
   /** After the first auth-failure signal, the group is killed within this long. Default 30 000 ms. */
   readonly authTimeoutMs?: number;
   /**
+   * The longest the kernel holds a session's input open past a result while its CLI reports live background work
+   * (bug 7). Default `BACKGROUND_WAIT_CEILING_MS` (two hours).
+   */
+  readonly backgroundWaitCeilingMs?: number;
+  /**
    * Backoff before each resume retry: attempt `n + 1` waits `resumeBackoffMs[n - 1]`.
    * Default `[1_000, 2_000, 4_000]`; with at most `MAX_RESUME_ATTEMPTS` (3) attempts
    * only the first two delays are used.

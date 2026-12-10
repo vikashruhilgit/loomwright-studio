@@ -6,7 +6,10 @@
 // `/automate --resume <run_id>` reconciles every lane and reports". A kernel run session is short (invariant 2): the
 // session manager closes the SDK input on the first `result`, so the CLI exits right after the coordinator's turn and
 // takes its background `lane-wait` with it (seen in run automate-2026-12-08-223227: session 339 armed `lane-wait` at
-// 17:04:10 and completed at 17:04:21). Nothing then handles a lane that parks for the coordinator: a `scope_hold`
+// 17:04:10 and completed at 17:04:21). (Since D68, bug 7, the session manager holds the input open while the CLI reports
+// live background work, up to its ceiling, so a background `lane-wait` keeps the coordinator session live and wakes it
+// in-session, as Loomwright intends; this module then reads `coordinator_live` and stands by. It still covers the turn
+// that ends with no background work, and the ceiling.) Nothing then handles a lane that parks for the coordinator: a `scope_hold`
 // waiting for `lane-scope-check` / `lane-scope-decide`, a `stalled` lane, a `ready_for_release` wave end, or a lane
 // whose wave PR the owner merged (step 10: "after the owner merges, each `/automate --resume <run_id>` re-runs
 // `lane-convert-ready` … then `fleet-closeout`").
