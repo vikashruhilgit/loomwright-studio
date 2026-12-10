@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LaneDetail, LanePageView, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { ApiResult } from "../../api/contract";
-import { LanesTab, clockText, laneElapsed, staleLanesText, waveText } from "./LanesTab";
+import { LanesTab, clockText, laneCompleted, laneElapsed, staleLanesText, waveText } from "./LanesTab";
 import { refused } from "./test-fixtures";
 
 afterEach(cleanup);
@@ -382,6 +382,90 @@ describe("the run's coordinator on the Lanes page", () => {
 // relaunched L1 with `lane-launch --resume-run` and no message; the owner then pasted the lane-launch command by hand.
 // Loomwright 18.13.0 adds `--owner-note-file`: the box sends the note through the kernel when the lane is parked and the
 // active install has the flag, and otherwise stays disabled with the kernel's reason as a visible status.
+describe("completed lanes collapse to one line (wave 2, 2026-12-10)", () => {
+  /** Wave 1's finished lanes above wave 2's live ones, as the owner saw them. */
+  const waves = (): LanePageView =>
+    page({
+      lanes: [
+        lane({ lane: "L1", kernel_state: "done", state: "removed", item: ".supervisor/requirements/one.md", pr: "https://github.com/o/r/pull/11", pr_state: "MERGED", tell: "closed" }),
+        lane({ lane: "L2", kernel_state: "abandoned", state: "abandoned", item: ".supervisor/requirements/two.md", pr: null, pr_state: null, tell: "closed" }),
+        lane({ lane: "L3", kernel_state: "stopped", state: "merged", item: ".supervisor/requirements/three.md", pr: "https://github.com/o/r/pull/13", pr_state: "merged", tell: "ready" }),
+        lane({ lane: "L4", kernel_state: "stopped", state: "parked", tell: "ready" }),
+        lane({ lane: "L5", kernel_state: "running", tell: "working" }),
+        lane({
+          lane: "L6",
+          kernel_state: "done",
+          state: "removed",
+          pr_state: "MERGED",
+          questions: [{ lane: "L6", tool_use_id: "toolu_6", question: "Keep it?", header: null, options: ["Keep"], asked_at: null }],
+          tell: "closed",
+        }),
+      ],
+    });
+
+  it("a done, abandoned or merged lane is one line by default: lane, state, item, PR and its state; live, parked and questioned lanes stay full", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: waves() }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const blocks = await screen.findAllByTestId("lanes-lane");
+    expect(blocks.map((b) => [b.getAttribute("data-lane"), b.getAttribute("data-collapsed")])).toEqual([
+      ["L1", "true"],
+      ["L2", "true"],
+      ["L3", "true"],
+      ["L4", null],
+      ["L5", null],
+      ["L6", null],
+    ]);
+    const l1 = within(blocks[0] as HTMLElement);
+    expect(l1.getByTestId("lanes-lane-summary").textContent).toBe("L1doneLoomwright: removed.supervisor/requirements/one.mdPR #11 MERGED");
+    expect(l1.getByRole("button", { name: "Show L1 in full" }).getAttribute("aria-expanded")).toBe("false");
+    for (const hidden of ["lanes-steps", "lanes-steps-none", "lanes-progress", "lanes-tokens", "lanes-tell", "lanes-stop"]) expect(l1.queryByTestId(hidden)).toBeNull();
+    expect(within(blocks[1] as HTMLElement).getByTestId("lanes-pr").textContent).toBe("no PR");
+    expect(within(blocks[2] as HTMLElement).getByTestId("lanes-pr").textContent).toBe("PR #13 merged");
+    // Live, parked and questioned lanes: the full block, with no toggle on the live ones.
+    expect(within(blocks[3] as HTMLElement).getByTestId("lanes-tell")).toBeTruthy();
+    expect(within(blocks[4] as HTMLElement).getByTestId("lanes-progress")).toBeTruthy();
+    expect(within(blocks[4] as HTMLElement).queryByTestId("lanes-lane-toggle")).toBeNull();
+    expect(within(blocks[5] as HTMLElement).getByTestId("loomwright-lane-question")).toBeTruthy();
+  });
+
+  it("the owner opens a completed lane to its full block and folds it again; the PR link still opens in the browser", async () => {
+    const fake = fakeBridge();
+    const openExternal = vi.fn(async () => true);
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: waves() }));
+    render(<LanesTab {...props({ ...fake.bridge, openExternal }, { run: RUN })} />);
+    const first = () => within(screen.getAllByTestId("lanes-lane")[0] as HTMLElement);
+    await screen.findAllByTestId("lanes-lane");
+    fireEvent.click(within(first().getByTestId("lanes-pr")).getByRole("link", { name: "PR #11" }));
+    await waitFor(() => expect(openExternal).toHaveBeenCalledWith("https://github.com/o/r/pull/11"));
+    fireEvent.click(first().getByRole("button", { name: "Show L1 in full" }));
+    expect(screen.getAllByTestId("lanes-lane")[0]?.getAttribute("data-collapsed")).toBeNull();
+    const toggle = first().getByRole("button", { name: "Hide L1 in full" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(document.getElementById(toggle.getAttribute("aria-controls") ?? "")).not.toBeNull();
+    expect(first().getByTestId("lanes-tokens").textContent).toBe("1,500 tokens");
+    expect(first().getByTestId("lanes-progress")).toBeTruthy();
+    // Other completed lanes stay folded.
+    expect(screen.getAllByTestId("lanes-lane")[1]?.getAttribute("data-collapsed")).toBe("true");
+    fireEvent.click(toggle);
+    expect(screen.getAllByTestId("lanes-lane")[0]?.getAttribute("data-collapsed")).toBe("true");
+  });
+
+  it("which lanes count as completed", () => {
+    const q = [{ lane: "L1", tool_use_id: "t", question: null, header: null, options: [], asked_at: null }];
+    const at = (over: Partial<LaneDetail>) => laneCompleted(lane(over));
+    expect(at({ kernel_state: "done" })).toBe(true);
+    expect(at({ kernel_state: "abandoned" })).toBe(true);
+    expect(at({ kernel_state: "stopped", pr_state: "MERGED" })).toBe(true);
+    expect(at({ kernel_state: null, state: "merged", pr_state: null })).toBe(true);
+    expect(at({ kernel_state: "stopped", state: "parked", pr_state: "open" })).toBe(false);
+    expect(at({ kernel_state: null, state: null, pr_state: null })).toBe(false);
+    // Working with a merged PR, or with a question pending, is never folded.
+    for (const kernel_state of ["running", "awaiting_input", "resuming"] as const) expect(at({ kernel_state, pr_state: "MERGED" })).toBe(false);
+    expect(at({ kernel_state: "done", questions: q })).toBe(false);
+  });
+});
+
 describe("Tell this lane", () => {
   /** A page with L4 parked and its tell state `tell`. */
   const parked = (tell: LaneDetail["tell"]): LanePageView => page({ lanes: [lane({ lane: "L4", kernel_state: "stopped", state: "parked", tell })] });
