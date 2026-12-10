@@ -177,11 +177,13 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   approval_decided: (p) => {
     const g = reader(p);
     // Item 11: a lane question answered without its card (the kernel closed the card; the lane has its answer).
-    const elsewhere = fields(p).answered_elsewhere;
-    if (g("withdrawn_question") === "lane_question_answered" && typeof elsewhere === "object" && elsewhere !== null && typeof (elsewhere as { label?: unknown }).label === "string") {
-      const e = elsewhere as { label: string; source?: unknown; studio_by?: unknown };
-      const where = typeof e.studio_by === "string" ? `in Studio by ${e.studio_by}` : e.source === "policy" ? "by Loomwright's policy" : "outside Studio";
-      return `${numbered("approval", g("id"))} was answered ${where}: ${e.label}${withText(g("action"), " · ")}.`;
+    // Every field goes through `reader` (escaped, clipped), as every payload string does.
+    const e = reader(fields(p).answered_elsewhere);
+    const label = e("label");
+    if (g("withdrawn_question") === "lane_question_answered" && label !== undefined) {
+      const by = e("studio_by");
+      const where = by !== undefined ? `in Studio by ${by}` : e("source") === "policy" ? "by Loomwright's policy" : "outside Studio";
+      return `${numbered("approval", g("id"))} was answered ${where}: ${label}${withText(g("action"), " · ")}.`;
     }
     return `${numbered("approval", g("id"))} was ${g("decision") ?? "decided"}${withText(g("by"), " by ")}${withText(g("action"), " · ")}.`;
   },

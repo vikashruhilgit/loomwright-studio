@@ -287,6 +287,22 @@ describe("the sentences", () => {
     expect(auditSentence("automate_run_retired", { ...base, loomwright: { close: { outcome: "<b>odd</b>" } } }, refs())).toBe(old);
   });
 
+  it("item 11: a lane card answered without it says where and with what, its text made inert and cut like every payload string", () => {
+    const base = { id: 114, decision: "deny", by: "kernel", action: "Lane L5 asks: LP-SAVE-NOTE", withdrawn_question: "lane_question_answered" };
+    const said = (e: Record<string, unknown>) => auditSentence("approval_decided", { ...base, answered_elsewhere: e }, refs());
+    expect(said({ label: "Save and exit", source: "human", via: "cli", studio_by: null })).toBe("Approval 114 was answered outside Studio: Save and exit · Lane L5 asks: LP-SAVE-NOTE.");
+    expect(said({ label: "Save and exit", source: "policy", via: "policy", studio_by: null })).toBe("Approval 114 was answered by Loomwright's policy: Save and exit · Lane L5 asks: LP-SAVE-NOTE.");
+    expect(said({ label: "Save and exit", source: "human", via: "app", studio_by: "lw-manager" })).toBe("Approval 114 was answered in Studio by lw-manager: Save and exit · Lane L5 asks: LP-SAVE-NOTE.");
+    // The label and who answered are Loomwright's and the kernel's text: escaped and clipped, never raw.
+    const hostile = said({ label: `a\u001b[31mb${"x".repeat(500)}`, source: "human", via: "cli", studio_by: "\u001b[2Jwho" });
+    expect(hostile).not.toContain("\u001b");
+    expect(hostile).toContain("a\\x1b[31mb");
+    expect(hostile).toContain("…");
+    expect(hostile.length).toBeLessThan(300);
+    // No label that reads: the plain denial sentence, never an empty answer.
+    expect(said({ label: "  ", source: "human" })).toBe("Approval 114 was deny by kernel · Lane L5 asks: LP-SAVE-NOTE.");
+  });
+
   it("S1: a lane answer says who answered and whether it came from a card; a card's delivery says what it came to", () => {
     const base = { lane: "L3", parent_run_id: "automate-2026-12-09-005520", label: "Keep parked", line: "lane-launch: launched L3" };
     expect(auditSentence("lane_answered", { ...base, by: "owner" }, refs())).toBe("You answered L3's question in run automate-2026-12-09-005520: Keep parked; Loomwright said: lane-launch: launched L3.");
