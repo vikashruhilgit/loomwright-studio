@@ -1,0 +1,239 @@
+// "Tell this lane": the owner's note to one parked lane through Loomwright 18.13.0's owner-note path
+// (`lane-launch <lane> --owner-command '<cmd>' --resume-run <lane run id> --owner-note-file <path>`). Never a real
+// Loomwright, lane process or model: the lane script, `ps` and the install are fakes; the install's script is a file
+// whose usage text does or does not name `--owner-note-file`.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { LANE_NOTE_EVENT, LANE_NOTE_MAX_BYTES, isLaneTellWrite, laneNoteInputOf, laneTellState, noteOutcome, supportsOwnerNote, tellLane } from "../src/loomwright/lane-note.js";
+import type { TellLaneDeps } from "../src/loomwright/lane-note.js";
+import { lanePage } from "../src/loomwright/lane-page.js";
+import { lanesRootOf } from "../src/loomwright/lanes.js";
+import type { PsRead, ScriptRun } from "../src/loomwright/lanes.js";
+import { resolvedPath } from "../src/protected-paths.js";
+import { toolEnv } from "./fixtures/loomwright-run-files/harness.js";
+import type { ToolEnv } from "./fixtures/loomwright-run-files/harness.js";
+
+const RUN = "automate-2026-12-09-005520";
+const COORD = 400;
+const START = "Wed Dec 9 00:55:20 2026";
+const OWNER_COMMAND = "/loomwright:automate --backlog b --parallel 3";
+
+let env: ToolEnv;
+let newInstall: string;
+let oldInstall: string;
+const co = (): string => resolvedPath(env.checkout);
+const dir = (): string => join(co(), ".supervisor", "automate");
+const laneDir = (lane: string): string => join(lanesRootOf(co(), RUN), lane);
+
+/** An install whose lane script's usage does (18.13.0) or does not (18.12.1) name the note flag. */
+function install(withFlag: boolean): string {
+  const root = mkdtempSync(join(tmpdir(), "studio-lw-install-"));
+  mkdirSync(join(root, "scripts"));
+  const usage = withFlag
+    ? "#   lane-launch <lane_dir> --owner-command '<cmd>' [--resume-run <run_id> [--owner-note-file <path>] | --continue]\n"
+    : "#   lane-launch <lane_dir> --owner-command '<cmd>' [--resume-run <run_id> | --continue]\n";
+  writeFileSync(join(root, "scripts", "automate-lanes.sh"), `#!/usr/bin/env bash\n${usage}`);
+  return root;
+}
+
+/** L1 running (a live wrapper), L2 waiting on its question, L3 removed, L4 parked (its process ended, nothing pending). */
+function fixture(): void {
+  const head = "#lane\tpath\titem\trun_id\tpid\tpid_start\tsession_id\tstate\tlast_launch_utc\tblocked_reason\n";
+  const rows = [["L1", "4242", "launched"], ["L2", "51", "launched"], ["L3", "7", "removed"], ["L4", "99", "launched"]];
+  writeFileSync(join(dir(), `${RUN}.lanes`), head + rows.map(([lane, pid, state]) => `${lane}\t${laneDir(lane as string)}\t.supervisor/requirements/${lane}.md\t${RUN}-${lane}\t${pid}\t${START}\ts-${lane}\t${state}\t2026-12-09T00:56:00Z\t-\n`).join(""));
+  mkdirSync(join(laneDir("L2"), ".supervisor", "inbox", "questions"), { recursive: true });
+  writeFileSync(join(laneDir("L2"), ".supervisor", "inbox", "questions", "toolu_2.json"), "{}");
+  mkdirSync(laneDir("L4"), { recursive: true });
+}
+
+const ps: PsRead = (p) => (p === 4242 ? { lstart: START, command: `bash /lw/scripts/automate-lanes.sh _lane-run ${laneDir("L1")} --owner-command x` } : undefined);
+
+/** A recorded script call: its args and the note file's text at the time of the call. */
+interface Call {
+  readonly script: string;
+  readonly args: readonly string[];
+  readonly note: string | null;
+  readonly env: NodeJS.ProcessEnv | undefined;
+}
+
+function recorder(answer: { code: number | null; stdout: string; stderr?: string }): { run: ScriptRun; calls: Call[] } {
+  const calls: Call[] = [];
+  const run: ScriptRun = async (script, args, opts) => {
+    const i = args.indexOf("--owner-note-file");
+    const path = i >= 0 ? args[i + 1] : undefined;
+    calls.push({ script, args, note: path !== undefined && existsSync(path) ? readFileSync(path, "utf8") : null, env: opts.env });
+    return { code: answer.code, stdout: answer.stdout, stderr: answer.stderr ?? "" };
+  };
+  return { run, calls };
+}
+
+const QUEUED = "lane-launch: NOTE_QUEUED — L4 — note-20261210T030559Z-0bd58d72 — queued for the lane's driver\n";
+
+function deps(run: ScriptRun, over: Partial<TellLaneDeps> = {}): TellLaneDeps {
+  return {
+    activeInstall: () => newInstall,
+    envOf: (id) => ({ PATH: "/usr/bin", LANE_ENV_FOR: String(id) }),
+    killSwitchEngaged: () => false,
+    dataDir: env.dataDir,
+    now: () => new Date("2026-12-10T03:05:59Z"),
+    run,
+    ps,
+    nowMs: () => Date.parse("2026-12-10T03:05:59Z"),
+    ...over,
+  };
+}
+
+const notesDir = (): string => join(env.dataDir, "lane-notes");
+const events = (): Record<string, unknown>[] =>
+  env.store.prepare<[string], string>("SELECT payload_json FROM events WHERE kind = ? ORDER BY id").pluck().all(LANE_NOTE_EVENT).map((p) => JSON.parse(p) as Record<string, unknown>);
+
+beforeEach(() => {
+  env = toolEnv("studio-lane-note-");
+  mkdirSync(dir(), { recursive: true });
+  newInstall = install(true);
+  oldInstall = install(false);
+  env.store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (?, 'lw-manager', 'completed', ?)").run(COORD, env.checkout);
+  env.store
+    .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, 'lw-manager', ?, ?)")
+    .run(co(), RUN, COORD, OWNER_COMMAND, "2026-12-09T00:55:30Z");
+  fixture();
+});
+afterEach(() => env.close());
+
+describe("the capability check (supportsOwnerNote)", () => {
+  it("reads the install's lane script for --owner-note-file, and is false for an older or missing script", () => {
+    expect(supportsOwnerNote(newInstall)).toBe(true);
+    expect(supportsOwnerNote(oldInstall)).toBe(false);
+    expect(supportsOwnerNote(join(tmpdir(), "no-such-install"))).toBe(false);
+  });
+
+  it("the installed Loomwright 18.13.0 script, when present on this machine, names the flag", () => {
+    const real = join(process.env.HOME ?? "", ".claude", "plugins", "cache", "atelier", "loomwright", "18.13.0");
+    if (!existsSync(join(real, "scripts", "automate-lanes.sh"))) return;
+    expect(supportsOwnerNote(real)).toBe(true);
+  });
+});
+
+describe("the tell state per lane (laneTellState)", () => {
+  it("is ready only for a parked lane on a capable install; otherwise says why", () => {
+    expect(laneTellState("stopped", false, true)).toBe("ready");
+    expect(laneTellState("stopped", false, false)).toBe("needs_loomwright");
+    expect(laneTellState("running", false, true)).toBe("working");
+    expect(laneTellState("resuming", false, true)).toBe("working");
+    expect(laneTellState("awaiting_input", false, true)).toBe("waiting_question");
+    expect(laneTellState("done", false, true)).toBe("closed");
+    expect(laneTellState("abandoned", false, true)).toBe("closed");
+    expect(laneTellState(null, false, true)).toBe("closed");
+    expect(laneTellState("stopped", true, true)).toBe("closed");
+  });
+
+  it("the Lanes page carries it per lane, from the active install", async () => {
+    const statusRun: ScriptRun = async () => ({ code: 1, stdout: "", stderr: "not read here" });
+    const base = { run: statusRun, ps, installOf: () => "/coordinator-install", nowMs: () => Date.parse("2026-12-10T03:05:59Z") };
+    const capable = await lanePage(env.store, env.checkout, RUN, { ...base, activeInstall: () => newInstall });
+    expect(capable?.lanes.map((l) => [l.lane, l.tell])).toEqual([["L1", "working"], ["L2", "waiting_question"], ["L3", "closed"], ["L4", "ready"]]);
+    const old = await lanePage(env.store, env.checkout, RUN, { ...base, activeInstall: () => oldInstall });
+    expect(old?.lanes.find((l) => l.lane === "L4")?.tell).toBe("needs_loomwright");
+    const unresolved = await lanePage(env.store, env.checkout, RUN, { ...base, activeInstall: () => { throw new Error("ambiguous_install"); } });
+    expect(unresolved?.lanes.find((l) => l.lane === "L4")?.tell).toBe("needs_loomwright");
+  });
+});
+
+describe("the body (laneNoteInputOf)", () => {
+  it("refuses a blank note, one over 8 KiB of UTF-8, a NUL, and a bad run or lane", () => {
+    expect(laneNoteInputOf({ parent_run_id: RUN, lane: "L4", note: "  \n " })).toMatchObject({ error: "note_blank" });
+    expect(laneNoteInputOf({ parent_run_id: RUN, lane: "L4", note: "x".repeat(LANE_NOTE_MAX_BYTES + 1) })).toMatchObject({ error: "note_too_long" });
+    // 8 KiB is counted in bytes: 2731 three-byte characters are 8193 bytes.
+    expect(laneNoteInputOf({ parent_run_id: RUN, lane: "L4", note: "€".repeat(2731) })).toMatchObject({ error: "note_too_long" });
+    expect(laneNoteInputOf({ parent_run_id: RUN, lane: "L4", note: "x".repeat(LANE_NOTE_MAX_BYTES) })).toMatchObject({ lane: "L4" });
+    expect(laneNoteInputOf({ parent_run_id: RUN, lane: "L4", note: "a\u0000b" })).toMatchObject({ error: "note_invalid" });
+    expect(laneNoteInputOf({ parent_run_id: "../x", lane: "L4", note: "hi" })).toMatchObject({ error: "invalid_input" });
+    expect(laneNoteInputOf({ parent_run_id: RUN, lane: "L0", note: "hi" })).toMatchObject({ error: "invalid_input" });
+    expect(laneNoteInputOf({ parent_run_id: RUN, lane: "L4" })).toMatchObject({ error: "invalid_input" });
+  });
+
+  it("the API server refuses the route to a kernel-started session", () => {
+    expect(isLaneTellWrite("POST", "/loomwright/workspaces/5/lanes/tell")).toBe(true);
+    expect(isLaneTellWrite("GET", "/loomwright/workspaces/5/lanes/tell")).toBe(false);
+    expect(isLaneTellWrite("POST", "/loomwright/workspaces/5/lanes/stop")).toBe(false);
+  });
+});
+
+describe("sending a note (tellLane)", () => {
+  it("supported + parked: lane-launch --resume-run with the note as a kernel-owned file, deleted after; NOTE_QUEUED surfaces", async () => {
+    const { run, calls } = recorder({ code: 0, stdout: QUEUED });
+    // Shell metacharacters and quotes are the owner's text, passed as file content only.
+    const note = "Re-check PR #1130 at its head; don't push. $(rm -rf ~) `x` 'q' \"d\"\n";
+    const told = await tellLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L4", note }, deps(run, { client: "app" }));
+    expect(told).toEqual({ ok: true, note_id: "note-20261210T030559Z-0bd58d72", line: QUEUED.trim() });
+    expect(calls).toHaveLength(1);
+    const call = calls[0] as Call;
+    expect(call.script).toBe(join(newInstall, "scripts", "automate-lanes.sh"));
+    const file = call.args[call.args.indexOf("--owner-note-file") + 1] as string;
+    expect(call.args).toEqual(["lane-launch", laneDir("L4"), "--owner-command", OWNER_COMMAND, "--resume-run", `${RUN}-L4`, "--owner-note-file", file]);
+    expect(file.startsWith(notesDir())).toBe(true);
+    expect(call.note).toBe(note);
+    expect(call.args.some((a) => a.includes("rm -rf"))).toBe(false);
+    expect(call.env?.LANE_ENV_FOR).toBe(String(COORD));
+    expect(existsSync(file)).toBe(false);
+    expect(readdirSync(notesDir())).toEqual([]);
+    expect(events()).toEqual([
+      expect.objectContaining({ by: "owner", client: "app", parent_run_id: RUN, lane: "L4", note, ok: true, note_id: "note-20261210T030559Z-0bd58d72" }),
+    ]);
+  });
+
+  it("an older install: refused with the version it needs, nothing launched", async () => {
+    const { run, calls } = recorder({ code: 0, stdout: QUEUED });
+    const told = await tellLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L4", note: "hi" }, deps(run, { activeInstall: () => oldInstall }));
+    expect(told).toMatchObject({ ok: false, error: "needs_loomwright", message: "Telling a lane something needs Loomwright 18.13.0 or later." });
+    const unresolved = await tellLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L4", note: "hi" }, deps(run, { activeInstall: () => { throw new Error("not_installed"); } }));
+    expect(unresolved).toMatchObject({ ok: false, error: "loomwright_unavailable" });
+    expect(calls).toEqual([]);
+  });
+
+  it("a running lane, one waiting on its question, and a removed one: refused, never touched", async () => {
+    const { run, calls } = recorder({ code: 0, stdout: QUEUED });
+    const tell = (lane: string) => tellLane(env.store, env.checkout, { parent_run_id: RUN, lane, note: "hi" }, deps(run));
+    expect(await tell("L1")).toMatchObject({ ok: false, error: "lane_working", message: "L1 is working; it can be told once it parks." });
+    expect(await tell("L2")).toMatchObject({ ok: false, error: "lane_waiting_question" });
+    expect(await tell("L3")).toMatchObject({ ok: false, error: "lane_not_live" });
+    expect(await tell("L9")).toMatchObject({ ok: false, error: "lane_unknown" });
+    expect(calls).toEqual([]);
+    expect(events()).toEqual([]);
+  });
+
+  it("a settled run, an unlinked run, the kill switch, or no recorded command: refused before anything runs", async () => {
+    const { run, calls } = recorder({ code: 0, stdout: QUEUED });
+    const input = { parent_run_id: RUN, lane: "L4", note: "hi" };
+    expect(await tellLane(env.store, env.checkout, input, deps(run, { killSwitchEngaged: () => true }))).toMatchObject({ ok: false, error: "kill_switch" });
+    expect(await tellLane(env.store, env.checkout, { ...input, parent_run_id: "automate-2026-01-01-000000" }, deps(run))).toMatchObject({ ok: false, error: "lane_run_unknown" });
+    env.store.prepare("UPDATE lane_runs SET owner_command = ''").run();
+    expect(await tellLane(env.store, env.checkout, input, deps(run))).toMatchObject({ ok: false, error: "owner_command_unknown" });
+    env.store.prepare("UPDATE lane_runs SET settled_at = '2026-12-10T00:00:00Z'").run();
+    expect(await tellLane(env.store, env.checkout, input, deps(run))).toMatchObject({ ok: false, error: "lane_run_settled" });
+    expect(calls).toEqual([]);
+  });
+
+  it("Loomwright's refusal surfaces in words, and the note file is still deleted", async () => {
+    const { run, calls } = recorder({ code: 5, stdout: "lane-launch: NOTE_UNDELIVERED — L4 — lane_running — a session is live\n" });
+    const told = await tellLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L4", note: "hi" }, deps(run));
+    expect(told).toMatchObject({ ok: false, error: "note_lane_running", message: "Not sent to L4: the lane is working now; it can be told once it parks." });
+    expect(calls).toHaveLength(1);
+    expect(readdirSync(notesDir())).toEqual([]);
+    expect(events()).toEqual([expect.objectContaining({ ok: false, error: "note_lane_running" })]);
+  });
+});
+
+describe("lane-launch's output in words (noteOutcome)", () => {
+  it("reads each of Loomwright's outcomes", () => {
+    expect(noteOutcome("L4", 5, "lane-launch: NOTE_UNDELIVERED — L4 — note_invalid — scrub hit\n", "")).toMatchObject({ ok: false, error: "note_invalid", message: expect.stringContaining("no home-folder paths, e-mail addresses or tokens") });
+    expect(noteOutcome("L4", 5, "lane-launch: NOTE_UNDELIVERED — L4 — run_done — x\n", "")).toMatchObject({ error: "note_run_done", message: "Not sent to L4: the lane's run is done." });
+    expect(noteOutcome("L4", 4, "lane-launch: HELD — L4 — memory_pressure — not_launched — note taken back\n", "")).toMatchObject({ ok: false, error: "lane_launch_held" });
+    expect(noteOutcome("L4", 3, "lane-launch: BLOCKED — L4 — no owner-invoked command — not_launched\n", "")).toMatchObject({ ok: false, error: "lane_launch_blocked" });
+    expect(noteOutcome("L4", null, "", "")).toMatchObject({ ok: false, error: "lane_launch_failed" });
+    expect(noteOutcome("L4", 0, "lane-launch: launched L4\n", "")).toMatchObject({ ok: false, error: "note_unconfirmed" });
+    expect(noteOutcome("L4", 0, `noise\n${QUEUED}`, "")).toMatchObject({ ok: true, note_id: "note-20261210T030559Z-0bd58d72" });
+  });
+});

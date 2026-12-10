@@ -254,6 +254,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer", origin: "lq8" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes/:run_id", origin: "lq8" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/stop", origin: "lq8" },
+  { method: "POST", path: "/loomwright/workspaces/:id/lanes/tell", origin: "lq8" },
   { method: "GET", path: "/loomwright/lane-sessions", origin: "lq8" },
   { method: "GET", path: "/loomwright/lane-sessions/:session/log", origin: "lq8" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check", origin: "d61" },
@@ -2120,6 +2121,7 @@ export interface ContractRouteMap {
   "POST /loomwright/workspaces/:id/lanes/answer": Route<NoQuery, LaneAnswerBody, LaneAnswerResponse>;
   "GET /loomwright/workspaces/:id/lanes/:run_id": Route<NoQuery, undefined, LanePageResponse>;
   "POST /loomwright/workspaces/:id/lanes/stop": Route<NoQuery, LaneStopBody, LaneStopResponse>;
+  "POST /loomwright/workspaces/:id/lanes/tell": Route<NoQuery, LaneTellBody, LaneTellResponse>;
   "GET /loomwright/lane-sessions": Route<NoQuery, undefined, LaneSessionsResponse>;
   "GET /loomwright/lane-sessions/:session/log": Route<NoQuery, undefined, LaneSessionLogResponse>;
   "GET /loomwright/workspaces/:id/ready-check": Route<NoQuery, undefined, ReadyCheckResponse>;
@@ -2269,7 +2271,15 @@ export interface LaneDetail {
   readonly partial: boolean;
   readonly progress: readonly LaneLogLine[];
   readonly questions: readonly LaneQuestion[];
+  /**
+   * Whether the owner can tell this lane something now (`kernel/src/loomwright/lane-note.ts`): `ready` (a parked lane
+   * on an active Loomwright with `--owner-note-file`, 18.13.0 on), or why not.
+   */
+  readonly tell: LaneTellState;
 }
+
+/** Why "Tell this lane" is on or off for one lane. */
+export type LaneTellState = "ready" | "needs_loomwright" | "working" | "waiting_question" | "closed";
 
 export interface LanePageView {
   readonly lane_run: number;
@@ -2293,6 +2303,22 @@ export interface LanePageResponse {
 export interface LaneStopBody {
   readonly parent_run_id: string;
   readonly lane: string;
+}
+
+/** The owner's note to one parked lane: Loomwright's `lane-launch --resume-run --owner-note-file`. Owner-only. */
+export interface LaneTellBody {
+  readonly parent_run_id: string;
+  readonly lane: string;
+  /** Plain text, not blank, at most 8 KiB of UTF-8. */
+  readonly note: string;
+}
+
+export interface LaneTellResponse {
+  readonly ok: true;
+  /** Loomwright's id for the queued note. */
+  readonly note_id: string;
+  /** Loomwright's `lane-launch: NOTE_QUEUED — …` line. */
+  readonly line: string;
 }
 
 export interface LaneStopResponse {

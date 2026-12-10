@@ -528,7 +528,7 @@ export function RunReply({ run, offline, onReply }: { readonly run: PausedRunVie
           ) : null}
           {laned ? (
             <span className="ticket-foot-note" role="status" data-tone="attention" data-testid="parked-run-reply-lane-limit">
-              Not delivered to lanes: Loomwright has no way to pass a message to a lane, so the coordinator can&apos;t pass your reply on. To steer a lane, answer its own question on the Lanes tab.
+              Not delivered to lanes: this reply goes to the run&apos;s coordinator, not to a lane. To steer a lane, use Tell this lane on the Lanes tab, or answer its own question there.
             </span>
           ) : null}
           <textarea

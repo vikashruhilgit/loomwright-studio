@@ -532,6 +532,15 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `You stopped ${g("lane") ?? "a lane"} of run ${g("parent_run_id") ?? ""}: ${g("outcome") ?? "unknown"}${withText(g("detail"), "; Loomwright said: ")}.`;
   },
+  // The owner's note to a parked lane ("Tell this lane", `kernel/src/loomwright/lane-note.ts`). The note itself is in the
+  // record; the sentence says only where it went and what Loomwright answered.
+  lane_note_sent: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const lane = g("lane") ?? "a lane";
+    if (f.ok === true) return `You told ${lane} of run ${g("parent_run_id") ?? ""} something; Loomwright queued your note${withText(g("note_id"), " ")} and resumed the lane.`;
+    return `You tried to tell ${lane} of run ${g("parent_run_id") ?? ""} something, and it was not sent${withText(g("error"), " (")}${g("error") === undefined ? "" : ")"}${withText(g("line"), "; Loomwright said: ")}.`;
+  },
   lane_question_notified: (p) => {
     const g = reader(p);
     return `The kernel told you ${g("lane") ?? "a lane"} of run ${g("parent_run_id") ?? ""} is asking ${g("header") ?? "a question"}.`;

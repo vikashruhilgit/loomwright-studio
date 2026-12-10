@@ -17,9 +17,9 @@
 //
 // With no `?run=`, the page lists this checkout's kernel-started parallel runs to pick from. Everything from Loomwright
 // and the logs renders as React text only; PR links only for github.com URLs. The page never merges, never edits a lane
-// or a run file, and the kernel refuses its Stop to a kernel-started session.
+// or a run file, and the kernel refuses its Stop and its notes to a kernel-started session.
 import { useEffect, useId, useState } from "react";
-import type { LaneDetail, LaneLogLine, LanePageView, LaneStopResponse, PausedRunsResponse } from "../../api/contract";
+import type { LaneDetail, LaneLogLine, LanePageView, LaneStopResponse, LaneTellState, PausedRunsResponse } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import type { BadgeTone } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
@@ -27,7 +27,7 @@ import { printable } from "../approvals/printable";
 import { safe } from "../settings/model";
 import { durationText } from "../sessions/model";
 import { RunReply, laneSummary, replyToRun } from "../tasks/ParkedRunCard";
-import { readLanePage, readLanes, replyProblem, send, stopOneLane, usePolledRead } from "./cockpit-api";
+import { readLanePage, readLanes, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
 import { PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, tokenWords } from "./LaneRuns";
 import type { ScopeOutcome } from "./LaneRuns";
 import { timeText } from "./model";
@@ -249,36 +249,87 @@ function LaneBlock({ api, workspace, run, lane, now, onChanged }: { readonly api
         </ul>
       )}
       {outcome === null ? null : <ScopeOutcomeNote outcome={outcome} />}
-      {lane.kernel_state === "done" || lane.kernel_state === "abandoned" ? null : <TellLane lane={lane.lane} />}
+      {lane.kernel_state === "done" || lane.kernel_state === "abandoned" ? null : <TellLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} tell={lane.tell} onSent={onChanged} />}
       <h4 className="loomwright-label">Recent progress</h4>
       <ProgressLines lines={lane.progress} />
     </li>
   );
 }
 
-/** Why nothing can be told to a lane (S9): Loomwright has no channel for it (`docs/OPEN_QUESTIONS.md`). */
-export const TELL_LANE_UNAVAILABLE =
-  "Can't be sent: Loomwright has no way to pass a message to a lane. Its coordinator can't pass one on either. To steer this lane, answer its own question when it asks one.";
+/** Loomwright's bound on a note to a lane (`--owner-note-file`: at most 8 KiB of UTF-8). */
+export const TELL_LANE_MAX_BYTES = 8 * 1024;
+
+/** Why "Tell this lane" is off for a lane, in the owner's words (the kernel's `tell`). */
+export const TELL_LANE_WHY: Readonly<Record<Exclude<LaneTellState, "ready">, string>> = Object.freeze({
+  needs_loomwright: "Can't be sent: telling a lane something needs Loomwright 18.13.0 or later. Update Loomwright, then send it.",
+  working: "The lane is working; it can be told once it parks.",
+  waiting_question: "The lane is waiting on its own question: answer it, and add your note to the answer.",
+  closed: "The run has finished; nothing more can be told to this lane.",
+});
+
+/** UTF-8 bytes of `text`, as Loomwright counts the note. */
+const utf8Bytes = (text: string): number => new TextEncoder().encode(text).length;
 
 /**
- * S9: the place a note to one lane would go. Disabled, with the reason as a visible status, until Loomwright offers a
- * channel (for example a note `lane-launch --resume-run` / `--continue` records and the lane reads on resume); Studio
- * would only pass the note on.
+ * "Tell this lane": the owner's note to one parked lane. The kernel writes it to a file Loomwright reads
+ * (`lane-launch --resume-run <lane run> --owner-note-file`, Loomwright 18.13.0 on), which queues it and resumes the
+ * lane's own run; the lane's driver records it and hands it to the lane once, as untrusted owner input. On only when
+ * the kernel says `ready` (a parked lane, a capable install); otherwise disabled, with the reason as a status.
  */
-function TellLane({ lane }: { readonly lane: string }) {
+function TellLane({ api, workspace, parentRunId, lane, tell, onSent }: { readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly tell: LaneTellState; readonly onSent: () => void }) {
   const id = useId();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ readonly text: string; readonly problem: boolean } | null>(null);
+  const ready = tell === "ready";
+  const bytes = utf8Bytes(text);
+  const tooLong = bytes > TELL_LANE_MAX_BYTES;
+  const blank = text.trim() === "";
+  const send = async (): Promise<void> => {
+    setBusy(true);
+    setSaid(null);
+    const reply = await tellOneLane(api, workspace, { parent_run_id: parentRunId, lane, note: text });
+    setBusy(false);
+    if (reply.kind === "ok") {
+      setText("");
+      setSaid({ text: `Sent to ${safe(lane)}. Loomwright queued your note${reply.body.note_id === "" ? "" : ` (${safe(reply.body.note_id)})`} and resumed the lane; it reads it once, as your input.`, problem: false });
+    } else if (reply.kind === "refused") setSaid({ text: safe(reply.message ?? reply.error), problem: true });
+    else setSaid({ text: replyProblem("POST …/lanes/tell", reply), problem: true });
+    onSent();
+  };
+  const why = ready ? null : TELL_LANE_WHY[tell];
   return (
-    <section className="loomwright-area" aria-label={`Tell ${safe(lane)}`} data-testid="lanes-tell">
+    <section className="loomwright-area" aria-label={`Tell ${safe(lane)}`} data-testid="lanes-tell" data-tell={tell}>
       <label className="loomwright-label" htmlFor={id}>
         Tell this lane
       </label>
-      <textarea id={id} className="field-control" rows={2} disabled aria-describedby={`${id}-why`} data-testid="lanes-tell-text" />
-      <Button variant="secondary" size="row" disabled data-testid="lanes-tell-send">
+      <textarea
+        id={id}
+        className="field-control"
+        rows={2}
+        value={text}
+        disabled={!ready || busy}
+        onChange={(e) => setText(e.target.value)}
+        aria-describedby={`${id}-why`}
+        data-testid="lanes-tell-text"
+      />
+      <Button variant="secondary" size="row" disabled={!ready || busy || blank || tooLong} loading={busy} onClick={() => void send()} data-testid="lanes-tell-send">
         Send to lane
       </Button>
-      <p id={`${id}-why`} className="loomwright-problem" role="status" data-tone="attention" data-testid="lanes-tell-status">
-        {TELL_LANE_UNAVAILABLE}
-      </p>
+      {ready ? (
+        <p id={`${id}-why`} className={tooLong ? "loomwright-problem" : "loomwright-quiet"} data-testid="lanes-tell-size">
+          {tooLong ? `${bytes} bytes; Loomwright takes at most ${TELL_LANE_MAX_BYTES} (8 KiB).` : "Loomwright resumes the lane with your note. Plain text; no home-folder paths, e-mail addresses or tokens."}
+        </p>
+      ) : (
+        <p id={`${id}-why`} className="loomwright-problem" role="status" data-tone="attention" data-testid="lanes-tell-status">
+          {why}
+        </p>
+      )}
+      {said === null ? null : (
+        <p className={said.problem ? "loomwright-problem" : "loomwright-quiet"} role={said.problem ? "alert" : "status"} data-testid="lanes-tell-said">
+          {said.text}
+        </p>
+      )}
     </section>
   );
 }
