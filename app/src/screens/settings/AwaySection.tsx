@@ -120,6 +120,7 @@ interface Notice {
 
 /** Why a write failed: the kernel's own sentence for a `400` (attention), else what went wrong (danger). Nothing was changed. */
 function writeFailure(what: string, request: string, reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>): Notice {
+  if (reply.kind === "unreachable" && reply.timedOut === true) return { tone: "attention", text: `${what}: the kernel took too long to answer. It may still have made the change; check before trying again.` };
   if (reply.kind === "unreachable") return { tone: "danger", text: `${what}: the kernel could not be reached. Nothing was changed.` };
   if (reply.kind === "refused" && reply.status === 400 && reply.message !== undefined) return { tone: "attention", text: `${what}: ${safe(reply.message)}. Nothing was stored.` };
   return { tone: "danger", text: `${what}: ${failureDetail(request, reply)}.` };

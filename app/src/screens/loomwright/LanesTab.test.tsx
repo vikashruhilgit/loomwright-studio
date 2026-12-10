@@ -6,7 +6,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LaneDetail, LanePageView, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { LanesTab, laneElapsed, waveText } from "./LanesTab";
+import type { ApiResult } from "../../api/contract";
+import { LanesTab, clockText, laneElapsed, staleLanesText, waveText } from "./LanesTab";
 import { refused } from "./test-fixtures";
 
 afterEach(cleanup);
@@ -72,6 +73,7 @@ function page(over: Partial<LanePageView> = {}): LanePageView {
       lane({ lane: "L3", kernel_state: "done", state: null, steps: [], wave: null, progress: [], counted_tokens: 0 }),
     ],
     read_error: null,
+    lane_states_read: true,
     ...over,
   };
 }
@@ -217,6 +219,88 @@ describe("the Lanes page", () => {
   });
 });
 
+/** What the bridge answers when the kernel did not answer within the call's deadline. */
+const timedOut = (): ApiResult<never> => ({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } });
+
+describe("reading the Lanes page again (2026-12-10)", () => {
+  it("Refresh reads the lanes again now, is busy while the read is in flight, and stamps the newest good read", async () => {
+    const fake = fakeBridge();
+    let release: (() => void) | undefined;
+    let reads = 0;
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", async () => {
+      reads += 1;
+      if (reads === 2) await new Promise<void>((r) => (release = r));
+      return ok({ workspace_id: 5, run: page() });
+    });
+    fake.route("GET /automate/paused-runs", () => ok({ runs: [] }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    await screen.findAllByTestId("lanes-lane");
+    expect(screen.getByTestId("lanes-read-at").textContent).toMatch(/^Read at \d{2}:\d{2}:\d{2}$/);
+    const refresh = screen.getByTestId("lanes-read-refresh");
+    expect(refresh.textContent).toBe("Refresh");
+    fireEvent.click(refresh);
+    await waitFor(() => expect(screen.getByTestId("lanes-read-refresh").textContent).toBe("Reading…"));
+    expect((screen.getByTestId("lanes-read-refresh") as HTMLButtonElement).disabled).toBe(true);
+    release?.();
+    await waitFor(() => expect(screen.getByTestId("lanes-read-refresh").textContent).toBe("Refresh"));
+    expect(reads).toBe(2);
+  });
+
+  it("a read that took too long says so, never 'could not be reached', and the lanes show as the last read's, not as now", async () => {
+    const fake = fakeBridge();
+    let reads = 0;
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => {
+      reads += 1;
+      return reads === 1 ? ok({ workspace_id: 5, run: page({ lanes: [lane({ kernel_state: "stopped", state: "escalated" })] }) }) : timedOut();
+    });
+    fake.route("GET /automate/paused-runs", () => ok({ runs: [] }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    await screen.findAllByTestId("lanes-lane");
+    fireEvent.click(screen.getByTestId("lanes-read-refresh"));
+    const stale = await screen.findByTestId("lanes-stale");
+    expect(stale.textContent).toMatch(/^The lanes took too long to read; showing the read from \d{2}:\d{2}:\d{2}\. Reading again\.$/);
+    expect(stale.textContent).not.toMatch(/could not be reached/);
+    const block = screen.getByTestId("lanes-lane");
+    expect(block.getAttribute("data-stale")).toBe("true");
+    // The old "stopped" is labelled with its read's time, never shown as the lane's state now.
+    expect(within(block).getByText(/^last read \d{2}:\d{2}:\d{2}: stopped$/)).toBeTruthy();
+  });
+
+  it("keeps reading after a failed read while the run is live, and the page recovers by itself", async () => {
+    const fake = fakeBridge();
+    let reads = 0;
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => {
+      reads += 1;
+      if (reads === 2) return timedOut();
+      return ok({ workspace_id: 5, run: page({ lanes: [lane({ kernel_state: reads === 1 ? "stopped" : "running" })] }) });
+    });
+    fake.route("GET /automate/paused-runs", () => ok({ runs: [] }));
+    render(<LanesTab {...{ ...props(fake.bridge, { run: RUN }), pollMs: 10 }} />);
+    await waitFor(() => expect(reads).toBeGreaterThanOrEqual(3));
+    await waitFor(() => expect(screen.getByTestId("lanes-lane").getAttribute("data-state")).toBe("running"));
+    expect(screen.queryByTestId("lanes-stale")).toBeNull();
+  });
+
+  it("when the kernel could not read where the lanes stand, a lane reads 'can't be read now', never stopped", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () =>
+      ok({ workspace_id: 5, run: page({ counts: null, lane_states_read: false, read_error: "where each lane stands can't be read now (its lane table, inbox or process)", lanes: [lane({ kernel_state: null })] }) }),
+    );
+    fake.route("GET /automate/paused-runs", () => ok({ runs: [] }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const block = await screen.findByTestId("lanes-lane");
+    expect(within(block).getByText("can't be read now")).toBeTruthy();
+    expect(within(block).queryByText(/stopped|not on the lane table/)).toBeNull();
+    expect(within(block).queryByTestId("lanes-stop")).toBeNull();
+  });
+
+  it("words a stale read: too slow, unreachable, or the kernel's refusal", () => {
+    expect(staleLanesText({ kind: "unreachable", message: "the kernel took too long to answer", timedOut: true }, "08:41:02")).toBe("The lanes took too long to read; showing the read from 08:41:02. Reading again.");
+    expect(staleLanesText({ kind: "unreachable", message: "the kernel could not be reached" }, "08:41:02")).toBe("The lanes can't be read again: the kernel could not be reached. Showing the read from 08:41:02.");
+    expect(clockText(new Date(2026, 11, 10, 8, 4, 9).getTime())).toBe("08:04:09");
+  });
+});
+
 describe("the run's coordinator on the Lanes page", () => {
   const coordinator = (over: Record<string, unknown> = {}) => ({
     agent: "lw-manager",
@@ -257,6 +341,18 @@ describe("the run's coordinator on the Lanes page", () => {
       body: { agent: "lw-manager", checkout: "/Users/owner/studio-work/loomwright", text: "Relaunch L2 from its last step." },
     });
     expect((await screen.findByTestId("parked-run-reply-note")).textContent).toBe("Sent to the coordinator. Not delivered to any lane: the coordinator can't pass it on.");
+  });
+
+  it("has its own Refresh that reads the coordinator again, with the time of its newest good read", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
+    fake.route("GET /automate/paused-runs", () => ok({ runs: [coordinator()], unreadable: [], unclosed: [] }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    await screen.findByTestId("lanes-coordinator");
+    expect(screen.getByTestId("lanes-coordinator-read-at").textContent).toMatch(/^Read at \d{2}:\d{2}:\d{2}$/);
+    const before = fake.requestsTo("GET /automate/paused-runs").length;
+    fireEvent.click(screen.getByTestId("lanes-coordinator-read-refresh"));
+    await waitFor(() => expect(fake.requestsTo("GET /automate/paused-runs").length).toBe(before + 1));
   });
 
   it("offers no reply while the kernel says one can't be sent, and says why in plain words", async () => {

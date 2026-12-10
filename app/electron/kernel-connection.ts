@@ -59,6 +59,17 @@ export const LONG_REQUEST_TIMEOUT_MS = 600_000;
 /** The contract routes (`"<METHOD> <path>"`) that get `LONG_REQUEST_TIMEOUT_MS`. */
 export const LONG_REQUEST_ROUTES: ReadonlySet<string> = new Set(["GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard"]);
 
+/**
+ * The deadline of the lane reads, which run Loomwright's `lane-status` (and `--inbox`) and read every lane's process
+ * and logs. Measured on 2026-12-10 against the live kernel at load 55 to 78 on 12 CPUs: `GET …/lanes/:run_id` took 7 s
+ * to 48 s and `GET …/lanes` 8 s to 11 s, while `lane-status --json` alone took 4 s. At 10 s the page read "the kernel
+ * could not be reached" while the kernel was answering, then showed an old read; these reads get room to finish.
+ */
+export const SLOW_READ_TIMEOUT_MS = 60_000;
+
+/** The contract routes (`"<METHOD> <path>"`) that get `SLOW_READ_TIMEOUT_MS`. */
+export const SLOW_READ_ROUTES: ReadonlySet<string> = new Set(["GET /loomwright/workspaces/:id/lanes", "GET /loomwright/workspaces/:id/lanes/:run_id"]);
+
 const TOKEN_SHAPE = /^[0-9a-f]{64}$/;
 
 /** The data dir: `STUDIO_DATA_DIR` when set and non-empty, else `~/.loomwright-studio` (the kernel's `resolveDataDir`). */
@@ -123,6 +134,8 @@ export interface KernelConnectionDeps {
   readonly timeoutMs?: number;
   /** The deadline of a `LONG_REQUEST_ROUTES` call. Defaults to `LONG_REQUEST_TIMEOUT_MS`. */
   readonly longTimeoutMs?: number;
+  /** The deadline of a `SLOW_READ_ROUTES` call. Defaults to `SLOW_READ_TIMEOUT_MS`. */
+  readonly slowReadTimeoutMs?: number;
   /** A diagnostic line (never a token, never a response body). Defaults to nothing. */
   readonly log?: (line: string) => void;
   /** The feed's socket. Defaults to `ws`. */
@@ -210,6 +223,9 @@ export function createKernelConnection(deps: KernelConnectionDeps): KernelConnec
   const doFetch = deps.fetch ?? fetch;
   const timeoutMs = deps.timeoutMs ?? REQUEST_TIMEOUT_MS;
   const longTimeoutMs = deps.longTimeoutMs ?? LONG_REQUEST_TIMEOUT_MS;
+  const slowReadTimeoutMs = deps.slowReadTimeoutMs ?? SLOW_READ_TIMEOUT_MS;
+  /** A call's deadline by its route. */
+  const deadlineOf = (route: string): number => (LONG_REQUEST_ROUTES.has(route) ? longTimeoutMs : SLOW_READ_ROUTES.has(route) ? slowReadTimeoutMs : timeoutMs);
   const log = deps.log ?? (() => undefined);
   const openSocket =
     deps.openSocket ?? ((url: string, headers: Readonly<Record<string, string>>): FeedSocket => new WebSocket(url, { headers: { ...headers } }) as unknown as FeedSocket);
@@ -315,7 +331,7 @@ export function createKernelConnection(deps: KernelConnectionDeps): KernelConnec
       const where = await locate();
       if ("state" in where) return { ok: false, status: 0, connection: where };
       // `contractPath` matched `req.path` to the route segment by segment, so it is the route's own template here.
-      return send(where, req.method, path, req.query, req.body, LONG_REQUEST_ROUTES.has(`${req.method} ${req.path}`) ? longTimeoutMs : timeoutMs);
+      return send(where, req.method, path, req.query, req.body, deadlineOf(`${req.method} ${req.path}`));
     },
 
     async openFeed(after, onFrame) {

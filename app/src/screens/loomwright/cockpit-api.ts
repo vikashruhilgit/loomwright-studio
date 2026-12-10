@@ -173,7 +173,7 @@ export const setPaused = (api: StudioBridge, paused: boolean): Promise<Reply<Pau
 
 /** A failed reply in words for a one-line notice. */
 export function replyProblem(request: string, reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>): string {
-  return reply.kind === "unreachable" ? "the kernel could not be reached" : failureDetail(request, reply);
+  return reply.kind === "unreachable" ? reply.message : failureDetail(request, reply);
 }
 
 /** Whether a row or a workspace read has something running that a later read will change. */
@@ -186,33 +186,61 @@ export interface PolledRead<R> {
   readonly read: Read<R>;
   /** Read again now. */
   readonly reload: () => void;
+  /** Whether a read is in flight now. */
+  readonly reading: boolean;
+  /** When (epoch ms) the newest good answer landed: what a "Read at" stamp shows; undefined before the first. */
+  readonly lastOkAt: number | undefined;
 }
 
 /**
- * Reads with `load` on mount and whenever `key` changes, and again every `pollMs` while `busy(body)` holds. A read
- * that lands after `key` changed (or after unmount) is dropped. `load` and `busy` are read when called, never captured.
- * An empty `key` reads nothing (the route is not on show).
+ * Whether to read again in `pollMs` after `reply` landed: while the newest good body is `busy`, also after a failed
+ * read (a slow or briefly unreachable kernel is read again, never left on a stale page), and after a failed read
+ * with no good one yet; never after a 4xx refusal. Pure.
+ */
+export function pollsAgain<R>(reply: Reply<R>, lastOk: R | undefined, busy: (body: R) => boolean): boolean {
+  if (reply.kind === "ok") return busy(reply.body);
+  // A 4xx refusal (an unknown run, a bad request) answers the same next time; a 5xx (the kernel still starting) may not.
+  if (reply.kind === "refused" && reply.status < 500) return false;
+  return lastOk === undefined || busy(lastOk);
+}
+
+/**
+ * Reads with `load` on mount and whenever `key` changes, and again every `pollMs` while `pollsAgain` holds (a failed
+ * read is retried while the page shows something live). A read that lands after `key` changed (or after unmount) is
+ * dropped. `load` and `busy` are read when called, never captured. An empty `key` reads nothing (the route is not on
+ * show). `reload` while a read is in flight starts a new one; the older answer is dropped.
  */
 export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, busy: (body: R) => boolean, pollMs: number): PolledRead<R> {
   const [read, setRead] = useState<Read<R>>(NOT_READ);
   const [tick, setTick] = useState(0);
+  const [reading, setReading] = useState(false);
+  const [lastOkAt, setLastOkAt] = useState<number | undefined>(undefined);
   const latest = useRef({ load, busy });
   latest.current = { load, busy };
+  const lastOk = useRef<R | undefined>(undefined);
   const reload = useCallback(() => setTick((t) => t + 1), []);
 
   useEffect(() => {
     setRead(NOT_READ);
+    setLastOkAt(undefined);
+    lastOk.current = undefined;
   }, [key]);
 
   useEffect(() => {
     if (key === "") return;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    setReading(true);
     void (async () => {
       const reply = await latest.current.load();
       if (!live) return;
+      setReading(false);
+      if (reply.kind === "ok") {
+        lastOk.current = reply.body;
+        setLastOkAt(Date.now());
+      }
       setRead((prev) => nextRead(prev, reply));
-      if (reply.kind === "ok" && latest.current.busy(reply.body)) timer = setTimeout(() => setTick((t) => t + 1), pollMs);
+      if (pollsAgain(reply, lastOk.current, latest.current.busy)) timer = setTimeout(() => setTick((t) => t + 1), pollMs);
     })();
     return () => {
       live = false;
@@ -220,5 +248,5 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
     };
   }, [key, tick, pollMs]);
 
-  return { read, reload };
+  return { read, reload, reading, lastOkAt };
 }

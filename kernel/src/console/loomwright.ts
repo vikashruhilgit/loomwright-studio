@@ -73,7 +73,7 @@ import type { CockpitToolBody } from "../loomwright/cockpit-tools.js";
 import { cachedReportBodies, parseReportScheduleInput, readJsonPointer, refreshReports, runDueReportRefreshes, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
 import type { ReportInstall, ReportRunner, ReportsDeps, ServedReportBody } from "../loomwright/reports.js";
 import type { RunStateRead } from "../automate/run-state.js";
-import { answerLane, installOfSession, laneAnswerInputOf, laneQuestionsDue, workspaceLanes } from "../loomwright/lane-view.js";
+import { answerLane, installOfSession, laneAnswerInputOf, laneQuestionsDue, laneReadInstallOf, workspaceLanes } from "../loomwright/lane-view.js";
 import { lanePage, laneStopInputOf, stopOneLane } from "../loomwright/lane-page.js";
 import { isClaudeSessionId, laneSessionLog, laneSessionRows } from "../loomwright/lane-log.js";
 import type { LaneSessionRow } from "../loomwright/lane-log.js";
@@ -749,10 +749,10 @@ const managerAnswersRoute = withEngine((_engine, req) => {
 });
 
 /** lq8 (D60): every kernel-started parallel run in the workspace's checkout: its lanes, questions, usage and last stop. */
-const lanesRoute = withEngine(async (_engine, req) => {
+const lanesRoute = withEngine(async (engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
-  return { status: 200, body: { workspace_id: ws.id, runs: await workspaceLanes(req.store, ws.path, { installOf: (id) => installOfSession(req.store, id) }) } };
+  return { status: 200, body: { workspace_id: ws.id, runs: await workspaceLanes(req.store, ws.path, { installOf: laneReadInstallOf(req.store, () => engine.resolveInstall(ws.path).installPath) }) } };
 });
 
 /** lq8 (D60): the owner's answer to one lane question (`lane-answer`, or `lane-scope-decide` for a lane held `scope_hold`, with the lane command env). The API server refuses it to a session. */
@@ -769,11 +769,11 @@ const laneAnswerRoute = withEngine(async (engine, req) => {
 });
 
 /** The Lanes page: one kernel-started parallel run, one block per lane (`../loomwright/lane-page.ts`). */
-const lanePageRoute = withEngine(async (_engine, req) => {
+const lanePageRoute = withEngine(async (engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
   const runId = req.params.run_id ?? "";
-  const view = await lanePage(req.store, ws.path, runId, { installOf: (id) => installOfSession(req.store, id) });
+  const view = await lanePage(req.store, ws.path, runId, { installOf: laneReadInstallOf(req.store, () => engine.resolveInstall(ws.path).installPath) });
   return view === undefined ? refusal("not_found", `no kernel-started parallel run ${runId} in this workspace`) : { status: 200, body: { workspace_id: ws.id, run: view } };
 });
 

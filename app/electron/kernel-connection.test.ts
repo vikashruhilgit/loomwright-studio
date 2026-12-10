@@ -7,7 +7,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { API_HOST, LONG_REQUEST_ROUTES, LONG_REQUEST_TIMEOUT_MS, contractPath, createKernelConnection, resolveDataDir, tokenReaderFor } from "./kernel-connection";
+import { API_HOST, LONG_REQUEST_ROUTES, LONG_REQUEST_TIMEOUT_MS, SLOW_READ_ROUTES, SLOW_READ_TIMEOUT_MS, contractPath, createKernelConnection, resolveDataDir, tokenReaderFor } from "./kernel-connection";
 import type { FeedSocket, KernelConnectionDeps } from "./kernel-connection";
 
 /** A token of the kernel's shape that appears nowhere else, so any leak of it is visible. */
@@ -307,5 +307,24 @@ describe("the per-call deadline", () => {
     expect(LONG_REQUEST_ROUTES).toEqual(new Set(["GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard"]));
     // Above the kernel's own worst case for a Discard: a plan (janitor 120 s, ls-remote 30 s, git reads), act and a re-read (120 s each), the deletes.
     expect(LONG_REQUEST_TIMEOUT_MS).toBeGreaterThan(120_000 * 3 + 30_000 * 2 + 10_000 * 6);
+  });
+
+  it("the lane reads get the slow-read deadline (measured 7 s to 48 s under load); other reads keep the short one", async () => {
+    writeApiInfo({ pid: 4242, port: 51_234 });
+    const slow = ((_url: URL | string, init?: RequestInit) =>
+      new Promise<Response>((resolve, reject) => {
+        const timer = setTimeout(() => resolve(jsonResponse(200, { runs: [] })), 60);
+        init?.signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(init.signal?.reason);
+        });
+      })) as typeof fetch;
+    const conn = createKernelConnection(deps({ fetch: slow, timeoutMs: 10, slowReadTimeoutMs: 5_000 }));
+    expect(await conn.request({ method: "GET", path: "/loomwright/workspaces/:id/lanes/:run_id", params: { id: 3, run_id: "automate-2026-12-09-005520" } })).toEqual({ ok: true, status: 200, body: { runs: [] } });
+    expect(await conn.request({ method: "GET", path: "/loomwright/workspaces/:id/lanes", params: { id: 3 } })).toEqual({ ok: true, status: 200, body: { runs: [] } });
+    expect(await conn.request({ method: "GET", path: "/automate/paused-runs" })).toEqual({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } });
+    expect(SLOW_READ_ROUTES).toEqual(new Set(["GET /loomwright/workspaces/:id/lanes", "GET /loomwright/workspaces/:id/lanes/:run_id"]));
+    // Above the worst lane-page read measured on the live kernel (48 s at load 78 on 12 CPUs).
+    expect(SLOW_READ_TIMEOUT_MS).toBeGreaterThan(48_000);
   });
 });

@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isLaneStopWrite, LANE_STOP_OWNER_EVENT, lanePage, laneStopInputOf, parseLaneStatusDetail, stopOneLane } from "../src/loomwright/lane-page.js";
 import { laneLogLines, laneSessionLog, laneSessionRows } from "../src/loomwright/lane-log.js";
-import { lanesRootOf } from "../src/loomwright/lanes.js";
+import { PsReadError, lanesRootOf, parsePsLine, psRead, psReadWith, readLanesOf, stopLane } from "../src/loomwright/lanes.js";
+import { laneReadInstallOf } from "../src/loomwright/lane-view.js";
 import type { PsRead, ScriptRun, StopLaneDeps } from "../src/loomwright/lanes.js";
 import { LANE_STOP_EVENT } from "../src/loomwright/lane-watch.js";
 import { resolvedPath } from "../src/protected-paths.js";
@@ -143,6 +144,37 @@ describe("the Lanes page read (lanePage)", () => {
     expect(noInstall?.read_error).toBe("the coordinator session's Loomwright install is not recorded");
   });
 
+  it("never reads a lane stopped from a failed ps: the lane states read as unknown, with the reason (2026-12-10)", async () => {
+    // Seen 2026-12-10 at load 55 to 78 on 12 CPUs: a `ps` that timed out was read as "no such process", so a working
+    // lane (Loomwright: running, pid 31523) showed "stopped".
+    const failing: PsRead = (p) => {
+      throw new PsReadError(p, "ETIMEDOUT");
+    };
+    expect(readLanesOf(co(), RUN, failing, deps.nowMs())).toBeUndefined();
+    const view = await lanePage(env.store, env.checkout, RUN, { ...deps, ps: failing });
+    expect(view?.lane_states_read).toBe(false);
+    expect(view?.counts).toBeNull();
+    expect(view?.lanes.map((l) => [l.lane, l.kernel_state, l.state])).toEqual([["L1", null, "ready_for_release"], ["L2", null, "awaiting_input"], ["L3", null, null]]);
+    expect(view?.read_error).toBe("where each lane stands can't be read now (its lane table, inbox or process)");
+    expect((await lanePage(env.store, env.checkout, RUN, deps))?.lane_states_read).toBe(true);
+  });
+
+  it("runs lane-status and lane-status --inbox together, so the page waits for the slower one, not their sum", async () => {
+    let inFlight = 0;
+    let most = 0;
+    const slowRun: ScriptRun = async (script, args, opts) => {
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await new Promise((r) => setTimeout(r, 20));
+      inFlight -= 1;
+      return run(script, args, opts);
+    };
+    const view = await lanePage(env.store, env.checkout, RUN, { ...deps, run: slowRun });
+    expect(most).toBe(2);
+    expect(view?.read_error).toBeNull();
+    expect(view?.lanes.find((l) => l.lane === "L2")?.questions.map((q) => q.tool_use_id)).toEqual(["toolu_2"]);
+  });
+
   it("parses lane-status's document: a non-JSON line or a malformed lane is dropped, not thrown", () => {
     expect(parseLaneStatusDetail("not json")).toBeUndefined();
     const d = parseLaneStatusDetail(`note\n${j({ ...STATUS, lanes: [...STATUS.lanes, { lane: "nope" }], waves: [{ lanes: ["L1", "bad"], pr: 5 }] })}`);
@@ -196,6 +228,93 @@ describe("the owner's Stop on one lane (stopOneLane)", () => {
     expect(isLaneStopWrite("POST", "/loomwright/workspaces/3/lanes/stop")).toBe(true);
     expect(isLaneStopWrite("GET", "/loomwright/workspaces/3/lanes/stop")).toBe(false);
     expect(isLaneStopWrite("POST", "/loomwright/workspaces/3/lanes/answer")).toBe(false);
+  });
+});
+
+describe("ps, the lane liveness read", () => {
+  it("reads this process's own start and command in one ps call, and a pid that does not exist as gone", () => {
+    const self = psRead(process.pid);
+    expect(self?.lstart).toMatch(/^\w{3} \w{3} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/);
+    expect(self?.command).toContain("node");
+    // The highest pid macOS hands out is 99998; 99999 never names a process.
+    expect(psRead(99_999)).toBeUndefined();
+  });
+
+  it("a ps that timed out or could not start throws; only ps's own 'no such process' (exit 1, no output) is gone", () => {
+    const throwing = (e: Record<string, unknown>) =>
+      psReadWith(() => {
+        throw Object.assign(new Error("ps"), e);
+      });
+    // execFileSync's timeout: SIGTERM, ETIMEDOUT, status null. This used to read as gone, so the lane read "stopped".
+    expect(() => throwing({ status: null, signal: "SIGTERM", code: "ETIMEDOUT", stdout: "" })(31523)).toThrow(PsReadError);
+    expect(() => throwing({ code: "EAGAIN" })(31523)).toThrow(/ps -p 31523 failed: EAGAIN/);
+    expect(throwing({ status: 1, signal: null, stdout: "" })(31523)).toBeUndefined();
+    expect(() => psReadWith(() => "nonsense\n")(31523)).toThrow(/unreadable output/);
+    expect(psReadWith(() => "")(31523)).toBeUndefined();
+  });
+
+  it("a lane whose ps times out reads unknown on the Lanes page, never stopped", async () => {
+    const timedOut = psReadWith(() => {
+      throw Object.assign(new Error("spawnSync /bin/ps ETIMEDOUT"), { status: null, signal: "SIGTERM", code: "ETIMEDOUT", stdout: "" });
+    });
+    const view = await lanePage(env.store, env.checkout, RUN, { ...deps, ps: timedOut });
+    expect(view?.lanes.some((l) => l.kernel_state === "stopped")).toBe(false);
+    expect(view?.lane_states_read).toBe(false);
+  });
+
+  it("parses one ps line: lstart is its first five words, the command the rest", () => {
+    expect(parsePsLine("Thu Dec 10 08:39:55 2026     bash /lw/automate-lanes.sh _lane-run /x/L1 --owner-command x")).toEqual({
+      lstart: "Thu Dec 10 08:39:55 2026",
+      command: "bash /lw/automate-lanes.sh _lane-run /x/L1 --owner-command x",
+    });
+    expect(parsePsLine("Wed Dec  9 22:00:01 2026   zsh")).toEqual({ lstart: "Wed Dec  9 22:00:01 2026", command: "zsh" });
+    expect(parsePsLine("garbage")).toBeUndefined();
+  });
+
+  it("a Stop whose ps fails sends no signal and says why, after Loomwright refused", async () => {
+    let signalled = 0;
+    const out = await stopLane(
+      {
+        run: async () => ({ code: 1, stdout: "lane-remove: refused L1 (busy)\n", stderr: "" }),
+        ps: (p) => {
+          throw new PsReadError(p, "ETIMEDOUT");
+        },
+        signal: () => {
+          signalled += 1;
+        },
+        sleep: async () => undefined,
+      },
+      "/lw",
+      co(),
+      RUN,
+      { lane: "L1", path: laneDir("L1"), item: null, run_id: null, pid: 4242, pid_start: START, session_id: null, state: "launched" },
+      "stop",
+    );
+    expect(signalled).toBe(0);
+    expect(out.outcome).toBe("failed");
+    expect(out.detail).toMatch(/can't be read now \(ps failed\)/);
+  });
+});
+
+describe("the install a lane read runs (laneReadInstallOf)", () => {
+  it("uses the install active now, resolved once per call, not the one the coordinator session recorded (2026-12-09)", () => {
+    env.store.prepare("UPDATE sessions SET loomwright_path = ? WHERE id = ?").run("/nowhere/18.11.11", COORD);
+    let resolved = 0;
+    const installOf = laneReadInstallOf(env.store, () => {
+      resolved += 1;
+      return "/lw/18.12.0";
+    });
+    expect(installOf(COORD)).toBe("/lw/18.12.0");
+    expect(installOf(COORD)).toBe("/lw/18.12.0");
+    expect(resolved).toBe(1);
+  });
+
+  it("falls back to the coordinator session's recorded install only when the active one can't be resolved", () => {
+    const installOf = laneReadInstallOf(env.store, () => {
+      throw new Error("ambiguous_install");
+    });
+    // The fixture session has no recorded install: nothing to fall back to.
+    expect(installOf(COORD)).toBeUndefined();
   });
 });
 

@@ -1719,10 +1719,12 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     expect(lanes.match(/\bspawn\(/g)).toHaveLength(1);
     expect(lanes).toContain('spawn("/bin/bash", [script, ...args], { cwd: opts.cwd, env: opts.env ?? process.env, detached: true, stdio: ["pipe", "pipe", "pipe"] })');
     expect(lanes).not.toMatch(/\bexecFile\(|shell:\s*true/);
-    expect(lanes.match(/\bexecFileSync\(/g)).toHaveLength(3);
+    expect(lanes.match(/\bexecFileSync\(/g)).toHaveLength(2);
     expect(lanes).toContain('execFileSync("/bin/bash", [laneScriptOf(installPath), "init-check", "--parallel", String(n)]');
-    expect(lanes).toContain('execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], opts)');
-    expect(lanes).toContain('execFileSync("/bin/ps", ["-ww", "-o", "command=", "-p", String(pid)], opts)');
+    // 2026-12-10: one `ps` per pid (it runs on the event loop), reading only a pid's start time and command line.
+    expect(lanes).toContain('execFileSync("/bin/ps", [...args], { encoding: "utf8", timeout: PS_TIMEOUT_MS, stdio: ["ignore", "pipe", "ignore"] })');
+    expect(lanes).toContain('exec(["-ww", "-o", "lstart=", "-o", "command=", "-p", String(pid)])');
+    expect(lanes.match(/\bexec\(\[/g)).toHaveLength(1);
     expect(lanes.match(/process\.kill\(/g)).toHaveLength(1);
     expect(lanes).toContain('signal: (pid, signal) => process.kill(pid, signal),');
     expect(lanes).toContain('readonly signal: (pid: number, signal: "SIGTERM") => void;');

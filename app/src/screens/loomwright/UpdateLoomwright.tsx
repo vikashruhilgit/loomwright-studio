@@ -72,6 +72,9 @@ export function runResultText(run: PluginUpdateRun, now?: Pick<PluginUpdateRespo
   }
 }
 
+/** A click whose answer ran past its deadline: the update may have started; its own record says how it ended. */
+export const UPDATE_CLICK_SLOW_TEXT = "The kernel took too long to answer the click. The update may have started; how it ends shows here once the kernel answers.";
+
 export interface UpdateLoomwrightProps {
   readonly api: StudioBridge;
   readonly pollMs: number;
@@ -83,20 +86,27 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
   const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [watching, setWatching] = useState(false);
+  /**
+   * Watching an update the owner started here: the `started_at` of the run shown when they clicked (null: none), so
+   * an earlier run's outcome is never taken for this one's. False when not watching.
+   */
+  const [watching, setWatching] = useState<string | null | false>(false);
   const [switching, setSwitching] = useState(false);
   const { read, reload } = usePolledRead(
     "plugin-update",
     () => readPluginUpdate(api),
-    (body) => body.run?.state === "running",
+    // While watching, read on until the update's own record says how it ended (a click that timed out included).
+    (body) => body.run?.state === "running" || watching !== false,
     pollMs,
   );
   const body = read.lastOk;
   const run = body?.run ?? null;
-  const ended = watching && run !== null && run.state !== "running";
+  const ended = watching !== false && run !== null && run.state !== "running" && run.started_at !== watching;
   useEffect(() => {
     if (!ended) return;
     setWatching(false);
+    // The update's own record now says how it ended: the slow click's "may have started" no longer applies.
+    setProblem((p) => (p === UPDATE_CLICK_SLOW_TEXT ? null : p));
     onUpdated?.();
   }, [ended, onUpdated]);
   if (body === undefined) {
@@ -113,13 +123,19 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
   const blocked = body.blockers.length > 0;
   const noBinary = body.binary === null;
   const start = async (): Promise<void> => {
+    const shownBefore = run?.started_at ?? null;
     setSending(true);
     setProblem(null);
     const reply = await startPluginUpdate(api);
     setSending(false);
     setConfirming(false);
-    if (reply.kind === "ok") setWatching(true);
-    else setProblem(reply.kind === "refused" ? (reply.message ?? reply.error) : replyProblem("POST /loomwright/plugin-update", reply));
+    if (reply.kind === "ok") setWatching(shownBefore);
+    else if (reply.kind === "unreachable" && reply.timedOut === true) {
+      // The kernel starts the update before it answers, so a slow answer may still have started it (2026-12-09: 18.12.0
+      // installed while this said "the kernel could not be reached"). Watch the update's own record for how it ended.
+      setWatching(shownBefore);
+      setProblem(UPDATE_CLICK_SLOW_TEXT);
+    } else setProblem(reply.kind === "refused" ? (reply.message ?? reply.error) : replyProblem("POST /loomwright/plugin-update", reply));
     reload();
   };
 

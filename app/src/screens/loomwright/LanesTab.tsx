@@ -15,11 +15,16 @@
 // card's own reply box (`RunReply`, `POST /automate/paused-runs/:run_id/reply`), which continues that session. The
 // kernel refuses it while a run lock is held or a run session is live (never a second coordinator), and says why.
 //
+// The page and the coordinator block each have Refresh (busy while reading) and the time of their newest good read. A
+// read that fails keeps the last good one on show, says why ("took too long" for a slow kernel, never "could not be
+// reached"), labels each lane's state with that read's time, and keeps reading until a read lands.
+//
 // With no `?run=`, the page lists this checkout's kernel-started parallel runs to pick from. Everything from Loomwright
 // and the logs renders as React text only; PR links only for github.com URLs. The page never merges, never edits a lane
 // or a run file, and the kernel refuses its Stop to a kernel-started session.
 import { useEffect, useId, useState } from "react";
 import type { LaneDetail, LaneLogLine, LanePageView, LaneStopResponse, PausedRunsResponse } from "../../api/contract";
+import type { Reply } from "../schedules/model";
 import { Badge } from "../../components/Badge/Badge";
 import type { BadgeTone } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
@@ -84,6 +89,34 @@ export function waveText(wave: LaneDetail["wave"]): string | null {
   const name = wave.wave === null ? "A wave" : `Wave ${wave.wave}`;
   if (wave.state === "working") return `${name}, being worked now`;
   return `${name}${wave.state === null ? "" : ` (${safe(wave.state)})`}`;
+}
+
+/** A read's local clock time, `HH:MM:SS`. */
+export function clockText(ms: number): string {
+  const at = new Date(ms);
+  return [at.getHours(), at.getMinutes(), at.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
+/**
+ * Why the newest read of the lanes failed while an older good one shows, in words. A read that ran past its deadline
+ * says so ("took too long"), never "could not be reached": the kernel was answering, only slowly (2026-12-10).
+ */
+export function staleLanesText(failed: Exclude<Reply<unknown>, { readonly kind: "ok" }>, readAt: string): string {
+  if (failed.kind === "unreachable" && failed.timedOut === true) return `The lanes took too long to read; showing the read from ${readAt}. Reading again.`;
+  if (failed.kind === "unreachable") return `The lanes can't be read again: ${failed.message}. Showing the read from ${readAt}.`;
+  return `The lanes can't be read again: ${replyProblem("GET …/lanes/:run_id", failed)}. Showing the read from ${readAt}.`;
+}
+
+/** Refresh (reads again now; busy while a read is in flight) and the time of the newest good read. */
+function ReadControl({ reading, lastOkAt, onRefresh, label, testId }: { readonly reading: boolean; readonly lastOkAt: number | undefined; readonly onRefresh: () => void; readonly label: string; readonly testId: string }) {
+  return (
+    <span className="loomwright-quiet" data-testid={testId}>
+      <Button size="row" variant="secondary" loading={reading} disabled={reading} onClick={onRefresh} aria-label={label} data-testid={`${testId}-refresh`}>
+        {reading ? "Reading…" : "Refresh"}
+      </Button>{" "}
+      <span data-testid={`${testId}-at`}>{lastOkAt === undefined ? "Not read yet" : `Read at ${clockText(lastOkAt)}`}</span>
+    </span>
+  );
 }
 
 /** Ticks every second while `on`, for the live elapsed time. */
@@ -167,15 +200,43 @@ function StopLane({ api, workspace, parentRunId, lane, onStopped }: { readonly a
   );
 }
 
-function LaneBlock({ api, workspace, run, lane, now, onChanged }: { readonly api: TabProps["api"]; readonly workspace: number; readonly run: LanePageView; readonly lane: LaneDetail; readonly now: number; readonly onChanged: () => void }) {
-  const ks = lane.kernel_state === null ? null : KERNEL_STATE[lane.kernel_state];
+/**
+ * A lane's state badge. From a read that failed since (`staleAt`, the good read's time) the state is that read's,
+ * labelled with its time and never toned as if current. When the kernel could not read where the lanes stand
+ * (`lane_states_read` false), "can't be read now", never "stopped" or "not on the lane table".
+ */
+function LaneStateBadge({ lane, statesRead, staleAt }: { readonly lane: LaneDetail; readonly statesRead: boolean; readonly staleAt: string | null }) {
+  if (lane.kernel_state === null) return <Badge tone="neutral">{statesRead ? "not on the lane table" : "can't be read now"}</Badge>;
+  const ks = KERNEL_STATE[lane.kernel_state];
+  const words = ks?.words ?? safe(lane.kernel_state);
+  if (staleAt !== null) return <Badge tone="neutral">{`last read ${staleAt}: ${words}`}</Badge>;
+  return ks === undefined ? <Badge tone="neutral">not on the lane table</Badge> : <Badge tone={ks.tone}>{ks.words}</Badge>;
+}
+
+function LaneBlock({
+  api,
+  workspace,
+  run,
+  lane,
+  now,
+  onChanged,
+  staleAt,
+}: {
+  readonly api: TabProps["api"];
+  readonly workspace: number;
+  readonly run: LanePageView;
+  readonly lane: LaneDetail;
+  readonly now: number;
+  readonly onChanged: () => void;
+  readonly staleAt: string | null;
+}) {
   const wave = waveText(lane.wave);
   const [outcome, setOutcome] = useState<ScopeOutcome | null>(null);
   return (
-    <li className="loomwright-row lanes-lane" data-testid="lanes-lane" data-lane={lane.lane} data-state={lane.kernel_state ?? "unknown"}>
+    <li className="loomwright-row lanes-lane" data-testid="lanes-lane" data-lane={lane.lane} data-state={lane.kernel_state ?? "unknown"} data-stale={staleAt === null ? undefined : "true"}>
       <div className="loomwright-row-head">
         <h3 className="loomwright-row-name loomwright-mono">{safe(lane.lane)}</h3>
-        {ks === undefined || ks === null ? <Badge tone="neutral">not on the lane table</Badge> : <Badge tone={ks.tone}>{ks.words}</Badge>}
+        <LaneStateBadge lane={lane} statesRead={run.lane_states_read !== false} staleAt={staleAt} />
         {lane.state === null || lane.state === lane.kernel_state ? null : <span className="loomwright-quiet" data-testid="lanes-lw-state">{`Loomwright: ${safe(lane.state.replace(/_/g, " "))}`}</span>}
         {stoppable(lane, run.settled) ? <StopLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} onStopped={onChanged} /> : <span />}
       </div>
@@ -294,14 +355,17 @@ const REPLY_BLOCK_WORDS: Readonly<Record<string, string>> = Object.freeze({
 
 /** The run's coordinator: its last message and the reply box, from the Tasks card's own read (`GET /automate/paused-runs`). */
 function CoordinatorReply({ api, workspace, runId, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly pollMs: number }) {
-  const { read, reload } = usePolledRead(`lane-coordinator:${workspace}:${runId}`, () => send<PausedRunsResponse>(api, { method: "GET", path: "/automate/paused-runs" }), () => true, pollMs);
+  const { read, reload, reading, lastOkAt } = usePolledRead(`lane-coordinator:${workspace}:${runId}`, () => send<PausedRunsResponse>(api, { method: "GET", path: "/automate/paused-runs" }), () => true, pollMs);
   const run = read.lastOk?.runs.find((r) => r.run_id === runId && r.workspace_id === workspace);
   const last = run?.last_session ?? null;
   if (run === undefined || last === null) return null;
   const blocked = run.reply_blocked;
   return (
     <section className="loomwright-area" aria-label="The run's coordinator" data-testid="lanes-coordinator">
-      <h4 className="loomwright-label">{`The run's coordinator (session #${last.id})`}</h4>
+      <div className="loomwright-bar">
+        <h4 className="loomwright-label">{`The run's coordinator (session #${last.id})`}</h4>
+        <ReadControl reading={reading} lastOkAt={lastOkAt} onRefresh={reload} label="Refresh the coordinator" testId="lanes-coordinator-read" />
+      </div>
       {last.message === null ? null : (
         <p className="loomwright-quiet parked-run-last-text" data-testid="lanes-coordinator-last">
           {printable(last.message, true)}
@@ -327,18 +391,22 @@ function CoordinatorReply({ api, workspace, runId, pollMs }: { readonly api: Tab
 
 /** One run's Lanes page. */
 function RunLanesPage({ api, workspace, runId, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly pollMs: number }) {
-  const { read, reload } = usePolledRead(`lane-page:${workspace}:${runId}`, () => readLanePage(api, workspace, runId), (body) => !body.run.settled, pollMs);
+  const { read, reload, reading, lastOkAt } = usePolledRead(`lane-page:${workspace}:${runId}`, () => readLanePage(api, workspace, runId), (body) => !body.run.settled, pollMs);
   const run = read.lastOk?.run;
   const live = run !== undefined && !run.settled && run.lanes.some((l) => l.kernel_state === "running" || l.kernel_state === "awaiting_input" || l.kernel_state === "resuming");
   const now = useNow(live);
   const failed = read.latest !== undefined && read.latest.kind !== "ok" ? read.latest : undefined;
   if (run === undefined) {
     return (
-      <Note testId="lanes-state">
-        {failed === undefined ? "Reading the run's lanes…" : failed.kind === "refused" ? safe(failed.message ?? failed.error) : `The lanes can't be read: ${replyProblem("GET …/lanes/:run_id", failed)}.`}
-      </Note>
+      <>
+        <Note testId="lanes-state">
+          {failed === undefined ? "Reading the run's lanes…" : failed.kind === "refused" ? safe(failed.message ?? failed.error) : `The lanes can't be read: ${replyProblem("GET …/lanes/:run_id", failed)}.`}
+        </Note>
+        {failed === undefined ? null : <ReadControl reading={reading} lastOkAt={lastOkAt} onRefresh={reload} label="Read the lanes again" testId="lanes-read" />}
+      </>
     );
   }
+  const staleAt = failed !== undefined && lastOkAt !== undefined ? clockText(lastOkAt) : null;
   const counts = run.counts === null ? null : laneSummary(run.counts);
   const tokens = run.lanes.reduce((n, l) => n + l.counted_tokens, 0);
   return (
@@ -350,8 +418,9 @@ function RunLanesPage({ api, workspace, runId, pollMs }: { readonly api: TabProp
           {counts === null ? "No lane on the table yet." : `${counts.lead}${counts.waiting}${counts.tail}.`}
         </span>
         <span className="loomwright-quiet" data-testid="lanes-total-tokens">{`${tokenWords(tokens)} across lanes, counted against ${safe(run.agent)}`}</span>
+        <ReadControl reading={reading} lastOkAt={lastOkAt} onRefresh={reload} label="Read the lanes again" testId="lanes-read" />
       </div>
-      {failed === undefined ? null : <Note testId="lanes-stale">{`The lanes can't be read again: ${replyProblem("GET …/lanes/:run_id", failed)}. Showing the last read.`}</Note>}
+      {failed === undefined || staleAt === null ? null : <Note testId="lanes-stale">{staleLanesText(failed, staleAt)}</Note>}
       {run.read_error === null ? null : <Note testId="lanes-read-error">{`Loomwright's lane state can't be read now (${safe(run.read_error)}); the kernel's own reads still show.`}</Note>}
       {run.settled ? null : <CoordinatorReply api={api} workspace={workspace} runId={run.parent_run_id} pollMs={pollMs} />}
       {run.lanes.length === 0 ? (
@@ -359,7 +428,7 @@ function RunLanesPage({ api, workspace, runId, pollMs }: { readonly api: TabProp
       ) : (
         <ul className="loomwright-rows" data-testid="lanes-list">
           {run.lanes.map((l) => (
-            <LaneBlock key={l.lane} api={api} workspace={workspace} run={run} lane={l} now={now} onChanged={reload} />
+            <LaneBlock key={l.lane} api={api} workspace={workspace} run={run} lane={l} now={now} onChanged={reload} staleAt={staleAt} />
           ))}
         </ul>
       )}

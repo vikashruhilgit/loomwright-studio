@@ -363,7 +363,10 @@ describe("the feed", () => {
 
 describe("answers", () => {
   it("tells unreachable (status 0), a refusal and a failed call apart", () => {
-    expect(replyOf({ ok: false, status: 0, connection: { state: "unreachable", reason: "daemon_not_running" } }).kind).toBe("unreachable");
+    expect(replyOf({ ok: false, status: 0, connection: { state: "unreachable", reason: "daemon_not_running" } })).toEqual({ kind: "unreachable", message: "the kernel could not be reached" });
+    // A deadline that passed is a slow kernel, not a down one (2026-12-10: the Lanes tab said "could not be reached"
+    // while the kernel answered /status in 10 ms).
+    expect(replyOf({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } })).toEqual({ kind: "unreachable", message: "the kernel took too long to answer", timedOut: true });
     expect(replyOf(undefined).kind).toBe("failed");
     const refused = replyOf({ ok: false, status: 409, body: { error: "needs_confirmation", message: "fires at once" } });
     expect(refused).toMatchObject({ kind: "refused", status: 409, error: "needs_confirmation", message: "fires at once" });

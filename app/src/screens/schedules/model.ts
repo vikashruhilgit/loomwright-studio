@@ -80,18 +80,24 @@ export const SCHEDULES_TEST_IDS = {
  */
 export type Reply<R> =
   | { readonly kind: "ok"; readonly status: number; readonly body: R }
-  | { readonly kind: "unreachable"; readonly message: string }
+  /** `timedOut`: the kernel was reached but did not answer within the call's deadline; it may still be working. */
+  | { readonly kind: "unreachable"; readonly message: string; readonly timedOut?: true }
   | { readonly kind: "refused"; readonly status: number; readonly error: string; readonly message: string | undefined; readonly body: ApiError }
   | { readonly kind: "failed"; readonly message: string };
 
 export const UNREACHABLE_TEXT = "the kernel could not be reached";
+/** A call that ran past its deadline: the kernel is up but slow, and may still finish what was asked. */
+export const TIMED_OUT_TEXT = "the kernel took too long to answer";
 export const NO_ANSWER_TEXT = "no answer from the kernel";
 
 /** `result` as a `Reply`; `undefined` is a failed IPC call. */
 export function replyOf<R>(result: ApiResult<R> | undefined): Reply<R> {
   if (result === undefined) return { kind: "failed", message: NO_ANSWER_TEXT };
   if (result.ok) return { kind: "ok", status: result.status, body: result.body };
-  if ("connection" in result) return { kind: "unreachable", message: UNREACHABLE_TEXT };
+  if ("connection" in result) {
+    // Only a failed connection is "could not be reached": a deadline that passed is a slow kernel, never a down one.
+    return result.connection.state === "unreachable" && result.connection.reason === "timeout" ? { kind: "unreachable", message: TIMED_OUT_TEXT, timedOut: true } : { kind: "unreachable", message: UNREACHABLE_TEXT };
+  }
   const body: ApiError = typeof result.body === "object" && result.body !== null ? result.body : { error: `HTTP ${result.status}` };
   const error = typeof body.error === "string" && body.error !== "" ? body.error : `HTTP ${result.status}`;
   const message = typeof body.message === "string" && body.message !== "" ? body.message : undefined;
