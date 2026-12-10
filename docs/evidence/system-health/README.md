@@ -13,6 +13,7 @@ What the screenshots show:
 
 - **No verdict colours.** No threshold ships (invariant 1), so every number is plain ink. Memory pressure is the OS's own level, labelled as such.
 - **Loomwright's admission is Loomwright's.** "Loomwright is holding new lanes: overloaded (its defaults: busy at load 24, overloaded at 36)", with a note that it's Loomwright's behaviour, not a Studio setting.
+- **A low-disk warning is Loomwright's.** D70 ruling 2's default disk warning is Loomwright's level. This install has no `machine-health.sh`, so the disk card says Studio shows the numbers only; when Loomwright raises a warning it shows as "Loomwright warns".
 - **Which pause pauses what.** Pause all pauses Studio's own sessions; Hold run pauses Loomwright's lanes. This install (18.13.1) has no `automate-hold.sh`, so the page says Studio can't hold a run yet.
 - **Owners.** Each process has one: a worktree, a lane, a Studio session, a Claude Code session, Loomwright, or "Not Studio's or Loomwright's". The kernel's reason is shown under it. A leftover is labelled; this slice offers no kill.
 
