@@ -48,6 +48,14 @@ const SOURCE_WORDS: Readonly<Record<string, string>> = { backlog: "From backlog"
 
 type Run = Extract<LoomwrightAutomateRun, { readonly kind: "run" }>;
 
+/**
+ * Whether a run can still change under the page: this checkout's run that is not done. A paused run counts (a
+ * coordinator wake or a lane resumes it, a Manager answers its question); a meta copy never changes here.
+ */
+export function runUnfinished(run: Pick<Run, "status" | "origin">): boolean {
+  return run.origin === "checkout" && run.status !== "done";
+}
+
 /** The run's one-line facts: where it was read, where its Queue came from, lanes, items done, and when it ran. */
 function runFacts(run: Run, meta: LoomwrightMetaState): string {
   const parts: string[] = [];
@@ -134,8 +142,9 @@ export function RunLanes({ api, workspace, runId, pollMs }: { readonly api: TabP
 }
 
 /** lq5: the project Manager's answers to this run's questions (lq3), newest first; nothing when it gave none. */
-function RunAnswers({ api, workspace, runId, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly pollMs: number }) {
-  const { read } = usePolledRead(`answers:${workspace}:${runId}`, () => readManagerAnswers(api, workspace), () => false, pollMs);
+function RunAnswers({ api, workspace, runId, live, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly live: boolean; readonly pollMs: number }) {
+  // New answers (and waivers) land while the run is unfinished; read often then, slowly after.
+  const { read } = usePolledRead(`answers:${workspace}:${runId}`, () => readManagerAnswers(api, workspace), () => live, pollMs);
   const answers = (read.lastOk?.answers ?? []).filter((a) => a.run_id === runId);
   if (answers.length === 0) return null;
   return (
@@ -152,13 +161,13 @@ function RunAnswers({ api, workspace, runId, pollMs }: { readonly api: TabProps[
 
 /**
  * lc-9: everything a run's file says, read when the owner opens the run: its config, its `## Current` block and its
- * whole Progress timeline (the items are the row's own, above). Read again while this checkout's run is running.
+ * whole Progress timeline (the items are the row's own, above). Read often while this checkout's run is unfinished.
  */
 function RunDetails({ api, workspace, run, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly run: Run; readonly pollMs: number }) {
   const { read } = usePolledRead(
     `${workspace}:${run.origin}:${run.run_id}`,
     () => readRunDetail(api, workspace, run.run_id),
-    (body) => body.run.status === "running" && body.run.origin === "checkout",
+    (body) => runUnfinished(body.run),
     pollMs,
   );
   const detail = read.lastOk;
@@ -194,7 +203,7 @@ function RunDetails({ api, workspace, run, pollMs }: { readonly api: TabProps["a
           </div>
         )}
       </dl>
-      <RunAnswers api={api} workspace={workspace} runId={run.run_id} pollMs={pollMs} />
+      <RunAnswers api={api} workspace={workspace} runId={run.run_id} live={runUnfinished(detail.run)} pollMs={pollMs} />
       <h4 className="loomwright-label">{`Timeline (${detail.progress.length + detail.progress_cut} ${detail.progress.length + detail.progress_cut === 1 ? "step" : "steps"})`}</h4>
       {detail.progress_cut === 0 ? null : <Note testId="loomwright-run-progress-cut">{`The ${detail.progress_cut} oldest steps are not shown; the newest ${detail.progress.length} are.`}</Note>}
       {detail.progress.length === 0 ? (
@@ -414,8 +423,8 @@ export function AutomateRunsTab({ api, workspace, data, args, pollMs, query = ""
   const { read, reload } = usePolledRead(
     `${workspace}:${offset}:${searched}`,
     () => readAutomateRuns(api, workspace, offset, AUTOMATE_RUNS_PAGE, searched),
-    // Only this checkout's own running run changes under us; a meta copy reading `running` never does.
-    (body) => body.runs.some((r) => r.kind === "run" && r.status === "running" && r.origin === "checkout"),
+    // Only this checkout's own unfinished run changes under us; a meta copy never does.
+    (body) => body.runs.some((r) => r.kind === "run" && runUnfinished(r)),
     pollMs,
   );
   // 28r: a Refresh reads the workspace again once its meta fetch landed; read the runs again then too.

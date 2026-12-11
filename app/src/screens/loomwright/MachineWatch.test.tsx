@@ -4,10 +4,11 @@
 // with the approval link while a charter change waits; the help says each wake costs a session of the watcher (tokens
 // and sessions, never dollars).
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MachineWatchResponse, RosterEntry } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { MachineWatch, WATCH_HELP, holderLines, ruleLine, watchLine } from "./MachineWatch";
+import { IDLE_POLL_MS } from "./cockpit-api";
 
 afterEach(cleanup);
 
@@ -87,6 +88,23 @@ describe("MachineWatch", () => {
     expect(fake.requestsTo("PUT /loomwright/machine-watch")[0]?.req.body).toEqual({ watcher: "ops" });
     const link = await screen.findByTestId("loomwright-watch-line-link");
     expect(link.getAttribute("href")).toBe("#/approvals/81");
+  });
+
+  it("reads the watch again at the idle interval: an approval granted elsewhere shows without a remount", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const fake = fakeBridge();
+      let current = view({ enabled: true, watcher: "lw-manager", state: "awaiting_approval", pending_approval: 81 });
+      fake.route("GET /agents", () => ok(ROSTER));
+      fake.route("GET /loomwright/machine-watch", () => ok(current));
+      render(<MachineWatch api={fake.bridge} pollMs={10} />);
+      expect((await screen.findByTestId("loomwright-watch")).getAttribute("data-state")).toBe("awaiting_approval");
+      current = view({ enabled: true, watcher: "lw-manager", state: "watching", granted: true });
+      await vi.advanceTimersByTimeAsync(IDLE_POLL_MS);
+      await waitFor(() => expect(screen.getByTestId("loomwright-watch").getAttribute("data-state")).toBe("watching"));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("turning off says the removal goes the same visible way, and sends null", async () => {

@@ -544,7 +544,7 @@ function RunLanesPage({ api, workspace, runId, pollMs }: { readonly api: TabProp
 
 /** No run picked: this checkout's kernel-started parallel runs, newest first, each a link to its Lanes page. */
 function PickRun({ api, workspace, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly pollMs: number }) {
-  const { read } = usePolledRead(`lanes:${workspace}`, () => readLanes(api, workspace), () => false, pollMs);
+  const { read } = usePolledRead(`lanes:${workspace}`, () => readLanes(api, workspace), (body) => body.runs.some((r) => !r.settled), pollMs);
   const runs = read.lastOk?.runs;
   if (runs === undefined) {
     return <Note testId="lanes-state">{read.latest === undefined || read.latest.kind === "ok" ? "Reading the parallel runs…" : `The parallel runs can't be read: ${replyProblem("GET …/lanes", read.latest)}.`}</Note>;
