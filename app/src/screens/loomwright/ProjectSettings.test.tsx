@@ -200,6 +200,8 @@ describe("Run settings", () => {
     fireEvent.click(screen.getByTestId("loomwright-settings-questions-save"));
     await screen.findByText("Saved.");
     await waitFor(() => expect(land).not.toBeNull());
+    // The save was accepted and its read is in flight: nothing is unsaved, so Save is off.
+    expect((screen.getByTestId("loomwright-settings-questions-save") as HTMLButtonElement).disabled).toBe(true);
     // Still the pre-save read on screen; the owner edits the cap again.
     expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/answers nothing/);
     fireEvent.change(cap(), { target: { value: "3" } });
@@ -208,6 +210,38 @@ describe("Run settings", () => {
     await act(async () => undefined);
     expect(cap().value).toBe("3");
     expect(screen.getByTestId("loomwright-settings-questions-unsaved")).toBeTruthy();
+  });
+
+  it("run limit: Save is off while an accepted save's read is in flight, and an edit made before that read lands survives it", async () => {
+    const fake = kernel();
+    let putDone = false;
+    let land: (() => void) | null = null;
+    fake.route("GET /automate/run-queue", () => {
+      if (!putDone) return ok(limitQueue(fake.state.limit));
+      // The post-save read: held until the test lets it land.
+      return new Promise((resolve) => {
+        land = () => resolve(ok(limitQueue(fake.state.limit)));
+      });
+    });
+    fake.route("PUT /automate/run-queue/limit", (req) => {
+      fake.state.limit = (req.body as { runs_at_once: number | null }).runs_at_once;
+      putDone = true;
+      return ok({ limit: limitQueue(fake.state.limit).limit });
+    });
+    mount(fake);
+    const input = (): HTMLInputElement => screen.getByTestId("loomwright-settings-limit-input");
+    const saveButton = (): HTMLButtonElement => screen.getByTestId("loomwright-settings-limit-save");
+    await screen.findByTestId("loomwright-settings-limit-input");
+    fireEvent.change(input(), { target: { value: "3" } });
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(land).not.toBeNull());
+    expect(saveButton().disabled).toBe(true);
+    fireEvent.change(input(), { target: { value: "5" } });
+    act(() => (land as unknown as () => void)());
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-limit-now").textContent).toBe("3 runs at once, across every project."));
+    await act(async () => undefined);
+    expect(input().value).toBe("5");
+    expect(saveButton().disabled).toBe(false);
   });
 
   it("an accepted save with no later edit shows the stored values once the post-save read lands", async () => {

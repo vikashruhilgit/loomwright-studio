@@ -58,13 +58,14 @@ export function wholeOrEmpty(text: string, min: number, max: number): number | n
  * `saved()` (call it once the owner's save was accepted) drops the edit when the next read lands, so the form then shows
  * what the kernel stored, with no flash of the old values while that read is in flight. A new `edit()` made after
  * `saved()` but before that read lands cancels the pending clear, so the read never discards an edit the owner has not
- * saved yet.
+ * saved yet. `settling` is true from that accepted save until its read lands (or an edit cancels it), so Save stays
+ * disabled while the draft is still compared with the pre-save read.
  *
  * Why no effect copies the read into the form: a passive `useEffect` runs after the read is already on screen. A tick
  * made in that gap was overwritten by the effect, so the save sent nothing ticked (a CI flake on #436, about 1 run in
  * 10 under load), and every idle re-read (15 s) wiped an edit the owner had not saved yet.
  */
-function useOwnerDraft<D>(read: object | undefined): { readonly draft: D | null; readonly edit: (next: D) => void; readonly saved: () => void } {
+function useOwnerDraft<D>(read: object | undefined): { readonly draft: D | null; readonly edit: (next: D) => void; readonly saved: () => void; readonly settling: boolean } {
   const [draft, setDraft] = useState<D | null>(null);
   // The read that was current when the save was accepted; a different read means the post-save read has landed.
   const [savedOver, setSavedOver] = useState<object | undefined>(undefined);
@@ -81,7 +82,7 @@ function useOwnerDraft<D>(read: object | undefined): { readonly draft: D | null;
     setSavedOver(undefined);
     setDraft(next);
   }, []);
-  return { draft, edit, saved };
+  return { draft, edit, saved, settling: savedOver !== undefined };
 }
 
 // ---- Manager ---------------------------------------------------------------------------------------------------------
@@ -226,7 +227,7 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
   const tickedKinds = pickable.filter((r) => kinds.has(r.kind)).map((r) => r.kind);
   // D65: a kernel that reports auto mode takes it; an older one never sees the key.
   const autoKnown = settings.auto_mode !== undefined;
-  const dirty = tickedKinds.length !== savedKinds.size || tickedKinds.some((k) => !savedKinds.has(k)) || capValue !== settings.answer_cap || (autoKnown && auto !== settings.auto_mode);
+  const dirty = !form.settling && (tickedKinds.length !== savedKinds.size || tickedKinds.some((k) => !savedKinds.has(k)) || capValue !== settings.answer_cap || (autoKnown && auto !== settings.auto_mode));
   const toggle = (kind: string): void => {
     const next = new Set(kinds);
     if (next.has(kind)) next.delete(kind);
@@ -379,7 +380,7 @@ function RunLimit({ api, pollMs }: Pick<TabProps, "api" | "pollMs">) {
       </p>
       <div className="loomwright-queue-start-row">
         <TextField label="Runs at once" hint={`1 to ${RUN_LIMIT_MAX}; empty is not set (one at a time).`} inputMode="numeric" value={text} error={value === undefined ? `A whole number from 1 to ${RUN_LIMIT_MAX}, or empty.` : undefined} onChange={(e) => box.edit(e.target.value)} data-testid="loomwright-settings-limit-input" />
-        <Button size="row" variant="secondary" loading={busy} disabled={value === undefined || value === limit.runs_at_once} onClick={() => void save()} data-testid="loomwright-settings-limit-save">
+        <Button size="row" variant="secondary" loading={busy} disabled={value === undefined || value === limit.runs_at_once || box.settling} onClick={() => void save()} data-testid="loomwright-settings-limit-save">
           Save run limit
         </Button>
       </div>
