@@ -41,8 +41,10 @@ Each `commands[]` entry, beside `effect`, `exclusive`, `effect_by` and `subcomma
 
 - A start's effect is the strongest `effect_by` among the first argument (a module or subcommand word) and any flags.
   A later plain value never counts, so a branch named `memory` cannot widen `setup base-branch`.
+- A declared read or local-write start runs exactly its declared scripts, over a floor of the read-only helpers. The floor keeps the script list non-empty, which keeps the run-state guard and checkout confinement on. An outward start keeps its run policy's scripts.
 - A declaration narrows, never widens: `NEVER_ADMITTED_SCRIPTS` (eval, force-unlock, scripts that start `claude` or
-  merge, the 28q budget adapter) stay out, and a start that needs one is blocked. `HELD_LOOMWRIGHT_SCRIPTS` are held on
+  merge, the 28q budget adapter) stay out. One blocks the start only when it is the command's own engine (janitor's
+  `janitor-report.sh`); any other is refused per call, as on today's runs. `HELD_LOOMWRIGHT_SCRIPTS` are held on
   every call whatever `except` says. One script's entries merge, exempting only what every entry exempts.
 - An approval step is held by the rail as one approval card (`loomwright_step <script> <arg>: <why>`), checked after
   every rail denial, so a merge, a protected path or a fixed subcommand denial (`meta-sync.sh push`) still wins.

@@ -159,6 +159,9 @@ describe("cockpitCatalogueOf", () => {
     // setup's start form offers the fallback table's modules (18.3.0 declares no subcommands), each at setup's own effect.
     expect(entry(list, "setup").modules.map((m) => m.name)).toEqual(["base-branch", "providers", "rules", "statusline", "memory", "webhook", "observability"]);
     expect(entry(list, "setup").modules.every((m) => m.effect === "local-write")).toBe(true);
+    // The kernel sends each module's aliases, so the app's picker seeding keeps no copy of SETUP_MODULE_ALIASES.
+    expect(entry(list, "setup").modules.find((m) => m.name === "providers")?.aliases).toEqual(["providers-routing"]);
+    expect(entry(list, "setup").modules.find((m) => m.name === "rules")?.aliases).toEqual([]);
   });
 
   it("the 18.3.0 janitor-act entry reads forced_manual manual_only, a guarded action with no description and its refuses line", () => {

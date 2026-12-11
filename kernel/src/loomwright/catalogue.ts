@@ -27,7 +27,7 @@ import type { LoomwrightActionMode } from "../store/migrations/027_loomwright_co
 import type { Store } from "../store/store.js";
 import { changesOf, cockpitActionsOf, cockpitModesOf, getCockpitRun, singleDrainRefusal } from "./actions.js";
 import type { CockpitActionDef, CockpitActionDeps, CockpitTarget, ForcedManualReason, LoomwrightActionRunRow } from "./actions.js";
-import { COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS, startEffect } from "./action-policy.js";
+import { COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS, SETUP_MODULE_ALIASES, startEffect } from "./action-policy.js";
 import type { CockpitEffect, CockpitSource } from "./cockpit-contract.js";
 import type { LoomwrightContractEntry } from "./contract.js";
 
@@ -68,6 +68,8 @@ export interface CockpitCatalogueEntry {
 /** One module or subcommand word a command's start form offers. */
 export interface CockpitModuleChoice {
   readonly name: string;
+  /** Other words that name this module in a start (`SETUP_MODULE_ALIASES`: readiness's checklist ids), for deep links. */
+  readonly aliases: readonly string[];
   readonly effect: CockpitEffect;
   readonly changes: string;
 }
@@ -85,7 +87,8 @@ export function cockpitModulesOf(action: CockpitActionDef, project: string): Coc
   if (decl === null) return [];
   const fallback = Object.hasOwn(COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS, decl.name) ? Object.keys(COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS[decl.name] ?? {}) : [];
   const words = (decl.subcommands.length > 0 ? decl.subcommands : fallback).filter((w) => !HELP_WORDS.has(w));
-  return words.map((name) => ({ name, effect: startEffect(decl, [name]), changes: changesOf(action, project, [name]) }));
+  const aliasesOf = (name: string): string[] => Object.keys(SETUP_MODULE_ALIASES).filter((a) => SETUP_MODULE_ALIASES[a] === name);
+  return words.map((name) => ({ name, aliases: aliasesOf(name), effect: startEffect(decl, [name]), changes: changesOf(action, project, [name]) }));
 }
 
 /**

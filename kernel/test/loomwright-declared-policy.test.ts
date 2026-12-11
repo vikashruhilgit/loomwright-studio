@@ -11,6 +11,7 @@ import type { HookCallback, HookInput } from "@anthropic-ai/claude-agent-sdk";
 import {
   AUTOMATE_RUN_POLICY,
   COCKPIT_LOCAL_WRITE_POLICY,
+  COCKPIT_READ_SCRIPTS,
   HELD_LOOMWRIGHT_SCRIPTS,
   NEVER_ADMITTED_SCRIPTS,
   cockpitStartPolicy,
@@ -187,7 +188,10 @@ describe("policy derived from the fixture declaration", () => {
     expect(start.blocked).toEqual([]);
     expect(start.policy.allowedTools).toEqual(COCKPIT_LOCAL_WRITE_POLICY.allowedTools);
     expect(start.policy.allowedBashPrefixes).toEqual(COCKPIT_LOCAL_WRITE_POLICY.allowedBashPrefixes);
-    expect(new Set(start.policy.loomwrightScripts)).toEqual(new Set([...(COCKPIT_LOCAL_WRITE_POLICY.loomwrightScripts ?? []), "setup-status.sh", "setup-base-branch.sh"]));
+    // Exactly the declared scripts over the read-only floor; no other command's local writer (review of e99cf152).
+    expect(new Set(start.policy.loomwrightScripts)).toEqual(new Set([...COCKPIT_READ_SCRIPTS, "setup-status.sh", "setup-base-branch.sh"]));
+    expect(start.policy.loomwrightScripts).not.toContain("build-vault.sh");
+    expect(start.policy.loomwrightScripts).not.toContain("propose-work.sh");
     expect(start.policy.heldLoomwrightSteps).toBeUndefined();
     expect(start.policy.loomwrightDriverProfile).toBeUndefined();
   });
@@ -255,6 +259,15 @@ describe("policy derived from the fixture declaration", () => {
     const decl: CommandDeclaration = { ...undeclaredCommand("janitor", "outward"), scripts: [] };
     // A blocking never-admitted script still blocks.
     expect(cockpitStartPolicy({ ...decl, scripts: ["janitor-report.sh"] }, []).blocked).toEqual(["janitor-report.sh"]);
+  });
+
+  it("a declared start running no script keeps a non-empty list, so the run-state guard and confinement stay on", () => {
+    const setup = declaration(fixtureContract(), "setup");
+    // `providers` is local-write (Write allowed), declared here to run no script.
+    const providers = cockpitStartPolicy({ ...setup, scripts: [], scripts_by: { providers: [] } }, ["providers"]);
+    expect(providers.effect).toBe("local-write");
+    expect(providers.policy.loomwrightScripts).toEqual(COCKPIT_READ_SCRIPTS);
+    expect(decideToolUse(providers.policy, "Write", { file_path: "/ws/.supervisor/automate/r1.next-step.json", content: "x" })).toMatchObject({ decision: "deny", reason: "loomwright_run_state" });
   });
 
   it("an install that declares no scripts keeps the pinned fallback", () => {

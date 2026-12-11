@@ -3335,6 +3335,8 @@ export interface LoomwrightCatalogueEntry {
 /** One module or subcommand word a command's start form offers (`LoomwrightCatalogueEntry.modules`). */
 export interface LoomwrightModuleChoice {
   readonly name: string;
+  /** Other words that name this module in a start (readiness's checklist ids, such as `providers-routing`); absent: none. */
+  readonly aliases?: readonly string[];
   readonly effect: LoomwrightEffect;
   readonly changes: string;
 }

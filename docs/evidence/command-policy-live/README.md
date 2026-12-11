@@ -40,15 +40,18 @@ Backlog and Cleanup on the live install fill only once #1162 ships, or once Catc
 | 18.16.1 | dreaming | outward | outward | outward run policy | pinned fallback | 71 | | | none |
 | 18.16.1 | rules | local-write | local-write | local-write | pinned fallback | 32 | | | none |
 | 18.16.1 | review-pr | outward | outward | outward run policy | pinned fallback | 47 | | | none |
-| #1162 | setup base-branch main | outward | **local-write** | local-write | declaration | 32 | setup-routing.sh except status | | none |
+| #1162 | setup base-branch main | outward | **local-write** | local-write | declaration | 7: the 6 read-only helpers + setup-base-branch.sh | | | none |
 | #1162 | janitor | outward | outward | outward run policy | declaration | 48 | | janitor-report.sh | policy_blocked (handled by janitor-act) |
 | #1162 | dreaming | outward | outward | outward run policy | declaration | 57 | add-orientation, prove-rule-check, write-agent-memory, write-project-memory, adapters/providers/lens-run | | none |
-| #1162 | rules | local-write | local-write | local-write | declaration | 34 | prove-rule-check, rules-check | | none |
+| #1162 | rules | local-write | local-write | local-write | declaration | 10 | prove-rule-check, rules-check | | none |
 | #1162 | review-pr | outward | outward | outward run policy | declaration | 19 | send-webhook, review-heal-next-step | | none |
 
 Across the whole catalogue, only `janitor` is forced Manual on 18.16.1. On #1162 it is `janitor` plus the three guarded actions, which are owner-only by design.
 
 ## What the live run changed in #432
+
+A declared read or local-write start now runs exactly its declared scripts, over a floor of the 6 read-only helpers. That floor keeps the run-state guard and checkout confinement on. Before the review of e99cf152, the class's whole pinned list was added too: `setup base-branch` admitted 32 scripts and now admits 7.
+
 
 The first live run against #1162 forced `automate`, `autonomous`, `supervisor` and `review-pr` to Manual. Their declarations name `dispatch-pr-review.sh` or the 28q budget check, and Studio never admits either.
 

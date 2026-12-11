@@ -352,7 +352,7 @@ describe("setup's module picker", () => {
       changes: "It may push branches and open or update pull requests for repo-1 on GitHub; it never merges.",
       modules: [
         { name: "base-branch", effect: "local-write", changes: "It may change files in repo-1 on this Mac; it pushes nothing." },
-        { name: "providers", effect: "local-write", changes: "It may change files in repo-1 on this Mac; it pushes nothing." },
+        { name: "providers", aliases: ["providers-routing"], effect: "local-write", changes: "It may change files in repo-1 on this Mac; it pushes nothing." },
         { name: "statusline", effect: "local-write", changes: "It may change files in repo-1 on this Mac; it pushes nothing." },
       ],
     });

@@ -118,9 +118,6 @@ export function changeText(entry: Pick<LoomwrightCatalogueEntry, "changes">, arg
 
 // ---- A module-taking command's start form (setup) -----------------------------------------------------------------
 
-/** Readiness names some modules by their checklist id; the module word the kernel takes for each (`SETUP_MODULE_ALIASES`). */
-const MODULE_ALIASES: Readonly<Record<string, string>> = Object.freeze({ "providers-routing": "providers" });
-
 /**
  * A start form's module and remaining words from a deep link's `words`: the first word when it names one of
  * `modules` (or an alias of one), else no module and every word as given. Pure.
@@ -128,8 +125,9 @@ const MODULE_ALIASES: Readonly<Record<string, string>> = Object.freeze({ "provid
 export function moduleSeed(words: readonly string[], modules: readonly LoomwrightModuleChoice[]): { readonly module: string; readonly rest: readonly string[] } {
   const first = words[0];
   if (first === undefined || modules.length === 0) return { module: "", rest: words };
-  const name = Object.hasOwn(MODULE_ALIASES, first) ? (MODULE_ALIASES[first] as string) : first;
-  return modules.some((m) => m.name === name) ? { module: name, rest: words.slice(1) } : { module: "", rest: words };
+  // The kernel sends each module's aliases (`SETUP_MODULE_ALIASES`), so no alias table is kept here to drift.
+  const match = modules.find((m) => m.name === first || (m.aliases ?? []).includes(first));
+  return match === undefined ? { module: "", rest: words } : { module: match.name, rest: words.slice(1) };
 }
 
 /** The args a module-taking command starts with: the picked module word first (none: the whole dashboard), then the value words. Pure. */

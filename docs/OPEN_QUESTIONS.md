@@ -337,6 +337,8 @@ Each of these needs a probe of the real SDK or CLI, with the finding recorded.
   - `machine-health.sh --json`'s process `owner` words (`checkout_orphan:<path>` and the rest) and its `lstart`.
 
   A rule the reader can't parse reads as no rule, so the watch wakes nobody. Hold and release are refused while the active install lacks the script. To verify, once Loomwright ships them: set a rule with `automate-hold.sh rule set`, check that the kernel reads it, hold and release a scratch run from an approved card, and confirm a leaked test worker reads `checkout_orphan:`.
+- [ ] **D72: per-command declarations in `capabilities.json` (NEEDS VERIFICATION).** #432 reads each command's `scripts`, `scripts_by` and `approval_steps` (`{script, why, except?}`) in the shape on Loomwright's unmerged cockpit branch (loomwright#1162, checked at `ce8295e8`; [shape](proposals/2026-12-11-command-declarations.md)). No released Loomwright publishes them yet. On 18.16.1 the fields are absent, so Studio uses its pinned fallback lists. A field Studio can't parse falls back to those lists, never widening a session.
+  - **To check once Loomwright ships it:** diff the released `commands[]` entries against the proposal's §2 and `kernel/test/loomwright-declared-policy.test.ts`'s `fixtureContract`. Then rerun the live resolution in `docs/evidence/command-policy-live/` against the released install.
 
 ## Deferred decisions
 

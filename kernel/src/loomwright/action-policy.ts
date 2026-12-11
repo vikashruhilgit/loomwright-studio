@@ -288,11 +288,15 @@ export function cockpitStartPolicy(cmd: CommandDeclaration, args: readonly strin
   const effect = startEffect(cmd, args);
   const base = cockpitCommandPolicy(effect, cmd.name);
   const { scripts, declared } = startScripts(cmd, args, effect);
-  const all = [...new Set([...(base.loomwrightScripts ?? []), ...scripts])];
+  // A declared read or local-write start runs exactly its declared scripts, over a floor of the read-only helpers
+  // (`COCKPIT_READ_SCRIPTS`): the floor keeps the list non-empty, which is what switches on the run policy's run-state
+  // guard and checkout confinement (`decideToolUse`'s `runPolicy`), so a start declaring no script never loses them. An
+  // outward start keeps its run policy's own scripts (the driver profile needs them); a fallback start keeps its class's.
+  const floor = declared && effect !== "outward" ? COCKPIT_READ_SCRIPTS : (base.loomwrightScripts ?? []);
+  const all = [...new Set([...floor, ...scripts])];
   const admitted = all.filter((s) => neverAdmittedWhy(s) === undefined);
   const blocked = scripts.filter((s) => neverAdmittedWhy(s) !== undefined && BLOCKS_THE_START.has(s.slice(s.lastIndexOf("/") + 1)));
   const held: HeldLoomwrightStep[] = [];
-  const seen = new Set<string>();
   const hold = (step: CommandApprovalStep): void => {
     if (!admitted.includes(step.script)) return;
     // A fixed hold and a declared one on the same script merge: exempt only where both exempt, so a declaration
