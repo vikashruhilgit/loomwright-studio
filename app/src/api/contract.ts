@@ -29,6 +29,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
  * the Loomwright cockpit's seams (`lc-1`), or its engine (`lc-2`).
  */
 export type RouteOrigin =
+  | "d75"
   | "phase-1"
   | "brain"
   | "notifications"
@@ -207,6 +208,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/connectors/mcp/:kind/connect", origin: "p8-item-06" },
   { method: "POST", path: "/connectors/mcp/:kind/connect/cancel", origin: "p8-item-06" },
   { method: "POST", path: "/connectors/mcp/:kind/disconnect", origin: "p8-item-06" },
+  { method: "GET", path: "/connectors/mcp/:kind/setup", origin: "d75" },
   { method: "GET", path: "/repos/policy", origin: "p8-item-08" },
   { method: "POST", path: "/repos/policy/:owner/:repo/detect", origin: "p8-item-08" },
   { method: "POST", path: "/repos/policy/:owner/:repo", origin: "p8-item-08" },
@@ -1172,8 +1174,8 @@ export interface ThreadResponse {
 
 // ---- Phase 6 item 03: GET /connectors, POST /connectors/github/token, POST /connectors/github/disconnect, GET /connectors/github/repos ----
 
-/** The connector kinds: `CONNECTOR_KINDS` in `kernel/src/integrations/types.ts` (GitHub since phase 6; `jira` and `clickup` are the phase 8 MCP connectors, D38, with an owner-only per-tool grant in an agent's settings). */
-export type ConnectorKind = "github" | "jira" | "clickup";
+/** The connector kinds: `CONNECTOR_KINDS` in `kernel/src/integrations/types.ts` (GitHub since phase 6; `jira` and `clickup` are the phase 8 MCP connectors, D38, and `slack` the phase 9 one, D75, each with an owner-only per-tool grant in an agent's settings). */
+export type ConnectorKind = "github" | "jira" | "clickup" | "slack";
 
 /** A connector's status, as the kernel sets it (item 03): a token is checked, refused, removed, close to its expiry or past it. */
 export type ConnectorStatus = "connected" | "rejected" | "disconnected" | "expiring" | "expired" | "needs_permissions";
@@ -1903,6 +1905,26 @@ export interface McpConnectResponse {
 }
 
 /**
+ * The body of Slack's connect (D75): the owner's own Slack app's client ID, and its client secret only when Slack
+ * refused the PKCE public client. Absent on a reconnect that reuses the stored sign-in's client, and for Jira and ClickUp.
+ * Both are secrets in transit only: the kernel keeps them in the Keychain and no answer echoes them.
+ */
+export interface McpConnectBody {
+  readonly client_id: string;
+  readonly client_secret?: string;
+}
+
+/** `GET /connectors/mcp/:kind/setup` (D75, Slack only): what the owner needs to create their own Slack app. No secret. */
+export interface McpSetupResponse {
+  /** Slack's create-from-manifest page with Studio's manifest filled in. */
+  readonly create_app_url: string;
+  /** The one redirect the app registers. */
+  readonly redirect_uri: string;
+  /** The user scopes the manifest asks for. */
+  readonly scopes: readonly string[];
+}
+
+/**
  * A repo's merge policy kind (D40; `repo_policies.policy_kind`, closed in code): `solo`
  * (met when CI is green), `studio_approval` (the owner approves in Studio) or `reviews`
  * (N GitHub reviews). A playbook may only be stricter.
@@ -2085,9 +2107,10 @@ export interface ContractRouteMap {
   "PUT /settings/runs-auth-provider": Route<NoQuery, RunsProviderChoiceBody, RunsProviderChoiceResponse>;
   "PUT /settings/api-key": Route<NoQuery, ApiKeyBody, ApiKeyResponse>;
   "GET /connectors/github/app/upgrade": Route<NoQuery, undefined, GitHubAppUpgradeResponse>;
-  "POST /connectors/mcp/:kind/connect": Route<NoQuery, undefined, McpConnectResponse>;
+  "POST /connectors/mcp/:kind/connect": Route<NoQuery, McpConnectBody | undefined, McpConnectResponse>;
   "POST /connectors/mcp/:kind/connect/cancel": Route<NoQuery, undefined, GitHubAppSetupCancelResponse>;
   "POST /connectors/mcp/:kind/disconnect": Route<NoQuery, undefined, ConnectorChangeResponse>;
+  "GET /connectors/mcp/:kind/setup": Route<NoQuery, undefined, McpSetupResponse>;
   "GET /repos/policy": Route<NoQuery, undefined, RepoPoliciesResponse>;
   "POST /repos/policy/:owner/:repo/detect": Route<NoQuery, undefined, RepoPolicy>;
   "POST /repos/policy/:owner/:repo": Route<NoQuery, RepoPolicySetBody, RepoPolicy>;

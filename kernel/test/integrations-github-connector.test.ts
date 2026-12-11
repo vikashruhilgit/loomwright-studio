@@ -1181,7 +1181,8 @@ describe("the four routes (AC11)", () => {
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     // The GitHub App's owner routes (D36) live under /connectors/github/app/ and are pinned by the contract test, not here.
     // The `mcp` part's three owner routes (phase 8 item 06) are served by the same feature, after the drafts routes.
-    const mcp = ["POST /connectors/mcp/:kind/connect", "POST /connectors/mcp/:kind/connect/cancel", "POST /connectors/mcp/:kind/disconnect"];
+    // D75 adds Slack's app setup read, last in the mcp part.
+    const mcp = ["POST /connectors/mcp/:kind/connect", "POST /connectors/mcp/:kind/connect/cancel", "POST /connectors/mcp/:kind/disconnect", "GET /connectors/mcp/:kind/setup"];
     // The `repo-policy` part's three owner routes (the repo merge policy) follow the mcp routes, before the App routes.
     const repoPolicy = ["GET /repos/policy", "POST /repos/policy/:owner/:repo/detect", "POST /repos/policy/:owner/:repo"];
     const served = merged.routes.filter((r) => r.owner === "integrations" && !r.path.startsWith("/connectors/github/app/")).map((r) => `${r.method} ${r.path}`);

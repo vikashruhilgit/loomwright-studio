@@ -6,6 +6,8 @@
 //   POST /connectors/mcp/:kind/connect/cancel   close it: {cancelled}
 //   POST /connectors/mcp/:kind/disconnect       delete the Keychain item, the row reads `disconnected`: {connector}
 //
+//   GET  /connectors/mcp/:kind/setup            Slack only (D75): {create_app_url, redirect_uri, scopes} for the owner's own app; 404 no_setup for the others
+//
 // `:kind` is `jira`, `clickup` or `slack`; anything else (GitHub has its own routes) is
 // 404 `unknown_kind`. None takes a body. The browser's return does not come
 // through these routes: it lands on the connect's own loopback listener
@@ -28,6 +30,7 @@
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../../features/contribution.js";
 import type { McpConnectClient, McpErrorCode, McpFailure, McpConnector } from "./connector.js";
 import { isMcpKind } from "./rows.js";
+import { SLACK_REDIRECT_URI, SLACK_USER_SCOPES, slackCreateAppUrl } from "./slack.js";
 import type { McpKind, McpRow } from "./rows.js";
 
 /** The HTTP status each failure answers. */
@@ -57,6 +60,7 @@ export const MCP_ERROR_STATUS: Readonly<Record<McpErrorCode, number>> = Object.f
 const CONNECT_PATH = "/connectors/mcp/:kind/connect";
 const CANCEL_PATH = "/connectors/mcp/:kind/connect/cancel";
 const DISCONNECT_PATH = "/connectors/mcp/:kind/disconnect";
+const SETUP_PATH = "/connectors/mcp/:kind/setup";
 
 /** A failure as a route answer. */
 function failed(f: McpFailure): ContributedRouteResponse {
@@ -158,6 +162,19 @@ export function mcpRoutes(connector: McpConnector): readonly ContributedRoute[] 
           const outcome = await connector.disconnect(req.store, kind, req.now);
           if (!outcome.ok) return failed(outcome);
           return { status: 200, body: { connector: connectorShape(outcome.row, req.now().toISOString()) } };
+        }),
+    },
+    {
+      // D75: what the owner needs to make their own app for a kind that registers no client (Slack only): Slack's
+      // create-from-manifest link pre-filled by the kernel, the one redirect it registers, and the user scopes. No secret.
+      method: "GET",
+      path: SETUP_PATH,
+      handler: (req: ContributedRouteRequest) =>
+        total(async () => {
+          const kind = kindOf(req);
+          if (typeof kind !== "string") return kind;
+          if (kind !== "slack") return { status: 404, body: { error: "no_setup", message: "this connector registers its own client and needs no app setup" } };
+          return { status: 200, body: { create_app_url: slackCreateAppUrl(), redirect_uri: SLACK_REDIRECT_URI, scopes: [...SLACK_USER_SCOPES] } };
         }),
     },
   ] satisfies ContributedRoute[]);

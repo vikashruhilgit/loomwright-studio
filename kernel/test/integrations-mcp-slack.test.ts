@@ -121,6 +121,14 @@ const call = (tool: ContributedTool | undefined, args: Record<string, unknown>):
 };
 
 describe("the Slack definition (D75)", () => {
+  it("serves the owner's app setup (the create link, the redirect, the scopes) for Slack only, with no secret", async () => {
+    const setup = mcpRoutes(createMcpConnector()).find((route) => route.method === "GET" && route.path === "/connectors/mcp/:kind/setup");
+    const req = (kind: string) => ({ params: { kind }, body: undefined, store: env.store, now: env.now }) as never;
+    expect(await setup?.handler(req("slack"))).toEqual({ status: 200, body: { create_app_url: slackCreateAppUrl(), redirect_uri: SLACK_REDIRECT_URI, scopes: [...SLACK_USER_SCOPES] } });
+    expect(await setup?.handler(req("jira"))).toMatchObject({ status: 404, body: { error: "no_setup" } });
+    expect(await setup?.handler(req("teams"))).toMatchObject({ status: 404, body: { error: "unknown_kind" } });
+  });
+
   it("ships Slack's hosted MCP address, its own-app client rule, a fixed localhost redirect and the user scopes, frozen", () => {
     const slack = MCP_SERVERS.slack as McpServerDefinition;
     expect(slack.url).toBe(SLACK_MCP_URL);
@@ -267,7 +275,7 @@ describe("connecting Slack with the owner's own app", () => {
 
   it("the connect route takes {client_id, client_secret?} and refuses any other body; the trackers' routes are unchanged", async () => {
     const r = await rig();
-    const [connect] = mcpRoutes(r.connector);
+    const connect = mcpRoutes(r.connector).find((route) => route.method === "POST" && route.path.endsWith("/connect"));
     const req = (kind: string, body: unknown) => ({ params: { kind }, body, store: env.store, now: env.now }) as never;
     for (const bad of [{ client: CLIENT_ID }, { client_id: 5 }, { client_id: CLIENT_ID, extra: 1 }, [CLIENT_ID]]) {
       expect((await connect?.handler(req("slack", bad)))?.body, JSON.stringify(bad)).toMatchObject({ error: "invalid_body" });

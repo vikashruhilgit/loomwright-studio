@@ -14,11 +14,12 @@
 // data: a React text child, never markup. The crew grant per tool is read from each crew member's `GET /agents/:id`
 // (`settings.content.connectors[<kind>]`); Wright has no detail route, so its per-tool grant reads "unknown".
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
-import type { AgentDetailResponse, EventFrame, McpConnection, McpConnectionKind, RosterEntry, StudioBridge, TruncatedEventFrame } from "../../api/contract";
+import type { AgentDetailResponse, EventFrame, McpConnectBody, McpConnection, McpConnectionKind, RosterEntry, StudioBridge, TruncatedEventFrame } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
+import { TextField } from "../../components/Input/Input";
 import { orderRoster } from "../team/model";
-import { cancelMcp, connectMcp, disconnectMcp, openExternalUrl, readAgent } from "./actions";
+import { cancelMcp, connectMcp, disconnectMcp, openExternalUrl, readAgent, readMcpSetup } from "./actions";
 import { MAX_TIMER_MS, closesAtText, msUntil } from "./app-setup";
 import {
   INTEGRATIONS_TEST_IDS as IDS,
@@ -56,8 +57,11 @@ export interface McpAttempt {
 export interface McpController {
   /** The attempt in progress or just ended; `undefined` when there is none. */
   readonly attempt: McpAttempt | undefined;
-  /** Press Connect for `kind`: one connect call, then the vendor's page. Does nothing while an attempt runs or the kind is connected. */
-  readonly connect: (kind: McpConnectionKind) => void;
+  /**
+   * Press Connect for `kind`: one connect call, then the vendor's page. Does nothing while an attempt runs or the kind is
+   * connected. `client` is Slack's own-app client (D75), sent once in the connect body and kept nowhere in the app.
+   */
+  readonly connect: (kind: McpConnectionKind, client?: McpConnectBody) => void;
   /** Cancel the attempt: one `…/connect/cancel` call once a window is open. */
   readonly cancel: () => void;
   /** "Open <vendor> again": the same `authorize_url`, with no second connect call. */
@@ -122,7 +126,7 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
   );
 
   const connect = useCallback(
-    (kind: McpConnectionKind) => {
+    (kind: McpConnectionKind, client?: McpConnectBody) => {
       if (inProgress(attemptRef.current)) return;
       if (mcpStateOf(mcpRowOf(rowsRef.current, kind)) === "connected") return;
       const run: Run = { kind, opened: false, cancelWanted: false, cancelSent: false, abandoned: false, url: undefined };
@@ -130,7 +134,7 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
       seen.current = newestId(eventsRef.current);
       setAttempt({ kind, phase: { kind: "starting" } });
       void (async () => {
-        const reply = await connectMcp(api, kind);
+        const reply = await connectMcp(api, kind, client);
         if (reply.kind === "ok") run.opened = true;
         // Cancelled (or the screen went away) while the call was out: the window that just opened is closed again, and nothing is opened.
         if (run.cancelWanted || run.abandoned) {
@@ -431,15 +435,111 @@ function Refused({ kind, refusal, message, controller, offline }: { readonly kin
         <p>{copy.text}</p>
         {message === undefined ? null : <p data-testid={IDS.mcpRefusedMessage}>{message}</p>}
       </div>
-      <p className="integrations-cap">You can try again. To connect, choose Allow on the page that opens.</p>
+      <p className="integrations-cap">
+        {kind === "slack" ? "You can try again from the setup: check the client ID, and add the client secret if Slack asked for one." : "You can try again. To connect, choose Allow on the page that opens."}
+      </p>
       <div className="integrations-actions">
         <Button variant="secondary" onClick={controller.dismiss} data-testid={IDS.mcpDismiss}>
           Close
         </Button>
-        <Button variant="primary" disabled={offline} title={offline ? "Needs the kernel" : undefined} onClick={() => controller.connect(kind)} data-testid={IDS.mcpRetry}>
+        <Button
+          variant="primary"
+          disabled={offline}
+          title={offline ? "Needs the kernel" : undefined}
+          // Slack's connect needs the client the owner types in the setup, so Try again returns there (the fields keep what was typed).
+          onClick={() => (kind === "slack" ? controller.dismiss() : controller.connect(kind))}
+          data-testid={IDS.mcpRetry}
+        >
           Try again
         </Button>
       </div>
+    </section>
+  );
+}
+
+// ---- Slack: the owner's own app (D75) ---------------------------------------------------------------------
+
+interface SlackSetupProps {
+  readonly api: StudioBridge;
+  readonly offline: boolean;
+  readonly connectDis: { readonly disabled?: boolean; readonly title?: string };
+  readonly clientId: string;
+  readonly clientSecret: string;
+  readonly onClientId: (value: string) => void;
+  readonly onClientSecret: (value: string) => void;
+  readonly onConnect: () => void;
+}
+
+/** A Slack client ID's shape: digits, a dot, digits (the kernel checks it again). */
+const SLACK_CLIENT_ID = /^[0-9]{1,20}\.[0-9]{1,20}$/;
+
+/**
+ * Slack registers no client for Studio, so the owner makes their own internal Slack app once (D75): Studio opens Slack's
+ * create-from-manifest page with its manifest filled in (read from the kernel, the one copy), the owner clicks Create and
+ * Install there, and copies the app's client ID back here. The secret is asked for only if Slack refuses the PKCE app.
+ * Neither value is stored by the app: both go once in the connect body, and the kernel keeps them in the Keychain.
+ */
+function SlackSetup({ api, offline, connectDis, clientId, clientSecret, onClientId, onClientSecret, onConnect }: SlackSetupProps) {
+  const [opening, setOpening] = useState(false);
+  const [problem, setProblem] = useState<string | undefined>(undefined);
+  const trimmed = clientId.trim();
+  const idError = trimmed !== "" && !SLACK_CLIENT_ID.test(trimmed) ? "A Slack client ID is digits, a dot, then digits (Basic Information → App Credentials)." : undefined;
+
+  const createApp = async () => {
+    if (opening || offline) return;
+    setOpening(true);
+    setProblem(undefined);
+    const reply = await readMcpSetup(api, "slack");
+    const url = reply.kind === "ok" ? reply.body.create_app_url : undefined;
+    const shown = typeof url === "string" && url !== "" ? await openExternalUrl(api, url) : false;
+    setOpening(false);
+    if (!shown) setProblem(reply.kind === "ok" ? "Studio couldn't open Slack's page in your browser." : `Studio couldn't read the app setup: ${replyText(reply)}`);
+  };
+
+  return (
+    <section className="integrations-sec" data-testid={IDS.slackSetup} aria-label="Slack app setup">
+      <ol className="integrations-steps">
+        <li>
+          <p>
+            <b>Create the Slack app.</b> Slack lets Studio in only through an app of your own. Studio opens Slack with the app filled in: read and search your channels, and post (each post waits for your approval here). Choose your personal workspace, then Create, then Install to Workspace.
+          </p>
+          <div className="integrations-actions">
+            <Button variant="secondary" icon={<ExternalGlyph />} onClick={() => void createApp()} disabled={offline || opening} title={offline ? "Needs the kernel" : undefined} data-testid={IDS.slackCreateApp}>
+              {opening ? "Opening Slack…" : "Create the Slack app"}
+            </Button>
+          </div>
+          {problem === undefined ? null : (
+            <p className="integrations-cap" role="alert">
+              {problem}
+            </p>
+          )}
+        </li>
+        <li>
+          <p>
+            <b>Give Studio the app&apos;s client ID.</b> It is on the app&apos;s Basic Information page, under App Credentials. It is not a secret.
+          </p>
+          <TextField label="Client ID" value={clientId} onChange={(e) => onClientId(e.target.value)} placeholder="1234567890123.1234567890123" autoComplete="off" spellCheck={false} error={idError} data-testid={IDS.slackClientId} />
+          <TextField
+            label="Client secret (only if Slack asks for one)"
+            type="password"
+            value={clientSecret}
+            onChange={(e) => onClientSecret(e.target.value)}
+            autoComplete="off"
+            hint="Leave empty: the app uses PKCE. Studio keeps a secret only in the Keychain and never shows it."
+            data-testid={IDS.slackClientSecret}
+          />
+        </li>
+        <li>
+          <p>
+            <b>Connect.</b> Slack asks you to allow the app in your browser. The token stays in the Keychain.
+          </p>
+          <div className="integrations-actions">
+            <Button variant="primary" onClick={onConnect} data-testid={IDS.mcpConnect} {...connectDis} disabled={connectDis.disabled === true || trimmed === "" || idError !== undefined}>
+              Connect Slack
+            </Button>
+          </div>
+        </li>
+      </ol>
     </section>
   );
 }
@@ -452,6 +552,16 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, now, contr
   const busyElsewhere = controller.attempt !== undefined && controller.attempt.kind !== kind && (controller.attempt.phase.kind === "starting" || controller.attempt.phase.kind === "waiting");
   const [confirming, setConfirming] = useState(false);
   const [notice, setNotice] = useState<string | undefined>(undefined);
+  // Slack's own-app client, typed in the setup: held only until Connect sends it once.
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const connectSlack = () => {
+    const id = clientId.trim();
+    const secret = clientSecret.trim();
+    controller.connect("slack", { client_id: id, ...(secret === "" ? {} : { client_secret: secret }) });
+    // The secret is not kept in the pane once sent.
+    setClientSecret("");
+  };
   const disconnecting = useRef(false);
   const details = useCrewDetails(api, roster, kind, state !== "none" && hasData);
   useEscape(confirming, () => setConfirming(false));
@@ -517,6 +627,26 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, now, contr
       ) : (
         <Wait kind={kind} phase={attempt.phase} controller={controller} />
       );
+  } else if (state === "none" && kind === "slack") {
+    designed = "none";
+    body = (
+      <>
+        <div className="integrations-empty">
+          <h2>Connect Slack so Wright and your crew can read channels and, with your approval, post.</h2>
+          <p>Studio works with none. Slack connects over MCP to Slack&apos;s own server, through an app you create in your workspace. Studio reads as you, every post waits for your approval, and each crew member sees only the tools you grant it.</p>
+        </div>
+        <SlackSetup
+          api={api}
+          offline={offline}
+          connectDis={connectDis}
+          clientId={clientId}
+          clientSecret={clientSecret}
+          onClientId={setClientId}
+          onClientSecret={setClientSecret}
+          onConnect={connectSlack}
+        />
+      </>
+    );
   } else if (state === "none") {
     designed = "none";
     body = (
@@ -539,7 +669,7 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, now, contr
           <span className="integrations-badge" data-tone="neutral">
             MCP
           </span>
-          {kind === "clickup" ? (
+          {kind === "clickup" || kind === "slack" ? (
             <span className="integrations-badge" data-tone="neutral">
               personal
             </span>
@@ -557,7 +687,11 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, now, contr
         {expired ? (
           <div className="integrations-inband" data-tone="danger" role="alert" data-testid={IDS.mcpExpired}>
             <WarnGlyph />
-            <span>{`${vendor} no longer accepts Studio's token: Studio tried to refresh it and failed. Playbooks that read ${name} tickets park. Reconnect to resume.`}</span>
+            <span>
+              {kind === "slack"
+                ? "Slack no longer accepts Studio's token: Studio tried to refresh it and failed. Slack reads and posts stop until you reconnect; Reconnect reuses your app."
+                : `${vendor} no longer accepts Studio's token: Studio tried to refresh it and failed. Playbooks that read ${name} tickets park. Reconnect to resume.`}
+            </span>
           </div>
         ) : null}
         <dl className="integrations-kv">
@@ -615,7 +749,11 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, now, contr
           kind="confirm"
           wide
           title={`Disconnect ${name}?`}
-          description={`Deletes the tokens from the Keychain and drops every crew grant on them. Playbooks that read ${name} tickets park until you connect again.`}
+          description={
+            kind === "slack"
+              ? "Deletes the token and your app's client from the Keychain and drops every crew grant on them. Connecting again needs the client ID."
+              : `Deletes the tokens from the Keychain and drops every crew grant on them. Playbooks that read ${name} tickets park until you connect again.`
+          }
           action={{ label: "Disconnect", onAction: () => void confirmDisconnect() }}
           cancelLabel="Cancel"
           onCancel={() => setConfirming(false)}

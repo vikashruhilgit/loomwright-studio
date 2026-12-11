@@ -21,7 +21,9 @@ import type {
   GitHubAppSetupCancelResponse,
   GitHubAppSetupResponse,
   GitHubAppUpgradeResponse,
+  McpConnectBody,
   McpConnectResponse,
+  McpSetupResponse,
   McpConnectionKind,
   RepoPoliciesResponse,
   RepoPolicy,
@@ -88,8 +90,13 @@ export function cancelAppSetup(api: StudioBridge): Promise<Reply<GitHubAppSetupC
  * `POST /connectors/mcp/:kind/connect`: opens the one setup window. The answer is the vendor's `authorize_url` to open
  * in the system browser, and when the window closes. The browser's return lands on the kernel's own loopback listener.
  */
-export function connectMcp(api: StudioBridge, kind: McpConnectionKind): Promise<Reply<McpConnectResponse>> {
-  return send<McpConnectResponse>(api, { method: "POST", path: "/connectors/mcp/:kind/connect", params: { kind } });
+export function connectMcp(api: StudioBridge, kind: McpConnectionKind, client?: McpConnectBody): Promise<Reply<McpConnectResponse>> {
+  return send<McpConnectResponse>(api, { method: "POST", path: "/connectors/mcp/:kind/connect", params: { kind }, ...(client === undefined ? {} : { body: client }) });
+}
+
+/** `GET /connectors/mcp/:kind/setup` (D75, Slack only): Slack's create-app link with Studio's manifest, the redirect and the scopes. */
+export function readMcpSetup(api: StudioBridge, kind: McpConnectionKind): Promise<Reply<McpSetupResponse>> {
+  return send<McpSetupResponse>(api, { method: "GET", path: "/connectors/mcp/:kind/setup", params: { kind } });
 }
 
 /** `POST /connectors/mcp/:kind/connect/cancel`: closes the open window, if it is this kind's. */
