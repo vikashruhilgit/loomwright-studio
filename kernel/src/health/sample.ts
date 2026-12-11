@@ -119,13 +119,15 @@ async function kernelMemory(deps: HealthDeps): Promise<MemoryReading> {
   if (deps.os.platform === "darwin") {
     const [swap, pressure] = await Promise.all([deps.exec("/usr/sbin/sysctl", ["-n", "vm.swapusage"]), deps.exec("/usr/sbin/sysctl", ["-n", "kern.memorystatus_vm_pressure_level"])]);
     const s = swap.ok ? parseSwapUsage(swap.stdout) : { used_mb: null, total_mb: null };
-    return { total_mb, free_mb: Math.round(deps.os.freemem() / 1048576), pressure: pressure.ok ? parsePressureLevel(pressure.stdout) : null, swap_used_mb: s.used_mb, swap_total_mb: s.total_mb };
+    return { total_mb, free_mb: Math.round(deps.os.freemem() / 1048576), available_mb: null, compressed_mb: null, pressure: pressure.ok ? parsePressureLevel(pressure.stdout) : null, swap_used_mb: s.used_mb, swap_total_mb: s.total_mb };
   }
   const meminfo = deps.os.platform === "linux" ? deps.readText("/proc/meminfo") : undefined;
   const m = meminfo === undefined ? undefined : parseMeminfo(meminfo);
   return {
     total_mb,
-    free_mb: m?.available_mb ?? Math.round(deps.os.freemem() / 1048576),
+    free_mb: Math.round(deps.os.freemem() / 1048576),
+    available_mb: m?.available_mb ?? null,
+    compressed_mb: null,
     pressure: null,
     swap_used_mb: m?.swap_used_mb ?? null,
     swap_total_mb: m?.swap_total_mb ?? null,

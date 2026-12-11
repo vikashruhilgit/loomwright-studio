@@ -23,6 +23,11 @@ export interface MemoryReading {
   readonly total_mb: number;
   /** What the OS calls free. On macOS this is misleading (the page says so); pressure is the measure. */
   readonly free_mb: number | null;
+  /** What the OS can hand out without swapping (Loomwright's `available_mb`, Linux `MemAvailable`); null when not
+   *  reported. Never derived from `free_mb`: on macOS free memory is not available memory. */
+  readonly available_mb: number | null;
+  /** macOS compressor memory, as Loomwright reports it; null when not reported. */
+  readonly compressed_mb: number | null;
   readonly pressure: MemoryPressure | null;
   readonly swap_used_mb: number | null;
   readonly swap_total_mb: number | null;

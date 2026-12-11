@@ -25,8 +25,8 @@ import {
   formatLoad,
   formatMb,
   holdText,
+  memoryView,
   ownerText,
-  pressureText,
   sourceText,
 } from "./model";
 
@@ -109,6 +109,34 @@ function Stat({ label, value, detail, testId }: { readonly label: string; readon
   );
 }
 
+/** Used of total, a bar whose tone is the OS's own pressure level, and the pressure, available and compressed figures. */
+function MemoryStat({ reading }: { readonly reading: HealthReading }) {
+  const view = memoryView(reading);
+  const total = reading.memory.total_mb;
+  return (
+    <div className="health-stat" data-testid={IDS.memory}>
+      <p className="health-label">Memory</p>
+      <p className="health-value">{view.value}</p>
+      {view.used_mb === null || total <= 0 ? null : (
+        <div
+          className="health-bar"
+          role="meter"
+          aria-label="Memory used"
+          aria-valuemin={0}
+          aria-valuemax={total}
+          aria-valuenow={view.used_mb}
+          aria-valuetext={view.value}
+          data-tone={view.tone}
+          data-testid={IDS.memoryBar}
+        >
+          <span className="health-bar-fill" style={{ width: `${Math.round((view.used_mb / total) * 1000) / 10}%` }} />
+        </div>
+      )}
+      <p className="health-detail">{view.detail}</p>
+    </div>
+  );
+}
+
 function Machine({ reading }: { readonly reading: HealthReading }) {
   const { load, cpus, memory } = reading;
   const warnings = reading.warnings;
@@ -131,7 +159,7 @@ function Machine({ reading }: { readonly reading: HealthReading }) {
           value={load === null ? "not reported" : `${formatLoad(load.one)} on ${cpus} cores`}
           detail={load === null ? `${cpus} cores` : `1, 5, 15 min: ${formatLoad(load.one)} · ${formatLoad(load.five)} · ${formatLoad(load.fifteen)}`}
         />
-        <Stat testId={IDS.memory} label="Memory" value={`${formatMb(memory.total_mb)} RAM`} detail={pressureText(reading)} />
+        <MemoryStat reading={reading} />
         <Stat testId={IDS.swap} label="Swap used" value={swap} />
       </div>
       <div className="health-disks" data-testid={IDS.disks}>

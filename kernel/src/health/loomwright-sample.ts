@@ -63,6 +63,8 @@ function readMemory(j: Obj, fallbackTotalMb: number): MemoryReading {
   return {
     total_mb: num(m, "total_mb") ?? fallbackTotalMb,
     free_mb: num(m, "free_mb", "free"),
+    available_mb: num(m, "available_mb"),
+    compressed_mb: num(m, "compressed_mb"),
     pressure: readPressure(str(m, "pressure", "mem_pressure", "pressure_level")),
     swap_used_mb: num(m, "swap_used_mb"),
     swap_total_mb: num(m, "swap_total_mb"),

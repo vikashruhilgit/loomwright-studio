@@ -2538,6 +2538,10 @@ export interface HealthReading {
   readonly memory: {
     readonly total_mb: number;
     readonly free_mb: number | null;
+    /** What the OS can hand out without swapping; null when not reported. Absent from a kernel older than this field. */
+    readonly available_mb?: number | null;
+    /** macOS compressor memory; null when not reported. Absent from a kernel older than this field. */
+    readonly compressed_mb?: number | null;
     readonly pressure: HealthMemoryPressure | null;
     readonly swap_used_mb: number | null;
     readonly swap_total_mb: number | null;

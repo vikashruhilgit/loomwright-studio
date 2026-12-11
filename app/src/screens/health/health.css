@@ -82,6 +82,30 @@
   letter-spacing: var(--type-caption-tracking);
   color: var(--ink-tertiary);
 }
+/* Memory used against total. The fill's tone is the OS's own pressure level (data-tone from memoryView), never a
+   Studio threshold; with no pressure level it stays neutral. */
+.health-bar {
+  height: 6px;
+  margin: var(--space-2) 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  overflow: hidden;
+}
+.health-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink-tertiary);
+}
+.health-bar[data-tone="ok"] .health-bar-fill {
+  background: var(--ok);
+}
+.health-bar[data-tone="attention"] .health-bar-fill {
+  background: var(--attention);
+}
+.health-bar[data-tone="danger"] .health-bar-fill {
+  background: var(--danger);
+}
 .health-limits {
   max-width: 72ch;
 }
