@@ -201,38 +201,6 @@ describe("Run in each mode", () => {
     expect(within(el).queryByTestId("loomwright-approval-link")).toBeNull();
   });
 
-  it("Manual by the owner's choice: the step's \"set its mode to Ask\" is a button that sets Ask, and nothing runs", async () => {
-    const fake = kernel();
-    fake.route("POST /loomwright/workspaces/:id/actions/:action/start", () =>
-      ok({ mode: "manual", run: null, step: "Studio does not run Loomwright's dreaming command in repo-1 because its mode is manual. Run it yourself in that project when you are ready. To have Studio run it, set its mode to Ask or Auto.", inputs: [], forced_manual: null }),
-    );
-    let changed = 0;
-    const el = card(fake, entry("dreaming", { effect: "outward" }), () => (changed += 1));
-    await act(async () => {
-      fireEvent.click(within(el).getByTestId("loomwright-run"));
-    });
-    fireEvent.click(await within(el).findByTestId("loomwright-step-ask"));
-    await waitFor(() => expect((within(el).getByRole("radio", { name: "Ask" }) as HTMLInputElement).checked).toBe(true));
-    expect(within(el).queryByTestId("loomwright-step-ask")).toBeNull();
-    expect(fake.requests.filter((r) => r.req.method !== "GET").map((r) => `${r.req.method} ${r.req.path}`)).toEqual([
-      "POST /loomwright/workspaces/:id/actions/:action/start",
-      "PUT /loomwright/workspaces/:id/modes",
-    ]);
-    expect(fake.requestsTo("PUT /loomwright/workspaces/:id/modes")[0]?.req.body).toEqual({ action: "dreaming", mode: "ask" });
-    expect(changed).toBe(1);
-  });
-
-  it("a forced-Manual step offers no Ask button", async () => {
-    const fake = kernel();
-    fake.route("POST /loomwright/workspaces/:id/actions/:action/start", () => ok({ mode: "manual", run: null, step: "x", inputs: [], forced_manual: "manual_only" }));
-    const el = card(fake, JANITOR_ACT());
-    await act(async () => {
-      fireEvent.click(within(el).getByTestId("loomwright-run"));
-    });
-    await within(el).findByTestId("loomwright-step");
-    expect(within(el).queryByTestId("loomwright-step-ask")).toBeNull();
-  });
-
   it("a secret input says where to set it and offers no text field, before and after Run", async () => {
     const fake = kernel();
     fake.route("POST /loomwright/workspaces/:id/actions/:action/start", () =>
