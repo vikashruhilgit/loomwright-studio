@@ -1715,8 +1715,8 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     const importers = files.filter((f) => /from\s+["']node:child_process["']/.test(readFileSync(new URL(f, dir), "utf8")));
     // 23s added the Discard's git and janitor modules, 28c the Retire's close of a run for Loomwright, and lc-2 the
     // cockpit's read-only report runner and its readiness check's `gh` read, 28r the meta mirror's fetch, lq8 the lane commands,
-    // D61 the Ready check's `git ls-remote`, D62 Update Loomwright's two `claude plugin` commands, each pinned below.
-    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "gate-catalog.ts", "lanes.ts", "meta-mirror.ts", "plugin-update.ts", "readiness.ts", "ready-check.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts"]);
+    // D61 the Ready check's `git ls-remote`, D72 its guarded Pull, D62 Update Loomwright's two `claude plugin` commands, each pinned below.
+    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "gate-catalog.ts", "lanes.ts", "meta-mirror.ts", "plugin-update.ts", "readiness.ts", "ready-check.ts", "ready-pull.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts"]);
     // lq8 (D60): lanes.ts runs Loomwright's lane script by exact install path (`/bin/bash <install>/scripts/automate-lanes.sh
     // <subcommand> …`), reads `ps`, and signals only the verified `_lane-run` wrapper with SIGTERM; nothing else.
     const lanes = readFileSync(new URL("lanes.ts", dir), "utf8");
@@ -1775,7 +1775,34 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     expect(text).toContain('"ls-remote",\n    "--heads",\n    "--",\n    url,');
     expect(text).toContain('if (!k.startsWith("GIT_") && v !== undefined) env[k] = v;');
     expect(text).toContain("env.GIT_CEILING_DIRECTORIES = ceiling;");
-    expect(text).not.toMatch(/"-C"|"fetch"|"pull"|"--git-dir"|execFileSync|\bspawn(Sync)?\(|\bexecSync\(/);
+    expect(text).not.toMatch(/"-C"|"fetch"|"--git-dir"|execFileSync|\bspawn(Sync)?\(|\bexecSync\(/);
+    // D72: "pull" appears only as the row's action name (the Pull itself is ready-pull.ts's), never as a git argument.
+    expect(text.replace(/action: "pull"|"pull" \| null|, "pull"\)/g, "")).not.toMatch(/"pull"/);
+  });
+
+  it("ready-pull.ts (D72) runs only git: GitHub into the kernel's own repository, then the checkout from that repository alone, hardened", () => {
+    const text = readFileSync(new URL("../src/loomwright/ready-pull.ts", import.meta.url), "utf8");
+    expect(text.match(/\bexecFile\(/g)).toHaveLength(1);
+    expect(text).toContain('execFile("git", [...args], { cwd, env: gitEnv(dirname(cwd)), timeout: timeoutMs');
+    expect(text.match(/await run\((?:inMirror\(|inCheckout\(|\[)"[a-z-]+"/g)).toEqual([
+      'await run(["init"',
+      'await run(inMirror("update-ref"',
+      'await run(inMirror("fetch"',
+      'await run(inMirror("rev-parse"',
+      'await run(inMirror("merge-base"',
+      'await run(inCheckout("fetch"',
+      'await run(inCheckout("worktree"',
+      'await run(inCheckout("update-ref"',
+      'await run(["--git-dir"',
+      'await run(inCheckout("merge"',
+    ]);
+    // GitHub (https) is fetched only into the kernel's repository; the checkout fetches only `file` (that repository).
+    expect(text).toContain('const inMirror = (...args: string[]) => ["--git-dir", mirror, ...hardening(protocols), ...args];');
+    expect(text).toContain('const inCheckout = (...args: string[]) => ["--git-dir", gitDir, "--work-tree", ws.path, ...hardening(["file"]), "-c", "credential.helper=", ...args];');
+    expect(text).toContain('"merge", "-q", "--ff-only", "--no-stat"');
+    for (const c of ['["protocol.allow", "never"]', '["core.hooksPath", "/dev/null"]', '["core.fsmonitor", "false"]', '["submodule.recurse", "false"]', '["gc.auto", "0"]']) expect(text).toContain(c);
+    expect(text).toContain('if (!k.startsWith("GIT_") && v !== undefined) env[k] = v;');
+    expect(text).not.toMatch(/"-C"|"pull"|"reset"|"--force"|"checkout"|execFileSync|\bspawn(Sync)?\(|\bexecSync\(|shell: true/);
   });
 
   it("plugin-update.ts (D62) runs only `claude plugin marketplace update atelier` and `claude plugin update loomwright@atelier`, by absolute path, never a shell", () => {
