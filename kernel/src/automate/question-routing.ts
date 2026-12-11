@@ -484,8 +484,10 @@ export interface AnswerInput {
 }
 
 /**
- * The note Loomwright gets with an answer: the Manager's note, else its reason (a waive's note is its waiver words, and
- * Loomwright re-asks a noteless waive once, then parks; seen live 2026-12-11 on automate-2026-12-09-005520 L6), else none.
+ * The note Loomwright gets with an answer: the Manager's note, else its reason, else none. AUT-WAIVE's question says its
+ * answer note "is recorded verbatim as the waiver words". Observed live (automate-2026-12-09-005520, lane L6, 2026-12-11):
+ * two noteless waives were saved with `"note": None` at 06:10:31Z and 06:11:34Z, and the lane parked escalated
+ * `validation_unrun` at 06:11:50Z (docs/OPEN_QUESTIONS.md, the lane-answer note entry).
  */
 function noteFor(input: { readonly note?: string; readonly reason?: string }): string | undefined {
   return [input.note, input.reason].map((t) => t?.trim() ?? "").find((t) => t !== "");
@@ -771,9 +773,8 @@ async function answerClaimedLaneQuestion(
   if (problem !== undefined) return no("citation_refused", problem);
   const envOf = deps.envOf;
   if (envOf === undefined) return no("lane_env_unavailable", "the kernel has no session manager to build the lane command env");
-  // Loomwright's `lane-answer` takes a note (a waive's note is its waiver words, and a noteless waive is re-asked, then
-  // parked): the Manager's note, else its reason. A scope hold's `lane-scope-decide` takes none, so none is sent there
-  // and the result says so; the note stays in Studio's own record below.
+  // Loomwright's `lane-answer` takes a note (`noteFor`: the Manager's note, else its reason). A scope hold's
+  // `lane-scope-decide` takes none, so none is sent there and the result says so; the note stays in Studio's record below.
   const scopeHold = q.tool_use_id === SCOPE_HOLD_ID;
   const note = noteFor(input);
   // The owner's own path: the same inbox re-read, label check, Loomwright command and `lane_answered` event.
