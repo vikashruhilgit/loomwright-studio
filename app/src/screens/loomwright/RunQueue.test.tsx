@@ -191,7 +191,7 @@ describe("Start, on the Automate runs tab", () => {
     await waitFor(() => expect(startOf(row).disabled).toBe(false));
     fireEvent.click(startOf(row));
     expect((await within(row).findByTestId("loomwright-plan-start-approval")).getAttribute("href")).toBe("#/approvals/91");
-    // D72: an owner's Start answers a step only when the action is forced Manual (never for a plain Manual mode).
+    // D73: an owner's Start answers a step only when the action is forced Manual (never for a plain Manual mode).
     answer = ok({ mode: "manual", run: null, step: "automate needs a script the safety kernel never admits.", inputs: [], forced_manual: "policy_blocked" });
     fireEvent.click(startOf(row));
     await waitFor(() => expect(within(row).getByTestId("loomwright-plan-start-outcome").textContent).toBe("Nothing ran: automate needs a script the safety kernel never admits."));
@@ -202,7 +202,7 @@ describe("Start, on the Automate runs tab", () => {
 });
 
 
-describe("Start in Manual (D72): the owner's press is the consent", () => {
+describe("Start in Manual (D73): the owner's press is the consent", () => {
   it("says so, and the owner's Start queues the Manager's run at once with no card", async () => {
     const state = base();
     const fake = kernel(state);

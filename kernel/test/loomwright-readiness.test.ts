@@ -243,6 +243,14 @@ describe("runReadiness: each check, each state", () => {
     // The base branch's fix is Loomwright's own setup command, as a cockpit action the owner starts in its mode.
     expect(byId(r)["base_branch"]?.fix).toEqual({ kind: "action", action: "setup", args: ["base-branch"], step: "Run Loomwright's setup for base-branch in this project." });
     expect(byId(r)["required_checks"]?.evidence).toBe(`${REPO}'s default branch is not protected`);
+    // Hints become actions: a step Studio has a place for is a `studio` fix the page shows as a button; one it can't
+    // take says why in its own words.
+    expect(byId(r)["reports_first_run"]?.fix).toEqual({ kind: "studio", place: "refresh_reports", step: "Refresh this workspace's reports; a report that fails says why on its row." });
+    expect(byId(r)["required_checks"]?.fix).toMatchObject({ kind: "manual", step: expect.stringContaining("(a GitHub setting only you change)") });
+    expect(byId(missingInstall)["required_checks"]?.fix).toEqual({ kind: "studio", place: "repo_policy", step: "Detect the repo's policy on Integrations, so Studio reads the default branch's protection." });
+    expect(byId(missingInstall)["install"]?.fix).toMatchObject({ step: expect.stringContaining("Studio updates an installed Loomwright but never installs a plugin") });
+    expect(byId(missingInstall)["not_protected"]?.fix).toMatchObject({ step: expect.stringContaining("Studio never moves your files.") });
+    expect(byId(missingInstall)["base_branch"]?.fix).toMatchObject({ step: expect.stringContaining("this Loomwright lists no setup command Studio can start") });
   });
 
   it("partial: gh runs and refuses, a foreign status line, some reports fail", async () => {

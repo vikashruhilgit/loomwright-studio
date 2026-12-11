@@ -46,9 +46,27 @@ export type PlanRunState =
     }
   | { readonly kind: "parked"; readonly runId: string; readonly waves: LoomwrightRunWaves | null; readonly run: PausedRunView };
 
-/** The plan's newest run in this checkout that is not done, or undefined. `plan.runs` is newest first. */
+/**
+ * The plan's newest own run in this checkout that is not done, or undefined. `plan.runs` is newest first. Only a run
+ * the kernel marks `own` (its `## Source` is this plan) counts: a run that only shares items with the plan, such as an
+ * all-open-items run, is never this plan's run (2026-12-11, seen live: such a run's Resume showed on four plans' rows).
+ * The kernel lists no lane run file under a plan.
+ */
 export function unfinishedRun(plan: Pick<LoomwrightBacklogPlan, "runs">): PlanRun | undefined {
-  return plan.runs.find((r) => r.origin === "checkout" && r.status !== "done");
+  return plan.runs.find((r) => r.own === true && r.origin === "checkout" && r.status !== "done");
+}
+
+/**
+ * Unfinished runs in this checkout that are not the plan's own but whose Queue names some of its items, newest first,
+ * with how many. The row says so ("3 of its items are in run X") and links to the run; it never offers its Resume.
+ */
+export function sharedUnfinishedRuns(plan: Pick<LoomwrightBacklogPlan, "runs">): readonly { readonly runId: string; readonly items: number }[] {
+  return plan.runs.filter((r) => r.own !== true && r.origin === "checkout" && r.status !== "done" && (r.shared_items ?? 0) > 0).map((r) => ({ runId: r.run_id, items: r.shared_items ?? 0 }));
+}
+
+/** "3 of its items are in run X" / "1 of its items is in run X". */
+export function sharedRunWords(items: number, runId: string): string {
+  return `${items} of its items ${items === 1 ? "is" : "are"} in run ${runId}`;
 }
 
 /** Lane states counted, most first, then by name: `[["running", 2], ["awaiting_merge", 1]]`. */

@@ -23,9 +23,9 @@ type Run = Extract<LoomwrightAutomateRun, { readonly kind: "run" }>;
 /** How many runs the Queue tab reads to find the unfinished ones (newest first; a checkout has one live at a time). */
 export const QUEUE_RUNS_READ = 50;
 
-/** The run as a one-run plan, so `planRunState` reads it the way a plan row did. */
+/** The run as a one-run plan it owns, so `planRunState` reads it the way its plan's row does. */
 export function runStateOf(run: Run, reads: PlanRunReads): PlanRunState {
-  return planRunState({ runs: [{ run_id: run.run_id, status: run.status, origin: run.origin, parallel: run.parallel, waves: run.waves ?? null }] }, reads);
+  return planRunState({ runs: [{ run_id: run.run_id, status: run.status, origin: run.origin, parallel: run.parallel, waves: run.waves ?? null, own: true }] }, reads);
 }
 
 function ItemRow({ api, workspace, runId, row }: { readonly api: StudioBridge; readonly workspace: number; readonly runId: string; readonly row: QueueItemRow }) {
@@ -122,7 +122,8 @@ export function QueueRuns({ api, workspace, pollMs, reads, calls, onShown }: { r
   );
   const page = read.lastOk;
   const cards = (page?.runs ?? [])
-    .filter((r): r is Run => r.kind === "run" && r.origin === "checkout" && r.status !== "done")
+    // A lane's run file is one lane of its parent's card, never a card of its own (the kernel nests it; an orphan stays out).
+    .filter((r): r is Run => r.kind === "run" && r.origin === "checkout" && r.status !== "done" && (r.lane ?? null) === null)
     .map((run) => ({ run, state: runStateOf(run, reads) }))
     .filter((c) => c.state.kind !== "start");
   const shown = cards.flatMap((c) => (c.state.kind === "running" || c.state.kind === "parked" ? [c.run.run_id] : [])).join("\n");

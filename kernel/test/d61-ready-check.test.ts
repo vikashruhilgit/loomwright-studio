@@ -112,23 +112,29 @@ describe("readyCheck: GitHub", () => {
     git(ws, "fetch", "-q", "origin");
     const check = await settled();
     expect(row(check, "github")?.state).toBe("warn");
-    expect(row(check, "github")?.text).toContain("Local main is 2 commits behind GitHub's. A run pulls it itself (git pull --ff-only)");
+    expect(row(check, "github")?.text).toContain("Local main is 2 commits behind GitHub's. Pull brings it level now; a run also pulls it itself (git pull --ff-only)");
+    // D72: a row that is only behind offers the owner's Pull in place.
+    expect(row(check, "github")?.action).toBe("pull");
   });
 
   it("says GitHub has commits this checkout hasn't fetched when they are not in its object store", async () => {
     pushCommit();
     const check = await settled();
     expect(row(check, "github")?.text).toMatch(/^Local main is behind GitHub's: GitHub has commits this checkout hasn't fetched/);
+    expect(row(check, "github")?.action).toBe("pull");
   });
 
   it("reads ahead and split", async () => {
     put(ws, "local", "x");
     git(ws, "add", "local");
     git(ws, "commit", "-q", "-m", "local");
-    expect(row(await settled(), "github")?.text).toBe("Local main is 1 commit ahead of GitHub's: they are not on GitHub.");
+    // D72: no Pull when local main has its own commits, and the row says why.
+    expect(row(await settled(), "github")).toMatchObject({ action: null, text: "Local main is 1 commit ahead of GitHub's: they are not on GitHub. Studio never pushes a base branch, so pushing them is yours." });
     pushCommit();
     git(ws, "fetch", "-q", "origin");
-    expect(row(await settled(deps(), true), "github")?.text).toContain("have split: 1 commit behind and 1 ahead");
+    const split = row(await settled(deps(), true), "github");
+    expect(split?.text).toContain("have split: 1 commit behind and 1 ahead. A fast-forward pull will refuse, so Studio offers none: the 1 local commit is this checkout's own");
+    expect(split?.action).toBeNull();
   });
 
   it("uses the configured base branch, and reads unknown when GitHub has no such branch", async () => {
@@ -192,6 +198,7 @@ describe("readyCheck: checkout, runs and lanes", () => {
       state: "warn",
       text: "1 run is not marked done: automate-2026-10-15-163325-L5 (paused). A new run may resume it first.",
       fix_tab: "queue",
+      action: null,
     });
   });
 
@@ -200,7 +207,7 @@ describe("readyCheck: checkout, runs and lanes", () => {
     insert.run(resolvedPath(ws), "automate-2026-12-01-000000", T0.toISOString(), T0.toISOString());
     expect(row(readyCheck(wsRow(), deps()), "lanes")?.state).toBe("ok");
     insert.run(resolvedPath(ws), "automate-2026-12-02-000000", T0.toISOString(), null);
-    expect(row(readyCheck(wsRow(), deps()), "lanes")).toEqual({ id: "lanes", state: "warn", text: "1 parallel run is not settled yet.", fix_tab: "queue" });
+    expect(row(readyCheck(wsRow(), deps()), "lanes")).toEqual({ id: "lanes", state: "warn", text: "1 parallel run is not settled yet.", fix_tab: "queue", action: null });
   });
 
   it("counts the rows that need attention", async () => {

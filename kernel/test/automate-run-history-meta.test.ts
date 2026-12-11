@@ -162,7 +162,8 @@ describe("readAutomateHistory over a checkout and its meta branch", () => {
     expect(read.ok).toBe(true);
     if (!read.ok) return;
     expect(read.plans.map((p) => [p.path, p.title, p.index, p.items.map((i) => i.checked), p.runs.map((r) => r.run_id)])).toEqual([
-      [PLAN_LATER, "Later", false, [false], ["automate-2026-10-20-112616-L2"]],
+      // A lane's run file is its parent's lane, never a plan's run (2026-12-11).
+      [PLAN_LATER, "Later", false, [false], []],
       [PLAN_SET, "The set", false, [true, true], ["automate-2026-12-01-100000"]],
       [PLAN_INDEX, "Old index", true, [true], []],
     ]);
