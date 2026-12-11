@@ -6,7 +6,7 @@
 // `QUEUE_ROWS_SHOTS=<dir>`. Run `npm run build` first. The values are run automate-2026-12-09-005520's own, shortened.
 //
 // The e2e project has no `jsx`, so the test ids below are repeated from `PlanRunStatus.tsx` and `QueueRuns.tsx`.
-import { mkdirSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
@@ -71,7 +71,7 @@ const workspace: LoomwrightWorkspaceResponse = {
 };
 
 const items = Array.from({ length: 43 }, (_, i) => ({ path: `.supervisor/requirements/item-${String(i).padStart(2, "0")}.md`, checked: i === 0 }));
-const plan = (status: string): LoomwrightBacklogPlan => ({ kind: "plan", path: PLAN, origin: "checkout", title: "All open backlog items", status: null, index: false, items, runs: [{ run_id: RUN, status, origin: "checkout", parallel: 3, waves: WAVES }] });
+const plan = (status: string): LoomwrightBacklogPlan => ({ kind: "plan", path: PLAN, origin: "checkout", title: "All open backlog items", status: null, index: false, items, runs: [{ run_id: RUN, status, origin: "checkout", parallel: 3, waves: WAVES, own: true, shared_items: 43 }] });
 
 const lanes: LaneRunView = {
   lane_run: 7,
@@ -126,7 +126,7 @@ interface Scene {
 const ok = (body: unknown) => ({ status: 200, body });
 
 /** The run file as the kernel reads it: item 0 done (its PR merged), lanes on items 4 to 6, item 7 skipped, the rest next. */
-const runOf = (status: string): LoomwrightAutomateRun => ({
+const runOf = (status: string): Extract<LoomwrightAutomateRun, { kind: "run" }> => ({
   kind: "run",
   origin: "checkout",
   run_id: RUN,
@@ -237,3 +237,121 @@ test("done: no card; the Queue points to Automate runs, where Start is", async (
   await expect(row(page)).toHaveCount(0);
   await screenshots(page, "done", testInfo);
 });
+
+// ---- 2026-12-11 (owner): a run whose items span several plans, with lane run files ---------------------------------
+// Seen live: the all-open-items run (42 items from many plans) and its lane `-L5` claimed four other plans' rows with
+// Stranded/Resume or "Reading its run". The kernel now marks the run's own plan (`own`), lists no lane file under a plan,
+// and nests lanes under their parent with runs in progress first. `LIVE_AUTOMATE_RUNS=<json>` and
+// `LIVE_PAUSED_RUNS=<json>` swap in the kernel's answers read from a live checkout (the PR's acceptance evidence);
+// without them the scene is this fixture. Screenshots go to `QUEUE_ROWS_SHOTS` as above.
+
+const HOST = ".supervisor/requirements/_BACKLOG-2026-12-03-190500-host-contract.md";
+const PLAIN = ".supervisor/requirements/_BACKLOG-2026-11-13-220000-plain-language.md";
+const sharing = (path: string, title: string, n: number): LoomwrightBacklogPlan => ({
+  kind: "plan",
+  path,
+  origin: "checkout",
+  title,
+  status: null,
+  index: false,
+  items: items.slice(1, 1 + n).map((i) => ({ ...i, checked: false })),
+  runs: [{ run_id: RUN, status: "running", origin: "checkout", parallel: 3, waves: WAVES, own: false, shared_items: n }],
+});
+const laneRow = (n: number, status: string, pr: number | null) => ({
+  run_id: `${RUN}-L${n}`,
+  lane: `L${n}`,
+  status,
+  pause_reason: status === "paused" ? "awaiting_merge" : null,
+  item: items[n]?.path ?? null,
+  check: status === "done" ? ("done" as const) : ("open" as const),
+  current_status: status === "paused" ? "awaiting_merge" : null,
+  prs: pr === null ? [] : [{ url: `https://github.com/vikashruhilgit/loomwright/pull/${pr}`, number: pr, kind: "item" as const }],
+});
+
+function sharedScene(): { readonly page: LoomwrightAutomateRunsResponse; readonly parked: readonly PausedRunView[]; readonly live: boolean } {
+  const liveRuns = process.env.LIVE_AUTOMATE_RUNS;
+  const livePaused = process.env.LIVE_PAUSED_RUNS;
+  if (liveRuns !== undefined && livePaused !== undefined) {
+    const page = { ...(JSON.parse(readFileSync(liveRuns, "utf8")) as Omit<LoomwrightAutomateRunsResponse, "workspace_id">), workspace_id: 1 };
+    const parked = (JSON.parse(readFileSync(livePaused, "utf8")) as { runs: PausedRunView[] }).runs.filter((r) => r.checkout === CHECKOUT.replace("/Users/owner", process.env.HOME ?? "")).map((r) => ({ ...r, checkout: CHECKOUT, workspace_id: 1 }));
+    return { page, parked, live: true };
+  }
+  const run: LoomwrightAutomateRun = { ...runOf("running"), lane_runs: [laneRow(1, "done", null), laneRow(2, "done", null), laneRow(3, "done", null), laneRow(4, "paused", 1151), laneRow(5, "paused", 1152)] };
+  const older: LoomwrightAutomateRun = { ...runOf("done"), run_id: "automate-2026-12-08-223227", title: "an earlier run", parallel: null, waves: null, lane_runs: [] };
+  const plans = [plan("running"), sharing(HOST, "Host contract for Studio's action area", 5), sharing(PLAIN, "Plain language to the owner", 5)];
+  return { page: { workspace_id: 1, total: 2, offset: 0, limit: 50, runs: [run, older], meta: null, plans }, parked: [stranded], live: false };
+}
+
+async function openShared(hash: string): Promise<{ readonly page: Page; readonly live: boolean }> {
+  const scene = sharedScene();
+  const base = routes({ plan: plan("running"), parked: scene.parked, running: null, lanes: [] });
+  const liveWorkspace: LoomwrightWorkspaceResponse = { ...workspace, path: scene.live ? CHECKOUT : workspace.path };
+  fixture = await startFixtureKernel({ routes: { ...base, "GET /loomwright/workspaces/:id": ok(liveWorkspace), "GET /loomwright/workspaces/:id/automate-runs": ok(scene.page) } as never });
+  app = await launchApp(fixture.env);
+  const page = await app.firstWindow();
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 1800 });
+  await page.evaluate((h) => {
+    window.location.hash = h;
+  }, hash);
+  return { page, live: scene.live };
+}
+
+async function shot(page: Page, locator: ReturnType<Page["locator"]>, name: string, testInfo: TestInfo): Promise<void> {
+  const dir = process.env.QUEUE_ROWS_SHOTS;
+  if (dir !== undefined) mkdirSync(dir, { recursive: true });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const theme of THEMES) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.theme = value;
+    }, theme);
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(theme);
+    const file = `${name}-${theme}.png`;
+    const path = dir === undefined ? testInfo.outputPath(file) : join(dir, file);
+    await locator.screenshot({ path, animations: "disabled" });
+    expect(statSync(path).size, `${file} was written`).toBeGreaterThan(1000);
+  }
+}
+
+const planRow = (page: Page, path: string) => page.locator(`[data-testid="loomwright-backlogs"] [data-testid="loomwright-plan"][data-plan="${path}"]`);
+
+test("a run whose items span several plans: only its own plan carries it; the others say they share items, never Resume", async ({}, testInfo) => {
+  const { page, live } = await openShared("#/loomwright/1/automate-runs");
+  const own = planRow(page, PLAN);
+  await expect(own.getByTestId("loomwright-plan-run")).toHaveAttribute("data-state", "stranded");
+  await expect(own.getByTestId("loomwright-plan-run")).toHaveAttribute("data-run", RUN);
+  await expect(own.getByTestId("loomwright-plan-run-progress")).toHaveText("Wave 1 done (PR #1148 merged, 3 lanes closed out) · wave 2 under way");
+  // Exactly one row on the tab carries the run's state, and no row names a lane's run file.
+  await expect(page.getByTestId("loomwright-plan-run")).toHaveCount(1);
+  await expect(page.locator(`[data-testid="loomwright-plan-run"][data-run*="-L"]`)).toHaveCount(0);
+  const shared = page.locator(`[data-testid="loomwright-backlogs"] [data-testid="loomwright-plan-shared-run"][data-run="${RUN}"]`);
+  expect(await shared.count()).toBeGreaterThanOrEqual(2);
+  for (const note of await shared.all()) await expect(note).toContainText(`of its items are in run ${RUN}, which another plan started.`);
+  await expect(page.getByTestId("loomwright-plan-run-resume")).toHaveCount(0);
+  if (!live) await expect(planRow(page, HOST).getByTestId("loomwright-plan-shared-run")).toHaveText(`5 of its items are in run ${RUN}, which another plan started. See that run`);
+  await shot(page, page.getByTestId("loomwright-backlogs"), live ? "live-backlogs" : "shared-backlogs", testInfo);
+
+  const sections = page.getByTestId("loomwright-automate-section");
+  await expect(sections.first()).toHaveAttribute("data-section", "in_progress");
+  const inProgress = sections.first().getByTestId("loomwright-automate-run");
+  await expect(inProgress).toHaveCount(1);
+  await expect(inProgress).toHaveAttribute("data-run", RUN);
+  await expect(inProgress.getByTestId("loomwright-automate-lane-summary")).toHaveText("Lanes: L1–L3 done · L4, L5 waiting for merge");
+  await expect(page.locator(`[data-testid="loomwright-automate-run"][data-run*="${RUN}-L"]`)).toHaveCount(0);
+  await expect(sections.nth(1)).toHaveAttribute("data-section", "done");
+  await inProgress.getByTestId("loomwright-automate-lane-summary").click();
+  await expect(inProgress.getByTestId("loomwright-automate-lane-run")).toHaveCount(5);
+  await shot(page, sections.first(), live ? "live-runs-in-progress" : "shared-runs-in-progress", testInfo);
+});
+
+test("the Queue tab's card for that run: stranded, Resume, wave progress, and no card for a lane", async ({}, testInfo) => {
+  const { page, live } = await openShared("#/loomwright/1/queue");
+  const r = row(page);
+  await expect(r.getByTestId("loomwright-plan-run")).toHaveAttribute("data-state", "stranded");
+  await expect(r.getByTestId("loomwright-plan-run-resume")).toBeVisible();
+  await expect(r.getByTestId("loomwright-plan-run-progress")).toHaveText("Wave 1 done (PR #1148 merged, 3 lanes closed out) · wave 2 under way");
+  await expect(page.getByTestId("loomwright-queue-run-card")).toHaveCount(1);
+  await shot(page, page.getByTestId("loomwright-queue-runs"), live ? "live-queue" : "shared-queue", testInfo);
+});
+

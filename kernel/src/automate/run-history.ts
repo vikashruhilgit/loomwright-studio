@@ -88,6 +88,44 @@ export interface RunHistoryRun {
   readonly last_at: string | null;
   /** A parallel run's waves as its run file records them (`wavesOf`), or null for a run with no `- parallel: N`. */
   readonly waves: RunWaves | null;
+  /**
+   * 2026-12-11: a lane's own run file (`laneOf`: named `<parent run id>-L<n>`) is one lane of its parent run, never a run
+   * of its own: its parent's id and its lane name. Null for every other run.
+   */
+  readonly lane: RunLaneOf | null;
+}
+
+/** A lane run file's parent run and lane name (`laneOf`). */
+export interface RunLaneOf {
+  readonly parent_run_id: string;
+  readonly lane: string;
+}
+
+/** A parent run's lane run file as the Automate runs page nests it under its parent (`readAutomateHistory`). */
+export interface RunLaneRow {
+  readonly run_id: string;
+  readonly lane: string;
+  readonly status: RunStatus;
+  readonly pause_reason: string | null;
+  /** The lane's item (its Queue's first line), its check-off and `## Current`'s status for it, and its PRs. */
+  readonly item: string | null;
+  readonly check: RunItemCheck | null;
+  readonly current_status: string | null;
+  readonly prs: readonly RunHistoryPr[];
+}
+
+/** A run of the Automate runs page: a run with the lane run files of its own that this checkout or meta branch holds. */
+export type RunPageRun = RunHistoryRun & { readonly lane_runs: readonly RunLaneRow[] };
+
+/**
+ * A lane run file's parent and lane, from its name alone: Loomwright's `lane-create` names a lane's run file
+ * `<parent run id>-L<n>` (`automate-2026-12-09-005520-L5`). Null when the name is not of that shape or what precedes
+ * `-L<n>` is not a run id.
+ */
+export function laneOf(runId: string): RunLaneOf | null {
+  const m = /^(.+)-(L[1-9]\d{0,2})$/.exec(runId);
+  if (m === null || !isRunId(m[1])) return null;
+  return { parent_run_id: m[1] as string, lane: m[2] as string };
 }
 
 /**
@@ -188,8 +226,25 @@ export interface BacklogPlan {
   /** Its status says it is an index document (nothing to implement in the doc itself). */
   readonly index: boolean;
   readonly items: readonly BacklogPlanItem[];
-  /** Runs whose `## Source` names this doc, or whose Queue names one of its items. */
-  readonly runs: readonly { readonly run_id: string; readonly status: RunStatus; readonly origin: RunOrigin; readonly parallel: number | null; readonly waves: RunWaves | null }[];
+  /**
+   * Runs whose `## Source` names this doc (`own`), or whose Queue names one of its items (`own: false`), newest first.
+   * A lane's run file (`RunHistoryRun.lane`) is never one: it is its parent's. `shared_items` counts this plan's items
+   * the run's Queue names.
+   */
+  readonly runs: readonly BacklogPlanRun[];
+}
+
+/** One run on a plan (`BacklogPlan.runs`). */
+export interface BacklogPlanRun {
+  readonly run_id: string;
+  readonly status: RunStatus;
+  readonly origin: RunOrigin;
+  readonly parallel: number | null;
+  readonly waves: RunWaves | null;
+  /** 2026-12-11: the run's `## Source` is this plan (its backlog doc, or its folder): this plan started it. */
+  readonly own: boolean;
+  /** How many of this plan's items the run's Queue names. */
+  readonly shared_items: number;
 }
 
 function clean(text: string): string {
@@ -415,6 +470,7 @@ export function parseRunHistory(
     first_at: times[0] ?? null,
     last_at: times[times.length - 1] ?? null,
     waves: parallelOf(lines) === null ? null : wavesOf(lines, progress),
+    lane: laneOf(runId),
   };
 }
 
@@ -560,7 +616,7 @@ export function collectRuns(checkout: string, meta?: MetaRunRead): RunCollection
 }
 
 /** `rows` with each item's brief: the checkout's requirement file first, else the meta branch's at its commit. */
-function withBriefs(checkout: string, rows: readonly RunHistoryRow[], meta: MetaRunRead | undefined): RunHistoryRow[] {
+function withBriefs<R extends RunHistoryRow>(checkout: string, rows: readonly R[], meta: MetaRunRead | undefined): R[] {
   const briefs = new Map<string, string | null>();
   const paths = new Set<string>();
   for (const row of rows) if (row.kind === "run") for (const item of row.items) paths.add(item.path);
@@ -582,6 +638,54 @@ function withBriefs(checkout: string, rows: readonly RunHistoryRow[], meta: Meta
     }
   }
   return rows.map((row) => (row.kind === "run" ? { ...row, items: row.items.map((i) => ({ ...i, brief: briefs.get(i.path) ?? null })) } : row));
+}
+
+/** A run of the Automate runs page, or a row saying why a run file can't be read. */
+export type RunPageRow = RunPageRun | RunHistoryProblem;
+
+/** This checkout's run that is not done: it can still change (`running` or `paused`). A meta copy never changes here. */
+export function runInProgress(row: RunHistoryRow): boolean {
+  return row.kind === "run" && row.origin === "checkout" && row.status !== "done";
+}
+
+function laneRow(r: RunHistoryRun): RunLaneRow {
+  const first = r.items[0];
+  const current = r.items.find((i) => i.current);
+  return {
+    run_id: r.run_id,
+    lane: r.lane?.lane ?? r.run_id,
+    status: r.status,
+    pause_reason: r.pause_reason,
+    item: first?.path ?? null,
+    check: first?.check ?? null,
+    current_status: current?.current_status ?? null,
+    prs: [...new Map(r.items.flatMap((i) => i.prs).map((p) => [p.url, p])).values()],
+  };
+}
+
+/** Lane numbers in order: `L2` before `L10`. */
+const laneNumber = (lane: string): number => Number(lane.slice(1));
+
+/**
+ * 2026-12-11 (owner): the Automate runs page's rows. Each lane run file nests under its parent run (`lane_runs`) when
+ * the parent is read too; an orphan lane file (its parent's file is gone) stays a row of its own so nothing hides. Runs
+ * in progress (`runInProgress`) come first, then the rest, each newest first (`rows` is already newest first).
+ */
+export function pageRows(rows: readonly RunHistoryRow[]): RunPageRow[] {
+  const parents = new Set(rows.filter((r) => r.kind === "run" && r.lane === null).map((r) => r.run_id));
+  const lanes = new Map<string, RunLaneRow[]>();
+  for (const r of rows) {
+    if (r.kind !== "run" || r.lane === null || !parents.has(r.lane.parent_run_id)) continue;
+    const list = lanes.get(r.lane.parent_run_id) ?? [];
+    list.push(laneRow(r));
+    lanes.set(r.lane.parent_run_id, list);
+  }
+  const out: RunPageRow[] = [];
+  for (const r of rows) {
+    if (r.kind === "problem") out.push(r);
+    else if (r.lane === null || !parents.has(r.lane.parent_run_id)) out.push({ ...r, lane_runs: (lanes.get(r.run_id) ?? []).sort((a, b) => laneNumber(a.lane) - laneNumber(b.lane)) });
+  }
+  return [...out.filter(runInProgress), ...out.filter((r) => !runInProgress(r))];
 }
 
 /**
@@ -968,21 +1072,32 @@ export function readBacklogPlans(checkout: string, rows: readonly RunHistoryRow[
       return {
         ...plan,
         items: plan.items.map((i) => ({ ...i, run_check: runCheck(i.path), status: statuses.get(i.path) ?? null })),
-        runs: runs
-          .filter(
-            (r) =>
-              (plan.kind === "plan" && r.source?.kind === "backlog" && r.source.value === plan.path) ||
-              (plan.kind === "folder" && r.source?.kind === "folder" && r.source.value.replace(/\/+$/, "") === plan.path) ||
-              r.items.some((i) => items.has(i.path)),
-          )
-          .map((r) => ({ run_id: r.run_id, status: r.status, origin: r.origin, parallel: r.parallel, waves: r.waves })),
+        runs: runs.flatMap((r): BacklogPlanRun[] => {
+          // A lane's run file is its parent's lane, never a plan's run (seen live: `-L5` claimed four plans' rows).
+          if (r.lane !== null) return [];
+          const own =
+            (plan.kind === "plan" && r.source?.kind === "backlog" && r.source.value === plan.path) ||
+            (plan.kind === "folder" && r.source?.kind === "folder" && r.source.value.replace(/\/+$/, "") === plan.path);
+          const shared = new Set(r.items.filter((i) => items.has(i.path)).map((i) => i.path)).size;
+          if (!own && shared === 0) return [];
+          return [{ run_id: r.run_id, status: r.status, origin: r.origin, parallel: r.parallel, waves: r.waves, own, shared_items: shared }];
+        }),
       };
     });
 }
 
+/** One page of the Automate runs tab: runs with their lanes nested, in progress first (`pageRows`). */
+export interface RunPage {
+  /** Rows on every page together (lane run files nested under a parent are not rows). */
+  readonly total: number;
+  readonly offset: number;
+  readonly limit: number;
+  readonly runs: readonly RunPageRow[];
+}
+
 /** lc-7: the Automate runs tab's whole read: one page of runs, the meta branch's state, and every plan doc. */
 export type AutomateHistoryRead =
-  | { readonly ok: true; readonly page: RunHistoryPage; readonly meta: MetaRunState; readonly plans: readonly BacklogPlan[] }
+  | { readonly ok: true; readonly page: RunPage; readonly meta: MetaRunState; readonly plans: readonly BacklogPlan[] }
   | { readonly ok: false; readonly reason: string };
 
 /** The longest search a read takes (lc-8). */
@@ -1006,12 +1121,18 @@ export function runMatches(row: RunHistoryRow, query: string): boolean {
 
 /**
  * Collects `checkout`'s runs once (and its meta branch's), then answers one page of those matching `query` (lc-8: every
- * run is searched, not only the page) and every plan doc. `total` counts the matching runs.
+ * run is searched, not only the page) and every plan doc. Lanes nest under their parent and runs in progress come first
+ * (`pageRows`); a run matches when it or one of its lanes does. `total` counts the matching rows.
  */
 export function readAutomateHistory(checkout: string, offset = 0, limit = RUN_HISTORY_DEFAULT_LIMIT, meta?: MetaRunRead, query = ""): AutomateHistoryRead {
   const all = collectRuns(checkout, meta);
   if (!all.ok) return all;
-  const rows = query.trim() === "" ? all.rows : all.rows.filter((r) => runMatches(r, query));
+  const nested = pageRows(all.rows);
+  const byId = new Map(all.rows.map((r) => [r.run_id, r]));
+  const rows =
+    query.trim() === ""
+      ? nested
+      : nested.filter((r) => runMatches(r, query) || (r.kind === "run" && r.lane_runs.some((l) => { const lane = byId.get(l.run_id); return lane !== undefined && runMatches(lane, query); })));
   return {
     ok: true,
     page: { total: rows.length, offset, limit, runs: withBriefs(checkout, rows.slice(offset, offset + limit), meta) },

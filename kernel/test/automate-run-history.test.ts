@@ -250,14 +250,15 @@ describe("GET /loomwright/workspaces/:id/automate-runs", () => {
   const call = (query: Record<string, string>, wsId: number = id) =>
     (handler as NonNullable<typeof handler>)({ params: { id: String(wsId) }, query, body: undefined, store, now: () => new Date("2026-12-04T10:00:00.000Z") });
 
-  it("answers one page of the workspace's runs, newest first, with the run count", async () => {
+  it("answers one page of the workspace's runs, in progress first, then newest first, with the run count", async () => {
     write("ws/.supervisor/automate/automate-2026-11-30-080000.md", PAUSED);
     write("ws/.supervisor/automate/automate-2026-12-01-100000.md", PARALLEL_DONE);
     const answer = await call({ limit: "1" });
     expect(answer.status).toBe(200);
-    expect(answer.body).toMatchObject({ workspace_id: id, total: 2, offset: 0, limit: 1, runs: [{ kind: "run", run_id: "automate-2026-12-01-100000", parallel: 2 }] });
+    // 2026-12-11: the older paused run is in progress, so it leads the page.
+    expect(answer.body).toMatchObject({ workspace_id: id, total: 2, offset: 0, limit: 1, runs: [{ kind: "run", run_id: "automate-2026-11-30-080000", status: "paused", lane_runs: [] }] });
     const older = await call({ offset: "1", limit: "1" });
-    expect(older.body).toMatchObject({ total: 2, offset: 1, runs: [{ run_id: "automate-2026-11-30-080000", status: "paused" }] });
+    expect(older.body).toMatchObject({ total: 2, offset: 1, runs: [{ run_id: "automate-2026-12-01-100000", parallel: 2 }] });
   });
 
   it("lc-8: searches every run before the page is cut, by id, title, item path, reason and PR number, all terms", async () => {
@@ -271,11 +272,11 @@ describe("GET /loomwright/workspaces/:id/automate-runs", () => {
     expect(await ids("b-second")).toEqual([1, ["automate-2026-12-01-100000"]]);
     expect(await ids("#31")).toEqual([1, ["automate-2026-11-30-080000"]]);
     expect(await ids("SEPARATE session")).toEqual([1, ["automate-2026-11-30-080000"]]);
-    expect(await ids("automate-2026")).toEqual([2, ["automate-2026-12-01-100000", "automate-2026-11-30-080000"]]);
+    expect(await ids("automate-2026")).toEqual([2, ["automate-2026-11-30-080000", "automate-2026-12-01-100000"]]);
     expect(await ids("paused set")).toEqual([0, []]);
     // A page of one still counts every match, so the second match is a page away, not lost.
-    expect(await ids("automate-2026", "1")).toEqual([2, ["automate-2026-12-01-100000"]]);
-    expect(await ids("   ")).toEqual([2, ["automate-2026-12-01-100000", "automate-2026-11-30-080000"]]);
+    expect(await ids("automate-2026", "1")).toEqual([2, ["automate-2026-11-30-080000"]]);
+    expect(await ids("   ")).toEqual([2, ["automate-2026-11-30-080000", "automate-2026-12-01-100000"]]);
     expect(await call({ q: "x".repeat(201) })).toMatchObject({ status: 400, body: { error: "invalid_input" } });
   });
 
