@@ -86,6 +86,27 @@ export interface RunHistoryRun {
   /** The earliest and latest timestamps in `## Progress`, or null. */
   readonly first_at: string | null;
   readonly last_at: string | null;
+  /** A parallel run's waves as its run file records them (`wavesOf`), or null for a run with no `- parallel: N`. */
+  readonly waves: RunWaves | null;
+}
+
+/**
+ * A parallel run's waves, read only from its run file (2026-12-11, the Queue row's progress line, "wave 1 done"):
+ * `## Current`'s `- wave: N | items: …` and the `## Progress` lines Loomwright writes as a wave goes:
+ * `wave built: wave/<run>-w<N>-r<R> — PR <url> (…)`, `auto-resume: wave_closed — <url> merged — …` and
+ * `fleet closeout: L<n> <item> <outcome> …`. Every value is derived from run-file text; nothing here is a guess.
+ */
+export interface RunWaves {
+  /** `## Current`'s `wave: N`, or null when the line is absent. */
+  readonly current: number | null;
+  /**
+   * Each wave PR a `wave built:` line names, in file order (a rebuilt round is its own entry): the wave and round its
+   * branch name carries (null when the name carries none), the PR number, and whether a later `auto-resume: wave_closed`
+   * line reads that PR `merged`.
+   */
+  readonly built: readonly { readonly wave: number | null; readonly round: number | null; readonly pr: number; readonly merged: boolean }[];
+  /** Distinct lanes a `fleet closeout: L<n> …` line closed out. */
+  readonly closed_out: number;
 }
 
 /** A run file this reader could not read: one row that says why. */
@@ -168,7 +189,7 @@ export interface BacklogPlan {
   readonly index: boolean;
   readonly items: readonly BacklogPlanItem[];
   /** Runs whose `## Source` names this doc, or whose Queue names one of its items. */
-  readonly runs: readonly { readonly run_id: string; readonly status: RunStatus; readonly origin: RunOrigin }[];
+  readonly runs: readonly { readonly run_id: string; readonly status: RunStatus; readonly origin: RunOrigin; readonly parallel: number | null; readonly waves: RunWaves | null }[];
 }
 
 function clean(text: string): string {
@@ -213,6 +234,45 @@ function sourceOf(lines: readonly string[]): RunHistoryRun["source"] {
   const body = clean(first.slice(2));
   const m = /^(backlog|folder|prompt)\b:?\s*(.*)$/.exec(body);
   return m === null ? { kind: "other", value: body } : { kind: m[1] as "backlog" | "folder" | "prompt", value: m[2] ?? "" };
+}
+
+/** `wave/<run>-w<N>[-r<R>]`: the wave and round a wave branch name carries. */
+const WAVE_BRANCH = /\bwave\/\S*?-w([1-9]\d{0,3})(?:-r([1-9]\d{0,3}))?\b/;
+/** `auto-resume: wave_closed — <pr url> merged`. */
+const WAVE_CLOSED_MERGED = /\bauto-resume: wave_closed\b.*?(https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/([1-9]\d{0,9}))\s+merged\b/;
+/** `fleet closeout: L<n> …` (not `fleet closeout leaks:`). */
+const FLEET_CLOSEOUT_LANE = /\bfleet closeout: (L[1-9]\d{0,2})\b/;
+/** `## Current`'s `- wave: N | …`. */
+const CURRENT_WAVE = /^- wave:\s*([1-9]\d{0,3})\b/;
+
+/** A parallel run's waves (`RunWaves`) from its `## Current` and `## Progress` lines (pure). */
+export function wavesOf(lines: readonly string[], progress: readonly string[]): RunWaves {
+  let current: number | null = null;
+  for (const line of section(lines, "Current") ?? []) {
+    const m = CURRENT_WAVE.exec(line.trim());
+    if (m !== null) current = Number(m[1]);
+  }
+  const built: { wave: number | null; round: number | null; pr: number; merged: boolean }[] = [];
+  const lanes = new Set<string>();
+  for (const line of progress) {
+    if (/\bwave built:/.test(line)) {
+      const url = (line.match(PULL_URL) ?? [])[0];
+      const pull = url === undefined ? undefined : parsePullUrl(url);
+      if (pull === undefined) continue;
+      const branch = WAVE_BRANCH.exec(line);
+      built.push({ wave: branch === null ? null : Number(branch[1]), round: branch?.[2] === undefined ? null : Number(branch[2]), pr: pull.number, merged: false });
+      continue;
+    }
+    const closed = WAVE_CLOSED_MERGED.exec(line);
+    if (closed !== null) {
+      const pr = Number(closed[2]);
+      for (const b of built) if (b.pr === pr) b.merged = true;
+      continue;
+    }
+    const lane = FLEET_CLOSEOUT_LANE.exec(line);
+    if (lane !== null) lanes.add(lane[1] as string);
+  }
+  return { current, built, closed_out: lanes.size };
 }
 
 function parallelOf(lines: readonly string[]): number | null {
@@ -354,6 +414,7 @@ export function parseRunHistory(
     checked: items.filter((i) => i.check !== "open").length,
     first_at: times[0] ?? null,
     last_at: times[times.length - 1] ?? null,
+    waves: parallelOf(lines) === null ? null : wavesOf(lines, progress),
   };
 }
 
@@ -914,7 +975,7 @@ export function readBacklogPlans(checkout: string, rows: readonly RunHistoryRow[
               (plan.kind === "folder" && r.source?.kind === "folder" && r.source.value.replace(/\/+$/, "") === plan.path) ||
               r.items.some((i) => items.has(i.path)),
           )
-          .map((r) => ({ run_id: r.run_id, status: r.status, origin: r.origin })),
+          .map((r) => ({ run_id: r.run_id, status: r.status, origin: r.origin, parallel: r.parallel, waves: r.waves })),
       };
     });
 }
