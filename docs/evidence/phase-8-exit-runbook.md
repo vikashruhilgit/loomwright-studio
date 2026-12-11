@@ -8,6 +8,28 @@ The deterministic half is in CI, on fakes: `kernel/test/phase-8-exit.test.ts` wa
 
 The owner decides when this runs. It uses the owner's subscription, launchd service, screen, GitHub account and personal ClickUp. The owner runs it, or has an agent run it while watching the screen ([D33](../DECISIONS.md), [D35](../DECISIONS.md)); see [Who clicks](#who-clicks).
 
+## Run 2 and the short walk (D74)
+
+[D74](../DECISIONS.md) (2026-12-11) lets phase 8 exit on two pieces of evidence together. The first is Loomwright run `automate-2026-12-09-005520` (run 2), which Studio drove on `vikashruhilgit/loomwright`; it counts for the exit checks it actually exercised. The second is a short walk of this runbook for the rest. Each row below says which of the two covers it and what the evidence is. A check counts as covered only when the run file, the store (`~/.loomwright-studio/studio.db`, read with `sqlite3 -readonly`) or GitHub shows it, never because a reply said so. Read on 2026-12-11.
+
+| Exit check (or runbook step) | Covered by | Evidence |
+|---|---|---|
+| `/automate` starts from Studio | Run 2 | Approval 98, "Loomwright automate in loomwright" (`--backlog … --limit 43 --parallel 3`), decided `once` by the owner at 2026-12-08T19:24:21Z. Kernel-started session 340 (`lw-manager`) began a second later, and `lane_runs` row 2 links the run to the checkout |
+| A PR is tracked through its states, in Loomwright's own record | Run 2 | Lane PRs #1130, #1129 and #1135 went through drain, park (`escalated`, `ready_for_release`, `awaiting_merge`) and merge-watch into wave PR #1148, then merged and closed out (lane run files `…-L1/L2/L3.md`). The kernel read it: event 102320 `coordinator_wake` with keys `state L1 merged` … `wave …/pull/1148 merged`, then resume session 431 ran `fleet-closeout` |
+| The same, in the store's `pr_tracks` (harness check `pr_states`) | **The walk**, step 1 onwards | Run 2 left no `pr_tracks` row and no `pr_state_changed` event (the table holds three rows, all on `studio-sandbox`). A cockpit backlog run is not a ticket playbook's run, and only those create tracks |
+| Review findings fixed by the drain (the "fix" part of triage) | Run 2 | #1130's owned drain ended `READY` (converged) after 8 rounds: 7 findings validated, 3 fixed, 22 dismissed (`…-L1.review-heal-result.md`) |
+| A run question reaches the owner and an answer comes back (28o) | Run 2 | 32 `lane_question_notified`, 24 `approval_requested`/`approval_decided` and 16 `lane_answered` events from 2026-12-09 to 2026-12-11. For example L1-ADOPT: notified 2026-12-09T03:27:15Z, answered by the owner at 03:28:02Z |
+| Merge only through the gated path (harness `merged_by_gate`, runbook steps 2 and 5) | **The walk** | Run 2 merged nothing through the gate. The owner merged wave PR #1148 by hand at 2026-12-10T12:43:51Z: GitHub records `merged_by vikashruhilgit` with no app and a two-parent "Merge pull request #1148" commit (`48b5ab8e`), whereas the gate runs `gh pr merge --squash`. The store has no event between 12:38:56Z and 12:44:01Z, so no Studio session acted. The watcher only saw it (`wave-watch.log`: "wave_closed … merged", 12:44:15Z). This is the path Loomwright documents for a wave PR ("The owner merges the wave PR", `skills/automate-loop/lanes.md`), and it is not the gate. The lane PRs read merged (12:43:53Z) because the wave merge brought in their heads |
+| Tickets as the source: a GitHub issue and a ClickUp task (step 1) | **The walk** | Run 2's source was a backlog document, not tickets |
+| The owner's `fix:` / `question:` / `remark:` comments triaged (step 3) | **The walk** | Run 2 triaged bot review findings only. No owner comment was routed, answered or replied to |
+| Reviewers re-requested (step 4) | **The walk** | Not exercised by run 2 |
+| A session's direct `gh pr merge` denied `merge_blocked` (step 6) | **The walk** | Not exercised by run 2 |
+| Tasks shows each ticket's PR, approvals and CI (step 7) | **The walk** | Run 2 had no ticket tasks |
+
+**So the walk is steps 1 to 7 as written**, with the harness running throughout. Run 2 takes no walk step away, because every step's store evidence (ticket tasks, `pr_tracks`, `merged_by_gate`, the triage route, the re-request, `merge_blocked`) is something run 2 never produced. What run 2 adds is the larger exercise the sandbox can't give: lanes and a wave, drains fixing real findings, and run questions answered from Approvals. The evidence file records it under a top-level `credited_from_run` object (`run_id`, the rows above, and their evidence), next to the walk's own `steps`.
+
+**The repo's approval policy at the time.** `gh api repos/vikashruhilgit/loomwright/branches/main/protection` on 2026-12-11: required check `ci` (strict), `required_approving_review_count` 0, `enforce_admins` off. That is Solo-capable. GitHub keeps no history of a personal repo's protection, so this is the value read a day after #1148 merged, not a record from 2026-12-10.
+
 ## What this run does to the machine
 
 Read this before starting.
@@ -192,7 +214,7 @@ Follow-ups from the 25f probes (Loomwright 18.1.2, `kernel/test/phase-8-walk-ord
 
 ## Closing phase 8
 
-Only after a run where all three checks pass and the owner reports the walk, and in **one commit**:
+Only after a run where all three checks pass and the owner reports the walk, and in **one commit** (under [D74](../DECISIONS.md), the walk together with run 2's credited checks; see [Run 2 and the short walk](#run-2-and-the-short-walk-d74)):
 
 - `docs/evidence/phase-8-exit-live-<date>.json`, and the approved screenshots under `docs/evidence/phase-8-exit-live-<date>/`;
 - `docs/ROADMAP.md`, phase 8 row: add **Done `<date>`** and the evidence file's path to the first cell, and a ✓ at the end of its "Done when" cell, in the earlier rows' shape;
