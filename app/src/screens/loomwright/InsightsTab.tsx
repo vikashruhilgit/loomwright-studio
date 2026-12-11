@@ -38,6 +38,8 @@ import {
   type DashFigure,
   type LoopView,
   type ScorecardView,
+  uncheckedVersion,
+  uncheckedWords,
 } from "./model";
 import type { TabProps } from "./ProjectTabs";
 
@@ -115,6 +117,7 @@ export function InsightActions({ api, workspace, data, pollMs, reload }: Pick<Ta
 export function InsightsTab({ api, data, workspace, pollMs, reload, query = "" }: TabProps) {
   const all = insightReports(data.reports);
   const actions = <InsightActions api={api} workspace={workspace} data={data} pollMs={pollMs} reload={reload} />;
+  const unchecked = uncheckedVersion(data);
   const terms = searchTerms(query);
   const reports = all.filter((report) => {
     const body = Object.prototype.hasOwnProperty.call(data.bodies, report.report) ? data.bodies[report.report] : undefined;
@@ -154,7 +157,7 @@ export function InsightsTab({ api, data, workspace, pollMs, reload, query = "" }
     return (
       <div className="loomwright-area" data-testid="loomwright-insights">
         {actions}
-        <Note testId="loomwright-insights-none">{NONE}</Note>
+        <Note testId="loomwright-insights-none">{unchecked === null ? NONE : `${uncheckedWords(unchecked)} so it doesn't read this project's other reports.`}</Note>
       </div>
     );
   }
