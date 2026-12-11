@@ -144,6 +144,9 @@ function routes(s: State) {
     plans: [
       { kind: "plan", path: ".supervisor/requirements/lw-queue/_BACKLOG-queue.md", origin: "checkout", title: "The run queue", status: null, index: false, items: [{ path: "lw-queue/a", checked: false }], runs: [] },
       { kind: "plan", path: ".supervisor/requirements/docs/_BACKLOG-docs.md", origin: "checkout", title: "Docs pass", status: null, index: false, items: [{ path: "docs/a", checked: false }], runs: [] },
+      // Hidden until Show all: a folder backlog (Start takes a plan doc only) and a plan with nothing left to do.
+      { kind: "folder", path: ".supervisor/requirements/archive-approved", origin: "checkout", title: "archive-approved", status: null, index: false, items: [{ path: "archive-approved/01-a", checked: false }], runs: [] },
+      { kind: "plan", path: ".supervisor/requirements/shipped/_BACKLOG-shipped.md", origin: "checkout", title: "Shipped work", status: null, index: false, items: [{ path: "shipped/a", checked: true }], runs: [] },
     ],
   };
   const manager: ProjectManagerResponse = { workspace_id: 1, manager: "lw-manager", set_at: AT, status: { state: "assigned", manager: "lw-manager", set_at: AT } };
@@ -234,6 +237,22 @@ test("Queue: the blocking parked run first, this project's runs in order with wh
 
   await rows.nth(1).getByTestId("loomwright-queue-next").click();
   await expect.poll(() => s.moves).toEqual([["502", { position: 1 }]]);
+});
+
+test("Queue backlog list: plan docs with work by default; Show all names and reveals the hidden folder and settled plan", async ({}, testInfo) => {
+  const s = state();
+  const page = await open(s, "queue");
+  const start = page.getByTestId("loomwright-queue-start");
+  const plans = start.getByTestId("loomwright-plan");
+  await expect(plans).toHaveCount(2);
+  await expect(start.getByTestId("loomwright-backlogs-state")).toHaveText("Backlogs: 2 plan docs with work still to do · 2 never run");
+  const all = start.getByTestId("loomwright-backlogs-all");
+  await expect(all).toHaveText("Show all 4 backlogs (2 hidden: 1 folder and 1 settled plan doc)");
+  await screenshots(page, "queue-backlogs", testInfo);
+  await all.click();
+  await expect(plans).toHaveCount(4);
+  await expect(all).toHaveText("Show only plan docs with work to do");
+  await screenshots(page, "queue-backlogs-all", testInfo);
 });
 
 test("Run settings: unset answers nothing, human-only codes can't be picked, a save sends the owner's PUT, merging is a placeholder", async ({}, testInfo) => {

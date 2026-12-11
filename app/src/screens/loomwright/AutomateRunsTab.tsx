@@ -9,7 +9,8 @@
 //
 // lc-7: a checkout in Loomwright's branch mode keeps its runs on its meta branch; the kernel reads them there too, and
 // each such row says so (a `running` one is never live here). A Backlogs section comes first: every plan doc joined to
-// the backlog report's item states (the board stays the authority), open plans only until the owner shows all.
+// the backlog report's item states (the board stays the authority), plan docs with work only until the owner shows
+// all; folders (which Start can't take) and settled plans wait behind Show all, which says how many it hides.
 //
 // 28r: the meta branch is read from the kernel's own mirror once a Refresh has fetched it, else from the checkout's
 // refs; the note says which, and when it was fetched, and the tab reads again after a Refresh.
@@ -351,6 +352,23 @@ function PlanRow({ workspace, plan, view, open, toggle, start, runs }: { readonl
 }
 
 /**
+ * Which backlogs the list shows before the owner asks for all of them: plan docs with work still to do. A folder backlog
+ * (lc-9) can't be started from the page (`planStartBlock`), and a settled plan has nothing to start, so both wait behind
+ * Show all, which names how many of each it hides. "Work still to do" is `planView`'s `pending`, read from the backlog
+ * report's item states (the board is the authority); this only chooses rows, it never counts items itself.
+ */
+export function splitBacklogs<T extends { readonly plan: LoomwrightBacklogPlan; readonly view: PlanView }>(views: readonly T[]): { readonly open: readonly T[]; readonly folders: number; readonly settled: number } {
+  const open = views.filter((v) => v.plan.kind === "plan" && v.view.pending > 0);
+  return { open, folders: views.filter((v) => v.plan.kind === "folder").length, settled: views.filter((v) => v.plan.kind === "plan" && v.view.pending === 0).length };
+}
+
+/** "38 folders and 23 settled plan docs": what Show all would add, or "" when it adds nothing. */
+export function hiddenWords(folders: number, settled: number): string {
+  const parts = [folders === 0 ? "" : `${folders} ${folders === 1 ? "folder" : "folders"}`, settled === 0 ? "" : `${settled} settled plan ${settled === 1 ? "doc" : "docs"}`].filter((w) => w !== "");
+  return parts.join(" and ");
+}
+
+/**
  * The workspace's plans joined to the board. lq5: the same list on the Automate runs tab and the Queue tab (same
  * filter, same counts), each row with Start when `start` is given.
  */
@@ -360,11 +378,16 @@ export function BacklogsSection({ workspace, plans: allPlans, board, query, star
   const states = boardStates(board);
   // lc-8: a search keeps the plans whose path, title or item paths match it.
   const terms = searchTerms(query);
+  const searching = terms.length > 0;
   const plans = allPlans.filter((p) => matchesSearch(terms, p.path, p.title, ...p.items.map((i) => i.path)));
   const views = plans.map((plan) => ({ plan, view: planView(plan, states) }));
-  const open = views.filter((v) => v.view.pending > 0);
-  // While searching, every matching plan shows, settled ones too: a search must never hide its own match.
-  const shown = all || terms.length > 0 ? views : open;
+  const { open, folders, settled } = splitBacklogs(views);
+  const hidden = views.length - open.length;
+  // Open plan docs first, then the rest in the kernel's order. While searching, every matching backlog shows, folders
+  // and settled ones too: a search must never hide its own match.
+  const shown = all || searching ? [...open, ...views.filter((v) => !open.includes(v))] : open;
+  const neverRun = open.filter((v) => v.view.neverRun).length;
+  const withWork = views.filter((v) => v.view.pending > 0).length;
   // The runs the visible rows show (running or parked), told to the tab once per change.
   const shownRuns = runs === undefined ? "" : shown.map(({ plan }) => planRunState(plan, runs.reads)).flatMap((s) => (s.kind === "running" || s.kind === "parked" ? [s.runId] : [])).join("\n");
   const onShown = runs?.onShown;
@@ -377,14 +400,23 @@ export function BacklogsSection({ workspace, plans: allPlans, board, query, star
     else next.add(path);
     setOpened(next);
   };
+  const heading =
+    plans.length === 0
+      ? searching
+        ? "Backlogs: none match."
+        : "Backlogs: no plan doc in this workspace."
+      : searching
+        ? `Backlogs: ${withWork} of ${plans.length} matching with work still to do`
+        : `Backlogs: ${open.length} plan ${open.length === 1 ? "doc" : "docs"} with work still to do${neverRun > 0 ? `${PLAN_SUMMARY_SEP}${neverRun} never run` : ""}`;
   return (
     <section className="loomwright-group" aria-label="Backlogs" data-testid="loomwright-backlogs">
       <h3 className="loomwright-label" data-testid="loomwright-backlogs-state">
-        {plans.length === 0 ? (terms.length > 0 ? "Backlogs: none match." : "Backlogs: no plan doc in this workspace.") : `Backlogs: ${open.length} of ${plans.length}${terms.length > 0 ? " matching" : ""} with work still to do${views.some((v) => v.view.neverRun) ? `${PLAN_SUMMARY_SEP}${views.filter((v) => v.view.neverRun).length} never run` : ""}`}
+        {heading}
       </h3>
       {plans.length === 0 ? null : <p className="loomwright-quiet" data-testid="loomwright-backlogs-legend">{PLAN_BADGE_LEGEND}</p>}
       {start === undefined ? null : <StartNote ctx={start} />}
       {states === null && plans.length > 0 ? <Note testId="loomwright-backlogs-no-board">{"The backlog report hasn't been read, so items show each plan's own check marks."}</Note> : null}
+      {!searching && !all && plans.length > 0 && open.length === 0 ? <Note testId="loomwright-backlogs-none">No plan doc has work still to do.</Note> : null}
       {shown.length === 0 ? null : (
         <ul className="loomwright-items" aria-label="Backlog plans">
           {shown.map(({ plan, view }) => (
@@ -392,9 +424,9 @@ export function BacklogsSection({ workspace, plans: allPlans, board, query, star
           ))}
         </ul>
       )}
-      {plans.length > open.length && terms.length === 0 ? (
-        <button type="button" className="loomwright-link" data-testid="loomwright-backlogs-all" onClick={() => setAll(!all)}>
-          {all ? "Show only backlogs with work to do" : `Show all ${plans.length} backlogs`}
+      {hidden > 0 && !searching ? (
+        <button type="button" className="loomwright-link" aria-expanded={all} data-testid="loomwright-backlogs-all" onClick={() => setAll(!all)}>
+          {all ? "Show only plan docs with work to do" : `Show all ${plans.length} backlogs (${hidden} hidden: ${hiddenWords(folders, settled)})`}
         </button>
       ) : null}
     </section>

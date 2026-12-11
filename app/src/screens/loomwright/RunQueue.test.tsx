@@ -131,7 +131,7 @@ describe("words", () => {
 });
 
 describe("Start", () => {
-  it("lists the same plans as the Backlogs section (open ones, Show all for the rest), and a row's Start sends exactly --backlog <path>", async () => {
+  it("lists the same plans as the Backlogs section (plan docs with work; folders and settled ones behind Show all), and a row's Start sends exactly --backlog <path>", async () => {
     const state = base();
     const fake = kernel(state);
     fake.route("POST /loomwright/workspaces/:id/actions/:action/start", (req) => {
@@ -142,16 +142,18 @@ describe("Start", () => {
     });
     mount(fake);
     const section = await screen.findByTestId("loomwright-queue-start");
-    await waitFor(() => expect(within(section).getAllByTestId("loomwright-plan")).toHaveLength(4));
-    expect(within(section).getByTestId("loomwright-backlogs-state").textContent).toBe("Backlogs: 4 of 5 with work still to do · 4 never run");
+    await waitFor(() => expect(within(section).getAllByTestId("loomwright-plan")).toHaveLength(3));
+    expect(within(section).getByTestId("loomwright-backlogs-state").textContent).toBe("Backlogs: 3 plan docs with work still to do · 3 never run");
+    expect(within(section).getByTestId("loomwright-backlogs-all").textContent).toBe("Show all 5 backlogs (2 hidden: 1 folder and 1 settled plan doc)");
     expect(within(section).getByTestId("loomwright-backlogs-legend").textContent).toMatch(/^Never run: it has items to do/);
     expect(within(section).getByTestId("loomwright-start-mode").textContent).toMatch(/Automate is set to Auto/);
     const meta = await planRow(".supervisor/requirements/m/_BACKLOG-meta.md");
     expect(startOf(meta).disabled).toBe(false);
     expect(within(meta).getByTestId("loomwright-plan-start-options")).toBeTruthy();
-    expect(startOf(await planRow(".supervisor/requirements/f")).disabled).toBe(true);
+    expect(within(section).queryAllByTestId("loomwright-plan").map((p) => p.getAttribute("data-plan"))).not.toContain(".supervisor/requirements/f");
     fireEvent.click(within(section).getByTestId("loomwright-backlogs-all"));
     await waitFor(() => expect(within(section).getAllByTestId("loomwright-plan")).toHaveLength(5));
+    expect(startOf(await planRow(".supervisor/requirements/f")).disabled).toBe(true);
     const row = await planRow(".supervisor/requirements/x/_BACKLOG-b.md");
     await waitFor(() => expect(startOf(row).disabled).toBe(false));
     fireEvent.click(startOf(row));

@@ -1,7 +1,9 @@
 // lq5: the project's Queue tab. One place to start, line up and steer this project's `/automate` runs:
 //
-//   Start      the same plan list as the Automate runs tab's Backlogs section (same filter and counts, open plans
-//              first, "Show all" for the rest), searchable, each row with Start (`PageStart.tsx`): the cockpit's
+//   Start      the same plan list as the Automate runs tab's Backlogs section (same filter and counts): plan docs with
+//              work still to do by default. Folder backlogs always wait behind "Show all", even with pending work
+//              (Start takes a plan doc only), and so do settled plan docs; the toggle counts each kind it hides
+//              (`splitBacklogs`). Searchable, each row with Start (`PageStart.tsx`): the cockpit's
 //              `automate` start with exactly `{args: ["--backlog", <path>]}` (lq2, D56), never a free-text args box.
 //              The kernel keeps the action's owner-set mode: Manual only shows the command, Ask raises an approval
 //              card, Auto queues the Manager's run. Start is off, with the reason, while the project has no Manager.
