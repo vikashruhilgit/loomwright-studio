@@ -94,7 +94,8 @@ import { laneCardsDue } from "../loomwright/lane-card.js";
 import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
 import { fetchMetaMirror, metaReadOf } from "../loomwright/meta-mirror.js";
 import { readyCheck } from "../loomwright/ready-check.js";
-import { guardedPull } from "../loomwright/ready-pull.js";
+import { guardedPull, withPullGuard } from "../loomwright/ready-pull.js";
+import type { PullDeps } from "../loomwright/ready-pull.js";
 import { parseUnattendedBody, pluginUpdateView, setUnattendedUpdate, startPluginUpdate, unattendedUpdateDue } from "../loomwright/plugin-update.js";
 import { isPaused } from "./pause.js";
 import type { PluginUpdateDeps, UpdateRunner } from "../loomwright/plugin-update.js";
@@ -908,8 +909,20 @@ function readyCheckRoute(recheck: boolean): ContributedRoute["handler"] {
     const ws = workspaceParam(req);
     if (isResponse(ws)) return ws;
     if (ws.state !== "ready") return refusal("workspace_unavailable", `${ws.path} reads ${ws.state}`);
-    return { status: 200, body: readyCheck({ id: ws.id, path: ws.path, repo: ws.repo }, { store: req.store, now: engine.deps.now }, recheck) };
+    const target = { id: ws.id, path: ws.path, repo: ws.repo };
+    return { status: 200, body: withPullGuard(readyCheck(target, { store: req.store, now: engine.deps.now }, recheck), target, pullDeps(engine, req.store)) };
   });
+}
+
+/** D72: the Pull's deps over the engine: its guard (kill switch, run state) and, in tests, the GitHub URL it fetches. */
+function pullDeps(engine: Engine, store: Store): PullDeps {
+  return {
+    store,
+    now: engine.deps.now,
+    killSwitchEngaged: engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(store)),
+    ...(engine.deps.readRunState === undefined ? {} : { readRunState: engine.deps.readRunState }),
+    ...(engine.deps.readyPullUrl === undefined ? {} : { url: engine.deps.readyPullUrl, allowProtocol: "file" as const }),
+  };
 }
 
 /**
@@ -922,15 +935,10 @@ const readyPullRoute = withEngine(async (engine, req) => {
   if (isResponse(ws)) return ws;
   if (ws.state !== "ready") return refusal("workspace_unavailable", `${ws.path} reads ${ws.state}`);
   const target = { id: ws.id, path: ws.path, repo: ws.repo };
-  const result = await guardedPull(target, {
-    store: req.store,
-    now: engine.deps.now,
-    killSwitchEngaged: engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(req.store)),
-    ...(engine.deps.readRunState === undefined ? {} : { readRunState: engine.deps.readRunState }),
-    ...(engine.deps.readyPullUrl === undefined ? {} : { url: engine.deps.readyPullUrl, allowProtocol: "file" as const }),
-  });
+  const deps = pullDeps(engine, req.store);
+  const result = await guardedPull(target, deps);
   if (!result.ok) return refusal(result.error, result.message, result.blockers === undefined ? {} : { blockers: result.blockers });
-  return { status: 200, body: { pull: result, check: readyCheck(target, { store: req.store, now: engine.deps.now }, true) } };
+  return { status: 200, body: { pull: result, check: withPullGuard(readyCheck(target, { store: req.store, now: engine.deps.now }, true), target, deps) } };
 });
 
 /** D62: the Update Loomwright deps over the engine (install files, binary, runner, live-work check, version watcher). */

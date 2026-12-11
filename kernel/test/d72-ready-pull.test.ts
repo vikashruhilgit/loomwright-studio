@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { RunStateRead } from "../src/automate/run-state.js";
-import { READY_PULL_EVENT, clearPullState, guardedPull, isReadyPull, pullMirrorOf } from "../src/loomwright/ready-pull.js";
+import { PULL_OFFER } from "../src/loomwright/ready-check.js";
+import type { ReadyCheck } from "../src/loomwright/ready-check.js";
+import { READY_PULL_EVENT, clearPullState, guardedPull, isReadyPull, pullMirrorOf, withPullGuard } from "../src/loomwright/ready-pull.js";
 import type { PullDeps } from "../src/loomwright/ready-pull.js";
 import { Store } from "../src/store/index.js";
 
@@ -126,6 +128,37 @@ describe("guardedPull", () => {
     expect(await guardedPull(target(), deps())).toMatchObject({ ok: false, error: "kill_switch_engaged" });
     expect(head()).toBe(before);
     expect(events().map((e) => e.state)).toEqual(["busy", "busy", "kill_switch_engaged"]);
+  });
+
+  it("refuses while a run file reads running even with no lock holder and no kernel session (a run driven outside Studio)", async () => {
+    // Live 2026-12-11: the run lock's pid had died while the run's wave-build still worked in the checkout.
+    const before = head();
+    pushCommit();
+    const orphan: RunStateRead = { ok: true, runs: [{ run_id: "r-2", title: "t", status: "running", current: null, pause_reason: null }], lock: { held: false, pid: 4242 } };
+    const result = await guardedPull(target(), deps({ readRunState: () => orphan }));
+    expect(result).toMatchObject({ ok: false, error: "busy" });
+    expect(result.ok ? "" : result.message).toContain("r-2");
+    expect(head()).toBe(before);
+  });
+
+  it("the Ready check offers no Pull while the Pull would refuse, and says why in place of the offer", () => {
+    // Live 2026-12-11: the page offered Pull on the live checkout and the owner's click could only be refused.
+    const behind: ReadyCheck = {
+      workspace_id: 3,
+      base_branch: "main",
+      base_source: "default",
+      rows: [{ id: "github", state: "warn", text: `Local main is 30 commits behind GitHub's.${PULL_OFFER}`, fix_tab: null, action: "pull" }],
+      remote: null,
+      remote_running: false,
+      attention: 1,
+    };
+    expect(withPullGuard(behind, target(), deps())).toBe(behind);
+    const held = withPullGuard(behind, target(), deps({ readRunState: () => LIVE }));
+    expect(held.rows[0]).toMatchObject({ action: null, state: "warn" });
+    expect(held.rows[0]?.text).toMatch(/^Local main is 30 commits behind GitHub's\. A run pulls it itself \(git pull --ff-only\) before it picks an item\. Studio offers no Pull while: .*r-1.*\.$/);
+    expect(held.rows[0]?.text).not.toContain("Pull brings it level now");
+    killed = true;
+    expect(withPullGuard(behind, target(), deps()).rows[0]?.text).toContain("the kill switch is engaged");
   });
 
   it("checks again after the GitHub fetch: a run that started meanwhile stops it", async () => {

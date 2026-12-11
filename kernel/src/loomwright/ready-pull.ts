@@ -27,13 +27,15 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { readActiveRunState } from "../automate/retired-runs.js";
+import { summarizeRuns } from "../automate/run-state.js";
 import type { RunStateRead } from "../automate/run-state.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { updateCheck } from "./plugin-update.js";
 import type { UpdateBlocker } from "./plugin-update.js";
-import { baseBranchOf } from "./ready-check.js";
-import type { ReadyWorkspace } from "./ready-check.js";
+import { PULL_HELD, PULL_OFFER, baseBranchOf } from "./ready-check.js";
+import type { ReadyCheck, ReadyWorkspace } from "./ready-check.js";
 import { checkoutHeadBranch, committedReads } from "./run-state-checkout.js";
 
 /** How long the GitHub fetch may take. */
@@ -146,14 +148,43 @@ export function pullMirrorOf(dataDir: string, workspaceId: number): string {
   return join(dataDir, "loomwright-pull", `${workspaceId}.git`);
 }
 
-/** The checkout's own blockers: `updateCheck` for this workspace, plus the kill switch. Null when nothing blocks. */
-function refusedNow(ws: ReadyWorkspace, deps: PullDeps): PullResult | null {
+/**
+ * The checkout's own blockers: `updateCheck` for this workspace, plus the kill switch. Null when nothing blocks. The
+ * Pull's first step, and again after the GitHub fetch; exported so it can be read on its own without pulling.
+ */
+export function pullRefusedNow(ws: ReadyWorkspace, deps: PullDeps): PullResult | null {
   if (deps.killSwitchEngaged()) return { ok: false, error: "kill_switch_engaged", message: "the kill switch is engaged: nothing starts until it is released" };
-  const blockers = updateCheck(deps.store, [{ id: ws.id, path: ws.path }], deps.readRunState).blockers.filter((b) => b.workspace_id === ws.id);
+  // One run-state read per check, for D62's blockers and the live read below alike.
+  const read = (deps.readRunState ?? ((checkout: string) => readActiveRunState(deps.store, checkout)))(ws.path);
+  const blockers = updateCheck(deps.store, [{ id: ws.id, path: ws.path }], () => read).blockers.filter((b) => b.workspace_id === ws.id);
   if (blockers.length > 0) {
     return { ok: false, error: "busy", message: `Something is running in this checkout, so it isn't pulled now: ${blockers.map((b) => b.text).join("; ")}.`, blockers };
   }
+  // Start's own single-drain read (live: a run file reads running, the lock's holder is alive, or lanes are in flight).
+  // A run file that reads running with a dead lock holder is not always stranded: a run driven outside Studio, or a
+  // step its coordinator left running (a wave-build) still works in this checkout, and Studio can't tell which. So the
+  // Pull waits for it to end, or for the owner to Retire it.
+  if (!read.ok) return { ok: false, error: "busy", message: `The run files in this checkout can't be read, so it isn't pulled now: ${read.reason}.` };
+  const live = summarizeRuns(read);
+  if (live.state === "live") {
+    const text = `${ws.path}: Loomwright run ${live.run_id ?? "(the run lock is held)"} is live (its run file reads running, or its lanes are out)`;
+    return { ok: false, error: "busy", message: `A Loomwright run is live in this checkout, so it isn't pulled now: ${text}. It pulls the base itself before its next item; Retire it first if it is stranded.`, blockers: [{ workspace_id: ws.id, text }] };
+  }
   return null;
+}
+
+/**
+ * The Ready check as the page shows it: a GitHub row that offers Pull while the Pull would refuse (a run is live, a
+ * session works in the checkout, the kill switch is engaged) offers none, and says why in place of the offer, so the
+ * owner never gets a button that can only be refused. Reads only; the Pull itself checks again on the click.
+ */
+export function withPullGuard(check: ReadyCheck, ws: ReadyWorkspace, deps: PullDeps): ReadyCheck {
+  const row = check.rows.find((r) => r.action !== null); // The only row action is the Pull.
+  if (row === undefined) return check;
+  const refused = pullRefusedNow(ws, deps);
+  if (refused === null || refused.ok) return check;
+  const text = `${row.text.replace(PULL_OFFER, "")}${PULL_HELD} ${refused.blockers?.map((b) => b.text).join("; ") ?? refused.message}.`;
+  return { ...check, rows: check.rows.map((r) => (r === row ? { ...r, action: null, text } : r)) };
 }
 
 /**
@@ -187,7 +218,7 @@ export async function guardedPull(ws: ReadyWorkspace, deps: PullDeps): Promise<P
 }
 
 async function pull(ws: ReadyWorkspace, base: string, deps: PullDeps): Promise<PullResult> {
-  const refused = refusedNow(ws, deps);
+  const refused = pullRefusedNow(ws, deps);
   if (refused !== null) return refused;
   if (deps.url === undefined && (ws.repo === null || !REPO.test(ws.repo) || ws.repo.includes(".."))) {
     return { ok: false, error: "no_repo", message: "This folder has no saved GitHub repo, so there is nothing to pull from." };
@@ -244,7 +275,7 @@ async function pull(ws: ReadyWorkspace, base: string, deps: PullDeps): Promise<P
   }
 
   // 2. Anything may have started while GitHub answered.
-  const again = refusedNow(ws, deps);
+  const again = pullRefusedNow(ws, deps);
   if (again !== null) return again;
 
   // 3. The new commits into the checkout, from the kernel's repository only.

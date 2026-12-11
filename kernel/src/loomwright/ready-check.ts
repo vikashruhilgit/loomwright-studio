@@ -57,6 +57,11 @@ export interface ReadyRow {
   readonly action: "pull" | null;
 }
 
+/** The GitHub row's sentence when it offers Pull; `ready-pull.ts` swaps it for the reason when the Pull would refuse. */
+export const PULL_OFFER = " Pull brings it level now; a run also pulls it itself (git pull --ff-only) before it picks an item.";
+/** The sentence in its place while the Pull would refuse (a run is live): what will bring it level instead. */
+export const PULL_HELD = " A run pulls it itself (git pull --ff-only) before it picks an item. Studio offers no Pull while:";
+
 /** The last GitHub read, as cached. */
 export interface RemoteRead {
   readonly checked_at: string;
@@ -231,7 +236,7 @@ function githubRow(workspace: ReadyWorkspace, branch: string, remote: RemoteRead
   const local = committedReads(workspace.path).commitOf(`refs/heads/${branch}`);
   if (local === undefined) return row("warn", `This checkout has no local ${branch} branch. Loomwright checks it out when a run picks an item.`);
   if (local === remote.commit) return row("ok", `Local ${branch} matches GitHub's.`);
-  const pulled = " Pull brings it level now; a run also pulls it itself (git pull --ff-only) before it picks an item.";
+  const pulled = PULL_OFFER;
   if (!checkoutHasCommit(workspace.path, remote.commit)) {
     return row("warn", `Local ${branch} is behind GitHub's: GitHub has commits this checkout hasn't fetched, so the lists on this page may be out of date.${pulled}`, "pull");
   }
