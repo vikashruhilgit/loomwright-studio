@@ -54,13 +54,17 @@ The first live run against #1162 forced `automate`, `autonomous`, `supervisor` a
 
 Today's live runs already have those calls refused, and they still finish. So a never-admitted script now blocks a start only when it is the command's own engine: `janitor-report.sh` and `proc-registry.sh`. Any other such script is refused per call. Tests pin this.
 
-## Open, on Loomwright's side
+## Open: an owner decision
 
-#1162 flags the drivers on every call: `automate-next-step.sh` and `review-heal-next-step.sh` (egress), and for `automate` also `automate-lanes.sh` and `automate-auto-resume.sh`.
+#1162 flags the drivers (`automate-next-step.sh`, `review-heal-next-step.sh`, and for `automate` also `automate-lanes.sh` and `automate-auto-resume.sh`) on every call.
 
-A `/review-pr` cockpit start would therefore raise an approval card on each driver call. The page `/automate` run is unaffected, because it runs under the kernel's own launch policy. This was raised with the Loomwright session so those entries can get `except` lists.
+Loomwright's session confirmed this is the honest declaration. The drivers take only flags, in any order, and the run file's state decides what one `--result` call does: the merge gate, a meta-branch push and trail PR, `gh pr comment`, a webhook, or a detached postmortem. So no `except` list would be true.
 
-#1162 also declares `janitor` as outward; 18.16.1 had it as local-write.
+With #432 as built, a `/review-pr` cockpit start therefore raises an approval card on each driver call, several per round. The page `/automate` run is unaffected, because it runs under the kernel's own launch policy.
+
+The alternative is host-side. One approval at start ("this run may push, post and notify for PR X") would cover the drivers' calls, as the launch policy does for the page run. That relaxes "flagged steps get a card" for drivers, so it is left to the owner.
+
+#1162 also declares `janitor` as outward on purpose: a picked `run-finalize` row pushes that run's trail. 18.16.1's local-write was an under-declaration.
 
 ## Screenshots
 
