@@ -40,14 +40,15 @@ describe("the match rule", () => {
 });
 
 describe("the search box above the tabs", () => {
-  it("filters the Backlog, opens every group with a match (Done too) and counts N of M; Escape clears it", () => {
+  it("filters the Backlog rows, done ones too once the filter shows them; Escape clears it", () => {
     tabs("backlog");
-    // Done starts collapsed: its items are not on show until a search matches one.
+    // Done items are hidden by the default filter.
     expect(screen.queryByText("a/three")).toBeNull();
     type("merged");
+    fireEvent.change(screen.getByTestId("loomwright-backlog-filter"), { target: { value: "all" } });
     const items = screen.getAllByTestId("loomwright-backlog-item");
-    expect(items.map((i) => i.querySelector(".loomwright-mono")?.textContent)).toEqual(["a/three", "a/four"]);
-    expect(screen.getByText("done (2 of 2)")).toBeTruthy();
+    expect(items.map((i) => i.querySelector(".loomwright-backlog-name")?.textContent)).toEqual(["a/three", "a/four"]);
+    expect([...(screen.getByTestId("loomwright-backlog-filter") as HTMLSelectElement).options].find((o) => o.value === "done")?.textContent).toBe("done (2)");
     fireEvent.keyDown(screen.getByTestId("loomwright-search-input"), { key: "Escape" });
     expect((screen.getByTestId("loomwright-search-input") as HTMLInputElement).value).toBe("");
   });
