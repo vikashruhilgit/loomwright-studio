@@ -81,6 +81,19 @@ export function isContinuableStatus(status: string): boolean {
  * Held in kernel memory, frozen at session start; the brain has no path to it
  * (invariant 3). Not persisted in phase 1: a resume passes it again.
  */
+/** One Loomwright step the approval gate holds (`ToolPolicy.heldLoomwrightSteps`). */
+export interface HeldLoomwrightStep {
+  /** The script's path relative to the install's `scripts/` (`adapters/x.sh` included). */
+  readonly script: string;
+  /**
+   * The first arguments (argv[1]) that do NOT need approval; every other call of the script does, a call with no
+   * argument included. Empty: every call.
+   */
+  readonly except: readonly string[];
+  /** One line for the card: why it needs approval. */
+  readonly why: string;
+}
+
 export interface ToolPolicy {
   readonly allowedTools: readonly string[];
   readonly allowedBashPrefixes: readonly string[];
@@ -128,6 +141,14 @@ export interface ToolPolicy {
    * read. It admits nothing by itself: the gate reads `admittedScriptPaths`.
    */
   readonly loomwrightScripts?: readonly string[];
+  /**
+   * The Loomwright steps that need the owner's approval before they run (a cockpit command's declared
+   * `approval_steps` plus the fixed ones, `HELD_LOOMWRIGHT_SCRIPTS` in `loomwright/action-policy.ts`): a call
+   * `bash <admitted path> [<subcommand> …]` whose script basename is `script` (and whose first argument is
+   * `subcommand`, when one is given) is classed outward by the rail, so the approval gate holds it as one card,
+   * never a refusal. Only a kernel cockpit policy names it; a charter or settings file never carries the field.
+   */
+  readonly heldLoomwrightSteps?: readonly HeldLoomwrightStep[];
   /**
    * Which of `automate-next-step.sh`'s mode, trust and entry options the
    * session may pass (`LOOMWRIGHT_DRIVER_ARGUMENTS`, `loomwright-scripts.ts`;

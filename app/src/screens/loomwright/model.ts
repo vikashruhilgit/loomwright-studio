@@ -12,6 +12,7 @@ import type {
   LoomwrightCatalogueEntry,
   LoomwrightEffect,
   LoomwrightForcedManual,
+  LoomwrightModuleChoice,
   LoomwrightCatchUp,
   LoomwrightCatchUpResponse,
   LoomwrightReadiness,
@@ -63,7 +64,7 @@ export function forcedManualWords(reason: LoomwrightForcedManual): string {
     case "secret_input":
       return "Always Manual: it needs a secret only you can enter.";
     case "policy_blocked":
-      return "Always Manual: Studio's session for it is not allowed the Loomwright scripts it needs, so it could not finish.";
+      return "Always Manual: it needs a Loomwright script Studio's safety kernel never admits (one that runs eval, breaks the run lock or starts its own claude process).";
   }
 }
 
@@ -74,13 +75,13 @@ export function reportTab(report: string): "cleanup" | "backlog" | null {
 
 /**
  * For a command Studio cannot run whose work a guarded action does from the kernel (`handled_by`), what the card says
- * instead of "run it yourself"; null when there is no such action.
+ * instead of a step for the owner; null when there is no such action.
  */
 export function handledByWords(entry: Pick<LoomwrightCatalogueEntry, "name" | "handled_by">): string | null {
   if (typeof entry.handled_by !== "string" || entry.handled_by === "") return null;
   const tab = reportTab(entry.name);
   const where = tab === "cleanup" ? " on the Cleanup tab" : tab === "backlog" ? " on the Backlog tab" : "";
-  return `Studio runs ${entry.name}'s report itself and clears the rows you pick${where}, through Loomwright's ${entry.handled_by} action. Its own session is not allowed the scripts it needs.`;
+  return `Studio runs ${entry.name}'s report itself and clears the rows you pick${where}, through Loomwright's ${entry.handled_by} action. Its own session would need scripts the safety kernel never admits.`;
 }
 
 /** Where a secret input is set: never in Studio. */
@@ -113,6 +114,25 @@ export function changeText(entry: Pick<LoomwrightCatalogueEntry, "changes">, arg
   if (args.length > 0) parts.push(`With args: ${args.map(safe).join(" ")}.`);
   if (row !== undefined) parts.push(`On row ${safe(row.id)}: ${safe(row.what)} (${safe(row.action)}).`);
   return parts.join(" ");
+}
+
+// ---- A module-taking command's start form (setup) -----------------------------------------------------------------
+
+/**
+ * A start form's module and remaining words from a deep link's `words`: the first word when it names one of
+ * `modules` (or an alias of one), else no module and every word as given. Pure.
+ */
+export function moduleSeed(words: readonly string[], modules: readonly LoomwrightModuleChoice[]): { readonly module: string; readonly rest: readonly string[] } {
+  const first = words[0];
+  if (first === undefined || modules.length === 0) return { module: "", rest: words };
+  // The kernel sends each module's aliases (`SETUP_MODULE_ALIASES`), so no alias table is kept here to drift.
+  const match = modules.find((m) => m.name === first || (m.aliases ?? []).includes(first));
+  return match === undefined ? { module: "", rest: words } : { module: match.name, rest: words.slice(1) };
+}
+
+/** The args a module-taking command starts with: the picked module word first (none: the whole dashboard), then the value words. Pure. */
+export function moduleStartWords(module: string, valueText: string): string[] {
+  return [...(module === "" ? [] : [module]), ...wordsOf(valueText)];
 }
 
 /** A field's words: split on whitespace, empties dropped. */
@@ -373,8 +393,9 @@ export function reportNamed(reports: readonly LoomwrightReportState[], name: str
 }
 
 /**
- * Why a report's tab has nothing to show, in one line, or null when it has a body: the install does not declare it,
- * it has no good result yet, or its body is missing.
+ * For an install whose cockpit Studio has not checked (it declares no reports, actions, setup or signals, and Studio
+ * has no pinned row for its exact version), what a report tab says instead of "does not declare" or a guess; null
+ * for any other install. Pure.
  */
 export function reportAbsence(report: LoomwrightReportState | undefined, body: unknown, label: string, unchecked: string | null = null): string | null {
   if (report === undefined || !report.declared) return unchecked === null ? `This Loomwright does not declare a ${label} report.` : `${uncheckedWords(unchecked)} so it doesn't read its ${label} report.`;

@@ -26,7 +26,8 @@ import type { SessionStatus } from "../sessions/types.js";
 import type { LoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
 import type { Store } from "../store/store.js";
 import { changesOf, cockpitActionsOf, cockpitModesOf, getCockpitRun, singleDrainRefusal } from "./actions.js";
-import type { CockpitActionDeps, CockpitTarget, ForcedManualReason, LoomwrightActionRunRow } from "./actions.js";
+import type { CockpitActionDef, CockpitActionDeps, CockpitTarget, ForcedManualReason, LoomwrightActionRunRow } from "./actions.js";
+import { COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS, SETUP_MODULE_ALIASES, startEffect } from "./action-policy.js";
 import type { CockpitEffect, CockpitSource } from "./cockpit-contract.js";
 import type { LoomwrightContractEntry } from "./contract.js";
 
@@ -57,6 +58,37 @@ export interface CockpitCatalogueEntry {
   readonly last_run: LoomwrightActionRunRow | null;
   /** For an exclusive action, why single drain refuses a start now (`run_live`, `run_state_unreadable`); else null. */
   readonly unavailable: { readonly error: string; readonly message: string } | null;
+  /**
+   * For a command that takes a module or subcommand word first (`setup`): each word the start form offers, with the
+   * effect a start naming it runs with and what that changes (`cockpitModulesOf`). Empty for every other entry.
+   */
+  readonly modules: readonly CockpitModuleChoice[];
+}
+
+/** One module or subcommand word a command's start form offers. */
+export interface CockpitModuleChoice {
+  readonly name: string;
+  /** Other words that name this module in a start (`SETUP_MODULE_ALIASES`: readiness's checklist ids), for deep links. */
+  readonly aliases: readonly string[];
+  readonly effect: CockpitEffect;
+  readonly changes: string;
+}
+
+/** Words that only print help: never offered as a module. */
+const HELP_WORDS: ReadonlySet<string> = new Set(["help", "-h", "--help"]);
+
+/**
+ * The module words a command's start form offers: the subcommands its install declares, else (an install that
+ * declares none) the modules Studio's fallback table knows for it (`COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS`). Each with
+ * the effect a start naming it runs with (`startEffect`) and what that changes. Help words are left out. Pure.
+ */
+export function cockpitModulesOf(action: CockpitActionDef, project: string): CockpitModuleChoice[] {
+  const decl = action.declaration;
+  if (decl === null) return [];
+  const fallback = Object.hasOwn(COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS, decl.name) ? Object.keys(COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS[decl.name] ?? {}) : [];
+  const words = (decl.subcommands.length > 0 ? decl.subcommands : fallback).filter((w) => !HELP_WORDS.has(w));
+  const aliasesOf = (name: string): string[] => Object.keys(SETUP_MODULE_ALIASES).filter((a) => SETUP_MODULE_ALIASES[a] === name);
+  return words.map((name) => ({ name, aliases: aliasesOf(name), effect: startEffect(decl, [name]), changes: changesOf(action, project, [name]) }));
 }
 
 /**
@@ -103,6 +135,7 @@ export function cockpitCatalogueOf(
       changes: changesOf(a, project),
       last_run: runId === undefined ? null : (getCockpitRun(deps.store, runId) ?? null),
       unavailable: a.exclusive ? drain : null,
+      modules: cockpitModulesOf(a, project),
     };
   });
 }
