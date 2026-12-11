@@ -131,11 +131,16 @@ function routes() {
     "GET /loomwright/overview": ok({ workspaces: [workspace] }),
     "GET /loomwright/workspaces/:id": ok(workspace),
     "GET /loomwright/workspaces/:id/lanes/:run_id": ok({ workspace_id: 1, run }),
+    "GET /loomwright/workspaces/:id/lanes": ok({ workspace_id: 1, runs: [listed(RUN, false, run.lanes.length), listed("automate-2026-12-08-143000", true, 4)] }),
     "GET /automate/paused-runs": ok(parked),
   };
 }
 
-async function open(): Promise<Page> {
+function listed(id: string, settled: boolean, n: number) {
+  return { lane_run: settled ? 2 : 1, parent_run_id: id, coordinator_session: 339, agent: "lw-manager", settled, coordinator_tokens: 0, lane_tokens: 0, lanes: Array.from({ length: n }, (_, i) => ({ lane: `L${i + 1}`, item: null, state: "done", reason: null, pr: null, questions: 0, counted_tokens: 0, partial: false })), questions: [], read_error: null, not_cli_login: [], last_stop: null };
+}
+
+async function open(hash = `#/loomwright/1/lanes?run=${RUN}`): Promise<Page> {
   fixture = await startFixtureKernel({ routes: routes() as never });
   app = await launchApp(fixture.env);
   const page = await app.firstWindow();
@@ -144,7 +149,7 @@ async function open(): Promise<Page> {
   await page.setViewportSize({ width: 1280, height: 2500 });
   await page.evaluate((hash) => {
     window.location.hash = hash;
-  }, `#/loomwright/1/lanes?run=${RUN}`);
+  }, hash);
   return page;
 }
 
@@ -184,4 +189,16 @@ test("Lanes: wave 1's finished lanes are one line each above wave 2's live lanes
   await expect(lanes.nth(0).getByTestId("lanes-progress")).toBeVisible();
   await expect(lanes.nth(1)).toHaveAttribute("data-collapsed", "true");
   await screenshots(page, "one-opened", testInfo);
+});
+
+test("Lanes with no run picked: Running now lists each working lane one click from its block; finished runs under History", async ({}, testInfo) => {
+  const page = await open("#/loomwright/1/lanes");
+  const now = page.getByTestId("lanes-now");
+  await expect(now.getByTestId("lanes-now-lane")).toHaveCount(3);
+  await expect(page.getByTestId("lanes-history-run")).toHaveText("automate-2026-12-08-143000 4 lanes, finished");
+  await screenshots(page, "running-now", testInfo);
+  const first = now.getByTestId("lanes-now-lane").first();
+  const name = await first.getAttribute("data-lane");
+  await first.getByTestId("lanes-now-open").click();
+  await expect(page.locator(`[data-testid="lanes-lane"][data-lane="${name}"]`)).toHaveAttribute("data-focused", "true");
 });
