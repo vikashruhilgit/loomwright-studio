@@ -10,6 +10,8 @@ The System health page and the Dock link from D70, in the built app against the 
 | `system-health-actions-dark.png` | The same in the dark theme. |
 | `system-health-memory-light.png` | The Memory card on Loomwright 18.16.1's reading: "16 GB of 24 GB used", the OS's pressure level, "8 GB available · 4.1 GB compressed", and the used-of-total bar in the OS's pressure tone (warn). |
 | `system-health-memory-dark.png` | The same in the dark theme. |
+| `system-health-memory-live-light.png` | **The live case.** The Memory card alone, rendered from the reading this branch's kernel `readHealth` took on the owner's Mac on 2026-12-11 from Loomwright 18.16.1's own `machine-health.sh --json` (read-only): `total_mb 24576, available_mb 7754, compressed_mb 5869, free_mb 1518, pressure normal`. It says "16.4 GB of 24 GB used" (24576 − 7754 = 16822 MB) with a bar in the normal tone. Only the card is captured, so the machine's process list stays out of the evidence. |
+| `system-health-memory-live-dark.png` | The same in the dark theme. |
 
 The fixture reproduces the 2026-12-10 evidence: load 44 on 12 cores, 2.8 GB of 4 GB swap, two leaked `vitest` workers about 21 h old in a Studio worktree (marked **leftover**), the owner's own app (report-only), a lane's live session and a Studio session.
 
@@ -33,3 +35,5 @@ To regenerate:
 ```bash
 cd app && npm run build && HEALTH_SHOTS="$(cd .. && pwd)/docs/evidence/system-health" npx playwright test e2e/system-health.spec.ts --workers=1
 ```
+
+The live Memory card: save a reading from `readHealth` (the kernel's `kernel/src/health/sample.ts`, given the active install's path) as JSON, then run the same command with `HEALTH_LIVE_READING=<that file>`; the test is skipped without it.

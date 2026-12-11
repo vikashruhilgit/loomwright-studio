@@ -5,7 +5,7 @@
 // page's light and dark screenshots: to the test's output dir, or to `HEALTH_SHOTS=<dir>`. Run `npm run build` first.
 //
 // The e2e project has no `jsx`, so the test ids below are repeated from `src/screens/health/model.ts`.
-import { mkdirSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
@@ -219,4 +219,30 @@ test("System health's Memory card: used of total from Loomwright's available fig
   await expect(bar).toHaveAttribute("data-tone", "attention");
   await expect(bar).toHaveAttribute("aria-valuenow", "16413");
   await screenshots(page, "memory", testInfo);
+});
+
+// The live case: `HEALTH_LIVE_READING=<file>` is a HealthReading the kernel's `readHealth` read from this Mac's own
+// Loomwright `machine-health.sh --json`. Only the Memory card is captured, so the machine's process list stays out of
+// the evidence. Skipped without the file.
+test("System health's Memory card from a live reading", async ({}, testInfo) => {
+  const file = process.env.HEALTH_LIVE_READING;
+  test.skip(file === undefined, "HEALTH_LIVE_READING is not set");
+  const live = JSON.parse(readFileSync(file as string, "utf8")) as HealthReading;
+  const page = await open(false, live);
+  await page.getByRole("button", { name: "System health" }).click();
+  const card = page.getByTestId("health-memory");
+  const available = live.memory.available_mb;
+  if (typeof available === "number") await expect(page.getByRole("meter", { name: "Memory used" })).toHaveAttribute("aria-valuenow", String(live.memory.total_mb - available));
+  else await expect(card).toContainText("Used: not reported");
+  const dir = process.env.HEALTH_SHOTS;
+  for (const theme of THEMES) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.theme = value;
+    }, theme);
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(theme);
+    const name = `system-health-memory-live-${theme}.png`;
+    const path = dir === undefined ? testInfo.outputPath(name) : join(dir, name);
+    await card.screenshot({ path, animations: "disabled" });
+    expect(statSync(path).size, `${name} was written`).toBeGreaterThan(500);
+  }
 });
