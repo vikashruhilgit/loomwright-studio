@@ -299,26 +299,6 @@ describe("a kernel-answered address", () => {
     expect(isAllowedExternal(slack, PORT, state, NOW)).toBe(true);
   });
 
-  it("D75: allows Slack's create-app page the kernel answered for the app setup, and nothing else from that answer", () => {
-    const setup = (kind: string, url: unknown, ok = true) => ({
-      request: { method: "GET", path: "/connectors/mcp/:kind/setup", params: { kind } },
-      result: ok ? { ok: true, status: 200, body: { create_app_url: url, redirect_uri: "http://localhost:47253/callback", scopes: [] } } : { ok: false, status: 404, body: { error: "no_setup" } },
-    });
-    const page = "https://api.slack.com/apps?new_app=1&manifest_json=%7B%22a%22%3A1%7D";
-    expect(isAllowedExternal(page, PORT, NO_KERNEL_URLS, NOW)).toBe(false);
-    const state = remember(NO_KERNEL_URLS, setup("slack", page));
-    expect(isAllowedExternal(page, PORT, state, NOW + 86_400_000)).toBe(true);
-    expect(isAllowedExternal(`${page}&x=1`, PORT, state, NOW)).toBe(false);
-    // The redirect in the same answer is never an address to open.
-    expect(isAllowedExternal("http://localhost:47253/callback", PORT, state, NOW)).toBe(false);
-    // Only Slack's own create page, only for the slack kind, only from an ok answer.
-    for (const url of ["https://evil.example/apps?new_app=1", "https://api.slack.com/other?x=1", "https://api.slack.com:444/apps?x=1", "http://api.slack.com/apps?x=1"]) {
-      expect(remember(NO_KERNEL_URLS, setup("slack", url)).slackSetup ?? null).toBeNull();
-    }
-    expect(remember(NO_KERNEL_URLS, setup("jira", page)).slackSetup).toBeUndefined();
-    expect(remember(NO_KERNEL_URLS, setup("slack", page, false)).slackSetup).toBeUndefined();
-  });
-
   it("ignores a request that is not shaped like one, and never changes its input", () => {
     const state = remember(NO_KERNEL_URLS, connect("jira", AUTHORIZE));
     const before = JSON.stringify(state);

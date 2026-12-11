@@ -1185,14 +1185,13 @@ describe("the three owner routes (AC1, AC6, AC7, AC11)", () => {
 });
 
 describe("the mcp part", () => {
-  it("is filled: the three POST routes, Slack's app setup GET (D75) and the renewal as due work, no tool, subcommand or handler of its own", () => {
+  it("is filled: the three POST routes and the renewal as due work, no tool, subcommand or handler of its own", () => {
     expect(mcpPart.name).toBe("mcp");
     expect(Object.isFrozen(mcpPart)).toBe(true);
     expect(mcpPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual([
       "POST /connectors/mcp/:kind/connect",
       "POST /connectors/mcp/:kind/connect/cancel",
       "POST /connectors/mcp/:kind/disconnect",
-      "GET /connectors/mcp/:kind/setup",
     ]);
     expect(mcpPart.routes.some((r) => r.unauthenticated === true)).toBe(false);
     expect(mcpPart.tools).toEqual([]);

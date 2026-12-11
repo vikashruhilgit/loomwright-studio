@@ -97,10 +97,6 @@ export const INTEGRATIONS_TEST_IDS = {
   rowJira: "integrations-row-jira",
   rowClickup: "integrations-row-clickup",
   rowSlack: "integrations-row-slack",
-  slackSetup: "integrations-slack-setup",
-  slackCreateApp: "integrations-slack-create-app",
-  slackClientId: "integrations-slack-client-id",
-  slackClientSecret: "integrations-slack-client-secret",
   mcp: "integrations-mcp",
   mcpStub: "integrations-mcp-stub",
   mcpConnect: "integrations-mcp-connect",
@@ -581,6 +577,7 @@ export function mcpRefusalCopy(kind: McpConnectionKind, refusal: McpRefusal): Mc
     case "window_expired":
       return { title: "The sign-in window closed", text: `The window closed (window_expired) before ${vendor} came back to Studio. ${kept}` };
     case "code":
+      if (refusal.code === "client_unavailable") return { title: `${name} isn't available in this build`, text: `This build of Studio carries no ${vendor} app, so it can't connect ${name} (client_unavailable). ${kept}` };
       return { title: `${name} didn't connect`, text: `Studio couldn't connect ${name} (${refusal.code}). ${kept}` };
     case "not_opened":
       return { title: `${name} didn't connect`, text: `Studio couldn't open ${vendor}'s page in your browser, so the sign-in never started. ${kept}` };

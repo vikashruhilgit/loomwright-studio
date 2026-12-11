@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
-// Integrations, Slack (phase 9, D75): the owner's own Slack app. Slack registers no client for Studio, so the pane's
-// not-connected state is a three-step setup: Create the Slack app (Studio opens Slack's create-from-manifest page, the
-// address read from the kernel's `GET /connectors/mcp/slack/setup`), the app's client ID (and a secret only if Slack asks),
-// then Connect, which sends the client once in the connect body. Over the scripted bridge of `test-support.tsx`; every
-// value here is invented fixture data.
+// Integrations, Slack (phase 9, D75 as amended by D76): one click. The build carries the Slack app, so the pane's
+// not-connected state is the trackers' one Connect button: one connect call with no body, then Slack's consent page in the
+// browser. A build without the app answers `client_unavailable`, shown as "not available in this build". Over the scripted
+// bridge of `test-support.tsx`; every value here is invented fixture data.
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ApiRequest, McpConnection } from "../../api/contract";
@@ -17,11 +16,7 @@ afterEach(() => {
 });
 
 const CONNECT = "POST /connectors/mcp/:kind/connect";
-const SETUP = "GET /connectors/mcp/:kind/setup";
-const CREATE_APP_URL = "https://api.slack.com/apps?new_app=1&manifest_json=%7B%22fixture%22%3Atrue%7D";
 const AUTHORIZE_URL = "https://slack.example.test/oauth/v2_user/authorize?state=fixture-state-slack";
-const CLIENT_ID = "1234567890123.9876543210987";
-const SECRET = "0123456789abcdef0123456789abcdef";
 
 interface Started {
   readonly kernel: Kernel;
@@ -33,7 +28,6 @@ async function start(mcp: McpConnection[] = []): Promise<Started> {
   const kernel = createKernel({ connectors: () => ok({ connectors: [], mcp_connections: started.mcp }) });
   const started: Started = { kernel, mcp, connect: () => ok({ authorize_url: AUTHORIZE_URL, expires_at: new Date(Date.now() + 600_000).toISOString() }) };
   kernel.fake.route(CONNECT, (req) => started.connect(req) as ReturnType<typeof ok>);
-  kernel.fake.route(SETUP, () => ok({ create_app_url: CREATE_APP_URL, redirect_uri: "http://localhost:47253/callback", scopes: ["channels:history", "chat:write"] }));
   kernel.fake.route("POST /connectors/mcp/:kind/connect/cancel", () => ok({ cancelled: true }));
   await mountScreen(kernel);
   return started;
@@ -41,78 +35,50 @@ async function start(mcp: McpConnection[] = []): Promise<Started> {
 
 const select = (testId: string) => fireEvent.click(screen.getByTestId(testId));
 const state = (): string | null => screen.getByTestId(IDS.mcp).getAttribute("data-state");
-const input = (testId: string): HTMLInputElement => screen.getByTestId(testId) as HTMLInputElement;
-const type = (testId: string, value: string) => fireEvent.change(input(testId), { target: { value } });
-const connectButton = (): HTMLButtonElement => screen.getByTestId(IDS.mcpConnect) as HTMLButtonElement;
 
-describe("Slack's own-app setup (D75)", () => {
-  it("lists Slack beside the trackers, and its pane is the three-step setup with Connect off until a client ID is typed", async () => {
+describe("Slack in one click (D76)", () => {
+  it("lists Slack beside the trackers; its pane is one Connect button and no field to fill in", async () => {
     await start();
     expect(screen.getByTestId(IDS.rowSlack).textContent).toContain("Slack");
     expect(screen.getByTestId(IDS.rowSlack).textContent).toContain("not connected");
     select(IDS.rowSlack);
     expect(state()).toBe("none");
-    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Connect Slack so Wright and your crew can read channels and, with your approval, post.");
-    expect(screen.getByTestId(IDS.slackSetup)).toBeTruthy();
-    expect(connectButton().disabled).toBe(true);
-    expect(input(IDS.slackClientSecret).type).toBe("password");
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Connect Slack so Wright and your crew can search, read and, with your approval, post.");
+    expect(screen.getByTestId(IDS.mcp).textContent).toContain("every post, reaction or edit waits for your approval");
+    expect(screen.getByTestId(IDS.mcp).querySelectorAll("input")).toHaveLength(0);
+    expect(screen.getByTestId(IDS.mcpConnect).textContent).toBe("Connect Slack");
     // Branding: nothing on the pane names the coding tool.
     expect(screen.getByTestId(IDS.mcp).textContent).not.toMatch(/claude code/i);
   });
 
-  it("Create the Slack app reads the kernel's setup once and opens Slack's create page in the browser", async () => {
+  it("Connect sends one connect call with no body and opens Slack's consent page", async () => {
     const { kernel } = await start();
     select(IDS.rowSlack);
-    select(IDS.slackCreateApp);
-    await waitFor(() => expect(kernel.opened).toEqual([CREATE_APP_URL]));
-    expect(requests(kernel, SETUP)).toEqual([{ method: "GET", path: "/connectors/mcp/:kind/setup", params: { kind: "slack" } }]);
-    // Opening Slack's page connects nothing.
-    expect(requests(kernel, CONNECT)).toEqual([]);
-  });
-
-  it("refuses a client ID not in Slack's shape before any call, and keeps Connect off", async () => {
-    const { kernel } = await start();
-    select(IDS.rowSlack);
-    type(IDS.slackClientId, "not-a-client-id");
-    expect(connectButton().disabled).toBe(true);
-    expect(screen.getByTestId(IDS.mcp).textContent).toContain("A Slack client ID is digits, a dot, then digits");
-    fireEvent.click(connectButton());
-    expect(requests(kernel, CONNECT)).toEqual([]);
-  });
-
-  it("Connect sends the client ID once in the body (no secret when none was typed) and opens Slack's consent page", async () => {
-    const { kernel } = await start();
-    select(IDS.rowSlack);
-    type(IDS.slackClientId, ` ${CLIENT_ID} `);
-    expect(connectButton().disabled).toBe(false);
-    fireEvent.click(connectButton());
+    select(IDS.mcpConnect);
     await waitFor(() => expect(screen.getByTestId(IDS.mcpWait).getAttribute("data-phase")).toBe("waiting"));
-    expect(requests(kernel, CONNECT)).toEqual([{ method: "POST", path: "/connectors/mcp/:kind/connect", params: { kind: "slack" }, body: { client_id: CLIENT_ID } }]);
+    expect(requests(kernel, CONNECT)).toEqual([{ method: "POST", path: "/connectors/mcp/:kind/connect", params: { kind: "slack" } }]);
     expect(kernel.opened).toEqual([AUTHORIZE_URL]);
     expect(screen.getByTestId(IDS.rowSlack).textContent).toContain("connecting");
   });
 
-  it("sends a typed secret once, and the pane forgets it as soon as it is sent", async () => {
+  it("a build without the Slack app says so (client_unavailable), and opens nothing", async () => {
     const started = await start();
+    started.connect = () => refused(409, { error: "client_unavailable", message: "this build of Studio carries no app for this service, so it cannot connect" });
     select(IDS.rowSlack);
-    type(IDS.slackClientId, CLIENT_ID);
-    type(IDS.slackClientSecret, SECRET);
-    started.connect = () => refused(409, { error: "authorization_denied", message: "the service did not grant access" });
-    fireEvent.click(connectButton());
-    await waitFor(() => expect(screen.getByTestId(IDS.mcpRefused)).toBeTruthy());
-    expect(requests(started.kernel, CONNECT)[0]?.body).toEqual({ client_id: CLIENT_ID, client_secret: SECRET });
-    // Try again returns to the setup with the client ID kept and the secret gone.
-    select(IDS.mcpRetry);
-    expect(input(IDS.slackClientId).value).toBe(CLIENT_ID);
-    expect(input(IDS.slackClientSecret).value).toBe("");
-    expect(document.body.textContent).not.toContain(SECRET);
+    select(IDS.mcpConnect);
+    await waitFor(() => expect(screen.getByTestId(IDS.mcpRefused).getAttribute("data-refusal")).toBe("client_unavailable"));
+    expect(screen.getByTestId(IDS.mcpRefused).textContent).toContain("Slack isn't available in this build");
+    // It can never succeed in this build, so there is no Try again.
+    expect(screen.queryByTestId(IDS.mcpRetry)).toBeNull();
+    expect(screen.getByTestId(IDS.mcpRefused).textContent).not.toContain("choose Allow");
+    expect(started.kernel.opened).toEqual([]);
   });
 
-  it("a connected Slack shows its tools, and an expired one reconnects with no client typed (the kernel reuses the stored one)", async () => {
+  it("a connected Slack shows its tools, and an expired one reconnects in one click", async () => {
     const started = await start([{ kind: "slack", server_url: "https://mcp.slack.com/mcp", status: "expired", granted_tools: ["slack_read_channel", "slack_send_message"], token_expiry: null }]);
     select(IDS.rowSlack);
     await waitFor(() => expect(state()).toBe("expired"));
-    expect(screen.getByTestId(IDS.mcpExpired).textContent).toContain("Reconnect reuses your app");
+    expect(screen.getByTestId(IDS.mcpExpired).textContent).toContain("Slack reads and posts stop until you reconnect");
     select(IDS.mcpReconnect);
     await waitFor(() => expect(requests(started.kernel, CONNECT)).toHaveLength(1));
     expect(requests(started.kernel, CONNECT)[0]).toEqual({ method: "POST", path: "/connectors/mcp/:kind/connect", params: { kind: "slack" } });
@@ -122,13 +88,12 @@ describe("Slack's own-app setup (D75)", () => {
     expect(screen.getAllByTestId(IDS.mcpTool).map((row) => row.getAttribute("data-tool"))).toEqual(["slack_read_channel", "slack_send_message"]);
   });
 
-  it("the palette's Connect Slack opens the pane and never connects (the client is typed there)", async () => {
+  it("the palette's Connect Slack connects, like the trackers'", async () => {
     const { kernel } = await start();
     const found = kernel.registry.get("integrations.connect-slack");
     expect(found?.title).toBe("Connect Slack");
     await found?.run();
-    await waitFor(() => expect(state()).toBe("none"));
-    expect(screen.getByTestId(IDS.slackSetup)).toBeTruthy();
-    expect(requests(kernel, CONNECT)).toEqual([]);
+    await waitFor(() => expect(requests(kernel, CONNECT)).toHaveLength(1));
+    expect(kernel.opened).toEqual([AUTHORIZE_URL]);
   });
 });

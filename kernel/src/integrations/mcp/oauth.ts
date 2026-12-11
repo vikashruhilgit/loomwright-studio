@@ -116,11 +116,10 @@ export interface McpOpenParams<T> {
   /** Asked for in the registration and the authorization request, when the connector's definition names one. */
   readonly scope?: string;
   /**
-   * A client the owner registered with the service themselves (D75, Slack): used instead of
-   * dynamic registration, which is then never tried. Its secret, when given, is sent as the
-   * server's metadata asks; without one the client is public (PKCE only).
+   * A client registered with the service ahead of time (D75/D76, Slack: the build's app): used instead
+   * of dynamic registration, which is then never tried. A public PKCE client: no secret is sent.
    */
-  readonly client?: { readonly client_id: string; readonly client_secret?: string };
+  readonly client?: { readonly client_id: string };
   /** A fixed listener port, for a client whose registered redirect names one. Default: an OS-picked port. */
   readonly port?: number;
   /** The redirect's host name: `127.0.0.1` (default) or `localhost` (what the client registered). The listener binds `127.0.0.1` either way. */
@@ -370,10 +369,10 @@ export function createMcpOAuth(deps: McpOAuthDeps = {}): McpOAuth {
     if (meta.code_challenge_methods_supported !== undefined && !meta.code_challenge_methods_supported.includes("S256")) return abort("discovery_failed");
     if (!meta.response_types_supported.includes("code")) return abort("discovery_failed");
 
-    // 2. Dynamic client registration, when the server offers it, unless the owner gave a client of their own.
+    // 2. Dynamic client registration, when the server offers it, unless the connector carries a registered client.
     let client: OAuthClientInformationMixed;
     if (params.client !== undefined) {
-      client = { client_id: params.client.client_id, ...(params.client.client_secret === undefined ? {} : { client_secret: params.client.client_secret }) };
+      client = { client_id: params.client.client_id };
     } else {
       if (meta.registration_endpoint === undefined) return abort("registration_unsupported");
       if (!mcpUrlAllowed(meta.registration_endpoint, allow)) return abort("discovery_failed");

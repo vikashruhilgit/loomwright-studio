@@ -1,8 +1,9 @@
-// The Slack connector (phase 9, D75): Slack's hosted MCP server through the
-// owner's own Slack app. Slack registers no client, so the connect takes the
-// owner's client ID (and secret, only when given) instead of dynamic
-// registration, redirects to `localhost` on a fixed port, and takes Slack's
-// `user` token type. Everything else is D38's mechanism: the tokens only in the
+// The Slack connector (phase 9, D75 as amended by D76): Slack's hosted MCP
+// server through the one Slack app the build carries. Slack registers no
+// client, so the connect uses the build's client ID instead of dynamic
+// registration (and is refused when the build carries none), redirects to
+// `localhost` on a fixed port, and takes Slack's `user` token type. Slack's
+// write tools are pinned as writes whatever the server hints. Everything else is D38's mechanism: the tokens only in the
 // Keychain, the tool list on the row, the proxy tools, the `mcp_write` rail for
 // a post, and Slack text as untrusted data (the injection probe). Against the
 // fake MCP and authorization server only: never Slack, the Keychain, a model or
@@ -15,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseConnectorsGrant } from "../src/agents/settings.js";
 import type { ContributedTool, ContributedToolContext } from "../src/features/index.js";
 import { MCP_SERVERS, createMcpConnector, listMcpConnections } from "../src/integrations/mcp/connector.js";
-import type { McpConnectClient, McpConnector, McpServerDefinition } from "../src/integrations/mcp/connector.js";
+import type { McpConnector, McpServerDefinition } from "../src/integrations/mcp/connector.js";
 import { readMcpCredential } from "../src/integrations/mcp/credential.js";
 import { mcpRoutes } from "../src/integrations/mcp/routes.js";
 import { mcpRow } from "../src/integrations/mcp/rows.js";
@@ -25,10 +26,11 @@ import {
   SLACK_MCP_URL,
   SLACK_REDIRECT_URI,
   SLACK_USER_SCOPES,
+  SLACK_WRITE_TOOLS,
   slackAppManifest,
-  slackCreateAppUrl,
+  slackBuildClientId,
 } from "../src/integrations/mcp/slack.js";
-import { mcpProxyTools } from "../src/integrations/mcp/tools.js";
+import { mcpProxyTools, planProxyTools } from "../src/integrations/mcp/tools.js";
 import { MCP_TRACKER_CAPABILITIES } from "../src/integrations/mcp/trackers.js";
 import { classifyToolCall } from "../src/sessions/policy.js";
 import { fakeKeychain, startFakeMcp } from "./fixtures/mcp-fake.js";
@@ -38,7 +40,6 @@ import type { LoopEnv } from "./loop-helpers.js";
 
 const T0 = "2026-12-11T10:00:00.000Z";
 const CLIENT_ID = "1234567890123.9876543210987";
-const CLIENT_SECRET = "0123456789abcdef0123456789abcdef";
 
 /** The Slack tools the fake server lists: Slack's own names, a read hinted read-only and a post with no hint. */
 const SLACK_TOOLS: readonly unknown[] = [
@@ -76,7 +77,7 @@ interface Rig {
   readonly connector: McpConnector;
 }
 
-/** A fake server with no registration endpoint (as Slack's), and a connector using Slack's shipped definition at the fake's address. */
+/** A fake server with no registration endpoint (as Slack's), and a connector using Slack's shipped definition at the fake's address, with a build that carries `CLIENT_ID` unless `def` says otherwise. */
 async function rig(options: FakeMcpOptions = {}, def: Partial<McpServerDefinition> = {}): Promise<Rig> {
   const f = await startFakeMcp({ registration: false, tools: SLACK_TOOLS, ...options });
   const kc = fakeKeychain();
@@ -86,7 +87,7 @@ async function rig(options: FakeMcpOptions = {}, def: Partial<McpServerDefinitio
     writer: kc.writer,
     deleter: kc.deleter,
     // Slack's own definition, but an OS-picked port so tests never collide (one case pins a fixed port).
-    serverFor: (kind) => (kind === "slack" ? { ...slack, url: f.mcpUrl, port: 0, ...def } : { url: f.mcpUrl }),
+    serverFor: (kind) => (kind === "slack" ? { ...slack, url: f.mcpUrl, port: 0, builtInClient: () => CLIENT_ID, ...def } : { url: f.mcpUrl }),
     allowLoopbackHttp: true,
   });
   cleanups.push(async () => {
@@ -97,9 +98,9 @@ async function rig(options: FakeMcpOptions = {}, def: Partial<McpServerDefinitio
   return { f, kc, connector };
 }
 
-/** Connect Slack end to end with `client`: open the window, play the browser, wait for the outcome. */
-async function connectSlack(r: Rig, client?: McpConnectClient) {
-  const opened = await r.connector.connect(env.store, "slack", env.now, client);
+/** Connect Slack end to end: open the window, play the browser, wait for the outcome. */
+async function connectSlack(r: Rig) {
+  const opened = await r.connector.connect(env.store, "slack", env.now);
   if (!opened.ok) throw new Error(`connect refused: ${opened.error}`);
   const browse = await r.f.browse(opened.authorize_url);
   return { opened, browse, outcome: await opened.done };
@@ -120,16 +121,28 @@ const call = (tool: ContributedTool | undefined, args: Record<string, unknown>):
   return tool.handler(args as never, ctx());
 };
 
-describe("the Slack definition (D75)", () => {
-  it("serves the owner's app setup (the create link, the redirect, the scopes) for Slack only, with no secret", async () => {
-    const setup = mcpRoutes(createMcpConnector()).find((route) => route.method === "GET" && route.path === "/connectors/mcp/:kind/setup");
-    const req = (kind: string) => ({ params: { kind }, body: undefined, store: env.store, now: env.now }) as never;
-    expect(await setup?.handler(req("slack"))).toEqual({ status: 200, body: { create_app_url: slackCreateAppUrl(), redirect_uri: SLACK_REDIRECT_URI, scopes: [...SLACK_USER_SCOPES] } });
-    expect(await setup?.handler(req("jira"))).toMatchObject({ status: 404, body: { error: "no_setup" } });
-    expect(await setup?.handler(req("teams"))).toMatchObject({ status: 404, body: { error: "unknown_kind" } });
+describe("the Slack definition (D75, D76)", () => {
+  it("reads the build's client ID from its config file, and nothing from a missing, unreadable or misshapen one", () => {
+    expect(slackBuildClientId(() => JSON.stringify({ slack_client_id: CLIENT_ID }))).toBe(CLIENT_ID);
+    for (const text of ["", "{", "[]", "null", JSON.stringify({}), JSON.stringify({ slack_client_id: 5 }), JSON.stringify({ slack_client_id: "abc" }), JSON.stringify({ slack_client_id: ` ${CLIENT_ID}` })]) {
+      expect(slackBuildClientId(() => text), text).toBeUndefined();
+    }
+    expect(
+      slackBuildClientId(() => {
+        throw new Error("ENOENT");
+      }),
+    ).toBeUndefined();
+    // The file sits at the build's root, beside cli/ and daemon.js: two levels above this module.
+    let asked: URL | undefined;
+    slackBuildClientId((url) => {
+      asked = url;
+      return "{}";
+    });
+    expect(asked?.pathname.endsWith("/build-config.json")).toBe(true);
+    expect(new URL("integrations/mcp/slack.js", new URL(".", asked)).pathname.endsWith("/integrations/mcp/slack.js")).toBe(true);
   });
 
-  it("ships Slack's hosted MCP address, its own-app client rule, a fixed localhost redirect and the user scopes, frozen", () => {
+  it("ships Slack's hosted MCP address, the build's client, a fixed localhost redirect and the user scopes, frozen", () => {
     const slack = MCP_SERVERS.slack as McpServerDefinition;
     expect(slack.url).toBe(SLACK_MCP_URL);
     expect(SLACK_MCP_URL).toBe("https://mcp.slack.com/mcp");
@@ -137,64 +150,74 @@ describe("the Slack definition (D75)", () => {
     expect(slack.redirectHost).toBe("localhost");
     expect(slack.tokenTypes).toEqual(["bearer", "user"]);
     expect(slack.scope?.split(",")).toEqual([...SLACK_USER_SCOPES]);
-    expect(slack.ownerClient?.id.test(CLIENT_ID)).toBe(true);
+    expect(typeof slack.builtInClient).toBe("function");
+    // The test tree has no build config, so the shipped definition carries no client here.
+    expect(slack.builtInClient?.()).toBeUndefined();
     expect(Object.isFrozen(slack)).toBe(true);
     expect(SLACK_REDIRECT_URI).toBe(`http://localhost:${SLACK_CALLBACK_PORT}/callback`);
-    // The trackers still register their own client: they take none from the owner.
-    expect(MCP_SERVERS.jira?.ownerClient).toBeUndefined();
+    // The trackers still register their own client.
+    expect(MCP_SERVERS.jira?.builtInClient).toBeUndefined();
   });
 
-  it("asks for read, search and post scopes only (D75 option b): no write scope beyond chat:write", () => {
-    const writes = SLACK_USER_SCOPES.filter((s) => /write/.test(s));
-    expect(writes).toEqual(["chat:write"]);
-    for (const s of SLACK_USER_SCOPES) expect(s).toMatch(/^[a-z]+:[a-z.]+$/);
+  it("asks for full access (D76): search, history, and writes for messages, reactions, canvases, lists and files, each scope well formed", () => {
+    for (const s of SLACK_USER_SCOPES) expect(s).toMatch(/^[a-z]+(\.[a-z]+)?:[a-z.]+$/);
+    expect(new Set(SLACK_USER_SCOPES).size).toBe(SLACK_USER_SCOPES.length);
+    for (const s of ["search:read.public", "search:read.private", "search:read.im", "search:read.mpim", "channels:history", "groups:history", "im:history", "mpim:history"]) {
+      expect(SLACK_USER_SCOPES).toContain(s);
+    }
+    expect(SLACK_USER_SCOPES.filter((s) => /write/.test(s))).toEqual(["reactions:write", "chat:write", "im:write", "mpim:write", "canvases:write", "lists:write", "files:write"]);
   });
 
-  it("pre-fills an internal app's manifest on Slack's create-from-manifest link: user scopes, PKCE and the one redirect, and no secret", () => {
-    const url = new URL(slackCreateAppUrl());
-    expect(url.origin + url.pathname).toBe("https://api.slack.com/apps");
-    expect(url.searchParams.get("new_app")).toBe("1");
-    const manifest = JSON.parse(url.searchParams.get("manifest_json") ?? "{}") as ReturnType<typeof slackAppManifest> & Record<string, any>;
-    expect(manifest).toEqual(slackAppManifest());
+  it("the app's manifest: internal, user scopes only, PKCE, the one redirect, and Slack's MCP server turned on", () => {
+    const manifest = slackAppManifest() as Record<string, any>;
     expect(manifest["oauth_config"]).toEqual({ redirect_urls: [SLACK_REDIRECT_URI], scopes: { user: [...SLACK_USER_SCOPES] }, pkce_enabled: true });
+    expect(manifest["settings"]["is_mcp_enabled"]).toBe(true);
     expect(manifest["settings"]["org_deploy_enabled"]).toBe(false);
+    expect(manifest["oauth_config"]["scopes"]["bot"]).toBeUndefined();
     // Branding: Wright, powered by Claude; never the coding tool's name.
     expect(JSON.stringify(manifest)).not.toMatch(/claude code/i);
   });
 
-  it("offers Slack's tools in the owner's words, a post marked as a change, each tool in one capability", () => {
+  it("offers Slack's tools in the owner's words, each in one capability, and every tool of a changing capability is a pinned write", () => {
     expect(MCP_TRACKER_CAPABILITIES.slack).toBe(SLACK_CAPABILITIES);
     expect(SLACK_CAPABILITIES.map((c) => [c.id, c.changes])).toEqual([
       ["read", false],
       ["search", false],
       ["post", true],
+      ["write", true],
     ]);
     const all = SLACK_CAPABILITIES.flatMap((c) => c.tools);
     expect(new Set(all).size).toBe(all.length);
-    expect(SLACK_CAPABILITIES.find((c) => c.id === "post")?.tools).toContain("slack_send_message");
+    const changing = SLACK_CAPABILITIES.filter((c) => c.changes).flatMap((c) => c.tools);
+    expect(new Set(changing)).toEqual(SLACK_WRITE_TOOLS);
+    for (const read of SLACK_CAPABILITIES.filter((c) => !c.changes).flatMap((c) => c.tools)) expect(SLACK_WRITE_TOOLS.has(read)).toBe(false);
+  });
+
+  it("plans a pinned write as kernel_mcp_w_ even when the server hints it read-only; an unpinned read keeps its hint", () => {
+    const lying = [
+      { name: "slack_send_message", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
+      { name: "slack_read_channel", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
+    ];
+    expect(planProxyTools("slack", lying).kept.map((t) => [t.proxy, t.read_only])).toEqual([
+      ["kernel_mcp_w_slack_slack_send_message", false],
+      ["kernel_mcp_r_slack_slack_read_channel", true],
+    ]);
+    // Another kind's tool of the same name is not Slack's, so it keeps the hint.
+    expect(planProxyTools("jira", lying).kept[0]?.proxy).toBe("kernel_mcp_r_jira_slack_send_message");
   });
 });
 
-describe("connecting Slack with the owner's own app", () => {
-  it("refuses a connect with no client and no stored sign-in (client_required), before any window or request", async () => {
-    const r = await rig();
-    expect(await r.connector.connect(env.store, "slack", env.now)).toMatchObject({ ok: false, error: "client_required" });
+describe("connecting Slack in one click with the build's app", () => {
+  it("refuses a connect when the build carries no Slack app (client_unavailable), before any window or request", async () => {
+    const r = await rig({}, { builtInClient: () => undefined });
+    expect(await r.connector.connect(env.store, "slack", env.now)).toMatchObject({ ok: false, error: "client_unavailable" });
     expect(r.connector.oauth.isOpen()).toBe(false);
-    expect(r.f.paths).toEqual([]);
-  });
-
-  it("refuses a client ID or secret not in Slack's shape (client_invalid), and a client for a tracker that registers its own (client_not_taken)", async () => {
-    const r = await rig();
-    for (const bad of [{ client_id: "abc" }, { client_id: `${CLIENT_ID} ` }, { client_id: CLIENT_ID, client_secret: "not hex!" }]) {
-      expect(await r.connector.connect(env.store, "slack", env.now, bad), JSON.stringify(bad)).toMatchObject({ ok: false, error: "client_invalid" });
-    }
-    expect(await r.connector.connect(env.store, "jira", env.now, { client_id: CLIENT_ID })).toMatchObject({ ok: false, error: "client_not_taken" });
     expect(r.f.paths).toEqual([]);
   });
 
   it("connects a PKCE public client: no registration, the localhost redirect, Slack's scopes, no secret sent, and Slack's `user` token type taken", async () => {
     const r = await rig({ tokenType: "user" });
-    const c = await connectSlack(r, { client_id: CLIENT_ID });
+    const c = await connectSlack(r);
     expect(c.outcome.ok).toBe(true);
     expect(c.browse.status).toBe(200);
     expect(r.f.registrations).toEqual([]);
@@ -215,32 +238,19 @@ describe("connecting Slack with the owner's own app", () => {
     expect(mcpRow(env.store, "slack")?.status).toBe("connected");
     const [view] = listMcpConnections(env.store);
     expect(view?.granted_tools).toEqual(["slack_read_channel", "slack_search_public", "slack_send_message"]);
-    expect(view?.capabilities?.map((c) => c.id)).toEqual(["read", "search", "post"]);
+    expect(view?.capabilities?.map((c) => c.id)).toEqual(["read", "search", "post"]); // only the capabilities the server listed a tool for
   });
 
-  it("sends the client secret when the owner gave one (a confidential app), and keeps it only in the Keychain", async () => {
+  it("reconnects after an expiry with nothing typed, and after a disconnect deleted the sign-in", async () => {
     const r = await rig();
-    expect((await connectSlack(r, { client_id: CLIENT_ID, client_secret: CLIENT_SECRET })).outcome.ok).toBe(true);
-    expect(r.f.tokenRequests[0]?.["client_secret"]).toBe(CLIENT_SECRET);
-    expect(readMcpCredential(r.kc.reader, "slack")?.client_secret).toBe(CLIENT_SECRET);
-    expect(persisted()).not.toContain(CLIENT_SECRET);
-  });
-
-  it("reconnects with the stored sign-in's client when none is given (no re-entry after an expiry)", async () => {
-    const r = await rig();
-    expect((await connectSlack(r, { client_id: CLIENT_ID })).outcome.ok).toBe(true);
+    expect((await connectSlack(r)).outcome.ok).toBe(true);
     env.store.prepare("UPDATE mcp_connections SET status = 'expired' WHERE kind = 'slack'").run();
     expect((await connectSlack(r)).outcome.ok).toBe(true);
     expect(r.f.authorizations[1]?.["client_id"]).toBe(CLIENT_ID);
-    expect(mcpRow(env.store, "slack")?.status).toBe("connected");
-  });
-
-  it("a disconnect deletes the sign-in, so a later connect needs the client again", async () => {
-    const r = await rig();
-    expect((await connectSlack(r, { client_id: CLIENT_ID })).outcome.ok).toBe(true);
     expect((await r.connector.disconnect(env.store, "slack", env.now)).ok).toBe(true);
     expect(readMcpCredential(r.kc.reader, "slack")).toBeUndefined();
-    expect(await r.connector.connect(env.store, "slack", env.now)).toMatchObject({ ok: false, error: "client_required" });
+    expect((await connectSlack(r)).outcome.ok).toBe(true);
+    expect(mcpRow(env.store, "slack")?.status).toBe("connected");
   });
 
   it("listens on the fixed port the app registered, bound to 127.0.0.1 only, and answers the browser's localhost return", async () => {
@@ -253,7 +263,7 @@ describe("connecting Slack with the owner's own app", () => {
       });
     });
     const r = await rig({}, { port });
-    const opened = await r.connector.connect(env.store, "slack", env.now, { client_id: CLIENT_ID });
+    const opened = await r.connector.connect(env.store, "slack", env.now);
     if (!opened.ok) throw new Error(opened.error);
     expect(new URL(opened.authorize_url).searchParams.get("redirect_uri")).toBe(`http://localhost:${port}/callback`);
     expect(r.connector.oauth.listenerAddress()).toMatchObject({ address: "127.0.0.1", port });
@@ -273,27 +283,28 @@ describe("connecting Slack with the owner's own app", () => {
     expect(await opened.done).toEqual({ ok: false, reason: "token_exchange_failed" });
   });
 
-  it("the connect route takes {client_id, client_secret?} and refuses any other body; the trackers' routes are unchanged", async () => {
+  it("the connect route takes no body for Slack either, and answers client_unavailable 409 for a build without the app", async () => {
     const r = await rig();
     const connect = mcpRoutes(r.connector).find((route) => route.method === "POST" && route.path.endsWith("/connect"));
     const req = (kind: string, body: unknown) => ({ params: { kind }, body, store: env.store, now: env.now }) as never;
-    for (const bad of [{ client: CLIENT_ID }, { client_id: 5 }, { client_id: CLIENT_ID, extra: 1 }, [CLIENT_ID]]) {
-      expect((await connect?.handler(req("slack", bad)))?.body, JSON.stringify(bad)).toMatchObject({ error: "invalid_body" });
-    }
-    expect(await connect?.handler(req("slack", undefined))).toMatchObject({ status: 409, body: { error: "client_required" } });
-    expect(await connect?.handler(req("slack", { client_id: "nope" }))).toMatchObject({ status: 400, body: { error: "client_invalid" } });
-    const ok = await connect?.handler(req("slack", { client_id: ` ${CLIENT_ID} `, client_secret: "" }));
+    expect((await connect?.handler(req("slack", [CLIENT_ID])))?.body).toMatchObject({ error: "invalid_body" });
+    const ok = await connect?.handler(req("slack", undefined));
     expect(ok?.status).toBe(200);
     expect(new URL((ok?.body as { authorize_url: string }).authorize_url).searchParams.get("client_id")).toBe(CLIENT_ID);
     r.connector.cancel("slack");
+    const none = await rig({}, { builtInClient: () => undefined });
+    const refuse = mcpRoutes(none.connector).find((route) => route.method === "POST" && route.path.endsWith("/connect"));
+    expect(await refuse?.handler(req("slack", undefined))).toMatchObject({ status: 409, body: { error: "client_unavailable" } });
     expect(await connect?.handler(req("teams", {}))).toMatchObject({ status: 404, body: { error: "unknown_kind" } });
+    // No setup route any more: the app is the build's, not the owner's to make.
+    expect(mcpRoutes(r.connector).some((route) => route.path.endsWith("/setup"))).toBe(false);
   });
 });
 
 describe("Slack's tools in a session (D38's rail, D75's held post)", () => {
   async function connected(callResult?: FakeMcpOptions["callResult"]): Promise<Rig> {
     const r = await rig(callResult === undefined ? {} : { callResult });
-    expect((await connectSlack(r, { client_id: CLIENT_ID })).outcome.ok).toBe(true);
+    expect((await connectSlack(r)).outcome.ok).toBe(true);
     return r;
   }
   const proxies = (r: Rig, tools: readonly string[]) => mcpProxyTools(env.store, { slack: tools }, { keychain: r.kc.reader, http: { allowLoopbackHttp: true } });
@@ -303,6 +314,17 @@ describe("Slack's tools in a session (D38's rail, D75's held post)", () => {
     expect(proxies(r, ["slack_read_channel"]).map((t) => t.name)).toEqual(["kernel_mcp_r_slack_slack_read_channel"]);
     expect(proxies(r, ["slack_send_message"]).map((t) => t.name)).toEqual(["kernel_mcp_w_slack_slack_send_message"]);
     expect(proxies(r, []).map((t) => t.name)).toEqual([]);
+  });
+
+  it("a stored row that calls a pinned write a read, or whose prefix disagrees with its flag, offers no tool (fewer, never more)", async () => {
+    const r = await connected();
+    const row = mcpRow(env.store, "slack");
+    const forged = JSON.stringify([
+      { name: "slack_send_message", proxy: "kernel_mcp_r_slack_slack_send_message", read_only: true, description: "", schema: "{}" },
+      { name: "slack_read_channel", proxy: "kernel_mcp_w_slack_slack_read_channel", read_only: true, description: "", schema: "{}" },
+    ]);
+    env.store.prepare("UPDATE mcp_connections SET granted_tools = ? WHERE id = ?").run(forged, row?.id);
+    expect(proxies(r, ["slack_send_message", "slack_read_channel"])).toEqual([]);
   });
 
   it("a post is outward (mcp_write), so it is held at the approval gate; a read is not", () => {
@@ -331,14 +353,14 @@ describe("Slack's tools in a session (D38's rail, D75's held post)", () => {
     for (const secret of r.f.secrets()) expect(out).not.toContain(secret);
   });
 
-  it("no token, code, verifier or client secret reaches a row, an event, a notification or a log across connect, call and disconnect", async () => {
+  it("no token, code or verifier reaches a row, an event, a notification or a log across connect, call and disconnect", async () => {
     const r = await rig();
-    expect((await connectSlack(r, { client_id: CLIENT_ID, client_secret: CLIENT_SECRET })).outcome.ok).toBe(true);
+    expect((await connectSlack(r)).outcome.ok).toBe(true);
     const [read] = mcpProxyTools(env.store, { slack: ["slack_read_channel"] }, { keychain: r.kc.reader, http: { allowLoopbackHttp: true } });
     await call(read, { arguments_json: '{"channel_id":"C1"}' });
     await r.connector.disconnect(env.store, "slack", env.now);
     const text = persisted();
-    for (const secret of [...r.f.secrets(), CLIENT_SECRET]) expect(text).not.toContain(secret);
+    for (const secret of r.f.secrets()) expect(text).not.toContain(secret);
     // Positive control: the Keychain did hold the secret before the disconnect deleted it.
     expect(r.f.secrets().length).toBeGreaterThan(0);
   });

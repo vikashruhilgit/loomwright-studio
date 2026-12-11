@@ -13,6 +13,7 @@ The kernel provides the mechanism and the owner sets the policy (invariant 1). *
 | `oauth.ts` | Metadata discovery, dynamic registration, PKCE `S256`, the `state`, the loopback listener, the code exchange, the refresh call |
 | `client.ts` | `tools/list` and `tools/call` over Streamable HTTP with the bearer token, and the guarded `fetch` every remote call uses |
 | `routes.ts` | The three owner routes |
+| `slack.ts` | Slack's definition (D75, D76): the address, the fixed redirect port, the user scopes, the app manifest, the build's client ID and the pinned write list |
 | `tools.ts` | The proxy-name plan (at connect) and `mcpProxyTools` (per session) |
 | `rows.ts`, `credential.ts` | The row's read side and the Keychain item's codec. Two small files so `tools.ts` and `connector.ts` read a row and an item without importing each other |
 
@@ -45,6 +46,7 @@ browser   GET http://127.0.0.1:<port>/callback?code=&state=   (the window's own 
 | `authorization_denied`, `window_expired`, `cancelled` | 409 | The window ended without a sign-in |
 | `credential_failed`, `connect_failed`, `keychain_failed`, `connector_failed` | 500 | Storing or an unexpected failure; nothing was kept |
 | `no_connector` | 404 | Disconnect of a kind with no row |
+| `client_unavailable` | 409 | Slack, in a build that carries no Slack app ([Slack](#slack-one-click-through-the-builds-app-d75-d76)) |
 
 The first group answers the connect call itself; the rest are how a window settles (the owner sees them as a fixed page and one `connector_status` event with `refused`; a cancel leaves no event). An unknown `:kind` (GitHub has its own routes) is 404 `unknown_kind`, a body on any of the three is 400 `invalid_body`. A route never throws: any failure is a fixed `connector_failed` answer, so the API's `route_failed` event (which records a clipped error message) is never written for these routes.
 
@@ -158,6 +160,36 @@ The owner says "the Loomwright Studio list", never a list ID. **The kernel, not 
 
 Probe, recorded answers and the two refused alternatives: [evidence](../evidence/phase-8-21a-clickup-list-by-name.md); fixtures `kernel/test/fixtures/mcp-trackers/clickup-lookup-{tools,responses}.json`; tests `kernel/test/clickup-scope.test.ts`.
 
+## Slack: one click through the build's app (D75, D76)
+
+Slack is the first connector that is not a ticket source. It is an MCP kind (`slack`) with its own definition in `slack.ts`, and it reuses everything above except dynamic registration. The decisions are [D75](../DECISIONS.md) and [D76](../DECISIONS.md), which made it one click.
+
+**Why the build carries a client.** Slack's MCP server (`https://mcp.slack.com/mcp`) offers no `registration_endpoint`. Probed 2026-12-11: its metadata lists `client_secret_post` only, `https://slack.com/oauth/v2_user/authorize`, `https://slack.com/api/oauth.v2.user.access` and `S256`. Slack lets an MCP client in only through a registered app, published on the Marketplace or internal to the workspace. Claude's own Slack connector is one click because Anthropic ships its app's client ID. Studio does the same: the "Wright" app is made once from `slackAppManifest()`, and its client ID is a build value.
+
+**The build value.** `STUDIO_SLACK_CLIENT_ID=<id> npm run build` (in `kernel/`) writes `dist/build-config.json` as `{"slack_client_id": "<id>"}`; a value that is not digits, a dot and digits stops the build. `service install` copies `dist/` whole, so the installed kernel reads it. The ID is never committed, because the repository is public and the ID names the workspace the app lives in. A PKCE client ID is not a secret: the token exchange needs the verifier. A build without the file refuses a Slack connect with `client_unavailable`, which the pane shows as "Slack isn't available in this build".
+
+**The manifest** (`slackAppManifest()`): the app name "Wright"; the user scopes in `SLACK_USER_SCOPES` (full access: history, read and `search:read.*` for every conversation type and files, users and profiles, reactions, `chat:write`, `im:write` and `mpim:write`, canvases, lists, files and emoji); the one redirect `http://localhost:47253/callback`; `pkce_enabled: true`; `is_mcp_enabled: true`; no bot user, no Socket Mode and no token rotation. An app made from an older manifest needs its manifest updated on its Slack settings page once (scopes and `is_mcp_enabled`).
+
+**The connect.**
+
+- `POST /connectors/mcp/slack/connect` takes no body, like the trackers'. The connect uses the build's client ID as a public PKCE client; no secret is sent or stored.
+- The listener still binds `127.0.0.1`, but on the fixed port 47253, because a Slack app's redirect cannot carry an arbitrary port. The redirect names `localhost`, and the Host check accepts `localhost:47253`.
+- The token answer's `token_type` may be `bearer` or `user` (Slack's user tokens).
+- The client ID is stored in the Keychain item with the tokens, as a registered client's would be. It never reaches a row, an event or an answer.
+
+**What the tools are.** Slack's tools go through the [proxy tools](#the-proxy-tools), the [grant](#the-owners-per-tool-grant) (`connectors.slack` in `config/agents/<id>.json`) and the [`mcp_write` rail](#the-mcp_write-rail) like any kind's.
+
+- **Pinned writes (D76).** `SLACK_WRITE_TOOLS` lists every tool that sends, schedules or drafts a message, reacts, creates a conversation, or creates or changes a canvas, a list or a file. `planProxyTools` makes each a `kernel_mcp_w_slack_…` proxy whatever its `readOnlyHint`, and `mcpProxyTools` offers no tool for a stored row that calls one a read, or whose `kernel_mcp_r_`/`kernel_mcp_w_` prefix disagrees with its flag. So a server that marks a post read-only can never turn it into a read: every write is held for approval, recorded as a draft in draft mode, and denied by `never`.
+- Reads reach the model inside `<untrusted-data source="mcp:slack:…">`.
+- `kernel/test/integrations-mcp-slack.test.ts` probes injection: a message that tells the agent to post. Only the read is called, and the wrapper cannot be closed from inside.
+- `SLACK_CAPABILITIES` describes the tools in plain words for the Team screen: read, search, post and write.
+
+**Not yet built:**
+
+- A `slack.messages` poll source. It waits until a live `tools/list` and a read show Slack's real answer shape, as ClickUp's reader did.
+- Several workspaces at once (D76, staged). Rows, Keychain items, proxy names and grants are per kind today, so one Slack workspace connects at a time. A second workspace needs an app that can be installed there (a Marketplace listing, or its own build).
+- Approvals answered from Slack (Socket Mode, a bot on the same app), deferred by D75 to the messaging gateway.
+
 ## The proxy tools
 
 A session of an agent granted some of a server's tools gets exactly those on its `kernel` MCP server. `mcpProxyTools(store, grants)` builds them from the rows' stored tool lists; which tools an agent holds is the owner's grant, read elsewhere.
@@ -222,4 +254,12 @@ No token, code, verifier, client secret or `state` reaches a row, an event, a no
 - **ClickUp's list lookup (item 21a).** Probed read-only on 2026-11-13 ([evidence](../evidence/phase-8-21a-clickup-list-by-name.md)): one match, no match and a partial name were observed. Not observed, and not observable read-only: several lists with one name (the server returns the first), a list inside a folder, a workspace with more than one workspace, and a space lookup (none callable). The kernel stores the ID the server returns and cannot refuse an ambiguous name.
 - **Atlassian's v2 endpoint.** Atlassian also documents `https://mcp.atlassian.com/v2/mcp`; the v1 address ships. Whether v2 should replace it is NEEDS VERIFICATION; Jira is not touched live, so this stays `not_exercised`.
 - **Jira is the owner's work (Tray) account**, so nothing touches it live: it is built and tested against the fake server, and its live check is recorded `not_exercised`. ClickUp is personal, so a live run may read it.
+- **Slack (D75, D76).** Not verified until the live case:
+  - that Slack issues a token to a PKCE public client with no secret;
+  - that it accepts the `http://localhost:47253/callback` redirect;
+  - the token answer's exact shape;
+  - which scope each tool needs, and whether `is_mcp_enabled` is required;
+  - the real `tools/list` names, and which tools set `readOnlyHint` (the pinned write list holds the writes either way).
+
+  The owner chose the work workspace for Slack (D76). Live reads are read-only. A test send goes only to the owner's own DM with themself, or to a channel the owner names, after the owner approves that send. No message contents, names or channel names enter the repository.
 - **The system browser.** The app opening `authorize_url` and the real browser's redirect to the loopback listener were not run; the tests play the browser with `fetch`.

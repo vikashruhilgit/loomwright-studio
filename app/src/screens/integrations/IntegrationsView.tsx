@@ -680,10 +680,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
       switchToApp: switchHandler,
       connectJira: () => connectKind("jira"),
       connectClickup: () => connectKind("clickup"),
-      // Slack's connect needs the owner's app client, typed in its pane (D75): the command opens the pane, never a connect.
-      connectSlack: () => {
-        if (!offline) setSelected("slack");
-      },
+      connectSlack: () => connectKind("slack"),
       repoPolicy: showPolicy,
     },
   );

@@ -18,7 +18,7 @@
 //                           enabled only while a token is in use, the kernel is reachable and no App is
 //                           connected (the detail pane's "Switch to GitHub App"): it opens the App setup
 //                           dialog over the token, which stays in use until the install succeeds
-//   Connect Jira / Connect ClickUp / Connect Slack (Slack's only opens its pane: its connect needs the app client typed there)
+//   Connect Jira / Connect ClickUp / Connect Slack
 //                           (phase 8) disabled only while the kernel is unreachable; they select the connector and press
 //                           its Connect, the same handler as the pane's button (a connected one just shows its pane)
 //   Open repo policy        (phase 8) disabled while the kernel is unreachable; shows the repo policy cards

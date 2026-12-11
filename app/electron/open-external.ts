@@ -11,8 +11,7 @@
 //   4. `https://github.com/<owner>/<repo>/settings`, where owner and repo each match a strict GitHub name pattern
 //   5. exactly `https://github.com/settings/billing/plans`
 //   6. a URL the kernel itself answered (`rememberKernelUrl`): an MCP connect's `authorize_url` while its
-//      window is live, the App upgrade `url`, or Slack's app setup `create_app_url` (D75, only on
-//      `https://api.slack.com/apps`); an https string byte-equal to the remembered one
+//      window is live, or the App upgrade `url`; an https string byte-equal to the remembered one
 //
 // The address is untrusted text (it comes from the renderer, which renders
 // untrusted text), so it is parsed here and must also be byte-for-byte what
@@ -42,17 +41,11 @@ const MCP_CONNECT_PATH = "/connectors/mcp/:kind/connect";
 const MCP_CANCEL_PATH = "/connectors/mcp/:kind/connect/cancel";
 const MCP_DISCONNECT_PATH = "/connectors/mcp/:kind/disconnect";
 const UPGRADE_PATH = "/connectors/github/app/upgrade";
-const MCP_SETUP_PATH = "/connectors/mcp/:kind/setup";
-/** Where Slack's create-from-manifest page lives (D75): the only place a remembered setup address may point. */
-const SLACK_APPS_HOST = "api.slack.com";
-const SLACK_APPS_PATH = "/apps";
 
 /** The addresses the kernel itself answered: one live MCP authorize URL per kind, and the App upgrade URL. */
 export interface KernelUrls {
   readonly mcp: Readonly<Record<string, { readonly url: string; readonly expiresAt: number }>>;
   readonly upgrade: string | null;
-  /** Slack's create-app page the kernel last answered for its app setup (D75); absent or null when none. */
-  readonly slackSetup?: string | null;
 }
 
 /** Nothing remembered. */
@@ -104,10 +97,6 @@ export function rememberKernelUrl(before: KernelUrls, request: unknown, result: 
     }
     return current;
   }
-  if (request.method === "GET" && request.path === MCP_SETUP_PATH && mcpKind === "slack" && answered) {
-    const url = body?.create_app_url;
-    return { ...current, slackSetup: typeof url === "string" && isSlackAppsPage(url) ? url : null };
-  }
   if (request.method === "GET" && request.path === UPGRADE_PATH && answered) {
     const url = body?.url;
     return { ...current, upgrade: typeof url === "string" && isPlainHttps(url) ? url : null };
@@ -126,18 +115,10 @@ function withoutMcp(current: KernelUrls, kind: string): KernelUrls {
   return { ...current, mcp: rest };
 }
 
-/** True when `url` is a plain https address on Slack's create-app page (`https://api.slack.com/apps?…`). */
-function isSlackAppsPage(url: string): boolean {
-  if (!isPlainHttps(url)) return false;
-  const parsed = new URL(url);
-  return parsed.hostname === SLACK_APPS_HOST && parsed.port === "" && parsed.pathname === SLACK_APPS_PATH;
-}
-
-/** True when `url` is exactly a live remembered kernel answer: an MCP authorize URL before its `expires_at`, the upgrade URL, or Slack's setup page. */
+/** True when `url` is exactly a live remembered kernel answer: an MCP authorize URL before its `expires_at`, or the upgrade URL. */
 function isKernelAnswered(url: string, kernel: KernelUrls, now: number): boolean {
   if (!isPlainHttps(url)) return false;
   if (kernel.upgrade === url) return true;
-  if (kernel.slackSetup === url && isSlackAppsPage(url)) return true;
   return Object.values(kernel.mcp).some((entry) => entry.url === url && now < entry.expiresAt);
 }
 

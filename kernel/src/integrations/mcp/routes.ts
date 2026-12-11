@@ -1,12 +1,9 @@
 // The `mcp` part's three owner routes (phase 8 item 06, D38), on the loopback
 // API (bearer token, like every route), over the connector in `connector.ts`:
 //
-//   POST /connectors/mcp/:kind/connect          open the one connect window: {authorize_url, expires_at}; the app opens `authorize_url` in the system browser.
-//                                               Slack (D75) takes `{client_id, client_secret?}`, the owner's own app's client; the others take no body
+//   POST /connectors/mcp/:kind/connect          open the one connect window: {authorize_url, expires_at}; the app opens `authorize_url` in the system browser
 //   POST /connectors/mcp/:kind/connect/cancel   close it: {cancelled}
 //   POST /connectors/mcp/:kind/disconnect       delete the Keychain item, the row reads `disconnected`: {connector}
-//
-//   GET  /connectors/mcp/:kind/setup            Slack only (D75): {create_app_url, redirect_uri, scopes} for the owner's own app; 404 no_setup for the others
 //
 // `:kind` is `jira`, `clickup` or `slack`; anything else (GitHub has its own routes) is
 // 404 `unknown_kind`. None takes a body. The browser's return does not come
@@ -28,9 +25,8 @@
 // the connector's types: never the Agent SDK, the session manager or
 // `kernel.ts` (`kernel/test/feature-seams.test.ts` pins the registry's module graph).
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../../features/contribution.js";
-import type { McpConnectClient, McpErrorCode, McpFailure, McpConnector } from "./connector.js";
+import type { McpErrorCode, McpFailure, McpConnector } from "./connector.js";
 import { isMcpKind } from "./rows.js";
-import { SLACK_REDIRECT_URI, SLACK_USER_SCOPES, slackCreateAppUrl } from "./slack.js";
 import type { McpKind, McpRow } from "./rows.js";
 
 /** The HTTP status each failure answers. */
@@ -52,15 +48,12 @@ export const MCP_ERROR_STATUS: Readonly<Record<McpErrorCode, number>> = Object.f
   no_connector: 404,
   keychain_failed: 500,
   connector_failed: 500,
-  client_required: 409,
-  client_invalid: 400,
-  client_not_taken: 400,
+  client_unavailable: 409,
 });
 
 const CONNECT_PATH = "/connectors/mcp/:kind/connect";
 const CANCEL_PATH = "/connectors/mcp/:kind/connect/cancel";
 const DISCONNECT_PATH = "/connectors/mcp/:kind/disconnect";
-const SETUP_PATH = "/connectors/mcp/:kind/setup";
 
 /** A failure as a route answer. */
 function failed(f: McpFailure): ContributedRouteResponse {
@@ -77,23 +70,6 @@ function kindOf(req: ContributedRouteRequest): McpKind | ContributedRouteRespons
 /** Whether a body is absent or a plain object. */
 function objectOrAbsent(body: unknown): boolean {
   return body === undefined || (typeof body === "object" && body !== null && !Array.isArray(body));
-}
-
-/**
- * A connect body's client (D75): absent, or `{client_id, client_secret?}` of strings and nothing
- * else. `"invalid"` for any other shape. The values' own shape is the connector's check.
- */
-function clientOf(body: unknown): McpConnectClient | undefined | "invalid" {
-  if (body === undefined) return undefined;
-  const o = body as Record<string, unknown>;
-  const keys = Object.keys(o);
-  if (keys.length === 0) return undefined;
-  if (keys.some((k) => k !== "client_id" && k !== "client_secret")) return "invalid";
-  const id = o["client_id"];
-  const secret = o["client_secret"];
-  if (typeof id !== "string" || (secret !== undefined && typeof secret !== "string")) return "invalid";
-  const trimmedSecret = typeof secret === "string" ? secret.trim() : "";
-  return { client_id: id.trim(), ...(trimmedSecret === "" ? {} : { client_secret: trimmedSecret }) };
 }
 
 /** Runs `fn`; any throw is a fixed `connector_failed` answer whose message is never kept. */
@@ -133,9 +109,8 @@ export function mcpRoutes(connector: McpConnector): readonly ContributedRoute[] 
         total(async () => {
           const kind = kindOf(req);
           if (typeof kind !== "string") return kind;
-          const client = objectOrAbsent(req.body) ? clientOf(req.body) : "invalid";
-          if (client === "invalid") return { status: 400, body: { error: "invalid_body", message: "connect takes no body, or {client_id, client_secret?} for a connector that needs your own app" } };
-          const opened = await connector.connect(req.store, kind, req.now, client);
+          if (!objectOrAbsent(req.body)) return { status: 400, body: { error: "invalid_body", message: "connect takes no body" } };
+          const opened = await connector.connect(req.store, kind, req.now);
           if (!opened.ok) return failed(opened);
           return { status: 200, body: { authorize_url: opened.authorize_url, expires_at: opened.expires_at } };
         }),
@@ -162,19 +137,6 @@ export function mcpRoutes(connector: McpConnector): readonly ContributedRoute[] 
           const outcome = await connector.disconnect(req.store, kind, req.now);
           if (!outcome.ok) return failed(outcome);
           return { status: 200, body: { connector: connectorShape(outcome.row, req.now().toISOString()) } };
-        }),
-    },
-    {
-      // D75: what the owner needs to make their own app for a kind that registers no client (Slack only): Slack's
-      // create-from-manifest link pre-filled by the kernel, the one redirect it registers, and the user scopes. No secret.
-      method: "GET",
-      path: SETUP_PATH,
-      handler: (req: ContributedRouteRequest) =>
-        total(async () => {
-          const kind = kindOf(req);
-          if (typeof kind !== "string") return kind;
-          if (kind !== "slack") return { status: 404, body: { error: "no_setup", message: "this connector registers its own client and needs no app setup" } };
-          return { status: 200, body: { create_app_url: slackCreateAppUrl(), redirect_uri: SLACK_REDIRECT_URI, scopes: [...SLACK_USER_SCOPES] } };
         }),
     },
   ] satisfies ContributedRoute[]);
