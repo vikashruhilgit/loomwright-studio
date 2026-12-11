@@ -1,7 +1,8 @@
 // D61: a project page's Ready check. Before the owner starts `/automate` in a saved checkout, one read says what stands
 // in the way or will surprise them: the base branch, the branch the checkout is on, how its base branch stands against
-// GitHub's, the run files not marked done, and the parallel runs not yet settled. It reports and links; it never fixes,
-// and nothing blocks Start (invariant 1: what counts as ready is the owner's).
+// GitHub's, the run files not marked done, and the parallel runs not yet settled. It reports and links, and nothing
+// blocks Start (invariant 1: what counts as ready is the owner's). D72 adds one fix in place: a GitHub row that is only
+// behind offers the owner's guarded Pull (`action: "pull"`, run by `ready-pull.ts`); this file still only reads.
 //
 // GitHub is read with `git ls-remote` only, never a fetch in the checkout (a run session can write the checkout's
 // `.git/config`, and a fetch there runs what it says: `meta-mirror.ts`). The URL is built from the owner's saved repo,
@@ -52,7 +53,14 @@ export interface ReadyRow {
   readonly text: string;
   /** The tab that has this row's fix, or null when there is none to link. */
   readonly fix_tab: ReadyFixTab | null;
+  /** D72: the action the row offers in place, or null. `pull`: the owner's guarded fast-forward (`ready-pull.ts`). */
+  readonly action: "pull" | null;
 }
+
+/** The GitHub row's sentence when it offers Pull; `ready-pull.ts` swaps it for the reason when the Pull would refuse. */
+export const PULL_OFFER = " Pull brings it level now; a run also pulls it itself (git pull --ff-only) before it picks an item.";
+/** The sentence in its place while the Pull would refuse (a run is live): what will bring it level instead. */
+export const PULL_HELD = " A run pulls it itself (git pull --ff-only) before it picks an item. Studio offers no Pull while:";
 
 /** The last GitHub read, as cached. */
 export interface RemoteRead {
@@ -221,27 +229,27 @@ export function clearReadyCache(): void {
 // ---- The rows ----------------------------------------------------------------------------------------------------
 
 function githubRow(workspace: ReadyWorkspace, branch: string, remote: RemoteRead | null, running: boolean): ReadyRow {
-  const row = (state: ReadyState, text: string): ReadyRow => ({ id: "github", state, text, fix_tab: null });
+  const row = (state: ReadyState, text: string, action: "pull" | null = null): ReadyRow => ({ id: "github", state, text, fix_tab: null, action });
   if (workspace.repo === null) return row("unknown", "This folder has no saved GitHub repo, so it can't be compared with GitHub.");
   if (remote === null) return row("unknown", running ? `Asking GitHub for ${branch}…` : `GitHub's ${branch} has not been read yet.`);
   if (remote.commit === null) return row("unknown", `GitHub's ${branch} could not be read: ${remote.reason ?? "no answer"}.`);
   const local = committedReads(workspace.path).commitOf(`refs/heads/${branch}`);
   if (local === undefined) return row("warn", `This checkout has no local ${branch} branch. Loomwright checks it out when a run picks an item.`);
   if (local === remote.commit) return row("ok", `Local ${branch} matches GitHub's.`);
-  const pulled = " A run pulls it itself (git pull --ff-only) before it picks an item.";
+  const pulled = PULL_OFFER;
   if (!checkoutHasCommit(workspace.path, remote.commit)) {
-    return row("warn", `Local ${branch} is behind GitHub's: GitHub has commits this checkout hasn't fetched, so the lists on this page may be out of date.${pulled}`);
+    return row("warn", `Local ${branch} is behind GitHub's: GitHub has commits this checkout hasn't fetched, so the lists on this page may be out of date.${pulled}`, "pull");
   }
   const behind = commitsBetween(workspace.path, local, remote.commit);
   const ahead = commitsBetween(workspace.path, remote.commit, local);
   if (behind === undefined || ahead === undefined) return row("unknown", `Local ${branch} differs from GitHub's, and git can't say by how much.`);
-  if (behind > 0 && ahead > 0) return row("warn", `Local ${branch} and GitHub's have split: ${behind} commit${behind === 1 ? "" : "s"} behind and ${ahead} ahead. A fast-forward pull will refuse.`);
-  if (behind > 0) return row("warn", `Local ${branch} is ${behind} commit${behind === 1 ? "" : "s"} behind GitHub's.${pulled}`);
-  return row("warn", `Local ${branch} is ${ahead} commit${ahead === 1 ? "" : "s"} ahead of GitHub's: they are not on GitHub.`);
+  if (behind > 0 && ahead > 0) return row("warn", `Local ${branch} and GitHub's have split: ${behind} commit${behind === 1 ? "" : "s"} behind and ${ahead} ahead. A fast-forward pull will refuse, so Studio offers none: the ${ahead} local commit${ahead === 1 ? " is" : "s are"} this checkout's own, and whether to push or drop ${ahead === 1 ? "it" : "them"} is yours.`);
+  if (behind > 0) return row("warn", `Local ${branch} is ${behind} commit${behind === 1 ? "" : "s"} behind GitHub's.${pulled}`, "pull");
+  return row("warn", `Local ${branch} is ${ahead} commit${ahead === 1 ? "" : "s"} ahead of GitHub's: they are not on GitHub. Studio never pushes a base branch, so pushing them is yours.`);
 }
 
 function runsRow(read: RunStateRead): ReadyRow {
-  const row = (state: ReadyState, text: string): ReadyRow => ({ id: "runs", state, text, fix_tab: state === "ok" ? null : "queue" });
+  const row = (state: ReadyState, text: string): ReadyRow => ({ id: "runs", state, text, fix_tab: state === "ok" ? null : "queue", action: null });
   if (!read.ok) return row("unknown", `Loomwright's run files can't be read (${clip(read.reason)}).`);
   const open = read.runs.filter((r) => r.status !== "done");
   if (open.length === 0 && !read.lock.held) return row("ok", "No run is open.");
@@ -254,13 +262,13 @@ function runsRow(read: RunStateRead): ReadyRow {
 
 function lanesRow(store: Store, checkout: string): ReadyRow {
   const open = laneRunsIn(store, checkout).filter((r) => r.settled_at === null);
-  if (open.length === 0) return { id: "lanes", state: "ok", text: "No parallel run is still out.", fix_tab: null };
-  return { id: "lanes", state: "warn", text: `${open.length} parallel run${open.length === 1 ? " is" : "s are"} not settled yet.`, fix_tab: "queue" };
+  if (open.length === 0) return { id: "lanes", state: "ok", text: "No parallel run is still out.", fix_tab: null, action: null };
+  return { id: "lanes", state: "warn", text: `${open.length} parallel run${open.length === 1 ? " is" : "s are"} not settled yet.`, fix_tab: "queue", action: null };
 }
 
 function branchRow(checkout: string, base: string): ReadyRow {
   const head = checkoutHeadBranch(checkout);
-  const row = (state: ReadyState, text: string): ReadyRow => ({ id: "checkout_branch", state, text, fix_tab: null });
+  const row = (state: ReadyState, text: string): ReadyRow => ({ id: "checkout_branch", state, text, fix_tab: null, action: null });
   if (head === undefined) return row("unknown", "git can't say which branch this checkout is on.");
   if (head === null) return row("warn", `This checkout's HEAD is detached, not on ${base}.`);
   if (head === base) return row("ok", `This checkout is on ${base}.`);
@@ -296,6 +304,7 @@ export function readyCheck(workspace: ReadyWorkspace, deps: ReadyDeps, recheck =
         ? `Base branch ${base.branch}, from ${LOOMWRIGHT_CONFIG}.`
         : `Base branch ${base.branch}: ${base.note ?? `${LOOMWRIGHT_CONFIG} pins none`}, so ${DEFAULT_BASE_BRANCH} is used.`,
     fix_tab: base.note === null ? null : "setup",
+    action: null,
   };
   let runs: RunStateRead;
   try {

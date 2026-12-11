@@ -12,11 +12,11 @@ import { ReadyCheck, readySummary } from "./ReadyCheck";
 afterEach(cleanup);
 
 const OK_ROWS: readonly ReadyCheckRow[] = [
-  { id: "base_branch", state: "ok", text: "Base branch main: .supervisor/config.json pins none, so main is used.", fix_tab: null },
-  { id: "checkout_branch", state: "ok", text: "This checkout is on main.", fix_tab: null },
-  { id: "github", state: "ok", text: "Local main matches GitHub's.", fix_tab: null },
-  { id: "runs", state: "ok", text: "No run is open.", fix_tab: null },
-  { id: "lanes", state: "ok", text: "No parallel run is still out.", fix_tab: null },
+  { id: "base_branch", state: "ok", text: "Base branch main: .supervisor/config.json pins none, so main is used.", fix_tab: null, action: null },
+  { id: "checkout_branch", state: "ok", text: "This checkout is on main.", fix_tab: null, action: null },
+  { id: "github", state: "ok", text: "Local main matches GitHub's.", fix_tab: null, action: null },
+  { id: "runs", state: "ok", text: "No run is open.", fix_tab: null, action: null },
+  { id: "lanes", state: "ok", text: "No parallel run is still out.", fix_tab: null, action: null },
 ];
 
 const answer = (rows: readonly ReadyCheckRow[] = OK_ROWS, extra: Partial<ReadyCheckResponse> = {}): ReadyCheckResponse => ({
@@ -32,9 +32,9 @@ const answer = (rows: readonly ReadyCheckRow[] = OK_ROWS, extra: Partial<ReadyCh
 
 const WARN_ROWS: readonly ReadyCheckRow[] = OK_ROWS.map((r) =>
   r.id === "runs"
-    ? { id: "runs", state: "warn", text: "1 run is not marked done: automate-2026-10-15-163325-L5 (paused). A new run may resume it first.", fix_tab: "queue" }
+    ? { id: "runs", state: "warn", text: "1 run is not marked done: automate-2026-10-15-163325-L5 (paused). A new run may resume it first.", fix_tab: "queue", action: null }
     : r.id === "github"
-      ? { id: "github", state: "warn", text: "Local main is 93 commits behind GitHub's.", fix_tab: null }
+      ? { id: "github", state: "warn", text: "Local main is 93 commits behind GitHub's.", fix_tab: null, action: "pull" }
       : r,
 );
 
@@ -86,6 +86,48 @@ describe("ReadyCheck", () => {
     fireEvent.click(await screen.findByTestId("loomwright-ready-recheck"));
     await waitFor(() => expect(screen.getByTestId("loomwright-ready-summary").textContent).toBe("Ready to run."));
     expect(fake.requests.filter((r) => r.req.method !== "GET").map((r) => `${r.req.method} ${r.req.path}`)).toEqual(["POST /loomwright/workspaces/:id/ready-check"]);
+  });
+
+  it("D72: Pull on a behind row asks first, sends the owner's POST once on Pull now, then shows what moved", async () => {
+    const fake = fakeBridge();
+    let rows = WARN_ROWS;
+    fake.route("GET /loomwright/workspaces/:id/ready-check", () => ok(answer(rows)));
+    fake.route("POST /loomwright/workspaces/:id/ready-check/pull", () => {
+      rows = OK_ROWS.map((r) => (r.id === "runs" ? WARN_ROWS.find((w) => w.id === "runs") ?? r : r));
+      return ok({ pull: { ok: true, branch: "main", from: "a".repeat(40), to: "b".repeat(40), moved: "files", message: "Pulled: local main now matches GitHub's." }, check: answer(rows) });
+    });
+    render(<ReadyCheck api={fake.bridge} workspace={3} pollMs={10_000} />);
+    const pull = await screen.findByTestId("loomwright-ready-pull");
+    // Only the GitHub row offers it.
+    expect(screen.getAllByTestId("loomwright-ready-pull")).toHaveLength(1);
+    expect(pull.closest("[data-id]")?.getAttribute("data-id")).toBe("github");
+    fireEvent.click(pull);
+    // The click opens the confirm step; nothing is sent yet.
+    expect(screen.getByTestId("loomwright-ready-pull-confirm").textContent).toContain("never merges or resets");
+    expect(fake.requests.filter((r) => r.req.method !== "GET")).toHaveLength(0);
+    fireEvent.click(screen.getByTestId("loomwright-ready-pull-now"));
+    expect((await screen.findByTestId("loomwright-ready-pulled")).textContent).toBe("Pulled: local main now matches GitHub's.");
+    await waitFor(() => expect(screen.getByTestId("loomwright-ready-summary").textContent).toBe("1 thing to check before a run."));
+    expect(screen.queryByTestId("loomwright-ready-pull-confirm")).toBeNull();
+    expect(fake.requests.filter((r) => r.req.method !== "GET").map((r) => `${r.req.method} ${r.req.path}`)).toEqual(["POST /loomwright/workspaces/:id/ready-check/pull"]);
+  });
+
+  it("D72: Cancel sends nothing, and a refused Pull says the kernel's reason", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/ready-check", () => ok(answer(WARN_ROWS)));
+    fake.route("POST /loomwright/workspaces/:id/ready-check/pull", () => ({
+      ok: false as const,
+      status: 409,
+      body: { error: "busy", message: "Something is running in this checkout, so it isn't pulled now: /x: a Loomwright run is running (r-1)." },
+    }));
+    render(<ReadyCheck api={fake.bridge} workspace={3} pollMs={10_000} />);
+    fireEvent.click(await screen.findByTestId("loomwright-ready-pull"));
+    fireEvent.click(screen.getByTestId("loomwright-ready-pull-cancel"));
+    expect(screen.queryByTestId("loomwright-ready-pull-confirm")).toBeNull();
+    expect(fake.requests.filter((r) => r.req.method !== "GET")).toHaveLength(0);
+    fireEvent.click(screen.getByTestId("loomwright-ready-pull"));
+    fireEvent.click(screen.getByTestId("loomwright-ready-pull-now"));
+    expect((await screen.findByTestId("loomwright-ready-problem")).textContent).toContain("Something is running in this checkout, so it isn't pulled now");
   });
 
   it("reads again while GitHub is being asked", async () => {

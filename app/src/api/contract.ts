@@ -71,6 +71,7 @@ export type RouteOrigin =
   | "lq3"
   | "lq8"
   | "d61"
+  | "d72"
   | "d62"
   | "d66"
   | "d70";
@@ -262,6 +263,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/lane-sessions/:session/log", origin: "lq8" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check", origin: "d61" },
   { method: "POST", path: "/loomwright/workspaces/:id/ready-check", origin: "d61" },
+  { method: "POST", path: "/loomwright/workspaces/:id/ready-check/pull", origin: "d72" },
   { method: "GET", path: "/loomwright/plugin-update", origin: "d62" },
   { method: "POST", path: "/loomwright/plugin-update", origin: "d62" },
   { method: "PUT", path: "/loomwright/plugin-update/unattended", origin: "d66" },
@@ -2142,6 +2144,7 @@ export interface ContractRouteMap {
   "GET /loomwright/lane-sessions/:session/log": Route<NoQuery, undefined, LaneSessionLogResponse>;
   "GET /loomwright/workspaces/:id/ready-check": Route<NoQuery, undefined, ReadyCheckResponse>;
   "POST /loomwright/workspaces/:id/ready-check": Route<NoQuery, undefined, ReadyCheckResponse>;
+  "POST /loomwright/workspaces/:id/ready-check/pull": Route<NoQuery, undefined, ReadyPullResponse>;
   "GET /loomwright/plugin-update": Route<NoQuery, undefined, PluginUpdateResponse>;
   "POST /loomwright/plugin-update": Route<NoQuery, undefined, PluginUpdateResponse>;
   "GET /health": Route<NoQuery, undefined, HealthResponse>;
@@ -3244,9 +3247,13 @@ export interface LoomwrightSchedule {
 /** A readiness check's state (`READINESS_STATES` in `kernel/src/loomwright/readiness.ts`). */
 export type LoomwrightReadinessState = "ok" | "missing" | "partial" | "unknown";
 
-/** What fixes a check: a cockpit action (started like any other, in its mode), or a plain step only the owner takes. */
+/**
+ * What fixes a check: a cockpit action (started like any other, in its mode); a place in Studio that does it (`studio`:
+ * `repo_policy` opens Integrations, `refresh_reports` is the cockpit's report refresh); or a plain step only the owner takes.
+ */
 export type LoomwrightReadinessFix =
   | { readonly kind: "action"; readonly action: string; readonly args: readonly string[]; readonly step: string }
+  | { readonly kind: "studio"; readonly place: "repo_policy" | "refresh_reports"; readonly step: string }
   | { readonly kind: "manual"; readonly step: string };
 
 /** One readiness check: `install`, `not_protected`, `github_remote`, `base_branch`, `required_checks`, `setup:<module>`, `reports_first_run`. */
@@ -3498,8 +3505,29 @@ export type LoomwrightAutomateRun =
       readonly last_at: string | null;
       /** 2026-12-11: a parallel run's waves (null without `- parallel: N`); absent from an older kernel. */
       readonly waves?: LoomwrightRunWaves | null;
+      /**
+       * 2026-12-11: set on a lane's own run file (`<parent run id>-L<n>`), which is one lane of its parent, never a run
+       * of its own. The Automate runs page nests these under their parent (`lane_runs`); one shows as a row only when
+       * its parent's file is gone. Null or absent for every other run.
+       */
+      readonly lane?: { readonly parent_run_id: string; readonly lane: string } | null;
+      /** 2026-12-11: on the Automate runs page, this run's lane run files in lane order (absent elsewhere). */
+      readonly lane_runs?: readonly LoomwrightLaneRunRow[];
     }
   | { readonly kind: "problem"; readonly origin: LoomwrightRunOrigin; readonly run_id: string; readonly error: string; readonly message: string };
+
+/** 2026-12-11: one lane run file of a parent run, as the Automate runs page nests it (`RunLaneRow` in `kernel/src/automate/run-history.ts`). */
+export interface LoomwrightLaneRunRow {
+  readonly run_id: string;
+  readonly lane: string;
+  /** The lane run file's `## Status:` (kept open: render an unknown word as text). */
+  readonly status: string;
+  readonly pause_reason: string | null;
+  readonly item: string | null;
+  readonly check: LoomwrightRunItemCheck | null;
+  readonly current_status: string | null;
+  readonly prs: readonly { readonly url: string; readonly number: number; readonly kind: "item" | "wave" }[];
+}
 
 /** lc-9: what an item file's own `## Status:` stamps say, named as Loomwright's `/backlog` names them (`ItemStatus` in `kernel/src/automate/run-history.ts`). */
 export type LoomwrightItemStatus = "done" | "abandoned" | "parked" | "proposed" | "brief_shipped" | "open" | "unknown";
@@ -3529,9 +3557,20 @@ export interface LoomwrightBacklogPlan {
   readonly items: readonly { readonly path: string; readonly checked: boolean; readonly run_check?: LoomwrightRunItemCheck | null; readonly status?: LoomwrightItemStatus | null }[];
   /**
    * Its runs, newest first. `parallel` and `waves` (2026-12-11, the Queue row's run state) are absent from an older
-   * kernel; `waves` is null for a run with no `- parallel: N`.
+   * kernel; `waves` is null for a run with no `- parallel: N`. A lane's run file is never one of them.
+   * `own` (2026-12-11): the run's `## Source` is this plan, so this plan started it; a run that only shares items with
+   * the plan is `own: false`, and `shared_items` says how many of the plan's items its Queue names. Both are the
+   * kernel's: the app never infers ownership (absent from an older kernel, read as not owned).
    */
-  readonly runs: readonly { readonly run_id: string; readonly status: string; readonly origin: LoomwrightRunOrigin; readonly parallel?: number | null; readonly waves?: LoomwrightRunWaves | null }[];
+  readonly runs: readonly {
+    readonly run_id: string;
+    readonly status: string;
+    readonly origin: LoomwrightRunOrigin;
+    readonly parallel?: number | null;
+    readonly waves?: LoomwrightRunWaves | null;
+    readonly own?: boolean;
+    readonly shared_items?: number;
+  }[];
 }
 
 /**
@@ -3771,6 +3810,8 @@ export interface ReadyCheckRow {
   readonly state: "ok" | "warn" | "unknown";
   readonly text: string;
   readonly fix_tab: "queue" | "setup" | null;
+  /** D72: an action the row offers in place (`pull`: the owner's guarded fast-forward), or null. */
+  readonly action: "pull" | null;
 }
 
 /** D61: `GET`/`POST /loomwright/workspaces/:id/ready-check`: the checkout's Ready check (`POST` reads GitHub again now). */
@@ -3782,6 +3823,17 @@ export interface ReadyCheckResponse {
   readonly remote: { readonly checked_at: IsoTime; readonly commit: string | null; readonly reason: string | null } | null;
   readonly remote_running: boolean;
   readonly attention: number;
+}
+
+/**
+ * D72: `POST /loomwright/workspaces/:id/ready-check/pull`, the owner's Pull: the checkout's base branch fast-forwarded
+ * to GitHub's, and the Ready check as it reads after. Refusals (409): `busy` (with `blockers`), `kill_switch_engaged`,
+ * `pull_running`, `not_fast_forward`, `checked_out_elsewhere`, `local_filter`, `fetch_failed`, `git_refused`,
+ * `no_local_branch`, `not_a_checkout`, `no_repo`; nothing changed in any of them. Refused to a kernel-started session.
+ */
+export interface ReadyPullResponse {
+  readonly pull: { readonly ok: true; readonly branch: string; readonly from: string; readonly to: string; readonly moved: "none" | "ref" | "files"; readonly message: string };
+  readonly check: ReadyCheckResponse;
 }
 
 /** D62: a version read from one of Claude Code's plugin files, or why there is none. */

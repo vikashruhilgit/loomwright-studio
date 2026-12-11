@@ -23,6 +23,7 @@ import { isLaneAnswerWrite } from "../loomwright/lane-view.js";
 import { isLaneStopWrite } from "../loomwright/lane-page.js";
 import { isLaneTellWrite } from "../loomwright/lane-note.js";
 import { isReadyRecheck } from "../loomwright/ready-check.js";
+import { isReadyPull } from "../loomwright/ready-pull.js";
 import { isPluginUpdateStart } from "../loomwright/plugin-update.js";
 import { isManagerSlotWrite } from "../loomwright/project-crew.js";
 import { isMachineWatchWrite } from "../automate/machine-watch.js";
@@ -819,6 +820,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D61: "Check again" reads GitHub on the owner's click; a kernel-started session reads the cached check (GET) only.
       req.resume();
       send(res, 403, { error: "session_refused", message: "Check again is the owner's: a session can read the Ready check but not ask GitHub again" });
+      return;
+    }
+    if (isReadyPull(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D72: the Ready check's Pull moves the checkout's base branch on the owner's click only.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "Pull is the owner's: a session can read the Ready check but not pull the checkout" });
       return;
     }
     if (isApprovalDecideWrite(req.method, path) && seenClientOf(req.headers) === "session") {

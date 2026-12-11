@@ -21,9 +21,15 @@
 // A parallel run that has not finished lists its lanes under its row (`GET …/lanes`, the Queue tab's read): each lane's
 // state, item, Loomwright's reason and its pending questions, which are answered on the Queue tab. Read only here.
 //
+// 2026-12-11 (owner): the runs list is two sections, In progress (this checkout's runs not done) then Done, as the
+// kernel orders the pages. A lane's own run file (`<run>-L<n>`) is never a row: the kernel nests it under its parent
+// (`lane_runs`), and the parent's row sums them up ("L1–L3 done · L4, L5 waiting for merge") with the lanes behind a
+// disclosure. A plan row carries only its own run (the kernel's `own`); a plan that only shares items with an unfinished
+// run says so and links to it.
+//
 // Words: a run is a run, an item is an item. "Job" means only the Launch Pad brief an item's stamp names.
 import { useEffect, useRef, useState } from "react";
-import type { LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightMetaFreshness, LoomwrightMetaState, LoomwrightRunItem, RunQueueResponse } from "../../api/contract";
+import type { LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightLaneRunRow, LoomwrightMetaFreshness, LoomwrightMetaState, LoomwrightRunItem, RunQueueResponse } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
@@ -35,7 +41,7 @@ import type { PlanView } from "./model";
 import { Chevron, Note } from "./parts";
 import { AnswerItem } from "./ProjectSettings";
 import { StartButton, StartNote, useStartContext } from "./PageStart";
-import { planRunState } from "./planRun";
+import { planRunState, sharedRunWords, sharedUnfinishedRuns, waveProgressText } from "./planRun";
 import type { PlanRunReads, PlanRunState } from "./planRun";
 import type { StartContext } from "./PageStart";
 import type { TabProps } from "./ProjectTabs";
@@ -63,6 +69,20 @@ type Run = Extract<LoomwrightAutomateRun, { readonly kind: "run" }>;
  */
 export function runUnfinished(run: Pick<Run, "status" | "origin">): boolean {
   return run.origin === "checkout" && run.status !== "done";
+}
+
+/**
+ * The page's runs as the two sections the owner reads (2026-12-11): In progress (this checkout's runs not done), then
+ * Done (finished runs, meta copies and rows that can't be read). The kernel already orders a page that way; an empty
+ * section is left out.
+ */
+export function runSections(runs: readonly LoomwrightAutomateRun[]): readonly { readonly key: "in_progress" | "done"; readonly words: string; readonly runs: readonly LoomwrightAutomateRun[] }[] {
+  const inProgress = runs.filter((r) => r.kind === "run" && runUnfinished(r));
+  const rest = runs.filter((r) => !inProgress.includes(r));
+  return [
+    { key: "in_progress" as const, words: "In progress", runs: inProgress },
+    { key: "done" as const, words: "Done", runs: rest },
+  ].filter((s) => s.runs.length > 0);
 }
 
 /** The run's one-line facts: where it was read, where its Queue came from, lanes, items done, and when it ran. */
@@ -236,6 +256,81 @@ function RunDetails({ api, workspace, run, pollMs }: { readonly api: TabProps["a
   );
 }
 
+/** A lane run file's state in words: `done`, `waiting for merge`, `paused (<reason>)`, `running`. */
+export function laneStateWords(l: Pick<LoomwrightLaneRunRow, "status" | "pause_reason">): string {
+  if (l.status === "done") return "done";
+  if (l.status === "running") return "running";
+  if (l.status === "paused") return l.pause_reason === "awaiting_merge" ? "waiting for merge" : l.pause_reason === null ? "paused" : `paused (${safe(l.pause_reason.replace(/_/g, " "))})`;
+  return safe(l.status);
+}
+
+/** Lane names with runs of three or more in a row joined: `L1–L3`, `L4, L5`, `L1, L3`. */
+export function laneNames(lanes: readonly string[]): string {
+  const nums = lanes.map((l) => Number(l.slice(1)));
+  if (nums.some((n) => !Number.isInteger(n))) return lanes.map((l) => safe(l)).join(", ");
+  const parts: string[] = [];
+  for (let i = 0; i < nums.length; ) {
+    let j = i;
+    while (j + 1 < nums.length && (nums[j + 1] as number) === (nums[j] as number) + 1) j += 1;
+    if (j - i >= 2) parts.push(`L${nums[i] as number}–L${nums[j] as number}`);
+    else for (let k = i; k <= j; k += 1) parts.push(`L${nums[k] as number}`);
+    i = j + 1;
+  }
+  return parts.join(", ");
+}
+
+/** A parent run's lanes in one line, by state in lane order: `L1–L3 done · L4, L5 waiting for merge`. */
+export function laneSummaryText(lanes: readonly Pick<LoomwrightLaneRunRow, "lane" | "status" | "pause_reason">[]): string {
+  const byWords = new Map<string, string[]>();
+  for (const l of lanes) {
+    const words = laneStateWords(l);
+    byWords.set(words, [...(byWords.get(words) ?? []), l.lane]);
+  }
+  return [...byWords.entries()].map(([words, names]) => `${laneNames(names)} ${words}`).join(" · ");
+}
+
+/** A parent run's lane run files: a summary line, and each lane behind a disclosure (2026-12-11). */
+function NestedLanes({ api, workspace, run }: { readonly api: TabProps["api"]; readonly workspace: number; readonly run: Run }) {
+  const [open, setOpen] = useState(false);
+  const lanes = run.lane_runs ?? [];
+  if (lanes.length === 0) return null;
+  const listId = `loomwright-automate-${run.run_id}-lane-runs`;
+  return (
+    <div className="loomwright-run-lanes" data-testid="loomwright-automate-lane-runs">
+      <button type="button" className="loomwright-disclose" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)} data-testid="loomwright-automate-lane-summary">
+        <Chevron />
+        {`Lanes: ${laneSummaryText(lanes)}`}
+      </button>
+      {open ? (
+        <ul className="loomwright-items" id={listId} aria-label={`Lane runs of ${safe(run.run_id)}`}>
+          {lanes.map((l) => (
+            <li key={l.run_id} className="loomwright-item" data-testid="loomwright-automate-lane-run" data-lane={l.lane} data-status={l.status}>
+              <span className="loomwright-mono">{safe(l.lane)}</span>
+              {` ${laneStateWords(l)}`}
+              {l.item === null ? null : <span className="loomwright-quiet loomwright-mono">{` ${safe(l.item)}`}</span>}
+              {l.prs.length === 0 ? null : (
+                <span className="loomwright-item-evidence">
+                  {l.prs.map((pr) => (
+                    <button key={pr.url} type="button" className="loomwright-link" title={safe(pr.url)} onClick={() => void openExternalUrl(api, pr.url)}>
+                      {`PR #${pr.number}`}
+                    </button>
+                  ))}
+                </span>
+              )}
+            </li>
+          ))}
+          <li className="loomwright-item">
+            <a className="loomwright-link" href={lanesLink(workspace, run.run_id)}>
+              Open the Lanes page
+            </a>
+            <span className="loomwright-quiet"> for each lane's steps, tokens, wave and CI.</span>
+          </li>
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 function RunRow({ api, workspace, pollMs, run, meta, open, toggle }: { readonly api: TabProps["api"]; readonly workspace: number; readonly pollMs: number; readonly run: LoomwrightAutomateRun; readonly meta: LoomwrightMetaState; readonly open: boolean; readonly toggle: () => void }) {
   if (run.kind === "problem") {
     return (
@@ -266,6 +361,7 @@ function RunRow({ api, workspace, pollMs, run, meta, open, toggle }: { readonly 
           {" for its items, lanes and Resume."}
         </p>
       ) : null}
+      <NestedLanes api={api} workspace={workspace} run={run} />
       {run.parallel !== null && run.origin === "checkout" && run.status !== "done" ? <RunLanes api={api} workspace={workspace} runId={run.run_id} pollMs={pollMs} /> : null}
       <button type="button" className="loomwright-disclose" aria-expanded={open} aria-controls={listId} onClick={toggle}>
         <Chevron />
@@ -334,6 +430,8 @@ function PlanRow({ workspace, plan, view, open, toggle, start, reads }: { readon
   // A plan doc's folder is the one it sits in; a folder backlog (lc-9) is its own.
   const folder = plan.kind === "folder" ? "" : plan.path.replace(/^\.supervisor\/requirements\//, "").replace(/\/?[^/]*$/, "");
   const linked = reads === undefined ? undefined : planRunState(plan, reads);
+  const progress = linked !== undefined && (linked.kind === "running" || linked.kind === "parked") ? waveProgressText(linked.waves) : null;
+  const shared = sharedUnfinishedRuns(plan);
   return (
     <li className="loomwright-group loomwright-run" data-testid="loomwright-plan" data-plan={plan.path} data-pending={view.pending} data-never-run={view.neverRun ? "true" : undefined}>
       <div className="loomwright-plan-head">
@@ -346,6 +444,19 @@ function PlanRow({ workspace, plan, view, open, toggle, start, reads }: { readon
       <p className="loomwright-quiet" data-testid="loomwright-plan-facts">
         {`${folder === "" ? "" : `${safe(folder)}${PLAN_SUMMARY_SEP}`}${planSummary(plan, view)}${plan.origin === "meta" ? `${PLAN_SUMMARY_SEP}read from the meta branch` : ""}`}
       </p>
+      {progress === null ? null : (
+        <p data-testid="loomwright-plan-run-progress">
+          {progress}
+        </p>
+      )}
+      {shared.map((r) => (
+        <p key={r.runId} className="loomwright-quiet" data-testid="loomwright-plan-shared-run" data-run={r.runId}>
+          {`${sharedRunWords(r.items, safe(r.runId))}, which another plan started. `}
+          <a className="loomwright-link" href={`#/loomwright/${workspace}/automate-runs?run=${encodeURIComponent(r.runId)}`}>
+            See that run
+          </a>
+        </p>
+      ))}
       <button type="button" className="loomwright-disclose" aria-expanded={open} aria-controls={listId} onClick={toggle}>
         <Chevron />
         Items
@@ -557,7 +668,7 @@ export function AutomateRunsTab({ api, workspace, data, args, pollMs, query = ""
           ? searched === ""
             ? "No /automate run has run in this workspace yet."
             : `No run matches "${safe(searched)}".`
-          : `${page.total} ${page.total === 1 ? "run" : "runs"}${searched === "" ? "" : " match"} · showing ${page.offset + 1} to ${last}, newest first`}
+          : `${page.total} ${page.total === 1 ? "run" : "runs"}${searched === "" ? "" : " match"} · showing ${page.offset + 1} to ${last}, in progress first, then newest first`}
       </p>
       {metaWords(page.meta, page.meta_freshness) === null ? null : (
         <div className="loomwright-copyable loomwright-meta-line">
@@ -569,11 +680,16 @@ export function AutomateRunsTab({ api, workspace, data, args, pollMs, query = ""
       <BacklogsSection workspace={workspace} plans={page.plans} board={data.bodies.backlog} query={query === "" ? (args.plan ?? "") : query} start={start} reads={runReads.reads} />
       <h3 className="loomwright-label">Runs</h3>
       {latest !== undefined && latest.kind !== "ok" ? <Note testId="loomwright-automate-runs-stale">{`The last read failed (${replyProblem("GET /loomwright/workspaces/:id/automate-runs", latest)}); this is the earlier good one.`}</Note> : null}
-      <ul className="loomwright-items" aria-label="Automate runs">
-        {page.runs.map((run) => (
-          <RunRow key={`${run.origin}:${run.run_id}`} api={api} workspace={workspace} pollMs={pollMs} run={run} meta={page.meta} open={opened.has(run.run_id)} toggle={() => toggle(run.run_id)} />
-        ))}
-      </ul>
+      {runSections(page.runs).map((section) => (
+        <section key={section.key} className="loomwright-group" aria-label={section.words} data-testid="loomwright-automate-section" data-section={section.key}>
+          <h4 className="loomwright-label">{`${section.words} (${section.runs.length})`}</h4>
+          <ul className="loomwright-items" aria-label={`${section.words} runs`}>
+            {section.runs.map((run) => (
+              <RunRow key={`${run.origin}:${run.run_id}`} api={api} workspace={workspace} pollMs={pollMs} run={run} meta={page.meta} open={opened.has(run.run_id)} toggle={() => toggle(run.run_id)} />
+            ))}
+          </ul>
+        </section>
+      ))}
       {page.offset > 0 || last < page.total ? (
         <div className="loomwright-bar">
           {page.offset > 0 ? (
