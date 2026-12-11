@@ -15,6 +15,26 @@ body {
   color: var(--ink);
   background: transparent;
   -webkit-font-smoothing: antialiased;
+}
+/* Text is selectable by default: anything the owner can read, they can copy (a command, a path, an error). Selection
+   is off only on real controls, whose words are a name, not content: a drag across a row of buttons selects nothing
+   instead of a run of labels. This list is the whole exception: `selection.test.ts` fails a `user-select: none`
+   anywhere else, except decorative gutters (DiffView's line numbers and sign, StreamingLog's time), and the
+   e2e guard (`e2e/selection.spec.ts`) fails visible body text that a real window will not select. */
+button,
+select,
+summary,
+[role="button"],
+[role="tab"],
+[role="switch"],
+[role="menuitem"],
+[role="menuitemradio"],
+[role="slider"],
+[role="separator"],
+input[type="checkbox"],
+input[type="radio"],
+input[type="range"],
+.sidebar-titlebar {
   user-select: none;
 }
 :focus-visible {
@@ -366,8 +386,15 @@ body {
   line-height: var(--type-mono-line);
   user-select: text;
 }
+.setup-command-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
 .setup-command {
   display: block;
+  flex: 1 1 auto;
+  min-width: 0;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
   background: var(--surface-sunken);

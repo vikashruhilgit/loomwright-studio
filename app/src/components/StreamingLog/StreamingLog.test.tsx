@@ -9,7 +9,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import source from "./StreamingLog.tsx?raw";
-import { StreamingLog, type StreamingLogLine, type StreamingLogProps } from "./StreamingLog";
+import { StreamingLog, logText, type StreamingLogLine, type StreamingLogProps } from "./StreamingLog";
 
 // The CSS is read from disk, not through `?raw`: under vitest's default `test.css`
 // setting every `.css` request, `?raw` included, is transformed to an empty string,
@@ -342,6 +342,25 @@ describe("StreamingLog follows without jank (AC4)", () => {
   });
 });
 
+describe("Copy log", () => {
+  it("copies every line as shown: time, the tool, the text", () => {
+    expect(
+      logText([
+        { id: "1", kind: "tool", time: "14:02:11", tool: "Bash", text: "npm test" },
+        { id: "2", kind: "output", time: "14:02:12", text: "ok 12 tests" },
+      ]),
+    ).toBe("14:02:11 ▸ Bash npm test\n14:02:12 ok 12 tests");
+  });
+
+  it("is offered only when there is a line to copy", () => {
+    const { unmount } = render(<StreamingLog {...props({ lines: [] })} />);
+    expect(screen.queryByTestId("streaming-log-copy")).toBeNull();
+    unmount();
+    render(<StreamingLog {...props({ lines: makeLines(2) })} />);
+    expect(screen.getByTestId("streaming-log-copy").getAttribute("aria-label")).toBe("Copy log");
+  });
+});
+
 describe("StreamingLog keyboard access (AC9)", () => {
   const TABBABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
@@ -349,12 +368,13 @@ describe("StreamingLog keyboard access (AC9)", () => {
     const { container } = render(<StreamingLog {...props({ lines: makeLines(40) })} />);
     let tabbables = [...container.querySelectorAll<HTMLElement>(TABBABLE)];
     expect(tabbables.map((el) => el.getAttribute("aria-label") ?? el.textContent?.trim())).toEqual([
+      "Copy log",
       "Read latest",
       "Stop ⌘.",
       "Kill",
       "Session output",
     ]);
-    expect(screen.getAllByRole("button").map((b) => b.tagName)).toEqual(["BUTTON", "BUTTON", "BUTTON"]);
+    expect(screen.getAllByRole("button").map((b) => b.tagName)).toEqual(["BUTTON", "BUTTON", "BUTTON", "BUTTON"]);
     for (const el of tabbables) expect(el.tabIndex).toBe(0);
 
     // Scrolled up, the pill becomes a fourth control after the log.

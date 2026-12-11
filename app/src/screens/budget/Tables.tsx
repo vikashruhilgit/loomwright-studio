@@ -28,6 +28,7 @@ import {
 import type { AuditRow, DayFigure } from "./model";
 import { capAccountLabel, capNote, capWindowView } from "./cap";
 import { LimitCell, Meter } from "./parts";
+import { ClippedValue } from "../../components/CopyValue/CopyValue";
 
 const rowTab = (first: boolean): number => (first ? 0 : -1);
 
@@ -165,7 +166,9 @@ export function PlaybookTable({
             return (
               <tr key={l.id} data-testid={IDS.playbookRow} data-playbook={l.id} data-nav-row="" tabIndex={rowTab(index === 0)}>
                 <td>
-                  <b className="budget-clip">{playbookName(l.id, playbooks)}</b>
+                  <b className="budget-clip" title={playbookName(l.id, playbooks)}>
+                    {playbookName(l.id, playbooks)}
+                  </b>
                   <span className="budget-cap budget-clip">{`${owner}${off ? (owner === "" ? "off" : " · off") : ""}`}</span>
                 </td>
                 <td>
@@ -212,13 +215,17 @@ export function Latest({
           {rows.map((r, index) => (
             <li key={r.id} className="budget-evc" data-testid={IDS.latestCard} data-id={r.id} data-nav-row="" tabIndex={rowTab(index === 0)}>
               <div className="budget-evc-top">
-                <b className="budget-mono budget-clip">{r.kind}</b>
-                <span className="budget-clip">{r.actor}</span>
+                <b className="budget-mono budget-clip" title={r.kind}>
+                  {r.kind}
+                </b>
+                <span className="budget-clip" title={r.actor}>
+                  {r.actor}
+                </span>
                 <time className="budget-tn budget-cap" dateTime={r.at}>
                   {whenText(r.at, now)}
                 </time>
               </div>
-              <p className="budget-clip">{r.summary}</p>
+              <ClippedValue value={r.summary} what="event" tabbable={false} />
             </li>
           ))}
         </ul>

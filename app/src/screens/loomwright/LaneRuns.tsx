@@ -21,6 +21,7 @@ import { safe } from "../settings/model";
 import { answerLane, readLanes, replyProblem, usePolledRead } from "./cockpit-api";
 import { Note } from "./parts";
 import { lanesLink } from "./route";
+import { CopyButton } from "../../components/CopyValue/CopyValue";
 
 /** Tokens in the owner's words: `12,345 tokens`. */
 export function tokenWords(n: number): string {
@@ -52,16 +53,19 @@ const WHY_WORDS: Readonly<Record<string, string>> = Object.freeze({
 export function PrLink({ api, pr }: { readonly api: StudioBridge; readonly pr: string | null }) {
   if (pr === null) return null;
   return /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(pr) ? (
-    <a
-      className="loomwright-link"
-      href={pr}
-      onClick={(event) => {
-        event.preventDefault();
-        void openExternalUrl(api, pr);
-      }}
-    >
-      {`PR #${pr.slice(pr.lastIndexOf("/") + 1)}`}
-    </a>
+    <span className="loomwright-copyable">
+      <a
+        className="loomwright-link"
+        href={pr}
+        onClick={(event) => {
+          event.preventDefault();
+          void openExternalUrl(api, pr);
+        }}
+      >
+        {`PR #${pr.slice(pr.lastIndexOf("/") + 1)}`}
+      </a>
+      <CopyButton value={pr} what="PR link" quiet />
+    </span>
   ) : (
     <span className="loomwright-mono">{safe(pr)}</span>
   );

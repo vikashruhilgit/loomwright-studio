@@ -17,6 +17,7 @@ import type { PlanRunCalls } from "./PlanRunStatus";
 import { QUEUE_GROUPS, QUEUE_GROUP_WORDS, planRunState, queueItems } from "./planRun";
 import type { PlanRunReads, PlanRunState, QueueItemRow } from "./planRun";
 import { laneLink, workspaceLink } from "./route";
+import { CopyButton } from "../../components/CopyValue/CopyValue";
 
 type Run = Extract<LoomwrightAutomateRun, { readonly kind: "run" }>;
 
@@ -43,9 +44,12 @@ function ItemRow({ api, workspace, runId, row }: { readonly api: StudioBridge; r
       {item.prs.length === 0 ? null : (
         <span className="loomwright-item-evidence" data-testid="loomwright-queue-item-prs">
           {item.prs.map((pr) => (
-            <button key={pr.url} type="button" className="loomwright-link" title={safe(pr.url)} onClick={() => void openExternalUrl(api, pr.url)}>
-              {pr.kind === "wave" ? `Wave PR #${pr.number}` : `PR #${pr.number}`}
-            </button>
+            <span key={pr.url} className="loomwright-copyable">
+              <button type="button" className="loomwright-link" title={safe(pr.url)} onClick={() => void openExternalUrl(api, pr.url)}>
+                {pr.kind === "wave" ? `Wave PR #${pr.number}` : `PR #${pr.number}`}
+              </button>
+              <CopyButton value={pr.url} what="PR link" quiet />
+            </span>
           ))}
         </span>
       )}

@@ -114,8 +114,8 @@ describe("the Lanes page", () => {
       ["○ Build (pending)", "pending"],
     ]);
     expect(l1.getByTestId("lanes-tokens").textContent).toBe("1,500 tokens");
-    expect(l1.getByTestId("lanes-wave").textContent).toBe("Wave 1 (open) PR #40");
-    expect(l1.getByTestId("lanes-branch").textContent).toBe("lw/item-a");
+    expect(l1.getByTestId("lanes-wave").textContent).toBe("Wave 1 (open) PR #40Copy PR link"); // the link, then its Copy control's tooltip
+    expect(l1.getByTestId("lanes-branch").textContent).toBe("lw/item-aCopy branch"); // the branch, then its Copy control's tooltip
     expect(within(l1.getByTestId("lanes-pr")).getByRole("link").getAttribute("href")).toBe("https://github.com/o/r/pull/41");
     expect(l1.getByTestId("lanes-ci").textContent).toBe("running");
     expect(l1.getByTestId("lanes-progress").textContent).toMatch(/Reading the requirement\..*Bash Check the tree/);
@@ -444,11 +444,11 @@ describe("completed lanes collapse to one line (wave 2, 2026-12-10)", () => {
       ["L6", null],
     ]);
     const l1 = within(blocks[0] as HTMLElement);
-    expect(l1.getByTestId("lanes-lane-summary").textContent).toBe("L1doneLoomwright: removed.supervisor/requirements/one.mdPR #11 MERGED");
+    expect(l1.getByTestId("lanes-lane-summary").textContent).toBe("L1doneLoomwright: removed.supervisor/requirements/one.mdPR #11Copy PR link MERGED");
     expect(l1.getByRole("button", { name: "Show L1 in full" }).getAttribute("aria-expanded")).toBe("false");
     for (const hidden of ["lanes-steps", "lanes-steps-none", "lanes-progress", "lanes-tokens", "lanes-tell", "lanes-stop"]) expect(l1.queryByTestId(hidden)).toBeNull();
     expect(within(blocks[1] as HTMLElement).getByTestId("lanes-pr").textContent).toBe("no PR");
-    expect(within(blocks[2] as HTMLElement).getByTestId("lanes-pr").textContent).toBe("PR #13 merged");
+    expect(within(blocks[2] as HTMLElement).getByTestId("lanes-pr").textContent).toBe("PR #13Copy PR link merged");
     // Live, parked and questioned lanes: the full block, with no toggle on the live ones.
     expect(within(blocks[3] as HTMLElement).getByTestId("lanes-tell")).toBeTruthy();
     expect(within(blocks[4] as HTMLElement).getByTestId("lanes-progress")).toBeTruthy();
@@ -580,7 +580,7 @@ describe("Running now and History (2026-12-11)", () => {
     const [l1, l2] = within(now).getAllByTestId("lanes-now-lane") as [HTMLElement, HTMLElement];
     expect(within(l1).getByTestId("lanes-now-open").getAttribute("href")).toBe(`#/loomwright/5/lanes?run=${RUN}&lane=L1`);
     expect(within(l1).getByTestId("lanes-now-step").textContent).toBe("Step: Plan");
-    expect(within(l1).getByTestId("lanes-now-log").textContent).toBe("Check the tree");
+    expect(within(l1).getByTestId("lanes-now-log-text").textContent).toBe("Check the tree");
     expect(l2.textContent).toContain("A question waits");
     expect(within(now).getByTestId("lanes-now-run").textContent).toContain("2 lanes working, 1 finished");
     const history = screen.getByTestId("lanes-history");

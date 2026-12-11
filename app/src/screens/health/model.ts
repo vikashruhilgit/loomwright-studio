@@ -18,6 +18,7 @@ export const HEALTH_TEST_IDS = {
   pause: "health-pause",
   processes: "health-processes",
   processRow: "health-process",
+  processCommand: "health-process-command",
   problem: "health-problem",
   refresh: "health-refresh",
   kill: "health-kill",

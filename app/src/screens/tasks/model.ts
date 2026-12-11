@@ -361,6 +361,9 @@ export interface Fact {
   readonly session?: number;
   /** When set the value is shown as a badge of this tone (the state). */
   readonly tone?: BadgeTone;
+  /** When set a Copy control copies this full value (a PR link, a whole commit sha), named `copyWhat`. */
+  readonly copy?: string;
+  readonly copyWhat?: string;
 }
 
 /** The label of the fact naming the session that created a task. */

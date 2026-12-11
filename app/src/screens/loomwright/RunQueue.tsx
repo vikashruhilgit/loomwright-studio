@@ -34,6 +34,7 @@ import { QueueRuns } from "./QueueRuns";
 import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 import { workspaceLink } from "./route";
+import { ClippedValue, CopyButton } from "../../components/CopyValue/CopyValue";
 
 /** One read of everything the queue view shows: the queue, the parked runs, whether work is paused, the roster and the Manager's suggestions. */
 interface QueueRead {
@@ -224,7 +225,7 @@ export function RunQueueTab(props: TabProps) {
                 <p className="loomwright-problem">A parked run holds this checkout, so no queued run starts until you Resume, Reply, Retire or merge it.</p>
                 {(here?.blocked_by ?? []).map((b) => (cards.some((r) => r.run_id === b.run_id) || inRows.includes(b.run_id) ? null : (
                   <p key={b.run_id} className="loomwright-item" data-testid="loomwright-queue-blocker">
-                    <span className="loomwright-mono">{safe(b.run_id)}</span>
+                    <ClippedValue value={safe(b.run_id)} what="run id" mono />
                     {` ${b.stranded ? "stranded" : "parked"}${b.reason === null ? "" : `: ${safe(b.reason)}`}`}
                   </p>
                 )))}
@@ -255,6 +256,7 @@ export function RunQueueTab(props: TabProps) {
                 <Badge tone="accent">Running</Badge>
                 {` ${avatarAgent(here.running.agent, roster).name}'s run, `}
                 <a href="#/sessions" className="loomwright-link">{`session ${here.running.session_id} in Sessions`}</a>
+                <CopyButton value={String(here.running.session_id)} what="session id" />
               </p>
             )}
             {mine.length === 0 ? (

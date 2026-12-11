@@ -142,7 +142,7 @@ describe("the Queue tab's live or parked run", () => {
     // Done starts folded, with its count.
     expect(within(groups[0] as HTMLElement).queryAllByTestId("loomwright-queue-item")).toHaveLength(0);
     fireEvent.click(within(groups[0] as HTMLElement).getByRole("button"));
-    expect(within(groups[0] as HTMLElement).getByTestId("loomwright-queue-item-prs").textContent).toBe("PR #1140");
+    expect(within(groups[0] as HTMLElement).getByTestId("loomwright-queue-item-prs").textContent).toBe("PR #1140Copy PR link"); // the link, then its Copy control's tooltip
     const working = within(groups[1] as HTMLElement).getAllByTestId("loomwright-queue-item");
     expect(working.map((i) => i.querySelector(".loomwright-mono")?.textContent)).toEqual([".supervisor/requirements/a.md", ".supervisor/requirements/b.md"]);
     const lane = within(working[1] as HTMLElement).getByTestId("loomwright-queue-item-lane");
