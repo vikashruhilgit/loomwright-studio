@@ -193,7 +193,14 @@ export function Overview({ read, refreshing, catching, offline, onRefresh, onCat
     else if (latest.kind === "unreachable") content = <Note testId="loomwright-overview-state">Unknown until the kernel answers.</Note>;
     else if (latest.kind !== "ok") content = <Note testId="loomwright-overview-state">{`Couldn't read the overview: ${failureDetail("GET /loomwright/overview", latest)}.`}</Note>;
   } else if (body.workspaces.length === 0) {
-    content = <Note testId="loomwright-overview-state">No saved workspaces yet. Save one in Settings → Workspaces.</Note>;
+    content = (
+      <p className="loomwright-note" data-testid="loomwright-overview-state">
+        No saved workspaces yet.{" "}
+        <a className="loomwright-link" href="#/settings/workspaces" data-testid="loomwright-overview-save">
+          Save one in Settings → Workspaces
+        </a>
+      </p>
+    );
   } else if (!body.workspaces.some((row) => matchesSearch(terms, row.repo, row.path))) {
     content = <NoMatch query={query} />;
   } else {

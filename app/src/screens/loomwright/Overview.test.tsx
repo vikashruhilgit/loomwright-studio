@@ -176,6 +176,14 @@ describe("the overview", () => {
     render(<LoomwrightScreen api={fake.bridge} registry={createCommandRegistry()} pollMs={10} />);
     expect((await screen.findByTestId("loomwright-overview-state")).textContent).toBe("This kernel runs no Loomwright cockpit, so there is nothing to show.");
   });
+
+  it("with no saved workspace, links straight to Settings → Workspaces", async () => {
+    const fake = kernel(() => []);
+    render(<LoomwrightScreen api={fake.bridge} registry={createCommandRegistry()} pollMs={10} />);
+    const save = await screen.findByTestId("loomwright-overview-save");
+    expect(screen.getByTestId("loomwright-overview-state").textContent).toBe("No saved workspaces yet. Save one in Settings → Workspaces");
+    expect(save.getAttribute("href")).toBe("#/settings/workspaces");
+  });
 });
 
 describe("untrusted text", () => {

@@ -7,6 +7,7 @@ import type { LoomwrightReportState, LoomwrightSignalHit } from "../../api/contr
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
+import { ActionCard } from "./ActionCard";
 import { NoMatch, Note, ReportLine, SignalList } from "./parts";
 import {
   bodyText,
@@ -79,8 +80,43 @@ function machineLines(view: Extract<ReturnType<typeof readMachineLoad>, { kind: 
   };
 }
 
-export function InsightsTab({ data, workspace, query = "" }: TabProps) {
+/** The Loomwright commands Insights runs from the page: each learns from this project's history and writes only what is approved. */
+export const INSIGHT_COMMANDS = ["dreaming", "pr-postmortem"] as const;
+
+const INSIGHT_COMMAND_ABOUT: Readonly<Record<(typeof INSIGHT_COMMANDS)[number], string>> = Object.freeze({
+  dreaming: "Reads past sessions and proposes lessons and house rules; it writes only the items you accept.",
+  "pr-postmortem": "Reads one merged PR's review rounds and says what caused each; give the PR's number or URL as its args.",
+});
+
+/**
+ * The Insights tab's Run area: `/dreaming` and `/pr-postmortem` as the Actions tab's own cards (`ActionCard`), so each
+ * runs through the cockpit's one start path in the mode the owner set: Manual answers a step, Ask opens an approval
+ * card, Auto starts it. Nothing here is a second way in. A command this Loomwright doesn't list says so.
+ */
+export function InsightActions({ api, workspace, data, pollMs, reload }: Pick<TabProps, "api" | "workspace" | "data" | "pollMs" | "reload">) {
+  return (
+    <section className="loomwright-insight-actions" aria-label="Learn from this project" data-testid="loomwright-insight-actions">
+      <h3 className="loomwright-row-name">Learn from this project</h3>
+      <div className="loomwright-actions-list">
+        {INSIGHT_COMMANDS.map((name) => {
+          const entry = data.actions.find((a) => a.name === name);
+          if (entry === undefined) {
+            return (
+              <p key={name} className="loomwright-quiet" data-testid="loomwright-insight-action-missing" data-action={name}>
+                {`This Loomwright lists no ${name} command, so Studio can't run it here. ${INSIGHT_COMMAND_ABOUT[name]}`}
+              </p>
+            );
+          }
+          return <ActionCard key={name} api={api} workspace={workspace} entry={entry} pollMs={pollMs} onChanged={reload} />;
+        })}
+      </div>
+    </section>
+  );
+}
+
+export function InsightsTab({ api, data, workspace, pollMs, reload, query = "" }: TabProps) {
   const all = insightReports(data.reports);
+  const actions = <InsightActions api={api} workspace={workspace} data={data} pollMs={pollMs} reload={reload} />;
   const unchecked = uncheckedVersion(data);
   const terms = searchTerms(query);
   const reports = all.filter((report) => {
@@ -117,7 +153,14 @@ export function InsightsTab({ data, workspace, query = "" }: TabProps) {
     };
   }, [full]);
 
-  if (all.length === 0) return <Note testId="loomwright-insights-none">{unchecked === null ? NONE : `${uncheckedWords(unchecked)} so it doesn't read this project's other reports.`}</Note>;
+  if (all.length === 0) {
+    return (
+      <div className="loomwright-area" data-testid="loomwright-insights">
+        {actions}
+        <Note testId="loomwright-insights-none">{unchecked === null ? NONE : `${uncheckedWords(unchecked)} so it doesn't read this project's other reports.`}</Note>
+      </div>
+    );
+  }
   const figures = reports.flatMap((report) => dashFigures(report.report, bodyOf(data.bodies, report.report)));
   const content = (
     <>
@@ -159,6 +202,7 @@ export function InsightsTab({ data, workspace, query = "" }: TabProps) {
   );
   return (
     <div className="loomwright-area" data-testid="loomwright-insights">
+      {full ? null : actions}
       {full ? null : bar}
       {full ? null : content}
       {full

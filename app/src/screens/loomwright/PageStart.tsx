@@ -11,7 +11,7 @@ import type { LoomwrightActionMode, LoomwrightBacklogPlan, LoomwrightWorkspaceRe
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
-import { POLL_MS, readManager, readReadyCheck, replyProblem, startAction, usePolledRead } from "./cockpit-api";
+import { POLL_MS, readManager, readReadyCheck, replyProblem, setMode, startAction, usePolledRead } from "./cockpit-api";
 import { effectiveMode } from "./model";
 import { actionLink, workspaceLink } from "./route";
 
@@ -147,8 +147,15 @@ export function useStartContext(api: StudioBridge, workspace: number, data: Loom
   return { api, workspace, blocked, mode: entry === undefined ? null : effectiveMode(entry) };
 }
 
-/** The line above a Start list: what Start does in this mode (with a link to change it), or why it is off. */
+/**
+ * The line above a Start list: what Start does in this mode (with a link to change it), or why it is off. In Manual it
+ * also offers "Ask before each Start": the same `PUT …/modes` the Actions card writes, so "set Automate to Ask" is a
+ * button, not homework. The answer's mode shows at once; the workspace's next read carries it to every row.
+ */
 export function StartNote({ ctx }: { readonly ctx: StartContext }) {
+  const [setTo, setSetTo] = useState<{ readonly from: LoomwrightActionMode | null; readonly mode: LoomwrightActionMode } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   if (ctx.blocked !== null) {
     return (
       <p className="loomwright-note" data-testid="loomwright-start-why">
@@ -162,14 +169,39 @@ export function StartNote({ ctx }: { readonly ctx: StartContext }) {
     );
   }
   if (ctx.mode === null) return null;
+  // A mode set here holds until the workspace read changes the mode it was set from.
+  const mode = setTo !== null && setTo.from === ctx.mode ? setTo.mode : ctx.mode;
+  const toAsk = async (): Promise<void> => {
+    setBusy(true);
+    setProblem(null);
+    const reply = await setMode(ctx.api, ctx.workspace, PAGE_RUN_ACTION, "ask");
+    setBusy(false);
+    if (reply.kind !== "ok") {
+      setProblem(`Mode not changed: ${replyProblem("PUT /loomwright/workspaces/:id/modes", reply)}.`);
+      return;
+    }
+    setSetTo({ from: ctx.mode, mode: reply.body.modes.find((m) => m.action === PAGE_RUN_ACTION)?.mode ?? "ask" });
+  };
   return (
     <>
-      <p className="loomwright-quiet" data-testid="loomwright-start-mode" data-mode={ctx.mode}>
-        {MODE_WORDS[ctx.mode]}{" "}
+      <p className="loomwright-quiet" data-testid="loomwright-start-mode" data-mode={mode}>
+        {MODE_WORDS[mode]}{" "}
+        {mode === "manual" ? (
+          <>
+            <Button size="row" variant="secondary" loading={busy} onClick={() => void toAsk()} data-testid="loomwright-start-to-ask">
+              Ask before each Start
+            </Button>{" "}
+          </>
+        ) : null}
         <a className="loomwright-link" href={actionLink(ctx.workspace, PAGE_RUN_ACTION)}>
           Change it in Actions
         </a>
       </p>
+      {problem === null ? null : (
+        <p className="loomwright-problem" role="alert" data-testid="loomwright-start-mode-problem">
+          {problem}
+        </p>
+      )}
       <ReadyHint api={ctx.api} workspace={ctx.workspace} />
     </>
   );

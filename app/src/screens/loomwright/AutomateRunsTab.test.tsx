@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LaneRunView, LoomwrightAutomateRun, LoomwrightAutomateRunsResponse, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { AUTOMATE_RUNS_PAGE, AutomateRunsTab, hiddenWords, metaWords, splitBacklogs } from "./AutomateRunsTab";
+import { AUTOMATE_RUNS_PAGE, AutomateRunsTab, hiddenWords, laneNames, laneSummaryText, metaWords, splitBacklogs } from "./AutomateRunsTab";
 import { IDLE_POLL_MS } from "./cockpit-api";
 import { boardStates, planView } from "./model";
 import { entry, workspace } from "./test-fixtures";
@@ -68,23 +68,25 @@ afterEach(() => {
 });
 
 describe("AutomateRunsTab", () => {
-  it("lists each run newest first with its status, facts and a problem row for a file it can't show; runs start closed", async () => {
-    mount(() => page([DONE, PAUSED, PROBLEM]));
+  it("lists runs in progress, then done ones, with their status, facts and a problem row for a file it can't show; runs start closed", async () => {
+    // The kernel orders a page in progress first; the tab splits it into two sections.
+    mount(() => page([PAUSED, DONE, PROBLEM]));
     const runs = await screen.findAllByTestId("loomwright-automate-run");
     expect(runs.map((r) => [r.getAttribute("data-run"), r.getAttribute("data-status")])).toEqual([
-      ["automate-2026-12-03-162227", "done"],
       ["automate-2026-11-30-080000", "paused"],
+      ["automate-2026-12-03-162227", "done"],
     ]);
-    expect(screen.getByTestId("loomwright-automate-runs-state").textContent).toBe("3 runs · showing 1 to 3, newest first");
-    expect(within(runs[0] as HTMLElement).getByTestId("loomwright-automate-facts").textContent).toContain("From backlog .supervisor/requirements/lw-cockpit/_BACKLOG.md · 2 lanes at once · 2 of 2 items checked off");
-    expect(within(runs[1] as HTMLElement).getByText("Paused: awaiting_merge")).toBeTruthy();
+    expect(screen.getAllByTestId("loomwright-automate-section").map((s) => s.querySelector("h4")?.textContent)).toEqual(["In progress (1)", "Done (2)"]);
+    expect(screen.getByTestId("loomwright-automate-runs-state").textContent).toBe("3 runs · showing 1 to 3, in progress first, then newest first");
+    expect(within(runs[1] as HTMLElement).getByTestId("loomwright-automate-facts").textContent).toContain("From backlog .supervisor/requirements/lw-cockpit/_BACKLOG.md · 2 lanes at once · 2 of 2 items checked off");
+    expect(within(runs[0] as HTMLElement).getByText("Paused: awaiting_merge")).toBeTruthy();
     expect(screen.getByTestId("loomwright-automate-problem").textContent).toContain("Can't be shown: this run file is larger than 1048576 bytes");
     expect(screen.queryAllByTestId("loomwright-automate-item")).toHaveLength(0);
   });
 
   it("opens a run to its items: check-off or reason, the live item, PRs and the job its stamp records, never a guess", async () => {
-    const { openExternal } = mount(() => page([DONE, PAUSED]));
-    const [done, paused] = await screen.findAllByTestId("loomwright-automate-run");
+    const { openExternal } = mount(() => page([PAUSED, DONE]));
+    const [paused, done] = await screen.findAllByTestId("loomwright-automate-run");
     fireEvent.click(within(done as HTMLElement).getByRole("button", { expanded: false }));
     const items = within(done as HTMLElement).getAllByTestId("loomwright-automate-item");
     expect(within(items[0] as HTMLElement).getAllByTestId("loomwright-automate-pr").map((b) => b.textContent)).toEqual(["PR #348", "Wave PR #351"]);
@@ -104,8 +106,8 @@ describe("AutomateRunsTab", () => {
   });
 
   it("opens the run a deep link's ?run= names", async () => {
-    mount(() => page([DONE, PAUSED]), { run: "automate-2026-11-30-080000" });
-    const [done, paused] = await screen.findAllByTestId("loomwright-automate-run");
+    mount(() => page([PAUSED, DONE]), { run: "automate-2026-11-30-080000" });
+    const [paused, done] = await screen.findAllByTestId("loomwright-automate-run");
     expect(within(done as HTMLElement).queryAllByTestId("loomwright-automate-item")).toHaveLength(0);
     expect(within(paused as HTMLElement).getAllByTestId("loomwright-automate-item")).toHaveLength(2);
   });
@@ -610,3 +612,18 @@ describe("the default backlog list: plan docs with work, the rest behind Show al
     render(<AutomateRunsTab api={fake.bridge} workspace={5} data={withBoard(BOARD)} reload={() => undefined} action={null} args={{}} pollMs={IDLE_POLL_MS} query={query} />);
   }
 });
+
+describe("lane words (2026-12-11)", () => {
+  it("joins three or more lanes in a row, lists the rest", () => {
+    expect(laneNames(["L1", "L2", "L3"])).toBe("L1–L3");
+    expect(laneNames(["L4", "L5"])).toBe("L4, L5");
+    expect(laneNames(["L1", "L3", "L4", "L5", "L6", "L9"])).toBe("L1, L3–L6, L9");
+  });
+
+  it("sums a parent's lanes by state in lane order", () => {
+    const l = (lane: string, status: string, pause_reason: string | null = null) => ({ lane, status, pause_reason });
+    expect(laneSummaryText([l("L1", "done"), l("L2", "done"), l("L3", "done"), l("L4", "paused", "awaiting_merge"), l("L5", "paused", "awaiting_merge")])).toBe("L1–L3 done · L4, L5 waiting for merge");
+    expect(laneSummaryText([l("L1", "running"), l("L2", "paused", "awaiting_owner"), l("L3", "paused")])).toBe("L1 running · L2 paused (awaiting owner) · L3 paused");
+  });
+});
+
