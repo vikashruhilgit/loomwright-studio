@@ -31,7 +31,6 @@ import {
   readScorecard,
   readinessText,
   reportAbsence,
-  uncheckedWords,
   reportCount,
   reportView,
   routeArgs,
@@ -40,6 +39,9 @@ import {
   sortOverview,
   staleWords,
   unavailableWords,
+  isRunBacklogDoc,
+  runIdOf,
+  uncheckedVersion,
 } from "./model";
 import { BACKLOG_BODY, JANITOR_BODY, entry, report, row, signal } from "./test-fixtures";
 
@@ -98,12 +100,6 @@ describe("a report's line", () => {
     expect(reportAbsence(report("backlog", { declared: false }), {}, "backlog")).toBe("This Loomwright does not declare a backlog report.");
     expect(reportAbsence(report("backlog", { has_result: false, status: null }), undefined, "backlog")).toBe("The backlog report has no result yet. Refresh runs it.");
     expect(reportAbsence(report("backlog"), {}, "backlog")).toBeNull();
-    // An install Studio has not checked says so, never "does not declare" or a guess.
-    const unchecked = { plugin_version: "18.16.0", cockpit_status: "unchecked" as const };
-    expect(reportAbsence(undefined, undefined, "backlog", unchecked)).toBe("Studio hasn't checked Loomwright 18.16.0 yet, so it shows none of its reports until this version declares them or Studio checks it.");
-    expect(reportAbsence(undefined, undefined, "backlog", { plugin_version: "18.3.0", cockpit_status: "pinned" })).toBe("This Loomwright does not declare a backlog report.");
-    expect(uncheckedWords({ error: "loomwright_unavailable", message: "x" })).toBeNull();
-    expect(uncheckedWords({ plugin_version: "18.3.0" })).toBeNull();
   });
 });
 
@@ -171,7 +167,24 @@ describe("report bodies", () => {
     expect(view.followUp).toBe(1);
     expect(view.unknown).toBe(0);
     expect(view.staleRuns).toEqual([{ runFile: ".supervisor/automate/automate-1-L2.md", item: "a/three", reason: "its item reads done" }]);
-    expect(view.groups.find((g) => g.state === "done")?.items[0]?.pr).toBe("#12");
+    expect(view.groups.find((g) => g.state === "done")?.items[0]).toMatchObject({ pr: "#12", prNumber: 12, prState: "MERGED", run: ".supervisor/automate/automate-1.md", lane: null });
+    expect(view.groups.find((g) => g.state === "open")?.items.map((i) => i.item)).toEqual(["a/one", "a/two"]);
+  });
+
+  it("never reads a run-level _BACKLOG doc as an item, and reads a run file as its run id", () => {
+    expect(["a/_BACKLOG", "_BACKLOG-wave2", "x/y/_backlog.md"].map(isRunBacklogDoc)).toEqual([true, true, true]);
+    expect(["a/backlog", "a/item_BACKLOG", "_BACKLOG/x"].map(isRunBacklogDoc)).toEqual([false, false, false]);
+    expect(runIdOf(".supervisor/automate/20261206-125135.md")).toBe("20261206-125135");
+  });
+
+  it("calls a version unchecked only with no pin and no report the contract declares", () => {
+    const base = row(1, { loomwright: { plugin_version: "18.16.0" }, catch_up: { plugin_version: "18.16.0", from_version: null, pending: [], withheld: [], effects: "unread" }, reports: [] });
+    expect(uncheckedVersion(base)).toBe("18.16.0");
+    expect(uncheckedVersion({ ...base, catch_up: { ...base.catch_up, effects: "declared" } })).toBe("18.16.0");
+    expect(uncheckedVersion({ ...base, catch_up: { ...base.catch_up, effects: "pinned" } })).toBeNull();
+    expect(uncheckedVersion({ ...base, reports: [report("janitor", { source: "contract" })] })).toBeNull();
+    expect(uncheckedVersion({ ...base, loomwright: { error: "loomwright_unavailable", message: "x" } })).toBeNull();
+    expect(reportAbsence(undefined, undefined, "backlog", "18.16.0")).toBe("Studio hasn't checked Loomwright 18.16.0 yet, so it doesn't read its backlog report.");
   });
 
   it("reads a body it does not understand as not understood, never a crash", () => {

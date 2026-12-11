@@ -143,6 +143,6 @@ test("setup's card: a module picker with each module's own effect, and Run sends
 test("an install Studio has not checked says so on the Backlog tab", async ({}, testInfo) => {
   const page = await open("#/loomwright/1/backlog");
   const note = page.getByTestId("loomwright-backlog-absent");
-  await expect(note).toHaveText("Studio hasn't checked Loomwright 18.16.0 yet, so it shows none of its reports until this version declares them or Studio checks it.");
+  await expect(note).toHaveText("Studio hasn't checked Loomwright 18.16.0 yet, so it doesn't read its backlog report.");
   await screenshots(page, page.getByTestId("loomwright-backlog-absent"), "unchecked", testInfo);
 });

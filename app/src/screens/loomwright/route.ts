@@ -5,12 +5,13 @@
 //   #/loomwright/<workspace id>[/<tab>][?action=<name>[&<field>=<value>…]]
 //                                                        one saved workspace's tab (default Backlog), and on the
 //                                                        Actions area the action it opens with and its inputs
-//   #/loomwright/<workspace id>/automate-runs[?run=<run id>]
-//   #/loomwright/<workspace id>/lanes[?run=<parent run id>]
-//                                                        one parallel run's Lanes page (no run: the runs to pick from)
-//   #/loomwright/<workspace id>/queue[?plan=<plan doc path>]
-//                                                        lq5: the run queue, and the plan doc its Start picker opens on
-//                                                        lc-6: every /automate run, and the run that opens expanded
+//   #/loomwright/<workspace id>/automate-runs[?run=<run id>][&plan=<plan doc path>]
+//                                                        lc-6: every /automate run, the run that opens expanded, and
+//                                                        (2026-12-11) the plan doc its Start list opens searched for
+//   #/loomwright/<workspace id>/lanes[?run=<parent run id>[&lane=<lane>]]
+//                                                        one parallel run's Lanes page and the lane it opens on (no
+//                                                        run: what runs now, then the finished runs)
+//   #/loomwright/<workspace id>/queue                    lq5: the live or parked run's queue and the run queue
 //
 // `<workspace id>` is a saved workspace's id (`SavedWorkspace.id`, a positive integer). Every segment and query
 // value is URL-encoded by `actionLink` and decoded here. A hash this screen can't read is the overview, so a
@@ -89,6 +90,11 @@ export function workspaceLink(workspace: number, tab: LoomwrightTab = DEFAULT_LO
 /** The Lanes page of parallel run `runId` in `workspace`: `#/loomwright/<id>/lanes?run=<run id>`. */
 export function lanesLink(workspace: number, runId: string): string {
   return `${workspaceLink(workspace, "lanes")}?run=${encodeURIComponent(runId)}`;
+}
+
+/** 2026-12-11: one lane of a run on the Lanes page (`?run=<id>&lane=<lane>`): the page opens that lane's block and scrolls to it. */
+export function laneLink(workspace: number, runId: string, lane: string): string {
+  return `${lanesLink(workspace, runId)}&lane=${encodeURIComponent(lane)}`;
 }
 
 /**

@@ -14,7 +14,7 @@
 //            retired, or read from the meta branch). Start returns.
 // The progress line is built from the run file's waves (`LoomwrightRunWaves`: `wave built:`, `auto-resume:
 // wave_closed … merged`, `fleet closeout:` and `## Current`'s `wave:`), never guessed. Pure.
-import type { LaneRunView, LoomwrightBacklogPlan, LoomwrightRunWaves, PausedRunView, RunQueueCheckoutView } from "../../api/contract";
+import type { LaneRunView, LaneView, LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightRunItem, LoomwrightRunWaves, PausedRunView, RunQueueCheckoutView } from "../../api/contract";
 
 type PlanRun = LoomwrightBacklogPlan["runs"][number];
 
@@ -101,4 +101,50 @@ export function waveProgressText(waves: LoomwrightRunWaves | null | undefined): 
   if (waves.current !== null && waves.current > highest) parts.push(`${parts.length === 0 ? "Wave" : "wave"} ${waves.current} under way`);
   if (parts.length === 0) return "No wave built yet";
   return parts.join(" · ");
+}
+
+// ---- 2026-12-11 (owner): the Queue tab's items of a live or parked run ----------------------------------------------
+
+/** The Queue tab's item groups, in the owner's order. */
+export const QUEUE_GROUPS = Object.freeze(["done", "in_progress", "next", "parked"] as const);
+export type QueueGroup = (typeof QUEUE_GROUPS)[number];
+
+export const QUEUE_GROUP_WORDS: Readonly<Record<QueueGroup, string>> = Object.freeze({ done: "Done", in_progress: "In progress", next: "Next", parked: "Parked" });
+
+/** One run item as the Queue tab lists it: its group and the lane working it (null when none is linked). */
+export interface QueueItemRow {
+  readonly item: LoomwrightRunItem;
+  readonly group: QueueGroup;
+  readonly lane: LaneView | null;
+}
+
+/** A lane state that waits on someone or something: Loomwright's park, stop, hold, question and stall words. */
+const WAITING_LANE = /park|stop|held|hold|question|stall|await_?input|awaiting_input|blocked|escalat/i;
+
+/** An item path or a lane's item as one key: `.supervisor/requirements/a/b.md` and `a/b` both read `a/b`. */
+export function itemKey(path: string): string {
+  const rest = path.replace(/^\.?\/?\.supervisor\/requirements\//, "");
+  return rest.endsWith(".md") ? rest.slice(0, -".md".length) : rest;
+}
+
+/**
+ * Each item of `run` in its Queue group, read only from the run file's own check-off and `## Current` and the lanes the
+ * kernel links to the run (`lanes`): a done or abandoned check is Done; a skipped check, or a lane waiting on someone,
+ * is Parked; the current item or one a lane works is In progress; the rest is Next. Never guessed from anything else.
+ */
+export function queueItems(run: Pick<Extract<LoomwrightAutomateRun, { kind: "run" }>, "items">, lanes: readonly LaneView[]): readonly QueueItemRow[] {
+  const byItem = new Map<string, LaneView>();
+  for (const l of lanes) if (l.item !== null) byItem.set(itemKey(l.item), l);
+  return run.items.map((item) => {
+    const lane = byItem.get(itemKey(item.path)) ?? null;
+    const group: QueueGroup =
+      item.check === "done" || item.check === "abandoned"
+        ? "done"
+        : item.check === "skipped" || (lane !== null && WAITING_LANE.test(lane.state))
+          ? "parked"
+          : item.current || lane !== null
+            ? "in_progress"
+            : "next";
+    return { item, group, lane };
+  });
 }

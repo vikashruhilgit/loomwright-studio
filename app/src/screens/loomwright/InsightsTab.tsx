@@ -10,7 +10,6 @@ import { safe } from "../settings/model";
 import { NoMatch, Note, ReportLine, SignalList } from "./parts";
 import {
   bodyText,
-  uncheckedWords,
   caughtChart,
   caughtNothing,
   curationCardLines,
@@ -38,6 +37,8 @@ import {
   type DashFigure,
   type LoopView,
   type ScorecardView,
+  uncheckedVersion,
+  uncheckedWords,
 } from "./model";
 import type { TabProps } from "./ProjectTabs";
 
@@ -80,7 +81,7 @@ function machineLines(view: Extract<ReturnType<typeof readMachineLoad>, { kind: 
 
 export function InsightsTab({ data, workspace, query = "" }: TabProps) {
   const all = insightReports(data.reports);
-  if (all.length === 0) return <Note testId="loomwright-insights-none">{uncheckedWords(data.loomwright) ?? NONE}</Note>;
+  const unchecked = uncheckedVersion(data);
   const terms = searchTerms(query);
   const reports = all.filter((report) => {
     const body = Object.prototype.hasOwnProperty.call(data.bodies, report.report) ? data.bodies[report.report] : undefined;
@@ -116,6 +117,7 @@ export function InsightsTab({ data, workspace, query = "" }: TabProps) {
     };
   }, [full]);
 
+  if (all.length === 0) return <Note testId="loomwright-insights-none">{unchecked === null ? NONE : `${uncheckedWords(unchecked)} so it doesn't read this project's other reports.`}</Note>;
   const figures = reports.flatMap((report) => dashFigures(report.report, bodyOf(data.bodies, report.report)));
   const content = (
     <>

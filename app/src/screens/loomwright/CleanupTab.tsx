@@ -11,7 +11,7 @@ import { safe } from "../settings/model";
 import { RunOutcome, useActionStart } from "./ActionCard";
 import { refreshWorkspace, replyProblem } from "./cockpit-api";
 import { NoMatch, Note } from "./parts";
-import { type JanitorRow, changeText, janitorRowRun, matchesSearch, readJanitor, reportAbsence, reportNamed, searchTerms } from "./model";
+import { type JanitorRow, changeText, janitorRowRun, matchesSearch, readJanitor, reportAbsence, reportNamed, searchTerms, uncheckedVersion } from "./model";
 import type { TabProps } from "./ProjectTabs";
 
 interface RowRunProps {
@@ -74,7 +74,7 @@ function RowRun({ api, workspace, entry, row, pollMs, onEnded }: RowRunProps) {
 export function CleanupTab({ api, workspace, data, pollMs, reload, query = "" }: TabProps) {
   const report = reportNamed(data.reports, "janitor");
   const body = data.bodies.janitor;
-  const absence = reportAbsence(report, body, "janitor", data.loomwright);
+  const absence = reportAbsence(report, body, "janitor", uncheckedVersion(data));
   const refresh = report?.declared === true ? <RefreshCleanup api={api} workspace={workspace} running={report.running} reload={reload} /> : null;
   if (absence !== null) {
     return (

@@ -372,6 +372,23 @@ export function runningText(view: RunningView): string {
   return parts.join("; ");
 }
 
+/**
+ * 2026-12-11: the installed Loomwright version Studio has not checked by hand, or null. Unchecked means no pinned
+ * cockpit for that exact version (`catch_up.effects` is not `pinned`) and no report the install's own contract declares
+ * (`source: "contract"`): then a missing report is Studio's gap, not Loomwright's choice, and the tab says so.
+ */
+export function uncheckedVersion(data: Pick<LoomwrightWorkspaceOverview, "loomwright" | "catch_up" | "reports">): string | null {
+  if (!("plugin_version" in data.loomwright)) return null;
+  if (data.catch_up.effects === "pinned") return null;
+  if (data.reports.some((r) => r.source === "contract")) return null;
+  return data.loomwright.plugin_version;
+}
+
+/** The plain sentence for an unchecked version: "Studio hasn't checked Loomwright 18.16.0 yet," (the caller ends it). */
+export function uncheckedWords(version: string): string {
+  return `Studio hasn't checked Loomwright ${safe(version)} yet,`;
+}
+
 /** A report state by name, or undefined. */
 export function reportNamed(reports: readonly LoomwrightReportState[], name: string): LoomwrightReportState | undefined {
   return reports.find((r) => r.report === name);
@@ -382,17 +399,8 @@ export function reportNamed(reports: readonly LoomwrightReportState[], name: str
  * has no pinned row for its exact version), what a report tab says instead of "does not declare" or a guess; null
  * for any other install. Pure.
  */
-export function uncheckedWords(install: LoomwrightWorkspaceOverview["loomwright"] | undefined): string | null {
-  if (install === undefined || !("plugin_version" in install) || install.cockpit_status !== "unchecked") return null;
-  return `Studio hasn't checked Loomwright ${safe(install.plugin_version)} yet, so it shows none of its reports until this version declares them or Studio checks it.`;
-}
-
-/**
- * Why a report's tab has nothing to show, in one line, or null when it has a body: Studio has not checked the install
- * (`uncheckedWords`), the install does not declare it, it has no good result yet, or its body is missing.
- */
-export function reportAbsence(report: LoomwrightReportState | undefined, body: unknown, label: string, install?: LoomwrightWorkspaceOverview["loomwright"]): string | null {
-  if (report === undefined || !report.declared) return uncheckedWords(install) ?? `This Loomwright does not declare a ${label} report.`;
+export function reportAbsence(report: LoomwrightReportState | undefined, body: unknown, label: string, unchecked: string | null = null): string | null {
+  if (report === undefined || !report.declared) return unchecked === null ? `This Loomwright does not declare a ${label} report.` : `${uncheckedWords(unchecked)} so it doesn't read its ${label} report.`;
   if (report.running && !report.has_result) return `The ${label} report is running; its first result is not in yet.`;
   if (reportFailed(report) && !report.has_result) return `No ${label} result: ${reportFailure(report)}.`;
   if (!report.has_result || body === undefined || body === null) return `The ${label} report has no result yet. Refresh runs it.`;
@@ -428,7 +436,16 @@ export interface BacklogItem {
   readonly item: string;
   readonly state: string;
   readonly evidence: string;
+  /** `#123` for a PR number, else the board's own text; null when it names none. */
   readonly pr: string | null;
+  /** The PR's number when the board gives one (a link is built from it and the saved repo, never from text). */
+  readonly prNumber: number | null;
+  /** The PR's state as the board reads it (`MERGED`, `OPEN`, …); null when none. */
+  readonly prState: string | null;
+  /** The run file the board ties the item to (`.supervisor/automate/<id>.md`); null when none. */
+  readonly run: string | null;
+  /** The lane working it; null when none. */
+  readonly lane: string | null;
 }
 
 export interface BacklogGroup {
@@ -455,6 +472,17 @@ export type BacklogView =
     }
   | { readonly kind: "not_understood" };
 
+/** Whether a board item names a run-level backlog doc (`_BACKLOG.md`, `_BACKLOG-wave2.md`, …), which is a plan, not an item. */
+export function isRunBacklogDoc(item: string): boolean {
+  return /^_BACKLOG/i.test(item.slice(item.lastIndexOf("/") + 1));
+}
+
+/** A run file path as its run id: `.supervisor/automate/20261206-125135.md` → `20261206-125135`. */
+export function runIdOf(runFile: string): string {
+  const name = runFile.slice(runFile.lastIndexOf("/") + 1);
+  return name.endsWith(".md") ? name.slice(0, -".md".length) : name;
+}
+
 /** A state's words: `follow_up` → "follow up". */
 export function stateWords(state: string): string {
   return safe(state).replace(/_/g, " ");
@@ -472,8 +500,12 @@ export function readBacklog(body: unknown): BacklogView {
   for (const raw of Array.isArray(body.items) ? (body.items as unknown[]) : []) {
     if (!isRecord(raw)) continue;
     const state = text(raw.state) || "unknown";
-    const pr = typeof raw.pr === "number" ? `#${raw.pr}` : textOrNull(raw.pr);
-    const item: BacklogItem = { item: text(raw.item) || text(raw.path), state, evidence: text(raw.evidence), pr };
+    const name = text(raw.item) || text(raw.path);
+    // 2026-12-11: a run-level backlog doc (`_BACKLOG*.md`) is a plan, never a requirement item: it is not a row.
+    if (isRunBacklogDoc(name)) continue;
+    const prNumber = typeof raw.pr === "number" && Number.isSafeInteger(raw.pr) && raw.pr > 0 ? raw.pr : null;
+    const pr = prNumber !== null ? `#${prNumber}` : textOrNull(raw.pr);
+    const item: BacklogItem = { item: name, state, evidence: text(raw.evidence), pr, prNumber, prState: textOrNull(raw.pr_state), run: textOrNull(raw.run), lane: textOrNull(raw.lane) };
     const list = byState.get(state);
     if (list === undefined) byState.set(state, [item]);
     else list.push(item);
