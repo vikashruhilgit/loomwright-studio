@@ -2,7 +2,8 @@
 //  - the selection guard: on every main screen, no visible body text is unselectable outside a real control or a
 //    decorative gutter (the body once carried `user-select: none`, so almost nothing could be copied);
 //  - the native right-click menu (`electron/context-menu.ts`): select a process's command in System health,
-//    right-click → Copy, then right-click the palette's field → Paste, and the field holds the full command;
+//    right-click → Copy, then right-click the palette's field → Paste, and the field holds the full command; and
+//    right-click a web link → Copy Link Address puts its address on the clipboard through the real main process;
 //  - the app menu's Edit menu carries the copy and paste roles (⌘C, ⌘V, ⌘X, ⌘A, ⌘Z).
 // The menus are built by the real main process; only `Menu.prototype.popup` is replaced, so the spec reads the menu
 // it would show and clicks its items instead of opening a native menu over a hidden window. The owner's clipboard is
@@ -267,6 +268,22 @@ test("right-click → Copy on a cut-off command copies it; right-click → Paste
   await copy.click();
   await expect(row.getByRole("button", { name: "Copied" })).toBeVisible();
   await expect.poll(() => electronApp.evaluate(async ({ clipboard }) => clipboard.readText())).toBe(COMMAND);
+
+  // Right-click a web link → Copy Link Address: the item runs main.ts's own `copyLink`, which awaits the clipboard.
+  const LINK = "https://github.com/vikashruhilgit/loomwright-studio/pull/1";
+  await page.evaluate((href) => {
+    const link = document.createElement("a");
+    link.id = "selection-link";
+    link.href = href;
+    link.textContent = "PR #1";
+    document.querySelector("main")?.appendChild(link);
+  }, LINK);
+  await page.locator("#selection-link").click({ button: "right" });
+  expect((await lastMenu(electronApp, 3)).slice(0, 2)).toEqual(["copy-link:on", "-"]);
+  await electronApp.evaluate(async ({ clipboard }) => clipboard.writeText(""));
+  await clickItem(electronApp, "copy-link");
+  await expect.poll(() => electronApp.evaluate(async ({ clipboard }) => clipboard.readText())).toBe(LINK);
+  await page.evaluate(() => document.getElementById("selection-link")?.remove());
 
   await row.hover();
   await screenshots(page, testInfo);

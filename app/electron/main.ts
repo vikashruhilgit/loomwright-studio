@@ -178,7 +178,8 @@ function lockDown(window: BrowserWindow): void {
 function addContextMenu(window: BrowserWindow): void {
   window.webContents.on("context-menu", (_event, params) => {
     const template = contextMenuTemplate(params, {
-      // Reasons only: never the address.
+      // Reasons only: never the address. Electron 44's main-process `clipboard.writeText` returns a Promise (hence
+      // `.catch`); `e2e/selection.spec.ts` runs this against real Electron.
       copyLink: (url) => void clipboard.writeText(url).catch(() => console.warn("loomwright-studio: could not copy the link")),
     });
     Menu.buildFromTemplate(template).popup({ window });
