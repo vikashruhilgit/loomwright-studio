@@ -511,3 +511,50 @@ export function matchLoomwrightScript(
   if (basenameOf(path) === LOOMWRIGHT_ARGUMENT_DRIVER && asksDeniedDriverArgument(after, profile, runId)) return undefined;
   return path;
 }
+
+/** `s` with every regular-expression metacharacter escaped (pure). */
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * The admitted form of a Loomwright script that a refused Bash `command` names, as text for the deny reason, or
+ * `undefined` when the command names none of `admitted` (pure; no I/O; it admits nothing and never changes a decision).
+ *
+ * Why (run automate-2026-12-09-005520, sessions 455 to 457, 2026-12-11): a coordinator tried `P=<dir>; $P/<script>`
+ * (`bash_shell_metacharacter`), the bare absolute path, and `bash loomwright/scripts/<script>` (both
+ * `bash_prefix_not_allowed`), never the one form `matchLoomwrightScript` admits, and gave up. A bare reason code does
+ * not say what would run. The script is named by its file name anywhere in the command (after a `/`, a space, a quote
+ * or `=`); the first admitted path whose file name appears wins. A command that already starts with that exact
+ * `bash <path>` was refused for its arguments or for something chained after it, and the text says so instead.
+ */
+export function admittedScriptForm(command: string, admitted: readonly string[]): string | undefined {
+  for (const path of admitted) {
+    const name = basenameOf(path);
+    if (name === "" || !new RegExp(`(?:^|[\\s/"'=])${escapeRegExp(name)}(?=$|[\\s"';|&)])`).test(command)) continue;
+    const exact = command.startsWith(`${BASH_WORD}${path}`) || command.startsWith(`${BASH_WORD}"${path}"`);
+    const form = `bash ${path} <arguments>`;
+    if (exact) {
+      return `${name} was called in its admitted form, but this session may not run it with these arguments or with anything chained after it; the admitted form is exactly \`${form}\`, one command per call (no ;, &&, |, $(…) or redirect).`;
+    }
+    return `Loomwright's ${name} runs only as exactly \`${form}\`: "bash" first, the full path written out, one command per call (no variable such as $P, no relative or bare path, no ;, &&, | or $(…)).`;
+  }
+  return undefined;
+}
+
+/**
+ * The run system prompt's paragraph naming the admitted script form (D60 coordinator resume, 2026-12-11), or
+ * `undefined` for no admitted scripts. Kernel text only: the paths are the session's own, read from the install it loads
+ * (`loomwright_path`). Pure.
+ */
+export function admittedScriptsNote(admitted: readonly string[]): string | undefined {
+  const first = admitted[0];
+  if (first === undefined) return undefined;
+  const dir = first.slice(0, first.lastIndexOf("/"));
+  const names = admitted.map(basenameOf);
+  const example = names.includes("automate-helpers.sh") ? `bash ${dir}/automate-helpers.sh lane-info` : `bash ${first}`;
+  return [
+    `Loomwright's scripts in this session are under ${dir}/ and the kernel admits each only as exactly \`bash ${dir}/<script> <arguments>\`: "bash" first, the full path written out, one command per call. A variable (\`P=…; $P/<script>\`), a bare or relative path, or \`;\`, \`&&\`, \`|\` or \`$(…)\` in the same call is refused. For example: \`${example}\`.`,
+    `Admitted scripts: ${names.join(", ")}.`,
+  ].join(" ");
+}

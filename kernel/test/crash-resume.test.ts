@@ -286,7 +286,11 @@ describe("a resumed run session keeps its recorded install's admitted scripts (A
     expect(call.options.plugins).toEqual([{ type: "local", path: old.dir }]);
     const gate = bashGate(call, cwd);
     expect(await gate(`bash ${old.next} --resume ${join(cwd, ".supervisor", "automate")}`)).toMatchObject({ permissionDecision: "allow" });
-    expect(await gate(`bash ${now.next} --resume ${join(cwd, ".supervisor", "automate")}`)).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "bash_prefix_not_allowed" });
+    // The deny names the admitted form at the session's RECORDED install, never the newly active one (2026-12-11).
+    expect(await gate(`bash ${now.next} --resume ${join(cwd, ".supervisor", "automate")}`)).toMatchObject({
+      permissionDecision: "deny",
+      permissionDecisionReason: `bash_prefix_not_allowed: Loomwright's automate-next-step.sh runs only as exactly \`bash ${old.next} <arguments>\`: "bash" first, the full path written out, one command per call (no variable such as $P, no relative or bare path, no ;, &&, | or $(…)).`,
+    });
     // A resume attempt that ends before any output is retried, so this one produces output and a result first.
     call.stream.push({ type: "assistant", message: { content: [{ type: "text", text: "ok" }] }, parent_tool_use_id: null } as unknown as SDKMessage);
     call.stream.push({ type: "result", subtype: "success", is_error: false, result: "DONE", modelUsage: {} } as unknown as SDKMessage);

@@ -27,6 +27,7 @@
 // `EventSessions`; the kernel half is `startKernel` over the fake spawner/query. Never the real SDK, a
 // model, a network or a real Loomwright.
 import { NO_DECLARED_CHECKS_NOTE, runSystemPrompt, TICKET_RUN_SYSTEM_NOTE } from "../src/sessions/policy.js";
+import { admittedScriptsNote } from "../src/sessions/loomwright-scripts.js";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
@@ -1140,8 +1141,10 @@ describe.skipIf(!notifierGuardInstalled())("the kernel starts the run (AC3, AC4,
     expect(l.run.options.model).toBe(PLAYBOOK_MODEL);
     // Item 23e: the ticket run is told how to create its first run file; the crew session gets no system prompt. 25d: its
     // checkout has no base commit, so its declared checks are none and the prompt says so after the note.
-    expect(l.run.options.systemPrompt).toBe(runSystemPrompt({ ...AUTOMATE_RUN_POLICY, declaredChecks: [] }));
-    expect(l.run.options.systemPrompt).toBe(`${TICKET_RUN_SYSTEM_NOTE}\n\n${NO_DECLARED_CHECKS_NOTE}`);
+    // 2026-12-11: between them, the one form its admitted scripts run in, with the session's own install path.
+    const admitted = [join((l.run.options.plugins as { path: string }[])[0]?.path ?? "", "scripts", "automate-next-step.sh")];
+    expect(l.run.options.systemPrompt).toBe(runSystemPrompt({ ...AUTOMATE_RUN_POLICY, declaredChecks: [], admittedScriptPaths: admitted }));
+    expect(l.run.options.systemPrompt).toBe(`${TICKET_RUN_SYSTEM_NOTE}\n\n${admittedScriptsNote(admitted) as string}\n\n${NO_DECLARED_CHECKS_NOTE}`);
     expect(l.caller.options.systemPrompt).toBeUndefined();
     await vi.waitFor(() => expect(r.prompts.get(l.run.options)?.length ?? 0).toBeGreaterThan(0), WAIT);
     expect((r.prompts.get(l.run.options) as string[])[0]).toBe(`/loomwright:automate --backlog ${join(r.workspaces["mason"] as string, ".supervisor", "requirements", "studio", "_BACKLOG.md")} --inline-phases`);

@@ -1,7 +1,7 @@
 import { basename, resolve } from "node:path";
 import { clip } from "../loop/internal.js";
 import { firmlinkForms, withoutFirmlink } from "../protected-paths.js";
-import { matchLoomwrightScript } from "./loomwright-scripts.js";
+import { admittedScriptsNote, matchLoomwrightScript } from "./loomwright-scripts.js";
 import { confinedShape, EXACT_RUN_PREFIXES, finalizeStdinForm, installReadWords, monitorCommandOf, splitGitC } from "./run-confinement.js";
 import type { ConfinedShape } from "./run-confinement.js";
 import { parseBashCommand, scanShellWords } from "./shell-words.js";
@@ -484,14 +484,18 @@ export function fencedData(lines: readonly string[]): string {
 }
 
 /**
- * The system prompt a session under `policy` starts with (items 23e and 25d). With no `declaredChecks` it is exactly
- * what it was: `TICKET_RUN_SYSTEM_NOTE` for a session that may create a run file (`mayCreateRunFile`), else none.
+ * The system prompt a session under `policy` starts with (items 23e and 25d). It holds `TICKET_RUN_SYSTEM_NOTE` for a
+ * session that may create a run file (`mayCreateRunFile`), then, for a run policy whose session admitted Loomwright
+ * scripts (`admittedScriptPaths`), the one form they run in with this session's own install path
+ * (`admittedScriptsNote`; a coordinator resume that never tried that form gave up, 2026-12-11), else none.
  * With `declaredChecks` (a kernel run launched as `backlog`, `resume` or `review_pr`) a paragraph is appended that
  * lists the admitted commands and the base commit they were read at (`declaredChecksBase`), or, when there are none,
  * `NO_DECLARED_CHECKS_NOTE`. The commands are the repository's own text, listed as data. Pure.
  */
 export function runSystemPrompt(policy: ToolPolicy): string | undefined {
-  const base = mayCreateRunFile(policy) ? TICKET_RUN_SYSTEM_NOTE : undefined;
+  const ticket = mayCreateRunFile(policy) ? TICKET_RUN_SYSTEM_NOTE : undefined;
+  const scripts = (policy.loomwrightScripts ?? []).length > 0 ? admittedScriptsNote(policy.admittedScriptPaths ?? []) : undefined;
+  const base = ticket === undefined ? scripts : scripts === undefined ? ticket : `${ticket}\n\n${scripts}`;
   const checks = policy.declaredChecks;
   if (checks === undefined) return base;
   let paragraph: string;

@@ -46,7 +46,7 @@ import { hostSwitchNameProblem } from "../loomwright/contract.js";
 import type { LoomwrightHostSwitch } from "../loomwright/contract.js";
 import type { Store } from "../store/store.js";
 import { LoomwrightSessionError, loomwrightSessionErrorCode, readSessionLoomwright, resolveSessionLoomwright } from "./loomwright-path.js";
-import { LOOMWRIGHT_DRIVER_PROFILES, LOOMWRIGHT_RUN_ID, loomwrightScriptPaths } from "./loomwright-scripts.js";
+import { admittedScriptForm, LOOMWRIGHT_DRIVER_PROFILES, LOOMWRIGHT_RUN_ID, loomwrightScriptPaths } from "./loomwright-scripts.js";
 import { CLAIM_HOLDER_ENV, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, isClaimHolder } from "./kernel-env.js";
 import { GithubSessionAuth, GithubTokenUnavailableError } from "./github-session-auth.js";
 import type { MintedGithubToken } from "./github-session-auth.js";
@@ -622,6 +622,19 @@ function checkPolicy(policy: unknown): ToolPolicy {
     throw new SessionError("invalid_params", "policy declaredChecksBase must be a commit id");
   }
   return freezePolicy(p as ToolPolicy);
+}
+
+/**
+ * The hook's deny reason for a refused shell command that names one of the session's admitted Loomwright scripts in a
+ * shape the rail does not admit (`bash_prefix_not_allowed`, `bash_shell_metacharacter`): the reason code, then the
+ * admitted form (`admittedScriptForm`). Every other answer is the reason code alone. Only the text the session reads
+ * changes: the recorded `tool_decision` keeps the bare code, and no decision changes (2026-12-11, sessions 455 to 457).
+ */
+function withAdmittedScriptForm(reason: string, decision: "allow" | "deny", tool: string | null, command: string | undefined, policy: ToolPolicy): string {
+  if (decision !== "deny" || command === undefined || (tool !== "Bash" && tool !== "Monitor")) return reason;
+  if (reason !== "bash_prefix_not_allowed" && reason !== "bash_shell_metacharacter") return reason;
+  const form = admittedScriptForm(command, policy.admittedScriptPaths ?? []);
+  return form === undefined ? reason : `${reason}: ${form}`;
 }
 
 /**
@@ -3369,7 +3382,7 @@ export class SessionManager {
                   ? boundaryDenyReason(category)
                   : reason === "use_kernel_github_tools"
                     ? GITHUB_CLI_DENY_REASON
-                    : reason,
+                    : withAdmittedScriptForm(reason, decision, tool, command, live.policy),
         },
       };
     };

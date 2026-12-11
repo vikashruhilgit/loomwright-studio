@@ -77,10 +77,29 @@ describe("a started run session's admitted Loomwright scripts (AC15/AC16, on fak
     const gate = bashGate(call, tmp);
     expect(await gate(`bash ${next} --resume ${join(tmp, ".supervisor", "automate")}`)).toMatchObject({ permissionDecision: "allow" });
     expect(await gate(`bash "${helpers}" meta-entry`)).toMatchObject({ permissionDecision: "allow" });
-    for (const command of [`bash ${unlisted}`, `bash ${join(tmp, "scripts", "automate-next-step.sh")}`, "bash -c id", `bash ${pluginDir}/scripts/../scripts/automate-next-step.sh`]) {
+    for (const command of [`bash ${unlisted}`, "bash -c id"]) {
       expect(await gate(command), command).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "bash_prefix_not_allowed" });
     }
-    expect(await gate(`bash ${next} $(id)`)).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "bash_shell_metacharacter" });
+    // 2026-12-11 (sessions 455 to 457): a command naming an admitted script in another shape is denied as before, and
+    // the reason states the one admitted form, with this session's own path.
+    const form = `Loomwright's automate-next-step.sh runs only as exactly \`bash ${next} <arguments>\``;
+    for (const command of [`bash ${join(tmp, "scripts", "automate-next-step.sh")}`, `bash ${pluginDir}/scripts/../scripts/automate-next-step.sh`, `${next} --resume x`, "bash loomwright/scripts/automate-next-step.sh"]) {
+      const out = await gate(command);
+      expect(out.permissionDecision, command).toBe("deny");
+      expect(out.permissionDecisionReason, command).toMatch(/^bash_prefix_not_allowed: /);
+      expect(out.permissionDecisionReason, command).toContain(form);
+    }
+    const viaVariable = await gate(`P=${pluginDir}/scripts; $P/automate-helpers.sh lane-info`);
+    expect(viaVariable.permissionDecision).toBe("deny");
+    expect(viaVariable.permissionDecisionReason).toMatch(/^bash_shell_metacharacter: Loomwright's automate-helpers.sh runs only as exactly /);
+    expect(viaVariable.permissionDecisionReason).toContain(`\`bash ${helpers} <arguments>\``);
+    // The admitted form with something chained after it: the reason says the form was right and the rest was not.
+    const chained = await gate(`bash ${next} $(id)`);
+    expect(chained.permissionDecision).toBe("deny");
+    expect(chained.permissionDecisionReason).toMatch(/^bash_shell_metacharacter: automate-next-step.sh was called in its admitted form, but /);
+    // The recorded decision keeps the bare reason code.
+    const recorded = store.prepare<[], string>("SELECT payload_json FROM events WHERE kind = 'tool_decision' ORDER BY id DESC LIMIT 1").pluck().get() as string;
+    expect(JSON.parse(recorded)).toMatchObject({ decision: "deny", reason: "bash_shell_metacharacter" });
     // The rail still runs on an admitted path: a direct merge is still blocked.
     expect(await gate("gh pr merge 7 --squash")).toMatchObject({ permissionDecision: "deny" });
     (fakes.calls[0] as FakeCall).stream.end();
