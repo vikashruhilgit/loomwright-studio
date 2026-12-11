@@ -16,9 +16,12 @@
 // its one due work, which asks and then engages the pause) and loomwright
 // (the Loomwright cockpit's nine `/loomwright/…` routes, declared by lc-1 and
 // built by lc-2, and its one due work), usage (hk-1's window) and health
-// (D70's read-only `GET /health` and `GET /health/summary`),
+// (D70's System health reads, its guarded kill, its storage read and its
+// Hold/Release: `GET /health`, `GET /health/summary`, `POST /health/kill`,
+// `GET /health/storage`, `POST /health/hold`, and its one due work, which
+// settles approved kill cards),
 // so the contribution is its name, those routes, those subcommands and those
-// two due works: no tools or handlers (the app's live feed
+// three due works: no tools or handlers (the app's live feed
 // socket is
 // `handleEventFeed` in `../api/feed.ts`, and the session manager's output
 // observer is `recordSessionOutput` in `./output.ts`, which keeps each

@@ -82,7 +82,7 @@ describe("System health", () => {
     expect(document.querySelector('[data-tone="attention"], [data-tone="danger"]')).toBeNull();
   });
 
-  it("lists each process with its owner; only a leftover is marked, with the kernel's reason, and nothing offers a kill yet", async () => {
+  it("lists each process with its owner; only a leftover is marked, with the kernel's reason, and only a leftover offers Kill…", async () => {
     const fake = fakeBridge();
     fake.route("GET /health", () => ok({ health: READING }));
     render(<HealthScreen api={fake.bridge} />);
@@ -104,7 +104,7 @@ describe("System health", () => {
     expect(within(rows[1] as HTMLElement).getByText(/report only/)).toBeTruthy();
     expect(within(rows[2] as HTMLElement).getByText("Studio session 7 (wright)")).toBeTruthy();
     expect(within(rows[3] as HTMLElement).getByText("Lane L6 of automate-2026-12-09-005520")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /kill/i })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /kill/i }).map((b) => b.getAttribute("aria-label"))).toEqual(["Kill process 10550…"]);
   });
 
   it("reads again on its interval and on Refresh, keeps the last reading through a failed read, and says what failed", async () => {
@@ -158,6 +158,141 @@ describe("System health", () => {
     render(<HealthScreen api={fake.bridge} />);
     await settle();
     expect(screen.getByTestId(IDS.source).textContent).toContain("Read by Loomwright 18.20.0's machine-health.sh, plus Studio's own sessions.");
-    expect(screen.getByTestId(IDS.pause).textContent).toContain("Hold run pauses Loomwright's lanes: nothing new starts in a held run, and running steps finish.");
+    expect(screen.getByTestId(IDS.pause).textContent).toContain("Hold run pauses a Loomwright run's lanes through Loomwright's automate-hold.sh: nothing new starts in a held run, and running steps finish.");
+  });
+});
+
+describe("System health's actions", () => {
+  it("Kill… only asks for an approval card with the process's identity, then points at the card", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /health", () => ok({ health: READING, kills: [] }));
+    fake.route("POST /health/kill", () => ok({ approval_id: 42, deduped: false }));
+    render(<HealthScreen api={fake.bridge} />);
+    await settle();
+    fireEvent.click(screen.getByTestId(IDS.kill));
+    await settle();
+    expect(fake.requestsTo("POST /health/kill").map((r) => r.req.body)).toEqual([{ pid: 10550, started_at: "2026-12-09T17:00:00.000Z", cmd_hash: "0123456789abcdef" }]);
+    const asked = screen.getByTestId(IDS.killAsked);
+    expect(asked.textContent).toBe("Card #42 is waiting in Approvals. Nothing is signalled until you approve it.");
+    expect(within(asked).getByRole("link").getAttribute("href")).toBe("#/approvals/42");
+    // The page reads again, so the new card shows in the kills list.
+    expect(fake.requestsTo("GET /health").length).toBeGreaterThan(1);
+  });
+
+  it("says the kernel's refusal word for word when the re-check fails", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /health", () => ok({ health: READING }));
+    fake.route("POST /health/kill", () => ({ ok: false, status: 409, body: { error: "changed", message: "PID 10550 now runs another program, so nothing was asked." } }));
+    render(<HealthScreen api={fake.bridge} />);
+    await settle();
+    fireEvent.click(screen.getByTestId(IDS.kill));
+    await settle();
+    expect(screen.getByRole("alert").textContent).toBe("PID 10550 now runs another program, so nothing was asked.");
+    expect(screen.queryByTestId(IDS.killAsked)).toBeNull();
+  });
+
+  it("lists the kills asked for with what the kernel did", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /health", () =>
+      ok({
+        health: READING,
+        kills: [
+          { approval_id: 43, pid: 10550, status: "pending", outcome: null, text: null },
+          { approval_id: 41, pid: 9001, status: "approved", outcome: "terminated", text: "Ended after TERM." },
+        ],
+      }),
+    );
+    render(<HealthScreen api={fake.bridge} />);
+    await settle();
+    const rows = screen.getAllByTestId(IDS.killRow);
+    expect(rows.map((r) => [r.getAttribute("data-outcome"), r.textContent])).toEqual([
+      ["pending", "Card #43PID 10550Waiting for your approval."],
+      ["terminated", "Card #41PID 9001Ended after TERM."],
+    ]);
+  });
+
+  it("Optimise names the leftovers and measures storage only on the owner's press, each row saying who can clear it", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /health", () => ok({ health: READING }));
+    fake.route("GET /health/storage", () =>
+      ok({
+        storage: {
+          at: READING.at,
+          total_mb: 3072,
+          rows: [
+            { id: "lanes:/Users/o/work/studio", what: "Loomwright lanes of studio", path: "/Users/o/work/studio-lanes", size_mb: 2048, action: "janitor", why: "Loomwright's lanes.", workspace_id: 3 },
+            { id: "plugin-version:17.0.0", what: "Loomwright 17.0.0 in Claude Code's plugin cache", path: "/cache/17.0.0", size_mb: 1024, action: "report", why: "An old version. No storage group yet.", workspace_id: null },
+            { id: "scratch:/tmp/claude-501", what: "Claude Code's scratch space", path: "/tmp/claude-501", size_mb: null, action: "report", why: "Claude Code's.", workspace_id: null },
+          ],
+        },
+      }),
+    );
+    render(<HealthScreen api={fake.bridge} />);
+    await settle();
+    expect(screen.getByTestId(IDS.leftovers).textContent).toContain("1 leftover process (PID 10550)");
+    expect(fake.requestsTo("GET /health/storage")).toHaveLength(0);
+    expect(screen.queryAllByTestId(IDS.storageRow)).toHaveLength(0);
+    fireEvent.click(screen.getByTestId(IDS.measure));
+    await settle();
+    const rows = screen.getAllByTestId(IDS.storageRow);
+    expect(rows.map((r) => [r.getAttribute("data-id"), r.getAttribute("data-action")])).toEqual([
+      ["lanes:/Users/o/work/studio", "janitor"],
+      ["plugin-version:17.0.0", "report"],
+      ["scratch:/tmp/claude-501", "report"],
+    ]);
+    expect(within(rows[0] as HTMLElement).getByRole("link", { name: "Open the Cleanup tab" }).getAttribute("href")).toBe("#/loomwright/3/cleanup");
+    expect(within(rows[1] as HTMLElement).queryByRole("link")).toBeNull();
+    expect(within(rows[1] as HTMLElement).getByText("Report only: Studio doesn't clear it")).toBeTruthy();
+    expect(within(rows[2] as HTMLElement).getByText("not measured")).toBeTruthy();
+    // Nothing on the page deletes: no button names a delete.
+    expect(screen.queryByRole("button", { name: /delete|remove|clean/i })).toBeNull();
+    fireEvent.click(screen.getByTestId(IDS.measure));
+    await settle();
+    expect(fake.requestsTo("GET /health/storage").map((r) => r.req.query)).toEqual([undefined, { fresh: "1" }]);
+  });
+
+  it("offers no Hold while the installed Loomwright has no automate-hold.sh", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /health", () => ok({ health: READING, holds: [] }));
+    render(<HealthScreen api={fake.bridge} />);
+    await settle();
+    expect(screen.queryByTestId(IDS.holds)).toBeNull();
+    expect(screen.queryByTestId(IDS.holdButton)).toBeNull();
+  });
+
+  it("holds and releases a linked run through the kernel when Loomwright has automate-hold.sh", async () => {
+    const fake = fakeBridge();
+    let held = false;
+    const run = { lane_run: 5, checkout: "/Users/o/work/studio", run_id: "automate-2026-12-10-1", run_file: "/Users/o/work/studio/.supervisor/automate/automate-2026-12-10-1.md", status_note: null };
+    fake.route("GET /health", () =>
+      ok({ health: { ...READING, loomwright: { ...READING.loomwright, hold: true } }, holds: [{ ...run, hold: held ? { state: "held", by: "owner", since: READING.at, reason: "load" } : null }] }),
+    );
+    fake.route("POST /health/hold", (req) => {
+      held = (req.body as { verb: string }).verb === "hold";
+      return ok({ output: "" });
+    });
+    render(<HealthScreen api={fake.bridge} />);
+    await settle();
+    expect(screen.getByTestId(IDS.holdRow).getAttribute("data-held")).toBe("no");
+    fireEvent.click(screen.getByTestId(IDS.holdButton));
+    await settle();
+    expect(fake.requestsTo("POST /health/hold").map((r) => r.req.body)).toEqual([{ lane_run: 5, verb: "hold" }]);
+    expect(screen.getByTestId(IDS.holdRow).getAttribute("data-held")).toBe("yes");
+    expect(screen.getByTestId(IDS.holdRow).textContent).toContain("held by owner: load");
+    fireEvent.click(screen.getByTestId(IDS.holdButton));
+    await settle();
+    expect(fake.requestsTo("POST /health/hold").map((r) => r.req.body)).toEqual([{ lane_run: 5, verb: "hold" }, { lane_run: 5, verb: "release" }]);
+    expect(screen.getByTestId(IDS.holdRow).getAttribute("data-held")).toBe("no");
+  });
+
+  it("offers no button while Loomwright is releasing a run (waiting for calm)", async () => {
+    const fake = fakeBridge();
+    const run = { lane_run: 5, checkout: "/Users/o/work/studio", run_id: "automate-2026-12-10-1", run_file: "/x.md", status_note: null, hold: { state: "releasing", by: "rule", since: READING.at, reason: "calm" } };
+    fake.route("GET /health", () => ok({ health: { ...READING, loomwright: { ...READING.loomwright, hold: true } }, holds: [run] }));
+    render(<HealthScreen api={fake.bridge} />);
+    await settle();
+    expect(screen.getByTestId(IDS.holdRow).getAttribute("data-held")).toBe("releasing");
+    expect(screen.getByTestId(IDS.holdRow).textContent).toContain("releasing by rule: calm");
+    expect(screen.queryByTestId(IDS.holdButton)).toBeNull();
   });
 });

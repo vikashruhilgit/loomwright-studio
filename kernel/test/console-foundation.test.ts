@@ -88,7 +88,7 @@ describe("the console contribution", () => {
     expect(consoleContribution.name).toBe("console");
   });
 
-  it("is its name, the events, output, control, pause, threads, workspaces, away, loomwright, usage and health parts' routes, the output, pause, away and usage parts' subcommands and the away and loomwright parts' due work: no tools or handlers", () => {
+  it("is its name, the events, output, control, pause, threads, workspaces, away, loomwright, usage and health parts' routes, the output, pause, away and usage parts' subcommands and the away, loomwright and health parts' due work: no tools or handlers", () => {
     expect(Object.keys(consoleContribution)).toEqual(["name", "routes", "subcommands", "dueWork"]);
     expect(Object.isFrozen(consoleContribution)).toBe(true);
     expect(consoleContribution.routes).toEqual([
@@ -104,7 +104,7 @@ describe("the console contribution", () => {
       ...healthPart.routes,
     ]);
     expect(consoleContribution.subcommands).toEqual([...(outputPart.subcommands ?? []), ...(pausePart.subcommands ?? []), ...(awayPart.subcommands ?? []), ...(usagePart.subcommands ?? [])]);
-    expect(consoleContribution.dueWork).toEqual([AWAY_DUE_WORK, LOOMWRIGHT_DUE_WORK]);
+    expect(consoleContribution.dueWork).toEqual([AWAY_DUE_WORK, LOOMWRIGHT_DUE_WORK, ...(healthPart.dueWork ?? [])]);
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     expect(merged.contributors[7]).toBe("console");
     expect(merged.routes.filter((r) => r.owner === "console").map((r) => `${r.method} ${r.path}`)).toEqual([
@@ -166,16 +166,21 @@ describe("the console contribution", () => {
       "PUT /usage-window",
       "GET /health",
       "GET /health/summary",
+      "POST /health/kill",
+      "GET /health/storage",
+      "POST /health/hold",
     ]);
     expect(merged.subcommands.filter((s) => consoleContribution.subcommands?.includes(s)).map((s) => s.name)).toEqual(["sessions", "pause", "unpause", "away", "usage-window"]);
     expect(merged.dueWork.filter((d) => d.owner === "console")).toEqual([
       { owner: "console", run: AWAY_DUE_WORK },
       { owner: "console", run: LOOMWRIGHT_DUE_WORK },
+      ...(healthPart.dueWork ?? []).map((run) => ({ owner: "console", run })),
     ]);
   });
 
-  it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces, away, loomwright, usage; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes, away has its four routes, the away verb and one due work, loomwright has the sixteen cockpit routes (lq2 added the Manager's three) and one due work, usage has its two window routes and its verb (hk-1), health has D70's two read-only routes", () => {
-    expect(healthPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /health", "GET /health/summary"]);
+  it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces, away, loomwright, usage; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes, away has its four routes, the away verb and one due work, loomwright has the sixteen cockpit routes (lq2 added the Manager's three) and one due work, usage has its two window routes and its verb (hk-1), health has D70's five routes and its one due work (settling kill cards)", () => {
+    expect(healthPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /health", "GET /health/summary", "POST /health/kill", "GET /health/storage", "POST /health/hold"]);
+    expect(healthPart.dueWork).toHaveLength(1);
     expect(CONSOLE_PARTS).toEqual([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart]);
     expect(CONSOLE_PARTS[8]).toBe(usagePart);
     expect(CONSOLE_PARTS[9]).toBe(healthPart);
@@ -285,7 +290,7 @@ describe("the console contribution", () => {
       ],
       subcommands: [...(outputPart.subcommands ?? []), ...(pausePart.subcommands ?? []), ...(awayPart.subcommands ?? []), ...(usagePart.subcommands ?? [])],
       handlers: {},
-      dueWork: [AWAY_DUE_WORK, LOOMWRIGHT_DUE_WORK],
+      dueWork: [AWAY_DUE_WORK, LOOMWRIGHT_DUE_WORK, ...(healthPart.dueWork ?? [])],
     });
   });
 

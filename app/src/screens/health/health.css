@@ -171,6 +171,36 @@
 .health-table tbody tr:hover td {
   background: var(--surface);
 }
+
+/* Actions (D70 part 2): a leftover's Kill…, the kills asked for, the Optimise list and Hold/Release. The Kill button is
+   `secondary`, not `danger`: it only asks for an approval card; the card is where the owner decides. */
+.health-kill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+.health-kill-row,
+.health-hold-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.health-tbar-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.health-holds {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
 /* Loomwright's own warnings (D70 ruling 2): the one tinted fact, and it is Loomwright's, labelled so. */
 .health-warnings {
   display: flex;
@@ -179,4 +209,19 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+/* Links (an approval card, the Cleanup tab) are the accent, as on the Loomwright screen. */
+.health a {
+  color: var(--accent);
+  text-underline-offset: 2px;
+}
+/* The storage table has three columns: the process table's widths don't apply. */
+.health-storage th:nth-child(1) {
+  width: 44%;
+}
+.health-storage th:nth-child(2) {
+  width: 96px;
+}
+.health-storage th:nth-child(3) {
+  width: auto;
 }

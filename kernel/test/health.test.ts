@@ -5,16 +5,22 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { makeHealthPart } from "../src/console/health.js";
+import { isHealthActionWrite, makeHealthPart } from "../src/console/health.js";
 import type { ContributedRouteRequest } from "../src/features/contribution.js";
 import { HealthSampler, attributeProcesses, commandHash, healthContextOf, healthWatchSource, machineOwnerOf, machineSampleOf, isHostSessionCommand, isHostSessionProgram, ownerOfCwd, readHealth, summaryOf, topPids } from "../src/health/index.js";
 import type { ExecFn, HealthContext, HealthDeps, HealthReading, ProcessReading } from "../src/health/index.js";
+import { KILL_GRACE_MS, KILL_LOSES, killCardDisplay, recentKills, requestKill, settleKills } from "../src/health/kill.js";
+import { readHolds } from "../src/health/hold.js";
+import { janitorHasStorage, liveLoomwrightVersions, readStorage } from "../src/health/storage.js";
+import type { LoomwrightAdapterStatus } from "../src/loomwright/active-install.js";
 import { parseLoomwrightMachine } from "../src/health/loomwright-sample.js";
+import { decideApproval, getApproval } from "../src/approvals/store.js";
 import { parseDf, parseLsofCwd, parseLstart, parseMeminfo, parsePressureLevel, parsePs, parseSwapUsage } from "../src/health/parse.js";
 import type { PsRow } from "../src/health/parse.js";
 import { Store } from "../src/store/store.js";
 
 const NOW = Date.UTC(2026, 11, 10, 14, 0, 0);
+const NOW_ISO = new Date(NOW).toISOString();
 const CHECKOUT = "/Users/o/work/studio";
 const DESKTOP_CLAUDE = "/Users/o/Library/Application Support/Claude/claude-code/a/claude.app/Contents/MacOS/claude --output-format stream-json";
 
@@ -337,5 +343,289 @@ describe("the machine watch's owner words", () => {
     expect(machineOwnerOf(p({ kind: "loomwright", detail: "ci_slot" }))).toBe("registered:ci_slot");
     expect(machineOwnerOf(p({ kind: "host_session" }))).toBe("host_session");
     expect(machineOwnerOf(p({ kind: "other" }))).toBe("other");
+  });
+});
+
+describe("killing a leftover (POST /health/kill and its due work)", () => {
+  let tmp: string;
+  let store: Store;
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), "studio-health-kill-"));
+    store = new Store({ dataDir: join(tmp, "data") });
+  });
+  afterEach(() => {
+    if (store.isOpen) store.close();
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  const LEAK_PS = "   10     1    10  98.0 524288 Wed Dec  9 17:00:00 2026     node vitest/dist/workers/forks.js\n";
+  const LEAK_CWD = `p10\nfcwd\nn${CHECKOUT}/.claude/worktrees/leak\n`;
+  const LEAK = { pid: 10, started_at: new Date(Date.UTC(2026, 11, 9, 17, 0, 0)).toISOString(), cmd_hash: commandHash("node vitest/dist/workers/forks.js") };
+
+  /** Fake tools whose ps answer the test can change between ticks, and a signaller that records. */
+  function world(psText = LEAK_PS) {
+    const state = { ps: psText, now: NOW };
+    const signals: string[] = [];
+    const base = deps({});
+    const d = {
+      ...base,
+      exec: (async (file: string) => (file === "/bin/ps" ? { ok: true, stdout: state.ps, message: "" } : file === "/usr/sbin/lsof" ? { ok: true, stdout: LEAK_CWD, message: "" } : { ok: false, stdout: "", message: "no" })) as ExecFn,
+      now: () => new Date(state.now),
+    };
+    const signaller = {
+      signal: (pid: number, signal: "SIGTERM" | "SIGKILL") => {
+        signals.push(`${signal} ${pid}`);
+        return true;
+      },
+    };
+    return { state, signals, d, signaller };
+  }
+
+  const kctx = (): HealthContext => ({ checkouts: [CHECKOUT], sessions: [], loomwright: { status: "absent", message: "" } });
+  const decide = (id: number, decision: "once" | "deny") => decideApproval(store, { id, decision, by: "owner" }, new Date(NOW));
+
+  it("holds one card naming every field, dedupes a second ask, and signals nothing until the owner decides", async () => {
+    const w = world();
+    const first = await requestKill(store, LEAK, kctx(), w.d);
+    expect(first).toMatchObject({ ok: true, deduped: false });
+    const card = getApproval(store, first.ok ? first.approval_id : 0);
+    expect(card).toMatchObject({ status: "pending", requesting_session: null, action: "Kill leftover process 10 (node)" });
+    const payload = JSON.parse(card?.payload_json ?? "{}") as Record<string, unknown>;
+    expect(payload).toMatchObject({ source: "health-kill", pid: 10, started_at: LEAK.started_at, cmd_hash: LEAK.cmd_hash, cpu_pct: 98, rss_mb: 512, owner: { kind: "checkout" }, loses: KILL_LOSES });
+    expect(await requestKill(store, LEAK, kctx(), w.d)).toEqual({ ok: true, approval_id: first.ok ? first.approval_id : 0, deduped: true });
+    expect(await settleKills(store, kctx, { ...w.d, signaller: w.signaller })).toEqual([]);
+    expect(w.signals).toEqual([]);
+  });
+
+  it("the card's display names the pid, command, owner, age, CPU, memory and what is lost", () => {
+    const [p] = attributeProcesses({ table: parsePs(LEAK_PS), pids: [10], cwds: parseLsofCwd(LEAK_CWD), checkouts: [CHECKOUT], sessions: [], nowMs: NOW });
+    const text = killCardDisplay(p as NonNullable<typeof p>);
+    for (const line of ["PID: 10", "Command: node vitest/dist/workers/forks.js", `Owner: worktree ${CHECKOUT}/.claude/worktrees/leak of ${CHECKOUT}`, "Age: 21 h", "CPU: 98.0%  Memory: 512 MB", `What is lost: ${KILL_LOSES}`]) expect(text).toContain(line);
+  });
+
+  it("refuses a process that is gone, reused, or not a leftover, with no card", async () => {
+    const w = world();
+    expect(await requestKill(store, { ...LEAK, pid: 11 }, kctx(), w.d)).toMatchObject({ ok: false, error: "gone" });
+    expect(await requestKill(store, { ...LEAK, started_at: "2026-12-10T00:00:00.000Z" }, kctx(), w.d)).toMatchObject({ ok: false, error: "changed" });
+    expect(await requestKill(store, LEAK, { ...kctx(), checkouts: [] }, w.d)).toMatchObject({ ok: false, error: "not_offered" });
+    expect(store.prepare("SELECT count(*) FROM approvals").pluck().get()).toBe(0);
+  });
+
+  it("on a once: re-checks, sends TERM, then KILL only after the grace and only to the same process", async () => {
+    const w = world();
+    const asked = await requestKill(store, LEAK, kctx(), w.d);
+    const id = asked.ok ? asked.approval_id : 0;
+    decide(id, "once");
+    const s = { ...w.d, signaller: w.signaller };
+    expect(await settleKills(store, kctx, s)).toEqual([]);
+    expect(w.signals).toEqual(["SIGTERM 10"]);
+    w.state.now = NOW + KILL_GRACE_MS - 1;
+    expect(await settleKills(store, kctx, s)).toEqual([]);
+    expect(w.signals).toEqual(["SIGTERM 10"]);
+    w.state.now = NOW + KILL_GRACE_MS;
+    expect(await settleKills(store, kctx, s)).toEqual([{ approval_id: id, outcome: "killed" }]);
+    expect(w.signals).toEqual(["SIGTERM 10", "SIGKILL 10"]);
+    // Settled once: a later tick does nothing more.
+    expect(await settleKills(store, kctx, s)).toEqual([]);
+    expect(recentKills(store)).toEqual([{ approval_id: id, pid: 10, status: "approved", outcome: "killed", text: expect.stringContaining("sent KILL") }]);
+  });
+
+  it("answers a second ask with the approved card until it settles, so reopening the page never doubles a kill", async () => {
+    const w = world();
+    const asked = await requestKill(store, LEAK, kctx(), w.d);
+    const id = asked.ok ? asked.approval_id : 0;
+    decide(id, "once");
+    // Approved, not yet ticked: the same card, no second one.
+    expect(await requestKill(store, LEAK, kctx(), w.d)).toEqual({ ok: true, approval_id: id, deduped: true });
+    const s = { ...w.d, signaller: w.signaller };
+    await settleKills(store, kctx, s);
+    // TERM sent, waiting out the grace: still the same card.
+    expect(await requestKill(store, LEAK, kctx(), w.d)).toEqual({ ok: true, approval_id: id, deduped: true });
+    expect(store.prepare("SELECT count(*) FROM approvals").pluck().get()).toBe(1);
+    expect(w.signals).toEqual(["SIGTERM 10"]);
+  });
+
+  it("settles as ended when TERM was enough, and never KILLs a pid reused by another process", async () => {
+    const w = world();
+    const asked = await requestKill(store, LEAK, kctx(), w.d);
+    const id = asked.ok ? asked.approval_id : 0;
+    decide(id, "once");
+    const s = { ...w.d, signaller: w.signaller };
+    await settleKills(store, kctx, s);
+    // Pid 10 now belongs to a new process with another start time.
+    w.state.ps = "   10     1    10   1.0  1024 Thu Dec 10 14:00:00 2026     /Applications/Other.app/Contents/MacOS/Other\n";
+    w.state.now = NOW + KILL_GRACE_MS;
+    expect(await settleKills(store, kctx, s)).toEqual([{ approval_id: id, outcome: "terminated" }]);
+    expect(w.signals).toEqual(["SIGTERM 10"]);
+  });
+
+  it("signals nothing on a deny, or when the pid changed between the card and the yes", async () => {
+    const w = world();
+    const a = await requestKill(store, LEAK, kctx(), w.d);
+    decide(a.ok ? a.approval_id : 0, "deny");
+    const s = { ...w.d, signaller: w.signaller };
+    expect(await settleKills(store, kctx, s)).toEqual([{ approval_id: a.ok ? a.approval_id : 0, outcome: "denied" }]);
+    const b = await requestKill(store, LEAK, kctx(), w.d);
+    decide(b.ok ? b.approval_id : 0, "once");
+    w.state.ps = "   10     1    10   1.0  1024 Thu Dec 10 14:00:00 2026     /Applications/Other.app/Contents/MacOS/Other\n";
+    expect(await settleKills(store, kctx, s)).toEqual([{ approval_id: b.ok ? b.approval_id : 0, outcome: "changed" }]);
+    expect(w.signals).toEqual([]);
+  });
+
+  it("the route refuses a malformed body and answers 409 for a process that is not a leftover", async () => {
+    const part = makeHealthPart({ deps: deps({ "/bin/ps": LEAK_PS, "/usr/sbin/lsof": LEAK_CWD }) });
+    const kill = part.routes.find((r) => r.path === "/health/kill");
+    const req = (body: unknown) => ({ params: {}, query: {}, body, store, now: () => new Date(NOW) }) as ContributedRouteRequest;
+    expect((await kill?.handler(req({ pid: "10" })))?.status).toBe(400);
+    expect((await kill?.handler(req(LEAK)))?.body).toMatchObject({ error: "not_offered" });
+    store.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, NULL, ?, ?)").run(CHECKOUT, "2026-12-01T00:00:00Z", "2026-12-01T00:00:00Z");
+    expect((await kill?.handler(req(LEAK)))?.body).toMatchObject({ approval_id: expect.any(Number), deduped: false });
+  });
+
+  it("names kill and hold as owner-only writes for the API server's session check, and nothing else", () => {
+    expect(isHealthActionWrite("POST", "/health/kill")).toBe(true);
+    expect(isHealthActionWrite("POST", "/health/hold")).toBe(true);
+    for (const [method, path] of [["GET", "/health/kill"], ["GET", "/health"], ["GET", "/health/storage"], [undefined, "/health/kill"], ["POST", "/health/killx"]] as const) expect(isHealthActionWrite(method, path), `${method} ${path}`).toBe(false);
+  });
+
+  it("the route refuses a kernel session with 403 and raises no card, even for a real leftover", async () => {
+    const part = makeHealthPart({ deps: deps({ "/bin/ps": LEAK_PS, "/usr/sbin/lsof": LEAK_CWD }) });
+    const kill = part.routes.find((r) => r.path === "/health/kill");
+    const req = (body: unknown, client: string) => ({ params: {}, query: {}, body, store, now: () => new Date(NOW), caller: { client } }) as unknown as ContributedRouteRequest;
+    store.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, NULL, ?, ?)").run(CHECKOUT, "2026-12-01T00:00:00Z", "2026-12-01T00:00:00Z");
+    expect(await kill?.handler(req(LEAK, "session"))).toEqual({ status: 403, body: { error: "session_refused", message: expect.any(String) } });
+    expect(store.prepare("SELECT count(*) FROM approvals").pluck().get()).toBe(0);
+    expect(store.prepare("SELECT count(*) FROM events WHERE kind = 'health_kill_requested'").pluck().get()).toBe(0);
+    // The same leftover from the app (the owner) still gets its card.
+    expect((await kill?.handler(req(LEAK, "app")))?.body).toMatchObject({ approval_id: expect.any(Number), deduped: false });
+  });
+});
+
+describe("the Optimise list's storage rows (GET /health/storage)", () => {
+  const DIRS = [`/cache/lw/18.13.1`, `/cache/lw/18.15.0`, `/cache/lw/17.0.0`, `${CHECKOUT}/.claude/worktrees`, `${CHECKOUT}-lanes`, "/data", "/data/app", "/data/memory", "/private/tmp/claude-501"];
+  const io = { isDir: (p: string) => DIRS.includes(p) || p === "/cache/lw", listDir: (p: string) => (p === "/cache/lw" ? ["18.13.1", "18.15.0", "17.0.0", "notes.txt"] : []) };
+  const du = (sizes: Record<string, number | undefined>): ExecFn => async (_file, args) => {
+    const kb = sizes[args[args.length - 1] ?? ""];
+    return kb === undefined ? { ok: false, stdout: "", message: "du failed" } : { ok: true, stdout: `${kb}\t${args[args.length - 1]}\n`, message: "" };
+  };
+  const input = (over: Partial<Parameters<typeof readStorage>[0]> = {}) => ({ checkouts: [CHECKOUT], dataDir: "/data", activeInstall: "/cache/lw/18.13.1", liveVersions: ["18.15.0"], janitorStorage: true, scratchRoots: ["/private/tmp/claude-501"], ...over });
+
+  it("ranks every known folder by size; the active and live versions are never removable, an old one goes to janitor", async () => {
+    const sizes = { "/cache/lw/18.13.1": 40_960, "/cache/lw/18.15.0": 40_960, "/cache/lw/17.0.0": 30_720, [`${CHECKOUT}/.claude/worktrees`]: 2_097_152, [`${CHECKOUT}-lanes`]: 1_048_576, "/data": 10_240, "/data/app": 7_168, "/data/memory": 1_024, "/private/tmp/claude-501": undefined };
+    const reading = await readStorage(input(), { exec: du(sizes), ...io, now: () => new Date(NOW) });
+    expect(reading.rows.map((r) => [r.id, r.size_mb, r.action])).toEqual([
+      [`worktrees:${CHECKOUT}`, 2048, "report"],
+      [`lanes:${CHECKOUT}`, 1024, "janitor"],
+      ["plugin-version:18.13.1", 40, "report"],
+      ["plugin-version:18.15.0", 40, "report"],
+      ["plugin-version:17.0.0", 30, "janitor"],
+      ["studio-data:app", 7, "report"],
+      // The rest of the data folder: its 10 MB less the 7 + 1 MB of its named parts.
+      ["studio-data", 2, "report"],
+      ["studio-data:memory", 1, "report"],
+      // A folder du could not measure reads null, never 0, and sorts last.
+      ["scratch:/private/tmp/claude-501", null, "report"],
+    ]);
+    expect(reading.rows.find((r) => r.id === "plugin-version:18.13.1")?.why).toMatch(/active install/);
+    expect(reading.rows.find((r) => r.id === "plugin-version:18.15.0")?.why).toMatch(/live run/);
+    expect(reading.total_mb).toBe(2048 + 1024 + 40 + 40 + 30 + 10);
+    expect(reading.rows.filter((r) => r.id.startsWith("studio-data")).every((r) => r.action === "report" && /D71|uninstalling|never deletes/.test(r.why))).toBe(true);
+  });
+
+  it("reads the rest of the data folder as null, never a wrong size, when one of its parts could not be measured", async () => {
+    const reading = await readStorage(input(), { exec: du({ "/data": 10_240, "/data/app": 7_168 }), ...io, now: () => new Date(NOW) });
+    expect(reading.rows.find((r) => r.id === "studio-data")?.size_mb).toBeNull();
+    expect(reading.rows.find((r) => r.id === "studio-data:app")?.size_mb).toBe(7);
+  });
+
+  it("offers no delete of an old version until the installed janitor reports a storage group", async () => {
+    const reading = await readStorage(input({ janitorStorage: false }), { exec: du({}), ...io, now: () => new Date(NOW) });
+    expect(reading.rows.find((r) => r.id === "plugin-version:17.0.0")).toMatchObject({ action: "report", why: expect.stringMatching(/no storage group yet/) });
+  });
+
+  it("reads janitor's storage group and the live versions from the store, and serves one measurement to every reader", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "studio-health-storage-"));
+    const store = new Store({ dataDir: join(tmp, "data") });
+    try {
+      store.prepare("INSERT INTO loomwright_report_results (workspace_id, report, source, plugin_version, started_at, status, result_path) VALUES (1, 'janitor', 'contract', '18.13.1', ?, 'ok', 'loomwright-reports/1/janitor.json')").run(NOW_ISO);
+      const texts: Record<string, string> = { [join(store.dataDir, "loomwright-reports/1/janitor.json")]: JSON.stringify({ groups: [{ group: "processes" }] }) };
+      const read = (p: string) => texts[p];
+      expect(janitorHasStorage(store, store.dataDir, read)).toBe(false);
+      texts[join(store.dataDir, "loomwright-reports/1/janitor.json")] = JSON.stringify({ groups: [{ group: "storage" }] });
+      expect(janitorHasStorage(store, store.dataDir, read)).toBe(true);
+
+      store.prepare("INSERT INTO sessions (agent, status, loomwright_path) VALUES ('wright', 'running', '/cache/lw/18.15.0')").run();
+      store.prepare("INSERT INTO sessions (agent, status, loomwright_path) VALUES ('old', 'completed', '/cache/lw/17.0.0')").run();
+      expect(liveLoomwrightVersions(store)).toEqual(["18.15.0"]);
+
+      const { exec, calls } = fakeExec({ "/usr/bin/du": "1024\t/x\n" });
+      const part = makeHealthPart({ deps: { ...deps({}), exec }, storage: { ...io, uid: 501 } });
+      const route = part.routes.find((r) => r.path === "/health/storage");
+      const req = { params: {}, query: {}, body: undefined, store, now: () => new Date(NOW) } as ContributedRouteRequest;
+      const first = (await route?.handler(req))?.body as { storage: { rows: unknown[] } };
+      const duCalls = calls.length;
+      await route?.handler(req);
+      expect(calls.length).toBe(duCalls);
+      await route?.handler({ ...req, query: { fresh: "1" } });
+      expect(calls.length).toBeGreaterThan(duCalls);
+      expect(Array.isArray(first.storage.rows)).toBe(true);
+    } finally {
+      store.close();
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Hold and Release (POST /health/hold), through Loomwright's automate-hold.sh", () => {
+  let tmp: string;
+  let store: Store;
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), "studio-health-hold-"));
+    store = new Store({ dataDir: join(tmp, "data") });
+    store.prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, 'run-7', 1, 'wright', '/automate', ?)").run(CHECKOUT, NOW_ISO);
+    store.prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at, settled_at) VALUES (?, 'run-1', 1, 'wright', '/automate', ?, ?)").run(CHECKOUT, NOW_ISO, NOW_ISO);
+  });
+  afterEach(() => {
+    if (store.isOpen) store.close();
+    rmSync(tmp, { recursive: true, force: true });
+  });
+  const SCRIPT = `${LW}/scripts/automate-hold.sh`;
+  const RUN_FILE = `${CHECKOUT}/.supervisor/automate/run-7.md`;
+  const lwStatus = { status: "ok", install_path: LW, version: "18.20.0" } as unknown as LoomwrightAdapterStatus;
+  const reqOf = (body: unknown, client = "app") => ({ params: {}, query: {}, body, store, now: () => new Date(NOW), status: { loomwright: () => lwStatus }, caller: { client } }) as unknown as ContributedRouteRequest;
+
+  it("is not offered while the active Loomwright has no automate-hold.sh", async () => {
+    const part = makeHealthPart({ deps: deps(KERNEL_ANSWERS) });
+    const hold = part.routes.find((r) => r.path === "/health/hold");
+    expect((await hold?.handler(reqOf({ lane_run: 1, verb: "hold" })))?.status).toBe(409);
+    const full = part.routes.find((r) => r.method === "GET" && r.path === "/health");
+    expect(((await full?.handler(reqOf(undefined)))?.body as { holds: unknown[] }).holds).toEqual([]);
+  });
+
+  it("lists each unsettled linked run with its hold read from status --json", async () => {
+    const d = deps({ ...KERNEL_ANSWERS, [`/bin/bash ${SCRIPT} status ${RUN_FILE} --json`]: JSON.stringify({ hold: { state: "held", by: "owner", since: NOW_ISO, reason: "load" } }) }, [SCRIPT]);
+    expect(await readHolds(store, LW, d.exec)).toEqual([{ lane_run: 1, checkout: CHECKOUT, run_id: "run-7", run_file: RUN_FILE, hold: { state: "held", by: "owner", since: NOW_ISO, reason: "load" }, status_note: null }]);
+    const bad = deps({ [`/bin/bash ${SCRIPT} status`]: "not json" }, [SCRIPT]);
+    expect((await readHolds(store, LW, bad.exec))[0]).toMatchObject({ hold: undefined, status_note: expect.stringMatching(/no JSON/) });
+  });
+
+  it("holds and releases as the owner's command, and refuses a kernel session, a settled run and bad input", async () => {
+    const d = deps({ [`/bin/bash ${SCRIPT} hold`]: "held\n", [`/bin/bash ${SCRIPT} release`]: "released\n" }, [SCRIPT]);
+    const part = makeHealthPart({ deps: d });
+    const hold = part.routes.find((r) => r.path === "/health/hold");
+    expect((await hold?.handler(reqOf({ lane_run: 1, verb: "hold" }, "session")))?.status).toBe(403);
+    expect((await hold?.handler(reqOf({ lane_run: 1, verb: "pause" })))?.status).toBe(400);
+    expect((await hold?.handler(reqOf({ lane_run: 2, verb: "hold" })))?.status).toBe(404);
+    expect(await hold?.handler(reqOf({ lane_run: 1, verb: "hold", reason: "load 44 on 12 cpus" }))).toEqual({ status: 200, body: { output: "held" } });
+    expect(d.calls).toContain(`/bin/bash ${SCRIPT} hold ${RUN_FILE} --reason load 44 on 12 cpus --owner-command Hold run run-7 (Studio, System health)`);
+    expect(await hold?.handler(reqOf({ lane_run: 1, verb: "release" }))).toEqual({ status: 200, body: { output: "released" } });
+    expect(d.calls).toContain(`/bin/bash ${SCRIPT} release ${RUN_FILE} --owner-command Release run run-7 (Studio, System health)`);
+  });
+
+  it("passes on Loomwright's refusal word for word", async () => {
+    const { exec } = fakeExec({});
+    const part = makeHealthPart({ deps: { ...deps({}, [SCRIPT]), exec: async (f, a) => (a[1] === "hold" ? { ok: false, stdout: "", message: "run is not active" } : exec(f, a)) } });
+    const hold = part.routes.find((r) => r.path === "/health/hold");
+    expect(await hold?.handler(reqOf({ lane_run: 1, verb: "hold" }))).toEqual({ status: 409, body: { error: "refused", message: "run is not active" } });
   });
 });

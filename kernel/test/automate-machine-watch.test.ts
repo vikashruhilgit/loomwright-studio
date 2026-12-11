@@ -446,7 +446,7 @@ describe("the hold executor (the cockpit's process half)", () => {
     const seen: { script: string; args: readonly string[]; cwd: string }[] = [];
     const run = holdReleaseWith({ run: async (script, args, opts) => (seen.push({ script, args, cwd: opts.cwd }), { code: 0, stdout: "hold: entered — owner — x\n", stderr: "" }) });
     expect(await run("/lw", "/co", "hold_run", "automate-r", "approval 3: Hold", "owner approved")).toBe("done: hold: entered — owner — x");
-    expect(seen[0]).toEqual({ script: "/lw/scripts/automate-hold.sh", args: ["hold", ".supervisor/automate/automate-r.md", "--by", "owner", "--reason", "owner approved", "--owner-command", "approval 3: Hold"], cwd: "/co" });
+    expect(seen[0]).toEqual({ script: "/lw/scripts/automate-hold.sh", args: ["hold", ".supervisor/automate/automate-r.md", "--reason", "owner approved", "--owner-command", "approval 3: Hold"], cwd: "/co" });
     const failing = holdReleaseWith({ run: async () => ({ code: 2, stdout: "", stderr: "usage\n" }) });
     expect(await failing("/lw", "/co", "release_run", "automate-r", "c", "r")).toBe("failed: automate-hold.sh exited 2: usage");
   });

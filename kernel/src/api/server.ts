@@ -26,6 +26,7 @@ import { isReadyRecheck } from "../loomwright/ready-check.js";
 import { isPluginUpdateStart } from "../loomwright/plugin-update.js";
 import { isManagerSlotWrite } from "../loomwright/project-crew.js";
 import { isMachineWatchWrite } from "../automate/machine-watch.js";
+import { isHealthActionWrite } from "../console/health.js";
 import { isApprovalDecideWrite } from "../approvals/routes.js";
 import type { AwayState } from "../console/away.js";
 import { isPaused, pauseOrigin, releasePause } from "../console/pause.js";
@@ -788,6 +789,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D70: the machine watch and its watcher are the owner's; a kernel-started session (the watcher included) never sets them.
       req.resume();
       send(res, 403, { error: "session_refused", message: "the machine watch is the owner's to set: a session can't name a watcher or turn it on" });
+      return;
+    }
+    if (isHealthActionWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D70: a kill or a run hold is the owner's command from System health; a kernel-started session never sends one.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "kill and hold are the owner's commands from System health: a session can't send them" });
       return;
     }
     if (isLaneAnswerWrite(req.method, path) && seenClientOf(req.headers) === "session") {

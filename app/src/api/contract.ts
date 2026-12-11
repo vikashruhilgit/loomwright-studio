@@ -267,6 +267,9 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "PUT", path: "/loomwright/plugin-update/unattended", origin: "d66" },
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
+  { method: "POST", path: "/health/kill", origin: "d70" },
+  { method: "GET", path: "/health/storage", origin: "d70" },
+  { method: "POST", path: "/health/hold", origin: "d70" },
 ]);
 
 // ---- Shared shapes -------------------------------------------------------------
@@ -2143,6 +2146,9 @@ export interface ContractRouteMap {
   "POST /loomwright/plugin-update": Route<NoQuery, undefined, PluginUpdateResponse>;
   "GET /health": Route<NoQuery, undefined, HealthResponse>;
   "GET /health/summary": Route<NoQuery, undefined, HealthSummaryResponse>;
+  "POST /health/kill": Route<NoQuery, HealthKillBody, HealthKillResponse>;
+  "GET /health/storage": Route<{ readonly fresh?: "1" }, undefined, HealthStorageResponse>;
+  "POST /health/hold": Route<NoQuery, HealthHoldBody, HealthHoldResponse>;
 }
 
 /** lq8 (D60): one lane of a kernel-started parallel run, as Loomwright's `lane-status` and the kernel's usage count report it. */
@@ -2544,9 +2550,73 @@ export interface HealthReading {
   readonly warnings: readonly string[];
 }
 
-/** `GET /health`. */
+/** A kill card's state: `outcome` is null until the kernel settles it. Mirrors `kernel/src/health/kill.ts`. */
+export type HealthKillOutcome = "terminated" | "killed" | "gone" | "changed" | "not_offered" | "denied" | "signal_failed";
+
+export interface HealthKillRecord {
+  readonly approval_id: number;
+  readonly pid: number;
+  readonly status: string;
+  readonly outcome: HealthKillOutcome | null;
+  readonly text: string | null;
+}
+
+/** One linked parallel run and its hold, as Loomwright's `automate-hold.sh status --json` reads it. Mirrors `kernel/src/health/hold.ts`. */
+export interface HealthHoldRun {
+  readonly lane_run: number;
+  readonly checkout: string;
+  readonly run_id: string;
+  readonly run_file: string;
+  /** null: not held. Absent: Loomwright's status could not be read (`status_note` says why). */
+  readonly hold?: { readonly state: string; readonly by: string | null; readonly since: string | null; readonly reason: string | null } | null;
+  readonly status_note: string | null;
+}
+
+/** `GET /health`. `holds` is empty unless the active Loomwright has `automate-hold.sh`. */
 export interface HealthResponse {
   readonly health: HealthReading;
+  readonly kills?: readonly HealthKillRecord[];
+  readonly holds?: readonly HealthHoldRun[];
+}
+
+/** `POST /health/kill`: the owner's ask, with the identity `GET /health` gave. 403 from a session, 409 `gone`/`changed`/`not_offered` after the kernel's re-check. */
+export interface HealthKillBody {
+  readonly pid: number;
+  readonly started_at: IsoTime;
+  readonly cmd_hash: string;
+}
+
+export interface HealthKillResponse {
+  readonly approval_id: number;
+  readonly deduped: boolean;
+}
+
+/** A storage row of the Optimise list. `janitor`: the Cleanup tab's janitor rows clear it; `report`: nothing in Studio does. */
+export interface HealthStorageRow {
+  readonly id: string;
+  readonly what: string;
+  readonly path: string;
+  readonly size_mb: number | null;
+  readonly action: "report" | "janitor";
+  readonly why: string;
+  /** The saved workspace a checkout row belongs to: its Cleanup tab is `#/loomwright/<id>/cleanup`. */
+  readonly workspace_id: number | null;
+}
+
+/** `GET /health/storage`: measured on demand (cached five minutes; `?fresh=1` re-measures). */
+export interface HealthStorageResponse {
+  readonly storage: { readonly at: IsoTime; readonly rows: readonly HealthStorageRow[]; readonly total_mb: number };
+}
+
+/** `POST /health/hold`: the owner's Hold or Release of one linked run. 403 from a session, 409 without automate-hold.sh or on Loomwright's refusal. */
+export interface HealthHoldBody {
+  readonly lane_run: number;
+  readonly verb: "hold" | "release";
+  readonly reason?: string;
+}
+
+export interface HealthHoldResponse {
+  readonly output: string;
 }
 
 export interface HealthSummary {

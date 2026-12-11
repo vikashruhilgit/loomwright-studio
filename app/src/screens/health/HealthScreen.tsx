@@ -2,13 +2,14 @@
 // swap, disk free per volume), Loomwright's own lane-admission state, what Pause all and a Loomwright hold each
 // pause, and the heaviest processes, each with its owner.
 //
-// Read-only. `GET /health` is read on mount and every `PAGE_POLL_MS`; the last good reading stays on screen through a
+// The page reads; its actions live in `./HealthActions.tsx`, each asking the kernel, never acting itself. `GET /health` is read on mount and every `PAGE_POLL_MS`; the last good reading stays on screen through a
 // failed read, marked with what failed. No threshold ships (invariant 1): numbers show with no warning colour. A
 // process the kernel marks a leftover (a saved checkout's, worktree's or lane's, with no live session on its parent
 // chain) is labelled so with the kernel's reason; everything else is report-only. Every string from the kernel is a
 // React text child, never markup.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ApiResult, HealthProcess, HealthReading, HealthResponse, StudioBridge } from "../../api/contract";
+import type { ApiResult, HealthHoldRun, HealthKillRecord, HealthProcess, HealthReading, HealthResponse, StudioBridge } from "../../api/contract";
+import { HoldControls, KillControl, Optimise, RecentKills } from "./HealthActions";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { formatHomePath } from "../../shell/home-path";
@@ -33,6 +34,8 @@ type Problem = { readonly kind: "unreachable" } | { readonly kind: "unsupported"
 
 interface Read {
   readonly reading: HealthReading | undefined;
+  readonly kills: readonly HealthKillRecord[];
+  readonly holds: readonly HealthHoldRun[];
   readonly problem: Problem | undefined;
   readonly busy: boolean;
 }
@@ -46,7 +49,7 @@ function problemOf(result: ApiResult<HealthResponse> | undefined): Problem | und
 }
 
 export function useHealthRead(api: StudioBridge, pollMs: number = PAGE_POLL_MS): Read & { readonly refetch: () => void } {
-  const [read, setRead] = useState<Read>({ reading: undefined, problem: undefined, busy: true });
+  const [read, setRead] = useState<Read>({ reading: undefined, kills: [], holds: [], problem: undefined, busy: true });
   const generation = useRef(0);
   const refetch = useCallback(() => {
     generation.current += 1;
@@ -61,7 +64,14 @@ export function useHealthRead(api: StudioBridge, pollMs: number = PAGE_POLL_MS):
       }
       if (generation.current !== mine) return;
       const ok = result?.ok === true && typeof result.body?.health === "object" && result.body.health !== null ? result.body.health : undefined;
-      setRead((r) => ({ reading: ok ?? r.reading, problem: ok === undefined ? problemOf(result) : undefined, busy: false }));
+      const body = ok === undefined || result?.ok !== true ? undefined : result.body;
+      setRead((r) => ({
+        reading: ok ?? r.reading,
+        kills: body === undefined ? r.kills : Array.isArray(body.kills) ? body.kills : [],
+        holds: body === undefined ? r.holds : Array.isArray(body.holds) ? body.holds : [],
+        problem: ok === undefined ? problemOf(result) : undefined,
+        busy: false,
+      }));
     })();
   }, [api]);
   useEffect(() => {
@@ -147,13 +157,14 @@ function Machine({ reading }: { readonly reading: HealthReading }) {
   );
 }
 
-function PauseAndHold({ reading }: { readonly reading: HealthReading }) {
+function PauseAndHold({ api, reading, holds, home, onDone }: { readonly api: StudioBridge; readonly reading: HealthReading; readonly holds: readonly HealthHoldRun[]; readonly home: string | undefined; readonly onDone: () => void }) {
   const admission = admissionText(reading);
   return (
     <section className="health-section" aria-label="Pausing and holding" data-testid={IDS.pause}>
       <h2 className="health-heading">Pausing and holding</h2>
       <p className="health-text">{PAUSE_ALL_TEXT}</p>
       <p className="health-text">{holdText(reading)}</p>
+      <HoldControls api={api} reading={reading} holds={holds} home={home} onDone={onDone} />
       {admission === null ? null : (
         <p className="health-text" data-testid={IDS.admission}>
           {admission} <span className="health-detail">This is Loomwright's own behaviour, not a Studio setting.</span>
@@ -163,7 +174,7 @@ function PauseAndHold({ reading }: { readonly reading: HealthReading }) {
   );
 }
 
-function ProcessRow({ p, home }: { readonly p: HealthProcess; readonly home: string | undefined }) {
+function ProcessRow({ api, p, home, onAsked }: { readonly api: StudioBridge; readonly p: HealthProcess; readonly home: string | undefined; readonly onAsked: () => void }) {
   return (
     <tr className="health-row" data-testid={IDS.processRow} data-pid={p.pid} data-owner={p.owner.kind} data-leftover={p.kill.offered ? "yes" : "no"}>
       <td className="health-num">{p.pid}</td>
@@ -181,6 +192,7 @@ function ProcessRow({ p, home }: { readonly p: HealthProcess; readonly home: str
         <span className="health-owner">{ownerText(p.owner)}</span>
         {p.kill.offered ? <Badge tone="neutral">leftover</Badge> : null}
         <span className="health-detail">{p.kill.why}</span>
+        {p.kill.offered ? <KillControl api={api} p={p} onAsked={onAsked} /> : null}
       </td>
       <td className="health-num">{formatAge(p.age_s)}</td>
       <td className="health-num">{`${p.cpu_pct.toFixed(1)}%`}</td>
@@ -189,12 +201,12 @@ function ProcessRow({ p, home }: { readonly p: HealthProcess; readonly home: str
   );
 }
 
-function Processes({ reading, home }: { readonly reading: HealthReading; readonly home: string | undefined }) {
+function Processes({ api, reading, home, onAsked }: { readonly api: StudioBridge; readonly reading: HealthReading; readonly home: string | undefined; readonly onAsked: () => void }) {
   return (
     <section className="health-section" aria-label="Processes" data-testid={IDS.processes}>
       <h2 className="health-heading">Heaviest processes</h2>
       <p className="health-detail">
-        The top processes by CPU and by memory. A leftover is a process in one of your saved checkouts, their worktrees or lanes with no live session on its parent chain. Everything else is report-only.
+        The top processes by CPU and by memory. A leftover is a process in one of your saved checkouts, their worktrees or lanes with no live session on its parent chain: Kill… asks for an approval card naming it. Everything else is report-only.
       </p>
       {reading.processes_note === null ? null : <p className="health-detail">{reading.processes_note}</p>}
       {reading.processes.length === 0 ? null : (
@@ -211,7 +223,7 @@ function Processes({ reading, home }: { readonly reading: HealthReading; readonl
           </thead>
           <tbody>
             {reading.processes.map((p) => (
-              <ProcessRow key={`${p.pid}-${p.started_at}`} p={p} home={home} />
+              <ProcessRow key={`${p.pid}-${p.started_at}`} api={api} p={p} home={home} onAsked={onAsked} />
             ))}
           </tbody>
         </table>
@@ -228,7 +240,7 @@ export interface HealthScreenProps {
 }
 
 export function HealthScreen({ api, pollMs }: HealthScreenProps) {
-  const { reading, problem, busy, refetch } = useHealthRead(api, pollMs);
+  const { reading, kills, holds, problem, busy, refetch } = useHealthRead(api, pollMs);
   const home = useHomeDir(api);
   return (
     <div className="health" data-testid={IDS.screen}>
@@ -245,8 +257,10 @@ export function HealthScreen({ api, pollMs }: HealthScreenProps) {
       {reading === undefined ? null : (
         <div className="health-body">
           <Machine reading={reading} />
-          <PauseAndHold reading={reading} />
-          <Processes reading={reading} home={home} />
+          <PauseAndHold api={api} reading={reading} holds={holds} home={home} onDone={refetch} />
+          <Processes api={api} reading={reading} home={home} onAsked={refetch} />
+          <RecentKills kills={kills} />
+          <Optimise api={api} reading={reading} home={home} />
           <p className="health-detail health-limits">{HONEST_LIMITS}</p>
         </div>
       )}

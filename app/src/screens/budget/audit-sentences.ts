@@ -335,6 +335,19 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     return `${who} ended ${words(state) ?? "without installing"}${withText(g("message"), ": ")}.`;
   },
   plugin_update_unattended_set: (p) => (fields(p).enabled === true ? "Unattended Loomwright updates were turned on." : "Unattended Loomwright updates were turned off."),
+  // D70: System health's guarded kill of a leftover process. The card is the approval; these say what the kernel did.
+  health_kill_requested: (p) => {
+    const g = reader(p);
+    return `You asked to kill leftover process${withText(g("pid"), " ")} from System health${withText(g("approval_id"), "; card #")} holds it for your approval.`;
+  },
+  health_kill_signalled: (p) => {
+    const g = reader(p);
+    return `After its re-check, the kernel sent TERM to leftover process${withText(g("pid"), " ")}${paren(withText(g("approval_id"), "card #") || undefined)}.`;
+  },
+  health_kill_settled: (p) => {
+    const g = reader(p);
+    return `Kill of leftover process${withText(g("pid"), " ")} ended ${words(g("outcome")) ?? "unrecorded"}${withText(g("text"), ": ")}`.replace(/([^.])$/, "$1.");
+  },
   playbook_created: (p, r) => {
     const g = reader(p);
     return `Playbook ${playbookOf(p, r) ?? "unknown"} was created${withText(g("by"), " by ")}.`;
