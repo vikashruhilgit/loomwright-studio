@@ -3496,6 +3496,8 @@ export type LoomwrightAutomateRun =
       readonly checked: number;
       readonly first_at: string | null;
       readonly last_at: string | null;
+      /** 2026-12-11: a parallel run's waves (null without `- parallel: N`); absent from an older kernel. */
+      readonly waves?: LoomwrightRunWaves | null;
     }
   | { readonly kind: "problem"; readonly origin: LoomwrightRunOrigin; readonly run_id: string; readonly error: string; readonly message: string };
 
@@ -3525,7 +3527,22 @@ export interface LoomwrightBacklogPlan {
   readonly index: boolean;
   /** Each checklist item's path and the plan's own check mark (the board's state is the authority). */
   readonly items: readonly { readonly path: string; readonly checked: boolean; readonly run_check?: LoomwrightRunItemCheck | null; readonly status?: LoomwrightItemStatus | null }[];
-  readonly runs: readonly { readonly run_id: string; readonly status: string; readonly origin: LoomwrightRunOrigin }[];
+  /**
+   * Its runs, newest first. `parallel` and `waves` (2026-12-11, the Queue row's run state) are absent from an older
+   * kernel; `waves` is null for a run with no `- parallel: N`.
+   */
+  readonly runs: readonly { readonly run_id: string; readonly status: string; readonly origin: LoomwrightRunOrigin; readonly parallel?: number | null; readonly waves?: LoomwrightRunWaves | null }[];
+}
+
+/**
+ * A parallel run's waves, read only from its run file (`wavesOf`, `kernel/src/automate/run-history.ts`): `## Current`'s
+ * `wave: N`, each `wave built:` line's wave, round and PR number, whether an `auto-resume: wave_closed — <pr> merged`
+ * line follows it, and how many lanes a `fleet closeout: L<n>` line closed out.
+ */
+export interface LoomwrightRunWaves {
+  readonly current: number | null;
+  readonly built: readonly { readonly wave: number | null; readonly round: number | null; readonly pr: number; readonly merged: boolean }[];
+  readonly closed_out: number;
 }
 
 /** lc-7: the meta branch the page read: none, the one read (and its commit), or why it can't be read. */

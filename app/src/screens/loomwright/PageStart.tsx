@@ -191,7 +191,7 @@ export function ReadyHint({ api, workspace }: { readonly api: StudioBridge; read
 }
 
 /** One plan's Start button and, after a start, what the kernel answered. */
-export function StartButton({ ctx, plan }: { readonly ctx: StartContext; readonly plan: Pick<LoomwrightBacklogPlan, "kind" | "origin" | "path" | "title" | "items"> }) {
+export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: StartContext; readonly plan: Pick<LoomwrightBacklogPlan, "kind" | "origin" | "path" | "title" | "items">; readonly label?: string }) {
   const [busy, setBusy] = useState(false);
   const [shown, setShown] = useState<StartShown | null>(null);
   const [options, setOptions] = useState(false);
@@ -226,8 +226,8 @@ export function StartButton({ ctx, plan }: { readonly ctx: StartContext; readonl
   return (
     <span className="loomwright-start" data-testid="loomwright-plan-start" data-plan={plan.path}>
       <span className="loomwright-start-actions">
-        <Button size="row" variant="secondary" loading={busy} disabled={why !== null} title={why ?? undefined} aria-describedby={why === null ? undefined : whyId} aria-label={`Start a run of ${safe(name)}`} onClick={() => void start()} data-testid="loomwright-plan-start-button">
-          Start
+        <Button size="row" variant="secondary" loading={busy} disabled={why !== null} title={why ?? undefined} aria-describedby={why === null ? undefined : whyId} aria-label={label === "Start" ? `Start a run of ${safe(name)}` : `${label} of ${safe(name)}`} onClick={() => void start()} data-testid="loomwright-plan-start-button">
+          {label}
         </Button>
         {own === null ? (
           <Button size="row" variant="ghost" aria-expanded={options} onClick={() => setOptions(!options)} data-testid="loomwright-plan-start-options">
