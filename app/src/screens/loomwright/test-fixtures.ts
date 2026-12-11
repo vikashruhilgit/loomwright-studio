@@ -108,8 +108,9 @@ export const BACKLOG_BODY = {
   totals: { done: 2, abandoned: 1, follow_up: 1, open: 2, unknown: 0, in_flight: 0 },
   items: [
     { item: "a/one", state: "open", evidence: "## Status: open", pr: null },
-    { item: "a/two", state: "open", evidence: "## Status: open", pr: null },
-    { item: "a/three", state: "done", evidence: "merged", pr: 12 },
+    { item: "a/two", state: "open", evidence: "## Status: open", pr: null, run: ".supervisor/automate/automate-1.md", lane: "automate-1-L2" },
+    { item: "a/_BACKLOG", state: "open", evidence: "a run-level plan doc", pr: null },
+    { item: "a/three", state: "done", evidence: "merged", pr: 12, pr_state: "MERGED", run: ".supervisor/automate/automate-1.md" },
     { item: "a/four", state: "done", evidence: "merged", pr: 13 },
     { item: "a/five", state: "abandoned", evidence: "replaced", pr: null },
     { item: "a/six", state: "follow_up", evidence: "draft", pr: null },
