@@ -703,7 +703,7 @@ function ownerGrantProblem(store: Store, decision: ApprovalDecision, tool: strin
   if (decision !== "once") return "an owner_grant goes only with a once approval";
   if (tool === undefined || !(OWNER_GRANT_ACTIONS as readonly string[]).includes(tool)) return "an owner_grant is only for the approval of a crew member's creation or update";
   if (applier === undefined) return "an owner_grant needs the kernel's applier, which this decision has none of";
-  if (!isMcpKind(grant.kind)) return "owner_grant.kind must be jira or clickup";
+  if (!isMcpKind(grant.kind)) return "owner_grant.kind must be jira, clickup or slack";
   if (!Array.isArray(grant.tools) || grant.tools.length === 0 || grant.tools.some((t) => typeof t !== "string" || t === "")) return "owner_grant.tools must be a non-empty list of tool names";
   const listed = new Set(storedToolsOf(mcpRow(store, grant.kind)?.granted_tools ?? null).map((t) => t.name));
   const unlisted = grant.tools.filter((t) => !listed.has(t));

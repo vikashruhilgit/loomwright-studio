@@ -51,8 +51,8 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe("phase 8 closed sets", () => {
-  it("CONNECTOR_KINDS is github, jira, clickup, frozen", () => {
-    expect(CONNECTOR_KINDS).toEqual(["github", "jira", "clickup"]);
+  it("CONNECTOR_KINDS is github, jira, clickup, slack, frozen", () => {
+    expect(CONNECTOR_KINDS).toEqual(["github", "jira", "clickup", "slack"]);
     expect(Object.isFrozen(CONNECTOR_KINDS)).toBe(true);
   });
 
@@ -279,7 +279,7 @@ describe("agent settings connectors grants", () => {
     write("mason", { ...BASE, connectors: { github: "read" } });
     const r = readAgentSettings(tmp, "mason");
     expect(r.ok && [r.settings.connectors, r.settings.githubWrite, r.settings.mcpGrants]).toEqual([["github"], undefined, undefined]);
-    for (const bad of [{}, { github: "admin" }, { github: true }, { github: ["github"] }, { slack: "read" }, { github: "read", slack: ["x"] }]) {
+    for (const bad of [{}, { github: "admin" }, { github: true }, { github: ["github"] }, { slack: "read" }, { github: "read", linear: ["x"] }]) {
       write("mason", { ...BASE, connectors: bad });
       expect(readAgentSettings(tmp, "mason"), JSON.stringify(bad)).toMatchObject({ ok: false, error: "settings_invalid", field: "connectors" });
     }
@@ -306,7 +306,7 @@ describe("agent settings connectors grants", () => {
   });
 
   it("an unknown kind keeps its entry path, and another bad field is still reported before the object form", () => {
-    write("mason", { ...BASE, connectors: ["github", "slack"] });
+    write("mason", { ...BASE, connectors: ["github", "linear"] });
     expect(readAgentSettings(tmp, "mason")).toMatchObject({ ok: false, error: "settings_invalid", field: "connectors.1" });
     write("mason", { ...BASE, permission_mode: "nope", connectors: { github: "write" } });
     expect(readAgentSettings(tmp, "mason")).toMatchObject({ ok: false, error: "settings_invalid", field: "permission_mode" });
@@ -397,7 +397,7 @@ describe("set connectors (the owner's route)", () => {
 
   it("parseMcpGrantValue and mergeConnectorsGrant: pure forms", () => {
     expect(parseMcpGrantValue("github")).toBeUndefined();
-    expect(parseMcpGrantValue("slack:x")).toBeUndefined();
+    expect(parseMcpGrantValue("linear:x")).toBeUndefined();
     expect(parseMcpGrantValue("jira:a,b")).toEqual({ change: { kind: "jira", tools: ["a", "b"] } });
     expect(parseMcpGrantValue("clickup:none")).toEqual({ change: { kind: "clickup", tools: null } });
     expect(mergeConnectorsGrant(undefined, { kind: "github", level: "read" })).toEqual(["github"]);

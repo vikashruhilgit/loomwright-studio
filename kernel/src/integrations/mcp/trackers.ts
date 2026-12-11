@@ -34,7 +34,8 @@ import { McpClientError, callMcpTool } from "./client.js";
 import type { McpHttpOptions } from "./client.js";
 import { readMcpCredential } from "./credential.js";
 import { isUsableMcpStatus, mcpRow, storedToolsOf } from "./rows.js";
-import type { McpKind } from "./rows.js";
+import type { McpKind, TrackerKind } from "./rows.js";
+import { SLACK_CAPABILITIES, SLACK_MCP_URL } from "./slack.js";
 
 /** What the kernel knows of one ticket tracker's hosted server. */
 export interface McpTrackerDefinition {
@@ -60,10 +61,15 @@ export interface McpTrackerDefinition {
  * (the owner's work account). The ClickUp tool is the one its server lists for
  * filtering tasks (probed, `docs/evidence/phase-8-20g-clickup-reader.md`).
  */
-export const MCP_TRACKERS: Readonly<Record<McpKind, McpTrackerDefinition>> = Object.freeze({
+export const MCP_TRACKERS: Readonly<Record<TrackerKind, McpTrackerDefinition>> = Object.freeze({
   jira: Object.freeze({ url: "https://mcp.atlassian.com/v1/mcp", tool: "searchJiraIssuesUsingJql", label: "Jira" }),
   clickup: Object.freeze({ url: "https://mcp.clickup.com/mcp", tool: "clickup_filter_tasks", label: "ClickUp", lookup: Object.freeze({ list: "clickup_get_list" }) }),
 });
+
+/** The hosted server's address of any MCP kind: a tracker's from `MCP_TRACKERS`, Slack's from `slack.ts` (D75). */
+export function mcpServerUrl(kind: McpKind): string {
+  return kind === "slack" ? SLACK_MCP_URL : MCP_TRACKERS[kind].url;
+}
 
 // ---- Capabilities: a tracker's tools in the owner's words ------------------------------
 
@@ -160,6 +166,8 @@ export const MCP_TRACKER_CAPABILITIES: Readonly<Record<McpKind, readonly McpCapa
       "clickup_delete_chat_message",
     ]),
   ]),
+  // Slack is not a tracker (D75), but its tools are offered in the owner's words the same way (`slack.ts`).
+  slack: SLACK_CAPABILITIES,
 });
 
 /** One capability as `GET /connectors` shows it: its listed tools only (`McpCapability` in `app/src/api/contract.ts`). */
@@ -253,7 +261,7 @@ export function createMcpTicketReader(deps: McpTicketReaderDeps = {}): McpTicket
     try {
       const row = mcpRow(store, kind);
       if (row === undefined || !isUsableMcpStatus(row.status)) return { ok: false, error: "connector_missing" };
-      const url = deps.serverFor !== undefined ? deps.serverFor(kind, store) : MCP_TRACKERS[kind].url;
+      const url = deps.serverFor !== undefined ? deps.serverFor(kind, store) : mcpServerUrl(kind);
       if (url === undefined) return { ok: false, error: "connector_missing" };
       if (!storedToolsOf(row.granted_tools).some((t) => t.name === tool)) return { ok: false, error: "tool_unavailable" };
 

@@ -60,6 +60,7 @@ import { isUsableMcpStatus, mcpRow, mcpRows, storedToolsOf } from "./rows.js";
 import type { McpKind, McpRow } from "./rows.js";
 import { planProxyTools } from "./tools.js";
 import type { McpDropCounts } from "./tools.js";
+import { SLACK_CALLBACK_PORT, SLACK_CLIENT_ID, SLACK_CLIENT_SECRET, SLACK_MCP_URL, SLACK_SCOPE } from "./slack.js";
 import { MCP_TRACKERS, trackerCapabilities } from "./trackers.js";
 import type { McpCapabilityView } from "./trackers.js";
 
@@ -78,6 +79,18 @@ export function mcpExpiredSource(kind: McpKind): string {
 export interface McpServerDefinition {
   readonly url: string;
   readonly scope?: string;
+  /**
+   * The service registers no client for Studio (D75, Slack): the owner gives their own app's
+   * client at connect, checked against these shapes. A connect with none given reuses the
+   * client of the stored sign-in, else is refused `client_required`.
+   */
+  readonly ownerClient?: { readonly id: RegExp; readonly secret: RegExp };
+  /** A fixed listener port (the client's registered redirect names it). */
+  readonly port?: number;
+  /** The redirect's host name, as the client registered it. */
+  readonly redirectHost?: "127.0.0.1" | "localhost";
+  /** The token types a token answer may name, lower case. Default `["bearer"]`. */
+  readonly tokenTypes?: readonly string[];
 }
 
 /**
@@ -90,10 +103,18 @@ export interface McpServerDefinition {
 export const MCP_SERVERS: Readonly<Partial<Record<McpKind, McpServerDefinition>>> = Object.freeze({
   jira: Object.freeze({ url: MCP_TRACKERS.jira.url }),
   clickup: Object.freeze({ url: MCP_TRACKERS.clickup.url }),
+  slack: Object.freeze({
+    url: SLACK_MCP_URL,
+    scope: SLACK_SCOPE,
+    ownerClient: Object.freeze({ id: SLACK_CLIENT_ID, secret: SLACK_CLIENT_SECRET }),
+    port: SLACK_CALLBACK_PORT,
+    redirectHost: "localhost" as const,
+    tokenTypes: Object.freeze(["bearer", "user"]),
+  }),
 });
 
 /** Every code a connector call answers with when it does not succeed. */
-export type McpErrorCode = McpConnectRefusal | "no_connector" | "keychain_failed" | "connector_failed";
+export type McpErrorCode = McpConnectRefusal | "no_connector" | "keychain_failed" | "connector_failed" | "client_required" | "client_invalid" | "client_not_taken";
 
 /** A call that did not succeed: a closed code and one fixed sentence. */
 export interface McpFailure {
@@ -118,10 +139,16 @@ export interface McpConnectOpened {
   readonly done: Promise<McpWindowOutcome<McpConnectSummary>>;
 }
 
+/** The client the owner gives at connect, for a service that registers none (`McpServerDefinition.ownerClient`). Secrets: held only for the call. */
+export interface McpConnectClient {
+  readonly client_id: string;
+  readonly client_secret?: string;
+}
+
 /** The connector's calls. Every one resolves; none throws. */
 export interface McpConnector {
   /** Open the connect window for `kind`: where the owner goes, and when it closes. */
-  connect(store: Store, kind: McpKind, now: () => Date): Promise<McpConnectOpened | McpFailure>;
+  connect(store: Store, kind: McpKind, now: () => Date, client?: McpConnectClient): Promise<McpConnectOpened | McpFailure>;
   /** Close the open window if it is for `kind`. */
   cancel(kind: McpKind): { readonly cancelled: boolean };
   /** Delete the Keychain item and mark the row `disconnected`. */
@@ -231,6 +258,9 @@ const MESSAGES: Readonly<Record<McpErrorCode, string>> = Object.freeze({
   no_connector: "this connector has no row: it was never connected",
   keychain_failed: "the connector's Keychain item could not be changed; nothing else changed",
   connector_failed: "the connector could not finish; nothing was kept",
+  client_required: "this service needs your own app's client ID: create the app from Integrations, then give its client ID",
+  client_invalid: "the client ID or client secret is not in the service's shape",
+  client_not_taken: "this connector registers its own client and takes no client ID",
 });
 
 function failure(error: McpErrorCode): McpFailure {
@@ -385,14 +415,38 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
     return { ok: true, value: { tools_kept: plan.kept.length, tools_dropped: plan.dropped, dropped_names: plan.dropped_names } };
   }
 
-  async function connect(store: Store, kind: McpKind, now: () => Date): Promise<McpConnectOpened | McpFailure> {
+  /** The client a connect of `def` uses: the one given, else the stored sign-in's, else a refusal. */
+  function clientFor(def: McpServerDefinition, kind: McpKind, given: McpConnectClient | undefined): McpConnectClient | undefined | McpFailure {
+    if (def.ownerClient === undefined) return given === undefined ? undefined : failure("client_not_taken");
+    if (given !== undefined) {
+      if (!def.ownerClient.id.test(given.client_id)) return failure("client_invalid");
+      if (given.client_secret !== undefined && !def.ownerClient.secret.test(given.client_secret)) return failure("client_invalid");
+      return given;
+    }
+    let stored: McpCredential | undefined;
+    try {
+      stored = readMcpCredential(keychain(), kind);
+    } catch {
+      return failure("keychain_failed");
+    }
+    if (stored === undefined || !def.ownerClient.id.test(stored.client_id)) return failure("client_required");
+    return { client_id: stored.client_id, ...(stored.client_secret === undefined ? {} : { client_secret: stored.client_secret }) };
+  }
+
+  async function connect(store: Store, kind: McpKind, now: () => Date, given?: McpConnectClient): Promise<McpConnectOpened | McpFailure> {
     try {
       const def = serverFor(kind, store);
       if (def === undefined) return failure("server_not_configured");
+      const client = clientFor(def, kind, given);
+      if (client !== undefined && "ok" in client) return client;
       const opened = await oauth.open<McpConnectSummary>({
         kind,
         serverUrl: def.url,
         ...(def.scope === undefined ? {} : { scope: def.scope }),
+        ...(client === undefined ? {} : { client }),
+        ...(def.port === undefined ? {} : { port: def.port }),
+        ...(def.redirectHost === undefined ? {} : { redirectHost: def.redirectHost }),
+        ...(def.tokenTypes === undefined ? {} : { tokenTypes: def.tokenTypes }),
         now,
         onReturn: (grant) => exclusive(() => complete(store, kind, grant, now)),
       });

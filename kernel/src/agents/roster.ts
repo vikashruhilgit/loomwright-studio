@@ -899,7 +899,7 @@ const setVerb: AgentVerb = {
   async run(args, client, out) {
     const [id, name, value, ...rest] = args;
     if (!idArg(id) || name === undefined || value === undefined || rest.length > 0) {
-      return usage(out, ROSTER_VERB_HELP.set, ` (field: ${AGENT_SET_FIELDS.join(", ")}, ${CONNECTORS_FIELD} (github or ${CLEAR_VALUE}), ${CONNECTORS_FIELD} github:write for the GitHub write level, ${CONNECTORS_FIELD} github:none to drop only the GitHub grant, or ${CONNECTORS_FIELD} jira:<tool>[,<tool>…] / clickup:<tool>[,<tool>…] for an MCP connector's tools (jira:${CLEAR_VALUE} drops one); ${CLEAR_VALUE} clears effort, a limit or all connectors)`);
+      return usage(out, ROSTER_VERB_HELP.set, ` (field: ${AGENT_SET_FIELDS.join(", ")}, ${CONNECTORS_FIELD} (github or ${CLEAR_VALUE}), ${CONNECTORS_FIELD} github:write for the GitHub write level, ${CONNECTORS_FIELD} github:none to drop only the GitHub grant, or ${CONNECTORS_FIELD} jira:<tool>[,<tool>…] / clickup:<tool>[,<tool>…] / slack:<tool>[,<tool>…] for an MCP connector's tools (jira:${CLEAR_VALUE} drops one); ${CLEAR_VALUE} clears effort, a limit or all connectors)`);
     }
     const path = `/agents/${encodeURIComponent(id)}/set`;
     const res = await client.request("POST", path, { field: name, value });

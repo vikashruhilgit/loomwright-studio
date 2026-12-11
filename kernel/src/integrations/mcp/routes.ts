@@ -1,11 +1,12 @@
 // The `mcp` part's three owner routes (phase 8 item 06, D38), on the loopback
 // API (bearer token, like every route), over the connector in `connector.ts`:
 //
-//   POST /connectors/mcp/:kind/connect          open the one connect window: {authorize_url, expires_at}; the app opens `authorize_url` in the system browser
+//   POST /connectors/mcp/:kind/connect          open the one connect window: {authorize_url, expires_at}; the app opens `authorize_url` in the system browser.
+//                                               Slack (D75) takes `{client_id, client_secret?}`, the owner's own app's client; the others take no body
 //   POST /connectors/mcp/:kind/connect/cancel   close it: {cancelled}
 //   POST /connectors/mcp/:kind/disconnect       delete the Keychain item, the row reads `disconnected`: {connector}
 //
-// `:kind` is `jira` or `clickup`; anything else (GitHub has its own routes) is
+// `:kind` is `jira`, `clickup` or `slack`; anything else (GitHub has its own routes) is
 // 404 `unknown_kind`. None takes a body. The browser's return does not come
 // through these routes: it lands on the connect's own loopback listener
 // (`oauth.ts`), so the kernel serves no unauthenticated route for it.
@@ -25,7 +26,7 @@
 // the connector's types: never the Agent SDK, the session manager or
 // `kernel.ts` (`kernel/test/feature-seams.test.ts` pins the registry's module graph).
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../../features/contribution.js";
-import type { McpErrorCode, McpFailure, McpConnector } from "./connector.js";
+import type { McpConnectClient, McpErrorCode, McpFailure, McpConnector } from "./connector.js";
 import { isMcpKind } from "./rows.js";
 import type { McpKind, McpRow } from "./rows.js";
 
@@ -48,6 +49,9 @@ export const MCP_ERROR_STATUS: Readonly<Record<McpErrorCode, number>> = Object.f
   no_connector: 404,
   keychain_failed: 500,
   connector_failed: 500,
+  client_required: 409,
+  client_invalid: 400,
+  client_not_taken: 400,
 });
 
 const CONNECT_PATH = "/connectors/mcp/:kind/connect";
@@ -62,13 +66,30 @@ function failed(f: McpFailure): ContributedRouteResponse {
 /** The route's `:kind`, or the 404 answer when it is not an MCP kind. */
 function kindOf(req: ContributedRouteRequest): McpKind | ContributedRouteResponse {
   const kind = req.params["kind"];
-  if (!isMcpKind(kind)) return { status: 404, body: { error: "unknown_kind", message: "kind must be jira or clickup" } };
+  if (!isMcpKind(kind)) return { status: 404, body: { error: "unknown_kind", message: "kind must be jira, clickup or slack" } };
   return kind;
 }
 
 /** Whether a body is absent or a plain object. */
 function objectOrAbsent(body: unknown): boolean {
   return body === undefined || (typeof body === "object" && body !== null && !Array.isArray(body));
+}
+
+/**
+ * A connect body's client (D75): absent, or `{client_id, client_secret?}` of strings and nothing
+ * else. `"invalid"` for any other shape. The values' own shape is the connector's check.
+ */
+function clientOf(body: unknown): McpConnectClient | undefined | "invalid" {
+  if (body === undefined) return undefined;
+  const o = body as Record<string, unknown>;
+  const keys = Object.keys(o);
+  if (keys.length === 0) return undefined;
+  if (keys.some((k) => k !== "client_id" && k !== "client_secret")) return "invalid";
+  const id = o["client_id"];
+  const secret = o["client_secret"];
+  if (typeof id !== "string" || (secret !== undefined && typeof secret !== "string")) return "invalid";
+  const trimmedSecret = typeof secret === "string" ? secret.trim() : "";
+  return { client_id: id.trim(), ...(trimmedSecret === "" ? {} : { client_secret: trimmedSecret }) };
 }
 
 /** Runs `fn`; any throw is a fixed `connector_failed` answer whose message is never kept. */
@@ -108,8 +129,9 @@ export function mcpRoutes(connector: McpConnector): readonly ContributedRoute[] 
         total(async () => {
           const kind = kindOf(req);
           if (typeof kind !== "string") return kind;
-          if (!objectOrAbsent(req.body)) return { status: 400, body: { error: "invalid_body", message: "connect takes no body" } };
-          const opened = await connector.connect(req.store, kind, req.now);
+          const client = objectOrAbsent(req.body) ? clientOf(req.body) : "invalid";
+          if (client === "invalid") return { status: 400, body: { error: "invalid_body", message: "connect takes no body, or {client_id, client_secret?} for a connector that needs your own app" } };
+          const opened = await connector.connect(req.store, kind, req.now, client);
           if (!opened.ok) return failed(opened);
           return { status: 200, body: { authorize_url: opened.authorize_url, expires_at: opened.expires_at } };
         }),
