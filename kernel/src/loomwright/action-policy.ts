@@ -1,8 +1,8 @@
 // The session policy a cockpit command start runs under (lc-2, lc-5, AC9, D53), derived from what the install declares
 // about the command (`cockpitStartPolicy`; owner, 2026-12-11: read what Loomwright declares, not hand-kept lists):
 //
-// - Its effect: the start's own (`startEffect`): the declared `effect_by` of each flag, subcommand or module word the
-//   start names (the strongest of them), else `effect_by.default`, else the command's `effect` (`outward` when nothing
+// - Its effect: the start's own (`startEffect`): the declared `effect_by` of the module or subcommand word in first
+//   position and of each flag the start names (the strongest of them), else `effect_by.default`, else the command's `effect` (`outward` when nothing
 //   declares one). So `setup base-branch` is `local-write` on 18.16.0, which declares `outward` for `setup` as a whole.
 // - Its tools and Bash prefixes: the effect class's frozen set. `read`: the Claude read tools, `Skill` and
 //   `AskUserQuestion` (held in Approvals by the rail), Bash for read-only programs and git / gh reads. `local-write`:
@@ -214,22 +214,25 @@ function moduleWord(args: readonly string[]): string | undefined {
 }
 
 /**
- * The effect a start of `cmd` with `args` runs with. Each arg that is a declared `effect_by` word, a declared
- * subcommand or a flag (`-…`) counts: its `effect_by` effect, else the command's own (`outward` when undeclared);
- * the start takes the strongest of them. A start where none counts takes `effect_by.default`, else the command's own.
- * A plain value (`main` after `base-branch`) never counts, so it can never narrow or widen. Pure.
+ * The effect a start of `cmd` with `args` runs with. The first arg counts when it is a declared `effect_by` word, a
+ * declared subcommand or a flag (`-…`); a later arg counts only when it is a flag (`--x` or `--x=v`), since a module or
+ * subcommand word names the start only in first position. Each counting arg gives its `effect_by` effect, else the
+ * command's own (`outward` when undeclared); the start takes the strongest of them. A start where none counts takes
+ * `effect_by.default`, else the command's own. A later plain value (`main`, or a branch literally named `memory`,
+ * after `base-branch`) never counts, so it can never narrow or widen. Pure.
  */
 export function startEffect(cmd: CommandDeclaration, args: readonly string[]): CockpitEffect {
   const own: CockpitEffect = cmd.effect ?? "outward";
   const by = cmd.effect_by;
   const words = args.map((a, i) => (i === 0 ? (moduleWord(args) as string) : a)).map((a) => (a.includes("=") && a.startsWith("-") ? a.slice(0, a.indexOf("=")) : a));
   let effect: CockpitEffect | undefined;
-  for (const w of words) {
-    const counts = Object.hasOwn(by, w) || cmd.subcommands.includes(w) || w.startsWith("-");
-    if (!counts || w === "default") continue;
+  words.forEach((w, i) => {
+    const flag = w.startsWith("-");
+    const counts = flag || (i === 0 && (Object.hasOwn(by, w) || cmd.subcommands.includes(w)));
+    if (!counts || w === "default") return;
     const e = Object.hasOwn(by, w) ? (by[w] as CockpitEffect) : own;
     effect = effect === undefined ? e : stronger(effect, e);
-  }
+  });
   return effect ?? (Object.hasOwn(by, "default") ? (by.default as CockpitEffect) : own);
 }
 

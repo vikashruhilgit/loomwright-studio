@@ -38,8 +38,8 @@ afterEach(() => {
 /**
  * A capabilities.json in the shape Loomwright 18.16.0 publishes (`effect`, `exclusive`, `effect_by`, `subcommands` on
  * every command; the `setup` and `backlog` rows copied from the installed 18.16.0 file) plus the per-command
- * declarations Studio reads (`scripts`, `scripts_by`, `approval_steps`, the shape proposed to Loomwright on
- * 2026-12-11).
+ * declarations Studio reads (`scripts`, `scripts_by`, `approval_steps`: the shape Loomwright's cockpit branch
+ * publishes, recorded in docs/proposals/2026-12-11-command-declarations.md).
  */
 function fixtureContract(version = "18.99.0"): Record<string, unknown> {
   return {
@@ -198,6 +198,14 @@ describe("policy derived from the fixture declaration", () => {
     // "main" alone is no module: the start is the whole dashboard (every module's scripts) at the command's own effect.
     expect(startEffect(setup, ["main"])).toBe("outward");
     expect(startEffect(setup, ["base-branch", "main"])).toBe("local-write");
+    // Pin (review of abfe1c60): a later value that equals a module word (a branch literally named `memory`) is a value,
+    // never a second module, so it cannot widen base-branch to outward and AUTOMATE_RUN_POLICY.
+    for (const value of ["memory", "statusline", "webhook", "help"]) {
+      expect(startEffect(setup, ["base-branch", value]), value).toBe("local-write");
+      expect(cockpitStartPolicy(setup, ["base-branch", value]).policy.allowedBashPrefixes, value).toEqual(COCKPIT_LOCAL_WRITE_POLICY.allowedBashPrefixes);
+    }
+    // A flag still counts in any position.
+    expect(startEffect(setup, ["base-branch", "main", "--help"])).toBe("local-write");
   });
 
   it("per-word effects: backlog with no args or a read flag is read, --verify is the command's own outward", () => {
