@@ -7,10 +7,13 @@
 //           POST /health/kill     body {pid, started_at, cmd_hash}: the owner asks to kill a leftover; the kernel
 //                                  re-checks it and holds one approval card (`../health/kill.ts`), and answers
 //                                  {approval_id, deduped}, or 409 {error: gone|changed|not_offered, message}; the
-//                                  owner's command only (403 owner_only from a kernel session)
+//                                  owner's command only (403 session_refused from a kernel session)
 //           GET /health/storage   {storage: StorageReading}: the Optimise list's storage rows, measured on demand
 //           POST /health/hold     body {lane_run, verb: hold|release, reason?}: only when the active Loomwright has
-//                                  automate-hold.sh; calls it as the owner's command (refused from a kernel session)
+//                                  automate-hold.sh; calls it as the owner's command (403 session_refused from a kernel
+//                                  session)
+// The API server refuses both POSTs to a kernel-started session before the route runs (`isHealthActionWrite`, beside
+// every other owner-only write); each handler checks again, so neither depends on the other.
 //   due     settleKills: each decided kill card one step on (re-check, TERM, KILL after the grace)
 //
 // The routes signal nothing: only the due work does, and only for a card the owner approved once. Mechanism only
@@ -95,7 +98,7 @@ export function makeHealthPart(options: HealthPartOptions = {}): ConsolePart {
       method: "POST",
       path: "/health/kill",
       async handler(req): Promise<ContributedRouteResponse> {
-        if (req.caller?.client === "session") return { status: 403, body: { error: "owner_only", message: "Kill is the owner's command from System health; a session can't ask for one." } };
+        if (req.caller?.client === "session") return { status: 403, body: { error: "session_refused", message: "Kill is the owner's command from System health; a session can't ask for one." } };
         if (!isKillTarget(req.body)) return { status: 400, body: { error: "invalid_input", message: "body must be {pid, started_at, cmd_hash} as GET /health gave them" } };
         const { pid, started_at, cmd_hash } = req.body;
         const answer = await requestKill(req.store, { pid, started_at, cmd_hash }, healthContextOf(req.store, lwOf(req)), { ...deps, now: req.now });
@@ -134,7 +137,7 @@ export function makeHealthPart(options: HealthPartOptions = {}): ConsolePart {
       method: "POST",
       path: "/health/hold",
       async handler(req): Promise<ContributedRouteResponse> {
-        if (req.caller?.client === "session") return { status: 403, body: { error: "owner_only", message: "Hold and Release are the owner's commands; a session can't send them." } };
+        if (req.caller?.client === "session") return { status: 403, body: { error: "session_refused", message: "Hold and Release are the owner's commands; a session can't send them." } };
         const install = holdInstall(req);
         if (install === null) return { status: 409, body: { error: "no_hold", message: "The active Loomwright has no automate-hold.sh, so Studio can't hold a run." } };
         const b = req.body as { lane_run?: unknown; verb?: unknown; reason?: unknown } | null;
@@ -156,6 +159,11 @@ export function makeHealthPart(options: HealthPartOptions = {}): ConsolePart {
  * The one sampler the shipped part and the machine watch read (D70): `startKernel` registers it as the watch's source
  * (`healthWatchSource`, `setMachineHealthSource`), so the page and the watch never sample twice or disagree.
  */
+/** Whether `method path` is System health's kill or hold: refused to a kernel-started session by the API server (D70). */
+export function isHealthActionWrite(method: string | undefined, path: string): boolean {
+  return method === "POST" && (path === "/health/kill" || path === "/health/hold");
+}
+
 export const HEALTH_SAMPLER = new HealthSampler(HEALTH_MIN_INTERVAL_MS);
 
 export const healthPart: ConsolePart = makeHealthPart({ sampler: HEALTH_SAMPLER });

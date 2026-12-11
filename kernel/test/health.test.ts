@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { makeHealthPart } from "../src/console/health.js";
+import { isHealthActionWrite, makeHealthPart } from "../src/console/health.js";
 import type { ContributedRouteRequest } from "../src/features/contribution.js";
 import { HealthSampler, attributeProcesses, commandHash, healthContextOf, healthWatchSource, machineOwnerOf, machineSampleOf, isHostSessionCommand, isHostSessionProgram, ownerOfCwd, readHealth, summaryOf, topPids } from "../src/health/index.js";
 import type { ExecFn, HealthContext, HealthDeps, HealthReading, ProcessReading } from "../src/health/index.js";
@@ -482,12 +482,18 @@ describe("killing a leftover (POST /health/kill and its due work)", () => {
     expect((await kill?.handler(req(LEAK)))?.body).toMatchObject({ approval_id: expect.any(Number), deduped: false });
   });
 
+  it("names kill and hold as owner-only writes for the API server's session check, and nothing else", () => {
+    expect(isHealthActionWrite("POST", "/health/kill")).toBe(true);
+    expect(isHealthActionWrite("POST", "/health/hold")).toBe(true);
+    for (const [method, path] of [["GET", "/health/kill"], ["GET", "/health"], ["GET", "/health/storage"], [undefined, "/health/kill"], ["POST", "/health/killx"]] as const) expect(isHealthActionWrite(method, path), `${method} ${path}`).toBe(false);
+  });
+
   it("the route refuses a kernel session with 403 and raises no card, even for a real leftover", async () => {
     const part = makeHealthPart({ deps: deps({ "/bin/ps": LEAK_PS, "/usr/sbin/lsof": LEAK_CWD }) });
     const kill = part.routes.find((r) => r.path === "/health/kill");
     const req = (body: unknown, client: string) => ({ params: {}, query: {}, body, store, now: () => new Date(NOW), caller: { client } }) as unknown as ContributedRouteRequest;
     store.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, NULL, ?, ?)").run(CHECKOUT, "2026-12-01T00:00:00Z", "2026-12-01T00:00:00Z");
-    expect(await kill?.handler(req(LEAK, "session"))).toEqual({ status: 403, body: { error: "owner_only", message: expect.any(String) } });
+    expect(await kill?.handler(req(LEAK, "session"))).toEqual({ status: 403, body: { error: "session_refused", message: expect.any(String) } });
     expect(store.prepare("SELECT count(*) FROM approvals").pluck().get()).toBe(0);
     expect(store.prepare("SELECT count(*) FROM events WHERE kind = 'health_kill_requested'").pluck().get()).toBe(0);
     // The same leftover from the app (the owner) still gets its card.
