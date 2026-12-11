@@ -7,7 +7,7 @@ These results come from running #432's kernel code read-only against the owner's
 - **Checkout:** `~/studio-work/loomwright` (saved workspace 3), for the run state (read only).
 - **Live modes:** read with `sqlite3 -readonly` from `studio.db`: `automate: ask`, `launch-pad: manual`.
 
-The second scenario is Loomwright #1162's branch head `ce8295e8`, which is not merged. Its plugin tree was extracted with `git archive` into a scratch folder and used as a would-be install.
+The second scenario is Loomwright #1162's branch head `ce8295e8`. #1162 merged as `9b275405`, and a re-run against `9b275405` gave an identical resolution: its `capabilities.json` is byte-identical, and only a Loomwright test script changed. 9b275405 is not yet a released, installed version. Its plugin tree was extracted with `git archive` into a scratch folder and used as a would-be install.
 
 Nothing was installed or restarted, and nothing was written in `~/studio-work/`. The kernel calls are the ones the live kernel makes:
 
@@ -58,6 +58,8 @@ The first live run against #1162 forced `automate`, `autonomous`, `supervisor` a
 Today's live runs already have those calls refused, and they still finish. So a never-admitted script now blocks a start only when it is the command's own engine: `janitor-report.sh` and `proc-registry.sh`. Any other such script is refused per call. Tests pin this.
 
 ## Open: an owner decision
+
+**Studio's default in #432: a card on every driver call.** It follows the declaration as written, and stays until the owner decides.
 
 #1162 flags the drivers (`automate-next-step.sh`, `review-heal-next-step.sh`, and for `automate` also `automate-lanes.sh` and `automate-auto-resume.sh`) on every call.
 

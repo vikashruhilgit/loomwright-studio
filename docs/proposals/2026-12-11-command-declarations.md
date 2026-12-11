@@ -1,6 +1,7 @@
 # Per-command declarations in Loomwright's capabilities.json (2026-12-11)
 
-Status: built in Studio (#432) against the shape on Loomwright's cockpit branch (loomwright#1162). When Loomwright
+Status: built in Studio (#432) against the shape loomwright#1162 merged to Loomwright `main` (`9b275405`, 2026-12-11;
+its `capabilities.json` is identical to `ce8295e8`, the head the live evidence used). When a released Loomwright
 ships it, diff the published `commands[]` entries against §2 below, and the parser
 (`kernel/src/loomwright/cockpit-contract.ts`, `parseCommandDeclarations`) and its fixture
 (`kernel/test/loomwright-declared-policy.test.ts`, `fixtureContract`) against both.
