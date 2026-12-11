@@ -335,6 +335,15 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     return `${who} ended ${words(state) ?? "without installing"}${withText(g("message"), ": ")}.`;
   },
   plugin_update_unattended_set: (p) => (fields(p).enabled === true ? "Unattended Loomwright updates were turned on." : "Unattended Loomwright updates were turned off."),
+  // D72: the Ready check's Pull, by the owner's click; a refusal changed nothing.
+  ready_pull: (p) => {
+    const g = reader(p);
+    const state = g("state");
+    const branch = g("branch") ?? "the base branch";
+    if (state === "pulled") return `You pulled ${branch} in workspace ${g("workspace_id") ?? "?"} to GitHub's${withText(g("to"), ": now at ")}.`;
+    if (state === "level") return `You pulled ${branch} in workspace ${g("workspace_id") ?? "?"}: it already matched GitHub's.`;
+    return `Your pull of ${branch} in workspace ${g("workspace_id") ?? "?"} was refused (${words(state) ?? "no reason"}) and changed nothing${withText(g("message"), ": ")}.`;
+  },
   // D70: System health's guarded kill of a leftover process. The card is the approval; these say what the kernel did.
   health_kill_requested: (p) => {
     const g = reader(p);

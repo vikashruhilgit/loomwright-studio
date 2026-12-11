@@ -94,6 +94,8 @@ import { laneCardsDue } from "../loomwright/lane-card.js";
 import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
 import { fetchMetaMirror, metaReadOf } from "../loomwright/meta-mirror.js";
 import { readyCheck } from "../loomwright/ready-check.js";
+import { guardedPull, withPullGuard } from "../loomwright/ready-pull.js";
+import type { PullDeps } from "../loomwright/ready-pull.js";
 import { parseUnattendedBody, pluginUpdateView, setUnattendedUpdate, startPluginUpdate, unattendedUpdateDue } from "../loomwright/plugin-update.js";
 import { isPaused } from "./pause.js";
 import type { PluginUpdateDeps, UpdateRunner } from "../loomwright/plugin-update.js";
@@ -138,6 +140,7 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "GET", path: "/loomwright/lane-sessions/:session/log" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check" },
   { method: "POST", path: "/loomwright/workspaces/:id/ready-check" },
+  { method: "POST", path: "/loomwright/workspaces/:id/ready-check/pull" },
   { method: "GET", path: "/loomwright/plugin-update" },
   { method: "POST", path: "/loomwright/plugin-update" },
   { method: "PUT", path: "/loomwright/plugin-update/unattended" },
@@ -169,6 +172,8 @@ export interface LoomwrightCockpitDeps {
   /** 28r: fetch a workspace's meta branch into the kernel's mirror (`../loomwright/meta-mirror.ts`); a seam for tests. */
   readonly metaFetch?: (workspace: SavedWorkspace) => Promise<MetaFetchAnswer> | null;
   readonly readRunState?: (checkout: string) => RunStateRead;
+  /** D72: tests only, a `file://` URL the Ready check's Pull fetches from instead of GitHub. */
+  readonly readyPullUrl?: string;
   readonly killSwitchEngaged?: () => boolean;
   /** lq8 (D60): the auth provider every session runs on (a page start's `--parallel` needs `api-key`). */
   readonly runAuthProviderId?: () => string | undefined;
@@ -904,9 +909,37 @@ function readyCheckRoute(recheck: boolean): ContributedRoute["handler"] {
     const ws = workspaceParam(req);
     if (isResponse(ws)) return ws;
     if (ws.state !== "ready") return refusal("workspace_unavailable", `${ws.path} reads ${ws.state}`);
-    return { status: 200, body: readyCheck({ id: ws.id, path: ws.path, repo: ws.repo }, { store: req.store, now: engine.deps.now }, recheck) };
+    const target = { id: ws.id, path: ws.path, repo: ws.repo };
+    return { status: 200, body: withPullGuard(readyCheck(target, { store: req.store, now: engine.deps.now }, recheck), target, pullDeps(engine, req.store)) };
   });
 }
+
+/** D72: the Pull's deps over the engine: its guard (kill switch, run state) and, in tests, the GitHub URL it fetches. */
+function pullDeps(engine: Engine, store: Store): PullDeps {
+  return {
+    store,
+    now: engine.deps.now,
+    killSwitchEngaged: engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(store)),
+    ...(engine.deps.readRunState === undefined ? {} : { readRunState: engine.deps.readRunState }),
+    ...(engine.deps.readyPullUrl === undefined ? {} : { url: engine.deps.readyPullUrl, allowProtocol: "file" as const }),
+  };
+}
+
+/**
+ * D72: the owner's Pull on the Ready check's GitHub row: a guarded fast-forward of the checkout's base branch to
+ * GitHub's (`ready-pull.ts`). The API server refuses it to a kernel-started session. Answers the outcome and the Ready
+ * check as it reads after it.
+ */
+const readyPullRoute = withEngine(async (engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  if (ws.state !== "ready") return refusal("workspace_unavailable", `${ws.path} reads ${ws.state}`);
+  const target = { id: ws.id, path: ws.path, repo: ws.repo };
+  const deps = pullDeps(engine, req.store);
+  const result = await guardedPull(target, deps);
+  if (!result.ok) return refusal(result.error, result.message, result.blockers === undefined ? {} : { blockers: result.blockers });
+  return { status: 200, body: { pull: result, check: withPullGuard(readyCheck(target, { store: req.store, now: engine.deps.now }, true), target, deps) } };
+});
 
 /** D62: the Update Loomwright deps over the engine (install files, binary, runner, live-work check, version watcher). */
 function pluginUpdateDeps(engine: Engine): PluginUpdateDeps {
@@ -984,6 +1017,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "PUT /loomwright/machine-watch": setMachineWatchRoute,
   "GET /loomwright/workspaces/:id/ready-check": readyCheckRoute(false),
   "POST /loomwright/workspaces/:id/ready-check": readyCheckRoute(true),
+  "POST /loomwright/workspaces/:id/ready-check/pull": readyPullRoute,
   "GET /loomwright/plugin-update": pluginUpdateRoute,
   "POST /loomwright/plugin-update": startPluginUpdateRoute,
   "PUT /loomwright/plugin-update/unattended": unattendedRoute,
