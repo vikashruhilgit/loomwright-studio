@@ -6,10 +6,11 @@
 // untrusted text (invariant 3).
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { BrowserWindow, app, dialog, ipcMain, session, shell } from "electron";
+import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, session, shell } from "electron";
 import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
 import type { ApiRequest, FeedRelayFrame, KernelLogReveal } from "../src/api/contract";
 import { CHANNELS } from "./channels";
+import { appMenuTemplate, contextMenuTemplate } from "./context-menu";
 import { registerDeepLinks } from "./deeplink";
 import { showsWindow } from "./hidden-window";
 import { createKernelConnection, resolveDataDir, tokenReaderFor } from "./kernel-connection";
@@ -173,6 +174,17 @@ function lockDown(window: BrowserWindow): void {
   window.webContents.on("will-navigate", (event) => event.preventDefault());
 }
 
+/** The right-click menu (`context-menu.ts`): built here from the event's own params, shown over the window. */
+function addContextMenu(window: BrowserWindow): void {
+  window.webContents.on("context-menu", (_event, params) => {
+    const template = contextMenuTemplate(params, {
+      // Reasons only: never the address.
+      copyLink: (url) => void clipboard.writeText(url).catch(() => console.warn("loomwright-studio: could not copy the link")),
+    });
+    Menu.buildFromTemplate(template).popup({ window });
+  });
+}
+
 async function main(): Promise<void> {
   const dataDir = resolveDataDir(process.env);
   const kernel = createKernelConnection({
@@ -188,6 +200,7 @@ async function main(): Promise<void> {
   const createWindow = (): BrowserWindow => {
     const created = new BrowserWindow(windowOptions(join(app.getAppPath(), "dist-electron", "preload.cjs")));
     lockDown(created);
+    addContextMenu(created);
     // Hidden, the window's timers run unthrottled. Its frames do not on Linux: a never-mapped
     // X11 window renders about one frame a second, so the e2e harness shows it on Linux CI.
     if (shows) created.once("ready-to-show", () => created.show());
@@ -214,6 +227,8 @@ async function main(): Promise<void> {
 
   await app.whenReady();
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));
+  // An explicit Edit menu, so ⌘C, ⌘V, ⌘X, ⌘A and ⌘Z work in every field and on every selection.
+  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(app.isPackaged, process.platform)));
   // The theme goes on before any window exists, so the first paint is already in the owner's theme.
   await prefs.load();
   createTray({ kernel, showWindow });

@@ -14,6 +14,7 @@ import { useState } from "react";
 import type { ApiResult, HealthHoldResponse, HealthHoldRun, HealthKillRecord, HealthKillResponse, HealthProcess, HealthReading, HealthStorageResponse, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
+import { ClippedValue } from "../../components/CopyValue/CopyValue";
 import { formatHomePath } from "../../shell/home-path";
 import { HEALTH_TEST_IDS as IDS, formatMb, killOutcomeText, storageActionText } from "./model";
 
@@ -146,9 +147,7 @@ export function Optimise({ api, reading, home }: { readonly api: StudioBridge; r
               <tr key={r.id} className="health-row" data-testid={IDS.storageRow} data-id={r.id} data-action={r.action}>
                 <td className="health-cmd">
                   <span>{r.what}</span>
-                  <span className="health-detail health-clip health-mono" title={r.path}>
-                    {formatHomePath(r.path, home)}
-                  </span>
+                  <ClippedValue value={r.path} display={formatHomePath(r.path, home)} what="path" mono className="health-detail" />
                 </td>
                 <td className="health-num">{r.size_mb === null ? "not measured" : formatMb(r.size_mb)}</td>
                 <td>

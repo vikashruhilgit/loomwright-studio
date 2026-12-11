@@ -1,0 +1,65 @@
+/* CopyValue: a shortened value with its full value on hover and a small Copy control. Every value is a token. */
+.copyvalue {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+}
+.copyvalue-text {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+.copyvalue-mono {
+  font-family: var(--type-mono-family);
+  font-size: var(--type-mono-size);
+  line-height: var(--type-mono-line);
+}
+
+/* The button: compact, so it fits a one-line row. A quiet one (a ClippedValue's) is hidden until its row is hovered
+   or it is focused, and keeps its space either way, so showing it never moves the text. */
+.copyvalue-button {
+  display: inline-flex;
+  flex: none;
+}
+.copyvalue-button > .iconbtn {
+  width: var(--space-5);
+  height: var(--space-5);
+}
+.copyvalue-quiet > .iconbtn {
+  opacity: 0;
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-instant) var(--ease-standard),
+    color var(--duration-instant) var(--ease-standard);
+}
+.copyvalue:hover .copyvalue-quiet > .iconbtn,
+tr:hover .copyvalue-quiet > .iconbtn,
+li:hover .copyvalue-quiet > .iconbtn,
+.copyvalue-quiet > .iconbtn:focus-visible,
+.copyvalue-quiet[data-state="copied"] > .iconbtn,
+.copyvalue-quiet[data-state="failed"] > .iconbtn {
+  opacity: 1;
+}
+.copyvalue-button[data-state="failed"] > .iconbtn {
+  color: var(--danger);
+}
+@media (prefers-reduced-motion: reduce) {
+  .copyvalue-quiet > .iconbtn {
+    transition: none;
+  }
+}
+.copyvalue-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

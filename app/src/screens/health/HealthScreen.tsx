@@ -12,6 +12,7 @@ import type { ApiResult, HealthHoldRun, HealthKillRecord, HealthProcess, HealthR
 import { HoldControls, KillControl, Optimise, RecentKills } from "./HealthActions";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
+import { ClippedValue } from "../../components/CopyValue/CopyValue";
 import { formatHomePath } from "../../shell/home-path";
 import { useHomeDir } from "../../shell/useHomeDir";
 import {
@@ -177,16 +178,12 @@ function PauseAndHold({ api, reading, holds, home, onDone }: { readonly api: Stu
 function ProcessRow({ api, p, home, onAsked }: { readonly api: StudioBridge; readonly p: HealthProcess; readonly home: string | undefined; readonly onAsked: () => void }) {
   return (
     <tr className="health-row" data-testid={IDS.processRow} data-pid={p.pid} data-owner={p.owner.kind} data-leftover={p.kill.offered ? "yes" : "no"}>
-      <td className="health-num">{p.pid}</td>
+      <td className="health-num">
+        <ClippedValue value={String(p.pid)} what="PID" />
+      </td>
       <td className="health-cmd">
-        <span className="health-mono health-clip" title={p.command}>
-          {p.command}
-        </span>
-        {p.cwd === null ? null : (
-          <span className="health-detail health-clip" title={p.cwd}>
-            {formatHomePath(p.cwd, home)}
-          </span>
-        )}
+        <ClippedValue value={p.command} what="command" mono testId={IDS.processCommand} />
+        {p.cwd === null ? null : <ClippedValue value={p.cwd} display={formatHomePath(p.cwd, home)} what="folder" className="health-detail" />}
       </td>
       <td>
         <span className="health-owner">{ownerText(p.owner)}</span>

@@ -17,6 +17,7 @@ import type { ReactNode } from "react";
 import type { MergeApproval } from "./subject";
 import { printable } from "./printable";
 import "./approvals.css";
+import { CopyButton } from "../../components/CopyValue/CopyValue";
 
 /** What a field the request did not carry reads. */
 export const NOT_IN_REQUEST = "not in the request";
@@ -67,6 +68,7 @@ export function MergeApprovalCard({ merge }: MergeApprovalCardProps) {
           <code className="approvals-mono" data-testid="merge-url">
             {prUrl(merge)}
           </code>
+          <CopyButton value={prUrl(merge)} what="PR link" />
         </Row>
         <Row label="Repo" testId="merge-repo">
           <code className="approvals-mono">{printable(merge.repo)}</code>
@@ -76,6 +78,7 @@ export function MergeApprovalCard({ merge }: MergeApprovalCardProps) {
           <code className="approvals-mono" title={merge.headSha} data-testid="merge-head-sha">
             {merge.headSha.slice(0, 7)}
           </code>
+          <CopyButton value={merge.headSha} what="full commit" />
           <span className="approvals-merge-note">this approval names this commit</span>
         </Row>
         <Row label="CI" testId="merge-ci">

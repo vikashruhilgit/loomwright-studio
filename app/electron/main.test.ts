@@ -11,6 +11,7 @@ const electron = vi.hoisted(() => {
     sent: [string, unknown][];
     openHandler?: () => unknown;
     navigate?: (e: { preventDefault(): void }) => void;
+    contextMenu?: (e: unknown, params: unknown) => void;
     loaded?: string;
     /** `nativeTheme.themeSource` at the moment this window was constructed. */
     themeAtCreation?: string;
@@ -31,7 +32,10 @@ const electron = vi.hoisted(() => {
     calls: [] as { parent: unknown; options: unknown }[],
     answer: { canceled: false, filePaths: ["/Users/o/code/studio-sandbox"] } as unknown,
   };
+  // The application menu set, every context menu popped up, and every clipboard write.
+  const menus = { app: undefined as unknown, popups: [] as { template: unknown; options: unknown }[], clipboard: [] as string[] };
   return {
+    menus,
     windows,
     handlers,
     prefsDir,
@@ -92,10 +96,12 @@ vi.mock("electron", () => {
         },
         on: (event: string, listener: (e: { preventDefault(): void }) => void) => {
           if (event === "will-navigate") record.navigate = listener;
+          if (event === "context-menu") record.contextMenu = listener as unknown as (e: unknown, params: unknown) => void;
         },
         send: (channel: string, value: unknown) => void record.sent.push([channel, value]),
         isDestroyed: () => false,
       };
+      this.webContents.owner = this;
       record.contents = this.webContents;
       Object.assign(this, { loadFile: async (path: string) => void (record.loaded = path) });
     }
@@ -136,7 +142,14 @@ vi.mock("electron", () => {
       setToolTip(): void {}
       setContextMenu(): void {}
     },
-    Menu: { buildFromTemplate: (template: unknown) => ({ template }) },
+    Menu: {
+      buildFromTemplate: (template: unknown) => ({
+        template,
+        popup: (options: unknown) => void electron.menus.popups.push({ template, options }),
+      }),
+      setApplicationMenu: (menu: unknown) => void (electron.menus.app = menu),
+    },
+    clipboard: { writeText: async (text: string) => void electron.menus.clipboard.push(text) },
     nativeImage: { createFromBitmap: () => ({ setTemplateImage: (): void => undefined }) },
     systemPreferences: { getAnimationSettings: () => ({ prefersReducedMotion: false }) },
     dialog: {
@@ -171,6 +184,9 @@ vi.mock("electron", () => {
     },
   };
 });
+
+/** The windows the mocked `BrowserWindow` made, in order. */
+const BrowserWindowMade = (): unknown[] => electron.windows.map((w) => (w.contents as { owner?: unknown } | undefined)?.owner);
 
 beforeAll(async () => {
   await import("./main");
@@ -228,6 +244,30 @@ describe("the main window", () => {
       status: 200,
       body: {},
     });
+  });
+});
+
+describe("copy and paste", () => {
+  const flags = { canCut: false, canCopy: true, canPaste: false, canSelectAll: true, canUndo: false, canRedo: false };
+  type Item = { id?: string; role?: string; label?: string; submenu?: Item[]; click?: () => void };
+
+  it("pops up a context menu over the window built from the event's params", () => {
+    const record = electron.windows[0];
+    expect(record?.contextMenu).toBeTypeOf("function");
+    const before = electron.menus.popups.length;
+    record?.contextMenu?.({}, { isEditable: false, selectionText: "node forks.js", linkURL: "https://github.com/o/r/pull/1", editFlags: flags });
+    const shown = electron.menus.popups[before];
+    expect((shown?.options as { window?: unknown }).window).toBe(BrowserWindowMade()[0]);
+    const items = shown?.template as Item[];
+    expect(items.map((i) => i.id ?? i.role ?? "-")).toEqual(["copy-link", "-", "copy", "-", "selectAll"]);
+    items[0]?.click?.();
+    expect(electron.menus.clipboard.at(-1)).toBe("https://github.com/o/r/pull/1");
+  });
+
+  it("sets an application menu with an Edit menu of the copy and paste roles", () => {
+    const menu = electron.menus.app as { template: Item[] };
+    const edit = menu.template.find((m) => m.label === "Edit");
+    expect(edit?.submenu?.map((i) => i.role).filter((r) => r !== undefined)).toEqual(expect.arrayContaining(["undo", "redo", "cut", "copy", "paste", "selectAll"]));
   });
 });
 

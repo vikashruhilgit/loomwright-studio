@@ -22,6 +22,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, typ
 import { formatEstimate } from "../formatEstimate";
 import "./StreamingLog.css";
 import { countText } from "../format";
+import { CopyButton } from "../CopyValue/CopyValue";
 
 /** The README's line kinds. Mapping kernel `SessionOutputKind` rows onto these is the Sessions screen's job. */
 export type StreamingLogLineKind = "tool" | "output" | "prose" | "error" | "ok";
@@ -85,6 +86,11 @@ const KIND_WORD: Readonly<Partial<Record<StreamingLogLineKind, string>>> = {
 
 function formatTokens(tokens: number): string {
   return `${countText(tokens)} tokens`;
+}
+
+/** The log as plain text, one line per line as shown (time, `▸ tool`, text): what Copy log copies. */
+export function logText(lines: readonly StreamingLogLine[]): string {
+  return lines.map((l) => `${l.time} ${l.tool === undefined ? "" : `▸ ${l.tool} `}${l.text}`).join("\n");
 }
 
 /** The words "Read latest" announces for a line. */
@@ -206,6 +212,7 @@ export function StreamingLog({
           )}
         </span>
         <span className="streaming-log__actions">
+          {lines.length === 0 ? null : <CopyButton value={logText(lines)} what="log" testId="streaming-log-copy" />}
           <button type="button" className="streaming-log__btn" onClick={readLatest}>
             Read latest
           </button>

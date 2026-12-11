@@ -40,6 +40,7 @@ import type { PlanRunReads, PlanRunState } from "./planRun";
 import type { StartContext } from "./PageStart";
 import type { TabProps } from "./ProjectTabs";
 import { lanesLink, workspaceLink } from "./route";
+import { ClippedValue, CopyButton } from "../../components/CopyValue/CopyValue";
 
 /** Runs per page. */
 export const AUTOMATE_RUNS_PAGE = 50;
@@ -88,16 +89,12 @@ function ItemRow({ api, item }: { readonly api: TabProps["api"]; readonly item: 
       {item.prs.length === 0 ? null : (
         <span className="loomwright-item-evidence">
           {item.prs.map((pr) => (
-            <button
-              key={pr.url}
-              type="button"
-              className="loomwright-link"
-              data-testid="loomwright-automate-pr"
-              title={safe(pr.url)}
-              onClick={() => void openExternalUrl(api, pr.url)}
-            >
-              {pr.kind === "wave" ? `Wave PR #${pr.number}` : `PR #${pr.number}`}
-            </button>
+            <span key={pr.url} className="loomwright-copyable">
+              <button type="button" className="loomwright-link" data-testid="loomwright-automate-pr" title={safe(pr.url)} onClick={() => void openExternalUrl(api, pr.url)}>
+                {pr.kind === "wave" ? `Wave PR #${pr.number}` : `PR #${pr.number}`}
+              </button>
+              <CopyButton value={pr.url} what="PR link" quiet />
+            </span>
           ))}
         </span>
       )}
@@ -192,7 +189,16 @@ function RunDetails({ api, workspace, run, pollMs }: { readonly api: TabProps["a
       <dl className="loomwright-facts">
         <div>
           <dt className="loomwright-label">Read from</dt>
-          <dd>{detail.meta === null ? "This checkout" : `${safe(detail.meta.branch)} at ${safe(detail.meta.commit.slice(0, 8))}`}</dd>
+          <dd>
+            {detail.meta === null ? (
+              "This checkout"
+            ) : (
+              <span className="loomwright-copyable">
+                {`${safe(detail.meta.branch)} at `}
+                <ClippedValue value={safe(detail.meta.commit)} display={safe(detail.meta.commit.slice(0, 8))} what="commit" mono />
+              </span>
+            )}
+          </dd>
         </div>
         {detail.config.length === 0 ? null : (
           <div>
@@ -234,8 +240,9 @@ function RunRow({ api, workspace, pollMs, run, meta, open, toggle }: { readonly 
   if (run.kind === "problem") {
     return (
       <li className="loomwright-item" data-testid="loomwright-automate-problem" data-run={run.run_id}>
-        <span className="loomwright-mono">{safe(run.run_id)}</span>
+        <ClippedValue value={safe(run.run_id)} what="run id" mono />
         <span className="loomwright-problem loomwright-item-evidence">{`Can't be shown: ${safe(run.message)}`}</span>
+        <CopyButton value={safe(run.message)} what="error" quiet />
       </li>
     );
   }
@@ -244,7 +251,7 @@ function RunRow({ api, workspace, pollMs, run, meta, open, toggle }: { readonly 
     <li className="loomwright-group loomwright-run" data-testid="loomwright-automate-run" data-run={run.run_id} data-status={run.status}>
       <div className="loomwright-item-main">
         <Badge tone={statusBadge(run).tone}>{statusBadge(run).words}</Badge>
-        <span className="loomwright-mono">{safe(run.run_id)}</span>
+        <ClippedValue value={safe(run.run_id)} what="run id" mono />
         {run.title === "" ? null : <span>{safe(run.title)}</span>}
       </div>
       <p className="loomwright-quiet" data-testid="loomwright-automate-facts">
