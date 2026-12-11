@@ -56,7 +56,9 @@ export function wholeOrEmpty(text: string, min: number, max: number): number | n
  * The owner's unsaved edit over what the kernel holds. A form shows `draft ?? <the read's values>`, so the first read,
  * and every re-read while nothing is edited, is on screen in the same render, and no read ever overwrites an edit.
  * `saved()` (call it once the owner's save was accepted) drops the edit when the next read lands, so the form then shows
- * what the kernel stored, with no flash of the old values while that read is in flight.
+ * what the kernel stored, with no flash of the old values while that read is in flight. A new `edit()` made after
+ * `saved()` but before that read lands cancels the pending clear, so the read never discards an edit the owner has not
+ * saved yet.
  *
  * Why no effect copies the read into the form: a passive `useEffect` runs after the read is already on screen. A tick
  * made in that gap was overwritten by the effect, so the save sent nothing ticked (a CI flake on #436, about 1 run in
@@ -74,7 +76,12 @@ function useOwnerDraft<D>(read: object | undefined): { readonly draft: D | null;
     setDraft(null);
   }
   const saved = useCallback(() => setSavedOver(current.current), []);
-  return { draft, edit: setDraft, saved };
+  // An edit after the accepted save is newer than what the kernel stored: it cancels the pending clear.
+  const edit = useCallback((next: D) => {
+    setSavedOver(undefined);
+    setDraft(next);
+  }, []);
+  return { draft, edit, saved };
 }
 
 // ---- Manager ---------------------------------------------------------------------------------------------------------

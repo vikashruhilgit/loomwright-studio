@@ -172,6 +172,64 @@ describe("Run settings", () => {
     expect((screen.getByTestId("loomwright-settings-limit-input") as HTMLInputElement).value).toBe("4");
   });
 
+  // An accepted save gives way to the read that follows, unless the owner edits again before that read lands: the new
+  // edit is not saved yet, so the read must not discard it.
+  it("an accepted save shows what the kernel stored, and an edit made before the post-save read lands survives it", async () => {
+    const fake = kernel();
+    let putDone = false;
+    let land: (() => void) | null = null;
+    fake.route("GET /loomwright/workspaces/:id/manager/questions", () => {
+      if (!putDone) return ok(fake.state.settings);
+      // The post-save read: held until the test lets it land.
+      return new Promise((resolve) => {
+        land = () => resolve(ok(fake.state.settings));
+      });
+    });
+    fake.route("PUT /loomwright/workspaces/:id/manager/questions", (req) => {
+      expect(req.body).toEqual({ allowed_kinds: ["AUT-SUMMARY"], answer_cap: 2 });
+      fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answer_cap: 2, answers_nothing: false });
+      putDone = true;
+      return ok(fake.state.settings);
+    });
+    mount(fake);
+    const kinds = await screen.findAllByTestId("loomwright-settings-kind");
+    const tick = within(kinds.find((k) => k.getAttribute("data-kind") === "AUT-SUMMARY") as HTMLElement).getByRole("checkbox") as HTMLInputElement;
+    const cap = (): HTMLInputElement => within(screen.getByTestId("loomwright-settings-questions")).getByLabelText("Most answers per run");
+    fireEvent.click(tick);
+    fireEvent.change(cap(), { target: { value: "2" } });
+    fireEvent.click(screen.getByTestId("loomwright-settings-questions-save"));
+    await screen.findByText("Saved.");
+    await waitFor(() => expect(land).not.toBeNull());
+    // Still the pre-save read on screen; the owner edits the cap again.
+    expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/answers nothing/);
+    fireEvent.change(cap(), { target: { value: "3" } });
+    act(() => (land as unknown as () => void)());
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/may answer 1 kind, at most 2 per run/));
+    await act(async () => undefined);
+    expect(cap().value).toBe("3");
+    expect(screen.getByTestId("loomwright-settings-questions-unsaved")).toBeTruthy();
+  });
+
+  it("an accepted save with no later edit shows the stored values once the post-save read lands", async () => {
+    const fake = kernel();
+    fake.route("PUT /loomwright/workspaces/:id/manager/questions", () => {
+      fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answer_cap: 2, answers_nothing: false });
+      return ok(fake.state.settings);
+    });
+    mount(fake);
+    const kinds = await screen.findAllByTestId("loomwright-settings-kind");
+    const tick = within(kinds.find((k) => k.getAttribute("data-kind") === "AUT-SUMMARY") as HTMLElement).getByRole("checkbox") as HTMLInputElement;
+    const cap = (): HTMLInputElement => within(screen.getByTestId("loomwright-settings-questions")).getByLabelText("Most answers per run");
+    fireEvent.click(tick);
+    fireEvent.change(cap(), { target: { value: "2" } });
+    fireEvent.click(screen.getByTestId("loomwright-settings-questions-save"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/may answer 1 kind, at most 2 per run/));
+    await act(async () => undefined);
+    expect(cap().value).toBe("2");
+    expect(tick.checked).toBe(true);
+    expect(screen.queryByTestId("loomwright-settings-questions-unsaved")).toBeNull();
+  });
+
   it("D64: an empty cap is no limit, never answers nothing", async () => {
     const fake = kernel();
     fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answer_cap: null, answers_nothing: false });
