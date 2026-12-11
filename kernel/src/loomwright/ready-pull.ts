@@ -32,7 +32,7 @@ import { NO_REF, appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { updateCheck } from "./plugin-update.js";
 import type { UpdateBlocker } from "./plugin-update.js";
-import { baseBranchOf, clearReadyCache } from "./ready-check.js";
+import { baseBranchOf } from "./ready-check.js";
 import type { ReadyWorkspace } from "./ready-check.js";
 import { checkoutHeadBranch, committedReads } from "./run-state-checkout.js";
 
@@ -181,8 +181,8 @@ export async function guardedPull(ws: ReadyWorkspace, deps: PullDeps): Promise<P
     to: result.ok ? result.to : null,
     message: result.message,
   }, deps.now().toISOString());
-  // The Ready check reads GitHub again on its next read, so its row says what is true now.
-  if (result.ok) clearReadyCache();
+  // No cache to clear: the Ready check caches only GitHub's commit, which a pull doesn't change, and reads the local
+  // branch afresh on every read, so the next read (the route's own) already says what is true now.
   return result;
 }
 
