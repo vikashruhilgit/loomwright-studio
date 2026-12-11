@@ -447,15 +447,19 @@ function Answers({ api, workspace, pollMs }: Pick<TabProps, "api" | "workspace" 
 export const MERGE_PLACEHOLDER = "Merging: not set up in Studio yet; merge PRs by hand.";
 
 export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
+  // Switching the project keeps this tab mounted with a new `workspace` (review r4-4). A project's unsaved form state
+  // (the Manager pick, the question settings draft) belongs to that project, so those two are keyed by it and each
+  // project gets a fresh instance: an edit made for one is never shown, or saved, against another. The run limit is
+  // global, so it stays unkeyed and its unsaved edit survives the switch.
   return (
     <div className="loomwright-area loomwright-settings" data-testid="loomwright-run-settings">
       <section className="loomwright-group" aria-label="Manager">
         <h3 className="loomwright-label">Manager</h3>
-        <ManagerPicker api={api} workspace={workspace} pollMs={pollMs} />
+        <ManagerPicker key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
       </section>
       <section className="loomwright-group" aria-label="Questions">
         <h3 className="loomwright-label">Questions the Manager answers</h3>
-        <QuestionSettings api={api} workspace={workspace} pollMs={pollMs} />
+        <QuestionSettings key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
       </section>
       <section className="loomwright-group" aria-label="Run limit">
         <h3 className="loomwright-label">Run limit</h3>

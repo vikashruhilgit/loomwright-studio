@@ -326,6 +326,45 @@ describe("Run settings", () => {
     expect(screen.queryByTestId("loomwright-settings-questions-unsaved")).toBeNull();
   });
 
+  // r4-4: switching the project keeps the tab mounted with a new `workspace`. A project's unsaved form (its question
+  // settings, its Manager pick) belongs to that project and must not show, or be saved, against the next one. The run
+  // limit is global, so its unsaved edit survives the switch.
+  it("switching the project starts its question settings and Manager pick fresh; the global run-limit edit survives", async () => {
+    const fake = kernel();
+    const puts: { id: unknown; body: unknown }[] = [];
+    fake.route("GET /loomwright/workspaces/:id/manager/questions", (req) => ok(settings({ workspace_id: Number(req.params?.id), catalog: { ...CATALOG, version: `18.10.0-ws${String(req.params?.id)}` } })));
+    fake.route("PUT /loomwright/workspaces/:id/manager/questions", (req) => {
+      puts.push({ id: req.params?.id, body: req.body });
+      return ok(fake.state.settings);
+    });
+    const props = { api: fake.bridge, reload: () => undefined, action: null, args: {}, pollMs: 10_000 };
+    const { rerender } = render(<ProjectSettingsTab {...props} workspace={5} data={workspace(5)} />);
+    await screen.findByText("From Loomwright 18.10.0-ws5's question catalog.");
+    const kinds = await screen.findAllByTestId("loomwright-settings-kind");
+    fireEvent.click(within(kinds.find((k) => k.getAttribute("data-kind") === "AUT-SUMMARY") as HTMLElement).getByRole("checkbox"));
+    const cap = (): HTMLInputElement => within(screen.getByTestId("loomwright-settings-questions")).getByLabelText("Most answers per run");
+    fireEvent.change(cap(), { target: { value: "2" } });
+    expect(screen.getByTestId("loomwright-settings-questions-unsaved")).toBeTruthy();
+    const pick = (): HTMLSelectElement => screen.getByTestId("loomwright-settings-manager-pick");
+    await screen.findByTestId("loomwright-settings-manager-pick");
+    await waitFor(() => expect(Array.from(pick().options).map((o) => o.value)).toEqual(["lw-manager", "quiet"]));
+    fireEvent.change(pick(), { target: { value: "quiet" } });
+    expect(pick().value).toBe("quiet");
+    fireEvent.change(await screen.findByTestId("loomwright-settings-limit-input"), { target: { value: "4" } });
+    rerender(<ProjectSettingsTab {...props} workspace={7} data={workspace(7)} />);
+    await screen.findByText("From Loomwright 18.10.0-ws7's question catalog.");
+    await act(async () => undefined);
+    const tick = within(screen.getAllByTestId("loomwright-settings-kind").find((k) => k.getAttribute("data-kind") === "AUT-SUMMARY") as HTMLElement).getByRole("checkbox") as HTMLInputElement;
+    expect(tick.checked).toBe(false);
+    expect(cap().value).toBe("");
+    expect(screen.queryByTestId("loomwright-settings-questions-unsaved")).toBeNull();
+    expect((screen.getByTestId("loomwright-settings-questions-save") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(Array.from(pick().options).map((o) => o.value)).toEqual(["lw-manager", "quiet"]));
+    expect(pick().value).toBe("lw-manager");
+    expect((screen.getByTestId("loomwright-settings-limit-input") as HTMLInputElement).value).toBe("4");
+    expect(puts).toEqual([]);
+  });
+
   it("D64: an empty cap is no limit, never answers nothing", async () => {
     const fake = kernel();
     fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answer_cap: null, answers_nothing: false });
