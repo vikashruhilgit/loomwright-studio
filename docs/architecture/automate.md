@@ -458,17 +458,25 @@ A page start may pass Loomwright's own `--limit N`, `--parallel N` (1 to 10) and
   - The CLI login is the Mac's own CLI login, the owner's work org's Max login: a deliberate exception to CLAUDE.md's "personal accounts" convention, chosen with that conflict named (owner, 2026-12-07; recorded in D60). Its cap is tracked per provider, so a capped run waits for its reset and never moves to Studio's key. `claude auth status` must be on the kernel's PATH for its health, else it reads `login_status_unreadable`.
   - Whether an isolated session can refresh an expired stored token is NEEDS VERIFICATION (p18 ran on a valid token; `docs/OPEN_QUESTIONS.md`). Until then a run may end `failed:auth` after the token expires while the provider's health still reads `ok`.
 
-## The Ready check (D61)
+## The Ready check (D61, D72)
 
-A project page shows one panel above its tabs: what to look at before starting `/automate` in that checkout. It reports and links; it never fixes, and it never blocks Start. `GET /loomwright/workspaces/:id/ready-check` (`kernel/src/loomwright/ready-check.ts`) answers five rows, each `ok`, `warn` or `unknown`:
+A project page shows one panel above its tabs: what to look at before starting `/automate` in that checkout. It reports and links, and it never blocks Start. Its one fix in place is the GitHub row's **Pull** (D72, below). `GET /loomwright/workspaces/:id/ready-check` (`kernel/src/loomwright/ready-check.ts`) answers five rows, each `ok`, `warn` or `unknown`:
 
 - **Base branch:** `.supervisor/config.json`'s `base_branch`, else `main`. A config that is not JSON or names something that is not a plain branch name falls back to `main` and reads `warn`, linking Setup.
 - **Checkout branch:** the branch HEAD names (`symbolic-ref`), or detached.
-- **GitHub:** local `refs/heads/<base>` against GitHub's, as `git ls-remote https://github.com/<saved repo>.git refs/heads/<base>` answers. It's a match, N behind or ahead, split, or "GitHub has commits this checkout hasn't fetched" when GitHub's commit isn't in the checkout's object store (no count then). Loomwright pulls the base itself (`git pull --ff-only`) when a run picks an item, so the row says so rather than offering a pull.
+- **GitHub:** local `refs/heads/<base>` against GitHub's, as `git ls-remote https://github.com/<saved repo>.git refs/heads/<base>` answers. It's a match, N behind or ahead, split, or "GitHub has commits this checkout hasn't fetched" when GitHub's commit isn't in the checkout's object store (no count then). Loomwright pulls the base itself (`git pull --ff-only`) when a run picks an item. A row that is only behind (N behind, or not fetched) carries `action: "pull"` and the page offers **Pull**. Ahead or split offers none, and the row says why: those commits are the owner's to push or drop.
 - **Runs:** the run files in `.supervisor/automate/` not marked done, and the run lock if held. Links to Queue, where Retire and Resume are.
 - **Lanes:** `lane_runs` rows not yet settled. Links to Queue.
 
 The GitHub read is never a fetch in the checkout. A run session can write the checkout's `.git/config`, and a fetch there runs what it says (`meta-mirror.ts`). `ls-remote` runs outside any repository (cwd `<data dir>/loomwright-meta`, `GIT_CEILING_DIRECTORIES` above it, `safe.bareRepository=explicit`), https only, with every inherited `GIT_*` dropped, no prompt and a 30 s timeout. Each workspace's answer is cached in memory: a `GET` reuses one younger than five minutes and otherwise starts a fresh read in the background (`remote_running`; the page reads again until it lands). `POST …/ready-check` is the owner's **Check again**, which reads GitHub now. The API server refuses it to a kernel-started session (`403 session_refused`). The checkout is read through committed objects only (refs, `cat-file -e`, `rev-list --count`), never its working tree, so the check can't report uncommitted changes: `git status` would run `core.fsmonitor` and clean filters from session-writable config.
+
+**Pull (D72).** The owner's Pull opens a confirm step, then `POST …/ready-check/pull` (`kernel/src/loomwright/ready-pull.ts`), which the API server refuses to a kernel-started session.
+- It refuses while the kill switch is engaged or anything runs in the checkout (D62's `updateCheck` blockers), checking again after the GitHub fetch.
+- It also refuses on a split, when the base branch is checked out in another worktree, or when the checkout's own config defines a `filter.*`.
+- GitHub is still never fetched in the checkout. It is fetched into the kernel's own bare repository `<data dir>/loomwright-pull/<id>.git`, hardened as `ls-remote` above, borrowing the checkout's objects through `alternates`.
+- The checkout then fetches from that local repository only (`protocol.file`, credential helpers cleared, hooks, fsmonitor, submodules, maintenance and FETCH_HEAD off).
+- The branch moves by `update-ref <new> <old>` when the checkout is on another branch, or by `merge --ff-only --no-stat` with an explicit `--git-dir`/`--work-tree` when it is on it. Git refuses an overwrite of local changes, and nothing moves.
+- Each pull is a `ready_pull` event.
 
 ## The machine watch (D70)
 
