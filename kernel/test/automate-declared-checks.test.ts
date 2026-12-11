@@ -30,6 +30,7 @@ import type { EventSessions } from "../src/loop/types.js";
 import { SessionManager, decideToolUse } from "../src/sessions/index.js";
 import type { SessionHandle, SessionRow, StartSessionParams, ToolPolicy } from "../src/sessions/index.js";
 import { NO_DECLARED_CHECKS_NOTE, TICKET_RUN_SYSTEM_NOTE, freezePolicy, runGateView, runSystemPrompt } from "../src/sessions/policy.js";
+import { admittedScriptsNote } from "../src/sessions/loomwright-scripts.js";
 import type { SessionTokenMint } from "../src/sessions/github-session-auth.js";
 import { NOW, PARKED_RUN_ID, PR, installRunFiles, toolEnv } from "./fixtures/loomwright-run-files/harness.js";
 import type { ToolEnv } from "./fixtures/loomwright-run-files/harness.js";
@@ -947,7 +948,10 @@ describe("the launch reads the declarations, puts them in the run policy and rec
       const step = stepOf(id) as { session_id: number };
       expect(step.session_id).toEqual(expect.any(Number));
       const call = fakes.calls[before];
-      expect(call?.options.systemPrompt).toBe(runSystemPrompt(freezePolicy({ ...REVIEW_PR_RUN_POLICY, declaredChecks: [["npm", "test"], ["npm", "run", "test"]], declaredChecksBase: base })));
+      // 2026-12-11: the session's own admitted script path (from the install it loads) is named before the declared checks.
+      const admitted = [join((call?.options.plugins as { path: string }[])[0]?.path ?? "", "scripts", "review-heal-next-step.sh")];
+      expect(call?.options.systemPrompt).toBe(runSystemPrompt({ ...freezePolicy({ ...REVIEW_PR_RUN_POLICY, declaredChecks: [["npm", "test"], ["npm", "run", "test"]], declaredChecksBase: base }), admittedScriptPaths: admitted }));
+      expect(call?.options.systemPrompt).toContain(admittedScriptsNote(admitted) as string);
       expect(call?.options.systemPrompt).toContain("```\nnpm test\n");
       const rows = events(env.store, "run_declared_checks");
       expect(rows.map((e) => e.session_id)).toEqual([step.session_id]);

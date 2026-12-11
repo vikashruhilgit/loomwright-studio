@@ -13,13 +13,15 @@
 //              the owner's order with Move up / Move down / Run next / Remove, each with why it waits and the
 //              Manager's "run next" suggestion beside it (lq3, read only; accepting it is the owner's Run next).
 //   Parked     this checkout's paused runs from `GET /automate/paused-runs`, each the Tasks board's own card
-//              (`ParkedRunCard`): Resume, Reply to its last message, Retire, or why it can't.
+//              (`ParkedRunCard`): Resume, Reply to its last message, Retire, or why it can't. 2026-12-11: a run whose
+//              plan row is on show is shown in that row instead (`PlanRunStatus.tsx`: running, parked or stranded, with
+//              its wave progress, Resume and reply), and its card moves under the row's Details.
 //
 // Every write is an owner route the kernel refuses to a kernel-started session (invariant 3); nothing here decides
 // policy. Run-file, kernel and model text renders as React text only. Positions are the kernel's, across every
 // checkout, so the tab also says how many runs other projects have queued.
-import { useState } from "react";
-import type { ApiResult, ManagerSuggestion, PausedRunView, QueuedRunView, RosterEntry, RunQueueResponse, StudioBridge } from "../../api/contract";
+import { useCallback, useState } from "react";
+import type { ApiResult, LaneRunView, ManagerSuggestion, PausedRunView, QueuedRunView, RosterEntry, RunQueueResponse, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
@@ -28,7 +30,8 @@ import { ParkedRunCard, parkedRunKey, readPausedRuns, replyToRun, resumePausedRu
 import { avatarAgent } from "../tasks/TasksViews";
 import { type Reply } from "../schedules/model";
 import { BacklogsSection } from "./AutomateRunsTab";
-import { moveQueuedRun, readAutomateRuns, readManagerAnswers, readRunQueue, readStatus, removeQueuedRun, replyProblem, send, setPaused, usePolledRead } from "./cockpit-api";
+import type { PlanRunsContext } from "./AutomateRunsTab";
+import { moveQueuedRun, readAutomateRuns, readLanes, readManagerAnswers, readRunQueue, readStatus, removeQueuedRun, replyProblem, send, setPaused, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { LaneRuns } from "./LaneRuns";
 import { useStartContext, waitingWords } from "./PageStart";
@@ -36,8 +39,11 @@ import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 import { workspaceLink } from "./route";
 
-/** The Start section: the Backlogs list with its own search box, each plan with Start. `?plan=` opens it searched for that plan. */
-function StartRun({ api, workspace, data, args, pollMs, queue, onStarted }: TabProps & { readonly queue: RunQueueResponse | undefined; readonly onStarted: () => void }) {
+/**
+ * The Start section: the Backlogs list with its own search box, each plan with Start, or (2026-12-11) what its
+ * unfinished run is doing (`runs`, `planRun.ts`). `?plan=` opens it searched for that plan.
+ */
+function StartRun({ api, workspace, data, args, pollMs, queue, runs, onStarted }: TabProps & { readonly queue: RunQueueResponse | undefined; readonly runs: PlanRunsContext; readonly onStarted: () => void }) {
   const plans = usePolledRead(`plans:${workspace}`, () => readAutomateRuns(api, workspace, 0, 1), () => false, pollMs);
   const ctx = useStartContext(api, workspace, data, pollMs);
   const [query, setQuery] = useState(args.plan ?? "");
@@ -64,7 +70,7 @@ function StartRun({ api, workspace, data, args, pollMs, queue, onStarted }: TabP
           {plans.read.latest === undefined || plans.read.latest.kind === "ok" ? "Reading the plan docs…" : `The plan docs can't be read: ${replyProblem("GET /loomwright/workspaces/:id/automate-runs", plans.read.latest)}.`}
         </Note>
       ) : (
-        <BacklogsSection workspace={workspace} plans={page.plans} board={data.bodies.backlog} query={query} start={{ ...ctx, ...(queue === undefined ? {} : { queue }), onStarted }} />
+        <BacklogsSection workspace={workspace} plans={page.plans} board={data.bodies.backlog} query={query} start={{ ...ctx, ...(queue === undefined ? {} : { queue }), onStarted }} runs={runs} />
       )}
     </section>
   );
@@ -77,15 +83,18 @@ interface QueueRead {
   readonly paused: boolean | null;
   readonly roster: readonly RosterEntry[];
   readonly suggestions: readonly ManagerSuggestion[];
+  /** The workspace's kernel-started parallel runs (`GET …/lanes`), for the plan rows; `[]` when unread. */
+  readonly lanes: readonly LaneRunView[];
 }
 
 async function readQueueView(api: StudioBridge, workspace: number): Promise<Reply<QueueRead>> {
-  const [queue, parked, status, roster, answers] = await Promise.all([
+  const [queue, parked, status, roster, answers, lanes] = await Promise.all([
     readRunQueue(api),
     readPausedRuns(api),
     readStatus(api),
     send<{ readonly agents: readonly RosterEntry[] }>(api, { method: "GET", path: "/agents" }),
     readManagerAnswers(api, workspace),
+    readLanes(api, workspace),
   ]);
   if (queue.kind !== "ok") return queue;
   return {
@@ -97,6 +106,7 @@ async function readQueueView(api: StudioBridge, workspace: number): Promise<Repl
       paused: status.kind === "ok" ? status.body.paused === true : null,
       roster: roster.kind === "ok" ? roster.body.agents : [],
       suggestions: answers.kind === "ok" ? (answers.body.suggestions ?? []) : [],
+      lanes: lanes.kind === "ok" ? lanes.body.runs : [],
     },
   };
 }
@@ -207,10 +217,25 @@ export function RunQueueTab(props: TabProps) {
     return r;
   };
   const limit = queue?.limit;
+  // 2026-12-11: the runs a visible plan row shows carry their Resume, reply and Retire there, so their separate
+  // parked card is dropped below; one whose row is filtered out keeps its card.
+  const [inRows, setInRows] = useState<readonly string[]>([]);
+  const onShown = useCallback((ids: readonly string[]) => setInRows((prev) => (prev.join("\n") === ids.join("\n") ? prev : ids)), []);
+  const runs: PlanRunsContext = {
+    reads: { paused: parked, lanes: view?.lanes ?? [], running: here?.running ?? null, known: view !== undefined && view.parked.ok },
+    calls: {
+      onResume: (r) => onRun(resumePausedRun(api, r)),
+      onReply: (r, text) => onRun(replyToRun(api, r, text)),
+      onRetire: (r) => onRun(retirePausedRun(api, r)),
+      agentOf: (id) => avatarAgent(id, roster),
+    },
+    onShown,
+  };
+  const cards = parked.filter((r) => !inRows.includes(r.run_id));
 
   return (
     <div className="loomwright-area" data-testid="loomwright-queue">
-      <StartRun {...props} queue={queue} onStarted={reload} />
+      <StartRun {...props} queue={queue} runs={runs} onStarted={reload} />
       <LaneRuns api={api} workspace={workspace} pollMs={pollMs} />
       <section className="loomwright-group" aria-label="Run queue" data-testid="loomwright-queue-view">
         <div className="loomwright-bar loomwright-queue-head">
@@ -240,8 +265,8 @@ export function RunQueueTab(props: TabProps) {
             </p>
             {(here?.blocked_by ?? []).length === 0 ? null : (
               <div data-testid="loomwright-queue-blocked">
-                <p className="loomwright-problem">A parked run holds this checkout, so nothing below starts until you Resume, Reply, Retire or merge it.</p>
-                {(here?.blocked_by ?? []).map((b) => (parked.some((r) => r.run_id === b.run_id) ? null : (
+                <p className="loomwright-problem">A parked run holds this checkout, so no queued run starts until you Resume, Reply, Retire or merge it.</p>
+                {(here?.blocked_by ?? []).map((b) => (cards.some((r) => r.run_id === b.run_id) || inRows.includes(b.run_id) ? null : (
                   <p key={b.run_id} className="loomwright-item" data-testid="loomwright-queue-blocker">
                     <span className="loomwright-mono">{safe(b.run_id)}</span>
                     {` ${b.stranded ? "stranded" : "parked"}${b.reason === null ? "" : `: ${safe(b.reason)}`}`}
@@ -249,9 +274,9 @@ export function RunQueueTab(props: TabProps) {
                 )))}
               </div>
             )}
-            {parked.length === 0 ? null : (
+            {cards.length === 0 ? null : (
               <div className="loomwright-queue-parked" aria-label="Parked runs" data-testid="loomwright-queue-parked">
-                {parked
+                {cards
                   .slice()
                   .sort((a, b) => Number(blocking.has(b.run_id)) - Number(blocking.has(a.run_id)))
                   .map((run) => (

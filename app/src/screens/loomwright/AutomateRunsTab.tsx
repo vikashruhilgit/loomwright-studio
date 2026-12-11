@@ -30,6 +30,10 @@ import type { PlanView } from "./model";
 import { Chevron, Note } from "./parts";
 import { AnswerItem } from "./ProjectSettings";
 import { StartButton, StartNote, useStartContext } from "./PageStart";
+import { planRunState } from "./planRun";
+import type { PlanRunReads } from "./planRun";
+import { PlanRunBody, PlanRunHead } from "./PlanRunStatus";
+import type { PlanRunCalls } from "./PlanRunStatus";
 import type { StartContext } from "./PageStart";
 import type { TabProps } from "./ProjectTabs";
 import { lanesLink } from "./route";
@@ -289,11 +293,23 @@ function planBadge(view: PlanView): { readonly tone: "attention" | "accent" | "n
 export const PLAN_BADGE_LEGEND =
   "Never run: it has items to do and no /automate run has worked on it yet. Open: a run has worked on it and items are still to do. Waiting: nothing left to start, but items are parked, proposed or follow-ups. Settled: every item is done or closed.";
 
-function PlanRow({ workspace, plan, view, open, toggle, start }: { readonly workspace: number; readonly plan: LoomwrightBacklogPlan; readonly view: PlanView; readonly open: boolean; readonly toggle: () => void; readonly start: StartContext | undefined }) {
+/**
+ * 2026-12-11: what the Queue tab knows about this checkout's runs, so each plan row says what its run is doing in place
+ * of Start (`planRun.ts`), and the calls its Resume, reply and Retire make. `onShown` is told which runs the visible rows
+ * show, so the tab drops their separate parked cards (and keeps any whose plan row is filtered out).
+ */
+export interface PlanRunsContext {
+  readonly reads: PlanRunReads;
+  readonly calls: PlanRunCalls;
+  readonly onShown?: (runIds: readonly string[]) => void;
+}
+
+function PlanRow({ workspace, plan, view, open, toggle, start, runs }: { readonly workspace: number; readonly plan: LoomwrightBacklogPlan; readonly view: PlanView; readonly open: boolean; readonly toggle: () => void; readonly start: StartContext | undefined; readonly runs?: PlanRunsContext }) {
   const listId = `loomwright-plan-${plan.path}`;
   const name = plan.path.slice(plan.path.lastIndexOf("/") + 1);
   // A plan doc's folder is the one it sits in; a folder backlog (lc-9) is its own.
   const folder = plan.kind === "folder" ? "" : plan.path.replace(/^\.supervisor\/requirements\//, "").replace(/\/?[^/]*$/, "");
+  const runState = runs === undefined ? undefined : planRunState(plan, runs.reads);
   return (
     <li className="loomwright-group loomwright-run" data-testid="loomwright-plan" data-plan={plan.path} data-pending={view.pending} data-never-run={view.neverRun ? "true" : undefined}>
       <div className="loomwright-plan-head">
@@ -301,11 +317,12 @@ function PlanRow({ workspace, plan, view, open, toggle, start }: { readonly work
           <Badge tone={planBadge(view).tone}>{planBadge(view).words}</Badge>
           <span>{plan.kind === "folder" ? `Folder: ${safe(plan.title)}` : plan.title === "" ? safe(name) : safe(plan.title)}</span>
         </span>
-        {start === undefined ? null : <StartButton ctx={start} plan={plan} />}
+        {runs === undefined ? start === undefined ? null : <StartButton ctx={start} plan={plan} /> : <PlanRunHead state={runState ?? { kind: "start" }} plan={plan} start={start} calls={runs.calls} />}
       </div>
       <p className="loomwright-quiet" data-testid="loomwright-plan-facts">
         {`${folder === "" ? "" : `${safe(folder)}${PLAN_SUMMARY_SEP}`}${planSummary(plan, view)}${plan.origin === "meta" ? `${PLAN_SUMMARY_SEP}read from the meta branch` : ""}`}
       </p>
+      {runs === undefined || runState === undefined ? null : <PlanRunBody state={runState} plan={plan} start={start} calls={runs.calls} workspace={workspace} />}
       <button type="button" className="loomwright-disclose" aria-expanded={open} aria-controls={listId} onClick={toggle}>
         <Chevron />
         Items
@@ -335,10 +352,6 @@ function PlanRow({ workspace, plan, view, open, toggle, start }: { readonly work
 }
 
 /**
- * The workspace's plans joined to the board. lq5: the same list on the Automate runs tab and the Queue tab (same
- * filter, same counts), each row with Start when `start` is given.
- */
-/**
  * Which backlogs the list shows before the owner asks for all of them: plan docs with work still to do. A folder backlog
  * (lc-9) can't be started from the page (`planStartBlock`), and a settled plan has nothing to start, so both wait behind
  * Show all, which names how many of each it hides. "Work still to do" is `planView`'s `pending`, read from the backlog
@@ -355,7 +368,11 @@ export function hiddenWords(folders: number, settled: number): string {
   return parts.join(" and ");
 }
 
-export function BacklogsSection({ workspace, plans: allPlans, board, query, start }: { readonly workspace: number; readonly plans: readonly LoomwrightBacklogPlan[]; readonly board: unknown; readonly query: string; readonly start?: StartContext }) {
+/**
+ * The workspace's plans joined to the board. lq5: the same list on the Automate runs tab and the Queue tab (same
+ * filter, same counts), each row with Start when `start` is given.
+ */
+export function BacklogsSection({ workspace, plans: allPlans, board, query, start, runs }: { readonly workspace: number; readonly plans: readonly LoomwrightBacklogPlan[]; readonly board: unknown; readonly query: string; readonly start?: StartContext; readonly runs?: PlanRunsContext }) {
   const [all, setAll] = useState(false);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const states = boardStates(board);
@@ -371,6 +388,12 @@ export function BacklogsSection({ workspace, plans: allPlans, board, query, star
   const shown = all || searching ? [...open, ...views.filter((v) => !open.includes(v))] : open;
   const neverRun = open.filter((v) => v.view.neverRun).length;
   const withWork = views.filter((v) => v.view.pending > 0).length;
+  // The runs the visible rows show (running or parked), told to the tab once per change.
+  const shownRuns = runs === undefined ? "" : shown.map(({ plan }) => planRunState(plan, runs.reads)).flatMap((s) => (s.kind === "running" || s.kind === "parked" ? [s.runId] : [])).join("\n");
+  const onShown = runs?.onShown;
+  useEffect(() => {
+    onShown?.(shownRuns === "" ? [] : shownRuns.split("\n"));
+  }, [shownRuns, onShown]);
   const toggle = (path: string): void => {
     const next = new Set(opened);
     if (next.has(path)) next.delete(path);
@@ -397,7 +420,7 @@ export function BacklogsSection({ workspace, plans: allPlans, board, query, star
       {shown.length === 0 ? null : (
         <ul className="loomwright-items" aria-label="Backlog plans">
           {shown.map(({ plan, view }) => (
-            <PlanRow key={plan.path} workspace={workspace} plan={plan} view={view} open={opened.has(plan.path)} toggle={() => toggle(plan.path)} start={start} />
+            <PlanRow key={plan.path} workspace={workspace} plan={plan} view={view} open={opened.has(plan.path)} toggle={() => toggle(plan.path)} start={start} {...(runs === undefined ? {} : { runs })} />
           ))}
         </ul>
       )}

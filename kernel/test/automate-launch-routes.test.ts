@@ -749,13 +749,14 @@ describe("through a real session manager", () => {
           }).hookSpecificOutput;
       };
       const merge = await gateFor({ ...MERGE_PARKED_RUN_POLICY, loomwrightRunId: PARKED_RUN_ID });
-      // Item 23e: only the ticket run gets the first-run-file note as its system prompt.
+      // Item 23e: only the ticket run gets the first-run-file note as its system prompt (this merge install admits no script).
       expect(fakes.calls[fakes.calls.length - 1]?.options.systemPrompt).toBeUndefined();
       for (const file of ["automate-2099-01-01-000000.md", `${PARKED_RUN_ID}-new.md`]) {
         expect(await merge(file), file).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "loomwright_run_state" });
       }
       const ticket = await gateFor(AUTOMATE_RUN_POLICY);
-      expect(fakes.calls[fakes.calls.length - 1]?.options.systemPrompt).toBe(TICKET_RUN_SYSTEM_NOTE);
+      // 2026-12-11: after the note, the one form its admitted scripts run in, with the session's own install path.
+      expect(String(fakes.calls[fakes.calls.length - 1]?.options.systemPrompt).startsWith(`${TICKET_RUN_SYSTEM_NOTE}\n\nLoomwright's scripts in this session are under /`)).toBe(true);
       expect(await ticket("automate-2099-01-01-000000.md")).toMatchObject({ permissionDecision: "allow", permissionDecisionReason: "loomwright_run_file_created" });
     } finally {
       await stopAll(manager);

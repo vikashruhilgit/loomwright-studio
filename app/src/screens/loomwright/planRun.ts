@@ -1,0 +1,104 @@
+// 2026-12-11 (owner): a Queue tab plan row says what its run is doing, in place of Start. Seen live on run
+// automate-2026-12-09-005520 (`--parallel 3`): the "All open items" row still offered Start while its run went on, and
+// the run's state sat on a separate Parked run card at the bottom of the tab.
+//
+// One state per row, read only from what the tab already reads (no second source of truth):
+//   running  the plan's newest unfinished run reads `running` in its run file and the kernel lists no Resume for it (a
+//            live lock holder), or it is listed with its own lanes in flight (its coordinator ended, its lanes work on).
+//            The row shows its wave, its lanes by state and the coordinator session.
+//   parked   the kernel lists it in `GET /automate/paused-runs` with no lane in flight: paused, or stranded (`running`
+//            with no live holder and no lane). The row carries Resume and the reply box, and the progress line.
+//   reading  the plan has an unfinished run but the tab has not read its state yet (or the read failed): no Start, so
+//            a click never starts a second run by accident.
+//   start    no unfinished run of this plan in this checkout (done, never run, or a run the kernel no longer lists:
+//            retired, or read from the meta branch). Start returns.
+// The progress line is built from the run file's waves (`LoomwrightRunWaves`: `wave built:`, `auto-resume:
+// wave_closed … merged`, `fleet closeout:` and `## Current`'s `wave:`), never guessed. Pure.
+import type { LaneRunView, LoomwrightBacklogPlan, LoomwrightRunWaves, PausedRunView, RunQueueCheckoutView } from "../../api/contract";
+
+type PlanRun = LoomwrightBacklogPlan["runs"][number];
+
+/** What the tab knows about this checkout's runs, for every plan row. */
+export interface PlanRunReads {
+  /** This checkout's runs from `GET /automate/paused-runs`. */
+  readonly paused: readonly PausedRunView[];
+  /** This checkout's kernel-started parallel runs (`GET …/lanes`). */
+  readonly lanes: readonly LaneRunView[];
+  /** This checkout's running kernel session (`GET /automate/run-queue`), or null. */
+  readonly running: RunQueueCheckoutView["running"];
+  /** Whether the paused-runs read above has landed: false while reading, or when it failed. */
+  readonly known: boolean;
+}
+
+export type PlanRunState =
+  | { readonly kind: "start" }
+  | { readonly kind: "reading"; readonly runId: string }
+  | {
+      readonly kind: "running";
+      readonly runId: string;
+      readonly waves: LoomwrightRunWaves | null;
+      /** Lanes by state, most first (`[]`: none read). */
+      readonly lanes: readonly (readonly [string, number])[];
+      /** The session to open: the checkout's running session, else the run's newest kernel session, else its first coordinator. */
+      readonly session: number | null;
+      /** The run's listing when its coordinator ended and its lanes work on (the reply box then reaches that coordinator). */
+      readonly paused: PausedRunView | null;
+    }
+  | { readonly kind: "parked"; readonly runId: string; readonly waves: LoomwrightRunWaves | null; readonly run: PausedRunView };
+
+/** The plan's newest run in this checkout that is not done, or undefined. `plan.runs` is newest first. */
+export function unfinishedRun(plan: Pick<LoomwrightBacklogPlan, "runs">): PlanRun | undefined {
+  return plan.runs.find((r) => r.origin === "checkout" && r.status !== "done");
+}
+
+/** Lane states counted, most first, then by name: `[["running", 2], ["awaiting_merge", 1]]`. */
+export function laneTally(lanes: readonly { readonly state: string }[]): readonly (readonly [string, number])[] {
+  const tally = new Map<string, number>();
+  for (const l of lanes) tally.set(l.state, (tally.get(l.state) ?? 0) + 1);
+  return [...tally.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
+
+/** The row's state (see the header). */
+export function planRunState(plan: Pick<LoomwrightBacklogPlan, "runs">, reads: PlanRunReads): PlanRunState {
+  const run = unfinishedRun(plan);
+  if (run === undefined) return { kind: "start" };
+  if (!reads.known) return { kind: "reading", runId: run.run_id };
+  const waves = run.waves ?? null;
+  const listed = reads.paused.find((p) => p.run_id === run.run_id);
+  const linked = reads.lanes.find((l) => l.parent_run_id === run.run_id && !l.settled);
+  if (listed !== undefined && (listed.lanes ?? []).length === 0) return { kind: "parked", runId: run.run_id, waves, run: listed };
+  if (listed === undefined && run.status !== "running") return { kind: "start" };
+  const laneRows = (listed?.lane_runs ?? []).length > 0 ? (listed?.lane_runs ?? []) : (linked?.lanes ?? []);
+  const session = reads.running?.session_id ?? listed?.last_session?.id ?? linked?.coordinator_session ?? null;
+  return { kind: "running", runId: run.run_id, waves, lanes: laneTally(laneRows), session, paused: listed ?? null };
+}
+
+/** `2 running, 1 awaiting merge`. */
+export function laneTallyText(tally: readonly (readonly [string, number])[]): string {
+  return tally.map(([state, n]) => `${n} ${state.replace(/_/g, " ")}`).join(", ");
+}
+
+/**
+ * The run's progress in one line, from its waves: `Wave 1 done (PR #1148 merged, 3 lanes closed out) · wave 2 under
+ * way`. Null for a run with no waves (not parallel, or an older kernel). A wave rebuilt in rounds counts once, by its
+ * last build.
+ */
+export function waveProgressText(waves: LoomwrightRunWaves | null | undefined): string | null {
+  if (waves === null || waves === undefined) return null;
+  const byWave = new Map<string, LoomwrightRunWaves["built"][number]>();
+  for (const b of waves.built) byWave.set(b.wave === null ? `pr:${b.pr}` : `w:${b.wave}`, b);
+  const built = [...byWave.values()];
+  const parts: string[] = [];
+  const merged = built.filter((b) => b.merged);
+  const last = merged[merged.length - 1];
+  if (last !== undefined) {
+    const name = last.wave === null ? (merged.length === 1 ? "1 wave" : `${merged.length} waves`) : merged.length === 1 ? `Wave ${last.wave}` : `Waves ${merged[0]?.wave ?? "?"} to ${last.wave}`;
+    const lanes = waves.closed_out > 0 ? `, ${waves.closed_out} ${waves.closed_out === 1 ? "lane" : "lanes"} closed out` : "";
+    parts.push(`${name} done (PR #${last.pr} merged${lanes})`);
+  }
+  for (const b of built.filter((x) => !x.merged)) parts.push(`${b.wave === null ? "A wave" : `Wave ${b.wave}`} built: PR #${b.pr} waits for your merge`);
+  const highest = Math.max(0, ...built.map((b) => b.wave ?? 0));
+  if (waves.current !== null && waves.current > highest) parts.push(`${parts.length === 0 ? "Wave" : "wave"} ${waves.current} under way`);
+  if (parts.length === 0) return "No wave built yet";
+  return parts.join(" · ");
+}
