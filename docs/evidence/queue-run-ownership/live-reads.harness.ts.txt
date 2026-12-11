@@ -1,22 +1,25 @@
-// Live acceptance harness (not committed): this branch's kernel reads over the owner's live checkout, read only, and
-// the paused-runs list over a read-only snapshot of studio.db. Writes the answers as JSON for the e2e scene.
+// Live acceptance harness, kept here as evidence (`.txt`, so no test runner picks it up): this branch's kernel reads
+// over the owner's live checkout, read only, and the paused-runs list over a read-only snapshot of studio.db. Writes
+// the answers as JSON for the e2e scene. To run it, copy it to `<dir>/live-reads.test.ts`, set the three paths below
+// (`<kernel>` is this repo's `kernel/`, `<checkout>` the live checkout, `<snapshot dir>` a folder holding a copy of
+// studio.db taken with `sqlite3 -readonly <db> ".backup '<snapshot dir>/studio.db'"`), and run vitest on it.
 import { writeFileSync } from "node:fs";
 import { it } from "vitest";
-import { readAutomateHistory } from "/Users/vikashruhil/Documents/work/AI/loomwright-studio/.claude/worktrees/queue-run-ownership/kernel/src/automate/run-history.js";
-import { listPausedRuns } from "/Users/vikashruhil/Documents/work/AI/loomwright-studio/.claude/worktrees/queue-run-ownership/kernel/src/gui/paused-runs.js";
-import { Store } from "/Users/vikashruhil/Documents/work/AI/loomwright-studio/.claude/worktrees/queue-run-ownership/kernel/src/store/index.js";
+import { readAutomateHistory } from "<kernel>/src/automate/run-history.js";
+import { listPausedRuns } from "<kernel>/src/gui/paused-runs.js";
+import { Store } from "<kernel>/src/store/index.js";
 
-const CHECKOUT = "/Users/vikashruhil/studio-work/loomwright";
+const CHECKOUT = "<checkout>";
 it("reads live", () => {
   const read = readAutomateHistory(CHECKOUT, 0, 50);
   if (!read.ok) throw new Error(read.reason);
-  const store = new Store({ dataDir: "/private/tmp/claude-501/s/024838822457/scratchpad/live" });
+  const store = new Store({ dataDir: "<snapshot dir>" });
   let paused;
   try {
     paused = listPausedRuns(store);
   } finally {
     store.close();
   }
-  writeFileSync("/private/tmp/claude-501/s/024838822457/scratchpad/live/automate-runs.json", JSON.stringify({ ...read.page, meta: read.meta, plans: read.plans }, null, 1));
-  writeFileSync("/private/tmp/claude-501/s/024838822457/scratchpad/live/paused-runs.json", JSON.stringify(paused, null, 1));
+  writeFileSync("<snapshot dir>/automate-runs.json", JSON.stringify({ ...read.page, meta: read.meta, plans: read.plans }, null, 1));
+  writeFileSync("<snapshot dir>/paused-runs.json", JSON.stringify(paused, null, 1));
 });
