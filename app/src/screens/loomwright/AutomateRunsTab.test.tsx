@@ -5,8 +5,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LaneRunView, LoomwrightAutomateRun, LoomwrightAutomateRunsResponse, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { AUTOMATE_RUNS_PAGE, AutomateRunsTab, metaWords } from "./AutomateRunsTab";
+import { AUTOMATE_RUNS_PAGE, AutomateRunsTab, hiddenWords, metaWords, splitBacklogs } from "./AutomateRunsTab";
 import { IDLE_POLL_MS } from "./cockpit-api";
+import { boardStates, planView } from "./model";
 import { entry, workspace } from "./test-fixtures";
 
 const PR = (n: number): string => `https://github.com/acme/widgets/pull/${n}`;
@@ -229,7 +230,7 @@ describe("AutomateRunsTab, lc-7", () => {
       ["auth-switch/b", "abandoned"],
       ["wright-aware/c", "done"],
     ]));
-    expect((await screen.findByTestId("loomwright-backlogs-state")).textContent).toBe("Backlogs: 1 of 3 with work still to do · 1 never run");
+    expect((await screen.findByTestId("loomwright-backlogs-state")).textContent).toBe("Backlogs: 1 plan doc with work still to do · 1 never run");
     const plans = screen.getAllByTestId("loomwright-plan");
     expect(plans.map((p) => [p.getAttribute("data-plan"), p.getAttribute("data-never-run")])).toEqual([[P28L.path, "true"]]);
     expect(within(plans[0] as HTMLElement).getByTestId("loomwright-plan-facts").textContent).toBe("phase-8-28 · Never run · 1 still to do · 1 open · read from the meta branch");
@@ -328,6 +329,8 @@ describe("AutomateRunsTab, lc-9", () => {
       runs: [],
     };
     mount(() => page([DONE], { plans: [folder] }), {}, withBoard([]));
+    // A folder backlog waits behind Show all, even with work in it: Start can't take a folder.
+    fireEvent.click(await screen.findByTestId("loomwright-backlogs-all"));
     const row = await screen.findByTestId("loomwright-plan");
     expect(row.textContent).toContain("Folder: archive-approved");
     expect(row.getAttribute("data-never-run")).toBe("true");
@@ -353,6 +356,8 @@ describe("AutomateRunsTab, lc-9", () => {
     };
     // A board `follow_up` (a dismissed-finding draft the owner marked follow-up) is not runnable until bundled: waiting too.
     mount(() => page([DONE], { plans: [folder] }), {}, withBoard([["meta-sync-followups/03-c", "parked"], ["meta-sync-followups/05-e", "follow_up"]]));
+    // A folder backlog waits behind Show all, even with work in it: Start can't take a folder.
+    fireEvent.click(await screen.findByTestId("loomwright-backlogs-all"));
     const row = await screen.findByTestId("loomwright-plan");
     expect(row.getAttribute("data-pending")).toBe("1");
     expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Never run · 1 still to do · 1 proposed · 2 parked · 1 follow up · 1 brief shipped · read from the meta branch");
@@ -374,7 +379,7 @@ describe("AutomateRunsTab, lc-9", () => {
     };
     mount(() => page([DONE], { plans: [folder] }), {}, withBoard([]));
     // Nothing to run, so it is hidden with the settled plans until the owner shows all.
-    expect((await screen.findByTestId("loomwright-backlogs-state")).textContent).toBe("Backlogs: 0 of 1 with work still to do");
+    expect((await screen.findByTestId("loomwright-backlogs-state")).textContent).toBe("Backlogs: 0 plan docs with work still to do");
     fireEvent.click(screen.getByTestId("loomwright-backlogs-all"));
     const row = screen.getByTestId("loomwright-plan");
     expect(row.getAttribute("data-pending")).toBe("0");
@@ -531,4 +536,75 @@ describe("AutomateRunsTab, 28r: the meta branch's source and freshness", () => {
     view.rerender(<AutomateRunsTab {...props} data={workspace(5)} />);
     await waitFor(() => expect(reads).toBe(2));
   });
+});
+
+describe("the default backlog list: plan docs with work, the rest behind Show all", () => {
+  const FOLDER: LoomwrightBacklogPlan = { kind: "folder", path: `${RQ}/archive-approved`, origin: "checkout", title: "archive-approved", status: null, index: false, items: [{ path: `${RQ}/archive-approved/01-a.md`, checked: false }], runs: [] };
+  const SETTLED = plan(`${RQ}/done-work/_BACKLOG-2026-11-01-000000-done.md`, [[`${RQ}/done-work/d.md`, false]], [], { title: "Done work" });
+  const CONFLICTED = plan(`${RQ}/_BACKLOG-2026-12-05-153000-all-open-items.md`, [[`${RQ}/x/one.md`, false], [`${RQ}/x/two.md`, false]], [], { title: "All open items" });
+  const BOARD: readonly [string, string][] = [
+    ["archive-approved/01-a", "conflict"],
+    ["done-work/d", "done"],
+    // A conflict is work the board says is unsettled: it shows, never hidden as noise.
+    ["x/one", "conflict"],
+    ["x/two", "conflict"],
+    ["phase-8-28/2026-12-04-090000-28l-x", "open"],
+  ];
+  const shownPaths = (): (string | null)[] => screen.queryAllByTestId("loomwright-plan").map((p) => p.getAttribute("data-plan"));
+
+  it("splits by kind and by the board's pending count, and names what Show all adds", () => {
+    const states = boardStates(withBoard(BOARD).bodies.backlog);
+    const views = [CONFLICTED, FOLDER, SETTLED, P28L].map((p) => ({ plan: p, view: planView(p, states) }));
+    const split = splitBacklogs(views);
+    expect(split.open.map((v) => v.plan.path)).toEqual([CONFLICTED.path, P28L.path]);
+    expect([split.folders, split.settled]).toEqual([1, 1]);
+    expect(hiddenWords(1, 1)).toBe("1 folder and 1 settled plan doc");
+    expect(hiddenWords(38, 0)).toBe("38 folders");
+    expect(hiddenWords(0, 23)).toBe("23 settled plan docs");
+    expect(hiddenWords(0, 0)).toBe("");
+  });
+
+  it("shows only plan docs with work by default; Show all reveals folders and settled plans after them, and hides them again", async () => {
+    mount(() => page([DONE], { plans: [FOLDER, SETTLED, CONFLICTED, P28L] }), {}, withBoard(BOARD));
+    expect((await screen.findByTestId("loomwright-backlogs-state")).textContent).toBe("Backlogs: 2 plan docs with work still to do · 2 never run");
+    expect(shownPaths()).toEqual([CONFLICTED.path, P28L.path]);
+    expect(screen.queryByTestId("loomwright-backlogs-none")).toBeNull();
+    const toggle = screen.getByTestId("loomwright-backlogs-all");
+    expect(toggle.textContent).toBe("Show all 4 backlogs (2 hidden: 1 folder and 1 settled plan doc)");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(shownPaths()).toEqual([CONFLICTED.path, P28L.path, FOLDER.path, SETTLED.path]);
+    expect(toggle.textContent).toBe("Show only plan docs with work to do");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle);
+    expect(shownPaths()).toEqual([CONFLICTED.path, P28L.path]);
+  });
+
+  it("says so when no plan doc has work, and still offers the hidden backlogs", async () => {
+    mount(() => page([DONE], { plans: [FOLDER, SETTLED] }), {}, withBoard(BOARD));
+    expect((await screen.findByTestId("loomwright-backlogs-state")).textContent).toBe("Backlogs: 0 plan docs with work still to do");
+    expect(screen.getByTestId("loomwright-backlogs-none").textContent).toBe("No plan doc has work still to do.");
+    expect(shownPaths()).toEqual([]);
+    fireEvent.click(screen.getByTestId("loomwright-backlogs-all"));
+    expect(screen.queryByTestId("loomwright-backlogs-none")).toBeNull();
+    expect(shownPaths()).toEqual([FOLDER.path, SETTLED.path]);
+  });
+
+  it("offers no toggle when nothing is hidden, and a search reaches a hidden folder without it", async () => {
+    mount(() => page([DONE], { plans: [CONFLICTED] }), {}, withBoard(BOARD));
+    await screen.findByTestId("loomwright-plan");
+    expect(screen.queryByTestId("loomwright-backlogs-all")).toBeNull();
+    cleanup();
+    tabsWith([FOLDER, CONFLICTED], "archive");
+    await waitFor(() => expect(shownPaths()).toEqual([FOLDER.path]));
+    expect(screen.getByTestId("loomwright-backlogs-state").textContent).toBe("Backlogs: 1 of 1 matching with work still to do");
+    expect(screen.queryByTestId("loomwright-backlogs-all")).toBeNull();
+  });
+
+  /** The tab with `query` already typed (the screen's search box passes it down). */
+  function tabsWith(plans: readonly LoomwrightBacklogPlan[], query: string): void {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok(page([DONE], { plans })));
+    render(<AutomateRunsTab api={fake.bridge} workspace={5} data={withBoard(BOARD)} reload={() => undefined} action={null} args={{}} pollMs={IDLE_POLL_MS} query={query} />);
+  }
 });
