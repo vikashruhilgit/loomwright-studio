@@ -2,7 +2,7 @@
 // derived only from reads the tab already makes. The waves are run automate-2026-12-09-005520's own.
 import { describe, expect, it } from "vitest";
 import type { LaneRunView, LoomwrightBacklogPlan, LoomwrightRunWaves, PausedRunView } from "../../api/contract";
-import { laneTally, laneTallyText, planRunState, unfinishedRun, waveProgressText } from "./planRun";
+import { laneTally, laneTallyText, planRunState, sharedRunWords, sharedUnfinishedRuns, unfinishedRun, waveProgressText } from "./planRun";
 import type { PlanRunReads } from "./planRun";
 
 const RUN = "automate-2026-12-09-005520";
@@ -10,7 +10,7 @@ const WAVE_2_UNDER_WAY: LoomwrightRunWaves = { current: 2, built: [{ wave: 1, ro
 
 type PlanRun = LoomwrightBacklogPlan["runs"][number];
 const planOf = (...runs: PlanRun[]): Pick<LoomwrightBacklogPlan, "runs"> => ({ runs });
-const planRun = (over: Partial<PlanRun> = {}): PlanRun => ({ run_id: RUN, status: "running", origin: "checkout", parallel: 3, waves: WAVE_2_UNDER_WAY, ...over });
+const planRun = (over: Partial<PlanRun> = {}): PlanRun => ({ run_id: RUN, status: "running", origin: "checkout", parallel: 3, waves: WAVE_2_UNDER_WAY, own: true, shared_items: 42, ...over });
 
 const paused = (over: Partial<PausedRunView> = {}): PausedRunView => ({
   agent: "lw-manager",
@@ -104,5 +104,33 @@ describe("words", () => {
     expect(waveProgressText({ current: 1, built: [], closed_out: 0 })).toBe("Wave 1 under way");
     expect(waveProgressText(null)).toBeNull();
     expect(waveProgressText(undefined)).toBeNull();
+  });
+});
+
+// 2026-12-11 (owner, live on automate-2026-12-09-005520): the all-open-items run's 42 items span many plans. Only the
+// plan that started it (the kernel's `own`) carries its state; the others say they share items, never Resume.
+describe("a parallel run whose items span several plans", () => {
+  const shared = planRun({ own: false, shared_items: 3 });
+
+  it("is not a plan's run when the plan only shares items with it", () => {
+    expect(unfinishedRun(planOf(shared))).toBeUndefined();
+    expect(planRunState(planOf(shared), reads({ paused: [paused()] }))).toEqual({ kind: "start" });
+    expect(planRunState(planOf(shared), reads({ known: false }))).toEqual({ kind: "start" });
+  });
+
+  it("is the run of the plan that started it, stranded with Resume", () => {
+    expect(planRunState(planOf(planRun()), reads({ paused: [paused()] }))).toMatchObject({ kind: "parked", runId: RUN, run: { stranded: true } });
+  });
+
+  it("an older kernel that sends no `own` claims nothing", () => {
+    const { own: _own, ...old } = planRun();
+    expect(unfinishedRun(planOf(old))).toBeUndefined();
+  });
+
+  it("a plan that shares items gets a note naming the run and how many", () => {
+    expect(sharedUnfinishedRuns(planOf(shared, planRun({ run_id: "automate-2026-12-01-000000", own: false, status: "done", shared_items: 2 })))).toEqual([{ runId: RUN, items: 3 }]);
+    expect(sharedUnfinishedRuns(planOf(planRun()))).toEqual([]);
+    expect(sharedRunWords(3, RUN)).toBe(`3 of its items are in run ${RUN}`);
+    expect(sharedRunWords(1, RUN)).toBe(`1 of its items is in run ${RUN}`);
   });
 });

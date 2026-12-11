@@ -125,7 +125,7 @@ async function card(): Promise<HTMLElement> {
   return within(section).findByText((_, el) => el?.getAttribute("data-testid") === "loomwright-queue-run-card" && el.getAttribute("data-run") === RUN) as Promise<HTMLElement>;
 }
 
-const RUNS = (status: string) => ({ plans: [plan([{ run_id: RUN, status, origin: "checkout" as const, parallel: 3, waves: WAVES }])], runs: [automateRun(status)] });
+const RUNS = (status: string) => ({ plans: [plan([{ run_id: RUN, status, origin: "checkout" as const, parallel: 3, waves: WAVES, own: true, shared_items: 43 }])], runs: [automateRun(status)] });
 
 describe("the Queue tab's live or parked run", () => {
   it("running: the run, its wave progress, lanes by state and coordinator session; then its items by group with lane and PR", async () => {
@@ -239,3 +239,95 @@ describe("the Automate runs tab's plan rows", () => {
     expect(screen.queryByTestId("loomwright-automate-queue")).toBeNull();
   });
 });
+
+// 2026-12-11 (owner, live on automate-2026-12-09-005520): the all-open-items run's 42 items span many plans, and its lanes
+// keep run files of their own (`<run>-L<n>`). Only the plan that started it carries its state; the kernel says which
+// (`own`) and never lists a lane file under a plan.
+describe("a parallel run whose items span several plans, with lane run files", () => {
+  const HOST = ".supervisor/requirements/_BACKLOG-2026-12-03-190500-host-contract.md";
+  const PLAIN = ".supervisor/requirements/_BACKLOG-2026-11-13-220000-plain-language.md";
+  const other = (path: string, title: string, shared: number): LoomwrightBacklogPlan => ({
+    kind: "plan",
+    path,
+    origin: "checkout",
+    title,
+    status: null,
+    index: false,
+    items: items.slice(1, 1 + shared).map((i) => ({ ...i, checked: false })),
+    runs: [{ run_id: RUN, status: "running", origin: "checkout", parallel: 3, waves: WAVES, own: false, shared_items: shared }],
+  });
+  const lanes = [
+    { run_id: `${RUN}-L1`, lane: "L1", status: "done", pause_reason: null, item: ".supervisor/requirements/item-0.md", check: "done" as const, current_status: null, prs: [] },
+    { run_id: `${RUN}-L2`, lane: "L2", status: "done", pause_reason: null, item: ".supervisor/requirements/item-1.md", check: "done" as const, current_status: null, prs: [] },
+    { run_id: `${RUN}-L3`, lane: "L3", status: "done", pause_reason: null, item: ".supervisor/requirements/item-2.md", check: "done" as const, current_status: null, prs: [] },
+    { run_id: `${RUN}-L4`, lane: "L4", status: "paused", pause_reason: "awaiting_merge", item: ".supervisor/requirements/item-3.md", check: "open" as const, current_status: "awaiting_merge", prs: [{ url: "https://github.com/owner/loomwright/pull/1151", number: 1151, kind: "item" as const }] },
+    { run_id: `${RUN}-L5`, lane: "L5", status: "paused", pause_reason: "awaiting_merge", item: ".supervisor/requirements/item-4.md", check: "open" as const, current_status: "awaiting_merge", prs: [{ url: "https://github.com/owner/loomwright/pull/1152", number: 1152, kind: "item" as const }] },
+  ];
+  const DONE_RUN: LoomwrightAutomateRun = { ...automateRun("done"), run_id: "automate-2026-12-08-120000", title: "an earlier run", waves: null, parallel: null, lane_runs: [] };
+  const state = (): Kernel => ({
+    plans: [plan([{ run_id: RUN, status: "running", origin: "checkout", parallel: 3, waves: WAVES, own: true, shared_items: 42 }]), other(HOST, "Host contract", 3), other(PLAIN, "Plain language to the owner", 2)],
+    runs: [{ ...automateRun("running"), lane_runs: lanes }, DONE_RUN],
+    parked: [stranded()],
+    queue: queue(),
+    lanes: [],
+  });
+  function mountRuns(fake: FakeBridge) {
+    const data = workspace(5, { path: CHECKOUT, actions: [entry("automate", { mode: "auto" })], bodies: {} });
+    return render(<AutomateRunsTab api={fake.bridge} workspace={5} data={data} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
+  }
+  const row = async (path: string): Promise<HTMLElement> => {
+    const section = await screen.findByTestId("loomwright-backlogs");
+    return within(section).findByText((_, el) => el?.getAttribute("data-testid") === "loomwright-plan" && el.getAttribute("data-plan") === path) as Promise<HTMLElement>;
+  };
+
+  it("only the plan that started the run shows it stranded, with its wave progress; the others say they share items and keep Start", async () => {
+    mountRuns(kernel(state()));
+    const all = await row(PLAN);
+    await waitFor(() => expect(within(all).getByTestId("loomwright-plan-run").getAttribute("data-state")).toBe("stranded"));
+    expect(within(all).getByTestId("loomwright-plan-run").getAttribute("data-run")).toBe(RUN);
+    expect(within(all).getByTestId("loomwright-plan-run-progress").textContent).toBe("Wave 1 done (PR #1148 merged, 3 lanes closed out) · wave 2 under way");
+    expect(within(all).queryByTestId("loomwright-plan-shared-run")).toBeNull();
+    for (const [path, n] of [[HOST, 3], [PLAIN, 2]] as const) {
+      const r = await row(path);
+      expect(within(r).queryByTestId("loomwright-plan-run")).toBeNull();
+      expect(within(r).queryByTestId("loomwright-plan-run-resume")).toBeNull();
+      expect(within(r).queryByTestId("loomwright-plan-run-progress")).toBeNull();
+      expect(within(r).getByTestId("loomwright-plan-shared-run").textContent).toBe(`${n} of its items are in run ${RUN}, which another plan started. See that run`);
+      expect(within(within(r).getByTestId("loomwright-plan-shared-run")).getByRole("link").getAttribute("href")).toBe(`#/loomwright/5/automate-runs?run=${RUN}`);
+      expect(within(r).getByTestId("loomwright-plan-start-button")).toBeTruthy();
+    }
+    // No row anywhere names a lane run file.
+    for (const el of screen.getAllByTestId("loomwright-plan-run")) expect(el.getAttribute("data-run")).toBe(RUN);
+  });
+
+  it("the runs list puts the run under In progress with its lanes nested as one summary, then Done", async () => {
+    mountRuns(kernel(state()));
+    const sections = await screen.findAllByTestId("loomwright-automate-section");
+    expect(sections.map((s) => [s.getAttribute("data-section"), within(s).getAllByTestId("loomwright-automate-run").map((r) => r.getAttribute("data-run"))])).toEqual([
+      ["in_progress", [RUN]],
+      ["done", ["automate-2026-12-08-120000"]],
+    ]);
+    const summary = within(sections[0] as HTMLElement).getByTestId("loomwright-automate-lane-summary");
+    expect(summary.textContent).toBe("Lanes: L1–L3 done · L4, L5 waiting for merge");
+    expect(screen.queryAllByTestId("loomwright-automate-lane-run")).toHaveLength(0);
+    fireEvent.click(summary);
+    const laneRows = screen.getAllByTestId("loomwright-automate-lane-run");
+    expect(laneRows.map((l) => [l.getAttribute("data-lane"), l.getAttribute("data-status")])).toEqual([
+      ["L1", "done"],
+      ["L2", "done"],
+      ["L3", "done"],
+      ["L4", "paused"],
+      ["L5", "paused"],
+    ]);
+    expect(laneRows[4]?.textContent).toBe("L5 waiting for merge .supervisor/requirements/item-4.mdPR #1152");
+    expect(within(sections[1] as HTMLElement).queryByTestId("loomwright-automate-lane-summary")).toBeNull();
+  });
+
+  it("the Queue tab never makes a card of a lane's run file, even one the kernel could not nest", async () => {
+    const orphan: LoomwrightAutomateRun = { ...automateRun("paused"), run_id: `${RUN}-L5`, title: "item-4", lane: { parent_run_id: RUN, lane: "L5" }, waves: null, parallel: null };
+    mount(kernel({ ...state(), runs: [{ ...automateRun("running"), lane_runs: lanes }, orphan], parked: [stranded()] }));
+    await card();
+    expect(screen.getAllByTestId("loomwright-queue-run-card").map((c) => c.getAttribute("data-run"))).toEqual([RUN]);
+  });
+});
+

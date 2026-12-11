@@ -3498,8 +3498,29 @@ export type LoomwrightAutomateRun =
       readonly last_at: string | null;
       /** 2026-12-11: a parallel run's waves (null without `- parallel: N`); absent from an older kernel. */
       readonly waves?: LoomwrightRunWaves | null;
+      /**
+       * 2026-12-11: set on a lane's own run file (`<parent run id>-L<n>`), which is one lane of its parent, never a run
+       * of its own. The Automate runs page nests these under their parent (`lane_runs`); one shows as a row only when
+       * its parent's file is gone. Null or absent for every other run.
+       */
+      readonly lane?: { readonly parent_run_id: string; readonly lane: string } | null;
+      /** 2026-12-11: on the Automate runs page, this run's lane run files in lane order (absent elsewhere). */
+      readonly lane_runs?: readonly LoomwrightLaneRunRow[];
     }
   | { readonly kind: "problem"; readonly origin: LoomwrightRunOrigin; readonly run_id: string; readonly error: string; readonly message: string };
+
+/** 2026-12-11: one lane run file of a parent run, as the Automate runs page nests it (`RunLaneRow` in `kernel/src/automate/run-history.ts`). */
+export interface LoomwrightLaneRunRow {
+  readonly run_id: string;
+  readonly lane: string;
+  /** The lane run file's `## Status:` (kept open: render an unknown word as text). */
+  readonly status: string;
+  readonly pause_reason: string | null;
+  readonly item: string | null;
+  readonly check: LoomwrightRunItemCheck | null;
+  readonly current_status: string | null;
+  readonly prs: readonly { readonly url: string; readonly number: number; readonly kind: "item" | "wave" }[];
+}
 
 /** lc-9: what an item file's own `## Status:` stamps say, named as Loomwright's `/backlog` names them (`ItemStatus` in `kernel/src/automate/run-history.ts`). */
 export type LoomwrightItemStatus = "done" | "abandoned" | "parked" | "proposed" | "brief_shipped" | "open" | "unknown";
@@ -3529,9 +3550,20 @@ export interface LoomwrightBacklogPlan {
   readonly items: readonly { readonly path: string; readonly checked: boolean; readonly run_check?: LoomwrightRunItemCheck | null; readonly status?: LoomwrightItemStatus | null }[];
   /**
    * Its runs, newest first. `parallel` and `waves` (2026-12-11, the Queue row's run state) are absent from an older
-   * kernel; `waves` is null for a run with no `- parallel: N`.
+   * kernel; `waves` is null for a run with no `- parallel: N`. A lane's run file is never one of them.
+   * `own` (2026-12-11): the run's `## Source` is this plan, so this plan started it; a run that only shares items with
+   * the plan is `own: false`, and `shared_items` says how many of the plan's items its Queue names. Both are the
+   * kernel's: the app never infers ownership (absent from an older kernel, read as not owned).
    */
-  readonly runs: readonly { readonly run_id: string; readonly status: string; readonly origin: LoomwrightRunOrigin; readonly parallel?: number | null; readonly waves?: LoomwrightRunWaves | null }[];
+  readonly runs: readonly {
+    readonly run_id: string;
+    readonly status: string;
+    readonly origin: LoomwrightRunOrigin;
+    readonly parallel?: number | null;
+    readonly waves?: LoomwrightRunWaves | null;
+    readonly own?: boolean;
+    readonly shared_items?: number;
+  }[];
 }
 
 /**
