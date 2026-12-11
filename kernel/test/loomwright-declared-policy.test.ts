@@ -159,7 +159,8 @@ describe("Loomwright's final shape (feat/capabilities-cockpit, 2026-12-11)", () 
     expect(start.policy.heldLoomwrightSteps).toContainEqual({ script: "adapters/notify/send.sh", except: [], why: "it sends data off this Mac" });
     // 28q: the usage-budget adapter is a fixed exception the declaration cannot widen.
     expect(start.policy.loomwrightScripts).not.toContain("adapters/usage-budget.sh");
-    expect(start.blocked).toEqual(["adapters/usage-budget.sh"]);
+    // ...but its refusal does not block the start (28q: only the session's direct call is refused).
+    expect(start.blocked).toEqual([]);
   });
 
   it("the rail holds a subfolder step by its exact admitted path", () => {
@@ -241,6 +242,19 @@ describe("policy derived from the fixture declaration", () => {
     const rules = cockpitStartPolicy(setup, ["rules"]).policy;
     expect(rules.loomwrightScripts).toContain("rules-check.sh");
     expect(rules.heldLoomwrightSteps).toContainEqual({ script: "rules-check.sh", except: [], why: HELD_LOOMWRIGHT_SCRIPTS["rules-check.sh"] });
+  });
+
+  it("live #1162: an optional never-admitted script is refused per call, never blocking the start; only janitor's engine blocks", () => {
+    // review-pr names the 28q budget check; automate, autonomous and supervisor name dispatch-pr-review.sh.
+    for (const [name, script] of [["review-pr", "automate-budget.sh"], ["automate", "dispatch-pr-review.sh"], ["supervisor", "dispatch-pr-review.sh"]] as const) {
+      const decl: CommandDeclaration = { ...undeclaredCommand(name, "outward"), scripts: [script, "review-heal-next-step.sh"] };
+      const start = cockpitStartPolicy(decl, []);
+      expect(start.blocked, name).toEqual([]);
+      expect(start.policy.loomwrightScripts, name).not.toContain(script);
+    }
+    const decl: CommandDeclaration = { ...undeclaredCommand("janitor", "outward"), scripts: [] };
+    // A blocking never-admitted script still blocks.
+    expect(cockpitStartPolicy({ ...decl, scripts: ["janitor-report.sh"] }, []).blocked).toEqual(["janitor-report.sh"]);
   });
 
   it("an install that declares no scripts keeps the pinned fallback", () => {

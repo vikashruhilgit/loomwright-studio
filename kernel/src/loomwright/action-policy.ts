@@ -130,6 +130,16 @@ export const NEVER_ADMITTED_SCRIPTS: Readonly<Record<string, string>> = Object.f
   "adapters/usage-budget.sh": "reaches an external budget store past the kernel (owner ruling 28q)",
 });
 
+/**
+ * The never-admitted scripts that block a start when its command names them: each is the command's own engine, so a
+ * session without it has nothing to run (`janitor` is its report, run by the kernel's guarded `janitor-act` instead).
+ * Any other never-admitted script a declaration names is an optional path the session's call is refused on, as it is
+ * on today's runs: `dispatch-pr-review.sh` (`/automate`, `/autonomous` and `/supervisor` drain through the owned
+ * `/review-pr` instead) and the 28q usage-budget check (`/review-pr`, `/launch-pad`, `/autonomous`; 28q: "only the
+ * session's direct call is refused"). Live evidence, Loomwright #1162 at ce8295e8 (2026-12-11).
+ */
+const BLOCKS_THE_START: ReadonlySet<string> = new Set(["janitor-report.sh", "proc-registry.sh"]);
+
 /** Why `script` (relative to `scripts/`) is never admitted, matched as written and by its file name; else `undefined`. */
 export function neverAdmittedWhy(script: string): string | undefined {
   const file = script.slice(script.lastIndexOf("/") + 1);
@@ -280,7 +290,7 @@ export function cockpitStartPolicy(cmd: CommandDeclaration, args: readonly strin
   const { scripts, declared } = startScripts(cmd, args, effect);
   const all = [...new Set([...(base.loomwrightScripts ?? []), ...scripts])];
   const admitted = all.filter((s) => neverAdmittedWhy(s) === undefined);
-  const blocked = scripts.filter((s) => neverAdmittedWhy(s) !== undefined);
+  const blocked = scripts.filter((s) => neverAdmittedWhy(s) !== undefined && BLOCKS_THE_START.has(s.slice(s.lastIndexOf("/") + 1)));
   const held: HeldLoomwrightStep[] = [];
   const seen = new Set<string>();
   const hold = (step: CommandApprovalStep): void => {
