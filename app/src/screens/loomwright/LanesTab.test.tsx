@@ -9,6 +9,7 @@ import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { ApiResult } from "../../api/contract";
 import { LanesTab, clockText, laneCompleted, laneElapsed, staleLanesText, waveText } from "./LanesTab";
 import { refused } from "./test-fixtures";
+import { IDLE_POLL_MS } from "./cockpit-api";
 
 afterEach(cleanup);
 
@@ -208,6 +209,30 @@ describe("the Lanes page", () => {
     render(<LanesTab {...props(fake.bridge, {})} />);
     const link = within(await screen.findByTestId("lanes-runs")).getByRole("link");
     expect(link.getAttribute("href")).toBe(`#/loomwright/5/lanes?run=${RUN}`);
+  });
+
+  it("with no run picked, reads the runs again while one is unsettled, and at the idle interval once all are settled", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const fake = fakeBridge();
+      const run = (id: string, settled: boolean) => ({ lane_run: 1, parent_run_id: id, coordinator_session: 339, agent: "lw-manager", settled, coordinator_tokens: 0, lane_tokens: 0, lanes: [], questions: [], read_error: null, not_cli_login: [], last_stop: null });
+      let runs = [run(RUN, false)];
+      fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs }));
+      render(<LanesTab {...{ ...props(fake.bridge, {}), pollMs: 10 }} />);
+      await screen.findByTestId("lanes-runs");
+      await waitFor(() => expect(fake.requestsTo("GET /loomwright/workspaces/:id/lanes").length).toBeGreaterThan(2));
+      runs = [run(RUN, true)];
+      await waitFor(() => expect(screen.getByTestId("lanes-runs").textContent).toMatch(/finished/));
+      const settled = fake.requestsTo("GET /loomwright/workspaces/:id/lanes").length;
+      await new Promise((r) => setTimeout(r, 200));
+      expect(fake.requestsTo("GET /loomwright/workspaces/:id/lanes")).toHaveLength(settled);
+      // A new parallel run started later shows at the idle read.
+      runs = [run("automate-2026-12-11-090000", false), run(RUN, true)];
+      await vi.advanceTimersByTimeAsync(IDLE_POLL_MS);
+      await waitFor(() => expect(within(screen.getByTestId("lanes-runs")).getAllByRole("link")).toHaveLength(2));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("words elapsed time and the wave", () => {

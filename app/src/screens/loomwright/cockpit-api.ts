@@ -1,6 +1,6 @@
 // The Loomwright screen's calls to the kernel (lc-3): typed calls over `StudioBridge.request` to lc-2's cockpit
-// routes, and one hook that reads a route and reads it again while something on it is running (a report, a
-// readiness run). Screen-local, as `settings/WorkspacesSection.tsx` keeps its own reads; the shared store holds no
+// routes, and one hook that reads a route while it is on screen: every `POLL_MS` while something on it is running,
+// every `IDLE_POLL_MS` otherwise (Loomwright changes on disk without Studio, so an idle page is never read only once). Screen-local, as `settings/WorkspacesSection.tsx` keeps its own reads; the shared store holds no
 // cockpit resource (the kernel emits no cockpit feed event to refetch on).
 //
 // Writes are only the owner's routes: `POST …/refresh`, `PUT …/modes {action, mode}`, `POST …/actions/:action/start`.
@@ -47,6 +47,12 @@ import { type Read, type Reply, NOT_READ, failureDetail, nextRead, replyOf } fro
 
 /** How often a read is repeated while something on it runs (ms). */
 export const POLL_MS = 2000;
+
+/**
+ * How often a read is repeated while nothing on it runs (ms). Loomwright moves on without Studio (a coordinator wake
+ * resumes a parked run, a lane parks, a Manager answers), so a page that read an idle moment still reads again.
+ */
+export const IDLE_POLL_MS = 15_000;
 
 /** One call; a thrown IPC call is a `failed` reply, never a throw. */
 export async function send<R>(api: StudioBridge, request: ApiRequest): Promise<Reply<R>> {
@@ -206,24 +212,31 @@ export interface PolledRead<R> {
 }
 
 /**
- * Whether to read again in `pollMs` after `reply` landed: while the newest good body is `busy`, also after a failed
- * read (a slow or briefly unreachable kernel is read again, never left on a stale page), and after a failed read
- * with no good one yet; never after a 4xx refusal. Pure.
+ * How long to wait before the next read after `reply` landed: `pollMs` while the newest good body is `busy`, also
+ * after a failed read (a slow or briefly unreachable kernel is read again soon, never left on a stale page) and after
+ * a failed read with no good one yet; `idleMs` otherwise, a 4xx refusal included (an unknown run may be linked later).
+ * Never "not again": a page on screen keeps reading, so a change on disk after an idle read still shows. Pure.
  */
-export function pollsAgain<R>(reply: Reply<R>, lastOk: R | undefined, busy: (body: R) => boolean): boolean {
-  if (reply.kind === "ok") return busy(reply.body);
-  // A 4xx refusal (an unknown run, a bad request) answers the same next time; a 5xx (the kernel still starting) may not.
-  if (reply.kind === "refused" && reply.status < 500) return false;
-  return lastOk === undefined || busy(lastOk);
+export function nextReadIn<R>(reply: Reply<R>, lastOk: R | undefined, busy: (body: R) => boolean, pollMs: number, idleMs: number): number {
+  if (reply.kind === "ok") return busy(reply.body) ? pollMs : idleMs;
+  // A 4xx refusal (an unknown run, a bad request) mostly answers the same next time; a 5xx (the kernel still starting) may not.
+  if (reply.kind === "refused" && reply.status < 500) return idleMs;
+  return lastOk === undefined || busy(lastOk) ? pollMs : idleMs;
+}
+
+/** Whether the window is hidden now (minimised, another app's Space): no read is due then. */
+function hidden(): boolean {
+  return typeof document !== "undefined" && document.visibilityState === "hidden";
 }
 
 /**
- * Reads with `load` on mount and whenever `key` changes, and again every `pollMs` while `pollsAgain` holds (a failed
- * read is retried while the page shows something live). A read that lands after `key` changed (or after unmount) is
- * dropped. `load` and `busy` are read when called, never captured. An empty `key` reads nothing (the route is not on
- * show). `reload` while a read is in flight starts a new one; the older answer is dropped.
+ * Reads with `load` on mount and whenever `key` changes, then again after `nextReadIn` (`pollMs` while `busy`,
+ * `idleMs` otherwise). One poll is in flight at a time: the next is scheduled only once a read landed. A read due
+ * while the window is hidden waits until it is shown, then runs at once. A read that lands after `key` changed (or
+ * after unmount) is dropped. `load` and `busy` are read when called, never captured. An empty `key` reads nothing
+ * (the route is not on show). `reload` while a read is in flight starts a new one; the older answer is dropped.
  */
-export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, busy: (body: R) => boolean, pollMs: number): PolledRead<R> {
+export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, busy: (body: R) => boolean, pollMs: number, idleMs: number = IDLE_POLL_MS): PolledRead<R> {
   const [read, setRead] = useState<Read<R>>(NOT_READ);
   const [tick, setTick] = useState(0);
   const [reading, setReading] = useState(false);
@@ -243,6 +256,22 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
     if (key === "") return;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let onShown: (() => void) | undefined;
+    const due = (): void => {
+      timer = undefined;
+      if (!live) return;
+      if (!hidden()) {
+        setTick((t) => t + 1);
+        return;
+      }
+      onShown = () => {
+        if (hidden() || !live) return;
+        document.removeEventListener("visibilitychange", onShown as () => void);
+        onShown = undefined;
+        setTick((t) => t + 1);
+      };
+      document.addEventListener("visibilitychange", onShown);
+    };
     setReading(true);
     void (async () => {
       const reply = await latest.current.load();
@@ -253,13 +282,14 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
         setLastOkAt(Date.now());
       }
       setRead((prev) => nextRead(prev, reply));
-      if (pollsAgain(reply, lastOk.current, latest.current.busy)) timer = setTimeout(() => setTick((t) => t + 1), pollMs);
+      timer = setTimeout(due, nextReadIn(reply, lastOk.current, latest.current.busy, pollMs, idleMs));
     })();
     return () => {
       live = false;
       if (timer !== undefined) clearTimeout(timer);
+      if (onShown !== undefined) document.removeEventListener("visibilitychange", onShown);
     };
-  }, [key, tick, pollMs]);
+  }, [key, tick, pollMs, idleMs]);
 
   return { read, reload, reading, lastOkAt };
 }

@@ -11,7 +11,7 @@ import type { LoomwrightActionMode, LoomwrightBacklogPlan, LoomwrightWorkspaceRe
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
-import { readManager, readReadyCheck, replyProblem, startAction, usePolledRead } from "./cockpit-api";
+import { POLL_MS, readManager, readReadyCheck, replyProblem, startAction, usePolledRead } from "./cockpit-api";
 import { effectiveMode } from "./model";
 import { actionLink, workspaceLink } from "./route";
 
@@ -180,7 +180,7 @@ export function StartNote({ ctx }: { readonly ctx: StartContext }) {
  * the owner's); it points at the panel above the tabs. Nothing when the check reads clean or can't be read.
  */
 export function ReadyHint({ api, workspace }: { readonly api: StudioBridge; readonly workspace: number }) {
-  const { read } = usePolledRead(`start-ready:${workspace}`, () => readReadyCheck(api, workspace), () => false, 0);
+  const { read } = usePolledRead(`start-ready:${workspace}`, () => readReadyCheck(api, workspace), () => false, POLL_MS);
   const body = read.lastOk;
   if (body === undefined || body.attention === 0) return null;
   return (

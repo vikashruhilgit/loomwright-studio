@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LaneRunView, LoomwrightAutomateRun, LoomwrightAutomateRunsResponse, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { AUTOMATE_RUNS_PAGE, AutomateRunsTab, metaWords } from "./AutomateRunsTab";
+import { IDLE_POLL_MS } from "./cockpit-api";
 import { entry, workspace } from "./test-fixtures";
 
 const PR = (n: number): string => `https://github.com/acme/widgets/pull/${n}`;
@@ -445,6 +446,49 @@ describe("AutomateRunsTab, lq5", () => {
     const answers = await within(row).findByTestId("loomwright-run-answers");
     expect(within(answers).getAllByTestId("loomwright-answer").map((a) => a.getAttribute("data-answer"))).toEqual(["2"]);
     expect(answers.textContent).toMatch(/lw-manager answered a run's question/);
+  });
+});
+
+// 2026-12-11: the Manager's answers on an opened run were read once (`busy` was `() => false`), so a new auto-mode
+// answer or waiver never showed until the tab was remounted.
+describe("AutomateRunsTab, live answers", () => {
+  const answer = (id: number, run_id: string) => ({ id, at: "2026-12-06T10:00:00.000Z", by: "lw-manager", kind: "run_stop_question", workspace_id: 5, run_id, session: 1, question: `Q${id}`, answer: "Yes", citations: [{ file: "a.md", quote: "q" }] });
+
+  function mountOpened(run: LoomwrightAutomateRun, pollMs: number) {
+    const fake = fakeBridge();
+    let answers: ReturnType<typeof answer>[] = [];
+    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok(page([run])));
+    fake.route("GET /loomwright/workspaces/:id/automate-runs/:run_id", () => ok({ workspace_id: 5, run, meta: null, config: [], current: [], progress: [], progress_cut: 0 }));
+    fake.route("GET /loomwright/workspaces/:id/manager/answers", () => ok({ workspace_id: 5, answers }));
+    render(<AutomateRunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{ run: run.kind === "run" ? run.run_id : "" }} pollMs={pollMs} />);
+    return { fake, answer: (a: ReturnType<typeof answer>) => (answers = [a, ...answers]) };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("an unfinished (paused) run in this checkout reads its answers again, so a new answer shows", async () => {
+    const { fake, answer: give } = mountOpened(PAUSED, 10);
+    await screen.findByTestId("loomwright-run-details");
+    give(answer(9, PAUSED.kind === "run" ? PAUSED.run_id : ""));
+    expect((await screen.findByTestId("loomwright-run-answers")).textContent).toMatch(/lw-manager answered/);
+    // The paused run is unfinished: the list and its details keep reading too.
+    await waitFor(() => expect(fake.requestsTo("GET /loomwright/workspaces/:id/automate-runs").length).toBeGreaterThan(1));
+    await waitFor(() => expect(fake.requestsTo("GET /loomwright/workspaces/:id/automate-runs/:run_id").length).toBeGreaterThan(1));
+  });
+
+  it("a done run's answers are read again at the idle interval, not never", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { fake, answer: give } = mountOpened(DONE, 10);
+    await screen.findByTestId("loomwright-run-details");
+    const before = fake.requestsTo("GET /loomwright/workspaces/:id/manager/answers").length;
+    await new Promise((r) => setTimeout(r, 200));
+    expect(fake.requestsTo("GET /loomwright/workspaces/:id/manager/answers")).toHaveLength(before);
+    give(answer(3, DONE.kind === "run" ? DONE.run_id : ""));
+    await vi.advanceTimersByTimeAsync(IDLE_POLL_MS);
+    await waitFor(() => expect(fake.requestsTo("GET /loomwright/workspaces/:id/manager/answers").length).toBeGreaterThan(before), { timeout: 3000 });
+    expect((await screen.findByTestId("loomwright-run-answers", {}, { timeout: 3000 })).textContent).toMatch(/lw-manager answered/);
   });
 });
 

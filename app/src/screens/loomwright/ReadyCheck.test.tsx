@@ -2,9 +2,10 @@
 // D61: the project's Ready check above the tabs: its rows as the kernel sends them, the link to the tab that has a
 // row's fix, Check again as the owner's POST only, and the hint beside Start that never blocks it.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReadyCheckResponse, ReadyCheckRow } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
+import { IDLE_POLL_MS } from "./cockpit-api";
 import { ReadyHint } from "./PageStart";
 import { ReadyCheck, readySummary } from "./ReadyCheck";
 
@@ -119,5 +120,21 @@ describe("ReadyHint", () => {
     render(<ReadyHint api={fake.bridge} workspace={3} />);
     await waitFor(() => expect(fake.requests.length).toBe(2));
     expect(screen.queryByTestId("loomwright-start-ready")).toBeNull();
+  });
+
+  it("reads the check again at the idle interval, so rows that need a look later still show", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const fake = fakeBridge();
+      let rows = OK_ROWS;
+      fake.route("GET /loomwright/workspaces/:id/ready-check", () => ok(answer(rows)));
+      render(<ReadyHint api={fake.bridge} workspace={3} />);
+      await waitFor(() => expect(fake.requests.length).toBe(1));
+      rows = WARN_ROWS;
+      await vi.advanceTimersByTimeAsync(IDLE_POLL_MS);
+      expect((await screen.findByTestId("loomwright-start-ready")).textContent).toMatch(/^Ready check: 2 things/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
