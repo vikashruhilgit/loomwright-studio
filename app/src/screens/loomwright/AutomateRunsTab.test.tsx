@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // lc-6: the Automate runs tab: every /automate run, newest first, a page at a time; a run opens to its items with
 // their check-off or reason, the live item, their PRs (opened only through the bridge) and the job each stamp records.
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LaneRunView, LoomwrightAutomateRun, LoomwrightAutomateRunsResponse, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
@@ -213,6 +213,14 @@ describe("AutomateRunsTab, lc-7", () => {
     const stale: LoomwrightAutomateRun = { ...(DONE as Extract<LoomwrightAutomateRun, { kind: "run" }>), origin: "meta", run_id: "automate-2026-10-20-112616-L2", status: "running" };
     mount(() => page([stale], { meta: { branch: "loomwright-meta", commit: "60ab8b4b1dae817f3e0970e4eb0f01ca039afffb" } }));
     expect((await screen.findByTestId("loomwright-automate-meta")).textContent).toBe("Includes runs read from loomwright-meta at 60ab8b4b (as last fetched).");
+    // The line shows 8 characters of the commit; its Copy control copies the whole sha.
+    const written: string[] = [];
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void written.push(text) } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("loomwright-automate-meta-copy"));
+    });
+    expect(written).toEqual(["60ab8b4b1dae817f3e0970e4eb0f01ca039afffb"]);
+    Reflect.deleteProperty(navigator, "clipboard");
     const row = screen.getByTestId("loomwright-automate-run");
     expect(row.textContent).toContain("Running (not live here)");
     expect(within(row).getByTestId("loomwright-automate-facts").textContent).toMatch(/^Read from loomwright-meta · /);
@@ -221,6 +229,7 @@ describe("AutomateRunsTab, lc-7", () => {
   it("says why when the meta branch can't be read", async () => {
     mount(() => page([DONE], { meta: { branch: "loomwright-meta", error: "no_ref" } }));
     expect((await screen.findByTestId("loomwright-automate-meta")).textContent).toContain("Run history on loomwright-meta can't be read (no_ref)");
+    expect(screen.queryByTestId("loomwright-automate-meta-copy")).toBeNull();
   });
 
   it("lists backlogs with work to do first, a never-run one marked, joined to the board's item states", async () => {

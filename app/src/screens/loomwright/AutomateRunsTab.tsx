@@ -559,7 +559,13 @@ export function AutomateRunsTab({ api, workspace, data, args, pollMs, query = ""
             : `No run matches "${safe(searched)}".`
           : `${page.total} ${page.total === 1 ? "run" : "runs"}${searched === "" ? "" : " match"} · showing ${page.offset + 1} to ${last}, newest first`}
       </p>
-      {metaWords(page.meta, page.meta_freshness) === null ? null : <Note testId="loomwright-automate-meta">{metaWords(page.meta, page.meta_freshness) as string}</Note>}
+      {metaWords(page.meta, page.meta_freshness) === null ? null : (
+        <div className="loomwright-copyable loomwright-meta-line">
+          <Note testId="loomwright-automate-meta">{metaWords(page.meta, page.meta_freshness) as string}</Note>
+          {/* The line names the commit by its first 8 characters; Copy copies the whole sha. */}
+          {page.meta !== null && !("error" in page.meta) ? <CopyButton value={safe(page.meta.commit)} what="full commit" testId="loomwright-automate-meta-copy" /> : null}
+        </div>
+      )}
       <BacklogsSection workspace={workspace} plans={page.plans} board={data.bodies.backlog} query={query === "" ? (args.plan ?? "") : query} start={start} reads={runReads.reads} />
       <h3 className="loomwright-label">Runs</h3>
       {latest !== undefined && latest.kind !== "ok" ? <Note testId="loomwright-automate-runs-stale">{`The last read failed (${replyProblem("GET /loomwright/workspaces/:id/automate-runs", latest)}); this is the earlier good one.`}</Note> : null}
