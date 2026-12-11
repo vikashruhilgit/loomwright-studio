@@ -41,12 +41,35 @@ const NUMERIC_OPS: ReadonlySet<string> = new Set(["gt", "gte", "lt", "lte"]);
 /** A JSON pointer (RFC 6901): empty, or `/`-separated tokens where `~` appears only as `~0` or `~1`. */
 const JSON_POINTER = /^(?:\/(?:[^~/]|~[01])*)*$/;
 
+/** A step of a command that needs the owner's approval before it runs (a command's declared `approval_steps`). */
+export interface CommandApprovalStep {
+  /** The script's basename under the install's `scripts/`. */
+  readonly script: string;
+  /** The first argument that marks the step; `null`: every call of the script. */
+  readonly subcommand: string | null;
+  /** One line: why it needs approval. */
+  readonly why: string;
+}
+
 /** A command's optional cockpit fields; a field the contract omits (or mistypes) is absent. */
 export interface CommandCockpitFields {
   readonly effect?: CockpitEffect;
   /** One run per checkout. */
   readonly exclusive?: boolean;
   readonly interactive?: boolean;
+  /**
+   * The effect of a start that names a flag, subcommand or module word (`default`: a start naming none), as
+   * Loomwright declares it per command (18.16.0+). A word it does not list runs with `effect`.
+   */
+  readonly effect_by?: Readonly<Record<string, CockpitEffect>>;
+  /** The subcommand or module words the command takes (`setup`'s modules), in contract order. */
+  readonly subcommands?: readonly string[];
+  /** Every Loomwright script the command runs whatever its args, by basename under `scripts/`. */
+  readonly scripts?: readonly string[];
+  /** The scripts a start naming one subcommand or module word adds, by that word. */
+  readonly scripts_by?: Readonly<Record<string, readonly string[]>>;
+  /** The steps that need the owner's approval before they run. */
+  readonly approval_steps?: readonly CommandApprovalStep[];
 }
 
 /** A read-only report: a script under the install that prints JSON. */
@@ -356,6 +379,116 @@ function parseSignal(entry: Raw, where: string, drop: DropNote): CockpitSignal |
   return { id, report, field, op, value, severity, resolve: resolveTo, explain: new FieldReader(entry, where, drop).string("explain") };
 }
 
+/** One word Studio may pass as a command arg (a subcommand, module or flag), the start's own `SAFE_WORD` shape. */
+const COMMAND_WORD = /^[A-Za-z0-9._:/@=+,%-]{1,200}$/;
+
+/** A script basename: a `scripts/<name>` entry with no further `/`, `..` or control character. */
+const SCRIPT_BASENAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+
+/**
+ * The basename of a declared script: `scripts/<name>` (install-relative, directly under the install's `scripts/`,
+ * which is all the session manager admits by exact path), or `undefined` for any other form.
+ */
+function scriptBasename(value: unknown): string | undefined {
+  if (typeof value !== "string" || !value.startsWith("scripts/")) return undefined;
+  // Relative to `scripts/`, subfolders kept (`adapters/pr-claim.sh`): the name admission joins under `<install>/scripts/`.
+  const name = value.slice("scripts/".length);
+  const parts = name.split("/");
+  return parts.length <= 4 && parts.every((p) => SCRIPT_BASENAME.test(p) && p !== "." && p !== "..") ? name : undefined;
+}
+
+/**
+ * Loomwright's `approval_steps[].why` reasons (the final shape, 2026-12-11), in the owner's words. Another non-empty
+ * string is shown as written (one line), so a reason a later version adds still reads.
+ */
+const APPROVAL_WHY_WORDS: Readonly<Record<string, string>> = Object.freeze({
+  user_settings: "it writes your user-scope Claude settings",
+  memory_branch: "it writes to the project's memory branch",
+  egress: "it sends data off this Mac",
+  file_borne_commands: "it runs command lines read from a file",
+});
+
+/** A list of declared scripts relative to `scripts/`, without repeats; `undefined` (noted) when it is not an array of `scripts/<path>`. */
+function scriptList(value: unknown, where: string, drop: DropNote): string[] | undefined {
+  if (!Array.isArray(value)) {
+    drop(`${where}: must be an array of scripts/<name> paths`);
+    return undefined;
+  }
+  const out: string[] = [];
+  value.forEach((v: unknown, i) => {
+    const name = scriptBasename(v);
+    if (name === undefined) drop(`${where}[${i}]: must be a scripts/<name> path`);
+    else if (!out.includes(name)) out.push(name);
+  });
+  return out;
+}
+
+/** A command's `effect_by`, `subcommands`, `scripts`, `scripts_by` and `approval_steps`, each absent when not declared. */
+function parseCommandDeclarations(entry: Raw, where: string, drop: DropNote): Pick<CommandCockpitFields, "effect_by" | "subcommands" | "scripts" | "scripts_by" | "approval_steps"> {
+  const out: { -readonly [K in "effect_by" | "subcommands" | "scripts" | "scripts_by" | "approval_steps"]?: CommandCockpitFields[K] } = {};
+  if (entry.effect_by !== undefined) {
+    if (!isObject(entry.effect_by)) drop(`${where}.effect_by: must be an object`);
+    else {
+      const map: Record<string, CockpitEffect> = Object.create(null) as Record<string, CockpitEffect>;
+      for (const [word, effect] of Object.entries(entry.effect_by)) {
+        if (!COMMAND_WORD.test(word)) drop(`${where}.effect_by: ${JSON.stringify(word.slice(0, 40))} is not one word`);
+        else if (!isOneOf(COCKPIT_EFFECTS, effect)) drop(`${where}.effect_by.${word}: must be one of ${COCKPIT_EFFECTS.join(", ")}`);
+        else map[word] = effect;
+      }
+      out.effect_by = map;
+    }
+  }
+  if (entry.subcommands !== undefined) {
+    if (!Array.isArray(entry.subcommands)) drop(`${where}.subcommands: must be an array of words`);
+    else {
+      const words: string[] = [];
+      entry.subcommands.forEach((w: unknown, i) => {
+        if (typeof w !== "string" || !COMMAND_WORD.test(w) || w.startsWith("-")) drop(`${where}.subcommands[${i}]: must be one word`);
+        else if (!words.includes(w)) words.push(w);
+      });
+      out.subcommands = words;
+    }
+  }
+  if (entry.scripts !== undefined) {
+    const list = scriptList(entry.scripts, `${where}.scripts`, drop);
+    // A mistyped list still declares the command's scripts (empty), never the pinned fallback.
+    out.scripts = list ?? [];
+  }
+  if (entry.scripts_by !== undefined) {
+    if (!isObject(entry.scripts_by)) drop(`${where}.scripts_by: must be an object`);
+    else {
+      const map: Record<string, readonly string[]> = Object.create(null) as Record<string, readonly string[]>;
+      for (const [word, list] of Object.entries(entry.scripts_by)) {
+        if (!COMMAND_WORD.test(word)) {
+          drop(`${where}.scripts_by: ${JSON.stringify(word.slice(0, 40))} is not one word`);
+          continue;
+        }
+        const names = scriptList(list, `${where}.scripts_by.${word}`, drop);
+        if (names !== undefined) map[word] = names;
+      }
+      out.scripts_by = map;
+    }
+  }
+  if (entry.approval_steps !== undefined) {
+    if (!Array.isArray(entry.approval_steps)) drop(`${where}.approval_steps: must be an array`);
+    else {
+      const steps: CommandApprovalStep[] = [];
+      entry.approval_steps.forEach((raw: unknown, i) => {
+        const at = `${where}.approval_steps[${i}]`;
+        if (!isObject(raw)) return drop(`${at}: must be an object`);
+        const script = scriptBasename(raw.script);
+        if (script === undefined) return drop(`${at}.script: must be a scripts/<name> path`);
+        const sub = raw.subcommand;
+        if (sub !== undefined && sub !== null && (typeof sub !== "string" || !COMMAND_WORD.test(sub))) return drop(`${at}.subcommand: must be one word or null`);
+        const why = isNonEmptyString(raw.why) ? (Object.hasOwn(APPROVAL_WHY_WORDS, raw.why) ? (APPROVAL_WHY_WORDS[raw.why] as string) : oneLine(raw.why)) : `Loomwright marks ${script} as a step that needs your approval`;
+        steps.push({ script, subcommand: typeof sub === "string" ? sub : null, why });
+      });
+      out.approval_steps = steps;
+    }
+  }
+  return out;
+}
+
 /**
  * A command entry's optional cockpit fields, built field by field (an absent field adds no key). `where` names the
  * entry in drop notes (`commands[3]`).
@@ -374,6 +507,7 @@ export function parseCommandCockpitFields(entry: Raw, where: string, drop: DropN
     ...(effect === undefined ? {} : { effect }),
     ...(exclusive === undefined ? {} : { exclusive }),
     ...(interactive === undefined ? {} : { interactive }),
+    ...parseCommandDeclarations(entry, where, drop),
   };
 }
 
@@ -563,13 +697,32 @@ export interface ResolvedCommandEffect {
   readonly exclusive: boolean | null;
   readonly interactive: boolean | null;
   readonly source: CockpitSource | null;
+  /** The contract's per-word effects (`{}` when it declares none). Only the contract declares them, never the pinned table. */
+  readonly effect_by: Readonly<Record<string, CockpitEffect>>;
+  /** The subcommand or module words the contract lists (`[]` when none). */
+  readonly subcommands: readonly string[];
+  /**
+   * The scripts the contract declares the command runs, by basename, or `null` when it declares none: the session
+   * policy then falls back to Studio's pinned script lists (`./action-policy.ts`).
+   */
+  readonly scripts: readonly string[] | null;
+  readonly scripts_by: Readonly<Record<string, readonly string[]>>;
+  readonly approval_steps: readonly CommandApprovalStep[];
 }
+
+/**
+ * Whether Studio knows this install's cockpit: `declared` when the contract declares any of its reports, actions,
+ * setup or signals; else `pinned` when Studio's pinned table has its exact version; else `unchecked` (an install
+ * Studio has not checked yet, so its reports are not shown: never "does not declare" and never a worst-case guess).
+ */
+export type CockpitStatus = "declared" | "pinned" | "unchecked";
 
 type Sourced<T> = T & { readonly source: CockpitSource };
 
 /** The cockpit Studio reads for one install: each section from the contract, the pinned table or nothing. */
 export interface ResolvedCockpitContract {
   readonly plugin_version: string;
+  readonly cockpit_status: CockpitStatus;
   readonly commands: readonly ResolvedCommandEffect[];
   readonly reports: readonly Sourced<CockpitReport>[];
   readonly actions: readonly Sourced<CockpitAction>[];
@@ -614,14 +767,24 @@ export function resolveCockpitContract(contract: CockpitContractInput): Resolved
 
   const declaresCommands = cockpit.command_effects_declared || contract.commands.some((c) => c.effect !== undefined || c.exclusive !== undefined);
   const commands = contract.commands.map((c): ResolvedCommandEffect => {
+    // What only the contract declares (per-word effects, modules, scripts, approval steps), whatever the effect's source.
+    const declared = {
+      effect_by: { ...(c.effect_by ?? {}) },
+      subcommands: [...(c.subcommands ?? [])],
+      scripts: c.scripts === undefined ? null : [...c.scripts],
+      scripts_by: Object.fromEntries(Object.entries(c.scripts_by ?? {}).map(([w, l]) => [w, [...l]])),
+      approval_steps: (c.approval_steps ?? []).map((s) => ({ ...s })),
+    };
     if (declaresCommands) {
-      return { name: c.name, effect: c.effect ?? null, exclusive: c.exclusive ?? null, interactive: c.interactive ?? null, source: "contract" };
+      return { name: c.name, effect: c.effect ?? null, exclusive: c.exclusive ?? null, interactive: c.interactive ?? null, source: "contract", ...declared };
     }
     const row = pinned !== undefined && Object.hasOwn(pinned.commands, c.name) ? pinned.commands[c.name] : undefined;
     return row === undefined
-      ? { name: c.name, effect: null, exclusive: null, interactive: c.interactive ?? null, source: null }
-      : { name: c.name, effect: row.effect, exclusive: row.exclusive, interactive: c.interactive ?? null, source: "pinned" };
+      ? { name: c.name, effect: null, exclusive: null, interactive: c.interactive ?? null, source: null, ...declared }
+      : { name: c.name, effect: row.effect, exclusive: row.exclusive, interactive: c.interactive ?? null, source: "pinned", ...declared };
   });
+  const sectionDeclared = cockpit.reports !== null || cockpit.actions !== null || cockpit.setup !== null || cockpit.signals !== null;
+  const cockpitStatus: CockpitStatus = sectionDeclared ? "declared" : pinned !== undefined ? "pinned" : "unchecked";
 
   const pick = <T, U>(declared: readonly T[] | null, fromPin: readonly T[] | undefined, copy: (t: T, s: CockpitSource) => U): U[] =>
     declared !== null ? declared.map((t) => copy(t, "contract")) : (fromPin ?? []).map((t) => copy(t, "pinned"));
@@ -634,6 +797,7 @@ export function resolveCockpitContract(contract: CockpitContractInput): Resolved
 
   return {
     plugin_version: version,
+    cockpit_status: cockpitStatus,
     commands,
     reports: pick(cockpit.reports, pinned?.reports, copyReport),
     actions: pick(cockpit.actions, pinned?.actions, copyAction),

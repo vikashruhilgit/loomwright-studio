@@ -10,6 +10,7 @@ import { safe } from "../settings/model";
 import { NoMatch, Note, ReportLine, SignalList } from "./parts";
 import {
   bodyText,
+  uncheckedWords,
   caughtChart,
   caughtNothing,
   curationCardLines,
@@ -79,7 +80,7 @@ function machineLines(view: Extract<ReturnType<typeof readMachineLoad>, { kind: 
 
 export function InsightsTab({ data, workspace, query = "" }: TabProps) {
   const all = insightReports(data.reports);
-  if (all.length === 0) return <Note testId="loomwright-insights-none">{NONE}</Note>;
+  if (all.length === 0) return <Note testId="loomwright-insights-none">{uncheckedWords(data.loomwright) ?? NONE}</Note>;
   const terms = searchTerms(query);
   const reports = all.filter((report) => {
     const body = Object.prototype.hasOwnProperty.call(data.bodies, report.report) ? data.bodies[report.report] : undefined;

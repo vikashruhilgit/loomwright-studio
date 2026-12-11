@@ -233,7 +233,7 @@ export const actionTool = defineTool({
         step: started.step,
         inputs: started.inputs,
         forced_manual: started.forced_manual,
-        kernel: "Nothing ran and no run was recorded: in Manual the owner runs it. Tell the owner the step in plain words.",
+        kernel: "Nothing ran and no run was recorded: in Manual only the owner's own Run in Studio starts it. Tell the owner the step in plain words.",
       };
     }
     // The run is the engine's from here; its end is read with the cockpit, never awaited by this call.

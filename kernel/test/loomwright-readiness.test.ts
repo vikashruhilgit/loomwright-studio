@@ -614,14 +614,13 @@ describe("the cockpit routes' built answers (AC4, AC5, AC7)", () => {
     expect((modes.body as { modes: { action: string; mode: string }[] }).modes.find((m) => m.action === "backlog")).toMatchObject({ mode: "ask", stored: true });
   });
 
-  it("start in manual answers a plain step and runs nothing; GET /loomwright/action-runs/:id answers a run or 404", async () => {
+  it("the owner's start in manual starts it now (the press is the consent, never \"run it yourself\"); GET /loomwright/action-runs/:id answers a run or 404", async () => {
     const fake = register();
     const ws = saveRow();
     const manual = await route("POST", "/loomwright/workspaces/:id/actions/:action/start")(req({ id: String(ws.id), action: "backlog" }, {}));
     expect(manual.status).toBe(200);
-    expect(manual.body).toMatchObject({ mode: "manual", run: null, forced_manual: null });
-    expect((manual.body as { step: string }).step).not.toMatch(/\/loomwright:|studio |\b\d{3,}\b/);
-    expect(fake.sessions.startSession).not.toHaveBeenCalled();
+    expect(manual.body).toMatchObject({ mode: "auto", run: { status: "running", started_by: "owner" } });
+    await vi.waitFor(() => expect(fake.sessions.startSession).toHaveBeenCalledTimes(1));
     expect((await route("POST", "/loomwright/workspaces/:id/actions/:action/start")(req({ id: String(ws.id), action: "nope" }, {}))).status).toBe(404);
     await route("PUT", "/loomwright/workspaces/:id/modes")(req({ id: String(ws.id) }, { action: "backlog", mode: "ask" }));
     const ask = await route("POST", "/loomwright/workspaces/:id/actions/:action/start")(req({ id: String(ws.id), action: "backlog" }, { args: ["--unknown"] }));

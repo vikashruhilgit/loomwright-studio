@@ -126,7 +126,8 @@ describe("words", () => {
     expect(waitingWords(null)).toBe("Waiting its turn.");
     expect(startRefusalText("no_manager_assigned", "x")).toMatch(/no Manager yet/);
     expect(startRefusalText("something_new", "a <b>")).toBe("The kernel refused the start (something_new): a <b>.");
-    expect(MODE_WORDS.manual).toMatch(/Start runs nothing: it only shows you the command to run yourself/);
+    expect(MODE_WORDS.manual).toMatch(/your own Start queues the Manager.s run at once/);
+    expect(MODE_WORDS.manual).not.toMatch(/yourself/);
   });
 });
 
@@ -188,7 +189,7 @@ describe("Start", () => {
     expect((await within(row).findByTestId("loomwright-plan-start-approval")).getAttribute("href")).toBe("#/approvals/91");
     answer = ok({ mode: "manual", run: null, step: "/loomwright:automate --backlog x", inputs: [], forced_manual: null });
     fireEvent.click(startOf(row));
-    await waitFor(() => expect(within(row).getByTestId("loomwright-plan-start-outcome").textContent).toBe("Nothing ran (Automate is Manual). To run it yourself: /loomwright:automate --backlog x"));
+    await waitFor(() => expect(within(row).getByTestId("loomwright-plan-start-outcome").textContent).toBe("Nothing ran: /loomwright:automate --backlog x"));
     answer = refused(409, "workspace_no_repo", "no repo");
     fireEvent.click(startOf(row));
     await waitFor(() => expect(within(row).getByTestId("loomwright-plan-start-outcome").textContent).toMatch(/no GitHub repo/));

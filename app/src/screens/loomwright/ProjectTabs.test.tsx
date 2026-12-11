@@ -48,6 +48,9 @@ describe("Backlog", () => {
     expect(undeclared.getByTestId("loomwright-backlog-absent").textContent).toBe("This Loomwright does not declare a backlog report.");
     expect(undeclared.queryByRole("list")).toBeNull();
     cleanup();
+    const unchecked = within(show("backlog", workspace(1, { loomwright: { plugin_version: "18.16.0", cockpit_status: "unchecked" }, reports: [], bodies: {} })));
+    expect(unchecked.getByTestId("loomwright-backlog-absent").textContent).toBe("Studio hasn't checked Loomwright 18.16.0 yet, so it shows none of its reports until this version declares them or Studio checks it.");
+    cleanup();
     const failed = within(show("backlog", workspace(1, { reports: [report("backlog", { status: "failed", reason: "exit 1", has_result: false })], bodies: {} })));
     expect(failed.getByTestId("loomwright-backlog-absent").textContent).toBe("No backlog result: backlog failed: exit 1.");
     cleanup();

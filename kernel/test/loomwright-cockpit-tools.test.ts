@@ -296,7 +296,8 @@ describe("AC3: kernel_loomwright_action starts in the owner's mode, as Wright, a
     const answer = await call(actionTool, { workspace: wsId, action: "backlog" });
     expect(answer.mode).toBe("manual");
     expect(answer.run).toBeNull();
-    expect(String(answer.step)).toContain("Run it yourself in that project");
+    expect(String(answer.step)).toContain("only your own Run starts it");
+    expect(String(answer.step)).not.toContain("yourself");
     expect(String(answer.kernel)).toContain("Nothing ran");
     expect(runRows()).toEqual([]);
     expect(approvalCount()).toBe(0);

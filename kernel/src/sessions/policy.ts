@@ -5,7 +5,7 @@ import { admittedScriptsNote, matchLoomwrightScript } from "./loomwright-scripts
 import { confinedShape, EXACT_RUN_PREFIXES, finalizeStdinForm, installReadWords, monitorCommandOf, splitGitC } from "./run-confinement.js";
 import type { ConfinedShape } from "./run-confinement.js";
 import { parseBashCommand, scanShellWords } from "./shell-words.js";
-import type { ToolPolicy } from "./types.js";
+import type { HeldLoomwrightStep, ToolPolicy } from "./types.js";
 
 export type ToolDecisionReason =
   | "tool_allowed"
@@ -705,6 +705,26 @@ export interface RailContext {
    * the `~/.claude/` target (23f, `installReadWords`).
    */
   readonly admittedScriptPaths?: readonly string[];
+  /**
+   * The session's held Loomwright steps (`ToolPolicy.heldLoomwrightSteps`). A Bash call `bash <path> …` whose `<path>`
+   * is an admitted one (above) with a held step's basename, and whose first argument is that step's `subcommand` (or
+   * any, when it has none), is classed `outward` with the action `loomwright_step <script>[ <subcommand>]`, so the
+   * approval gate holds it as one card. Checked after every rail deny, so a held step never passes a merge, a
+   * protected path or a fixed subcommand denial.
+   */
+  readonly heldLoomwrightSteps?: readonly HeldLoomwrightStep[];
+}
+
+/** The rail action of a held Loomwright step (`RailContext.heldLoomwrightSteps`). */
+export const LOOMWRIGHT_STEP_ACTION = "loomwright_step";
+
+/** The held step `words` (a `bash <admitted path> …` call) runs, or `undefined`. */
+function heldStepOf(words: readonly string[], ctx: RailContext): HeldLoomwrightStep | undefined {
+  const steps = ctx.heldLoomwrightSteps;
+  if (steps === undefined || steps.length === 0 || !admittedScriptWord(words, ctx.admittedScriptPaths)) return undefined;
+  // `script` is relative to the install's `scripts/` (`adapters/x.sh` included); the word is an exact admitted path.
+  const word = words[1] as string;
+  return steps.find((s) => word.endsWith(`/scripts/${s.script}`) && (s.subcommand === null || words[2] === s.subcommand));
 }
 
 /**
@@ -1169,8 +1189,12 @@ export function classifyToolCall(toolName: string, toolInput: unknown, ctx: Rail
     if (admittedScriptWord(words, ctx.admittedScriptPaths)) exempt.add(1);
     const outwardRead = exempt.size > 0 ? bashPathPatterns(words.filter((_, i) => !exempt.has(i)), cwd, homeDir) : read;
     if (outwardRead === undefined) return { kind: "deny", reason: "bash_command_too_large" };
+    // A held Loomwright step (a cockpit command's declared approval step, or a fixed one) is an outward call the gate
+    // holds as one card; any other outward form the call also reads still feeds `alsoReads`.
+    const held = heldStepOf(words, ctx);
+    const stepForms = held === undefined ? [] : [`${LOOMWRIGHT_STEP_ACTION} ${held.subcommand === null ? held.script : `${held.script} ${held.subcommand}`}: ${clip(held.why.replace(/\s+/g, " ").trim(), 160)}`];
     // The action is the command's first form, else its first path label; the rest only feed `alsoReads`.
-    const [action, ...others] = [...forms, ...outwardLabels(outwardRead, targets).map((label) => `Bash naming ${label}`)];
+    const [action, ...others] = [...stepForms, ...forms, ...outwardLabels(outwardRead, targets).map((label) => `Bash naming ${label}`)];
     return action === undefined ? { kind: "ordinary" } : outwardClass(action, others, payload);
   }
 
@@ -1879,6 +1903,9 @@ export function freezePolicy(policy: ToolPolicy): ToolPolicy {
     allowedBashPrefixes: Object.freeze([...policy.allowedBashPrefixes]),
     ...(policy.never === undefined ? {} : { never: Object.freeze([...policy.never]) }),
     ...(policy.loomwrightScripts === undefined ? {} : { loomwrightScripts: Object.freeze([...policy.loomwrightScripts]) }),
+    ...(policy.heldLoomwrightSteps === undefined
+      ? {}
+      : { heldLoomwrightSteps: Object.freeze(policy.heldLoomwrightSteps.map((s) => Object.freeze({ script: s.script, subcommand: s.subcommand, why: s.why }))) }),
     ...(policy.loomwrightDriverProfile === undefined ? {} : { loomwrightDriverProfile: policy.loomwrightDriverProfile }),
     ...(policy.loomwrightRunId === undefined ? {} : { loomwrightRunId: policy.loomwrightRunId }),
     ...(policy.loomwrightLaneCoordinator === true ? { loomwrightLaneCoordinator: true } : {}),

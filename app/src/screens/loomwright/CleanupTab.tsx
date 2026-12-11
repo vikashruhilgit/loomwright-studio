@@ -74,7 +74,7 @@ function RowRun({ api, workspace, entry, row, pollMs, onEnded }: RowRunProps) {
 export function CleanupTab({ api, workspace, data, pollMs, reload, query = "" }: TabProps) {
   const report = reportNamed(data.reports, "janitor");
   const body = data.bodies.janitor;
-  const absence = reportAbsence(report, body, "janitor");
+  const absence = reportAbsence(report, body, "janitor", data.loomwright);
   const refresh = report?.declared === true ? <RefreshCleanup api={api} workspace={workspace} running={report.running} reload={reload} /> : null;
   if (absence !== null) {
     return (

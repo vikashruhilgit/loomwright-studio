@@ -12,7 +12,7 @@ export function BacklogTab({ data, query = "" }: TabProps) {
   const report = reportNamed(data.reports, "backlog");
   const body = data.bodies.backlog;
   const [open, setOpen] = useState<ReadonlySet<string> | null>(null);
-  const absence = reportAbsence(report, body, "backlog");
+  const absence = reportAbsence(report, body, "backlog", data.loomwright);
   if (absence !== null) return <Note testId="loomwright-backlog-absent">{absence}</Note>;
   const view = readBacklog(body);
   if (view.kind !== "ok") return <Note testId="loomwright-backlog-absent">This backlog report's shape is not understood, so nothing is shown from it.</Note>;

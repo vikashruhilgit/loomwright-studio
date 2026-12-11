@@ -17,11 +17,11 @@
 // How a start runs (AC8). The effective mode is the owner's stored mode (no row: `manual`), except that an action
 // marked `manual_only` runs at once when the owner starts it and is `manual` for Wright and a signal (contract v2:
 // "only the owner may start it"), and an action marked `never_from_host`, one that is the fix of a setup module whose
-// input is secret, or a command whose session policy leaves out a script it cannot run without (`policy_blocked`,
-// `cockpitBlockedScripts`: 18.3.0's `janitor`, which needs `janitor-report.sh` and `proc-registry.sh`), is always
-// `manual`:
-// - `manual`: nothing runs and no row is written; the answer is one plain-words step (never a kernel id or a CLI
-//   line) and the names of any non-secret inputs it needs.
+// input is secret, or a command start that needs a script the safety kernel never admits (`policy_blocked`,
+// `NEVER_ADMITTED_SCRIPTS`: `janitor`, which needs `janitor-report.sh` and `proc-registry.sh`), is always `manual`.
+// The owner's own Run of a `manual` action with no forced reason starts it now (the press is the consent):
+// - `manual`: nothing runs and no row is written; the answer is one plain-words step (never a kernel id, a CLI line
+//   or "run it yourself": only what Studio cannot do for the owner, `manualStep`) and any non-secret inputs it needs.
 // - `ask`: one approval card holds the run (`requestApproval` with no session, agent `wright`), naming the project,
 //   the action, its args, its effect class and what it changes; the run row waits `awaiting_approval`.
 //   `settleCockpitApproval` starts it only on the owner's `once`; any other decision ends it `denied`.
@@ -34,7 +34,8 @@
 // a run the kill switch ended consume nothing: the same pair starts once the switch (or the refusal) clears.
 //
 // What runs (AC9). A command is a kernel-launched session `/loomwright:<command> <args>`, agent `wright`, cwd the
-// workspace, under the frozen policy for its effect class (`cockpitCommandPolicy`, `./action-policy.ts`), with
+// workspace, under the policy derived for that start from the install's declaration (`cockpitStartPolicy`,
+// `./action-policy.ts`: the start's effect class, its declared scripts, the fixed never-admitted and held scripts), with
 // Wright's own model and permission mode (the owner's settings, read at each start through `deps.wrightSettings`).
 // The session manager's admission (budget, cap), Stop / Kill, the rail and the approval gate all apply to it, and its
 // tokens count against Wright. A guarded action runs its script by exact install path from the kernel:
@@ -84,12 +85,13 @@ import { appendEvent, errorMessage } from "../loop/internal.js";
 import type { EventSessions } from "../loop/types.js";
 import { isInsidePath, isInsideResolved } from "../protected-paths.js";
 import { isTerminalStatus } from "../sessions/types.js";
-import type { AllowedPermissionMode, SessionHandle, SessionStatus } from "../sessions/types.js";
+import type { AllowedPermissionMode, SessionHandle, SessionStatus, ToolPolicy } from "../sessions/types.js";
 import { readLoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
 import type { LoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
 import type { Store } from "../store/store.js";
 import { studioClaimHolder } from "../sessions/kernel-env.js";
-import { cockpitBlockedScripts, cockpitBlockedScriptsForStart, cockpitCommandPolicy } from "./action-policy.js";
+import { cockpitBlockedScripts, neverAdmittedWhy, cockpitStartPolicy, startEffect } from "./action-policy.js";
+import type { CommandDeclaration } from "./action-policy.js";
 import { actJanitor, readJanitor, runJanitorScript } from "./attempt-leftovers.js";
 import { pageRunTarget, queuePageRun } from "./project-crew.js";
 import { initCheck } from "./lanes.js";
@@ -194,6 +196,11 @@ export interface CockpitActionDef {
   readonly args_template: readonly string[];
   readonly report: string | null;
   readonly refuses: string | null;
+  /**
+   * A command's declaration (its effect, per-word effects, modules, scripts and approval steps), from which each start's
+   * session policy is derived (`cockpitStartPolicy`, `./action-policy.ts`); `null` for a guarded action.
+   */
+  readonly declaration: CommandDeclaration | null;
 }
 
 /**
@@ -205,7 +212,16 @@ export function cockpitActionsOf(contract: ResolvedCockpitContract): CockpitActi
   const secretFixes = new Set((contract.setup?.modules ?? []).filter((m) => m.input_is_secret && m.fix !== null).map((m) => m.fix as string));
   const commandNames = new Set(contract.commands.map((c) => c.name));
   const out: CockpitActionDef[] = contract.commands.map((c) => {
-    const blocked = cockpitBlockedScripts(c.effect, c.name);
+    const declaration: CommandDeclaration = {
+      name: c.name,
+      effect: c.effect,
+      effect_by: c.effect_by,
+      subcommands: c.subcommands,
+      scripts: c.scripts,
+      scripts_by: c.scripts_by,
+      approval_steps: c.approval_steps,
+    };
+    const blocked = cockpitBlockedScripts(declaration);
     const handler = blocked.length === 0 ? undefined : contract.actions.find((a) => a.report === c.name && !commandNames.has(a.name));
     return {
       name: c.name,
@@ -224,6 +240,7 @@ export function cockpitActionsOf(contract: ResolvedCockpitContract): CockpitActi
       args_template: [],
       report: null,
       refuses: null,
+      declaration,
     };
   });
   const names = new Set(out.map((a) => a.name));
@@ -247,6 +264,7 @@ export function cockpitActionsOf(contract: ResolvedCockpitContract): CockpitActi
       args_template: [...a.args],
       report: a.report,
       refuses: a.refuses,
+      declaration: null,
     });
   }
   return out;
@@ -510,24 +528,40 @@ export type CockpitStartResult =
 
 const projectOf = (path: string): string => basename(path) || path;
 
-/** The plain-words step for a manual action. */
+/**
+ * The plain-words step when Studio starts nothing (never a kernel id or a CLI line, and never "run it yourself": a
+ * command Studio can start is started, or held on an approval card). What is left is only what Studio cannot do for
+ * the owner, and the step says which:
+ * - `secret_input`: the fix needs a secret only the owner may enter; Studio never asks for one (owner-only).
+ * - `never_from_host`: Loomwright itself says the action must never run from Studio (owner-only, by Loomwright's word).
+ * - `manual_only`, started by Wright or a signal: only the owner's own Run starts it.
+ * - `policy_blocked`: it needs a script the safety kernel never admits (`NEVER_ADMITTED_SCRIPTS`); when the same
+ *   contract declares a guarded action for its report, Studio does that work itself through it.
+ * - no forced reason: its mode is Manual and Wright or a signal started it; the owner's own Run starts it.
+ */
 function manualStep(action: CockpitActionDef, project: string, forced: ForcedManualReason | null, blocked: readonly string[] = action.blocked_scripts): string {
   const what = action.kind === "command" ? `Loomwright's ${action.name} command` : `Loomwright's ${action.name} action`;
-  const why =
-    forced === "manual_only"
-      ? "Loomwright marks it as one only you start: press its Run on the Loomwright page"
-      : forced === "never_from_host"
-        ? "Loomwright says it must never run from Studio"
-        : forced === "secret_input"
-          ? "it needs a secret only you can enter"
-          : forced === "policy_blocked"
-            ? `Studio's session for it is not allowed the Loomwright scripts it needs (${blocked.join(", ")}), so it could not finish`
-            : "its mode is manual";
-  const how = forced === null ? " To have Studio run it, set its mode to Ask or Auto." : "";
-  if (forced === "policy_blocked" && action.handled_by !== null) {
-    return `Studio does not run ${what} in ${project} because ${why}. Studio reads the ${action.name} report itself and clears the rows you pick through Loomwright's ${action.handled_by} action instead.`;
+  switch (forced) {
+    case "secret_input":
+      return `Studio does not run ${what} in ${project}: it needs a secret only you can enter, and Studio never asks for one. This one is yours: set it in Loomwright's own setup.`;
+    case "never_from_host":
+      return `Studio does not run ${what} in ${project}: Loomwright says it must never run from Studio. This one is yours, by Loomwright's own rule.`;
+    case "manual_only":
+      return `Only you start ${what} in ${project}: Wright and signals never do. Press its Run on the Loomwright page to start it.`;
+    case "policy_blocked":
+      if (action.handled_by !== null) {
+        return `Studio reads the ${action.name} report itself and clears the rows you pick through Loomwright's ${action.handled_by} action; its own session would need ${blocked.join(", ")}, which Studio never admits.`;
+      }
+      return `Studio does not start ${what} in ${project}: it needs ${blocked.join(", ")}, which the safety kernel never admits (${blocked.map((b) => neverWhy(b)).join("; ")}).`;
+    default:
+      return `${what} is in Manual mode in ${project}, so only your own Run starts it. Set it to Ask or Auto to let Wright or a signal start it.`;
   }
-  return `Studio does not run ${what} in ${project} because ${why}. Run it yourself in that project when you are ready.${how}`;
+}
+
+/** Why the safety kernel never admits `script`, in a few words. */
+function neverWhy(script: string): string {
+  const why = neverAdmittedWhy(script);
+  return why !== undefined ? `${script} ${why}` : `${script} is not admitted`;
 }
 
 /** The row ids in an `ids` input (comma or whitespace separated). */
@@ -678,8 +712,8 @@ export function pageRunPlan(
 }
 
 /** What running `action` changes, in one sentence for the card. */
-export function changesOf(action: CockpitActionDef, project: string): string {
-  const effect = action.effect ?? "outward";
+export function changesOf(action: CockpitActionDef, project: string, args: readonly string[] = []): string {
+  const effect = effectOfStart(action, args);
   const base =
     effect === "read"
       ? `It only reads ${project}; it changes nothing.`
@@ -689,6 +723,11 @@ export function changesOf(action: CockpitActionDef, project: string): string {
   return action.refuses === null ? base : `${base} Loomwright says it ${action.refuses}.`;
 }
 
+/** The effect a start of `action` with `args` runs with: a command's per-start effect (`startEffect`), else as declared (`outward` when not). */
+export function effectOfStart(action: CockpitActionDef, args: readonly string[]): CockpitEffect {
+  return action.declaration === null ? (action.effect ?? "outward") : startEffect(action.declaration, args);
+}
+
 /** The card's text: project, action, args, effect class and what it changes. */
 function cardDisplay(action: CockpitActionDef, project: string, args: readonly string[], ids: readonly string[]): string {
   return [
@@ -696,8 +735,8 @@ function cardDisplay(action: CockpitActionDef, project: string, args: readonly s
     `Action: ${action.kind === "command" ? `Loomwright command ${action.name}` : `Loomwright action ${action.name}`}`,
     `Args: ${args.length === 0 ? "none" : args.join(" ")}`,
     ...(ids.length === 0 ? [] : [`Rows: ${ids.join(", ")}`]),
-    `Effect: ${action.effect ?? "outward (not declared, so the strongest)"}`,
-    `What it changes: ${changesOf(action, project)}`,
+    `Effect: ${effectOfStart(action, args)}${action.effect === null && effectOfStart(action, args) === "outward" ? " (not declared, so the strongest)" : ""}`,
+    `What it changes: ${changesOf(action, project, args)}`,
   ].join("\n");
 }
 
@@ -769,15 +808,19 @@ export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitSt
   if (typeof words === "string") return refusal("invalid_input", words);
 
   const project = projectOf(target.workspace.path);
-  // A module-taking command (`setup`) is checked per start too (lc-5): `setup statusline` needs a script no cockpit
-  // policy admits, so it answers a Manual step instead of starting a session that is denied its first script call.
-  const startBlocked = action.kind === "command" ? cockpitBlockedScriptsForStart(action.effect, action.name, words.args) : [];
+  // Each command start is checked against its own derived policy (lc-5): a start that needs a script the safety kernel
+  // never admits answers a Manual step instead of starting a session that would be denied that script.
+  const startBlocked = action.declaration !== null ? cockpitStartPolicy(action.declaration, words.args).blocked : [];
   const forced = forcedManualReason(action) ?? (startBlocked.length > 0 ? "policy_blocked" : null);
   // `manual_only` means "only the owner may start it" (contract v2, `docs/architecture/loomwright-contract-v2.md`):
   // the owner's own Run starts it now, the press being the consent; Wright's and a signal's starts answer the Manual
   // step. Its stored mode never applies, so it can never run in Auto or from a card nobody pressed.
-  const ownerStart = forced === "manual_only" && req.startedBy === "owner";
-  const mode: LoomwrightActionMode = ownerStart ? "auto" : forced !== null ? "manual" : readLoomwrightActionMode(deps.store, target.workspace.id, action.name);
+  // The owner's own Run of an action in Manual mode (stored, or no row) starts it now too: the press is the consent,
+  // and Manual means only the owner starts it, never "run it yourself" (owner, 2026-12-11). Ask still holds even the
+  // owner's Run on a card. Wright and a signal never start a Manual action.
+  const stored = readLoomwrightActionMode(deps.store, target.workspace.id, action.name);
+  const ownerStart = req.startedBy === "owner" && (forced === "manual_only" || (forced === null && stored === "manual"));
+  const mode: LoomwrightActionMode = ownerStart ? "auto" : forced !== null ? "manual" : stored;
   if (mode === "manual") {
     const blocked = startBlocked.length > 0 ? startBlocked : action.blocked_scripts;
     return { ok: true, mode, run: null, step: manualStep(action, project, forced, blocked), inputs: forced === "secret_input" ? [] : [...action.needs_input], forced_manual: forced };
@@ -822,7 +865,7 @@ export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitSt
           agent: COCKPIT_RUN_AGENT,
           sessionId: null,
           action: line(`Loomwright ${action.name} in ${project}`).slice(0, 200),
-          payload: { source: COCKPIT_RUN_SOURCE, workspace_id: target.workspace.id, project, action: action.name, kind: action.kind, args: words.args, rows: words.ids, effect: action.effect ?? "outward", changes: changesOf(action, project) },
+          payload: { source: COCKPIT_RUN_SOURCE, workspace_id: target.workspace.id, project, action: action.name, kind: action.kind, args: words.args, rows: words.ids, effect: effectOfStart(action, words.args), changes: changesOf(action, project, words.args) },
           source: "tool",
           display: cardDisplay(action, project, words.args, words.ids),
         },
@@ -1021,9 +1064,15 @@ export function cockpitCommandPrompt(command: string, args: readonly string[]): 
   return [`/loomwright:${command}`, ...args].join(" ");
 }
 
-/** Whether a command with `effect` runs under a D44/D45 run policy (`cockpitCommandPolicy`): `outward`, or undeclared. */
-function runsUnderRunPolicy(effect: CockpitEffect | null): boolean {
-  return effect !== "read" && effect !== "local-write";
+/** Whether a command start with `effect` runs under a D44/D45 run policy (`cockpitCommandPolicy`): `outward`. */
+function runsUnderRunPolicy(effect: CockpitEffect): boolean {
+  return effect === "outward";
+}
+
+/** The session policy a command start runs under (`cockpitStartPolicy`, `./action-policy.ts`). */
+function commandPolicy(action: CockpitActionDef, args: readonly string[]): ToolPolicy {
+  if (action.declaration === null) throw new Error(`${action.name} is not a command`);
+  return cockpitStartPolicy(action.declaration, args).policy;
 }
 
 const SESSION_OUTCOME: Partial<Record<SessionStatus, string>> = { stopped: "the session was stopped", "failed:auth": "the session could not authenticate" };
@@ -1052,12 +1101,12 @@ async function runCommand(deps: CockpitActionDeps, target: CockpitTarget, action
       model: settings.model,
       permissionMode: settings.permissionMode,
       cwd: target.workspace.path,
-      policy: cockpitCommandPolicy(action.effect, action.name),
+      policy: commandPolicy(action, envelope.args),
       // lq8 (D60): a Loomwright command is Loomwright's work, so it runs on the owner's run provider (the CLI login).
       authUse: "run",
       // 28p: a run-policy command carries the repo's claim holder, as 28g's playbook run does, so a later session of
       // either kind can continue the run (Loomwright refuses `claim_holder_not_in_session` otherwise).
-      ...(runsUnderRunPolicy(action.effect) && typeof target.workspace.repo === "string" ? { claimHolder: studioClaimHolder(target.workspace.repo, hostname()) } : {}),
+      ...(runsUnderRunPolicy(effectOfStart(action, envelope.args)) && typeof target.workspace.repo === "string" ? { claimHolder: studioClaimHolder(target.workspace.repo, hostname()) } : {}),
     });
   } catch (err) {
     // An admission refusal (budget, cap), a Loomwright refusal (no install, unreadable scripts) or any other: no session.

@@ -3325,7 +3325,25 @@ export interface LoomwrightCatalogueEntry {
   readonly last_run: LoomwrightActionRun | null;
   /** For an exclusive action, why single drain refuses a start now; else null (read only: nothing was started). */
   readonly unavailable: { readonly error: "run_live" | "run_state_unreadable"; readonly message: string } | null;
+  /**
+   * For a command that takes a module or subcommand word first (`setup`): each word its start form offers, with the
+   * effect a start naming it runs with and what that changes. Empty (or absent, from an older kernel) otherwise.
+   */
+  readonly modules?: readonly LoomwrightModuleChoice[];
 }
+
+/** One module or subcommand word a command's start form offers (`LoomwrightCatalogueEntry.modules`). */
+export interface LoomwrightModuleChoice {
+  readonly name: string;
+  readonly effect: LoomwrightEffect;
+  readonly changes: string;
+}
+
+/**
+ * Whether Studio knows an install's cockpit (its reports, actions, setup and signals): `declared` by the install,
+ * `pinned` (Studio checked that exact version, or the owner's Catch up adopted a checked one), or `unchecked`.
+ */
+export type LoomwrightCockpitStatus = "declared" | "pinned" | "unchecked";
 
 /** One saved workspace on the overview. */
 export interface LoomwrightWorkspaceOverview {
@@ -3335,7 +3353,9 @@ export interface LoomwrightWorkspaceOverview {
   /** The folder read now (`SavedWorkspace.state`). */
   readonly state: SavedWorkspaceState;
   /** The Loomwright install that resolves for it, or why none does. */
-  readonly loomwright: { readonly plugin_version: string } | { readonly error: "workspace_unavailable" | "loomwright_unavailable"; readonly message: string };
+  readonly loomwright:
+    | { readonly plugin_version: string; readonly cockpit_status?: LoomwrightCockpitStatus }
+    | { readonly error: "workspace_unavailable" | "loomwright_unavailable"; readonly message: string };
   readonly reports: readonly LoomwrightReportState[];
   readonly signals: readonly LoomwrightSignalHit[];
   readonly schedule: LoomwrightSchedule | null;
@@ -3426,7 +3446,7 @@ export interface LoomwrightActionRun {
   readonly finished_at: IsoTime | null;
 }
 
-/** What a start did: in `manual` nothing runs (`run` null) and `step` says in plain words what to do; otherwise the run. */
+/** What a start did: in `manual` (a forced-Manual action, or a Manual one Wright or a signal started) nothing runs (`run` null) and `step` says in plain words why; otherwise the run. */
 export type LoomwrightActionStartResponse =
   | {
       readonly mode: "manual";

@@ -31,6 +31,7 @@ import {
   readScorecard,
   readinessText,
   reportAbsence,
+  uncheckedWords,
   reportCount,
   reportView,
   routeArgs,
@@ -97,6 +98,12 @@ describe("a report's line", () => {
     expect(reportAbsence(report("backlog", { declared: false }), {}, "backlog")).toBe("This Loomwright does not declare a backlog report.");
     expect(reportAbsence(report("backlog", { has_result: false, status: null }), undefined, "backlog")).toBe("The backlog report has no result yet. Refresh runs it.");
     expect(reportAbsence(report("backlog"), {}, "backlog")).toBeNull();
+    // An install Studio has not checked says so, never "does not declare" or a guess.
+    const unchecked = { plugin_version: "18.16.0", cockpit_status: "unchecked" as const };
+    expect(reportAbsence(undefined, undefined, "backlog", unchecked)).toBe("Studio hasn't checked Loomwright 18.16.0 yet, so it shows none of its reports until this version declares them or Studio checks it.");
+    expect(reportAbsence(undefined, undefined, "backlog", { plugin_version: "18.3.0", cockpit_status: "pinned" })).toBe("This Loomwright does not declare a backlog report.");
+    expect(uncheckedWords({ error: "loomwright_unavailable", message: "x" })).toBeNull();
+    expect(uncheckedWords({ plugin_version: "18.3.0" })).toBeNull();
   });
 });
 

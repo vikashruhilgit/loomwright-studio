@@ -85,7 +85,7 @@ describe("what a card shows", () => {
     const el = card(fake, entry("janitor", { effect: "local-write", forced_manual: "policy_blocked", handled_by: "janitor-act" }));
     const c = within(el);
     expect(c.getByTestId("loomwright-forced").textContent).toBe(
-      "Studio runs janitor's report itself and clears the rows you pick on the Cleanup tab, through Loomwright's janitor-act action. Its own session is not allowed the scripts it needs.",
+      "Studio runs janitor's report itself and clears the rows you pick on the Cleanup tab, through Loomwright's janitor-act action. Its own session would need scripts the safety kernel never admits.",
     );
     expect(c.queryByTestId("loomwright-run")).toBeNull();
     fireEvent.click(c.getByTestId("loomwright-open-tab"));
@@ -95,7 +95,7 @@ describe("what a card shows", () => {
   it("a blocked command with no guarded action keeps its Run and the plain reason", () => {
     const fake = kernel();
     const el = card(fake, entry("setup", { effect: "local-write", forced_manual: "policy_blocked" }));
-    expect(within(el).getByTestId("loomwright-forced").textContent).toBe("Always Manual: Studio's session for it is not allowed the Loomwright scripts it needs, so it could not finish.");
+    expect(within(el).getByTestId("loomwright-forced").textContent).toBe("Always Manual: it needs a Loomwright script Studio's safety kernel never admits (one that runs eval, breaks the run lock or starts its own claude process).");
     expect(within(el).getByTestId("loomwright-run")).toBeTruthy();
   });
 
@@ -344,3 +344,51 @@ describe("the Actions area", () => {
     expect(screen.getByTestId("loomwright-actions-none").textContent).toBe("No Loomwright contract resolves for this workspace, so it has no actions.");
   });
 });
+
+describe("setup's module picker", () => {
+  const SETUP = () =>
+    entry("setup", {
+      effect: "outward",
+      changes: "It may push branches and open or update pull requests for repo-1 on GitHub; it never merges.",
+      modules: [
+        { name: "base-branch", effect: "local-write", changes: "It may change files in repo-1 on this Mac; it pushes nothing." },
+        { name: "providers", effect: "local-write", changes: "It may change files in repo-1 on this Mac; it pushes nothing." },
+        { name: "statusline", effect: "local-write", changes: "It may change files in repo-1 on this Mac; it pushes nothing." },
+      ],
+    });
+
+  it("a module is picked from a list and its value typed apart: Run sends [module, value], never a value where the module goes", async () => {
+    // Pin: a free-text Args box sent ["main"], which the kernel read as the whole dashboard.
+    const fake = kernel();
+    fake.route("POST /loomwright/workspaces/:id/actions/:action/start", () => ok({ mode: "ask", run: run(3, { status: "awaiting_approval", approval_id: 8 }), step: null, inputs: [], forced_manual: null }));
+    const el = card(fake, SETUP());
+    const c = within(el);
+    const select = c.getByTestId("loomwright-module") as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).toEqual(["", "base-branch", "providers", "statusline"]);
+    expect(c.getByTestId("loomwright-effect").textContent).toBe("Pushes or opens PRs");
+    fireEvent.change(select, { target: { value: "base-branch" } });
+    // The picked module's own effect and change sentence replace the command's.
+    expect(c.getByTestId("loomwright-effect").textContent).toBe("Changes this checkout");
+    expect(c.getByTestId("loomwright-changes").textContent).toBe("It may change files in repo-1 on this Mac; it pushes nothing. With args: base-branch.");
+    fireEvent.change(c.getByTestId("loomwright-args"), { target: { value: "main" } });
+    await act(async () => {
+      fireEvent.click(c.getByTestId("loomwright-run"));
+    });
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/actions/:action/start").map((r) => r.req.body)).toEqual([{ args: ["base-branch", "main"] }]);
+  });
+
+  it("a deep link's words seed the picker (an alias read as its module) and the value", () => {
+    const fake = kernel();
+    render(<ActionCard api={fake.bridge} workspace={1} entry={SETUP()} initial={{ words: ["providers-routing", "x"], input: {} }} selected pollMs={10} onChanged={() => undefined} />);
+    expect((screen.getByTestId("loomwright-module") as HTMLSelectElement).value).toBe("providers");
+    expect((screen.getByTestId("loomwright-args") as HTMLInputElement).value).toBe("x");
+  });
+
+  it("a command without modules keeps its plain Args box", () => {
+    const fake = kernel();
+    const el = card(fake, entry("backlog"));
+    expect(within(el).queryByTestId("loomwright-module")).toBeNull();
+    expect(within(el).getByLabelText("Args")).toBeTruthy();
+  });
+});
+
