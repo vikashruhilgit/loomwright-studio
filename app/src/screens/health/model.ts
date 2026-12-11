@@ -9,6 +9,7 @@ export const HEALTH_TEST_IDS = {
   machine: "health-machine",
   load: "health-load",
   memory: "health-memory",
+  memoryBar: "health-memory-bar",
   swap: "health-swap",
   warnings: "health-warnings",
   diskWarning: "health-disk-warning",
@@ -120,6 +121,31 @@ export function diskWarningText(reading: HealthReading): string {
 export function pressureText(reading: HealthReading): string {
   const p = reading.memory.pressure;
   return p === null ? "Memory pressure: not reported on this OS" : `Memory pressure (the OS's own level): ${p}`;
+}
+
+/** The Memory card: used of total, the pressure level and the figures behind it, and the bar's fill. */
+export interface MemoryView {
+  readonly value: string;
+  readonly detail: string;
+  /** Used MB for the bar, or null when Loomwright (or the OS) gives no available figure: then no bar is drawn. */
+  readonly used_mb: number | null;
+}
+
+/** Used = total − available. Without an available figure, used is "not reported": free memory is not available
+ *  memory on macOS (the compressor and file cache count as used there), so it is never guessed from `free_mb`. */
+export function memoryView(reading: HealthReading): MemoryView {
+  const m = reading.memory;
+  const available = typeof m.available_mb === "number" && Number.isFinite(m.available_mb) ? m.available_mb : null;
+  const compressed = typeof m.compressed_mb === "number" && Number.isFinite(m.compressed_mb) ? m.compressed_mb : null;
+  if (available === null) {
+    const parts = ["Used: not reported", pressureText(reading)];
+    if (compressed !== null) parts.push(`${formatMb(compressed)} compressed`);
+    return { value: `${formatMb(m.total_mb)} RAM`, detail: parts.join(" · "), used_mb: null };
+  }
+  const used = Math.min(m.total_mb, Math.max(0, m.total_mb - available));
+  const parts = [pressureText(reading), `${formatMb(available)} available`];
+  if (compressed !== null) parts.push(`${formatMb(compressed)} compressed`);
+  return { value: `${formatMb(used)} of ${formatMb(m.total_mb)} used`, detail: parts.join(" · "), used_mb: used };
 }
 
 /** Loomwright's lane-admission state, as Loomwright's behaviour, never Studio's verdict. */

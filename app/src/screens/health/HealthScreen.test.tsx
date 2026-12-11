@@ -61,6 +61,25 @@ async function settle(ms = 0): Promise<void> {
 }
 
 describe("System health", () => {
+  it("the Memory card shows used of total, what is available and compressed, and a plain-ink bar", async () => {
+    const fake = fakeBridge();
+    // Loomwright 18.16.1's memory block on the owner's machine, 2026-12-11.
+    const health = { ...READING, memory: { total_mb: 24576, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "normal" as const, swap_used_mb: 2656, swap_total_mb: 4096 } };
+    fake.route("GET /health", () => ok({ health }));
+    render(<HealthScreen api={fake.bridge} />);
+    await settle();
+    const card = screen.getByTestId(IDS.memory);
+    expect(card.querySelector(".health-value")?.textContent).toBe("16 GB of 24 GB used");
+    expect(card.querySelector(".health-detail")?.textContent).toBe("Memory pressure (the OS's own level): normal · 8 GB available · 4.1 GB compressed");
+    const bar = screen.getByTestId(IDS.memoryBar);
+    expect(bar.getAttribute("role")).toBe("meter");
+    expect(bar.getAttribute("aria-valuenow")).toBe("16413");
+    expect(bar.getAttribute("aria-valuemax")).toBe("24576");
+    // D70: no colour judgement until the owner's rule exists, so the bar carries no tone.
+    expect(bar.hasAttribute("data-tone")).toBe(false);
+    expect((bar.firstElementChild as HTMLElement).style.width).toBe("66.8%");
+  });
+
   it("shows the machine's numbers, Loomwright's admission as Loomwright's, and which pause pauses what", async () => {
     const fake = fakeBridge();
     fake.route("GET /health", () => ok({ health: READING }));
@@ -70,6 +89,9 @@ describe("System health", () => {
     expect(screen.getByTestId(IDS.load).textContent).toContain("44 on 12 cores");
     expect(screen.getByTestId(IDS.load).textContent).toContain("1, 5, 15 min: 44 · 30 · 10");
     expect(screen.getByTestId(IDS.memory).textContent).toContain("24 GB RAM");
+    // This reading has no available figure: used is not reported, and no bar is drawn (free memory is not available memory).
+    expect(screen.getByTestId(IDS.memory).textContent).toContain("Used: not reported");
+    expect(screen.queryByTestId(IDS.memoryBar)).toBeNull();
     expect(screen.getByTestId(IDS.swap).textContent).toContain("2.8 GB of 4 GB");
     expect(screen.getByTestId(IDS.memory).textContent).toContain("Memory pressure (the OS's own level): warn");
     expect(screen.getByTestId(IDS.disks).textContent).toContain("41 GB free of 460 GB");

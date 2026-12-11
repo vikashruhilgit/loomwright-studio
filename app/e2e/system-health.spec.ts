@@ -5,7 +5,7 @@
 // page's light and dark screenshots: to the test's output dir, or to `HEALTH_SHOTS=<dir>`. Run `npm run build` first.
 //
 // The e2e project has no `jsx`, so the test ids below are repeated from `src/screens/health/model.ts`.
-import { mkdirSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
@@ -123,8 +123,16 @@ const STORAGE: HealthStorageResponse = {
   },
 };
 
-async function open(withActions = false): Promise<Page> {
-  const health = withActions ? { health: { ...READING, loomwright: { ...READING.loomwright, version: "18.20.0", hold: true } }, kills: KILLS, holds: HOLDS } : { health: READING };
+// Loomwright 18.16.1's machine-health.sh memory block, as it read on the owner's machine on 2026-12-11.
+const LW_MEMORY_READING: HealthReading = {
+  ...READING,
+  source: "loomwright",
+  loomwright: { ...READING.loomwright, version: "18.16.1", machine_health: true },
+  memory: { total_mb: 24576, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "warn", swap_used_mb: 2656, swap_total_mb: 4096 },
+};
+
+async function open(withActions = false, reading: HealthReading = READING): Promise<Page> {
+  const health = withActions ? { health: { ...reading, loomwright: { ...reading.loomwright, version: "18.20.0", hold: true } }, kills: KILLS, holds: HOLDS } : { health: reading };
   fixture = await startFixtureKernel({
     routes: {
       "GET /status": ok(cannedStatus()),
@@ -166,6 +174,9 @@ test("System health: the Dock's first icon says the machine's numbers and opens 
   await expect(page.getByTestId("health-screen")).toBeVisible();
   await expect(page.getByTestId("health-load")).toContainText("44 on 12 cores");
   await expect(page.getByTestId("health-memory")).toContainText("Memory pressure (the OS's own level): warn");
+  // The kernel's own macOS reading has no available figure: used is not reported, never guessed from free memory.
+  await expect(page.getByTestId("health-memory")).toContainText("Used: not reported");
+  await expect(page.getByTestId("health-memory-bar")).toHaveCount(0);
   await expect(page.getByTestId("health-admission")).toContainText("Loomwright is holding new lanes: overloaded");
   await expect(page.getByTestId("health-pause")).toContainText("does not touch Loomwright's lanes");
   const rows = page.getByTestId("health-process");
@@ -196,4 +207,42 @@ test("System health's actions: Kill… asks for an approval card, Optimise measu
   await expect(rows.nth(1).getByRole("link", { name: "Open the Cleanup tab" })).toHaveAttribute("href", "#/loomwright/1/cleanup");
   await expect(page.getByRole("button", { name: /delete|remove/i })).toHaveCount(0);
   await screenshots(page, "actions", testInfo);
+});
+
+test("System health's Memory card: used of total from Loomwright's available figure, with a plain-ink bar", async ({}, testInfo) => {
+  const page = await open(false, LW_MEMORY_READING);
+  await page.getByRole("button", { name: "System health" }).click();
+  const card = page.getByTestId("health-memory");
+  await expect(card).toContainText("16 GB of 24 GB used");
+  await expect(card).toContainText("Memory pressure (the OS's own level): warn · 8 GB available · 4.1 GB compressed");
+  const bar = page.getByRole("meter", { name: "Memory used" });
+  await expect(bar).not.toHaveAttribute("data-tone", /.*/);
+  await expect(bar).toHaveAttribute("aria-valuenow", "16413");
+  await screenshots(page, "memory", testInfo);
+});
+
+// The live case: `HEALTH_LIVE_READING=<file>` is a HealthReading the kernel's `readHealth` read from this Mac's own
+// Loomwright `machine-health.sh --json`. Only the Memory card is captured, so the machine's process list stays out of
+// the evidence. Skipped without the file.
+test("System health's Memory card from a live reading", async ({}, testInfo) => {
+  const file = process.env.HEALTH_LIVE_READING;
+  test.skip(file === undefined, "HEALTH_LIVE_READING is not set");
+  const live = JSON.parse(readFileSync(file as string, "utf8")) as HealthReading;
+  const page = await open(false, live);
+  await page.getByRole("button", { name: "System health" }).click();
+  const card = page.getByTestId("health-memory");
+  const available = live.memory.available_mb;
+  if (typeof available === "number") await expect(page.getByRole("meter", { name: "Memory used" })).toHaveAttribute("aria-valuenow", String(live.memory.total_mb - available));
+  else await expect(card).toContainText("Used: not reported");
+  const dir = process.env.HEALTH_SHOTS;
+  for (const theme of THEMES) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.theme = value;
+    }, theme);
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(theme);
+    const name = `system-health-memory-live-${theme}.png`;
+    const path = dir === undefined ? testInfo.outputPath(name) : join(dir, name);
+    await card.screenshot({ path, animations: "disabled" });
+    expect(statSync(path).size, `${name} was written`).toBeGreaterThan(500);
+  }
 });
