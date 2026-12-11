@@ -109,7 +109,8 @@ function Stat({ label, value, detail, testId }: { readonly label: string; readon
   );
 }
 
-/** Used of total, a bar whose tone is the OS's own pressure level, and the pressure, available and compressed figures. */
+/** Used of total, a plain-ink bar (D70: no colour judgement until the owner's rule exists), and the pressure, available
+ *  and compressed figures. */
 function MemoryStat({ reading }: { readonly reading: HealthReading }) {
   const view = memoryView(reading);
   const total = reading.memory.total_mb;
@@ -126,7 +127,6 @@ function MemoryStat({ reading }: { readonly reading: HealthReading }) {
           aria-valuemax={total}
           aria-valuenow={view.used_mb}
           aria-valuetext={view.value}
-          data-tone={view.tone}
           data-testid={IDS.memoryBar}
         >
           <span className="health-bar-fill" style={{ width: `${Math.round((view.used_mb / total) * 1000) / 10}%` }} />

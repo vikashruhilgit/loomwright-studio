@@ -8,16 +8,16 @@ The System health page and the Dock link from D70, in the built app against the 
 | `system-health-page-dark.png` | The same in the dark theme. |
 | `system-health-actions-light.png` | The actions: a leftover's **Kill…** pressed (card #42 waiting in Approvals), the kills asked for, **Hold run** on a linked run (this fixture's Loomwright has `automate-hold.sh`), and the Optimise list after **Measure storage**. |
 | `system-health-actions-dark.png` | The same in the dark theme. |
-| `system-health-memory-light.png` | The Memory card on Loomwright 18.16.1's reading: "16 GB of 24 GB used", the OS's pressure level, "8 GB available · 4.1 GB compressed", and the used-of-total bar in the OS's pressure tone (warn). |
+| `system-health-memory-light.png` | The Memory card on Loomwright 18.16.1's reading: "16 GB of 24 GB used", the OS's pressure level, "8 GB available · 4.1 GB compressed", and the used-of-total bar in plain ink. |
 | `system-health-memory-dark.png` | The same in the dark theme. |
-| `system-health-memory-live-light.png` | **The live case.** The Memory card alone, rendered from the reading this branch's kernel `readHealth` took on the owner's Mac on 2026-12-11 from Loomwright 18.16.1's own `machine-health.sh --json` (read-only): `total_mb 24576, available_mb 7754, compressed_mb 5869, free_mb 1518, pressure normal`. It says "16.4 GB of 24 GB used" (24576 − 7754 = 16822 MB) with a bar in the normal tone. Only the card is captured, so the machine's process list stays out of the evidence. |
+| `system-health-memory-live-light.png` | **The live case.** The Memory card alone, rendered from the reading this branch's kernel `readHealth` took on the owner's Mac on 2026-12-11 from Loomwright 18.16.1's own `machine-health.sh --json` (read-only): `total_mb 24576, available_mb 7754, compressed_mb 5869, free_mb 1518, pressure normal`. It says "16.4 GB of 24 GB used" (24576 − 7754 = 16822 MB) with a plain-ink bar. Only the card is captured, so the machine's process list stays out of the evidence. |
 | `system-health-memory-live-dark.png` | The same in the dark theme. |
 
 The fixture reproduces the 2026-12-10 evidence: load 44 on 12 cores, 2.8 GB of 4 GB swap, two leaked `vitest` workers about 21 h old in a Studio worktree (marked **leftover**), the owner's own app (report-only), a lane's live session and a Studio session.
 
 What the screenshots show:
 
-- **No verdict colours.** No threshold ships (invariant 1), so every number is plain ink. Memory pressure is the OS's own level, labelled as such. The one coloured mark, the Memory card's bar, takes its tone from that OS level (normal, warn, critical), never from a Studio threshold; with no OS level it stays neutral.
+- **No verdict colours.** No threshold ships (invariant 1), so every number is plain ink. Memory pressure is the OS's own level, labelled as such. The Memory card's used-of-total bar is plain ink too: D70 shows raw numbers with no colour judgement until the owner's rule exists, so the pressure level is said in words beside it, not as a colour.
 - **Memory used is total minus available.** Used comes from Loomwright's `available_mb`. When it isn't reported (the kernel's own macOS reading, as in the page screenshots) the card says "Used: not reported" and draws no bar: macOS free memory is not available memory, so used is never guessed from it.
 - **Loomwright's admission is Loomwright's.** "Loomwright is holding new lanes: overloaded (its defaults: busy at load 24, overloaded at 36)", with a note that it's Loomwright's behaviour, not a Studio setting.
 - **A low-disk warning is Loomwright's.** D70 ruling 2's default disk warning is Loomwright's level. This install has no `machine-health.sh`, so the disk card says Studio shows the numbers only; when Loomwright raises a warning it shows as "Loomwright warns".

@@ -61,7 +61,7 @@ async function settle(ms = 0): Promise<void> {
 }
 
 describe("System health", () => {
-  it("the Memory card shows used of total, what is available and compressed, and a bar in the OS's pressure tone", async () => {
+  it("the Memory card shows used of total, what is available and compressed, and a plain-ink bar", async () => {
     const fake = fakeBridge();
     // Loomwright 18.16.1's memory block on the owner's machine, 2026-12-11.
     const health = { ...READING, memory: { total_mb: 24576, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "normal" as const, swap_used_mb: 2656, swap_total_mb: 4096 } };
@@ -75,7 +75,8 @@ describe("System health", () => {
     expect(bar.getAttribute("role")).toBe("meter");
     expect(bar.getAttribute("aria-valuenow")).toBe("16413");
     expect(bar.getAttribute("aria-valuemax")).toBe("24576");
-    expect(bar.dataset.tone).toBe("ok");
+    // D70: no colour judgement until the owner's rule exists, so the bar carries no tone.
+    expect(bar.hasAttribute("data-tone")).toBe(false);
     expect((bar.firstElementChild as HTMLElement).style.width).toBe("66.8%");
   });
 

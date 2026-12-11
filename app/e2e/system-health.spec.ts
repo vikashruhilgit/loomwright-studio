@@ -209,14 +209,14 @@ test("System health's actions: Kill… asks for an approval card, Optimise measu
   await screenshots(page, "actions", testInfo);
 });
 
-test("System health's Memory card: used of total from Loomwright's available figure, with a bar in the OS's pressure tone", async ({}, testInfo) => {
+test("System health's Memory card: used of total from Loomwright's available figure, with a plain-ink bar", async ({}, testInfo) => {
   const page = await open(false, LW_MEMORY_READING);
   await page.getByRole("button", { name: "System health" }).click();
   const card = page.getByTestId("health-memory");
   await expect(card).toContainText("16 GB of 24 GB used");
   await expect(card).toContainText("Memory pressure (the OS's own level): warn · 8 GB available · 4.1 GB compressed");
   const bar = page.getByRole("meter", { name: "Memory used" });
-  await expect(bar).toHaveAttribute("data-tone", "attention");
+  await expect(bar).not.toHaveAttribute("data-tone", /.*/);
   await expect(bar).toHaveAttribute("aria-valuenow", "16413");
   await screenshots(page, "memory", testInfo);
 });

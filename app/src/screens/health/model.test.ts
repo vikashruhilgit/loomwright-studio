@@ -33,17 +33,13 @@ describe("the System health words", () => {
       value: "16 GB of 24 GB used",
       detail: "Memory pressure (the OS's own level): warn · 8 GB available · 4.1 GB compressed",
       used_mb: 16413,
-      tone: "attention",
     });
-    // The bar's tone is the OS's own level, never a Studio threshold.
-    expect([memoryView(reading({ pressure: "normal" })).tone, memoryView(reading({ pressure: "critical" })).tone, memoryView(reading({ pressure: null })).tone]).toEqual(["ok", "danger", "neutral"]);
     // No available figure (an older Loomwright, or the kernel's own macOS reading): used is not reported, and free_mb is not used.
     for (const missing of [{ available_mb: null }, { available_mb: undefined }]) {
       expect(memoryView(reading({ ...missing, compressed_mb: null }))).toEqual({
         value: "24 GB RAM",
         detail: "Used: not reported · Memory pressure (the OS's own level): warn",
         used_mb: null,
-        tone: "attention",
       });
     }
     expect(memoryView(reading({ available_mb: null })).detail).toBe("Used: not reported · Memory pressure (the OS's own level): warn · 4.1 GB compressed");
