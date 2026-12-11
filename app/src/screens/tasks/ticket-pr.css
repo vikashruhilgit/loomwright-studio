@@ -136,6 +136,13 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* The run's id and its Copy control, on one line. */
+.parked-run-id-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
 
 /* A parked run's last message and the owner's reply to it. */
 /* Two classes, so it wins over `.tasks-card-meta`'s row layout whatever order the sheets load in. */

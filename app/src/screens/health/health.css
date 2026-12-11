@@ -135,13 +135,6 @@
   color: var(--ink);
   white-space: nowrap;
 }
-.health-clip {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .health-owner {
   margin-right: var(--space-1);
   color: var(--ink);
@@ -163,8 +156,9 @@
   text-transform: uppercase;
   color: var(--ink-tertiary);
 }
+/* The PID column fits a 7-digit PID and its Copy control. */
 .health-table th:nth-child(1) {
-  width: 64px;
+  width: 96px;
 }
 .health-table th:nth-child(2) {
   width: 34%;

@@ -228,9 +228,9 @@ export function ticketFacts(ticket: TaskTicketPr, approvalId: number | undefined
   const owner = ownerWord(ticket.owner_kind);
   const facts: Fact[] = [];
   if (ref !== undefined) facts.push({ label: "Ticket", text: ticketText(ref, true) });
-  facts.push({ label: "Pull request", text: `#${ticket.number} · ${printable(ticket.repo)}` });
+  facts.push({ label: "Pull request", text: `#${ticket.number} · ${printable(ticket.repo)}`, copy: printable(ticket.url), copyWhat: "PR link" });
   facts.push({ label: "State", text: printable(ticket.state), tone: stateToneOf(ticket.state) });
-  if (ticket.head_sha !== null) facts.push({ label: "Head commit", text: printable(ticket.head_sha.slice(0, 7)) });
+  if (ticket.head_sha !== null) facts.push({ label: "Head commit", text: printable(ticket.head_sha.slice(0, 7)), copy: printable(ticket.head_sha), copyWhat: "full commit" });
   facts.push({ label: "Approvals", text: approvals.text, tone: approvals.tone });
   facts.push({ label: "CI", text: ci.text, tone: ci.tone });
   if (owner !== undefined) facts.push({ label: "Owner", text: owner });

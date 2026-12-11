@@ -91,6 +91,7 @@ import { payloadText, printable } from "./printable";
 import { IN_CHAT, MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, approvalSubject, charterDisplayParts, isCharterApproval, isMergeApproval, mergeApprovalOf } from "./subject";
 import "./approvals.css";
 import { timeText } from "../../components/format";
+import { CopyButton } from "../../components/CopyValue/CopyValue";
 
 export { MERGE_ALWAYS_REFUSED };
 
@@ -973,6 +974,7 @@ function ApprovalDetail({
           <code className="approvals-mono" data-testid="approval-cwd">
             {cwdOf(a, sessions)}
           </code>
+          <CopyButton value={cwdOf(a, sessions)} what="folder" />
         </div>
         {/* A link, not a button: it only navigates, and decides nothing. */}
         {link === undefined ? null : (
@@ -1030,6 +1032,7 @@ function ApprovalDetail({
             <span>Display</span>
             <span className="approvals-spacer" />
             <span className="approvals-well-note">untrusted text</span>
+            <CopyButton value={printable(a.display, true)} what="display text" tipAlign="right" />
           </div>
           <pre className="approvals-pre" data-testid="approval-display">
             {printable(a.display, true)}
@@ -1042,6 +1045,7 @@ function ApprovalDetail({
           <span>Payload</span>
           <span className="approvals-spacer" />
           <span className="approvals-well-note">exact, untrusted</span>
+          <CopyButton value={payloadText(a.payload)} what="payload" tipAlign="right" />
         </div>
         <pre className="approvals-pre" data-testid="approval-payload">
           {payloadText(a.payload)}
@@ -1168,6 +1172,7 @@ function Outcome({ approval: a, message, messagesError, focusRef }: OutcomeProps
           <span>The message {printable(a.requesting_agent)} gets</span>
           <span className="approvals-spacer" />
           <span className="approvals-well-note">{message === undefined ? "" : printable(message.status)}</span>
+          {message === undefined ? null : <CopyButton value={printable(message.text, true)} what="message" tipAlign="right" />}
         </div>
         {message === undefined ? (
           messagesError === undefined ? (

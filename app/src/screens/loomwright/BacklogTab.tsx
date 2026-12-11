@@ -17,6 +17,7 @@ import { NoMatch, Note } from "./parts";
 import { type BacklogItem, BACKLOG_COLLAPSED, matchesSearch, readBacklog, reportAbsence, reportNamed, runIdOf, searchTerms, staleWords, stateWords, timeText, uncheckedVersion } from "./model";
 import type { TabProps } from "./ProjectTabs";
 import { workspaceLink } from "./route";
+import { ClippedValue } from "../../components/CopyValue/CopyValue";
 
 /** Rows drawn at first; "Show more" adds this many again (a board can hold hundreds). */
 export const BACKLOG_PAGE = 200;
@@ -59,9 +60,7 @@ function BacklogRow({ api, workspace, repo, item }: { readonly api: TabProps["ap
       <td>
         <span className="loomwright-mono loomwright-backlog-name">{item.item}</span>
         {item.evidence === "" ? null : (
-          <span className="loomwright-quiet loomwright-backlog-evidence" title={item.evidence}>
-            {item.evidence}
-          </span>
+          <ClippedValue value={item.evidence} what="evidence" className="loomwright-quiet" />
         )}
       </td>
       <td>

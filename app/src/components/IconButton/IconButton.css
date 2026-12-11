@@ -51,6 +51,8 @@
   letter-spacing: var(--type-caption-tracking);
   white-space: nowrap;
   pointer-events: none;
+  /* The button's name, not content: never part of a copied selection. */
+  user-select: none;
   visibility: hidden;
   opacity: 0;
   transition: opacity var(--duration-fast) var(--ease-standard);
@@ -68,4 +70,11 @@
 .iconbtn.iconbtn-tip-dismissed .iconbtn-tip {
   visibility: hidden;
   opacity: 0;
+}
+/* Reduced motion: the hover colour and the tooltip change at once, never fade. */
+@media (prefers-reduced-motion: reduce) {
+  .iconbtn,
+  .iconbtn-tip {
+    transition: none;
+  }
 }

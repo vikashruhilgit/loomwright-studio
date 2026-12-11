@@ -10,6 +10,7 @@ import type { KernelLogReveal, StudioBridge } from "../api/contract";
 import { WarnGlyph } from "../components/Glyph";
 // The shared Band's action style (`.toast-band-action`), imported here so the band does not rely on another screen's import.
 import "../components/Toast/Toast.css";
+import { CopyButton } from "../components/CopyValue/CopyValue";
 
 /** The setup steps, in order: each is a command the owner runs in his own terminal. */
 export const SETUP_STEPS: readonly { readonly what: string; readonly command: string }[] = [
@@ -80,7 +81,10 @@ export function NotInstalledState({ dataDir }: { readonly dataDir: string }) {
         {SETUP_STEPS.map((step) => (
           <li key={step.command}>
             <span className="setup-what">{step.what}</span>
-            <code className="setup-command">{step.command}</code>
+            <span className="setup-command-row">
+              <code className="setup-command">{step.command}</code>
+              <CopyButton value={step.command} what="command" />
+            </span>
           </li>
         ))}
       </ol>

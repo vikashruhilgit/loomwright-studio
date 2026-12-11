@@ -40,6 +40,7 @@ import type { AuditFilter } from "./model";
 import { Skeleton, WarnGlyph } from "./parts";
 import { useAudit } from "./useAudit";
 import { useFeedRefetch } from "./useUsage";
+import { ClippedValue } from "../../components/CopyValue/CopyValue";
 
 export interface AuditLogProps {
   readonly api: StudioBridge;
@@ -202,20 +203,18 @@ export function AuditLog({ api, filter, onFilter, onClear, roster, playbooks, of
                 <time dateTime={r.at}>{whenText(r.at, now)}</time>
               </td>
               <td>
-                <span className="budget-mono budget-clip" data-testid={IDS.auditKind}>
+                <span className="budget-mono budget-clip" title={r.kind} data-testid={IDS.auditKind}>
                   {r.kind}
                 </span>
               </td>
               <td>
-                <span className="budget-clip" data-testid={IDS.auditActor}>
+                <span className="budget-clip" title={r.actor} data-testid={IDS.auditActor}>
                   {r.actor}
                 </span>
               </td>
               <td>
-                <span className="budget-clip" data-testid={IDS.auditDetail}>
-                  {r.summary}
-                </span>
-                {r.refs === "" ? null : <span className="budget-cap budget-clip">{r.refs}</span>}
+                <ClippedValue value={r.summary} what="detail" textTestId={IDS.auditDetail} tabbable={false} />
+                {r.refs === "" ? null : <ClippedValue value={r.refs} what="references" mono className="budget-cap" tabbable={false} />}
               </td>
             </tr>
           ))}

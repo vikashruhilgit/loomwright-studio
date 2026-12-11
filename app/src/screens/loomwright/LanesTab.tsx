@@ -45,6 +45,7 @@ import { timeText } from "./model";
 import { Chevron, Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 import { laneLink, lanesLink, workspaceLink } from "./route";
+import { ClippedValue } from "../../components/CopyValue/CopyValue";
 
 /** Where a lane stands, in the owner's words, and its badge tone. */
 const KERNEL_STATE: Readonly<Record<string, { readonly words: string; readonly tone: BadgeTone }>> = Object.freeze({
@@ -329,7 +330,7 @@ function LaneBlock({
           </div>
           <div>
             <dt>Branch</dt>
-            <dd className="loomwright-mono" data-testid="lanes-branch">{lane.branch === null ? "—" : safe(lane.branch)}</dd>
+            <dd data-testid="lanes-branch">{lane.branch === null ? "—" : <ClippedValue value={safe(lane.branch)} what="branch" mono />}</dd>
           </div>
           <div>
             <dt>PR</dt>
@@ -602,9 +603,7 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
                 </span>
                 {l.item === null ? null : <span className="loomwright-mono loomwright-quiet loomwright-item-evidence">{safe(l.item)}</span>}
                 {latest === undefined || latest === null ? null : (
-                  <span className="loomwright-quiet loomwright-item-evidence lanes-now-log" data-testid="lanes-now-log">
-                    {printable(latest.text, false)}
-                  </span>
+                  <ClippedValue value={printable(latest.text, false)} what="log line" className="loomwright-quiet" testId="lanes-now-log" />
                 )}
               </li>
             );

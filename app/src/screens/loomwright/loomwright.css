@@ -1246,12 +1246,6 @@ button.loomwright-link:focus-visible {
 }
 
 /* 2026-12-11: the Lanes tab's Running now: a working lane's newest log line stays on one line. */
-.lanes-now-log {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  max-width: 100%;
-}
 .lanes-lane[data-focused="true"] {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
@@ -1305,12 +1299,15 @@ button.loomwright-link:focus-visible {
 .loomwright-backlog-table tbody tr:last-child td {
   border-bottom: 0;
 }
-.loomwright-backlog-name,
-.loomwright-backlog-evidence {
+.loomwright-backlog-name {
   display: block;
 }
-.loomwright-backlog-evidence {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+
+/* A link or value with its Copy control beside it (CopyValue): a PR link, a commit, a session id. */
+.loomwright-copyable {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-0-5);
+  min-width: 0;
+  max-width: 100%;
 }

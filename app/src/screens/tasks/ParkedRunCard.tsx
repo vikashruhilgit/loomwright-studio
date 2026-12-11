@@ -52,6 +52,7 @@ import { DiscardAttempt } from "./DiscardAttempt";
 import type { DiscardCalls } from "./DiscardAttempt";
 import { clockText, table } from "./model";
 import "./ticket-pr.css";
+import { CopyButton } from "../../components/CopyValue/CopyValue";
 
 // ---- the calls ---------------------------------------------------------------------------------
 
@@ -372,8 +373,11 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
         </span>
         {/* 28n: the run's own id under its title (the title is the run file's, shared by every run of one backlog), so the run named in a message or a log is findable here. */}
         {untitled ? null : (
-          <span className="tasks-card-meta parked-run-text" data-testid="parked-run-id">
-            {`Run ${printable(run.run_id)}`}
+          <span className="parked-run-id-row">
+            <span className="tasks-card-meta parked-run-text" data-testid="parked-run-id">
+              {`Run ${printable(run.run_id)}`}
+            </span>
+            <CopyButton value={printable(run.run_id)} what="run id" />
           </span>
         )}
         <span className="tasks-card-why" data-testid="parked-run-reason">

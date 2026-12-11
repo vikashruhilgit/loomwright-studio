@@ -177,7 +177,8 @@ test("Lanes: wave 1's finished lanes are one line each above wave 2's live lanes
     if (collapsed) await expect(lanes.nth(i)).toHaveAttribute("data-collapsed", "true");
     else await expect(lanes.nth(i)).not.toHaveAttribute("data-collapsed", "true");
   }
-  await expect(lanes.nth(0).getByTestId("lanes-lane-summary")).toContainText("PR #121 MERGED");
+  // innerText: the visible words (the PR link's Copy control has a hidden tooltip).
+  await expect(lanes.nth(0).getByTestId("lanes-lane-summary")).toContainText("PR #121 MERGED", { useInnerText: true });
   await expect(lanes.nth(0).getByTestId("lanes-progress")).toHaveCount(0);
   // A running lane can't be told now; Loomwright refuses a note to a live session (lane_running), so the box says so.
   await expect(lanes.nth(4).getByTestId("lanes-tell-status")).toHaveText("The lane is working; it can be told once it parks.");

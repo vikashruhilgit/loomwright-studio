@@ -29,6 +29,7 @@ import { KIND_LABEL, agentText, cardTitle, factsOf, sessionTitles, toneOf } from
 import type { SessionTitles } from "./model";
 import { OpenApprovalButton, TicketWaitingBand, ticketFacts } from "./TicketPrCard";
 import type { OpenCard } from "./useOpenCard";
+import { CopyButton } from "../../components/CopyValue/CopyValue";
 
 export interface TaskDetailProps {
   readonly item: TaskBoardItem;
@@ -155,6 +156,7 @@ export function TaskDetail({ item, card, now, offline, avatar, avatarState, appr
                 ) : (
                   <Badge tone={fact.tone}>{fact.text}</Badge>
                 )}
+                {fact.copy === undefined ? null : <CopyButton value={fact.copy} what={fact.copyWhat ?? fact.label.toLowerCase()} />}
               </dd>
             </div>
           ))}
