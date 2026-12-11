@@ -214,6 +214,14 @@ export interface PolledRead<R> {
   readonly reading: boolean;
   /** When (epoch ms) the newest good answer landed: what a "Read at" stamp shows; undefined before the first. */
   readonly lastOkAt: number | undefined;
+  /**
+   * Which read the newest good answer came from: the value of `readsStarted()` when that read started (each read started
+   * counts one up, from 1). Undefined before the first good answer. A read started before some moment (an accepted save)
+   * has a number at most `readsStarted()` taken then; only a read started after it has a larger one.
+   */
+  readonly lastOkSeq: number | undefined;
+  /** How many reads have started so far (stable; reads a ref, so it is current even before a pending re-read commits). */
+  readonly readsStarted: () => number;
 }
 
 /**
@@ -239,7 +247,9 @@ function hidden(): boolean {
  * `idleMs` otherwise). One poll is in flight at a time: the next is scheduled only once a read landed. A read due
  * while the window is hidden waits until it is shown, then runs at once. A read that lands after `key` changed (or
  * after unmount) is dropped. `load` and `busy` are read when called, never captured. An empty `key` reads nothing
- * (the route is not on show). `reload` while a read is in flight starts a new one; the older answer is dropped.
+ * (the route is not on show). `reload` while a read is in flight starts a new one; the older answer is dropped, but only
+ * once that re-read commits, so an answer can still land between the `reload()` call and that commit. `lastOkSeq` with
+ * `readsStarted` tells such an answer (a read started earlier) from one started later.
  */
 export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, busy: (body: R) => boolean, pollMs: number, idleMs: number = IDLE_POLL_MS): PolledRead<R> {
   const [read, setRead] = useState<Read<R>>(NOT_READ);
@@ -249,11 +259,15 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
   const latest = useRef({ load, busy });
   latest.current = { load, busy };
   const lastOk = useRef<R | undefined>(undefined);
+  const [lastOkSeq, setLastOkSeq] = useState<number | undefined>(undefined);
+  const started = useRef(0);
+  const readsStarted = useCallback(() => started.current, []);
   const reload = useCallback(() => setTick((t) => t + 1), []);
 
   useEffect(() => {
     setRead(NOT_READ);
     setLastOkAt(undefined);
+    setLastOkSeq(undefined);
     lastOk.current = undefined;
   }, [key]);
 
@@ -277,6 +291,8 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
       };
       document.addEventListener("visibilitychange", onShown);
     };
+    started.current += 1;
+    const seq = started.current;
     setReading(true);
     void (async () => {
       const reply = await latest.current.load();
@@ -285,6 +301,7 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
       if (reply.kind === "ok") {
         lastOk.current = reply.body;
         setLastOkAt(Date.now());
+        setLastOkSeq(seq);
       }
       setRead((prev) => nextRead(prev, reply));
       timer = setTimeout(due, nextReadIn(reply, lastOk.current, latest.current.busy, pollMs, idleMs));
@@ -296,5 +313,5 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
     };
   }, [key, tick, pollMs, idleMs]);
 
-  return { read, reload, reading, lastOkAt };
+  return { read, reload, reading, lastOkAt, lastOkSeq, readsStarted };
 }

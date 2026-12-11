@@ -16,7 +16,7 @@
 //   Answers     every answer the Manager gave, with its question, citations, run and time (lq3), read only.
 //
 // Catalog, crew and model text renders as React text only. Nothing here decides a default.
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import type { ManagerAnswer, ProjectQuestionSettingsResponse, RosterEntry } from "../../api/contract";
 import { WRIGHT_ID } from "../../components/Avatar/Avatar";
 import { Badge } from "../../components/Badge/Badge";
@@ -24,7 +24,7 @@ import { Button } from "../../components/Button/Button";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { type Reply } from "../schedules/model";
-import { readManager, readManagerAnswers, readQuestionSettings, readRunQueue, replyProblem, saveQuestionSettings, send, setManager, setRunLimit, usePolledRead } from "./cockpit-api";
+import { readManager, readManagerAnswers, readQuestionSettings, readRunQueue, replyProblem, saveQuestionSettings, send, setManager, setRunLimit, usePolledRead, type PolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
@@ -55,34 +55,37 @@ export function wholeOrEmpty(text: string, min: number, max: number): number | n
 /**
  * The owner's unsaved edit over what the kernel holds. A form shows `draft ?? <the read's values>`, so the first read,
  * and every re-read while nothing is edited, is on screen in the same render, and no read ever overwrites an edit.
- * `saved()` (call it once the owner's save was accepted) drops the edit when the next read lands, so the form then shows
- * what the kernel stored, with no flash of the old values while that read is in flight. A new `edit()` made after
- * `saved()` but before that read lands cancels the pending clear, so the read never discards an edit the owner has not
- * saved yet. `settling` is true from that accepted save until its read lands (or an edit cancels it), so Save stays
- * disabled while the draft is still compared with the pre-save read.
+ * `saved()` (call it once the owner's save was accepted) drops the edit when the first good answer from a read started
+ * after that save lands, so the form then shows what the kernel stored, with no flash of the old values while that read
+ * is in flight. A read started before the save (a poll, or the re-read after a refused save) may still answer after
+ * `saved()` with the pre-save values: it is told apart by its sequence number (`PolledRead.lastOkSeq`, at most the
+ * `readsStarted()` taken at save time) and never clears the draft (review r3-3). A new `edit()` made after `saved()` but
+ * before that read lands cancels the pending clear, so the read never discards an edit the owner has not saved yet.
+ * `settling` is true from that accepted save until its read lands (or an edit cancels it), so Save stays disabled while
+ * the draft is still compared with the pre-save read. "Not armed" is `null`, never a value a read can take, so a
+ * `saved()` before any read still arms it.
  *
  * Why no effect copies the read into the form: a passive `useEffect` runs after the read is already on screen. A tick
  * made in that gap was overwritten by the effect, so the save sent nothing ticked (a CI flake on #436, about 1 run in
  * 10 under load), and every idle re-read (15 s) wiped an edit the owner had not saved yet.
  */
-function useOwnerDraft<D>(read: object | undefined): { readonly draft: D | null; readonly edit: (next: D) => void; readonly saved: () => void; readonly settling: boolean } {
+function useOwnerDraft<D>(polled: Pick<PolledRead<unknown>, "lastOkSeq" | "readsStarted">): { readonly draft: D | null; readonly edit: (next: D) => void; readonly saved: () => void; readonly settling: boolean } {
+  const { lastOkSeq, readsStarted } = polled;
   const [draft, setDraft] = useState<D | null>(null);
-  // The read that was current when the save was accepted; a different read means the post-save read has landed.
-  const [savedOver, setSavedOver] = useState<object | undefined>(undefined);
-  const current = useRef(read);
-  current.current = read;
-  if (savedOver !== undefined && read !== savedOver) {
+  // How many reads had started when the save was accepted; a good answer from a later read means the post-save read landed.
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  if (savedAt !== null && lastOkSeq !== undefined && lastOkSeq > savedAt) {
     // Adjusting state during render (React's documented pattern): applied before this render commits, so no gap.
-    setSavedOver(undefined);
+    setSavedAt(null);
     setDraft(null);
   }
-  const saved = useCallback(() => setSavedOver(current.current), []);
+  const saved = useCallback(() => setSavedAt(readsStarted()), [readsStarted]);
   // An edit after the accepted save is newer than what the kernel stored: it cancels the pending clear.
   const edit = useCallback((next: D) => {
-    setSavedOver(undefined);
+    setSavedAt(null);
     setDraft(next);
   }, []);
-  return { draft, edit, saved, settling: savedOver !== undefined };
+  return { draft, edit, saved, settling: savedAt !== null };
 }
 
 // ---- Manager ---------------------------------------------------------------------------------------------------------
@@ -202,9 +205,10 @@ interface QuestionForm {
 }
 
 function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "workspace" | "pollMs">) {
-  const { read, reload } = usePolledRead(`settings-questions:${workspace}`, () => readQuestionSettings(api, workspace), () => false, pollMs);
+  const polled = usePolledRead(`settings-questions:${workspace}`, () => readQuestionSettings(api, workspace), () => false, pollMs);
+  const { read, reload } = polled;
   const settings = read.lastOk;
-  const form = useOwnerDraft<QuestionForm>(settings);
+  const form = useOwnerDraft<QuestionForm>(polled);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -347,11 +351,12 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
 // ---- Run limit -------------------------------------------------------------------------------------------------------
 
 function RunLimit({ api, pollMs }: Pick<TabProps, "api" | "pollMs">) {
-  const { read, reload } = usePolledRead("settings-run-limit", () => readRunQueue(api), () => false, pollMs);
+  const polled = usePolledRead("settings-run-limit", () => readRunQueue(api), () => false, pollMs);
+  const { read, reload } = polled;
   const limit = read.lastOk?.limit;
   // The owner's typing over the stored limit (`useOwnerDraft`): no read overwrites it. A re-read that did was a CI flake
   // on #402; an effect keyed on the stored value still ran after the first read was on screen (#436's mechanism).
-  const box = useOwnerDraft<string>(read.lastOk);
+  const box = useOwnerDraft<string>(polled);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   if (limit === undefined) {

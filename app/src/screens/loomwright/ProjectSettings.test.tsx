@@ -244,6 +244,68 @@ describe("Run settings", () => {
     expect(saveButton().disabled).toBe(false);
   });
 
+  // r3-3: a read started before the save (here the re-read after a refused save) that answers after the save was accepted
+  // but before the post-save read lands carries the pre-save values. It must not clear the draft: only a read started
+  // after the save shows what the kernel stored. No timers: every GET past the first and the accepted PUT are held by hand.
+  it("a read started before an accepted save never clears the draft; only a read started after it does", async () => {
+    const fake = kernel();
+    let gets = 0;
+    const held: ((body: ProjectQuestionSettingsResponse) => void)[] = [];
+    fake.route("GET /loomwright/workspaces/:id/manager/questions", () => {
+      gets += 1;
+      if (gets === 1) return ok(settings({ catalog: { ...CATALOG, version: "18.10.1" } }));
+      return new Promise((resolve) => {
+        held.push((body) => resolve(ok(body)));
+      });
+    });
+    let puts = 0;
+    let acceptPut: (() => void) | null = null;
+    fake.route("PUT /loomwright/workspaces/:id/manager/questions", () => {
+      puts += 1;
+      if (puts === 1) return refused(409, "busy", "Try again");
+      return new Promise((resolve) => {
+        acceptPut = () => {
+          fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answer_cap: 2, answers_nothing: false });
+          resolve(ok(fake.state.settings));
+        };
+      });
+    });
+    mount(fake);
+    const kinds = await screen.findAllByTestId("loomwright-settings-kind");
+    const tick = within(kinds.find((k) => k.getAttribute("data-kind") === "AUT-SUMMARY") as HTMLElement).getByRole("checkbox") as HTMLInputElement;
+    const cap = (): HTMLInputElement => within(screen.getByTestId("loomwright-settings-questions")).getByLabelText("Most answers per run");
+    const saveButton = (): HTMLButtonElement => screen.getByTestId("loomwright-settings-questions-save");
+    fireEvent.click(tick);
+    fireEvent.change(cap(), { target: { value: "2" } });
+    // A refused save re-reads: that read (GET 2) is in flight, held, when the owner saves again.
+    fireEvent.click(saveButton());
+    expect((await screen.findByTestId("loomwright-settings-questions-problem")).textContent).toBe("Try again");
+    await waitFor(() => expect(held.length).toBe(1));
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(acceptPut).not.toBeNull());
+    // The PUT is accepted and GET 2 answers with the pre-save values in the same turn, before React renders: GET 2 is
+    // still live (the reload's tick has not committed), so its answer lands after saved().
+    (acceptPut as unknown as () => void)();
+    (held[0] as (body: ProjectQuestionSettingsResponse) => void)(settings({ catalog: { ...CATALOG, version: "18.10.2-pre-save" } }));
+    // The post-save read (GET 3) is in flight and GET 2's answer is on screen; the form still shows the saved edit.
+    await waitFor(() => expect(held.length).toBe(2));
+    await screen.findByText("From Loomwright 18.10.2-pre-save's question catalog.");
+    await act(async () => undefined);
+    expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/answers nothing/);
+    expect(cap().value).toBe("2");
+    expect(tick.checked).toBe(true);
+    expect(saveButton().disabled).toBe(true);
+    expect(screen.queryByTestId("loomwright-settings-questions-unsaved")).toBeNull();
+    // GET 3 lands: the form gives way to what the kernel stored.
+    act(() => (held[1] as (body: ProjectQuestionSettingsResponse) => void)(fake.state.settings));
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/may answer 1 kind, at most 2 per run/));
+    await act(async () => undefined);
+    expect(cap().value).toBe("2");
+    expect(tick.checked).toBe(true);
+    expect(saveButton().disabled).toBe(true);
+    expect(screen.queryByTestId("loomwright-settings-questions-unsaved")).toBeNull();
+  });
+
   it("an accepted save with no later edit shows the stored values once the post-save read lands", async () => {
     const fake = kernel();
     fake.route("PUT /loomwright/workspaces/:id/manager/questions", () => {
