@@ -11,10 +11,13 @@ import type { HookCallback, HookInput } from "@anthropic-ai/claude-agent-sdk";
 import {
   AUTOMATE_RUN_POLICY,
   COCKPIT_LOCAL_WRITE_POLICY,
+  COCKPIT_LOCAL_WRITE_SCRIPTS,
   COCKPIT_READ_SCRIPTS,
   HELD_LOOMWRIGHT_SCRIPTS,
   NEVER_ADMITTED_SCRIPTS,
+  REVIEW_PR_RUN_POLICY,
   cockpitStartPolicy,
+  neverAdmittedWhy,
   startEffect,
   undeclaredCommand,
 } from "../src/loomwright/action-policy.js";
@@ -274,6 +277,24 @@ describe("policy derived from the fixture declaration", () => {
     const fallback = cockpitStartPolicy(undeclaredCommand("handoff", "local-write"), []);
     expect(fallback.declared).toBe(false);
     expect(fallback.policy.loomwrightScripts).toEqual(COCKPIT_LOCAL_WRITE_POLICY.loomwrightScripts);
+  });
+
+  it("an undeclared outward start keeps exactly its run policy's scripts: the fallback never widens", () => {
+    // Pin (review of 1079f87b): the fallback once unioned every local writer into an outward start (dreaming 71 scripts,
+    // review-pr 47 on 18.16.1), widening every undeclared outward command past its pre-#432 run policy.
+    const runScripts = (p: typeof AUTOMATE_RUN_POLICY) => new Set((p.loomwrightScripts ?? []).filter((s) => neverAdmittedWhy(s) === undefined));
+    for (const [name, runPolicy] of [["dreaming", AUTOMATE_RUN_POLICY], ["backlog", AUTOMATE_RUN_POLICY], ["review-pr", REVIEW_PR_RUN_POLICY]] as const) {
+      const start = cockpitStartPolicy(undeclaredCommand(name, "outward"), []);
+      expect(start.declared, name).toBe(false);
+      expect(start.effect, name).toBe("outward");
+      expect(new Set(start.policy.loomwrightScripts), name).toEqual(runScripts(runPolicy));
+      // A local writer the run policy does not name stays out.
+      const notInRun = COCKPIT_LOCAL_WRITE_SCRIPTS.filter((s) => !(runPolicy.loomwrightScripts ?? []).includes(s));
+      expect(notInRun.length, name).toBeGreaterThan(0);
+      for (const s of notInRun) expect(start.policy.loomwrightScripts, `${name} ${s}`).not.toContain(s);
+    }
+    expect(AUTOMATE_RUN_POLICY.loomwrightScripts).not.toContain("build-vault.sh");
+    expect(cockpitStartPolicy(undeclaredCommand("dreaming", "outward"), []).policy.loomwrightScripts).not.toContain("build-vault.sh");
   });
 });
 

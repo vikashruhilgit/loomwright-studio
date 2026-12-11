@@ -37,9 +37,9 @@ Backlog and Cleanup on the live install fill only once #1162 ships, or once Catc
 |---|---|---|---|---|---|---|---|---|---|
 | 18.16.1 | setup base-branch main | outward | **local-write** | local-write | pinned fallback | 32, all on disk | | | none |
 | 18.16.1 | janitor | local-write | local-write | local-write | pinned fallback | 32 | | janitor-report.sh, proc-registry.sh | policy_blocked (handled by janitor-act) |
-| 18.16.1 | dreaming | outward | outward | outward run policy | pinned fallback | 71 | | | none |
+| 18.16.1 | dreaming | outward | outward | outward run policy | pinned fallback | 48 | | | none |
 | 18.16.1 | rules | local-write | local-write | local-write | pinned fallback | 32 | | | none |
-| 18.16.1 | review-pr | outward | outward | outward run policy | pinned fallback | 47 | | | none |
+| 18.16.1 | review-pr | outward | outward | outward run policy | pinned fallback | 18 | | | none |
 | #1162 | setup base-branch main | outward | **local-write** | local-write | declaration | 7: the 6 read-only helpers + setup-base-branch.sh | | | none |
 | #1162 | janitor | outward | outward | outward run policy | declaration | 48 | | janitor-report.sh | policy_blocked (handled by janitor-act) |
 | #1162 | dreaming | outward | outward | outward run policy | declaration | 57 | add-orientation, prove-rule-check, write-agent-memory, write-project-memory, adapters/providers/lens-run | | none |
@@ -51,6 +51,8 @@ Across the whole catalogue, only `janitor` is forced Manual on 18.16.1. On #1162
 ## What the live run changed in #432
 
 A declared read or local-write start now runs exactly its declared scripts, over a floor of the 6 read-only helpers. That floor keeps the run-state guard and checkout confinement on. Before the review of e99cf152, the class's whole pinned list was added too: `setup base-branch` admitted 32 scripts and now admits 7.
+
+An undeclared outward command keeps exactly its pre-#432 run policy's scripts, with no widening. Before the review of 1079f87b, the fallback also added every local writer: on 18.16.1 `dreaming` admitted 71 scripts and now admits 48, and `review-pr` admitted 47 and now admits 18.
 
 
 The first live run against #1162 forced `automate`, `autonomous`, `supervisor` and `review-pr` to Manual. Their declarations name `dispatch-pr-review.sh` or the 28q budget check, and Studio never admits either.

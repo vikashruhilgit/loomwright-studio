@@ -265,13 +265,13 @@ function startScripts(cmd: CommandDeclaration, args: readonly string[], effect: 
     // An approval step only holds a script the start already runs; it never admits one.
     return { scripts: [...new Set([...cmd.scripts, ...byWord])], declared: true };
   }
+  // Fallback: the class policy's scripts (an outward command's is exactly its run policy's, as before #432) plus the
+  // pinned per-command and per-module needs. Nothing else, so an undeclared command is never widened.
   const base = cockpitCommandPolicy(effect, cmd.name).loomwrightScripts ?? [];
-  // Fallback for an outward command: the run policy's scripts plus the local writers, which every outward command may also use.
-  const extra = effect === "outward" ? COCKPIT_LOCAL_WRITE_SCRIPTS : [];
   const needs = Object.hasOwn(COCKPIT_COMMAND_SCRIPT_NEEDS, cmd.name) ? (COCKPIT_COMMAND_SCRIPT_NEEDS[cmd.name] ?? []) : [];
   const modules = Object.hasOwn(COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS, cmd.name) ? COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS[cmd.name] : undefined;
   const moduleNeeds = modules === undefined ? [] : word !== undefined && Object.hasOwn(modules, word) ? (modules[word] ?? []) : Object.values(modules).flat();
-  return { scripts: [...new Set([...base, ...extra, ...needs, ...moduleNeeds])], declared: false };
+  return { scripts: [...new Set([...base, ...needs, ...moduleNeeds])], declared: false };
 }
 
 /**
