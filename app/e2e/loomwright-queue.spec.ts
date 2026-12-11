@@ -216,7 +216,7 @@ async function screenshots(page: Page, name: string, testInfo: TestInfo): Promis
   }
 }
 
-test("Queue: the blocking parked run first, this project's runs in order with why they wait, Start and Run next send the owner's routes", async ({}, testInfo) => {
+test("Queue: the blocking parked run first, this project's runs in order with why they wait, no Start, and Run next sends the owner's route", async ({}, testInfo) => {
   const s = state();
   const page = await open(s, "queue");
   await expect(page.getByTestId("loomwright-queue-blocked")).toContainText("holds this checkout");
@@ -228,31 +228,31 @@ test("Queue: the blocking parked run first, this project's runs in order with wh
   await expect(page.getByTestId("loomwright-queue-others")).toContainText("1 more run is queued in other projects");
   await screenshots(page, "queue", testInfo);
 
-  await page.getByTestId("loomwright-queue-plan-search").fill("docs");
-  const docs = page.locator(`[data-testid="loomwright-queue-start"] [data-testid="loomwright-plan"][data-plan=".supervisor/requirements/docs/_BACKLOG-docs.md"]`);
-  await expect(page.locator(`[data-testid="loomwright-queue-start"] [data-testid="loomwright-plan"]`)).toHaveCount(1);
-  await docs.getByTestId("loomwright-plan-start-button").click();
-  await expect(docs.getByTestId("loomwright-plan-start-outcome")).toHaveText("Queued at position 2.");
-  expect(s.starts).toEqual([["automate", { args: ["--backlog", ".supervisor/requirements/docs/_BACKLOG-docs.md"] }]]);
+  // Start is on Automate runs now; the Queue lists no plans.
+  await expect(page.getByTestId("loomwright-queue-start")).toHaveCount(0);
+  await expect(page.getByTestId("loomwright-plan")).toHaveCount(0);
 
   await rows.nth(1).getByTestId("loomwright-queue-next").click();
   await expect.poll(() => s.moves).toEqual([["502", { position: 1 }]]);
 });
 
-test("Queue backlog list: plan docs with work by default; Show all names and reveals the hidden folder and settled plan", async ({}, testInfo) => {
+test("Automate runs: Start lists plan docs with work by default; Show all names and reveals the hidden folder and settled plan; Start sends --backlog", async ({}, testInfo) => {
   const s = state();
-  const page = await open(s, "queue");
-  const start = page.getByTestId("loomwright-queue-start");
+  const page = await open(s, "automate-runs");
+  const start = page.getByTestId("loomwright-backlogs");
   const plans = start.getByTestId("loomwright-plan");
   await expect(plans).toHaveCount(2);
   await expect(start.getByTestId("loomwright-backlogs-state")).toHaveText("Backlogs: 2 plan docs with work still to do · 2 never run");
   const all = start.getByTestId("loomwright-backlogs-all");
   await expect(all).toHaveText("Show all 4 backlogs (2 hidden: 1 folder and 1 settled plan doc)");
-  await screenshots(page, "queue-backlogs", testInfo);
+  await screenshots(page, "automate-runs-start", testInfo);
   await all.click();
   await expect(plans).toHaveCount(4);
   await expect(all).toHaveText("Show only plan docs with work to do");
-  await screenshots(page, "queue-backlogs-all", testInfo);
+  const docs = start.locator(`[data-testid="loomwright-plan"][data-plan=".supervisor/requirements/docs/_BACKLOG-docs.md"]`);
+  await docs.getByTestId("loomwright-plan-start-button").click();
+  await expect(docs.getByTestId("loomwright-plan-start-outcome")).toHaveText("Queued at position 2.");
+  expect(s.starts).toEqual([["automate", { args: ["--backlog", ".supervisor/requirements/docs/_BACKLOG-docs.md"] }]]);
 });
 
 test("Run settings: unset answers nothing, human-only codes can't be picked, a save sends the owner's PUT, merging is a placeholder", async ({}, testInfo) => {

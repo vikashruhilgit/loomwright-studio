@@ -1,21 +1,17 @@
-// lq5: the project's Queue tab. One place to start, line up and steer this project's `/automate` runs:
+// lq5: the project's Queue tab. 2026-12-11 (owner): the Queue is the live or parked run's own queue; Start and the
+// list of every run live on the Automate runs tab, so the two no longer list the same backlogs.
 //
-//   Start      the same plan list as the Automate runs tab's Backlogs section (same filter and counts): plan docs with
-//              work still to do by default. Folder backlogs always wait behind "Show all", even with pending work
-//              (Start takes a plan doc only), and so do settled plan docs; the toggle counts each kind it hides
-//              (`splitBacklogs`). Searchable, each row with Start (`PageStart.tsx`): the cockpit's
-//              `automate` start with exactly `{args: ["--backlog", <path>]}` (lq2, D56), never a free-text args box.
-//              The kernel keeps the action's owner-set mode: Manual only shows the command, Ask raises an approval
-//              card, Auto queues the Manager's run. Start is off, with the reason, while the project has no Manager.
+//   Runs       this checkout's live or parked runs (`QueueRuns.tsx`): each run's state and Resume in its head (#429's
+//              `PlanRunHead`/`PlanRunBody`: running, parked or stranded, its wave progress, the reply box), then its
+//              items as Done, In progress, Next and Parked, each with its lane and PRs.
+//   Lanes      a parallel run's lanes and their pending questions, answered here (`LaneRuns.tsx`).
 //   Pause all  the owner's `POST /pause` / `/unpause` (the menu bar's same routes); queued runs keep their place.
 //   Queue      this checkout's view of `GET /automate/run-queue` (lq1, D55): first any parked run that holds the
 //              checkout (it blocks the queue until the owner acts), then the running session, then the queued runs in
 //              the owner's order with Move up / Move down / Run next / Remove, each with why it waits and the
 //              Manager's "run next" suggestion beside it (lq3, read only; accepting it is the owner's Run next).
-//   Parked     this checkout's paused runs from `GET /automate/paused-runs`, each the Tasks board's own card
-//              (`ParkedRunCard`): Resume, Reply to its last message, Retire, or why it can't. 2026-12-11: a run whose
-//              plan row is on show is shown in that row instead (`PlanRunStatus.tsx`: running, parked or stranded, with
-//              its wave progress, Resume and reply), and its card moves under the row's Details.
+//   Parked     this checkout's paused runs from `GET /automate/paused-runs` that no run card above shows, each the
+//              Tasks board's own card (`ParkedRunCard`): Resume, Reply to its last message, Retire, or why it can't.
 //
 // Every write is an owner route the kernel refuses to a kernel-started session (invariant 3); nothing here decides
 // policy. Run-file, kernel and model text renders as React text only. Positions are the kernel's, across every
@@ -24,57 +20,20 @@ import { useCallback, useState } from "react";
 import type { ApiResult, LaneRunView, ManagerSuggestion, PausedRunView, QueuedRunView, RosterEntry, RunQueueResponse, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
-import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { ParkedRunCard, parkedRunKey, readPausedRuns, replyToRun, resumePausedRun, retirePausedRun } from "../tasks/ParkedRunCard";
 import { avatarAgent } from "../tasks/TasksViews";
 import { type Reply } from "../schedules/model";
-import { BacklogsSection } from "./AutomateRunsTab";
-import type { PlanRunsContext } from "./AutomateRunsTab";
-import { moveQueuedRun, readAutomateRuns, readLanes, readManagerAnswers, readRunQueue, readStatus, removeQueuedRun, replyProblem, send, setPaused, usePolledRead } from "./cockpit-api";
+import { moveQueuedRun, readLanes, readManagerAnswers, readRunQueue, readStatus, removeQueuedRun, replyProblem, send, setPaused, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { LaneRuns } from "./LaneRuns";
-import { useStartContext, waitingWords } from "./PageStart";
+import { waitingWords } from "./PageStart";
+import type { PlanRunCalls } from "./PlanRunStatus";
+import type { PlanRunReads } from "./planRun";
+import { QueueRuns } from "./QueueRuns";
 import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 import { workspaceLink } from "./route";
-
-/**
- * The Start section: the Backlogs list with its own search box, each plan with Start, or (2026-12-11) what its
- * unfinished run is doing (`runs`, `planRun.ts`). `?plan=` opens it searched for that plan.
- */
-function StartRun({ api, workspace, data, args, pollMs, queue, runs, onStarted }: TabProps & { readonly queue: RunQueueResponse | undefined; readonly runs: PlanRunsContext; readonly onStarted: () => void }) {
-  const plans = usePolledRead(`plans:${workspace}`, () => readAutomateRuns(api, workspace, 0, 1), () => false, pollMs);
-  const ctx = useStartContext(api, workspace, data, pollMs);
-  const [query, setQuery] = useState(args.plan ?? "");
-  const page = plans.read.lastOk;
-  return (
-    <section className="loomwright-group loomwright-queue-start" aria-label="Start a run" data-testid="loomwright-queue-start">
-      <h3 className="loomwright-label">Start a run</h3>
-      <div className="loomwright-search">
-        <TextField
-          variant="search"
-          label="Search plans"
-          placeholder="Search plans by name or item"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") setQuery("");
-          }}
-          maxLength={200}
-          data-testid="loomwright-queue-plan-search"
-        />
-      </div>
-      {page === undefined ? (
-        <Note testId="loomwright-queue-plans-state">
-          {plans.read.latest === undefined || plans.read.latest.kind === "ok" ? "Reading the plan docs…" : `The plan docs can't be read: ${replyProblem("GET /loomwright/workspaces/:id/automate-runs", plans.read.latest)}.`}
-        </Note>
-      ) : (
-        <BacklogsSection workspace={workspace} plans={page.plans} board={data.bodies.backlog} query={query} start={{ ...ctx, ...(queue === undefined ? {} : { queue }), onStarted }} runs={runs} />
-      )}
-    </section>
-  );
-}
 
 /** One read of everything the queue view shows: the queue, the parked runs, whether work is paused, the roster and the Manager's suggestions. */
 interface QueueRead {
@@ -217,25 +176,22 @@ export function RunQueueTab(props: TabProps) {
     return r;
   };
   const limit = queue?.limit;
-  // 2026-12-11: the runs a visible plan row shows carry their Resume, reply and Retire there, so their separate
-  // parked card is dropped below; one whose row is filtered out keeps its card.
+  // 2026-12-11: the runs a run card shows carry their Resume, reply and Retire there, so their separate parked card is
+  // dropped below; one with no card keeps its card.
   const [inRows, setInRows] = useState<readonly string[]>([]);
   const onShown = useCallback((ids: readonly string[]) => setInRows((prev) => (prev.join("\n") === ids.join("\n") ? prev : ids)), []);
-  const runs: PlanRunsContext = {
-    reads: { paused: parked, lanes: view?.lanes ?? [], running: here?.running ?? null, known: view !== undefined && view.parked.ok },
-    calls: {
-      onResume: (r) => onRun(resumePausedRun(api, r)),
-      onReply: (r, text) => onRun(replyToRun(api, r, text)),
-      onRetire: (r) => onRun(retirePausedRun(api, r)),
-      agentOf: (id) => avatarAgent(id, roster),
-    },
-    onShown,
+  const reads: PlanRunReads = { paused: parked, lanes: view?.lanes ?? [], running: here?.running ?? null, known: view !== undefined && view.parked.ok };
+  const calls: PlanRunCalls = {
+    onResume: (r) => onRun(resumePausedRun(api, r)),
+    onReply: (r, text) => onRun(replyToRun(api, r, text)),
+    onRetire: (r) => onRun(retirePausedRun(api, r)),
+    agentOf: (id) => avatarAgent(id, roster),
   };
   const cards = parked.filter((r) => !inRows.includes(r.run_id));
 
   return (
     <div className="loomwright-area" data-testid="loomwright-queue">
-      <StartRun {...props} queue={queue} runs={runs} onStarted={reload} />
+      <QueueRuns api={api} workspace={workspace} pollMs={pollMs} reads={reads} calls={calls} onShown={onShown} />
       <LaneRuns api={api} workspace={workspace} pollMs={pollMs} />
       <section className="loomwright-group" aria-label="Run queue" data-testid="loomwright-queue-view">
         <div className="loomwright-bar loomwright-queue-head">

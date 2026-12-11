@@ -218,6 +218,8 @@ describe("the Lanes page", () => {
       const run = (id: string, settled: boolean) => ({ lane_run: 1, parent_run_id: id, coordinator_session: 339, agent: "lw-manager", settled, coordinator_tokens: 0, lane_tokens: 0, lanes: [], questions: [], read_error: null, not_cli_login: [], last_stop: null });
       let runs = [run(RUN, false)];
       fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs }));
+      // Running now reads each unfinished run's lane page; answered, so a missing route never re-reads every 10 ms.
+      fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [] }) }));
       render(<LanesTab {...{ ...props(fake.bridge, {}), pollMs: 10 }} />);
       await screen.findByTestId("lanes-runs");
       await waitFor(() => expect(fake.requestsTo("GET /loomwright/workspaces/:id/lanes").length).toBeGreaterThan(2));
@@ -562,5 +564,46 @@ describe("Tell this lane", () => {
     fireEvent.click(sendButton);
     await waitFor(() => expect(l.getByRole("alert").textContent).toBe("Not sent to L4: the lane is working now; it can be told once it parks."));
     expect(box.value).toBe("carry on");
+  });
+});
+
+describe("Running now and History (2026-12-11)", () => {
+  const listed = (id: string, settled: boolean, n = 0) => ({ lane_run: settled ? 2 : 1, parent_run_id: id, coordinator_session: 339, agent: "lw-manager", settled, coordinator_tokens: 0, lane_tokens: 0, lanes: Array.from({ length: n }, () => ({ lane: "L", item: null, state: "done", reason: null, pr: null, questions: 0, counted_tokens: 0, partial: false })), questions: [], read_error: null, not_cli_login: [], last_stop: null });
+
+  it("puts each working lane of an unfinished run first, one click from its block: state, step, question, item and newest log line; finished runs go under History", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [listed(RUN, false), listed("automate-2026-12-01-000000", true, 4)] }));
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
+    render(<LanesTab {...props(fake.bridge, {})} />);
+    const now = await screen.findByTestId("lanes-now");
+    await waitFor(() => expect(within(now).getAllByTestId("lanes-now-lane").map((l) => l.getAttribute("data-lane"))).toEqual(["L1", "L2"]));
+    const [l1, l2] = within(now).getAllByTestId("lanes-now-lane") as [HTMLElement, HTMLElement];
+    expect(within(l1).getByTestId("lanes-now-open").getAttribute("href")).toBe(`#/loomwright/5/lanes?run=${RUN}&lane=L1`);
+    expect(within(l1).getByTestId("lanes-now-step").textContent).toBe("Step: Plan");
+    expect(within(l1).getByTestId("lanes-now-log").textContent).toBe("Check the tree");
+    expect(l2.textContent).toContain("A question waits");
+    expect(within(now).getByTestId("lanes-now-run").textContent).toContain("2 lanes working, 1 finished");
+    const history = screen.getByTestId("lanes-history");
+    expect(within(history).getByTestId("lanes-history-run").textContent).toBe("automate-2026-12-01-000000 4 lanes, finished");
+    expect(within(history).getByRole("link").getAttribute("href")).toBe("#/loomwright/5/lanes?run=automate-2026-12-01-000000");
+  });
+
+  it("says so when nothing runs now, or nothing has finished yet", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [listed(RUN, true, 1)] }));
+    render(<LanesTab {...props(fake.bridge, {})} />);
+    expect((await screen.findByTestId("lanes-now-none")).textContent).toBe("No parallel run is working in this project now.");
+    expect(screen.queryByTestId("lanes-history-none")).toBeNull();
+  });
+
+  it("&lane= opens that lane in full, even a completed one, and marks it", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN, lane: "L3" })} />);
+    await screen.findAllByTestId("lanes-lane");
+    const l3 = screen.getAllByTestId("lanes-lane").find((l) => l.getAttribute("data-lane") === "L3") as HTMLElement;
+    expect(l3.getAttribute("data-focused")).toBe("true");
+    expect(l3.getAttribute("data-collapsed")).toBeNull();
+    expect(screen.getAllByTestId("lanes-lane").filter((l) => l.getAttribute("data-focused") === "true")).toHaveLength(1);
   });
 });

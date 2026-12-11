@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// lq5: the Queue tab. Start is a picker of this checkout's listed plan docs (never free text) and is off, with the
-// reason, while no Manager is assigned; each start's answer (Manual step, Ask card, queued at position N, refused)
-// shows in words. The queue view keeps this checkout's rows: a parked run that holds the checkout comes first and is
+// lq5: Start is a picker of this checkout's listed plan docs (never free text), on the Automate runs tab since
+// 2026-12-11, and is off, with the reason, while no Manager is assigned; each start's answer (Manual step, Ask card,
+// queued at position N, refused) shows in words. The Queue tab's queue view keeps this checkout's rows: a parked run that holds the checkout comes first and is
 // marked as blocking, then the running session, then the queued runs with Move up / Move down / Run next / Remove
 // (each the owner's route) and the Manager's suggestion. Pause all toggles the owner's pause routes.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -16,7 +16,7 @@ import type {
   RunQueueResponse,
 } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
-import { AUTOMATE_RUNS_PAGE } from "./AutomateRunsTab";
+import { AUTOMATE_RUNS_PAGE, AutomateRunsTab } from "./AutomateRunsTab";
 import { MODE_WORDS, planStartBlock, queuedIdOf, startRefusalText, waitingWords } from "./PageStart";
 import { RunQueueTab } from "./RunQueue";
 import { entry, refused, run, workspace } from "./test-fixtures";
@@ -103,9 +103,15 @@ function mount(fake: FakeBridge, args: Record<string, string> = {}, mode: "manua
   return render(<RunQueueTab api={fake.bridge} workspace={5} data={data} reload={() => undefined} action={null} args={args} pollMs={10_000} />);
 }
 
-/** The Start section's plan row for `path`. */
+/** The Automate runs tab, where Start lives. */
+function mountRuns(fake: FakeBridge, args: Record<string, string> = {}, mode: "manual" | "ask" | "auto" = "auto") {
+  const data = workspace(5, { path: CHECKOUT, actions: [entry("automate", { mode })], bodies: {} });
+  return render(<AutomateRunsTab api={fake.bridge} workspace={5} data={data} reload={() => undefined} action={null} args={args} pollMs={10_000} />);
+}
+
+/** The Start list's plan row for `path`. */
 const planRow = async (path: string): Promise<HTMLElement> => {
-  const section = await screen.findByTestId("loomwright-queue-start");
+  const section = await screen.findByTestId("loomwright-backlogs");
   return within(section).findByText((_, el) => el?.getAttribute("data-testid") === "loomwright-plan" && el.getAttribute("data-plan") === path) as Promise<HTMLElement>;
 };
 
@@ -130,8 +136,8 @@ describe("words", () => {
   });
 });
 
-describe("Start", () => {
-  it("lists the same plans as the Backlogs section (plan docs with work; folders and settled ones behind Show all), and a row's Start sends exactly --backlog <path>", async () => {
+describe("Start, on the Automate runs tab", () => {
+  it("lists the plan docs with work (folders and settled ones behind Show all), and a row's Start sends exactly --backlog <path>", async () => {
     const state = base();
     const fake = kernel(state);
     fake.route("POST /loomwright/workspaces/:id/actions/:action/start", (req) => {
@@ -140,8 +146,8 @@ describe("Start", () => {
       state.queue = queue({ queued: [queued(9, 1, { checkout: "/elsewhere" }), queued(412, 2)] });
       return ok({ mode: "auto", run: run(7, { action: "automate", status: "done", outcome: "queued: run queue 412, lw-manager's run" }), step: null, deduped: false });
     });
-    mount(fake);
-    const section = await screen.findByTestId("loomwright-queue-start");
+    mountRuns(fake);
+    const section = await screen.findByTestId("loomwright-backlogs");
     await waitFor(() => expect(within(section).getAllByTestId("loomwright-plan")).toHaveLength(3));
     expect(within(section).getByTestId("loomwright-backlogs-state").textContent).toBe("Backlogs: 3 plan docs with work still to do · 3 never run");
     expect(within(section).getByTestId("loomwright-backlogs-all").textContent).toBe("Show all 5 backlogs (2 hidden: 1 folder and 1 settled plan doc)");
@@ -161,17 +167,15 @@ describe("Start", () => {
     expect(fake.requestsTo("POST /loomwright/workspaces/:id/actions/:action/start")).toHaveLength(1);
   });
 
-  it("searches the plans, and ?plan= opens the list searched for that plan", async () => {
-    mount(kernel(base()), { plan: "_BACKLOG-b" });
-    const section = await screen.findByTestId("loomwright-queue-start");
+  it("?plan= opens the list searched for that plan", async () => {
+    mountRuns(kernel(base()), { plan: "_BACKLOG-b" });
+    const section = await screen.findByTestId("loomwright-backlogs");
     await waitFor(() => expect(within(section).getAllByTestId("loomwright-plan").map((p) => p.getAttribute("data-plan"))).toEqual([".supervisor/requirements/x/_BACKLOG-b.md"]));
-    fireEvent.change(screen.getByTestId("loomwright-queue-plan-search"), { target: { value: "settled" } });
-    await waitFor(() => expect(within(section).getAllByTestId("loomwright-plan").map((p) => p.getAttribute("data-plan"))).toEqual([".supervisor/requirements/s/_BACKLOG-settled.md"]));
   });
 
   it("is off with the reason while the project has no Manager, and nothing is sent", async () => {
     const fake = kernel(base({ manager: null }));
-    mount(fake);
+    mountRuns(fake);
     await waitFor(() => expect(screen.getByTestId("loomwright-start-why").textContent).toMatch(/Start needs a Manager/));
     expect(startOf(await planRow(".supervisor/requirements/x/_BACKLOG-b.md")).disabled).toBe(true);
     expect(fake.requestsTo("POST /loomwright/workspaces/:id/actions/:action/start")).toHaveLength(0);
@@ -181,7 +185,7 @@ describe("Start", () => {
     const fake = kernel(base());
     let answer: unknown = ok({ mode: "ask", run: run(8, { action: "automate", status: "awaiting_approval", approval_id: 91 }), step: null, deduped: false });
     fake.route("POST /loomwright/workspaces/:id/actions/:action/start", () => answer as never);
-    mount(fake, {}, "ask");
+    mountRuns(fake, {}, "ask");
     const row = await planRow(".supervisor/requirements/x/_BACKLOG-b.md");
     await waitFor(() => expect(startOf(row).disabled).toBe(false));
     fireEvent.click(startOf(row));

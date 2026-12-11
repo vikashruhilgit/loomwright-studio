@@ -487,6 +487,8 @@ describe("AutomateRunsTab, live answers", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { fake, answer: give } = mountOpened(DONE, 10);
     await screen.findByTestId("loomwright-run-details");
+    // The details show before the answers' first read is sent; count from that read, never from mount.
+    await waitFor(() => expect(fake.requestsTo("GET /loomwright/workspaces/:id/manager/answers").length).toBeGreaterThan(0));
     const before = fake.requestsTo("GET /loomwright/workspaces/:id/manager/answers").length;
     await new Promise((r) => setTimeout(r, 200));
     expect(fake.requestsTo("GET /loomwright/workspaces/:id/manager/answers")).toHaveLength(before);

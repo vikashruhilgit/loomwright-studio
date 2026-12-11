@@ -23,10 +23,12 @@
 // read that fails keeps the last good one on show, says why ("took too long" for a slow kernel, never "could not be
 // reached"), labels each lane's state with that read's time, and keeps reading until a read lands.
 //
-// With no `?run=`, the page lists this checkout's kernel-started parallel runs to pick from. Everything from Loomwright
+// With no `?run=` (2026-12-11, owner), the page shows Running now first: each unfinished run's working lanes with their
+// state, step, waiting question, item and newest log line, each lane one click (`&lane=`) from its full block, which
+// opens and scrolls into view. History, the finished runs, follows. Everything from Loomwright
 // and the logs renders as React text only; PR links only for github.com URLs. The page never merges, never edits a lane
 // or a run file, and the kernel refuses its Stop and its notes to a kernel-started session.
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { LaneDetail, LaneLogLine, LanePageView, LaneStopResponse, LaneTellState, PausedRunsResponse } from "../../api/contract";
 import type { Reply } from "../schedules/model";
 import { Badge } from "../../components/Badge/Badge";
@@ -42,7 +44,7 @@ import type { ScopeOutcome } from "./LaneRuns";
 import { timeText } from "./model";
 import { Chevron, Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
-import { lanesLink, workspaceLink } from "./route";
+import { laneLink, lanesLink, workspaceLink } from "./route";
 
 /** Where a lane stands, in the owner's words, and its badge tone. */
 const KERNEL_STATE: Readonly<Record<string, { readonly words: string; readonly tone: BadgeTone }>> = Object.freeze({
@@ -239,6 +241,7 @@ function LaneBlock({
   now,
   onChanged,
   staleAt,
+  focused = false,
 }: {
   readonly api: TabProps["api"];
   readonly workspace: number;
@@ -247,10 +250,16 @@ function LaneBlock({
   readonly now: number;
   readonly onChanged: () => void;
   readonly staleAt: string | null;
+  /** 2026-12-11: the lane a `&lane=` link names: opened in full and scrolled to. */
+  readonly focused?: boolean;
 }) {
   const wave = waveText(lane.wave);
   const [outcome, setOutcome] = useState<ScopeOutcome | null>(null);
-  const [opened, setOpened] = useState(false);
+  const [opened, setOpened] = useState(focused);
+  const rowRef = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (focused) rowRef.current?.scrollIntoView?.({ block: "start" });
+  }, [focused]);
   const bodyId = useId();
   const completed = laneCompleted(lane);
   const name = completed ? (
@@ -265,7 +274,7 @@ function LaneBlock({
   );
   const badge = <LaneStateBadge lane={lane} statesRead={run.lane_states_read !== false} staleAt={staleAt} />;
   const lwState = lane.state === null || lane.state === lane.kernel_state ? null : <span className="loomwright-quiet" data-testid="lanes-lw-state">{`Loomwright: ${safe(lane.state.replace(/_/g, " "))}`}</span>;
-  const rowProps = { "data-testid": "lanes-lane", "data-lane": lane.lane, "data-state": lane.kernel_state ?? "unknown", "data-stale": staleAt === null ? undefined : "true", "data-collapsed": completed && !opened ? "true" : undefined };
+  const rowProps = { ref: rowRef, "data-focused": focused ? "true" : undefined, "data-testid": "lanes-lane", "data-lane": lane.lane, "data-state": lane.kernel_state ?? "unknown", "data-stale": staleAt === null ? undefined : "true", "data-collapsed": completed && !opened ? "true" : undefined };
   if (completed && !opened) {
     return (
       <li className="loomwright-row lanes-lane lanes-lane-collapsed" {...rowProps}>
@@ -493,7 +502,7 @@ function CoordinatorReply({ api, workspace, runId, pollMs }: { readonly api: Tab
 }
 
 /** One run's Lanes page. */
-function RunLanesPage({ api, workspace, runId, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly pollMs: number }) {
+function RunLanesPage({ api, workspace, runId, focusLane, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly focusLane: string | null; readonly pollMs: number }) {
   const { read, reload, reading, lastOkAt } = usePolledRead(`lane-page:${workspace}:${runId}`, () => readLanePage(api, workspace, runId), (body) => !body.run.settled, pollMs);
   const run = read.lastOk?.run;
   const live = run !== undefined && !run.settled && run.lanes.some((l) => l.kernel_state === "running" || l.kernel_state === "awaiting_input" || l.kernel_state === "resuming");
@@ -531,7 +540,7 @@ function RunLanesPage({ api, workspace, runId, pollMs }: { readonly api: TabProp
       ) : (
         <ul className="loomwright-rows" data-testid="lanes-list">
           {run.lanes.map((l) => (
-            <LaneBlock key={l.lane} api={api} workspace={workspace} run={run} lane={l} now={now} onChanged={reload} staleAt={staleAt} />
+            <LaneBlock key={l.lane} api={api} workspace={workspace} run={run} lane={l} now={now} onChanged={reload} staleAt={staleAt} focused={l.lane === focusLane} />
           ))}
         </ul>
       )}
@@ -542,7 +551,74 @@ function RunLanesPage({ api, workspace, runId, pollMs }: { readonly api: TabProp
   );
 }
 
-/** No run picked: this checkout's kernel-started parallel runs, newest first, each a link to its Lanes page. */
+/** The step a lane is on: its active (or waiting, held, in-trouble) step's name, else null. */
+export function currentStep(lane: Pick<LaneDetail, "steps">): string | null {
+  const step = lane.steps.find((st) => st.state === "active" || st.state === "waiting" || st.state === "held" || st.state === "trouble");
+  return step === undefined ? null : step.name;
+}
+
+/** One unfinished run's live lanes for Running now, each one click from its block (log, steps and question). */
+function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly pollMs: number }) {
+  const { read } = usePolledRead(`lane-page:${workspace}:${runId}`, () => readLanePage(api, workspace, runId), (body) => !body.run.settled, pollMs);
+  const run = read.lastOk?.run;
+  if (run === undefined) {
+    return (
+      <li className="loomwright-item" data-testid="lanes-now-run" data-run={runId}>
+        <a className="loomwright-link loomwright-mono" href={lanesLink(workspace, runId)}>
+          {safe(runId)}
+        </a>
+        <span className="loomwright-quiet">{read.latest === undefined || read.latest.kind === "ok" ? " Reading its lanes…" : ` Its lanes can't be read: ${replyProblem("GET …/lanes/:run_id", read.latest)}.`}</span>
+      </li>
+    );
+  }
+  const live = run.lanes.filter((l) => !laneCompleted(l));
+  const done = run.lanes.length - live.length;
+  return (
+    <li className="loomwright-group loomwright-run" data-testid="lanes-now-run" data-run={runId}>
+      <div className="loomwright-item-main">
+        <a className="loomwright-link loomwright-mono" href={lanesLink(workspace, runId)}>
+          {safe(runId)}
+        </a>
+        <span className="loomwright-quiet">{`${live.length} ${live.length === 1 ? "lane" : "lanes"} working${done > 0 ? `, ${done} finished` : ""}`}</span>
+      </div>
+      {live.length === 0 ? (
+        <Note>No lane is working right now.</Note>
+      ) : (
+        <ul className="loomwright-items" aria-label={`Lanes working in ${safe(runId)}`}>
+          {live.map((l) => {
+            const step = currentStep(l);
+            const latest = l.progress.length === 0 ? null : l.progress[l.progress.length - 1];
+            return (
+              <li key={l.lane} className="loomwright-item" data-testid="lanes-now-lane" data-lane={l.lane}>
+                <span className="loomwright-item-main">
+                  <a className="loomwright-link loomwright-mono" href={laneLink(workspace, runId, l.lane)} data-testid="lanes-now-open">
+                    {safe(l.lane)}
+                  </a>
+                  <LaneStateBadge lane={l} statesRead={run.lane_states_read !== false} staleAt={null} />
+                  {step === null ? null : <span data-testid="lanes-now-step">{`Step: ${safe(step)}`}</span>}
+                  {l.questions.length === 0 ? null : (
+                    <Badge tone="attention">{l.questions.length === 1 ? "A question waits" : `${l.questions.length} questions wait`}</Badge>
+                  )}
+                </span>
+                {l.item === null ? null : <span className="loomwright-mono loomwright-quiet loomwright-item-evidence">{safe(l.item)}</span>}
+                {latest === undefined || latest === null ? null : (
+                  <span className="loomwright-quiet loomwright-item-evidence lanes-now-log" data-testid="lanes-now-log">
+                    {printable(latest.text, false)}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+/**
+ * No run picked (2026-12-11, owner): Running now first, each unfinished run's working lanes one click from their block
+ * (its log, steps and question); then History, the finished runs, each a link to its Lanes page.
+ */
 function PickRun({ api, workspace, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly pollMs: number }) {
   const { read } = usePolledRead(`lanes:${workspace}`, () => readLanes(api, workspace), (body) => body.runs.some((r) => !r.settled), pollMs);
   const runs = read.lastOk?.runs;
@@ -550,22 +626,45 @@ function PickRun({ api, workspace, pollMs }: { readonly api: TabProps["api"]; re
     return <Note testId="lanes-state">{read.latest === undefined || read.latest.kind === "ok" ? "Reading the parallel runs…" : `The parallel runs can't be read: ${replyProblem("GET …/lanes", read.latest)}.`}</Note>;
   }
   if (runs.length === 0) return <Note testId="lanes-no-runs">No parallel run started from Studio in this project yet. A run started with --parallel shows its lanes here.</Note>;
+  const running = runs.filter((r) => !r.settled);
+  const history = runs.filter((r) => r.settled);
   return (
-    <ul className="loomwright-items" aria-label="Parallel runs" data-testid="lanes-runs">
-      {runs.map((r) => (
-        <li key={r.lane_run} className="loomwright-item">
-          <a className="loomwright-link loomwright-mono" href={lanesLink(workspace, r.parent_run_id)}>
-            {safe(r.parent_run_id)}
-          </a>
-          <span className="loomwright-quiet">{` ${r.lanes.length} ${r.lanes.length === 1 ? "lane" : "lanes"}${r.settled ? ", finished" : ""}`}</span>
-        </li>
-      ))}
-    </ul>
+    <div className="loomwright-area" data-testid="lanes-runs">
+      <section className="loomwright-group" aria-label="Running now" data-testid="lanes-now">
+        <h3 className="loomwright-label">Running now</h3>
+        {running.length === 0 ? (
+          <Note testId="lanes-now-none">No parallel run is working in this project now.</Note>
+        ) : (
+          <ul className="loomwright-items" aria-label="Runs working now">
+            {running.map((r) => (
+              <RunningRun key={r.lane_run} api={api} workspace={workspace} runId={r.parent_run_id} pollMs={pollMs} />
+            ))}
+          </ul>
+        )}
+      </section>
+      <section className="loomwright-group" aria-label="History" data-testid="lanes-history">
+        <h3 className="loomwright-label">History</h3>
+        {history.length === 0 ? (
+          <Note testId="lanes-history-none">No parallel run has finished here yet.</Note>
+        ) : (
+          <ul className="loomwright-items" aria-label="Finished runs">
+            {history.map((r) => (
+              <li key={r.lane_run} className="loomwright-item" data-testid="lanes-history-run">
+                <a className="loomwright-link loomwright-mono" href={lanesLink(workspace, r.parent_run_id)}>
+                  {safe(r.parent_run_id)}
+                </a>
+                <span className="loomwright-quiet">{` ${r.lanes.length} ${r.lanes.length === 1 ? "lane" : "lanes"}, finished`}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
   );
 }
 
-/** The project's Lanes page: `?run=` picks the run. */
+/** The project's Lanes page: `?run=` picks the run, `&lane=` the lane it opens on. */
 export function LanesTab({ api, workspace, args, pollMs }: TabProps) {
   const runId = args.run;
-  return runId === undefined || runId === "" ? <PickRun api={api} workspace={workspace} pollMs={pollMs} /> : <RunLanesPage api={api} workspace={workspace} runId={runId} pollMs={pollMs} />;
+  return runId === undefined || runId === "" ? <PickRun api={api} workspace={workspace} pollMs={pollMs} /> : <RunLanesPage api={api} workspace={workspace} runId={runId} focusLane={args.lane ?? null} pollMs={pollMs} />;
 }
