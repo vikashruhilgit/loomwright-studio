@@ -82,6 +82,21 @@
   letter-spacing: var(--type-caption-tracking);
   color: var(--ink-tertiary);
 }
+/* Memory used against total, in plain ink: D70 shows raw numbers with no colour judgement until the owner's rule
+   exists, so the OS's pressure level is said in words beside it, never as a colour. */
+.health-bar {
+  height: 6px;
+  margin: var(--space-2) 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  overflow: hidden;
+}
+.health-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink-tertiary);
+}
 .health-limits {
   max-width: 72ch;
 }
