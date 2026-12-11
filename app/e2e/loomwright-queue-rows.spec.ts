@@ -1,15 +1,16 @@
-// 2026-12-11 (owner): the Queue tab's plan row says what its run is doing in place of Start. In the built app against
-// the fixture kernel, one load per state: running (wave progress, lanes by state, the coordinator session, no Start),
-// stranded (Resume and the reply box in the row, no separate card below), and done (Start back). It writes each
-// state's light and dark screenshot of the Start section: to the test's output dir, or to `QUEUE_ROWS_SHOTS=<dir>`.
-// Run `npm run build` first. The values are run automate-2026-12-09-005520's own, its paths shortened.
+// 2026-12-11 (owner): the Queue tab's live or parked run card keeps the run's state and Resume in its head, then lists
+// the run's own items as Done, In progress, Next and Parked with lane and PR. In the built app against the fixture
+// kernel, one load per state: running (wave progress, lanes by state, the coordinator session, the item groups),
+// stranded (Resume and the reply box in the card, no separate card below), and done (no card; Start is on Automate
+// runs). It writes each state's light and dark screenshot of the runs section: to the test's output dir, or to
+// `QUEUE_ROWS_SHOTS=<dir>`. Run `npm run build` first. The values are run automate-2026-12-09-005520's own, shortened.
 //
-// The e2e project has no `jsx`, so the test ids below are repeated from `PlanRunStatus.tsx` and `PageStart.tsx`.
+// The e2e project has no `jsx`, so the test ids below are repeated from `PlanRunStatus.tsx` and `QueueRuns.tsx`.
 import { mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
-import type { LaneRunView, LoomwrightAutomateRunsResponse, LoomwrightBacklogPlan, LoomwrightCatalogueEntry, LoomwrightWorkspaceResponse, PausedRunView, RunQueueResponse } from "../src/api/contract";
+import type { LaneRunView, LoomwrightAutomateRun, LoomwrightAutomateRunsResponse, LoomwrightBacklogPlan, LoomwrightCatalogueEntry, LoomwrightWorkspaceResponse, PausedRunView, RunQueueResponse } from "../src/api/contract";
 import { launchApp } from "./electron-harness";
 import { cannedStatus, startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
@@ -124,8 +125,35 @@ interface Scene {
 
 const ok = (body: unknown) => ({ status: 200, body });
 
+/** The run file as the kernel reads it: item 0 done (its PR merged), lanes on items 4 to 6, item 7 skipped, the rest next. */
+const runOf = (status: string): LoomwrightAutomateRun => ({
+  kind: "run",
+  origin: "checkout",
+  run_id: RUN,
+  title: "all open backlog items (parallel 3)",
+  status,
+  pause_reason: null,
+  source: { kind: "backlog", value: PLAN },
+  parallel: 3,
+  items: items.slice(0, 9).map((i, n) => ({
+    path: i.path,
+    check: n === 0 ? ("done" as const) : n === 7 ? ("skipped" as const) : ("open" as const),
+    reason: n === 7 ? "needs the owner's ruling on the cache format" : null,
+    current: false,
+    current_status: null,
+    branch: null,
+    prs: n === 0 ? [{ url: "https://github.com/vikashruhilgit/loomwright/pull/1131", number: 1131, kind: "item" as const }] : n === 5 ? [{ url: "https://github.com/vikashruhilgit/loomwright/pull/1150", number: 1150, kind: "item" as const }] : [],
+    brief: null,
+  })),
+  checked: 1,
+  first_at: AT,
+  last_at: AT,
+  waves: WAVES,
+});
+
 function routes(scene: Scene) {
-  const page: LoomwrightAutomateRunsResponse = { workspace_id: 1, total: 0, offset: 0, limit: 50, runs: [], meta: null, plans: [scene.plan] };
+  const run = runOf(scene.plan.runs[0]?.status ?? "done");
+  const page: LoomwrightAutomateRunsResponse = { workspace_id: 1, total: 1, offset: 0, limit: 50, runs: [run], meta: null, plans: [scene.plan] };
   const queue: RunQueueResponse = {
     limit: { state: "unset", runs_at_once: null, effective: 1 },
     running: scene.running === null ? [] : [{ ...scene.running, checkout: CHECKOUT }],
@@ -163,22 +191,22 @@ async function screenshots(page: Page, name: string, testInfo: TestInfo): Promis
   const dir = process.env.QUEUE_ROWS_SHOTS;
   if (dir !== undefined) mkdirSync(dir, { recursive: true });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  const section = page.getByTestId("loomwright-queue-start");
+  const section = page.getByTestId("loomwright-queue-runs");
   for (const theme of THEMES) {
     await page.evaluate((value) => {
       document.documentElement.dataset.theme = value;
     }, theme);
     await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(theme);
-    const file = `queue-row-${name}-${theme}.png`;
+    const file = `queue-run-${name}-${theme}.png`;
     const path = dir === undefined ? testInfo.outputPath(file) : join(dir, file);
     await section.screenshot({ path, animations: "disabled" });
     expect(statSync(path).size, `${file} was written`).toBeGreaterThan(1000);
   }
 }
 
-const row = (page: Page) => page.locator(`[data-testid="loomwright-queue-start"] [data-testid="loomwright-plan"][data-plan="${PLAN}"]`);
+const row = (page: Page) => page.locator(`[data-testid="loomwright-queue-runs"] [data-testid="loomwright-queue-run-card"][data-run="${RUN}"]`);
 
-test("running: no Start; the wave, the lanes by state and the coordinator session", async ({}, testInfo) => {
+test("running: the wave, the lanes by state and the coordinator session, then the run's items by group with lane and PR", async ({}, testInfo) => {
   const page = await open({ plan: plan("running"), parked: [], running: { session_id: 457, agent: "lw-manager" }, lanes: [lanes] });
   const r = row(page);
   await expect(r.getByTestId("loomwright-plan-run")).toHaveAttribute("data-state", "running");
@@ -186,6 +214,9 @@ test("running: no Start; the wave, the lanes by state and the coordinator sessio
   await expect(r.getByTestId("loomwright-plan-run-progress")).toHaveText("Wave 1 done (PR #1148 merged, 3 lanes closed out) · wave 2 under way");
   await expect(r.getByTestId("loomwright-plan-run-lanes")).toContainText("Lanes: 2 running, 1 awaiting merge.");
   await expect(r.getByTestId("loomwright-plan-run-session")).toHaveText("session 457 in Sessions");
+  await expect(r.getByTestId("loomwright-queue-group")).toHaveCount(4);
+  await expect(r.locator('[data-testid="loomwright-queue-group"][data-group="in_progress"] [data-testid="loomwright-queue-item"]')).toHaveCount(3);
+  await expect(r.locator('[data-testid="loomwright-queue-group"][data-group="parked"]')).toContainText("needs the owner's ruling");
   await screenshots(page, "running", testInfo);
 });
 
@@ -200,10 +231,9 @@ test("stranded: Resume and the reply box in the row, and no separate card below"
   await screenshots(page, "stranded", testInfo);
 });
 
-test("done: Start is back", async ({}, testInfo) => {
+test("done: no card; the Queue points to Automate runs, where Start is", async ({}, testInfo) => {
   const page = await open({ plan: { ...plan("done"), items: items.map((i, n) => ({ ...i, checked: n < 3 })) }, parked: [], running: null, lanes: [] });
-  const r = row(page);
-  await expect(r.getByTestId("loomwright-plan-start-button")).toHaveText("Start");
-  await expect(r.getByTestId("loomwright-plan-run")).toHaveCount(0);
+  await expect(page.getByTestId("loomwright-queue-runs-none")).toHaveText("No run is live or parked in this project. Start one on Automate runs");
+  await expect(row(page)).toHaveCount(0);
   await screenshots(page, "done", testInfo);
 });

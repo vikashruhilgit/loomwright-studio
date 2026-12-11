@@ -1227,3 +1227,16 @@ button.loomwright-link:focus-visible {
 .loomwright-plan-run-another > .loomwright-note {
   margin: 0;
 }
+
+/* 2026-12-11: the Lanes tab's Running now: a working lane's newest log line stays on one line. */
+.lanes-now-log {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.lanes-lane[data-focused="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-md);
+}
