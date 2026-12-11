@@ -6,7 +6,7 @@
 //
 // Writes: a mode change is `PUT /loomwright/workspaces/:id/modes {action, mode}` and nothing else; a change to Auto on
 // an `outward` (or undeclared) action asks once first, and Cancel writes nothing. Run is
-// `POST …/actions/:action/start`: in Manual nothing runs and the kernel's step shows, with one field per non-secret
+// `POST …/actions/:action/start`: the owner's Run starts it (in Manual too: the press is the consent); a forced-Manual answer shows the kernel's step, with one field per non-secret
 // input; in Ask the card links to its approval card; in Auto the run starts at once. In Ask and Auto the run is read
 // again (`GET /loomwright/action-runs/:id`) while it is `running` or `awaiting_approval`, and its progress and outcome
 // show on the card. The mode is the kernel's: Studio never decides it, and every card comes from the workspace read's
@@ -19,7 +19,7 @@ import type { LoomwrightActionMode, LoomwrightActionRun, LoomwrightActionStartBo
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
-import { TextField } from "../../components/Input/Input";
+import { SelectField, TextField } from "../../components/Input/Input";
 import { approvalHash } from "../menubar/links";
 import { isRecord, safe } from "../settings/model";
 import { readActionRun, replyProblem, setMode, startAction } from "./cockpit-api";
@@ -35,6 +35,8 @@ import {
   effectiveMode,
   forcedManualWords,
   handledByWords,
+  moduleSeed,
+  moduleStartWords,
   reportTab,
   timeText,
   unavailableWords,
@@ -229,7 +231,11 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
   const [modeBusy, setModeBusy] = useState(false);
   const modeInflight = useRef(false);
   const [notice, setNotice] = useState<string | undefined>(undefined);
-  const [argsText, setArgsText] = useState(() => (initial?.words ?? []).join(" "));
+  // A module-taking command (setup) starts with a picked module word, then any value words (`base-branch main`): a
+  // free-text box let a value stand where the module goes ("main" alone read as the whole dashboard).
+  const modules = entry.kind === "command" ? (entry.modules ?? []) : [];
+  const [moduleName, setModuleName] = useState(() => moduleSeed(initial?.words ?? [], modules).module);
+  const [argsText, setArgsText] = useState(() => moduleSeed(initial?.words ?? [], modules).rest.join(" "));
   const [input, setInput] = useState<Readonly<Record<string, string>>>(() => initial?.input ?? {});
   const card = useRef<HTMLElement>(null);
   const { outcome, busy, start } = useActionStart(api, workspace, entry.name, pollMs, onChanged);
@@ -244,9 +250,13 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
   useEffect(() => {
     if (seed === null) return;
     const from = JSON.parse(seed) as CardStart | null;
-    setArgsText((from?.words ?? []).join(" "));
+    const seeded = moduleSeed(from?.words ?? [], modules);
+    setModuleName(seeded.module);
+    setArgsText(seeded.rest.join(" "));
     setInput(from?.input ?? {});
     card.current?.focus();
+    // `modules` is read only to split the link's words; a re-read of the same catalogue must not re-seed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seed]);
 
   const shown = { ...entry, mode };
@@ -254,7 +264,7 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
   const forced = entry.forced_manual;
   const unavailable = unavailableWords(entry);
   // A command Studio cannot run whose work a guarded action does from the kernel: say so, and open that report's tab
-  // instead of offering a Run that can only answer "run it yourself".
+  // instead of offering a Run that could not start.
   const handled = forced === "policy_blocked" ? handledByWords(entry) : null;
   const handledTab = handled !== null ? reportTab(entry.name) : null;
   const secret = forced === "secret_input" || entry.secret_input;
@@ -263,7 +273,11 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
   // a Manual answer's `inputs` too. Never a secret one: a secret is only ever entered by the owner, outside Studio.
   const manualInputs = outcome?.kind === "manual" ? outcome.inputs : [];
   const fields = secret ? [] : [...new Set([...(entry.kind === "action" && entry.report !== null ? ["ids"] : []), ...entry.needs_input, ...manualInputs])];
-  const words = entry.kind === "command" ? wordsOf(argsText) : [];
+  const words = entry.kind !== "command" ? [] : modules.length > 0 ? moduleStartWords(moduleName, argsText) : wordsOf(argsText);
+  // The picked module's own effect and change sentence (`base-branch` only changes this checkout); none picked: the command's.
+  const picked = modules.find((m) => m.name === moduleName);
+  const effect = picked?.effect ?? entry.effect;
+  const changes = picked?.changes ?? entry.changes;
 
   const writeMode = async (next: LoomwrightActionMode): Promise<void> => {
     setPending(null);
@@ -319,8 +333,8 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
         <h3 className="loomwright-card-name" id={`${id}-name`}>
           {name}
         </h3>
-        <span data-testid="loomwright-effect" data-effect={effectOf(entry.effect)}>
-          <Badge tone={effectOf(entry.effect) === "outward" ? "attention" : "neutral"}>{effectWords(entry.effect)}</Badge>
+        <span data-testid="loomwright-effect" data-effect={effectOf(effect)}>
+          <Badge tone={effectOf(effect) === "outward" ? "attention" : "neutral"}>{effectWords(effect)}</Badge>
         </span>
       </header>
       <div className="loomwright-action-copy">
@@ -330,7 +344,7 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
           </p>
         )}
         <p className="loomwright-card-text loomwright-quiet" data-testid="loomwright-changes">
-          {changeText(entry, words, row)}
+          {changeText({ changes }, words, row)}
         </p>
         {forced === null ? null : (
           <p className="loomwright-quiet" data-testid="loomwright-forced">
@@ -372,7 +386,26 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
       </fieldset>
       {hasFields ? (
         <div className="loomwright-action-fields">
-          {entry.kind === "command" && !secret ? <TextField label="Args" value={argsText} onChange={(e) => setArgsText(e.currentTarget.value)} spellCheck={false} data-testid="loomwright-args" /> : null}
+          {entry.kind === "command" && !secret && modules.length > 0 ? (
+            <SelectField label="Module" value={moduleName} onChange={(e) => setModuleName(e.currentTarget.value)} data-testid="loomwright-module">
+              <option value="">All modules (status dashboard)</option>
+              {modules.map((m) => (
+                <option key={m.name} value={m.name}>
+                  {`${safe(m.name)} · ${effectWords(m.effect)}`}
+                </option>
+              ))}
+            </SelectField>
+          ) : null}
+          {entry.kind === "command" && !secret ? (
+            <TextField
+              label={modules.length > 0 ? "Value" : "Args"}
+              hint={modules.length > 0 ? "Optional: what the module sets, for example a branch name for base-branch." : undefined}
+              value={argsText}
+              onChange={(e) => setArgsText(e.currentTarget.value)}
+              spellCheck={false}
+              data-testid="loomwright-args"
+            />
+          ) : null}
           {fields.map((field) => (
             <TextField
               key={field}

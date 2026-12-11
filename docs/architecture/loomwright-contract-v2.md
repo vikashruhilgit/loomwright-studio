@@ -35,6 +35,24 @@ Each drop adds a note (`reports[3].script: must be install-relative, not absolut
 { "name": "automate", "description": "Generic automation engine", "effect": "outward", "exclusive": true, "interactive": true }
 ```
 
+**Per-command declarations (owner, 2026-12-11).** Studio derives each command start's session policy from these, and keeps its hand-kept script lists only for an install that declares none (`kernel/src/loomwright/action-policy.ts`, `cockpitStartPolicy`):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `effect_by` | object, word → effect | The effect of a start that names that flag, subcommand or module word; `default` is a start naming none. Loomwright 18.16.0 already publishes it. A start takes the strongest effect of the words it names; a plain value (`main`) never counts. |
+| `subcommands` | array of words | The subcommand or module words the command takes (`setup`'s modules). The action card offers them as a picker. 18.16.0 already publishes it. |
+| `scripts` | array of `scripts/<path>` | Every Loomwright script the command runs whatever its args, kept relative to `scripts/` (a subfolder such as `scripts/adapters/pr-claim.sh` included). Any other form (absolute, a `..` segment, outside `scripts/`) is dropped. |
+| `scripts_by` | object, word → array of `scripts/<path>` | The scripts a start naming that word adds; a start naming none, or an unknown word, gets every word's. |
+| `approval_steps` | array of `{script, why, except?}` | A call of `script` needs the owner's approval unless its first argument is in `except` (no `except`: every call; a call with no argument is never exempt). The gate holds it as one approval card. One script's entries merge, exempt only where every entry exempts, and a fixed hold is never loosened. It only holds a script the start already runs; it never admits one. `why` is one of `user_settings`, `memory_branch`, `egress`, `file_borne_commands` (or several joined by `\|`), each shown in plain words; another string is shown as written. |
+
+The declaration narrows and never widens the safety kernel: a script in `NEVER_ADMITTED_SCRIPTS` (it runs `eval`, can break the run lock, starts its own `claude`, merges past the kernel, or an owner ruling refuses it) is never admitted, and a start that needs one is `policy_blocked`. A script in `HELD_LOOMWRIGHT_SCRIPTS` (`bash -c` of file-borne lines, project code, persistent memory, outward posts, user-scope config) is always held for approval, whatever the declaration says. A fixed subcommand denial (`meta-sync.sh push` and the rest) stays a denial, never a card.
+
+```json
+{ "name": "setup", "effect": "outward", "effect_by": { "base-branch": "local-write", "default": "outward" }, "subcommands": ["base-branch", "providers", "statusline"],
+  "scripts": ["scripts/setup-status.sh"], "scripts_by": { "base-branch": ["scripts/setup-base-branch.sh"], "statusline": ["scripts/setup-statusline.sh"] },
+  "approval_steps": [{ "script": "scripts/setup-statusline.sh", "why": "user_settings", "except": ["status"] }] }
+```
+
 ## `reports[]`
 
 A read-only report: a script under the install that prints JSON and changes nothing. The kernel runs it as a plain subprocess (D53).
@@ -114,6 +132,8 @@ Cross-references (a signal's `report`, an action's `report`, a `resolve` target)
 1. **A section the contract declares** (its key present, even with the wrong type, which reads as empty) comes from the contract alone, every entry `source: "contract"`. Nothing is merged from the pinned table, so a contract that declares one report has one report. The command effects count as declared when any command carries an `effect` or `exclusive` key, even with the wrong type (`cockpit.command_effects_declared`); then every command is `source: "contract"`, and one that gives no well-typed value reads `effect: null` / `exclusive: null`, never the pinned value. `interactive` alone does not declare them (the pinned table has no `interactive`), so a command declaring only `interactive` keeps the pinned `effect` and `exclusive` with `source: "pinned"` and its own `interactive`.
 2. **Otherwise, the pinned row** for the install's exact `plugin_version` in `PINNED_COCKPIT_CONTRACTS`, every entry `source: "pinned"`.
 3. **Otherwise, nothing:** empty lists, `setup: null`, and each command's `effect`, `exclusive` and `source` `null`.
+
+`cockpit_status` says which held for the reports, actions, setup and signals: `declared` (the contract declares any of them), `pinned` (Studio's pinned row for the exact version, or one the owner's Catch up adopted), or `unchecked`. For an `unchecked` install the report tabs say "Studio hasn't checked Loomwright <version> yet", never "does not declare" or a worst-case guess. Command effects are separate: 18.16.0 declares them, so its commands resolve from the contract while its cockpit is `unchecked`.
 
 **The pinned 18.3.0 row.** 18.3.0 declares none of these fields, so the row was read by hand from that install (`/Users/<name>/.claude/plugins/cache/atelier/loomwright/18.3.0/`), one source comment per entry in the code:
 

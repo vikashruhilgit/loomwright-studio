@@ -11,6 +11,9 @@ import { loomwrightCapabilities } from "../src/loomwright/capabilities.js";
 import { PINNED_COCKPIT_CONTRACTS, resolveCockpitContract } from "../src/loomwright/cockpit-contract.js";
 import { LoomwrightContractError, readLoomwrightContract } from "../src/loomwright/contract.js";
 import { fixtureContract, writeLoomwrightInstall } from "./fixtures/loomwright/helpers.js";
+
+/** A resolved command's per-command declaration when the contract declares none. */
+const NO_DECL = { effect_by: {}, subcommands: [], scripts: null, scripts_by: {}, approval_steps: [] } as const;
 import type { ContractFixture } from "./fixtures/loomwright/helpers.js";
 
 /** Every command of the real Loomwright 18.3.0 `capabilities.json` (read 2026-12-03), in its order. */
@@ -121,7 +124,7 @@ describe("18.3.0 with no cockpit fields resolves from the pinned table", () => {
   it("a contract built by hand without `cockpit` reads as nothing declared", () => {
     const cockpit = resolveCockpitContract({ plugin_version: "18.3.0", commands: [{ name: "propose" }] });
     expect(cockpit.reports).toHaveLength(6);
-    expect(cockpit.commands).toEqual([{ name: "propose", effect: "local-write", exclusive: false, interactive: null, source: "pinned" }]);
+    expect(cockpit.commands).toEqual([{ name: "propose", effect: "local-write", exclusive: false, interactive: null, source: "pinned", ...NO_DECL }]);
   });
 });
 
@@ -232,9 +235,9 @@ describe("a declared section comes from the contract alone, never merged with th
       },
     ]);
     expect(cockpit.commands).toEqual([
-      { name: "backlog", effect: "outward", exclusive: false, interactive: null, source: "pinned" },
-      { name: "janitor", effect: "local-write", exclusive: false, interactive: null, source: "pinned" },
-      { name: "supervisor", effect: "outward", exclusive: true, interactive: null, source: "pinned" },
+      { name: "backlog", effect: "outward", exclusive: false, interactive: null, source: "pinned", ...NO_DECL },
+      { name: "janitor", effect: "local-write", exclusive: false, interactive: null, source: "pinned", ...NO_DECL },
+      { name: "supervisor", effect: "outward", exclusive: true, interactive: null, source: "pinned", ...NO_DECL },
     ]);
     expect(cockpit.actions.map((a) => [a.name, a.source])).toEqual([["janitor-act", "pinned"]]);
     expect(cockpit.signals.map((s) => s.source)).toEqual(["pinned", "pinned", "pinned", "pinned"]);
@@ -250,7 +253,7 @@ describe("a declared section comes from the contract alone, never merged with th
     expect(cockpit.reports).toEqual([]);
     expect(cockpit.signals).toEqual([]);
     expect(cockpit.actions.map((a) => a.source)).toEqual(["pinned"]);
-    expect(cockpit.commands[0]).toEqual({ name: "agent-help", effect: "read", exclusive: null, interactive: null, source: "contract" });
+    expect(cockpit.commands[0]).toEqual({ name: "agent-help", effect: "read", exclusive: null, interactive: null, source: "contract", ...NO_DECL });
     expect(cockpit.commands.slice(1).every((cmd) => cmd.effect === null && cmd.exclusive === null && cmd.source === "contract")).toBe(true);
   });
 
@@ -299,7 +302,7 @@ describe("a declared section comes from the contract alone, never merged with th
       // The wrong-typed value is not on the entry, and no other key is added.
       expect(Object.keys(contract.commands[1]!).sort()).toEqual(["description", "interactive", "name"]);
       const cockpit = resolveCockpitContract(contract);
-      expect(cockpit.commands[1]).toEqual({ name: "automate", effect: null, exclusive: null, interactive: true, source: "contract" });
+      expect(cockpit.commands[1]).toEqual({ name: "automate", effect: null, exclusive: null, interactive: true, source: "contract", ...NO_DECL });
       expect(cockpit.commands.every((cmd) => cmd.source === "contract" && cmd.effect === null && cmd.exclusive === null)).toBe(true);
     }
   });
@@ -309,7 +312,7 @@ describe("a declared section comes from the contract alone, never merged with th
     (c.commands as Record<string, unknown>[])[1]!.interactive = true;
     const contract = readLoomwrightContract(install(c), quiet());
     expect(contract.cockpit?.command_effects_declared).toBe(false);
-    expect(resolveCockpitContract(contract).commands[1]).toEqual({ name: "automate", effect: "outward", exclusive: true, interactive: true, source: "pinned" });
+    expect(resolveCockpitContract(contract).commands[1]).toEqual({ name: "automate", effect: "outward", exclusive: true, interactive: true, source: "pinned", ...NO_DECL });
   });
 });
 

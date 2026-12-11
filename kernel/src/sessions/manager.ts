@@ -605,6 +605,21 @@ function checkPolicy(policy: unknown): ToolPolicy {
   if (p.loomwrightScripts !== undefined && !isStringArray(p.loomwrightScripts)) {
     throw new SessionError("invalid_params", "policy loomwrightScripts must be an array of script names");
   }
+  if (
+    p.heldLoomwrightSteps !== undefined &&
+    (!Array.isArray(p.heldLoomwrightSteps) ||
+      !p.heldLoomwrightSteps.every(
+        (s: unknown) =>
+          typeof s === "object" &&
+          s !== null &&
+          typeof (s as { script?: unknown }).script === "string" &&
+          Array.isArray((s as { except?: unknown }).except) &&
+          ((s as { except: unknown[] }).except).every((w) => typeof w === "string") &&
+          typeof (s as { why?: unknown }).why === "string",
+      ))
+  ) {
+    throw new SessionError("invalid_params", "policy heldLoomwrightSteps must be an array of {script, except, why}");
+  }
   if (p.loomwrightDriverProfile !== undefined && !(LOOMWRIGHT_DRIVER_PROFILES as readonly unknown[]).includes(p.loomwrightDriverProfile)) {
     throw new SessionError("invalid_params", `policy loomwrightDriverProfile must be one of ${LOOMWRIGHT_DRIVER_PROFILES.join(", ")}`);
   }
@@ -3239,7 +3254,7 @@ export class SessionManager {
           const railCall = command !== undefined && input.tool_name === "Monitor" ? { name: "Bash", input: { command } } : { name: input.tool_name, input: input.tool_input };
           const rail: ToolCallClass =
             d.decision === "allow"
-              ? classifyToolCall(railCall.name, railCall.input, { dataDir: this.#store.dataDir, homeDir: this.#homeDir, cwd: input.cwd, admittedScriptPaths: live.policy.admittedScriptPaths })
+              ? classifyToolCall(railCall.name, railCall.input, { dataDir: this.#store.dataDir, homeDir: this.#homeDir, cwd: input.cwd, admittedScriptPaths: live.policy.admittedScriptPaths, heldLoomwrightSteps: live.policy.heldLoomwrightSteps })
               : { kind: "ordinary" };
           // The never boundary is read first for an outward call: before the dry-run branch and any hold or grant.
           const boundary = rail.kind === "outward" ? boundaryDecision(live.policy, rail) : undefined;

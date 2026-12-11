@@ -21,9 +21,12 @@ import {
   MERGE_PARKED_RUN_POLICY,
   REVIEW_PR_RUN_POLICY,
   COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS,
+  HELD_LOOMWRIGHT_SCRIPTS,
   cockpitBlockedScripts,
   cockpitBlockedScriptsForStart,
   cockpitCommandPolicy,
+  cockpitStartPolicy,
+  undeclaredCommand,
 } from "../src/loomwright/action-policy.js";
 import {
   LOOMWRIGHT_ACTION_RUN_STATUSES,
@@ -228,18 +231,28 @@ describe("AC7: the owner route is the only mode writer; no tool and no studio su
 // ---- AC8: the modes ---------------------------------------------------------------------------------------------
 
 describe("AC8: manual, ask and auto", () => {
-  it("manual (no stored mode): nothing runs, no row; one plain-words step with no kernel id or CLI line", async () => {
+  it("manual (no stored mode), started by Wright: nothing runs, no row; one plain-words step with no kernel id, CLI line or \"run it yourself\"", async () => {
     const e = env();
-    for (const startedBy of ["owner", "wright"] as const) {
-      const r = await start(e, { action: "backlog", startedBy });
-      expect(r).toMatchObject({ ok: true, mode: "manual", run: null, forced_manual: null });
-      if (!r.ok || r.mode !== "manual") throw new Error("expected manual");
-      expect(r.step).toContain("my-project");
-      expect(r.step).not.toMatch(/\/loomwright:|studio |\b\d+\b|--/);
-    }
+    const r = await start(e, { action: "backlog", startedBy: "wright" });
+    expect(r).toMatchObject({ ok: true, mode: "manual", run: null, forced_manual: null });
+    if (!r.ok || r.mode !== "manual") throw new Error("expected manual");
+    expect(r.step).toContain("my-project");
+    expect(r.step).toContain("only your own Run starts it");
+    expect(r.step).not.toMatch(/\/loomwright:|studio |\b\d+\b|--|yourself/);
     expect(e.fake.sessions.startSession).not.toHaveBeenCalled();
     expect(runRows()).toEqual([]);
     expect(store.prepare("SELECT count(*) FROM approvals").pluck().get()).toBe(0);
+  });
+
+  it("manual (no stored mode), started by the owner: the press is the consent, so it starts now with no card (never \"run it yourself\")", async () => {
+    // Pin: restoring "manual answers a step" for the owner's own Run sends the owner to a terminal for a command Studio can run.
+    const e = env();
+    const r = await start(e, { action: "handoff", startedBy: "owner" });
+    if (!r.ok || r.mode !== "auto") throw new Error(JSON.stringify(r));
+    await vi.waitFor(() => expect(e.fake.started).toHaveLength(1));
+    expect(store.prepare("SELECT count(*) FROM approvals").pluck().get()).toBe(0);
+    e.fake.end(100, "completed");
+    expect(await r.done).toMatchObject({ status: "done", started_by: "owner" });
   });
 
   it("manual_only: only the owner starts it; Wright gets the Manual step and a signal runs nothing, whatever the stored mode", async () => {
@@ -288,7 +301,7 @@ describe("AC8: manual, ask and auto", () => {
   it("a manual guarded action lists the non-secret inputs it needs", async () => {
     const contract = declared([{ name: "lane-remove", script: "scripts/lane-remove.sh", args: ["--lane", "<lane>"], needs_input: ["lane"], report: null }]);
     const e = env({}, contract);
-    expect(await start(e, { action: "lane-remove", input: { lane: "L2" } })).toMatchObject({ mode: "manual", inputs: ["lane"] });
+    expect(await start(e, { action: "lane-remove", startedBy: "wright", input: { lane: "L2" } })).toMatchObject({ mode: "manual", inputs: ["lane"] });
   });
 
   it("ask: one card holds the run, naming project, action, args, effect and what it changes; nothing starts until once", async () => {
@@ -327,7 +340,7 @@ describe("AC8: manual, ask and auto", () => {
     const r = await start(e, { action: "backlog" });
     if (!r.ok || r.mode !== "auto") throw new Error(JSON.stringify(r));
     await vi.waitFor(() => expect(e.fake.started).toHaveLength(1));
-    expect(e.fake.started[0]!.policy).toBe(AUTOMATE_RUN_POLICY);
+    expect(e.fake.started[0]!.policy).toEqual(cockpitStartPolicy(undeclaredCommand("backlog", "outward"), []).policy);
     expect(e.fake.started[0]!.claimHolder).toBe(studioClaimHolder("vikashruhilgit/studio-sandbox", hostname()));
     e.fake.end(100, "completed");
     await r.done;
@@ -367,7 +380,11 @@ describe("AC8: manual, ask and auto", () => {
       permissionMode: "default",
       cwd: workspace,
     });
-    expect(e.fake.started[0]!.policy).toBe(AUTOMATE_RUN_POLICY);
+    // The pinned backlog is outward: the D44 run policy's tools, prefixes and driver profile, plus the local writers.
+    const policy = e.fake.started[0]!.policy;
+    expect(policy).toMatchObject({ allowedTools: AUTOMATE_RUN_POLICY.allowedTools, allowedBashPrefixes: AUTOMATE_RUN_POLICY.allowedBashPrefixes });
+    expect(policy.loomwrightDriverProfile).toBe(AUTOMATE_RUN_POLICY.loomwrightDriverProfile);
+    for (const s of AUTOMATE_RUN_POLICY.loomwrightScripts ?? []) expect(policy.loomwrightScripts).toContain(s);
     await vi.waitFor(() => expect(getCockpitRun(store, r.run.id)?.session_id).toBe(100));
     const started = store.prepare("SELECT session_id, payload_json FROM events WHERE kind = 'loomwright_action_started'").get() as { session_id: number; payload_json: string };
     expect(started.session_id).toBe(100);
@@ -387,7 +404,7 @@ describe("AC8: manual, ask and auto", () => {
     const r = await start(e, { action: "handoff" });
     if (!r.ok || r.mode !== "auto") throw new Error("auto");
     await vi.waitFor(() => expect(e.fake.started).toHaveLength(1));
-    expect(e.fake.started[0]!.policy).toBe(COCKPIT_LOCAL_WRITE_POLICY);
+    expect(e.fake.started[0]!.policy).toMatchObject({ allowedTools: COCKPIT_LOCAL_WRITE_POLICY.allowedTools, allowedBashPrefixes: COCKPIT_LOCAL_WRITE_POLICY.allowedBashPrefixes, loomwrightScripts: COCKPIT_LOCAL_WRITE_POLICY.loomwrightScripts });
     e.fake.end(100, "stopped");
     expect(await r.done).toMatchObject({ status: "failed", outcome: "the session was stopped" });
 
@@ -840,9 +857,9 @@ describe("policy_blocked: a command its session policy can never complete is alw
         for (const script of needs) expect(policy.loomwrightScripts ?? [], `${command} ${name} ${script}`).not.toContain(script);
       }
     }
-    expect(cockpitBlockedScripts("local-write", "janitor")).toEqual(["janitor-report.sh", "proc-registry.sh"]);
-    expect(cockpitBlockedScripts(null, "janitor")).toEqual(["janitor-report.sh", "proc-registry.sh"]);
-    expect(cockpitBlockedScripts("local-write", "handoff")).toEqual([]);
+    expect(cockpitBlockedScripts(undeclaredCommand("janitor", "local-write"))).toEqual(["janitor-report.sh", "proc-registry.sh"]);
+    expect(cockpitBlockedScripts(undeclaredCommand("janitor", null))).toEqual(["janitor-report.sh", "proc-registry.sh"]);
+    expect(cockpitBlockedScripts(undeclaredCommand("handoff", "local-write"))).toEqual([]);
     expect(cockpitActionsOf(pinned()).find((a) => a.name === "janitor")).toMatchObject({ kind: "command", blocked_scripts: ["janitor-report.sh", "proc-registry.sh"] });
   });
 
@@ -865,7 +882,7 @@ describe("policy_blocked: a command its session policy can never complete is alw
       expect(owner).toMatchObject({ ok: true, mode: "manual", run: null, forced_manual: "policy_blocked" });
       if (!owner.ok || owner.mode !== "manual") throw new Error("expected manual");
       expect(owner.step).toContain("janitor-report.sh, proc-registry.sh");
-      expect(owner.step).toContain("through Loomwright's janitor-act action instead");
+      expect(owner.step).toContain("through Loomwright's janitor-act action");
       expect(owner.step).not.toContain("Run it yourself");
       const sig = await start(e, { action: "janitor", startedBy: "signal", signal: { id: "backlog-stale-runs", fingerprint: "fp-1" } });
       expect(sig).toMatchObject({ ok: true, mode: "manual", run: null, forced_manual: "policy_blocked" });
@@ -877,37 +894,35 @@ describe("policy_blocked: a command its session policy can never complete is alw
   });
 });
 
-describe("lc-5: setup's modules run their own scripts; the rest answer a Manual step", () => {
-  it("base-branch, providers and rules are admitted under local-write; statusline, memory, webhook and observability are not; no module means every module", () => {
-    expect(cockpitBlockedScripts("local-write", "setup")).toEqual([]);
-    expect(cockpitBlockedScriptsForStart("local-write", "setup", ["base-branch"])).toEqual([]);
-    expect(cockpitBlockedScriptsForStart("local-write", "setup", ["providers-routing"])).toEqual([]);
-    expect(cockpitBlockedScriptsForStart("local-write", "setup", ["rules"])).toEqual([]);
-    expect(cockpitBlockedScriptsForStart("local-write", "setup", ["statusline"])).toEqual(["setup-statusline.sh"]);
-    expect(cockpitBlockedScriptsForStart("local-write", "setup", ["memory"])).toEqual(["setup-memory.sh"]);
-    expect(cockpitBlockedScriptsForStart("local-write", "setup", [])).toEqual(["setup-statusline.sh", "setup-memory.sh", "send-webhook.sh", "set-otel-resource-attrs.sh"]);
-    // An untrusted first arg never reaches a prototype member: it reads as an unknown module (every module's needs).
-    expect(cockpitBlockedScriptsForStart("local-write", "setup", ["__proto__"])).toEqual(["setup-statusline.sh", "setup-memory.sh", "send-webhook.sh", "set-otel-resource-attrs.sh"]);
-    expect(cockpitBlockedScriptsForStart("local-write", "janitor", ["base-branch"])).toEqual(["janitor-report.sh", "proc-registry.sh"]);
+describe("lc-5 fallback: an install that declares no scripts runs setup's modules on Studio's pinned lists; outward or persistent modules are held, never refused", () => {
+  const setup = undeclaredCommand("setup", "local-write");
+  it("every setup module is admitted; statusline, memory, webhook and observability are held for approval; none is blocked", () => {
+    for (const args of [["base-branch"], ["providers-routing"], ["rules"], ["statusline"], ["memory"], [], ["__proto__"]]) {
+      expect(cockpitBlockedScriptsForStart(setup, args), args.join(" ")).toEqual([]);
+    }
+    const statusline = cockpitStartPolicy(setup, ["statusline"]).policy;
+    expect(statusline.loomwrightScripts).toContain("setup-statusline.sh");
+    expect(statusline.heldLoomwrightSteps).toContainEqual({ script: "setup-statusline.sh", except: [], why: HELD_LOOMWRIGHT_SCRIPTS["setup-statusline.sh"] });
+    const base = cockpitStartPolicy(setup, ["base-branch"]).policy;
+    expect(base.heldLoomwrightSteps).toBeUndefined();
+    // janitor stays blocked: its scripts run eval and can break the run lock.
+    expect(cockpitBlockedScriptsForStart(undeclaredCommand("janitor", "local-write"), ["base-branch"])).toEqual(["janitor-report.sh", "proc-registry.sh"]);
     for (const script of COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS.setup!["base-branch"]!) expect(COCKPIT_LOCAL_WRITE_POLICY.loomwrightScripts).toContain(script);
   });
 
-  it("a setup base-branch start in Ask raises a card; a setup statusline start in Ask or Auto answers a plain step naming its script, with no session, card or row", async () => {
-    // Pin: dropping the per-start check starts a statusline session the policy denies its first script call.
+  it("a setup statusline start in Auto starts a session whose policy holds the statusline step; in Ask it raises a card; never a Manual step", async () => {
+    // Pin: restoring the module check answers "run it yourself" for a module Studio can run with an approval card.
     const e = env();
-    for (const mode of ["auto", "ask"] as const) {
-      setMode("setup", mode);
-      const r = await start(e, { action: "setup", args: ["statusline"] });
-      expect(r).toMatchObject({ ok: true, mode: "manual", run: null, forced_manual: "policy_blocked" });
-      if (!r.ok || r.mode !== "manual") throw new Error("expected manual");
-      expect(r.step).toContain("setup-statusline.sh");
-    }
-    expect(e.fake.sessions.startSession).not.toHaveBeenCalled();
-    expect(runRows()).toEqual([]);
-    // The setup action itself is not forced manual: its mode control still works.
-    expect(cockpitModesOf(store, pinned(), WS).find((m) => m.action === "setup")).toMatchObject({ mode: "ask", forced_manual: null });
-    const card = await start(e, { action: "setup", args: ["base-branch"] });
+    setMode("setup", "ask");
+    const card = await start(e, { action: "setup", args: ["statusline"] });
     expect(card).toMatchObject({ ok: true, mode: "ask", run: { status: "awaiting_approval" } });
+    setMode("setup", "auto");
+    const r = await start(e, { action: "setup", args: ["statusline"] });
+    expect(r).toMatchObject({ ok: true, mode: "auto" });
+    await vi.waitFor(() => expect(e.fake.started).toHaveLength(1));
+    const policy = e.fake.started[0]!.policy;
+    expect(policy.heldLoomwrightSteps?.map((s) => s.script)).toContain("setup-statusline.sh");
+    expect(cockpitModesOf(store, pinned(), WS).find((m) => m.action === "setup")).toMatchObject({ mode: "auto", forced_manual: null });
   });
 });
 

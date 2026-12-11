@@ -380,7 +380,7 @@ function cockpitOf(engine: Engine, ws: SavedWorkspace): ResolvedWorkspaceCockpit
   try {
     const install = engine.resolveInstall(ws.path);
     const cockpit = resolveInstallCockpit(install.contract, install.installPath, engine.store.dataDir);
-    return { cockpit, install, loomwright: { plugin_version: cockpit.plugin_version } };
+    return { cockpit, install, loomwright: { plugin_version: cockpit.plugin_version, cockpit_status: cockpit.cockpit_status } };
   } catch (err) {
     return { cockpit: null, install: null, loomwright: { error: "loomwright_unavailable", message: `no Loomwright install resolves for ${ws.path}: ${err instanceof Error ? err.message : String(err)}` } };
   }

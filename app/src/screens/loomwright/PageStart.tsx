@@ -118,7 +118,7 @@ export function queuedWords(shown: Extract<StartShown, { kind: "queued" }>, queu
 
 /** What Start does in each mode, said plainly. */
 export const MODE_WORDS: Readonly<Record<LoomwrightActionMode, string>> = Object.freeze({
-  manual: "Automate is set to Manual for this project, so Start runs nothing: it only shows you the command to run yourself. To have Start queue the Manager's run, set Automate to Ask or Auto.",
+  manual: "Automate is set to Manual for this project: your own Start queues the Manager's run at once, and Wright or a signal never starts one. To have Wright or a signal start it, set Automate to Ask or Auto.",
   ask: "Automate is set to Ask: each Start first raises an approval card, and the run is queued once you approve it.",
   auto: "Automate is set to Auto: Start queues the Manager's run at once.",
 });
@@ -285,7 +285,7 @@ export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: Star
       ) : null}
       {shown === null ? null : (
         <span className={shown.kind === "problem" ? "loomwright-problem" : "loomwright-note"} role="status" data-testid="loomwright-plan-start-outcome" data-kind={shown.kind}>
-          {shown.kind === "manual" ? `Nothing ran (Automate is Manual). To run it yourself: ${shown.text}` : null}
+          {shown.kind === "manual" ? `Nothing ran: ${shown.text}` : null}
           {shown.kind === "ask" ? (
             shown.approval === null ? (
               "Waiting on your approval card."

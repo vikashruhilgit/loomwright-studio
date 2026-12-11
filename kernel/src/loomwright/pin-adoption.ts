@@ -432,6 +432,8 @@ export function resolveInstallCockpit(contract: CockpitContractInput, installPat
   const keepId = <T extends { readonly id: string }>(list: readonly T[], wanted: ReadonlySet<string>): T[] => list.filter((t) => wanted.has(t.id));
   return {
     ...base,
+    // The owner's Catch up adopted a checked cockpit for this install: Studio knows what it shows.
+    cockpit_status: base.cockpit_status === "declared" ? "declared" : "pinned",
     reports: declared.reports ? base.reports : keepName(source.reports, new Set(saved.reports)),
     actions: declared.actions ? base.actions : keepName(source.actions, new Set(saved.actions)),
     signals: declared.signals ? base.signals : keepId(source.signals, new Set(saved.signals)),
