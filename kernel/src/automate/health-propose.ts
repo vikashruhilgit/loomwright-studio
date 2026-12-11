@@ -8,7 +8,8 @@
 // - `hold_run` / `release_run`: Loomwright's own `automate-hold.sh hold|release <run file>` (the owner recorded from `--owner-command`) (D70: Studio never
 //   holds, signals or relaunches a lane itself). Offered only when the project's active Loomwright ships the script;
 //   until Loomwright does (its requirement draft, `docs/proposals/2026-12-10-system-health-and-load-hold.md` §2), the
-//   call is refused `not_available` and nothing is held. The script's interface is the draft's: NEEDS VERIFICATION.
+//   call is refused `not_available` and nothing is held. The call follows Loomwright's pinned AUTOMATE_HOLD_JSON v1, not
+//   the draft's `--by owner|rule`: no `--by` (`docs/OPEN_QUESTIONS.md`, D70); NEEDS VERIFICATION against a shipped script.
 // - `stop_lane`: the owner's own lane Stop (`stopOneLane`, D60's `lane-remove --stop`), through the executor the cockpit
 //   registers.
 // - `kill_pid`: only a process the last machine sample owns as `checkout_orphan:` (D70: every other process is report-only

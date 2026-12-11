@@ -164,6 +164,8 @@ No model, and no new daemon:
 
 ### Host interface
 
+> **Superseded in one detail (2026-12-11):** Loomwright's pinned AUTOMATE_HOLD_JSON v1 dropped `--by`. An owner hold is recorded from `--owner-command`, so Studio calls `hold <run file> --reason … --owner-command …` with no `--by` (`docs/OPEN_QUESTIONS.md`, D70). The draft below is kept as written.
+
 ```
 automate-hold.sh hold    <parent_runfile> [--lane L<n>] --by owner|rule --reason <text>
 automate-hold.sh release <parent_runfile> [--lane L<n>] [--after-calm]
