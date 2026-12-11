@@ -430,6 +430,21 @@ describe("killing a leftover (POST /health/kill and its due work)", () => {
     expect(recentKills(store)).toEqual([{ approval_id: id, pid: 10, status: "approved", outcome: "killed", text: expect.stringContaining("sent KILL") }]);
   });
 
+  it("answers a second ask with the approved card until it settles, so reopening the page never doubles a kill", async () => {
+    const w = world();
+    const asked = await requestKill(store, LEAK, kctx(), w.d);
+    const id = asked.ok ? asked.approval_id : 0;
+    decide(id, "once");
+    // Approved, not yet ticked: the same card, no second one.
+    expect(await requestKill(store, LEAK, kctx(), w.d)).toEqual({ ok: true, approval_id: id, deduped: true });
+    const s = { ...w.d, signaller: w.signaller };
+    await settleKills(store, kctx, s);
+    // TERM sent, waiting out the grace: still the same card.
+    expect(await requestKill(store, LEAK, kctx(), w.d)).toEqual({ ok: true, approval_id: id, deduped: true });
+    expect(store.prepare("SELECT count(*) FROM approvals").pluck().get()).toBe(1);
+    expect(w.signals).toEqual(["SIGTERM 10"]);
+  });
+
   it("settles as ended when TERM was enough, and never KILLs a pid reused by another process", async () => {
     const w = world();
     const asked = await requestKill(store, LEAK, kctx(), w.d);

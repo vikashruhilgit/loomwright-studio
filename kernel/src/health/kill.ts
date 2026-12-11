@@ -118,16 +118,20 @@ export type KillRequestAnswer =
   | { readonly ok: true; readonly approval_id: number; readonly deduped: boolean }
   | { readonly ok: false; readonly error: "gone" | "changed" | "not_offered"; readonly message: string };
 
-/** The owner's ask: one card for a leftover that re-checks as one now. A pending card for the same process is answered, not doubled. */
+/**
+ * The owner's ask: one card for a leftover that re-checks as one now. A card for the same process that is still open
+ * (pending, or approved once and not yet settled by `settleKills`) is answered, not doubled: the page can be reopened
+ * between the owner's yes and the next tick, and a second card would only send a redundant TERM.
+ */
 export async function requestKill(store: Store, target: KillTarget, ctx: HealthContext, deps: HealthDeps): Promise<KillRequestAnswer> {
-  const pending = store
-    .prepare<[string], CardRow>(`${cardSql} AND status = 'pending'`)
+  const open = store
+    .prepare<[string], CardRow>(`${cardSql} AND (status = 'pending' OR (status = 'approved' AND decision = 'once')) ORDER BY id DESC`)
     .all(HEALTH_KILL_CARD_SOURCE)
     .find((r) => {
       const p = JSON.parse(r.payload_json) as Partial<KillTarget>;
-      return p.pid === target.pid && p.started_at === target.started_at;
+      return p.pid === target.pid && p.started_at === target.started_at && (r.status === "pending" || eventFor(store, HEALTH_KILL_SETTLED, r.id) === undefined);
     });
-  if (pending !== undefined) return { ok: true, approval_id: pending.id, deduped: true };
+  if (open !== undefined) return { ok: true, approval_id: open.id, deduped: true };
   const checked = await recheck(target, ctx, deps);
   if (!checked.ok) return { ok: false, error: checked.outcome, message: checked.text };
   const p = checked.process;
