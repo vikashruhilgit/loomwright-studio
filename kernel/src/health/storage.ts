@@ -7,7 +7,8 @@
 //   each row says so and offers nothing.
 // - Each saved checkout's Claude Code worktrees (`.claude/worktrees`) and Loomwright lanes folder (`<checkout>-lanes`):
 //   the first is the host's (report only), the second Loomwright's (cleared through the Cleanup tab's janitor rows).
-// - Studio's own data dir: report only.
+// - Studio's own data dir, split into its named parts and the rest (the database and settings): report only until a
+//   check proves a delete loses nothing (D71).
 // - Claude Code's scratch roots (`/private/tmp/claude-<uid>`, or `$TMPDIR/claude-<uid>`): the host's, report only.
 //
 // Sizes come from `du -sk` (no shell, a timeout per folder); a folder that could not be measured reads null, never 0.
@@ -73,6 +74,20 @@ export const REAL_STORAGE_DEPS: Omit<StorageDeps, "exec" | "now"> = {
   },
 };
 
+/** D71: no delete row without a check that nothing is lost; until a part has one, it is report only. */
+const NO_LOSS_RULE = "Report only: Studio deletes nothing here until a check proves nothing is lost (D71).";
+
+/** The data folder's named parts, each its own report row so the owner sees where the space goes (D70, D71). */
+const STUDIO_DATA_PARTS: readonly { readonly folder: string; readonly what: string; readonly why: string }[] = [
+  { folder: "app", what: "Studio's installed app", why: "The app Studio runs from: removed by uninstalling Studio, never from here." },
+  { folder: "loomwright-meta", what: "Loomwright run history Studio keeps", why: `Run history the cockpit reads. ${NO_LOSS_RULE}` },
+  { folder: "loomwright-state", what: "Loomwright state Studio keeps", why: `Run state the cockpit reads. ${NO_LOSS_RULE}` },
+  { folder: "loomwright-reports", what: "Loomwright reports Studio read", why: `The latest report of each kind per project. ${NO_LOSS_RULE}` },
+  { folder: "memory", what: "Your crew's memory files", why: "Your files (invariant 8): Studio never deletes them." },
+  { folder: "logs", what: "Studio's logs", why: NO_LOSS_RULE },
+  { folder: "backups", what: "Studio's database backups", why: NO_LOSS_RULE },
+];
+
 /** `du -sk <path>`'s size in MB, or null when it could not be read. */
 async function sizeMb(exec: ExecFn, path: string): Promise<number | null> {
   const du = await exec("/usr/bin/du", ["-sk", path]);
@@ -120,11 +135,20 @@ export async function readStorage(input: StorageInput, deps: StorageDeps): Promi
     const lanes = `${checkout}-lanes`;
     if (deps.isDir(lanes)) pending.push({ id: `lanes:${checkout}`, what: `Loomwright lanes of ${basename(checkout)}`, path: lanes, workspace_id, action: "janitor", why: "Loomwright's lanes: a finished lane's folder is a janitor row in the Cleanup tab." });
   }
-  if (deps.isDir(input.dataDir)) pending.push({ id: "studio-data", what: "Studio's data folder", path: input.dataDir, workspace_id: null, action: "report", why: "Studio's own database, logs and memory files: report only." });
+  const dataParts = deps.isDir(input.dataDir) ? STUDIO_DATA_PARTS.filter((part) => deps.isDir(join(input.dataDir, part.folder))) : [];
+  for (const part of dataParts) pending.push({ id: `studio-data:${part.folder}`, what: part.what, path: join(input.dataDir, part.folder), workspace_id: null, action: "report", why: part.why });
   for (const root of input.scratchRoots) {
     if (deps.isDir(root) && !pending.some((p) => p.path === root)) pending.push({ id: `scratch:${root}`, what: "Claude Code's scratch space", path: root, workspace_id: null, action: "report", why: "Claude Code's, not Studio's: it clears its own scratch space; quitting idle sessions frees it." });
   }
   const sized = await Promise.all(pending.map(async (p): Promise<StorageRow> => ({ ...p, size_mb: await sizeMb(deps.exec, p.path) })));
+  if (deps.isDir(input.dataDir)) {
+    // The rest of the data folder (the database, settings and anything unnamed): its total less the parts above, so
+    // the rows add up to the folder and nothing is counted twice. Null when the total or a part could not be read.
+    const total = await sizeMb(deps.exec, input.dataDir);
+    const parts = sized.filter((r) => r.id.startsWith("studio-data:"));
+    const rest = total === null || parts.some((r) => r.size_mb === null) ? null : Math.max(0, total - parts.reduce((sum, r) => sum + (r.size_mb ?? 0), 0));
+    sized.push({ id: "studio-data", what: "Studio's database and settings", path: input.dataDir, workspace_id: null, action: "report", size_mb: rest, why: `The rest of Studio's data folder: the live database and settings. ${NO_LOSS_RULE}` });
+  }
   const rows = sized.sort((a, b) => (b.size_mb ?? -1) - (a.size_mb ?? -1) || a.id.localeCompare(b.id));
   return { at: deps.now().toISOString(), rows, total_mb: rows.reduce((sum, r) => sum + (r.size_mb ?? 0), 0) };
 }

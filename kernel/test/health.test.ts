@@ -481,7 +481,7 @@ describe("killing a leftover (POST /health/kill and its due work)", () => {
 });
 
 describe("the Optimise list's storage rows (GET /health/storage)", () => {
-  const DIRS = [`/cache/lw/18.13.1`, `/cache/lw/18.15.0`, `/cache/lw/17.0.0`, `${CHECKOUT}/.claude/worktrees`, `${CHECKOUT}-lanes`, "/data", "/private/tmp/claude-501"];
+  const DIRS = [`/cache/lw/18.13.1`, `/cache/lw/18.15.0`, `/cache/lw/17.0.0`, `${CHECKOUT}/.claude/worktrees`, `${CHECKOUT}-lanes`, "/data", "/data/app", "/data/memory", "/private/tmp/claude-501"];
   const io = { isDir: (p: string) => DIRS.includes(p) || p === "/cache/lw", listDir: (p: string) => (p === "/cache/lw" ? ["18.13.1", "18.15.0", "17.0.0", "notes.txt"] : []) };
   const du = (sizes: Record<string, number | undefined>): ExecFn => async (_file, args) => {
     const kb = sizes[args[args.length - 1] ?? ""];
@@ -490,7 +490,7 @@ describe("the Optimise list's storage rows (GET /health/storage)", () => {
   const input = (over: Partial<Parameters<typeof readStorage>[0]> = {}) => ({ checkouts: [CHECKOUT], dataDir: "/data", activeInstall: "/cache/lw/18.13.1", liveVersions: ["18.15.0"], janitorStorage: true, scratchRoots: ["/private/tmp/claude-501"], ...over });
 
   it("ranks every known folder by size; the active and live versions are never removable, an old one goes to janitor", async () => {
-    const sizes = { "/cache/lw/18.13.1": 40_960, "/cache/lw/18.15.0": 40_960, "/cache/lw/17.0.0": 30_720, [`${CHECKOUT}/.claude/worktrees`]: 2_097_152, [`${CHECKOUT}-lanes`]: 1_048_576, "/data": 10_240, "/private/tmp/claude-501": undefined };
+    const sizes = { "/cache/lw/18.13.1": 40_960, "/cache/lw/18.15.0": 40_960, "/cache/lw/17.0.0": 30_720, [`${CHECKOUT}/.claude/worktrees`]: 2_097_152, [`${CHECKOUT}-lanes`]: 1_048_576, "/data": 10_240, "/data/app": 7_168, "/data/memory": 1_024, "/private/tmp/claude-501": undefined };
     const reading = await readStorage(input(), { exec: du(sizes), ...io, now: () => new Date(NOW) });
     expect(reading.rows.map((r) => [r.id, r.size_mb, r.action])).toEqual([
       [`worktrees:${CHECKOUT}`, 2048, "report"],
@@ -498,13 +498,23 @@ describe("the Optimise list's storage rows (GET /health/storage)", () => {
       ["plugin-version:18.13.1", 40, "report"],
       ["plugin-version:18.15.0", 40, "report"],
       ["plugin-version:17.0.0", 30, "janitor"],
-      ["studio-data", 10, "report"],
+      ["studio-data:app", 7, "report"],
+      // The rest of the data folder: its 10 MB less the 7 + 1 MB of its named parts.
+      ["studio-data", 2, "report"],
+      ["studio-data:memory", 1, "report"],
       // A folder du could not measure reads null, never 0, and sorts last.
       ["scratch:/private/tmp/claude-501", null, "report"],
     ]);
     expect(reading.rows.find((r) => r.id === "plugin-version:18.13.1")?.why).toMatch(/active install/);
     expect(reading.rows.find((r) => r.id === "plugin-version:18.15.0")?.why).toMatch(/live run/);
     expect(reading.total_mb).toBe(2048 + 1024 + 40 + 40 + 30 + 10);
+    expect(reading.rows.filter((r) => r.id.startsWith("studio-data")).every((r) => r.action === "report" && /D71|uninstalling|never deletes/.test(r.why))).toBe(true);
+  });
+
+  it("reads the rest of the data folder as null, never a wrong size, when one of its parts could not be measured", async () => {
+    const reading = await readStorage(input(), { exec: du({ "/data": 10_240, "/data/app": 7_168 }), ...io, now: () => new Date(NOW) });
+    expect(reading.rows.find((r) => r.id === "studio-data")?.size_mb).toBeNull();
+    expect(reading.rows.find((r) => r.id === "studio-data:app")?.size_mb).toBe(7);
   });
 
   it("offers no delete of an old version until the installed janitor reports a storage group", async () => {
