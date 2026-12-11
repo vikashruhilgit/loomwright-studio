@@ -182,7 +182,7 @@ describe("Start, on the Automate runs tab", () => {
     expect(fake.requestsTo("POST /loomwright/workspaces/:id/actions/:action/start")).toHaveLength(0);
   });
 
-  it("shows Ask's approval link, Manual's command, and a refusal in plain words", async () => {
+  it("shows Ask's approval link, a forced-Manual step, and a refusal in plain words", async () => {
     const fake = kernel(base());
     let answer: unknown = ok({ mode: "ask", run: run(8, { action: "automate", status: "awaiting_approval", approval_id: 91 }), step: null, deduped: false });
     fake.route("POST /loomwright/workspaces/:id/actions/:action/start", () => answer as never);
@@ -191,15 +191,38 @@ describe("Start, on the Automate runs tab", () => {
     await waitFor(() => expect(startOf(row).disabled).toBe(false));
     fireEvent.click(startOf(row));
     expect((await within(row).findByTestId("loomwright-plan-start-approval")).getAttribute("href")).toBe("#/approvals/91");
-    answer = ok({ mode: "manual", run: null, step: "/loomwright:automate --backlog x", inputs: [], forced_manual: null });
+    // D72: an owner's Start answers a step only when the action is forced Manual (never for a plain Manual mode).
+    answer = ok({ mode: "manual", run: null, step: "automate needs a script the safety kernel never admits.", inputs: [], forced_manual: "policy_blocked" });
     fireEvent.click(startOf(row));
-    await waitFor(() => expect(within(row).getByTestId("loomwright-plan-start-outcome").textContent).toBe("Nothing ran: /loomwright:automate --backlog x"));
+    await waitFor(() => expect(within(row).getByTestId("loomwright-plan-start-outcome").textContent).toBe("Nothing ran: automate needs a script the safety kernel never admits."));
     answer = refused(409, "workspace_no_repo", "no repo");
     fireEvent.click(startOf(row));
     await waitFor(() => expect(within(row).getByTestId("loomwright-plan-start-outcome").textContent).toMatch(/no GitHub repo/));
   });
 });
 
+
+describe("Start in Manual (D72): the owner's press is the consent", () => {
+  it("says so, and the owner's Start queues the Manager's run at once with no card", async () => {
+    const state = base();
+    const fake = kernel(state);
+    fake.route("POST /loomwright/workspaces/:id/actions/:action/start", (req) => {
+      expect(req.body).toEqual({ args: ["--backlog", ".supervisor/requirements/x/_BACKLOG-b.md"] });
+      state.queue = queue({ queued: [queued(412, 1)] });
+      // The kernel runs an owner's start of a Manual action as Auto (`startCockpitAction`'s ownerStart).
+      return ok({ mode: "auto", run: run(7, { action: "automate", status: "done", outcome: "queued: run queue 412, lw-manager's run" }), step: null, deduped: false });
+    });
+    mountRuns(fake, {}, "manual");
+    const section = await screen.findByTestId("loomwright-backlogs");
+    expect(within(section).getByTestId("loomwright-start-mode").textContent).toMatch(/^Automate is set to Manual for this project: your own Start queues the Manager's run at once, and Wright or a signal never starts one\./);
+    const row = await planRow(".supervisor/requirements/x/_BACKLOG-b.md");
+    await waitFor(() => expect(startOf(row).disabled).toBe(false));
+    fireEvent.click(startOf(row));
+    await waitFor(() => expect(within(row).getByTestId("loomwright-plan-start-outcome").textContent).toBe("Queued at position 1."));
+    expect(within(row).queryByTestId("loomwright-plan-start-approval")).toBeNull();
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/actions/:action/start")).toHaveLength(1);
+  });
+});
 
 describe("the queue view", () => {
   it("keeps this checkout's queued runs in order, with why each waits and the Manager's suggestion, and counts the others", async () => {
