@@ -3,7 +3,7 @@
 // question kinds from the active catalog (human-only and policy-exempt codes listed but not selectable; unset answers
 // nothing), the answer cap, the run limit (unset reads one at a time), the merge placeholder, and the Manager's answers
 // with their citations. Each write is exactly its owner route.
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ManagerAnswer, ProjectQuestionSettingsResponse, RosterEntry, RunQueueResponse } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
@@ -132,6 +132,44 @@ describe("Run settings", () => {
     fireEvent.change(cap, { target: { value: "2" } });
     fireEvent.click(screen.getByTestId("loomwright-settings-questions-save"));
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/may answer 1 kind, at most 2 per run/));
+  });
+
+  // #436's CI flake: the form was copied from each read in an effect, so a read landing after the owner's tick (the first
+  // read's effect, or any re-read) wiped it and the save sent nothing ticked. A refused save re-reads; the edit stays.
+  it("never lets a read overwrite the owner's unsaved edit, in the question settings or the run limit", async () => {
+    const fake = kernel();
+    // Each re-read is told apart on screen (the catalog version; the stored limit, as another writer would change it).
+    let gets = 0;
+    fake.route("GET /loomwright/workspaces/:id/manager/questions", () => {
+      gets += 1;
+      return ok(settings({ catalog: { ...CATALOG, version: `18.10.${gets}` } }));
+    });
+    fake.route("PUT /loomwright/workspaces/:id/manager/questions", () => refused(409, "busy", "Try again"));
+    let limitGets = 0;
+    fake.route("GET /automate/run-queue", () => {
+      limitGets += 1;
+      return ok(limitQueue(limitGets === 1 ? null : 3));
+    });
+    fake.route("PUT /automate/run-queue/limit", () => refused(409, "busy", "Try again"));
+    mount(fake);
+    const kinds = await screen.findAllByTestId("loomwright-settings-kind");
+    const tick = within(kinds.find((k) => k.getAttribute("data-kind") === "AUT-SUMMARY") as HTMLElement).getByRole("checkbox") as HTMLInputElement;
+    fireEvent.click(tick);
+    fireEvent.change(within(screen.getByTestId("loomwright-settings-questions")).getByLabelText("Most answers per run"), { target: { value: "2" } });
+    fireEvent.click(screen.getByTestId("loomwright-settings-questions-save"));
+    expect((await screen.findByTestId("loomwright-settings-questions-problem")).textContent).toBe("Try again");
+    await screen.findByText("From Loomwright 18.10.2's question catalog.");
+    await act(async () => undefined); // let any effect of that read run before looking (the gap the flake lived in)
+    expect(tick.checked).toBe(true);
+    expect((within(screen.getByTestId("loomwright-settings-questions")).getByLabelText("Most answers per run") as HTMLInputElement).value).toBe("2");
+    expect(screen.getByTestId("loomwright-settings-questions-unsaved")).toBeTruthy();
+    const input = (await screen.findByTestId("loomwright-settings-limit-input")) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "4" } });
+    fireEvent.click(screen.getByTestId("loomwright-settings-limit-save"));
+    await screen.findByText("Try again", { selector: "[data-testid='loomwright-settings-limit'] [role='alert']" });
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-limit-now").textContent).toBe("3 runs at once, across every project."));
+    await act(async () => undefined);
+    expect((screen.getByTestId("loomwright-settings-limit-input") as HTMLInputElement).value).toBe("4");
   });
 
   it("D64: an empty cap is no limit, never answers nothing", async () => {
