@@ -479,8 +479,8 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
     await route("GET", "/loomwright/workspaces/:id")(req({ id: String(id) }));
     await route("GET", "/loomwright/overview")(req({}));
     expect(writeCounts()).toEqual(before);
-    expect(LOOMWRIGHT_COCKPIT_ROUTES).toHaveLength(34);
-    expect(LOOMWRIGHT_COCKPIT_ROUTES.slice(-22)).toEqual([
+    expect(LOOMWRIGHT_COCKPIT_ROUTES).toHaveLength(35);
+    expect(LOOMWRIGHT_COCKPIT_ROUTES.slice(-23)).toEqual([
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs" },
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id" },
       { method: "GET", path: "/loomwright/workspaces/:id/manager" },
@@ -500,6 +500,7 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
       { method: "GET", path: "/loomwright/lane-sessions/:session/log" },
       { method: "GET", path: "/loomwright/workspaces/:id/ready-check" },
       { method: "POST", path: "/loomwright/workspaces/:id/ready-check" },
+      { method: "POST", path: "/loomwright/workspaces/:id/ready-check/pull" },
       { method: "GET", path: "/loomwright/plugin-update" },
       { method: "POST", path: "/loomwright/plugin-update" },
       { method: "PUT", path: "/loomwright/plugin-update/unattended" },

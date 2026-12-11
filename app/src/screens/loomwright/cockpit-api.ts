@@ -36,6 +36,7 @@ import type {
   ProjectQuestionSettingsBody,
   ProjectQuestionSettingsResponse,
   ReadyCheckResponse,
+  ReadyPullResponse,
   PluginUpdateResponse,
   RunLimitResponse,
   RunQueueResponse,
@@ -168,6 +169,10 @@ export const startPluginUpdate = (api: StudioBridge): Promise<Reply<PluginUpdate
 /** D61: the owner's "Check again": asks GitHub now; writes nothing. */
 export const recheckReady = (api: StudioBridge, id: number): Promise<Reply<ReadyCheckResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/ready-check", params: { id } });
+
+/** D72: the owner's Pull: a guarded fast-forward of the checkout's base branch to GitHub's. */
+export const pullReady = (api: StudioBridge, id: number): Promise<Reply<ReadyPullResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/workspaces/:id/ready-check/pull", params: { id } });
 
 /** lq1/lq5: the run queue across every checkout (the page keeps its own checkout's rows). */
 export const readRunQueue = (api: StudioBridge): Promise<Reply<RunQueueResponse>> => send(api, { method: "GET", path: "/automate/run-queue" });

@@ -77,9 +77,14 @@ const SETUP_MAX_BYTES = 256 * 1024;
 
 // ---- Shapes -----------------------------------------------------------------------------------------------------
 
-/** What fixes a check: a cockpit action the owner can start (in its mode), or a plain step only the owner takes. */
+/**
+ * What fixes a check: a cockpit action the owner can start (in its mode); a place in Studio that does it (`studio`:
+ * the repo's policy on Integrations, or the cockpit's own report refresh), which the page shows as a button; or a plain
+ * step only the owner can take, whose words say why Studio can't take it.
+ */
 export type ReadinessFix =
   | { readonly kind: "action"; readonly action: string; readonly args: readonly string[]; readonly step: string }
+  | { readonly kind: "studio"; readonly place: "repo_policy" | "refresh_reports"; readonly step: string }
   | { readonly kind: "manual"; readonly step: string };
 
 /** One check's answer. */
@@ -232,7 +237,7 @@ const manual = (step: string): ReadinessFix => ({ kind: "manual", step });
 /** The cockpit's `setup` command as a fix for `module`, when the install lists it; else a plain step. */
 function setupFix(cockpit: ResolvedCockpitContract | null, module: string, needsOwner: boolean): ReadinessFix {
   const step = `Run Loomwright's setup for ${module} in this project`;
-  if (needsOwner || cockpit === null || !cockpit.commands.some((c) => c.name === "setup")) return manual(`${step} yourself (/loomwright:setup ${module}).`);
+  if (needsOwner || cockpit === null || !cockpit.commands.some((c) => c.name === "setup")) return manual(`${step} yourself (/loomwright:setup ${module}): ${needsOwner ? "it asks for your input, which only you give" : "this Loomwright lists no setup command Studio can start"}.`);
   return { kind: "action", action: "setup", args: [module], step: `${step}.` };
 }
 
@@ -267,14 +272,14 @@ interface Ctx {
 const KILL_SWITCH = "not run: the kill switch is engaged, so readiness starts no process";
 
 function installCheck(ctx: Ctx): ReadinessCheck {
-  const fix = manual("Install Loomwright for this project (or for your user) in Claude Code, then run the readiness check again.");
+  const fix = manual("Install Loomwright for this project (or for your user) in Claude Code, then run the readiness check again. Studio updates an installed Loomwright but never installs a plugin: which plugins a project runs is yours to choose.");
   if (ctx.install === null) return check("install", "missing", `no Loomwright install resolves for this folder: ${ctx.installError ?? "unknown"}`, fix);
   return check("install", "ok", `Loomwright ${ctx.install.contract.plugin_version} at ${ctx.install.installPath}`, fix);
 }
 
 function protectedCheck(ctx: Ctx): ReadinessCheck {
   const home = (ctx.deps.homeDir ?? homedir)();
-  const fix = manual("Move or clone the project outside Documents, Desktop, Downloads and iCloud Drive, then save that folder instead.");
+  const fix = manual("Move or clone the project outside Documents, Desktop, Downloads and iCloud Drive, then save that folder instead. Studio never moves your files.");
   return isProtectedPath(ctx.workspace.path, home)
     ? check("not_protected", "missing", `${ctx.workspace.path} is in a folder macOS protects from background apps (D31)`, fix)
     : check("not_protected", "ok", `${ctx.workspace.path} is outside the folders macOS protects`, fix);
@@ -290,10 +295,10 @@ function repoOf(ctx: Ctx): { readonly repo: string } | { readonly state: "missin
 }
 
 async function remoteCheck(ctx: Ctx): Promise<ReadinessCheck> {
-  const fixRemote = manual("Add the project's GitHub repository as a remote (git remote add origin <url>).");
+  const fixRemote = manual("Add the project's GitHub repository as a remote (git remote add origin <url>). Studio never changes a checkout's git config: which repository it pushes to is yours.");
   const found = repoOf(ctx);
   if (!("repo" in found)) return check("github_remote", found.state, found.why, fixRemote);
-  const fixGh = manual(`Sign gh in to GitHub with an account that can read ${found.repo} (check it with gh auth status), then run the readiness check again.`);
+  const fixGh = manual(`Sign gh in to GitHub with an account that can read ${found.repo} (check it with gh auth status), then run the readiness check again. Signing in takes your GitHub credentials, which Studio never handles.`);
   if (ctx.killSwitch) return check("github_remote", "unknown", `remote ${found.repo}; ${KILL_SWITCH}`, fixGh);
   try {
     await (ctx.deps.gh ?? runGh)(["repo", "view", found.repo, "--json", "name"], ctx.workspace.path, ctx.env, READINESS_GH_TIMEOUT_MS);
@@ -335,9 +340,9 @@ function baseBranchCheck(ctx: Ctx): ReadinessCheck {
 
 function requiredChecksCheck(ctx: Ctx): ReadinessCheck {
   const found = repoOf(ctx);
-  const detect = manual("Open the repo's policy in Studio's settings and detect it, so Studio reads the default branch's protection.");
+  const detect: ReadinessFix = { kind: "studio", place: "repo_policy", step: "Detect the repo's policy on Integrations, so Studio reads the default branch's protection." };
   if (!("repo" in found)) return check("required_checks", "unknown", `no GitHub repo to read: ${found.why}`, detect);
-  const require = manual(`Add required status checks to ${found.repo}'s default branch protection on GitHub, then detect the repo's policy in Studio again.`);
+  const require = manual(`Add required status checks to ${found.repo}'s default branch protection on GitHub (a GitHub setting only you change), then detect the repo's policy in Studio again.`);
   const detected = detectedChecks(ctx.deps.store, found.repo);
   if ("checks" in detected) return check("required_checks", "ok", `${found.repo}'s default branch requires ${detected.checks.join(", ")}`, require);
   if (!detected.definite) {
@@ -375,7 +380,7 @@ async function setupChecks(ctx: Ctx): Promise<ReadinessCheck[]> {
     const row = setup.report === null ? undefined : readReportResults(ctx.deps.store, ctx.workspace.id).find((r) => r.report === setup.report);
     const cached = row === undefined ? undefined : readCachedReportBody(ctx.deps.store.dataDir, row);
     return setup.modules.map((m) => {
-      const fix = m.fix === null ? manual(`Set up Loomwright's ${m.name} module yourself.`) : m.input_is_secret || m.needs_owner_input ? manual(`Run Loomwright's ${m.fix} yourself: it needs your input.`) : { kind: "action" as const, action: m.fix, args: [], step: `Run Loomwright's ${m.fix}.` };
+      const fix = m.fix === null ? manual(`Set up Loomwright's ${m.name} module yourself: this Loomwright names no setup step Studio can start for it.`) : m.input_is_secret || m.needs_owner_input ? manual(`Run Loomwright's ${m.fix} yourself: it needs your input.`) : { kind: "action" as const, action: m.fix, args: [], step: `Run Loomwright's ${m.fix}.` };
       if (setup.report === null) return check(`setup:${m.name}`, "unknown", "the contract names no setup status report", fix);
       if (cached === undefined) return check(`setup:${m.name}`, "unknown", `the setup report ${setup.report} has no good result yet`, fix);
       const state = moduleStateIn(cached.body, m.name);
@@ -424,7 +429,7 @@ async function runSetupScript(ctx: Ctx, hostSwitch: LoomwrightHostSwitch, script
 }
 
 async function firstRunCheck(ctx: Ctx): Promise<ReadinessCheck> {
-  const fix = manual("Refresh this workspace's reports in the cockpit; a report that fails says why on its row.");
+  const fix: ReadinessFix = { kind: "studio", place: "refresh_reports", step: "Refresh this workspace's reports; a report that fails says why on its row." };
   if (ctx.cockpit === null) return check("reports_first_run", "unknown", "no Loomwright install resolves, so its reports can't run", fix);
   const cockpit = ctx.cockpit;
   const unsafe = ctx.deps.unsafeReports ?? HOST_MODE_UNSAFE_REPORTS;

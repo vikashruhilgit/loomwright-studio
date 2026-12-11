@@ -402,6 +402,12 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
       </div>
       <div className="loomwright-action-after">
         <RunOutcome outcome={outcome} />
+        {/* The kernel's Manual step ends "set its mode to Ask or Auto": the switch is here, so it is a button, not homework. */}
+        {outcome?.kind === "manual" && outcome.forced === null && effective === "manual" ? (
+          <Button size="row" variant="secondary" loading={modeBusy} onClick={() => void writeMode("ask")} data-testid="loomwright-step-ask">
+            Ask before it runs
+          </Button>
+        ) : null}
         <div className="loomwright-action-status">
           <p className="loomwright-quiet" data-testid="loomwright-last-run">
           {entry.last_run === null ? "Never run here." : null}

@@ -1,12 +1,13 @@
 // The Loomwright screen's Setup tab (lc-3, AC2 and AC7): the workspace's readiness checks in the kernel's order, with
 // progress ("N of M ready"). A `missing` or `partial` check whose fix is an action links to that action's card
-// (`actionLink`, the fix's args carried as one `args` field); a `manual` fix shows its step. Evidence lines carry
-// script text: untrusted, shown as text.
+// (`actionLink`, the fix's args carried as one `args` field); a `studio` fix is a button to the place in Studio that
+// does it (Integrations for the repo's policy; the cockpit's own report refresh); a `manual` fix shows its step, whose
+// words say why Studio can't take it. Evidence lines carry script text: untrusted, shown as text.
 import { useState } from "react";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
-import { checkReadiness, replyProblem } from "./cockpit-api";
+import { checkReadiness, refreshWorkspace, replyProblem } from "./cockpit-api";
 import { CheckMark, NoMatch, Note } from "./parts";
 import { checkStateWords, linkArgs, matchesSearch, readinessChecks, readinessCount, readinessText, searchTerms } from "./model";
 import type { TabProps } from "./ProjectTabs";
@@ -43,6 +44,42 @@ function CheckSetup({ api, workspace, running, again, reload }: Pick<TabProps, "
   );
 }
 
+/** Integrations, where a repo's policy is detected. */
+export const INTEGRATIONS_HASH = "#/integrations";
+
+/** A `studio` fix: a button that does the step, here or in the Studio place that has it. */
+function StudioFix({ api, workspace, place, reload }: Pick<TabProps, "api" | "workspace" | "reload"> & { readonly place: "repo_policy" | "refresh_reports" }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | undefined>(undefined);
+  if (place === "repo_policy") {
+    return (
+      <a className="loomwright-link" href={INTEGRATIONS_HASH} data-testid="loomwright-fix-studio" data-place={place}>
+        Open Integrations
+      </a>
+    );
+  }
+  const refresh = async (): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    const reply = await refreshWorkspace(api, workspace);
+    setBusy(false);
+    setProblem(reply.kind === "ok" ? undefined : `Refresh failed: ${replyProblem("POST /loomwright/workspaces/:id/refresh", reply)}.`);
+    reload();
+  };
+  return (
+    <span>
+      <Button size="row" variant="secondary" loading={busy} onClick={() => void refresh()} data-testid="loomwright-fix-studio" data-place={place}>
+        Refresh reports
+      </Button>
+      {problem === undefined ? null : (
+        <span className="loomwright-problem" role="alert">
+          {problem}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function SetupTab({ api, workspace, data, reload, query = "" }: TabProps) {
   const progress = readinessText(data.readiness);
   const count = readinessCount(data.readiness);
@@ -70,7 +107,8 @@ export function SetupTab({ api, workspace, data, reload, query = "" }: TabProps)
       {terms.length > 0 && checks.length === 0 ? <NoMatch query={query} /> : null}
       <ol className="loomwright-checks" aria-label="Readiness checks">
         {checks.map((check) => {
-          const fixable = (check.state === "missing" || check.state === "partial") && check.fix !== null;
+          // An `unknown` check offers its fix only when Studio can do it (detecting the repo's policy reads it).
+          const fixable = (check.state === "missing" || check.state === "partial" || (check.state === "unknown" && check.fix?.kind === "studio")) && check.fix !== null;
           return (
             <li key={check.id} data-testid="loomwright-check" data-check={check.id} data-state={check.state}>
               <CheckMark state={check.state} />
@@ -83,12 +121,14 @@ export function SetupTab({ api, workspace, data, reload, query = "" }: TabProps)
                     {safe(check.fix.step)}
                   </span>
                 ) : null}
-                {fixable && check.fix?.kind === "action" ? <span className="loomwright-item-evidence">{safe(check.fix.step)}</span> : null}
+                {fixable && (check.fix?.kind === "action" || check.fix?.kind === "studio") ? <span className="loomwright-item-evidence">{safe(check.fix.step)}</span> : null}
               </span>
               {fixable && check.fix?.kind === "action" ? (
                 <a className="loomwright-link" href={actionLink(workspace, check.fix.action, linkArgs(check.fix.args))} data-testid="loomwright-fix-link">
                   {`Open ${safe(check.fix.action)}`}
                 </a>
+              ) : fixable && check.fix?.kind === "studio" ? (
+                <StudioFix api={api} workspace={workspace} place={check.fix.place} reload={reload} />
               ) : (
                 <span />
               )}

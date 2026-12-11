@@ -11,7 +11,7 @@ import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
 import { ProjectTabs } from "./ProjectTabs";
 import type { LoomwrightTab } from "./route";
-import { JANITOR_ACT, check, report, run, workspace } from "./test-fixtures";
+import { JANITOR_ACT, check, entry, report, run, workspace } from "./test-fixtures";
 
 afterEach(() => {
   cleanup();
@@ -181,6 +181,37 @@ describe("Setup", () => {
     expect(panel.getByTestId("loomwright-fix-step").textContent).toBe("Add a GitHub remote.");
   });
 
+  it("a studio fix is a button: the repo's policy opens Integrations (even while unknown), and the report refresh runs here", async () => {
+    const fake = fakeBridge();
+    fake.route("POST /loomwright/workspaces/:id/refresh", () => ok({ workspace_id: 1, reports: [] }));
+    const base = workspace(1);
+    let reloads = 0;
+    const data = workspace(1, {
+      readiness: {
+        running: false,
+        result: {
+          ...(base.readiness.result as NonNullable<LoomwrightWorkspaceResponse["readiness"]["result"]>),
+          checks: [
+            check("required_checks", "unknown", { fix: { kind: "studio", place: "repo_policy", step: "Detect the repo's policy on Integrations, so Studio reads the default branch's protection." } }),
+            check("reports_first_run", "missing", { fix: { kind: "studio", place: "refresh_reports", step: "Refresh this workspace's reports; a report that fails says why on its row." } }),
+          ],
+        },
+      },
+    });
+    render(<ProjectTabs api={fake.bridge} workspace={1} tab="setup" data={data} state="" reload={() => (reloads += 1)} action={null} args={{}} pollMs={10} />);
+    const fixes = screen.getAllByTestId("loomwright-fix-studio");
+    expect(fixes.map((f) => [f.getAttribute("data-place"), f.textContent])).toEqual([
+      ["repo_policy", "Open Integrations"],
+      ["refresh_reports", "Refresh reports"],
+    ]);
+    expect(fixes[0]?.getAttribute("href")).toBe("#/integrations");
+    await act(async () => {
+      fireEvent.click(fixes[1] as HTMLElement);
+    });
+    await waitFor(() => expect(reloads).toBe(1));
+    expect(fake.requests.filter((r) => r.req.method !== "GET").map((r) => `${r.req.method} ${r.req.path}`)).toEqual(["POST /loomwright/workspaces/:id/refresh"]);
+  });
+
   it("says so in one line when readiness has no result, and Check setup starts the check", async () => {
     const fake = fakeBridge();
     fake.route("POST /loomwright/workspaces/:id/readiness", (req) => ok({ workspace_id: Number(req.params?.id), joined: false, readiness: { running: true, result: null } }));
@@ -240,6 +271,28 @@ describe("Insights", () => {
     const none = within(show("insights", workspace(1)));
     expect(none.getByTestId("loomwright-insights-none").textContent).toContain("no other project reports");
     expect(none.queryByTestId("loomwright-insights-full")).toBeNull();
+  });
+
+  it("runs /dreaming and /pr-postmortem through their action cards, in the mode the kernel answers; a command this Loomwright lacks says so", async () => {
+    const fake = fakeBridge();
+    fake.route("POST /loomwright/workspaces/:id/actions/:action/start", () => ok({ mode: "ask", run: run(5, { action: "dreaming", mode_at_start: "ask", status: "awaiting_approval", approval_id: 77 }), step: null, deduped: false }));
+    fake.route("GET /loomwright/action-runs/:id", () => ok({ run: run(5, { action: "dreaming", mode_at_start: "ask", status: "awaiting_approval", approval_id: 77 }) }));
+    const data = workspace(1, { actions: [entry("dreaming", { mode: "ask", effect: "outward" }), entry("backlog")] });
+    const panel = within(show("insights", data, fake));
+    const area = within(panel.getByTestId("loomwright-insight-actions"));
+    // Shown even when this Loomwright declares no other report.
+    expect(panel.getByTestId("loomwright-insights-none")).toBeTruthy();
+    const cards = area.getAllByTestId("loomwright-card");
+    expect(cards.map((c) => c.getAttribute("data-action"))).toEqual(["dreaming"]);
+    expect(area.getByTestId("loomwright-insight-action-missing").textContent).toBe(
+      "This Loomwright lists no pr-postmortem command, so Studio can't run it here. Reads one merged PR's review rounds and says what caused each; give the PR's number or URL as its args.",
+    );
+    fireEvent.click(within(cards[0] as HTMLElement).getByTestId("loomwright-run"));
+    // Ask: the cockpit's one start path, which opens the approval card; no other write.
+    expect(await area.findByTestId("loomwright-approval-link")).toBeTruthy();
+    expect(fake.requests.filter((r) => r.req.method !== "GET").map((r) => `${r.req.method} ${r.req.path} ${JSON.stringify(r.req.params)}`)).toEqual([
+      'POST /loomwright/workspaces/:id/actions/:action/start {"id":1,"action":"dreaming"}',
+    ]);
   });
 
   it("lays the readings out as a dashboard and opens them full screen, leaving with Escape", () => {
