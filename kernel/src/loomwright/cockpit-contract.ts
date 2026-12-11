@@ -43,10 +43,13 @@ const JSON_POINTER = /^(?:\/(?:[^~/]|~[01])*)*$/;
 
 /** A step of a command that needs the owner's approval before it runs (a command's declared `approval_steps`). */
 export interface CommandApprovalStep {
-  /** The script's basename under the install's `scripts/`. */
+  /** The script's path relative to the install's `scripts/` (`adapters/x.sh` included). */
   readonly script: string;
-  /** The first argument that marks the step; `null`: every call of the script. */
-  readonly subcommand: string | null;
+  /**
+   * The first arguments (argv[1]) that do NOT need approval; every other call of the script does, a call with no
+   * argument included. Empty: every call.
+   */
+  readonly except: readonly string[];
   /** One line: why it needs approval. */
   readonly why: string;
 }
@@ -408,6 +411,16 @@ const APPROVAL_WHY_WORDS: Readonly<Record<string, string>> = Object.freeze({
   file_borne_commands: "it runs command lines read from a file",
 });
 
+/** A declared `why` in the owner's words: each `|`-joined enum value mapped, another string kept (one line). */
+function whyWords(why: string): string {
+  return why
+    .split("|")
+    .map((w) => w.trim())
+    .filter((w) => w !== "")
+    .map((w) => (Object.hasOwn(APPROVAL_WHY_WORDS, w) ? (APPROVAL_WHY_WORDS[w] as string) : oneLine(w)))
+    .join("; ");
+}
+
 /** A list of declared scripts relative to `scripts/`, without repeats; `undefined` (noted) when it is not an array of `scripts/<path>`. */
 function scriptList(value: unknown, where: string, drop: DropNote): string[] | undefined {
   if (!Array.isArray(value)) {
@@ -478,11 +491,29 @@ function parseCommandDeclarations(entry: Raw, where: string, drop: DropNote): Pi
         if (!isObject(raw)) return drop(`${at}: must be an object`);
         const script = scriptBasename(raw.script);
         if (script === undefined) return drop(`${at}.script: must be a scripts/<name> path`);
-        const sub = raw.subcommand;
-        if (sub !== undefined && sub !== null && (typeof sub !== "string" || !COMMAND_WORD.test(sub))) return drop(`${at}.subcommand: must be one word or null`);
-        const why = isNonEmptyString(raw.why) ? (Object.hasOwn(APPROVAL_WHY_WORDS, raw.why) ? (APPROVAL_WHY_WORDS[raw.why] as string) : oneLine(raw.why)) : `Loomwright marks ${script} as a step that needs your approval`;
-        steps.push({ script, subcommand: typeof sub === "string" ? sub : null, why });
+        // `{script, why, except?}` (Loomwright's cockpit branch, 2026-12-11): a call needs a card unless its first
+        // argument is in `except`. An older `subcommand` key is ignored, so such an entry holds every call (narrower).
+        const exc = raw.except;
+        if (exc !== undefined && exc !== null && (!Array.isArray(exc) || !exc.every((w: unknown) => typeof w === "string" && COMMAND_WORD.test(w)))) {
+          return drop(`${at}.except: must be an array of single words`);
+        }
+        const why = isNonEmptyString(raw.why) ? whyWords(raw.why) : `Loomwright marks ${script} as a step that needs your approval`;
+        steps.push({ script, except: Array.isArray(exc) ? [...new Set(exc as string[])] : [], why });
       });
+      // One entry per (script, why) upstream: the same script's entries are merged into one, and a call is exempt only
+      // when every entry exempts it (the intersection of their `except` lists), so a merge never widens a hold.
+      const merged = new Map<string, CommandApprovalStep>();
+      for (const step of steps) {
+        const prior = merged.get(step.script);
+        merged.set(
+          step.script,
+          prior === undefined
+            ? step
+            : { script: step.script, except: prior.except.filter((w) => step.except.includes(w)), why: prior.why === step.why ? prior.why : `${prior.why}; ${step.why}` },
+        );
+      }
+      steps.length = 0;
+      steps.push(...merged.values());
       out.approval_steps = steps;
     }
   }

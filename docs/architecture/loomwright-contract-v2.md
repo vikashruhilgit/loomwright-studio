@@ -43,14 +43,14 @@ Each drop adds a note (`reports[3].script: must be install-relative, not absolut
 | `subcommands` | array of words | The subcommand or module words the command takes (`setup`'s modules). The action card offers them as a picker. 18.16.0 already publishes it. |
 | `scripts` | array of `scripts/<path>` | Every Loomwright script the command runs whatever its args, kept relative to `scripts/` (a subfolder such as `scripts/adapters/pr-claim.sh` included). Any other form (absolute, a `..` segment, outside `scripts/`) is dropped. |
 | `scripts_by` | object, word → array of `scripts/<path>` | The scripts a start naming that word adds; a start naming none, or an unknown word, gets every word's. |
-| `approval_steps` | array of `{script, subcommand?, why}` | A call of `script` (with first argument `subcommand`, when given) needs the owner's approval: the gate holds it as one approval card. It only holds a script the start already runs; it never admits one. `why` is one of `user_settings`, `memory_branch`, `egress`, `file_borne_commands`, each shown in plain words on the card; another string is shown as written. |
+| `approval_steps` | array of `{script, why, except?}` | A call of `script` needs the owner's approval unless its first argument is in `except` (no `except`: every call; a call with no argument is never exempt). The gate holds it as one approval card. One script's entries merge, exempt only where every entry exempts, and a fixed hold is never loosened. It only holds a script the start already runs; it never admits one. `why` is one of `user_settings`, `memory_branch`, `egress`, `file_borne_commands` (or several joined by `\|`), each shown in plain words; another string is shown as written. |
 
 The declaration narrows and never widens the safety kernel: a script in `NEVER_ADMITTED_SCRIPTS` (it runs `eval`, can break the run lock, starts its own `claude`, merges past the kernel, or an owner ruling refuses it) is never admitted, and a start that needs one is `policy_blocked`. A script in `HELD_LOOMWRIGHT_SCRIPTS` (`bash -c` of file-borne lines, project code, persistent memory, outward posts, user-scope config) is always held for approval, whatever the declaration says. A fixed subcommand denial (`meta-sync.sh push` and the rest) stays a denial, never a card.
 
 ```json
 { "name": "setup", "effect": "outward", "effect_by": { "base-branch": "local-write", "default": "outward" }, "subcommands": ["base-branch", "providers", "statusline"],
   "scripts": ["scripts/setup-status.sh"], "scripts_by": { "base-branch": ["scripts/setup-base-branch.sh"], "statusline": ["scripts/setup-statusline.sh"] },
-  "approval_steps": [{ "script": "scripts/setup-statusline.sh", "subcommand": "apply", "why": "user_settings" }] }
+  "approval_steps": [{ "script": "scripts/setup-statusline.sh", "why": "user_settings", "except": ["status"] }] }
 ```
 
 ## `reports[]`

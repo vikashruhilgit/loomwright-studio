@@ -281,14 +281,20 @@ export function cockpitStartPolicy(cmd: CommandDeclaration, args: readonly strin
   const held: HeldLoomwrightStep[] = [];
   const seen = new Set<string>();
   const hold = (step: CommandApprovalStep): void => {
-    const key = `${step.script}\u0000${step.subcommand ?? ""}`;
-    if (seen.has(key) || !admitted.includes(step.script)) return;
-    seen.add(key);
-    held.push(Object.freeze({ script: step.script, subcommand: step.subcommand, why: step.why }));
+    if (!admitted.includes(step.script)) return;
+    // A fixed hold and a declared one on the same script merge: exempt only where both exempt, so a declaration
+    // never loosens a fixed hold (invariant 3).
+    const at = held.findIndex((h) => h.script === step.script);
+    if (at === -1) {
+      held.push(Object.freeze({ script: step.script, except: Object.freeze([...step.except]), why: step.why }));
+      return;
+    }
+    const prior = held[at] as HeldLoomwrightStep;
+    held[at] = Object.freeze({ script: step.script, except: Object.freeze(prior.except.filter((w) => step.except.includes(w))), why: prior.why === step.why ? prior.why : `${prior.why}; ${step.why}` });
   };
   for (const s of admitted) {
     const why = heldWhy(s);
-    if (why !== undefined) hold({ script: s, subcommand: null, why });
+    if (why !== undefined) hold({ script: s, except: [], why });
   }
   for (const step of cmd.approval_steps) hold(step);
   const policy: ToolPolicy = Object.freeze({

@@ -69,7 +69,7 @@ function fixtureContract(version = "18.99.0"): Record<string, unknown> {
           statusline: ["scripts/setup-statusline.sh"],
           memory: ["scripts/setup-memory.sh", "scripts/proc-registry.sh"],
         },
-        approval_steps: [{ script: "scripts/setup-statusline.sh", subcommand: "apply", why: "writes the user-scope status line setting" }],
+        approval_steps: [{ script: "scripts/setup-statusline.sh", why: "writes the user-scope status line setting", except: ["status"] }],
       },
       {
         name: "backlog",
@@ -107,7 +107,7 @@ describe("the declaration is parsed field by field", () => {
     expect(setup.subcommands).toContain("base-branch");
     expect(setup.scripts).toEqual(["setup-status.sh"]);
     expect(setup.scripts_by["base-branch"]).toEqual(["setup-base-branch.sh"]);
-    expect(setup.approval_steps).toEqual([{ script: "setup-statusline.sh", subcommand: "apply", why: "writes the user-scope status line setting" }]);
+    expect(setup.approval_steps).toEqual([{ script: "setup-statusline.sh", except: ["status"], why: "writes the user-scope status line setting" }]);
     // A command that declares no scripts keeps `scripts: null`: its policy falls back to the pinned lists.
     expect(declaration(fixtureContract(), "backlog").scripts).toBeNull();
   });
@@ -117,11 +117,12 @@ describe("the declaration is parsed field by field", () => {
     const setup = (raw.commands as Record<string, unknown>[])[0] as Record<string, unknown>;
     setup.scripts = ["scripts/ok.sh", "/abs/evil.sh", "scripts/../evil.sh", "scripts/a/../b.sh", "scripts/adapters/pr-claim.sh", "hooks/x.sh", 7];
     setup.scripts_by = { "two words": ["scripts/x.sh"], "base-branch": ["scripts/setup-base-branch.sh"] };
-    setup.approval_steps = [{ script: "../x.sh" }, { script: "scripts/send-webhook.sh", subcommand: "a b" }, "x", { script: "scripts/send-webhook.sh" }];
+    setup.approval_steps = [{ script: "../x.sh" }, { script: "scripts/send-webhook.sh", except: ["a b"] }, { script: "scripts/send-webhook.sh", except: "status" }, "x", { script: "scripts/send-webhook.sh", subcommand: "post" }];
     const decl = declaration(raw, "setup");
     expect(decl.scripts).toEqual(["ok.sh", "adapters/pr-claim.sh"]);
     expect(Object.keys(decl.scripts_by)).toEqual(["base-branch"]);
-    expect(decl.approval_steps).toEqual([{ script: "send-webhook.sh", subcommand: null, why: "Loomwright marks send-webhook.sh as a step that needs your approval" }]);
+    // An older `subcommand` key is ignored: the entry holds every call, never fewer.
+    expect(decl.approval_steps).toEqual([{ script: "send-webhook.sh", except: [], why: "Loomwright marks send-webhook.sh as a step that needs your approval" }]);
   });
 });
 
@@ -134,25 +135,28 @@ describe("Loomwright's final shape (feat/capabilities-cockpit, 2026-12-11)", () 
     setup.scripts_by = { "base-branch": ["scripts/setup-base-branch.sh"], help: [], statusline: ["scripts/setup-statusline.sh"], webhook: ["scripts/adapters/notify/send.sh"] };
     setup.approval_steps = [
       { script: "scripts/adapters/notify/send.sh", why: "egress" },
-      { script: "scripts/setup-statusline.sh", subcommand: "apply", why: "user_settings" },
+      { script: "scripts/setup-memory.sh", why: "memory_branch", except: ["check", "status"] },
+      { script: "scripts/setup-memory.sh", why: "user_settings", except: ["check"] },
+      { script: "scripts/setup-statusline.sh", why: "user_settings", except: ["status"] },
       { script: "scripts/write-x.sh", why: "a reason a later version adds" },
     ];
     return raw;
   }
 
-  it("each why enum value reads in plain words; another string is shown as written", () => {
+  it("each why enum value reads in plain words; another string is shown as written; one script's entries merge, exempt only where all exempt", () => {
     const steps = declaration(finalShape(), "setup").approval_steps;
     expect(steps).toEqual([
-      { script: "adapters/notify/send.sh", subcommand: null, why: "it sends data off this Mac" },
-      { script: "setup-statusline.sh", subcommand: "apply", why: "it writes your user-scope Claude settings" },
-      { script: "write-x.sh", subcommand: null, why: "a reason a later version adds" },
+      { script: "adapters/notify/send.sh", except: [], why: "it sends data off this Mac" },
+      { script: "setup-memory.sh", except: ["check"], why: "it writes to the project's memory branch; it writes your user-scope Claude settings" },
+      { script: "setup-statusline.sh", except: ["status"], why: "it writes your user-scope Claude settings" },
+      { script: "write-x.sh", except: [], why: "a reason a later version adds" },
     ]);
   });
 
   it("a subfolder script is admitted by its path under scripts/, held when flagged, and the budget adapter is never admitted", () => {
     const start = cockpitStartPolicy(declaration(finalShape(), "setup"), ["webhook"]);
     expect(start.policy.loomwrightScripts).toContain("adapters/notify/send.sh");
-    expect(start.policy.heldLoomwrightSteps).toContainEqual({ script: "adapters/notify/send.sh", subcommand: null, why: "it sends data off this Mac" });
+    expect(start.policy.heldLoomwrightSteps).toContainEqual({ script: "adapters/notify/send.sh", except: [], why: "it sends data off this Mac" });
     // 28q: the usage-budget adapter is a fixed exception the declaration cannot widen.
     expect(start.policy.loomwrightScripts).not.toContain("adapters/usage-budget.sh");
     expect(start.blocked).toEqual(["adapters/usage-budget.sh"]);
@@ -165,7 +169,7 @@ describe("Loomwright's final shape (feat/capabilities-cockpit, 2026-12-11)", () 
       homeDir: "/home/o",
       cwd: "/ws",
       admittedScriptPaths: [`${install}/scripts/adapters/notify/send.sh`, `${install}/scripts/send.sh`],
-      heldLoomwrightSteps: [{ script: "adapters/notify/send.sh", subcommand: null, why: "it sends data off this Mac" }],
+      heldLoomwrightSteps: [{ script: "adapters/notify/send.sh", except: [], why: "it sends data off this Mac" }],
     };
     expect(classifyToolCall("Bash", { command: `bash ${install}/scripts/adapters/notify/send.sh hi` }, c)).toMatchObject({ kind: "outward" });
     // A different file with the same name is not the flagged step.
@@ -223,12 +227,12 @@ describe("policy derived from the fixture declaration", () => {
   it("a declared flagged step and a fixed-held script (bash -c of rule lines) are held for approval", () => {
     const setup = declaration(fixtureContract(), "setup");
     const statusline = cockpitStartPolicy(setup, ["statusline"]).policy;
-    expect(statusline.heldLoomwrightSteps).toContainEqual({ script: "setup-statusline.sh", subcommand: "apply", why: "writes the user-scope status line setting" });
-    // Fixed: setup-statusline.sh is held on every call whatever the declaration says, so the flag only adds detail.
-    expect(statusline.heldLoomwrightSteps).toContainEqual({ script: "setup-statusline.sh", subcommand: null, why: HELD_LOOMWRIGHT_SCRIPTS["setup-statusline.sh"] });
+    // Fixed: setup-statusline.sh is held on every call, so the declaration's `except: ["status"]` cannot loosen it:
+    // the two merge into one hold that exempts nothing (here both give the same reason, kept once).
+    expect(statusline.heldLoomwrightSteps).toEqual([{ script: "setup-statusline.sh", except: [], why: HELD_LOOMWRIGHT_SCRIPTS["setup-statusline.sh"] }]);
     const rules = cockpitStartPolicy(setup, ["rules"]).policy;
     expect(rules.loomwrightScripts).toContain("rules-check.sh");
-    expect(rules.heldLoomwrightSteps).toContainEqual({ script: "rules-check.sh", subcommand: null, why: HELD_LOOMWRIGHT_SCRIPTS["rules-check.sh"] });
+    expect(rules.heldLoomwrightSteps).toContainEqual({ script: "rules-check.sh", except: [], why: HELD_LOOMWRIGHT_SCRIPTS["rules-check.sh"] });
   });
 
   it("an install that declares no scripts keeps the pinned fallback", () => {
@@ -240,7 +244,7 @@ describe("policy derived from the fixture declaration", () => {
 
 describe("the rail holds a flagged step as an approval, after every fixed denial", () => {
   const install = "/inst/18.99.0";
-  const ctx = (steps: { script: string; subcommand: string | null; why: string }[]) => ({
+  const ctx = (steps: { script: string; except: string[]; why: string }[]) => ({
     dataDir: "/data",
     homeDir: "/home/o",
     cwd: "/ws",
@@ -248,22 +252,23 @@ describe("the rail holds a flagged step as an approval, after every fixed denial
     heldLoomwrightSteps: steps,
   });
 
-  it("a call of the held script with its subcommand is outward loomwright_step; another subcommand is ordinary", () => {
-    const c = ctx([{ script: "setup-statusline.sh", subcommand: "apply", why: "writes the user-scope status line setting" }]);
+  it("a call of the held script is outward loomwright_step unless its first argument is exempt; no argument is never exempt", () => {
+    const c = ctx([{ script: "setup-statusline.sh", except: ["status"], why: "writes the user-scope status line setting" }]);
     expect(classifyToolCall("Bash", { command: `bash ${install}/scripts/setup-statusline.sh apply --on` }, c)).toMatchObject({
       kind: "outward",
       action: `${LOOMWRIGHT_STEP_ACTION} setup-statusline.sh apply: writes the user-scope status line setting`,
     });
     expect(classifyToolCall("Bash", { command: `bash ${install}/scripts/setup-statusline.sh status` }, c)).toEqual({ kind: "ordinary" });
-    // A held step with no subcommand holds every call of the script.
-    const all = ctx([{ script: "setup-statusline.sh", subcommand: null, why: "x" }]);
+    expect(classifyToolCall("Bash", { command: `bash ${install}/scripts/setup-statusline.sh` }, c)).toMatchObject({ kind: "outward", action: `${LOOMWRIGHT_STEP_ACTION} setup-statusline.sh: writes the user-scope status line setting` });
+    // A held step with no `except` holds every call of the script.
+    const all = ctx([{ script: "setup-statusline.sh", except: [], why: "x" }]);
     expect(classifyToolCall("Bash", { command: `bash ${install}/scripts/setup-statusline.sh status` }, all)).toMatchObject({ kind: "outward" });
     // A path the session does not admit is never a held step (its basename alone proves nothing).
     expect(classifyToolCall("Bash", { command: "bash /elsewhere/scripts/setup-statusline.sh apply" }, c).kind).not.toBe("outward");
   });
 
   it("a flag on a fixed-denied subcommand never turns the denial into a card: meta-sync.sh push stays denied by the policy", () => {
-    const policy = { ...cockpitStartPolicy({ ...undeclaredCommand("dreaming", "local-write"), scripts: ["meta-sync.sh"], approval_steps: [{ script: "meta-sync.sh", subcommand: "push", why: "pushes" }] }, []).policy };
+    const policy = { ...cockpitStartPolicy({ ...undeclaredCommand("dreaming", "local-write"), scripts: ["meta-sync.sh"], approval_steps: [{ script: "meta-sync.sh", except: ["status"], why: "pushes" }] }, []).policy };
     const withPaths = { ...policy, admittedScriptPaths: [`${install}/scripts/meta-sync.sh`] };
     expect(decideToolUse(withPaths, "Bash", { command: `bash ${install}/scripts/meta-sync.sh push` }).decision).toBe("deny");
   });

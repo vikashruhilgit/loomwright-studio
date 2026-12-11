@@ -83,10 +83,13 @@ export function isContinuableStatus(status: string): boolean {
  */
 /** One Loomwright step the approval gate holds (`ToolPolicy.heldLoomwrightSteps`). */
 export interface HeldLoomwrightStep {
-  /** The script's basename under the install's `scripts/`. */
+  /** The script's path relative to the install's `scripts/` (`adapters/x.sh` included). */
   readonly script: string;
-  /** The first argument that marks the step; `null`: every call of the script. */
-  readonly subcommand: string | null;
+  /**
+   * The first arguments (argv[1]) that do NOT need approval; every other call of the script does, a call with no
+   * argument included. Empty: every call.
+   */
+  readonly except: readonly string[];
   /** One line for the card: why it needs approval. */
   readonly why: string;
 }

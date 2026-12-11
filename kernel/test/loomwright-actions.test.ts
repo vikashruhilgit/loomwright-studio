@@ -902,7 +902,7 @@ describe("lc-5 fallback: an install that declares no scripts runs setup's module
     }
     const statusline = cockpitStartPolicy(setup, ["statusline"]).policy;
     expect(statusline.loomwrightScripts).toContain("setup-statusline.sh");
-    expect(statusline.heldLoomwrightSteps).toContainEqual({ script: "setup-statusline.sh", subcommand: null, why: HELD_LOOMWRIGHT_SCRIPTS["setup-statusline.sh"] });
+    expect(statusline.heldLoomwrightSteps).toContainEqual({ script: "setup-statusline.sh", except: [], why: HELD_LOOMWRIGHT_SCRIPTS["setup-statusline.sh"] });
     const base = cockpitStartPolicy(setup, ["base-branch"]).policy;
     expect(base.heldLoomwrightSteps).toBeUndefined();
     // janitor stays blocked: its scripts run eval and can break the run lock.

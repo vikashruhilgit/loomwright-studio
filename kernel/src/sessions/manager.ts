@@ -613,11 +613,12 @@ function checkPolicy(policy: unknown): ToolPolicy {
           typeof s === "object" &&
           s !== null &&
           typeof (s as { script?: unknown }).script === "string" &&
-          ((s as { subcommand?: unknown }).subcommand === null || typeof (s as { subcommand?: unknown }).subcommand === "string") &&
+          Array.isArray((s as { except?: unknown }).except) &&
+          ((s as { except: unknown[] }).except).every((w) => typeof w === "string") &&
           typeof (s as { why?: unknown }).why === "string",
       ))
   ) {
-    throw new SessionError("invalid_params", "policy heldLoomwrightSteps must be an array of {script, subcommand, why}");
+    throw new SessionError("invalid_params", "policy heldLoomwrightSteps must be an array of {script, except, why}");
   }
   if (p.loomwrightDriverProfile !== undefined && !(LOOMWRIGHT_DRIVER_PROFILES as readonly unknown[]).includes(p.loomwrightDriverProfile)) {
     throw new SessionError("invalid_params", `policy loomwrightDriverProfile must be one of ${LOOMWRIGHT_DRIVER_PROFILES.join(", ")}`);
