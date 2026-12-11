@@ -197,6 +197,17 @@ describe("abandon, delete, dismiss and waive need a reason; a waive needs a trac
     expect(store.prepare("SELECT body FROM notifications WHERE source = 'kernel:lw-manager'").pluck().get()).toContain("Why: The release notes are out of scope");
   });
 
+  it("with no note, the card's answer carries the reason as its note (a waive's note is its waiver words); a note wins", () => {
+    autoOn();
+    const notesOf = (): unknown[] => (store.prepare("SELECT payload_json FROM events WHERE kind = 'approval_decided' ORDER BY id").pluck().all() as string[]).map((p) => JSON.parse(p).notes);
+    const a = card([Q("AUT-DISMISS", ["Dismiss", "Keep"])]);
+    expect(answerRunQuestion(store, manager(), { approval_id: a, answer: "Dismiss", note: " ", reason: "The release notes are out of scope per the brief.", citations: cite }, CATALOG, T1)).toMatchObject({ ok: true });
+    const b = card([Q("AUT-DISMISS", ["Dismiss", "Keep"])]);
+    expect(answerRunQuestion(store, manager(), { approval_id: b, answer: "Dismiss", note: "Out of scope.", reason: "The release notes are out of scope per the brief.", citations: cite }, CATALOG, T1)).toMatchObject({ ok: true });
+    const q = "AUT-DISMISS?";
+    expect(notesOf()).toEqual([{ [q]: "The release notes are out of scope per the brief." }, { [q]: "Out of scope." }]);
+  });
+
   it("a waive needs its reason and post-merge validation, which becomes a tracked follow-up the finished run's wake lists", () => {
     autoOn(new Date("2026-12-06T00:00:00.000Z"));
     const id = card([Q("AUT-WAIVE", ["Waive this step", "Run it now", "Abandon item"])]);

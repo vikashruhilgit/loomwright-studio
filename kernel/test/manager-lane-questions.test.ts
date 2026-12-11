@@ -51,13 +51,16 @@ let ws: number;
 let coord: number;
 let inbox: unknown[];
 let calls: (readonly string[])[];
+/** The stdin each `lane-answer` call got: Loomwright reads `{answers, note?}` from it. */
+let laneAnswerInputs: unknown[];
 let laneAnswerResult: ScriptResult;
 
 const lsave = (lane = "L1", id = "toolu_save1") => ({ lane, tool_use_id: id, question: "Save the plan?", asked_at: "2026-12-09T00:30:00Z", header: "LP-SAVE", options: ["Save and exit (Recommended)", "Refine further", "Edit sections", "Discard"] });
 const held = (lane = "L2") => ({ lane, tool_use_id: "scope_hold", question: `${lane} is held (scope_hold)`, asked_at: "2026-12-09T00:40:00Z", header: "AUT-OVERLAP", options: ["Serialize", "Continue in parallel", "Defer to next wave", "Revise"] });
 
-const run: ScriptRun = async (_script, args) => {
+const run: ScriptRun = async (_script, args, opts) => {
   calls.push(args);
+  if (args[0] === "lane-answer") laneAnswerInputs.push(JSON.parse(opts.input ?? "null"));
   if (args[0] === "lane-status") return { code: 0, stdout: `${JSON.stringify(args.includes("--inbox") ? { schema_version: 1, parent_run_id: RUN, questions: inbox } : { lanes: [] })}\n`, stderr: "" };
   if (args[0] === "lane-answer") return laneAnswerResult;
   if (args[0] === "lane-scope-decide") return { code: 0, stdout: "lane-scope-decide: released L2 (continue)\nlane-scope-decide: relaunch — lane-launch: launched L2 (pid 1)\n", stderr: "" };
@@ -87,6 +90,7 @@ beforeEach(() => {
     .run(resolvedPath(checkout), RUN, coord, MANAGER, OWNER_CMD, T0.toISOString());
   inbox = [lsave()];
   calls = [];
+  laneAnswerInputs = [];
   laneAnswerResult = { code: 0, stdout: "lane-answer: answered L1 toolu_save1; relaunched L1\n", stderr: "" };
 });
 
@@ -214,6 +218,40 @@ describe("the Manager's lane answer goes through the owner's lane path (D64)", (
     expect(calls.some((c) => c[0] === "lane-answer")).toBe(false);
     expect(calls.filter((c) => c[0] === "lane-scope-decide")).toEqual([["lane-scope-decide", laneDir("L2"), "continue", "--gate", "AUT-OVERLAP", "--owner-command", OWNER_CMD]]);
     expect(JSON.parse(store.prepare("SELECT payload_json FROM events WHERE kind = 'lane_answered'").pluck().get() as string)).toMatchObject({ by: MANAGER, via: "lane-scope-decide", decision: "continue" });
+  });
+
+  // Seen live 2026-12-11, automate-2026-12-09-005520 L6: two AUT-WAIVE answers reached Loomwright with `"note": None`
+  // (the first carried a `note`, the second only a `reason`), so Loomwright re-asked once and parked the lane.
+  it("carries the Manager's note to Loomwright's lane-answer (S-L6)", async () => {
+    allow(["LP-SAVE"], null);
+    const out = await answerLaneQuestion(store, session(MANAGER, "running"), { ...laneOf(), answer: "Save and exit", note: "The brief says save and exit.", citations: cite }, CATALOG, laneDeps());
+    expect(out).toMatchObject({ ok: true, answered: "lane" });
+    expect(laneAnswerInputs).toEqual([{ answers: { "0": "Save and exit (Recommended)" }, note: "The brief says save and exit." }]);
+    expect(out).not.toHaveProperty("note_not_sent");
+  });
+
+  it("sends no note for an empty or whitespace note", async () => {
+    allow(["LP-SAVE"], null);
+    expect(await answerLaneQuestion(store, session(MANAGER, "running"), { ...laneOf(), answer: "Save and exit", note: "  \n ", citations: cite }, CATALOG, laneDeps())).toMatchObject({ ok: true });
+    inbox = [lsave("L3", "toolu_save3")];
+    expect(await answerLaneQuestion(store, session(MANAGER, "running"), { ...laneOf("L3", "toolu_save3"), answer: "Save and exit", note: "", citations: cite }, CATALOG, laneDeps())).toMatchObject({ ok: true });
+    expect(laneAnswerInputs).toEqual([{ answers: { "0": "Save and exit (Recommended)" } }, { answers: { "0": "Save and exit (Recommended)" } }]);
+  });
+
+  it("with no note, sends the answer's reason as the note (a waive's reason is its waiver words)", async () => {
+    allow(["LP-SAVE"], null);
+    await answerLaneQuestion(store, session(MANAGER, "running"), { ...laneOf(), answer: "Save and exit", note: " ", reason: "The owner approved this scope in the brief.", citations: cite }, CATALOG, laneDeps());
+    expect(laneAnswerInputs).toEqual([{ answers: { "0": "Save and exit (Recommended)" }, note: "The owner approved this scope in the brief." }]);
+  });
+
+  it("a scope hold's decision still runs with a note, sends none, and says the note stayed in Studio's record", async () => {
+    allow(["AUT-OVERLAP"], null);
+    inbox = [held("L2")];
+    const out = await answerLaneQuestion(store, session(MANAGER, "running"), { ...laneOf("L2", "scope_hold"), answer: "Continue in parallel", note: "The lanes touch different files.", citations: cite }, CATALOG, laneDeps());
+    expect(out).toMatchObject({ ok: true, answered: "lane", status: "released", note_not_sent: expect.stringContaining("takes no note") });
+    expect(calls.some((c) => c[0] === "lane-answer")).toBe(false);
+    expect(calls.filter((c) => c[0] === "lane-scope-decide")).toHaveLength(1);
+    expect(JSON.parse(store.prepare("SELECT payload_json FROM events WHERE kind = ?").pluck().get(ANSWERED_EVENT) as string)).toMatchObject({ note: "The lanes touch different files." });
   });
 
   it("a scope hold wakes the Manager under its gate, and names the scope_hold id", async () => {

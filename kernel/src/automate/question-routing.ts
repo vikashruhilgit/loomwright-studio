@@ -483,6 +483,16 @@ export interface AnswerInput {
   readonly post_merge_validation?: string;
 }
 
+/**
+ * The note Loomwright gets with an answer: the Manager's note, else its reason, else none. AUT-WAIVE's question says its
+ * answer note "is recorded verbatim as the waiver words". Observed live (automate-2026-12-09-005520, lane L6, 2026-12-11):
+ * two noteless waives were saved with `"note": None` at 06:10:31Z and 06:11:34Z, and the lane parked escalated
+ * `validation_unrun` at 06:11:50Z (docs/OPEN_QUESTIONS.md, the lane-answer note entry).
+ */
+function noteFor(input: { readonly note?: string; readonly reason?: string }): string | undefined {
+  return [input.note, input.reason].map((t) => t?.trim() ?? "").find((t) => t !== "");
+}
+
 /** D65: the words that make an answer need a reason (abandon, delete, dismiss, waive, in any form). */
 const NEEDS_REASON = /\b(abandon|delet|dismiss|waiv)/i;
 /** D65: a waive, which also needs its post-merge validation. */
@@ -589,8 +599,9 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
     if ("ok" in extras) return extras;
     const problem = citationProblem(store, input.citations, ctx.checkout, agent, [], auto ? { roots: autoCitationRoots(store, ctx.checkout, g.runId), repo: repoOf(store, ctx.workspaceId) } : undefined);
     if (problem !== undefined) return no("citation_refused", problem);
+    const note = noteFor(input);
     try {
-      decideApproval(store, { id: input.approval_id, decision: "once", by: agent, answers: { [q.question]: picked.label }, ...(input.note === undefined || input.note.trim() === "" ? {} : { notes: { [q.question]: input.note } }) }, now);
+      decideApproval(store, { id: input.approval_id, decision: "once", by: agent, answers: { [q.question]: picked.label }, ...(note === undefined ? {} : { notes: { [q.question]: note } }) }, now);
     } catch (err) {
       if (err instanceof ApprovalError) return no(err.code, err.message);
       throw err;
@@ -762,11 +773,18 @@ async function answerClaimedLaneQuestion(
   if (problem !== undefined) return no("citation_refused", problem);
   const envOf = deps.envOf;
   if (envOf === undefined) return no("lane_env_unavailable", "the kernel has no session manager to build the lane command env");
+  // Loomwright's `lane-answer` takes a note (`noteFor`: the Manager's note, else its reason). A scope hold's
+  // `lane-scope-decide` takes none, so none is sent there and the result says so; the note stays in Studio's record below.
+  const scopeHold = q.tool_use_id === SCOPE_HOLD_ID;
+  const note = noteFor(input);
   // The owner's own path: the same inbox re-read, label check, Loomwright command and `lane_answered` event.
   const answered = await answerLane(
     store,
     lr.checkout,
-    { parent_run_id: lr.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label, ...(input.after === undefined ? {} : { after: input.after }) },
+    {
+      parent_run_id: lr.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label,
+      ...(input.after === undefined ? {} : { after: input.after }), ...(scopeHold || note === undefined ? {} : { note }),
+    },
     { run, installOf: deps.installOf, envOf, now: deps.now, by: agent },
   );
   if (!answered.ok) return no(answered.error, answered.message);
@@ -783,7 +801,7 @@ async function answerClaimedLaneQuestion(
   };
   appendEvent(store, ANSWERED_EVENT, { sessionId: lr.coordinator_session, taskId: task ?? null }, record, at);
   notifyOwner(store, `${agent} answered ${kind} for lane ${q.lane}${auto ? " (auto mode)" : ""}`, [`Run ${lr.parent_run_id}, lane ${q.lane}: ${(q.question ?? "").slice(0, 500)}`, `Answer: ${label}`, answered.line, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
-  return { ok: true, answered: "lane", lane: q.lane, run_id: lr.parent_run_id, line: answered.line, ...(answered.status === undefined ? {} : { status: answered.status }), answers_left: answersLeft(store, settings, workspaceId, lr.parent_run_id), ...(task === undefined ? {} : { follow_up_task: task }) };
+  return { ok: true, answered: "lane", lane: q.lane, run_id: lr.parent_run_id, line: answered.line, ...(answered.status === undefined ? {} : { status: answered.status }), answers_left: answersLeft(store, settings, workspaceId, lr.parent_run_id), ...(task === undefined ? {} : { follow_up_task: task }), ...(scopeHold && (input.note?.trim() ?? "") !== "" ? { note_not_sent: "a held lane's decision takes no note: Loomwright got the decision only; the note is in Studio's record" } : {}) };
 }
 
 /** D65: the ground a project's settings need on an escalation, or the refusal: required in auto mode, `explain_approval` only for an approval card. */
