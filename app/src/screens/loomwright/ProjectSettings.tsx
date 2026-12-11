@@ -16,7 +16,7 @@
 //   Answers     every answer the Manager gave, with its question, citations, run and time (lq3), read only.
 //
 // Catalog, crew and model text renders as React text only. Nothing here decides a default.
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import type { ManagerAnswer, ProjectQuestionSettingsResponse, RosterEntry } from "../../api/contract";
 import { WRIGHT_ID } from "../../components/Avatar/Avatar";
 import { Badge } from "../../components/Badge/Badge";
@@ -24,7 +24,7 @@ import { Button } from "../../components/Button/Button";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { type Reply } from "../schedules/model";
-import { readManager, readManagerAnswers, readQuestionSettings, readRunQueue, replyProblem, saveQuestionSettings, send, setManager, setRunLimit, usePolledRead } from "./cockpit-api";
+import { readManager, readManagerAnswers, readQuestionSettings, readRunQueue, replyProblem, saveQuestionSettings, send, setManager, setRunLimit, usePolledRead, type PolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
@@ -50,6 +50,42 @@ export function wholeOrEmpty(text: string, min: number, max: number): number | n
   if (!/^[0-9]{1,4}$/.test(t)) return undefined;
   const n = Number(t);
   return n >= min && n <= max ? n : undefined;
+}
+
+/**
+ * The owner's unsaved edit over what the kernel holds. A form shows `draft ?? <the read's values>`, so the first read,
+ * and every re-read while nothing is edited, is on screen in the same render, and no read ever overwrites an edit.
+ * `saved()` (call it once the owner's save was accepted) drops the edit when the first good answer from a read started
+ * after that save lands, so the form then shows what the kernel stored, with no flash of the old values while that read
+ * is in flight. A read started before the save (a poll, or the re-read after a refused save) may still answer after
+ * `saved()` with the pre-save values: it is told apart by its sequence number (`PolledRead.lastOkSeq`, at most the
+ * `readsStarted()` taken at save time) and never clears the draft (review r3-3). A new `edit()` made after `saved()` but
+ * before that read lands cancels the pending clear, so the read never discards an edit the owner has not saved yet.
+ * `settling` is true from that accepted save until its read lands (or an edit cancels it), so Save stays disabled while
+ * the draft is still compared with the pre-save read. "Not armed" is `null`, never a value a read can take, so a
+ * `saved()` before any read still arms it.
+ *
+ * Why no effect copies the read into the form: a passive `useEffect` runs after the read is already on screen. A tick
+ * made in that gap was overwritten by the effect, so the save sent nothing ticked (a CI flake on #436, about 1 run in
+ * 10 under load), and every idle re-read (15 s) wiped an edit the owner had not saved yet.
+ */
+function useOwnerDraft<D>(polled: Pick<PolledRead<unknown>, "lastOkSeq" | "readsStarted">): { readonly draft: D | null; readonly edit: (next: D) => void; readonly saved: () => void; readonly settling: boolean } {
+  const { lastOkSeq, readsStarted } = polled;
+  const [draft, setDraft] = useState<D | null>(null);
+  // How many reads had started when the save was accepted; a good answer from a later read means the post-save read landed.
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  if (savedAt !== null && lastOkSeq !== undefined && lastOkSeq > savedAt) {
+    // Adjusting state during render (React's documented pattern): applied before this render commits, so no gap.
+    setSavedAt(null);
+    setDraft(null);
+  }
+  const saved = useCallback(() => setSavedAt(readsStarted()), [readsStarted]);
+  // An edit after the accepted save is newer than what the kernel stored: it cancels the pending clear.
+  const edit = useCallback((next: D) => {
+    setSavedAt(null);
+    setDraft(next);
+  }, []);
+  return { draft, edit, saved, settling: savedAt !== null };
 }
 
 // ---- Manager ---------------------------------------------------------------------------------------------------------
@@ -161,26 +197,31 @@ function KindLabel({ row, checked, onToggle }: { readonly row: KindRow; readonly
   );
 }
 
+/** The question settings form: ticked kinds, the cap as typed, and auto mode. */
+interface QuestionForm {
+  readonly kinds: ReadonlySet<string>;
+  readonly cap: string;
+  readonly auto: boolean;
+}
+
 function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "workspace" | "pollMs">) {
-  const { read, reload } = usePolledRead(`settings-questions:${workspace}`, () => readQuestionSettings(api, workspace), () => false, pollMs);
+  const polled = usePolledRead(`settings-questions:${workspace}`, () => readQuestionSettings(api, workspace), () => false, pollMs);
+  const { read, reload } = polled;
   const settings = read.lastOk;
-  const [kinds, setKinds] = useState<ReadonlySet<string>>(new Set());
-  const [cap, setCap] = useState("");
-  const [auto, setAuto] = useState(false);
+  const form = useOwnerDraft<QuestionForm>(polled);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  // Each read (the first, and after a save) resets the form to what the kernel holds.
-  useEffect(() => {
-    if (settings === undefined) return;
-    setKinds(new Set(settings.allowed_kinds.map((k) => k.kind)));
-    setCap(settings.answer_cap === null ? "" : String(settings.answer_cap));
-    setAuto(settings.auto_mode === true);
-  }, [settings]);
   if (settings === undefined) {
     const latest = read.latest;
     return <Note testId="loomwright-settings-questions-state">{latest === undefined || latest.kind === "ok" ? "Reading the question settings…" : `The question settings can't be read: ${replyProblem("GET /loomwright/workspaces/:id/manager/questions", latest)}.`}</Note>;
   }
+  // What the form shows: the owner's edit, else what the kernel holds.
+  const { kinds, cap, auto } = form.draft ?? { kinds: new Set(settings.allowed_kinds.map((k) => k.kind)), cap: settings.answer_cap === null ? "" : String(settings.answer_cap), auto: settings.auto_mode === true };
+  const edit = (change: Partial<QuestionForm>): void => {
+    form.edit({ kinds, cap, auto, ...change });
+    setSaved(false);
+  };
   const rows = kindRows(settings);
   const pickable = rows.filter((r) => r.selectable);
   const locked = rows.filter((r) => !r.selectable);
@@ -190,18 +231,14 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
   const tickedKinds = pickable.filter((r) => kinds.has(r.kind)).map((r) => r.kind);
   // D65: a kernel that reports auto mode takes it; an older one never sees the key.
   const autoKnown = settings.auto_mode !== undefined;
-  const dirty = tickedKinds.length !== savedKinds.size || tickedKinds.some((k) => !savedKinds.has(k)) || capValue !== settings.answer_cap || (autoKnown && auto !== settings.auto_mode);
+  const dirty = !form.settling && (tickedKinds.length !== savedKinds.size || tickedKinds.some((k) => !savedKinds.has(k)) || capValue !== settings.answer_cap || (autoKnown && auto !== settings.auto_mode));
   const toggle = (kind: string): void => {
     const next = new Set(kinds);
     if (next.has(kind)) next.delete(kind);
     else next.add(kind);
-    setKinds(next);
-    setSaved(false);
+    edit({ kinds: next });
   };
-  const setAll = (on: boolean): void => {
-    setKinds(on ? new Set(pickable.map((r) => r.kind)) : new Set());
-    setSaved(false);
-  };
+  const setAll = (on: boolean): void => edit({ kinds: on ? new Set(pickable.map((r) => r.kind)) : new Set() });
   const save = async (): Promise<void> => {
     if (capValue === undefined) return;
     setBusy(true);
@@ -211,8 +248,12 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
     const allowed = rows.filter((r) => r.selectable && kinds.has(r.kind)).map((r) => r.kind);
     const reply = await saveQuestionSettings(api, workspace, { allowed_kinds: allowed, answer_cap: capValue, ...(autoKnown ? { auto_mode: auto } : {}) });
     setBusy(false);
+    // A refused save keeps the owner's edit on screen; an accepted one gives way to the read that follows.
     if (reply.kind !== "ok") setProblem(refusalText(reply, "PUT /loomwright/workspaces/:id/manager/questions"));
-    else setSaved(true);
+    else {
+      setSaved(true);
+      form.saved();
+    }
     reload();
   };
   return (
@@ -224,10 +265,7 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
             <input
               type="checkbox"
               checked={auto}
-              onChange={() => {
-                setAuto(!auto);
-                setSaved(false);
-              }}
+              onChange={() => edit({ auto: !auto })}
               data-testid="loomwright-settings-auto-toggle"
             />
             <span>Let the Manager answer every run question for this project</span>
@@ -284,10 +322,7 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
           inputMode="numeric"
           value={cap}
           error={capValue === undefined ? `A whole number from 1 to ${ANSWER_CAP_MAX}, or empty.` : undefined}
-          onChange={(e) => {
-            setCap(e.target.value);
-            setSaved(false);
-          }}
+          onChange={(e) => edit({ cap: e.target.value })}
           data-testid="loomwright-settings-cap"
         />
         <Button size="row" variant="primary" loading={busy} disabled={capValue === undefined || !dirty} onClick={() => void save()} data-testid="loomwright-settings-questions-save">
@@ -316,21 +351,19 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
 // ---- Run limit -------------------------------------------------------------------------------------------------------
 
 function RunLimit({ api, pollMs }: Pick<TabProps, "api" | "pollMs">) {
-  const { read, reload } = usePolledRead("settings-run-limit", () => readRunQueue(api), () => false, pollMs);
+  const polled = usePolledRead("settings-run-limit", () => readRunQueue(api), () => false, pollMs);
+  const { read, reload } = polled;
   const limit = read.lastOk?.limit;
-  const [text, setText] = useState("");
+  // The owner's typing over the stored limit (`useOwnerDraft`): no read overwrites it. A re-read that did was a CI flake
+  // on #402; an effect keyed on the stored value still ran after the first read was on screen (#436's mechanism).
+  const box = useOwnerDraft<string>(polled);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  // Reset the box only when the stored limit changes, not on every read: a re-read of the same limit (a read still in
-  // flight when the owner starts typing) must not overwrite the owner's draft. Seen as a CI flake on #402.
-  const stored = limit === undefined ? undefined : limit.runs_at_once;
-  useEffect(() => {
-    if (stored !== undefined) setText(stored === null ? "" : String(stored));
-  }, [stored]);
   if (limit === undefined) {
     const latest = read.latest;
     return <Note testId="loomwright-settings-limit-state">{latest === undefined || latest.kind === "ok" ? "Reading the run limit…" : `The run limit can't be read: ${replyProblem("GET /automate/run-queue", latest)}.`}</Note>;
   }
+  const text = box.draft ?? (limit.runs_at_once === null ? "" : String(limit.runs_at_once));
   const value = wholeOrEmpty(text, 1, RUN_LIMIT_MAX);
   const save = async (): Promise<void> => {
     if (value === undefined) return;
@@ -339,6 +372,7 @@ function RunLimit({ api, pollMs }: Pick<TabProps, "api" | "pollMs">) {
     const reply = await setRunLimit(api, value);
     setBusy(false);
     if (reply.kind !== "ok") setProblem(refusalText(reply, "PUT /automate/run-queue/limit"));
+    else box.saved();
     reload();
   };
   return (
@@ -350,8 +384,8 @@ function RunLimit({ api, pollMs }: Pick<TabProps, "api" | "pollMs">) {
         {"How many /automate runs Studio runs at the same time, across all your projects (one per project at most: a checkout runs one at a time). It is not Loomwright's --limit (how many items one run works through; Loomwright's default is 5) or --parallel (lanes inside one run). A Start sets those per run under Options; left empty, a run works through up to 5 items, one after another."}
       </p>
       <div className="loomwright-queue-start-row">
-        <TextField label="Runs at once" hint={`1 to ${RUN_LIMIT_MAX}; empty is not set (one at a time).`} inputMode="numeric" value={text} error={value === undefined ? `A whole number from 1 to ${RUN_LIMIT_MAX}, or empty.` : undefined} onChange={(e) => setText(e.target.value)} data-testid="loomwright-settings-limit-input" />
-        <Button size="row" variant="secondary" loading={busy} disabled={value === undefined || value === limit.runs_at_once} onClick={() => void save()} data-testid="loomwright-settings-limit-save">
+        <TextField label="Runs at once" hint={`1 to ${RUN_LIMIT_MAX}; empty is not set (one at a time).`} inputMode="numeric" value={text} error={value === undefined ? `A whole number from 1 to ${RUN_LIMIT_MAX}, or empty.` : undefined} onChange={(e) => box.edit(e.target.value)} data-testid="loomwright-settings-limit-input" />
+        <Button size="row" variant="secondary" loading={busy} disabled={value === undefined || value === limit.runs_at_once || box.settling} onClick={() => void save()} data-testid="loomwright-settings-limit-save">
           Save run limit
         </Button>
       </div>
@@ -413,15 +447,19 @@ function Answers({ api, workspace, pollMs }: Pick<TabProps, "api" | "workspace" 
 export const MERGE_PLACEHOLDER = "Merging: not set up in Studio yet; merge PRs by hand.";
 
 export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
+  // Switching the project keeps this tab mounted with a new `workspace` (review r4-4). A project's unsaved form state
+  // (the Manager pick, the question settings draft) belongs to that project, so those two are keyed by it and each
+  // project gets a fresh instance: an edit made for one is never shown, or saved, against another. The run limit is
+  // global, so it stays unkeyed and its unsaved edit survives the switch.
   return (
     <div className="loomwright-area loomwright-settings" data-testid="loomwright-run-settings">
       <section className="loomwright-group" aria-label="Manager">
         <h3 className="loomwright-label">Manager</h3>
-        <ManagerPicker api={api} workspace={workspace} pollMs={pollMs} />
+        <ManagerPicker key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
       </section>
       <section className="loomwright-group" aria-label="Questions">
         <h3 className="loomwright-label">Questions the Manager answers</h3>
-        <QuestionSettings api={api} workspace={workspace} pollMs={pollMs} />
+        <QuestionSettings key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
       </section>
       <section className="loomwright-group" aria-label="Run limit">
         <h3 className="loomwright-label">Run limit</h3>
