@@ -36,6 +36,9 @@
 // is. A coordinator's card that re-asks a relayed lane question (`laneTwinOf`, S1's mirror rule) gets no wake of its own:
 // the lane's question is the one Loomwright waits on, and once it is answered the inbox pass closes the copy with that
 // answer (`../loomwright/lane-view.ts` `notifyLaneQuestions`).
+//
+// D83: a card, stop or lane wake lists the run's earlier Manager answers on the same gate and lane (`prior-answers.ts`),
+// since each wake is a fresh session; the answer tool refuses an answer that does not acknowledge them.
 
 import { statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -71,6 +74,8 @@ import {
 import type { CatalogRead, QuestionSettings } from "./question-routing.js";
 import { resumeComing } from "../loomwright/coordinator-wake.js";
 import { laneTwinOf } from "./lane-twin.js";
+import { lanesNamed, priorAnswers, priorAnswersLines } from "./prior-answers.js";
+import type { QuestionScope } from "./prior-answers.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { lastSessionMessage, laterRunSessionOf } from "./run-sessions.js";
 import { MANAGER_RUN_REF, laneQuestionSettled, stopMovedOn } from "./stale-run-wake.js";
@@ -202,6 +207,11 @@ function leftText(left: number | null | undefined): string {
   return `answers left in this run: ${left === undefined ? "unknown" : String(left)}`;
 }
 
+/** D83: the wake lines listing the run's earlier answers on the question's gate and lane (none when the run is unknown or there are none). */
+function priorLines(store: Store, p: Project, runId: string | undefined, scope: QuestionScope): string[] {
+  return runId === undefined ? [] : priorAnswersLines(priorAnswers(store, p.workspaceId, runId, scope));
+}
+
 function wake(store: Store, p: Project, sourceRef: string, lines: readonly string[], now: Date): boolean {
   return enqueueEvent(store, { kind: "message", payload: { text: lines.join("\n"), agent: p.manager }, sourceRef }, now).created;
 }
@@ -232,6 +242,7 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date): n
         : p.settings.auto_mode
           ? `It asks several questions on one card, which the kernel answers only one at a time: call kernel_run_question_escalate with approval_id ${row.id} and ground "cannot_answer".`
           : "It asks several questions on one card: only the owner answers it.",
+      ...(questions.length === 1 ? priorLines(store, p, activeRunId(store, p.path), { kind, lanes: lanesNamed(kind, questions[0]?.question) }) : []),
       lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
     ];
     if (wake(store, p, `lw-manager-question:${row.id}`, lines, now)) n++;
@@ -286,11 +297,13 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date): n
     const runId = activeRunId(store, p.path);
     if (runId === undefined) continue;
     const coming = resumeComing(store, p.path, typeof ctx.launch.run.run_id === "string" ? ctx.launch.run.run_id : runId);
+    const last = lastSessionMessage(store, id);
     const lines = [
       `A run in project ${p.path} stopped: session ${id} ended its turn with no held call, and its run is not done. Its last words:`,
-      fence(lastSessionMessage(store, id) ?? "(nothing)"),
+      fence(last ?? "(nothing)"),
       stalledLine(coming),
       `If it asks a question: ${standing(store, p, RUN_STOP_QUESTION, catalog, `and session_id ${id}`)} Name it by session_id ${id}.`,
+      ...priorLines(store, p, runId, { kind: RUN_STOP_QUESTION, lanes: lanesNamed(last) }),
       lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
     ];
     if (wake(store, p, `lw-manager-stop:${id}`, lines, now)) n++;
@@ -347,6 +360,7 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
       auto
         ? autoStanding(p, row.parent_run_id, answersLeft(store, p.settings, p.workspaceId, row.parent_run_id), `and lane ${JSON.stringify(lane)}${serialize}, or escalate with the same lane`)
         : `The owner allows you to answer ${kind} (${leftText(answersLeft(store, p.settings, p.workspaceId, row.parent_run_id))}). Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/, or the lane's own under the lane directory) or your memory, with kernel_run_question_answer and lane ${JSON.stringify(lane)}${serialize}; otherwise call kernel_run_question_escalate with the same lane. Never guess.`,
+      ...priorLines(store, p, row.parent_run_id, { kind, lanes: [e.lane] }),
       lookupGuide(store, p.manager, laneEvidence(store, row.checkout, row.parent_run_id, e.lane, toolUseId)),
     ];
     if (wake(store, p, `lw-manager-lane:${row.lane_run}:${e.lane}:${key}`, lines, now)) n++;
