@@ -686,8 +686,9 @@ function laneRunOf(store: Store, parentRunId: string, agent: string): { run: Lan
 /** The lane question's kind: its header, or for a scope hold the gate it answers. `auto` (D65): a question with no header answers as `lane_question`. */
 export function laneQuestionKind(q: { readonly tool_use_id: string; readonly header: string | null; readonly question: string | null; readonly lane: string; readonly options: readonly string[] }, auto = false): string | ManagerResult {
   if (q.tool_use_id === SCOPE_HOLD_ID) {
-    // A decided Serialize waits on another lane, not on an answer: re-choosing it stays the owner's.
-    if (scopeWaitOf(q) !== null) return no("scope_wait", `${q.lane} waits for another lane after Serialize: only the owner chooses Serialize again`);
+    // A decided Serialize waits on another lane, not on an answer: no one is asked. Its coordinator re-runs Loomwright's
+    // own `lane-scope-decide … serialize --after` once that lane is ready for release (Loomwright 18.17.0's `scope_wait`).
+    if (scopeWaitOf(q) !== null) return no("scope_wait", `${q.lane} waits for ${scopeWaitOf(q) as string} after Serialize: there is nothing to answer`);
     const gate = scopeGateOf(q);
     return gate ?? no("not_a_gate_code", `${q.lane} is held, but Loomwright names no gate it answers`);
   }

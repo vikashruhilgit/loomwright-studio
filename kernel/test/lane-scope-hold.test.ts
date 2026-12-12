@@ -28,6 +28,7 @@ import { resolvedPath } from "../src/protected-paths.js";
 import { lanesRootOf } from "../src/loomwright/lanes.js";
 import type { ScriptResult, ScriptRun } from "../src/loomwright/lanes.js";
 import { ownerQuestionsOf } from "../src/sessions/owner-question.js";
+import { laneQuestionKind } from "../src/automate/question-routing.js";
 import { toolEnv } from "./fixtures/loomwright-run-files/harness.js";
 import type { ToolEnv } from "./fixtures/loomwright-run-files/harness.js";
 
@@ -393,6 +394,13 @@ describe("a coordinator's own card about a held lane (live card #138)", () => {
     expect(laneCardsOf(env.store)).toEqual([]);
     const [view] = await workspaceLanes(env.store, env.checkout, deps());
     expect(view?.questions.find((q) => q.lane === "L9")?.scope).toEqual({ gate: "scope_wait", answerable: false, waits_for: "L8", check: null });
+  });
+
+  it("the live case: the Manager is given nothing to answer, and the owner is not asked to Serialize again", () => {
+    const kind = laneQuestionKind({ ...waiting(), header: "scope_wait" });
+    expect(kind).toMatchObject({ ok: false, error: "scope_wait" });
+    expect(JSON.stringify(kind)).not.toMatch(/owner/);
+    expect(laneQuestionKind(drift())).toBe("AUT-DRIFT");
   });
 
   it("a copy of a hold that does ask AUT-DRIFT is delivered through lane-answer scope_hold (18.15.0+), once", async () => {
