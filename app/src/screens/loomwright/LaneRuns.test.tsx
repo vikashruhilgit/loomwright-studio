@@ -188,59 +188,89 @@ describe("the Queue tab's lanes", () => {
   });
 
   describe("a lane held before it writes code (scope_hold)", () => {
+    const LP_SCOPE_TEXT = "L6 (28m.md) plans files outside its Touches: app/src/x.tsx. Extend its Touches to cover them, revise the plan to stay inside them, or stop this item?";
     const hold = (over: Partial<LaneQuestion> = {}): LaneQuestion => ({
-      lane: "L1",
+      lane: "L6",
       tool_use_id: "scope_hold",
-      question: "L1 is held before its Supervisor phase (scope_hold): run lane-scope-check L1 …",
-      header: "AUT-OVERLAP",
-      options: ["Serialize", "Continue in parallel", "Defer to next wave", "Revise"],
-      asked_at: "2026-12-08T22:51:02Z",
-      scope: { gate: "AUT-OVERLAP", waits_for: null, after: ["L2"], check: ["overlap — kernel/src/x.ts shared with L2 (saved brief)"] },
+      question: LP_SCOPE_TEXT,
+      header: "LP-SCOPE",
+      options: ["Extend Touches", "Revise plan", "Stop"],
+      asked_at: "2026-12-10T13:23:05Z",
+      scope: { gate: "LP-SCOPE", answerable: true, waits_for: null, check: ["clear", "widening — app/src/x.tsx"] },
       ...over,
     });
 
-    it("words it for the owner, shows the re-check, and serializes after the picked lane", async () => {
+    it("shows Loomwright's own question and options, and sends the owner's pick (Loomwright 18.15.0+)", async () => {
       const fake = fakeBridge();
       fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [laneRun({ questions: [hold()] })] }));
       fake.route("POST /loomwright/workspaces/:id/lanes/answer", (req) => {
-        expect(req.body).toEqual({ parent_run_id: "automate-2026-12-07-100000", lane: "L1", tool_use_id: "scope_hold", label: "Serialize", after: "L2" });
-        return ok({ ok: true, status: "held", line: "L1 waits for L2. When L2 is ready for release, choose Serialize again to bring its work into L1.", lines: ["lane-scope-decide: held — L1 waits for L2 (running)"] });
+        expect(req.body).toEqual({ parent_run_id: "automate-2026-12-07-100000", lane: "L6", tool_use_id: "scope_hold", label: "Extend Touches" });
+        return ok({ ok: true, status: "released", line: "L6 is released and relaunched.", lines: ["lane-answer: L6 LP-SCOPE — Extend Touches ⇒ lane-scope-decide continue"] });
       });
       render(<LaneRuns api={fake.bridge} workspace={5} pollMs={10_000} />);
       const row = await screen.findByTestId("loomwright-lane-scope-hold");
-      expect(row.textContent).toMatch(/L1 saved its plan and is held before it writes code/);
-      expect(row.textContent).not.toMatch(/lane-scope-check/);
-      expect(screen.getByTestId("loomwright-lane-scope-check").textContent).toMatch(/kernel\/src\/x\.ts shared with L2/);
+      expect(row.getAttribute("data-answerable")).toBe("true");
+      expect(row.textContent).toMatch(/L6 saved a plan that reaches files outside its item's Touches/);
+      expect(within(row).getByTestId("loomwright-lane-scope-question").textContent).toBe(LP_SCOPE_TEXT);
+      expect(within(row).getByTestId("loomwright-lane-scope-check").textContent).toMatch(/widening — app\/src\/x\.tsx/);
+      expect(within(row).getAllByTestId("loomwright-lane-answer").map((b) => b.textContent)).toEqual(["Extend Touches", "Revise plan", "Stop"]);
+      expect(row.textContent).toMatch(/Also in Approvals\./);
+      // S2: a held lane's decision takes no note (it has no lane session to carry one), so none is offered.
+      expect(within(row).queryByTestId("loomwright-lane-note")).toBeNull();
       expect(screen.queryByTestId("loomwright-lane-question")).toBeNull();
-      fireEvent.click(within(row).getByText("Serialize after L2"));
-      expect((await screen.findByTestId("loomwright-lane-scope-outcome")).textContent).toMatch(/^L1 waits for L2\./);
+      fireEvent.click(within(row).getByText("Extend Touches"));
+      expect((await screen.findByTestId("loomwright-lane-scope-outcome")).textContent).toBe("L6 is released and relaunched.");
     });
 
-    it("sends Defer to next wave with no lane, and shows a merge to run by hand for integrate", async () => {
+    it("AUT-OVERLAP's Serialize is one button: Loomwright's question names the lane, so no lane picker", async () => {
       const fake = fakeBridge();
-      fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [laneRun({ questions: [hold()] })] }));
-      fake.route("POST /loomwright/workspaces/:id/lanes/answer", () => ok({ ok: true, status: "integrate", line: "L1 stays held.", lines: ["lane-scope-decide: integrate — …", "git merge --no-ff abc -m \"m\""] }));
+      const overlap = hold({ header: "AUT-OVERLAP", question: "L6 shares app/src/x.tsx with L2 in this wave. Serialize after L2 …?", options: ["Serialize", "Continue in parallel", "Defer to next wave", "Revise"], scope: { gate: "AUT-OVERLAP", answerable: true, waits_for: null, check: null } });
+      fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [laneRun({ questions: [overlap] })] }));
+      fake.route("POST /loomwright/workspaces/:id/lanes/answer", () => ok({ ok: true, status: "integrate", line: "L6 stays held.", lines: ["lane-scope-decide: integrate — …", "git merge --no-ff abc -m \"m\""] }));
       render(<LaneRuns api={fake.bridge} workspace={5} pollMs={10_000} />);
-      fireEvent.click(await screen.findByText("Defer to next wave"));
+      const row = await screen.findByTestId("loomwright-lane-scope-hold");
+      expect(within(row).queryByTestId("loomwright-lane-scope-after")).toBeNull();
+      fireEvent.click(within(row).getByText("Serialize"));
       const out = await screen.findByTestId("loomwright-lane-scope-outcome");
       expect(out.getAttribute("data-status")).toBe("integrate");
       expect(out.textContent).toMatch(/git merge --no-ff abc/);
-      expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")[0]?.req.body).toEqual({ parent_run_id: "automate-2026-12-07-100000", lane: "L1", tool_use_id: "scope_hold", label: "Defer to next wave" });
+      expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")[0]?.req.body).toEqual({ parent_run_id: "automate-2026-12-07-100000", lane: "L6", tool_use_id: "scope_hold", label: "Serialize" });
     });
 
-    it("a chosen Serialize offers only a re-check of the lane it waits for", async () => {
+    it("shows Loomwright's refusal in its words", async () => {
       const fake = fakeBridge();
-      fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [laneRun({ questions: [hold({ header: "scope_wait", options: [], scope: { gate: "AUT-OVERLAP", waits_for: "L2", after: ["L2"], check: null } })] })] }));
-      fake.route("POST /loomwright/workspaces/:id/lanes/answer", () => refused(409, "lane_scope_refused", "Loomwright didn't change L1: L2 ended escalated"));
+      fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [laneRun({ questions: [hold()] })] }));
+      fake.route("POST /loomwright/workspaces/:id/lanes/answer", () => refused(409, "lane_scope_refused", "Loomwright didn't change L6: L6 is not held at the scope re-gate"));
       render(<LaneRuns api={fake.bridge} workspace={5} pollMs={10_000} />);
       const row = await screen.findByTestId("loomwright-lane-scope-hold");
-      expect(row.textContent).toMatch(/L1 waits for L2 \(you chose Serialize\)/);
+      fireEvent.click(within(row).getByText("Stop"));
+      await waitFor(() => expect(within(row).getByRole("alert").textContent).toBe("Loomwright didn't change L6: L6 is not held at the scope re-gate"));
+    });
+
+    it("an install older than 18.15.0: read-only, says what Studio needs, sends nothing", async () => {
+      const fake = fakeBridge();
+      fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [laneRun({ questions: [hold({ scope: { gate: "LP-SCOPE", answerable: false, waits_for: null, check: ["clear"] } })] })] }));
+      render(<LaneRuns api={fake.bridge} workspace={5} pollMs={10_000} />);
+      const row = await screen.findByTestId("loomwright-lane-scope-hold");
+      expect(row.getAttribute("data-answerable")).toBe("false");
       expect(within(row).queryAllByTestId("loomwright-lane-answer")).toHaveLength(0);
-      // S2: a held lane's decision takes no note (lane-scope-decide has none), so none is offered.
-      expect(within(row).queryByTestId("loomwright-lane-note")).toBeNull();
-      fireEvent.click(within(row).getByTestId("loomwright-lane-scope-recheck"));
-      await waitFor(() => expect(within(row).getByRole("alert").textContent).toBe("Loomwright didn't change L1: L2 ended escalated"));
-      expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")[0]?.req.body).toMatchObject({ label: "Serialize" });
+      expect(within(row).getByTestId("loomwright-lane-scope-readonly").textContent).toBe("Deciding a held lane here needs Loomwright 18.15.0 or later. Update Loomwright, or decide it with Loomwright.");
+      expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")).toHaveLength(0);
+    });
+
+    it("a chosen Serialize and a clear hold take no answer: words only, no button", async () => {
+      const fake = fakeBridge();
+      const waiting = hold({ header: "scope_wait", options: [], question: "L6 waits for L2 (Serialize): re-run …", scope: { gate: "scope_wait", answerable: false, waits_for: "L2", check: null } });
+      const clear = hold({ lane: "L7", header: "scope_clear", options: [], question: "L7 is held … clear", scope: { gate: "scope_clear", answerable: false, waits_for: null, check: ["clear"] } });
+      fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [laneRun({ questions: [waiting, clear] })] }));
+      render(<LaneRuns api={fake.bridge} workspace={5} pollMs={10_000} />);
+      const rows = await screen.findAllByTestId("loomwright-lane-scope-hold");
+      expect(rows[0]?.textContent).toMatch(/L6 waits for L2 \(you chose Serialize\)/);
+      expect(rows[1]?.textContent).toMatch(/the run's coordinator continues it\. Nothing to decide\./);
+      for (const row of rows) {
+        expect(within(row).queryAllByTestId("loomwright-lane-answer")).toHaveLength(0);
+        expect(within(row).queryByTestId("loomwright-lane-scope-readonly")).toBeNull();
+      }
     });
   });
 

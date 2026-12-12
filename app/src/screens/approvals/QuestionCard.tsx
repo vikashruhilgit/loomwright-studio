@@ -64,15 +64,20 @@ export function ownerQuestionsOf(a: Approval): readonly OwnerQuestion[] | undefi
  * S5: the lane a kernel-held lane question card asks for (`{lane, run}`), or `undefined` for any other card. The kernel
  * holds it with no session (payload `source: "lane-question"`) and sends the answer to the lane itself.
  */
-export function laneQuestionOf(a: Approval): { readonly lane: string; readonly run: string } | undefined {
+export function laneQuestionOf(a: Approval): { readonly lane: string; readonly run: string; readonly held: boolean } | undefined {
   const p = a.payload;
   if (a.requesting_session !== null || !isRecord(p) || p.source !== "lane-question" || typeof p.lane !== "string" || typeof p.parent_run_id !== "string") return undefined;
-  return { lane: p.lane, run: p.parent_run_id };
+  // A lane held before it writes code (`scope_hold`, Loomwright 18.15.0+): its decision carries no note.
+  return { lane: p.lane, run: p.parent_run_id, held: p.tool_use_id === "scope_hold" };
 }
 
 /** The gate line of a lane question card (S5), by its state. Every value read from the payload goes through `printable`. */
-function laneGateText(a: Approval, lane: { readonly lane: string; readonly run: string }, verb: string): string {
+function laneGateText(a: Approval, lane: { readonly lane: string; readonly run: string; readonly held: boolean }, verb: string): string {
   const l = printable(lane.lane);
+  if (a.status === "pending" && lane.held) {
+    return `Lane ${l} of run ${printable(lane.run)} is held before it writes code until you decide. ${verb} sends your choice to Loomwright, which decides the lane with it. Decline leaves the lane held; you can still decide it on the Loomwright page, Lanes tab.`;
+  }
+  if (a.withdrawn_question === "lane_question_gone" && lane.held) return `Withdrawn: lane ${l} is no longer held for this question. It was decided elsewhere, or Loomwright asks it again with other options.`;
   if (a.status === "pending") {
     return `Lane ${l} of run ${printable(lane.run)} waits until you answer. ${verb} sends your choice to the lane. Decline leaves the lane waiting; you can still answer it on the Loomwright page, Lanes tab.`;
   }
@@ -81,6 +86,15 @@ function laneGateText(a: Approval, lane: { readonly lane: string; readonly run: 
   if (a.withdrawn_question === "lane_run_closed") return "Withdrawn: the run closed before you answered.";
   if (a.status === "denied") return `You declined to answer. Lane ${l} still waits; answer it on the Loomwright page, Lanes tab.`;
   return `Studio sends your answer to lane ${l}. If it can't, you get a notification.`;
+}
+
+/**
+ * Item 11: the gate line of the coordinator's copy of a lane question, closed when that lane question had its answer:
+ * where it was answered, and that the run got the same answer. Every value read from the approval goes through `printable`.
+ */
+function twinText(a: Approval, e: NonNullable<Approval["answered_elsewhere"]>): string {
+  const lane = a.lane_twin_of === undefined ? "The lane" : `Lane ${printable(a.lane_twin_of.lane)}`;
+  return `${answeredElsewhereSentence(e)} ${lane} asked the same question and has this answer; the run got it too, so this card needed no answer.`;
 }
 
 /**
@@ -156,7 +170,7 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
         const answered = a.answers?.[q.question];
         const note = pending ? (draft.notes[q.question] ?? "") : (a.notes?.[q.question] ?? "");
         return (
-          <fieldset key={q.question} className="approvals-question" data-testid="question" style={{ border: "none", margin: 0, padding: "var(--space-2, 8px) 0" }} disabled={!pending || disabled}>
+          <fieldset key={q.question} className="approvals-question" data-testid="question" disabled={!pending || disabled}>
             <legend className="approvals-label" data-testid="question-header">
               {printable(q.header)}
             </legend>
@@ -186,7 +200,7 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
                 {answered === undefined ? "Not answered." : <>Answered: <strong>{printable(answered)}</strong></>}
               </p>
             )}
-            {pending ? (
+            {pending && lane?.held === true ? null : pending ? (
               <label className="approvals-merge-text" style={{ display: "grid", gap: "var(--space-1, 4px)", marginTop: "var(--space-2, 8px)" }}>
                 <span className="approvals-label">Note (optional, goes to the run with your answer)</span>
                 <textarea
@@ -212,6 +226,8 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
           <>
             <strong>The run waits until you answer.</strong> {verb} sends your choice back to it; Decline tells it you won't answer, and it stops at this step. Stopping the session withdraws this card.
           </>
+        ) : !pending && a.answered_elsewhere !== undefined ? (
+          twinText(a, a.answered_elsewhere)
         ) : a.withdrawn_question !== undefined ? (
           "Withdrawn by the kernel before you answered: the session that asked has ended."
         ) : a.status === "denied" ? (

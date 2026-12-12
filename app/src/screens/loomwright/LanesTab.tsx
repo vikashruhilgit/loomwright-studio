@@ -25,7 +25,8 @@
 //
 // With no `?run=` (2026-12-11, owner), the page shows Running now first: each unfinished run's working lanes with their
 // state, step, waiting question, item and newest log line, each lane one click (`&lane=`) from its full block, which
-// opens and scrolls into view. History, the finished runs, follows. Everything from Loomwright
+// opens and scrolls into view. A lane's waiting question is answered on its row (2026-12-12): the kernel-held card with
+// the Approvals screen's form (`approvals/LaneQuestionAnswer.tsx`), or a link to the lane's block when no card is held. History, the finished runs, follows. Everything from Loomwright
 // and the logs renders as React text only; PR links only for github.com URLs. The page never merges, never edits a lane
 // or a run file, and the kernel refuses its Stop and its notes to a kernel-started session.
 import { useEffect, useId, useRef, useState } from "react";
@@ -35,6 +36,8 @@ import { Badge } from "../../components/Badge/Badge";
 import type { BadgeTone } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { printable } from "../approvals/printable";
+import { LaneQuestionAnswers, pendingLaneCards } from "../approvals/LaneQuestionAnswer";
+import { useResource } from "../../store/react";
 import { safe } from "../settings/model";
 import { durationText } from "../sessions/model";
 import { RunReply, laneSummary, replyToRun } from "../tasks/ParkedRunCard";
@@ -558,9 +561,27 @@ export function currentStep(lane: Pick<LaneDetail, "steps">): string | null {
   return step === undefined ? null : step.name;
 }
 
+/**
+ * A lane's waiting question on its Running now row (2026-12-12): the kernel-held card answered in place, with the
+ * Approvals screen's form. A question with no card (a scope hold, or one the kernel holds no card for) links to the
+ * lane's block, which answers it with Loomwright's `lane-answer`.
+ */
+function WaitingQuestion({ api, workspace, runId, lane, onAnswered }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly lane: string; readonly onAnswered: () => void }) {
+  const approvals = useResource("approvals", api);
+  const cards = pendingLaneCards(approvals?.data?.approvals, runId, lane);
+  if (cards.length === 0) {
+    return (
+      <a className="loomwright-link loomwright-item-evidence" href={laneLink(workspace, runId, lane)} data-testid="lanes-now-answer-link">
+        {`Answer ${safe(lane)}'s question`}
+      </a>
+    );
+  }
+  return <LaneQuestionAnswers api={api} run={runId} lane={lane} onAnswered={onAnswered} />;
+}
+
 /** One unfinished run's live lanes for Running now, each one click from its block (log, steps and question). */
 function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly pollMs: number }) {
-  const { read } = usePolledRead(`lane-page:${workspace}:${runId}`, () => readLanePage(api, workspace, runId), (body) => !body.run.settled, pollMs);
+  const { read, reload } = usePolledRead(`lane-page:${workspace}:${runId}`, () => readLanePage(api, workspace, runId), (body) => !body.run.settled, pollMs);
   const run = read.lastOk?.run;
   if (run === undefined) {
     return (
@@ -605,6 +626,7 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
                 {latest === undefined || latest === null ? null : (
                   <ClippedValue value={printable(latest.text, false)} what="log line" className="loomwright-quiet" testId="lanes-now-log" />
                 )}
+                {l.questions.length === 0 ? null : <WaitingQuestion api={api} workspace={workspace} runId={runId} lane={l.lane} onAnswered={reload} />}
               </li>
             );
           })}

@@ -558,7 +558,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     sessions = manager;
     await manager.reapOrphans();
     // D70: the machine watch reads the System health page's own sampler, not the os-only stub.
-    setMachineHealthSource(healthWatchSource(HEALTH_SAMPLER, store, () => manager.loomwrightStatus(), () => now().getTime()));
+    setMachineHealthSource(healthWatchSource(HEALTH_SAMPLER, store, () => manager.loomwrightStatus()));
     // 28o: no session is live yet, so a question card still pending from before this start can never be answered.
     withdrawOwnerQuestions(store, null, "kernel_start", now().toISOString());
     // S1, invariant 2: a card delivery a stopped kernel claimed and never finished is finished now (in the background:

@@ -10,12 +10,18 @@ export function useHealthSummary(api: StudioBridge, live: boolean, pollMs: numbe
   useEffect(() => {
     if (!live) return undefined;
     let alive = true;
+    // One read at a time, like the page: a slow kernel answer is waited for, never overlapped by the next poll.
+    let inFlight = false;
     const read = async (): Promise<void> => {
+      if (inFlight) return;
+      inFlight = true;
       try {
         const result = await api.request<HealthSummaryResponse>({ method: "GET", path: "/health/summary" });
         if (alive && result.ok && typeof result.body?.summary === "object" && result.body.summary !== null) setSummary(result.body.summary);
       } catch {
         // A failed IPC call keeps the last numbers.
+      } finally {
+        inFlight = false;
       }
     };
     void read();

@@ -164,8 +164,11 @@ export interface ToolPolicy {
    * `--merge-parked <run_id>` for. Under a merge profile every driver `--run`
    * must equal it and every `<run_file> --result` must name `<run_id>.md`
    * (`matchLoomwrightScript`); a merge profile without it admits neither (fail
-   * closed). Set only by the kernel's launch (`automate/launch.ts`) from the
-   * checked payload, never by a charter or settings file.
+   * closed). A parallel coordinator's resume is pinned to its run too: its
+   * `lane-sampler.sh` call must name it (`LANE_SAMPLER`); an unpinned
+   * coordinator (a new run) is pinned per call by the gate to its checkout's one
+   * running parallel run. Set only by the kernel's launch (`automate/launch.ts`)
+   * from the checked payload, never by a charter or settings file.
    */
   readonly loomwrightRunId?: string;
   /**
@@ -281,6 +284,8 @@ export interface StartSessionParams {
    * launch (`automate/launch.ts`) passes it. Absent: the session provider.
    */
   readonly authUse?: "run";
+  /** D78: admit beside the agent's live run sessions (`AdmissionRequest.besideRuns`). Only a Manager wake passes it. */
+  readonly besideRuns?: boolean;
 }
 
 export interface ResumeSessionParams {
@@ -307,6 +312,8 @@ export interface ResumeSessionParams {
   readonly dryRun?: boolean;
   /** As `StartSessionParams.claimHolder`: every attempt of this resume carries it. Absent ⇒ none. */
   readonly claimHolder?: string;
+  /** D78: as `StartSessionParams.besideRuns`, on every attempt of this resume. */
+  readonly besideRuns?: boolean;
 }
 
 /** Resume is retryable, up to this many attempts in total (AC6). */
@@ -481,6 +488,13 @@ export interface AdmissionRequest {
    * live row (fail closed).
    */
   readonly session?: number;
+  /**
+   * D78: a project Manager's wake (`../brain/handler.ts`, from a kernel-written `lw-manager-*` queue ref) is admitted
+   * beside the Manager's own run sessions: the agent's `sessions_at_once` count leaves out its live kernel run sessions
+   * (a page run's coordinator, D56), so a lane question raised while the coordinator runs is answered then, not after it
+   * ends. Every other live session of the agent still counts. Absent: every live row counts, as before.
+   */
+  readonly besideRuns?: boolean;
 }
 
 /**

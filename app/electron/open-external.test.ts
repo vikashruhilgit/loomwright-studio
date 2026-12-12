@@ -293,6 +293,12 @@ describe("a kernel-answered address", () => {
     expect(isAllowedExternal(loopback, PORT, { mcp: {}, upgrade: loopback }, NOW)).toBe(false);
   });
 
+  it("D75: remembers a Slack connect's authorize_url like the trackers'", () => {
+    const slack = "https://slack.com/oauth/v2_user/authorize?client_id=1.2&state=s1";
+    const state = remember(NO_KERNEL_URLS, connect("slack", slack));
+    expect(isAllowedExternal(slack, PORT, state, NOW)).toBe(true);
+  });
+
   it("ignores a request that is not shaped like one, and never changes its input", () => {
     const state = remember(NO_KERNEL_URLS, connect("jira", AUTHORIZE));
     const before = JSON.stringify(state);

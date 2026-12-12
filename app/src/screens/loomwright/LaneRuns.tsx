@@ -5,8 +5,12 @@
 // tokens, the coordinator's tokens, a lane that ran on a key, the last stop with each lane's outcome, and each pending lane question with its
 // own options as buttons and an optional note (`POST …/lanes/answer`, the owner's route; Loomwright's `lane-answer`
 // records the note and resumes the lane).
-// A lane held before it writes code (Loomwright's scope re-gate, `scope_hold`) is shown in the owner's words with
-// Loomwright's re-check, a lane picker for Serialize, and the answer's outcome in words (`lane-scope-decide`).
+// A lane held before it writes code (Loomwright's scope re-gate, `scope_hold`) is shown with Loomwright's own question,
+// its re-check and its own options as buttons (Loomwright 18.15.0+: `lane-answer … scope_hold`, which decides it), and
+// the answer's outcome in words. On an older Loomwright it is shown read-only. The same question is an Approvals card.
+// 2026-12-12: a question with a pending kernel-held card on a run the Queue tab shows as a run card (`onCard`) is
+// answered on that card's "Waiting on you" form; here it is one line pointing there, so the Queue tab has one control
+// per question. Scope holds, a question with no pending card, and a run with no card keep their row here.
 // A question with several parts (S10) is one card: one choice per part, one Submit that sends every part together.
 // Everything read from Loomwright renders as React text only; PR links only for github.com URLs, opened in the browser
 // through the allowlisted `openExternal` channel (S11: the window itself opens no new window).
@@ -14,12 +18,14 @@ import { useId, useState } from "react";
 import type { LaneAnswerResponse, LaneQuestion, LaneQuestionPart, LaneRunView, ScopeHoldView, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
-import { SelectField, TextField } from "../../components/Input/Input";
+import { TextField } from "../../components/Input/Input";
 import { countText } from "../../components/format";
 import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
 import { answerLane, readLanes, replyProblem, usePolledRead } from "./cockpit-api";
 import { Note } from "./parts";
+import { pendingLaneCards } from "../approvals/LaneQuestionAnswer";
+import { useResource } from "../../store/react";
 import { lanesLink } from "./route";
 import { CopyButton } from "../../components/CopyValue/CopyValue";
 
@@ -219,22 +225,34 @@ export interface ScopeOutcome {
   readonly answer: LaneAnswerResponse;
 }
 
+/** The Loomwright version from which Studio answers a held lane (the kernel's `SCOPE_QUESTION_MIN_VERSION`). */
+const SCOPE_QUESTION_MIN_VERSION = "18.15.0";
+
 /** What a held lane is held for, in the owner's words. */
 function scopeHoldWords(q: LaneQuestion, scope: ScopeHoldView): string {
-  if (scope.waits_for !== null) return `${q.lane} waits for ${scope.waits_for} (you chose Serialize). Once ${scope.waits_for} is ready for release, check again to bring its work into ${q.lane}.`;
+  if (scope.waits_for !== null) return `${q.lane} waits for ${scope.waits_for} (you chose Serialize). Loomwright brings its work into ${q.lane} once ${scope.waits_for} is ready for release.`;
+  if (scope.gate === "scope_clear") return `${q.lane} is held before it writes code, and its scope check is clear: the run's coordinator continues it. Nothing to decide.`;
   if (scope.gate === "LP-SCOPE") return `${q.lane} saved a plan that reaches files outside its item's Touches, and is held before it writes code.`;
-  return `${q.lane} saved its plan and is held before it writes code: its files may overlap another lane of this wave.`;
+  if (scope.gate === "AUT-OVERLAP") return `${q.lane} saved its plan and is held before it writes code: its files may overlap another lane of this wave.`;
+  return `${q.lane} saved its plan and is held before it writes code.`;
 }
 
-/** A lane held before it writes code: Loomwright's re-check, its options, and Serialize after a lane the owner picks (the Queue tab and the Lanes page). */
+/** Why a held lane shows no buttons, or `null` when it does. */
+function scopeReadOnlyWords(q: LaneQuestion, scope: ScopeHoldView): string | null {
+  if (scope.answerable) return null;
+  if (scope.waits_for !== null || scope.gate === "scope_clear" || scope.gate === "scope_wait") return null;
+  if (q.options.length === 0) return "Loomwright can't read this lane's scope now, so it offers nothing to choose. Decide it with Loomwright.";
+  return `Deciding a held lane here needs Loomwright ${SCOPE_QUESTION_MIN_VERSION} or later. Update Loomwright, or decide it with Loomwright.`;
+}
+
+/** A lane held before it writes code: Loomwright's question, its re-check and its own options (the Queue tab and the Lanes page). */
 export function ScopeHoldRow({ api, workspace, parentRunId, q, scope, onAnswered }: { readonly api: StudioBridge; readonly workspace: number; readonly parentRunId: string; readonly q: LaneQuestion; readonly scope: ScopeHoldView; readonly onAnswered: (outcome: ScopeOutcome | null) => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [after, setAfter] = useState<string>(scope.after[0] ?? "");
-  const answer = async (label: string, afterLane?: string): Promise<void> => {
+  const answer = async (label: string): Promise<void> => {
     setBusy(label);
     setProblem(null);
-    const reply = await answerLane(api, workspace, { parent_run_id: parentRunId, lane: q.lane, tool_use_id: q.tool_use_id, label, ...(afterLane === undefined ? {} : { after: afterLane }) });
+    const reply = await answerLane(api, workspace, { parent_run_id: parentRunId, lane: q.lane, tool_use_id: q.tool_use_id, label });
     setBusy(null);
     if (reply.kind === "ok") onAnswered({ lane: q.lane, answer: reply.body });
     else {
@@ -242,14 +260,20 @@ export function ScopeHoldRow({ api, workspace, parentRunId, q, scope, onAnswered
       onAnswered(null);
     }
   };
-  const options = scope.waits_for !== null ? [] : q.options;
+  const options = scope.answerable ? q.options : [];
+  const readOnly = scopeReadOnlyWords(q, scope);
   return (
-    <li className="loomwright-item" data-testid="loomwright-lane-scope-hold" data-lane={q.lane}>
+    <li className="loomwright-item loomwright-scope-hold" data-testid="loomwright-lane-scope-hold" data-lane={q.lane} data-answerable={scope.answerable ? "true" : "false"}>
       <span>
         <Badge tone="attention">{`${safe(q.lane)} held`}</Badge>
-        {scope.gate === null ? null : <span className="loomwright-mono">{` ${scope.gate}`}</span>}
+        {scope.gate === null ? null : <span className="loomwright-mono">{` ${safe(scope.gate)}`}</span>}
         {` ${safe(scopeHoldWords(q, scope))}`}
       </span>
+      {scope.answerable && q.question !== null ? (
+        <span className="loomwright-quiet" data-testid="loomwright-lane-scope-question">
+          {safe(q.question)}
+        </span>
+      ) : null}
       {scope.check === null || scope.check.length === 0 ? null : (
         <ul className="loomwright-items" aria-label={`What ${safe(q.lane)} shares`} data-testid="loomwright-lane-scope-check">
           {scope.check.map((l, i) => (
@@ -260,38 +284,17 @@ export function ScopeHoldRow({ api, workspace, parentRunId, q, scope, onAnswered
         </ul>
       )}
       <span className="loomwright-start">
-        {scope.gate === null ? <span className="loomwright-quiet">Studio can't read which question this lane is held for; answer it with Loomwright.</span> : null}
-        {scope.gate !== null && scope.waits_for !== null ? (
-          <Button size="row" variant="secondary" loading={busy === "Serialize"} disabled={busy !== null} onClick={() => void answer("Serialize")} data-testid="loomwright-lane-scope-recheck">
-            {`Check ${safe(scope.waits_for)} again`}
+        {readOnly === null ? null : (
+          <span className="loomwright-quiet" data-testid="loomwright-lane-scope-readonly">
+            {readOnly}
+          </span>
+        )}
+        {options.map((label) => (
+          <Button key={label} size="row" variant="secondary" loading={busy === label} disabled={busy !== null} onClick={() => void answer(label)} data-testid="loomwright-lane-answer">
+            {safe(label)}
           </Button>
-        ) : null}
-        {scope.gate === null
-          ? null
-          : options.map((label) =>
-              label === "Serialize" ? (
-                <span key={label} className="loomwright-start" data-testid="loomwright-lane-scope-serialize">
-                  {scope.after.length === 0 ? (
-                    <span className="loomwright-quiet">No other lane of this wave is left to wait for.</span>
-                  ) : (
-                    <SelectField label="Wait for" value={after} onChange={(e) => setAfter(e.target.value)} disabled={busy !== null} data-testid="loomwright-lane-scope-after">
-                      {scope.after.map((l) => (
-                        <option key={l} value={l}>
-                          {safe(l)}
-                        </option>
-                      ))}
-                    </SelectField>
-                  )}
-                  <Button size="row" variant="secondary" loading={busy === label} disabled={busy !== null || after === ""} onClick={() => void answer(label, after)} data-testid="loomwright-lane-answer">
-                    {after === "" ? "Serialize" : `Serialize after ${safe(after)}`}
-                  </Button>
-                </span>
-              ) : (
-                <Button key={label} size="row" variant="secondary" loading={busy === label} disabled={busy !== null} onClick={() => void answer(label)} data-testid="loomwright-lane-answer">
-                  {safe(label)}
-                </Button>
-              ),
-            )}
+        ))}
+        {scope.answerable ? <span className="loomwright-quiet">Also in Approvals.</span> : null}
         {problem === null ? null : (
           <span className="loomwright-problem" role="alert">
             {problem}
@@ -321,8 +324,22 @@ export function ScopeOutcomeNote({ outcome }: { readonly outcome: ScopeOutcome }
   );
 }
 
+/**
+ * A question of a run the Queue tab shows as a run card: while it has a pending kernel-held card, the run card's
+ * "Waiting on you" form answers it, so this is one line pointing there; otherwise its own row.
+ */
+function OnCardQuestion(props: { readonly api: StudioBridge; readonly workspace: number; readonly parentRunId: string; readonly q: LaneQuestion; readonly onAnswered: () => void }) {
+  const approvals = useResource("approvals", props.api);
+  if (pendingLaneCards(approvals?.data?.approvals, props.parentRunId, props.q.lane).length === 0) return <QuestionRow {...props} />;
+  return (
+    <li className="loomwright-item" data-testid="loomwright-lane-question-on-card" data-lane={props.q.lane}>
+      {`${safe(props.q.lane)} asks: answer it under "Waiting on you" on the run's card above.`}
+    </li>
+  );
+}
+
 /** One parallel run: its lanes, tokens, last stop and questions. */
-function LaneRunCard({ api, workspace, run, onChanged }: { readonly api: StudioBridge; readonly workspace: number; readonly run: LaneRunView; readonly onChanged: () => void }) {
+function LaneRunCard({ api, workspace, run, onCard, onChanged }: { readonly api: StudioBridge; readonly workspace: number; readonly run: LaneRunView; readonly onCard: boolean; readonly onChanged: () => void }) {
   const [outcome, setOutcome] = useState<ScopeOutcome | null>(null);
   return (
     <div className="loomwright-lane-run" data-testid="loomwright-lane-run" data-run={run.parent_run_id}>
@@ -361,7 +378,11 @@ function LaneRunCard({ api, workspace, run, onChanged }: { readonly api: StudioB
         <ul className="loomwright-items" aria-label="Lane questions" data-testid="loomwright-lane-questions">
           {run.questions.map((q) =>
             q.scope === undefined ? (
-              <QuestionRow key={`${q.lane}:${q.tool_use_id}`} api={api} workspace={workspace} parentRunId={run.parent_run_id} q={q} onAnswered={onChanged} />
+              onCard ? (
+                <OnCardQuestion key={`${q.lane}:${q.tool_use_id}`} api={api} workspace={workspace} parentRunId={run.parent_run_id} q={q} onAnswered={onChanged} />
+              ) : (
+                <QuestionRow key={`${q.lane}:${q.tool_use_id}`} api={api} workspace={workspace} parentRunId={run.parent_run_id} q={q} onAnswered={onChanged} />
+              )
             ) : (
               <ScopeHoldRow
                 key={`${q.lane}:${q.tool_use_id}`}
@@ -398,8 +419,11 @@ function LaneRunCard({ api, workspace, run, onChanged }: { readonly api: StudioB
   );
 }
 
-/** The Queue tab's lanes section: nothing while no kernel-started parallel run exists in this checkout. */
-export function LaneRuns({ api, workspace, pollMs }: { readonly api: StudioBridge; readonly workspace: number; readonly pollMs: number }) {
+/**
+ * The Queue tab's lanes section: nothing while no kernel-started parallel run exists in this checkout. `onCard` is the
+ * runs the tab shows as run cards (their questions with a pending card are answered there).
+ */
+export function LaneRuns({ api, workspace, pollMs, onCard = [] }: { readonly api: StudioBridge; readonly workspace: number; readonly pollMs: number; readonly onCard?: readonly string[] }) {
   const { read, reload } = usePolledRead(`lanes:${workspace}`, () => readLanes(api, workspace), (body) => body.runs.some((r) => !r.settled), pollMs);
   const runs = read.lastOk?.runs ?? [];
   if (runs.length === 0 && (read.latest === undefined || read.latest.kind === "ok")) return null;
@@ -408,7 +432,7 @@ export function LaneRuns({ api, workspace, pollMs }: { readonly api: StudioBridg
       <h3 className="loomwright-label">Parallel lanes</h3>
       {read.latest !== undefined && read.latest.kind !== "ok" ? <Note testId="loomwright-lanes-stale">{`The lanes can't be read: ${replyProblem("GET …/lanes", read.latest)}.`}</Note> : null}
       {runs.map((run) => (
-        <LaneRunCard key={run.lane_run} api={api} workspace={workspace} run={run} onChanged={reload} />
+        <LaneRunCard key={run.lane_run} api={api} workspace={workspace} run={run} onCard={onCard.includes(run.parent_run_id)} onChanged={reload} />
       ))}
     </section>
   );

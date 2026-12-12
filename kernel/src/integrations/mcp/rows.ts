@@ -23,6 +23,17 @@ export type McpKind = Exclude<ConnectorKind, "github">;
 /** Every `McpKind`, in `CONNECTOR_KINDS`' order. */
 export const MCP_KINDS: readonly McpKind[] = Object.freeze(CONNECTOR_KINDS.filter((kind): kind is McpKind => kind !== "github"));
 
+/** The MCP kinds that are ticket trackers (D38): `jira` and `clickup`. Slack (D75) is an MCP kind but not a tracker: it has no ticket poll tool. */
+export type TrackerKind = Extract<McpKind, "jira" | "clickup">;
+
+/** Every `TrackerKind`. */
+export const TRACKER_KINDS: readonly TrackerKind[] = Object.freeze(["jira", "clickup"] as const);
+
+/** Whether `value` is a tracker kind. */
+export function isTrackerKind(value: unknown): value is TrackerKind {
+  return typeof value === "string" && (TRACKER_KINDS as readonly string[]).includes(value);
+}
+
 /** Whether `value` is an MCP connector kind. */
 export function isMcpKind(value: unknown): value is McpKind {
   return typeof value === "string" && (MCP_KINDS as readonly string[]).includes(value);

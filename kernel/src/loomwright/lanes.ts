@@ -19,11 +19,13 @@
 //   question d).
 // - `laneAnswer`: `lane-answer <lane_dir> <tool_use_id> --owner-command '<the run's command>'`, stdin the answer. It
 //   resumes the lane's `claude -p`, so its env is the caller's (`SessionManager.laneCommandEnv`: the coordinator's own provider's env, no credential on `cli-login`).
-// - `laneScopeCheck` / `laneScopeDecide`: a lane held `scope_hold` (an N > 1 lane parked after its Launch Pad save, before
-//   it writes code) is no relayed question: `lane-status --inbox` lists it with the id `scope_hold`, and `lane-answer`
-//   refuses it (`no recorded question`). Its answer is `lane-scope-decide <lane_dir> <decision> --gate <gate>
-//   [--after L<m>] [--owner-command '<cmd>']` (Loomwright 18.11.4, `automate-lanes.d/scope.sh`); `lane-scope-check
-//   <lane_dir>` is its read-only re-check, shown to the owner beside the question.
+// - `laneScopeCheck` / `laneScopeAnswer`: a lane held `scope_hold` (an N > 1 lane parked after its Launch Pad save,
+//   before it writes code). `lane-status --inbox` lists it with the id `scope_hold`. From Loomwright 18.15.0 the entry
+//   is an owner question with its own options (LP-SCOPE, AUT-OVERLAP, …), answered by the same verb as every inbox
+//   entry: `lane-answer <lane_dir> scope_hold --owner-command '<cmd>' --via studio`, which re-checks the scope, accepts
+//   only a label the rebuilt question offers, and runs the matching `lane-scope-decide` itself
+//   (`docs/result-schemas/lane-status-json.md` §"`--inbox --json`"). The kernel never runs `lane-scope-decide`.
+//   `lane-scope-check <lane_dir>` is the read-only re-check, shown to the owner beside the question.
 //
 // Every script runs in its own process group (`runScript`, `detached`). `lane-answer` relaunches the lane with
 // `nohup … &`, which keeps the group of whoever ran it; run from the kernel's own group, the lane would sit in the
@@ -290,6 +292,8 @@ export interface LaneAnswerFile {
   readonly note: string | null;
   readonly source: string | null;
   readonly via: string | null;
+  /** When Loomwright took the answer (the file's `at`), as written; `null` when the file has none. */
+  readonly at: string | null;
 }
 
 /**
@@ -315,7 +319,7 @@ export function readLaneAnswer(laneDir: string, toolUseId: string): LaneAnswerFi
   const values = Object.values(answers);
   if (values.length === 0 || !values.every((v): v is string => typeof v === "string")) return undefined;
   const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
-  return { answers: answers as Record<string, string>, label: values.join(" / "), note: text(b.note), source: text(b.source), via: text(b.via) };
+  return { answers: answers as Record<string, string>, label: values.join(" / "), note: text(b.note), source: text(b.source), via: text(b.via), at: text(b.at) };
 }
 
 /** One row of a parent's `.lanes` table (`automate-lanes.sh` D6: TSV, `-` empty). */
@@ -681,14 +685,11 @@ export async function laneAnswer(
   return { ok: r.code === 0, kept, line: last.slice(0, 300) };
 }
 
-/** The id `lane-status --inbox` gives a lane held `scope_hold`: not a relayed question, answered by `lane-scope-decide`. */
+/** The id `lane-status --inbox` gives a lane held `scope_hold`: answered with `lane-answer <lane_dir> scope_hold` (18.15.0+). */
 export const SCOPE_HOLD_ID = "scope_hold";
 
-/** `lane-scope-decide`'s decisions (Loomwright 18.11.4). */
+/** `lane-scope-decide`'s decisions, as `lane-answer` names the one it ran (`… ⇒ lane-scope-decide <decision>`). */
 export type ScopeDecision = "continue" | "serialize" | "defer" | "drop" | "revise";
-
-/** The question a scope decision answers (`--gate`). */
-export type ScopeGate = "AUT-OVERLAP" | "LP-SCOPE";
 
 /** The most lines kept from a scope read or decision. */
 export const SCOPE_LINES_MAX = 20;
@@ -710,22 +711,27 @@ export async function laneScopeCheck(run: ScriptRun, installPath: string, checko
 }
 
 /**
- * `lane-scope-decide <lane_dir> <decision> --gate <gate> [--after L<m>] [--owner-command '<cmd>']`: the owner's answer
- * to a held lane. `ownerCommand` only for the decisions that relaunch (continue, serialize, revise); `env` is the lane
- * command env, as for `lane-answer`. Answers Loomwright's exit code (0 done or held, 1 refused, 3 BLOCKED) and its lines.
+ * The owner's answer to a held lane (Loomwright 18.15.0+): `lane-answer <lane_dir> scope_hold --owner-command '<cmd>'
+ * --via studio`, stdin `{"answers":{"0":<label>}}`. Loomwright re-checks the scope, accepts only a label of the question
+ * it rebuilds, records `scope re-gate: <lane> owner answered <header>: <label> (via studio)` on the parent run file, prints
+ * `lane-answer: <lane> <header> — <label> ⇒ lane-scope-decide <decision>` and then runs that decision itself, so its
+ * lines follow. Exit 0 decided; 1 refused, nothing written; 3 BLOCKED (no owner command). `env` is the lane command env,
+ * as for `lane-answer`. Read off 18.16.1's `automate-lanes.d/scope.sh` `_lanes_scope_answer`.
  */
-export async function laneScopeDecide(
+export async function laneScopeAnswer(
   run: ScriptRun,
   installPath: string,
   checkout: string,
   laneDir: string,
-  decision: ScopeDecision,
-  opts: { readonly gate: ScopeGate; readonly after?: string; readonly ownerCommand?: string },
+  label: string,
+  ownerCommand: string,
   env: NodeJS.ProcessEnv,
 ): Promise<{ readonly code: number | null; readonly lines: readonly string[] }> {
-  const args = ["lane-scope-decide", laneDir, decision, "--gate", opts.gate];
-  if (opts.after !== undefined) args.push("--after", opts.after);
-  if (opts.ownerCommand !== undefined) args.push("--owner-command", opts.ownerCommand);
-  const r = await run(laneScriptOf(installPath), args, { cwd: checkout, env, timeoutMs: 180_000 });
+  const r = await run(laneScriptOf(installPath), ["lane-answer", laneDir, SCOPE_HOLD_ID, "--owner-command", ownerCommand, "--via", "studio"], {
+    cwd: checkout,
+    env,
+    input: JSON.stringify({ answers: { "0": label } }),
+    timeoutMs: 180_000,
+  });
   return { code: r.code, lines: outputLines(r) };
 }

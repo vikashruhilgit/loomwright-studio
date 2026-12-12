@@ -4,7 +4,7 @@
 // CPUs and memory, `sysctl` (macOS) or `/proc/meminfo` (Linux) for swap and pressure, `df` for disk, `ps` and `lsof`
 // for the top processes. Every tool runs with `LC_ALL=C TZ=UTC`, a timeout, and never a shell. A tool that fails
 // leaves its field null and says so; a reading never throws. Deterministic and token-free (no model is involved).
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { cpus, freemem, homedir, loadavg, platform, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
@@ -20,6 +20,16 @@ export const PROCESS_TOP_N = 12;
 /** Each tool's time limit. */
 const TOOL_TIMEOUT_MS = 10_000;
 
+/**
+ * `machine-health.sh`'s time limit. It runs one `ps` and one `lsof` over every process: about 4 s at load 17 on 12
+ * cores (2026-12-12), and twice that when it shares the machine with itself, which the single sampler now prevents.
+ * The old 10 s limit sat inside that range, so a busy machine read as an unreadable one.
+ */
+export const MACHINE_HEALTH_TIMEOUT_MS = 30_000;
+
+/** The most output one tool may print. */
+const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+
 export interface ExecResult {
   readonly ok: boolean;
   readonly stdout: string;
@@ -27,14 +37,62 @@ export interface ExecResult {
   readonly message: string;
 }
 
-/** Runs one program with arguments (never a shell). Resolves always; a failure is `ok: false`. */
-export type ExecFn = (file: string, args: readonly string[]) => Promise<ExecResult>;
+export interface ExecOptions {
+  /** The time limit; default `TOOL_TIMEOUT_MS`. */
+  readonly timeoutMs?: number;
+}
 
-export const realExec: ExecFn = (file, args) =>
+/** Runs one program with arguments (never a shell). Resolves always; a failure is `ok: false`. */
+export type ExecFn = (file: string, args: readonly string[], options?: ExecOptions) => Promise<ExecResult>;
+
+/**
+ * The real tool runner. Each program runs in its own process group, and a timeout kills the whole group: a script's
+ * subshells (`$(…)`, each its own `bash machine-health.sh` process) and its `ps`/`lsof` die with it, rather than
+ * outliving a killed `bash` and holding its output open (`execFile` kills only the one pid it started).
+ */
+export const realExec: ExecFn = (file, args, options) =>
   new Promise((done) => {
-    execFile(file, [...args], { encoding: "utf8", timeout: TOOL_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }, (err, stdout, stderr) => {
+    const timeoutMs = options?.timeoutMs ?? TOOL_TIMEOUT_MS;
+    let stdout = "";
+    let stderr = "";
+    let bytes = 0;
+    let why: string | undefined;
+    let settled = false;
+    const finish = (r: ExecResult): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      done(r);
+    };
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(file, [...args], { detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LC_ALL: "C", TZ: "UTC" } });
+    } catch (e) {
+      done({ ok: false, stdout: "", message: e instanceof Error ? e.message : String(e) });
+      return;
+    }
+    const killGroup = (reason: string): void => {
+      why ??= reason;
+      try {
+        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    };
+    const timer = setTimeout(() => killGroup(`timed out after ${Math.round(timeoutMs / 1000)} s`), timeoutMs);
+    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+      bytes += Buffer.byteLength(chunk);
+      if (bytes > MAX_OUTPUT_BYTES) killGroup("printed more than 16 MB");
+      else stdout += chunk;
+    });
+    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+      if (stderr.length < 64 * 1024) stderr += chunk;
+    });
+    child.on("error", (e) => finish({ ok: false, stdout, message: e.message }));
+    child.on("close", (code, signal) => {
       // `lsof` exits 1 when one pid of several can't be read, yet prints the others: its stdout is kept either way.
-      done({ ok: err === null, stdout: String(stdout ?? ""), message: err === null ? "" : String(stderr ?? "").trim() || err.message });
+      if (why === undefined && code === 0) finish({ ok: true, stdout, message: "" });
+      else finish({ ok: false, stdout, message: why ?? (stderr.trim() || `${file} exited ${code ?? signal}`) });
     });
   });
 
@@ -89,7 +147,7 @@ export interface HealthContext {
   readonly sessions: readonly LiveStudioSession[];
   /** The active install's folder and version, or why there is none. */
   readonly loomwright: { readonly status: "ok"; readonly install_path: string; readonly version: string } | { readonly status: "absent" | "error"; readonly message: string };
-  /** Leave the process table out (the Dock's summary reads only the numbers). */
+  /** Leave the process table out. `readHealth` honours it; the shared `HealthSampler` always reads the full table, so the Dock's summary and the page are one sample. */
   readonly withoutProcesses?: boolean;
 }
 

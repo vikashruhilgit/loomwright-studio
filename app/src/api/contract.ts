@@ -573,10 +573,13 @@ export interface Approval {
   readonly withdrawn_question?: string;
   /**
    * Item 11: a lane question's card the kernel closed because the lane was answered without it (`withdrawn_question`
-   * `lane_question_answered`): the label, Loomwright's `source` (`human`, `policy`) and `via`, and who answered it in
-   * Studio (`null`: outside Studio). Untrusted text: render escaped.
+   * `lane_question_answered`), or the coordinator's copy of that question (`lane_twin_of`): the label, Loomwright's
+   * `source` (`human`, `policy`) and `via`, and who answered it in Studio (`null`: outside Studio). The row is stored
+   * as an answer (approved once, by who answered it in Studio, else the kernel). Untrusted text: render escaped.
    */
   readonly answered_elsewhere?: { readonly label: string; readonly source: string | null; readonly via: string | null; readonly studio_by: string | null };
+  /** Item 11: for the coordinator's copy of a lane question, closed when the lane had its answer: that lane question. Untrusted text: render escaped. */
+  readonly lane_twin_of?: { readonly parent_run_id: string; readonly lane: string; readonly tool_use_id: string };
 }
 
 export interface ApprovalsQuery {
@@ -1172,8 +1175,8 @@ export interface ThreadResponse {
 
 // ---- Phase 6 item 03: GET /connectors, POST /connectors/github/token, POST /connectors/github/disconnect, GET /connectors/github/repos ----
 
-/** The connector kinds: `CONNECTOR_KINDS` in `kernel/src/integrations/types.ts` (GitHub since phase 6; `jira` and `clickup` are the phase 8 MCP connectors, D38, with an owner-only per-tool grant in an agent's settings). */
-export type ConnectorKind = "github" | "jira" | "clickup";
+/** The connector kinds: `CONNECTOR_KINDS` in `kernel/src/integrations/types.ts` (GitHub since phase 6; `jira` and `clickup` are the phase 8 MCP connectors, D38, and `slack` the phase 9 one, D75/D76, each with an owner-only per-tool grant in an agent's settings). */
+export type ConnectorKind = "github" | "jira" | "clickup" | "slack";
 
 /** A connector's status, as the kernel sets it (item 03): a token is checked, refused, removed, close to its expiry or past it. */
 export type ConnectorStatus = "connected" | "rejected" | "disconnected" | "expiring" | "expired" | "needs_permissions";
@@ -2185,19 +2188,20 @@ export interface LaneQuestion {
   readonly asked_at: string | null;
   /** S10: every part, in order; absent from a kernel before S10 (then the question is its one part). */
   readonly parts?: readonly LaneQuestionPart[];
-  /** Only for a lane held `scope_hold` (Loomwright's scope re-gate, `tool_use_id` `scope_hold`), answered by `lane-scope-decide`. */
+  /** Only for a lane held `scope_hold` (Loomwright's scope re-gate, `tool_use_id` `scope_hold`), answered by `lane-answer … scope_hold` (18.15.0+). */
   readonly scope?: ScopeHoldView;
 }
 
 /**
- * A lane held before it writes code because its files may overlap another lane of the wave. `gate` is the question it
- * answers (`null`: none Studio can offer); `waits_for` the lane a chosen Serialize waits for (choosing Serialize again
- * re-checks it); `after` the lanes a Serialize may wait for; `check` Loomwright's read-only re-check lines.
+ * A lane held before it writes code (Loomwright's scope re-gate). `gate` is the question's header (`LP-SCOPE`,
+ * `AUT-OVERLAP`, …; `scope_clear` and `scope_wait` take no answer); `answerable` whether Studio can answer it here
+ * (Loomwright 18.15.0 or later, and the question has options; else it is shown read-only); `waits_for` the lane a
+ * chosen Serialize waits for; `check` Loomwright's read-only re-check lines.
  */
 export interface ScopeHoldView {
-  readonly gate: "AUT-OVERLAP" | "LP-SCOPE" | null;
+  readonly gate: string | null;
+  readonly answerable: boolean;
   readonly waits_for: string | null;
-  readonly after: readonly string[];
   readonly check: readonly string[] | null;
 }
 
@@ -2231,7 +2235,7 @@ export interface LaneAnswerBody {
   readonly label: string;
   /** S10: one choice per part, in order, for a question with several parts; `labels[0]` is `label`. Sent together as one answer. */
   readonly labels?: readonly string[];
-  /** A scope hold's Serialize only: the lane it waits for. */
+  /** Accepted and ignored since D79 (recorded on the event only): Loomwright's rebuilt scope question names the lane a Serialize waits for. */
   readonly after?: string;
   /**
    * S2: a relayed question only (a scope hold takes none): the owner's note, at most 2000 characters, passed to
@@ -2240,7 +2244,7 @@ export interface LaneAnswerBody {
   readonly note?: string;
 }
 
-/** What a scope hold's answer came to (`lane-scope-decide`). */
+/** What a scope hold's answer came to: the `lane-scope-decide` Loomwright ran after `lane-answer … scope_hold` (D79). */
 export type ScopeAnswerStatus = "released" | "relaunch_not_started" | "held" | "integrate" | "deferred" | "dropped" | "done";
 
 /** `line`: Loomwright's last line, or for a scope hold the outcome in words, with Loomwright's own `lines`. A refusal may carry `lines` too. */
@@ -2473,6 +2477,8 @@ export interface ManagerAnswer {
   /** D65: a waive's check to run after the merge, and its tracked follow-up task. */
   readonly post_merge_validation?: string;
   readonly follow_up_task?: number;
+  /** D83: how this answer stands to each earlier answer in the run on the same gate and lane (`same` or `unrelated`; a `differs` answer is held for the owner, never recorded here). */
+  readonly prior_answers?: readonly { readonly id: number; readonly stance: "same" | "differs" | "unrelated"; readonly why?: string }[];
 }
 
 /** lq5: the Manager's newest "run next" suggestion for one queued run (a `run_next_suggested` event). The order is the owner's. */
@@ -2580,8 +2586,20 @@ export interface HealthHoldRun {
 }
 
 /** `GET /health`. `holds` is empty unless the active Loomwright has `automate-hold.sh`. */
+/** How old the served reading is (D70): the kernel serves the last good reading at once while it takes a newer one. */
+export interface HealthFreshness {
+  /** Seconds since the served reading was finished. */
+  readonly age_s: number;
+  /** A newer reading is being taken now. */
+  readonly refreshing: boolean;
+  /** Why the newest reading did not replace this one (machine-health.sh failed or timed out), or null. */
+  readonly note: string | null;
+}
+
 export interface HealthResponse {
   readonly health: HealthReading;
+  /** Absent from a kernel older than the single sampler. */
+  readonly freshness?: HealthFreshness;
   readonly kills?: readonly HealthKillRecord[];
   readonly holds?: readonly HealthHoldRun[];
 }
@@ -2639,6 +2657,7 @@ export interface HealthSummary {
 /** `GET /health/summary`: the Dock's numbers. */
 export interface HealthSummaryResponse {
   readonly summary: HealthSummary;
+  readonly freshness?: HealthFreshness;
 }
 
 // ---- Phase 8 item 17: summarize a thread, start fresh from its summary, rename it -------

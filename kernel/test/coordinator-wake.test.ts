@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath } from "../src/agents/index.js";
 import { AUTOMATE_PARALLEL_RUN_POLICY, AUTOMATE_RUN_KEY, handleAutomateRun } from "../src/automate/launch.js";
 import { checkoutBusy, queuedRuns } from "../src/automate/run-queue.js";
-import { COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_UNLAUNCHED_EVENT, FIRE_RETRY_MS, applyWake, fireAnswer, scopeHoldNotice, seenKeys, parseWakeDoc, wakeCoordinators, wakeKeysOf } from "../src/loomwright/coordinator-wake.js";
+import { COORDINATOR_WAKE_CLEARED_EVENT, COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_REARMED_EVENT, COORDINATOR_WAKE_UNLAUNCHED_EVENT, FIRE_RETRY_MS, applyWake, fireAnswer, scopeHoldNotice, seenKeys, parseWakeDoc, wakeCoordinators, wakeKeysOf } from "../src/loomwright/coordinator-wake.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "../src/loomwright/coordinator-wake.js";
 import { notifyLaneQuestions } from "../src/loomwright/lane-view.js";
 import { openLaneRuns } from "../src/loomwright/lane-watch.js";
@@ -269,7 +269,7 @@ describe("the launch runs a wake under the run's own lanes (D63), and nothing el
     expect(checkoutBusy(store, checkout, wake as NonNullable<typeof wake>)).toBeUndefined();
     await loop.tick();
     expect(starts).toHaveLength(1);
-    expect(starts[0]).toMatchObject({ prompt: `/loomwright:automate --resume ${RUN}`, cwd: checkout, policy: { loomwrightLaneCoordinator: AUTOMATE_PARALLEL_RUN_POLICY.loomwrightLaneCoordinator } });
+    expect(starts[0]).toMatchObject({ prompt: `/loomwright:automate --resume ${RUN}`, cwd: checkout, policy: { loomwrightLaneCoordinator: AUTOMATE_PARALLEL_RUN_POLICY.loomwrightLaneCoordinator, loomwrightRunId: RUN } });
   });
 
   it("a wake that went stale before it ran (the run parked) starts nothing", async () => {
@@ -610,5 +610,169 @@ describe("a merged wave resumes the coordinator once, under Loomwright's resume 
     const s = scripts("");
     expect(await wakeCoordinators(store, deps(withResumer(s.run)))).toMatchObject([{ woke: true }]);
     expect(s.calls.filter((c) => c.argv[1] === "fire")).toEqual([]);
+  });
+});
+
+// D81: the live run automate-2026-12-09-005520 (2026-12-12, read-only): coordinator session 499 was woken for
+// `state L8 ready_for_release`, was refused `git -C <L9 lane> merge --no-ff …` by the kernel's own policy
+// (`checkout_confinement`), and completed with its lanes where they were; the Manager escalated (no card), the fixed
+// policy (#448) was installed, and no pass woke the run again: every key was already seen.
+describe("a wake the kernel's own policy spent is re-armed once by a later kernel (D81)", () => {
+  const LIVE = doc([["L7", "scope_hold"], ["L8", "ready_for_release"], ["L9", "scope_hold"]]);
+  const BEFORE = new Date(NOW.getTime() - 3_600_000);
+  const AFTER = new Date(NOW.getTime() + 50 * 60_000);
+
+  function deny(reason: string, session = COORD): void {
+    store
+      .prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'tool_decision', 'kernel', ?, ?)")
+      .run(NOW.toISOString(), session, JSON.stringify({ tool: "Bash", decision: "deny", reason, command: "git -C /lanes/L9 merge --no-ff 4c768c29 -m m" }));
+  }
+
+  /** The live shape: the coordinator was woken for these keys, its resume ran, and its session was refused a call. */
+  function spentWake(): LaneRunRow {
+    const run = coordinator();
+    expect(applyWake(store, run, LIVE, deps({ kernelStartedAt: BEFORE }))).toMatchObject({ woke: true });
+    store.prepare("UPDATE event_queue SET status = 'done' WHERE status = 'pending'").run();
+    deny("bash_shell_metacharacter");
+    deny("checkout_confinement");
+    return run;
+  }
+
+  const cleared = (): number => store.prepare<[string], number>("SELECT COUNT(*) FROM events WHERE kind = ?").pluck().get(COORDINATOR_WAKE_CLEARED_EVENT) ?? 0;
+
+  const rearms = (): Record<string, unknown>[] =>
+    store.prepare<[string], string>("SELECT payload_json FROM events WHERE kind = ? ORDER BY id").pluck().all(COORDINATOR_WAKE_REARMED_EVENT).map((p) => JSON.parse(p) as Record<string, unknown>);
+
+  it("the live shape: under the kernel that refused it nothing wakes; after a policy install the run resumes once", () => {
+    const run = spentWake();
+    // The same kernel process: its policy is the one that refused the call, so a wake would only be refused again.
+    expect(applyWake(store, run, LIVE, deps({ kernelStartedAt: BEFORE }))).toMatchObject({ woke: false, why: "nothing_new" });
+    expect(rearms()).toEqual([]);
+    // A kernel started after the session ended (an install of the fixed policy): one resume, with every current key.
+    const clearedBefore = cleared();
+    const out = applyWake(store, run, LIVE, deps({ kernelStartedAt: AFTER }));
+    expect(out).toMatchObject({ woke: true, keys: ["state L7 scope_hold", "state L8 ready_for_release", "state L9 scope_hold"] });
+    expect(queuedWakes()).toEqual([expect.objectContaining({ kind: "resume", run_id: RUN, coordinator_wake: run.id })]);
+    expect(rearms()).toEqual([
+      expect.objectContaining({ lane_run: run.id, session: COORD, denials: ["Bash: bash_shell_metacharacter", "Bash: checkout_confinement"], kernel_started_at: AFTER.toISOString() }),
+    ]);
+    // The re-arm releases its keys itself: no "moved on" clear is written (the lanes did not move), and the new wake
+    // records every key as seen again.
+    expect(cleared()).toBe(clearedBefore);
+    expect([...seenKeys(store, run.id)].sort()).toEqual(["state L7 scope_hold", "state L8 ready_for_release", "state L9 scope_hold"]);
+    // Deduped: the queued resume is the one wake; once it ran, the same session never re-arms again.
+    expect(applyWake(store, run, LIVE, deps({ kernelStartedAt: AFTER }))).toMatchObject({ woke: false, why: "nothing_new" });
+    store.prepare("UPDATE event_queue SET status = 'done' WHERE status = 'pending'").run();
+    expect(applyWake(store, run, LIVE, deps({ kernelStartedAt: new Date(AFTER.getTime() + 60_000) }))).toMatchObject({ woke: false, why: "nothing_new" });
+    expect(rearms()).toHaveLength(1);
+    expect(store.prepare("SELECT COUNT(*) FROM event_queue WHERE source_ref LIKE 'lw-coordinator-wake:%'").pluck().get()).toBe(2);
+  });
+
+  it("a pending owner question does not resume: a lane asking, a card of the session or of a lane, or a call the owner refused", () => {
+    const run = spentWake();
+    const later = deps({ kernelStartedAt: AFTER });
+    expect(applyWake(store, run, doc([...LIVE.lanes.map((l) => [l.lane, l.state] as const), ["L10", "awaiting_input"]]), later)).toMatchObject({ woke: false, why: "nothing_new" });
+    const card = (session: number | null, payload: Record<string, unknown>, status = "pending"): number =>
+      Number(store.prepare("INSERT INTO approvals (requesting_agent, requesting_session, action, payload_json, status) VALUES ('mason', ?, 'lane_question', ?, ?)").run(session, JSON.stringify(payload), status).lastInsertRowid);
+    const own = card(COORD, { tool: "Bash" });
+    expect(applyWake(store, run, LIVE, later)).toMatchObject({ woke: false, why: "nothing_new" });
+    store.prepare("UPDATE approvals SET status = 'denied' WHERE id = ?").run(own);
+    expect(applyWake(store, run, LIVE, later)).toMatchObject({ woke: false, why: "nothing_new" });
+    store.prepare("UPDATE approvals SET status = 'approved' WHERE id = ?").run(own);
+    const lane = card(null, { source: "lane_question", lane_run: run.id, parent_run_id: RUN, lane: "L9" });
+    expect(applyWake(store, run, LIVE, later)).toMatchObject({ woke: false, why: "nothing_new" });
+    expect(rearms()).toEqual([]);
+    expect(queuedWakes()).toEqual([]);
+    // Answered: nothing waits for the owner any more, so the run resumes once.
+    store.prepare("UPDATE approvals SET status = 'approved' WHERE id = ?").run(lane);
+    expect(applyWake(store, run, LIVE, later)).toMatchObject({ woke: true });
+  });
+
+  it("the owner's Stop and Manual mode win, and a block re-arms nothing, so the resume comes once it clears", () => {
+    const run = spentWake();
+    const later = deps({ kernelStartedAt: AFTER });
+    store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'session_status', 'kernel', ?, ?)").run(NOW.toISOString(), COORD, JSON.stringify({ from: "running", to: "completed", reason: "owner_stop" }));
+    expect(applyWake(store, run, LIVE, later)).toMatchObject({ woke: false, why: "nothing_new" });
+    store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'session_status', 'kernel', ?, ?)").run(NOW.toISOString(), COORD, JSON.stringify({ from: "running", to: "completed", reason: "result_success" }));
+    store.prepare("INSERT INTO saved_workspaces (id, path, repo, added_at, last_used_at) VALUES (3, ?, 'o/r', 't', 't')").run(checkout);
+    store.prepare("INSERT INTO loomwright_action_modes (workspace_id, action, mode, set_at, set_by) VALUES (3, 'automate', 'manual', ?, 'owner')").run(NOW.toISOString());
+    expect(applyWake(store, run, LIVE, later)).toMatchObject({ woke: false, why: "nothing_new" });
+    expect(applyWake(store, run, LIVE, deps({ kernelStartedAt: AFTER, killSwitchEngaged: () => true }))).toMatchObject({ woke: false, why: "nothing_new" });
+    expect(rearms()).toEqual([]);
+    expect(queuedWakes()).toEqual([]);
+    store.prepare("UPDATE loomwright_action_modes SET mode = 'auto'").run();
+    expect(applyWake(store, run, LIVE, later)).toMatchObject({ woke: true });
+  });
+
+  it("never while a coordinator runs or a launch of the run is queued", () => {
+    const run = spentWake();
+    const later = deps({ kernelStartedAt: AFTER });
+    sessionStatus.set(COORD, "running");
+    expect(applyWake(store, run, LIVE, later)).toMatchObject({ woke: false, why: "nothing_new" });
+    sessionStatus.set(COORD, "completed");
+    enqueueEvent(store, { kind: "message", payload: { agent: "mason", [AUTOMATE_RUN_KEY]: { kind: "resume", run_id: RUN, checkout } } }, NOW);
+    expect(applyWake(store, run, LIVE, later)).toMatchObject({ woke: false, why: "nothing_new" });
+    expect(rearms()).toEqual([]);
+    // Once the queued launch has run, the spent keys wake once (nothing blocks any more).
+    store.prepare("UPDATE event_queue SET status = 'done' WHERE status = 'pending'").run();
+    expect(applyWake(store, run, LIVE, later)).toMatchObject({ woke: true });
+  });
+
+  it("a session whose only denies were holds (an approval wait, a dry run) is not a policy refusal: nothing re-arms", () => {
+    const run = coordinator();
+    expect(applyWake(store, run, LIVE, deps({ kernelStartedAt: BEFORE }))).toMatchObject({ woke: true });
+    store.prepare("UPDATE event_queue SET status = 'done' WHERE status = 'pending'").run();
+    deny("approval_required");
+    deny("dry_run");
+    deny("draft_mode");
+    expect(applyWake(store, run, LIVE, deps({ kernelStartedAt: AFTER }))).toMatchObject({ woke: false, why: "nothing_new" });
+    expect(rearms()).toEqual([]);
+  });
+
+  it("a merged wave's keys stay with Loomwright's resumer: only the run's other keys are re-armed", () => {
+    const run = coordinator();
+    const waved = doc([["L1", "merged"], ["L2", "stalled"]], { waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged", lanes: ["L1"] }] });
+    expect(applyWake(store, run, waved, deps({ kernelStartedAt: BEFORE }))).toMatchObject({ woke: true });
+    store.prepare("UPDATE event_queue SET status = 'done' WHERE status = 'pending'").run();
+    deny("checkout_confinement");
+    expect(applyWake(store, run, waved, deps({ kernelStartedAt: AFTER }))).toMatchObject({ woke: true, keys: ["state L2 stalled"] });
+    expect(rearms()).toEqual([expect.objectContaining({ keys: ["state L2 stalled"] })]);
+  });
+
+  /** A later resume of the run that the lane watch never linked (live: 507, which ended between two passes). */
+  function laterResume(id: number, status: string, reason: string): void {
+    const q = enqueueEvent(store, { kind: "message", payload: { agent: "mason", [AUTOMATE_RUN_KEY]: { kind: "resume", run_id: RUN, checkout } } }, NOW).id;
+    store.prepare("UPDATE event_queue SET status = 'done' WHERE id = ?").run(q);
+    store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (?, 'mason', ?, ?)").run(id, status, checkout);
+    store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run(`event:${q}:automate-run`, JSON.stringify({ session_id: id }));
+    store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'session_status', 'kernel', ?, ?)").run(NOW.toISOString(), id, JSON.stringify({ from: "running", to: status, reason }));
+  }
+
+  it("judges the run's newest kernel run session, even one the lane watch never linked", () => {
+    const run = coordinator();
+    expect(applyWake(store, run, LIVE, deps({ kernelStartedAt: BEFORE }))).toMatchObject({ woke: true });
+    store.prepare("UPDATE event_queue SET status = 'done' WHERE status = 'pending'").run();
+    // The linked coordinator was not refused; the later resume was.
+    laterResume(COORD + 2, "completed", "result_success");
+    deny("checkout_confinement", COORD + 2);
+    expect(applyWake(store, run, LIVE, deps({ kernelStartedAt: AFTER }))).toMatchObject({ woke: true });
+    expect(rearms()).toEqual([expect.objectContaining({ session: COORD + 2, denials: ["Bash: checkout_confinement"] })]);
+  });
+
+  it("a later resume the owner stopped is the owner's: nothing re-arms, though the linked coordinator was refused", () => {
+    const run = spentWake();
+    laterResume(COORD + 2, "stopped", "owner_stop");
+    expect(applyWake(store, run, LIVE, deps({ kernelStartedAt: AFTER }))).toMatchObject({ woke: false, why: "nothing_new" });
+    expect(rearms()).toEqual([]);
+  });
+
+  it("a run whose only spent keys are a merged wave's re-arms nothing", () => {
+    const run = coordinator();
+    const merged = doc([["L1", "merged"]], { waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged", lanes: ["L1"] }] });
+    expect(applyWake(store, run, merged, deps({ kernelStartedAt: BEFORE }))).toMatchObject({ woke: true });
+    store.prepare("UPDATE event_queue SET status = 'done' WHERE status = 'pending'").run();
+    deny("checkout_confinement");
+    expect(applyWake(store, run, merged, deps({ kernelStartedAt: AFTER }))).toMatchObject({ woke: false, why: "nothing_new" });
+    expect(rearms()).toEqual([]);
   });
 });

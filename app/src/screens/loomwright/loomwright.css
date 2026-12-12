@@ -1311,3 +1311,8 @@ button.loomwright-link:focus-visible {
   min-width: 0;
   max-width: 100%;
 }
+/* A held lane (scope_hold): its words, Loomwright's question, the re-check and the answers each take a line of their own. */
+.loomwright-scope-hold > * {
+  flex: 1 0 100%;
+  min-width: 0;
+}

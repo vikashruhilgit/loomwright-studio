@@ -8,7 +8,7 @@ import type { LaneDetail, LanePageView, LoomwrightWorkspaceResponse } from "../.
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { ApiResult } from "../../api/contract";
 import { LanesTab, clockText, laneCompleted, laneElapsed, staleLanesText, waveText } from "./LanesTab";
-import { refused } from "./test-fixtures";
+import { laneQuestionCard, refused } from "./test-fixtures";
 import { IDLE_POLL_MS } from "./cockpit-api";
 
 afterEach(cleanup);
@@ -151,17 +151,17 @@ describe("the Lanes page", () => {
       header: "AUT-OVERLAP",
       options: ["Continue in parallel", "Serialize", "Defer to next wave", "Revise"],
       asked_at: null,
-      scope: { gate: "AUT-OVERLAP" as const, waits_for: null, after: ["L1"], check: ["shares app/x.ts with L1"] },
+      scope: { gate: "AUT-OVERLAP", answerable: true, waits_for: null, check: ["shares app/x.ts with L1"] },
     };
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [lane(), lane({ lane: "L2", kernel_state: "stopped", questions: [held] })] }) }));
     fake.route("POST /loomwright/workspaces/:id/lanes/answer", (req) => {
-      expect(req.body).toEqual({ parent_run_id: RUN, lane: "L2", tool_use_id: "scope_hold", label: "Serialize", after: "L1" });
+      expect(req.body).toEqual({ parent_run_id: RUN, lane: "L2", tool_use_id: "scope_hold", label: "Serialize" });
       return ok({ ok: true, line: "L2 waits for L1.", status: "held" });
     });
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
     const row = await screen.findByTestId("loomwright-lane-scope-hold");
     expect(within(row).getByTestId("loomwright-lane-scope-check").textContent).toBe("shares app/x.ts with L1");
-    fireEvent.click(within(row).getByText("Serialize after L1"));
+    fireEvent.click(within(row).getByText("Serialize"));
     expect((await screen.findByTestId("loomwright-lane-scope-outcome")).textContent).toBe("L2 waits for L1.");
     expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")).toHaveLength(1);
   });
@@ -586,6 +586,43 @@ describe("Running now and History (2026-12-11)", () => {
     const history = screen.getByTestId("lanes-history");
     expect(within(history).getByTestId("lanes-history-run").textContent).toBe("automate-2026-12-01-000000 4 lanes, finished");
     expect(within(history).getByRole("link").getAttribute("href")).toBe("#/loomwright/5/lanes?run=automate-2026-12-01-000000");
+  });
+
+  it("2026-12-12: a waiting lane's question is answered on its Running now row with the Approvals form, and leaves once answered", async () => {
+    const fake = fakeBridge();
+    let decided = false;
+    const posted: unknown[] = [];
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [listed(RUN, false)] }));
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
+    fake.route("GET /approvals", () => ok({ approvals: [laneQuestionCard(130, "L2", RUN, "Save it?", decided ? { status: "approved" } : {})] }));
+    fake.route("POST /approvals/:id/approve", (req) => {
+      posted.push({ id: req.params?.id, body: req.body });
+      decided = true;
+      return ok({ approval: laneQuestionCard(130, "L2", RUN, "Save it?", { status: "approved" }) });
+    });
+    render(<LanesTab {...props(fake.bridge, {})} />);
+    const now = await screen.findByTestId("lanes-now");
+    await waitFor(() => expect(within(now).getAllByTestId("lanes-now-lane")).toHaveLength(2));
+    const l2 = within(now).getAllByTestId("lanes-now-lane")[1] as HTMLElement;
+    const form = await within(l2).findByTestId("lane-question-answer");
+    expect(within(form).getByTestId("question-text").textContent).toBe("Save it?");
+    expect(within(form).getByTestId("lane-question-answer-card").getAttribute("href")).toBe("#/approvals/130");
+    expect(within(within(now).getAllByTestId("lanes-now-lane")[0] as HTMLElement).queryByTestId("lane-question-answer")).toBeNull();
+    fireEvent.click(within(form).getByRole("radio", { name: /Save and exit/ }));
+    fireEvent.click(within(form).getByTestId("lane-question-answer-send"));
+    await waitFor(() => expect(within(l2).queryByTestId("lane-question-answer")).toBeNull());
+    expect(posted).toEqual([{ id: 130, body: { decision: "once", answers: { "Save it?": "Save and exit" } } }]);
+  });
+
+  it("2026-12-12: a waiting question with no card (a scope hold) links straight to the lane's block", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [listed(RUN, false)] }));
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
+    fake.route("GET /approvals", () => ok({ approvals: [] }));
+    render(<LanesTab {...props(fake.bridge, {})} />);
+    const link = await screen.findByTestId("lanes-now-answer-link");
+    expect(link.textContent).toBe("Answer L2's question");
+    expect(link.getAttribute("href")).toBe(`#/loomwright/5/lanes?run=${RUN}&lane=L2`);
   });
 
   it("says so when nothing runs now, or nothing has finished yet", async () => {

@@ -114,6 +114,8 @@ export interface FakeMcpOptions {
   readonly hangCall?: boolean;
   /** `tools/list` answers a JSON-RPC error. */
   readonly listFails?: boolean;
+  /** The token answer's `token_type`. Default `Bearer` (Slack's rotated user tokens answer `user`). */
+  readonly tokenType?: string;
   /** What `tools/call` answers; default one text block naming the tool. */
   readonly callResult?: (name: string, args: unknown) => unknown;
 }
@@ -257,7 +259,7 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
       const ttl = options.accessTtlSeconds === undefined ? 3600 : options.accessTtlSeconds;
       return send(res, 200, {
         access_token: currentAccess,
-        token_type: "Bearer",
+        token_type: options.tokenType ?? "Bearer",
         ...(ttl === null ? {} : { expires_in: ttl }),
         ...(options.refreshTokens === false ? {} : { refresh_token: currentRefresh }),
       });

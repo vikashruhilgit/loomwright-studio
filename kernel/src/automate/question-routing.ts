@@ -16,7 +16,7 @@
 // - the cap, when the owner set one: fewer Manager answers in this run than the cap.
 // A parallel run's lane question (Loomwright's lane inbox, `../loomwright/lane-view.ts`) passes the same checks, with
 // its header as the kind and the parent run as the run, and is answered through the owner's own lane-answer path
-// (`answerLane`: `lane-answer`, or `lane-scope-decide` for a `scope_hold`), recorded `by` the Manager.
+// (`answerLane`: `lane-answer`, a held lane's `scope_hold` included, D79), recorded `by` the Manager.
 // An accepted card answer decides the run's held owner-question approval `once`, `decided_by` the Manager, and the
 // waiting session gets it inline (28o); a turn-ending question is continued through D47's `continue`. The Manager
 // never decides any other approval (an outward or persistent call is never an owner question), and its answer grants
@@ -30,6 +30,10 @@
 // `post_merge_validation`, recorded as a tracked follow-up (`tasks`, kind `post_merge_validation`). Citations may then
 // come from the run's whole checkout, its lane checkouts, Loomwright's host state under the data dir, and the kernel's
 // PR facts (`pr:<repo>#<n>`). Approval cards stay the owner's: only an owner question is ever decided, in either mode.
+//
+// D83: an answer acknowledges every earlier Manager answer in the run on the same gate and lane (`prior_answers`:
+// same, differs or unrelated); a `differs` answer is not applied but held for the owner (ground `contradicts_prior`).
+// See `prior-answers.ts`.
 //
 // Every text here is untrusted data (question text, model output, ticket text): checked and shown, never run.
 
@@ -61,6 +65,8 @@ import { readActiveRunState } from "./retired-runs.js";
 import { isRunId } from "./run-state.js";
 import { AUTOMATE_RUN_KEY, RUN_REPLY_MAX, continuePayloadOf, lastSessionMessage, laterRunSessionOf, runLaunchOf } from "./run-sessions.js";
 import type { RunLaunch } from "./run-sessions.js";
+import { CONTRADICTS_PRIOR, MAX_PRIOR_ANSWERS, PRIOR_STANCES, checkPriorAcks, lanesNamed, priorAnswers } from "./prior-answers.js";
+import type { PriorAck, PriorAnswer, QuestionScope } from "./prior-answers.js";
 
 /** Studio's one kind with no gate code: a run session's turn that ended on a question with no held call. */
 export const RUN_STOP_QUESTION = "run_stop_question";
@@ -481,6 +487,8 @@ export interface AnswerInput {
   readonly reason?: string;
   /** D65: what to validate after the merge, required (auto mode) for a waive; recorded as a tracked follow-up. */
   readonly post_merge_validation?: string;
+  /** D83: one acknowledgement per earlier answer in the run on the same gate and lane (the wake lists them). */
+  readonly prior_answers?: readonly PriorAck[];
 }
 
 /**
@@ -571,6 +579,54 @@ function repoOf(store: Store, workspaceId: number): string | null {
   return store.prepare<[number], string | null>("SELECT repo FROM saved_workspaces WHERE id = ?").pluck().get(workspaceId) ?? null;
 }
 
+/** D83: where a held contradiction's question is: the card, the stopped session, or the lane question. */
+type HeldRef = { readonly approval_id: number } | { readonly session: number } | { readonly lane: string; readonly tool_use_id: string };
+
+/**
+ * D83: the priors of a question of `scope` in run `runId` checked against the Manager's acknowledgements: the
+ * acknowledgements to record, or the refusal, or (`held`) an answer that differs from a prior, recorded as an escalation
+ * the owner answers (ground `contradicts_prior`) and never applied.
+ */
+function priorGate(
+  store: Store,
+  f: { readonly agent: string; readonly sessionId: number; readonly workspaceId: number; readonly runId: string; readonly scope: QuestionScope; readonly answer: string; readonly acks: readonly PriorAck[] | undefined; readonly ref: HeldRef; readonly where: string },
+  now: Date,
+): { readonly acks: readonly PriorAck[] } | ManagerResult {
+  const priors = priorAnswers(store, f.workspaceId, f.runId, f.scope);
+  const checked = checkPriorAcks(priors, f.acks, { kind: f.scope.kind, answer: f.answer });
+  if (!checked.ok) return no(checked.error, checked.message);
+  if (checked.differs.length === 0) return { acks: checked.acks };
+  return holdContradiction(store, f, checked.differs, checked.acks, now);
+}
+
+function holdContradiction(
+  store: Store,
+  f: { readonly agent: string; readonly sessionId: number; readonly workspaceId: number; readonly runId: string; readonly scope: QuestionScope; readonly answer: string; readonly ref: HeldRef; readonly where: string },
+  differs: readonly PriorAnswer[],
+  acks: readonly PriorAck[],
+  now: Date,
+): ManagerResult {
+  const why = acks.filter((a) => a.stance === "differs").map((a) => a.why ?? "").join(" ").slice(0, MAX_REASON);
+  const ids = differs.map((p) => p.id);
+  const reason = `It would answer "${f.answer.slice(0, 300)}", which differs from earlier answer${ids.length === 1 ? "" : "s"} ${ids.join(", ")} in this run. ${why}`.slice(0, MAX_REASON);
+  appendEvent(
+    store,
+    ESCALATED_EVENT,
+    { sessionId: f.sessionId, taskId: null },
+    { by: f.agent, workspace_id: f.workspaceId, run_id: f.runId, ...f.ref, kind: f.scope.kind, reason, ground: CONTRADICTS_PRIOR, proposed_answer: f.answer, prior_answers: acks },
+    now.toISOString(),
+  );
+  notifyOwner(
+    store,
+    `${f.agent} left a run's question for you (it contradicts an earlier answer)`,
+    [`Run ${f.runId}: ${f.where}`, `Proposed now: ${f.answer.slice(0, 500)}`, ...differs.map((p) => `Earlier (answer ${p.id}, ${p.at}, ${p.by}): ${p.answer.slice(0, 500)}`), `Why it differs: ${why}`],
+    now,
+  );
+  return { ok: true, applied: false, held: CONTRADICTS_PRIOR, escalated: true, prior_answers: ids, message: "not applied: it differs from an earlier answer in this run, so the owner decides; the question stays open for the owner" };
+}
+
+const priorRecord = (acks: readonly PriorAck[]): Record<string, unknown> => (acks.length === 0 ? {} : { prior_answers: acks });
+
 /** The Manager's answer to a run's question (a held card by `approval_id`, or a turn-ending question by `session_id`). */
 export function answerRunQuestion(store: Store, callerSession: number, input: AnswerInput, catalog: CatalogRead, now: Date): ManagerResult {
   const agent = callerAgent(store, callerSession);
@@ -599,6 +655,12 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
     if ("ok" in extras) return extras;
     const problem = citationProblem(store, input.citations, ctx.checkout, agent, [], auto ? { roots: autoCitationRoots(store, ctx.checkout, g.runId), repo: repoOf(store, ctx.workspaceId) } : undefined);
     if (problem !== undefined) return no("citation_refused", problem);
+    const prior = priorGate(
+      store,
+      { agent, sessionId: session, workspaceId: ctx.workspaceId, runId: g.runId, scope: { kind, lanes: lanesNamed(q.header, q.question) }, answer: picked.label, acks: input.prior_answers, ref: { approval_id: input.approval_id }, where: `approval ${input.approval_id} (${kind}) waits in Approvals: ${q.question.slice(0, 400)}` },
+      now,
+    );
+    if ("ok" in prior) return prior;
     const note = noteFor(input);
     try {
       decideApproval(store, { id: input.approval_id, decision: "once", by: agent, answers: { [q.question]: picked.label }, ...(note === undefined ? {} : { notes: { [q.question]: note } }) }, now);
@@ -607,7 +669,7 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
       throw err;
     }
     const task = extras.validation === undefined ? undefined : recordPostMergeFollowUp(store, { agent, callerSession, workspaceId: ctx.workspaceId, runId: g.runId, ref: `approval:${input.approval_id}`, question: q.question, answer: picked.label, validation: extras.validation, ...(extras.reason === undefined ? {} : { reason: extras.reason }) }, at);
-    const record = { by: agent, kind, workspace_id: ctx.workspaceId, run_id: g.runId, session, approval_id: input.approval_id, question: q.question, answer: picked.label, citations: input.citations, ...extrasRecord(auto, extras, task) };
+    const record = { by: agent, kind, workspace_id: ctx.workspaceId, run_id: g.runId, session, approval_id: input.approval_id, question: q.question, answer: picked.label, citations: input.citations, ...priorRecord(prior.acks), ...extrasRecord(auto, extras, task) };
     appendEvent(store, ANSWERED_EVENT, { sessionId: session, taskId: task ?? null }, record, at);
     notifyOwner(store, `${agent} answered ${kind} for you${auto ? " (auto mode)" : ""}`, [`Run ${g.runId}: ${q.question}`, `Answer: ${picked.label}`, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
     return { ok: true, answered: "card", approval_id: input.approval_id, run_id: g.runId, answers_left: answersLeft(store, g.settings, ctx.workspaceId, g.runId), ...(task === undefined ? {} : { follow_up_task: task }) };
@@ -625,12 +687,18 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
   if ("ok" in extras) return extras;
   const problem = citationProblem(store, input.citations, ctx.checkout, agent, [], auto ? { roots: autoCitationRoots(store, ctx.checkout, g.runId), repo: repoOf(store, ctx.workspaceId) } : undefined);
   if (problem !== undefined) return no("citation_refused", problem);
+  const question = lastSessionMessage(store, sessionId) ?? "";
+  const prior = priorGate(
+    store,
+    { agent, sessionId, workspaceId: ctx.workspaceId, runId: g.runId, scope: { kind: RUN_STOP_QUESTION, lanes: lanesNamed(question) }, answer, acks: input.prior_answers, ref: { session: sessionId }, where: `session ${sessionId} waits for your Reply: ${question.slice(0, 400)}` },
+    now,
+  );
+  if ("ok" in prior) return prior;
   const payload = { agent: ctx.launch.agent, [AUTOMATE_RUN_KEY]: continuePayloadOf(ctx.launch, sessionId, managerReplyPrompt(agent, answer)) };
   const queued = enqueueEvent(store, { kind: "message", payload, sourceRef: `lw-manager-reply:${sessionId}` }, now);
   if (!queued.created) return no("continuation_queued", "this session was already answered");
-  const question = lastSessionMessage(store, sessionId) ?? "";
   const task = extras.validation === undefined ? undefined : recordPostMergeFollowUp(store, { agent, callerSession, workspaceId: ctx.workspaceId, runId: g.runId, ref: `session:${sessionId}`, question, answer: answer.slice(0, 1000), validation: extras.validation, ...(extras.reason === undefined ? {} : { reason: extras.reason }) }, at);
-  const record = { by: agent, kind: RUN_STOP_QUESTION, workspace_id: ctx.workspaceId, run_id: g.runId, session: sessionId, question, answer, citations: input.citations, ...extrasRecord(auto, extras, task) };
+  const record = { by: agent, kind: RUN_STOP_QUESTION, workspace_id: ctx.workspaceId, run_id: g.runId, session: sessionId, question, answer, citations: input.citations, ...priorRecord(prior.acks), ...extrasRecord(auto, extras, task) };
   appendEvent(store, ANSWERED_EVENT, { sessionId, taskId: task ?? null }, record, at);
   notifyOwner(store, `${agent} answered a run's question for you${auto ? " (auto mode)" : ""}`, [`Run ${g.runId}: ${question.slice(0, 500)}`, `Answer: ${answer.slice(0, 1000)}`, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
   return { ok: true, answered: "stop_question", session_id: sessionId, queue_id: queued.id, run_id: g.runId };
@@ -638,7 +706,7 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
 
 // ---- A parallel run's lane question (D64) -----------------------------------------------------------------------
 
-/** A lane question, named as the Lanes page names it. `after`: only for a scope hold's Serialize, the lane to wait for. */
+/** A lane question, named as the Lanes page names it. `after` is accepted and ignored since D79: Loomwright's rebuilt scope question names the lane a Serialize waits for. */
 export interface LaneRef {
   readonly parent_run_id: string;
   readonly lane: string;
@@ -647,7 +715,7 @@ export interface LaneRef {
 }
 
 /** A lane answer as the Manager gives it (D64), with D65's reason and post-merge validation. */
-export type LaneAnswerFull = LaneRef & { readonly answer: string; readonly note?: string; readonly citations: readonly Citation[]; readonly reason?: string; readonly post_merge_validation?: string };
+export type LaneAnswerFull = LaneRef & { readonly answer: string; readonly note?: string; readonly citations: readonly Citation[]; readonly reason?: string; readonly post_merge_validation?: string; readonly prior_answers?: readonly PriorAck[] };
 
 /** What the lane answer path needs beyond the store: the script runner, the install, the lane command env, the clock. */
 export interface LaneAnswerPathDeps {
@@ -684,10 +752,11 @@ function laneRunOf(store: Store, parentRunId: string, agent: string): { run: Lan
 }
 
 /** The lane question's kind: its header, or for a scope hold the gate it answers. `auto` (D65): a question with no header answers as `lane_question`. */
-export function laneQuestionKind(q: { readonly tool_use_id: string; readonly header: string | null; readonly question: string | null; readonly lane: string }, auto = false): string | ManagerResult {
+export function laneQuestionKind(q: { readonly tool_use_id: string; readonly header: string | null; readonly question: string | null; readonly lane: string; readonly options: readonly string[] }, auto = false): string | ManagerResult {
   if (q.tool_use_id === SCOPE_HOLD_ID) {
-    // A decided Serialize waits on another lane, not on an answer: re-choosing it stays the owner's.
-    if (scopeWaitOf(q) !== null) return no("scope_wait", `${q.lane} waits for another lane after Serialize: only the owner chooses Serialize again`);
+    // A decided Serialize waits on another lane, not on an answer: no one is asked. Its coordinator re-runs Loomwright's
+    // own `lane-scope-decide … serialize --after` once that lane is ready for release (Loomwright 18.17.0's `scope_wait`).
+    if (scopeWaitOf(q) !== null) return no("scope_wait", `${q.lane} waits for ${scopeWaitOf(q) as string} after Serialize: there is nothing to answer`);
     const gate = scopeGateOf(q);
     return gate ?? no("not_a_gate_code", `${q.lane} is held, but Loomwright names no gate it answers`);
   }
@@ -698,7 +767,7 @@ export function laneQuestionKind(q: { readonly tool_use_id: string; readonly hea
  * The Manager's answer to a parallel run's lane question (D64): the same checks as a card (the caller is the project's
  * Manager, the kind is an allowed, policy-answerable catalog code, the question's options are exactly the catalog
  * row's and the answer is one of them, every citation is verbatim, the cap if any is not reached), then the owner's
- * own lane path (`answerLane`: `lane-answer`, or `lane-scope-decide` for a scope hold), recorded `by` the Manager.
+ * own lane path (`answerLane`: `lane-answer`, a held lane's `scope_hold` included), recorded `by` the Manager.
  */
 export async function answerLaneQuestion(store: Store, callerSession: number, input: LaneAnswerFull, catalog: CatalogRead, deps: LaneAnswerPathDeps): Promise<ManagerResult> {
   const agent = callerAgent(store, callerSession);
@@ -771,10 +840,16 @@ async function answerClaimedLaneQuestion(
   const wider = auto ? { roots: autoCitationRoots(store, lr.checkout, lr.parent_run_id), repo: repoOf(store, workspaceId) } : undefined;
   const problem = citationProblem(store, input.citations, checkout, agent, [join(laneDir, ".supervisor", "requirements"), join(laneDir, ".supervisor", "jobs")], wider);
   if (problem !== undefined) return no("citation_refused", problem);
+  const prior = priorGate(
+    store,
+    { agent, sessionId: lr.coordinator_session, workspaceId, runId: lr.parent_run_id, scope: { kind, lanes: [q.lane] }, answer: label, acks: input.prior_answers, ref: { lane: q.lane, tool_use_id: q.tool_use_id }, where: `lane ${q.lane} waits on the Lanes page: ${(q.question ?? "").slice(0, 400)}` },
+    deps.now(),
+  );
+  if ("ok" in prior) return prior;
   const envOf = deps.envOf;
   if (envOf === undefined) return no("lane_env_unavailable", "the kernel has no session manager to build the lane command env");
-  // Loomwright's `lane-answer` takes a note (`noteFor`: the Manager's note, else its reason). A scope hold's
-  // `lane-scope-decide` takes none, so none is sent there and the result says so; the note stays in Studio's record below.
+  // Loomwright's `lane-answer` takes a note (`noteFor`: the Manager's note, else its reason). A held lane's scope
+  // decision carries none, so none is sent there; the note stays in Studio's record below.
   const scopeHold = q.tool_use_id === SCOPE_HOLD_ID;
   const note = noteFor(input);
   // The owner's own path: the same inbox re-read, label check, Loomwright command and `lane_answered` event.
@@ -797,7 +872,7 @@ async function answerClaimedLaneQuestion(
   const record = {
     by: agent, kind, workspace_id: workspaceId, run_id: lr.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, question: q.question ?? "",
     answer: label, after: input.after ?? null, ...(input.note === undefined || input.note.trim() === "" ? {} : { note: input.note }), citations: input.citations, line: answered.line,
-    ...extrasRecord(auto, extras, task),
+    ...priorRecord(prior.acks), ...extrasRecord(auto, extras, task),
   };
   appendEvent(store, ANSWERED_EVENT, { sessionId: lr.coordinator_session, taskId: task ?? null }, record, at);
   notifyOwner(store, `${agent} answered ${kind} for lane ${q.lane}${auto ? " (auto mode)" : ""}`, [`Run ${lr.parent_run_id}, lane ${q.lane}: ${(q.question ?? "").slice(0, 500)}`, `Answer: ${label}`, answered.line, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
@@ -920,6 +995,8 @@ export function managerSuggestions(store: Store, workspaceId: number, limit = 50
 
 const citationShape = z.object({ file: z.string().min(1).max(1024), quote: z.string().min(1).max(MAX_QUOTE) }).strict();
 /** A parallel run's lane question, as its Manager wake names it (D64). */
+/** D83: one acknowledgement of an earlier answer in the run on the same gate and lane. */
+const priorAckShape = z.object({ id: z.number().int().positive(), stance: z.enum(PRIOR_STANCES), why: z.string().max(MAX_REASON).optional() }).strict();
 const laneShape = z.object({ parent_run_id: z.string().min(1).max(120), lane: z.string().min(1).max(4), tool_use_id: z.string().min(1).max(120), after: z.string().min(1).max(4).optional() }).strict();
 
 /** The lane answer path's deps from a tool call's context: the store's install record, the session manager's lane env. */
@@ -942,7 +1019,7 @@ export const QUESTION_TOOLS: readonly ContributedTool[] = Object.freeze([
   defineTool({
     name: "kernel_run_question_answer",
     job: "answer_run_questions",
-    description: "Manager: answer a run question (approval_id, session_id or lane) with an option and verbatim citations {file, quote}; reason and post_merge_validation as the wake says.",
+    description: "Manager: answer a run question (approval_id, session_id or lane): option, verbatim citations {file, quote}; reason, post_merge_validation, prior_answers per the wake.",
     shape: {
       approval_id: z.number().int().positive().optional(),
       session_id: z.number().int().positive().optional(),
@@ -952,6 +1029,7 @@ export const QUESTION_TOOLS: readonly ContributedTool[] = Object.freeze([
       citations: z.array(citationShape).min(1).max(MAX_CITATIONS),
       reason: z.string().max(MAX_REASON).optional(),
       post_merge_validation: z.string().max(MAX_VALIDATION).optional(),
+      prior_answers: z.array(priorAckShape).max(MAX_PRIOR_ANSWERS).optional(),
     },
     handler: async (args, ctx) => {
       const { lane, ...rest } = args;
