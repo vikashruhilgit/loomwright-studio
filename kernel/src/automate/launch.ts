@@ -125,7 +125,8 @@ import type { EventContext, EventSessions } from "../loop/types.js";
 import { resolvedPath } from "../protected-paths.js";
 import { AdmissionRefusedError, SessionError, TERMINAL_STATUSES, isContinuableStatus, isTerminalStatus } from "../sessions/types.js";
 import type { SessionHandle, ToolPolicy } from "../sessions/types.js";
-import { studioClaimHolder } from "../sessions/kernel-env.js";
+import { CLAIM_OFF_OWNERS, studioClaimHolder } from "../sessions/kernel-env.js";
+import { prClaimOf } from "../playbooks/types.js";
 import { doubleDrainReason, isRunId, pausedRuns, summarizeRuns } from "./run-state.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { deadLockOf, releaseKernelLock } from "../loomwright/run-lock.js";
@@ -1042,9 +1043,13 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
   const taskId = played?.caller.task_id ?? null;
   // 28g: Loomwright's PR claim holder, which its --inline-phases drain needs in the session's own env (`studioClaimHolder`).
   const claimHolder = studioClaimHolder(run.repo, hostname());
+  // 28l: a playbook whose PR claim is off (the default: unset reads off) runs out of Loomwright's claim scope; read now,
+  // so the owner's latest value applies to a resume or continuation too. A page run has no playbook: no scope set.
+  const claimOff = played === undefined ? undefined : claimOffOf(store, played.playbook);
+  const claimOwners = claimOff === undefined ? {} : { claimOwners: CLAIM_OFF_OWNERS };
   try {
     handle = resumeInterrupted && continuation !== undefined
-      ? await sessions.resumeSession(continuation.session, { prompt, permissionMode: settings.permissionMode, cwd: checkout, policy, ...playbookOf, ...playbookVersion, claimHolder })
+      ? await sessions.resumeSession(continuation.session, { prompt, permissionMode: settings.permissionMode, cwd: checkout, policy, ...playbookOf, ...playbookVersion, claimHolder, ...claimOwners })
       : await sessions.startSession({
       agent: run.agent,
       prompt,
@@ -1055,6 +1060,7 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
       ...playbookOf,
       ...playbookVersion,
       claimHolder,
+      ...claimOwners,
       // lq8 (D60): Loomwright's work runs on the owner's run provider (the CLI login), Studio's own sessions on theirs.
       authUse: "run",
       ...(taskId === null ? {} : { task: taskId }),
@@ -1072,9 +1078,33 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
   // admission and relay reads this session. Synchronous with the start's return: the session's first tool call reaches
   // the gate from an I/O callback, which cannot run before this.
   if (runPolicy.loomwrightLaneCoordinator === true) linkAtStart(store, run, checkout, continuation?.session, handle.id, taskId);
+  // 28l: one event per run session started with the claim off, so Tasks reads a skipped claim, never a broken one.
+  if (claimOff !== undefined) recordClaimSkipped(store, handle.id, taskId, run.repo, claimOff);
   // 27a: the run session inherits the kernel's env (the manager sets no PATH of its own), so the kernel's PATH is the run's.
   if (declared !== undefined) recordDeclaredChecks(store, handle.id, taskId, run, checkout, declared, process.env.PATH);
   return { session_id: handle.id, ...(releasedLockOf === undefined ? {} : { released_lock_of: releasedLockOf }), ...(comment === undefined ? {} : { comment }) };
+}
+
+/** 28l: the event a run session started out of Loomwright's PR claim scope appends (its playbook has `pr_claim` off). */
+export const PR_CLAIM_SKIPPED_EVENT = "pr_claim_skipped";
+
+/** The playbook's id and name when its `pr_claim` reads `off` (`prClaimOf`: unset is off), else `undefined` (on, or gone). */
+function claimOffOf(store: Store, playbook: number): { readonly playbook: number; readonly name: string } | undefined {
+  const row = store.prepare<[number], { name: string; pr_claim: string | null }>("SELECT name, pr_claim FROM playbooks WHERE id = ?").get(playbook);
+  if (row === undefined || prClaimOf(row.pr_claim) === "on") return undefined;
+  return { playbook, name: row.name };
+}
+
+/**
+ * Appends the run session's ONE `pr_claim_skipped` event (28l): `{playbook, playbook_name, repo, session}`. It never
+ * throws: the session has started, so a failed append loses only the record.
+ */
+function recordClaimSkipped(store: Store, sessionId: number, taskId: number | null, repo: string, off: { readonly playbook: number; readonly name: string }): void {
+  try {
+    appendEvent(store, PR_CLAIM_SKIPPED_EVENT, { sessionId, taskId }, { playbook: off.playbook, playbook_name: off.name, repo, session: sessionId }, new Date().toISOString());
+  } catch {
+    // The session runs either way; the audit row is what is lost.
+  }
 }
 
 /** The `coordinator_link_failed` event: the start's link could not be written (the lane watch links a resume on its next pass). */

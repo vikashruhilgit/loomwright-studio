@@ -354,6 +354,8 @@ describe("handleAutomateRun starts one run session (AC3)", () => {
           playbookVersion: 2,
           // 28g: Loomwright's PR claim holder for the repo on this machine.
           claimHolder: studioClaimHolder(REPO, hostname()),
+          // 28l: the playbook names no pr_claim, which reads off: the run is out of Loomwright's claim scope.
+          claimOwners: "studio.claim-off",
           authUse: "run",
           task: 7,
         },
@@ -381,6 +383,41 @@ describe("handleAutomateRun starts one run session (AC3)", () => {
       expect(params.playbook).toBe(5);
       // 28g: Loomwright's PR claim holder for the repo on this machine, which its --inline-phases drain needs in the session's env.
       expect(params.claimHolder).toBe(studioClaimHolder(REPO, hostname()));
+    } finally {
+      u.store.close();
+    }
+  });
+
+  // 28l: whether the run is out of Loomwright's claim scope is the playbook's own pr_claim (unset reads off).
+  const claimSkipped = (u: Unit) =>
+    u.store
+      .prepare<[], { session_id: number | null; task_id: number | null; payload_json: string }>("SELECT session_id, task_id, payload_json FROM events WHERE kind = 'pr_claim_skipped' ORDER BY id")
+      .all()
+      .map((e) => ({ session: e.session_id, task: e.task_id, payload: JSON.parse(e.payload_json) as unknown }));
+  it.each([null, "off"] as const)("28l: a playbook with pr_claim %s starts its run with claimOwners studio.claim-off and appends ONE pr_claim_skipped event", async (value) => {
+    const u = unit();
+    try {
+      u.store.prepare("UPDATE playbooks SET pr_claim = ?, pr_claim_set_by = ? WHERE id = 5").run(value, value === null ? null : "owner");
+      u.queue();
+      await u.loop.tick();
+      expect(u.starts).toHaveLength(1);
+      expect(u.starts[0]?.claimOwners).toBe("studio.claim-off");
+      expect(claimSkipped(u)).toEqual([{ session: 101, task: CALLER.task_id, payload: { playbook: 5, playbook_name: "pb5", repo: REPO, session: 101 } }]);
+    } finally {
+      u.store.close();
+    }
+  });
+
+  it("28l: a playbook with pr_claim on starts its run with no claimOwners (Loomwright's own scope) and records no skip", async () => {
+    const u = unit();
+    try {
+      u.store.prepare("UPDATE playbooks SET pr_claim = 'on', pr_claim_set_by = 'owner' WHERE id = 5").run();
+      u.queue();
+      await u.loop.tick();
+      expect(u.starts).toHaveLength(1);
+      expect(u.starts[0]).not.toHaveProperty("claimOwners");
+      expect(u.starts[0]?.claimHolder).toBe(studioClaimHolder(REPO, hostname()));
+      expect(claimSkipped(u)).toEqual([]);
     } finally {
       u.store.close();
     }

@@ -106,7 +106,7 @@ function standard(): Partial<Kernel> {
   };
 }
 
-const SET_FIELDS: Record<string, keyof PlaybookListing> = { priority: "priority", model: "model", mode: "mode" };
+const SET_FIELDS: Record<string, keyof PlaybookListing> = { priority: "priority", model: "model", mode: "mode", pr_claim: "pr_claim" };
 
 /** The kernel's `/set` as the tests' default: one field changed, a version written, an enabled playbook a draft again. */
 function applySet(kernel: Kernel, req: ApiRequest): ApiResult<unknown> {
@@ -522,6 +522,32 @@ describe("AC5: a field edit is one /set, and nothing changes until the kernel an
     expect(document.activeElement).toBe(within(field("model")).getByRole("button", { name: "Edit model" }));
     fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
     await screen.findByTestId(IDS.detail);
+  });
+});
+
+describe("28l: the PR claim, shown in the detail's Policy and set in Edit fields", () => {
+  it("an unset claim reads off with the overlap words and no chip; Edit fields sends one {field: pr_claim, value: on}, and the detail then reads on, set by owner, with the claim_unreadable words", async () => {
+    const { fake } = await mountLoaded();
+    await openDetail("Review PRs");
+    const before = field("PR claim");
+    expect(before.textContent).toContain("off");
+    expect(before.textContent).toContain("could overlap with Studio's drain");
+    expect(before.querySelector(".pb-setby")).toBeNull();
+    fireEvent.click(screen.getByTestId(IDS.editFields));
+    await screen.findByTestId(IDS.edit);
+    fireEvent.click(within(field("pr_claim")).getByRole("button", { name: "Edit PR claim" }));
+    const select = screen.getByLabelText("New PR claim") as HTMLSelectElement;
+    expect(select.value).toBe("off");
+    fireEvent.change(select, { target: { value: "on" } });
+    fireEvent.click(screen.getByRole("button", { name: "Set PR claim" }));
+    await waitFor(() => expect(posts(fake, "POST /playbooks/:id/set")).toHaveLength(1));
+    expect(posts(fake, "POST /playbooks/:id/set")[0]).toMatchObject({ params: { id: 1 }, body: { field: "pr_claim", value: "on" } });
+    await waitFor(() => expect(field("pr_claim").textContent).toContain("on"));
+    // No confirm dialog: neither value sends anything outward.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Back to Playbook" })));
+    await waitFor(() => expect(field("PR claim").textContent).toContain("claim_unreadable"));
+    expect(field("PR claim").querySelector(".pb-setby")?.getAttribute("data-by")).toBe("owner");
   });
 });
 

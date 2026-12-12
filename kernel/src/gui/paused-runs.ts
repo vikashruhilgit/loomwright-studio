@@ -85,6 +85,7 @@ import type { ContributedRoute, ContributedRouteRequest, ContributedRouteRespons
 import { enqueueEvent } from "../loop/queue.js";
 import { resolvedPath } from "../protected-paths.js";
 import { TERMINAL_STATUSES } from "../sessions/types.js";
+import { prClaimOf } from "../playbooks/types.js";
 import type { Store } from "../store/index.js";
 import { AUTOMATE_RUN_KEY, pausedPlaybook, type ResumeRunPayload } from "../automate/launch.js";
 import { deadLockOf } from "../loomwright/run-lock.js";
@@ -229,6 +230,18 @@ function sourceOf(store: Store, agent: string, checkout: string): { source: Sour
     return { source, id: row.id };
   }
   return undefined;
+}
+
+/**
+ * 28l: whether the retire close runs out of Loomwright's PR claim scope: the newest kernel run event for `agent` in
+ * `checkout` names a playbook (`sourceOf`) whose `pr_claim` reads `off` (`prClaimOf`: unset is off). A page run, or no
+ * event naming a playbook: `false`, so no scope is set and Loomwright's own applies.
+ */
+function claimOffFor(store: Store, agent: string, checkout: string): boolean {
+  const playbook = sourceOf(store, agent, checkout)?.source.playbook;
+  if (typeof playbook !== "number") return false;
+  const row = store.prepare<[number], { pr_claim: string | null }>("SELECT pr_claim FROM playbooks WHERE id = ?").get(playbook);
+  return row !== undefined && prClaimOf(row.pr_claim) === "off";
 }
 
 /**
@@ -662,7 +675,7 @@ async function retireRoute(req: ContributedRouteRequest): Promise<ContributedRou
   const mark = beginCheckoutWork(checkout, "retire");
   if (mark === null) return { status: 409, body: { error: checkoutWorkBlockIn(checkout) ?? "retire_running" } };
   try {
-    const checked = req.store.transaction((): ContributedRouteResponse | { items: string[]; install: string | null; repo: string | null } => {
+    const checked = req.store.transaction((): ContributedRouteResponse | { items: string[]; install: string | null; repo: string | null; claimOff: boolean } => {
       // Read again now, as Resume does: only a run the list shows is retired.
       const view = listPausedRuns(req.store).runs.find((r) => r.agent === agent && r.checkout === checkout && r.run_id === runId);
       if (view === undefined) return { status: 404, body: { error: "not_found", message: `no paused run ${runId} for ${agent} in ${checkout}` } };
@@ -671,11 +684,11 @@ async function retireRoute(req: ContributedRouteRequest): Promise<ContributedRou
       const items = runFileItems(checkout, runId);
       if (items === undefined) return { status: 409, body: { error: "run_file_unreadable" } };
       if (items.length > MAX_BACKLOG_ITEMS) return { status: 409, body: { error: "too_many_items", message: `the run file names ${items.length} items, over ${MAX_BACKLOG_ITEMS}` } };
-      return { items, install: newestLoomwrightPath(req.store, checkout), repo: view.repo };
+      return { items, install: newestLoomwrightPath(req.store, checkout), repo: view.repo, claimOff: claimOffFor(req.store, agent, checkout) };
     });
     if ("status" in checked) return checked;
     // Outside any transaction: Loomwright's own scripts, slow (the driver took ~50 s on the owner's sandbox).
-    const loomwright = await closeRunForLoomwright(checked.install, checkout, runId, checked.repo);
+    const loomwright = await closeRunForLoomwright(checked.install, checkout, runId, checked.repo, checked.claimOff);
     const record = recordRunRetired(req.store, { checkout, run_id: runId, items: checked.items, loomwright }, req.now().toISOString());
     return {
       status: 200,
@@ -711,16 +724,16 @@ async function closeAgainRoute(req: ContributedRouteRequest): Promise<Contribute
   const mark = beginCheckoutWork(checkout, "retire");
   if (mark === null) return { status: 409, body: { error: checkoutWorkBlockIn(checkout) ?? "retire_running" } };
   try {
-    const checked = req.store.transaction((): ContributedRouteResponse | { items: readonly string[]; install: string | null; repo: string | null } => {
+    const checked = req.store.transaction((): ContributedRouteResponse | { items: readonly string[]; install: string | null; repo: string | null; claimOff: boolean } => {
       const view = listPausedRuns(req.store).unclosed.find((r) => r.agent === agent && r.checkout === checkout && r.run_id === runId);
       if (view === undefined) return { status: 404, body: { error: "not_found", message: `no retired run ${runId} left unclosed for ${agent} in ${checkout}` } };
       const block = retireBlockOf(req.store, agent, checkout, runId);
       if (block !== null) return { status: 409, body: { error: block } };
       const items = latestRetiredRecords(req.store, checkout).get(runId)?.items ?? [];
-      return { items, install: newestLoomwrightPath(req.store, checkout), repo: sourceOf(req.store, agent, checkout)?.source.repo ?? null };
+      return { items, install: newestLoomwrightPath(req.store, checkout), repo: sourceOf(req.store, agent, checkout)?.source.repo ?? null, claimOff: claimOffFor(req.store, agent, checkout) };
     });
     if ("status" in checked) return checked;
-    const loomwright = await closeRunForLoomwright(checked.install, checkout, runId, checked.repo);
+    const loomwright = await closeRunForLoomwright(checked.install, checkout, runId, checked.repo, checked.claimOff);
     const record = recordRunRetired(req.store, { checkout, run_id: runId, items: [...checked.items], loomwright }, req.now().toISOString());
     return {
       status: 200,

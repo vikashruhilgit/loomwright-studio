@@ -245,6 +245,8 @@ describe("handleAutomateRun starts a resume run (23j)", () => {
         playbookVersion: 2,
         // 28g: the same holder every run session of the repo carries, so a resume matches the run's recorded one.
         claimHolder: studioClaimHolder("o/r", hostname()),
+        // 28l: the playbook names no pr_claim, which reads off: the run is out of Loomwright's claim scope.
+        claimOwners: "studio.claim-off",
         authUse: "run",
       },
     ]);
@@ -661,6 +663,9 @@ describe("an approval held by a run session continues that session (23o)", () =>
     // 28g: the continuation carries the holder its start did, the one the run file recorded at PICK.
     expect(resumes[0]?.params.claimHolder).toBe(starts[0]?.claimHolder);
     expect(resumes[0]?.params.claimHolder).toMatch(/^loomwright@/);
+    // 28l: and the claim scope its start did (the playbook's pr_claim is unset, which reads off).
+    expect(starts[0]?.claimOwners).toBe("studio.claim-off");
+    expect(resumes[0]?.params.claimOwners).toBe("studio.claim-off");
     expect(getWorkStep(store, `event:${event?.id}:automate-run`)?.result).toEqual({ session_id: 301 });
   });
 

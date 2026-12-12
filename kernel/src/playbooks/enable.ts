@@ -91,6 +91,7 @@ import type { PlaybookFit } from "./fit.js";
 import { PlaybookError, WRIGHT, enablePlaybook, getPlaybook, lastDisabledEvent, linkedTriggerOf, parseMergeRequirement, playbookJobsOf } from "./store.js";
 import type { PlaybookRow } from "./store.js";
 import { targetRepoRefusal } from "./target-repo.js";
+import { prClaimOf } from "./types.js";
 import type { PlaybookPart } from "./types.js";
 
 export const ENABLE_TOOL_NAME = "kernel_playbook_enable";
@@ -332,6 +333,8 @@ export function enableDisplay(store: Store, row: PlaybookRow, dryRun: DryRunReco
     valueLine("dedupe_key", dedupeText(row.dedupe_key_spec), row.dedupe_key_set_by),
     valueLine("token_limit", row.token_limit_per_day, row.token_limit_set_by),
     valueLine("merge_requirement", row.merge_requirement, row.merge_requirement_set_by),
+    // 28l: unset reads off (`prClaimOf`), so the card always names what the runs will do.
+    valueLine("pr_claim", prClaimOf(row.pr_claim), row.pr_claim_set_by ?? null),
     ...(row.target_repo === null || row.target_repo === undefined ? [] : [`target_repo: ${row.target_repo}`]),
     valueLine("effort", row.effort, row.effort_set_by),
     valueLine("api_key_fallback", row.api_key_fallback_json, row.api_key_fallback_set_by),
