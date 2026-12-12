@@ -174,6 +174,23 @@ describe("the Queue tab's live or parked run", () => {
     expect(posted).toEqual([{ id: 130, body: { decision: "once", answers: { "Save it?": "Save and exit" } } }]);
   });
 
+  it("2026-12-12: a lane question with a card is answered only on the run card; Parallel lanes points there, and a question with no card keeps its row", async () => {
+    const asks = (lane: string, id: string) => ({ lane, tool_use_id: id, question: "Save it?", header: "LP-SAVE-NOTE", options: ["Save and exit", "Discard"], asked_at: null });
+    const run: LaneRunView = { ...laneRun, questions: [asks("L5", "toolu_130"), asks("L6", "toolu_9")] };
+    const fake = kernel({ ...RUNS("running"), parked: [], queue: queue({ session_id: 457, agent: "lw-manager" }), lanes: [run] });
+    fake.route("GET /approvals", () => ok({ approvals: [laneQuestionCard(130, "L5", RUN, "Save it?")] }));
+    mount(fake);
+    const c = await card();
+    const waiting = await within(c).findByTestId("loomwright-queue-run-questions");
+    expect(within(waiting).getAllByTestId("lane-question-answer")).toHaveLength(1);
+    const lanes = await screen.findByTestId("loomwright-lane-runs");
+    const pointer = await within(lanes).findByTestId("loomwright-lane-question-on-card");
+    expect(pointer.getAttribute("data-lane")).toBe("L5");
+    expect(pointer.textContent).toBe('L5 asks: answer it under "Waiting on you" on the run\'s card above.');
+    const rows = within(lanes).getAllByTestId("loomwright-lane-question");
+    expect(rows.map((r) => r.getAttribute("data-lane"))).toEqual(["L6"]);
+  });
+
   it("stranded: Resume and the reply box are in the card with the progress and last message; the separate card is gone, and it sits under Details", async () => {
     const fake = kernel({ ...RUNS("running"), parked: [stranded()], queue: queue(), lanes: [] });
     fake.route("POST /automate/paused-runs/:run_id/resume", (req) => {
