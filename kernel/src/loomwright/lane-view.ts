@@ -13,7 +13,8 @@
 
 import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
-import { MAX_NOTE, MAX_QUESTIONS, parseOwnerQuestions, questionPayload } from "../sessions/owner-question.js";
+import { MAX_NOTE, MAX_QUESTIONS, OWNER_QUESTION_KIND, ownerQuestionsOf, parseOwnerQuestions, questionPayload } from "../sessions/owner-question.js";
+import { mirroredPartsOf, partsOf } from "./lane-mirror.js";
 import { closeAnsweredLaneCard, withdrawLaneCards } from "../approvals/replace.js";
 import { LANE_QUESTION_CARD_SOURCE, requestApproval } from "../approvals/store.js";
 import { appendEvent } from "../loop/internal.js";
@@ -361,7 +362,19 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
     return { ok: false, error: "lane_env_unavailable", message: err instanceof Error ? err.message.split("\n")[0] ?? "unavailable" : "unavailable" };
   }
   const laneDir = `${lanesRootOf(r.checkout, r.parent_run_id)}/${input.lane}`;
-  const answered = await laneAnswer(run, install, r.checkout, laneDir, input.tool_use_id, labels, r.owner_command, env, input.note);
+  // Loomwright writes the lane's answer file before its `lane-answer` returns (the relaunch takes seconds more), so an
+  // inbox pass in between would close the question's cards as answered outside Studio. Marked until the record below.
+  const flight = answersInFlight(store);
+  const key = inFlightKey(r.id, input.lane, input.tool_use_id);
+  flight.set(key, (flight.get(key) ?? 0) + 1);
+  let answered: Awaited<ReturnType<typeof laneAnswer>>;
+  try {
+    answered = await laneAnswer(run, install, r.checkout, laneDir, input.tool_use_id, labels, r.owner_command, env, input.note);
+  } finally {
+    const n = (flight.get(key) ?? 1) - 1;
+    if (n > 0) flight.set(key, n);
+    else flight.delete(key);
+  }
   appendEvent(
     store,
     "lane_answered",
@@ -486,6 +499,31 @@ export const LANE_QUESTION_NOTIFIED_EVENT = "lane_question_notified";
 /** The notification source of a lane question. */
 export const LANE_QUESTION_SOURCE = "kernel:lane-question";
 
+/** The questions of linked run `r` the kernel notified (`lane_question_notified`), as data. */
+export type NotifiedPart = { readonly header: string | null; readonly question: string | null; readonly options: readonly string[] };
+export function notifiedQuestions(
+  store: Store,
+  r: Pick<LaneRunRow, "id">,
+): (NotifiedPart & { readonly lane: string; readonly tool_use_id: string; readonly notified_at: string; readonly parts?: readonly NotifiedPart[] })[] {
+  const rows = store
+    .prepare<[string, number], { at: string; payload_json: string }>(`SELECT at, payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id`)
+    .all(LANE_QUESTION_NOTIFIED_EVENT, r.id);
+  const out: (NotifiedPart & { lane: string; tool_use_id: string; notified_at: string; parts?: NotifiedPart[] })[] = [];
+  const partOf = (e: Record<string, unknown>): NotifiedPart => ({
+    header: typeof e.header === "string" ? e.header : null,
+    question: typeof e.question === "string" ? e.question : null,
+    options: Array.isArray(e.options) ? e.options.filter((o): o is string => typeof o === "string") : [],
+  });
+  for (const row of rows) {
+    const e = JSON.parse(row.payload_json) as Record<string, unknown>;
+    if (typeof e.lane !== "string" || typeof e.tool_use_id !== "string" || e.tool_use_id.startsWith(SCOPE_HOLD_ID)) continue;
+    // S10: a several-part question's notified record carries every part.
+    const parts = Array.isArray(e.parts) ? e.parts.filter((p): p is Record<string, unknown> => typeof p === "object" && p !== null).map(partOf) : undefined;
+    out.push({ lane: e.lane, tool_use_id: e.tool_use_id, notified_at: row.at, ...partOf(e), ...(parts === undefined ? {} : { parts }) });
+  }
+  return out;
+}
+
 /**
  * Whether the question `toolUseId` of `lane` in linked run `laneRun` was already notified, by any coordinator session
  * of the run: a resume's session becomes the coordinator (`lane_runs.coordinator_session`), and before S5 the read was
@@ -587,6 +625,121 @@ export function laneQuestionNotice(run: Pick<LaneRunRow, "parent_run_id">, q: La
 }
 
 /**
+ * The lane questions this kernel is answering now, per store: `answerLane` marks one from before Loomwright's
+ * `lane-answer` runs until its `lane_answered` record (a count, as two answers to one question may overlap). The inbox
+ * pass leaves those questions' cards for its next pass, which then reads who answered them in Studio. In memory only: a
+ * kernel stopped mid-answer loses the mark, and the next pass closes the cards from Loomwright's answer file alone.
+ */
+const inFlight = new WeakMap<Store, Map<string, number>>();
+function answersInFlight(store: Store): Map<string, number> {
+  let m = inFlight.get(store);
+  if (m === undefined) {
+    m = new Map();
+    inFlight.set(store, m);
+  }
+  return m;
+}
+function inFlightKey(laneRun: number, lane: string, toolUseId: string): string {
+  return `${laneRun}\u0000${lane}\u0000${toolUseId}`;
+}
+/** Whether `answerLane` is answering question `toolUseId` of `lane` in linked run `laneRun` now. */
+function answerInFlight(store: Store, laneRun: number, lane: string, toolUseId: string): boolean {
+  return answersInFlight(store).has(inFlightKey(laneRun, lane, toolUseId));
+}
+
+/** `iso` as epoch milliseconds, or `undefined` when it is not a time. Pure. */
+function timeOf(iso: string | null | undefined): number | undefined {
+  if (typeof iso !== "string") return undefined;
+  const t = Date.parse(iso);
+  return Number.isNaN(t) ? undefined : t;
+}
+
+/**
+ * When lane question `toolUseId` was answered: Loomwright's answer file `at`, else the time Studio recorded its own
+ * answer (`lane_answered`), else `undefined` (unknown).
+ */
+function answeredAtOf(store: Store, laneRun: number, lane: string, toolUseId: string, fileAt: string | null): string | undefined {
+  if (timeOf(fileAt) !== undefined) return fileAt as string;
+  const at = store
+    .prepare<[number, string, string], string>(
+      `SELECT at FROM events WHERE kind = 'lane_answered' AND json_extract(payload_json, '$.lane_run') = ? AND json_extract(payload_json, '$.lane') = ?
+         AND json_extract(payload_json, '$.tool_use_id') = ? ORDER BY id LIMIT 1`,
+    )
+    .pluck()
+    .get(laneRun, lane, toolUseId);
+  return at ?? undefined;
+}
+
+/**
+ * Whether a card requested at `requestedAt` was asked while the lane question was pending: at or after it was notified
+ * (`notifiedAt`), and no later than it was answered (`answeredAt`). Fails closed: a time that does not read, or an
+ * unknown answer time, is no. Pure.
+ */
+export function askedWhilePending(requestedAt: string, notifiedAt: string, answeredAt: string | undefined): boolean {
+  const asked = timeOf(requestedAt);
+  const notified = timeOf(notifiedAt);
+  const answered = timeOf(answeredAt);
+  if (asked === undefined || notified === undefined || answered === undefined) return false;
+  return asked >= notified && asked <= answered;
+}
+
+/**
+ * Item 11: the coordinator's own pending question cards (28o) of run `r` that restate a lane question which has left the
+ * inbox with its answer (the Lanes tab, the lane's own card, the Manager, or outside Studio). Before, such a card stayed
+ * pending after the lane had its answer (seen live: card 137, the coordinator's copy of lane L8's AUT-DISMISS card 136),
+ * so the coordinator waited on a question already answered and the owner was asked twice. Each closes as answered with
+ * the lane's answer (`closeAnsweredLaneCard` with `twinOf`), and the waiting coordinator gets it.
+ *
+ * Which lane question a card restates is the S1 mirror rule (`./lane-mirror.ts`), over the questions this run notified:
+ * the card must mirror exactly one of them, and none still pending in the inbox (one asked again, or another lane asking
+ * the same, leaves the card to the owner), and it must have been asked while that question was pending
+ * (`askedWhilePending`). Its answer is read from the lane's answer file; a question gone with no answer file leaves the
+ * card pending. Answers how many it closed; throws only on a store error.
+ */
+function closeAnsweredTwins(store: Store, r: LaneRunRow, inbox: readonly LaneQuestion[], at: string): number {
+  const rows = store
+    .prepare<[number, string, string], { id: number; payload_json: string; requested_at: string }>(
+      `SELECT id, payload_json, requested_at FROM approvals WHERE status = 'pending' AND requesting_session = ? AND json_valid(payload_json)
+         AND json_extract(payload_json, '$.kind') = ? AND COALESCE(json_extract(payload_json, '$.source'), '') <> ? ORDER BY id`,
+    )
+    .all(r.coordinator_session, OWNER_QUESTION_KIND, LANE_QUESTION_CARD_SOURCE);
+  if (rows.length === 0) return 0;
+  const notified = notifiedQuestions(store, r);
+  const asked = inbox.filter((q) => q.tool_use_id !== SCOPE_HOLD_ID);
+  let closed = 0;
+  for (const row of rows) {
+    const cards = ownerQuestionsOf(JSON.parse(row.payload_json) as unknown);
+    if (cards === undefined || cards.some((c) => c.multiSelect)) continue;
+    if (mirroredPartsOf(cards, asked).length > 0) continue;
+    const found = mirroredPartsOf(cards, notified);
+    const q = found[0];
+    if (found.length !== 1 || q === undefined) continue;
+    if (answerInFlight(store, r.id, q.lane, q.tool_use_id)) continue;
+    const answer = readLaneAnswer(`${lanesRootOf(r.checkout, r.parent_run_id)}/${q.lane}`, q.tool_use_id);
+    if (answer === undefined) continue;
+    // A copy is asked while the lane waits: at or after the question was notified, before it was answered. A question of
+    // the coordinator's own that happens to match a lane's templated text (the same gate, options and boilerplate) but
+    // was asked before that lane asked, or after it was answered, is not its copy and stays the owner's.
+    if (!askedWhilePending(row.requested_at, q.notified_at, answeredAtOf(store, r.id, q.lane, q.tool_use_id, answer.at))) continue;
+    // Each part's label, by the lane's question text (Loomwright's answer file keys), else by place.
+    const values = Object.values(answer.answers);
+    const answers: Record<string, string> = {};
+    const parts = partsOf(q);
+    let ok = true;
+    cards.forEach((card, i) => {
+      const part = parts[i];
+      const label = (part?.question !== null && part?.question !== undefined ? answer.answers[part.question] : undefined) ?? answer.answers[String(i)] ?? values[i];
+      if (label === undefined || !card.options.some((o) => o.label === label)) ok = false;
+      else answers[card.question] = label;
+    });
+    if (!ok) continue;
+    const studioBy = answeredBefore(store, r.id, q.lane, q.tool_use_id, { kept: true })?.by ?? null;
+    if (closeAnsweredLaneCard(store, row.id, { ...answer, answers, studio_by: studioBy }, at, { parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id })) closed += 1;
+  }
+  return closed;
+}
+
+/**
  * Record one owner notification for every pending question in an open linked run's lane inbox that has none yet (the
  * coordinator's own questions notify when their approval is held; a lane's question is relayed through Loomwright's
  * inbox instead, so it is read here). Once per run, lane and question id: a `lane_question_notified` event in the same
@@ -623,7 +776,10 @@ export async function notifyLaneQuestions(
       // S5: a card whose question Loomwright no longer lists (answered elsewhere, asked again, lane gone) is withdrawn.
       // Item 11: one answered without its card (Loomwright's `lane-answer` CLI, its policy, the Lanes tab or the Manager)
       // has its answer file in the lane's inbox, and closes as answered there, with the label; only one with none is gone.
-      const gone = pendingLaneCards(store).filter((c) => c.lane_run === r.id && !inbox.questions.some((q) => q.lane === c.lane && q.tool_use_id === c.tool_use_id));
+      // A question Studio is answering now is left to the next pass, which reads who answered it in Studio.
+      const gone = pendingLaneCards(store).filter(
+        (c) => c.lane_run === r.id && !inbox.questions.some((q) => q.lane === c.lane && q.tool_use_id === c.tool_use_id) && !answerInFlight(store, r.id, c.lane, c.tool_use_id),
+      );
       const stillGone: number[] = [];
       for (const c of gone) {
         const answer = readLaneAnswer(`${lanesRootOf(r.checkout, r.parent_run_id)}/${c.lane}`, c.tool_use_id);
@@ -631,6 +787,13 @@ export async function notifyLaneQuestions(
         else closeAnsweredLaneCard(store, c.approval_id, { ...answer, studio_by: answeredBefore(store, r.id, c.lane, c.tool_use_id, { kept: true })?.by ?? null }, deps.now().toISOString());
       }
       if (stillGone.length > 0) withdrawLaneCards(store, stillGone, "lane_question_gone", deps.now().toISOString());
+      // Item 11: the coordinator's copy of a lane question that now has its answer closes as answered too. A failure here
+      // is tried again on a later pass and never keeps this pass from notifying the run's new questions.
+      try {
+        closeAnsweredTwins(store, r, inbox.questions, deps.now().toISOString());
+      } catch {
+        // Tried again on a later pass.
+      }
       for (const q of inbox.questions) {
         // A scope hold is keyed by when it was held, so a lane held again (after Revise) notifies again; a decided
         // Serialize (`scope_wait`) waits on another lane, not on the owner, so it notifies nothing.

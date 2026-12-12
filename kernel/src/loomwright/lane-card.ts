@@ -9,10 +9,10 @@
 //
 // Which lane question a card mirrors: the card's session coordinates an open linked run (`lane_runs`) in its checkout, the
 // card asks single-select questions only, and exactly one pending question in that run's lane inbox has as many parts,
-// each with the header, the option labels and the question text (the whole text, or quoted in it) of the card question
-// in the same place. S10: a lane question with several parts is answered as one `lane-answer`, every part at once. A
-// scope hold is never one: its re-gate is the coordinator's own `lane-scope-decide`, which needs no stdin (D63). Anything
-// else is no mirror, and nothing is sent.
+// each with the header, the option labels and the question text of the card question in the same place: the whole text,
+// quoted in it, or restated by it (`./lane-mirror.ts`). S10: a lane question with several parts is answered as one
+// `lane-answer`, every part at once. A scope hold is never one: its re-gate is the coordinator's own
+// `lane-scope-decide`, which needs no stdin (D63). Anything else is no mirror, and nothing is sent.
 //
 // Exactly once, whichever surface answers first: a card is delivered at most once (a `lane_card_delivery` event claims it
 // before Loomwright runs), `answerLane` sends only to a question still pending in Loomwright's inbox, and Loomwright
@@ -29,17 +29,19 @@
 // read from Loomwright or the card is data (invariant 3).
 
 import { randomUUID } from "node:crypto";
-import { getApproval, ownerAnswersOf } from "../approvals/store.js";
+import { approvalView, getApproval, ownerAnswersOf } from "../approvals/store.js";
 import { appendEvent } from "../loop/internal.js";
 import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import type { OwnerQuestion } from "../sessions/owner-question.js";
 import type { Store } from "../store/store.js";
-import { LANE_QUESTION_NOTIFIED_EVENT, answerLane, answeredBefore, laneCardTargetOf, laneCardsOf } from "./lane-view.js";
+import { answerLane, answeredBefore, laneCardTargetOf, laneCardsOf, notifiedQuestions } from "./lane-view.js";
+import { mirroredPartsOf } from "./lane-mirror.js";
 import type { LaneAnswerDeps, LaneCardTarget } from "./lane-view.js";
 
 export { laneCardsOf };
+export { mirroredOf, mirroredPartsOf } from "./lane-mirror.js";
 import { SCOPE_HOLD_ID, laneInbox, runScript } from "./lanes.js";
 import type { LaneQuestion } from "./lanes.js";
 import { openLaneRuns } from "./lane-watch.js";
@@ -72,47 +74,6 @@ export type CardDeliveryDeps = Omit<LaneAnswerDeps, "by" | "client" | "approvalI
 /** A claim's place: the question it went to. */
 type Claim = { readonly id: number; readonly boot: string | null; readonly parent_run_id: string; readonly lane: string; readonly tool_use_id: string };
 
-/** Whether two label lists hold the same labels. Pure. */
-function sameLabels(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false;
-  const x = [...a].sort();
-  const y = [...b].sort();
-  return x.every((v, i) => v === y[i]);
-}
-
-/**
- * The candidates among `qs` that `card` mirrors: the same header, the same option labels, and the lane's question text,
- * either as the whole card text or quoted in it (a coordinator may say which lane asks). Header and labels alone are not
- * enough: the coordinator may ask the same gate about its own work. An exact text wins over a quoted one. Pure.
- */
-export function mirroredOf<T extends { readonly header: string | null; readonly question: string | null; readonly options: readonly string[] }>(card: OwnerQuestion, qs: readonly T[]): T[] {
-  const labels = card.options.map((o) => o.label);
-  const same = qs.filter((q) => q.header === card.header && sameLabels(q.options, labels) && q.question !== null && q.question.trim() !== "");
-  const exact = same.filter((q) => q.question === card.question);
-  if (exact.length > 0) return exact;
-  return same.filter((q) => card.question.includes((q.question as string).trim()));
-}
-
-/** A question's parts: its own `parts`, or itself as its one part (a record from before S10). Pure. */
-function partsOf(q: { readonly header: string | null; readonly question: string | null; readonly options: readonly string[]; readonly parts?: readonly { readonly header: string | null; readonly question: string | null; readonly options: readonly string[] }[] }) {
-  return q.parts ?? [q];
-}
-
-/**
- * S10: the candidates among `qs` that a card with questions `cards` mirrors. One question: `mirroredOf`, among one-part
- * questions only (a card asking one part of a several-part question can't answer it). Several: a question with as many
- * parts, each part mirrored by the card question in the same place. Pure.
- */
-export function mirroredPartsOf<T extends Parameters<typeof partsOf>[0]>(cards: readonly OwnerQuestion[], qs: readonly T[]): T[] {
-  const [first] = cards;
-  if (first === undefined) return [];
-  if (cards.length === 1) return mirroredOf(first, qs.filter((q) => partsOf(q).length === 1));
-  return qs.filter((q) => {
-    const parts = partsOf(q);
-    return parts.length === cards.length && cards.every((c, i) => mirroredOf(c, [parts[i] as (typeof parts)[number]]).length === 1);
-  });
-}
-
 /** The note sent with a card's answers: the one note, or each part's note under its header (S10). Pure. */
 function cardNote(cards: readonly OwnerQuestion[], notes: Readonly<Record<string, string>> | undefined): string | undefined {
   const given = cards.map((c) => ({ c, note: notes?.[c.question] })).filter((x): x is { c: OwnerQuestion; note: string } => x.note !== undefined && x.note.trim() !== "");
@@ -142,29 +103,6 @@ function cardLaneAnswer(store: Store, approvalId: number): { readonly ok: boolea
   if (p === undefined) return undefined;
   const e = JSON.parse(p) as { ok?: unknown; kept?: unknown; line?: unknown };
   return { ok: e.ok === true || e.ok === 1 || e.kept === true || e.kept === 1, line: typeof e.line === "string" ? e.line : "" };
-}
-
-/** The questions of linked run `r` the kernel notified (`lane_question_notified`), as data. */
-type NotifiedPart = { readonly header: string | null; readonly question: string | null; readonly options: readonly string[] };
-function notifiedQuestions(store: Store, r: LaneRunRow): (NotifiedPart & { readonly lane: string; readonly tool_use_id: string; readonly parts?: readonly NotifiedPart[] })[] {
-  const rows = store
-    .prepare<[string, number], string>(`SELECT payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id`)
-    .pluck()
-    .all(LANE_QUESTION_NOTIFIED_EVENT, r.id);
-  const out: (NotifiedPart & { lane: string; tool_use_id: string; parts?: NotifiedPart[] })[] = [];
-  const partOf = (e: Record<string, unknown>): NotifiedPart => ({
-    header: typeof e.header === "string" ? e.header : null,
-    question: typeof e.question === "string" ? e.question : null,
-    options: Array.isArray(e.options) ? e.options.filter((o): o is string => typeof o === "string") : [],
-  });
-  for (const p of rows) {
-    const e = JSON.parse(p) as Record<string, unknown>;
-    if (typeof e.lane !== "string" || typeof e.tool_use_id !== "string" || e.tool_use_id.startsWith(SCOPE_HOLD_ID)) continue;
-    // S10: a several-part question's notified record carries every part.
-    const parts = Array.isArray(e.parts) ? e.parts.filter((p): p is Record<string, unknown> => typeof p === "object" && p !== null).map(partOf) : undefined;
-    out.push({ lane: e.lane, tool_use_id: e.tool_use_id, ...partOf(e), ...(parts === undefined ? {} : { parts }) });
-  }
-  return out;
 }
 
 /** The decision's channel (`app`, `cli`), from its `approval_decided` event, when recorded. */
@@ -206,6 +144,21 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
   const heldRun = held === undefined ? undefined : laneRunById(store, held.lane_run);
   if (row.requesting_session === null && heldRun === undefined) return { kind: "not_mirrored" };
   const sessionId = heldRun?.coordinator_session ?? (row.requesting_session as number);
+  // A card the kernel closed because its lane question already had its answer (item 11, `closeAnsweredLaneCard`): the
+  // lane's own card, or the coordinator's copy of it (`lane_twin_of`). Nothing is sent: its outcome is recorded once as
+  // already answered, so a waiting coordinator is told the lane has it, and no "didn't reach the lane" notice is raised.
+  const closed = approvalView(store, row);
+  if (closed.answered_elsewhere !== undefined) {
+    const prior = priorDelivery(store, approvalId);
+    if (prior !== undefined && prior.payload.kind !== "claimed") {
+      const { approval_id: _id, boot: _boot, ...rest } = prior.payload;
+      return rest as unknown as CardDelivery;
+    }
+    const target = held ?? closed.lane_twin_of;
+    if (target === undefined) return { kind: "not_mirrored" };
+    const by = closed.answered_elsewhere.studio_by;
+    return record(store, approvalId, sessionId, { ...heldTarget(target), kind: "already_answered", by, label: closed.answered_elsewhere.label }, deps.now());
+  }
   // S10: every question of the card is one part of the lane's question, in order, each answered with one label.
   const cards = ownerQuestionsOf(payload) ?? [];
   const card = cards[0];
@@ -386,7 +339,7 @@ function laneRunById(store: Store, id: number): LaneRunRow | undefined {
 }
 
 /** A lane card's question, as an outcome's place. Pure. */
-function heldTarget(t: LaneCardTarget): { readonly parent_run_id: string; readonly lane: string; readonly tool_use_id: string } {
+function heldTarget(t: Pick<LaneCardTarget, "parent_run_id" | "lane" | "tool_use_id">): { readonly parent_run_id: string; readonly lane: string; readonly tool_use_id: string } {
   return { parent_run_id: t.parent_run_id, lane: t.lane, tool_use_id: t.tool_use_id };
 }
 
