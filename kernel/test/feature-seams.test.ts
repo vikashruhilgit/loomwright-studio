@@ -119,7 +119,7 @@ function expectShippedDueWork(dueWork: readonly DueWork[]): void {
 }
 
 describe("mergeContributions", () => {
-  it("the shipped contributions: the eleven features in a fixed order, merged part by part in that order (each feature's own lists are pinned in its own test) (AC3)", () => {
+  it("the shipped contributions: the twelve features in a fixed order, merged part by part in that order (each feature's own lists are pinned in its own test) (AC3)", () => {
     expect(SHIPPED_CONTRIBUTIONS.map((c) => c.name)).toEqual(["loomwright", "notifications", "triggers", "approvals", "brain", "playbooks", "agents", "console", "integrations", "gui", "gateway", "automate"]);
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1);
     expect(merged.contributors).toEqual(["loomwright", "notifications", "triggers", "approvals", "brain", "playbooks", "agents", "console", "integrations", "gui", "gateway", "automate"]);
