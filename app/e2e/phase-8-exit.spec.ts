@@ -817,6 +817,8 @@ test("phase 8 exit: tickets become PRs, comments are triaged, the owner is re-re
     run: "started_by_kernel",
     event: expect.any(Number),
     note: expect.stringContaining("do not run the invocation yourself"),
+    // D80: the e2e install declares no MERGE_OVERLAP_JSON, so the kernel's reader runs nothing and says so
+    overlap: { checked: "unsupported", why: "This Loomwright doesn't check merges against lanes; update Loomwright." },
   });
   s.ready("merge-when-ready: PR A", MERGE_MODEL, async (call) => {
     await flush(1);

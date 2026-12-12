@@ -100,6 +100,15 @@ import { parseUnattendedBody, pluginUpdateView, setUnattendedUpdate, startPlugin
 import { isPaused } from "./pause.js";
 import type { PluginUpdateDeps, UpdateRunner } from "../loomwright/plugin-update.js";
 import { checkLoomwrightVersion } from "../loomwright/version-note.js";
+import { setMergeOverlapReader } from "../automate/merge-check.js";
+import { checkMergeOverlap, isRepoSlug, liveRunRoots, overlapPolicyWriteOf, readOverlapPolicy, saveOverlapPolicy } from "../loomwright/merge-overlap.js";
+import type { MergeOverlapCheck, OverlapInstall } from "../loomwright/merge-overlap.js";
+import { SlowReads, lanesOverlapView } from "../loomwright/overlap-view.js";
+import type { GitHubFor, LanesOverlapView, PrOverlapView } from "../loomwright/overlap-view.js";
+import { runScript } from "../loomwright/lanes.js";
+import type { ScriptRun } from "../loomwright/lanes.js";
+import { connectorView, createResolvingGitHubClient, githubConnectorRow, isCredentialInUse } from "../integrations/github/connector.js";
+import type { GitHubClient } from "../integrations/types.js";
 import type { MetaFetchAnswer } from "../loomwright/meta-mirror.js";
 import type { Store } from "../store/store.js";
 import { emptyConsolePart } from "./types.js";
@@ -144,6 +153,10 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "GET", path: "/loomwright/plugin-update" },
   { method: "POST", path: "/loomwright/plugin-update" },
   { method: "PUT", path: "/loomwright/plugin-update/unattended" },
+  { method: "GET", path: "/loomwright/workspaces/:id/merge-overlap" },
+  { method: "GET", path: "/loomwright/workspaces/:id/merge-overlap/policy" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/merge-overlap/policy" },
+  { method: "GET", path: "/loomwright/merge-overlap/pr" },
 ]);
 
 // ---- The engine registry (Design decision 2) --------------------------------------------------------------------
@@ -187,6 +200,10 @@ export interface LoomwrightCockpitDeps {
     readonly laneCommandEnv: (sessionId: number) => NodeJS.ProcessEnv;
     readonly stopSession: (id: number, options?: { readonly mode?: "stop" | "kill" }) => Promise<unknown>;
   };
+  /** D80: runs Loomwright's merge-overlap commands; a seam for tests. Default `runScript`. */
+  readonly overlapRunner?: ScriptRun;
+  /** D80: the GitHub client the Lanes page lists open PRs through; a seam for tests. Default the stored connector's. */
+  readonly githubClient?: () => GitHubClient;
 }
 
 /** The engine deps composed for one store. */
@@ -198,6 +215,8 @@ interface Engine {
   readonly resolveInstall: (workspacePath: string) => ReportInstall;
   /** Per workspace, the report rows' state the signals were last evaluated on (re-evaluated only when it changes). */
   readonly signalsSeen: Map<number, string>;
+  /** D80: the Lanes page's and the merge card's slow overlap reads (`../loomwright/overlap-view.ts`). */
+  readonly overlapReads?: { readonly lanes: SlowReads<LanesOverlapView>; readonly pr: SlowReads<PrOverlapView> };
 }
 
 const ENGINES = new WeakMap<Store, Engine>();
@@ -275,7 +294,7 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
     ...(deps.setupRunner === undefined ? {} : { runScript: deps.setupRunner }),
     ...(deps.baseEnv === undefined ? {} : { baseEnv: deps.baseEnv }),
   });
-  const engine: Engine = { store, deps, reports, actions, resolveInstall, signalsSeen: new Map() };
+  const engine: Engine = { store, deps, reports, actions, resolveInstall, signalsSeen: new Map(), overlapReads: { lanes: new SlowReads(), pr: new SlowReads() } };
   ENGINES.set(store, engine);
   const unregisterTools = registerCockpitToolEngine(store, {
     overview: () => listSavedWorkspaces(store).map((ws) => overviewRow(engine, ws, undefined, { bodies: cachedReportBodies(store, ws) })),
@@ -308,6 +327,18 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
       return `${run.status}: ${run.outcome ?? ""}`.trim();
     },
   });
+  // D80: the merge check's read of Loomwright's merge-overlap check (the automate feature starts no process itself).
+  setMergeOverlapReader(store, {
+    check: async (repo, pr, checkout) => {
+      const install = overlapInstallOf(engine, checkout);
+      const run = deps.overlapRunner ?? runScript;
+      if (install === undefined) return { check: { kind: "failed", why: "no active Loomwright install resolves for this checkout" }, mode: null };
+      const check = await checkMergeOverlap(run, install, { repo, pr, cwd: checkout, roots: liveRunRoots(store) });
+      if (check.kind !== "failed") return { check, mode: null };
+      const policy = await readOverlapPolicy(run, install, repo, checkout);
+      return { check, mode: policy.kind === "read" ? policy.policy.mode : null };
+    },
+  });
   try {
     reconcileCockpitRuns(actions);
   } catch {
@@ -317,6 +348,7 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
     if (ENGINES.get(store) === engine) {
       ENGINES.delete(store);
       setHealthExecutors(store, undefined);
+      setMergeOverlapReader(store, undefined);
     }
     unregisterTools();
     unregisterReadiness();
@@ -860,6 +892,115 @@ function activeInstallOf(engine: Engine, workspacePath: string): string | undefi
   }
 }
 
+/** D80: the install a merge-overlap call runs with: the active install's path and contract, or `undefined`. */
+function overlapInstallOf(engine: Engine, workspacePath: string): OverlapInstall | undefined {
+  try {
+    const { installPath, contract } = engine.resolveInstall(workspacePath);
+    return { installPath, contract };
+  } catch {
+    return undefined;
+  }
+}
+
+/** D80: a GitHub client for `repo` when the stored connector is in use and reaches it (invariant 5: optional), else why not. */
+function githubFor(engine: Engine, repo: string): GitHubFor {
+  const row = githubConnectorRow(engine.store);
+  if (row === undefined || !isCredentialInUse(row.status)) return { why: "GitHub isn't connected in Studio, so the open PRs into the base can't be read." };
+  const reachable = (connectorView(row).reachable_repos ?? []).map((r) => r.toLowerCase());
+  if (!reachable.includes(repo.toLowerCase())) return { why: `Studio's GitHub connection doesn't reach ${repo}, so its open PRs can't be read.` };
+  return { client: engine.deps.githubClient?.() ?? createResolvingGitHubClient() };
+}
+
+/**
+ * D80: the Lanes page's overlap block for `?run=`: each live lane's files and the open PRs that share them, as
+ * Loomwright's check answers. Served from a slow cache (`SlowReads`): `{overlap, reading}`, `overlap` null until the
+ * first read lands. `?fresh=1` is the owner's Refresh.
+ */
+const mergeOverlapRoute = withEngine((engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const runId = req.query.run ?? "";
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/.test(runId)) return refusal("invalid_input", "run must be a parent run id");
+  const reads = engine.overlapReads;
+  if (reads === undefined) return UNAVAILABLE;
+  const served = reads.lanes.serve(
+    `${ws.id}:${runId}`,
+    () =>
+      lanesOverlapView({
+        run: engine.deps.overlapRunner ?? runScript,
+        install: overlapInstallOf(engine, ws.path),
+        checkout: ws.path,
+        parentRunId: runId,
+        repo: ws.repo !== null && isRepoSlug(ws.repo) ? ws.repo : null,
+        roots: [...new Set([ws.path, ...liveRunRoots(req.store)])],
+        github: (repo) => githubFor(engine, repo),
+        now: engine.deps.now,
+      }),
+    req.query.fresh === "1",
+  );
+  return { status: 200, body: { workspace_id: ws.id, run_id: runId, overlap: served.value ?? null, reading: served.reading } };
+});
+
+/** D80: the project's merge-overlap policy, as Loomwright's `merge-overlap-policy get` reads it for the project's repo. */
+const mergeOverlapPolicyRoute = withEngine(async (engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const install = overlapInstallOf(engine, ws.path);
+  const repo = ws.repo !== null && isRepoSlug(ws.repo) ? ws.repo : null;
+  if (install === undefined) return { status: 200, body: { workspace_id: ws.id, repo, supported: false, why: "No active Loomwright install resolves for this project.", policy: null } };
+  if (repo === null) return { status: 200, body: { workspace_id: ws.id, repo, supported: true, why: "This project has no GitHub remote, so there is no repo to set a policy for.", policy: null } };
+  const read = await readOverlapPolicy(engine.deps.overlapRunner ?? runScript, install, repo, ws.path);
+  if (read.kind === "unsupported") return { status: 200, body: { workspace_id: ws.id, repo, supported: false, why: read.why, policy: null } };
+  return { status: 200, body: { workspace_id: ws.id, repo, supported: true, why: read.kind === "failed" ? read.why : null, policy: read.kind === "read" ? read.policy : null } };
+});
+
+/**
+ * D80: the owner's Save of the project's merge-overlap policy, through Loomwright's one writer with the owner's command.
+ * The API server refuses it to a kernel-started session (`isMergeOverlapPolicyWrite`, `../loomwright/merge-overlap.ts`); this handler checks again.
+ */
+const setMergeOverlapPolicyRoute = withEngine(async (engine, req) => {
+  if (req.caller?.client === "session") return { status: 403, body: { error: "session_refused", message: "The merge-overlap policy is the owner's to save; a session can only propose a value." } };
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const write = overlapPolicyWriteOf(req.body);
+  if ("error" in write) return refusal("invalid_input", write.error);
+  const install = overlapInstallOf(engine, ws.path);
+  if (install === undefined) return refusal("no_install", "No active Loomwright install resolves for this project.");
+  const repo = ws.repo !== null && isRepoSlug(ws.repo) ? ws.repo : null;
+  if (repo === null) return refusal("no_repo", "This project has no GitHub remote, so there is no repo to set a policy for.");
+  const saved = await saveOverlapPolicy(engine.deps.overlapRunner ?? runScript, install, repo, ws.path, write);
+  if (!saved.ok) return refusal(saved.error === "unsupported" ? "unsupported" : saved.error === "invalid_repo" ? "no_repo" : "refused", saved.message);
+  return { status: 200, body: { ok: true, line: saved.line } };
+});
+
+/**
+ * D80: one PR's merge-overlap answer, for the merge approval card (`?repo=<owner/name>&pr=<n>`). Run from the saved
+ * project that is a checkout of the repo, with Studio's live runs as roots. Slow-cached like the Lanes block.
+ */
+const prOverlapRoute = withEngine((engine, req) => {
+  const repo = req.query.repo ?? "";
+  const pr = Number(req.query.pr ?? "");
+  if (!isRepoSlug(repo) || !Number.isSafeInteger(pr) || pr <= 0) return refusal("invalid_input", "repo must be owner/name and pr a PR number");
+  const reads = engine.overlapReads;
+  if (reads === undefined) return UNAVAILABLE;
+  const served = reads.pr.serve(
+    `${repo.toLowerCase()}#${pr}`,
+    async (): Promise<PrOverlapView> => {
+      const at = (): string => engine.deps.now().toISOString();
+      const ws = listSavedWorkspaces(engine.store).find((w) => w.repo !== null && w.repo.toLowerCase() === repo.toLowerCase());
+      if (ws === undefined) return { check: { kind: "failed", why: `no project in Studio is a checkout of ${repo}` }, read_at: at() };
+      const install = overlapInstallOf(engine, ws.path);
+      const check: MergeOverlapCheck =
+        install === undefined
+          ? { kind: "failed", why: "no active Loomwright install resolves for this project" }
+          : await checkMergeOverlap(engine.deps.overlapRunner ?? runScript, install, { repo, pr, cwd: ws.path, roots: liveRunRoots(engine.store) });
+      return { check, read_at: at() };
+    },
+    req.query.fresh === "1",
+  );
+  return { status: 200, body: { repo, pr, overlap: served.value ?? null, reading: served.reading } };
+});
+
 /** The owner's note to one parked lane (`../loomwright/lane-note.ts`: Loomwright's `lane-launch --resume-run --owner-note-file`). The API server refuses it to a session. */
 const laneTellRoute = withEngine(async (engine, req) => {
   const ws = workspaceParam(req);
@@ -1021,6 +1162,10 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "GET /loomwright/plugin-update": pluginUpdateRoute,
   "POST /loomwright/plugin-update": startPluginUpdateRoute,
   "PUT /loomwright/plugin-update/unattended": unattendedRoute,
+  "GET /loomwright/workspaces/:id/merge-overlap": mergeOverlapRoute,
+  "GET /loomwright/workspaces/:id/merge-overlap/policy": mergeOverlapPolicyRoute,
+  "PUT /loomwright/workspaces/:id/merge-overlap/policy": setMergeOverlapPolicyRoute,
+  "GET /loomwright/merge-overlap/pr": prOverlapRoute,
 });
 
 const routes: readonly ContributedRoute[] = Object.freeze(
