@@ -99,6 +99,35 @@ describe("the session manager records a session's context size", () => {
     expect(latestSessionContext(store, h.id)?.tokens).toBe(30275);
   });
 
+  it("a CLI count answered after the next turn's result is dropped: it never replaces that newer reading", async () => {
+    const { fakes, manager } = setup();
+    const h = await manager.startSession(startParams(tmp, { model: MODEL, closeInputOnResult: false }));
+    const stream = fakes.calls[0]?.stream;
+    if (stream === undefined) throw new Error("no stream");
+    const answers: ((v: { totalTokens: number; rawMaxTokens: number }) => void)[] = [];
+    Object.assign(stream, { getContextUsage: () => new Promise((resolve) => answers.push(resolve)) });
+    stream.push(fakeMsg.init(h.sdkSessionId));
+    stream.push(assistant({ input_tokens: 10, output_tokens: 5 }));
+    stream.push(result(200000));
+    await flush();
+    stream.push(assistant({ input_tokens: 50, output_tokens: 5 }));
+    stream.push(result(200000));
+    await flush();
+    // Turn 1's answer arrives after turn 2's result: stale, dropped. Turn 2's answer is kept.
+    answers[0]?.({ totalTokens: 20, rawMaxTokens: 200000 });
+    await flush();
+    answers[1]?.({ totalTokens: 60, rawMaxTokens: 200000 });
+    await flush();
+    expect(eventsOf(h.id, SESSION_CONTEXT_EVENT).map((e) => [e.source, e.tokens])).toEqual([
+      ["last_call", 15],
+      ["last_call", 55],
+      ["cli", 60],
+    ]);
+    expect(latestSessionContext(store, h.id)?.tokens).toBe(60);
+    stream.end();
+    await h.done;
+  });
+
   it("a CLI that refuses the count, or answers nonsense, leaves the per-call reading standing", async () => {
     for (const answer of [() => Promise.reject(new Error("exited")), async () => ({ totalTokens: Number.NaN, rawMaxTokens: 1 })]) {
       const { fakes, manager } = setup();
