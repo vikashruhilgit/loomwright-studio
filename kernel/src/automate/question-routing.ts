@@ -65,11 +65,11 @@ import { readActiveRunState } from "./retired-runs.js";
 import { isRunId } from "./run-state.js";
 import { AUTOMATE_RUN_KEY, RUN_REPLY_MAX, continuePayloadOf, lastSessionMessage, laterRunSessionOf, runLaunchOf } from "./run-sessions.js";
 import type { RunLaunch } from "./run-sessions.js";
-import { ANSWERED_KIND, CONTRADICTS_PRIOR, MAX_PRIOR_ANSWERS, PRIOR_STANCES, STOP_KIND, checkPriorAcks, lanesNamed, priorAnswers } from "./prior-answers.js";
+import { CONTRADICTS_PRIOR, MAX_PRIOR_ANSWERS, PRIOR_STANCES, checkPriorAcks, lanesNamed, priorAnswers } from "./prior-answers.js";
 import type { PriorAck, PriorAnswer, QuestionScope } from "./prior-answers.js";
 
 /** Studio's one kind with no gate code: a run session's turn that ended on a question with no held call. */
-export const RUN_STOP_QUESTION = STOP_KIND;
+export const RUN_STOP_QUESTION = "run_stop_question";
 
 // The catalog reader lives with the kernel's other Loomwright reads (`../loomwright/gate-catalog.ts`); re-exported here.
 export { POLICY_EXEMPT_CODES, labelsMatch, offeredLabel, parseCatalog, policyAnswerable, readGateCatalog } from "../loomwright/gate-catalog.js";
@@ -101,7 +101,7 @@ export type EscalationGround = (typeof ESCALATION_GROUNDS)[number];
 export const LANE_NO_HEADER = "lane_question";
 
 /** The event kinds this module appends (one per answer, escalation and suggestion). */
-export const ANSWERED_EVENT = ANSWERED_KIND;
+export const ANSWERED_EVENT = "run_question_answered";
 export const ESCALATED_EVENT = "run_question_escalated";
 export const RUN_NEXT_EVENT = "run_next_suggested";
 /** The notifications' source. */
@@ -1018,7 +1018,7 @@ export const QUESTION_TOOLS: readonly ContributedTool[] = Object.freeze([
   defineTool({
     name: "kernel_run_question_answer",
     job: "answer_run_questions",
-    description: "Manager: answer a run question (approval_id, session_id or lane) with an option and verbatim citations {file, quote}; reason, post_merge_validation and prior_answers (each earlier answer on the same gate and lane: same, differs or unrelated) as the wake says.",
+    description: "Manager: answer a run question (approval_id, session_id or lane): option, verbatim citations {file, quote}; reason, post_merge_validation, prior_answers per the wake.",
     shape: {
       approval_id: z.number().int().positive().optional(),
       session_id: z.number().int().positive().optional(),

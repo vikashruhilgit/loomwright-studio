@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getApproval, requestApproval } from "../src/approvals/store.js";
-import { ANSWERED_EVENT, ESCALATED_EVENT, answerLaneQuestion, answerRunQuestion, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
+import { ANSWERED_EVENT, ESCALATED_EVENT, RUN_STOP_QUESTION, answerLaneQuestion, answerRunQuestion, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
 import type { CatalogRead } from "../src/automate/question-routing.js";
-import { CONTRADICTS_PRIOR, checkPriorAcks, lanesNamed, sameGate } from "../src/automate/prior-answers.js";
+import { ANSWERED_KIND, CONTRADICTS_PRIOR, STOP_KIND, checkPriorAcks, lanesNamed, sameGate } from "../src/automate/prior-answers.js";
 import type { PriorAnswer } from "../src/automate/prior-answers.js";
 import { resetRunFileSweep, wakeManagersOnRunEvents } from "../src/automate/run-events.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/run-sessions.js";
@@ -26,6 +26,8 @@ const T0 = new Date("2026-12-12T04:00:00.000Z");
 const T1 = new Date("2026-12-12T04:48:39.000Z");
 const T2 = new Date("2026-12-12T05:40:31.000Z");
 const MANAGER = "lwm";
+/** A stop answer can't be compared by label, so a "same" acknowledgement of one says what it repeats. */
+const WHY_SAME = "the stop answer said continue anyway for L9";
 const BRIEF = ".supervisor/jobs/in-progress/2026-12-12-l9.md";
 const BRIEF_TEXT = "# Brief\n\nThe requirement files on disk are the current owner-approved text.\n";
 const cite = [{ file: BRIEF, quote: "the current owner-approved text" }];
@@ -92,6 +94,11 @@ describe("the pure parts", () => {
     expect(lanesNamed("no lane at all")).toEqual([]);
   });
 
+  it("reads the same event kinds question-routing.ts writes (it keeps its own literals: importing them would be a cycle)", () => {
+    expect(ANSWERED_KIND).toBe(ANSWERED_EVENT);
+    expect(STOP_KIND).toBe(RUN_STOP_QUESTION);
+  });
+
   it("a stop question can be any gate; two coded gates match only when equal", () => {
     expect(sameGate("AUT-DRIFT", "AUT-DRIFT")).toBe(true);
     expect(sameGate("run_stop_question", "AUT-DRIFT")).toBe(true);
@@ -106,8 +113,13 @@ describe("the pure parts", () => {
     expect(checkPriorAcks([prior], [{ id: 7, stance: "same" }], cur)).toMatchObject({ ok: false, error: "prior_stance_wrong" });
     expect(checkPriorAcks([prior], [{ id: 7, stance: "same" }], { kind: "AUT-DRIFT", answer: "Continue anyway" })).toMatchObject({ ok: true, differs: [] });
     expect(checkPriorAcks([prior], [{ id: 7, stance: "differs", why: "the base moved since then" }], cur)).toMatchObject({ ok: true, differs: [prior] });
-    // A stop prior's free text can't be compared: the Manager's stance stands.
-    expect(checkPriorAcks([{ ...prior, kind: "run_stop_question" }], [{ id: 7, stance: "same" }], cur)).toMatchObject({ ok: true, differs: [] });
+    // A stop prior's free text can't be compared by label, so a "same" there needs the Manager's why, recorded.
+    const stop = { ...prior, kind: "run_stop_question" };
+    expect(checkPriorAcks([stop], [{ id: 7, stance: "same" }], cur)).toMatchObject({ ok: false, error: "prior_why_required" });
+    expect(checkPriorAcks([stop], [{ id: 7, stance: "same", why: "short" }], cur)).toMatchObject({ ok: false, error: "prior_why_required" });
+    expect(checkPriorAcks([stop], [{ id: 7, stance: "same", why: "the stop answer said continue anyway for L9" }], cur)).toMatchObject({ ok: true, differs: [], acks: [{ id: 7, stance: "same", why: "the stop answer said continue anyway for L9" }] });
+    // The same holds when the current question is the stop question and the prior a coded gate.
+    expect(checkPriorAcks([prior], [{ id: 7, stance: "same" }], { kind: "run_stop_question", answer: "continue anyway" })).toMatchObject({ ok: false, error: "prior_why_required" });
     // No priors: nothing to acknowledge.
     expect(checkPriorAcks([], undefined, cur)).toMatchObject({ ok: true, differs: [], acks: [] });
   });
@@ -152,10 +164,10 @@ describe("the live case: a stop answer on L9's drift, then L9's AUT-DRIFT card",
   it("a repeated answer is applied and records which earlier answer it repeats", () => {
     const prior = answerStop(STOP_TEXT, "Drift: continue anyway for both L7 and L9.");
     const id = card(Q("AUT-DRIFT", DRIFT, DRIFT_Q), T2);
-    expect(answerRunQuestion(store, manager(), { approval_id: id, answer: "Continue anyway", citations: cite, prior_answers: [{ id: prior, stance: "same" }] }, CATALOG, T2)).toMatchObject({ ok: true, answered: "card" });
+    expect(answerRunQuestion(store, manager(), { approval_id: id, answer: "Continue anyway", citations: cite, prior_answers: [{ id: prior, stance: "same", why: WHY_SAME }] }, CATALOG, T2)).toMatchObject({ ok: true, answered: "card" });
     expect(getApproval(store, id)).toMatchObject({ status: "approved", decided_by: MANAGER });
     const ev = JSON.parse(store.prepare("SELECT payload_json FROM events WHERE kind = ? ORDER BY id DESC LIMIT 1").pluck().get(ANSWERED_EVENT) as string);
-    expect(ev).toMatchObject({ kind: "AUT-DRIFT", answer: "Continue anyway", prior_answers: [{ id: prior, stance: "same" }] });
+    expect(ev).toMatchObject({ kind: "AUT-DRIFT", answer: "Continue anyway", prior_answers: [{ id: prior, stance: "same", why: WHY_SAME }] });
   });
 });
 
@@ -228,10 +240,10 @@ describe("a lane question (D64's path)", () => {
 
   it("a repeated answer runs the lane command and records the acknowledgement", async () => {
     const prior = answerStop(STOP_TEXT, "Drift: continue anyway for both L7 and L9.");
-    const out = await answerLaneQuestion(store, manager(), { ...lane, answer: "Continue anyway", citations: cite, prior_answers: [{ id: prior, stance: "same" }] }, CATALOG, deps());
+    const out = await answerLaneQuestion(store, manager(), { ...lane, answer: "Continue anyway", citations: cite, prior_answers: [{ id: prior, stance: "same", why: WHY_SAME }] }, CATALOG, deps());
     expect(out).toMatchObject({ ok: true, answered: "lane", lane: "L9" });
     expect(calls.some((c) => c[0] === "lane-answer")).toBe(true);
     const ev = JSON.parse(store.prepare("SELECT payload_json FROM events WHERE kind = ? ORDER BY id DESC LIMIT 1").pluck().get(ANSWERED_EVENT) as string);
-    expect(ev).toMatchObject({ lane: "L9", prior_answers: [{ id: prior, stance: "same" }] });
+    expect(ev).toMatchObject({ lane: "L9", prior_answers: [{ id: prior, stance: "same", why: WHY_SAME }] });
   });
 });
