@@ -28,7 +28,12 @@ import type {
   LaneStopResponse,
   LaneTellBody,
   LaneTellResponse,
+  LanesOverlapResponse,
   MachineWatchResponse,
+  MergeOverlapPolicyBody,
+  MergeOverlapPolicyResponse,
+  MergeOverlapPolicySaveResponse,
+  PrOverlapResponse,
   ManagerAnswersResponse,
   WorkspaceLanesResponse,
   PauseResponse,
@@ -143,6 +148,21 @@ export const answerLane = (api: StudioBridge, id: number, body: LaneAnswerBody):
 /** The Lanes page: one kernel-started parallel run, one block per lane. */
 export const readLanePage = (api: StudioBridge, id: number, runId: string): Promise<Reply<LanePageResponse>> =>
   send(api, { method: "GET", path: "/loomwright/workspaces/:id/lanes/:run_id", params: { id, run_id: runId } });
+
+/** D80: the Lanes page's overlap block for one run, from the kernel's slow cache. `fresh` is the owner's Refresh. */
+export const readLanesOverlap = (api: StudioBridge, id: number, runId: string, fresh = false): Promise<Reply<LanesOverlapResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/merge-overlap", params: { id }, query: { run: runId, ...(fresh ? { fresh: "1" } : {}) } });
+
+/** D80: one PR's merge-overlap check, for the merge approval card. */
+export const readPrOverlap = (api: StudioBridge, repo: string, pr: number, fresh = false): Promise<Reply<PrOverlapResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/merge-overlap/pr", query: { repo, pr: String(pr), ...(fresh ? { fresh: "1" } : {}) } });
+
+/** D80: the project's merge-overlap policy, as Loomwright reads it. */
+export const readOverlapPolicy = (api: StudioBridge, id: number): Promise<Reply<MergeOverlapPolicyResponse>> => send(api, { method: "GET", path: "/loomwright/workspaces/:id/merge-overlap/policy", params: { id } });
+
+/** D80: the owner's Save of the project's merge-overlap policy, through Loomwright's one writer. */
+export const saveOverlapPolicy = (api: StudioBridge, id: number, body: MergeOverlapPolicyBody): Promise<Reply<MergeOverlapPolicySaveResponse>> =>
+  send(api, { method: "PUT", path: "/loomwright/workspaces/:id/merge-overlap/policy", params: { id }, body });
 
 /** The owner's Stop on one lane (Loomwright's `lane-remove --stop` through the kernel's `stopLane`; never a kill). */
 export const stopOneLane = (api: StudioBridge, id: number, body: LaneStopBody): Promise<Reply<LaneStopResponse>> =>

@@ -12,8 +12,16 @@
 //   checks pass (invariant 4). The only decisions are the screen's Allow once
 //   and Deny, and no control's text says merge; there is no standing allowance
 //   for a merge, so the screen offers no "Always".
-import { useId } from "react";
+// - D80: "Overlaps live lanes", Loomwright's merge-overlap check for this PR
+//   (`GET /loomwright/merge-overlap/pr`, read while the card is pending): the
+//   lanes, PRs, files and conflict grade it names, or "No live lane shares a
+//   file", or "Couldn't check: <why>". Studio computes no overlap, and the row
+//   changes nothing about what approving does.
+import { useId, useRef } from "react";
 import type { ReactNode } from "react";
+import type { StudioBridge } from "../../api/contract";
+import { readPrOverlap, usePolledRead } from "../loomwright/cockpit-api";
+import { OVERLAP_IDLE_POLL_MS, OverlapRow } from "../loomwright/MergeOverlap";
 import type { MergeApproval } from "./subject";
 import { printable } from "./printable";
 import "./approvals.css";
@@ -24,6 +32,35 @@ export const NOT_IN_REQUEST = "not in the request";
 
 export interface MergeApprovalCardProps {
   readonly merge: MergeApproval;
+  /** D80: the bridge the overlap row reads through; absent, the row is not drawn. */
+  readonly api?: StudioBridge;
+  /** Whether the approval is still pending: a decided one reads nothing. */
+  readonly live?: boolean;
+}
+
+/** How often the row asks again while the kernel's first read runs. */
+export const OVERLAP_READING_POLL_MS = 2000;
+
+/** D80: the "Overlaps live lanes" row, read from the kernel's slow cache of Loomwright's check for this PR. */
+function OverlapsLiveLanes({ api, merge, live }: { readonly api: StudioBridge; readonly merge: MergeApproval; readonly live: boolean }) {
+  const fresh = useRef(false);
+  const polled = usePolledRead(
+    live ? `merge-overlap:${merge.repo}#${merge.pr}` : "",
+    () => {
+      const f = fresh.current;
+      fresh.current = false;
+      return readPrOverlap(api, merge.repo, merge.pr, f);
+    },
+    (body) => body.reading || body.overlap === null,
+    OVERLAP_READING_POLL_MS,
+    OVERLAP_IDLE_POLL_MS,
+  );
+  const body = polled.read.lastOk;
+  const latest = polled.read.latest;
+  if (body === undefined && latest !== undefined && latest.kind !== "ok") {
+    return <span className="approvals-merge-text" data-testid="merge-overlap-state" data-state="unreachable">{`Couldn't check: the kernel didn't answer the merge-overlap read (${latest.kind}).`}</span>;
+  }
+  return <OverlapRow check={body?.overlap?.check ?? null} reading={body === undefined || body.reading} />;
 }
 
 /** The PR's address, shown as text. `merge.repo` and `merge.pr` were validated by `mergeApprovalOf`, so it is always `https://github.com/<owner>/<repo>/pull/<n>`. */
@@ -53,7 +90,7 @@ function Fact({ value }: { readonly value: string | undefined }) {
   );
 }
 
-export function MergeApprovalCard({ merge }: MergeApprovalCardProps) {
+export function MergeApprovalCard({ merge, api, live = true }: MergeApprovalCardProps) {
   const titleId = useId();
   return (
     <section className="approvals-merge" aria-labelledby={titleId} data-testid="merge-card">
@@ -90,6 +127,11 @@ export function MergeApprovalCard({ merge }: MergeApprovalCardProps) {
         <Row label="Repo policy" testId="merge-policy">
           <Fact value={merge.policy} />
         </Row>
+        {api === undefined ? null : (
+          <Row label="Overlaps live lanes" testId="merge-overlap">
+            <OverlapsLiveLanes api={api} merge={merge} live={live} />
+          </Row>
+        )}
       </dl>
       <p className="approvals-merge-gate" data-testid="merge-gate">
         <strong>Approving does not merge.</strong> Loomwright's gate merges the PR when its own checks pass. A merge is asked every time, so there is no standing allowance for it.

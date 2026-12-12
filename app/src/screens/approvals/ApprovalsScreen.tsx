@@ -993,7 +993,7 @@ function ApprovalDetail({
         </p>
       )}
 
-      {merge === undefined ? null : <MergeApprovalCard merge={merge} />}
+      {merge === undefined ? null : <MergeApprovalCard merge={merge} api={api} live={pending} />}
       {memory === undefined ? null : <MemoryProposalCard proposal={memory} />}
       {skill === undefined ? null : <SkillProposalCard key={a.id} api={api} proposal={skill} live={pending} />}
       {questions === undefined ? null : <QuestionCard approval={a} questions={questions} draft={questionDraft} onChange={onQuestionDraft} disabled={disabled} />}
