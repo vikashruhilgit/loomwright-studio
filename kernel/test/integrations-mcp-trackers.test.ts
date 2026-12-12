@@ -16,8 +16,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MCP_SERVERS, createMcpConnector } from "../src/integrations/mcp/connector.js";
 import { MCP_TICKET_FAILURES, MCP_TRACKERS, MCP_TRACKER_CAPABILITIES, TRACKER_READ_CAPABILITY, createMcpTicketReader, trackerCapabilities } from "../src/integrations/mcp/trackers.js";
 import type { McpTicketReader, McpTicketResult } from "../src/integrations/mcp/trackers.js";
-import { MCP_KINDS } from "../src/integrations/mcp/rows.js";
-import type { McpKind } from "../src/integrations/mcp/rows.js";
+import { MCP_KINDS, TRACKER_KINDS } from "../src/integrations/mcp/rows.js";
+import type { McpKind, TrackerKind } from "../src/integrations/mcp/rows.js";
 import type { ClickupPollSpec, JiraPollSpec, SourceItem } from "../src/integrations/types.js";
 import { PlaybookError, createPlaybook } from "../src/playbooks/store.js";
 import { Store } from "../src/store/index.js";
@@ -88,7 +88,7 @@ interface Rig {
 }
 
 /** Connect `kind` end to end against a fake server serving `tools` (default: the pinned fixture), and build the reader over it. */
-async function connected(kind: McpKind, tools: readonly unknown[] = FIXTURE[kind].tools): Promise<Rig> {
+async function connected(kind: TrackerKind, tools: readonly unknown[] = FIXTURE[kind].tools): Promise<Rig> {
   const answer: Rig["answer"] = { text: JSON.stringify({ issues: [], tasks: [] }) };
   const f = await startFakeMcp({ tools, callResult: () => answer.raw ?? { content: [{ type: "text", text: answer.text ?? "" }] } });
   const kc = fakeKeychain();
@@ -182,14 +182,16 @@ const ok = (body: unknown): McpTicketResult => ({ ok: true, text: JSON.stringify
 
 describe("the shipped definitions (AC11)", () => {
   it("MCP_SERVERS is exactly the Jira and ClickUp addresses, frozen", () => {
-    expect(MCP_SERVERS).toEqual({ jira: { url: "https://mcp.atlassian.com/v1/mcp" }, clickup: { url: "https://mcp.clickup.com/mcp" } });
+    const { slack, ...trackers } = MCP_SERVERS;
+    expect(trackers).toEqual({ jira: { url: "https://mcp.atlassian.com/v1/mcp" }, clickup: { url: "https://mcp.clickup.com/mcp" } });
+    expect(slack?.url).toBe("https://mcp.slack.com/mcp");
     expect(Object.isFrozen(MCP_SERVERS)).toBe(true);
     expect(Object.isFrozen(MCP_TRACKERS)).toBe(true);
-    expect(MCP_KINDS.every((kind) => MCP_TRACKERS[kind].url === MCP_SERVERS[kind]?.url)).toBe(true);
+    expect(TRACKER_KINDS.every((kind) => MCP_TRACKERS[kind].url === MCP_SERVERS[kind]?.url)).toBe(true);
   });
 
   it("every MCP_TRACKERS tool name appears in its kind's pinned tool list", () => {
-    for (const kind of MCP_KINDS) {
+    for (const kind of TRACKER_KINDS) {
       expect(FIXTURE[kind].tools.map((t) => t.name), kind).toContain(MCP_TRACKERS[kind].tool);
     }
     expect(MCP_TRACKERS.jira.tool).toBe("searchJiraIssuesUsingJql");
@@ -1026,7 +1028,7 @@ describe("tracker capabilities, the tools in the owner's words (item 21b)", () =
   });
 
   it("each tracker's read-tickets capability exists, reads without changing anything, and holds the poll tool and the list lookup", () => {
-    for (const kind of MCP_KINDS) {
+    for (const kind of TRACKER_KINDS) {
       const read = MCP_TRACKER_CAPABILITIES[kind].find((c) => c.id === TRACKER_READ_CAPABILITY);
       expect(read, kind).toBeDefined();
       expect(read?.changes, kind).toBe(false);
@@ -1037,7 +1039,7 @@ describe("tracker capabilities, the tools in the owner's words (item 21b)", () =
   });
 
   it("every capability other than reading is marked as one that changes things", () => {
-    for (const kind of MCP_KINDS) {
+    for (const kind of TRACKER_KINDS) {
       for (const c of MCP_TRACKER_CAPABILITIES[kind]) expect(c.changes, `${kind}/${c.id}`).toBe(c.id !== TRACKER_READ_CAPABILITY);
     }
     // The two the requirement names: a delete and a chat post.

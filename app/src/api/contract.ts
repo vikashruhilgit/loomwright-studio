@@ -1172,8 +1172,8 @@ export interface ThreadResponse {
 
 // ---- Phase 6 item 03: GET /connectors, POST /connectors/github/token, POST /connectors/github/disconnect, GET /connectors/github/repos ----
 
-/** The connector kinds: `CONNECTOR_KINDS` in `kernel/src/integrations/types.ts` (GitHub since phase 6; `jira` and `clickup` are the phase 8 MCP connectors, D38, with an owner-only per-tool grant in an agent's settings). */
-export type ConnectorKind = "github" | "jira" | "clickup";
+/** The connector kinds: `CONNECTOR_KINDS` in `kernel/src/integrations/types.ts` (GitHub since phase 6; `jira` and `clickup` are the phase 8 MCP connectors, D38, and `slack` the phase 9 one, D75/D76, each with an owner-only per-tool grant in an agent's settings). */
+export type ConnectorKind = "github" | "jira" | "clickup" | "slack";
 
 /** A connector's status, as the kernel sets it (item 03): a token is checked, refused, removed, close to its expiry or past it. */
 export type ConnectorStatus = "connected" | "rejected" | "disconnected" | "expiring" | "expired" | "needs_permissions";

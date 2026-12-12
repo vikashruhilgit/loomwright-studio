@@ -36,7 +36,7 @@ const REPO = /^[A-Za-z0-9._-]{1,100}$/;
 /** `github.com/settings/...` is GitHub's own account area, never an owner. */
 const RESERVED_OWNER = "settings";
 /** The MCP kinds whose connect window the kernel opens (`McpConnectionKind`); the app does not import the kernel. */
-const MCP_KINDS: ReadonlySet<string> = new Set(["jira", "clickup"]);
+const MCP_KINDS: ReadonlySet<string> = new Set(["jira", "clickup", "slack"]);
 const MCP_CONNECT_PATH = "/connectors/mcp/:kind/connect";
 const MCP_CANCEL_PATH = "/connectors/mcp/:kind/connect/cancel";
 const MCP_DISCONNECT_PATH = "/connectors/mcp/:kind/disconnect";

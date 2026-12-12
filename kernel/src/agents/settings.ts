@@ -126,6 +126,7 @@ export interface ConnectorsObjectGrant {
   readonly github?: "read" | "write";
   readonly jira?: readonly string[];
   readonly clickup?: readonly string[];
+  readonly slack?: readonly string[];
 }
 
 /** What a `connectors` value grants, read. `connectors` lists the kinds (github first, then jira, clickup); `githubWrite` is true only for `github: "write"`. */
@@ -240,7 +241,7 @@ export function mergeConnectorsGrant(current: unknown, change: ConnectorsGrantCh
 function canonicalGrant(level: "read" | "write" | undefined, mcp: McpToolGrantSet): ConnectorsObjectGrant | readonly ["github"] | null {
   const kinds = MCP_GRANT_KINDS.filter((kind) => (mcp[kind]?.length ?? 0) > 0);
   if (kinds.length === 0) return level === undefined ? null : level === "read" ? ["github"] : { github: "write" };
-  const object: { github?: "read" | "write"; jira?: readonly string[]; clickup?: readonly string[] } = {};
+  const object: { github?: "read" | "write"; jira?: readonly string[]; clickup?: readonly string[]; slack?: readonly string[] } = {};
   if (level !== undefined) object.github = level;
   for (const kind of kinds) object[kind] = mcp[kind];
   return object;

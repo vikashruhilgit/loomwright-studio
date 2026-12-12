@@ -5,7 +5,7 @@
 //   POST /connectors/mcp/:kind/connect/cancel   close it: {cancelled}
 //   POST /connectors/mcp/:kind/disconnect       delete the Keychain item, the row reads `disconnected`: {connector}
 //
-// `:kind` is `jira` or `clickup`; anything else (GitHub has its own routes) is
+// `:kind` is `jira`, `clickup` or `slack`; anything else (GitHub has its own routes) is
 // 404 `unknown_kind`. None takes a body. The browser's return does not come
 // through these routes: it lands on the connect's own loopback listener
 // (`oauth.ts`), so the kernel serves no unauthenticated route for it.
@@ -48,6 +48,7 @@ export const MCP_ERROR_STATUS: Readonly<Record<McpErrorCode, number>> = Object.f
   no_connector: 404,
   keychain_failed: 500,
   connector_failed: 500,
+  client_unavailable: 409,
 });
 
 const CONNECT_PATH = "/connectors/mcp/:kind/connect";
@@ -62,7 +63,7 @@ function failed(f: McpFailure): ContributedRouteResponse {
 /** The route's `:kind`, or the 404 answer when it is not an MCP kind. */
 function kindOf(req: ContributedRouteRequest): McpKind | ContributedRouteResponse {
   const kind = req.params["kind"];
-  if (!isMcpKind(kind)) return { status: 404, body: { error: "unknown_kind", message: "kind must be jira or clickup" } };
+  if (!isMcpKind(kind)) return { status: 404, body: { error: "unknown_kind", message: "kind must be jira, clickup or slack" } };
   return kind;
 }
 
