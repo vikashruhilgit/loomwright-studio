@@ -425,6 +425,40 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const n = Array.isArray(tasks) ? tasks.length : 0;
     return `${sessionNo(r)} stayed open after its turn while ${n === 1 ? "a background task runs" : n > 1 ? `${n} background tasks run` : "its background work runs"}.`;
   },
+  // The owner's thread rollover (2026-12-12, `kernel/src/sessions/context-size.ts`, `kernel/src/brain/rollover.ts`).
+  // `session_context` {tokens, window, model}: the conversation's size at a result; `session_compacted` {trigger,
+  // pre_tokens, post_tokens}: the CLI compacted it on its own.
+  session_context: (p, r) => {
+    const f = fields(p);
+    const tokens = amount(f.tokens);
+    const window = amount(f.window);
+    return `${sessionNo(r)}'s conversation held ${tokens === undefined ? "an unknown number of" : tokens} tokens${window === undefined ? "" : ` of ${window}`} at the end of its turn.`;
+  },
+  session_compacted: (p, r) => {
+    const f = fields(p);
+    const pre = amount(f.pre_tokens);
+    const post = amount(f.post_tokens);
+    return `${sessionNo(r)}'s conversation was compacted by Claude${pre === undefined ? "" : ` from ${pre} tokens`}${post === undefined ? "" : ` to ${post}`}; some detail may be gone.`;
+  },
+  // {thread, agent, message_id, tokens, limit}: the thread passed the owner's rollover size, so its summary was asked for.
+  thread_rollover_summary_queued: (p, r) => {
+    const g = reader(p);
+    const f = fields(p);
+    const thread = g("thread");
+    const limit = amount(f.limit);
+    const tokens = amount(f.tokens);
+    return `${thread === undefined ? "A thread" : `Thread ${thread}`}${forAgent(r, g("agent"))} passed your rollover size${limit === undefined ? "" : ` of ${limit} tokens`}${tokens === undefined ? "" : ` (${tokens})`}, so its summary was asked for.`;
+  },
+  // {thread, to, agent, tokens, limit}: the owner's next message started a fresh thread from the summary.
+  thread_rolled_over: (p, r) => {
+    const g = reader(p);
+    return `Your next message in thread ${g("thread") ?? "?"}${forAgent(r, g("agent"))} started a fresh thread${withText(g("to"), " ")} from its summary.`;
+  },
+  // {thread, agent, message_id, reason}: the summary could not be used, so the thread continued.
+  thread_rollover_skipped: (p, r) => {
+    const g = reader(p);
+    return `Thread ${g("thread") ?? "?"}${forAgent(r, g("agent"))} kept going instead of rolling over${withText(words(g("reason")), ": ")}.`;
+  },
   session_input_released: (p, r) =>
     reader(p)("reason") === "ceiling"
       ? `${sessionNo(r)} reached the kernel's time limit for background work, so it was told to finish.`
@@ -473,6 +507,14 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     return written === undefined
       ? `The kernel did not hand ${repo}'s required checks to its run${withText(typeof f.skipped === "string" ? f.skipped : undefined, ": ")}.`
       : `The kernel handed ${repo}'s required checks (${written.join(", ")}) to its run's review.`;
+  },
+  // 28l: a run session started out of Loomwright's PR claim scope, because its playbook has the claim off. Worded so a
+  // skipped claim never reads like a broken one (`claim_unreadable`).
+  pr_claim_skipped: (p, r) => {
+    const f = fields(p);
+    const name = plain(f.playbook_name) ?? playbookOf(p, r);
+    const repo = plain(f.repo);
+    return `PR claim skipped: ${name === undefined ? "its playbook" : `playbook ${name}`} has it off, so ${sessionNo(r).toLowerCase()} runs${repo === undefined ? "" : ` on ${repo}`} without Loomwright's PR claim.`;
   },
   run_declared_checks: (p, r) => {
     const f = fields(p);

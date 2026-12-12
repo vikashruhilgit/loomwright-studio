@@ -550,6 +550,7 @@ describe("the markdown mirror (AC1, AC7)", () => {
         "- Token limit per day: `1000` (proposed)",
         "- Mode: `draft`",
         "- Merge requirement: not set",
+        "- PR claim: `off`",
         "- Effort: not set",
         "- API-key fallback: not set",
         "",
@@ -755,13 +756,15 @@ describe("the owner: studio playbooks list | show | set | off and the /playbooks
 
     paths = [];
     const refused: [string[], string][] = [
-      [["nope", "x"], 'studio playbooks set: unknown field "nope" (one of dedupe_key, priority, model, token_limit, mode, merge_requirement)\n'],
+      [["nope", "x"], 'studio playbooks set: unknown field "nope" (one of dedupe_key, priority, model, token_limit, mode, merge_requirement, pr_claim)\n'],
       [["priority", "urgent"], 'studio playbooks set: priority must be one of low, normal, high (got "urgent")\n'],
       [["priority", "none"], "studio playbooks set: priority cannot be cleared: it is one of low, normal, high\n"],
       [["token_limit", "0"], "studio playbooks set: token_limit must be a positive whole number of tokens per day\n"],
       [["dedupe_key", "date,repo"], 'studio playbooks set: dedupe_key: unknown field "repo" (the fields are playbook.id, playbook.version, trigger.id, trigger.scheduled_at, date, item.id, item.revision)\n'],
       [["model", "two words"], "studio playbooks set: model must be 1-200 characters with no whitespace, NUL or other control character\n"],
       [["mode", "none"], "studio playbooks set: mode cannot be cleared: it is one of draft, live\n"],
+      [["pr_claim", "none"], "studio playbooks set: pr_claim cannot be cleared: it is one of off, on\n"],
+      [["pr_claim", "maybe"], 'studio playbooks set: pr_claim must be one of off, on (got "maybe")\n'],
     ];
     for (const [rest, stderr] of refused) {
       const c = studio();
@@ -850,6 +853,45 @@ describe("the owner: studio playbooks list | show | set | off and the /playbooks
     expect(row(created.id)).toMatchObject({ merge_requirement: "none", merge_requirement_set_by: "wright" });
   });
 
+  // 28l: whether a playbook's runs use Loomwright's PR claim. Unset reads off; only the owner's value is policy.
+  it("28l: pr_claim is unset (reads off) until set; the owner sets on or off (set route and CLI), a version each; a clear or another value is refused naming the field; Wright cannot overwrite it", async () => {
+    const { id, slug } = value<Created>(await create());
+    expect(row(id)).toMatchObject({ pr_claim: null, pr_claim_set_by: null });
+    // The mirror says what a run does: off, with no provenance while nobody set it.
+    expect(mirrorText(slug).split("\n")).toContain("- PR claim: `off`");
+    setClock("2026-10-14T10:02:00.000Z");
+    const c = studio();
+    expect(await c.run("playbooks", "set", String(id), "pr_claim", "on")).toBe(0);
+    expect(c.stdout()).toBe(`studio: playbook ${id} pr_claim set to on (version 2)\n`);
+    expect(row(id)).toMatchObject({ pr_claim: "on", pr_claim_set_by: "owner", version: 2 });
+    expect(snapshots(id).at(-1)).toEqual({ version: 2, snapshot: { ...row(id) } });
+    expect(events(env.store, "playbook_updated").at(-1)?.payload).toEqual({ playbook_id: id, version: 2, by: "owner", fields: ["pr_claim"] });
+    expect(mirrorText(slug).split("\n")).toContain("- PR claim: `on`");
+    const res = await api("POST", `/playbooks/${id}/set`, { field: "pr_claim", value: "off" });
+    expect(res.status).toBe(200);
+    expect(row(id)).toMatchObject({ pr_claim: "off", pr_claim_set_by: "owner", version: 3 });
+    for (const bad of ["maybe", "OFF", ""]) {
+      const refused = await api("POST", `/playbooks/${id}/set`, { field: "pr_claim", value: bad });
+      expect(refused.status, String(bad)).toBe(400);
+      expect(((await refused.json()) as { message: string }).message, String(bad)).toMatch(/^pr_claim must be one of off, on/);
+    }
+    expect(() => setPlaybookPolicy(env.store, { id, field: "pr_claim", value: null }, env.now())).toThrow(/^pr_claim must be one of off, on/);
+    expect(errorText(await update(id, { pr_claim: "on" }))).toBe("kernel_playbook_update: pr_claim: the owner set this value; only the owner can change it");
+    expect(row(id)).toMatchObject({ pr_claim: "off", pr_claim_set_by: "owner", version: 3 });
+  });
+
+  it("28l: Wright proposes pr_claim in a draft (pr_claim_set_by wright, shown (proposed)); a bad value is refused and creates nothing", async () => {
+    const created = value<Created>(await create({ pr_claim: "on" }));
+    expect(row(created.id)).toMatchObject({ pr_claim: "on", pr_claim_set_by: "wright" });
+    expect(mirrorText(created.slug).split("\n")).toContain("- PR claim: `on` (proposed)");
+    expect(snapshots(created.id)[0]?.snapshot).toMatchObject({ pr_claim: "on", pr_claim_set_by: "wright" });
+    expect(errorText(await create({ name: "Another", pr_claim: "sometimes" }))).toMatch(/pr_claim/);
+    expect(count(env.store, "SELECT count(*) FROM playbooks")).toBe(1);
+    expect(value(await update(created.id, { pr_claim: "off" }))).toMatchObject({ version: 2, changed: true });
+    expect(value(await update(created.id, { pr_claim: "off" }))).toMatchObject({ version: 2, changed: false });
+    expect(row(created.id)).toMatchObject({ pr_claim: "off", pr_claim_set_by: "wright" });
+  });
+
   it("list hides disabled ones unless --all; --json is the route's answer; show gives the playbook, its versions and its linked trigger; off is final for Wright (AC6, AC10)", async () => {
     const a = value<Created>(await create());
     const b = value<Created>(await create({ name: "Weekly \u202e digest", trigger: { kind: "once", spec: "2026-10-14T17:00:00+05:30" } }));
@@ -893,6 +935,7 @@ describe("the owner: studio playbooks list | show | set | off and the /playbooks
         "  model: claude-sonnet-4-5 (proposed)",
         "  token limit per day: 50000 (proposed)",
         "  merge requirement: not set",
+        "  pr claim: off",
         "  effort: not set",
         "  api-key fallback: not set",
         "  versions: 1 (2026-10-14 15:30 +05:30), 2 (2026-10-14 15:35 +05:30)",

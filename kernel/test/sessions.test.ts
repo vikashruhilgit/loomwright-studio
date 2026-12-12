@@ -37,6 +37,7 @@ import type {
   StartSessionParams,
   ToolPolicy,
 } from "../src/sessions/index.js";
+import { SESSION_CONTEXT_EVENT } from "../src/sessions/context-size.js";
 import { hostSwitchCollision } from "../src/sessions/manager.js";
 import { boundaryDecision } from "../src/sessions/policy.js";
 import type { NeverCategory } from "../src/sessions/policy.js";
@@ -1932,6 +1933,34 @@ describe("resumeSession (AC6)", () => {
     expect(timers.filter((t) => t.ms === 7_200_000)).toEqual([]);
     const held = store.prepare<[number], { kind: string }>("SELECT kind FROM events WHERE session_id = ? AND kind LIKE 'session_input_%'").all(id);
     expect(held).toEqual([]);
+  });
+
+  it("drops a CLI context count from a failed attempt that answers after the resumed attempt's result (PR #451 review)", async () => {
+    const store = openStore();
+    const answers: ((v: { totalTokens: number; rawMaxTokens: number }) => void)[] = [];
+    const { manager, calls } = harness({
+      store,
+      script: ({ stream }, n) => {
+        Object.assign(stream, { getContextUsage: () => new Promise((resolve) => answers.push(resolve)) });
+        stream.push(msg.init(SID));
+        if (n === 1) stream.push(msg.errorResult(["No conversation found with session ID"]));
+        if (n === 2) {
+          stream.push(msg.assistant());
+          stream.push(msg.success());
+        }
+      },
+    });
+    const id = interrupted(store);
+    const handle = await manager.resumeSession(id, resumeParams);
+    expect(await handle.done).toBe("completed");
+    expect(calls).toHaveLength(2);
+    expect(answers).toHaveLength(2);
+    // The resumed attempt's count lands first; the dead attempt's count, asked at an older result, arrives last.
+    answers[1]?.({ totalTokens: 900, rawMaxTokens: 200000 });
+    await new Promise((r) => setImmediate(r));
+    answers[0]?.({ totalTokens: 100, rawMaxTokens: 200000 });
+    await new Promise((r) => setImmediate(r));
+    expect(events(store, SESSION_CONTEXT_EVENT).map((e) => e.payload.tokens)).toEqual([900]);
   });
 
   it("retries up to 3 attempts with backoff, recording each failure's full error text", async () => {

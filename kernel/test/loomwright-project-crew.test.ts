@@ -457,6 +457,9 @@ describe("a page start is the Manager's queued crew run (lq2, D56)", () => {
     const params = k.starts[0] as StartSessionParams;
     expect(params).toMatchObject({ agent: "lwm", model: MANAGER_MODEL, cwd: workspace, prompt: `/loomwright:automate --backlog ${join(workspace, PLAN)} --inline-phases`, claimHolder: studioClaimHolder(REPO, hostname()) });
     expect(params).not.toHaveProperty("playbook");
+    // 28l: a page run has no playbook, so no PR claim scope is set (Loomwright's own applies) and no skip is recorded.
+    expect(params).not.toHaveProperty("claimOwners");
+    expect(store.prepare("SELECT count(*) FROM events WHERE kind = 'pr_claim_skipped'").pluck().get()).toBe(0);
     expect(params).not.toHaveProperty("task");
     expect(params.policy.allowedTools).toEqual([...AUTOMATE_RUN_POLICY.allowedTools]);
     expect(getCockpitRun(store, row.id)?.status).toBe("done");

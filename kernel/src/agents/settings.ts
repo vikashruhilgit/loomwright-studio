@@ -10,7 +10,11 @@
 // 17: the thread size past which the app highlights Summarize), unset by
 // default and set only by the owner's own edit of the file: no route, CLI verb
 // or tool writes it (D34), and the kernel only reads it back for the thread
-// route (`threadSummarizeHintTokens`).
+// route (`threadSummarizeHintTokens`). It may also set `thread_rollover_tokens`
+// (the owner's 2026-12-12 rollover: past that context size a chat thread is
+// summarized and its next owner message starts a fresh thread from the
+// summary, `../brain/rollover.ts`), also unset by default and set the same
+// way (`threadRolloverTokens`).
 // `readAgentSettings` is the ONE reader:
 // Wright's (`readWrightSettings` in `../brain/settings.ts` is a thin call to
 // it) and every crew member's, so every file is refused the same way.
@@ -92,6 +96,9 @@ const shape = {
   workspaces: z.array(z.string()).optional(),
   // The owner's hint: the thread size (tokens) past which the app highlights Summarize. Unset by default; only the owner's edit of the file sets it (no route, verb or tool writes it, D34).
   thread_summarize_hint_tokens: limit.optional(),
+  // The owner's rollover size (tokens of context): past it a chat thread rolls over to a fresh thread from its summary
+  // (`../brain/rollover.ts`). Unset by default (nothing rolls over); only the owner's edit of the file sets it (D34).
+  thread_rollover_tokens: limit.optional(),
 };
 
 /**
@@ -304,6 +311,8 @@ export interface AgentSettings {
   readonly mcpGrants?: McpToolGrantSet;
   /** The file's `thread_summarize_hint_tokens` (a display hint the app reads, never a limit). Present only when the file sets it. */
   readonly threadSummarizeHintTokens?: number;
+  /** The file's `thread_rollover_tokens` (the owner's rollover size). Present only when the file sets it. */
+  readonly threadRolloverTokens?: number;
 }
 
 export type AgentSettingsRefusal =
@@ -322,6 +331,8 @@ export type AgentSettingsRefusal =
       readonly limits?: AgentLimits;
       /** The file's `thread_summarize_hint_tokens`, when it sets one (a missing model does not hide the owner's hint). */
       readonly threadSummarizeHintTokens?: number;
+      /** The file's `thread_rollover_tokens`, when it sets one. */
+      readonly threadRolloverTokens?: number;
     }
   /** The file is not JSON, too large, unreadable, or not the expected shape. `field` is the offending path, or `the file`. Never rewritten. */
   | { readonly ok: false; readonly error: "settings_invalid"; readonly file: string; readonly field: string; readonly message: string }
@@ -465,6 +476,7 @@ export function readAgentSettings(dataDir: string, id: string, options: ReadAgen
       message: `${isWright ? "Wright" : `Agent ${id}`} has no model: set "model" in ${file} (the kernel never picks one)`,
       ...(s.limits !== undefined ? { limits: Object.freeze({ ...s.limits }) } : {}),
       ...(s.thread_summarize_hint_tokens !== undefined ? { threadSummarizeHintTokens: s.thread_summarize_hint_tokens } : {}),
+      ...(s.thread_rollover_tokens !== undefined ? { threadRolloverTokens: s.thread_rollover_tokens } : {}),
     };
   }
   return {
@@ -483,6 +495,7 @@ export function readAgentSettings(dataDir: string, id: string, options: ReadAgen
       ...(grant?.githubWrite === true ? { githubWrite: true } : {}),
       ...(grant !== undefined && Object.keys(grant.mcp).length > 0 ? { mcpGrants: grant.mcp } : {}),
       ...(s.thread_summarize_hint_tokens !== undefined ? { threadSummarizeHintTokens: s.thread_summarize_hint_tokens } : {}),
+      ...(s.thread_rollover_tokens !== undefined ? { threadRolloverTokens: s.thread_rollover_tokens } : {}),
     },
   };
 }
@@ -498,4 +511,16 @@ export function threadSummarizeHintTokens(dataDir: string, agent: string): numbe
   const read = readAgentSettings(dataDir, agent);
   if (read.ok) return read.settings.threadSummarizeHintTokens ?? null;
   return read.error === "model_unset" ? (read.threadSummarizeHintTokens ?? null) : null;
+}
+
+/**
+ * `agent`'s `thread_rollover_tokens`, or null when unset or when its file is
+ * refused (nothing in a refused file applies). Reads only, like
+ * `threadSummarizeHintTokens`.
+ */
+export function threadRolloverTokens(dataDir: string, agent: string): number | null {
+  if (agent === WRIGHT_ID && !existsSync(agentSettingsPath(dataDir, agent))) return null;
+  const read = readAgentSettings(dataDir, agent);
+  if (read.ok) return read.settings.threadRolloverTokens ?? null;
+  return read.error === "model_unset" ? (read.threadRolloverTokens ?? null) : null;
 }
