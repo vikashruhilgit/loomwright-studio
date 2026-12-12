@@ -151,14 +151,18 @@ export async function introducedFacts(
   if (prUnread !== undefined) return { kind: "unread", part, pr: null, reason: `the lane's status could not be read (${prUnread.slice(0, 200)})` };
   if (pr === null) return { kind: "unread", part, pr: null, reason: "the lane reports no pull request yet" };
   const gh = githubPrOf(pr);
-  if (gh === undefined) return { kind: "unread", part, pr, reason: "the lane's pull request is not a GitHub pull request URL" };
+  // The lane's text is Loomwright's and untrusted (invariant 3): nothing of it is kept. A PR that doesn't read is stored
+  // as `null`, and one that does is rebuilt from its matched owner, repo and number, so the line the Manager's wake shows
+  // outside its fence holds only characters the kernel wrote.
+  if (gh === undefined) return { kind: "unread", part, pr: null, reason: "the lane's pull request is not a GitHub pull request URL" };
+  const url = `https://github.com/${gh.owner}/${gh.repo}/pull/${String(gh.number)}`;
   let commits: readonly string[];
   try {
     commits = await read(gh);
   } catch (err) {
-    return { kind: "unread", part, pr, reason: `the pull request's commit list could not be read from GitHub (${reasonOf(err)})` };
+    return { kind: "unread", part, pr: url, reason: `the pull request's commit list could not be read from GitHub (${reasonOf(err)})` };
   }
-  return { kind: "read", part, pr, commits: commits.length, findings: introducedFindings(question, commits) };
+  return { kind: "read", part, pr: url, commits: commits.length, findings: introducedFindings(question, commits) };
 }
 
 /** `facts` from a stored payload field, or `undefined` when it does not read. Pure. */
