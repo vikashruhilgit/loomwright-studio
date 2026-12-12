@@ -33,8 +33,9 @@
 // the Manager, D56, and the owner's `sessions_at_once` used to queue every wake behind it), and the brain handler reads
 // it again when it is delivered (`staleManagerWake`), so a question already decided starts no session. A stop's wake
 // says whether anything will resume the run without the owner (`resumeComing`), and none is queued once the run's resume
-// is. A coordinator's card that re-asks a relayed lane question (`laneTwinOf`) gets no wake of its own; once the lane's
-// question has an answer Loomwright accepted, the sweep decides the card with that label (`foldLaneTwins`).
+// is. A coordinator's card that re-asks a relayed lane question (`laneTwinOf`, S1's mirror rule) gets no wake of its own:
+// the lane's question is the one Loomwright waits on, and once it is answered the inbox pass closes the copy with that
+// answer (`../loomwright/lane-view.ts` `notifyLaneQuestions`).
 
 import { statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -68,10 +69,8 @@ import {
   runContextOf,
 } from "./question-routing.js";
 import type { CatalogRead, QuestionSettings } from "./question-routing.js";
-import { ApprovalError, decideApproval } from "../approvals/store.js";
-import { appendEvent, clip, errorMessage } from "../loop/internal.js";
 import { resumeComing } from "../loomwright/coordinator-wake.js";
-import { TWIN_FOLDED_EVENT, TWIN_FOLD_FAILED_EVENT, laneAnswerOf, laneTwinOf } from "./lane-twin.js";
+import { laneTwinOf } from "./lane-twin.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { lastSessionMessage, laterRunSessionOf } from "./run-sessions.js";
 import { MANAGER_RUN_REF, laneQuestionSettled, stopMovedOn } from "./stale-run-wake.js";
@@ -374,66 +373,6 @@ function stalledLine(coming: string | undefined): string {
   return `This run is not stalled: ${why}. Never tell the owner it is stalled or that they must resume it. If its last words ask nothing, end your turn without notifying the owner.`;
 }
 
-/**
- * D78: decide each pending coordinator card that re-asks a lane's question (`laneTwinOf`) once that lane question has an
- * answer Loomwright accepted, with the same label, `by` whoever gave it (the owner, or the Manager), and record it as
- * `owner_question_folded`. A label the twin does not offer leaves it the owner's. Answers how many it decided.
- */
-function foldLaneTwins(store: Store, p: Project, now: Date): number {
-  const rows = store
-    .prepare<[string], { id: number; requesting_session: number }>(
-      `SELECT id, requesting_session FROM approvals
-        WHERE status = 'pending' AND requesting_session IS NOT NULL AND requested_at >= ?
-          AND json_valid(payload_json) AND json_extract(payload_json, '$.kind') = 'owner_question' ORDER BY id`,
-    )
-    .all(p.settings.set_at);
-  let n = 0;
-  for (const row of rows) {
-    const ctx = runContextOf(store, row.requesting_session);
-    if ("error" in ctx || ctx.workspaceId !== p.workspaceId) continue;
-    const twin = laneTwinOf(store, row.id);
-    if (twin === undefined) continue;
-    const answer = laneAnswerOf(store, twin);
-    if (answer === undefined) continue;
-    const picked = twin.question.options.find((o) => o.label === answer.label || o.label.replace(/\s*\(Recommended\)\s*$/, "") === answer.label);
-    if (picked === undefined) continue;
-    const at = now.toISOString();
-    try {
-      store.transaction(() => {
-        decideApproval(store, { id: row.id, decision: "once", by: answer.by, answers: { [twin.question.question]: picked.label } }, now);
-        appendEvent(
-          store,
-          TWIN_FOLDED_EVENT,
-          { sessionId: row.requesting_session, taskId: null },
-          { approval_id: row.id, lane_run: twin.laneRun, lane: twin.lane, tool_use_id: twin.toolUseId, label: picked.label, by: answer.by, lane_answered_event: answer.event },
-          at,
-        );
-      });
-      n++;
-    } catch (err) {
-      // Decided meanwhile (the owner, by hand, between the read above and the write): nothing to fold.
-      if (err instanceof ApprovalError) continue;
-      // Anything else is a defect, not a race. A throw here would end this sweep before the wakes below run, for this
-      // project and every later one, on every tick while the card stays pending (the loop only records it as
-      // due_work_failed). So the card stays the owner's, the failure is recorded once per card, and the sweep goes on.
-      recordFoldFailure(store, row.id, row.requesting_session, err, at);
-    }
-  }
-  return n;
-}
-
-/** `owner_question_fold_failed`, once per card: `{approval_id, error}` (the message, clipped to 500 characters). */
-function recordFoldFailure(store: Store, approvalId: number, sessionId: number, err: unknown, at: string): void {
-  const seen = store
-    .prepare<[number], number>(
-      `SELECT COUNT(*) FROM events WHERE kind = '${TWIN_FOLD_FAILED_EVENT}' AND json_valid(payload_json) AND json_extract(payload_json, '$.approval_id') = ?`,
-    )
-    .pluck()
-    .get(approvalId) as number;
-  if (seen > 0) return;
-  appendEvent(store, TWIN_FOLD_FAILED_EVENT, { sessionId, taskId: null }, { approval_id: approvalId, error: clip(errorMessage(err), 500) }, at);
-}
-
 const lastRunFileSweep = new Map<number, number>();
 
 /** Runs of this project that parked or finished at or after the settings (read from the run file's mtime). */
@@ -486,7 +425,6 @@ export function wakeManagersOnRunEvents(store: Store, now: Date, catalog: Catalo
       if (p.settings.auto_mode || p.settings.allowed_kinds.length > 0) askWrightForGrant(store, p, missing, now);
       continue;
     }
-    foldLaneTwins(store, p, now);
     n += wakeCards(store, p, catalog, now);
     n += wakeApprovalCards(store, p, now);
     n += wakeStops(store, p, catalog, now);

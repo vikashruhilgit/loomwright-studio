@@ -130,7 +130,7 @@ export function staleManagerWake(store: Store, sourceRef: string | null): string
     const status = store.prepare<[number], string>("SELECT status FROM approvals WHERE id = ?").pluck().get(Number(card[2]));
     if (status === undefined) return `stale_wake: approval ${card[2] as string} is gone`;
     if (status !== "pending") return `stale_wake: approval ${card[2] as string} is ${status}`;
-    // A coordinator's copy of a lane's question folds into the lane's (`./lane-twin.ts`): the lane's wake covers it.
+    // A coordinator's copy of a lane's question (`./lane-twin.ts`): the lane's own wake covers it.
     const twin = card[1] === "question" ? laneTwinOf(store, Number(card[2])) : undefined;
     return twin === undefined ? undefined : `stale_wake: approval ${card[2] as string} re-asks lane ${twin.lane}'s question ${twin.toolUseId}, which its own wake covers`;
   }
