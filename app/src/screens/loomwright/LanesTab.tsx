@@ -9,7 +9,10 @@
 //   - recent progress lines from the lane's newest stream log;
 //   - its pending question, answered with the Queue tab's own `QuestionRow` (a scope hold with its `ScopeHoldRow`), through
 //     `POST …/lanes/answer`, the one answer path;
-//   - Stop, the one control: the kernel's `stopLane` (Loomwright's `lane-remove --stop`, never a kill), asked first.
+//   - Stop, the one control: the kernel's `stopLane` (Loomwright's `lane-remove --stop`, never a kill), asked first;
+//   - D80: its files (Loomwright's `lane-status --json --scope`) and each open PR into the base that shares one, with
+//     Loomwright's conflict grade (`./MergeOverlap.tsx`). Read on a slow timer with its own "Check merges again", never
+//     on every poll; without a GitHub connection the page says the open PRs can't be read.
 //
 // A completed lane (done, which is Loomwright's `removed`, or abandoned, or one whose PR merged) with no pending question
 // is one line by default: lane, state, item, PR and its state. The owner opens it to see the full block. Live, parked
@@ -49,6 +52,8 @@ import { Chevron, Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 import { laneLink, lanesLink, workspaceLink } from "./route";
 import { ClippedValue } from "../../components/CopyValue/CopyValue";
+import { LaneFiles, OverlapSummary, lanesOverlapOf, useLanesOverlap } from "./MergeOverlap";
+import type { LaneOverlap } from "./MergeOverlap";
 
 /** Where a lane stands, in the owner's words, and its badge tone. */
 const KERNEL_STATE: Readonly<Record<string, { readonly words: string; readonly tone: BadgeTone }>> = Object.freeze({
@@ -246,6 +251,7 @@ function LaneBlock({
   onChanged,
   staleAt,
   focused = false,
+  overlap,
 }: {
   readonly api: TabProps["api"];
   readonly workspace: number;
@@ -256,6 +262,8 @@ function LaneBlock({
   readonly staleAt: string | null;
   /** 2026-12-11: the lane a `&lane=` link names: opened in full and scrolled to. */
   readonly focused?: boolean;
+  /** D80: its files and the open PRs that share them, when Loomwright's check was read. */
+  readonly overlap?: LaneOverlap | undefined;
 }) {
   const wave = waveText(lane.wave);
   const [outcome, setOutcome] = useState<ScopeOutcome | null>(null);
@@ -351,6 +359,7 @@ function LaneBlock({
           </div>
         </dl>
         {lane.reason === null ? null : <p className="loomwright-quiet" data-testid="lanes-reason">{safe(lane.reason)}</p>}
+        <LaneFiles overlap={overlap} />
         {lane.questions.length === 0 ? null : (
           <ul className="loomwright-items" aria-label={`Questions from ${safe(lane.lane)}`} data-testid="lanes-questions">
             {lane.questions.map((q) =>
@@ -509,6 +518,7 @@ function CoordinatorReply({ api, workspace, runId, pollMs }: { readonly api: Tab
 function RunLanesPage({ api, workspace, runId, focusLane, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly focusLane: string | null; readonly pollMs: number }) {
   const { read, reload, reading, lastOkAt } = usePolledRead(`lane-page:${workspace}:${runId}`, () => readLanePage(api, workspace, runId), (body) => !body.run.settled, pollMs);
   const run = read.lastOk?.run;
+  const overlap = useLanesOverlap(api, workspace, runId, pollMs, run !== undefined && !run.settled);
   const live = run !== undefined && !run.settled && run.lanes.some((l) => l.kernel_state === "running" || l.kernel_state === "awaiting_input" || l.kernel_state === "resuming");
   const now = useNow(live);
   const failed = read.latest !== undefined && read.latest.kind !== "ok" ? read.latest : undefined;
@@ -523,6 +533,7 @@ function RunLanesPage({ api, workspace, runId, focusLane, pollMs }: { readonly a
     );
   }
   const staleAt = failed !== undefined && lastOkAt !== undefined ? clockText(lastOkAt) : null;
+  const overlapByLane = run.settled || overlap.view === null || !overlap.view.supported ? undefined : lanesOverlapOf(overlap.view, run.parent_run_id);
   const counts = run.counts === null ? null : laneSummary(run.counts);
   const tokens = run.lanes.reduce((n, l) => n + l.counted_tokens, 0);
   return (
@@ -539,12 +550,13 @@ function RunLanesPage({ api, workspace, runId, focusLane, pollMs }: { readonly a
       {failed === undefined || staleAt === null ? null : <Note testId="lanes-stale">{staleLanesText(failed, staleAt)}</Note>}
       {run.read_error === null ? null : <Note testId="lanes-read-error">{`Loomwright's lane state can't be read now (${safe(run.read_error)}); the kernel's own reads still show.`}</Note>}
       {run.settled ? null : <CoordinatorReply api={api} workspace={workspace} runId={run.parent_run_id} pollMs={pollMs} />}
+      {run.settled ? null : <OverlapSummary view={overlap.view} reading={overlap.reading} onRefresh={overlap.refresh} problem={overlap.problem} />}
       {run.lanes.length === 0 ? (
         <Note testId="lanes-none">No lane has started yet.</Note>
       ) : (
         <ul className="loomwright-rows" data-testid="lanes-list">
           {run.lanes.map((l) => (
-            <LaneBlock key={l.lane} api={api} workspace={workspace} run={run} lane={l} now={now} onChanged={reload} staleAt={staleAt} focused={l.lane === focusLane} />
+            <LaneBlock key={l.lane} api={api} workspace={workspace} run={run} lane={l} now={now} onChanged={reload} staleAt={staleAt} focused={l.lane === focusLane} overlap={overlapByLane?.get(l.lane)} />
           ))}
         </ul>
       )}
