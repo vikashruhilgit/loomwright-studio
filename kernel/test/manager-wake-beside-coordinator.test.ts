@@ -350,6 +350,31 @@ describe("the coordinator's copy of a lane's question folds into the lane's (app
     expect(getApproval(store, copy)).toMatchObject({ status: "approved", decided_by: "owner" });
   });
 
+  it("is no twin of a lane question answered before it was asked: the old answer never decides a new card", () => {
+    const coordinator = runSession("running");
+    linkLanes(coordinator);
+    laneQuestion(coordinator, "L8", L8_TOOL);
+    laneAnswered("L8", L8_TOOL, "Save and exit", MANAGER);
+    // A minute later the coordinator asks the same gate again, naming L8.
+    clock = new Date(T0.getTime() + 60_000);
+    const later = coordinatorCard(coordinator, COPY);
+    expect(laneTwinOf(store, later)).toBeUndefined();
+    wakeManagersOnRunEvents(store, clock, CATALOG);
+    expect(getApproval(store, later)?.status).toBe("pending");
+    expect(store.prepare("SELECT COUNT(*) FROM events WHERE kind = 'owner_question_folded'").pluck().get()).toBe(0);
+    expect(wakes().map((w) => w.source_ref)).toContain(`lw-manager-question:${later}`);
+  });
+
+  it("is no twin of a lane question whose lane card was decided before it was asked", () => {
+    const coordinator = runSession("running");
+    linkLanes(coordinator);
+    const card = laneQuestion(coordinator, "L8", L8_TOOL);
+    decideApproval(store, { id: card, decision: "once", by: "owner", answers: { "Launch Pad brief for lane L8: save the brief?": "Save and exit" } }, clock);
+    clock = new Date(T0.getTime() + 60_000);
+    const later = coordinatorCard(coordinator, COPY);
+    expect(laneTwinOf(store, later)).toBeUndefined();
+  });
+
   it("folds only an owner question: an approval card (a push, a PR) with the same text is never a copy, and stays pending", () => {
     const coordinator = runSession("running");
     linkLanes(coordinator);

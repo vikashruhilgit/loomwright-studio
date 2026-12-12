@@ -13,7 +13,9 @@
 // question of that linked run (`lane_question_notified`, never a scope hold: that is the coordinator's own re-gate) has
 // the same header and the same option labels; and the card carries that lane question's text (S1's rule,
 // `../loomwright/lane-card.ts` `mirroredOf`: the whole text, or quoted in it) or, reworded as card 131 was, names the
-// lane (`L8`). Anything else is not a twin and stays a card of its own, as before (fail toward asking). Deciding a twin
+// lane (`L8`). A lane question already answered before the card was asked is never its twin: an accepted answer
+// (`lane_answered`, `ok`) earlier than the card's `requested_at`, or its lane card decided or closed before then, means
+// the coordinator is asking something new, and the old answer must not decide it. Anything else is not a twin and stays a card of its own, as before (fail toward asking). Deciding a twin
 // runs S1's delivery like any decision of a card its coordinator waits on: it finds the lane's question answered and
 // tells the coordinator so (`already_answered`), so nothing is sent to the lane twice. SQL and a realpath only (no process, no Loomwright),
 // so the brain handler may import it.
@@ -42,8 +44,14 @@ const labelSet = (labels: readonly string[]): string => [...new Set(labels.map(o
 
 /** The lane question approval `approvalId` re-asks, or `undefined` when it is not a twin (see the module comment). Reads only. */
 export function laneTwinOf(store: Store, approvalId: number): LaneTwin | undefined {
-  const row = store.prepare<[number], { requesting_session: number | null; payload_json: string }>("SELECT requesting_session, payload_json FROM approvals WHERE id = ?").get(approvalId);
+  const row = store
+    .prepare<[number], { requesting_session: number | null; payload_json: string; requested_at: string }>("SELECT requesting_session, payload_json, requested_at FROM approvals WHERE id = ?")
+    .get(approvalId);
   if (row === undefined || row.requesting_session === null) return undefined;
+  const askedAt = Date.parse(row.requested_at);
+  if (!Number.isFinite(askedAt)) return undefined;
+  /** Strictly earlier than the card: an answer at the same instant may be the one that answers it. */
+  const before = (at: unknown): boolean => typeof at === "string" && Date.parse(at) < askedAt;
   let payload: unknown;
   try {
     payload = JSON.parse(row.payload_json);
@@ -72,7 +80,7 @@ export function laneTwinOf(store: Store, approvalId: number): LaneTwin | undefin
       .pluck()
       .all(r.id);
     for (const raw of events) {
-      const e = JSON.parse(raw) as { lane?: unknown; tool_use_id?: unknown; header?: unknown; question?: unknown; options?: unknown; parts?: unknown };
+      const e = JSON.parse(raw) as { lane?: unknown; tool_use_id?: unknown; header?: unknown; question?: unknown; options?: unknown; parts?: unknown; approval_id?: unknown };
       if (typeof e.lane !== "string" || typeof e.tool_use_id !== "string" || e.tool_use_id.startsWith("scope_hold")) continue;
       // S10: a question with several parts is answered all at once; a one-question card can't be its twin.
       if (Array.isArray(e.parts) && e.parts.length > 1) continue;
@@ -81,6 +89,19 @@ export function laneTwinOf(store: Store, approvalId: number): LaneTwin | undefin
       const text = typeof e.question === "string" ? e.question.trim() : "";
       const carries = text !== "" && (q.question === text || q.question.includes(text));
       if (!carries && !new RegExp(`(^|[^A-Za-z0-9])${e.lane}($|[^0-9])`).test(q.question)) continue;
+      // Already answered before the card was asked: not the question the card re-asks.
+      const answers = store
+        .prepare<[number, string, string], string>(
+          `SELECT at FROM events WHERE kind = 'lane_answered' AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ?
+            AND json_extract(payload_json, '$.lane') = ? AND json_extract(payload_json, '$.tool_use_id') = ? AND json_extract(payload_json, '$.ok') = 1`,
+        )
+        .pluck()
+        .all(r.id, e.lane, e.tool_use_id);
+      if (answers.some(before)) continue;
+      if (typeof e.approval_id === "number") {
+        const decided = store.prepare<[number], string | null>("SELECT decided_at FROM approvals WHERE id = ?").pluck().get(e.approval_id);
+        if (before(decided)) continue;
+      }
       if (!found.some((f) => f.laneRun === r.id && f.lane === e.lane && f.toolUseId === e.tool_use_id)) found.push({ laneRun: r.id, lane: e.lane, toolUseId: e.tool_use_id, question: q });
     }
   }

@@ -595,6 +595,16 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
         return `The kernel couldn't check whether ${card} answers a lane's question${withText(g("message"), ": ")}.`;
     }
   },
+  // D78: a coordinator's own card that re-asked a lane's question, decided with the answer Loomwright accepted for the
+  // lane (`kernel/src/automate/run-events.ts` `foldLaneTwins`): `{approval_id, lane_run, lane, tool_use_id, label, by, lane_answered_event}`.
+  owner_question_folded: (p, r) => {
+    const f = fields(p);
+    const g = reader(p);
+    const card = typeof f.approval_id === "number" && Number.isFinite(f.approval_id) ? ` (card #${f.approval_id})` : "";
+    const by = g("by");
+    const who = by === undefined || by === "owner" ? "you" : agentOf(r, by, by);
+    return `Studio answered the coordinator's copy of ${g("lane") ?? "a lane"}'s question${card} with the lane's answer, ${g("label") ?? ""} (given by ${who}).`;
+  },
   // The owner's Stop on one lane from the Lanes page (`kernel/src/loomwright/lane-page.ts`).
   lane_stop_owner: (p) => {
     const g = reader(p);
