@@ -28,6 +28,7 @@ import { formatZoned } from "../triggers/index.js";
 import type { TriggerView } from "../triggers/index.js";
 import { playbookJobsOf } from "./store.js";
 import type { PlaybookRow } from "./store.js";
+import { prClaimOf } from "./types.js";
 
 /** A playbook slug: one path segment, no separator, no leading dot or dash, so no traversal. */
 export const PLAYBOOK_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -216,6 +217,7 @@ export function renderPlaybookMirror(row: PlaybookRow, trigger: MirrorTrigger | 
     policyLine("Token limit per day", row.token_limit_per_day, row.token_limit_set_by),
     policyLine("Mode", row.mode, row.mode_set_by),
     policyLine("Merge requirement", row.merge_requirement, row.merge_requirement_set_by),
+    policyLine("PR claim", prClaimOf(row.pr_claim), row.pr_claim_set_by ?? null),
     policyLine("Effort", row.effort, row.effort_set_by),
     policyLine("API-key fallback", row.api_key_fallback_json, row.api_key_fallback_set_by),
     "",

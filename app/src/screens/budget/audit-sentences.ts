@@ -474,6 +474,14 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       ? `The kernel did not hand ${repo}'s required checks to its run${withText(typeof f.skipped === "string" ? f.skipped : undefined, ": ")}.`
       : `The kernel handed ${repo}'s required checks (${written.join(", ")}) to its run's review.`;
   },
+  // 28l: a run session started out of Loomwright's PR claim scope, because its playbook has the claim off. Worded so a
+  // skipped claim never reads like a broken one (`claim_unreadable`).
+  pr_claim_skipped: (p, r) => {
+    const f = fields(p);
+    const name = plain(f.playbook_name) ?? playbookOf(p, r);
+    const repo = plain(f.repo);
+    return `PR claim skipped: ${name === undefined ? "its playbook" : `playbook ${name}`} has it off, so ${sessionNo(r).toLowerCase()} runs${repo === undefined ? "" : ` on ${repo}`} without Loomwright's PR claim.`;
+  },
   run_declared_checks: (p, r) => {
     const f = fields(p);
     const repo = plain(f.repo) ?? "the repo";

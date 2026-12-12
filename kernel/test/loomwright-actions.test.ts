@@ -342,6 +342,8 @@ describe("AC8: manual, ask and auto", () => {
     await vi.waitFor(() => expect(e.fake.started).toHaveLength(1));
     expect(e.fake.started[0]!.policy).toEqual(cockpitStartPolicy(undeclaredCommand("backlog", "outward"), []).policy);
     expect(e.fake.started[0]!.claimHolder).toBe(studioClaimHolder("vikashruhilgit/studio-sandbox", hostname()));
+    // 28l: a page run has no playbook, so no PR claim scope is set: Loomwright's own applies.
+    expect(e.fake.started[0]).not.toHaveProperty("claimOwners");
     e.fake.end(100, "completed");
     await r.done;
     const none = withRepo(null);
