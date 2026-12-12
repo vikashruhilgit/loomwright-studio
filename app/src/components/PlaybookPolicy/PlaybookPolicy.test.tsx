@@ -7,7 +7,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PlaybookListing } from "../../api/contract";
-import { MODEL_NOT_SET, POLICY_FIELDS, PolicyEditor, READ_ONLY_POLICY_FIELDS, mergeRequirementPolicyRow, modePolicyRow, policyRows, provenance } from "./PlaybookPolicy";
+import { MODEL_NOT_SET, POLICY_FIELDS, PR_CLAIM_OFF_TEXT, PR_CLAIM_ON_TEXT, PolicyEditor, READ_ONLY_POLICY_FIELDS, mergeRequirementPolicyRow, modePolicyRow, policyRows, prClaimOf, prClaimPolicyRow, prClaimText, provenance } from "./PlaybookPolicy";
 import type { PolicyEditorProps, PolicyRow } from "./PlaybookPolicy";
 
 afterEach(cleanup);
@@ -74,7 +74,7 @@ describe("policyRows", () => {
     expect(rows.map((r) => r.field)).toEqual([...POLICY_FIELDS]);
     expect(rows.map((r) => r.label)).toEqual(["Dedupe key", "Priority", "Model", "Token limit per day"]);
     expect(rows.map((r) => r.name)).toEqual(["dedupe key", "priority", "model", "token limit per day"]);
-    expect(READ_ONLY_POLICY_FIELDS).toEqual(["mode", "merge_requirement"]);
+    expect(READ_ONLY_POLICY_FIELDS).toEqual(["mode", "merge_requirement", "pr_claim"]);
   });
 
   it("show each value with who set it, and offer the dedupe key comma-separated", () => {
@@ -139,6 +139,45 @@ describe("mergeRequirementPolicyRow", () => {
     renderEditor({ row: mergeRequirementPolicyRow(playbook({ merge_requirement: "reviews:2", merge_requirement_set_by: "owner" })) });
     expect((screen.getByRole("textbox", { name: "New merge requirement" }) as HTMLInputElement).value).toBe("reviews:2");
     expect(screen.getByText(/never cleared/)).toBeTruthy();
+  });
+});
+
+describe("prClaimPolicyRow (28l)", () => {
+  it("reads off when unset (a playbook from before 28l, or a kernel that sends none), with no provenance", () => {
+    for (const pb of [playbook(), playbook({ pr_claim: null, pr_claim_set_by: null })]) {
+      const claim = prClaimPolicyRow(pb);
+      expect(claim).toMatchObject({ field: "pr_claim", label: "PR claim", name: "PR claim", shown: "off", unset: true, setBy: null, draft: "off" });
+      expect(claim.options?.map((o) => o.value)).toEqual(["off", "on"]);
+      expect(prClaimOf(pb)).toBe("off");
+      expect(prClaimText(pb)).toBe(PR_CLAIM_OFF_TEXT);
+    }
+  });
+
+  it("shows the value with who set it; on reads the claim_unreadable words, anything but on reads off", () => {
+    const on = prClaimPolicyRow(playbook({ pr_claim: "on", pr_claim_set_by: "owner" }));
+    expect([on.shown, on.unset, on.draft, provenance(on.setBy)]).toEqual(["on", false, "on", "set by owner"]);
+    expect(prClaimText(playbook({ pr_claim: "on" }))).toBe(PR_CLAIM_ON_TEXT);
+    const proposed = prClaimPolicyRow(playbook({ pr_claim: "off", pr_claim_set_by: "wright" }));
+    expect([proposed.shown, proposed.unset, provenance(proposed.setBy)]).toEqual(["off", false, "proposed"]);
+    expect(prClaimOf(playbook({ pr_claim: "ON" }))).toBe("off");
+  });
+
+  it("the texts say what each value means: off can overlap another agent's drain; on with the GitHub App parks claim_unreadable", () => {
+    expect(PR_CLAIM_OFF_TEXT).toMatch(/another agent draining the same repo could overlap with Studio's drain/);
+    expect(PR_CLAIM_ON_TEXT).toMatch(/GitHub App connector/);
+    expect(PR_CLAIM_ON_TEXT).toMatch(/not yet counted as a holder/);
+    expect(PR_CLAIM_ON_TEXT).toMatch(/claim_unreadable/);
+  });
+
+  it("is a select of off and on whose editor starts at the stored value, sends the chosen one, and hints both meanings", () => {
+    const { props } = renderEditor({ row: prClaimPolicyRow(playbook({ pr_claim: "off", pr_claim_set_by: "owner" })) });
+    const select = screen.getByRole("combobox", { name: "New PR claim" }) as HTMLSelectElement;
+    expect(select.value).toBe("off");
+    expect(screen.getByText(/could overlap with Studio's drain/)).toBeTruthy();
+    expect(screen.getByText(/claim_unreadable/)).toBeTruthy();
+    fireEvent.change(select, { target: { value: "on" } });
+    fireEvent.click(screen.getByRole("button", { name: "Set PR claim" }));
+    expect(props.onConfirm).toHaveBeenCalledWith("on");
   });
 });
 

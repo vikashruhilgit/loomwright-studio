@@ -101,6 +101,21 @@ describe("the actor", () => {
   });
 });
 
+describe("pr_claim_skipped (28l: a run session started with its playbook's PR claim off)", () => {
+  it("reads `PR claim skipped: playbook <name> has it off`, never the raw JSON, and never like a broken claim", () => {
+    const line = historyLine(event("pr_claim_skipped", { playbook: 5, playbook_name: "Studio tickets", repo: "o/r", session: 101 }), none);
+    expect(line.sentence).toBe("PR claim skipped: playbook Studio tickets has it off");
+    expect(line.sentence).not.toMatch(/unreadable|failed|error/);
+    for (const hidden of ["{", "}", "o/r"]) expect(line.sentence, hidden).not.toContain(hidden);
+  });
+
+  it("falls back to the playbook's id, then to its playbook, and escapes the name", () => {
+    expect(historyLine(event("pr_claim_skipped", { playbook: 5 }), none).sentence).toBe("PR claim skipped: playbook 5 has it off");
+    expect(historyLine(event("pr_claim_skipped", {}), none).sentence).toBe("PR claim skipped: its playbook has it off");
+    expect(historyLine(event("pr_claim_skipped", { playbook_name: `a${ESC}b` }), none).sentence).toBe("PR claim skipped: playbook a\\x1bb has it off");
+  });
+});
+
 describe("pr_state_changed (the PR tracker's event)", () => {
   const payload = { repo: "vikashruhilgit/studio-sandbox", pr: 21, from: "open", to: "parked", head_sha: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", approvals: 0, ci: "green", owner_kind: "automate_parked" };
 

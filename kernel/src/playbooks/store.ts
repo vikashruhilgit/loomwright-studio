@@ -40,7 +40,7 @@ import type { Store } from "../store/store.js";
 import { TRIGGER_KINDS, TriggerError, listTriggers, registerTrigger, updateTriggerSpec } from "../triggers/index.js";
 import type { TriggerView } from "../triggers/index.js";
 import { checkTargetRepo } from "./target-repo.js";
-import { DEDUPE_KEY_FIELDS, MERGE_REQUIREMENT_KINDS, PLAYBOOK_MODES, PLAYBOOK_PRIORITIES } from "./types.js";
+import { DEDUPE_KEY_FIELDS, MERGE_REQUIREMENT_KINDS, PLAYBOOK_MODES, PLAYBOOK_PRIORITIES, PR_CLAIM_VALUES } from "./types.js";
 import type { MergeRequirementKind, PlaybookPriority, PolicySetter } from "./types.js";
 
 /**
@@ -51,7 +51,7 @@ import type { MergeRequirementKind, PlaybookPriority, PolicySetter } from "./typ
 export const PLAYBOOK_AUDIT_KINDS = ["playbook_created", "playbook_updated", "playbook_disabled", "playbook_dry_run", "playbook_enabled", "playbook_archived", "playbook_restored"] as const;
 
 /** The policy fields a playbook change names (`playbook_updated.fields`) and the owner's `set` takes. */
-export const PLAYBOOK_POLICY_FIELDS = ["dedupe_key", "priority", "model", "token_limit", "mode", "merge_requirement"] as const;
+export const PLAYBOOK_POLICY_FIELDS = ["dedupe_key", "priority", "model", "token_limit", "mode", "merge_requirement", "pr_claim"] as const;
 export type PlaybookPolicyField = (typeof PLAYBOOK_POLICY_FIELDS)[number];
 
 /**
@@ -94,7 +94,7 @@ export class PlaybookError extends Error {
   }
 }
 
-/** A `playbooks` row as stored (every column of migration 13, migration 17's `mode` and migration 21's `merge_requirement`). */
+/** A `playbooks` row as stored (every column of migration 13, migration 17's `mode`, migration 21's `merge_requirement` and migration 37's `pr_claim`). */
 export interface PlaybookRow {
   readonly id: number;
   readonly slug: string;
@@ -124,6 +124,9 @@ export interface PlaybookRow {
   /** `none`, `studio_approval` or `reviews:<N>` (`MERGE_REQUIREMENT_KINDS`; migration 21); null until set (no default). */
   readonly merge_requirement: string | null;
   readonly merge_requirement_set_by: string | null;
+  /** `off` or `on` (`PR_CLAIM_VALUES`; migration 37, 28l); null until set, which reads `off` (`prClaimOf`). */
+  readonly pr_claim: string | null;
+  readonly pr_claim_set_by: string | null;
   /** A JSON array of job ids from `TOOL_JOBS` (migration 23), in `TOOL_JOBS` order; null: the playbook names no jobs. */
   readonly jobs_json: string | null;
   /** The `owner/name` repository its pull requests go to (migration 25); null: it names none. */
@@ -189,6 +192,7 @@ const POLICY_COLUMNS: Readonly<Record<PlaybookPolicyField, { readonly value: key
   token_limit: { value: "token_limit_per_day", setBy: "token_limit_set_by" },
   mode: { value: "mode", setBy: "mode_set_by" },
   merge_requirement: { value: "merge_requirement", setBy: "merge_requirement_set_by" },
+  pr_claim: { value: "pr_claim", setBy: "pr_claim_set_by" },
 };
 
 type ColumnValue = string | number | null;
@@ -243,9 +247,10 @@ function checkTriggerInput(trigger: unknown): PlaybookTriggerInput {
 
 /**
  * The policy fields never cleared, not even by the owner: `priority` and `mode` have a NOT NULL
- * column; `merge_requirement` has `none` as a value, so a set requirement is changed, never unset.
+ * column; `merge_requirement` has `none` as a value, so a set requirement is changed, never unset; `pr_claim` is
+ * `off` or `on` (unset already reads `off`), so it is changed, never unset.
  */
-const UNCLEARABLE: readonly PlaybookPolicyField[] = Object.freeze(["priority", "mode", "merge_requirement"]);
+const UNCLEARABLE: readonly PlaybookPolicyField[] = Object.freeze(["priority", "mode", "merge_requirement", "pr_claim"]);
 
 /** A `merge_requirement` value as its parts: `reviews:<N>` carries its N, `none` and `studio_approval` have none. `null` for any other text. */
 export function parseMergeRequirement(value: unknown): { readonly kind: MergeRequirementKind; readonly reviews: number | null } | null {
@@ -265,7 +270,7 @@ export function parseMergeRequirement(value: unknown): { readonly kind: MergeReq
  * path: each one calls this check. The owner's `live` passes here and meets
  * `live_needs_enable` in `setPlaybookPolicy`, which reads the row.
  * `merge_requirement` is `none`, `studio_approval` or `reviews:<N>` (N >= 1, a
- * plain decimal), and cannot be cleared either.
+ * plain decimal), and cannot be cleared either. `pr_claim` is `off` or `on` (28l), and cannot be cleared.
  */
 export function checkPolicyValue(field: PlaybookPolicyField, value: unknown, allowClear: boolean): ColumnValue {
   if (value === null && allowClear && !UNCLEARABLE.includes(field)) return null;
@@ -302,6 +307,9 @@ export function checkPolicyValue(field: PlaybookPolicyField, value: unknown, all
         throw invalid(`merge_requirement must be none, studio_approval or reviews:<N> with N a whole number of at least 1 (got ${shown(value)})`);
       }
       return value as string;
+    case "pr_claim":
+      if (!isOneOf(PR_CLAIM_VALUES, value)) throw invalid(`pr_claim must be one of ${PR_CLAIM_VALUES.join(", ")} (got ${shown(value)})`);
+      return value;
   }
 }
 
@@ -320,6 +328,7 @@ export function parseOwnerPolicyValue(field: string, raw: string): { readonly fi
   if (raw === CLEAR_VALUE && field !== "merge_requirement") {
     if (field === "priority") throw invalid(`priority cannot be cleared: it is one of ${PLAYBOOK_PRIORITIES.join(", ")}`);
     if (field === "mode") throw invalid(`mode cannot be cleared: it is one of ${PLAYBOOK_MODES.join(", ")}`);
+    if (field === "pr_claim") throw invalid(`pr_claim cannot be cleared: it is one of ${PR_CLAIM_VALUES.join(", ")}`);
     value = null;
   } else if (field === "dedupe_key") value = raw.split(",").map((f) => f.trim());
   else if (field === "token_limit") {
@@ -553,6 +562,7 @@ export interface CreatePlaybookParams {
   readonly token_limit?: number | undefined;
   readonly mode?: string | undefined;
   readonly merge_requirement?: string | undefined;
+  readonly pr_claim?: string | undefined;
   /** The jobs it names (`checkJobs`): Wright's proposal from the owner's words. Absent: none named. */
   readonly jobs?: readonly string[] | undefined;
   /** The repository its work goes to (`checkTargetRepo`: `owner/name`; `none` is no repository). Absent: none named. */
@@ -590,8 +600,8 @@ export function createPlaybook(store: Store, params: CreatePlaybookParams, now: 
         .prepare(
           `INSERT INTO playbooks (slug, name, owning_agent, intent, status, version,
              dedupe_key_spec, dedupe_key_set_by, priority, priority_set_by, model, model_set_by, token_limit_per_day, token_limit_set_by,
-             mode, mode_set_by, merge_requirement, merge_requirement_set_by, jobs_json, target_repo, created_at, updated_at)
-           VALUES (?, ?, ?, ?, 'draft', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             mode, mode_set_by, merge_requirement, merge_requirement_set_by, pr_claim, pr_claim_set_by, jobs_json, target_repo, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'draft', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           slug,
@@ -610,6 +620,8 @@ export function createPlaybook(store: Store, params: CreatePlaybookParams, now: 
           proposed("mode"),
           policy.get("merge_requirement") ?? null,
           proposed("merge_requirement"),
+          policy.get("pr_claim") ?? null,
+          proposed("pr_claim"),
           jobs,
           targetRepo,
           at,
@@ -666,6 +678,7 @@ export interface PlaybookChanges {
   readonly token_limit?: number | undefined;
   readonly mode?: string | undefined;
   readonly merge_requirement?: string | undefined;
+  readonly pr_claim?: string | undefined;
 }
 
 export interface UpdatePlaybookParams {

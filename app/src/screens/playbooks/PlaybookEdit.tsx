@@ -19,7 +19,7 @@ import type { PlaybookChangeResponse, PlaybookListing } from "../../api/contract
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
-import { type KernelPolicyField, type PolicyRow, PolicyEditor, modePolicyRow, policyRows } from "../../components/PlaybookPolicy/PlaybookPolicy";
+import { type KernelPolicyField, type PolicyRow, PolicyEditor, modePolicyRow, policyRows, prClaimPolicyRow } from "../../components/PlaybookPolicy/PlaybookPolicy";
 import { focusLost } from "../chat/model";
 import type { WriteOutcome } from "../chat/model";
 import { type PlaybookActions, PlaybookCrumb, SetBy } from "./parts";
@@ -42,7 +42,7 @@ type EditRow =
   | { readonly kind: "settable"; readonly row: PolicyRow }
   | { readonly kind: "readonly"; readonly key: ReadOnlyKey; readonly label: string; readonly shown: string; readonly setBy: string | null; readonly block: boolean };
 
-/** The eight fields of the mockup, in its order. Five are settable; name, intent and effort are not. */
+/** The eight fields of the mockup, in its order, then the PR claim (28l). Six are settable; name, intent and effort are not. */
 function rowsOf(playbook: PlaybookListing): readonly EditRow[] {
   const byField = new Map(policyRows(playbook).map((row) => [row.field, row] as const));
   const settable = (field: "dedupe_key" | "priority" | "model" | "token_limit"): EditRow => {
@@ -61,6 +61,8 @@ function rowsOf(playbook: PlaybookListing): readonly EditRow[] {
     { kind: "readonly", key: "effort", label: "Effort", shown: valueOrNotSet(playbook.effort), setBy: playbook.effort_set_by, block: false },
     settable("token_limit"),
     { kind: "settable", row: modePolicyRow(playbook) },
+    // 28l: whether its runs use Loomwright's PR claim; Set sends `off` or `on` at once (no confirm: neither sends anything outward).
+    { kind: "settable", row: prClaimPolicyRow(playbook) },
   ];
 }
 
