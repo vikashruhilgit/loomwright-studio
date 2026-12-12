@@ -84,7 +84,8 @@ describe("the parallel coordinator's run policy (D60)", () => {
     expect(AUTOMATE_PARALLEL_RUN_POLICY.loomwrightDriverProfile).toBe("automate_run");
     expect(AUTOMATE_RUN_POLICY.loomwrightLaneCoordinator).toBeUndefined();
     expect(AUTOMATE_PARALLEL_RUN_POLICY.loomwrightScripts).toEqual(expect.arrayContaining(["automate-lanes.sh", "automate-wave.sh", "automate-budget.sh"]));
-    expect(AUTOMATE_PARALLEL_RUN_POLICY.loomwrightScripts).not.toContain("lane-sampler.sh");
+    expect(AUTOMATE_PARALLEL_RUN_POLICY.loomwrightScripts).toContain("lane-sampler.sh");
+    expect(AUTOMATE_RUN_POLICY.loomwrightScripts).not.toContain("lane-sampler.sh");
     expect(AUTOMATE_PARALLEL_RUN_POLICY.loomwrightScripts).toEqual(expect.arrayContaining([...(AUTOMATE_RUN_POLICY.loomwrightScripts ?? [])]));
     expect(new Set(AUTOMATE_PARALLEL_RUN_POLICY.loomwrightScripts).size).toBe(AUTOMATE_PARALLEL_RUN_POLICY.loomwrightScripts?.length);
   });

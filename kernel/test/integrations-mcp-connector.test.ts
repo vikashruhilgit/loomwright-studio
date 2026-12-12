@@ -331,7 +331,9 @@ describe("connecting (AC1, AC5)", () => {
   });
 
   it("ships exactly the Jira and ClickUp addresses; a kind with no address is refused, and the row's address is used once there is one (no case reaches a vendor)", async () => {
-    expect(MCP_SERVERS).toEqual({ jira: { url: "https://mcp.atlassian.com/v1/mcp" }, clickup: { url: "https://mcp.clickup.com/mcp" } });
+    const { slack, ...trackers } = MCP_SERVERS;
+    expect(trackers).toEqual({ jira: { url: "https://mcp.atlassian.com/v1/mcp" }, clickup: { url: "https://mcp.clickup.com/mcp" } });
+    expect(slack?.url).toBe("https://mcp.slack.com/mcp");
     const f = await startFakeMcp();
     const kc = fakeKeychain();
     cleanups.push(() => f.close());
@@ -1209,7 +1211,7 @@ describe("the mcp part", () => {
   });
 
   it("covers exactly the kinds that are not GitHub", () => {
-    expect([...MCP_KINDS]).toEqual(["jira", "clickup"]);
+    expect([...MCP_KINDS]).toEqual(["jira", "clickup", "slack"]);
   });
 });
 

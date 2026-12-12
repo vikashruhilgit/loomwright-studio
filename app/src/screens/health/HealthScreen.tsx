@@ -2,13 +2,13 @@
 // swap, disk free per volume), Loomwright's own lane-admission state, what Pause all and a Loomwright hold each
 // pause, and the heaviest processes, each with its owner.
 //
-// The page reads; its actions live in `./HealthActions.tsx`, each asking the kernel, never acting itself. `GET /health` is read on mount and every `PAGE_POLL_MS`; the last good reading stays on screen through a
-// failed read, marked with what failed. No threshold ships (invariant 1): numbers show with no warning colour. A
+// The page reads; its actions live in `./HealthActions.tsx`, each asking the kernel, never acting itself. `GET /health` is read on mount and every `PAGE_POLL_MS`, one read at a time; the last good reading stays on
+// screen through a failed read, marked with what failed, and is stamped with its age while the kernel takes a newer one. No threshold ships (invariant 1): numbers show with no warning colour. A
 // process the kernel marks a leftover (a saved checkout's, worktree's or lane's, with no live session on its parent
 // chain) is labelled so with the kernel's reason; everything else is report-only. Every string from the kernel is a
 // React text child, never markup.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ApiResult, HealthHoldRun, HealthKillRecord, HealthProcess, HealthReading, HealthResponse, StudioBridge } from "../../api/contract";
+import type { ApiResult, HealthFreshness, HealthHoldRun, HealthKillRecord, HealthProcess, HealthReading, HealthResponse, StudioBridge } from "../../api/contract";
 import { HoldControls, KillControl, Optimise, RecentKills } from "./HealthActions";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
@@ -23,6 +23,7 @@ import {
   admissionText,
   diskWarningText,
   formatAge,
+  freshnessText,
   formatLoad,
   formatMb,
   holdText,
@@ -35,6 +36,7 @@ type Problem = { readonly kind: "unreachable" } | { readonly kind: "unsupported"
 
 interface Read {
   readonly reading: HealthReading | undefined;
+  readonly freshness: HealthFreshness | undefined;
   readonly kills: readonly HealthKillRecord[];
   readonly holds: readonly HealthHoldRun[];
   readonly problem: Problem | undefined;
@@ -49,12 +51,23 @@ function problemOf(result: ApiResult<HealthResponse> | undefined): Problem | und
   return { kind: "failed", text: `The kernel answered ${result.status}${"body" in result && typeof result.body?.message === "string" ? `: ${result.body.message}` : "."}` };
 }
 
+/**
+ * Reads `GET /health` on mount and every `pollMs`, one request at a time: a poll that comes while a read is still out
+ * waits for it rather than starting another, and every answer is kept. (The page used to start a new read each poll and
+ * drop the older one's answer, so once a read took longer than the poll, which it does on a busy machine, no answer
+ * was ever shown: the 2026-12-11 hang.) A refresh asked for during a read runs once that read is back.
+ */
 export function useHealthRead(api: StudioBridge, pollMs: number = PAGE_POLL_MS): Read & { readonly refetch: () => void } {
-  const [read, setRead] = useState<Read>({ reading: undefined, kills: [], holds: [], problem: undefined, busy: true });
-  const generation = useRef(0);
+  const [read, setRead] = useState<Read>({ reading: undefined, freshness: undefined, kills: [], holds: [], problem: undefined, busy: true });
+  const inFlight = useRef(false);
+  const again = useRef(false);
+  const alive = useRef(true);
   const refetch = useCallback(() => {
-    generation.current += 1;
-    const mine = generation.current;
+    if (inFlight.current) {
+      again.current = true;
+      return;
+    }
+    inFlight.current = true;
     setRead((r) => ({ ...r, busy: true }));
     void (async () => {
       let result: ApiResult<HealthResponse> | undefined;
@@ -63,24 +76,34 @@ export function useHealthRead(api: StudioBridge, pollMs: number = PAGE_POLL_MS):
       } catch {
         result = undefined;
       }
-      if (generation.current !== mine) return;
+      inFlight.current = false;
+      if (!alive.current) return;
       const ok = result?.ok === true && typeof result.body?.health === "object" && result.body.health !== null ? result.body.health : undefined;
       const body = ok === undefined || result?.ok !== true ? undefined : result.body;
       setRead((r) => ({
         reading: ok ?? r.reading,
+        freshness: body === undefined ? r.freshness : body.freshness,
         kills: body === undefined ? r.kills : Array.isArray(body.kills) ? body.kills : [],
         holds: body === undefined ? r.holds : Array.isArray(body.holds) ? body.holds : [],
         problem: ok === undefined ? problemOf(result) : undefined,
         busy: false,
       }));
+      if (again.current) {
+        again.current = false;
+        refetch();
+      }
     })();
   }, [api]);
   useEffect(() => {
+    alive.current = true;
     refetch();
-    const timer = setInterval(refetch, pollMs);
+    const timer = setInterval(() => {
+      // A poll while a read is out is not queued: the next tick asks again.
+      if (!inFlight.current) refetch();
+    }, pollMs);
     return () => {
       clearInterval(timer);
-      generation.current += 1;
+      alive.current = false;
     };
   }, [refetch, pollMs]);
   return { ...read, refetch };
@@ -265,13 +288,13 @@ export interface HealthScreenProps {
 }
 
 export function HealthScreen({ api, pollMs }: HealthScreenProps) {
-  const { reading, kills, holds, problem, busy, refetch } = useHealthRead(api, pollMs);
+  const { reading, freshness, kills, holds, problem, busy, refetch } = useHealthRead(api, pollMs);
   const home = useHomeDir(api);
   return (
     <div className="health" data-testid={IDS.screen}>
       <div className="health-tbar">
         <p className="health-detail" data-testid={IDS.source}>
-          {reading === undefined ? (busy ? "Reading the machine…" : "") : `${sourceText(reading)} Read at ${TIME.format(new Date(reading.at))}.`}
+          {reading === undefined ? (busy ? "Reading the machine…" : "") : `${sourceText(reading)} ${freshnessText(freshness, TIME.format(new Date(reading.at)))}`}
         </p>
         <span className="health-spacer" />
         <Button size="row" variant="secondary" loading={busy} onClick={refetch} data-testid={IDS.refresh}>

@@ -343,7 +343,7 @@ export function jobGranted(catalogue: ToolCatalogue, job: ToolJob, allowed: Read
 }
 
 /** Each connector kind's name as the owner reads it. */
-export const CONNECTOR_LABELS: Readonly<Record<ConnectorKind, string>> = Object.freeze({ github: "GitHub", jira: "Jira", clickup: "ClickUp" });
+export const CONNECTOR_LABELS: Readonly<Record<ConnectorKind, string>> = Object.freeze({ github: "GitHub", jira: "Jira", clickup: "ClickUp", slack: "Slack" });
 
 /** A connector grant some tools need: `write` only for the write level; `job` is the job of the tool that set it. */
 export interface ConnectorNeed {

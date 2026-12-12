@@ -1,0 +1,153 @@
+{"t":1797046046382,"ev":"probe","mine_scripts":2,"mh_all":5,"load1":83.32}
+{"t":1797046047369,"ev":"probe","mine_scripts":2,"mh_all":7,"load1":80.25}
+{"t":1797046048383,"ev":"probe","mine_scripts":2,"mh_all":7,"load1":80.25}
+{"t":1797046049418,"ev":"probe","mine_scripts":2,"mh_all":7,"load1":80.25}
+{"t":1797046050534,"ev":"probe","mine_scripts":3,"mh_all":8,"load1":80.25}
+{"t":1797046051442,"ev":"probe","mine_scripts":3,"mh_all":8,"load1":80.25}
+{"t":1797046052404,"ev":"probe","mine_scripts":3,"mh_all":9,"load1":78.87}
+{"t":1797046053430,"ev":"probe","mine_scripts":3,"mh_all":9,"load1":78.87}
+{"t":1797046054387,"ev":"probe","mine_scripts":3,"mh_all":9,"load1":78.87}
+{"t":1797046055681,"ev":"probe","mine_scripts":2,"mh_all":8,"load1":78.87}
+{"t":1797046055689,"ev":"read","who":"dock","ms":10433,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":78.87,"fresh":null}
+{"t":1797046056019,"ev":"read","who":"page","ms":10767,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":78.87,"fresh":null}
+{"t":1797046056581,"ev":"probe","mine_scripts":2,"mh_all":8,"load1":78.87}
+{"t":1797046057749,"ev":"probe","mine_scripts":2,"mh_all":9,"load1":79.36}
+{"t":1797046058592,"ev":"probe","mine_scripts":2,"mh_all":9,"load1":79.36}
+{"t":1797046059394,"ev":"probe","mine_scripts":2,"mh_all":9,"load1":79.36}
+{"t":1797046060427,"ev":"probe","mine_scripts":3,"mh_all":10,"load1":79.36}
+{"t":1797046060548,"ev":"read","who":"page","ms":10295,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":79.36,"fresh":null}
+{"t":1797046061471,"ev":"probe","mine_scripts":3,"mh_all":10,"load1":79.36}
+{"t":1797046062570,"ev":"probe","mine_scripts":3,"mh_all":11,"load1":81.65}
+{"t":1797046063440,"ev":"probe","mine_scripts":3,"mh_all":12,"load1":81.65}
+{"t":1797046064407,"ev":"probe","mine_scripts":3,"mh_all":12,"load1":81.65}
+{"t":1797046065443,"ev":"probe","mine_scripts":3,"mh_all":11,"load1":81.65}
+{"t":1797046066236,"ev":"read","who":"watch","ms":10981,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":81.65,"fresh":null}
+{"t":1797046066237,"ev":"read","who":"page","ms":10972,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":81.65,"fresh":null}
+{"t":1797046066554,"ev":"probe","mine_scripts":3,"mh_all":10,"load1":81.65}
+{"t":1797046067398,"ev":"probe","mine_scripts":3,"mh_all":11,"load1":82.32}
+{"t":1797046068449,"ev":"probe","mine_scripts":3,"mh_all":11,"load1":82.32}
+{"t":1797046069405,"ev":"probe","mine_scripts":3,"mh_all":11,"load1":82.32}
+{"t":1797046070289,"ev":"read","who":"dock","ms":10035,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":82.32,"fresh":null}
+{"t":1797046070476,"ev":"probe","mine_scripts":2,"mh_all":10,"load1":82.32}
+{"t":1797046071475,"ev":"probe","mine_scripts":2,"mh_all":9,"load1":82.32}
+{"t":1797046071522,"ev":"read","who":"page","ms":11255,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":82.32,"fresh":null}
+{"t":1797046072471,"ev":"probe","mine_scripts":2,"mh_all":9,"load1":84.46}
+{"t":1797046073478,"ev":"probe","mine_scripts":2,"mh_all":10,"load1":84.46}
+{"t":1797046074503,"ev":"probe","mine_scripts":2,"mh_all":10,"load1":84.46}
+{"t":1797046075521,"ev":"probe","mine_scripts":3,"mh_all":11,"load1":84.46}
+{"t":1797046075902,"ev":"read","who":"watch","ms":10638,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":84.46,"fresh":null}
+{"t":1797046075912,"ev":"read","who":"page","ms":10640,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":84.46,"fresh":null}
+{"t":1797046076528,"ev":"probe","mine_scripts":3,"mh_all":11,"load1":84.46}
+{"t":1797046077568,"ev":"probe","mine_scripts":3,"mh_all":12,"load1":84.42}
+{"t":1797046078512,"ev":"probe","mine_scripts":3,"mh_all":13,"load1":84.42}
+{"t":1797046079710,"ev":"probe","mine_scripts":3,"mh_all":12,"load1":84.42}
+{"t":1797046080685,"ev":"probe","mine_scripts":3,"mh_all":13,"load1":84.42}
+{"t":1797046081385,"ev":"read","who":"page","ms":11111,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":84.42,"fresh":null}
+{"t":1797046081625,"ev":"probe","mine_scripts":3,"mh_all":12,"load1":84.42}
+{"t":1797046083003,"ev":"probe","mine_scripts":3,"mh_all":13,"load1":85.99}
+{"t":1797046083574,"ev":"probe","mine_scripts":3,"mh_all":12,"load1":85.99}
+{"t":1797046084586,"ev":"probe","mine_scripts":3,"mh_all":11,"load1":85.99}
+{"t":1797046085337,"ev":"read","who":"dock","ms":10082,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":85.99,"fresh":null}
+{"t":1797046085604,"ev":"probe","mine_scripts":2,"mh_all":10,"load1":85.99}
+{"t":1797046086301,"ev":"read","who":"watch","ms":11025,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":85.99,"fresh":null}
+{"t":1797046086301,"ev":"read","who":"page","ms":11010,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":85.99,"fresh":null}
+{"t":1797046086608,"ev":"probe","mine_scripts":2,"mh_all":10,"load1":85.99}
+{"t":1797046087599,"ev":"probe","mine_scripts":2,"mh_all":11,"load1":86.31}
+{"t":1797046088576,"ev":"probe","mine_scripts":2,"mh_all":11,"load1":86.31}
+{"t":1797046089554,"ev":"probe","mine_scripts":2,"mh_all":10,"load1":86.31}
+{"t":1797046090607,"ev":"probe","mine_scripts":3,"mh_all":11,"load1":86.31}
+{"t":1797046090877,"ev":"read","who":"page","ms":10586,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":86.31,"fresh":null}
+{"t":1797046091593,"ev":"probe","mine_scripts":3,"mh_all":11,"load1":86.31}
+{"t":1797046092657,"ev":"probe","mine_scripts":3,"mh_all":13,"load1":85.32}
+{"t":1797046093758,"ev":"probe","mine_scripts":3,"mh_all":13,"load1":85.32}
+{"t":1797046094726,"ev":"probe","mine_scripts":3,"mh_all":13,"load1":85.32}
+{"t":1797046095674,"ev":"probe","mine_scripts":3,"mh_all":12,"load1":85.32}
+{"t":1797046095884,"ev":"read","who":"watch","ms":10588,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":85.32,"fresh":null}
+{"t":1797046095884,"ev":"read","who":"page","ms":10574,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":85.32,"fresh":null}
+{"t":1797046096582,"ev":"probe","mine_scripts":3,"mh_all":12,"load1":85.32}
+{"t":1797046097669,"ev":"probe","mine_scripts":3,"mh_all":13,"load1":87.06}
+{"t":1797046098982,"ev":"probe","mine_scripts":3,"mh_all":12,"load1":87.06}
+{"t":1797046100132,"ev":"probe","mine_scripts":3,"mh_all":11,"load1":87.06}
+{"t":1797046100362,"ev":"read","who":"dock","ms":10106,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":87.06,"fresh":null}
+{"t":1797046101098,"ev":"probe","mine_scripts":2,"mh_all":10,"load1":87.06}
+{"t":1797046101810,"ev":"probe","mine_scripts":2,"mh_all":10,"load1":87.06}
+{"t":1797046103393,"ev":"probe","mine_scripts":2,"mh_all":10,"load1":82.41}
+{"t":1797046103394,"ev":"read","who":"page","ms":13079,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":82.41,"fresh":null}
+{"t":1797046104943,"ev":"probe","mine_scripts":2,"mh_all":9,"load1":82.41}
+{"t":1797046105445,"ev":"probe","mine_scripts":2,"mh_all":10,"load1":82.41}
+{"t":1797046106851,"ev":"probe","mine_scripts":3,"mh_all":10,"load1":82.41}
+{"t":1797046106853,"ev":"read","who":"watch","ms":11527,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":82.41,"fresh":null}
+{"t":1797046106853,"ev":"read","who":"page","ms":11503,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":82.41,"fresh":null}
+{"t":1797046107351,"ev":"probe","mine_scripts":3,"mh_all":10,"load1":88.06}
+{"t":1797046108812,"ev":"probe","mine_scripts":3,"mh_all":12,"load1":88.06}
+{"t":1797046110268,"ev":"probe","mine_scripts":3,"mh_all":12,"load1":88.06}
+{"t":1797046110604,"ev":"probe","mine_scripts":3,"mh_all":12,"load1":88.06}
+{"t":1797046111918,"ev":"probe","mine_scripts":3,"mh_all":12,"load1":88.06}
+{"t":1797046111921,"ev":"read","who":"page","ms":11559,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":88.06,"fresh":null}
+{"t":1797046112728,"ev":"probe","mine_scripts":3,"mh_all":12,"load1":90.7}
+{"t":1797046113716,"ev":"probe","mine_scripts":3,"mh_all":14,"load1":90.7}
+{"t":1797046114573,"ev":"probe","mine_scripts":3,"mh_all":13,"load1":90.7}
+{"t":1797046116025,"ev":"probe","mine_scripts":3,"mh_all":14,"load1":90.7}
+{"t":1797046116088,"ev":"read","who":"dock","ms":10641,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":90.7,"fresh":null}
+{"t":1797046116882,"ev":"probe","mine_scripts":2,"mh_all":13,"load1":90.7}
+{"t":1797046117558,"ev":"probe","mine_scripts":2,"mh_all":13,"load1":93.85}
+{"t":1797046117717,"ev":"read","who":"watch","ms":12264,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":93.85,"fresh":null}
+{"t":1797046117717,"ev":"read","who":"page","ms":12255,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":93.85,"fresh":null}
+{"t":1797046118695,"ev":"probe","mine_scripts":2,"mh_all":13,"load1":93.85}
+{"t":1797046120009,"ev":"probe","mine_scripts":2,"mh_all":13,"load1":93.85}
+{"t":1797046121572,"ev":"probe","mine_scripts":2,"mh_all":13,"load1":93.85}
+{"t":1797046122455,"ev":"probe","mine_scripts":3,"mh_all":14,"load1":95.86}
+{"t":1797046124150,"ev":"probe","mine_scripts":3,"mh_all":14,"load1":95.86}
+{"t":1797046125234,"ev":"probe","mine_scripts":3,"mh_all":14,"load1":95.86}
+{"t":1797046125863,"ev":"probe","mine_scripts":3,"mh_all":12,"load1":95.86}
+{"t":1797046126620,"ev":"probe","mine_scripts":3,"mh_all":12,"load1":95.86}
+{"t":1797046126671,"ev":"read","who":"page","ms":16067,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":95.86,"fresh":null}
+{"t":1797046127867,"ev":"probe","mine_scripts":3,"mh_all":14,"load1":94.75}
+{"t":1797046128916,"ev":"probe","mine_scripts":3,"mh_all":15,"load1":94.75}
+{"t":1797046128935,"ev":"read","who":"watch","ms":12906,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":94.75,"fresh":null}
+{"t":1797046128935,"ev":"read","who":"page","ms":12895,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":94.75,"fresh":null}
+{"t":1797046130029,"ev":"probe","mine_scripts":3,"mh_all":16,"load1":94.75}
+{"t":1797046130696,"ev":"probe","mine_scripts":3,"mh_all":15,"load1":94.75}
+{"t":1797046132197,"ev":"probe","mine_scripts":3,"mh_all":15,"load1":94.85}
+{"t":1797046132719,"ev":"probe","mine_scripts":2,"mh_all":15,"load1":94.85}
+{"t":1797046132721,"ev":"read","who":"dock","ms":11139,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":94.85,"fresh":null}
+{"t":1797046133509,"ev":"read","who":"page","ms":11807,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":94.85,"fresh":null}
+{"t":1797046134283,"ev":"probe","mine_scripts":2,"mh_all":13,"load1":94.85}
+{"t":1797046136077,"ev":"probe","mine_scripts":2,"mh_all":13,"load1":94.85}
+{"t":1797046137016,"ev":"probe","mine_scripts":2,"mh_all":14,"load1":94.85}
+{"t":1797046138140,"ev":"probe","mine_scripts":3,"mh_all":16,"load1":96.7}
+{"t":1797046138773,"ev":"probe","mine_scripts":3,"mh_all":15,"load1":96.7}
+{"t":1797046138932,"ev":"read","who":"watch","ms":12896,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":96.7,"fresh":null}
+{"t":1797046138932,"ev":"read","who":"page","ms":12227,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":96.7,"fresh":null}
+{"t":1797046139737,"ev":"probe","mine_scripts":3,"mh_all":14,"load1":96.7}
+{"t":1797046140785,"ev":"probe","mine_scripts":3,"mh_all":14,"load1":96.7}
+{"t":1797046141603,"ev":"probe","mine_scripts":3,"mh_all":15,"load1":96.7}
+{"t":1797046143751,"ev":"probe","mine_scripts":2,"mh_all":15,"load1":97.85}
+{"t":1797046144940,"ev":"probe","mine_scripts":3,"mh_all":16,"load1":97.85}
+{"t":1797046145907,"ev":"probe","mine_scripts":3,"mh_all":16,"load1":97.85}
+{"t":1797046147106,"ev":"probe","mine_scripts":3,"mh_all":16,"load1":97.85}
+{"t":1797046150407,"ev":"probe","mine_scripts":3,"mh_all":15,"load1":97.22}
+{"t":1797046151517,"ev":"probe","mine_scripts":2,"mh_all":14,"load1":97.22}
+{"t":1797046152353,"ev":"probe","mine_scripts":2,"mh_all":13,"load1":98.8}
+{"t":1797046152533,"ev":"read","who":"page","ms":20311,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":98.8,"fresh":null}
+{"t":1797046152533,"ev":"read","who":"dock","ms":15155,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":98.8,"fresh":null}
+{"t":1797046154447,"ev":"probe","mine_scripts":3,"mh_all":15,"load1":98.8}
+{"t":1797046155647,"ev":"probe","mine_scripts":2,"mh_all":13,"load1":98.8}
+{"t":1797046155650,"ev":"read","who":"watch","ms":18625,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":98.8,"fresh":null}
+{"t":1797046155650,"ev":"read","who":"page","ms":17507,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":98.8,"fresh":null}
+{"t":1797046156928,"ev":"probe","mine_scripts":3,"mh_all":14,"load1":98.8}
+{"t":1797046157753,"ev":"probe","mine_scripts":3,"mh_all":14,"load1":105.71}
+{"t":1797046159228,"ev":"probe","mine_scripts":3,"mh_all":15,"load1":105.71}
+{"t":1797046159994,"ev":"probe","mine_scripts":3,"mh_all":16,"load1":105.71}
+{"t":1797046160040,"ev":"read","who":"page","ms":16240,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":105.71,"fresh":null}
+{"t":1797046161236,"ev":"probe","mine_scripts":3,"mh_all":16,"load1":105.71}
+{"t":1797046162097,"ev":"probe","mine_scripts":3,"mh_all":16,"load1":105.71}
+{"t":1797046163955,"ev":"probe","mine_scripts":3,"mh_all":16,"load1":109.09}
+{"t":1797046165437,"ev":"probe","mine_scripts":2,"mh_all":14,"load1":109.09}
+{"t":1797046167000,"ev":"probe","mine_scripts":2,"mh_all":14,"load1":109.09}
+{"t":1797046167021,"ev":"read","who":"dock","ms":14630,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":109.09,"fresh":null}
+{"t":1797046168604,"ev":"read","who":"watch","ms":18180,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":114.53,"fresh":null}
+{"t":1797046168639,"ev":"read","who":"page","ms":18118,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":114.53,"fresh":null}
+{"t":1797046169414,"ev":"read","who":"page","ms":13750,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":114.53,"fresh":null}
+{"t":1797046172788,"ev":"read","who":"watch","ms":11542,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":122.17,"fresh":null}
+{"t":1797046172792,"ev":"read","who":"page","ms":11540,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: Command failed: /bin/bash ~/.claude/plugins/cache/atelier/loomwright/18.16.1/scripts/machine-health.sh --json\n.","load1":122.17,"fresh":null}

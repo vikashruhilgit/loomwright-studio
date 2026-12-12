@@ -943,8 +943,10 @@ describe("the connector list by keyboard", () => {
     fireEvent.keyDown(document.activeElement ?? github, { key: "ArrowDown" });
     expect(document.activeElement).toBe(screen.getByTestId(IDS.rowJira));
     fireEvent.keyDown(document.activeElement ?? github, { key: "End" });
-    expect(document.activeElement).toBe(screen.getByTestId(IDS.rowClickup));
+    expect(document.activeElement).toBe(screen.getByTestId(IDS.rowSlack));
     fireEvent.keyDown(document.activeElement ?? github, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(screen.getByTestId(IDS.rowSlack));
+    fireEvent.keyDown(document.activeElement ?? github, { key: "ArrowUp" });
     expect(document.activeElement).toBe(screen.getByTestId(IDS.rowClickup));
     // Moving focus selected nothing.
     expect(screen.getByTestId(IDS.listRow).getAttribute("aria-selected")).toBe("true");
@@ -961,13 +963,13 @@ describe("the connector list by keyboard", () => {
 // ---- S5: the palette ------------------------------------------------------------------------------------------
 
 describe("the phase 8 palette commands (S5)", () => {
-  const IDS_OF = ["integrations.connect-jira", "integrations.connect-clickup", "integrations.repo-policy"] as const;
+  const IDS_OF = ["integrations.connect-jira", "integrations.connect-clickup", "integrations.connect-slack", "integrations.repo-policy"] as const;
 
-  it("registers three more commands under owner integrations, and unregisters them on unmount", async () => {
+  it("registers four more commands (Slack's from D75) under owner integrations, and unregisters them on unmount", async () => {
     const started = await start();
     const owned = (): string[] => started.kernel.registry.list().filter((c) => c.owner === INTEGRATIONS_OWNER).map((c) => c.id);
     for (const id of IDS_OF) expect(owned()).toContain(id);
-    expect(started.kernel.registry.list().filter((c) => c.owner === INTEGRATIONS_OWNER)).toHaveLength(7);
+    expect(started.kernel.registry.list().filter((c) => c.owner === INTEGRATIONS_OWNER)).toHaveLength(8);
     cleanup();
     expect(owned()).toEqual([]);
   });

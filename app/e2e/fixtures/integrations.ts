@@ -110,20 +110,25 @@ const CREATED = "2026-10-21T09:00:00.000Z";
  */
 export const UPGRADE_URL = `https://github.com/settings/apps/${APP_SLUG}/permissions`;
 
-/** The MCP kinds Studio lists (`McpConnectionKind`). */
+/** The ticket trackers among the MCP kinds (phase 8's specs iterate these). */
 export type McpKind = "jira" | "clickup";
 export const MCP_KINDS: readonly McpKind[] = ["jira", "clickup"];
+/** Every MCP kind Studio lists (`McpConnectionKind`): the trackers and Slack (D75). */
+export type AnyMcpKind = McpKind | "slack";
+export const ALL_MCP_KINDS: readonly AnyMcpKind[] = [...MCP_KINDS, "slack"];
 /** An MCP row: no row yet, connected, past its refresh, or disconnected (the row the kernel keeps). */
 export type McpRowState = "none" | "connected" | "expired" | "disconnected";
 
 /** Each kind's workspace address and the tools the kernel kept after connect (invented; Jira is a stub in the real build). */
-export const MCP_SERVER: Readonly<Record<McpKind, string>> = {
+export const MCP_SERVER: Readonly<Record<AnyMcpKind, string>> = {
   jira: "https://mcp.jira.example.test/studio-fixture",
   clickup: "https://mcp.clickup.example.test/studio-fixture",
+  slack: "https://mcp.slack.com/mcp",
 };
-export const MCP_TOOLS: Readonly<Record<McpKind, readonly string[]>> = {
+export const MCP_TOOLS: Readonly<Record<AnyMcpKind, readonly string[]>> = {
   jira: ["getJiraIssue", "searchJiraIssues", "transitionJiraIssue"],
   clickup: ["get_task", "search_tasks", "update_task"],
+  slack: ["slack_read_channel", "slack_read_thread", "slack_search_public", "slack_send_message"],
 };
 /** The tools Mason holds, when the fixture gives him any (`masonTools`): the reads, not the tool that changes things. */
 export const MASON_MCP_TOOLS: Readonly<Record<McpKind, readonly string[]>> = {
@@ -179,7 +184,7 @@ export interface IntegrationsFixtureOptions {
   /** The GitHub connector's state from the start (default: none, "not connected"). */
   readonly connector?: ConnectorState;
   /** Each MCP kind's row from the start (default: no row, "not connected"). */
-  readonly mcp?: Readonly<Partial<Record<McpKind, McpRowState>>>;
+  readonly mcp?: Readonly<Partial<Record<AnyMcpKind, McpRowState>>>;
   /** What `GET /repos/policy` answers (default: no repos reached). */
   readonly policies?: readonly RepoPolicy[];
   /** What `GET /connectors/github/app/upgrade` answers (default: `UPGRADE_URL`; `null`: the install needs nothing). */
@@ -204,11 +209,13 @@ export interface IntegrationsFixture {
   /** The `setup_url` each setup call answered, in order (the address the sheet must open through the channel). */
   readonly setupUrls: string[];
   /** The kind of every `POST /connectors/mcp/:kind/connect`, in order (refused ones included). */
-  readonly mcpConnects: McpKind[];
+  readonly mcpConnects: AnyMcpKind[];
+  /** The body of every `POST /connectors/mcp/:kind/connect`, in order (`undefined` when none was sent). */
+  readonly mcpConnectBodies: unknown[];
   /** The kind of every `POST /connectors/mcp/:kind/connect/cancel`, in order. */
-  readonly mcpCancels: McpKind[];
+  readonly mcpCancels: AnyMcpKind[];
   /** The kind of every `POST /connectors/mcp/:kind/disconnect`, in order. */
-  readonly mcpDisconnects: McpKind[];
+  readonly mcpDisconnects: AnyMcpKind[];
   /** The `authorize_url` each accepted connect answered, in order (the address the pane must open through the channel). */
   readonly mcpUrls: string[];
   /** The `expires_at` each accepted connect answered, in order. */
@@ -249,13 +256,13 @@ export interface IntegrationsFixture {
    */
   refuseEvent(reason: GitHubAppSetupRefusal, extra?: Readonly<Record<string, unknown>>): void;
   /** Change what `GET /connectors` answers for `kind` next (no event: use `changeMcp` for the kernel's behaviour). */
-  setMcp(kind: McpKind, state: McpRowState): void;
+  setMcp(kind: AnyMcpKind, state: McpRowState): void;
   /** `setMcp`, then a `connector_status` event: the kernel changing the MCP connection. */
-  changeMcp(kind: McpKind, state: McpRowState): void;
+  changeMcp(kind: AnyMcpKind, state: McpRowState): void;
   /** The next connect is refused with this answer (`undefined`: accepted again). */
   refuseMcpConnect(refusal: McpConnectRefusal | undefined): void;
   /** The kernel refusing a waiting connect: a `connector_status` event of `kind` whose payload carries `refused: code` and `MCP_REFUSAL_MESSAGE`. The row does not change. */
-  refuseMcpEvent(kind: McpKind, code: string): void;
+  refuseMcpEvent(kind: AnyMcpKind, code: string): void;
   /** What `GET /connectors/github/app/upgrade` answers next. */
   setUpgradeUrl(url: string | null): void;
   /** An event with the next id. */
@@ -325,7 +332,7 @@ function rowOf(state: Exclude<ConnectorState, "none">): Connector {
 }
 
 /** The `mcp_connections` row of `kind` in `state`; `none` has no row. Dates are relative to now. */
-function mcpConnectionRow(kind: McpKind, state: Exclude<McpRowState, "none">): McpConnection {
+function mcpConnectionRow(kind: AnyMcpKind, state: Exclude<McpRowState, "none">): McpConnection {
   const live = state === "connected" || state === "expired";
   return {
     kind,
@@ -337,8 +344,8 @@ function mcpConnectionRow(kind: McpKind, state: Exclude<McpRowState, "none">): M
 }
 
 /** The connector row a disconnect answers (the contract's `ConnectorChangeResponse` carries a `Connector`). */
-function disconnectedRow(kind: McpKind): Connector {
-  return { ...connectorRow("disconnected"), id: kind === "jira" ? 2 : 3, kind };
+function disconnectedRow(kind: AnyMcpKind): Connector {
+  return { ...connectorRow("disconnected"), id: kind === "jira" ? 2 : kind === "clickup" ? 3 : 4, kind };
 }
 
 /** The roster as `GET /agents` answers it: Team's, with Mason holding each MCP kind he is given tools of. */
@@ -377,16 +384,17 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
   /** The repos a `?refresh=1` read has added. */
   let refreshed = false;
   // Phase 8.
-  const mcpConnects: McpKind[] = [];
-  const mcpCancels: McpKind[] = [];
-  const mcpDisconnects: McpKind[] = [];
+  const mcpConnects: AnyMcpKind[] = [];
+  const mcpConnectBodies: unknown[] = [];
+  const mcpCancels: AnyMcpKind[] = [];
+  const mcpDisconnects: AnyMcpKind[] = [];
   const mcpUrls: string[] = [];
   const mcpExpiries: string[] = [];
   const upgradeReads: Record<string, string>[] = [];
   const policyReads: Record<string, string>[] = [];
   const policySets: { repo: string; body: unknown }[] = [];
   const policyDetects: string[] = [];
-  const mcp: Record<McpKind, McpRowState> = { jira: options.mcp?.jira ?? "none", clickup: options.mcp?.clickup ?? "none" };
+  const mcp: Record<AnyMcpKind, McpRowState> = { jira: options.mcp?.jira ?? "none", clickup: options.mcp?.clickup ?? "none", slack: options.mcp?.slack ?? "none" };
   let mcpRefusal: McpConnectRefusal | undefined;
   let upgradeUrl: string | null = options.upgradeUrl === undefined ? UPGRADE_URL : options.upgradeUrl;
   let policies: RepoPolicy[] = (options.policies ?? []).map((policy) => ({ ...policy }));
@@ -403,16 +411,16 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
   };
   /** A token is in use: connected, expiring or expired. */
   const hasToken = (): boolean => state === "connected" || state === "expiring" || state === "expired";
-  const connectorIdOf = (kind: McpKind): number => (kind === "jira" ? 2 : 3);
-  const setMcp = (kind: McpKind, next: McpRowState): void => {
+  const connectorIdOf = (kind: AnyMcpKind): number => (kind === "jira" ? 2 : kind === "clickup" ? 3 : 4);
+  const setMcp = (kind: AnyMcpKind, next: McpRowState): void => {
     mcp[kind] = next;
   };
-  const changeMcp = (kind: McpKind, next: McpRowState): void => {
+  const changeMcp = (kind: AnyMcpKind, next: McpRowState): void => {
     setMcp(kind, next);
     if (next !== "none") kernel?.appendEvent(event("connector_status", { connector_id: connectorIdOf(kind), kind, status: next }));
   };
   /** The MCP kind a route's `:kind` names, else `undefined` (the kernel would refuse it). */
-  const mcpKindOf = (req: FixtureRequest): McpKind | undefined => MCP_KINDS.find((kind) => kind === req.params.kind);
+  const mcpKindOf = (req: FixtureRequest): AnyMcpKind | undefined => ALL_MCP_KINDS.find((kind) => kind === req.params.kind);
   const unknownKind: FixtureAnswer = { status: 404, body: { error: "unknown_connector" } };
   /** `owner/name` of a policy route's params. */
   const repoOf = (req: FixtureRequest): string => `${req.params.owner ?? ""}/${req.params.repo ?? ""}`;
@@ -429,6 +437,7 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     const kind = mcpKindOf(req);
     if (kind === undefined) return unknownKind;
     mcpConnects.push(kind);
+    mcpConnectBodies.push(req.body);
     if (mcpRefusal !== undefined) return { status: mcpRefusal.status, body: { error: mcpRefusal.error, ...(mcpRefusal.message === undefined ? {} : { message: mcpRefusal.message }), connector: kind } };
     // The vendor's consent page, a distinct address per call (the single-use state); any host, https only.
     const url = `https://auth.example.test/${kind}/authorize?state=fixture-mcp-${mcpUrls.length + 1}`;
@@ -470,6 +479,7 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     cancels,
     setupUrls,
     mcpConnects,
+    mcpConnectBodies,
     mcpCancels,
     mcpDisconnects,
     mcpUrls,
@@ -540,7 +550,7 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
             void kernel?.close();
             return new Promise<FixtureAnswer>(() => undefined);
           }
-          const mcpConnections = MCP_KINDS.flatMap((kind) => (mcp[kind] === "none" ? [] : [mcpConnectionRow(kind, mcp[kind] as Exclude<McpRowState, "none">)]));
+          const mcpConnections = ALL_MCP_KINDS.flatMap((kind) => (mcp[kind] === "none" ? [] : [mcpConnectionRow(kind, mcp[kind] as Exclude<McpRowState, "none">)]));
           return { status: 200, body: { connectors: state === "none" ? [] : [answerRow(state)], mcp_connections: mcpConnections } satisfies ConnectorsResponse };
         },
         "POST /connectors/mcp/:kind/connect": mcpConnect,

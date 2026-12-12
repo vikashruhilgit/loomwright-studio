@@ -42,6 +42,7 @@ import { loomwrightAdapterStatus } from "../loomwright/active-install.js";
 import { checkoutConfinement, refTracksRunState, writeTargetInGitConfig, writeTargetInGitDir } from "../loomwright/run-state-checkout.js";
 import { refoldRunsRepoCode } from "../loomwright/release-refold-gate.js";
 import { coordinatorLaneMerge } from "../loomwright/lane-integration-gate.js";
+import { samplerPinnedPolicy } from "../loomwright/lane-sampler-pin.js";
 import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
 import { hostSwitchNameProblem } from "../loomwright/contract.js";
 import type { LoomwrightHostSwitch } from "../loomwright/contract.js";
@@ -3215,7 +3216,7 @@ export class SessionManager {
           if (typeof input.tool_use_id === "string" && input.tool_use_id !== "") toolUseId = input.tool_use_id;
           // A Monitor's `command` is a shell command too (25c): recorded, checked and railed as a Bash call.
           command = shellCommandOf(input.tool_name, input.tool_input);
-          let d = decideToolUse(live.policy, input.tool_name, input.tool_input);
+          let d = decideToolUse(samplerPinnedPolicy(live.policy, command, () => this.getSession(live.id)?.cwd), input.tool_name, input.tool_input);
           // A new run's first run file (`loomwright_run_file_created`): safe mode only, and only while nothing is there.
           if (d.reason === "loomwright_run_state" && mayCreateRunFile(live.policy)) {
             const created = safeRunFileCreation(input.tool_name, input.tool_input, input.cwd);
