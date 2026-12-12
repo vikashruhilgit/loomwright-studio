@@ -483,6 +483,9 @@ export const MERGE_PARKED_TRUSTED_RUN_POLICY: ToolPolicy = Object.freeze({
 const AUTOMATE_PARALLEL_SCRIPTS: readonly string[] = Object.freeze([
   ...AUTOMATE_RUN_SCRIPTS,
   "automate-wave.sh", "automate-budget.sh", "automate-trail.sh", "lane-sampler.sh",
+  // D84 (Loomwright 18.17.0, lanes.md INIT): `set <parent_runfile> pause_after_wave on` when the owner passed
+  // `--pause-after-wave`. Allow-only `set` (`COORDINATOR_ALLOWED_SUBCOMMANDS`): `fire` and `scan` start `claude`.
+  "automate-auto-resume.sh",
 ]);
 
 /**
