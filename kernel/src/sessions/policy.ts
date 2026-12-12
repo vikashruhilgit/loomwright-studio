@@ -1216,7 +1216,10 @@ export function classifyToolCall(toolName: string, toolInput: unknown, ctx: Rail
       const denied = classes.find((c) => c.kind === "deny");
       if (denied !== undefined) return denied;
       const outward = classes.find((c) => c.kind === "outward");
-      return outward ?? { kind: "ordinary" };
+      // The approval names the whole call the owner is asked about (and a grant is scoped to it), never one stage:
+      // a stage alone would hide what the pipe feeds it.
+      if (outward?.kind === "outward") return outward.payload.tool === "Bash" && "command" in outward.payload ? { ...outward, payload: { ...outward.payload, command } } : outward;
+      return { kind: "ordinary" };
     }
     if (command.length > MAX_RAIL_COMMAND_LENGTH) return { kind: "deny", reason: "bash_command_too_large" };
     const words = shellWords(command);

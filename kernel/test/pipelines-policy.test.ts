@@ -66,6 +66,9 @@ describe("a read-only pipe (D84)", () => {
     expect(classifyToolCall("Bash", { command: "grep x f | head" }, ctx)).toEqual({ kind: "ordinary" });
     expect(classifyToolCall("Bash", { command: "cat /Users/o/.loomwright-studio/studio.db | head" }, ctx)).toMatchObject({ kind: "deny", reason: "protected_kernel_path" });
     expect(classifyToolCall("Bash", { command: `${LANES} lane-status x --json | jq .` }, { ...ctx, homeDir: "/Users/vikashruhil" })).toEqual({ kind: "ordinary" });
+    // An outward stage's approval names the whole pipe, never the stage alone, so a card shows what the pipe feeds it.
+    const piped = "git push origin main | tail -1";
+    expect(classifyToolCall("Bash", { command: piped }, ctx)).toMatchObject({ kind: "outward", action: "git push", payload: { tool: "Bash", command: piped } });
   });
 });
 
