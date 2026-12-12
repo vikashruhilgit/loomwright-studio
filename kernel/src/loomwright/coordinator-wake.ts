@@ -52,8 +52,9 @@
 // `git -C <L9 lane> merge --no-ff …` (`checkout_confinement`); the policy was fixed (#448) and installed, and the run
 // sat for the owner's Resume. The policy is code in this kernel process, so it can only have changed since a
 // coordinator session that the kernel running now did not decide. So, once per such session, the first pass of a
-// later kernel process re-arms the run's current keys (`policyRearm`): a `coordinator_wake_cleared` and a
-// `coordinator_wake_rearmed` event, then the ordinary wake in the same transaction. Only when every other gate passes
+// later kernel process re-arms the run's current keys (`policyRearm`): a `coordinator_wake_rearmed` event, which
+// itself releases those keys from the seen ledger (no `coordinator_wake_cleared`: the lanes did not move), then the
+// ordinary wake in the same transaction. Only when every other gate passes
 // too (`wakeBlock`: the kill switch, Manual mode, the owner's Stop or Kill, a live coordinator or run session, the run
 // lock; and no launch already queued), nothing waits for the owner (no lane `awaiting_input`, no pending approval of
 // that session or of the run's lanes, no call of that session the owner refused), and never for a merged wave's keys
@@ -237,15 +238,16 @@ function queuedLaunchOf(store: Store, runId: string, checkout: string): number |
 
 /**
  * The keys of linked run `laneRun` already woken for and still current: the append-only `events` log replayed in order,
- * each `coordinator_wake` adding its keys and each `coordinator_wake_cleared` removing its keys.
+ * each `coordinator_wake` adding its keys and each `coordinator_wake_cleared` or `coordinator_wake_rearmed` (D81: the
+ * re-arm releases its keys itself, then the wake after it in the same transaction adds them again) removing its keys.
  */
 export function seenKeys(store: Store, laneRun: number): Set<string> {
   const rows = store
-    .prepare<[string, string, number], { kind: string; keys: string | null }>(
+    .prepare<[string, string, string, number], { kind: string; keys: string | null }>(
       `SELECT kind, json_extract(payload_json, '$.keys') AS keys FROM events
-        WHERE kind IN (?, ?) AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id`,
+        WHERE kind IN (?, ?, ?) AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id`,
     )
-    .all(COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_CLEARED_EVENT, laneRun);
+    .all(COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_CLEARED_EVENT, COORDINATOR_WAKE_REARMED_EVENT, laneRun);
   const seen = new Set<string>();
   for (const row of rows) {
     let keys: unknown;
@@ -450,7 +452,6 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
       // D81: the keys were spent on a coordinator the kernel's own policy refused; a later kernel may wake it once more.
       const rearm = queued === undefined && wakeBlock(store, run, doc, deps) === undefined ? policyRearm(store, run, doc, keys, deps) : undefined;
       if (rearm === undefined) return { lane_run: run.id, woke: false, why: "nothing_new", keys: [] };
-      appendEvent(store, COORDINATOR_WAKE_CLEARED_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, keys: rearm.keys, rearm: true }, at);
       appendEvent(store, COORDINATOR_WAKE_REARMED_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, session: rearm.session, denials: rearm.denials, keys: rearm.keys, kernel_started_at: (deps.kernelStartedAt ?? KERNEL_STARTED_AT).toISOString() }, at);
       fresh = [...rearm.keys];
     }

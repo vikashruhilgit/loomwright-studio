@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath } from "../src/agents/index.js";
 import { AUTOMATE_PARALLEL_RUN_POLICY, AUTOMATE_RUN_KEY, handleAutomateRun } from "../src/automate/launch.js";
 import { checkoutBusy, queuedRuns } from "../src/automate/run-queue.js";
-import { COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_REARMED_EVENT, COORDINATOR_WAKE_UNLAUNCHED_EVENT, FIRE_RETRY_MS, applyWake, fireAnswer, scopeHoldNotice, seenKeys, parseWakeDoc, wakeCoordinators, wakeKeysOf } from "../src/loomwright/coordinator-wake.js";
+import { COORDINATOR_WAKE_CLEARED_EVENT, COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_REARMED_EVENT, COORDINATOR_WAKE_UNLAUNCHED_EVENT, FIRE_RETRY_MS, applyWake, fireAnswer, scopeHoldNotice, seenKeys, parseWakeDoc, wakeCoordinators, wakeKeysOf } from "../src/loomwright/coordinator-wake.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "../src/loomwright/coordinator-wake.js";
 import { notifyLaneQuestions } from "../src/loomwright/lane-view.js";
 import { openLaneRuns } from "../src/loomwright/lane-watch.js";
@@ -638,6 +638,8 @@ describe("a wake the kernel's own policy spent is re-armed once by a later kerne
     return run;
   }
 
+  const cleared = (): number => store.prepare<[string], number>("SELECT COUNT(*) FROM events WHERE kind = ?").pluck().get(COORDINATOR_WAKE_CLEARED_EVENT) ?? 0;
+
   const rearms = (): Record<string, unknown>[] =>
     store.prepare<[string], string>("SELECT payload_json FROM events WHERE kind = ? ORDER BY id").pluck().all(COORDINATOR_WAKE_REARMED_EVENT).map((p) => JSON.parse(p) as Record<string, unknown>);
 
@@ -647,12 +649,17 @@ describe("a wake the kernel's own policy spent is re-armed once by a later kerne
     expect(applyWake(store, run, LIVE, deps({ kernelStartedAt: BEFORE }))).toMatchObject({ woke: false, why: "nothing_new" });
     expect(rearms()).toEqual([]);
     // A kernel started after the session ended (an install of the fixed policy): one resume, with every current key.
+    const clearedBefore = cleared();
     const out = applyWake(store, run, LIVE, deps({ kernelStartedAt: AFTER }));
     expect(out).toMatchObject({ woke: true, keys: ["state L7 scope_hold", "state L8 ready_for_release", "state L9 scope_hold"] });
     expect(queuedWakes()).toEqual([expect.objectContaining({ kind: "resume", run_id: RUN, coordinator_wake: run.id })]);
     expect(rearms()).toEqual([
       expect.objectContaining({ lane_run: run.id, session: COORD, denials: ["Bash: bash_shell_metacharacter", "Bash: checkout_confinement"], kernel_started_at: AFTER.toISOString() }),
     ]);
+    // The re-arm releases its keys itself: no "moved on" clear is written (the lanes did not move), and the new wake
+    // records every key as seen again.
+    expect(cleared()).toBe(clearedBefore);
+    expect([...seenKeys(store, run.id)].sort()).toEqual(["state L7 scope_hold", "state L8 ready_for_release", "state L9 scope_hold"]);
     // Deduped: the queued resume is the one wake; once it ran, the same session never re-arms again.
     expect(applyWake(store, run, LIVE, deps({ kernelStartedAt: AFTER }))).toMatchObject({ woke: false, why: "nothing_new" });
     store.prepare("UPDATE event_queue SET status = 'done' WHERE status = 'pending'").run();
