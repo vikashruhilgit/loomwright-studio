@@ -95,6 +95,7 @@ function lane(name: string, waiting: string | null): LaneDetail {
     wave: { wave: 3, state: "working", pr: null, branch: null },
     counted_tokens: 120_000,
     partial: false,
+    holds: null,
     progress: [{ kind: "text", at: "2026-12-11T19:36:00Z", tool: null, text: waiting === null ? "Planning the change." : "Asked the owner to save the brief.", session: "s-1" }],
     questions: waiting === null ? [] : [{ lane: name, tool_use_id: `toolu_${name}`, question: waiting, header: "LP-SAVE-NOTE", options: ["Save and exit", "Discard"], asked_at: AT }],
     tell: waiting === null ? "working" : "waiting_question",

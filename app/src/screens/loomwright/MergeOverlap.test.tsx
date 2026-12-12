@@ -121,6 +121,7 @@ function lane(over: Partial<LaneDetail> = {}): LaneDetail {
     wave: null,
     counted_tokens: 0,
     partial: false,
+    holds: null,
     progress: [],
     questions: [],
     tell: "working",
