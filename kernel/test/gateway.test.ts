@@ -11,7 +11,6 @@ import { decideApproval, getApproval, requestApproval } from "../src/approvals/s
 import { AWAY_SEEN_FILE, AWAY_SETTING_FILE, readOwnerSeen } from "../src/console/away.js";
 import {
   CARD_KINDS,
-  FakeAdapter,
   MESSAGE_LIMIT,
   approvalCard,
   cardKindOf,
@@ -28,6 +27,7 @@ import {
   setRemoteMode,
   EMPTY_DRAFT,
 } from "../src/gateway/index.js";
+import { FakeAdapter } from "../src/gateway/fake-adapter.js";
 import type { InboundSender } from "../src/gateway/index.js";
 import { SHIPPED_CONTRIBUTIONS } from "../src/features/index.js";
 import { appendEvent, NO_REF } from "../src/loop/internal.js";

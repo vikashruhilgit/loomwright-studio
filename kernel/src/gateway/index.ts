@@ -19,7 +19,6 @@ export const gatewayContribution: FeatureContribution = Object.freeze({
 
 export { CARD_KINDS, TEXT_ONLY_KINDS, approvalCard, awayCard, cardKindOf, cardOf, escalationOf, liveAwayAsk, managerAnswersFirst, outcomeCard } from "./cards.js";
 export type { Card, CardChoice, CardKind, ChoiceCard, OutcomeCard, QuestionCard, TextCard } from "./cards.js";
-export { FakeAdapter } from "./fake-adapter.js";
 export { CLOSING_RETRY_MS, MIN_SEND_GAP_MS, REMOTE_SEEN_EVERY_MS, dueRefs, gatewayDueWork, registerGateway, runGatewayPass, setRemoteMode } from "./gateway.js";
 export type { GatewayDeps } from "./gateway.js";
 export { CHANNEL_STATUSES, MESSAGE_STATES, getChannel, listChannels, messagesOf, pinChannel, setChannelStatus } from "./ledger.js";

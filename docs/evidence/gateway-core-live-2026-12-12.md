@@ -150,6 +150,9 @@ kernel stopped; scratch dir removed
 
 Run from `kernel/` after `npm run build`: `node gateway-live.mjs "$PWD/dist"`.
 
+As run, the script imported `FakeAdapter` from `gateway/index.js`. A later commit dropped that re-export so the feature's
+entry point ships no test fixture; to re-run it, import `FakeAdapter` from `${DIST}/gateway/fake-adapter.js` instead.
+
 ```js
 // D77 build 2 live check: this branch's kernel (kernel/dist, built from the worktree) started in-process with
 // startKernel against a scratch data dir, the in-memory fake adapter as the one channel, and the kernel's own
