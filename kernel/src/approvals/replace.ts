@@ -214,26 +214,52 @@ const MAX_ANSWER_TEXT = 2000;
 const MAX_ANSWER_TAG = 200;
 
 /**
- * Close the pending lane-question card `id` whose question was answered without it (item 11): the lane's inbox holds
- * Loomwright's answer. Before this, the next inbox pass withdrew such a card as `lane_question_gone`, a kernel denial,
- * and Chat read "Approval 114 denied" for a question answered "Save and exit" with `lane-answer`. The row is still
- * `denied` by the kernel (Studio approved nothing and sends nothing), but its one `approval_decided` event says what
- * happened: `withdrawn_question: "lane_question_answered"`, `answered_elsewhere` (label, source, via, studio_by), and the
- * answers and notes the lane got, keyed by question text, so the card reads them back as answered. The `status =
- * 'pending'` guard leaves a card decided in between as it is. Returns whether it closed the card.
+ * The lane question a coordinator's own question card restated (its "twin"), when the kernel closed that card because
+ * the lane question had its answer: the run, the lane and the question. Shown, and read back by the card's delivery.
+ */
+export interface LaneTwinOf {
+  readonly parent_run_id: string;
+  readonly lane: string;
+  readonly tool_use_id: string;
+}
+
+/** Who a closed card's row names as having answered it: who answered in Studio, else the kernel that read the answer. */
+export function answeredBy(studioBy: string | null): string {
+  return studioBy ?? WITHDRAWN_BY;
+}
+
+/**
+ * Close the pending question card `id` as answered, because the lane question it asks has its answer in the lane's inbox
+ * though this card was not what answered it (item 11). Two cards close this way:
+ * - a lane question's own card (S5, `twinOf` absent), answered on the Lanes tab, by the Manager, by the coordinator's
+ *   copy of it, or outside Studio (Loomwright's `lane-answer` CLI, its policy);
+ * - the coordinator's copy of that question (`twinOf`: the lane question it restated), which would otherwise stay pending
+ *   after the lane had its answer (seen live: card 137 for lane L8's AUT-DISMISS, answered on the Lanes tab).
+ *
+ * The row records an answer, never a denial: `approved`, decision `once`, `decided_by` who answered it in Studio (the
+ * owner or the Manager) or else `kernel`, the reader of an answer given outside Studio. Before, it was stored `denied` by
+ * the kernel, so History, the audit log and the Manager's approval reads showed an answered question as a deny (card
+ * 136). Its one `approval_decided` event says what happened: `withdrawn_question: "lane_question_answered"` (the key
+ * every reader keys on since item 11), `answered_elsewhere` (label, source, via, studio_by), the answers and the note,
+ * keyed by this card's own question text, and for a twin `lane_twin_of`. Studio sends nothing for it: the card's
+ * delivery (`../loomwright/lane-card.ts`) reads it as already answered, and a waiting coordinator gets the answer with
+ * the kernel's note that the lane has it. The `status = 'pending'` guard leaves a card decided in between as it is.
+ * Returns whether it closed the card.
  */
 export function closeAnsweredLaneCard(
   store: Store,
   id: number,
   answered: LaneAnsweredElsewhere & { readonly answers: Readonly<Record<string, string>>; readonly note: string | null },
   at: string,
+  twinOf?: LaneTwinOf,
 ): boolean {
   return store.transaction(() => {
     const row = store.prepare<[number], { action: string; requesting_session: number | null }>("SELECT action, requesting_session FROM approvals WHERE id = ? AND status = 'pending'").get(id);
     if (row === undefined) return false;
+    const by = answeredBy(answered.studio_by);
     const changed = store
-      .prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'")
-      .run(WITHDRAWN_BY, at, id).changes;
+      .prepare("UPDATE approvals SET status = 'approved', decision = 'once', decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'")
+      .run(by, at, id).changes;
     if (changed !== 1) return false;
     const answers: Record<string, string> = {};
     for (const [q, label] of Object.entries(answered.answers)) answers[q] = label.slice(0, MAX_ANSWER_TEXT);
@@ -245,7 +271,10 @@ export function closeAnsweredLaneCard(
       store,
       "approval_decided",
       { sessionId: row.requesting_session, taskId: null },
-      { id, decision: "deny", by: WITHDRAWN_BY, action: row.action, withdrawn_question: "lane_question_answered", answered_elsewhere: elsewhere, answers, ...notes },
+      {
+        id, decision: "once", by, action: row.action, withdrawn_question: "lane_question_answered", answered_elsewhere: elsewhere, answers, ...notes,
+        ...(twinOf === undefined ? {} : { lane_twin_of: { parent_run_id: twinOf.parent_run_id, lane: twinOf.lane, tool_use_id: twinOf.tool_use_id } }),
+      },
       at,
     );
     return true;
@@ -270,6 +299,14 @@ export function laneAnsweredElsewhereOf(v: unknown): LaneAnsweredElsewhere | und
   const text = (x: unknown): string | null => (typeof x === "string" ? x : null);
   if (typeof o.label !== "string") return undefined;
   return { label: o.label, source: text(o.source), via: text(o.via), studio_by: text(o.studio_by) };
+}
+
+/** `v` as a `LaneTwinOf` when it reads as one (a stored event field), else `undefined`. Pure. */
+export function laneTwinOfOf(v: unknown): LaneTwinOf | undefined {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o.parent_run_id !== "string" || typeof o.lane !== "string" || typeof o.tool_use_id !== "string") return undefined;
+  return { parent_run_id: o.parent_run_id, lane: o.lane, tool_use_id: o.tool_use_id };
 }
 
 /**

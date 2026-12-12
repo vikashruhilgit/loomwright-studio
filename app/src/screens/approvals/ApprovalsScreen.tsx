@@ -168,7 +168,7 @@ function decisionWord(a: Approval): string {
   if (a.status === "pending") return "waiting on you";
   // 23s: the kernel withdrew it when the owner discarded its run's attempt. Stored as denied, but nobody decided it.
   if (a.withdrawn_for_discard !== undefined) return "withdrawn";
-  // Item 11: a lane question answered without its card. Stored as denied by the kernel, but the lane has its answer.
+  // Item 11: a lane question answered without its card (or the coordinator's copy of one). Stored as an answer.
   if (a.answered_elsewhere !== undefined) return a.answered_elsewhere.studio_by === null ? "answered outside Studio" : "answered in Studio";
   if (a.status === "denied") return "denied";
   return a.decision === "always" ? "always for this playbook" : "allowed once";
