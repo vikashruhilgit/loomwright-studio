@@ -11,7 +11,7 @@ import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
 import { AUTOMATE_RUNS_PAGE, AutomateRunsTab } from "./AutomateRunsTab";
 import { queueItems } from "./planRun";
 import { RunQueueTab } from "./RunQueue";
-import { entry, workspace } from "./test-fixtures";
+import { entry, laneQuestionCard, workspace } from "./test-fixtures";
 
 afterEach(cleanup);
 
@@ -150,6 +150,28 @@ describe("the Queue tab's live or parked run", () => {
     expect(within(lane).getByRole("link").getAttribute("href")).toBe(`#/loomwright/5/lanes?run=${RUN}&lane=L5`);
     expect(within(groups[2] as HTMLElement).getAllByTestId("loomwright-queue-item").map((i) => i.querySelector(".loomwright-mono")?.textContent)).toEqual([".supervisor/requirements/d.md"]);
     expect(within(groups[3] as HTMLElement).getByTestId("loomwright-queue-item").textContent).toContain("needs the owner's ruling");
+  });
+
+  it("2026-12-12: a lane question waiting on the owner is answered on the run card with the Approvals form, once", async () => {
+    const fake = kernel({ ...RUNS("running"), parked: [], queue: queue({ session_id: 457, agent: "lw-manager" }), lanes: [laneRun] });
+    let decided = false;
+    const posted: unknown[] = [];
+    fake.route("GET /approvals", () => ok({ approvals: [laneQuestionCard(130, "L5", RUN, "Save it?", decided ? { status: "approved" } : {}), laneQuestionCard(131, "L1", "automate-other")] }));
+    fake.route("POST /approvals/:id/approve", (req) => {
+      posted.push({ id: req.params?.id, body: req.body });
+      decided = true;
+      return ok({ approval: laneQuestionCard(130, "L5", RUN, "Save it?", { status: "approved" }) });
+    });
+    mount(fake);
+    const c = await card();
+    const waiting = await within(c).findByTestId("loomwright-queue-run-questions");
+    expect(within(waiting).getByRole("heading", { level: 4 }).textContent).toBe("Waiting on you (1)");
+    const form = within(waiting).getByTestId("lane-question-answer");
+    expect(form.getAttribute("data-approval")).toBe("130");
+    fireEvent.click(within(form).getByRole("radio", { name: /Save and exit/ }));
+    fireEvent.click(within(form).getByTestId("lane-question-answer-send"));
+    await waitFor(() => expect(within(c).queryByTestId("loomwright-queue-run-questions")).toBeNull());
+    expect(posted).toEqual([{ id: 130, body: { decision: "once", answers: { "Save it?": "Save and exit" } } }]);
   });
 
   it("stranded: Resume and the reply box are in the card with the progress and last message; the separate card is gone, and it sits under Details", async () => {

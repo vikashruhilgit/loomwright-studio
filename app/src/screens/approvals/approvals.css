@@ -547,3 +547,20 @@
   margin: 0 0 var(--space-2);
   color: var(--ink-secondary);
 }
+
+/* A lane question card answered where the lane is shown (Lanes tab, Queue card): QuestionCard, then Answer and the card link. */
+.lane-question-answers {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+.lane-question-answer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+.lane-question-answer .approvals-question {
+  padding-inline: var(--space-4) !important;
+}
