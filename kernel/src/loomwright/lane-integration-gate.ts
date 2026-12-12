@@ -8,7 +8,7 @@
 //
 // Admitted here for the coordinator alone, as exactly `git -C <lane dir> merge --no-ff <40-hex sha> -m <message>`, where
 // `<lane dir>` is a live lane of a run this session coordinates: a resume's own run (`runLaunchOf`) or a run the lane
-// watch linked to this session (`lane_runs.coordinator_session`, unsettled), and the lane row is in that run's `.lanes`
+// watch or the launch linked to this session (`lane_runs.coordinator_session`, unsettled; D82, `./coordinator-link.ts`), and the lane row is in that run's `.lanes`
 // table under the same path. No other git verb, option or directory is widened; a merge bringing tracked run state is
 // refused as any merge is (`refTracksRunState`).
 import type { Store } from "../store/store.js";
@@ -16,6 +16,7 @@ import { runLaunchOf } from "../automate/run-sessions.js";
 import { isRunId } from "../automate/run-state.js";
 import { splitGitC } from "../sessions/run-confinement.js";
 import { parseBashCommand } from "../sessions/shell-words.js";
+import { linkedCoordinatorOf, linkedRunsOf } from "./coordinator-link.js";
 import { isLaneDirOf, readLaneTable } from "./lanes.js";
 import type { CheckoutConfinement } from "./run-state-checkout.js";
 import { physicalPath, refTracksRunState } from "./run-state-checkout.js";
@@ -58,13 +59,13 @@ export function laneIntegrationForm(command: string): { readonly dir: string; re
 function coordinatedRuns(store: Store, sessionId: number, checkout: string): string[] {
   const runs = new Set<string>();
   const launch = runLaunchOf(store, sessionId);
-  if (launch !== undefined && launch.run.kind === "resume" && isRunId(launch.run.run_id)) runs.add(launch.run.run_id);
-  const linked = store
-    .prepare<[number, string], { parent_run_id: string }>(
-      "SELECT parent_run_id FROM lane_runs WHERE coordinator_session = ? AND checkout = ? AND settled_at IS NULL",
-    )
-    .all(sessionId, checkout);
-  for (const row of linked) if (isRunId(row.parent_run_id)) runs.add(row.parent_run_id);
+  // A resume's own run, until a link names another session: a newer coordinator's link replaces it (D82).
+  if (launch !== undefined && launch.run.kind === "resume" && isRunId(launch.run.run_id)) {
+    const linked = linkedCoordinatorOf(store, checkout, launch.run.run_id);
+    if (linked === undefined || linked === sessionId) runs.add(launch.run.run_id);
+  }
+  // D82: every coordinator session the kernel starts is linked at its start (`./coordinator-link.ts`), a relay's included.
+  for (const row of linkedRunsOf(store, sessionId, checkout)) if (isRunId(row.parentRunId)) runs.add(row.parentRunId);
   return [...runs];
 }
 

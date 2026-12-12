@@ -3,7 +3,8 @@
 //
 // 1. Link: each parallel parent run in a checkout where a kernel run session with a parallel launch is live is linked
 //    (`lane_runs`) to that session and its crew member (single drain: one kernel run session per checkout, so a
-//    running parallel parent there is that session's run). A later resume's session becomes the run's coordinator.
+//    running parallel parent there is that session's run). A later resume's session becomes the run's coordinator. Every coordinator
+//    session the kernel starts is also linked at its start, through the same one link (`./coordinator-link.ts`, D82).
 // 2. Usage: every lane and lane-phase stream log (live, and Loomwright's salvage copy after removal) is read forward
 //    from where the last read stopped (`./lane-usage.ts`), into the `budget` ledger against the crew member (D24).
 // 3. Billing (owner, 2026-12-07, question b revised): each lane session's `system/init` `apiKeySource` is recorded; any
@@ -31,6 +32,7 @@ import { liveRunSessions } from "../automate/run-queue.js";
 import { isRunId, parseRunFile } from "../automate/run-state.js";
 import { runFlagWords, runFlagsOf } from "../automate/run-flags.js";
 import { parallelParents } from "./parallel-parents.js";
+import { linkCoordinator, resumeOwnerCommand } from "./coordinator-link.js";
 
 export { parallelParents };
 
@@ -61,14 +63,20 @@ export interface LaneWatchSessions {
   stopSession(id: number, options?: { readonly mode?: "stop" | "kill" }): Promise<unknown>;
 }
 
+/** The kind a launch runs as: a continuation (23o) runs as the kind it continues (`of`), whose policy it keeps. */
+export function launchKindOf(run: Readonly<Record<string, unknown>>): unknown {
+  return run.kind === "continue" ? run.of : run.kind;
+}
+
 /**
  * The owner command a parallel launch's coordinator was started with, rebuilt from its checked payload: a backlog's
  * `/loomwright:automate --backlog <path> <flags>` (no `--inline-phases`), or a resume's `--resume <run_id>`; `undefined`
  * for a launch that is not parallel.
  */
 export function parallelOwnerCommand(run: Readonly<Record<string, unknown>>, parentIsParallel: boolean): string | undefined {
-  if (run.kind === "resume" && isRunId(run.run_id) && parentIsParallel) return `/loomwright:automate --resume ${run.run_id}`;
-  if ((run.kind === undefined || run.kind === "backlog") && typeof run.backlog === "string") {
+  const kind = launchKindOf(run);
+  if (kind === "resume" && isRunId(run.run_id) && parentIsParallel) return resumeOwnerCommand(run.run_id);
+  if ((kind === undefined || kind === "backlog") && typeof run.backlog === "string") {
     let flags;
     try {
       flags = runFlagsOf(run.flags, () => new TypeError("flags"));
@@ -81,7 +89,11 @@ export function parallelOwnerCommand(run: Readonly<Record<string, unknown>>, par
   return undefined;
 }
 
-/** Link every running parallel parent in a live parallel kernel session's checkout (step 1). Answers the rows it wrote. */
+/**
+ * Link every running parallel parent in a live parallel kernel session's checkout (step 1), through the one link
+ * (`./coordinator-link.ts`, D82): a new backlog run, whose id Loomwright makes after the launch, and any live
+ * coordinator the start did not link. Answers the rows it wrote.
+ */
 export function linkLaneRuns(store: Store, at: Date): number {
   let wrote = 0;
   for (const live of liveRunSessions(store)) {
@@ -90,18 +102,10 @@ export function linkLaneRuns(store: Store, at: Date): number {
     const parents = parallelParents(live.checkout);
     for (const parent of parents) {
       if (parent.status !== "running") continue;
-      if (launch.run.kind === "resume" && launch.run.run_id !== parent.runId) continue;
+      if (launchKindOf(launch.run) === "resume" && launch.run.run_id !== parent.runId) continue;
       const command = parallelOwnerCommand(launch.run, true);
       if (command === undefined) continue;
-      const changes = store
-        .prepare(
-          `INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT (checkout, parent_run_id) DO UPDATE SET coordinator_session = excluded.coordinator_session, agent = excluded.agent,
-             owner_command = excluded.owner_command, settled_at = NULL
-           WHERE excluded.coordinator_session > lane_runs.coordinator_session`,
-        )
-        .run(live.checkout, parent.runId, live.id, launch.agent, command, at.toISOString()).changes;
-      wrote += changes;
+      if (linkCoordinator(store, live.checkout, { parentRunId: parent.runId, ownerCommand: command }, live.id, launch.agent, at)) wrote += 1;
     }
   }
   return wrote;
