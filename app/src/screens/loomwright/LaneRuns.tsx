@@ -7,6 +7,9 @@
 // records the note and resumes the lane).
 // A lane held before it writes code (Loomwright's scope re-gate, `scope_hold`) is shown in the owner's words with
 // Loomwright's re-check, a lane picker for Serialize, and the answer's outcome in words (`lane-scope-decide`).
+// 2026-12-12: a question with a pending kernel-held card on a run the Queue tab shows as a run card (`onCard`) is
+// answered on that card's "Waiting on you" form; here it is one line pointing there, so the Queue tab has one control
+// per question. Scope holds, a question with no pending card, and a run with no card keep their row here.
 // A question with several parts (S10) is one card: one choice per part, one Submit that sends every part together.
 // Everything read from Loomwright renders as React text only; PR links only for github.com URLs, opened in the browser
 // through the allowlisted `openExternal` channel (S11: the window itself opens no new window).
@@ -20,6 +23,8 @@ import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
 import { answerLane, readLanes, replyProblem, usePolledRead } from "./cockpit-api";
 import { Note } from "./parts";
+import { pendingLaneCards } from "../approvals/LaneQuestionAnswer";
+import { useResource } from "../../store/react";
 import { lanesLink } from "./route";
 import { CopyButton } from "../../components/CopyValue/CopyValue";
 
@@ -321,8 +326,22 @@ export function ScopeOutcomeNote({ outcome }: { readonly outcome: ScopeOutcome }
   );
 }
 
+/**
+ * A question of a run the Queue tab shows as a run card: while it has a pending kernel-held card, the run card's
+ * "Waiting on you" form answers it, so this is one line pointing there; otherwise its own row.
+ */
+function OnCardQuestion(props: { readonly api: StudioBridge; readonly workspace: number; readonly parentRunId: string; readonly q: LaneQuestion; readonly onAnswered: () => void }) {
+  const approvals = useResource("approvals", props.api);
+  if (pendingLaneCards(approvals?.data?.approvals, props.parentRunId, props.q.lane).length === 0) return <QuestionRow {...props} />;
+  return (
+    <li className="loomwright-item" data-testid="loomwright-lane-question-on-card" data-lane={props.q.lane}>
+      {`${safe(props.q.lane)} asks: answer it under "Waiting on you" on the run's card above.`}
+    </li>
+  );
+}
+
 /** One parallel run: its lanes, tokens, last stop and questions. */
-function LaneRunCard({ api, workspace, run, onChanged }: { readonly api: StudioBridge; readonly workspace: number; readonly run: LaneRunView; readonly onChanged: () => void }) {
+function LaneRunCard({ api, workspace, run, onCard, onChanged }: { readonly api: StudioBridge; readonly workspace: number; readonly run: LaneRunView; readonly onCard: boolean; readonly onChanged: () => void }) {
   const [outcome, setOutcome] = useState<ScopeOutcome | null>(null);
   return (
     <div className="loomwright-lane-run" data-testid="loomwright-lane-run" data-run={run.parent_run_id}>
@@ -361,7 +380,11 @@ function LaneRunCard({ api, workspace, run, onChanged }: { readonly api: StudioB
         <ul className="loomwright-items" aria-label="Lane questions" data-testid="loomwright-lane-questions">
           {run.questions.map((q) =>
             q.scope === undefined ? (
-              <QuestionRow key={`${q.lane}:${q.tool_use_id}`} api={api} workspace={workspace} parentRunId={run.parent_run_id} q={q} onAnswered={onChanged} />
+              onCard ? (
+                <OnCardQuestion key={`${q.lane}:${q.tool_use_id}`} api={api} workspace={workspace} parentRunId={run.parent_run_id} q={q} onAnswered={onChanged} />
+              ) : (
+                <QuestionRow key={`${q.lane}:${q.tool_use_id}`} api={api} workspace={workspace} parentRunId={run.parent_run_id} q={q} onAnswered={onChanged} />
+              )
             ) : (
               <ScopeHoldRow
                 key={`${q.lane}:${q.tool_use_id}`}
@@ -398,8 +421,11 @@ function LaneRunCard({ api, workspace, run, onChanged }: { readonly api: StudioB
   );
 }
 
-/** The Queue tab's lanes section: nothing while no kernel-started parallel run exists in this checkout. */
-export function LaneRuns({ api, workspace, pollMs }: { readonly api: StudioBridge; readonly workspace: number; readonly pollMs: number }) {
+/**
+ * The Queue tab's lanes section: nothing while no kernel-started parallel run exists in this checkout. `onCard` is the
+ * runs the tab shows as run cards (their questions with a pending card are answered there).
+ */
+export function LaneRuns({ api, workspace, pollMs, onCard = [] }: { readonly api: StudioBridge; readonly workspace: number; readonly pollMs: number; readonly onCard?: readonly string[] }) {
   const { read, reload } = usePolledRead(`lanes:${workspace}`, () => readLanes(api, workspace), (body) => body.runs.some((r) => !r.settled), pollMs);
   const runs = read.lastOk?.runs ?? [];
   if (runs.length === 0 && (read.latest === undefined || read.latest.kind === "ok")) return null;
@@ -408,7 +434,7 @@ export function LaneRuns({ api, workspace, pollMs }: { readonly api: StudioBridg
       <h3 className="loomwright-label">Parallel lanes</h3>
       {read.latest !== undefined && read.latest.kind !== "ok" ? <Note testId="loomwright-lanes-stale">{`The lanes can't be read: ${replyProblem("GET …/lanes", read.latest)}.`}</Note> : null}
       {runs.map((run) => (
-        <LaneRunCard key={run.lane_run} api={api} workspace={workspace} run={run} onChanged={reload} />
+        <LaneRunCard key={run.lane_run} api={api} workspace={workspace} run={run} onCard={onCard.includes(run.parent_run_id)} onChanged={reload} />
       ))}
     </section>
   );

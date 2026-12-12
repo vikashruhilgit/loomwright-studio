@@ -4,7 +4,9 @@
 //   Runs       this checkout's live or parked runs (`QueueRuns.tsx`): each run's state and Resume in its head (#429's
 //              `PlanRunHead`/`PlanRunBody`: running, parked or stranded, its wave progress, the reply box), then its
 //              items as Done, In progress, Next and Parked, each with its lane and PRs.
-//   Lanes      a parallel run's lanes and their pending questions, answered here (`LaneRuns.tsx`).
+//   Lanes      a parallel run's lanes and their pending questions, answered here (`LaneRuns.tsx`); a question with a
+//              kernel-held card on a run shown as a card above is answered on that card instead, so the tab has one
+//              control per question.
 //   Pause all  the owner's `POST /pause` / `/unpause` (the menu bar's same routes); queued runs keep their place.
 //   Queue      this checkout's view of `GET /automate/run-queue` (lq1, D55): first any parked run that holds the
 //              checkout (it blocks the queue until the owner acts), then the running session, then the queued runs in
@@ -193,7 +195,7 @@ export function RunQueueTab(props: TabProps) {
   return (
     <div className="loomwright-area" data-testid="loomwright-queue">
       <QueueRuns api={api} workspace={workspace} pollMs={pollMs} reads={reads} calls={calls} onShown={onShown} />
-      <LaneRuns api={api} workspace={workspace} pollMs={pollMs} />
+      <LaneRuns api={api} workspace={workspace} pollMs={pollMs} onCard={inRows} />
       <section className="loomwright-group" aria-label="Run queue" data-testid="loomwright-queue-view">
         <div className="loomwright-bar loomwright-queue-head">
           <h3 className="loomwright-label">Queue</h3>

@@ -346,6 +346,31 @@ export function scopeHoldNotice(store: Store, run: LaneRunRow, lane: string, dep
   return block === undefined || PASSING_BLOCKS.some((b) => block === b || block.startsWith(`${b}:`)) ? "hold" : "notify";
 }
 
+/**
+ * D78: what will resume run `runId` in `checkout` without the owner, or `undefined` when nothing will (only then is the
+ * run stalled): a kernel run session live in the checkout (a coordinator, D68's held-open session with its background
+ * `lane-wait` included); a launch of the run queued (a coordinator wake, a resume, a continuation); the run lock held by
+ * a live process (Loomwright's own auto-resume, or the owner's coordinator in a terminal); or the kernel's lane watcher
+ * armed for one of the run's open linked runs (D63: nothing blocks its next wake, or only a block that clears by
+ * itself), so the next lane event resumes the coordinator. Reads only; the watcher's part reads no Loomwright.
+ */
+export function resumeComing(store: Store, checkout: string, runId: string, deps: Pick<CoordinatorWakeDeps, "killSwitchEngaged"> = {}): string | undefined {
+  const want = resolvedPath(checkout);
+  const live = liveRunSessions(store).find((s) => s.checkout === want);
+  if (live !== undefined) return `coordinator_live: run session ${live.id}`;
+  const queued = queuedLaunchOf(store, runId, checkout);
+  if (queued !== undefined) return `resume_queued: queue ${queued}`;
+  const state = readActiveRunState(store, checkout);
+  if (state.ok && state.lock.held) return "run_lock_held";
+  const getSession = (id: number): { readonly status: string } | undefined => store.prepare<[number], { status: string }>("SELECT status FROM sessions WHERE id = ?").get(id);
+  for (const run of openLaneRuns(store)) {
+    if (run.parent_run_id !== runId || resolvedPath(run.checkout) !== want) continue;
+    const block = wakeBlock(store, run, { run_status: "running", lanes: [], waves: [] }, { getSession, ...deps });
+    if (block === undefined || PASSING_BLOCKS.some((b) => block === b || block.startsWith(`${b}:`))) return `watcher_armed: linked run ${run.id}`;
+  }
+  return undefined;
+}
+
 /** The attribution fields a resume carries, copied from the coordinator's own checked launch payload. */
 const ATTRIBUTION = ["repo", "checkout", "playbook", "playbook_version", "task", "source_session", "workspace_id", "started_by"] as const;
 

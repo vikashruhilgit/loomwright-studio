@@ -79,6 +79,31 @@ export function laterRunSessionOf(store: Store, sessionId: number, launch: RunLa
   return undefined;
 }
 
+/**
+ * D78: a launch of the same run as `launch` (`runKeyOf`: a resume, a continuation, a coordinator wake) that is queued
+ * (a queue row stays `pending` until handled, admission refusals included) and has not started its session yet, by
+ * queue id, or `undefined`. Its existence means the run is about
+ * to move on without the owner. Same honest limit as `laterRunSessionOf` for a backlog launch.
+ */
+export function queuedRunLaunchOf(store: Store, launch: RunLaunch): number | undefined {
+  const key = runKeyOf(launch.run);
+  if (key === undefined) return undefined;
+  const rows = store
+    .prepare<[], { id: number; payload_json: string }>(
+      `SELECT q.id, q.payload_json FROM event_queue q
+        WHERE q.kind = 'message' AND q.status = 'pending' AND json_valid(q.payload_json)
+          AND json_type(q.payload_json, '$.${AUTOMATE_RUN_KEY}') = 'object'
+          AND NOT EXISTS (SELECT 1 FROM work_steps w WHERE w.key = 'event:' || q.id || ':automate-run' AND w.status = 'done')
+        ORDER BY q.id`,
+    )
+    .all();
+  for (const row of rows) {
+    const run = (JSON.parse(row.payload_json) as Record<string, unknown>)[AUTOMATE_RUN_KEY] as Record<string, unknown>;
+    if (runKeyOf(run) === key) return row.id;
+  }
+  return undefined;
+}
+
 /** The longest owner reply to a run session (`runReplyPrompt`), well inside a continuation's prompt limit. */
 export const RUN_REPLY_MAX = 4000;
 
