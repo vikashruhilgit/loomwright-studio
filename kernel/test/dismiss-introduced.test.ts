@@ -20,8 +20,8 @@ import {
   introducedFactsOf,
   introducedFindings,
   introducedLines,
-} from "../src/automate/dismiss-introduced.js";
-import type { PrCommitsReader } from "../src/automate/dismiss-introduced.js";
+} from "../src/loomwright/dismiss-introduced.js";
+import type { PrCommitsReader } from "../src/loomwright/dismiss-introduced.js";
 import { parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
 import type { CatalogRead } from "../src/automate/question-routing.js";
 import { resetRunFileSweep, wakeManagersOnRunEvents } from "../src/automate/run-events.js";
@@ -149,9 +149,11 @@ describe("the label reaches the card and the Manager's wake (card #143's path)",
   let reads: number;
   let read: PrCommitsReader;
   const question = { lane: "L9", tool_use_id: ID, question: CARD_143, asked_at: "2026-12-12T09:32:00Z", header: "AUT-DISMISS", options: OPTIONS_143 };
+  /** The inbox entries the fake `lane-status --inbox` lists (one per part, S10); card #143's single part by default. */
+  let entries: unknown[];
   const scripts: ScriptRun = async (_s, args) =>
     args[0] === "lane-status"
-      ? { code: 0, stdout: `${JSON.stringify(args.includes("--inbox") ? { schema_version: 1, parent_run_id: RUN, questions: [question] } : { lanes })}\n`, stderr: "" }
+      ? { code: 0, stdout: `${JSON.stringify(args.includes("--inbox") ? { schema_version: 1, parent_run_id: RUN, questions: entries } : { lanes })}\n`, stderr: "" }
       : { code: 1, stdout: "", stderr: "unexpected" };
   const notify = () =>
     notifyLaneQuestions(store, {
@@ -184,6 +186,7 @@ describe("the label reaches the card and the Manager's wake (card #143's path)",
     lanes = [{ lane: "L9", path: "/lanes/L9", state: "launched", pr: PR, questions: [ID] }];
     reads = 0;
     read = async () => PR_1171;
+    entries = [question];
   });
 
   afterEach(() => {
@@ -230,6 +233,17 @@ describe("the label reaches the card and the Manager's wake (card #143's path)",
     await notify();
     expect(card()[INTRODUCED_FIELD]).toMatchObject({ kind: "unread", reason: "the lane reports no pull request yet" });
     expect(reads).toBe(0);
+  });
+
+  it("a several-part question with AUT-DISMISS second: the card labels that part, and the wake, which fences part 0 only, shows no fact", async () => {
+    entries = [{ ...question, header: "AUT-SUMMARY", question: "Keep the summary?", options: ["Keep summary", "Drop summary"] }, question];
+    await notify();
+    const payload = card();
+    expect(payload[INTRODUCED_FIELD]).toMatchObject({ kind: "read", part: 1, findings: [{ finding: 2, commits: [HEAL] }] });
+    expect(ownerQuestionsOf(payload)?.[1]?.question).toBe(CARD_143);
+    wakeManagersOnRunEvents(store, T1, CATALOG);
+    expect(wakeText()).not.toContain("introduced by this PR");
+    expect(wakeText()).not.toContain("Introduced by this PR");
   });
 
   it("a question that is not AUT-DISMISS carries no fact and reads nothing", async () => {

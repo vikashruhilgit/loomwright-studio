@@ -77,7 +77,7 @@ import { laneTwinOf } from "./lane-twin.js";
 import { lanesNamed, priorAnswers, priorAnswersLines } from "./prior-answers.js";
 import type { QuestionScope } from "./prior-answers.js";
 import { readActiveRunState } from "./retired-runs.js";
-import { INTRODUCED_FIELD, introducedFactsOf, introducedLines } from "./dismiss-introduced.js";
+import { INTRODUCED_FIELD, introducedFactsOf, introducedLines } from "../loomwright/dismiss-introduced.js";
 import { lastSessionMessage, laterRunSessionOf } from "./run-sessions.js";
 import { MANAGER_RUN_REF, laneQuestionSettled, stopMovedOn } from "./stale-run-wake.js";
 
@@ -370,13 +370,15 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
 }
 
 /**
- * An AUT-DISMISS question's "introduced by this PR" fact, as the kernel recorded it (`./dismiss-introduced.ts`), outside
+ * An AUT-DISMISS question's "introduced by this PR" fact, as the kernel recorded it (`../loomwright/dismiss-introduced.ts`), outside
  * the fence: the kernel read it from GitHub, and it names the PR's own commits, never the question's text. A fact only:
  * which answer to give stays with the charter the owner wrote (invariant 1).
  */
 function introducedWake(v: unknown): string[] {
   const facts = v === undefined ? undefined : introducedFactsOf(v);
-  if (facts === undefined) return [];
+  // The fence shows the question's first part only (the event's top-level text): a fact about another part names
+  // findings the Manager can't see, so it is not shown here (the card shows it under its own part).
+  if (facts === undefined || facts.part !== 0) return [];
   return [
     `A fact the kernel read about the dismissed findings above (from the pull request's commit list on GitHub; it picks no answer):`,
     ...introducedLines(facts).map((l) => `- ${l}`),

@@ -8,7 +8,7 @@
 //   `SKILL_PROPOSE_TOOL_NAME` and `writtenBody` in `kernel/src/brain/skill-propose.ts`, `SKILLS_DIR` in
 //   `kernel/src/brain/memory.ts`, and `isSkillShape` with the `.md` rule in `kernel/src/gui/memory-paths.ts`;
 // - the AUT-DISMISS "introduced by this PR" fact: `INTRODUCED_FIELD`, `GITHUB_PR_COMMITS_CAP` and the words of
-//   `introducedLines` in `kernel/src/automate/dismiss-introduced.ts`.
+//   `introducedLines` in `kernel/src/loomwright/dismiss-introduced.ts`.
 import { describe, expect, it } from "vitest";
 import {
   ALWAYS_REFUSED,
@@ -42,7 +42,7 @@ const skillPropose = nodeFs.readFileSync(`${KERNEL}/brain/skill-propose.ts`, "ut
 const brainMemory = nodeFs.readFileSync(`${KERNEL}/brain/memory.ts`, "utf8");
 const memoryPaths = nodeFs.readFileSync(`${KERNEL}/gui/memory-paths.ts`, "utf8");
 const appMirror = nodeFs.readFileSync(`${here}/kernel-mirror.ts`, "utf8");
-const kernelIntroduced = nodeFs.readFileSync(`${KERNEL}/automate/dismiss-introduced.ts`, "utf8");
+const kernelIntroduced = nodeFs.readFileSync(`${KERNEL}/loomwright/dismiss-introduced.ts`, "utf8");
 const appIntroduced = nodeFs.readFileSync(`${here}/introduced.ts`, "utf8");
 
 function approval(overrides: Partial<Approval> = {}): Approval {

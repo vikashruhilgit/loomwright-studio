@@ -29,8 +29,8 @@ import { laneUsageOf } from "../automate/lane-usage.js";
 import { LANE_STOP_EVENT, LANE_WATCH_MS, nonCliLoginSessions, openLaneRuns } from "./lane-watch.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { isRunId } from "../automate/run-state.js";
-import { INTRODUCED_FIELD, dismissPartOf, ghPrCommits, introducedFacts } from "../automate/dismiss-introduced.js";
-import type { IntroducedFacts, PrCommitsReader } from "../automate/dismiss-introduced.js";
+import { INTRODUCED_FIELD, dismissPartOf, ghPrCommits, introducedFacts } from "./dismiss-introduced.js";
+import type { IntroducedFacts, PrCommitsReader } from "./dismiss-introduced.js";
 import { stripCredentialEnv } from "../auth/credential-env.js";
 import { runGh } from "./readiness.js";
 
@@ -612,7 +612,7 @@ export function laneCardPayload(r: Pick<LaneRunRow, "id" | "parent_run_id">, q: 
   const checked = parseOwnerQuestions({ questions });
   if ("error" in checked) return undefined;
   const target: LaneCardTarget = { lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, ...(scope ? { hold_key: scopeHoldKeyOf(q) } : {}) };
-  // An AUT-DISMISS question's "introduced by this PR" fact (`../automate/dismiss-introduced.ts`), beside the question
+  // An AUT-DISMISS question's "introduced by this PR" fact (`./dismiss-introduced.ts`), beside the question
   // text, which stays as Loomwright wrote it (the mirror rule matches on it).
   return { ...questionPayload(checked.questions), source: LANE_QUESTION_CARD_SOURCE, ...target, ...(introduced === undefined ? {} : { [INTRODUCED_FIELD]: introduced }) };
 }

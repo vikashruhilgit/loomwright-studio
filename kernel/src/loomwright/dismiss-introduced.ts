@@ -13,7 +13,7 @@
 // never run, and stays in its own quoted place; the label names the PR's own SHA, read from GitHub, not the token.
 // When the commit list can't be read, there is no label and the card says why in one line. Never a guess.
 
-import type { GhRunner } from "../loomwright/readiness.js";
+import type { GhRunner } from "./readiness.js";
 
 /** The header of Loomwright's dismissed-findings question. */
 export const DISMISS_HEADER = "AUT-DISMISS";
@@ -21,7 +21,11 @@ export const DISMISS_HEADER = "AUT-DISMISS";
 /** The payload field (on the lane card and its `lane_question_notified` event) that carries the fact. */
 export const INTRODUCED_FIELD = "introduced_by_pr";
 
-/** GitHub lists at most this many of a PR's commits; a PR with this many may have older ones it leaves out. */
+/**
+ * GitHub lists at most this many of a PR's commits; a PR with this many may have older ones it leaves out. Read on
+ * 2026-12-12 from GitHub's REST docs for `GET /repos/{owner}/{repo}/pulls/{pull_number}/commits`: "Lists a maximum of
+ * 250 commits for a pull request" (docs.github.com/en/rest/pulls/pulls#list-commits-on-a-pull-request).
+ */
 export const GITHUB_PR_COMMITS_CAP = 250;
 
 /** The shortest token read as a commit id. */

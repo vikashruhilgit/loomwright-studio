@@ -1,5 +1,5 @@
 // The "introduced by this PR" fact on an AUT-DISMISS card: which dismissed finding names a commit on the PR's own
-// branch, as the kernel read it from GitHub when it recorded the lane question (`kernel/src/automate/dismiss-introduced.ts`,
+// branch, as the kernel read it from GitHub when it recorded the lane question (`kernel/src/loomwright/dismiss-introduced.ts`,
 // payload field `introduced_by_pr`). A fact only: the card picks no answer. The lines say what the Manager's wake says.
 // The PR link is the lane's (Loomwright's) text and goes through `printable`; the SHAs are GitHub's, checked as hex.
 import type { Approval } from "../../api/contract";
