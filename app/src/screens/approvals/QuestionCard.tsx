@@ -10,6 +10,10 @@
 //   the screen's decision keys do nothing (`isEditableTarget`), as on the enable card.
 // - A question is answered once: no Always button (the kernel refuses `always` for it too).
 // - Once decided, the card shows the owner's answers (the kernel's `approval.answers`) read-only.
+// - C5: every question also offers "Other…", which clears its picks and opens a text box: the typed text goes as that
+//   question's `other` and reaches the run as its answer. Not on a card the kernel says takes none
+//   (`approval.other_refused`: a lane question's own card, or a coordinator's card that mirrors one), nor on a lane
+//   question's own card in any case (`laneQuestionOf`): Loomwright's lane-answer takes only the question's options.
 // - An AUT-DISMISS question the kernel checked against its PR's commits shows which dismissed finding names a commit on
 //   the PR's own branch, "introduced by this PR", under its text (`./introduced.ts`). A fact only; it picks nothing.
 import { useId } from "react";
@@ -22,7 +26,7 @@ import "./approvals.css";
 export const QUESTION_ALWAYS_REFUSED = "A question is answered once, so there is no standing answer for it. Nothing was sent; pick an answer and press Answer.";
 
 /** Said when Answer is pressed before every question has a pick. */
-export const QUESTION_INCOMPLETE = "Pick an answer for every question first. Nothing was sent.";
+export const QUESTION_INCOMPLETE = "Pick or type an answer for every question first. Nothing was sent.";
 
 export interface OwnerQuestionOption {
   readonly label: string;
@@ -36,11 +40,18 @@ export interface OwnerQuestion {
   readonly options: readonly OwnerQuestionOption[];
 }
 
-/** What the owner has picked and written so far, by question text. */
+/**
+ * What the owner has picked and written so far, by question text. A question with a key in `other` is answered by
+ * typing (C5), with that text; it has no picks.
+ */
 export interface QuestionDraft {
   readonly picks: Readonly<Record<string, readonly string[]>>;
   readonly notes: Readonly<Record<string, string>>;
+  readonly other?: Readonly<Record<string, string>>;
 }
+
+/** The longest typed answer, the kernel's bound (`MAX_OTHER`, like the note). */
+export const MAX_OTHER = 2000;
 
 export const EMPTY_DRAFT: QuestionDraft = { picks: {}, notes: {} };
 
@@ -116,24 +127,49 @@ export function isOwnerQuestion(a: Approval): boolean {
   return ownerQuestionsOf(a) !== undefined;
 }
 
-/** Whether every question has at least one pick. */
-export function questionComplete(questions: readonly OwnerQuestion[], draft: QuestionDraft): boolean {
-  return questions.every((q) => (draft.picks[q.question] ?? []).length > 0);
+/** Whether `q` is answered by typing (Other chosen), C5. */
+export function typingOther(draft: QuestionDraft, q: OwnerQuestion): boolean {
+  return draft.other !== undefined && Object.hasOwn(draft.other, q.question);
 }
 
-/** The approve body's `answers` and `notes` (blank notes dropped). A single-select answer is its label; a multi-select one the list. */
-export function questionBody(questions: readonly OwnerQuestion[], draft: QuestionDraft): { answers: Record<string, string | string[]>; notes?: Record<string, string> } {
+/** Whether every question has at least one pick, or a typed answer that is not only spaces. */
+export function questionComplete(questions: readonly OwnerQuestion[], draft: QuestionDraft): boolean {
+  return questions.every((q) => (typingOther(draft, q) ? (draft.other?.[q.question] ?? "").trim() !== "" : (draft.picks[q.question] ?? []).length > 0));
+}
+
+/**
+ * The approve body's `answers`, `notes` (blank notes dropped) and `other` (C5: the typed answers, present only when
+ * there is one). A single-select answer is its label; a multi-select one the list. A typed question is left out of
+ * `answers`, since the kernel takes a typed answer only for a question with no pick.
+ */
+export function questionBody(
+  questions: readonly OwnerQuestion[],
+  draft: QuestionDraft,
+): { answers: Record<string, string | string[]>; notes?: Record<string, string>; other?: Record<string, string> } {
   const answers: Record<string, string | string[]> = {};
+  const other: Record<string, string> = {};
   for (const q of questions) {
+    if (typingOther(draft, q)) {
+      other[q.question] = draft.other?.[q.question] ?? "";
+      continue;
+    }
     const picks = draft.picks[q.question] ?? [];
     answers[q.question] = q.multiSelect ? [...picks] : (picks[0] ?? "");
   }
+  const typed = Object.keys(other).length === 0 ? {} : { other };
   const notes: Record<string, string> = {};
   for (const q of questions) {
     const note = draft.notes[q.question];
     if (note !== undefined && note.trim() !== "") notes[q.question] = note;
   }
-  return Object.keys(notes).length === 0 ? { answers } : { answers, notes };
+  return Object.keys(notes).length === 0 ? { answers, ...typed } : { answers, notes, ...typed };
+}
+
+/** `draft` with Other chosen on `q` (its picks cleared, any text kept), or unchosen. */
+export function chooseOther(draft: QuestionDraft, q: OwnerQuestion, on: boolean): QuestionDraft {
+  const { [q.question]: kept, ...rest } = draft.other ?? {};
+  if (!on) return { ...draft, other: rest };
+  return { ...draft, picks: { ...draft.picks, [q.question]: [] }, other: { ...rest, [q.question]: kept ?? "" } };
 }
 
 /** `draft` with `label` picked (or unpicked, for a multi-select question) on `q`. */
@@ -142,7 +178,9 @@ export function togglePick(draft: QuestionDraft, q: OwnerQuestion, label: string
   const next = q.multiSelect ? (on ? [...current.filter((l) => l !== label), label] : current.filter((l) => l !== label)) : on ? [label] : [];
   // Keep the options' own order, so the answer reads the way the question listed them.
   const ordered = q.options.map((o) => o.label).filter((l) => next.includes(l));
-  return { ...draft, picks: { ...draft.picks, [q.question]: ordered } };
+  // A pick ends a typed answer on the same question (the kernel takes one or the other).
+  const other = on && draft.other !== undefined && Object.hasOwn(draft.other, q.question) ? chooseOther(draft, q, false).other : draft.other;
+  return { ...draft, picks: { ...draft.picks, [q.question]: ordered }, ...(other === undefined ? {} : { other }) };
 }
 
 export interface QuestionCardProps {
@@ -160,6 +198,7 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
   const groupId = useId();
   const pending = a.status === "pending";
   const lane = laneQuestionOf(a);
+  const offersOther = lane === undefined && a.other_refused === undefined;
   const introduced = introducedOf(a);
   return (
     <section className="approvals-merge" aria-labelledby={titleId} data-testid="question-card">
@@ -172,6 +211,8 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
         const name = `${groupId}-q${qi}`;
         const picked = draft.picks[q.question] ?? [];
         const answered = a.answers?.[q.question];
+        const typedAnswer = a.other?.[q.question] !== undefined;
+        const typing = typingOther(draft, q);
         const note = pending ? (draft.notes[q.question] ?? "") : (a.notes?.[q.question] ?? "");
         return (
           <fieldset key={q.question} className="approvals-question" data-testid="question" disabled={!pending || disabled}>
@@ -205,10 +246,31 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
                     </span>
                   </label>
                 ))}
+                {!offersOther ? null : (
+                  <label className="approvals-merge-text" data-testid="question-other" style={{ display: "flex", gap: "var(--space-2, 8px)", alignItems: "baseline" }}>
+                    <input type={q.multiSelect ? "checkbox" : "radio"} name={name} value="" checked={typing} onChange={(e) => onChange(chooseOther(draft, q, e.currentTarget.checked))} />
+                    <span>
+                      <strong>Other…</strong>
+                      <span className="approvals-well-note"> — type your own answer instead</span>
+                    </span>
+                  </label>
+                )}
+                {typing && offersOther ? (
+                  <label className="approvals-merge-text" style={{ display: "grid", gap: "var(--space-1, 4px)" }}>
+                    <span className="approvals-label">Your answer (goes to the run as the answer to this question)</span>
+                    <textarea
+                      data-testid="question-other-text"
+                      rows={2}
+                      maxLength={MAX_OTHER}
+                      value={draft.other?.[q.question] ?? ""}
+                      onChange={(e) => onChange({ ...draft, other: { ...(draft.other ?? {}), [q.question]: e.currentTarget.value } })}
+                    />
+                  </label>
+                ) : null}
               </div>
             ) : (
               <p className="approvals-merge-text" data-testid="question-answer">
-                {answered === undefined ? "Not answered." : <>Answered: <strong>{printable(answered)}</strong></>}
+                {answered === undefined ? "Not answered." : typedAnswer ? <>Answered in your own words: <strong>{printable(answered)}</strong></> : <>Answered: <strong>{printable(answered)}</strong></>}
               </p>
             )}
             {pending && lane?.held === true ? null : pending ? (

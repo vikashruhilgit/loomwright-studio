@@ -82,10 +82,14 @@ function ownerGrantOf(body: unknown): { readonly grant?: OwnerGrant } | { readon
   return { grant: { kind, tools: read.grant.mcp[kind] ?? [] } };
 }
 
-/** The `answers` and `notes` an approve body carries (28o), passed on unchecked; `decideApproval` checks them. */
-function answersOf(body: unknown): { readonly answers?: unknown; readonly notes?: unknown } {
-  const b = body as { answers?: unknown; notes?: unknown } | undefined;
-  return { ...(b?.answers === undefined ? {} : { answers: b.answers }), ...(b?.notes === undefined ? {} : { notes: b.notes }) };
+/** The `answers`, `notes` and typed `other` answers (C5) an approve body carries (28o), passed on unchecked; `decideApproval` checks them. */
+function answersOf(body: unknown): { readonly answers?: unknown; readonly notes?: unknown; readonly other?: unknown } {
+  const b = body as { answers?: unknown; notes?: unknown; other?: unknown } | undefined;
+  return {
+    ...(b?.answers === undefined ? {} : { answers: b.answers }),
+    ...(b?.notes === undefined ? {} : { notes: b.notes }),
+    ...(b?.other === undefined ? {} : { other: b.other }),
+  };
 }
 
 /** D65: an approve or deny of one approval, which the API server refuses to a kernel-started session. */

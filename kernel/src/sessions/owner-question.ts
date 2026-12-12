@@ -29,6 +29,8 @@ export const MAX_LABEL = 200;
 export const MAX_DESCRIPTION = 2000;
 /** The longest note the owner may add to one answer. */
 export const MAX_NOTE = 2000;
+/** The longest typed ("Other") answer the owner may give a question instead of a pick (C5), bounded like the note. */
+export const MAX_OTHER = MAX_NOTE;
 
 /** The text a declined question's tool call is denied with. */
 export const DECLINED_TEXT =
@@ -56,10 +58,15 @@ export interface OwnerQuestionPayload {
   readonly questions: readonly OwnerQuestion[];
 }
 
-/** The owner's answer: one value per question (keyed by its text), and an optional note per question. */
+/**
+ * The owner's answer: one value per question (keyed by its text), and an optional note per question. `other` names
+ * the questions the owner answered by typing instead of picking (C5), with the typed text, which is also that
+ * question's value in `answers` (the run gets it there, like a pick).
+ */
 export interface OwnerAnswers {
   readonly answers: Readonly<Record<string, string>>;
   readonly notes?: Readonly<Record<string, string>>;
+  readonly other?: Readonly<Record<string, string>>;
 }
 
 /** Whether a session under a policy with these tools gets the kernel's `canUseTool`, and so the tool. */
@@ -136,17 +143,37 @@ export function ownerQuestionsOf(payload: unknown): readonly OwnerQuestion[] | u
 }
 
 /**
- * The owner's answers checked against `questions`, or why they are refused. `answers` must name every question
- * (by its text) and nothing else: a single-select question takes exactly one of its labels (a string); a
- * multi-select one takes one or more of its labels (a string for one, or an array), stored comma-joined as the SDK
- * returns them. `notes` is optional: per question at most `MAX_NOTE` characters; an empty note is dropped.
+ * The owner's answers checked against `questions`, or why they are refused. Every question is answered exactly once,
+ * by a pick in `answers` or by a typed answer in `other`, and nothing else is named: a single-select question takes
+ * exactly one of its labels (a string); a multi-select one takes one or more of its labels (a string for one, or an
+ * array), stored comma-joined as the SDK returns them. `other` is optional (C5): per question with no pick, a typed
+ * answer of 1-`MAX_OTHER` characters (not only spaces, no NUL), which becomes that question's value as typed. A pick
+ * and a typed answer on one question, a typed answer for a question the card does not ask, and an empty one are
+ * refused. `notes` is optional: per question at most `MAX_NOTE` characters; an empty note is dropped.
  */
-export function checkOwnerAnswers(questions: readonly OwnerQuestion[], answers: unknown, notes: unknown): OwnerAnswers | { readonly error: string } {
+export function checkOwnerAnswers(questions: readonly OwnerQuestion[], answers: unknown, notes: unknown, other?: unknown): OwnerAnswers | { readonly error: string } {
   if (!isRecord(answers)) return { error: "answers must be an object of question text to the chosen option" };
+  if (other !== undefined && !isRecord(other)) return { error: "other must be an object of question text to the typed answer" };
   const known = new Map(questions.map((q) => [q.question, q] as const));
   for (const key of Object.keys(answers)) if (!known.has(key)) return { error: "answers name a question this card does not ask" };
+  const typed: Record<string, string> = Object.create(null) as Record<string, string>;
+  if (other !== undefined) {
+    for (const [key, value] of Object.entries(other)) {
+      const q = known.get(key);
+      if (q === undefined) return { error: "other names a question this card does not ask" };
+      if (Object.hasOwn(answers, key)) return { error: `"${q.header}" has both a pick and a typed answer: give one` };
+      const t = text(value, MAX_OTHER);
+      if (t === undefined) return { error: `the typed answer for "${q.header}" must be 1-${MAX_OTHER} characters` };
+      typed[key] = t;
+    }
+  }
   const out: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const q of questions) {
+    const own = typed[q.question];
+    if (own !== undefined) {
+      out[q.question] = own;
+      continue;
+    }
     if (!Object.hasOwn(answers, q.question)) return { error: `no answer for "${q.header}"` };
     const given = answers[q.question];
     const picked = Array.isArray(given) ? given : [given];
@@ -157,7 +184,8 @@ export function checkOwnerAnswers(questions: readonly OwnerQuestion[], answers: 
     if (new Set(picked).size !== picked.length) return { error: `the answer for "${q.header}" names an option twice` };
     out[q.question] = (picked as string[]).join(", ");
   }
-  if (notes === undefined) return { answers: out };
+  const withOther = Object.keys(typed).length === 0 ? {} : { other: typed };
+  if (notes === undefined) return { answers: out, ...withOther };
   if (!isRecord(notes)) return { error: "notes must be an object of question text to a note" };
   const kept: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const [key, value] of Object.entries(notes)) {
@@ -166,7 +194,7 @@ export function checkOwnerAnswers(questions: readonly OwnerQuestion[], answers: 
     if (note === undefined) return { error: `a note must be at most ${MAX_NOTE} characters` };
     if (note.trim() !== "") kept[key] = note;
   }
-  return Object.keys(kept).length === 0 ? { answers: out } : { answers: out, notes: kept };
+  return Object.keys(kept).length === 0 ? { answers: out, ...withOther } : { answers: out, notes: kept, ...withOther };
 }
 
 /** The tool input `canUseTool` gives back: the call's own input with the owner's answers (and notes as annotations). */
@@ -188,5 +216,5 @@ export function withKernelNote(questions: readonly OwnerQuestion[], owner: Owner
   if (kernelNote === undefined || kernelNote === "" || key === undefined) return owner;
   const own = owner.notes?.[key];
   const line = `${KERNEL_NOTE_PREFIX}${kernelNote}`;
-  return { answers: owner.answers, notes: { ...(owner.notes ?? {}), [key]: own === undefined ? line : `${own}\n\n${line}` } };
+  return { answers: owner.answers, notes: { ...(owner.notes ?? {}), [key]: own === undefined ? line : `${own}\n\n${line}` }, ...(owner.other === undefined ? {} : { other: owner.other }) };
 }
