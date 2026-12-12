@@ -273,7 +273,7 @@ It never sends a stream of progress, of `run_question_answered` events, or of ev
 
 **Not D51.** D51's "away" pauses scheduled work after a long absence; Remote mode only changes where decisions go. They are separate switches with separate names.
 
-An optional **quiet hours** window holds sends and releases them, one per decision, when it ends. It is off by default. A reminder is one re-send after an owner-set M minutes, or none; there's never a loop (D17's spirit).
+Later, owner's choice, off by default: quiet hours; one re-send after M minutes. Not built (not ruled on); tracked in `docs/OPEN_QUESTIONS.md`.
 
 ### 7.3 D51 (away)
 
