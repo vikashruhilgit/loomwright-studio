@@ -816,10 +816,10 @@ const setMachineWatchRoute = withEngine((_engine, req) => {
 const lanesRoute = withEngine(async (engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
-  return { status: 200, body: { workspace_id: ws.id, runs: await workspaceLanes(req.store, ws.path, { installOf: laneReadInstallOf(req.store, () => engine.resolveInstall(ws.path).installPath) }) } };
+  return { status: 200, body: { workspace_id: ws.id, runs: await workspaceLanes(req.store, ws.path, { installOf: laneReadInstallOf(req.store, () => engine.resolveInstall(ws.path).installPath), answerInstallOf: (id) => installOfSession(req.store, id) }) } };
 });
 
-/** lq8 (D60): the owner's answer to one lane question (`lane-answer`, or `lane-scope-decide` for a lane held `scope_hold`, with the lane command env). The API server refuses it to a session. */
+/** lq8 (D60): the owner's answer to one lane question (`lane-answer`, a lane held `scope_hold` included (D79: Loomwright runs the decision), with the lane command env). The API server refuses it to a session. */
 const laneAnswerRoute = withEngine(async (engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
@@ -837,7 +837,7 @@ const lanePageRoute = withEngine(async (engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
   const runId = req.params.run_id ?? "";
-  const view = await lanePage(req.store, ws.path, runId, { installOf: laneReadInstallOf(req.store, () => engine.resolveInstall(ws.path).installPath), activeInstall: () => activeInstallOf(engine, ws.path) });
+  const view = await lanePage(req.store, ws.path, runId, { installOf: laneReadInstallOf(req.store, () => engine.resolveInstall(ws.path).installPath), answerInstallOf: (id) => installOfSession(req.store, id), activeInstall: () => activeInstallOf(engine, ws.path) });
   return view === undefined ? refusal("not_found", `no kernel-started parallel run ${runId} in this workspace`) : { status: 200, body: { workspace_id: ws.id, run: view } };
 });
 

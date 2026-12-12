@@ -2188,19 +2188,20 @@ export interface LaneQuestion {
   readonly asked_at: string | null;
   /** S10: every part, in order; absent from a kernel before S10 (then the question is its one part). */
   readonly parts?: readonly LaneQuestionPart[];
-  /** Only for a lane held `scope_hold` (Loomwright's scope re-gate, `tool_use_id` `scope_hold`), answered by `lane-scope-decide`. */
+  /** Only for a lane held `scope_hold` (Loomwright's scope re-gate, `tool_use_id` `scope_hold`), answered by `lane-answer … scope_hold` (18.15.0+). */
   readonly scope?: ScopeHoldView;
 }
 
 /**
- * A lane held before it writes code because its files may overlap another lane of the wave. `gate` is the question it
- * answers (`null`: none Studio can offer); `waits_for` the lane a chosen Serialize waits for (choosing Serialize again
- * re-checks it); `after` the lanes a Serialize may wait for; `check` Loomwright's read-only re-check lines.
+ * A lane held before it writes code (Loomwright's scope re-gate). `gate` is the question's header (`LP-SCOPE`,
+ * `AUT-OVERLAP`, …; `scope_clear` and `scope_wait` take no answer); `answerable` whether Studio can answer it here
+ * (Loomwright 18.15.0 or later, and the question has options; else it is shown read-only); `waits_for` the lane a
+ * chosen Serialize waits for; `check` Loomwright's read-only re-check lines.
  */
 export interface ScopeHoldView {
-  readonly gate: "AUT-OVERLAP" | "LP-SCOPE" | null;
+  readonly gate: string | null;
+  readonly answerable: boolean;
   readonly waits_for: string | null;
-  readonly after: readonly string[];
   readonly check: readonly string[] | null;
 }
 
@@ -2234,7 +2235,7 @@ export interface LaneAnswerBody {
   readonly label: string;
   /** S10: one choice per part, in order, for a question with several parts; `labels[0]` is `label`. Sent together as one answer. */
   readonly labels?: readonly string[];
-  /** A scope hold's Serialize only: the lane it waits for. */
+  /** Accepted and ignored since D79 (recorded on the event only): Loomwright's rebuilt scope question names the lane a Serialize waits for. */
   readonly after?: string;
   /**
    * S2: a relayed question only (a scope hold takes none): the owner's note, at most 2000 characters, passed to
@@ -2243,7 +2244,7 @@ export interface LaneAnswerBody {
   readonly note?: string;
 }
 
-/** What a scope hold's answer came to (`lane-scope-decide`). */
+/** What a scope hold's answer came to: the `lane-scope-decide` Loomwright ran after `lane-answer … scope_hold` (D79). */
 export type ScopeAnswerStatus = "released" | "relaunch_not_started" | "held" | "integrate" | "deferred" | "dropped" | "done";
 
 /** `line`: Loomwright's last line, or for a scope hold the outcome in words, with Loomwright's own `lines`. A refusal may carry `lines` too. */
@@ -2476,6 +2477,8 @@ export interface ManagerAnswer {
   /** D65: a waive's check to run after the merge, and its tracked follow-up task. */
   readonly post_merge_validation?: string;
   readonly follow_up_task?: number;
+  /** D83: how this answer stands to each earlier answer in the run on the same gate and lane (`same` or `unrelated`; a `differs` answer is held for the owner, never recorded here). */
+  readonly prior_answers?: readonly { readonly id: number; readonly stance: "same" | "differs" | "unrelated"; readonly why?: string }[];
 }
 
 /** lq5: the Manager's newest "run next" suggestion for one queued run (a `run_next_suggested` event). The order is the owner's. */

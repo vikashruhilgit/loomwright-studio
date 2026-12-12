@@ -29,7 +29,7 @@ import type { LaneCounts, LaneKernelState, LaneStopOutcome, PsRead, ScriptRun, S
 import { laneProgress } from "./lane-log.js";
 import type { LaneLogLine } from "./lane-log.js";
 import type { LaneRunRow } from "./lane-watch.js";
-import { questionViews } from "./lane-view.js";
+import { answersScopeQuestion, questionViews } from "./lane-view.js";
 import { laneTellState, supportsOwnerNote } from "./lane-note.js";
 import type { LaneTellState } from "./lane-note.js";
 import type { LaneQuestionView, LaneViewDeps } from "./lane-view.js";
@@ -238,7 +238,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
     ]);
     detail = parseLaneStatusDetail(status.stdout);
     if (detail === undefined) readError = readError ?? `lane_status_unreadable: ${firstLine(status.stdout) || firstLine(status.stderr) || `exit ${String(status.code)}`}`;
-    if (inbox.ok) questions = await questionViews(run, install, r, inbox.questions, parseLaneStatus(status.stdout) ?? []);
+    if (inbox.ok) questions = await questionViews(run, install, r, inbox.questions, answersScopeQuestion(install) && answersScopeQuestion((deps.answerInstallOf ?? deps.installOf)(r.coordinator_session)));
     else readError = readError ?? inbox.reason;
   }
   const kernelStates = new Map((kernel?.states ?? []).map((s) => [s.lane, s.state]));

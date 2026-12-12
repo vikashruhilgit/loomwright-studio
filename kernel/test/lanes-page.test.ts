@@ -131,7 +131,8 @@ describe("the Lanes page read (lanePage)", () => {
     const scoped: ScriptRun = async (_s, args) => ({ code: 0, stdout: args.includes("--inbox") ? j({ ...INBOX, questions: [hold] }) : args[0] === "lane-scope-check" ? "shares app/x.ts with L1\n" : j(STATUS), stderr: "" });
     const view = await lanePage(env.store, env.checkout, RUN, { ...deps, run: scoped });
     const q = view?.lanes.find((l) => l.lane === "L2")?.questions[0];
-    expect(q?.scope).toMatchObject({ gate: "AUT-OVERLAP", waits_for: null, after: ["L1"] });
+    // "/lw-install" has no plugin.json, so its version can't be read: shown, not answerable (lane-scope-hold.test.ts covers 18.15.0+).
+    expect(q?.scope).toEqual({ gate: "AUT-OVERLAP", answerable: false, waits_for: null, check: ["shares app/x.ts with L1"] });
   });
 
   it("is undefined for a run the kernel did not link, and keeps the kernel's own reads when Loomwright can't be read", async () => {

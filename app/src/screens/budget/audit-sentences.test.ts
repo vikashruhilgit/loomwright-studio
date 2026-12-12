@@ -365,6 +365,16 @@ describe("the sentences", () => {
     );
   });
 
+  it("D81: a wake the kernel's own policy spent, re-armed by a later kernel, reads as what happened and claims no wake", () => {
+    const run = "automate-2026-12-11-224501";
+    expect(auditSentence("coordinator_wake_rearmed", { lane_run: 8, parent_run_id: run, session: 499, denials: ["Bash: checkout_confinement"], keys: ["state L8 ready_for_release"], kernel_started_at: "2026-12-12T09:00:00.000Z" }, refs())).toBe(
+      `The kernel's command policy had refused calls of session 499 of run ${run} (Bash: checkout_confinement), and its lanes did not move; this kernel started later, so state L8 ready_for_release can wake the coordinator once more.`,
+    );
+    expect(auditSentence("coordinator_wake_rearmed", {}, refs())).toBe(
+      "The kernel's command policy had refused calls of a session, and its lanes did not move; this kernel started later, so the same state can wake the coordinator once more.",
+    );
+  });
+
   it("D68: a session held open for its background work, and its release, read as what happened", () => {
     const r = refs();
     const held = auditSentence("session_input_held", { tasks: ["b1"], ceiling_ms: 7_200_000 }, r);
