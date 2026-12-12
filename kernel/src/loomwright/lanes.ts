@@ -290,6 +290,8 @@ export interface LaneAnswerFile {
   readonly note: string | null;
   readonly source: string | null;
   readonly via: string | null;
+  /** When Loomwright took the answer (the file's `at`), as written; `null` when the file has none. */
+  readonly at: string | null;
 }
 
 /**
@@ -315,7 +317,7 @@ export function readLaneAnswer(laneDir: string, toolUseId: string): LaneAnswerFi
   const values = Object.values(answers);
   if (values.length === 0 || !values.every((v): v is string => typeof v === "string")) return undefined;
   const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
-  return { answers: answers as Record<string, string>, label: values.join(" / "), note: text(b.note), source: text(b.source), via: text(b.via) };
+  return { answers: answers as Record<string, string>, label: values.join(" / "), note: text(b.note), source: text(b.source), via: text(b.via), at: text(b.at) };
 }
 
 /** One row of a parent's `.lanes` table (`automate-lanes.sh` D6: TSV, `-` empty). */

@@ -41,8 +41,8 @@ import { enqueueEvent } from "../loop/queue.js";
 import { recordNotification } from "../notifications/record.js";
 import { ALWAYS_HELD_TOOLS } from "../sessions/policy.js";
 import type { Store } from "../store/store.js";
-import { laneAnsweredElsewhereOf, withdrawReplaced } from "./replace.js";
-import type { LaneAnsweredElsewhere } from "./replace.js";
+import { laneAnsweredElsewhereOf, laneTwinOfOf, withdrawReplaced } from "./replace.js";
+import type { LaneAnsweredElsewhere, LaneTwinOf } from "./replace.js";
 import { checkOwnerAnswers, ownerQuestionsOf } from "../sessions/owner-question.js";
 import type { OwnerAnswers } from "../sessions/owner-question.js";
 
@@ -285,6 +285,11 @@ export interface ApprovalView {
    * `null`: outside Studio). Present only then.
    */
   readonly answered_elsewhere?: LaneAnsweredElsewhere;
+  /**
+   * For a coordinator's question card the kernel closed as answered because the lane question it restated had its answer
+   * (`closeAnsweredLaneCard`'s `twinOf`): that lane question. Present only then.
+   */
+  readonly lane_twin_of?: LaneTwinOf;
 }
 
 const COLUMNS = "id, requesting_agent, requesting_session, action, payload_json, requested_at, status, decision, decided_by, decided_at, playbook";
@@ -482,7 +487,7 @@ function approvalDisplay(store: Store, id: number): string | null {
 function approvalApply(
   store: Store,
   id: number,
-): Pick<ApprovalView, "applied" | "apply_refused" | "apply_detail" | "replaced_by" | "withdrawn_for_discard" | "answers" | "notes" | "withdrawn_question" | "answered_elsewhere"> {
+): Pick<ApprovalView, "applied" | "apply_refused" | "apply_detail" | "replaced_by" | "withdrawn_for_discard" | "answers" | "notes" | "withdrawn_question" | "answered_elsewhere" | "lane_twin_of"> {
   const json = store
     .prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'approval_decided' AND json_extract(payload_json, '$.id') = ? ORDER BY id LIMIT 1")
     .pluck()
@@ -499,6 +504,7 @@ function approvalApply(
           notes?: unknown;
           withdrawn_question?: unknown;
           answered_elsewhere?: unknown;
+          lane_twin_of?: unknown;
         } | null)
       : null;
   const replaced = typeof decided?.replaced_by === "number" ? { replaced_by: decided.replaced_by } : {};
@@ -509,6 +515,7 @@ function approvalApply(
     ...(stringRecord(decided?.notes) === undefined ? {} : { notes: stringRecord(decided?.notes) as Record<string, string> }),
     ...(typeof decided?.withdrawn_question === "string" ? { withdrawn_question: decided.withdrawn_question } : {}),
     ...(laneAnsweredElsewhereOf(decided?.answered_elsewhere) === undefined ? {} : { answered_elsewhere: laneAnsweredElsewhereOf(decided?.answered_elsewhere) as LaneAnsweredElsewhere }),
+    ...(laneTwinOfOf(decided?.lane_twin_of) === undefined ? {} : { lane_twin_of: laneTwinOfOf(decided?.lane_twin_of) as LaneTwinOf }),
   };
   if (typeof decided?.applied === "string") return { applied: decided.applied, ...replaced, ...discarded, ...answered };
   if (typeof decided?.apply_refused === "string") {
