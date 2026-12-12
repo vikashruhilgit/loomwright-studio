@@ -14,14 +14,14 @@ import type { GuiPart } from "../src/gui/index.js";
 const PART_NAMES = ["tasks", "playbook-history", "schedules", "memory", "budget-audit", "settings", "paused-runs", "discard-attempt", "run-queue"];
 
 describe("the gui feature (phase 7 foundation)", () => {
-  it("is tenth in the registry, after integrations and before automate (last), and merges with no conflict", () => {
-    expect(SHIPPED_CONTRIBUTIONS).toHaveLength(11);
+  it("is tenth in the registry, after integrations and before gateway and automate (last), and merges with no conflict", () => {
+    expect(SHIPPED_CONTRIBUTIONS).toHaveLength(12);
     expect(SHIPPED_CONTRIBUTIONS.map((c) => c.name).slice(8, 10)).toEqual(["integrations", GUI_NAME]);
     expect(SHIPPED_CONTRIBUTIONS[9]).toBe(guiContribution);
     expect(SHIPPED_CONTRIBUTIONS.at(-1)).toBe(automateContribution);
     expect(() => mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED)).not.toThrow();
     expect(mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED).contributors.at(-1)).toBe("automate");
-    expect(mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED).contributors.at(-2)).toBe("gui");
+    expect(mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED).contributors.at(-3)).toBe("gui");
   });
 
   it("names its nine parts in a fixed order: tasks, playbook-history, schedules, memory, budget-audit, settings, paused-runs, discard-attempt, run-queue", () => {
