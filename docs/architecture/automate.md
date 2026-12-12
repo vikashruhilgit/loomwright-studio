@@ -369,7 +369,7 @@ Run automate-2026-12-09-005520, wave 3 (2026-12-11): the Manager answered no lan
 
 ### One run, one answer per gate and lane (D83)
 
-Run automate-2026-12-09-005520 (2026-12-12): Manager session 506 answered coordinator 505's stop question "continue anyway" for L7 and L9's requirement drift (event 112242, 04:48Z); Manager session 510, a fresh wake, answered card #138 (`AUT-DRIFT`, L9, the same drift range) "Revise" (event 112415, 05:40Z). Each wake is a new SDK session, and nothing told 510 about 506. Code: `kernel/src/automate/prior-answers.ts`.
+Run automate-2026-12-09-005520 (2026-12-12): Manager session 506 answered coordinator 505's stop question "continue anyway" for L7 and L9's requirement drift (event 112242, 04:48Z); Manager session 510, a fresh wake, answered card #138 (`AUT-DRIFT`, L9, the same drift range) "Revise" (event 112415, 05:40Z). Each wake is a new SDK session, and nothing told 510 about 506. Code: `kernel/src/automate/prior-answers.ts`. Evidence: `docs/evidence/manager-prior-answers.md`.
 
 - **Priors.** A question's scope is its gate (the card's header, the lane question's kind, or `run_stop_question`) and its lanes (a lane question's own lane, else every `L<n>` the question names; for a stop answer its answer text too). An earlier `run_question_answered` event of the same project and run is a prior when it shares a lane and its gate is the same or either side is a stop question (free text names no gate code). The newest ten count.
 - **In the wake.** The card, stop and lane wakes list the priors fenced as data (event id, when, who, gate, lanes, answer) and say how to acknowledge them.
