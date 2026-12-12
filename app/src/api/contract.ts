@@ -2235,7 +2235,7 @@ export interface LaneAnswerBody {
   readonly label: string;
   /** S10: one choice per part, in order, for a question with several parts; `labels[0]` is `label`. Sent together as one answer. */
   readonly labels?: readonly string[];
-  /** A scope hold's Serialize only: the lane it waits for. */
+  /** Accepted and ignored since D79 (recorded on the event only): Loomwright's rebuilt scope question names the lane a Serialize waits for. */
   readonly after?: string;
   /**
    * S2: a relayed question only (a scope hold takes none): the owner's note, at most 2000 characters, passed to

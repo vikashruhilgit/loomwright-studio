@@ -638,7 +638,7 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
 
 // ---- A parallel run's lane question (D64) -----------------------------------------------------------------------
 
-/** A lane question, named as the Lanes page names it. `after`: only for a scope hold's Serialize, the lane to wait for. */
+/** A lane question, named as the Lanes page names it. `after` is accepted and ignored since D79: Loomwright's rebuilt scope question names the lane a Serialize waits for. */
 export interface LaneRef {
   readonly parent_run_id: string;
   readonly lane: string;
