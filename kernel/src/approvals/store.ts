@@ -627,7 +627,7 @@ function messageAgent(store: Store, row: ApprovalRow): string | null {
  * `ALWAYS_HELD_TOOLS`. Each is a condition `STANDING_GRANT` matches on, so an
  * accepted `always` is a grant that can match.
  */
-function alwaysRefusal(store: Store, row: ApprovalRow): string | undefined {
+export function alwaysRefusal(store: Store, row: ApprovalRow): string | undefined {
   const requested = store
     .prepare<[number], string>(`SELECT (${REQUESTED_EVENT}) FROM approvals a WHERE a.id = ?`)
     .pluck()
