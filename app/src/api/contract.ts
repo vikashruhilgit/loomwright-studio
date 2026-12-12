@@ -2188,19 +2188,20 @@ export interface LaneQuestion {
   readonly asked_at: string | null;
   /** S10: every part, in order; absent from a kernel before S10 (then the question is its one part). */
   readonly parts?: readonly LaneQuestionPart[];
-  /** Only for a lane held `scope_hold` (Loomwright's scope re-gate, `tool_use_id` `scope_hold`), answered by `lane-scope-decide`. */
+  /** Only for a lane held `scope_hold` (Loomwright's scope re-gate, `tool_use_id` `scope_hold`), answered by `lane-answer … scope_hold` (18.15.0+). */
   readonly scope?: ScopeHoldView;
 }
 
 /**
- * A lane held before it writes code because its files may overlap another lane of the wave. `gate` is the question it
- * answers (`null`: none Studio can offer); `waits_for` the lane a chosen Serialize waits for (choosing Serialize again
- * re-checks it); `after` the lanes a Serialize may wait for; `check` Loomwright's read-only re-check lines.
+ * A lane held before it writes code (Loomwright's scope re-gate). `gate` is the question's header (`LP-SCOPE`,
+ * `AUT-OVERLAP`, …; `scope_clear` and `scope_wait` take no answer); `answerable` whether Studio can answer it here
+ * (Loomwright 18.15.0 or later, and the question has options; else it is shown read-only); `waits_for` the lane a
+ * chosen Serialize waits for; `check` Loomwright's read-only re-check lines.
  */
 export interface ScopeHoldView {
-  readonly gate: "AUT-OVERLAP" | "LP-SCOPE" | null;
+  readonly gate: string | null;
+  readonly answerable: boolean;
   readonly waits_for: string | null;
-  readonly after: readonly string[];
   readonly check: readonly string[] | null;
 }
 

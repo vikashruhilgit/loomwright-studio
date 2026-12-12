@@ -140,6 +140,24 @@ describe("a lane question's card (S5)", () => {
     expect(screen.getByTestId("question-gate").textContent).toBe("Answered in Studio by lw-manager: Process. Lane L3 has its answer; this card sent nothing.");
   });
 
+  // A lane held before it writes code (`scope_hold`, Loomwright 18.15.0+): the run that waits is the held lane, and its
+  // scope decision carries no note (Loomwright has no lane session to hand one to), so the card offers none.
+  it("a held lane's card: no note, and the gate line says Loomwright decides the lane with the choice", () => {
+    const heldCard = laneCard({ action: "Lane L6 is held: LP-SCOPE", payload: { ...LANE, lane: "L6", tool_use_id: "scope_hold", hold_key: "2026-12-10T13:23:05Z|LP-SCOPE|Extend Touches|Revise plan|Stop" } });
+    render(<QuestionCard approval={heldCard} questions={[ONE]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} />);
+    expect(screen.queryByTestId("question-note")).toBeNull();
+    expect(screen.getAllByTestId("question-option")).toHaveLength(ONE.options.length);
+    expect(screen.getByTestId("question-gate").textContent).toBe(
+      "Lane L6 of run automate-2026-12-09-005520 is held before it writes code until you decide. Answer sends your choice to Loomwright, which decides the lane with it. Decline leaves the lane held; you can still decide it on the Loomwright page, Lanes tab.",
+    );
+    cleanup();
+    render(<QuestionCard approval={{ ...heldCard, status: "denied", decision: "deny", decided_by: "kernel", withdrawn_question: "lane_question_gone" }} questions={[ONE]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} />);
+    expect(screen.getByTestId("question-gate").textContent).toBe("Withdrawn: lane L6 is no longer held for this question. It was decided elsewhere, or Loomwright asks it again with other options.");
+    cleanup();
+    render(<QuestionCard approval={laneCard()} questions={[ONE]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} />);
+    expect(screen.getByTestId("question-note")).toBeTruthy();
+  });
+
   it("Chat's card names its own button in the gate line (item 12)", () => {
     render(<QuestionCard approval={laneCard()} questions={[ONE]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} verb="Submit" />);
     expect(screen.getByTestId("question-gate").textContent).toContain("Submit sends your choice to the lane.");

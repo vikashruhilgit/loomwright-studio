@@ -684,7 +684,7 @@ function laneRunOf(store: Store, parentRunId: string, agent: string): { run: Lan
 }
 
 /** The lane question's kind: its header, or for a scope hold the gate it answers. `auto` (D65): a question with no header answers as `lane_question`. */
-export function laneQuestionKind(q: { readonly tool_use_id: string; readonly header: string | null; readonly question: string | null; readonly lane: string }, auto = false): string | ManagerResult {
+export function laneQuestionKind(q: { readonly tool_use_id: string; readonly header: string | null; readonly question: string | null; readonly lane: string; readonly options: readonly string[] }, auto = false): string | ManagerResult {
   if (q.tool_use_id === SCOPE_HOLD_ID) {
     // A decided Serialize waits on another lane, not on an answer: re-choosing it stays the owner's.
     if (scopeWaitOf(q) !== null) return no("scope_wait", `${q.lane} waits for another lane after Serialize: only the owner chooses Serialize again`);
@@ -698,7 +698,7 @@ export function laneQuestionKind(q: { readonly tool_use_id: string; readonly hea
  * The Manager's answer to a parallel run's lane question (D64): the same checks as a card (the caller is the project's
  * Manager, the kind is an allowed, policy-answerable catalog code, the question's options are exactly the catalog
  * row's and the answer is one of them, every citation is verbatim, the cap if any is not reached), then the owner's
- * own lane path (`answerLane`: `lane-answer`, or `lane-scope-decide` for a scope hold), recorded `by` the Manager.
+ * own lane path (`answerLane`: `lane-answer`, a held lane's `scope_hold` included), recorded `by` the Manager.
  */
 export async function answerLaneQuestion(store: Store, callerSession: number, input: LaneAnswerFull, catalog: CatalogRead, deps: LaneAnswerPathDeps): Promise<ManagerResult> {
   const agent = callerAgent(store, callerSession);
@@ -773,8 +773,8 @@ async function answerClaimedLaneQuestion(
   if (problem !== undefined) return no("citation_refused", problem);
   const envOf = deps.envOf;
   if (envOf === undefined) return no("lane_env_unavailable", "the kernel has no session manager to build the lane command env");
-  // Loomwright's `lane-answer` takes a note (`noteFor`: the Manager's note, else its reason). A scope hold's
-  // `lane-scope-decide` takes none, so none is sent there and the result says so; the note stays in Studio's record below.
+  // Loomwright's `lane-answer` takes a note (`noteFor`: the Manager's note, else its reason). A held lane's scope
+  // decision carries none, so none is sent there; the note stays in Studio's record below.
   const scopeHold = q.tool_use_id === SCOPE_HOLD_ID;
   const note = noteFor(input);
   // The owner's own path: the same inbox re-read, label check, Loomwright command and `lane_answered` event.

@@ -11,8 +11,10 @@
 // card asks single-select questions only, and exactly one pending question in that run's lane inbox has as many parts,
 // each with the header, the option labels and the question text of the card question in the same place: the whole text,
 // quoted in it, or restated by it (`./lane-mirror.ts`). S10: a lane question with several parts is answered as one
-// `lane-answer`, every part at once. A scope hold is never one: its re-gate is the coordinator's own
-// `lane-scope-decide`, which needs no stdin (D63). Anything else is no mirror, and nothing is sent.
+// `lane-answer`, every part at once. A scope hold is never a mirror: a coordinator that asks it is deciding its own
+// re-gate (D63). A held lane's question has its own kernel-held card instead (Loomwright 18.15.0+, D79), delivered like
+// any lane card, through `lane-answer … scope_hold` (`answerLane`), without the card's note (a scope decision has no lane
+// session to carry it). Anything else is no mirror, and nothing is sent.
 //
 // Exactly once, whichever surface answers first: a card is delivered at most once (a `lane_card_delivery` event claims it
 // before Loomwright runs), `answerLane` sends only to a question still pending in Loomwright's inbox, and Loomwright
@@ -36,7 +38,7 @@ import { resolvedPath } from "../protected-paths.js";
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import type { OwnerQuestion } from "../sessions/owner-question.js";
 import type { Store } from "../store/store.js";
-import { answerLane, answeredBefore, laneCardTargetOf, laneCardsOf, notifiedQuestions } from "./lane-view.js";
+import { answerLane, answeredBefore, cardAsks, laneCardTargetOf, laneCardsOf, notifiedQuestions } from "./lane-view.js";
 import { mirroredPartsOf } from "./lane-mirror.js";
 import type { LaneAnswerDeps, LaneCardTarget } from "./lane-view.js";
 
@@ -239,7 +241,8 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
       unread.push(`${r.parent_run_id}: ${inbox.reason}`);
       continue;
     }
-    const asked = inbox.questions.filter((x) => x.tool_use_id !== SCOPE_HOLD_ID);
+    // A held lane's question only for its own kernel-held card, and only the hold that card asks about.
+    const asked = inbox.questions.filter((x) => x.tool_use_id !== SCOPE_HOLD_ID || (held !== undefined && cardAsks(held, x)));
     // A stale claim finishes only its own question, never a new one the card might also mirror now; a lane card only its own.
     const own = stale ?? held;
     const mirrored = own === undefined ? mirroredPartsOf(cards, asked) : asked.filter((x) => x.lane === own.lane && x.tool_use_id === own.tool_use_id);
@@ -318,7 +321,7 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
   const answered = await answerLane(
     store,
     r.checkout,
-    { parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: answerLabels[0] as string, ...(answerLabels.length > 1 ? { labels: answerLabels } : {}), ...(note === undefined ? {} : { note }) },
+    { parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: answerLabels[0] as string, ...(answerLabels.length > 1 ? { labels: answerLabels } : {}), ...(note === undefined || q.tool_use_id === SCOPE_HOLD_ID ? {} : { note }) },
     { ...deps, by: row.decided_by ?? "owner", approvalId, ...(client === undefined ? {} : { client }) },
   );
   const done = deps.now();
