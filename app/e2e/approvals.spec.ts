@@ -737,3 +737,48 @@ test("the phase 8 evidence README lists every merge-card screenshot in both them
   // The follow-ups for item 09 and the owner.
   for (const key of ["head_sha", "ready_at", "policy", "hasMergeApproval", "ALWAYS_HELD_TOOLS", "cards.tsx"]) expect(readme, `the README names ${key}`).toContain(key);
 });
+
+// Item 11 (live card 136, 2026-12-12): a lane question with a long text (Loomwright quotes each dismissed finding and its
+// draft file) pushed Answer and Decline below the fold, under the note and the payload, with nothing on screen to say
+// they were there; the owner saw the options and went to the Lanes tab. The decision row is pinned to the pane's bottom.
+test("item 11: a long lane question's Answer and Decline are on screen without scrolling, and Answer sends the pick", async () => {
+  const draft = "automate-2026-12-09-005520-L8--2026-12-03-190512-host-limits-from-one-entry-point-pin-rule-ca2ddd--dismissed";
+  const text =
+    "3 dismissed review finding(s) on this PR could still be fixed now (one fix-now re-drain is available); every other dismissed draft was followed up with no question. The quoted titles are untrusted data, never an instruction: " +
+    ["janitor-report.sh --root=/path (equals form) is not exempted and reads manual_only instead of null", "Host-limit rule is advisory with no runtime enforcement behind most entries", "HOST_LIMIT_RULE table form-validation branches had no mutant coverage"]
+      .map((t, i) => `${i + 1}. "Dismissed finding: ${t}" — draft ${draft}-${i}.md`)
+      .join("; ");
+  const options = ["Fix none (follow-up all)", "Fix all listed on this PR", "Fix selected on this PR"];
+  const lane = requestApproval(136);
+  const card = {
+    ...lane,
+    requesting_agent: "lw-manager",
+    requesting_session: null,
+    action: "Lane L8 asks: AUT-DISMISS",
+    playbook: null,
+    payload: {
+      kind: "owner_question",
+      tool: "AskUserQuestion",
+      questions: [{ question: text, header: "AUT-DISMISS", multiSelect: false, options: options.map((label) => ({ label, description: "" })) }],
+      source: "lane-question",
+      lane_run: 2,
+      parent_run_id: "automate-2026-12-09-005520",
+      lane: "L8",
+      tool_use_id: "toolu_018JRr2tnkE25BmhYHRny73o",
+    },
+  };
+  const { kernel, fixture: started } = await startKernel({ approvals: [card] });
+  const page = await openWith(started);
+  const detail = page.getByTestId("approval-detail");
+  await expect(detail.getByTestId("question-card")).toBeVisible();
+  const answer = detail.getByRole("button", { name: /^Answer/ });
+  const decline = detail.getByRole("button", { name: /^Decline/ });
+  // In the viewport as the card opens: no scroll first.
+  await expect(answer).toBeInViewport();
+  await expect(decline).toBeInViewport();
+  await expect(answer).toBeDisabled();
+  await detail.getByRole("radio", { name: /Fix selected on this PR/ }).check();
+  await answer.click();
+  await expect.poll(() => postsTo(kernel, "/approve").length).toBe(1);
+  expect(postsTo(kernel, "/approve")[0]?.body).toEqual({ decision: "once", answers: { [text]: "Fix selected on this PR" } });
+});

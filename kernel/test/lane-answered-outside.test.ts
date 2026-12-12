@@ -87,8 +87,10 @@ describe("a lane question answered outside Studio closes its card as answered, n
     inbox = [];
     await notifyLaneQuestions(store, deps());
     const view = getApprovalView(store, id);
+    // Recorded as an answer, never a deny (live card 136): approved once, by the kernel that read an answer given outside Studio.
     expect(view).toMatchObject({
-      status: "denied",
+      status: "approved",
+      decision: "once",
       decided_by: "kernel",
       withdrawn_question: "lane_question_answered",
       answered_elsewhere: { label: "Save and exit", source: "human", via: "cli", studio_by: null },
@@ -113,7 +115,7 @@ describe("a lane question answered outside Studio closes its card as answered, n
     expect(await answerLane(store, checkout, { parent_run_id: RUN, lane: "L5", tool_use_id: ID, label: "Save and exit" }, deps())).toMatchObject({ ok: true });
     answerFile({ answers: { [TEXT]: "Save and exit" }, note: null, source: "human", via: "app", at: "2026-12-10T13:06:00Z" });
     await notifyLaneQuestions(store, deps());
-    expect(getApprovalView(store, cardId())?.answered_elsewhere).toEqual({ label: "Save and exit", source: "human", via: "app", studio_by: "owner" });
+    expect(getApprovalView(store, cardId())).toMatchObject({ status: "approved", decision: "once", decided_by: "owner", answered_elsewhere: { label: "Save and exit", source: "human", via: "app", studio_by: "owner" } });
     expect(threadLines()).toContain(`Approval ${cardId()} answered in Studio by owner: Save and exit (Lane L5 asks: LP-SAVE-NOTE)`);
   });
 
