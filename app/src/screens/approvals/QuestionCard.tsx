@@ -84,6 +84,15 @@ function laneGateText(a: Approval, lane: { readonly lane: string; readonly run: 
 }
 
 /**
+ * Item 11: the gate line of the coordinator's copy of a lane question, closed when that lane question had its answer:
+ * where it was answered, and that the run got the same answer. Every value read from the approval goes through `printable`.
+ */
+function twinText(a: Approval, e: NonNullable<Approval["answered_elsewhere"]>): string {
+  const lane = a.lane_twin_of === undefined ? "The lane" : `Lane ${printable(a.lane_twin_of.lane)}`;
+  return `${answeredElsewhereSentence(e)} ${lane} asked the same question and has this answer; the run got it too, so this card needed no answer.`;
+}
+
+/**
  * Item 11: where a lane question was answered when its card was not what answered it, as one sentence: "Answered outside
  * Studio: <label>.", "Answered by Loomwright's policy: <label>." or "Answered in Studio by <who>: <label>.". Escaped.
  */
@@ -156,7 +165,7 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
         const answered = a.answers?.[q.question];
         const note = pending ? (draft.notes[q.question] ?? "") : (a.notes?.[q.question] ?? "");
         return (
-          <fieldset key={q.question} className="approvals-question" data-testid="question" style={{ border: "none", margin: 0, padding: "var(--space-2, 8px) 0" }} disabled={!pending || disabled}>
+          <fieldset key={q.question} className="approvals-question" data-testid="question" disabled={!pending || disabled}>
             <legend className="approvals-label" data-testid="question-header">
               {printable(q.header)}
             </legend>
@@ -212,6 +221,8 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
           <>
             <strong>The run waits until you answer.</strong> {verb} sends your choice back to it; Decline tells it you won't answer, and it stops at this step. Stopping the session withdraws this card.
           </>
+        ) : !pending && a.answered_elsewhere !== undefined ? (
+          twinText(a, a.answered_elsewhere)
         ) : a.withdrawn_question !== undefined ? (
           "Withdrawn by the kernel before you answered: the session that asked has ended."
         ) : a.status === "denied" ? (

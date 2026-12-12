@@ -2,6 +2,7 @@
 // answer (`app/src/api/contract.ts`), with the fields a case does not care about set to a quiet default.
 import type {
   ApiResult,
+  Approval,
   LoomwrightActionRun,
   LoomwrightCatalogueEntry,
   LoomwrightReadinessCheck,
@@ -142,4 +143,31 @@ export function workspace(id: number, over: Partial<LoomwrightWorkspaceResponse>
 
 export function refused(status: number, error: string, message: string, extra: Record<string, unknown> = {}): ApiResult<unknown> {
   return { ok: false, status, body: { error, message, ...extra } };
+}
+
+/** A kernel-held lane question card (S5): `source: "lane-question"`, no session, one single-select question. */
+export function laneQuestionCard(id: number, lane: string, run: string, question = "Save the brief?", over: Partial<Approval> = {}): Approval {
+  return {
+    id,
+    requesting_agent: "lw-manager",
+    requesting_session: null,
+    action: `Lane ${lane} asks: LP-SAVE-NOTE`,
+    payload: {
+      kind: "owner_question",
+      tool: "AskUserQuestion",
+      source: "lane-question",
+      lane,
+      lane_run: 2,
+      parent_run_id: run,
+      tool_use_id: `toolu_${id}`,
+      questions: [{ header: "LP-SAVE-NOTE", multiSelect: false, question, options: [{ label: "Save and exit", description: "" }, { label: "Discard", description: "" }] }],
+    },
+    requested_at: AT,
+    status: "pending",
+    decision: null,
+    decided_by: null,
+    decided_at: null,
+    playbook: null,
+    ...over,
+  };
 }

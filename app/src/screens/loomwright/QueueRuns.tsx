@@ -3,9 +3,10 @@
 // a retired run, or one read from the meta branch, is not here). The card keeps #429's run state and Resume in its head
 // (`PlanRunHead`, `PlanRunBody`), then lists the run's items in the owner's order: Done, In progress, Next and Parked
 // (`queueItems`), each with its lane (a link to that lane on the Lanes page) and its PRs. Start lives on the Automate
-// runs tab, so a card offers no second Start. Every run-file and Loomwright value renders as React text only; a PR
+// runs tab, so a card offers no second Start. Its lanes' waiting questions are answered on the card (2026-12-12), with
+// the Approvals screen's form over the kernel-held lane cards (`approvals/LaneQuestionAnswer.tsx`). Every run-file and Loomwright value renders as React text only; a PR
 // opens only through the app's link allowlist (a plain GitHub pull URL).
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import type { LoomwrightAutomateRun, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { openExternalUrl } from "../integrations/actions";
@@ -18,6 +19,8 @@ import { QUEUE_GROUPS, QUEUE_GROUP_WORDS, planRunState, queueItems } from "./pla
 import type { PlanRunReads, PlanRunState, QueueItemRow } from "./planRun";
 import { laneLink, workspaceLink } from "./route";
 import { CopyButton } from "../../components/CopyValue/CopyValue";
+import { LaneQuestionAnswers, pendingLaneCards } from "../approvals/LaneQuestionAnswer";
+import { useResource } from "../../store/react";
 
 type Run = Extract<LoomwrightAutomateRun, { readonly kind: "run" }>;
 
@@ -59,6 +62,22 @@ function ItemRow({ api, workspace, runId, row }: { readonly api: StudioBridge; r
   );
 }
 
+/**
+ * The run's lane questions waiting on the owner (2026-12-12), answered on the card with the Approvals screen's form: the
+ * kernel-held cards of this run, from the shared approvals read. Nothing while none waits.
+ */
+function RunQuestions({ api, runId }: { readonly api: StudioBridge; readonly runId: string }) {
+  const approvals = useResource("approvals", api);
+  const count = pendingLaneCards(approvals?.data?.approvals, runId).length;
+  if (count === 0) return null;
+  return (
+    <section className="loomwright-group" aria-label={`Questions waiting in ${safe(runId)}`} data-testid="loomwright-queue-run-questions">
+      <h4 className="loomwright-label">{`Waiting on you (${count})`}</h4>
+      <LaneQuestionAnswers api={api} run={runId} />
+    </section>
+  );
+}
+
 function RunCard({ api, workspace, run, state, reads, calls }: { readonly api: StudioBridge; readonly workspace: number; readonly run: Run; readonly state: PlanRunState; readonly reads: PlanRunReads; readonly calls: PlanRunCalls }) {
   const [doneOpen, setDoneOpen] = useState(false);
   const plan = { kind: "plan" as const, origin: run.origin, path: run.source?.value ?? run.run_id, title: run.title, items: [] };
@@ -82,6 +101,8 @@ function RunCard({ api, workspace, run, state, reads, calls }: { readonly api: S
         </a>
       </p>
       <PlanRunBody state={state} plan={plan} start={undefined} calls={calls} workspace={workspace} />
+      {/* Only on the cards `shown` reports (running or parked): the Lanes rows defer to exactly those, so a question has one form. */}
+      {state.kind === "running" || state.kind === "parked" ? <RunQuestions api={api} runId={run.run_id} /> : null}
       {QUEUE_GROUPS.map((group) => {
         const inGroup = rows.filter((r) => r.group === group);
         if (inGroup.length === 0) return null;
@@ -131,7 +152,8 @@ export function QueueRuns({ api, workspace, pollMs, reads, calls, onShown }: { r
     .map((run) => ({ run, state: runStateOf(run, reads) }))
     .filter((c) => c.state.kind !== "start");
   const shown = cards.flatMap((c) => (c.state.kind === "running" || c.state.kind === "parked" ? [c.run.run_id] : [])).join("\n");
-  useEffect(() => {
+  // A layout effect, so the tab drops its own control for these runs before the card's form is painted (no frame shows both).
+  useLayoutEffect(() => {
     onShown(shown === "" ? [] : shown.split("\n"));
   }, [shown, onShown]);
   return (

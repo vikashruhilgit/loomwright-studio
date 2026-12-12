@@ -428,11 +428,21 @@
   color: var(--ink);
 }
 
-/* Decisions. */
+/* Decisions. Pinned to the bottom of the detail pane while the approval is pending, so a long card (a lane question
+   with its full text, the note and the payload) never pushes Answer / Decline below the fold: seen live on #136, where
+   the owner saw the options and the note but no button. It scrolls with the card only when the card is shorter. The
+   negative inset cancels the pane's bottom padding, so the row sits on the pane's edge and nothing shows beneath it. */
 .approvals-decide {
+  position: sticky;
+  bottom: calc(-1 * var(--space-5));
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  margin: 0 calc(-1 * var(--space-6)) calc(-1 * var(--space-5));
+  padding: var(--space-3) var(--space-6) var(--space-5);
+  border-top: 1px solid var(--hairline);
+  background: var(--ground);
 }
 .approvals-actions {
   display: flex;
@@ -546,4 +556,26 @@
 .approvals-empty-note {
   margin: 0 0 var(--space-2);
   color: var(--ink-secondary);
+}
+
+/* A lane question card answered where the lane is shown (Lanes tab, Queue card): QuestionCard, then Answer and the card link. */
+.lane-question-answers {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+.lane-question-answer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+.approvals-question {
+  border: none;
+  margin: 0;
+  padding: var(--space-2, 8px) 0;
+}
+.lane-question-answer .approvals-question {
+  padding-inline: var(--space-4);
 }

@@ -1,0 +1,53 @@
+{
+  "run": {
+    "lane_run": 2,
+    "parent_run_id": "automate-2026-12-09-005520",
+    "coordinator_session": 499,
+    "checkout": "/Users/vikashruhil/studio-work/loomwright"
+  },
+  "seen_keys": [
+    "state L7 scope_hold",
+    "state L8 ready_for_release",
+    "state L9 scope_hold",
+    "wave https://github.com/vikashruhilgit/loomwright/pull/1148 merged",
+    "wave https://github.com/vikashruhilgit/loomwright/pull/1165 merged"
+  ],
+  "block": null,
+  "classified": [
+    {
+      "kernel_started_at": "2026-12-12T03:40:00.000Z",
+      "rearm": null
+    },
+    {
+      "kernel_started_at": "2026-12-12T04:36:36.000Z",
+      "rearm": {
+        "session": 499,
+        "denials": [
+          "Bash: bash_shell_metacharacter",
+          "Bash: checkout_confinement"
+        ],
+        "keys": [
+          "state L7 scope_hold",
+          "state L8 ready_for_release",
+          "state L9 scope_hold"
+        ]
+      }
+    }
+  ],
+  "apply_on_snapshot": {
+    "lane_run": 2,
+    "woke": true,
+    "queue_id": 13658,
+    "keys": [
+      "state L7 scope_hold",
+      "state L8 ready_for_release",
+      "state L9 scope_hold"
+    ]
+  },
+  "apply_again_on_snapshot": {
+    "lane_run": 2,
+    "woke": false,
+    "why": "nothing_new",
+    "keys": []
+  }
+}

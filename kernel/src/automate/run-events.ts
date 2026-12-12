@@ -28,6 +28,17 @@
 // with the auto-mode standing: answer it, escalating only a risky one or a diversion. A run session's pending approval
 // card (an outward or persistent call) also wakes it once (`lw-manager-approval:<id>`), only to explain it to the owner;
 // the owner alone decides it. A finished run's wake lists its open post-merge follow-ups (a waive's validation).
+//
+// D78: a wake is admitted beside the Manager's own run sessions (`besideRuns`: a page run's coordinator is a session of
+// the Manager, D56, and the owner's `sessions_at_once` used to queue every wake behind it), and the brain handler reads
+// it again when it is delivered (`staleManagerWake`), so a question already decided starts no session. A stop's wake
+// says whether anything will resume the run without the owner (`resumeComing`), and none is queued once the run's resume
+// is. A coordinator's card that re-asks a relayed lane question (`laneTwinOf`, S1's mirror rule) gets no wake of its own:
+// the lane's question is the one Loomwright waits on, and once it is answered the inbox pass closes the copy with that
+// answer (`../loomwright/lane-view.ts` `notifyLaneQuestions`).
+//
+// D83: a card, stop or lane wake lists the run's earlier Manager answers on the same gate and lane (`prior-answers.ts`),
+// since each wake is a fresh session; the answer tool refuses an answer that does not acknowledge them.
 
 import { statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -61,9 +72,13 @@ import {
   runContextOf,
 } from "./question-routing.js";
 import type { CatalogRead, QuestionSettings } from "./question-routing.js";
+import { resumeComing } from "../loomwright/coordinator-wake.js";
+import { laneTwinOf } from "./lane-twin.js";
+import { lanesNamed, priorAnswers, priorAnswersLines } from "./prior-answers.js";
+import type { QuestionScope } from "./prior-answers.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { lastSessionMessage, laterRunSessionOf } from "./run-sessions.js";
-import { MANAGER_RUN_REF } from "./stale-run-wake.js";
+import { MANAGER_RUN_REF, laneQuestionSettled, stopMovedOn } from "./stale-run-wake.js";
 
 export { MANAGER_RUN_REF, staleManagerRunWake } from "./stale-run-wake.js";
 
@@ -192,6 +207,11 @@ function leftText(left: number | null | undefined): string {
   return `answers left in this run: ${left === undefined ? "unknown" : String(left)}`;
 }
 
+/** D83: the wake lines listing the run's earlier answers on the question's gate and lane (none when the run is unknown or there are none). */
+function priorLines(store: Store, p: Project, runId: string | undefined, scope: QuestionScope): string[] {
+  return runId === undefined ? [] : priorAnswersLines(priorAnswers(store, p.workspaceId, runId, scope));
+}
+
 function wake(store: Store, p: Project, sourceRef: string, lines: readonly string[], now: Date): boolean {
   return enqueueEvent(store, { kind: "message", payload: { text: lines.join("\n"), agent: p.manager }, sourceRef }, now).created;
 }
@@ -209,6 +229,8 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date): n
   for (const row of rows) {
     const ctx = runContextOf(store, row.requesting_session);
     if ("error" in ctx || ctx.workspaceId !== p.workspaceId) continue;
+    // D78: a coordinator's copy of a lane's question: the lane's own wake asks it, and the answer folds into this card.
+    if (laneTwinOf(store, row.id) !== undefined) continue;
     const questions = ownerQuestionsOf(JSON.parse(row.payload_json) as unknown) ?? [];
     const kind = questions.length === 1 ? (questions[0]?.header ?? "") : "(several questions)";
     const body = questions.map((q) => `${q.header}: ${q.question}\nOptions: ${q.options.map((o) => o.label).join(" | ")}`).join("\n\n");
@@ -220,6 +242,7 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date): n
         : p.settings.auto_mode
           ? `It asks several questions on one card, which the kernel answers only one at a time: call kernel_run_question_escalate with approval_id ${row.id} and ground "cannot_answer".`
           : "It asks several questions on one card: only the owner answers it.",
+      ...(questions.length === 1 ? priorLines(store, p, activeRunId(store, p.path), { kind, lanes: lanesNamed(kind, questions[0]?.question) }) : []),
       lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
     ];
     if (wake(store, p, `lw-manager-question:${row.id}`, lines, now)) n++;
@@ -269,11 +292,18 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date): n
     if ("error" in ctx || ctx.workspaceId !== p.workspaceId) continue;
     const held = store.prepare<[number], number>("SELECT COUNT(*) FROM approvals WHERE requesting_session = ? AND status = 'pending'").pluck().get(id) as number;
     if (held > 0 || laterRunSessionOf(store, id, ctx.launch) !== undefined || continuationQueued(store, id)) continue;
-    if (activeRunId(store, p.path) === undefined) continue;
+    // D78: the run moved on without the owner (its resume or a coordinator wake is queued): nothing stopped.
+    if (stopMovedOn(store, id) !== undefined) continue;
+    const runId = activeRunId(store, p.path);
+    if (runId === undefined) continue;
+    const coming = resumeComing(store, p.path, typeof ctx.launch.run.run_id === "string" ? ctx.launch.run.run_id : runId);
+    const last = lastSessionMessage(store, id);
     const lines = [
       `A run in project ${p.path} stopped: session ${id} ended its turn with no held call, and its run is not done. Its last words:`,
-      fence(lastSessionMessage(store, id) ?? "(nothing)"),
+      fence(last ?? "(nothing)"),
+      stalledLine(coming),
       `If it asks a question: ${standing(store, p, RUN_STOP_QUESTION, catalog, `and session_id ${id}`)} Name it by session_id ${id}.`,
+      ...priorLines(store, p, runId, { kind: RUN_STOP_QUESTION, lanes: lanesNamed(last) }),
       lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
     ];
     if (wake(store, p, `lw-manager-stop:${id}`, lines, now)) n++;
@@ -317,16 +347,10 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
     const kind = laneQuestionKind({ lane: e.lane, tool_use_id: toolUseId, header: typeof e.header === "string" ? e.header : null, question }, auto);
     if (typeof kind !== "string") continue;
     if (kindRefusal(p.settings, kind, catalog) !== undefined || capRefusal(store, p.settings, p.workspaceId, row.parent_run_id) !== undefined) continue;
-    // Already answered (by the owner on the Lanes page, or by the Manager), with Loomwright's acceptance: nothing to wake
-    // for. A relayed question's id is unique; a scope hold's id is not, so only an answer after this hold was recorded counts.
-    const answered = store
-      .prepare<[number, number, number, string, string], number>(
-        `SELECT 1 FROM events WHERE kind = 'lane_answered' AND id > ? AND session_id = ? AND json_extract(payload_json, '$.lane_run') = ?
-           AND json_extract(payload_json, '$.lane') = ? AND json_extract(payload_json, '$.tool_use_id') = ? AND json_extract(payload_json, '$.ok') = 1 LIMIT 1`,
-      )
-      .pluck()
-      .get(toolUseId === SCOPE_HOLD_ID ? row.id : 0, row.coordinator_session, row.lane_run, e.lane, toolUseId);
-    if (answered !== undefined) continue;
+    // Already answered (by the owner on the Lanes page or its card, or by the Manager) with Loomwright's acceptance, or
+    // its card closed: nothing to wake for. A scope hold's id repeats, so only an answer after this hold counts (D78:
+    // the same read the handler makes again when the wake is delivered, `laneQuestionSettled`).
+    if (laneQuestionSettled(store, row.lane_run, e.lane, key) !== undefined) continue;
     const options = Array.isArray(e.options) ? e.options.filter((o): o is string => typeof o === "string") : [];
     const lane = { parent_run_id: row.parent_run_id, lane: e.lane, tool_use_id: toolUseId };
     const serialize = toolUseId === SCOPE_HOLD_ID ? " (a Serialize also needs lane.after, the lane to wait for)" : "";
@@ -336,11 +360,31 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
       auto
         ? autoStanding(p, row.parent_run_id, answersLeft(store, p.settings, p.workspaceId, row.parent_run_id), `and lane ${JSON.stringify(lane)}${serialize}, or escalate with the same lane`)
         : `The owner allows you to answer ${kind} (${leftText(answersLeft(store, p.settings, p.workspaceId, row.parent_run_id))}). Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/, or the lane's own under the lane directory) or your memory, with kernel_run_question_answer and lane ${JSON.stringify(lane)}${serialize}; otherwise call kernel_run_question_escalate with the same lane. Never guess.`,
+      ...priorLines(store, p, row.parent_run_id, { kind, lanes: [e.lane] }),
       lookupGuide(store, p.manager, laneEvidence(store, row.checkout, row.parent_run_id, e.lane, toolUseId)),
     ];
     if (wake(store, p, `lw-manager-lane:${row.lane_run}:${e.lane}:${key}`, lines, now)) n++;
   }
   return n;
+}
+
+/**
+ * D78: what the stop wake says about a stall, from `resumeComing`. Session 491 (2026-12-11) told the owner "nothing will
+ * continue until the run is resumed" while the coordinator's resume was queued and the lane watcher armed; the wake now
+ * says which, and the Manager may call the run stalled only when the kernel says nothing will resume it.
+ */
+function stalledLine(coming: string | undefined): string {
+  if (coming === undefined) {
+    return "Nothing is set to resume this run without the owner: no coordinator is running or queued, its run lock is free and no lane watcher is armed. If its last words ask nothing, you may tell the owner it is stalled.";
+  }
+  const why = coming.startsWith("coordinator_live")
+    ? `a run session is live in its checkout (${coming.slice(coming.indexOf(":") + 2)})`
+    : coming.startsWith("resume_queued")
+      ? "its resume is queued"
+      : coming === "run_lock_held"
+        ? "a live process holds its run lock (Loomwright's own resume, or a coordinator outside Studio)"
+        : "the kernel watches its lanes and resumes the coordinator on their next event (D63)";
+  return `This run is not stalled: ${why}. Never tell the owner it is stalled or that they must resume it. If its last words ask nothing, end your turn without notifying the owner.`;
 }
 
 const lastRunFileSweep = new Map<number, number>();

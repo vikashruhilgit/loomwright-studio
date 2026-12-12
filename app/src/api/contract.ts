@@ -573,10 +573,13 @@ export interface Approval {
   readonly withdrawn_question?: string;
   /**
    * Item 11: a lane question's card the kernel closed because the lane was answered without it (`withdrawn_question`
-   * `lane_question_answered`): the label, Loomwright's `source` (`human`, `policy`) and `via`, and who answered it in
-   * Studio (`null`: outside Studio). Untrusted text: render escaped.
+   * `lane_question_answered`), or the coordinator's copy of that question (`lane_twin_of`): the label, Loomwright's
+   * `source` (`human`, `policy`) and `via`, and who answered it in Studio (`null`: outside Studio). The row is stored
+   * as an answer (approved once, by who answered it in Studio, else the kernel). Untrusted text: render escaped.
    */
   readonly answered_elsewhere?: { readonly label: string; readonly source: string | null; readonly via: string | null; readonly studio_by: string | null };
+  /** Item 11: for the coordinator's copy of a lane question, closed when the lane had its answer: that lane question. Untrusted text: render escaped. */
+  readonly lane_twin_of?: { readonly parent_run_id: string; readonly lane: string; readonly tool_use_id: string };
 }
 
 export interface ApprovalsQuery {
@@ -2473,6 +2476,8 @@ export interface ManagerAnswer {
   /** D65: a waive's check to run after the merge, and its tracked follow-up task. */
   readonly post_merge_validation?: string;
   readonly follow_up_task?: number;
+  /** D83: how this answer stands to each earlier answer in the run on the same gate and lane (`same` or `unrelated`; a `differs` answer is held for the owner, never recorded here). */
+  readonly prior_answers?: readonly { readonly id: number; readonly stance: "same" | "differs" | "unrelated"; readonly why?: string }[];
 }
 
 /** lq5: the Manager's newest "run next" suggestion for one queued run (a `run_next_suggested` event). The order is the owner's. */
