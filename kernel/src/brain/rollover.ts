@@ -13,7 +13,9 @@
 //      summary request: exactly the Summarize route's message (`summarizeText`, continuing the thread's newest started
 //      row, marked with `recordSummaryRequest`), whose reply the handler already writes to the thread's summary file
 //      (`memory/<agent>/threads/<thread>.md`, inspectable and editable, invariant 8). Once per thread
-//      (`thread_rollover_summary_queued`).
+//      (`thread_rollover_summary_queued`). Its own transaction, after the reply's: deliberately not folded into it, so
+//      a rollover failure can never roll back a written reply. A `kill -9` between the two loses only this check; the
+//      thread's next reply finds it still past the size and queues the summary then (one reply late, nothing lost).
 //   2. At the owner's next message in that thread (`rolloverOf`, before the handler plans its continuation): when the
 //      summary file exists, the message becomes the first message of a fresh thread with the old thread as its
 //      `summary` reference, exactly as Start fresh records it (the old thread `summarized_into` the new one, the new one
