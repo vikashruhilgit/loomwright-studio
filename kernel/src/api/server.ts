@@ -30,6 +30,7 @@ import { isMachineWatchWrite } from "../automate/machine-watch.js";
 import { isHealthActionWrite } from "../console/health.js";
 import { isMergeOverlapPolicyWrite } from "../loomwright/merge-overlap.js";
 import { isApprovalDecideWrite } from "../approvals/routes.js";
+import { isGatewayWrite } from "../gateway/routes.js";
 import type { AwayState } from "../console/away.js";
 import { isPaused, pauseOrigin, releasePause } from "../console/pause.js";
 import type { PauseOrigin, ReleaseVia } from "../console/pause.js";
@@ -773,6 +774,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // A kernel-started session's `studio` call never changes the away setting or answers its ask (D51).
       req.resume();
       send(res, 403, { error: "session_refused", message: "the away setting is the owner's: a session can't change it or answer its ask" });
+      return;
+    }
+    if (isGatewayWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D77: Remote mode and the gateway's timer are the owner's; a kernel-started session never sets them (it may only propose).
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "the messaging gateway's settings are the owner's: a session can't change them" });
       return;
     }
     if (isRunQueueWrite(req.method, path) && seenClientOf(req.headers) === "session") {

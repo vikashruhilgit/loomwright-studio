@@ -27,6 +27,8 @@ import { registerRoleUpgradeAudit } from "./brain/past-templates.js";
 import { Budget } from "./budget/index.js";
 import type { AgentLimitsLookup } from "./budget/index.js";
 import { registerLoomwrightCockpit } from "./console/loomwright.js";
+import { registerGateway } from "./gateway/gateway.js";
+import type { GatewayAdapter } from "./gateway/types.js";
 import { stopAllLanes } from "./loomwright/lane-watch.js";
 import { recordSessionOutput } from "./console/output.js";
 import { isPaused } from "./console/pause.js";
@@ -139,6 +141,13 @@ export interface KernelDeps {
    * daemon-deps.ts).
    */
   readonly sessionTokenMintFor?: (store: Store) => SessionTokenMint;
+  /**
+   * The messaging gateway's channel adapters (D77). Defaults to none: no channel
+   * is built into this build yet, so the gateway sends and receives nothing. A
+   * composition that is not the shipped daemon (the gateway's live check) passes
+   * the in-memory fake.
+   */
+  readonly gatewayAdapters?: readonly GatewayAdapter[];
   readonly startApiServer?: (options: ApiServerOptions, deps: ApiServerDeps) => Promise<ApiServer>;
   /** Defaults to `() => new Date()`. */
   readonly now?: () => Date;
@@ -450,6 +459,9 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
   let api: ApiServer | undefined;
   // lc-2: the Loomwright cockpit engine registered over this store (Design decision 2); dropped before the store closes.
   let unregisterCockpit: (() => void) | undefined;
+  // D77 build 2: the messaging gateway's live parts over this store, with the kernel's applier, so a decision from a
+  // chat channel is applied as one from the app. No channel adapter yet (Telegram is build 3), so its due work does nothing.
+  const unregisterGateway = registerGateway(store, { adapters: deps.gatewayAdapters ?? [], applier: approvalApplier });
   // D42 (23u): set while an auth-switch restart is under way; admission refuses `restarting` until then.
   let restartingUntil: Date | undefined;
   const onRestartRequested = options.onRestartRequested;
@@ -469,6 +481,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     setMachineHealthSource(undefined);
     await step(() => removeApiInfoIfOurs(apiInfoPath, pid));
     if (unregisterCockpit !== undefined) await step(() => (unregisterCockpit as () => void)());
+    await step(() => unregisterGateway());
     // Before the store closes, so no sink outlives its store.
     await step(() => unregisterProposedToolsAudit());
     await step(() => unregisterRoleUpgradeAudit());
