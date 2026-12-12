@@ -90,7 +90,7 @@ import { getAgent } from "../agents/registry.js";
 import { readAgentSettings } from "../agents/settings.js";
 import type { AgentSettingsRefusal } from "../agents/settings.js";
 import { AUTOMATE_RUN_KEY, handleAutomateRun } from "../automate/launch.js";
-import { staleManagerRunWake } from "../automate/stale-run-wake.js";
+import { isManagerWakeRef, staleManagerWake } from "../automate/stale-run-wake.js";
 import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
 import { messageOf } from "../loop/internal.js";
 import { enqueueEvent } from "../loop/queue.js";
@@ -378,9 +378,10 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     const fields = messageFieldsOf(store, event.payload);
     const row = replayOf ?? ensureBrainMessage(store, { queueId: event.id, agent, source: messageSourceOf(event.payload), text, ...fields }, now());
     if (FINAL_MESSAGE_STATUSES.includes(row.status)) return;
-    // Bug 5: a run's park or finish wake is read again before it starts a session; one the run has moved past starts none.
+    // Bug 5, D78: a Manager wake is read again before it starts a session; one whose question was decided, or whose run
+    // moved on, starts none.
     if (row.status === "queued" || row.status === "parked") {
-      const stale = staleManagerRunWake(store, event.sourceRef);
+      const stale = staleManagerWake(store, event.sourceRef);
       if (stale !== undefined) {
         finish(store, row, ["queued", "parked"], { status: "failed", detail: stale }, now());
         return;
@@ -467,13 +468,15 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
 
     // d. Start (or resume) the session: the step's first effect, so an admission refusal leaves nothing to repeat.
     const { model, permissionMode, policy } = session;
+    // D78: a Manager wake is admitted beside the Manager's own run sessions (its coordinator), not queued behind them.
+    const beside = isManagerWakeRef(event.sourceRef) ? { besideRuns: true as const } : {};
     let handle: SessionHandle | undefined;
     let started: { session_id: number; continuation?: Continuation } | { refused: string };
     try {
       started = await ctx.runStepAsync("start-session", async () => {
         if (continuing && plan?.replay !== undefined) {
           // A continuation: the resume, else (a precondition refused) the one replay. An admission refusal parks either.
-          const base = { agent, ...(event.taskId === null ? {} : { task: event.taskId }), model, permissionMode, cwd, policy };
+          const base = { agent, ...(event.taskId === null ? {} : { task: event.taskId }), model, permissionMode, cwd, policy, ...beside };
           if (plan.resumeFrom !== undefined) {
             try {
               handle = await sessions.startSession({ ...base, prompt: contextOf({ resumed: true, ...refs }), continueFrom: plan.resumeFrom });
@@ -494,8 +497,8 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
         const resumeId = interruptedAgentSession(store, agent, event.taskId);
         handle =
           resumeId === undefined
-            ? await sessions.startSession({ agent, ...(event.taskId === null ? {} : { task: event.taskId }), prompt, model, permissionMode, cwd, policy })
-            : await sessions.resumeSession(resumeId, { prompt, permissionMode, cwd, policy });
+            ? await sessions.startSession({ agent, ...(event.taskId === null ? {} : { task: event.taskId }), prompt, model, permissionMode, cwd, policy, ...beside })
+            : await sessions.resumeSession(resumeId, { prompt, permissionMode, cwd, policy, ...beside });
         return { session_id: handle.id };
       });
     } catch (err) {

@@ -1,5 +1,6 @@
 // Store helpers shared by the meter, the cap tracker and admission. Not part
 // of the module's public surface.
+import { runLaunchOf } from "../automate/run-sessions.js";
 import type { Store } from "../store/store.js";
 import { agentDailyTokenLimit, validateApiKeyFallbackPolicy } from "./types.js";
 import type {
@@ -376,28 +377,33 @@ interface LiveSessionRow {
  * refusal names it with the `studio session abandon <id>` hint. A `resume`
  * that names its own session (`AdmissionRequest.session`, a safe integer)
  * leaves that row out, so a session's own retry or the resume of its own
- * orphan never refuses itself. The first refusal per agent per hour appends
- * one `notify`. A `null` agent or an agent with no limit passes (`null`).
- * Call inside a transaction.
+ * orphan never refuses itself. A Manager wake (`besideRuns`, D78) leaves the
+ * agent's kernel run sessions out of the count, so its coordinator never holds
+ * the slot a run question's wake needs; the Manager's other sessions still
+ * count. The first refusal per agent per hour appends one `notify`. A `null`
+ * agent or an agent with no limit passes (`null`). Call inside a transaction.
  */
 export function sessionsAtOnceRefusal(
   store: Store,
   auth: BudgetAuth,
   limit: number | undefined,
-  request: { readonly kind: string; readonly agent: string | null; readonly session?: number },
+  request: { readonly kind: string; readonly agent: string | null; readonly session?: number; readonly besideRuns?: boolean },
   now: Date,
   ref: EventRef,
   at: string,
 ): AgentRefusalOf<"agent_sessions_at_once"> | null {
   if (request.agent === null || limit === undefined) return null;
   const own = request.kind === "resume" && Number.isSafeInteger(request.session) ? (request.session as number) : null;
-  const live = store
+  const rows = store
     .prepare<[string, number | null, number | null], LiveSessionRow>(
       `SELECT id, status FROM sessions
         WHERE agent = ? AND status IN ('starting', 'running', 'orphaned') AND (? IS NULL OR id <> ?)
         ORDER BY id`,
     )
     .all(request.agent, own, own);
+  // D78: a Manager wake leaves the agent's kernel run sessions out (a run session is one a kernel `automate-run` step
+  // started, `runLaunchOf`). A run session still `starting` has no done step yet, so it counts (fail toward the limit).
+  const live = request.besideRuns === true ? rows.filter((r) => runLaunchOf(store, r.id) === undefined) : rows;
   if (live.length < limit) return null;
   const retryAt = new Date(now.getTime() + SESSIONS_AT_ONCE_RECHECK_MS).toISOString();
   const orphaned = live.filter((r) => r.status === "orphaned").map((r) => r.id);
@@ -452,7 +458,7 @@ export function agentRefusal(
   config: BudgetConfig,
   lookup: ((agent: string) => AgentLimitsLookup) | undefined,
   clock: Clock,
-  request: { readonly kind: string; readonly agent: string | null; readonly session?: number },
+  request: { readonly kind: string; readonly agent: string | null; readonly session?: number; readonly besideRuns?: boolean },
   now: Date,
   ref: EventRef,
   at: string,

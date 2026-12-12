@@ -537,6 +537,13 @@ interface ResumeContext {
   readonly githubEnv: ChildEnv;
   /** Loomwright's PR claim holder (28g, `ResumeSessionParams.claimHolder`), or `undefined`. Every retry attempt launches with it. */
   readonly claimHolder: string | undefined;
+  /** D78: every retry attempt's admission is asked beside the agent's run sessions (`ResumeSessionParams.besideRuns`). */
+  readonly besideRuns: boolean;
+}
+
+/** D78: the `besideRuns` part of an admission request: the key only when set, so every other request is unchanged. */
+function besideRunsOf(besideRuns: boolean | undefined): { readonly besideRuns?: true } {
+  return besideRuns === true ? { besideRuns: true } : {};
 }
 
 /**
@@ -1079,7 +1086,7 @@ export class SessionManager {
 
     // lq8 (D60): a kernel run launch runs on the run provider; every other session on the session provider.
     const auth = this.#providerFor(params.authUse);
-    const startRequest: AdmissionRequest = { kind: "start", agent: params.agent, account: auth.account, provider: auth.id, task: params.task ?? null, ...playbookOf(params.playbook) };
+    const startRequest: AdmissionRequest = { kind: "start", agent: params.agent, account: auth.account, provider: auth.id, task: params.task ?? null, ...playbookOf(params.playbook), ...besideRunsOf(params.besideRuns) };
     this.#admit(startRequest);
 
     let env: ChildEnv;
@@ -1404,7 +1411,7 @@ export class SessionManager {
     const playbook = params.playbook ?? row.playbook;
     // lq8 (D60): a resume runs on the provider the session ran on (a session never moves to another account).
     const auth = this.#providerOfRow(row);
-    const resumeRequest: AdmissionRequest = { kind: "resume", agent: row.agent, account: auth.account, provider: auth.id, task: row.task_id, ...playbookOf(playbook), session: id };
+    const resumeRequest: AdmissionRequest = { kind: "resume", agent: row.agent, account: auth.account, provider: auth.id, task: row.task_id, ...playbookOf(playbook), session: id, ...besideRunsOf(params.besideRuns) };
     this.#admit(resumeRequest);
 
     // A live, write-granted session needs its down-scoped token again: minted before the row is touched (a refusal leaves it as it was).
@@ -1464,6 +1471,7 @@ export class SessionManager {
       playbook,
       githubEnv,
       claimHolder,
+      besideRuns: params.besideRuns === true,
     };
 
     let first: Attempt;
@@ -2267,6 +2275,7 @@ export class SessionManager {
         task: ctx.taskId,
         ...playbookOf(ctx.playbook),
         session: live.id,
+        ...besideRunsOf(ctx.besideRuns),
       });
       if (decision.admitted) return false;
       payload = { reason: "admission_refused", refusal: decision.reason, retry_at: decision.retryAt, attempt: n };

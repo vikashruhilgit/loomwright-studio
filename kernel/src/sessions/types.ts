@@ -281,6 +281,8 @@ export interface StartSessionParams {
    * launch (`automate/launch.ts`) passes it. Absent: the session provider.
    */
   readonly authUse?: "run";
+  /** D78: admit beside the agent's live run sessions (`AdmissionRequest.besideRuns`). Only a Manager wake passes it. */
+  readonly besideRuns?: boolean;
 }
 
 export interface ResumeSessionParams {
@@ -307,6 +309,8 @@ export interface ResumeSessionParams {
   readonly dryRun?: boolean;
   /** As `StartSessionParams.claimHolder`: every attempt of this resume carries it. Absent ⇒ none. */
   readonly claimHolder?: string;
+  /** D78: as `StartSessionParams.besideRuns`, on every attempt of this resume. */
+  readonly besideRuns?: boolean;
 }
 
 /** Resume is retryable, up to this many attempts in total (AC6). */
@@ -481,6 +485,13 @@ export interface AdmissionRequest {
    * live row (fail closed).
    */
   readonly session?: number;
+  /**
+   * D78: a project Manager's wake (`../brain/handler.ts`, from a kernel-written `lw-manager-*` queue ref) is admitted
+   * beside the Manager's own run sessions: the agent's `sessions_at_once` count leaves out its live kernel run sessions
+   * (a page run's coordinator, D56), so a lane question raised while the coordinator runs is answered then, not after it
+   * ends. Every other live session of the agent still counts. Absent: every live row counts, as before.
+   */
+  readonly besideRuns?: boolean;
 }
 
 /**
