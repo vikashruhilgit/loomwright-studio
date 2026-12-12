@@ -17,7 +17,7 @@ import { ensureBrainMessage } from "../src/brain/messages.js";
 import { recordMessageThread, recordStartFresh, setContinuation } from "../src/brain/threads.js";
 import { CONTINUED_MARK, MAX_TITLE_CHARS, sessionTitle, threadTitle, titleLine } from "../src/brain/titles.js";
 import { outputPart } from "../src/console/output.js";
-import { readTokensOf, threadsPart } from "../src/console/threads.js";
+import { threadsPart } from "../src/console/threads.js";
 import { SESSION_CONTEXT_EVENT } from "../src/sessions/context-size.js";
 import { compileRoutePath, matchRoutePath } from "../src/features/index.js";
 import type { ContributedRoute, ContributedRouteResponse } from "../src/features/index.js";
@@ -325,13 +325,5 @@ describe("GET /threads/:agent thread fields and figures (AC6), in tokens", () =>
     writeFileSync(file, "0123456789");
     body = await threadPage("wright");
     expect(body.threads.find((t) => t.id === thread)?.summary_estimated_tokens).toBe(3);
-  });
-
-  it("reads input + cache-read + cache-write (never output) from model_usage_json; null for none or damaged text", () => {
-    expect(readTokensOf(JSON.stringify({ m: { inputTokens: 7, outputTokens: 1000, cacheReadInputTokens: 2, cacheCreationInputTokens: 1 } }))).toBe(10);
-    expect(readTokensOf(JSON.stringify({ m: { inputTokens: -5, cacheReadInputTokens: "9", cacheCreationInputTokens: Number.NaN }, n: null }))).toBe(0);
-    expect(readTokensOf(null)).toBeNull();
-    expect(readTokensOf("not json")).toBeNull();
-    expect(readTokensOf("[1,2]")).toBeNull();
   });
 });

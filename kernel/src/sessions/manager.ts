@@ -2262,10 +2262,13 @@ export class SessionManager {
     if (message.type === "result") {
       attempt.lastResult = message;
       // The session's context size at this result (the thread rollover and the thread figures read it).
+      // First the newest call's own reading, at once (exact on the input side, short by that call's output: probe p19);
+      // then the CLI's own count, asked now, before the input may close, and recorded when it answers (the newest wins).
+      const window = contextWindowOf((message as { modelUsage?: unknown }).modelUsage, attempt.contextModel);
       if (attempt.lastContextTokens !== undefined) {
-        const window = contextWindowOf((message as { modelUsage?: unknown }).modelUsage, attempt.contextModel);
-        this.#recordSafely(SESSION_CONTEXT_EVENT, live.id, { tokens: attempt.lastContextTokens, window, model: attempt.contextModel });
+        this.#recordSafely(SESSION_CONTEXT_EVENT, live.id, { tokens: attempt.lastContextTokens, window, model: attempt.contextModel, source: "last_call" });
       }
+      this.#recordCliContext(live, attempt, window);
       // A cumulative total for the SDK session: the last one replaces the one before.
       if (live.dryRun !== undefined) live.dryRun.lastModelUsage = (message as { modelUsage?: unknown }).modelUsage;
       if (message.subtype === "success" && isSuccessResult(message)) {
@@ -3023,6 +3026,34 @@ export class SessionManager {
   }
 
   /** Append an event; a store failure is swallowed (nothing more can be done). */
+  /**
+   * Ask the CLI for its own count of the conversation's context and record it as `session_context` (`source: "cli"`)
+   * when it answers. Never awaited and never throws: a CLI that has exited, a fake without the call, or an odd answer
+   * records nothing (the per-call reading stands).
+   */
+  #recordCliContext(live: LiveSession, attempt: Attempt, window: number | null): void {
+    const ask = attempt.query?.getContextUsage;
+    if (ask === undefined) return;
+    let pending: Promise<{ readonly totalTokens: number; readonly rawMaxTokens: number }>;
+    try {
+      pending = ask.call(attempt.query);
+    } catch {
+      return;
+    }
+    void pending.then(
+      (usage) => {
+        const tokens = usage.totalTokens;
+        if (typeof tokens !== "number" || !Number.isFinite(tokens) || tokens <= 0) return;
+        const raw = usage.rawMaxTokens;
+        const max = typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : window;
+        this.#recordSafely(SESSION_CONTEXT_EVENT, live.id, { tokens, window: max, model: attempt.contextModel, source: "cli" });
+      },
+      () => {
+        // The CLI exited first, or refused: the per-call reading stands.
+      },
+    );
+  }
+
   #recordSafely(kind: string, sessionId: number | null, payload: Record<string, unknown>): void {
     try {
       this.#appendEvent(kind, sessionId, payload, this.#nowIso());

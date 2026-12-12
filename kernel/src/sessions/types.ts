@@ -635,6 +635,12 @@ export type SpawnFn = (options: SpawnOptions, hooks: SpawnHooks) => SpawnedProce
  */
 export interface QueryHandle extends AsyncIterable<SDKMessage> {
   close(): void;
+  /**
+   * The CLI's own count of the conversation's context (the SDK's `Query.getContextUsage`, a control request). Optional
+   * so a test fake may leave it out; the session manager then records only the per-call reading
+   * (`./context-size.ts`).
+   */
+  getContextUsage?(): Promise<{ readonly totalTokens: number; readonly rawMaxTokens: number }>;
 }
 
 export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => QueryHandle;

@@ -121,6 +121,7 @@ describe("the context reading (session-context)", () => {
     expect(contextWindowOf({ "claude-x": { contextWindow: 200000 } }, "claude-x")).toBe(200000);
     expect(contextWindowOf({ "claude-x": { contextWindow: 200000 } }, "claude-y")).toBeNull();
     expect(contextWindowOf(undefined, "claude-x")).toBeNull();
+    expect(contextWindowOf(Object.defineProperty({}, "claude-x", { get() { throw new Error("boom"); } }), "claude-x")).toBeNull();
   });
 
   it("reads a session's newest reading, and none for a session that has none", () => {

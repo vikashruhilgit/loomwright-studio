@@ -1,6 +1,6 @@
 // A session's context size (the owner's thread rollover, 2026-12-12; `../src/sessions/context-size.ts`): at each
-// result the session manager records the newest main-loop call's context size with the model's window, a subagent's
-// messages never count, and a compaction the CLI did on its own is recorded. Never the real SDK, a model or a process.
+// result the session manager records the newest main-loop call's context size with the model's window, then the CLI's
+// own count when it answers; a subagent's messages never count, and a compaction the CLI did on its own is recorded. Never the real SDK, a model or a process.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,7 +58,7 @@ describe("the session manager records a session's context size", () => {
     stream.push(result(200000));
     expect(await h.done).toBe("completed");
     await flush();
-    expect(eventsOf(h.id, SESSION_CONTEXT_EVENT)).toEqual([{ tokens: 1282, window: 200000, model: MODEL }]);
+    expect(eventsOf(h.id, SESSION_CONTEXT_EVENT)).toEqual([{ tokens: 1282, window: 200000, model: MODEL, source: "last_call" }]);
     expect(latestSessionContext(store, h.id)).toMatchObject({ tokens: 1282, window: 200000 });
   });
 
@@ -75,7 +75,44 @@ describe("the session manager records a session's context size", () => {
     expect(await h.done).toBe("completed");
     await flush();
     expect(eventsOf(h.id, SESSION_COMPACTED_EVENT)).toEqual([{ trigger: "auto", pre_tokens: 150002, post_tokens: 12000 }]);
-    expect(eventsOf(h.id, SESSION_CONTEXT_EVENT)).toEqual([{ tokens: 12100, window: 200000, model: MODEL }]);
+    expect(eventsOf(h.id, SESSION_CONTEXT_EVENT)).toEqual([{ tokens: 12100, window: 200000, model: MODEL, source: "last_call" }]);
+  });
+
+  it("then records the CLI's own count (getContextUsage), which the newest reading takes: the per-call usage is short by the newest call's output (probe p19)", async () => {
+    const { fakes, manager } = setup();
+    const h = await manager.startSession(startParams(tmp, { model: MODEL }));
+    const stream = fakes.calls[0]?.stream;
+    if (stream === undefined) throw new Error("no stream");
+    const asked: number[] = [];
+    Object.assign(stream, { getContextUsage: async () => (asked.push(1), { totalTokens: 30275, rawMaxTokens: 200000 }) });
+    stream.push(fakeMsg.init(h.sdkSessionId));
+    // p19's live shape: a long reply whose own usage reports 3 output tokens.
+    stream.push(assistant({ input_tokens: 10, cache_read_input_tokens: 28835, output_tokens: 3 }));
+    stream.push(result(200000));
+    expect(await h.done).toBe("completed");
+    await flush();
+    expect(asked).toHaveLength(1);
+    expect(eventsOf(h.id, SESSION_CONTEXT_EVENT)).toEqual([
+      { tokens: 28848, window: 200000, model: MODEL, source: "last_call" },
+      { tokens: 30275, window: 200000, model: MODEL, source: "cli" },
+    ]);
+    expect(latestSessionContext(store, h.id)?.tokens).toBe(30275);
+  });
+
+  it("a CLI that refuses the count, or answers nonsense, leaves the per-call reading standing", async () => {
+    for (const answer of [() => Promise.reject(new Error("exited")), async () => ({ totalTokens: Number.NaN, rawMaxTokens: 1 })]) {
+      const { fakes, manager } = setup();
+      const h = await manager.startSession(startParams(tmp, { model: MODEL }));
+      const stream = fakes.calls[0]?.stream;
+      if (stream === undefined) throw new Error("no stream");
+      Object.assign(stream, { getContextUsage: answer });
+      stream.push(fakeMsg.init(h.sdkSessionId));
+      stream.push(assistant({ input_tokens: 5, output_tokens: 5 }));
+      stream.push(result(200000));
+      expect(await h.done).toBe("completed");
+      await flush();
+      expect(eventsOf(h.id, SESSION_CONTEXT_EVENT)).toEqual([{ tokens: 10, window: 200000, model: MODEL, source: "last_call" }]);
+    }
   });
 
   it("a result with no call usage records nothing (never a guessed size)", async () => {

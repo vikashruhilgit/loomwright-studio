@@ -443,35 +443,6 @@ function messageItemOf(store: Store, row: BrainMessageRow): ThreadMessageItem {
   };
 }
 
-/** A non-negative integer token count from a stored usage field, else 0 (as the D26 meter's `readTotals` reads a bad number, `../budget/meter.ts`). */
-const tokenField = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.trunc(v) : 0);
-
-/**
- * The tokens a session read over its whole life: input + cache-read +
- * cache-write over every model in its `model_usage_json` (`{<model>:
- * {inputTokens, …}}`, the SDK's `result.modelUsage` as stored). Null for no
- * reading, or text that is not a JSON object. A cumulative billing total, NOT
- * the context size (2026-12-12: live session 311 reads ~17.97M), so the
- * thread figures no longer use it: they read `latestSessionContext`.
- */
-export function readTokensOf(modelUsageJson: string | null): number | null {
-  if (modelUsageJson === null) return null;
-  let usage: unknown;
-  try {
-    usage = JSON.parse(modelUsageJson) as unknown;
-  } catch {
-    return null;
-  }
-  if (typeof usage !== "object" || usage === null || Array.isArray(usage)) return null;
-  let total = 0;
-  for (const u of Object.values(usage as Record<string, unknown>)) {
-    if (typeof u !== "object" || u === null) continue;
-    const m = u as Record<string, unknown>;
-    total += tokenField(m.inputTokens) + tokenField(m.cacheReadInputTokens) + tokenField(m.cacheCreationInputTokens);
-  }
-  return total;
-}
-
 /** The row ids of thread `thread`: its first row and every row recorded in it. */
 const THREAD_ROWS = "SELECT ? AS id UNION SELECT message_id FROM brain_message_threads WHERE thread_id = ?";
 
