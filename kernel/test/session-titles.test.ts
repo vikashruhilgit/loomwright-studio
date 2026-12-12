@@ -17,7 +17,8 @@ import { ensureBrainMessage } from "../src/brain/messages.js";
 import { recordMessageThread, recordStartFresh, setContinuation } from "../src/brain/threads.js";
 import { CONTINUED_MARK, MAX_TITLE_CHARS, sessionTitle, threadTitle, titleLine } from "../src/brain/titles.js";
 import { outputPart } from "../src/console/output.js";
-import { readTokensOf, threadsPart } from "../src/console/threads.js";
+import { threadsPart } from "../src/console/threads.js";
+import { SESSION_CONTEXT_EVENT } from "../src/sessions/context-size.js";
 import { compileRoutePath, matchRoutePath } from "../src/features/index.js";
 import type { ContributedRoute, ContributedRouteResponse } from "../src/features/index.js";
 import { tasksRoutes } from "../src/gui/tasks.js";
@@ -45,12 +46,17 @@ function addAgent(id: string): void {
   store.prepare("INSERT INTO agents (id, display_name, avatar_shape, avatar_hue, created_by, charter_json) VALUES (?, ?, 'crab', 'crew-teal', 'owner', '{}')").run(id, id);
 }
 
-function addSession(fields: { agent?: string; playbook?: number; task?: number; usage?: unknown } = {}): number {
-  return Number(
+function addSession(fields: { agent?: string; playbook?: number; task?: number; usage?: unknown; context?: number } = {}): number {
+  const id = Number(
     store
       .prepare("INSERT INTO sessions (agent, status, playbook, task_id, model_usage_json) VALUES (?, 'completed', ?, ?, ?)")
       .run(fields.agent ?? "wright", fields.playbook ?? null, fields.task ?? null, fields.usage === undefined ? null : JSON.stringify(fields.usage)).lastInsertRowid,
   );
+  // The session manager's context-size reading at a result (`../src/sessions/context-size.ts`).
+  if (fields.context !== undefined) {
+    store.prepare("INSERT INTO events (kind, actor, session_id, payload_json) VALUES (?, 'kernel', ?, ?)").run(SESSION_CONTEXT_EVENT, id, JSON.stringify({ tokens: fields.context, window: 200000, model: "m" }));
+  }
+  return id;
 }
 
 let clock = 0;
@@ -283,15 +289,18 @@ describe("POST /threads/:agent/:thread/rename (AC12): the owner's rename wins", 
 // ---- AC6: thread fields and figures ----------------------------------------------------
 
 describe("GET /threads/:agent thread fields and figures (AC6), in tokens", () => {
-  it("each message item carries thread_id and continuation; each thread its message count, latest reply's read tokens and the summary estimate", async () => {
-    const first = addSession({ usage: { "claude-sonnet-4-5": { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 100, cacheCreationInputTokens: 1, costUSD: 0.5 } } });
+  it("each message item carries thread_id and continuation; each thread its message count, latest reply's context size and the summary estimate", async () => {
+    const first = addSession({ usage: { "claude-sonnet-4-5": { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 100, cacheCreationInputTokens: 1, costUSD: 0.5 } }, context: 116 });
     const thread = addMessage({ text: "Plan the launch", session: first, reply: "plan" });
     const second = addSession({
       usage: {
         "claude-sonnet-4-5": { inputTokens: 100, outputTokens: 50, cacheReadInputTokens: 1000, cacheCreationInputTokens: 20, costUSD: 1.25 },
         "claude-haiku-4-5": { inputTokens: 3, outputTokens: 9, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 },
       },
+      // The newest reading wins; the cumulative usage above (1,123 read tokens) is billing, never the figure.
+      context: 900,
     });
+    store.prepare("INSERT INTO events (kind, actor, session_id, payload_json) VALUES (?, 'kernel', ?, ?)").run(SESSION_CONTEXT_EVENT, second, JSON.stringify({ tokens: 1500, window: 200000, model: "m" }));
     const reply = addReply(thread, thread, { text: "and the date?", session: second, reply: "Friday" });
     setContinuation(store, reply, "resumed", at(clock));
     // A newer row with no reply yet: the figure stays the newest REPLIED row's.
@@ -305,7 +314,7 @@ describe("GET /threads/:agent thread fields and figures (AC6), in tokens", () =>
     expect(byId.get(pending)).toMatchObject({ thread_id: thread, continuation: null });
     expect(byId.get(plain)).toMatchObject({ thread_id: plain, continuation: null });
     expect(body.threads).toEqual([
-      { id: thread, agent: "wright", title: "Plan the launch", renamed: false, messages: 3, latest_reply_tokens: 1123, summary_estimated_tokens: null },
+      { id: thread, agent: "wright", title: "Plan the launch", renamed: false, messages: 3, latest_reply_tokens: 1500, summary_estimated_tokens: null },
       { id: plain, agent: "wright", title: "unrelated", renamed: false, messages: 1, latest_reply_tokens: null, summary_estimated_tokens: null },
     ]);
     // Tokens only (D24): no cost or dollar figure anywhere in the figures.
@@ -316,13 +325,5 @@ describe("GET /threads/:agent thread fields and figures (AC6), in tokens", () =>
     writeFileSync(file, "0123456789");
     body = await threadPage("wright");
     expect(body.threads.find((t) => t.id === thread)?.summary_estimated_tokens).toBe(3);
-  });
-
-  it("reads input + cache-read + cache-write (never output) from model_usage_json; null for none or damaged text", () => {
-    expect(readTokensOf(JSON.stringify({ m: { inputTokens: 7, outputTokens: 1000, cacheReadInputTokens: 2, cacheCreationInputTokens: 1 } }))).toBe(10);
-    expect(readTokensOf(JSON.stringify({ m: { inputTokens: -5, cacheReadInputTokens: "9", cacheCreationInputTokens: Number.NaN }, n: null }))).toBe(0);
-    expect(readTokensOf(null)).toBeNull();
-    expect(readTokensOf("not json")).toBeNull();
-    expect(readTokensOf("[1,2]")).toBeNull();
   });
 });

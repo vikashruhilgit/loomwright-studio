@@ -279,6 +279,7 @@ describe("Retire closes the run for Loomwright through its abandon path (28c)", 
         `LW=${JSON.stringify(lw)}`,
         log("automate-next-step.sh"),
         'printf \'%s\\n\' "${LOOMWRIGHT_CLAIM_HOLDER:-unset}" >> "$LW/holder.log"',
+        'printf \'%s\\n\' "${LOOMWRIGHT_CLAIM_OWNERS:-unset}" >> "$LW/owners.log"',
         '[ -f "$LW/next.sleep" ] && sleep "$(cat "$LW/next.sleep")"',
         'if [ -f "$LW/next.done" ]; then f="$2/$4.md"; awk \'/^## Status:/{print "## Status: done"; next} {print}\' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; fi',
         'cat "$LW/next.out" 2>/dev/null',
@@ -321,6 +322,7 @@ describe("Retire closes the run for Loomwright through its abandon path (28c)", 
   const driver = (): string[] => ["automate-next-step.sh", cwd(), "--resume", automateDir(), "--run", RUN_ID, "--session-id", `studio-retire-${RUN_ID}`, "--inline-phases"];
   const holders = (): string[] => (existsSync(join(lw, "holder.log")) ? readFileSync(join(lw, "holder.log"), "utf8").trim().split("\n") : []);
   const lastPayload = (): Record<string, unknown> => retiredRows().at(-1)?.payload as Record<string, unknown>;
+  const owners = (): string[] => (existsSync(join(lw, "owners.log")) ? readFileSync(join(lw, "owners.log"), "utf8").trim().split("\n") : []);
 
   beforeEach(() => {
     fakeInstall();
@@ -347,6 +349,27 @@ describe("Retire closes the run for Loomwright through its abandon path (28c)", 
     expect(text).toContain("## Status: done");
     expect(listPausedRuns(env.store).runs).toEqual([]);
     expect(await retire()).toMatchObject({ status: 404, body: { error: "not_found" } });
+  });
+
+  // 28l: the close runs out of Loomwright's claim scope when the run's playbook has pr_claim off (unset reads off), as its
+  // sessions did; on sets no value. An inherited value never reaches it.
+  it.each([
+    [null, "studio.claim-off"],
+    ["off", "studio.claim-off"],
+    ["on", "unset"],
+  ] as const)("28l: a playbook with pr_claim %s: the driver runs with LOOMWRIGHT_CLAIM_OWNERS %s, an inherited value dropped", async (value, want) => {
+    env.store.prepare("UPDATE playbooks SET pr_claim = ? WHERE id = ?").run(value, live.playbook);
+    set("next.out", `${DONE_LINE}\n`);
+    set("next.done", "");
+    const before = process.env.LOOMWRIGHT_CLAIM_OWNERS;
+    process.env.LOOMWRIGHT_CLAIM_OWNERS = "vikashruhilgit";
+    try {
+      expect((await retire()).status).toBe(200);
+    } finally {
+      if (before === undefined) delete process.env.LOOMWRIGHT_CLAIM_OWNERS;
+      else process.env.LOOMWRIGHT_CLAIM_OWNERS = before;
+    }
+    expect(owners()).toEqual([want]);
   });
 
   describe("a --parallel parent run is closed by fleet-closeout, never the per-item driver", () => {

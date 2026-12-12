@@ -279,6 +279,13 @@ export interface StartSessionParams {
    */
   readonly claimHolder?: string;
   /**
+   * Loomwright's PR claim scope for this session (phase 8 item 28l), set as `LOOMWRIGHT_CLAIM_OWNERS` in its
+   * environment (`kernel-env.ts`): only `studio.claim-off` (`CLAIM_OFF_OWNERS`), which the run launch passes for a
+   * playbook whose `pr_claim` is `off`. Anything else, or a value without `claimHolder`, is `invalid_params`.
+   * Absent ⇒ the session's environment carries no scope, an inherited one included, so Loomwright's own applies.
+   */
+  readonly claimOwners?: string;
+  /**
    * lq8 (D60): `run` starts the session on the kernel's run provider (`SessionManagerOptions.runAuthProvider`, the
    * owner's choice for Loomwright's work) when one is configured, else on the session provider. Only the kernel's run
    * launch (`automate/launch.ts`) passes it. Absent: the session provider.
@@ -312,6 +319,8 @@ export interface ResumeSessionParams {
   readonly dryRun?: boolean;
   /** As `StartSessionParams.claimHolder`: every attempt of this resume carries it. Absent ⇒ none. */
   readonly claimHolder?: string;
+  /** As `StartSessionParams.claimOwners`: every attempt of this resume carries it. Absent ⇒ none. */
+  readonly claimOwners?: string;
   /** D78: as `StartSessionParams.besideRuns`, on every attempt of this resume. */
   readonly besideRuns?: boolean;
 }
@@ -635,6 +644,12 @@ export type SpawnFn = (options: SpawnOptions, hooks: SpawnHooks) => SpawnedProce
  */
 export interface QueryHandle extends AsyncIterable<SDKMessage> {
   close(): void;
+  /**
+   * The CLI's own count of the conversation's context (the SDK's `Query.getContextUsage`, a control request). Optional
+   * so a test fake may leave it out; the session manager then records only the per-call reading
+   * (`./context-size.ts`).
+   */
+  getContextUsage?(): Promise<{ readonly totalTokens: number; readonly rawMaxTokens: number }>;
 }
 
 export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => QueryHandle;

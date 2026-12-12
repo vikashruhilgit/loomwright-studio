@@ -97,7 +97,7 @@ import {
   updatePlaybook,
 } from "./store.js";
 import type { PlaybookChange, PlaybookRow, PlaybookTriggerInput } from "./store.js";
-import { DEDUPE_KEY_FIELDS, PLAYBOOK_MODES, PLAYBOOK_PRIORITIES } from "./types.js";
+import { DEDUPE_KEY_FIELDS, PLAYBOOK_MODES, PLAYBOOK_PRIORITIES, PR_CLAIM_VALUES } from "./types.js";
 import type { PlaybookPart, PlaybookVerb } from "./types.js";
 
 export const PLAYBOOK_TOOL_NAMES = ["kernel_playbook_create", "kernel_playbook_update", "kernel_playbook_list", "kernel_playbook_disable"] as const;
@@ -260,6 +260,7 @@ const policyShape = {
   mode: z.enum(PLAYBOOK_MODES).optional(),
   // none, studio_approval or reviews:<N>: the N is free text, so the store's `checkPolicyValue` is the check.
   merge_requirement: z.string().max(40).optional(),
+  pr_claim: z.enum(PR_CLAIM_VALUES).optional(),
 };
 
 /** The jobs a playbook names: ids from the catalogue's closed `TOOL_JOBS` (published as an enum); the store's `checkJobs` refuses an empty or repeated list. */
@@ -285,8 +286,13 @@ const JOBS_AND_FIT =
   "For a crew member's playbook the result carries fit: fit.status is fits, gap, no_jobs or unchecked. On gap, tell the owner the missing job and each call a real run would be refused (fit.lines, fit.refused_calls) in plain words, never the tool names, and in the same turn call kernel_agent_update with fit.proposed_update when it has one (never for a grant only the owner can give, or a call no charter should grant: name it as their step) and a new idempotency_key, so the owner approves the change; the playbook can't be enabled while the gap is open unless the owner says to enable it anyway (enable_anyway). " +
   "fit.owner_steps are connector grants only the owner gives (Team, the member's inspector): tell the owner, never propose them yourself.";
 
+/** What the create description says about `pr_claim` (28l). */
+const PR_CLAIM =
+  "pr_claim: off or on (unset reads off), whether this playbook's runs use Loomwright's PR claim. Off skips it, so another agent draining the same repo could overlap with Studio's drain: say so when you propose it. " +
+  "On: with the GitHub App connector Studio's bot is not yet counted as a holder, so its drains park claim_unreadable.";
+
 const LIMITS =
-  "The playbook is a draft the owner reviews: every policy value you give (dedupe_key, priority, model, token_limit, mode, merge_requirement) is a proposal the owner can change. " +
+  "The playbook is a draft the owner reviews: every policy value you give (dedupe_key, priority, model, token_limit, mode, merge_requirement, pr_claim) is a proposal the owner can change. " +
   "You cannot change a value the owner set, or a playbook the owner turned off (a repeat of this call then returns that error too). Enabling it is a separate step.";
 
 /** The calling session's agent: the owner of the playbooks it drafts. Shared with the dry-run and enable parts. */
@@ -456,7 +462,7 @@ const create = defineTool({
     "every poll value (the repos, the filters, the interval) is a proposal the owner can change by asking you; " +
     `it becomes the playbook's one linked trigger, which starts no work until the playbook is enabled. dedupe_key: fields from playbook.id, playbook.version, trigger.id, trigger.scheduled_at, date, item.id, item.revision ` +
     "(item.id and item.revision are a polled item's; a fire with no item refuses a key naming them). " +
-    `priority: low, normal or high. model: a model id. token_limit: tokens per day. mode: draft only in phase 6 (live is refused). merge_requirement: none, studio_approval or reviews:<N> (N a whole number of at least 1): what a PR needs before it may merge, never looser than its repo's own rule (an enable is refused if it is). ${LIMITS} ` +
+    `priority: low, normal or high. model: a model id. token_limit: tokens per day. mode: draft only in phase 6 (live is refused). merge_requirement: none, studio_approval or reviews:<N> (N a whole number of at least 1): what a PR needs before it may merge, never looser than its repo's own rule (an enable is refused if it is). ${PR_CLAIM} ${LIMITS} ` +
     "Draft a crew member's playbook only when the owner asked for one: when the owner asked only for the member, its approval is no ask for a playbook. " +
     "agent (optional): the id of a registered crew member (active or off) to draft it for; it then belongs to that member, and its dry run and every fire run as that member " +
     "(its settings, policy and never list, its memory folder and its limits). Omitted: the playbook is yours. " +
@@ -494,6 +500,7 @@ const create = defineTool({
             token_limit: a.token_limit,
             mode: a.mode,
             merge_requirement: a.merge_requirement,
+            pr_claim: a.pr_claim,
             sessionId: ctx.sessionId,
           },
           ctx.now(),
@@ -507,7 +514,7 @@ const update = defineTool({
   name: "kernel_playbook_update",
   job: "manage_playbooks",
   description:
-    "Change a playbook you own, or (Wright) one of a registered crew member's: changes gives any of name, intent, jobs, target_repo, trigger (once, cron or the poll form), dedupe_key, priority, model, token_limit, mode, merge_requirement (same forms as kernel_playbook_create; at least one). " +
+    "Change a playbook you own, or (Wright) one of a registered crew member's: changes gives any of name, intent, jobs, target_repo, trigger (once, cron or the poll form), dedupe_key, priority, model, token_limit, mode, merge_requirement, pr_claim (as in kernel_playbook_create; at least one). " +
     "A change makes a new version, and an enabled playbook goes back to draft for the owner to review. A trigger change re-schedules the same linked trigger. " +
     "A clickup.tasks poll's filters.list or filters.space given as a name is looked up and stored as its ID, as in kernel_playbook_create; a refusal there (no match, a space name, a failed lookup) stores nothing, so ask the owner which list or space they mean. " +
     `${LIMITS} ${JOBS_AND_FIT} ${TARGET_REPO} Returns {id, slug, status, version, trigger_id, next_fire_at, changed, mirror, fit (a crew member's playbook)}. ${REPEAT}`,
@@ -788,6 +795,7 @@ export function formatPlaybook(body: { playbook?: PlaybookLike; versions?: unkno
     `  model: ${policyText(shownOrNull(p.model), p.model_set_by)}`,
     `  token limit per day: ${policyText(shownOrNull(p.token_limit_per_day), p.token_limit_set_by)}`,
     `  merge requirement: ${policyText(shownOrNull(p.merge_requirement), p.merge_requirement_set_by)}`,
+    `  pr claim: ${policyText(shownOrNull(p.pr_claim) ?? "off", p.pr_claim_set_by)}`,
     `  effort: ${policyText(shownOrNull(p.effort), p.effort_set_by)}`,
     `  api-key fallback: ${policyText(shownOrNull(p.api_key_fallback_json), p.api_key_fallback_set_by)}`,
     ...(shownOrNull(p.target_repo) === null ? [] : [`  target repo: ${shownOrNull(p.target_repo)}`]),

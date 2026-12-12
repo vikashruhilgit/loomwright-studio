@@ -54,6 +54,22 @@ export const MERGE_REQUIREMENT_KINDS = Object.freeze(["none", "studio_approval",
 export type MergeRequirementKind = (typeof MERGE_REQUIREMENT_KINDS)[number];
 
 /**
+ * The values a `playbooks.pr_claim` (migration 37, phase 8 item 28l) takes: whether the playbook's runs use
+ * Loomwright's PR claim. `off` puts every kernel session of its runs out of the claim's scope
+ * (`LOOMWRIGHT_CLAIM_OWNERS=studio.claim-off`, `../sessions/kernel-env.ts`); `on` leaves Loomwright's own scope. A
+ * null column (a row from before the migration, or never set) reads `off` (`prClaimOf`): with the GitHub App
+ * connector, Studio's bot comments as `CONTRIBUTOR`, which Loomwright 18.x never counts as a holder, so a claim that is
+ * on parks every drain `claim_unreadable`. Wright may propose it in a draft; only the owner's value is policy.
+ */
+export const PR_CLAIM_VALUES = Object.freeze(["off", "on"] as const);
+export type PrClaim = (typeof PR_CLAIM_VALUES)[number];
+
+/** A stored `pr_claim` as it is read: `on` only for exactly `on`; null, absent or anything else reads `off`. */
+export function prClaimOf(value: unknown): PrClaim {
+  return value === "on" ? "on" : "off";
+}
+
+/**
  * A `studio playbooks <verb> …` verb: the `ContributedSubcommand` call shape.
  * `help` is one line, appended to the `studio playbooks` help line.
  */
