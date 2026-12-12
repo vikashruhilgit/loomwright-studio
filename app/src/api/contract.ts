@@ -2580,8 +2580,20 @@ export interface HealthHoldRun {
 }
 
 /** `GET /health`. `holds` is empty unless the active Loomwright has `automate-hold.sh`. */
+/** How old the served reading is (D70): the kernel serves the last good reading at once while it takes a newer one. */
+export interface HealthFreshness {
+  /** Seconds since the served reading was finished. */
+  readonly age_s: number;
+  /** A newer reading is being taken now. */
+  readonly refreshing: boolean;
+  /** Why the newest reading did not replace this one (machine-health.sh failed or timed out), or null. */
+  readonly note: string | null;
+}
+
 export interface HealthResponse {
   readonly health: HealthReading;
+  /** Absent from a kernel older than the single sampler. */
+  readonly freshness?: HealthFreshness;
   readonly kills?: readonly HealthKillRecord[];
   readonly holds?: readonly HealthHoldRun[];
 }
@@ -2639,6 +2651,7 @@ export interface HealthSummary {
 /** `GET /health/summary`: the Dock's numbers. */
 export interface HealthSummaryResponse {
   readonly summary: HealthSummary;
+  readonly freshness?: HealthFreshness;
 }
 
 // ---- Phase 8 item 17: summarize a thread, start fresh from its summary, rename it -------

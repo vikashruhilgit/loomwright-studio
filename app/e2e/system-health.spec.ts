@@ -131,8 +131,8 @@ const LW_MEMORY_READING: HealthReading = {
   memory: { total_mb: 24576, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "warn", swap_used_mb: 2656, swap_total_mb: 4096 },
 };
 
-async function open(withActions = false, reading: HealthReading = READING): Promise<Page> {
-  const health = withActions ? { health: { ...reading, loomwright: { ...reading.loomwright, version: "18.20.0", hold: true } }, kills: KILLS, holds: HOLDS } : { health: reading };
+async function open(withActions = false, reading: HealthReading = READING, freshness?: unknown): Promise<Page> {
+  const health = withActions ? { health: { ...reading, loomwright: { ...reading.loomwright, version: "18.20.0", hold: true } }, kills: KILLS, holds: HOLDS } : { health: reading, ...(freshness === undefined ? {} : { freshness }) };
   fixture = await startFixtureKernel({
     routes: {
       "GET /status": ok(cannedStatus()),
@@ -219,6 +219,16 @@ test("System health's Memory card: used of total from Loomwright's available fig
   await expect(bar).not.toHaveAttribute("data-tone", /.*/);
   await expect(bar).toHaveAttribute("aria-valuenow", "16413");
   await screenshots(page, "memory", testInfo);
+});
+
+// The 2026-12-11 hang: on a busy machine the kernel serves its last good reading at once while it takes a newer one,
+// so the page shows numbers stamped with their age, never an endless "Reading the machine…".
+test("System health on a busy machine: the last good reading, stamped with its age while the kernel refreshes", async ({}, testInfo) => {
+  const page = await open(false, LW_MEMORY_READING, { age_s: 14, refreshing: true, note: null });
+  await page.getByRole("button", { name: "System health" }).click();
+  await expect(page.getByTestId("health-source")).toHaveText(/^Read by Loomwright 18\.16\.1's machine-health\.sh, plus Studio's own sessions\. Read 14 s ago \(\d\d:\d\d:\d\d\), refreshing…$/);
+  await expect(page.getByTestId("health-load")).toContainText("44 on 12 cores");
+  await screenshots(page, "refreshing", testInfo);
 });
 
 // The live case: `HEALTH_LIVE_READING=<file>` is a HealthReading the kernel's `readHealth` read from this Mac's own

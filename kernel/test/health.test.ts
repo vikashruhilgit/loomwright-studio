@@ -1,14 +1,15 @@
 // D70's System health reading (`../src/health/`) and its read-only routes (`../src/console/health.ts`). Every tool is
 // faked (`HealthDeps.exec`), so no test reads the machine: the parsers take fixture text, attribution takes a fixture
 // process table, and the routes run over a real store with a saved checkout and a live session.
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isHealthActionWrite, makeHealthPart } from "../src/console/health.js";
 import type { ContributedRouteRequest } from "../src/features/contribution.js";
-import { HealthSampler, attributeProcesses, commandHash, healthContextOf, healthWatchSource, machineOwnerOf, machineSampleOf, isHostSessionCommand, isHostSessionProgram, ownerOfCwd, readHealth, summaryOf, topPids } from "../src/health/index.js";
-import type { ExecFn, HealthContext, HealthDeps, HealthReading, ProcessReading } from "../src/health/index.js";
+import { HealthSampler, attributeProcesses, realExec, commandHash, healthContextOf, healthWatchSource, machineOwnerOf, machineSampleOf, isHostSessionCommand, isHostSessionProgram, ownerOfCwd, readHealth, summaryOf, topPids } from "../src/health/index.js";
+import type { ExecFn, ExecResult, HealthContext, HealthDeps, HealthReading, ProcessReading } from "../src/health/index.js";
 import { KILL_GRACE_MS, KILL_LOSES, killCardDisplay, recentKills, requestKill, settleKills } from "../src/health/kill.js";
 import { readHolds } from "../src/health/hold.js";
 import { janitorHasStorage, liveLoomwrightVersions, readStorage } from "../src/health/storage.js";
@@ -293,17 +294,157 @@ describe("readHealth", () => {
   });
 });
 
-describe("HealthSampler", () => {
-  it("shares one reading per interval, apart for the summary and the full table", async () => {
-    const d = deps(KERNEL_ANSWERS);
-    const sampler = new HealthSampler(4_000, d);
-    const a = await sampler.read(ctx(), NOW);
-    const b = await sampler.read(ctx(), NOW + 3_999);
-    expect(b).toBe(a);
-    const c = await sampler.read(ctx(), NOW + 4_000);
-    expect(c).not.toBe(a);
-    const s = await sampler.read(ctx({ withoutProcesses: true }), NOW + 4_001);
-    expect(s.processes).toEqual([]);
+describe("HealthSampler: one sample at a time, the last good one served with its age (the 2026-12-11 hang)", () => {
+  const SCRIPT = `${LW}/scripts/machine-health.sh`;
+  const answer = (load1: number) => JSON.stringify({ schema_version: 1, cpus: 12, load: { load1, load5: 30, load15: 20 }, memory: { pressure: "warn", total_mb: 24576 }, disks: [], top: { by_cpu: [], by_rss: [] }, orphans: [] });
+  /** A machine-health.sh that answers only when the test releases it, counting how many run at once. */
+  function slowScript() {
+    let clock = NOW;
+    let running = 0;
+    let most = 0;
+    let started = 0;
+    const waiting: ((r: ExecResult) => void)[] = [];
+    const base = deps(KERNEL_ANSWERS, [SCRIPT]);
+    const exec: ExecFn = (file, args, options) => {
+      if (args[0] !== SCRIPT) return base.exec(file, args, options);
+      started += 1;
+      running += 1;
+      most = Math.max(most, running);
+      return new Promise((done) => waiting.push((r) => {
+        running -= 1;
+        done(r);
+      }));
+    };
+    const d: HealthDeps = { ...base, exec };
+    return {
+      d,
+      clock: () => clock,
+      advance: (ms: number) => {
+        clock += ms;
+      },
+      /** Let the oldest waiting script answer, after `tookMs`. */
+      release: async (tookMs: number, r: ExecResult) => {
+        clock += tookMs;
+        waiting.shift()?.(r);
+        await new Promise((tick) => setTimeout(tick, 0));
+      },
+      stats: () => ({ running, most, started, waiting: waiting.length }),
+    };
+  }
+
+  it("a script slower than the poll runs once at a time, and every reader after the first gets the cached reading at once", async () => {
+    const s = slowScript();
+    const sampler = new HealthSampler(4_000, s.d, { clock: s.clock });
+    // The page, the Dock and the watch all ask while the first, 12 s sample runs: one script, every reader waits for it.
+    const first = [sampler.snapshot(ctx())];
+    for (let i = 0; i < 3; i += 1) {
+      s.advance(1_000);
+      first.push(sampler.snapshot(ctx({ withoutProcesses: true })), sampler.snapshot(ctx()));
+    }
+    expect(s.stats()).toMatchObject({ started: 1, running: 1 });
+    await s.release(9_000, { ok: true, stdout: answer(36), message: "" });
+    const got = await Promise.all(first);
+    expect(new Set(got.map((g) => g.reading)).size).toBe(1);
+    expect(got[0]?.reading.load?.one).toBe(36);
+    // The Dock's summary and the page's table are one sample: a summary reader that asks for no processes shares the full one.
+    expect(got[0]?.freshness).toEqual({ age_s: 0, refreshing: false, note: null });
+
+    // The sample took 12 s, so the next is due 12 s after it finished, not 4 s after it started: polls in between are served the cache.
+    s.advance(5_000);
+    expect((await sampler.snapshot(ctx())).freshness).toEqual({ age_s: 5, refreshing: false, note: null });
+    expect(s.stats().started).toBe(1);
+    s.advance(7_000);
+    const due = await sampler.snapshot(ctx());
+    // Due: a refresh starts, and the reader is not made to wait for it. It gets the last reading, stamped with its age.
+    expect(due.freshness).toEqual({ age_s: 12, refreshing: true, note: null });
+    expect(due.reading.load?.one).toBe(36);
+    for (let i = 0; i < 6; i += 1) {
+      s.advance(5_000);
+      const r = await sampler.snapshot(ctx({ withoutProcesses: i % 2 === 0 }));
+      expect(r.freshness.refreshing).toBe(true);
+    }
+    expect(s.stats()).toMatchObject({ started: 2, running: 1 });
+    await s.release(1_000, { ok: true, stdout: answer(20), message: "" });
+    const fresh = await sampler.snapshot(ctx());
+    expect(fresh.reading.load?.one).toBe(20);
+    expect(fresh.freshness).toEqual({ age_s: 0, refreshing: false, note: null });
+    // Never more than one machine-health.sh at a time.
+    expect(s.stats().most).toBe(1);
+  });
+
+  it("a timed-out sample keeps the last good reading, says why, and backs off up to the ceiling; a good one resets the gap", async () => {
+    const s = slowScript();
+    const sampler = new HealthSampler(4_000, s.d, { clock: s.clock, maxBackoffMs: 20_000 });
+    const first = sampler.snapshot(ctx());
+    await s.release(1_000, { ok: true, stdout: answer(36), message: "" });
+    const good = (await first).reading;
+    expect(sampler.gapMs).toBe(4_000);
+    const timedOut: ExecResult = { ok: false, stdout: "", message: "timed out after 30 s" };
+    const gaps: number[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      s.advance(sampler.gapMs);
+      void sampler.snapshot(ctx());
+      expect(sampler.inFlight).toBe(true);
+      await s.release(30_000, timedOut);
+      gaps.push(sampler.gapMs);
+      const r = await sampler.snapshot(ctx());
+      // The kernel's fallback reading does not replace Loomwright's numbers: the last good reading stays, with why.
+      expect(r.reading).toBe(good);
+      expect(r.freshness.note).toMatch(/timed out after 30 s/);
+    }
+    // Each failure doubles the gap (never below the time the sample took), up to the ceiling.
+    expect(gaps).toEqual([20_000, 20_000, 20_000, 20_000]);
+    s.advance(sampler.gapMs);
+    void sampler.snapshot(ctx());
+    await s.release(500, { ok: true, stdout: answer(10), message: "" });
+    const back = await sampler.snapshot(ctx());
+    expect(back.reading.load?.one).toBe(10);
+    expect(back.freshness.note).toBeNull();
+    expect(sampler.gapMs).toBe(4_000);
+    expect(s.stats().most).toBe(1);
+  });
+
+  it("doubles the gap on a fast failure, and serves the fallback when there is no good reading yet", async () => {
+    const s = slowScript();
+    const sampler = new HealthSampler(4_000, s.d, { clock: s.clock, maxBackoffMs: 60_000 });
+    const gaps: number[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      if (i > 0) s.advance(sampler.gapMs);
+      const p = sampler.snapshot(ctx());
+      await s.release(100, { ok: false, stdout: "", message: "exited 1" });
+      await p;
+      const r = await sampler.snapshot(ctx());
+      expect(r.reading.source).toBe("kernel");
+      // With no good reading yet, the newest fallback is served, not the first.
+      expect(r.freshness.age_s).toBe(0);
+      expect(r.freshness.note).toMatch(/gave no answer: exited 1/);
+      gaps.push(sampler.gapMs);
+    }
+    expect(gaps).toEqual([8_000, 16_000, 32_000, 60_000, 60_000]);
+  });
+
+  it("the real runner kills a timed-out script's whole process group, subshells included", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "studio-health-exec-"));
+    try {
+      const script = join(dir, "slow-health.sh");
+      writeFileSync(script, '#!/bin/bash\nx=$(sleep 30; echo late)\necho "$x"\n');
+      const t0 = Date.now();
+      const r = await realExec("/bin/bash", [script, "--json"], { timeoutMs: 300 });
+      expect(r).toMatchObject({ ok: false, stdout: "", message: "timed out after 0 s" });
+      // execFile used to wait here until the subshell's sleep ended, 30 s later.
+      expect(Date.now() - t0).toBeLessThan(5_000);
+      await new Promise((tick) => setTimeout(tick, 200));
+      const left = execFileSync("/bin/ps", ["-axo", "command"], { encoding: "utf8" }).split("\n").filter((l) => l.includes(script));
+      expect(left).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("the real runner answers a program's output, and a failure's reason", async () => {
+    expect(await realExec("/bin/echo", ["hi"])).toEqual({ ok: true, stdout: "hi\n", message: "" });
+    expect(await realExec("/bin/bash", ["-c", "echo why >&2; exit 3"])).toEqual({ ok: false, stdout: "", message: "why" });
+    expect((await realExec("/no/such/program", [])).ok).toBe(false);
   });
 });
 
@@ -325,22 +466,26 @@ describe("GET /health and GET /health/summary", () => {
     store.prepare("INSERT INTO sessions (agent, status, pgid) VALUES ('old', 'completed', 30)").run();
     expect(healthContextOf(store, undefined)).toMatchObject({ checkouts: [CHECKOUT], sessions: [{ session_id: id, agent: "wright", pgid: 10 }], loomwright: { status: "absent" } });
 
-    const part = makeHealthPart({ deps: deps(KERNEL_ANSWERS) });
+    const d = deps(KERNEL_ANSWERS);
+    const part = makeHealthPart({ deps: d });
     const req = { params: {}, query: {}, body: undefined, store, now: () => new Date(NOW) } as ContributedRouteRequest;
     const [full, summary] = part.routes;
-    const answer = (await full?.handler(req))?.body as { health: HealthReading };
+    const answer = (await full?.handler(req))?.body as { health: HealthReading; freshness: unknown };
     // pid 10's group is Studio session `id`'s, so it is that session's, not a leftover.
     expect(answer.health.processes.find((p) => p.pid === 10)).toMatchObject({ owner: { kind: "studio_session", session_id: id }, kill: { offered: false } });
-    expect((await summary?.handler(req))?.body).toEqual({ summary: { at: new Date(NOW).toISOString(), load1: 44.1, cpus: 12, swap_used_mb: 2867, pressure: "warn", warnings: [] } });
+    expect((await summary?.handler(req))?.body).toEqual({ summary: { at: new Date(NOW).toISOString(), load1: 44.1, cpus: 12, swap_used_mb: 2867, pressure: "warn", warnings: [] }, freshness: { age_s: 0, refreshing: false, note: null } });
+    // The Dock and the page read one sample: the summary was served from the page's reading, no second df.
+    expect(d.calls.filter((c) => c.startsWith("/bin/df"))).toHaveLength(1);
+    expect(answer.freshness).toEqual({ age_s: 0, refreshing: false, note: null });
   });
 
   it("is the machine watch's reading: the same sampler, in Loomwright's words, with each process's start and command hash (D70)", async () => {
     const id = Number(store.prepare("INSERT INTO sessions (agent, status, pgid) VALUES ('wright', 'running', 10)").run().lastInsertRowid);
     const sampler = new HealthSampler(60_000, deps(KERNEL_ANSWERS));
-    const source = healthWatchSource(sampler, store, () => undefined, () => NOW);
+    const source = healthWatchSource(sampler, store, () => undefined);
     const sample = await source.read();
     expect(sample).toMatchObject({ load1: 44.1, cpus: 12, mem_pressure: "busy", swap_used_mb: 2867, source: "kernel" });
-    const page = await sampler.read(healthContextOf(store, undefined), NOW);
+    const page = await sampler.read(healthContextOf(store, undefined));
     // One sample: the watch's is the page's, process for process.
     expect(sample?.top?.map((p) => p.pid)).toEqual(page.processes.map((p) => p.pid));
     const ten = page.processes.find((p) => p.pid === 10);
@@ -639,6 +784,20 @@ describe("Hold and Release (POST /health/hold), through Loomwright's automate-ho
     expect(d.calls).toContain(`/bin/bash ${SCRIPT} hold ${RUN_FILE} --reason load 44 on 12 cpus --owner-command Hold run run-7 (Studio, System health)`);
     expect(await hold?.handler(reqOf({ lane_run: 1, verb: "release" }))).toEqual({ status: 200, body: { output: "released" } });
     expect(d.calls).toContain(`/bin/bash ${SCRIPT} release ${RUN_FILE} --owner-command Release run run-7 (Studio, System health)`);
+  });
+
+  it("reads each run's hold once for every reader, and again right after the owner's Hold", async () => {
+    const d = deps({ ...KERNEL_ANSWERS, [`/bin/bash ${SCRIPT} status`]: JSON.stringify({ hold: { state: "none" } }), [`/bin/bash ${SCRIPT} hold`]: "held\n" }, [SCRIPT]);
+    const part = makeHealthPart({ deps: d });
+    const full = part.routes.find((r) => r.method === "GET" && r.path === "/health");
+    const hold = part.routes.find((r) => r.path === "/health/hold");
+    const statusCalls = () => d.calls.filter((c) => c.startsWith(`/bin/bash ${SCRIPT} status`)).length;
+    await full?.handler(reqOf(undefined));
+    await full?.handler(reqOf(undefined));
+    expect(statusCalls()).toBe(1);
+    await hold?.handler(reqOf({ lane_run: 1, verb: "hold" }));
+    await full?.handler(reqOf(undefined));
+    expect(statusCalls()).toBe(2);
   });
 
   it("passes on Loomwright's refusal word for word", async () => {
