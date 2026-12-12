@@ -54,20 +54,35 @@ export function restates(card: string, lane: string): boolean {
 }
 
 /**
+ * D78: whether `card` names lane `lane` as a word of its own: the lane's name with no letter or digit on either side, any
+ * case ("lane L8", "(L8)", "l8's", but not "L18" or "L8b"). Seen live, card 131: coordinator 487 reworded lane L8's
+ * LP-SAVE-NOTE question into 66 words of the lane's 137, not in order, saying "(lane L8)"; neither a quote nor a
+ * restatement, so before this it was asked as a question of its own and the owner answered both. Pure.
+ */
+export function namesLane(card: string, lane: string): boolean {
+  const name = lane.trim();
+  if (name === "") return false;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}($|[^\\p{L}\\p{N}])`, "iu").test(card);
+}
+
+/**
  * The candidates among `qs` that `card` mirrors: the same header, the same option labels, and the lane's question text:
  * the whole card text, quoted in it (a coordinator may say which lane asks), or restated by it (`restates`). Header and
  * labels alone are not enough: the coordinator may ask the same gate about its own work. An exact text wins over a
  * quoted one, and a quoted one over a restatement; a restatement whose words also run in order through another lane's
- * question returns both (ambiguous). Pure.
+ * question returns both (ambiguous). Last (D78), a card that does none of these but names the lane that asks (`namesLane`)
+ * mirrors that lane's question: the same header and labels still hold, and a card naming two such lanes returns both
+ * (ambiguous). Pure.
  */
-export function mirroredOf<T extends LaneQuestionPart>(card: OwnerQuestion, qs: readonly T[]): T[] {
+export function mirroredOf<T extends LaneQuestionPart & { readonly lane?: string }>(card: OwnerQuestion, qs: readonly T[]): T[] {
   const labels = card.options.map((o) => o.label);
   const same = qs.filter((q) => q.header === card.header && sameLabels(q.options, labels) && q.question !== null && q.question.trim() !== "");
   const exact = same.filter((q) => q.question === card.question);
   if (exact.length > 0) return exact;
   const quoted = same.filter((q) => card.question.includes((q.question as string).trim()));
   if (quoted.length > 0) return quoted;
-  if (!same.some((q) => restates(card.question, q.question as string))) return [];
+  if (!same.some((q) => restates(card.question, q.question as string))) return same.filter((q) => q.lane !== undefined && namesLane(card.question, q.lane));
   // A run's lanes ask templated questions (one gate, one set of options, one boilerplate lead). A card whose words run
   // in order through more than one of them can't be told apart, even when it keeps half of only one: every such lane
   // question is returned, so the caller sees the card as ambiguous and leaves it to the owner.
