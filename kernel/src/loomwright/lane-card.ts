@@ -320,8 +320,9 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
   }
 
   const { r, q } = pending[0] as { r: LaneRunRow; q: LaneQuestion };
-  // C5: a typed answer ("Other") reached the coordinator as its tool answer, but Loomwright's `lane-answer` takes only
-  // the question's own option labels (18.17.0), so it is never sent: the owner is told to pick on the Lanes tab.
+  // C5 (D85): the backstop for a mirror the kernel had not notified when the owner typed (`otherRefusal` refuses a typed
+  // answer on any mirror it knows of). The typed answer reached the coordinator as its tool answer, but Loomwright's
+  // `lane-answer` takes only the question's own option labels (18.17.0), so it is never sent: the owner is told to pick.
   const typed = cards.filter((c) => owner?.other?.[c.question] !== undefined);
   if (typed.length > 0) {
     return record(store, approvalId, sessionId, { kind: "failed", parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, message: "a typed answer can't be sent to a lane: Loomwright's lane-answer takes only the question's own options" }, at, {

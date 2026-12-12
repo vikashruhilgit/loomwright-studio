@@ -44,6 +44,8 @@ import type { Store } from "../store/store.js";
 import { laneAnsweredElsewhereOf, laneTwinOfOf, withdrawReplaced } from "./replace.js";
 import type { LaneAnsweredElsewhere, LaneTwinOf } from "./replace.js";
 import { checkOwnerAnswers, ownerQuestionsOf } from "../sessions/owner-question.js";
+import { mirroredPartsOf } from "../loomwright/lane-mirror.js";
+import type { LaneQuestionPart } from "../loomwright/lane-mirror.js";
 import type { OwnerAnswers } from "../sessions/owner-question.js";
 
 /** `approvals.status`. */
@@ -279,6 +281,11 @@ export interface ApprovalView {
   readonly notes?: Readonly<Record<string, string>>;
   /** C5: the questions the owner answered by typing instead of picking, with the typed text (also in `answers`). Present only then. */
   readonly other?: Readonly<Record<string, string>>;
+  /**
+   * C5 (D85): on a pending owner question that takes no typed answer (a lane question's own card, or a coordinator's
+   * card that mirrors one, `otherRefusal`), why; a card or channel then offers no Other. Absent when Other is offered.
+   */
+  readonly other_refused?: string;
   /** For an owner question the kernel withdrew (28o): why (`session_ended`, `kernel_start`). Present only then. */
   readonly withdrawn_question?: string;
   /**
@@ -553,7 +560,8 @@ export function approvalView(store: Store, row: ApprovalRow): ApprovalView {
   const { payload_json: raw, playbook: _id, ...rest } = row;
   const display = approvalDisplay(store, row.id);
   const apply = row.status === "pending" ? {} : approvalApply(store, row.id);
-  return { ...rest, payload: parsed(raw), playbook: approvalPlaybook(store, row), ...(display === null ? {} : { display }), ...apply };
+  const refused = row.status === "pending" ? otherRefusal(store, row) : undefined;
+  return { ...rest, payload: parsed(raw), playbook: approvalPlaybook(store, row), ...(display === null ? {} : { display }), ...apply, ...(refused === undefined ? {} : { other_refused: refused }) };
 }
 
 /** Every pending approval (oldest first); with `all`, then the decided ones (newest first, at most `MAX_DECIDED_LIST`). */
@@ -754,10 +762,53 @@ export const KERNEL_HELD_CARD_SOURCE = "cockpit" as const;
  */
 export const LANE_QUESTION_CARD_SOURCE = "lane-question" as const;
 
-/** Whether a stored payload is a lane question's own card (`LANE_QUESTION_CARD_SOURCE`). Pure. */
-function isLaneQuestionCard(payloadJson: string): boolean {
-  const p = parsed(payloadJson) as { source?: unknown } | null;
-  return typeof p === "object" && p !== null && p.source === LANE_QUESTION_CARD_SOURCE;
+/** Why a lane question's own card takes no typed answer (D85). */
+export const LANE_CARD_OTHER_REFUSED = "a lane's question takes one of its own options: Loomwright's lane-answer refuses a typed answer";
+/** Why a coordinator's card that mirrors a lane question takes no typed answer (D85). */
+export const MIRROR_CARD_OTHER_REFUSED =
+  "this card asks a lane's question, which takes one of its own options: Loomwright's lane-answer refuses a typed answer";
+
+/** One notified lane question of linked run `laneRun` (`lane_question_notified`, written by `../loomwright/lane-view.ts`), its parts included. */
+function notifiedLaneQuestions(store: Store, laneRun: number): (LaneQuestionPart & { readonly parts?: readonly LaneQuestionPart[] })[] {
+  const rows = store
+    .prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'lane_question_notified' AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id")
+    .pluck()
+    .all(laneRun);
+  const partOf = (e: Record<string, unknown>): LaneQuestionPart => ({
+    header: typeof e.header === "string" ? e.header : null,
+    question: typeof e.question === "string" ? e.question : null,
+    options: Array.isArray(e.options) ? e.options.filter((o): o is string => typeof o === "string") : [],
+  });
+  const out: (LaneQuestionPart & { parts?: LaneQuestionPart[] })[] = [];
+  for (const json of rows) {
+    const e = parsed(json);
+    if (typeof e !== "object" || e === null) continue;
+    const r = e as Record<string, unknown>;
+    if (typeof r.tool_use_id !== "string" || r.tool_use_id.startsWith("scope_hold")) continue;
+    const parts = Array.isArray(r.parts) ? r.parts.filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null).map(partOf) : undefined;
+    out.push({ ...partOf(r), ...(parts === undefined ? {} : { parts }) });
+  }
+  return out;
+}
+
+/**
+ * C5 (D85): why the owner may not answer owner-question card `row` by typing, or `undefined` when they may. A lane
+ * question's own card (`LANE_QUESTION_CARD_SOURCE`) never takes one, and nor does a coordinator's card that mirrors a
+ * lane question the kernel has notified: the card's session coordinates an open linked run, and its single-select
+ * questions mirror one of that run's notified lane questions (`mirroredPartsOf`, S1's rule). Loomwright's `lane-answer`
+ * takes only a question's own option labels (18.17.0, `_lanes_validate_answers`), so a typed answer could never reach
+ * the lane. A mirror the kernel has not notified yet is caught at delivery (`../loomwright/lane-card.ts`). The same rule
+ * decides the answer (`decideApproval`) and what a card offers (`ApprovalView.other_refused`).
+ */
+export function otherRefusal(store: Store, row: Pick<ApprovalRow, "payload_json" | "requesting_session">): string | undefined {
+  const payload = parsed(row.payload_json);
+  const questions = ownerQuestionsOf(payload);
+  if (questions === undefined) return undefined;
+  if ((payload as { source?: unknown }).source === LANE_QUESTION_CARD_SOURCE) return LANE_CARD_OTHER_REFUSED;
+  if (row.requesting_session === null || questions.some((q) => q.multiSelect)) return undefined;
+  const runs = store.prepare<[number], number>("SELECT id FROM lane_runs WHERE coordinator_session = ? AND settled_at IS NULL").pluck().all(row.requesting_session);
+  for (const run of runs) if (mirroredPartsOf(questions, notifiedLaneQuestions(store, run)).length > 0) return MIRROR_CARD_OTHER_REFUSED;
+  return undefined;
 }
 
 /**
@@ -862,9 +913,8 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
     let answered: OwnerAnswers | undefined;
     if (questions !== undefined && decision === "once") {
       if (input.answers === undefined) throw new ApprovalError("invalid_approval", "a question needs the owner's answer: approve it with answers");
-      if (input.other !== undefined && isLaneQuestionCard(row.payload_json)) {
-        throw new ApprovalError("invalid_approval", "a lane's question takes one of its own options: Loomwright's lane-answer refuses a typed answer");
-      }
+      const refused = input.other === undefined ? undefined : otherRefusal(store, row);
+      if (refused !== undefined) throw new ApprovalError("invalid_approval", refused);
       const checked = checkOwnerAnswers(questions, input.answers, input.notes, input.other);
       if ("error" in checked) throw new ApprovalError("invalid_approval", checked.error);
       answered = checked;

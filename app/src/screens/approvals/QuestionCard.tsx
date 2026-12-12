@@ -11,8 +11,9 @@
 // - A question is answered once: no Always button (the kernel refuses `always` for it too).
 // - Once decided, the card shows the owner's answers (the kernel's `approval.answers`) read-only.
 // - C5: every question also offers "Other…", which clears its picks and opens a text box: the typed text goes as that
-//   question's `other` and reaches the run as its answer. Not on a lane question's own card (`laneQuestionOf`): the
-//   kernel refuses a typed answer there, because Loomwright's lane-answer takes only the question's options.
+//   question's `other` and reaches the run as its answer. Not on a card the kernel says takes none
+//   (`approval.other_refused`: a lane question's own card, or a coordinator's card that mirrors one), nor on a lane
+//   question's own card in any case (`laneQuestionOf`): Loomwright's lane-answer takes only the question's options.
 import { useId } from "react";
 import type { Approval } from "../../api/contract";
 import { printable } from "./printable";
@@ -194,6 +195,7 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
   const groupId = useId();
   const pending = a.status === "pending";
   const lane = laneQuestionOf(a);
+  const offersOther = lane === undefined && a.other_refused === undefined;
   return (
     <section className="approvals-merge" aria-labelledby={titleId} data-testid="question-card">
       <header className="approvals-merge-head">
@@ -233,7 +235,7 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
                     </span>
                   </label>
                 ))}
-                {lane !== undefined ? null : (
+                {!offersOther ? null : (
                   <label className="approvals-merge-text" data-testid="question-other" style={{ display: "flex", gap: "var(--space-2, 8px)", alignItems: "baseline" }}>
                     <input type={q.multiSelect ? "checkbox" : "radio"} name={name} value="" checked={typing} onChange={(e) => onChange(chooseOther(draft, q, e.currentTarget.checked))} />
                     <span>
@@ -242,7 +244,7 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
                     </span>
                   </label>
                 )}
-                {typing && lane === undefined ? (
+                {typing && offersOther ? (
                   <label className="approvals-merge-text" style={{ display: "grid", gap: "var(--space-1, 4px)" }}>
                     <span className="approvals-label">Your answer (goes to the run as the answer to this question)</span>
                     <textarea

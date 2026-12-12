@@ -576,6 +576,11 @@ export interface Approval {
   readonly notes?: Readonly<Record<string, string>>;
   /** C5: the questions the owner answered by typing ("Other") instead of picking, with the typed text (also in `answers`). Untrusted text: render escaped. */
   readonly other?: Readonly<Record<string, string>>;
+  /**
+   * C5 (D85): on a pending owner question that takes no typed answer (a lane question's own card, or a coordinator's
+   * card that mirrors one), the kernel's reason; the card then offers no Other…. Absent when Other is offered.
+   */
+  readonly other_refused?: string;
   /** 28o: why the kernel withdrew an owner question before it was answered (`session_ended`, `kernel_start`; S5, a lane question's card: `lane_question_gone`, `lane_run_closed`; item 11: `lane_question_answered`). */
   readonly withdrawn_question?: string;
   /**

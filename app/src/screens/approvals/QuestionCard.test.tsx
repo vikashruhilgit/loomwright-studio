@@ -154,6 +154,12 @@ describe("Other… (C5)", () => {
     expect(screen.getByTestId("question-answer").querySelector("i")).toBeNull();
   });
 
+  it("a card the kernel says takes no typed answer (a coordinator's mirror of a lane question) offers no Other…", () => {
+    render(<Harness approval={held([ONE], { other_refused: "this card asks a lane's question, which takes one of its own options: Loomwright's lane-answer refuses a typed answer" })} />);
+    expect(screen.queryByTestId("question-other")).toBeNull();
+    expect((screen.getAllByRole("radio") as HTMLInputElement[]).map((r) => r.value)).toEqual(["Process", "Stop"]);
+  });
+
   it("a lane question's own card offers no Other… (Loomwright's lane-answer takes only its options)", () => {
     const LANE = { kind: "owner_question", tool: "AskUserQuestion", questions: [ONE], source: "lane-question", lane_run: 2, parent_run_id: "automate-2026-12-09-005520", lane: "L3", tool_use_id: "toolu_01A" };
     render(<Harness approval={held([ONE], { requesting_session: null, payload: LANE })} />);

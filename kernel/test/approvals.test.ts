@@ -1696,7 +1696,7 @@ describe("the /approvals routes and studio approvals / approve / deny", () => {
 
     const lane = requestApproval(
       env.store,
-      { agent: null, sessionId: null, action: "Question: AUT-SOURCE", payload: { ...questionPayload([Q]), source: "lane-question", lane_run: 1, parent_run_id: "automate-2026-12-12-000000", lane: "L1", tool_use_id: "toolu_1" }, source: "kernel" },
+      { agent: null, sessionId: null, action: "Question: AUT-SOURCE", payload: { ...questionPayload([Q]), source: "lane-question", lane_run: 1, parent_run_id: "automate-2026-12-12-000000", lane: "L1", tool_use_id: "toolu_1" }, source: "tool" },
       env.now(),
     ).id;
     const push = seed();
@@ -1709,6 +1709,30 @@ describe("the /approvals routes and studio approvals / approve / deny", () => {
     expect(getApproval(env.store, lane)).toMatchObject({ status: "pending" });
     expect(getApproval(env.store, push)).toMatchObject({ status: "pending" });
     expect(written()).toEqual(before);
+  });
+
+  it("C5: a coordinator's card that mirrors a notified lane question refuses other and says so on its view; its own other questions still offer it", async () => {
+    const Q = { question: "Which source?", header: "AUT-SOURCE", multiSelect: false, options: [{ label: "Prompt", description: "" }, { label: "Folder", description: "" }] };
+    const coordinator = Number(env.store.prepare("INSERT INTO sessions (agent, status) VALUES ('mason', 'running')").run().lastInsertRowid);
+    const laneRun = Number(
+      env.store
+        .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES ('/tmp/x', 'automate-2026-12-12-000000', ?, 'mason', '/loomwright:automate --parallel 2', ?)")
+        .run(coordinator, env.now().toISOString()).lastInsertRowid,
+    );
+    env.store
+      .prepare("INSERT INTO events (at, kind, actor, task_id, session_id, payload_json) VALUES (?, 'lane_question_notified', 'kernel', NULL, ?, ?)")
+      .run(env.now().toISOString(), coordinator, JSON.stringify({ lane_run: laneRun, lane: "L2", tool_use_id: "toolu_2", header: Q.header, question: Q.question, options: ["Prompt", "Folder"] }));
+    const mirror = requestApproval(env.store, { agent: "mason", sessionId: coordinator, action: "Question: AUT-SOURCE", payload: questionPayload([Q]), source: "rail" }, env.now()).id;
+    const own = requestApproval(env.store, { agent: "mason", sessionId: coordinator, action: "Question: Own", payload: questionPayload([{ ...Q, header: "Own", question: "Your own gate?" }]), source: "rail" }, env.now()).id;
+    const listed = (await api("GET", "/approvals")) as { body: { approvals: { id: number; other_refused?: string }[] } };
+    const byId = new Map(listed.body.approvals.map((a) => [a.id, a]));
+    expect(byId.get(mirror)?.other_refused).toBe("this card asks a lane's question, which takes one of its own options: Loomwright's lane-answer refuses a typed answer");
+    expect(byId.get(own)?.other_refused).toBeUndefined();
+    expect(await api("POST", `/approvals/${mirror}/approve`, { decision: "once", answers: {}, other: { [Q.question]: "mine" } })).toMatchObject({ status: 400, body: { error: "invalid_approval" } });
+    expect(getApproval(env.store, mirror)).toMatchObject({ status: "pending" });
+    // A pick on the same card is fine, and once the run settles the card is no mirror any more.
+    env.store.prepare("UPDATE lane_runs SET settled_at = ? WHERE id = ?").run(env.now().toISOString(), laneRun);
+    expect(await api("POST", `/approvals/${mirror}/approve`, { decision: "once", answers: {}, other: { [Q.question]: "mine" } })).toMatchObject({ status: 200 });
   });
 
   /** A rail approval from a session of playbook `pr-review` (v2, inserted on first use) run by `agent`. */

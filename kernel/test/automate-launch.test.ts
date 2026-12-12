@@ -1580,7 +1580,7 @@ describe.skipIf(!notifierGuardInstalled())("the kernel starts the run (AC3, AC4,
     expect(JSON.parse(decided as string)).toMatchObject({ answers: { "Process the queue?": "Only the first two items" }, other: { "Process the queue?": "Only the first two items" } });
   });
 
-  it("C5: a typed answer on a card that mirrors a lane's question reaches the coordinator, never lane-answer, and the owner is told to pick on the Lanes tab", async () => {
+  it("C5: a typed answer on a card that mirrors a lane question not yet notified reaches the coordinator, never lane-answer, and the owner is told to pick on the Lanes tab", async () => {
     const r = await rig();
     const l = await launch(r, "mason");
     const RUN_ID = "automate-2026-12-09-005520";
