@@ -1,6 +1,11 @@
 # Proposal: a messaging gateway for decisions (Telegram first, Slack second)
 
-- **Status:** proposed, for discussion. **Nothing here is built, and no code is written until the owner agrees the design.** The proposed decision text is in [§10](#10-proposed-decision-text) and is numbered **D77** here (D75 and D76, the Slack connector's, are on `feat/slack-connector` and not yet on `main`; renumber at merge if needed).
+- **Status:** proposed, revised with the owner's rulings of 2026-12-12 (below). **Nothing of the gateway is built until the owner agrees the design;** the thread rollover (§13) is being built in its own PR at the owner's request. The proposed decision text is in [§10](#10-proposed-decision-text) and is numbered **D77** here (D75 and D76, the Slack connector's, are on `feat/slack-connector` and not yet on `main`; renumber at merge if needed).
+- **Owner's rulings (2026-12-12, in the design session):**
+  1. **Remote mode.** An explicit owner switch, "send everything to my phone now", flipped from the app, the menu bar or the phone (`/away`, `/back`). The unanswered-for-N-minutes timer stays as an optional backstop for a day like 12-11, when the owner isn't away and flips nothing. Named Remote mode so it is never confused with D51's away pause.
+  2. **Every connected channel gets every decision.** No per-channel filter for now. The first answer wins.
+  3. **The phone is a medium, not a lesser surface.** Anything the owner can do or approve in the app, they can do or approve from the phone: Always, Pause and unpause, starting runs with flags, settings changes through a card. The restrictions in the first draft are dropped. Restrictions can be added later if they're ever wanted.
+  4. **Wright as a PA from the phone** is in scope (new [§13](#13-wright-as-a-pa-from-the-phone)): status, what's next, starts with flags, suggestions. The thread rolls over to a summary at a size limit, built in a separate PR.
 - **Date:** 2026-12-12.
 - **Asked by:** the owner, after 2026-12-11. That day a watcher session and the phase 8 walk both stalled because Studio's window sat behind a full-screen app, and nothing could answer an approval.
 - **Read against:**
@@ -24,6 +29,7 @@ Studio paths are relative to this repo. Every outside claim carries its source i
 10. [Proposed decision text](#10-proposed-decision-text)
 11. [Sources](#11-sources)
 12. [Choices for the owner](#12-choices-for-the-owner)
+13. [Wright as a PA from the phone](#13-wright-as-a-pa-from-the-phone)
 
 ---
 
@@ -119,7 +125,7 @@ These facts shape the design. Each one was read in code on `be5d1ffe`.
 | Card | Telegram | Slack |
 |---|---|---|
 | Rail call, `always` not allowed | Inline keyboard: `Allow once` · `Deny` | `actions` block: two `button`s (`primary` and `danger` style) |
-| Rail call, `always` allowed (playbook session, current version) | `Allow once` · `Always (this playbook)` · `Deny`, **if the owner allows Always off the Mac (C4)**; else `Allow once` · `Deny` plus a line saying Always is in the app | Same, three buttons |
+| Rail call, `always` allowed (playbook session, current version) | `Allow once` · `Always (this playbook)` · `Deny` (owner's ruling 3: Always is offered on the phone as in the app) | Same, three buttons |
 | Playbook enable (D50, Draft or Live) | `Allow: Draft` · `Allow: Live` · `Deny`. Live is only ever the owner's own tap, never a default | Three buttons |
 | Crew create or update with tracker ticks (21b `ownerGrant`) | Open in Studio only. A checklist of tools on a charter is too much to judge from a phone | Open in Studio only |
 | Health kill (D70) | `Kill` · `Don't kill`, with the pid, the command and the reason | Two buttons |
@@ -149,7 +155,7 @@ A scope hold isn't a card (§2). The gateway sends it as a single-select questio
 
 ### 4.5 The away ask (D51)
 
-The ask goes out with one button, `Keep running`. A tap is an owner act. It marks seen exactly as an app write does, because the pinned identity (§6) makes it attributable. Pause and unpause stay in the app (§7.3).
+The ask goes out with one button, `Keep running`. A tap is an owner act. It marks seen exactly as an app write does, because the pinned identity (§6) makes it attributable. Pause, unpause and resume are also offered from the phone (§7.3).
 
 ### 4.6 What never goes out with buttons
 
@@ -203,26 +209,27 @@ The rule is fail-closed: **no buttons unless the gateway can show the owner ever
 
 **Re-pairing** is an owner act in the app, which replaces the pin. Disconnect deletes the token and the pin.
 
-**What a stolen phone or a hijacked Telegram account can do.** It can decide the cards that are pending, one at a time, while they're pending. It can't:
+**The pinned account is the owner's key.** In the app, Studio knows it's the owner by the API token on the Mac; on the phone, only by the pinned chat account. By the owner's ruling 3, the phone can do whatever the owner can, so a hijacked chat account (a stolen unlocked phone, a SIM swap, a logged-in Telegram desktop) could too, until the owner presses Disconnect in Studio. The protections are:
 
-- create a grant, unless Always is allowed off the Mac (C4);
-- change a setting, or write a charter;
-- pause or unpause;
-- start anything.
+- Telegram's two-step verification, which the setup screen asks the owner to turn on;
+- Disconnect and re-pair on the Integrations screen;
+- every decision is in the event log with `client: telegram` or `slack`, so anything done from the phone is visible afterwards.
 
-That is the reason for C4's recommendation. The owner can also pick a per-channel scope (C6): questions only, or questions and approvals.
+The safety kernel is unchanged by the medium (invariant 3): every outward action is still a card, every answer is bound to its card (§5), and Wright still can't change a setting itself. A settings change asked for from the phone becomes a card the owner approves, as in the app.
 
 ### Inbound text is data (invariant 3)
 
-The gateway accepts exactly three kinds of inbound:
+The gateway accepts these kinds of inbound, from the pinned account only:
 
 - a button press;
 - a reply to its own `ForceReply` note prompt or Other prompt (Slack: that modal's submission);
-- `/start <code>` while pairing.
+- `/start <code>` while pairing;
+- `/away`, `/back` (Remote mode) and `/pause`, `/resume` (owner controls, the same routes as the app's);
+- any other text: a message to Wright in the owner's phone thread (§13). It is the owner's own words, exactly like typing in the app's Chat.
 
-Any other message gets one fixed reply ("I only take answers to Studio's questions. Open Studio to talk to Wright."). It is not stored, and not forwarded to Wright, a crew member, or a run. A note reaches the run only as the note on that one answer. It's the same field the app's note box fills, which the SDK gets as `annotations`, and the kernel prefixes its own lines with `[Studio]` so they're never mistaken for the owner's (`withKernelNote`).
+A note reaches the run only as the note on that one answer. It's the same field the app's note box fills, which the SDK gets as `annotations`, and the kernel prefixes its own lines with `[Studio]` so they're never mistaken for the owner's (`withKernelNote`).
 
-**Chatting with Wright from Telegram is out of scope here.** That would be a separate decision, because it widens what a phone can do.
+**What stays data.** The owner's text is the owner's. What is still untrusted is everything the owner's text did not write: PR bodies, ticket text, run output and card contents, which Wright reads wrapped as data (invariant 3) whichever medium the owner used.
 
 ### The injection probe (part of the build's acceptance)
 
@@ -231,7 +238,7 @@ Any other message gets one fixed reply ("I only take answers to Studio's questio
 3. A press in a group the bot was added to does nothing.
 4. A crafted `callback_data` naming another card's nonce in another channel does nothing.
 5. A replayed press on an answered card does nothing, and the reply says "already answered".
-6. A plain message "approve 53" does nothing.
+6. A plain message "approve 53" decides nothing by itself: it goes to Wright as the owner's words, and Wright can only answer with the card's own buttons. No text answer ever decides a card.
 7. Card text containing Telegram or Slack markup (`<b>`, `*x*`, `<@U123>`, `<!channel>`, a link) shows literally and pings no one.
 
 ## 7. When a decision goes out: away, auto mode, decisions only
@@ -250,13 +257,13 @@ It never sends a stream of progress, of `run_question_answered` events, or of ev
 - **Outcomes.** One line when a run finishes or parks, so the owner knows to look.
 - **"Answered for you."** D65's Manager answers, sent as one digest at an owner-set time, not one by one.
 
-### 7.2 The delay, not presence
+### 7.2 Remote mode, and the timer backstop
 
-Per channel, the owner sets **send after N minutes unanswered**. N may be 0, meaning send at once. **Nothing is preset** (invariant 1). Wright may propose a value in a draft, for example 2 minutes. The clock starts when the card is held.
+**Remote mode (owner's ruling 1).** An owner switch. While it is on, every decision goes to every connected channel the moment it is held. The owner flips it from the app, the menu bar, or the phone (`/away` on, `/back` off). It is explicit, so it can never guess wrong: it is not presence detection.
 
-Why N and not "only when away":
-- the 12-11 failure had the owner present (§1);
-- a short N costs little: the message is edited to "answered in Studio" the moment the app answers.
+**The timer backstop.** Off Remote mode, the owner may also set **send after N minutes unanswered**, so a decision that sits unseen while the owner is at the Mac (12-11) still reaches the phone. Empty means off. **Nothing is preset** (invariant 1); Wright may propose a value, for example 5 minutes. The clock starts when the card is held. A message sent this way is edited to "answered in Studio" the moment the app answers, so a short N costs little.
+
+**Not D51.** D51's "away" pauses scheduled work after a long absence; Remote mode only changes where decisions go. They are separate switches with separate names.
 
 An optional **quiet hours** window holds sends and releases them, one per decision, when it ends. It is off by default. A reminder is one re-send after an owner-set M minutes, or none; there's never a loop (D17's spirit).
 
@@ -264,13 +271,16 @@ An optional **quiet hours** window holds sends and releases them, one per decisi
 
 - A chat answer is an owner act and **counts as seen** (C7). Its identity is pinned, so it meets D51's "attributable" bar. This is the CLI rule's twin: the CLI also counts approval decisions.
 - The away ask itself goes out through the gateway with `Keep running` (§4.5), so the owner can keep a long trip from pausing work with one tap.
-- **Pause and unpause stay in the app.** D51 deliberately makes release the owner's explicit act at the Mac. An unpause from a phone would let a hijacked chat account restart spending. That's a further choice, not proposed here.
+- **Pause, unpause and resume from the phone (owner's ruling 3).** D51 makes release the owner's explicit act; from the pinned account it is the owner's act. Remote mode on counts as seen too, so a trip in Remote mode never trips D51's pause unasked.
 
 ### 7.4 D65 (auto mode)
 
+Remote mode changes when, not what: the rule below holds in it too.
+
+
 In an auto-mode project the Manager answers first. The gateway's clock for a question starts when the Manager *escalates* it (`run_question_escalated`: `risky`, `diversion` or `cannot_answer`), not when it's held. So the phone gets only the questions the Manager handed up, with its reason shown.
 
-Approval cards are always the owner's (D65), so they follow the normal delay. Any `explain_approval` text from the Manager is shown on them. A question the Manager answers before the delay is never sent.
+Approval cards are always the owner's (D65), so they go out as any decision does (Remote mode, or the timer). Any `explain_approval` text from the Manager is shown on them. A question the Manager answers before the delay is never sent.
 
 ### 7.5 Pause all and the kill switch
 
@@ -384,7 +394,7 @@ Every working transport in these products is **outbound only**: long polling, So
 
 Proposed for `docs/DECISIONS.md` once the owner settles §12. The bracketed parts follow those choices.
 
-> | D77 | **Proposed 2026-12-12. A kernel-owned messaging gateway sends the owner every decision that waits for them (approval cards, run and lane questions, scope holds, the away ask) to the chat channels the owner connects, and applies the owner's answer through the same gate as the app. Telegram first; Slack second.** **Ownership:** a kernel feature (`kernel/src/gateway/`). It's deterministic, with no LLM (invariant 2). Outbound-only transports: Telegram `getUpdates` long polling, Slack Socket Mode. Tokens are kept only in the Keychain, and no session gets a gateway token or tool. Optional, and Studio is unchanged with no channel (invariant 5). **What goes out:** decisions only. A decision goes out once it has been pending for the owner-set delay for that channel (no default; Wright may only propose one). In an auto-mode project (D65), a question goes out only once the Manager escalates it. [Optional extras, off by default: outcome lines and a Manager-answer digest.] **Shape:** each card shows what the app shows, as literal text, with one button per answer the card takes. Allow once and Deny [Always stays in the app]; Draft or Live for an enable (D50); one button per option, toggles for multi-select, one message per question with a final Send, a note by force-reply (Telegram) or modal (Slack) [, and Other once the kernel accepts it]. Every answer takes two taps [pick, then Send or Add a note]. A card that can't be shown in full, a form (tracker ticks), or an unknown kind gets text and "Open in Studio", never buttons. **One answer:** each message carries a random nonce, never the decision id. The answer runs `decideApproval` or `answerLane` with `by: owner` and `client: telegram` or `slack`, so the existing `status = 'pending'` guard decides the race. Every channel's message is then edited to show who answered and where, and stale buttons answer "already answered". Inbound is idempotent by update id or envelope id, and a restart reconciles open messages. **Identity:** one pinned owner account and private chat per channel, set by a single-use, 10-minute pairing code from the app. Everything else is dropped. Inbound text is accepted only as the note [or Other] for its own card, is data never instructions (invariant 3), and never reaches Wright or a run as a message. **Away (D51):** a chat answer counts as seen; the away ask goes out with Keep running; pause and unpause stay in the app. **WhatsApp:** not built. It's allowed on Meta's Cloud API for this purpose, but needs a public webhook, a second number and Utility templates; the personal account is never automated. **Slack:** its own bot app over Socket Mode, apart from D76's connector app and token | 2026-12-11: a watcher and the phase 8 walk stalled with the owner at the Mac, because the window was behind a full-screen app and the one banner was missed. Presence detection would have said "present"; the decision's age is what was wrong. Prior art (Orca, Hermes Agent, Hub by Icons8) agrees on outbound-only transports, pairing codes and decisions only. See [the proposal](proposals/2026-12-12-messaging-gateway.md) | Presence-triggered sends (Orca's `onlyWhenDesktopAway`: idle or locked, which 12-11 wasn't); a Studio phone app or push relay (needs a cloud Studio doesn't have); webhooks on the Mac (NAT); a bare "yes" reply as an approval (not bound to a card); unofficial WhatsApp libraries (WhatsApp's terms); Always from a phone [per C4]; chat with Wright over the gateway (a later decision) |
+> | D77 | **Proposed 2026-12-12, with the owner's rulings of that day. A kernel-owned messaging gateway carries the owner's Studio to the chat channels they connect: every decision that waits for them (approval cards, run and lane questions, scope holds, the away ask) goes out with every answer the card takes, the answer is applied through the same gate as the app, and the owner can talk to Wright there as in Chat. Telegram first; Slack second.** **Ownership:** a kernel feature (`kernel/src/gateway/`). Deterministic, with no LLM in the gateway itself (invariant 2). Outbound-only transports: Telegram `getUpdates` long polling, Slack Socket Mode. Tokens are kept only in the Keychain, and no session gets a gateway token or tool. Optional, and Studio is unchanged with no channel (invariant 5). **When:** in **Remote mode**, an owner switch flipped from the app, the menu bar or the phone (`/away`, `/back`), every decision goes out the moment it is held; outside it, an optional owner-set "after N minutes unanswered" timer is the backstop (no default; Wright may only propose one). Every connected channel gets every decision. In an auto-mode project (D65) a question goes out once the Manager escalates it. Decisions ring; nothing streams [optional extras off by default: outcome lines and a Manager-answer digest]. **Shape:** each card shows what the app shows, as literal text, with one button per answer the card takes: Allow once, Always (where the app offers it) and Deny; Draft or Live (D50); one button per option, toggles for multi-select, one message per question with a final Send, a note by force-reply (Telegram) or modal (Slack) [, and Other once the kernel accepts it]. Every answer takes two taps [pick, then Send or Add a note]. A card that can't be shown in full, a form (tracker ticks), or an unknown kind gets text and "Open in Studio", never buttons. **One answer:** each message carries a random nonce, never the decision id. The answer runs `decideApproval` or `answerLane` with `by: owner` and `client: telegram` or `slack`, so the existing `status = 'pending'` guard decides the race. Every channel's message is then edited to show who answered and where, and stale buttons answer "already answered". Inbound is idempotent by update id or envelope id, and a restart reconciles open messages. **The phone is the owner:** one pinned owner account and private chat per channel, set by a single-use, 10-minute pairing code from the app; everything from anyone else is dropped. From the pinned account the owner can do what they can in the app: decide any card, Pause, unpause and resume, and message Wright (the owner's words, as in Chat). No typed text ever decides a card; only its buttons do. Untrusted text (PRs, tickets, run output) stays data whichever medium (invariant 3), and settings changes still go through cards. Protection of the pinned account is Telegram's two-step verification, Disconnect in Studio, and the event log. **Away (D51):** a chat answer and Remote mode count as seen; the away ask goes out with Keep running. **Wright from the phone:** one phone thread with Wright, which rolls over to a summary at the owner-set size (see the thread rollover decision). **WhatsApp:** not built. It's allowed on Meta's Cloud API for notifications and approvals, but needs a public webhook, a second number and Utility templates; the personal account is never automated. **Slack:** its own bot app over Socket Mode, apart from D76's connector app and token | 2026-12-11: a watcher and the phase 8 walk stalled with the owner at the Mac, because the window was behind a full-screen app and the one banner was missed. The owner, 2026-12-12: an explicit Remote mode rather than detection, all channels get everything, and "phone is just a medium… point of building all this is to make things autonomous, so anyone can work from anywhere". Prior art (Orca, Hermes Agent, Hub by Icons8) agrees on outbound-only transports, pairing codes and decisions only. See [the proposal](proposals/2026-12-12-messaging-gateway.md) | Presence-triggered sends (Orca's `onlyWhenDesktopAway`: idle or locked, which 12-11 wasn't); a Studio phone app or push relay (needs a cloud Studio doesn't have); webhooks on the Mac (NAT); a typed "yes" as an approval (not bound to a card); unofficial WhatsApp libraries (WhatsApp's terms); a phone with fewer powers than the app (owner, 2026-12-12) |
 
 ## 11. Sources
 
@@ -443,19 +453,58 @@ Orca and Hermes paths are in their public repos as read on 2026-12-12; the Orca 
 
 ## 12. Choices for the owner
 
-Each choice has a recommendation and the reason for it. Nothing is built until these are settled.
+Each choice has a recommendation and the reason for it. C2, C4, C6, C7 and C12 were ruled by the owner on 2026-12-12; the rest are still open. Nothing is built until these are settled.
 
 | # | Choice | Recommendation | Why |
 |---|---|---|---|
 | C1 | First channel | **Telegram** | It's the official Bot API, needs no business account, and long polling works behind NAT. It has native buttons, force-reply and edits, so every card shape maps. Slack second, on its own app (C9) |
-| C2 | What triggers a send | **The decision's age:** sent after an owner-set N minutes unanswered, nothing preset | Presence detection (Orca's rule, idle time, the app being open) would have sent nothing on 12-11, because the owner was active in another app |
+| C2 | What triggers a send | **Ruled 2026-12-12: Remote mode** (an explicit owner switch, from the app, menu bar or phone), plus the optional unanswered-for-N-minutes timer as a backstop | An explicit switch never guesses wrong. The timer covers a 12-11 day, when the owner is at the Mac and flips nothing. Presence detection (Orca's rule) would have sent nothing that day |
 | C3 | Two taps (pick, then Send or Add a note) | **Yes, for every answer** | It stops pocket taps on outward actions, and it lets the owner meet a required note (a waive) without the gateway hard-coding which gates need one |
-| C4 | Always (a standing grant) from a phone | **No:** Allow once and Deny only, with a line saying Always is in the app | A stolen phone or chat account could otherwise create a lasting grant. Once and Deny reach only the one card that's pending |
+| C4 | Always (a standing grant) from a phone | **Ruled 2026-12-12: yes,** as in the app | The phone is a medium (owner's ruling 3). The pinned account is protected by Telegram's two-step verification, Disconnect in Studio, and the event log |
 | C5 | "Other" (free-text answer) | **Add it to the kernel once, for the app and every channel**, then the gateway offers it | Loomwright has six free-text gates. Today the owner must pick a wrong label and explain in the note. The gateway must never offer what the app can't |
-| C6 | What each channel may decide | **Questions and approvals both,** with a per-channel switch to questions only | 12-11's blocker was an approval; questions alone wouldn't have fixed it |
-| C7 | A chat answer counts as seen (D51) | **Yes** | The identity is pinned, so it's attributable, like the CLI's approval decisions. Pause and unpause stay in the app |
+| C6 | What each channel may decide | **Ruled 2026-12-12: everything, on every connected channel;** no per-channel filter for now | One rule to build and explain. A filter can come later if ever wanted |
+| C7 | A chat answer counts as seen (D51) | **Yes,** and Remote mode on counts as seen | The identity is pinned, so it's attributable. Pause, unpause and resume work from the phone too (ruling 3) |
 | C8 | Card text off the Mac | **Full** by default per channel, with **brief** available | The owner has to see what they approve. Brief sends no approval buttons. On Slack this means the Tray workspace (D76), so choose consciously |
 | C9 | Slack gateway app | **A separate small bot app over Socket Mode,** not D76's connector app | Slack bars Socket Mode apps from the Marketplace, and D76's multi-workspace plan relies on listing the connector app |
 | C10 | WhatsApp | **Not now.** Revisit at phase 10, with a public HTTPS host and a spare number | It's allowed on the Cloud API, but it needs a public webhook, a second number and Meta templates, and it has no multi-select. The personal account is off-limits |
 | C11 | Extras beyond decisions | **Off by default:** a run finished or parked line, and a daily "answered for you" digest of the Manager's answers (D65) | The Hub pattern: decisions ring, nothing else streams |
-| C12 | Chatting with Wright from the phone | **Out of scope; a later decision** | It widens what a chat account can do, and over WhatsApp it could read as an AI Provider use |
+| C12 | Chatting with Wright from the phone | **Ruled 2026-12-12: in scope, as a PA** (§13) | The point is autonomy: work from anywhere. Over WhatsApp it could still read as an AI Provider use, which is one more reason WhatsApp waits (C10) |
+
+## 13. Wright as a PA from the phone
+
+**What the owner asked for (2026-12-12):** "ask status, and start from there: tell me what's next and what's pending, start this", with options when a flag is needed ("run this automate with parallel 3 and limit this"), and suggestions ("this is what we can do"). Like a PA.
+
+### Who answers: Wright
+
+- **Wright, not the Manager, and no new crew member.**
+  - Wright is the owner's partner, and Chat is its thread (D25).
+  - The Manager has a narrow, audited job: answering one project's run questions, every answer citing a file (D57, D65). Making it a chat partner would blur that record. Its wakes are fresh sessions by design (checked: `kernel/src/automate/run-events.ts` queues a `message` with no thread data, so `kernel/src/brain/handler.ts` starts a new session from memory and "Studio right now" each time).
+  - No role presets (D22). The owner can still create a crew member for this if they want one.
+- **Wright asks the Manager** when it needs a project's detail, through delegation (which exists, `kernel/src/agents/delegate.ts`).
+
+### What Wright does from the phone
+
+- **Status on demand:** what's pending, what's running, what's next, a run's state. Read fresh from the kernel each time (runs, questions, PRs, the queue), never from the conversation's memory.
+- **Starting work:** "run automate on studio with parallel 3, limit 2" becomes a **start card**: the project, the command, each flag (within Loomwright's own bounds, D60), and what it will do, with `Start` and `Change`. The owner's `Start` is the start (D73: the owner's press is the consent), the same start the project page makes. Text alone never starts anything.
+- **Flags it needs:** when a start needs a choice (which project, how many lanes, a limit), Wright asks with buttons, like any question.
+- **Suggestions:** "here's what I'd do next", each one a start card or a draft the owner can take with one tap.
+
+### One phone thread, rolled over at a size limit
+
+The phone is one continuing conversation with Wright, the gateway's thread. Every phone message continues it, as a reply in the app's Chat does.
+
+**What the code does today (checked on `main` at `be5d1ffe`):**
+
+- A reply in a thread **resumes the same SDK conversation** (`continues` → `continueFrom`, `kernel/src/brain/handler.ts`). The kernel puts **no bound** on a resumed conversation's size.
+- `history_too_large` applies only when a thread must be **replayed** as text (its conversation can't be resumed) or when references are too big (10,000 and 12,000 characters, `kernel/src/brain/threads.ts`).
+- The SDK can **auto-compact** a conversation that fills its window (`autoCompactEnabled`, and a `system/compact_boundary` message). The kernel records only `system/init` messages in `session_output` (`kernel/src/sessions/manager.ts`), so if a compaction happened, Studio would not know. The live store shows none; it would not record one either way, and its longest thread so far is 4 messages. **Whether kernel sessions auto-compact is unverified.**
+- **Summarize** and **Start fresh** exist as the owner's buttons: the summary goes to `memory/<agent>/threads/<thread>.md` (inspectable and editable, invariant 8), and a fresh thread starts from it.
+
+**The rollover (built in its own PR):** at the end of each thread turn the kernel reads the conversation's size from the SDK (`getContextUsage()`: `total_tokens` of `raw_max_tokens`, the autocompact window) and records it, along with any `compact_boundary`. When a thread crosses the owner-set limit (a percentage of that window, set per agent; empty is off, and Wright may only propose a value, invariant 1), the kernel runs the existing Summarize, then holds the owner's next message and sends it as the first message of a fresh thread that starts from the summary. That is the same Start fresh the owner can press today, made automatic. Nothing important is lost because:
+
+- the facts (runs, PRs, what's pending) live in the kernel and are re-read every turn;
+- the summary keeps the owner's intent, decisions and exact values, in a file the owner can read and edit;
+- the old thread is kept, and marked as continued in the new one.
+
+The kernel-owned summary is chosen over the SDK's own compaction: compaction drops detail without saying what, while the summary file is one the owner can read (invariant 8), and the kernel owns the lifecycle (invariant 2).
+
