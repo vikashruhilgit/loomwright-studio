@@ -82,6 +82,7 @@ function lanePage(answerable: boolean): LanePageView {
     wave: { wave: 2, state: "working", pr: null, branch: null },
     counted_tokens: 241_300,
     partial: false,
+    holds: null,
     progress: [{ kind: "tool", at: "2026-12-10T13:20:00Z", tool: "Bash", text: "Run the kernel's tests", session: "s-5" }],
     questions: [],
     tell: "working",
