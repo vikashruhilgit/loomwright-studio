@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { ANSWERED_EVENT, MAX_PRIOR_ACKS, QUESTION_TOOLS, answerLaneQuestion, labelsMatch, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
 import type { CatalogRead } from "../src/automate/question-routing.js";
+import { STOP_KIND, priorAnswers } from "../src/automate/prior-answers.js";
 import { resetRunFileSweep, wakeManagersOnRunEvents } from "../src/automate/run-events.js";
 import { notifyLaneQuestions } from "../src/loomwright/lane-view.js";
 import type { ScriptResult, ScriptRun } from "../src/loomwright/lanes.js";
@@ -208,6 +209,19 @@ describe("a lane question with two parts (L11, approval 147)", () => {
     const later = { ...laneOf("L11", "toolu_later"), answer: "Enforce the rule", citations: cite };
     expect(await answerLaneQuestion(store, manager(), later, CATALOG, deps())).toMatchObject({ ok: false, error: "prior_answers_unacknowledged", message: expect.stringContaining("Enforce the rule") });
     expect(await answerLaneQuestion(store, manager(), { ...later, prior_answers: [{ id: firstId, stance: "same" }] }, CATALOG, deps())).toMatchObject({ ok: true });
+  });
+
+  it("a stop question's prior lookup lists every part of a multi-part answer; a coded gate's lists only its own part (PR #461 review)", async () => {
+    expect(await answerLaneQuestion(store, manager(), { ...laneOf("L11", L11_ID), answers: ["Override and continue", "Enforce the rule"], citations: cite }, CATALOG, deps())).toMatchObject({ ok: true });
+    const id = store.prepare("SELECT id FROM events WHERE kind = ?").pluck().get(ANSWERED_EVENT) as number;
+    const of = (kind: string) => priorAnswers(store, ws, RUN, { kind, lanes: ["L11"] }).map((p) => ({ id: p.id, kind: p.kind, answer: p.answer }));
+    expect(of(STOP_KIND)).toEqual([
+      { id, kind: "LP-NO-GO", answer: "Override and continue" },
+      { id, kind: "LP-CLARIFY", answer: "Enforce the rule" },
+    ]);
+    expect(of("LP-CLARIFY")).toEqual([{ id, kind: "LP-CLARIFY", answer: "Enforce the rule" }]);
+    expect(of("LP-NO-GO")).toEqual([{ id, kind: "LP-NO-GO", answer: "Override and continue" }]);
+    expect(of("LP-APPROACH")).toEqual([]);
   });
 
   it("takes more acknowledgements than one gate's priors: up to 10 per part, 12 here across L11's two gates (PR #461 review)", async () => {
