@@ -29,7 +29,10 @@ import { pendingOf, readStream, recordShares } from "../automate/lane-usage.js";
 import { runLaunchOf } from "../automate/run-sessions.js";
 import { liveRunSessions } from "../automate/run-queue.js";
 import { isRunId, parseRunFile } from "../automate/run-state.js";
-import { runFileParallel, runFlagWords, runFlagsOf } from "../automate/run-flags.js";
+import { runFlagWords, runFlagsOf } from "../automate/run-flags.js";
+import { parallelParents } from "./parallel-parents.js";
+
+export { parallelParents };
 
 /** How often the watch reads (per store). */
 export const LANE_WATCH_MS = 15_000;
@@ -76,30 +79,6 @@ export function parallelOwnerCommand(run: Readonly<Record<string, unknown>>, par
     return ["/loomwright:automate", "--backlog", run.backlog, ...runFlagWords(flags)].join(" ");
   }
   return undefined;
-}
-
-/** The checkout's parallel parent runs: each `<run_id>.lanes` table whose run file reads and says `parallel`. */
-export function parallelParents(checkout: string): { readonly runId: string; readonly status: string }[] {
-  const dir = join(checkout, ".supervisor", "automate");
-  let names: string[];
-  try {
-    names = readdirSync(dir).filter((n) => n.endsWith(".lanes"));
-  } catch {
-    return [];
-  }
-  const out: { runId: string; status: string }[] = [];
-  for (const name of names) {
-    const runId = name.slice(0, -".lanes".length);
-    if (!isRunId(runId)) continue;
-    try {
-      const text = readFileSync(join(dir, `${runId}.md`), "utf8");
-      const run = parseRunFile(runId, text);
-      if (run !== undefined && runFileParallel(text) !== null) out.push({ runId, status: run.status });
-    } catch {
-      // No run file: not a parent this watch can attribute.
-    }
-  }
-  return out;
 }
 
 /** Link every running parallel parent in a live parallel kernel session's checkout (step 1). Answers the rows it wrote. */

@@ -307,7 +307,7 @@ export function acceptedSettings(detail: AgentDetailResponse): unknown {
 }
 
 /** The MCP kinds' names in the Team row and the Integrations list and headings: the one copy both screens read. */
-export const MCP_KIND_LABELS: Readonly<Record<McpConnectionKind, string>> = { jira: "Jira", clickup: "ClickUp" };
+export const MCP_KIND_LABELS: Readonly<Record<McpConnectionKind, string>> = { jira: "Jira", clickup: "ClickUp", slack: "Slack" };
 
 /**
  * The tools an agent holds for one MCP kind, from its settings file's `connectors`

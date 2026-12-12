@@ -41,6 +41,8 @@ import { isProtectedPath, protectedLocationsText, resolvedPath } from "../protec
 import { loomwrightAdapterStatus } from "../loomwright/active-install.js";
 import { checkoutConfinement, refTracksRunState, writeTargetInGitConfig, writeTargetInGitDir } from "../loomwright/run-state-checkout.js";
 import { refoldRunsRepoCode } from "../loomwright/release-refold-gate.js";
+import { coordinatorLaneMerge } from "../loomwright/lane-integration-gate.js";
+import { samplerPinnedPolicy } from "../loomwright/lane-sampler-pin.js";
 import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
 import { hostSwitchNameProblem } from "../loomwright/contract.js";
 import type { LoomwrightHostSwitch } from "../loomwright/contract.js";
@@ -3223,7 +3225,7 @@ export class SessionManager {
           if (typeof input.tool_use_id === "string" && input.tool_use_id !== "") toolUseId = input.tool_use_id;
           // A Monitor's `command` is a shell command too (25c): recorded, checked and railed as a Bash call.
           command = shellCommandOf(input.tool_name, input.tool_input);
-          let d = decideToolUse(live.policy, input.tool_name, input.tool_input);
+          let d = decideToolUse(samplerPinnedPolicy(live.policy, command, () => this.getSession(live.id)?.cwd), input.tool_name, input.tool_input);
           // A new run's first run file (`loomwright_run_file_created`): safe mode only, and only while nothing is there.
           if (d.reason === "loomwright_run_state" && mayCreateRunFile(live.policy)) {
             const created = safeRunFileCreation(input.tool_name, input.tool_input, input.cwd);
@@ -3245,7 +3247,12 @@ export class SessionManager {
           if (d.decision === "allow" && (live.policy.loomwrightScripts ?? []).length > 0 && command !== undefined) {
             const view = runGateView(command);
             // 25c: a file operation, `git -C <dir>` or `git merge` stays inside the checkout (the row's cwd) and its worktrees.
-            const confined = view === undefined ? undefined : checkoutConfinement(view, input.cwd, () => this.getSession(live.id)?.cwd, this.#homeDir);
+            // A parallel coordinator's lane-integration merge, in a live lane of its own run (`lane-integration-gate.ts`).
+            const laneMerge =
+              view !== undefined && live.policy.loomwrightLaneCoordinator === true
+                ? coordinatorLaneMerge(command, input.cwd, this.#store, live.id, () => this.getSession(live.id)?.cwd)
+                : undefined;
+            const confined = view === undefined ? undefined : (laneMerge ?? checkoutConfinement(view, input.cwd, () => this.getSession(live.id)?.cwd, this.#homeDir));
             // A `git -C <dir>` checkout is read on its own words and asked of git in `<dir>`.
             const targets = view === undefined ? "deny" : view.checkout;
             if (confined?.kind === "deny") {

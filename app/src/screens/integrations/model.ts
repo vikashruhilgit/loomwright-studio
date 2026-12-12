@@ -96,6 +96,7 @@ export const INTEGRATIONS_TEST_IDS = {
   rowPolicy: "integrations-row-policy",
   rowJira: "integrations-row-jira",
   rowClickup: "integrations-row-clickup",
+  rowSlack: "integrations-row-slack",
   mcp: "integrations-mcp",
   mcpStub: "integrations-mcp-stub",
   mcpConnect: "integrations-mcp-connect",
@@ -458,7 +459,7 @@ export function ungrantedNote(roster: readonly RosterEntry[]): string | undefine
 // server's or the kernel's text: untrusted, rendered as a React text child.
 
 /** The MCP kinds the screen lists, in the order of the mockup's list. */
-export const MCP_KINDS: readonly McpConnectionKind[] = Object.freeze(["jira", "clickup"] as const);
+export const MCP_KINDS: readonly McpConnectionKind[] = Object.freeze(["jira", "clickup", "slack"] as const);
 
 export interface McpVendor {
   /** The connector's name in the list and the headings. */
@@ -472,6 +473,7 @@ export interface McpVendor {
 export const MCP_VENDORS: Readonly<Record<McpConnectionKind, McpVendor>> = Object.freeze({
   jira: { name: MCP_KIND_LABELS.jira, vendor: "Atlassian", revoke: "Remove “Loomwright Studio” from the apps connected to your Atlassian account" },
   clickup: { name: MCP_KIND_LABELS.clickup, vendor: "ClickUp", revoke: "Remove “Loomwright Studio” from the apps connected to your ClickUp account" },
+  slack: { name: MCP_KIND_LABELS.slack, vendor: "Slack", revoke: "Remove the “Wright” app from your Slack workspace (Settings → Manage apps), or delete it at api.slack.com/apps" },
 });
 
 /** The Keychain item an MCP kind's tokens live in (`docs/architecture/mcp-connectors.md`); named here, never read. */
@@ -575,6 +577,7 @@ export function mcpRefusalCopy(kind: McpConnectionKind, refusal: McpRefusal): Mc
     case "window_expired":
       return { title: "The sign-in window closed", text: `The window closed (window_expired) before ${vendor} came back to Studio. ${kept}` };
     case "code":
+      if (refusal.code === "client_unavailable") return { title: `${name} isn't available in this build`, text: `This build of Studio carries no ${vendor} app, so it can't connect ${name} (client_unavailable). ${kept}` };
       return { title: `${name} didn't connect`, text: `Studio couldn't connect ${name} (${refusal.code}). ${kept}` };
     case "not_opened":
       return { title: `${name} didn't connect`, text: `Studio couldn't open ${vendor}'s page in your browser, so the sign-in never started. ${kept}` };

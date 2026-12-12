@@ -7,7 +7,10 @@
 // Names are fixed by the kernel at connect time, from the server's hint, and
 // obey the kernel's own tool-name rule (`TOOL_NAME`, mirrored below):
 //   - a tool whose `annotations.readOnlyHint === true` is `kernel_mcp_r_<kind>_<mapped>`;
-//   - every other tool (hint false, or none) is `kernel_mcp_w_<kind>_<mapped>`.
+//   - every other tool (hint false, or none) is `kernel_mcp_w_<kind>_<mapped>`;
+//   - a tool on the kind's pinned write list (`MCP_PINNED_WRITES`, D76) is
+//     `kernel_mcp_w_` whatever its hint says, so a server that marks a post
+//     read-only can never turn it into a read.
 //     The rail reads the prefix: a `kernel_mcp_w_` call is the outward kind
 //     `mcp_write`, so it is held for the owner or recorded in draft mode, and a
 //     name that is not `kernel_mcp_r_` fails closed the same way.
@@ -48,6 +51,21 @@ import type { McpHttpOptions } from "./client.js";
 import { readMcpCredential } from "./credential.js";
 import { MCP_KINDS, isUsableMcpStatus, mcpRow, storedToolsOf } from "./rows.js";
 import type { McpKind, McpStoredTool } from "./rows.js";
+import { SLACK_WRITE_TOOLS } from "./slack.js";
+
+/**
+ * Per kind, the server tools that always change things (D76): planned as
+ * `kernel_mcp_w_` whatever their `readOnlyHint`, and a stored row that says
+ * otherwise offers no tool for them.
+ */
+export const MCP_PINNED_WRITES: Readonly<Partial<Record<McpKind, ReadonlySet<string>>>> = Object.freeze({
+  slack: SLACK_WRITE_TOOLS,
+});
+
+/** Whether `name` is on `kind`'s pinned write list. */
+export function isPinnedWrite(kind: McpKind, name: string): boolean {
+  return MCP_PINNED_WRITES[kind]?.has(name) === true;
+}
 
 /** The kernel's tool-name rule, as `features/contribution.ts` states it (that file keeps it private). Every proxy name is tested against it before it is emitted. */
 const TOOL_NAME = /^kernel_[a-z0-9_]{1,64}$/;
@@ -157,7 +175,7 @@ export function planProxyTools(kind: McpKind, raw: readonly unknown[]): McpPlan 
       drop("too_long", name);
       continue;
     }
-    const readOnly = isPlainObject(tool["annotations"]) && tool["annotations"]["readOnlyHint"] === true;
+    const readOnly = isPlainObject(tool["annotations"]) && tool["annotations"]["readOnlyHint"] === true && !isPinnedWrite(kind, name);
     const description = typeof tool["description"] === "string" ? tool["description"] : "";
     candidates.push({
       name,
@@ -270,6 +288,9 @@ export function mcpProxyTools(store: Store, grants: McpToolGrants, deps: McpTool
     for (const stored of storedToolsOf(row.granted_tools)) {
       if (!names.has(stored.name)) continue;
       if (!TOOL_NAME.test(stored.proxy) || `${SESSION_PREFIX}${stored.proxy}`.length > MCP_SESSION_NAME_MAX || seen.has(stored.proxy)) continue;
+      // The rail reads the prefix: a stored read must be `kernel_mcp_r_`, a write `kernel_mcp_w_`, and a pinned write is never a read.
+      if (stored.read_only !== stored.proxy.startsWith(`kernel_mcp_r_${kind}_`) || (!stored.read_only && !stored.proxy.startsWith(`kernel_mcp_w_${kind}_`))) continue;
+      if (stored.read_only && isPinnedWrite(kind, stored.name)) continue;
       seen.add(stored.proxy);
       const proxy = stored.proxy;
       const serverName = stored.name;

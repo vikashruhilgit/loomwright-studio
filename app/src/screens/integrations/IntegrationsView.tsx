@@ -201,7 +201,7 @@ interface ListPaneProps {
   readonly mcpMeta: Readonly<Record<McpConnectionKind, { readonly dot: RowDot; readonly text: string }>>;
 }
 
-/** The list pane: GitHub (the default row), then Repo policy, Jira and ClickUp, each with its dot and words. */
+/** The list pane: GitHub (the default row), then Repo policy, Jira, ClickUp and Slack, each with its dot and words. */
 function ListPane({ view, connecting, now, rowRef, setup, switching, selected, onSelect, policyMeta, mcpMeta }: ListPaneProps) {
   const meta = setup === undefined ? rowMeta(view, connecting, now) : switching ? switchRowMeta(setup, rowMeta(view, false, now)) : appRowMeta(setup);
   return (
@@ -222,6 +222,7 @@ function ListPane({ view, connecting, now, rowRef, setup, switching, selected, o
         <ExtraRow testId={IDS.rowPolicy} title="Repo policy" meta={policyMeta} selected={selected === "policy"} onSelect={() => onSelect("policy")} />
         <ExtraRow testId={IDS.rowJira} title="Jira" badge="work · stub" meta={mcpMeta.jira} selected={selected === "jira"} onSelect={() => onSelect("jira")} />
         <ExtraRow testId={IDS.rowClickup} title="ClickUp" meta={mcpMeta.clickup} selected={selected === "clickup"} onSelect={() => onSelect("clickup")} />
+        <ExtraRow testId={IDS.rowSlack} title="Slack" meta={mcpMeta.slack} selected={selected === "slack"} onSelect={() => onSelect("slack")} />
       </div>
       <p className="integrations-cap integrations-more">More connectors come later. Studio works with none connected.</p>
     </div>
@@ -679,6 +680,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
       switchToApp: switchHandler,
       connectJira: () => connectKind("jira"),
       connectClickup: () => connectKind("clickup"),
+      connectSlack: () => connectKind("slack"),
       repoPolicy: showPolicy,
     },
   );
@@ -732,6 +734,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   const mcpMeta = {
     jira: mcpRowMeta(mcpRowOf(mcpRows, "jira"), view, connectingKind === "jira", hasData),
     clickup: mcpRowMeta(mcpRowOf(mcpRows, "clickup"), view, connectingKind === "clickup", hasData),
+    slack: mcpRowMeta(mcpRowOf(mcpRows, "slack"), view, connectingKind === "slack", hasData),
   };
   const mcpKind = MCP_KINDS.find((kind) => kind === selected);
   const detail: ReactNode =

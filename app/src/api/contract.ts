@@ -573,10 +573,13 @@ export interface Approval {
   readonly withdrawn_question?: string;
   /**
    * Item 11: a lane question's card the kernel closed because the lane was answered without it (`withdrawn_question`
-   * `lane_question_answered`): the label, Loomwright's `source` (`human`, `policy`) and `via`, and who answered it in
-   * Studio (`null`: outside Studio). Untrusted text: render escaped.
+   * `lane_question_answered`), or the coordinator's copy of that question (`lane_twin_of`): the label, Loomwright's
+   * `source` (`human`, `policy`) and `via`, and who answered it in Studio (`null`: outside Studio). The row is stored
+   * as an answer (approved once, by who answered it in Studio, else the kernel). Untrusted text: render escaped.
    */
   readonly answered_elsewhere?: { readonly label: string; readonly source: string | null; readonly via: string | null; readonly studio_by: string | null };
+  /** Item 11: for the coordinator's copy of a lane question, closed when the lane had its answer: that lane question. Untrusted text: render escaped. */
+  readonly lane_twin_of?: { readonly parent_run_id: string; readonly lane: string; readonly tool_use_id: string };
 }
 
 export interface ApprovalsQuery {
@@ -1172,8 +1175,8 @@ export interface ThreadResponse {
 
 // ---- Phase 6 item 03: GET /connectors, POST /connectors/github/token, POST /connectors/github/disconnect, GET /connectors/github/repos ----
 
-/** The connector kinds: `CONNECTOR_KINDS` in `kernel/src/integrations/types.ts` (GitHub since phase 6; `jira` and `clickup` are the phase 8 MCP connectors, D38, with an owner-only per-tool grant in an agent's settings). */
-export type ConnectorKind = "github" | "jira" | "clickup";
+/** The connector kinds: `CONNECTOR_KINDS` in `kernel/src/integrations/types.ts` (GitHub since phase 6; `jira` and `clickup` are the phase 8 MCP connectors, D38, and `slack` the phase 9 one, D75/D76, each with an owner-only per-tool grant in an agent's settings). */
+export type ConnectorKind = "github" | "jira" | "clickup" | "slack";
 
 /** A connector's status, as the kernel sets it (item 03): a token is checked, refused, removed, close to its expiry or past it. */
 export type ConnectorStatus = "connected" | "rejected" | "disconnected" | "expiring" | "expired" | "needs_permissions";
@@ -2580,8 +2583,20 @@ export interface HealthHoldRun {
 }
 
 /** `GET /health`. `holds` is empty unless the active Loomwright has `automate-hold.sh`. */
+/** How old the served reading is (D70): the kernel serves the last good reading at once while it takes a newer one. */
+export interface HealthFreshness {
+  /** Seconds since the served reading was finished. */
+  readonly age_s: number;
+  /** A newer reading is being taken now. */
+  readonly refreshing: boolean;
+  /** Why the newest reading did not replace this one (machine-health.sh failed or timed out), or null. */
+  readonly note: string | null;
+}
+
 export interface HealthResponse {
   readonly health: HealthReading;
+  /** Absent from a kernel older than the single sampler. */
+  readonly freshness?: HealthFreshness;
   readonly kills?: readonly HealthKillRecord[];
   readonly holds?: readonly HealthHoldRun[];
 }
@@ -2639,6 +2654,7 @@ export interface HealthSummary {
 /** `GET /health/summary`: the Dock's numbers. */
 export interface HealthSummaryResponse {
   readonly summary: HealthSummary;
+  readonly freshness?: HealthFreshness;
 }
 
 // ---- Phase 8 item 17: summarize a thread, start fresh from its summary, rename it -------

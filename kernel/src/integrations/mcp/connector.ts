@@ -60,6 +60,7 @@ import { isUsableMcpStatus, mcpRow, mcpRows, storedToolsOf } from "./rows.js";
 import type { McpKind, McpRow } from "./rows.js";
 import { planProxyTools } from "./tools.js";
 import type { McpDropCounts } from "./tools.js";
+import { SLACK_CALLBACK_PORT, SLACK_MCP_URL, SLACK_SCOPE, slackBuildClientId } from "./slack.js";
 import { MCP_TRACKERS, trackerCapabilities } from "./trackers.js";
 import type { McpCapabilityView } from "./trackers.js";
 
@@ -78,6 +79,17 @@ export function mcpExpiredSource(kind: McpKind): string {
 export interface McpServerDefinition {
   readonly url: string;
   readonly scope?: string;
+  /**
+   * The service registers no client for Studio (D75, Slack): the build carries one app's client
+   * ID (D76), read at each connect. `undefined` from it refuses the connect `client_unavailable`.
+   */
+  readonly builtInClient?: () => string | undefined;
+  /** A fixed listener port (the client's registered redirect names it). */
+  readonly port?: number;
+  /** The redirect's host name, as the client registered it. */
+  readonly redirectHost?: "127.0.0.1" | "localhost";
+  /** The token types a token answer may name, lower case. Default `["bearer"]`. */
+  readonly tokenTypes?: readonly string[];
 }
 
 /**
@@ -90,10 +102,18 @@ export interface McpServerDefinition {
 export const MCP_SERVERS: Readonly<Partial<Record<McpKind, McpServerDefinition>>> = Object.freeze({
   jira: Object.freeze({ url: MCP_TRACKERS.jira.url }),
   clickup: Object.freeze({ url: MCP_TRACKERS.clickup.url }),
+  slack: Object.freeze({
+    url: SLACK_MCP_URL,
+    scope: SLACK_SCOPE,
+    builtInClient: () => slackBuildClientId(),
+    port: SLACK_CALLBACK_PORT,
+    redirectHost: "localhost" as const,
+    tokenTypes: Object.freeze(["bearer", "user"]),
+  }),
 });
 
 /** Every code a connector call answers with when it does not succeed. */
-export type McpErrorCode = McpConnectRefusal | "no_connector" | "keychain_failed" | "connector_failed";
+export type McpErrorCode = McpConnectRefusal | "no_connector" | "keychain_failed" | "connector_failed" | "client_unavailable";
 
 /** A call that did not succeed: a closed code and one fixed sentence. */
 export interface McpFailure {
@@ -231,6 +251,7 @@ const MESSAGES: Readonly<Record<McpErrorCode, string>> = Object.freeze({
   no_connector: "this connector has no row: it was never connected",
   keychain_failed: "the connector's Keychain item could not be changed; nothing else changed",
   connector_failed: "the connector could not finish; nothing was kept",
+  client_unavailable: "this build of Studio carries no app for this service, so it cannot connect",
 });
 
 function failure(error: McpErrorCode): McpFailure {
@@ -389,10 +410,20 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
     try {
       const def = serverFor(kind, store);
       if (def === undefined) return failure("server_not_configured");
+      let client: { readonly client_id: string } | undefined;
+      if (def.builtInClient !== undefined) {
+        const id = def.builtInClient();
+        if (id === undefined) return failure("client_unavailable");
+        client = { client_id: id };
+      }
       const opened = await oauth.open<McpConnectSummary>({
         kind,
         serverUrl: def.url,
         ...(def.scope === undefined ? {} : { scope: def.scope }),
+        ...(client === undefined ? {} : { client }),
+        ...(def.port === undefined ? {} : { port: def.port }),
+        ...(def.redirectHost === undefined ? {} : { redirectHost: def.redirectHost }),
+        ...(def.tokenTypes === undefined ? {} : { tokenTypes: def.tokenTypes }),
         now,
         onReturn: (grant) => exclusive(() => complete(store, kind, grant, now)),
       });

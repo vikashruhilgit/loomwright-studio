@@ -18,7 +18,7 @@
 //                           enabled only while a token is in use, the kernel is reachable and no App is
 //                           connected (the detail pane's "Switch to GitHub App"): it opens the App setup
 //                           dialog over the token, which stays in use until the install succeeds
-//   Connect Jira / Connect ClickUp
+//   Connect Jira / Connect ClickUp / Connect Slack
 //                           (phase 8) disabled only while the kernel is unreachable; they select the connector and press
 //                           its Connect, the same handler as the pane's button (a connected one just shows its pane)
 //   Open repo policy        (phase 8) disabled while the kernel is unreachable; shows the repo policy cards
@@ -43,6 +43,8 @@ export interface IntegrationsCommandHandlers {
   readonly connectJira: () => void;
   /** The ClickUp pane, and its Connect when ClickUp is not connected. */
   readonly connectClickup: () => void;
+  /** The Slack pane, and its one-click Connect when Slack is not connected (D76: the build carries the app's client ID). */
+  readonly connectSlack: () => void;
   /** The repo policy pane. */
   readonly repoPolicy: () => void;
 }
@@ -119,6 +121,14 @@ export function integrationsCommands(flags: () => IntegrationsCommandFlags, hand
       keywords: ["mcp", "tickets", "integration", "connector"],
       enabled: () => !flags().offline,
       run: () => handlers().connectClickup(),
+    },
+    {
+      id: "integrations.connect-slack",
+      title: "Connect Slack",
+      group: INTEGRATIONS_GROUP,
+      keywords: ["mcp", "messages", "channels", "integration", "connector"],
+      enabled: () => !flags().offline,
+      run: () => handlers().connectSlack(),
     },
     {
       id: "integrations.repo-policy",

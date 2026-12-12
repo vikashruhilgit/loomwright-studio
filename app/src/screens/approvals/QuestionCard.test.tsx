@@ -128,7 +128,7 @@ describe("a lane question's card (S5)", () => {
   // Item 11 (cards 114-116): answered with Loomwright's `lane-answer` CLI, the card read as denied. Now it reads answered.
   it("once answered outside Studio, shows the lane's answer and says where it was answered, never 'declined'", () => {
     const elsewhere = (e: { source: string | null; via: string | null; studio_by: string | null }) =>
-      laneCard({ status: "denied", decision: "deny", decided_by: "kernel", withdrawn_question: "lane_question_answered", answers: { [ONE.question]: "Process" }, answered_elsewhere: { label: "Process", ...e } });
+      laneCard({ status: "approved", decision: "once", decided_by: e.studio_by ?? "kernel", withdrawn_question: "lane_question_answered", answers: { [ONE.question]: "Process" }, answered_elsewhere: { label: "Process", ...e } });
     render(<QuestionCard approval={elsewhere({ source: "human", via: "cli", studio_by: null })} questions={[ONE]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} />);
     expect(screen.getByTestId("question-answer").textContent).toBe("Answered: Process");
     expect(screen.getByTestId("question-gate").textContent).toBe("Answered outside Studio (cli): Process. Lane L3 has its answer; this card sent nothing.");
@@ -189,5 +189,26 @@ describe("a several-part lane question's card (S10)", () => {
     fireEvent.click(screen.getByLabelText("Don't push"));
     expect(questionComplete(PARTS, draft)).toBe(true);
     expect(questionBody(PARTS, draft).answers).toEqual({ [PARTS[0]?.question as string]: "the wave branch", [PARTS[1]?.question as string]: "Re-write it", [PARTS[2]?.question as string]: "Don't push" });
+  });
+});
+
+// Item 11 (live card 137): the coordinator's own copy of a lane question, closed as answered once the lane had its answer.
+describe("the coordinator's copy of a lane question (item 11)", () => {
+  it("says where the lane question was answered and that the run got the same answer, never 'withdrawn' or 'declined'", () => {
+    const twin = held([ONE], {
+      requesting_session: 494,
+      status: "approved",
+      decision: "once",
+      decided_by: "owner",
+      withdrawn_question: "lane_question_answered",
+      answers: { [ONE.question]: "Process" },
+      answered_elsewhere: { label: "Process", source: "human", via: "cli", studio_by: "owner" },
+      lane_twin_of: { parent_run_id: "automate-2026-12-09-005520", lane: "L8", tool_use_id: "toolu_018JRr2tnkE25BmhYHRny73o" },
+    });
+    render(<QuestionCard approval={twin} questions={[ONE]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} />);
+    expect(screen.getByTestId("question-answer").textContent).toBe("Answered: Process");
+    expect(screen.getByTestId("question-gate").textContent).toBe(
+      "Answered in Studio by owner: Process. Lane L8 asked the same question and has this answer; the run got it too, so this card needed no answer.",
+    );
   });
 });

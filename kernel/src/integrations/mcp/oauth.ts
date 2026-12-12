@@ -115,6 +115,17 @@ export interface McpOpenParams<T> {
   readonly serverUrl: string;
   /** Asked for in the registration and the authorization request, when the connector's definition names one. */
   readonly scope?: string;
+  /**
+   * A client registered with the service ahead of time (D75/D76, Slack: the build's app): used instead
+   * of dynamic registration, which is then never tried. A public PKCE client: no secret is sent.
+   */
+  readonly client?: { readonly client_id: string };
+  /** A fixed listener port, for a client whose registered redirect names one. Default: an OS-picked port. */
+  readonly port?: number;
+  /** The redirect's host name: `127.0.0.1` (default) or `localhost` (what the client registered). The listener binds `127.0.0.1` either way. */
+  readonly redirectHost?: "127.0.0.1" | "localhost";
+  /** The token types a token answer may name, lower case. Default `["bearer"]`; Slack's rotated user tokens answer `user`. */
+  readonly tokenTypes?: readonly string[];
   /** The clock, read at each check. */
   readonly now: () => Date;
   /** Runs once, after the code was exchanged. Its failure reason is shown to the owner as one fixed page. */
@@ -333,14 +344,14 @@ export function createMcpOAuth(deps: McpOAuthDeps = {}): McpOAuth {
       const listening = await unlessGone(
         new Promise<void>((resolve, reject) => {
           server.once("error", reject);
-          server.listen({ port: 0, host: "127.0.0.1" }, () => resolve());
+          server.listen({ port: params.port ?? 0, host: "127.0.0.1" }, () => resolve());
         }),
       );
       if (listening === GONE) return { ok: false, error: win.ended ?? "cancelled" };
     } catch {
       return abort("listener_failed");
     }
-    const redirectUri = `http://127.0.0.1:${(win.server?.address() as AddressInfo).port}${MCP_CALLBACK_PATH}`;
+    const redirectUri = `http://${params.redirectHost ?? "127.0.0.1"}:${(win.server?.address() as AddressInfo).port}${MCP_CALLBACK_PATH}`;
     const fetchFn = guardedFetch(http);
 
     // 1. Protected-resource metadata, then authorization-server metadata.
@@ -358,28 +369,32 @@ export function createMcpOAuth(deps: McpOAuthDeps = {}): McpOAuth {
     if (meta.code_challenge_methods_supported !== undefined && !meta.code_challenge_methods_supported.includes("S256")) return abort("discovery_failed");
     if (!meta.response_types_supported.includes("code")) return abort("discovery_failed");
 
-    // 2. Dynamic client registration, when the server offers it.
-    if (meta.registration_endpoint === undefined) return abort("registration_unsupported");
-    if (!mcpUrlAllowed(meta.registration_endpoint, allow)) return abort("discovery_failed");
+    // 2. Dynamic client registration, when the server offers it, unless the connector carries a registered client.
     let client: OAuthClientInformationMixed;
-    try {
-      const registration = registerClient(info.authorizationServerUrl, {
-        metadata: meta,
-        clientMetadata: {
-          client_name: "Loomwright Studio",
-          redirect_uris: [redirectUri],
-          grant_types: ["authorization_code", "refresh_token"],
-          response_types: ["code"],
-          token_endpoint_auth_method: authMethodFor(meta.token_endpoint_auth_methods_supported),
-          ...(params.scope === undefined ? {} : { scope: params.scope }),
-        },
-        fetchFn,
-      });
-      const registered = await unlessGone(registration);
-      if (registered === GONE) return { ok: false, error: win.ended ?? "cancelled" };
-      client = registered;
-    } catch {
-      return abort("registration_failed");
+    if (params.client !== undefined) {
+      client = { client_id: params.client.client_id };
+    } else {
+      if (meta.registration_endpoint === undefined) return abort("registration_unsupported");
+      if (!mcpUrlAllowed(meta.registration_endpoint, allow)) return abort("discovery_failed");
+      try {
+        const registration = registerClient(info.authorizationServerUrl, {
+          metadata: meta,
+          clientMetadata: {
+            client_name: "Loomwright Studio",
+            redirect_uris: [redirectUri],
+            grant_types: ["authorization_code", "refresh_token"],
+            response_types: ["code"],
+            token_endpoint_auth_method: authMethodFor(meta.token_endpoint_auth_methods_supported),
+            ...(params.scope === undefined ? {} : { scope: params.scope }),
+          },
+          fetchFn,
+        });
+        const registered = await unlessGone(registration);
+        if (registered === GONE) return { ok: false, error: win.ended ?? "cancelled" };
+        client = registered;
+      } catch {
+        return abort("registration_failed");
+      }
     }
 
     // 3. The authorization request: PKCE S256, a fresh single-use state, the resource indicator.
@@ -407,7 +422,8 @@ export function createMcpOAuth(deps: McpOAuthDeps = {}): McpOAuth {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (req.method !== "GET" || url.pathname !== MCP_CALLBACK_PATH || port === undefined) return respond(res, 404, "gone");
       // The Host header is the one this listener answers to; a rebinding page cannot send it.
-      if (req.headers.host !== `127.0.0.1:${port}`) return respond(res, 400, "state_mismatch");
+      const hosts = [`127.0.0.1:${port}`, ...(params.redirectHost === "localhost" ? [`localhost:${port}`] : [])];
+      if (!hosts.includes(req.headers.host ?? "")) return respond(res, 400, "state_mismatch");
       if (win.settled) return respond(res, 410, "gone");
       if (params.now().getTime() >= win.expiresAtMs) {
         respond(res, 400, "window_expired");
@@ -439,7 +455,7 @@ export function createMcpOAuth(deps: McpOAuthDeps = {}): McpOAuth {
           resource: new URL(prepared.resource),
           fetchFn: guardedFetch(http),
         });
-        if (typeof tokens.access_token !== "string" || tokens.access_token === "" || tokens.token_type.toLowerCase() !== "bearer") {
+        if (typeof tokens.access_token !== "string" || tokens.access_token === "" || !(params.tokenTypes ?? ["bearer"]).includes(tokens.token_type.toLowerCase())) {
           return finish(502, "token_exchange_failed", { ok: false, reason: "token_exchange_failed" });
         }
         const lifetime = typeof tokens.expires_in === "number" && Number.isFinite(tokens.expires_in) && tokens.expires_in > 0 ? tokens.expires_in : undefined;

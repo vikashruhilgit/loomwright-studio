@@ -48,6 +48,7 @@ import type { ConnectorNeed, ToolCatalogue, ToolJob } from "../features/catalogu
 import { jobNeedsGaps, resolveJobNeeds } from "../features/job-needs.js";
 import type { NeedsGap } from "../features/job-needs.js";
 import type { ConnectorKind } from "../integrations/types.js";
+import type { TrackerKind } from "../integrations/mcp/rows.js";
 import { PROTECTED_FOLDER_WHY, isInsidePath, isProtectedPath, protectedLocationsText } from "../protected-paths.js";
 import type { Charter, DutyEntry, TicketSource } from "./charter-files.js";
 import { charterSurplus } from "./charter-surplus.js";
@@ -224,7 +225,7 @@ export interface TrackerConnectionState {
 }
 
 /** Every MCP tracker's state, by kind. */
-export type TrackerEnv = Readonly<Record<McpGrantKind, TrackerConnectionState>>;
+export type TrackerEnv = Readonly<Record<TrackerKind, TrackerConnectionState>>;
 
 /** No MCP tracker connected: what an absent `ReadinessInput.trackers` means. */
 export const NO_TRACKERS: TrackerEnv = Object.freeze({

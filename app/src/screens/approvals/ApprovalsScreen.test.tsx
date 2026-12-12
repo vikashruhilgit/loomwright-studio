@@ -1849,3 +1849,66 @@ describe("a skill proposal (D52) mounts its card and offers Allow once and Deny 
     expect(posts(fake, "POST /approvals/:id/approve")[0]?.body).toEqual({ decision: "once" });
   });
 });
+
+// Item 11 (live card 136, 2026-12-12): a lane question's card, held by the kernel with no session, is answered right on
+// the Approvals screen. The owner saw its options and note but no button (the long question and the payload pushed the
+// decision row below the fold; the row is now pinned to the pane's bottom, which the e2e spec checks in a real window),
+// and went to the Lanes tab instead. Answer and Decline are there, and they use the same owner route as every card.
+describe("a lane question's card (S5, item 11) is answered on the Approvals screen", () => {
+  const TEXT = "3 dismissed review finding(s) on this PR could still be fixed now (one fix-now re-drain is available). Fix which?";
+  const OPTIONS = ["Fix none (follow-up all)", "Fix all listed on this PR", "Fix selected on this PR"];
+  const laneCard = (id = 136): Approval =>
+    approval(id, {
+      requesting_agent: "lw-manager",
+      requesting_session: null,
+      action: "Lane L8 asks: AUT-DISMISS",
+      playbook: null,
+      payload: {
+        kind: "owner_question",
+        tool: "AskUserQuestion",
+        questions: [{ question: TEXT, header: "AUT-DISMISS", multiSelect: false, options: OPTIONS.map((label) => ({ label, description: "" })) }],
+        source: "lane-question",
+        lane_run: 2,
+        parent_run_id: "automate-2026-12-09-005520",
+        lane: "L8",
+        tool_use_id: "toolu_018JRr2tnkE25BmhYHRny73o",
+      },
+    });
+
+  it("shows the options, the note, and an Answer and a Decline button in the decision row; Answer waits for a pick", async () => {
+    await mount({ approvals: [laneCard()] });
+    expect(screen.getByTestId("question-card")).toBeTruthy();
+    expect(screen.getAllByTestId("question-option").map((o) => o.textContent)).toEqual(OPTIONS);
+    const answer = screen.getByRole("button", { name: /^Answer/ });
+    const decline = screen.getByRole("button", { name: /^Decline/ });
+    // Both sit in the decision row (the one the stylesheet pins to the bottom of the pane), not somewhere off the card.
+    expect(answer.closest(".approvals-decide")).not.toBeNull();
+    expect(decline.closest(".approvals-decide")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: /Always/ })).toBeNull();
+    expect((answer as HTMLButtonElement).disabled).toBe(true);
+    expect((decline as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole("radio", { name: /Fix selected on this PR/ }));
+    expect((answer as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("Answer sends the pick and the note on the owner route, once", async () => {
+    const { fake } = await mount({ approvals: [laneCard()] });
+    fake.route("POST /approvals/:id/approve", () => ok({ approval: { ...laneCard(), status: "approved", decision: "once", decided_by: "owner", decided_at: "2026-12-12T03:04:00.000Z" } }));
+    fireEvent.click(screen.getByRole("radio", { name: /Fix selected on this PR/ }));
+    fireEvent.change(screen.getByTestId("question-note"), { target: { value: "1, 3" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Answer/ }));
+    await waitFor(() => expect(posts(fake, "POST /approvals/:id/approve")).toHaveLength(1));
+    const sent = posts(fake, "POST /approvals/:id/approve")[0];
+    expect(sent?.params).toEqual({ id: 136 });
+    expect(sent?.body).toEqual({ decision: "once", answers: { [TEXT]: "Fix selected on this PR" }, notes: { [TEXT]: "1, 3" } });
+  });
+
+  it("Decline sends a deny on the owner route, once", async () => {
+    const { fake } = await mount({ approvals: [laneCard()] });
+    fake.route("POST /approvals/:id/deny", () => ok({ approval: { ...laneCard(), status: "denied", decision: "deny", decided_by: "owner", decided_at: "2026-12-12T03:04:00.000Z" } }));
+    fireEvent.click(screen.getByRole("button", { name: /^Decline/ }));
+    await waitFor(() => expect(posts(fake, "POST /approvals/:id/deny")).toHaveLength(1));
+    expect(posts(fake, "POST /approvals/:id/deny")[0]?.params).toEqual({ id: 136 });
+    expect(posts(fake, "POST /approvals/:id/approve")).toHaveLength(0);
+  });
+});
