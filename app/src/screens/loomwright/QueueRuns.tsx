@@ -6,7 +6,7 @@
 // runs tab, so a card offers no second Start. Its lanes' waiting questions are answered on the card (2026-12-12), with
 // the Approvals screen's form over the kernel-held lane cards (`approvals/LaneQuestionAnswer.tsx`). Every run-file and Loomwright value renders as React text only; a PR
 // opens only through the app's link allowlist (a plain GitHub pull URL).
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import type { LoomwrightAutomateRun, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { openExternalUrl } from "../integrations/actions";
@@ -101,7 +101,8 @@ function RunCard({ api, workspace, run, state, reads, calls }: { readonly api: S
         </a>
       </p>
       <PlanRunBody state={state} plan={plan} start={undefined} calls={calls} workspace={workspace} />
-      <RunQuestions api={api} runId={run.run_id} />
+      {/* Only on the cards `shown` reports (running or parked): the Lanes rows defer to exactly those, so a question has one form. */}
+      {state.kind === "running" || state.kind === "parked" ? <RunQuestions api={api} runId={run.run_id} /> : null}
       {QUEUE_GROUPS.map((group) => {
         const inGroup = rows.filter((r) => r.group === group);
         if (inGroup.length === 0) return null;
@@ -151,7 +152,8 @@ export function QueueRuns({ api, workspace, pollMs, reads, calls, onShown }: { r
     .map((run) => ({ run, state: runStateOf(run, reads) }))
     .filter((c) => c.state.kind !== "start");
   const shown = cards.flatMap((c) => (c.state.kind === "running" || c.state.kind === "parked" ? [c.run.run_id] : [])).join("\n");
-  useEffect(() => {
+  // A layout effect, so the tab drops its own control for these runs before the card's form is painted (no frame shows both).
+  useLayoutEffect(() => {
     onShown(shown === "" ? [] : shown.split("\n"));
   }, [shown, onShown]);
   return (

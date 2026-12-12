@@ -156,7 +156,7 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
         const answered = a.answers?.[q.question];
         const note = pending ? (draft.notes[q.question] ?? "") : (a.notes?.[q.question] ?? "");
         return (
-          <fieldset key={q.question} className="approvals-question" data-testid="question" style={{ border: "none", margin: 0, padding: "var(--space-2, 8px) 0" }} disabled={!pending || disabled}>
+          <fieldset key={q.question} className="approvals-question" data-testid="question" disabled={!pending || disabled}>
             <legend className="approvals-label" data-testid="question-header">
               {printable(q.header)}
             </legend>

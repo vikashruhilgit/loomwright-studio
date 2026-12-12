@@ -191,6 +191,21 @@ describe("the Queue tab's live or parked run", () => {
     expect(rows.map((r) => r.getAttribute("data-lane"))).toEqual(["L6"]);
   });
 
+  it("2026-12-12: a card still reading its run state has no question form, so the lane's question keeps its one row", async () => {
+    const asks = { lane: "L5", tool_use_id: "toolu_130", question: "Save it?", header: "LP-SAVE-NOTE", options: ["Save and exit", "Discard"], asked_at: null };
+    const fake = kernel({ ...RUNS("running"), parked: [], queue: queue({ session_id: 457, agent: "lw-manager" }), lanes: [{ ...laneRun, questions: [asks] }] });
+    // The parked-runs read fails, so the run's state is not known yet: the card reads "reading", and `onShown` omits it.
+    fake.route("GET /automate/paused-runs", () => ({ ok: false, status: 500, body: { error: "read_failed", message: "no" } }));
+    fake.route("GET /approvals", () => ok({ approvals: [laneQuestionCard(130, "L5", RUN, "Save it?")] }));
+    mount(fake);
+    const c = await card();
+    await waitFor(() => expect(within(c).getByTestId("loomwright-plan-run").getAttribute("data-state")).toBe("reading"));
+    const lanes = await screen.findByTestId("loomwright-lane-runs");
+    const rows = await within(lanes).findAllByTestId("loomwright-lane-question");
+    expect(rows.map((r) => r.getAttribute("data-lane"))).toEqual(["L5"]);
+    expect(within(c).queryByTestId("loomwright-queue-run-questions")).toBeNull();
+  });
+
   it("stranded: Resume and the reply box are in the card with the progress and last message; the separate card is gone, and it sits under Details", async () => {
     const fake = kernel({ ...RUNS("running"), parked: [stranded()], queue: queue(), lanes: [] });
     fake.route("POST /automate/paused-runs/:run_id/resume", (req) => {

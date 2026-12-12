@@ -561,6 +561,11 @@
   gap: var(--space-3);
   margin-top: var(--space-2);
 }
+.approvals-question {
+  border: none;
+  margin: 0;
+  padding: var(--space-2, 8px) 0;
+}
 .lane-question-answer .approvals-question {
-  padding-inline: var(--space-4) !important;
+  padding-inline: var(--space-4);
 }
