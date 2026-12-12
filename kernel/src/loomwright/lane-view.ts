@@ -875,11 +875,15 @@ export async function notifyLaneQuestions(
         const key = q.tool_use_id === SCOPE_HOLD_ID ? `${SCOPE_HOLD_ID}@${q.asked_at ?? "unknown"}` : q.tool_use_id;
         // D63: the coordinator's re-gate comes first; the owner hears of a hold only if Loomwright leaves it to them.
         if (q.tool_use_id === SCOPE_HOLD_ID && deps.scopeHoldNotice?.(r, q.lane) === "hold") continue;
-        // An AUT-DISMISS question not yet recorded: which finding names a commit on the lane's own PR, read before the
-        // write (the read is async). Facts only (invariant 1); the question text is only matched (invariant 3).
+        // An AUT-DISMISS question about to be recorded: which finding names a commit on the lane's own PR, read before the
+        // write (the read is async). Facts only (invariant 1); the question text is only matched (invariant 3). Once per
+        // question: before its notification, and again only for a card the pass below will backfill (a question notified
+        // before cards existed). A notified question that can't hold a card (`laneCardPayload` undefined: too few or too
+        // many options, a repeated label) is never read again; its card check alone would stay open on every pass.
         let introduced: IntroducedFacts | undefined;
         const dismissPart = q.tool_use_id === SCOPE_HOLD_ID ? -1 : dismissPartOf(q.parts);
-        if (dismissPart >= 0 && !(questionNotified(store, r, q.lane, key) && laneCardExists(store, r.id, q.lane, q.tool_use_id))) {
+        const backfill = (): boolean => laneCardPayload(r, q, scopeAnswers) !== undefined && !laneCardExists(store, r.id, q.lane, q.tool_use_id);
+        if (dismissPart >= 0 && (!questionNotified(store, r, q.lane, key) || backfill())) {
           lanePrs ??= laneStatus(run, install, r.checkout, r.parent_run_id).catch((err: unknown) => ({ ok: false as const, reason: err instanceof Error ? err.message : "unreadable" }));
           const status = await lanePrs;
           const text = q.parts[dismissPart]?.question ?? "";

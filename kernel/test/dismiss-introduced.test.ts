@@ -246,6 +246,23 @@ describe("the label reaches the card and the Manager's wake (card #143's path)",
     expect(wakeText()).not.toContain("Introduced by this PR");
   });
 
+  it("a question that can't hold a card (one option) is read once, however many passes see it pending", async () => {
+    entries = [{ ...question, options: ["Fix none (follow-up all)"] }];
+    for (let i = 0; i < 4; i += 1) await notify();
+    expect(laneCardsOf(store)).toEqual([]);
+    expect(store.prepare("SELECT COUNT(*) FROM events WHERE kind = ?").pluck().get(LANE_QUESTION_NOTIFIED_EVENT)).toBe(1);
+    expect(reads).toBe(1);
+  });
+
+  it("a question notified before cards existed is read once more, for the card it backfills, and then never", async () => {
+    store
+      .prepare("INSERT INTO events (kind, actor, session_id, payload_json) VALUES (?, 'kernel', ?, ?)")
+      .run(LANE_QUESTION_NOTIFIED_EVENT, coord, JSON.stringify({ lane_run: store.prepare("SELECT id FROM lane_runs").pluck().get(), parent_run_id: RUN, lane: "L9", tool_use_id: ID, header: "AUT-DISMISS", notification_id: 1 }));
+    for (let i = 0; i < 3; i += 1) await notify();
+    expect(reads).toBe(1);
+    expect(card()[INTRODUCED_FIELD]).toMatchObject({ kind: "read", findings: [{ finding: 2, commits: [HEAL] }] });
+  });
+
   it("a question that is not AUT-DISMISS carries no fact and reads nothing", async () => {
     question.header = "AUT-SUMMARY";
     try {
