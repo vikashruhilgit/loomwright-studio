@@ -12,7 +12,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ANSWERED_EVENT, QUESTION_TOOLS, answerLaneQuestion, labelsMatch, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
+import { z } from "zod";
+import { ANSWERED_EVENT, MAX_PRIOR_ACKS, QUESTION_TOOLS, answerLaneQuestion, labelsMatch, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
 import type { CatalogRead } from "../src/automate/question-routing.js";
 import { resetRunFileSweep, wakeManagersOnRunEvents } from "../src/automate/run-events.js";
 import { notifyLaneQuestions } from "../src/loomwright/lane-view.js";
@@ -207,6 +208,25 @@ describe("a lane question with two parts (L11, approval 147)", () => {
     const later = { ...laneOf("L11", "toolu_later"), answer: "Enforce the rule", citations: cite };
     expect(await answerLaneQuestion(store, manager(), later, CATALOG, deps())).toMatchObject({ ok: false, error: "prior_answers_unacknowledged", message: expect.stringContaining("Enforce the rule") });
     expect(await answerLaneQuestion(store, manager(), { ...later, prior_answers: [{ id: firstId, stance: "same" }] }, CATALOG, deps())).toMatchObject({ ok: true });
+  });
+
+  it("takes more acknowledgements than one gate's priors: up to 10 per part, 12 here across L11's two gates (PR #461 review)", async () => {
+    const insert = store.prepare("INSERT INTO events (at, kind, actor, payload_json) VALUES (?, ?, 'kernel', ?)");
+    for (const [kind, answer] of [["LP-NO-GO", "Override and continue"], ["LP-CLARIFY", "Enforce the rule"]] as const) {
+      for (let i = 0; i < 6; i++) insert.run(T0.toISOString(), ANSWERED_EVENT, JSON.stringify({ by: MANAGER, kind, workspace_id: ws, run_id: RUN, lane: "L11", answer }));
+    }
+    const ids = store.prepare("SELECT id FROM events WHERE kind = ? ORDER BY id").pluck().all(ANSWERED_EVENT) as number[];
+    expect(ids).toHaveLength(12);
+    const acks = ids.map((id) => ({ id, stance: "same" as const }));
+    const args = { lane: laneOf("L11", L11_ID), answers: ["Override and continue", "Enforce the rule"], citations: cite, prior_answers: acks };
+    const shape = z.object(QUESTION_TOOLS.find((t) => t.name === "kernel_run_question_answer")!.shape as z.ZodRawShape);
+    expect(shape.safeParse(args).success).toBe(true);
+    expect(MAX_PRIOR_ACKS).toBe(40);
+    expect(shape.safeParse({ ...args, prior_answers: Array.from({ length: MAX_PRIOR_ACKS + 1 }, (_, i) => ({ id: i + 1, stance: "same" })) }).success).toBe(false);
+    const direct = { ...laneOf("L11", L11_ID), answers: args.answers, citations: cite };
+    expect(await answerLaneQuestion(store, manager(), { ...direct, prior_answers: acks.slice(0, 11) }, CATALOG, deps())).toMatchObject({ ok: false, error: "prior_answers_unacknowledged" });
+    expect(await answerLaneQuestion(store, manager(), { ...direct, prior_answers: acks }, CATALOG, deps())).toMatchObject({ ok: true, answered: "lane" });
+    expect(answered().at(-1)?.prior_answers).toHaveLength(12);
   });
 
   it("the wake shows every part and says to answer with answers, one option per part", async () => {

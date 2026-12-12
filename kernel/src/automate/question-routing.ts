@@ -48,7 +48,7 @@ import { defineTool } from "../features/contribution.js";
 import type { ContributedTool } from "../features/contribution.js";
 import { catalogLabel, labelsMatch, offeredLabel, policyAnswerable, readGateCatalog } from "../loomwright/gate-catalog.js";
 import type { CatalogRead } from "../loomwright/gate-catalog.js";
-import { answerLane, installOfSession, scopeGateOf, scopeWaitOf } from "../loomwright/lane-view.js";
+import { MAX_LANE_PARTS, answerLane, installOfSession, scopeGateOf, scopeWaitOf } from "../loomwright/lane-view.js";
 import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneInbox, lanesRootOf, runScript } from "../loomwright/lanes.js";
 import type { LaneQuestionPart, ScriptRun } from "../loomwright/lanes.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
@@ -1056,8 +1056,8 @@ const citationShape = z.object({ file: z.string().min(1).max(1024), quote: z.str
 /** A parallel run's lane question, as its Manager wake names it (D64). */
 /** D83: one acknowledgement of an earlier answer in the run on the same gate and lane. */
 const priorAckShape = z.object({ id: z.number().int().positive(), stance: z.enum(PRIOR_STANCES), why: z.string().max(MAX_REASON).optional() }).strict();
-/** The most parts a lane question's answer names (`AskUserQuestion` asks 1 to 4 questions at once). */
-const MAX_LANE_PARTS = 4;
+/** The most acknowledgements one answer carries: each part of a lane question has up to `MAX_PRIOR_ANSWERS` priors of its own (D86). */
+export const MAX_PRIOR_ACKS = MAX_PRIOR_ANSWERS * MAX_LANE_PARTS;
 const laneShape = z.object({ parent_run_id: z.string().min(1).max(120), lane: z.string().min(1).max(4), tool_use_id: z.string().min(1).max(120), after: z.string().min(1).max(4).optional() }).strict();
 
 /** The lane answer path's deps from a tool call's context: the store's install record, the session manager's lane env. */
@@ -1091,7 +1091,8 @@ export const QUESTION_TOOLS: readonly ContributedTool[] = Object.freeze([
       citations: z.array(citationShape).min(1).max(MAX_CITATIONS),
       reason: z.string().max(MAX_REASON).optional(),
       post_merge_validation: z.string().max(MAX_VALIDATION).optional(),
-      prior_answers: z.array(priorAckShape).max(MAX_PRIOR_ANSWERS).optional(),
+      // Each part of a lane question is checked against up to MAX_PRIOR_ANSWERS priors on its own gate (D83, D86).
+      prior_answers: z.array(priorAckShape).max(MAX_PRIOR_ACKS).optional(),
     },
     handler: async (args, ctx) => {
       const { lane, answers, answer: one, ...rest } = args;
