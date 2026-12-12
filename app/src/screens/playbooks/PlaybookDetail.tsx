@@ -15,6 +15,7 @@ import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { Icon } from "../../components/icons";
 import type { KernelPolicyField } from "../../components/PlaybookPolicy/PlaybookPolicy";
+import { prClaimOf, prClaimText } from "../../components/PlaybookPolicy/PlaybookPolicy";
 import { UsageBadge } from "../../components/UsageBadge";
 import { navigate, when } from "../chat/model";
 import type { WriteOutcome } from "../chat/model";
@@ -380,6 +381,8 @@ export function PlaybookDetail({
               note={playbook.token_limit_per_day === null ? undefined : "tokens"}
             />
             <PolicyRow label="Mode" value={setValueOrNotSet(playbook.mode, playbook.mode_set_by)} setBy={playbook.mode_set_by} note={modeCaption(playbook)} />
+            {/* 28l: unset reads off, as the kernel reads it; the note says what that means for the runs. Edit fields changes it. */}
+            <PolicyRow label="PR claim" value={prClaimOf(playbook)} setBy={playbook.pr_claim_set_by ?? null} note={prClaimText(playbook)} />
           </dl>
           <ModeControl playbook={playbook} actions={actions} liveAskOpen={liveAskOpen} onAskLive={onAskLive} onCancelLive={onCancelLive} onSet={onSet} onAskDryRunEnable={onAskDryRunEnable} />
         </section>

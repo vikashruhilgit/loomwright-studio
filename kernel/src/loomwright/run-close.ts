@@ -41,7 +41,7 @@ import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { CLAIM_HOLDER_ENV, isClaimHolder, studioClaimHolder } from "../sessions/kernel-env.js";
+import { CLAIM_HOLDER_ENV, CLAIM_OFF_OWNERS, CLAIM_OWNERS_ENV, isClaimHolder, studioClaimHolder } from "../sessions/kernel-env.js";
 import { oneReason } from "./attempt-branch.js";
 
 /** The reason every queue-checkoff writes after `# abandoned:`. */
@@ -77,10 +77,14 @@ export interface ScriptResult {
 /** Runs a Loomwright script with `env` added to the kernel's environment; injectable for tests. */
 export type CloseRunner = (script: string, args: readonly string[], cwd: string, env?: Readonly<Record<string, string>>) => Promise<ScriptResult>;
 
-/** The real runner: `bash <script> <args>` in `cwd`, no shell, `CLOSE_TIMEOUT_MS`, output bounded, the kernel's env plus `env`. */
+/**
+ * The real runner: `bash <script> <args>` in `cwd`, no shell, `CLOSE_TIMEOUT_MS`, output bounded, the kernel's env plus
+ * `env`. 28l: an inherited `LOOMWRIGHT_CLAIM_OWNERS` is dropped, so only the close's own value (or none) reaches Loomwright.
+ */
 export const runCloseScript: CloseRunner = (script, args, cwd, env = {}) =>
   new Promise((done) => {
-    execFile("bash", [script, ...args], { cwd, encoding: "utf8", timeout: CLOSE_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, env: { ...process.env, ...env } }, (err, stdout, stderr) => {
+    const { [CLAIM_OWNERS_ENV]: _inherited, ...kernelEnv } = process.env;
+    execFile("bash", [script, ...args], { cwd, encoding: "utf8", timeout: CLOSE_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, env: { ...kernelEnv, ...env } }, (err, stdout, stderr) => {
       if (err === null) return done({ code: 0, stdout, stderr, timedOut: false, tooLarge: false });
       const e = err as { code?: unknown; killed?: unknown; signal?: unknown };
       const tooLarge = e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
@@ -272,9 +276,19 @@ export function parseNextStep(res: ScriptResult): RunClose {
 /**
  * Closes `runId` in `checkout` for Loomwright through its abandon path (see the file comment), with the install at
  * `loomwrightPath` (the newest kernel run session's in the checkout, or `null` when none is recorded). `repo`
- * (`owner/name`, or `null` when unknown) names the claim holder when the run file records none. Never throws.
+ * (`owner/name`, or `null` when unknown) names the claim holder when the run file records none. `claimOff` (28l): the
+ * run's playbook has its PR claim off, so the scripts run with `LOOMWRIGHT_CLAIM_OWNERS=studio.claim-off`, as its
+ * sessions did; `false` when it is on or the playbook is not known (a page run, or no kernel run event names one), and
+ * then no value is set (the runner drops an inherited one). Never throws.
  */
-export async function closeRunForLoomwright(loomwrightPath: string | null, checkout: string, runId: string, repo: string | null, run: CloseRunner = runCloseScript): Promise<LoomwrightRetire> {
+export async function closeRunForLoomwright(
+  loomwrightPath: string | null,
+  checkout: string,
+  runId: string,
+  repo: string | null,
+  claimOff = false,
+  run: CloseRunner = runCloseScript,
+): Promise<LoomwrightRetire> {
   if (loomwrightPath === null) return { abandoned: [], close: { outcome: "unsupported", reason: "no_install: no Loomwright install is recorded for a kernel run session in this checkout" } };
   const scripts = automateScriptsOf(loomwrightPath);
   if (scripts === undefined) return { abandoned: [], close: { outcome: "unsupported", reason: "scripts_missing: the recorded Loomwright install has no automate-helpers.sh or automate-next-step.sh" } };
@@ -298,7 +312,10 @@ export async function closeRunForLoomwright(loomwrightPath: string | null, check
 
   // 28h: the run's own holder, else the repo's (what a run without one records at PICK); with neither, none is set.
   const holder = recordedClaimHolder(after) ?? (repo === null ? undefined : studioClaimHolder(repo, hostname()));
-  const holderEnv: Readonly<Record<string, string>> = holder === undefined ? {} : { [CLAIM_HOLDER_ENV]: holder };
+  const holderEnv: Readonly<Record<string, string>> = {
+    ...(holder === undefined ? {} : { [CLAIM_HOLDER_ENV]: holder }),
+    ...(claimOff ? { [CLAIM_OWNERS_ENV]: CLAIM_OFF_OWNERS } : {}),
+  };
   // A `--parallel` parent run is closed by `fleet-closeout`, never the per-item driver: on such a run the driver
   // answers `{"do":"done",…,"stop":"coordinator_run"}` and writes nothing (18.11.4, seen live 2026-12-08 on run
   // automate-2026-12-08-223227, whose retire was then recorded `run_file_not_done`). `fleet-closeout` closes out

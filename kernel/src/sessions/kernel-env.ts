@@ -86,13 +86,38 @@ export function studioClaimHolder(repo: string, hostname: string): string {
   return `loomwright@${host}/studio-${holderPart(repo.replace("/", "-"))}`.slice(0, 100);
 }
 
+/**
+ * Loomwright's PR claim scope (phase 8 item 28l). Loomwright's `pr-claim.sh scope` (18.16.1: `scripts/adapters/orca/pr-claim.sh`)
+ * answers `skipped reason=out_of_scope`, before any GitHub call, for a repo whose owner is not in a non-blank
+ * `LOOMWRIGHT_CLAIM_OWNERS`, and both its drivers ask that same scope before the take. A playbook whose `pr_claim` is
+ * `off` (the default, `../playbooks/types.ts`) gets `CLAIM_OFF_OWNERS` in every kernel session of its runs (a start,
+ * each resume attempt and every continuation, `automate/launch.ts`), in its lanes' commands (`SessionManager.laneCommandEnv`)
+ * and in the retire close runner when it knows the playbook (`loomwright/run-close.ts`); `on` and a page run (no playbook) get no value, so Loomwright's own scope
+ * applies. An inherited value is always dropped, as the holder is. Why: Studio's GitHub App bot comments as
+ * `CONTRIBUTOR`, which Loomwright's claim never counts, so with the claim on its drains park `claim_unreadable`.
+ */
+export const CLAIM_OWNERS_ENV = "LOOMWRIGHT_CLAIM_OWNERS";
+
+/**
+ * The one value the kernel sets for `CLAIM_OWNERS_ENV`: a name no GitHub owner can have (a login has no `.`), so it
+ * puts every repo out of scope, and keeps that meaning when a later Loomwright reads an unset name as "skip". Probed on
+ * 18.16.1 (`docs/evidence/phase-8-28l-claim-off-probe.md`: exact, case-insensitive token match, no substring or glob);
+ * a later Loomwright that changes `in_scope` needs the probe re-run (`docs/OPEN_QUESTIONS.md`).
+ */
+export const CLAIM_OFF_OWNERS = "studio.claim-off";
+
+/** Whether `value` is a claim scope the kernel sets: only `CLAIM_OFF_OWNERS`. */
+export function isClaimOwnersValue(value: unknown): value is typeof CLAIM_OFF_OWNERS {
+  return value === CLAIM_OFF_OWNERS;
+}
+
 /** The prefix of the git config-from-env family the kernel sets in a live, write-granted session. */
 const GIT_CONFIG_ENV_PREFIX = "GIT_CONFIG_";
 
 /** Every name the kernel may set in a session's environment. A contract may never name one. */
-const KERNEL_SESSION_ENV_NAMES: ReadonlySet<string> = new Set([...Object.keys(TOOL_DEFERRAL_OFF), ...GITHUB_SESSION_ENV_NAMES, STUDIO_SESSION_ENV, CLAIM_HOLDER_ENV]);
+const KERNEL_SESSION_ENV_NAMES: ReadonlySet<string> = new Set([...Object.keys(TOOL_DEFERRAL_OFF), ...GITHUB_SESSION_ENV_NAMES, STUDIO_SESSION_ENV, CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV]);
 
-/** Whether the kernel may set `name` in a session's environment (the tool deferral switch and the session marker everywhere, the GitHub names in a live, write-granted session, the claim holder in an `/automate` run session). */
+/** Whether the kernel may set `name` in a session's environment (the tool deferral switch and the session marker everywhere, the GitHub names in a live, write-granted session, the claim holder and the claim scope in an `/automate` run session). */
 export function isKernelSessionEnvVar(name: string): boolean {
   return KERNEL_SESSION_ENV_NAMES.has(name) || name.startsWith(GIT_CONFIG_ENV_PREFIX);
 }
