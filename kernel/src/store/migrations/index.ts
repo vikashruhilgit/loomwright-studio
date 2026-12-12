@@ -35,6 +35,7 @@ import { eventsReadIndex } from "./034_events_read_index.js";
 import { compactPlaybookMisses } from "./035_compact_playbook_misses.js";
 import { questionAutoMode } from "./036_question_auto_mode.js";
 import { playbookPrClaim } from "./037_playbook_pr_claim.js";
+import { messagingGateway } from "./038_messaging_gateway.js";
 import type { Migration } from "./types.js";
 
 export type { Migration } from "./types.js";
@@ -78,4 +79,5 @@ export const migrations: readonly Migration[] = [
   compactPlaybookMisses,
   questionAutoMode,
   playbookPrClaim,
+  messagingGateway,
 ];

@@ -410,7 +410,7 @@ describe("AC3: no agent session reads or changes the setting", () => {
     expect(decideToolUse(none, "Bash", { command: "studio memory delete wright/skills/x.md" })).toEqual({ decision: "deny", reason: "bash_prefix_not_allowed" });
   });
 
-  it("only the API server's seen hook and the away part's own routes call markOwnerSeen: no tool, handler or session path does", () => {
+  it("only the API server's seen hook, the away part's own routes and the messaging gateway (D77: the pinned owner's verified message, or Remote mode on) call markOwnerSeen: no tool, handler or session path does", () => {
     const root = new URL("../src/", import.meta.url).pathname;
     const callers: string[] = [];
     const walk = (dir: string): void => {
@@ -421,7 +421,7 @@ describe("AC3: no agent session reads or changes the setting", () => {
       }
     };
     walk(root);
-    expect(callers.sort()).toEqual(["api/server.ts", "console/away.ts"]);
+    expect(callers.sort()).toEqual(["api/server.ts", "console/away.ts", "gateway/gateway.ts"]);
   });
 });
 
