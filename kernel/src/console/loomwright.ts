@@ -819,7 +819,7 @@ const lanesRoute = withEngine(async (engine, req) => {
   return { status: 200, body: { workspace_id: ws.id, runs: await workspaceLanes(req.store, ws.path, { installOf: laneReadInstallOf(req.store, () => engine.resolveInstall(ws.path).installPath), answerInstallOf: (id) => installOfSession(req.store, id) }) } };
 });
 
-/** lq8 (D60): the owner's answer to one lane question (`lane-answer`, or `lane-scope-decide` for a lane held `scope_hold`, with the lane command env). The API server refuses it to a session. */
+/** lq8 (D60): the owner's answer to one lane question (`lane-answer`, a lane held `scope_hold` included (D79: Loomwright runs the decision), with the lane command env). The API server refuses it to a session. */
 const laneAnswerRoute = withEngine(async (engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;

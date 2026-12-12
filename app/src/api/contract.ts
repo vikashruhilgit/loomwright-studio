@@ -2244,7 +2244,7 @@ export interface LaneAnswerBody {
   readonly note?: string;
 }
 
-/** What a scope hold's answer came to (`lane-scope-decide`). */
+/** What a scope hold's answer came to: the `lane-scope-decide` Loomwright ran after `lane-answer … scope_hold` (D79). */
 export type ScopeAnswerStatus = "released" | "relaunch_not_started" | "held" | "integrate" | "deferred" | "dropped" | "done";
 
 /** `line`: Loomwright's last line, or for a scope hold the outcome in words, with Loomwright's own `lines`. A refusal may carry `lines` too. */

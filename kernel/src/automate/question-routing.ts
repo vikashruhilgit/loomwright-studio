@@ -16,7 +16,7 @@
 // - the cap, when the owner set one: fewer Manager answers in this run than the cap.
 // A parallel run's lane question (Loomwright's lane inbox, `../loomwright/lane-view.ts`) passes the same checks, with
 // its header as the kind and the parent run as the run, and is answered through the owner's own lane-answer path
-// (`answerLane`: `lane-answer`, or `lane-scope-decide` for a `scope_hold`), recorded `by` the Manager.
+// (`answerLane`: `lane-answer`, a held lane's `scope_hold` included, D79), recorded `by` the Manager.
 // An accepted card answer decides the run's held owner-question approval `once`, `decided_by` the Manager, and the
 // waiting session gets it inline (28o); a turn-ending question is continued through D47's `continue`. The Manager
 // never decides any other approval (an outward or persistent call is never an owner question), and its answer grants
