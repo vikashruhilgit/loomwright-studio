@@ -16,7 +16,7 @@
 // - the cap, when the owner set one: fewer Manager answers in this run than the cap.
 // A parallel run's lane question (Loomwright's lane inbox, `../loomwright/lane-view.ts`) passes the same checks, with
 // its header as the kind and the parent run as the run, and is answered through the owner's own lane-answer path
-// (`answerLane`: `lane-answer`, or `lane-scope-decide` for a `scope_hold`), recorded `by` the Manager.
+// (`answerLane`: `lane-answer`, a held lane's `scope_hold` included, D79), recorded `by` the Manager.
 // An accepted card answer decides the run's held owner-question approval `once`, `decided_by` the Manager, and the
 // waiting session gets it inline (28o); a turn-ending question is continued through D47's `continue`. The Manager
 // never decides any other approval (an outward or persistent call is never an owner question), and its answer grants
@@ -706,7 +706,7 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
 
 // ---- A parallel run's lane question (D64) -----------------------------------------------------------------------
 
-/** A lane question, named as the Lanes page names it. `after`: only for a scope hold's Serialize, the lane to wait for. */
+/** A lane question, named as the Lanes page names it. `after` is accepted and ignored since D79: Loomwright's rebuilt scope question names the lane a Serialize waits for. */
 export interface LaneRef {
   readonly parent_run_id: string;
   readonly lane: string;
@@ -752,10 +752,11 @@ function laneRunOf(store: Store, parentRunId: string, agent: string): { run: Lan
 }
 
 /** The lane question's kind: its header, or for a scope hold the gate it answers. `auto` (D65): a question with no header answers as `lane_question`. */
-export function laneQuestionKind(q: { readonly tool_use_id: string; readonly header: string | null; readonly question: string | null; readonly lane: string }, auto = false): string | ManagerResult {
+export function laneQuestionKind(q: { readonly tool_use_id: string; readonly header: string | null; readonly question: string | null; readonly lane: string; readonly options: readonly string[] }, auto = false): string | ManagerResult {
   if (q.tool_use_id === SCOPE_HOLD_ID) {
-    // A decided Serialize waits on another lane, not on an answer: re-choosing it stays the owner's.
-    if (scopeWaitOf(q) !== null) return no("scope_wait", `${q.lane} waits for another lane after Serialize: only the owner chooses Serialize again`);
+    // A decided Serialize waits on another lane, not on an answer: no one is asked. Its coordinator re-runs Loomwright's
+    // own `lane-scope-decide … serialize --after` once that lane is ready for release (Loomwright 18.17.0's `scope_wait`).
+    if (scopeWaitOf(q) !== null) return no("scope_wait", `${q.lane} waits for ${scopeWaitOf(q) as string} after Serialize: there is nothing to answer`);
     const gate = scopeGateOf(q);
     return gate ?? no("not_a_gate_code", `${q.lane} is held, but Loomwright names no gate it answers`);
   }
@@ -766,7 +767,7 @@ export function laneQuestionKind(q: { readonly tool_use_id: string; readonly hea
  * The Manager's answer to a parallel run's lane question (D64): the same checks as a card (the caller is the project's
  * Manager, the kind is an allowed, policy-answerable catalog code, the question's options are exactly the catalog
  * row's and the answer is one of them, every citation is verbatim, the cap if any is not reached), then the owner's
- * own lane path (`answerLane`: `lane-answer`, or `lane-scope-decide` for a scope hold), recorded `by` the Manager.
+ * own lane path (`answerLane`: `lane-answer`, a held lane's `scope_hold` included), recorded `by` the Manager.
  */
 export async function answerLaneQuestion(store: Store, callerSession: number, input: LaneAnswerFull, catalog: CatalogRead, deps: LaneAnswerPathDeps): Promise<ManagerResult> {
   const agent = callerAgent(store, callerSession);
@@ -847,8 +848,8 @@ async function answerClaimedLaneQuestion(
   if ("ok" in prior) return prior;
   const envOf = deps.envOf;
   if (envOf === undefined) return no("lane_env_unavailable", "the kernel has no session manager to build the lane command env");
-  // Loomwright's `lane-answer` takes a note (`noteFor`: the Manager's note, else its reason). A scope hold's
-  // `lane-scope-decide` takes none, so none is sent there and the result says so; the note stays in Studio's record below.
+  // Loomwright's `lane-answer` takes a note (`noteFor`: the Manager's note, else its reason). A held lane's scope
+  // decision carries none, so none is sent there; the note stays in Studio's record below.
   const scopeHold = q.tool_use_id === SCOPE_HOLD_ID;
   const note = noteFor(input);
   // The owner's own path: the same inbox re-read, label check, Loomwright command and `lane_answered` event.

@@ -1,5 +1,5 @@
 // D64: an unset answer cap is no limit, and a parallel run's lane question wakes the project's Manager, who answers
-// it through the owner's own lane path (`answerLane`: `lane-answer`, or `lane-scope-decide` for a scope hold).
+// it through the owner's own lane path (`answerLane`: `lane-answer`, a held lane's `scope_hold` included, 18.15.0+).
 // Seen live in automate-2026-12-09-005520: 7 of 8 questions came from lanes, which never woke the Manager, and the
 // unset cap answered nothing; one lane waited 5.5 h. Never a real Loomwright: the script runner is a fake.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -62,17 +62,22 @@ const run: ScriptRun = async (_script, args, opts) => {
   calls.push(args);
   if (args[0] === "lane-answer") laneAnswerInputs.push(JSON.parse(opts.input ?? "null"));
   if (args[0] === "lane-status") return { code: 0, stdout: `${JSON.stringify(args.includes("--inbox") ? { schema_version: 1, parent_run_id: RUN, questions: inbox } : { lanes: [] })}\n`, stderr: "" };
+  if (args[0] === "lane-answer" && args[2] === "scope_hold") return { code: 0, stdout: "lane-answer: L2 AUT-OVERLAP — Continue in parallel ⇒ lane-scope-decide continue\nlane-scope-decide: released L2 (continue)\nlane-scope-decide: relaunch — lane-launch: launched L2 (pid 1)\n", stderr: "" };
   if (args[0] === "lane-answer") return laneAnswerResult;
-  if (args[0] === "lane-scope-decide") return { code: 0, stdout: "lane-scope-decide: released L2 (continue)\nlane-scope-decide: relaunch — lane-launch: launched L2 (pid 1)\n", stderr: "" };
   return { code: 1, stdout: "", stderr: "unexpected" };
 };
-const installOf = (id: number): string | undefined => (id === coord ? "/lw-install" : undefined);
+/** A Loomwright install that answers a held lane's question (18.15.0+): only its `.claude-plugin/plugin.json`. */
+let lwInstall: string;
+const installOf = (id: number): string | undefined => (id === coord ? lwInstall : undefined);
 const laneDeps = () => ({ run, installOf, envOf: () => ({ PATH: "/usr/bin" }), now: () => T1 });
 const laneDir = (lane: string): string => `${lanesRootOf(resolvedPath(checkout), RUN)}/${lane}`;
 
 beforeEach(() => {
   resetRunFileSweep();
   tmp = mkdtempSync(join(tmpdir(), "studio-d64-"));
+  lwInstall = join(tmp, "lw-install");
+  mkdirSync(join(lwInstall, ".claude-plugin"), { recursive: true });
+  writeFileSync(join(lwInstall, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "loomwright", version: "18.15.0" }));
   store = new Store({ dataDir: join(tmp, "data") });
   checkout = makeCheckout(tmp, "sandbox");
   installRunFiles(checkout, "live");
@@ -210,14 +215,15 @@ describe("the Manager's lane answer goes through the owner's lane path (D64)", (
     expect(wakeManagersOnRunEvents(store, T1, CATALOG)).toBe(0);
   });
 
-  it("answers a scope hold with lane-scope-decide, never lane-answer", async () => {
+  it("answers a scope hold with lane-answer scope_hold, never lane-scope-decide", async () => {
     allow(["AUT-OVERLAP"], null);
     inbox = [held("L2")];
     const out = await answerLaneQuestion(store, session(MANAGER, "running"), { ...laneOf("L2", "scope_hold"), answer: "Continue in parallel", citations: cite }, CATALOG, laneDeps());
     expect(out).toMatchObject({ ok: true, answered: "lane", status: "released", answers_left: null });
-    expect(calls.some((c) => c[0] === "lane-answer")).toBe(false);
-    expect(calls.filter((c) => c[0] === "lane-scope-decide")).toEqual([["lane-scope-decide", laneDir("L2"), "continue", "--gate", "AUT-OVERLAP", "--owner-command", OWNER_CMD]]);
-    expect(JSON.parse(store.prepare("SELECT payload_json FROM events WHERE kind = 'lane_answered'").pluck().get() as string)).toMatchObject({ by: MANAGER, via: "lane-scope-decide", decision: "continue" });
+    expect(calls.some((c) => c[0] === "lane-scope-decide")).toBe(false);
+    expect(calls.filter((c) => c[0] === "lane-answer")).toEqual([["lane-answer", laneDir("L2"), "scope_hold", "--owner-command", OWNER_CMD, "--via", "studio"]]);
+    expect(laneAnswerInputs).toEqual([{ answers: { "0": "Continue in parallel" } }]);
+    expect(JSON.parse(store.prepare("SELECT payload_json FROM events WHERE kind = 'lane_answered'").pluck().get() as string)).toMatchObject({ by: MANAGER, via: "lane-answer", decision: "continue" });
   });
 
   // Seen live 2026-12-11, automate-2026-12-09-005520 L6: two AUT-WAIVE answers reached Loomwright with `"note": None`
@@ -249,8 +255,8 @@ describe("the Manager's lane answer goes through the owner's lane path (D64)", (
     inbox = [held("L2")];
     const out = await answerLaneQuestion(store, session(MANAGER, "running"), { ...laneOf("L2", "scope_hold"), answer: "Continue in parallel", note: "The lanes touch different files.", citations: cite }, CATALOG, laneDeps());
     expect(out).toMatchObject({ ok: true, answered: "lane", status: "released", note_not_sent: expect.stringContaining("takes no note") });
-    expect(calls.some((c) => c[0] === "lane-answer")).toBe(false);
-    expect(calls.filter((c) => c[0] === "lane-scope-decide")).toHaveLength(1);
+    expect(calls.some((c) => c[0] === "lane-scope-decide")).toBe(false);
+    expect(laneAnswerInputs).toEqual([{ answers: { "0": "Continue in parallel" } }]);
     expect(JSON.parse(store.prepare("SELECT payload_json FROM events WHERE kind = ?").pluck().get(ANSWERED_EVENT) as string)).toMatchObject({ note: "The lanes touch different files." });
   });
 
@@ -262,7 +268,7 @@ describe("the Manager's lane answer goes through the owner's lane path (D64)", (
     expect(laneWakes()).toEqual(["lw-manager-lane:1:L2:scope_hold@2026-12-09T00:40:00Z"]);
     const wake = JSON.parse(store.prepare("SELECT payload_json FROM event_queue WHERE source_ref LIKE 'lw-manager-lane:%'").pluck().get() as string);
     expect(wake.text).toContain(`"tool_use_id":"scope_hold"`);
-    expect(wake.text).toContain("lane.after");
+    expect(wake.text).not.toContain("lane.after");
   });
 
   it("refuses before running anything: another crew member, a kind not allowed, the cap, a non-option, a bad citation, no lane env", async () => {

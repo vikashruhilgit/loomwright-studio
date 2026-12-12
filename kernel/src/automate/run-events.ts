@@ -344,22 +344,21 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
     const key = e.tool_use_id;
     const toolUseId = key.startsWith(`${SCOPE_HOLD_ID}@`) ? SCOPE_HOLD_ID : key;
     const question = typeof e.question === "string" ? e.question : null;
-    const kind = laneQuestionKind({ lane: e.lane, tool_use_id: toolUseId, header: typeof e.header === "string" ? e.header : null, question }, auto);
+    const options = Array.isArray(e.options) ? e.options.filter((o): o is string => typeof o === "string") : [];
+    const kind = laneQuestionKind({ lane: e.lane, tool_use_id: toolUseId, header: typeof e.header === "string" ? e.header : null, question, options }, auto);
     if (typeof kind !== "string") continue;
     if (kindRefusal(p.settings, kind, catalog) !== undefined || capRefusal(store, p.settings, p.workspaceId, row.parent_run_id) !== undefined) continue;
     // Already answered (by the owner on the Lanes page or its card, or by the Manager) with Loomwright's acceptance, or
     // its card closed: nothing to wake for. A scope hold's id repeats, so only an answer after this hold counts (D78:
     // the same read the handler makes again when the wake is delivered, `laneQuestionSettled`).
     if (laneQuestionSettled(store, row.lane_run, e.lane, key) !== undefined) continue;
-    const options = Array.isArray(e.options) ? e.options.filter((o): o is string => typeof o === "string") : [];
     const lane = { parent_run_id: row.parent_run_id, lane: e.lane, tool_use_id: toolUseId };
-    const serialize = toolUseId === SCOPE_HOLD_ID ? " (a Serialize also needs lane.after, the lane to wait for)" : "";
     const lines = [
       `Lane ${e.lane} of parallel run ${row.parent_run_id} in project ${p.path} asks ${kind === LANE_NO_HEADER ? "a question with no header" : kind}.`,
       fence(`${kind}: ${question ?? "(Loomwright recorded no question text)"}\nOptions: ${options.join(" | ")}`),
       auto
-        ? autoStanding(p, row.parent_run_id, answersLeft(store, p.settings, p.workspaceId, row.parent_run_id), `and lane ${JSON.stringify(lane)}${serialize}, or escalate with the same lane`)
-        : `The owner allows you to answer ${kind} (${leftText(answersLeft(store, p.settings, p.workspaceId, row.parent_run_id))}). Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/, or the lane's own under the lane directory) or your memory, with kernel_run_question_answer and lane ${JSON.stringify(lane)}${serialize}; otherwise call kernel_run_question_escalate with the same lane. Never guess.`,
+        ? autoStanding(p, row.parent_run_id, answersLeft(store, p.settings, p.workspaceId, row.parent_run_id), `and lane ${JSON.stringify(lane)}, or escalate with the same lane`)
+        : `The owner allows you to answer ${kind} (${leftText(answersLeft(store, p.settings, p.workspaceId, row.parent_run_id))}). Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/, or the lane's own under the lane directory) or your memory, with kernel_run_question_answer and lane ${JSON.stringify(lane)}; otherwise call kernel_run_question_escalate with the same lane. Never guess.`,
       ...priorLines(store, p, row.parent_run_id, { kind, lanes: [e.lane] }),
       lookupGuide(store, p.manager, laneEvidence(store, row.checkout, row.parent_run_id, e.lane, toolUseId)),
     ];

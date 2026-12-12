@@ -4,24 +4,27 @@
 // each lane's usage (`lane_usage`), the coordinator's own tokens, the last `lane_stop` and any lane that ran on a key
 // instead of the CLI login (D60). Write: `lane-answer` with one of the question's own labels, run with the lane command
 // env (the coordinator's own provider's env, no credential for a run on `cli-login`, and its host switch), and one
-// `lane_answered` event. A lane held `scope_hold` is listed in the inbox like a question but is none: its answer runs
-// `lane-scope-decide` instead (the decision, `--gate` and `--after` read from the question and the owner's pick), and
-// the view adds `lane-scope-check`'s read-only lines so the owner sees what the lane shares and with whom. Both are owner routes; the API server refuses the
+// `lane_answered` event. A lane held `scope_hold` is listed in the inbox with Loomwright's own owner question (18.15.0+:
+// LP-SCOPE, AUT-OVERLAP, …, rebuilt from a fresh scope check on every read) and answered by the same verb as every
+// entry, `lane-answer <lane_dir> scope_hold … --via studio`, which runs the matching `lane-scope-decide` itself; the
+// kernel never runs `lane-scope-decide` (invariant 1). On an older install the hold is shown read-only. The view adds
+// `lane-scope-check`'s read-only lines so the owner sees what the lane shares and with whom. Both are owner routes; the API server refuses the
 // write to a kernel-started session (`isLaneAnswerWrite`). Notify: each question that becomes pending in a linked run's
 // lane inbox records one owner notification (`notifyLaneQuestions`, the cockpit's due work), as a held approval of the
 // coordinator's does. Everything read from Loomwright is data (invariant 3).
 
 import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
-import { MAX_NOTE, MAX_QUESTIONS, OWNER_QUESTION_KIND, ownerQuestionsOf, parseOwnerQuestions, questionPayload } from "../sessions/owner-question.js";
+import { MAX_NOTE, MAX_QUESTIONS, MAX_QUESTION_TEXT, OWNER_QUESTION_KIND, ownerQuestionsOf, parseOwnerQuestions, questionPayload } from "../sessions/owner-question.js";
 import { mirroredPartsOf, partsOf } from "./lane-mirror.js";
 import { closeAnsweredLaneCard, withdrawLaneCards } from "../approvals/replace.js";
 import { LANE_QUESTION_CARD_SOURCE, requestApproval } from "../approvals/store.js";
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { readSessionLoomwright } from "../sessions/loomwright-path.js";
-import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneAnswer, laneInbox, laneScopeCheck, laneScopeDecide, laneStatus, lanesRootOf, readLaneAnswer, runScript } from "./lanes.js";
-import type { LaneQuestion, LaneRow, ScopeDecision, ScopeGate, ScriptRun } from "./lanes.js";
+import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneAnswer, laneInbox, laneScopeAnswer, laneScopeCheck, laneStatus, lanesRootOf, readLaneAnswer, runScript } from "./lanes.js";
+import type { LaneQuestion, LaneRow, ScopeDecision, ScriptRun } from "./lanes.js";
+import { installedVersionAt } from "./auto-resume.js";
 import { laneUsageOf } from "../automate/lane-usage.js";
 import { LANE_STOP_EVENT, LANE_WATCH_MS, nonCliLoginSessions, openLaneRuns } from "./lane-watch.js";
 import type { LaneRunRow } from "./lane-watch.js";
@@ -48,16 +51,41 @@ export interface LaneView {
 }
 
 /**
- * A lane held `scope_hold` (Loomwright's scope re-gate), beside its inbox entry. `gate` is the question it answers
- * (`null` when the inbox header names neither, so no button can be offered); `waits_for` the lane a Serialize answer
- * waits for (the hold is decided, and choosing Serialize again re-checks it); `after` the lanes a Serialize answer may
- * wait for; `check` `lane-scope-check`'s lines (`null` when not read or unreadable).
+ * A lane held `scope_hold` (Loomwright's scope re-gate), beside its inbox entry. `gate` is the question's header
+ * (`LP-SCOPE`, `AUT-OVERLAP`, …; `scope_clear` and `scope_wait` take no answer; `null` when Loomwright gave none);
+ * `answerable` whether Studio can answer it here: both the install the inbox was read from and the coordinator's own
+ * install (the one `lane-answer` runs from) are `SCOPE_QUESTION_MIN_VERSION` or later, and the entry has options;
+ * `waits_for` the lane a decided Serialize waits for (nothing to answer); `check` `lane-scope-check`'s lines (`null`
+ * when not read or unreadable).
  */
 export interface ScopeHoldView {
-  readonly gate: ScopeGate | null;
+  readonly gate: string | null;
+  readonly answerable: boolean;
   readonly waits_for: string | null;
-  readonly after: readonly string[];
   readonly check: readonly string[] | null;
+}
+
+/** The first Loomwright whose `lane-answer` answers a held lane's own scope question (vikashruhilgit/loomwright#1150). */
+export const SCOPE_QUESTION_MIN_VERSION = "18.15.0";
+
+/** Whether `X.Y.Z` version `v` is `min` or later. Pure; an unreadable version is not. */
+export function versionAtLeast(v: string | undefined, min: string): boolean {
+  const parse = (x: string | undefined): number[] | undefined => (x !== undefined && /^\d+\.\d+\.\d+$/.test(x) ? x.split(".").map(Number) : undefined);
+  const a = parse(v);
+  const b = parse(min);
+  if (a === undefined || b === undefined) return false;
+  for (let i = 0; i < 3; i += 1) if ((a[i] as number) !== (b[i] as number)) return (a[i] as number) > (b[i] as number);
+  return true;
+}
+
+/** Whether the install at `installPath` answers a held lane's scope question with `lane-answer` (its own version, 18.15.0+). */
+export function answersScopeQuestion(installPath: string | undefined): boolean {
+  return installPath !== undefined && versionAtLeast(installedVersionAt(installPath), SCOPE_QUESTION_MIN_VERSION);
+}
+
+/** A held lane's question as one card's identity: a lane held again, or its question rebuilt with other options, is a new one. Pure. */
+export function scopeHoldKeyOf(q: Pick<LaneQuestion, "asked_at" | "header" | "options">): string {
+  return [q.asked_at ?? "unknown", q.header ?? "", ...q.options].join("|");
 }
 
 /** A pending question in the view: a scope hold carries `scope`. */
@@ -85,6 +113,8 @@ export interface LaneViewDeps {
   readonly run?: ScriptRun;
   /** The coordinator session's recorded Loomwright install path (`sessions.loomwright_path`). */
   readonly installOf: (sessionId: number) => string | undefined;
+  /** The install an answer runs from (the coordinator session's own, `answerLane`'s); `installOf` when absent. */
+  readonly answerInstallOf?: (sessionId: number) => string | undefined;
 }
 
 /** The linked runs in `checkout`, newest first. */
@@ -145,7 +175,7 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
       if (inbox.ok) questions = inbox.questions;
       else readError = readError ?? inbox.reason;
     }
-    const viewed = await questionViews(run, install, r, questions, rows);
+    const viewed = await questionViews(run, install, r, questions, answersScopeQuestion(install) && answersScopeQuestion((deps.answerInstallOf ?? deps.installOf)(r.coordinator_session)));
     const names = [...new Set([...rows.map((l) => l.lane), ...usage.keys()])].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
     const lanes: LaneView[] = names.map((name) => {
       const row = rows.find((l) => l.lane === name);
@@ -179,15 +209,15 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
   return out;
 }
 
-/** The pending questions as the owner sees them: a scope hold (`scope_hold`) carries its `scope` view (the Queue tab and the Lanes page read the same). */
-export async function questionViews(run: ScriptRun, install: string | undefined, r: LaneRunRow, questions: readonly LaneQuestion[], rows: readonly LaneRow[]): Promise<LaneQuestionView[]> {
+/**
+ * The pending questions as the owner sees them: a scope hold (`scope_hold`) carries its `scope` view (the Queue tab and
+ * the Lanes page read the same). `scopeAnswers`: the installs answer a held lane's question (`answersScopeQuestion`).
+ */
+export async function questionViews(run: ScriptRun, install: string | undefined, r: LaneRunRow, questions: readonly LaneQuestion[], scopeAnswers: boolean): Promise<LaneQuestionView[]> {
   const viewed: LaneQuestionView[] = [];
-  for (const q of questions) viewed.push(q.tool_use_id === SCOPE_HOLD_ID && install !== undefined ? { ...q, scope: await scopeHoldView(run, install, r, q, rows) } : q);
+  for (const q of questions) viewed.push(q.tool_use_id === SCOPE_HOLD_ID && install !== undefined ? { ...q, scope: await scopeHoldView(run, install, r, q, scopeAnswers) } : q);
   return viewed;
 }
-
-/** Lane-table states after which a lane can never be waited for (Loomwright refuses a Serialize after one). */
-const ENDED_LANE_STATES = new Set(["removed", "abandoned", "escalated", "failed", "died", "gone", "lost_to_reset", "drain_died", "no_pr_stop", "missing", "closed"]);
 
 /** `L1 waits for L2 (Serialize): …`: the lane a decided Serialize waits for. Pure. */
 export function scopeWaitOf(q: Pick<LaneQuestion, "lane" | "question">): string | null {
@@ -195,23 +225,17 @@ export function scopeWaitOf(q: Pick<LaneQuestion, "lane" | "question">): string 
   return m !== null && m[1] === q.lane ? (m[2] as string) : null;
 }
 
-/** The gate a scope hold answers, from its inbox header (`scope_wait` is a decided AUT-OVERLAP Serialize). Pure. */
-export function scopeGateOf(q: Pick<LaneQuestion, "header">): ScopeGate | null {
-  if (q.header === "AUT-OVERLAP" || q.header === "scope_wait") return "AUT-OVERLAP";
-  if (q.header === "LP-SCOPE") return "LP-SCOPE";
-  return null;
+/** The headers of a held lane's question that take no answer (Loomwright 18.15.0: the coordinator continues it, or it waits for another lane). */
+const SCOPE_NO_ANSWER = new Set(["scope_clear", "scope_wait"]);
+
+/** The gate a held lane's question answers: its header, when it takes an answer (`LP-SCOPE`, `AUT-OVERLAP`, …). Pure. */
+export function scopeGateOf(q: Pick<LaneQuestion, "header" | "options">): string | null {
+  return q.header !== null && !SCOPE_NO_ANSWER.has(q.header) && q.options.length > 0 ? q.header : null;
 }
 
-/** Each gate's option labels (Loomwright's gate catalog, `lane-policy.sh catalog`) and the decision each one is. */
-export const SCOPE_DECISIONS: Readonly<Record<ScopeGate, Readonly<Record<string, ScopeDecision>>>> = Object.freeze({
-  "AUT-OVERLAP": Object.freeze({ "Continue in parallel": "continue", Serialize: "serialize", "Defer to next wave": "defer", Revise: "revise" }),
-  "LP-SCOPE": Object.freeze({ "Extend Touches": "continue", "Revise plan": "revise", Stop: "drop" }),
-});
-
-/** A held lane's view: its gate, the lanes a Serialize may wait for, and the read-only re-check (an undecided hold only). */
-async function scopeHoldView(run: ScriptRun, install: string, r: LaneRunRow, q: LaneQuestion, rows: readonly LaneRow[]): Promise<ScopeHoldView> {
+/** A held lane's view: its header, whether Studio can answer it, the lane a Serialize waits for, and the read-only re-check (an undecided hold only). */
+async function scopeHoldView(run: ScriptRun, install: string, r: LaneRunRow, q: LaneQuestion, scopeAnswers: boolean): Promise<ScopeHoldView> {
   const waits = scopeWaitOf(q);
-  const after = rows.filter((l) => l.lane !== q.lane && !ENDED_LANE_STATES.has(l.state)).map((l) => l.lane);
   let check: string[] | null = null;
   if (waits === null) {
     try {
@@ -220,7 +244,7 @@ async function scopeHoldView(run: ScriptRun, install: string, r: LaneRunRow, q: 
       check = null;
     }
   }
-  return { gate: scopeGateOf(q), waits_for: waits, after, check };
+  return { gate: q.header, answerable: scopeAnswers && waits === null && scopeGateOf(q) !== null, waits_for: waits, check };
 }
 
 /** The longest note an answer may carry to a lane (the approval card's own bound, `MAX_NOTE`). */
@@ -230,9 +254,10 @@ export const MAX_LANE_NOTE = MAX_NOTE;
 export const MAX_LANE_PARTS = MAX_QUESTIONS;
 
 /**
- * The owner's answer to a lane's question. `after` only for a scope hold's Serialize: the lane it waits for. `note`
- * only for a relayed question (`lane-answer` takes it; `lane-scope-decide` takes none): free text Loomwright records
- * and gives the lane with the answer, never the decision itself.
+ * The owner's answer to a lane's question. `after` is not sent anywhere: a held lane's Serialize waits for the lane
+ * Loomwright's own question names (18.15.0+), so it is accepted and ignored. `note` only for a relayed question (a
+ * held lane's decision has no lane session to carry it): free text Loomwright records and gives the lane with the
+ * answer, never the decision itself.
  */
 export interface LaneAnswerInput {
   readonly parent_run_id: string;
@@ -295,21 +320,33 @@ export type LaneAnswerResult =
   | { readonly ok: true; readonly line: string; readonly status?: LaneAnswerStatus; readonly lines?: readonly string[] }
   | { readonly ok: false; readonly error: string; readonly message: string; readonly lines?: readonly string[] };
 
-/** `lane-scope-decide`'s output in the owner's words. Pure. */
-export function scopeOutcome(lane: string, decision: ScopeDecision, after: string | undefined, code: number | null, lines: readonly string[]): LaneAnswerResult {
+/** `lane-answer … scope_hold` names the decision it ran: `lane-answer: L6 LP-SCOPE — Extend Touches ⇒ lane-scope-decide continue`. Pure. */
+export function scopeDecisionOf(lines: readonly string[]): { readonly decision: ScopeDecision; readonly after?: string } | undefined {
+  for (const l of lines) {
+    const m = /^lane-answer: L[0-9]{1,2} \S+ — .* ⇒ lane-scope-decide (continue|serialize|defer|drop|revise)(?: --after (L[0-9]{1,2}))?\s*$/.exec(l);
+    if (m !== null) return { decision: m[1] as ScopeDecision, ...(m[2] === undefined ? {} : { after: m[2] }) };
+  }
+  return undefined;
+}
+
+/**
+ * What `lane-answer … scope_hold` came to, in the owner's words: its own refusal or BLOCKED, else the decision it ran
+ * and `lane-scope-decide`'s lines after it. Every line is Loomwright's (data). Pure.
+ */
+export function scopeOutcome(lane: string, decision: ScopeDecision | undefined, after: string | undefined, code: number | null, lines: readonly string[]): LaneAnswerResult {
   const find = (re: RegExp): string | undefined => lines.find((l) => re.test(l));
-  if (code === null) return { ok: false, error: "lane_scope_failed", message: `Loomwright's lane-scope-decide did not finish for ${lane}; read the lane again before answering again.`, lines };
-  if (code === 3 || find(/^lane-scope-decide: BLOCKED/) !== undefined)
+  if (code === null) return { ok: false, error: "lane_scope_failed", message: `Loomwright's lane-answer did not finish for ${lane}; read the lane again before answering again.`, lines };
+  if (code === 3 || find(/^(?:automate-lanes: )?lane-(?:answer|scope-decide): BLOCKED/) !== undefined)
     return { ok: false, error: "lane_scope_blocked", message: `Loomwright needs this run's own command to relaunch ${lane}, and Studio has none recorded for it, so nothing changed.`, lines };
   if (code !== 0) {
-    const refused = find(/^lane-scope-decide: refused — /);
-    const why = refused?.replace(/^lane-scope-decide: refused — L[0-9]{1,2} — /, "") ?? lines[lines.length - 1] ?? "no reason given";
+    const refused = find(/^(?:automate-lanes: )?lane-(?:answer|scope-decide): refused — /);
+    const why = refused?.replace(/^(?:automate-lanes: )?lane-(?:answer|scope-decide): refused — (?:L[0-9]{1,2} — )?/, "") ?? lines[lines.length - 1] ?? "no reason given";
     return { ok: false, error: "lane_scope_refused", message: `Loomwright didn't change ${lane}: ${why}`, lines };
   }
   if (find(/^lane-scope-decide: held — /) !== undefined)
-    return { ok: true, status: "held", line: `${lane} waits for ${after ?? "the other lane"}. When ${after ?? "it"} is ready for release, choose Serialize again to bring its work into ${lane}.`, lines };
+    return { ok: true, status: "held", line: `${lane} waits for ${after ?? "the other lane"}. Loomwright brings its work into ${lane} once ${after ?? "it"} is ready for release.`, lines };
   if (find(/^lane-scope-decide: integrate — /) !== undefined)
-    return { ok: true, status: "integrate", line: `${lane} stays held. ${after ?? "The other lane"}'s pull request is fetched into ${lane}; merge it there with the git command below (a conflict is yours to resolve), then choose Serialize again.`, lines };
+    return { ok: true, status: "integrate", line: `${lane} stays held. ${after ?? "The other lane"}'s pull request is fetched into ${lane}; merge it there with the git command below (a conflict is yours to resolve).`, lines };
   const relaunch = find(/^lane-scope-decide: relaunch — /);
   if (find(/^lane-scope-decide: released /) !== undefined) {
     if (relaunch !== undefined && /\b(HELD|BLOCKED)\b/.test(relaunch))
@@ -327,7 +364,7 @@ export function scopeOutcome(lane: string, decision: ScopeDecision, after: strin
 /**
  * Answer a lane's pending question with one of its own labels: the run is linked in `checkout`, the lane and question
  * are pending in Loomwright's inbox now, and the label is one of the question's options (Loomwright checks it again).
- * A scope hold (`scope_hold`) runs `lane-scope-decide`, never `lane-answer`. Answers `{ok, line}` or an error code.
+ * A scope hold (`scope_hold`) is answered with `lane-answer … scope_hold` (18.15.0+), which decides it itself. Answers `{ok, line}` or an error code.
  */
 export async function answerLane(store: Store, checkout: string, input: LaneAnswerInput, deps: LaneAnswerDeps): Promise<LaneAnswerResult> {
   const r = store
@@ -342,7 +379,7 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
   const q = inbox.questions.find((x) => x.lane === input.lane && x.tool_use_id === input.tool_use_id);
   if (q === undefined) return { ok: false, error: "question_not_pending", message: `${input.lane} has no pending question ${input.tool_use_id}` };
   if (q.tool_use_id === SCOPE_HOLD_ID) {
-    // `lane-scope-decide` takes no note, so a note would be dropped without the owner knowing: refused instead.
+    // A scope decision has no lane session to carry a note (Loomwright drops it), so a note would be lost without the owner knowing: refused instead.
     if (input.note !== undefined) return { ok: false, error: "invalid_input", message: "a held lane's decision takes no note" };
     if (input.labels !== undefined && input.labels.length !== 1) return { ok: false, error: "invalid_input", message: "a held lane's decision is one choice" };
     return answerScopeHold(store, r, install, q, input, deps);
@@ -396,40 +433,38 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
 }
 
 /**
- * The owner's answer to a held lane: `lane-scope-decide` with the decision the label names under the question's gate.
- * An undecided hold takes one of its own labels; a decided Serialize (`scope_wait`) takes Serialize again, after the
- * lane it waits for. `--owner-command` only for a decision that relaunches; Loomwright checks everything again.
+ * The owner's answer to a held lane: `lane-answer <lane_dir> scope_hold` with one of the question's own labels, from
+ * the coordinator's install, which must be `SCOPE_QUESTION_MIN_VERSION` or later (an older one has no such answer, and
+ * the kernel never runs `lane-scope-decide` in its place). Loomwright rebuilds the question, checks the label again
+ * and runs the decision the label names; the kernel reads which one from its line.
  */
 async function answerScopeHold(store: Store, r: LaneRunRow, install: string, q: LaneQuestion, input: LaneAnswerInput, deps: LaneAnswerDeps): Promise<LaneAnswerResult> {
-  const gate = scopeGateOf(q);
-  if (gate === null) return { ok: false, error: "scope_gate_unknown", message: `${q.lane} is held, but Loomwright names no question it answers (${q.header ?? "no header"}); answer it with Loomwright` };
-  const waits = scopeWaitOf(q);
-  const offered = waits !== null ? ["Serialize"] : q.options;
-  const decision = offered.includes(input.label) ? SCOPE_DECISIONS[gate][input.label] : undefined;
-  if (decision === undefined) return { ok: false, error: "invalid_label", message: "the answer must be one of the question's own options" };
-  const after = decision === "serialize" ? (waits ?? input.after) : undefined;
-  if (decision === "serialize" && after === undefined) return { ok: false, error: "invalid_input", message: "Serialize needs the lane to wait for (after)" };
-  if (after === q.lane) return { ok: false, error: "invalid_input", message: "a lane can't wait for itself" };
+  if (!answersScopeQuestion(install)) {
+    const v = installedVersionAt(install);
+    return { ok: false, error: "needs_loomwright", message: `Deciding a held lane in Studio needs Loomwright ${SCOPE_QUESTION_MIN_VERSION} or later, and this run's coordinator runs ${v ?? "a version Studio can't read"}. Update Loomwright, or decide it with Loomwright.` };
+  }
+  if (scopeGateOf(q) === null) return { ok: false, error: "no_owner_decision", message: `${q.lane} is held, but Loomwright asks no owner decision for it now (${q.header ?? "no header"})` };
+  if (!q.options.includes(input.label)) return { ok: false, error: "invalid_label", message: "the answer must be one of the question's own options" };
   let env: NodeJS.ProcessEnv;
   try {
     env = deps.envOf(r.coordinator_session);
   } catch (err) {
     return { ok: false, error: "lane_env_unavailable", message: err instanceof Error ? err.message.split("\n")[0] ?? "unavailable" : "unavailable" };
   }
-  const relaunches = decision === "continue" || decision === "serialize" || decision === "revise";
-  const ownerCommand = relaunches && r.owner_command !== "" ? r.owner_command : undefined;
   const run = deps.run ?? runScript;
   const laneDir = `${lanesRootOf(r.checkout, r.parent_run_id)}/${q.lane}`;
-  const decided = await laneScopeDecide(run, install, r.checkout, laneDir, decision, { gate, ...(after === undefined ? {} : { after }), ...(ownerCommand === undefined ? {} : { ownerCommand }) }, env);
-  const outcome = scopeOutcome(q.lane, decision, after, decided.code, decided.lines);
+  const answered = await laneScopeAnswer(run, install, r.checkout, laneDir, input.label, r.owner_command, env);
+  const ran = scopeDecisionOf(answered.lines);
+  const outcome = scopeOutcome(q.lane, ran?.decision, ran?.after, answered.code, answered.lines);
   appendEvent(
     store,
     "lane_answered",
     { sessionId: r.coordinator_session, taskId: null },
     {
-      by: deps.by ?? "owner", ...(deps.client === undefined ? {} : { client: deps.client }), lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: input.label,
-      via: "lane-scope-decide", decision, gate, after: after ?? null, code: decided.code, ok: outcome.ok,
-      line: (decided.lines[decided.lines.length - 1] ?? "").slice(0, 300),
+      by: deps.by ?? "owner", ...(deps.client === undefined ? {} : { client: deps.client }), ...(deps.approvalId === undefined ? {} : { approval_id: deps.approvalId }),
+      lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: input.label,
+      via: "lane-answer", gate: q.header, decision: ran?.decision ?? null, after: ran?.after ?? null, asked_at: q.asked_at, code: answered.code, ok: outcome.ok,
+      line: (answered.lines[answered.lines.length - 1] ?? "").slice(0, 300),
     },
     deps.now().toISOString(),
   );
@@ -541,22 +576,38 @@ function questionNotified(store: Store, run: LaneRunRow, lane: string, toolUseId
   );
 }
 
-/** Where a lane question's card sends its answer (S5): the linked run, the lane and the question. */
+/**
+ * Where a lane question's card sends its answer (S5): the linked run, the lane and the question. `hold_key` only for a
+ * held lane's card (`scopeHoldKeyOf`): its `tool_use_id` is always `scope_hold`, so the hold it asks about is named too.
+ */
 export interface LaneCardTarget {
   readonly lane_run: number;
   readonly parent_run_id: string;
   readonly lane: string;
   readonly tool_use_id: string;
+  readonly hold_key?: string;
 }
 
-/** The card the kernel holds for lane question `q` of run `r`: `undefined` when no card can ask it (a scope hold, or a shape an owner-question card can't hold: fewer than 2 or more than 4 options, a repeated label). Pure. */
-export function laneCardPayload(r: Pick<LaneRunRow, "id" | "parent_run_id">, q: LaneQuestion): Record<string, unknown> | undefined {
-  if (q.tool_use_id === SCOPE_HOLD_ID) return undefined;
+/** Whether inbox entry `q` is the question card target `c` asks: the same lane and id, and for a held lane the same hold. Pure. */
+export function cardAsks(c: Pick<LaneCardTarget, "lane" | "tool_use_id" | "hold_key">, q: LaneQuestion): boolean {
+  return q.lane === c.lane && q.tool_use_id === c.tool_use_id && (q.tool_use_id !== SCOPE_HOLD_ID || c.hold_key === scopeHoldKeyOf(q));
+}
+
+/**
+ * The card the kernel holds for lane question `q` of run `r`: `undefined` when no card can ask it (a shape an
+ * owner-question card can't hold: fewer than 2 or more than 4 options, a repeated label). A held lane (`scope_hold`)
+ * has one only when `scopeAnswers` (its installs answer it, `answersScopeQuestion`) and its question takes an answer;
+ * its card names the hold (`hold_key`). Pure.
+ */
+export function laneCardPayload(r: Pick<LaneRunRow, "id" | "parent_run_id">, q: LaneQuestion, scopeAnswers = false): Record<string, unknown> | undefined {
+  const scope = q.tool_use_id === SCOPE_HOLD_ID;
+  if (scope && (!scopeAnswers || scopeWaitOf(q) !== null || scopeGateOf(q) === null)) return undefined;
   // S10: every part is its own question on the card, in order; the card's answers go back as one `lane-answer`.
-  const questions = q.parts.map((p) => ({ question: p.question ?? `Lane ${q.lane} asks a question with no text. Read it on the Lanes tab.`, header: p.header ?? "Lane question", multiSelect: false, options: p.options.map((label) => ({ label, description: "" })) }));
+  const clip = (t: string): string => (t.length > MAX_QUESTION_TEXT ? `${t.slice(0, MAX_QUESTION_TEXT - 1)}…` : t);
+  const questions = q.parts.map((p) => ({ question: clip(p.question ?? `Lane ${q.lane} asks a question with no text. Read it on the Lanes tab.`), header: p.header ?? "Lane question", multiSelect: false, options: p.options.map((label) => ({ label, description: "" })) }));
   const checked = parseOwnerQuestions({ questions });
   if ("error" in checked) return undefined;
-  const target: LaneCardTarget = { lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id };
+  const target: LaneCardTarget = { lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, ...(scope ? { hold_key: scopeHoldKeyOf(q) } : {}) };
   return { ...questionPayload(checked.questions), source: LANE_QUESTION_CARD_SOURCE, ...target };
 }
 
@@ -565,7 +616,8 @@ export function laneCardTargetOf(payload: unknown): LaneCardTarget | undefined {
   if (typeof payload !== "object" || payload === null) return undefined;
   const p = payload as Record<string, unknown>;
   if (p.source !== LANE_QUESTION_CARD_SOURCE || typeof p.lane_run !== "number" || !isRunId(p.parent_run_id) || !isLaneName(p.lane) || !isToolUseId(p.tool_use_id)) return undefined;
-  return { lane_run: p.lane_run, parent_run_id: p.parent_run_id, lane: p.lane, tool_use_id: p.tool_use_id };
+  if (p.tool_use_id === SCOPE_HOLD_ID && typeof p.hold_key !== "string") return undefined;
+  return { lane_run: p.lane_run, parent_run_id: p.parent_run_id, lane: p.lane, tool_use_id: p.tool_use_id, ...(typeof p.hold_key === "string" ? { hold_key: p.hold_key } : {}) };
 }
 
 /** Every lane question card the kernel holds (S5), any status, oldest first. */
@@ -589,16 +641,17 @@ function pendingLaneCards(store: Store): ({ readonly approval_id: number } & Lan
   return laneCardsOf(store).filter((c) => pending.has(c.approval_id));
 }
 
-/** Whether lane question `toolUseId` of `lane` in linked run `laneRun` already has its card (any status). */
-function laneCardExists(store: Store, laneRun: number, lane: string, toolUseId: string): boolean {
+/** Whether lane question `toolUseId` of `lane` in linked run `laneRun` already has its card (any status); a held lane's, for hold `holdKey`. */
+function laneCardExists(store: Store, laneRun: number, lane: string, toolUseId: string, holdKey?: string): boolean {
   return (
     store
-      .prepare<[string, number, string, string], number>(
+      .prepare<[string, number, string, string, string | null, string | null], number>(
         `SELECT 1 FROM approvals WHERE requesting_session IS NULL AND json_valid(payload_json) AND json_extract(payload_json, '$.source') = ?
-           AND json_extract(payload_json, '$.lane_run') = ? AND json_extract(payload_json, '$.lane') = ? AND json_extract(payload_json, '$.tool_use_id') = ? LIMIT 1`,
+           AND json_extract(payload_json, '$.lane_run') = ? AND json_extract(payload_json, '$.lane') = ? AND json_extract(payload_json, '$.tool_use_id') = ?
+           AND (? IS NULL OR json_extract(payload_json, '$.hold_key') = ?) LIMIT 1`,
       )
       .pluck()
-      .get(LANE_QUESTION_CARD_SOURCE, laneRun, lane, toolUseId) !== undefined
+      .get(LANE_QUESTION_CARD_SOURCE, laneRun, lane, toolUseId, holdKey ?? null, holdKey ?? null) !== undefined
   );
 }
 
@@ -606,9 +659,15 @@ function laneCardExists(store: Store, laneRun: number, lane: string, toolUseId: 
 export function laneQuestionNotice(run: Pick<LaneRunRow, "parent_run_id">, q: LaneQuestion, card = false): { readonly title: string; readonly body: string } {
   if (q.tool_use_id === SCOPE_HOLD_ID) {
     const opts = q.options.length > 0 ? q.options.join(", ") : "an answer";
+    const why = q.header === "LP-SCOPE" ? "it plans files outside its item's Touches" : q.header === "AUT-OVERLAP" ? "it may share files with another lane" : `Loomwright asks ${q.header ?? "a decision"}`;
+    const where = card ? "in Approvals, or on the Loomwright page, Queue tab" : "on the Loomwright page, Queue tab";
     return {
-      title: `Lane ${q.lane} is held: it may share files with another lane`.slice(0, MAX_NOTIFICATION_TITLE),
-      body: `${q.lane} of run ${run.parent_run_id} saved its plan and is held before it writes code, because its files may overlap another lane of this wave. Choose ${opts} on the Loomwright page, Queue tab. The lane waits until you do.`.slice(0, MAX_NOTIFICATION_BODY),
+      title: `Lane ${q.lane} is held: ${why}`.slice(0, MAX_NOTIFICATION_TITLE),
+      body: [
+        `${q.lane} of run ${run.parent_run_id} saved its plan and is held before it writes code.`,
+        q.question ?? "",
+        `Choose ${opts} ${where}. The lane waits until you do.`,
+      ].filter((l) => l !== "").join("\n").slice(0, MAX_NOTIFICATION_BODY),
     };
   }
   const title = `Lane ${q.lane} asks: ${q.header ?? "a question"}${q.parts.length > 1 ? ` (${q.parts.length} parts)` : ""}`.slice(0, MAX_NOTIFICATION_TITLE);
@@ -776,13 +835,16 @@ export async function notifyLaneQuestions(
       // S5: a card whose question Loomwright no longer lists (answered elsewhere, asked again, lane gone) is withdrawn.
       // Item 11: one answered without its card (Loomwright's `lane-answer` CLI, its policy, the Lanes tab or the Manager)
       // has its answer file in the lane's inbox, and closes as answered there, with the label; only one with none is gone.
-      // A question Studio is answering now is left to the next pass, which reads who answered it in Studio.
+      // A question Studio is answering now is left to the next pass, which reads who answered it in Studio. A held lane's
+      // card goes too when the hold it asks about ended or its question was rebuilt with other options (a hold's question
+      // is rebuilt from a fresh scope check on every read); the new one gets its own card below.
       const gone = pendingLaneCards(store).filter(
-        (c) => c.lane_run === r.id && !inbox.questions.some((q) => q.lane === c.lane && q.tool_use_id === c.tool_use_id) && !answerInFlight(store, r.id, c.lane, c.tool_use_id),
+        (c) => c.lane_run === r.id && !inbox.questions.some((q) => cardAsks(c, q)) && !answerInFlight(store, r.id, c.lane, c.tool_use_id),
       );
       const stillGone: number[] = [];
       for (const c of gone) {
-        const answer = readLaneAnswer(`${lanesRootOf(r.checkout, r.parent_run_id)}/${c.lane}`, c.tool_use_id);
+        // A held lane's answer writes no answer file (Loomwright records it on the run file): its card is gone.
+        const answer = c.tool_use_id === SCOPE_HOLD_ID ? undefined : readLaneAnswer(`${lanesRootOf(r.checkout, r.parent_run_id)}/${c.lane}`, c.tool_use_id);
         if (answer === undefined) stillGone.push(c.approval_id);
         else closeAnsweredLaneCard(store, c.approval_id, { ...answer, studio_by: answeredBefore(store, r.id, c.lane, c.tool_use_id, { kept: true })?.by ?? null }, deps.now().toISOString());
       }
@@ -794,6 +856,7 @@ export async function notifyLaneQuestions(
       } catch {
         // Tried again on a later pass.
       }
+      const scopeAnswers = answersScopeQuestion(install);
       for (const q of inbox.questions) {
         // A scope hold is keyed by when it was held, so a lane held again (after Revise) notifies again; a decided
         // Serialize (`scope_wait`) waits on another lane, not on the owner, so it notifies nothing.
@@ -805,11 +868,11 @@ export async function notifyLaneQuestions(
         const wrote = store.transaction(() => {
           const notified = questionNotified(store, r, q.lane, key);
           // S5: the question's Approvals card, once per question, ever (also for one notified before cards existed).
-          const payload = laneCardPayload(r, q);
-          const card = payload !== undefined && !laneCardExists(store, r.id, q.lane, q.tool_use_id);
+          const payload = laneCardPayload(r, q, scopeAnswers);
+          const card = payload !== undefined && !laneCardExists(store, r.id, q.lane, q.tool_use_id, q.tool_use_id === SCOPE_HOLD_ID ? scopeHoldKeyOf(q) : undefined);
           if (notified && !card) return false;
           const approvalId = card
-            ? requestApproval(store, { agent: r.agent, sessionId: null, action: `Lane ${q.lane} asks: ${q.header ?? "a question"}`.slice(0, 200), payload, source: "tool", notify: false }, at).id
+            ? requestApproval(store, { agent: r.agent, sessionId: null, action: `${q.tool_use_id === SCOPE_HOLD_ID ? `Lane ${q.lane} is held` : `Lane ${q.lane} asks`}: ${q.header ?? "a question"}`.slice(0, 200), payload, source: "tool", notify: false }, at).id
             : undefined;
           if (notified) return false;
           const notice = laneQuestionNotice(r, q, payload !== undefined);
