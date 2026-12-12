@@ -632,11 +632,28 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `Loomwright let the kernel resume run ${g("parent_run_id") ?? ""} after a merged wave, but it started nothing (${g("why") ?? "blocked"}); the merge wakes the run again once that clears.`;
   },
+  // D82: a coordinator's start could not write its run link: `{checkout, error}`. The lane watch links a resume on its next pass.
+  coordinator_link_failed: (p, r) => {
+    const g = reader(p);
+    return `${sessionNo(r)} started as a run's coordinator, but its link to the run could not be written${withText(g("error"), ": ")}; the lane watch links it on its next pass.`;
+  },
   coordinator_wake_cleared: (p) => {
     const f = fields(p);
     const g = reader(p);
     const keys = Array.isArray(f.keys) ? f.keys.filter((k): k is string => typeof k === "string") : [];
     return `The lanes${withText(g("parent_run_id"), " of run ")} moved on from ${keys.length === 0 ? "an earlier state" : keys.join(", ")}, so the same state can wake its coordinator again.`;
+  },
+  // D81: the kernel's own command policy refused calls of the run's coordinator session, which ended with its lanes
+  // unchanged; a later kernel process re-armed the spent wake keys once: `{lane_run, parent_run_id, session, denials,
+  // keys, kernel_started_at}`. The wake itself, or its block, is its own `coordinator_wake` record.
+  coordinator_wake_rearmed: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((k): k is string => typeof k === "string") : []);
+    const keys = strings(f.keys);
+    const denials = strings(f.denials);
+    const session = typeof f.session === "number" && Number.isFinite(f.session) ? `session ${f.session}` : "a session";
+    return `The kernel's command policy had refused calls of ${session}${withText(g("parent_run_id"), " of run ")}${denials.length === 0 ? "" : ` (${denials.join(", ")})`}, and its lanes did not move; this kernel started later, so ${keys.length === 0 ? "the same state" : keys.join(", ")} can wake the coordinator once more.`;
   },
   // Loomwright's auto-resume scan, run by the kernel because the plugin's own hook skips under host mode
   // (`kernel/src/loomwright/auto-resume.ts`): `{checkout, parent_run_ids, trigger, installed, lines}`, each line

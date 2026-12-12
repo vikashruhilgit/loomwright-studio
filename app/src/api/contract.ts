@@ -2477,6 +2477,8 @@ export interface ManagerAnswer {
   /** D65: a waive's check to run after the merge, and its tracked follow-up task. */
   readonly post_merge_validation?: string;
   readonly follow_up_task?: number;
+  /** D83: how this answer stands to each earlier answer in the run on the same gate and lane (`same` or `unrelated`; a `differs` answer is held for the owner, never recorded here). */
+  readonly prior_answers?: readonly { readonly id: number; readonly stance: "same" | "differs" | "unrelated"; readonly why?: string }[];
 }
 
 /** lq5: the Manager's newest "run next" suggestion for one queued run (a `run_next_suggested` event). The order is the owner's. */
