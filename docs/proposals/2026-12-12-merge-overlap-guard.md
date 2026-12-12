@@ -1,6 +1,6 @@
 # Accepted proposal (D80): warn before a merge into the base branch breaks a live parallel wave
 
-- **Status:** accepted. The owner approved **D80** on 2026-12-12 ("Approve D75", given before the renumbering to D80) with both recommendations in §5: `refuse` acts only on a real git conflict, and the build order is Parts A to E.1, then E.2, E.3 and E.5, then Studio. Nothing here is built yet.
+- **Status:** accepted. The owner approved **D80** on 2026-12-12 ("Approve D75", given before the renumbering to D80) with both recommendations in §5: `refuse` acts only on a real git conflict, and the build order is Parts A to E.1, then E.2, E.3 and E.5, then Studio. **Amended by the owner the same day: a real conflict is graded `simple` or `complex`, and `refuse` holds only `complex`** ([the amendment](#amendment-2026-12-12-conflicts-are-graded-not-rigid)). Parts A to E.1 are being built in Loomwright PR [#1168](https://github.com/vikashruhilgit/loomwright/pull/1168), not merged yet.
 - **Date:** 2026-12-12.
 - **Asked by:** the owner's direction that a merge into a repo's base branch must not silently break a running parallel `/automate` wave.
 - **Read against:**
@@ -8,6 +8,37 @@
   - Loomwright `main` at `74679da7` (18.17.0).
 
 Loomwright paths below are relative to the `loomwright/` plugin folder in that repo. Studio paths are relative to this repo.
+
+## Amendment 2026-12-12: conflicts are graded, not rigid
+
+The owner's direction, after reading D80 as approved: a conflict is not a reason to stop by itself. Git and the lane's next base merge resolve most of them, so the response should follow how complex the conflict is.
+
+- **The check grades every real conflict.** `git merge-tree --write-tree` already writes each conflicted file, with its markers, into the scratch repo. `merge-overlap` reads each file's hunk count and its largest hunk from there.
+  - `simple`: within the owner's line. By default that is at most 2 conflicted files, at most 3 hunks in all, and no hunk over 20 lines (both sides counted).
+  - `complex`: beyond any of those, or a conflicted file with no text hunk (binary, modify/delete).
+  - `clean` and `unknown` are as before.
+- **The line is the owner's policy**, set per repo next to the mode: `merge-overlap-policy set <mode> [--simple-max-files N] [--simple-max-hunks N] [--simple-max-hunk-lines N]`. Loomwright only measures and reports (invariant 1).
+- **`refuse` now holds only `complex`.** A `simple` conflict is allowed under every mode. Its notice gives the size and says the lane resolves it at its next base merge. `warn` and `off` are unchanged.
+- **The grade is a measure, not a verdict.** One small hunk can still be a semantic clash, so the notice always lists the files.
+- **New `MERGE_OVERLAP_JSON` keys** (additive, still v1): `conflict_grade` at the top and per lane, `lanes[].conflict_files` (`{path, hunks, max_hunk_lines}`), and `policy.simple`.
+
+**Measured on the run's real heads.** For each pair below, the lane's head is the one just before it merged `main` to absorb the side PR:
+
+| Side PR → lane | Lane head | Conflict | Grade (default line) |
+|---|---|---|---|
+| #1150 → #1155 (L6) | `a186331` | 5 files, 5 hunks, one of 65 lines in `automate-lanes.d/scope.sh` | **complex** |
+| #1157 → #1155 (L6) | `e9ce8a2` | 1 file (`test-automate-next-step.sh`), 2 hunks, at most 5 lines | simple |
+| #1157 → #1152 | `a7adbf2` | 1 file (`result-schemas/schema-versioning.md`), 1 hunk, 3 lines | simple |
+
+At the final PR heads all three pairs merge cleanly, because each lane had already merged `main` in by then. So under `refuse` only #1150 would have been held, and it is the one that cost the lane a separate merge-and-fix commit (`8d096b3`).
+
+**Where the build differs from §3 and §4, to be read over them:**
+- **The policy lives per repo outside every checkout** (`~/.claude/loomwright/merge-overlap/policy/<owner>__<name>.json`), not as a key in `.supervisor/config.json`. `/automate`'s single-drain toggle restores that file byte for byte, which would wipe an owner's setting mid-run.
+- **The live-wave index is in the same store**, under `live-waves/`.
+- **The owner's one-PR go-ahead is a command**, `merge-overlap-policy accept <pr> --owner-command '<cmd>'`, used once and recorded on the run file. It replaces the `LOOMWRIGHT_MERGE_OVERLAP_ACCEPT` environment token, which any agent could have typed.
+- **A wave's own PRs are read from its run files** (each lane's `## Current` PR and the `wave built` lines), not from the index.
+- **`lane-status --json` gains `scope` only with `--scope`.** Building it runs the planner once per lane, which a status poll should not pay for.
+- **The guard always carries `"onFailure": "block"`**, not only under `refuse`. Every error path inside it is answered, so a crash or timeout is the only thing that leaf catches.
 
 This file has four parts:
 
@@ -154,7 +185,7 @@ merge-overlap: PR #1157 into main overlaps 2 live lanes of automate-2026-12-09-0
 - The wave being protected owns the policy: the check reads it from each live wave's index entry (a copy of the primary's value), so it does not matter which checkout does the merge.
 - **What each mode does:**
   - `warn`: any shared file, and any `conflict: unknown`, is shown, and the merge goes on.
-  - `refuse`: only a `conflict: yes` refuses. A shared file with `no` or `unknown` is shown as under `warn`. Refusing on `unknown` would block every PR that shares a file with a held lane for hours, and owners would turn the guard off.
+  - `refuse`: only a `complex` conflict refuses (amended, above). A `simple` conflict, or a shared file with `no` or `unknown`, is shown as under `warn`. Refusing on `unknown` would block every PR that shares a file with a held lane for hours, and owners would turn the guard off.
   - `off`: nothing is checked.
 - One writer: `automate-lanes.sh merge-overlap-policy set <warn|refuse|off> --root <primary> --owner-command '<cmd>'`, which writes the config key and the live index entry together. With no owner command it exits 3 `BLOCKED`, as `automate-hold.sh` does. No agent sets it on its own (Studio invariant 1).
 
@@ -163,10 +194,10 @@ merge-overlap: PR #1157 into main overlaps 2 live lanes of automate-2026-12-09-0
 1. **A guard on `gh pr merge` in any Claude Code session** (`guard-merge-overlap.sh`, `PreToolUse[Bash]`). This is what would have caught both merges in §1. It runs `merge-overlap <pr>` on a `gh pr merge` command line (and on `gh api …/pulls/<n>/merge` with `-X PUT`). It runs as a plugin hook, read-only, so it is not a Bash call that Studio's coordinator command policy has to allow (that policy is tight in lane and coordinator sessions), and its time budget keeps it from stalling a drain.
    - `off`, `clear`, `no_live_wave`: allow, silently.
    - `warn` with an overlap: allow, and put the overlap lines in front of the session and the owner (the hook's context and message output) so the merger sees which lane and files are at risk before going on.
-   - `refuse` with a `conflict: yes`: deny, with the overlap lines and the ways to go ahead in the reason: wait for the wave, set the project's policy to `warn`, or re-run the merge with `LOOMWRIGHT_MERGE_OVERLAP_ACCEPT=<pr>` in the command, which records `merge-overlap: owner accepted PR #<n> over L<k>` on the coordinator run file. A shared file without a known conflict under `refuse` is shown as under `warn`.
+   - `refuse` with a `complex` conflict (amended, above): deny, with the overlap lines and the ways to go ahead in the reason: wait for the wave, set the project's policy to `warn`, or re-run the merge with `LOOMWRIGHT_MERGE_OVERLAP_ACCEPT=<pr>` in the command, which records `merge-overlap: owner accepted PR #<n> over L<k>` on the coordinator run file. A shared file without a known conflict under `refuse` is shown as under `warn`.
    - **Fail mode, per Loomwright's bimodal rule:** an `unknown` conflict verdict is never a failure: it warns. Only the check itself failing (the index or the PR's files unreadable, the budget run out) is a failure. Under `warn` it allows and says `merge-overlap could not check: <why>` (fail SAFE, never silent). Under `refuse` it denies with that reason (fail CLOSED). The hook carries `"onFailure": "block"` only under `refuse`, and never `|| true` while it can deny.
    - **Verified 2026-12-12 (Claude Code 2.1.333):** an exit-0 allow output with `additionalContext` and a top-level `systemMessage`, and no `permissionDecision`, lets the merge run, shows the text to the model and shows `PreToolUse:Bash says: <text>` to the owner (`docs/OPEN_QUESTIONS.md`, D80). `warn` uses that shape. It is pinned in Loomwright's `docs/HOOKS.md` with a fixture.
-2. **The `--auto-merge` / `--merge-parked` gate** (`gate-eval`). A sequential run's merge into a base that a parallel wave also builds on is the same risk. `gate-eval` reads `merge-overlap --json` itself (the gate stays self-resolving). Under `refuse` a `conflict` parks `merge_overlap`, and so does a check that failed. Otherwise it records one Progress line and goes on. This adds no override to conditions 6 and 7, and no new merge executor.
+2. **The `--auto-merge` / `--merge-parked` gate** (`gate-eval`). A sequential run's merge into a base that a parallel wave also builds on is the same risk. `gate-eval` reads `merge-overlap --json` itself (the gate stays self-resolving). Under `refuse` a `complex` conflict parks `merge_overlap`, and so does a check that failed. Otherwise it records one Progress line and goes on. This adds no override to conditions 6 and 7, and no new merge executor.
 3. **`/janitor`:** a report-only row per open PR into a live wave's base that overlaps a live lane (`open PR #<n> overlaps L<k>: <files>`), and a row per stale live-wave index entry (remove through its guarded helper, after D71's check).
 4. **The review drain** (`/review-pr`): no change. It never merges, so it has no merge to warn about.
 5. **After the merge, for every merge path.** A merge from GitHub's web UI, the mobile app or a terminal without the plugin never passes the hook. So the lane side checks too: when `wave-build` stops on `merge_conflict`, and when a lane's drain or settle path parks on a conflict or a moved base, they run `merge-overlap --landed <lane>`. It lists the PRs merged into the base since the lane's merge-base (`gh api` on the base's merge commits, within the same budget) and their shared files with the lane. The park then reads `main moved under L6: #1157 shared automate-lanes.sh, …` instead of a bare conflict. This is a report on the park line, not a repair.
@@ -180,13 +211,13 @@ merge-overlap: PR #1157 into main overlaps 2 live lanes of automate-2026-12-09-0
 - A session in a second clone finds the wave through the index alone. With the index entry removed, it finds it through `--root`. With neither, it prints `no live wave`.
 - A stale index entry (primary gone, or run done) is listed under `stale` and never as live.
 - A lane whose Touches can't be read makes the state `unreadable`, never `clear`.
-- The guard: `warn` with an overlap allows and prints the overlap. `refuse` with `conflict: yes` denies with the ways to go ahead. `refuse` with only shared files, or with `conflict: unknown` (a held lane), allows and prints the overlap. `refuse` with the check failing denies. `warn` with the check failing allows and says it could not check. `off` allows silently. `LOOMWRIGHT_MERGE_OVERLAP_ACCEPT=<n>` allows and records the line. A check slower than the budget reads `unreadable`, never hangs.
+- The guard: `warn` with an overlap allows and prints the overlap. `refuse` with a `complex` conflict denies with the ways to go ahead, and with a `simple` one allows and prints its size. `refuse` with only shared files, or with `conflict: unknown` (a held lane), allows and prints the overlap. `refuse` with the check failing denies. `warn` with the check failing allows and says it could not check. `off` allows silently. `LOOMWRIGHT_MERGE_OVERLAP_ACCEPT=<n>` allows and records the line. A check slower than the budget reads `unreadable`, never hangs.
 - A shared path in `.agent/generated-files.tsv` is reported `regenerated at wave-build` and never makes the state `overlap`. Without that table it is compared as usual.
 - A held lane whose saved brief plans a file outside its Touches overlaps a PR that touches that file.
 - A wave PR rebuilt under a new `-r<k>` branch is still skipped, because the index records its number.
 - An index entry whose lane paths are all gone, or whose run is done, is `stale`. A lane in a live entry whose path is gone is not counted.
 - `--landed <lane>` names the PRs merged since the lane's merge-base and their shared files. The `wave-build` `merge_conflict` stop and a drain's conflict park carry that line.
-- `gate-eval` under `refuse` parks `merge_overlap` on a `conflict` or a failed check. With shared files only, it merges and records the line. A caller's `ctx.json` carrying an overlap verdict is refused as a gate-owned key.
+- `gate-eval` under `refuse` parks `merge_overlap` on a `complex` conflict or a failed check. With shared files only, it merges and records the line. A caller's `ctx.json` carrying an overlap verdict is refused as a gate-owned key.
 - The policy writer refuses without an owner command (exit 3). An unknown stored value reads `warn` and says so.
 - `lane-status --json` goldens gain `scope` and nothing else changes.
 
@@ -205,7 +236,7 @@ Studio calls and shows Loomwright's check. It computes no overlap itself.
 - **The kernel** reads `merge-overlap --json` when the active install declares `MERGE_OVERLAP_JSON v1` in `capabilities.json`, always passing `--root` for each of its own live runs' primaries, so a Studio-driven wave is found even without the index. Without the declaration, nothing is shown, and the Lanes page says so once ("this Loomwright doesn't check merges against lanes; update to …").
 - **The Lanes page:** each live lane shows its files (from `lanes[].scope`) and, on a slow timer, any open PR into the base that overlaps it: `PR #1157 (not in this wave) shares 4 files with L6: …, conflict: yes`. The open PRs are listed through Studio's existing GitHub read (connector optional, invariant 5). With no GitHub connector, the row says the open PRs can't be read.
 - **The merge surfaces:**
-  - `kernel_automate_merge_check` (`merge-check.ts`) adds `merge_overlap` to its reasons. Under `refuse` a real conflict (or a failed check) answers `park: merge_overlap`. Otherwise it answers `go` and carries the overlap.
+  - `kernel_automate_merge_check` (`merge-check.ts`) adds `merge_overlap` to its reasons. Under `refuse` a `complex` conflict (or a failed check) answers `park: merge_overlap`. Otherwise it answers `go` and carries the overlap.
   - The merge approval card shows an "Overlaps live lanes" row with the lanes, PRs and files, or "No live lane shares a file", or "Couldn't check: <why>". Approving still only lets Loomwright's gate run (invariant 4).
 - **The policy setting:** the project's settings page shows "When a merge overlaps a live lane: Warn (default) / Refuse / Off". Saving calls Loomwright's writer with the owner's own command (as D70's hold rule does). Wright or the Manager may propose a value only as a visible draft.
 
@@ -213,5 +244,5 @@ Studio calls and shows Loomwright's check. It computes no overlap itself.
 
 ## 5. Questions for the owner
 
-1. **What does `refuse` act on?** Recommended, as the run watcher argued: only a real git conflict (`conflict: yes`). Shared files and `unknown` warn under every mode. A held lane is always `unknown`, so refusing on `unknown` would block every PR that shares a file with a held lane for hours. The other choice is any shared file, which is simpler but would refuse often in a wave like this one.
+1. **What does `refuse` act on?** *Answered, then amended: only a `complex` conflict (the amendment above).* Recommended at first, as the run watcher argued: only a real git conflict (`conflict: yes`). Shared files and `unknown` warn under every mode. A held lane is always `unknown`, so refusing on `unknown` would block every PR that shares a file with a held lane for hours. The other choice is any shared file, which is simpler but would refuse often in a wave like this one.
 2. **Build order?** Recommended: Loomwright Parts A to E.1 in one PR (the guard is what would have stopped §1), then E.2, E.3 and E.5, then Studio's PR. Part C's generated-file rule reads #1167's table, so it lands after #1167 or treats a missing table as "compare everything".
