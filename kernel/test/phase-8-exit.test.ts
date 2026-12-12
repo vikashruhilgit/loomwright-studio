@@ -1027,6 +1027,8 @@ describe.skipIf(!notifierGuardInstalled())("phase 8 exit: tickets become PRs, co
       run: "started_by_kernel",
       event: expect.any(Number),
       note: expect.stringContaining("do not run the invocation yourself"),
+      // D80: the fixture install declares no MERGE_OVERLAP_JSON, so the cockpit's reader runs nothing and says so.
+      overlap: { checked: "unsupported", why: "This Loomwright doesn't check merges against lanes; update Loomwright." },
     });
 
     // PR A under Solo: CI green and no run live is go, with p14's invocation, and the kernel starts the merge.

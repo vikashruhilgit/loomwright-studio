@@ -1903,6 +1903,21 @@ describe("a lane question's card (S5, item 11) is answered on the Approvals scre
     expect(sent?.body).toEqual({ decision: "once", answers: { [TEXT]: "Fix selected on this PR" }, notes: { [TEXT]: "1, 3" } });
   });
 
+  // C5: a run's own question (not a lane's card) offers Other…; Answer waits for text and sends it as `other`.
+  it("C5: on a run's question, Other… with typed text is sent as other on the owner route, with no pick for that question", async () => {
+    const runCard = (): Approval => ({ ...laneCard(137), requesting_agent: "mason", requesting_session: 412, action: "Question: AUT-DISMISS", payload: { ...(laneCard().payload as Record<string, unknown>), source: undefined } });
+    const { fake } = await mount({ approvals: [runCard()] });
+    fake.route("POST /approvals/:id/approve", () => ok({ approval: { ...runCard(), status: "approved", decision: "once", decided_by: "owner", decided_at: "2026-12-12T03:04:00.000Z" } }));
+    const answer = screen.getByRole("button", { name: /^Answer/ }) as HTMLButtonElement;
+    fireEvent.click(screen.getByTestId("question-other").querySelector("input") as HTMLInputElement);
+    expect(answer.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("question-other-text"), { target: { value: "Dismiss only the lint nits" } });
+    expect(answer.disabled).toBe(false);
+    fireEvent.click(answer);
+    await waitFor(() => expect(posts(fake, "POST /approvals/:id/approve")).toHaveLength(1));
+    expect(posts(fake, "POST /approvals/:id/approve")[0]?.body).toEqual({ decision: "once", answers: {}, other: { [TEXT]: "Dismiss only the lint nits" } });
+  });
+
   it("Decline sends a deny on the owner route, once", async () => {
     const { fake } = await mount({ approvals: [laneCard()] });
     fake.route("POST /approvals/:id/deny", () => ok({ approval: { ...laneCard(), status: "denied", decision: "deny", decided_by: "owner", decided_at: "2026-12-12T03:04:00.000Z" } }));

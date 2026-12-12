@@ -90,6 +90,46 @@ describe("checkOwnerAnswers", () => {
     expect(checkOwnerAnswers(questions as OwnerQuestion[], answers, notes)).toEqual({ error });
   });
 
+  // C5: "Other", a typed answer instead of a pick, for a question with no pick; it becomes that question's value.
+  it("takes a typed answer (Other) for a question with no pick, as that question's value, beside picks and notes", () => {
+    expect(checkOwnerAnswers([ONE], {}, undefined, { [ONE.question]: "Only the first two items" })).toEqual({
+      answers: { [ONE.question]: "Only the first two items" },
+      other: { [ONE.question]: "Only the first two items" },
+    });
+    expect(checkOwnerAnswers([ONE, MANY], { [MANY.question]: ["lint"] }, { [ONE.question]: "why" }, { [ONE.question]: "  keep spaces  " })).toEqual({
+      answers: { [ONE.question]: "  keep spaces  ", [MANY.question]: "lint" },
+      notes: { [ONE.question]: "why" },
+      other: { [ONE.question]: "  keep spaces  " },
+    });
+    // An empty other map answers nothing and records nothing.
+    expect(checkOwnerAnswers([ONE], { [ONE.question]: "Stop" }, undefined, {})).toEqual({ answers: { [ONE.question]: "Stop" } });
+    // At the bound, accepted; one over, refused (below).
+    const long = "x".repeat(2000);
+    expect(checkOwnerAnswers([MANY], {}, undefined, { [MANY.question]: long })).toEqual({ answers: { [MANY.question]: long }, other: { [MANY.question]: long } });
+  });
+
+  it.each([
+    [{ [ONE.question]: "Stop" }, { [ONE.question]: "my own" }, '"AUT-QUEUE" has both a pick and a typed answer: give one'],
+    [{}, { "Not asked?": "text" }, "other names a question this card does not ask"],
+    [{}, { [ONE.question]: "" }, 'the typed answer for "AUT-QUEUE" must be 1-2000 characters'],
+    [{}, { [ONE.question]: "   " }, 'the typed answer for "AUT-QUEUE" must be 1-2000 characters'],
+    [{}, { [ONE.question]: "x".repeat(2001) }, 'the typed answer for "AUT-QUEUE" must be 1-2000 characters'],
+    [{}, { [ONE.question]: "a\u0000b" }, 'the typed answer for "AUT-QUEUE" must be 1-2000 characters'],
+    [{}, { [ONE.question]: 7 }, 'the typed answer for "AUT-QUEUE" must be 1-2000 characters'],
+    [{}, "text", "other must be an object of question text to the typed answer"],
+    [{}, ["text"], "other must be an object of question text to the typed answer"],
+    // A typed answer for one question still leaves the others needing a pick, and a pick must still be an offered label.
+    [{ [MANY.question]: "deploy" }, { [ONE.question]: "my own" }, 'the answer for "Checks" is not one of its options'],
+    [{}, undefined, 'no answer for "AUT-QUEUE"'],
+  ])("refuses picks %j with other %j", (answers, other, error) => {
+    expect(checkOwnerAnswers([ONE, MANY], answers, undefined, other)).toEqual({ error });
+  });
+
+  it("gives a typed answer back as the tool's answer, exactly like a pick", () => {
+    const input = { questions: [{ question: ONE.question }] };
+    expect(answeredInput(input, { answers: { [ONE.question]: "my own" }, other: { [ONE.question]: "my own" } })).toEqual({ ...input, answers: { [ONE.question]: "my own" } });
+  });
+
   it("gives the answers back the way the SDK's own dialog does, notes as annotations", () => {
     const input = { questions: [{ question: ONE.question }] };
     expect(answeredInput(input, { answers: { [ONE.question]: "Process" } })).toEqual({ ...input, answers: { [ONE.question]: "Process" } });

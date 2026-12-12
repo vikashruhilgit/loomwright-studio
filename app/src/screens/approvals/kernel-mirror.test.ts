@@ -6,7 +6,9 @@
 // - the character classes of `printable` in `kernel/src/notifications/cli.ts`;
 // - the skill rules (D52): `SKILL_NAME_PATTERN` and `MAX_SKILL_NAME_CHARS` in `kernel/src/brain/skills.ts`,
 //   `SKILL_PROPOSE_TOOL_NAME` and `writtenBody` in `kernel/src/brain/skill-propose.ts`, `SKILLS_DIR` in
-//   `kernel/src/brain/memory.ts`, and `isSkillShape` with the `.md` rule in `kernel/src/gui/memory-paths.ts`.
+//   `kernel/src/brain/memory.ts`, and `isSkillShape` with the `.md` rule in `kernel/src/gui/memory-paths.ts`;
+// - the AUT-DISMISS "introduced by this PR" fact: `INTRODUCED_FIELD`, `GITHUB_PR_COMMITS_CAP` and the words of
+//   `introducedLines` in `kernel/src/loomwright/dismiss-introduced.ts`.
 import { describe, expect, it } from "vitest";
 import {
   ALWAYS_REFUSED,
@@ -22,6 +24,7 @@ import {
   skillBodyAsWritten,
 } from "./kernel-mirror";
 import { BIDI_AND_SEPARATORS, CONTROLS } from "./printable";
+import { GITHUB_PR_COMMITS_CAP, INTRODUCED_FIELD } from "./introduced";
 import type { Approval } from "../../api/contract";
 
 // The kernel's files are read from disk (`process.getBuiltinModule`: the
@@ -39,6 +42,8 @@ const skillPropose = nodeFs.readFileSync(`${KERNEL}/brain/skill-propose.ts`, "ut
 const brainMemory = nodeFs.readFileSync(`${KERNEL}/brain/memory.ts`, "utf8");
 const memoryPaths = nodeFs.readFileSync(`${KERNEL}/gui/memory-paths.ts`, "utf8");
 const appMirror = nodeFs.readFileSync(`${here}/kernel-mirror.ts`, "utf8");
+const kernelIntroduced = nodeFs.readFileSync(`${KERNEL}/loomwright/dismiss-introduced.ts`, "utf8");
+const appIntroduced = nodeFs.readFileSync(`${here}/introduced.ts`, "utf8");
 
 function approval(overrides: Partial<Approval> = {}): Approval {
   return {
@@ -58,6 +63,24 @@ function approval(overrides: Partial<Approval> = {}): Approval {
 }
 
 describe("the kernel mirror", () => {
+  it("the AUT-DISMISS fact's field, cap and words are the kernel's", () => {
+    expect(/export const INTRODUCED_FIELD = "([^"]+)";/.exec(kernelIntroduced)?.[1]).toBe(INTRODUCED_FIELD);
+    expect(/export const GITHUB_PR_COMMITS_CAP = (\d+);/.exec(kernelIntroduced)?.[1]).toBe(String(GITHUB_PR_COMMITS_CAP));
+    for (const words of [
+      'No "introduced by this PR" label: ',
+      "No dismissed finding names a commit on this PR (",
+      " commits read).",
+      "Introduced by this PR: ",
+      '"a dismissed finding"',
+      ", which is on the PR's own branch (",
+      " of a pull request's commits, so a finding naming an older one is not labelled.",
+      "c.slice(0, 12)",
+    ]) {
+      expect(kernelIntroduced, words).toContain(words);
+      expect(appIntroduced, words).toContain(words);
+    }
+  });
+
   it("KERNEL_APPLIED_ACTIONS names exactly the kernel's six tools", () => {
     const block = /export const KERNEL_APPLIED_ACTIONS = \[([\s\S]*?)\] as const;/.exec(approvalsStore)?.[1];
     expect(block, "kernel/src/approvals/store.ts declares KERNEL_APPLIED_ACTIONS").toBeDefined();

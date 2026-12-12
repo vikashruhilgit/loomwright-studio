@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Approval } from "../../api/contract";
-import { EMPTY_DRAFT, QuestionCard, isOwnerQuestion, ownerQuestionsOf, questionBody, questionComplete, togglePick } from "./QuestionCard";
+import { EMPTY_DRAFT, QuestionCard, chooseOther, isOwnerQuestion, ownerQuestionsOf, questionBody, questionComplete, togglePick } from "./QuestionCard";
 import type { OwnerQuestion, QuestionDraft } from "./QuestionCard";
 
 afterEach(cleanup);
@@ -75,7 +75,8 @@ describe("QuestionCard", () => {
     expect(screen.getByTestId("question-header").textContent).toBe("AUT-QUEUE");
     expect(screen.getByTestId("question-text").textContent).toBe("Process the queue?");
     const radios = screen.getAllByRole("radio") as HTMLInputElement[];
-    expect(radios.map((r) => r.value)).toEqual(["Process", "Stop"]);
+    // The options, then Other… (C5).
+    expect(radios.map((r) => r.value)).toEqual(["Process", "Stop", ""]);
     expect(radios.some((r) => r.checked)).toBe(false);
     fireEvent.click(radios[0] as HTMLInputElement);
     expect(JSON.parse(screen.getByTestId("body").textContent ?? "{}")).toEqual({ answers: { [ONE.question]: "Process" } });
@@ -98,6 +99,72 @@ describe("QuestionCard", () => {
     cleanup();
     render(<QuestionCard approval={held([ONE], { status: "denied", decision: "deny", decided_by: "kernel", withdrawn_question: "session_ended" })} questions={[ONE]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} />);
     expect(screen.getByTestId("question-gate").textContent).toMatch(/Withdrawn by the kernel/);
+  });
+});
+
+// C5: "Other…", a typed answer instead of a pick. It clears the question's picks, a pick clears it, and the body sends
+// it as `other` with no `answers` entry for that question, the shape the kernel takes.
+describe("Other… (C5)", () => {
+  it("the draft: choosing Other clears the picks and is complete only with text; a pick ends it; the body sends other", () => {
+    let draft: QuestionDraft = togglePick(EMPTY_DRAFT, ONE, "Stop", true);
+    draft = chooseOther(draft, ONE, true);
+    expect(draft.picks[ONE.question]).toEqual([]);
+    expect(questionComplete([ONE], draft)).toBe(false);
+    draft = { ...draft, other: { [ONE.question]: "   " } };
+    expect(questionComplete([ONE], draft)).toBe(false);
+    draft = { ...draft, other: { [ONE.question]: "Only items 3-5" } };
+    draft = togglePick(draft, MANY, "test", true);
+    expect(questionComplete([ONE, MANY], draft)).toBe(true);
+    expect(questionBody([ONE, MANY], { ...draft, notes: { [ONE.question]: "then stop" } })).toEqual({
+      answers: { [MANY.question]: ["test"] },
+      notes: { [ONE.question]: "then stop" },
+      other: { [ONE.question]: "Only items 3-5" },
+    });
+    // A pick on the same question ends the typed answer.
+    draft = togglePick(draft, ONE, "Process", true);
+    expect(questionBody([ONE, MANY], draft)).toEqual({ answers: { [ONE.question]: "Process", [MANY.question]: ["test"] } });
+  });
+
+  it("the card: Other… opens a text box, and the typed text becomes the body's other for that question", () => {
+    render(<Harness approval={held([ONE])} />);
+    expect(screen.queryByTestId("question-other-text")).toBeNull();
+    fireEvent.click(screen.getAllByRole("radio")[0] as HTMLInputElement);
+    fireEvent.click(screen.getByTestId("question-other").querySelector("input") as HTMLInputElement);
+    expect((screen.getAllByRole("radio")[0] as HTMLInputElement).checked).toBe(false);
+    const box = screen.getByTestId("question-other-text") as HTMLTextAreaElement;
+    expect(box.maxLength).toBe(2000);
+    fireEvent.change(box, { target: { value: "<b>my own</b>" } });
+    expect(JSON.parse(screen.getByTestId("body").textContent ?? "{}")).toEqual({ answers: {}, other: { [ONE.question]: "<b>my own</b>" } });
+  });
+
+  it("a multi-select question's Other… is a checkbox that clears the ticks, and a tick clears it", () => {
+    render(<Harness approval={held([MANY])} />);
+    const boxes = () => screen.getAllByRole("checkbox") as HTMLInputElement[];
+    fireEvent.click(boxes()[0] as HTMLInputElement);
+    fireEvent.click(boxes()[3] as HTMLInputElement);
+    expect(boxes().map((b) => b.checked)).toEqual([false, false, false, true]);
+    fireEvent.click(boxes()[1] as HTMLInputElement);
+    expect(boxes().map((b) => b.checked)).toEqual([false, true, false, false]);
+    expect(screen.queryByTestId("question-other-text")).toBeNull();
+  });
+
+  it("once answered by typing, shows the typed answer as the owner's own words, as text", () => {
+    render(<QuestionCard approval={held([ONE], { status: "approved", decision: "once", answers: { [ONE.question]: "<i>mine</i>" }, other: { [ONE.question]: "<i>mine</i>" } })} questions={[ONE]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} />);
+    expect(screen.getByTestId("question-answer").textContent).toBe("Answered in your own words: <i>mine</i>");
+    expect(screen.getByTestId("question-answer").querySelector("i")).toBeNull();
+  });
+
+  it("a card the kernel says takes no typed answer (a coordinator's mirror of a lane question) offers no Other…", () => {
+    render(<Harness approval={held([ONE], { other_refused: "this card asks a lane's question, which takes one of its own options: Loomwright's lane-answer refuses a typed answer" })} />);
+    expect(screen.queryByTestId("question-other")).toBeNull();
+    expect((screen.getAllByRole("radio") as HTMLInputElement[]).map((r) => r.value)).toEqual(["Process", "Stop"]);
+  });
+
+  it("a lane question's own card offers no Other… (Loomwright's lane-answer takes only its options)", () => {
+    const LANE = { kind: "owner_question", tool: "AskUserQuestion", questions: [ONE], source: "lane-question", lane_run: 2, parent_run_id: "automate-2026-12-09-005520", lane: "L3", tool_use_id: "toolu_01A" };
+    render(<Harness approval={held([ONE], { requesting_session: null, payload: LANE })} />);
+    expect(screen.queryByTestId("question-other")).toBeNull();
+    expect((screen.getAllByRole("radio") as HTMLInputElement[]).map((r) => r.value)).toEqual(["Process", "Stop"]);
   });
 });
 
@@ -228,5 +295,38 @@ describe("the coordinator's copy of a lane question (item 11)", () => {
     expect(screen.getByTestId("question-gate").textContent).toBe(
       "Answered in Studio by owner: Process. Lane L8 asked the same question and has this answer; the run got it too, so this card needed no answer.",
     );
+  });
+});
+
+// Live card #143 (lane L9, vikashruhilgit/loomwright#1171): finding 2 named 6352e3d0, the PR's own heal commit, and
+// nothing on the card said so. The kernel's fact (`introduced_by_pr`) is shown under the question it is about.
+describe("the AUT-DISMISS card's \"introduced by this PR\" fact", () => {
+  const PR = "https://github.com/vikashruhilgit/loomwright/pull/1171";
+  const DISMISS: OwnerQuestion = { question: '2 dismissed finding(s): 1. "a" — draft x.md; 2. "prose_of() regression from 6352e3d0" — draft y.md', header: "AUT-DISMISS", multiSelect: false, options: [{ label: "Fix none (follow-up all)", description: "" }, { label: "Fix all listed on this PR", description: "" }] };
+  const lane = (fact: unknown): Approval =>
+    held([DISMISS], { requesting_session: null, payload: { kind: "owner_question", tool: "AskUserQuestion", questions: [DISMISS], source: "lane-question", lane: "L9", parent_run_id: "automate-2026-12-09-005520", tool_use_id: "toolu_x", introduced_by_pr: fact } });
+  const show = (a: Approval) => render(<QuestionCard approval={a} questions={[DISMISS]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} />);
+
+  it("labels the finding that names a commit on the PR's own branch", () => {
+    show(lane({ kind: "read", part: 0, pr: PR, commits: 11, findings: [{ finding: 2, commits: ["6352e3d00a4cf763857c86a7d0e6efe2e6a728df"] }] }));
+    expect(screen.getByTestId("question-introduced").textContent).toBe(`Introduced by this PR: finding 2 names commit 6352e3d00a4c, which is on the PR's own branch (${PR}).`);
+    // The question text is the run's, unchanged.
+    expect(screen.getByTestId("question-text").textContent).toBe(DISMISS.question);
+  });
+
+  it("says why there is no label when the commit list could not be read, and says so when nothing matched", () => {
+    show(lane({ kind: "unread", part: 0, pr: PR, reason: "the pull request's commit list could not be read from GitHub (HTTP 404)" }));
+    expect(screen.getByTestId("question-introduced").textContent).toBe("No \"introduced by this PR\" label: the pull request's commit list could not be read from GitHub (HTTP 404).");
+    cleanup();
+    show(lane({ kind: "read", part: 0, pr: PR, commits: 11, findings: [] }));
+    expect(screen.getByTestId("question-introduced").textContent).toBe(`No dismissed finding names a commit on this PR (${PR}, 11 commits read).`);
+  });
+
+  it("shows nothing for a card with no fact, or one that does not read", () => {
+    show(held([DISMISS]));
+    expect(screen.queryByTestId("question-introduced")).toBeNull();
+    cleanup();
+    show(lane({ kind: "read", part: 0, pr: PR, commits: 11, findings: [{ finding: "2", commits: [] }] }));
+    expect(screen.queryByTestId("question-introduced")).toBeNull();
   });
 });

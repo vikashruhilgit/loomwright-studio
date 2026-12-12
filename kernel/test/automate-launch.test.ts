@@ -1559,6 +1559,50 @@ describe.skipIf(!notifierGuardInstalled())("the kernel starts the run (AC3, AC4,
     expect(r.store.prepare("SELECT COUNT(*) FROM approvals").pluck().get()).toBe(1);
   });
 
+  it("C5: a typed answer (Other) goes back as the tool's answer to that question, beside a note, and is recorded as typed", async () => {
+    const r = await rig();
+    const l = await launch(r, "mason");
+    await gateOf(l.run)("AskUserQuestion", QUESTION_INPUT);
+    const waiting = (canOf(l.run) as CanUseTool)("AskUserQuestion", QUESTION_INPUT, SIGNAL());
+    const row = await approvalRow(r.store);
+    const at = new Date(START);
+    // A pick and a typed answer on one question decide nothing.
+    expect(() => decideApproval(r.store, { id: row.id, decision: "once", by: "owner", answers: { "Process the queue?": "Process" }, other: { "Process the queue?": "half" } }, at)).toThrow(
+      expect.objectContaining({ code: "invalid_approval", message: '"Gate" has both a pick and a typed answer: give one' }),
+    );
+    expect(r.store.prepare("SELECT status FROM approvals WHERE id = ?").pluck().get(row.id)).toBe("pending");
+    decideApproval(r.store, { id: row.id, decision: "once", by: "owner", answers: {}, other: { "Process the queue?": "Only the first two items" }, notes: { "Process the queue?": "then stop" } }, at);
+    expect(await waiting).toEqual({
+      behavior: "allow",
+      updatedInput: { ...QUESTION_INPUT, answers: { "Process the queue?": "Only the first two items" }, annotations: { "Process the queue?": { notes: "then stop" } } },
+    });
+    const decided = r.store.prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'approval_decided' AND json_extract(payload_json, '$.id') = ?").pluck().get(row.id);
+    expect(JSON.parse(decided as string)).toMatchObject({ answers: { "Process the queue?": "Only the first two items" }, other: { "Process the queue?": "Only the first two items" } });
+  });
+
+  it("C5: a typed answer on a card that mirrors a lane question not yet notified reaches the coordinator, never lane-answer, and the owner is told to pick on the Lanes tab", async () => {
+    const r = await rig();
+    const l = await launch(r, "mason");
+    const RUN_ID = "automate-2026-12-09-005520";
+    const checkout = sessionRow(r, l.runId)?.cwd as string;
+    r.store
+      .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, 'mason', '/loomwright:automate --parallel 2', ?)")
+      .run(realpathSync(checkout), RUN_ID, l.runId, START);
+    const called = join(tmp, "lane-answer.called");
+    const inbox = JSON.stringify({ schema_version: 1, parent_run_id: RUN_ID, questions: [{ lane: "L3", tool_use_id: "toolu_lane3", question: QUESTION.question, header: QUESTION.header, asked_at: START, options: ["Process", "Skip"] }] });
+    writeFileSync(join(r.pluginDir, "scripts", "automate-lanes.sh"), `#!/bin/bash\ncase "$1" in\n  lane-status) echo '${inbox}' ;;\n  lane-answer) /usr/bin/touch '${called}' ;;\n  *) exit 1 ;;\nesac\n`);
+    await gateOf(l.run)("AskUserQuestion", QUESTION_INPUT);
+    const waiting = (canOf(l.run) as CanUseTool)("AskUserQuestion", QUESTION_INPUT, SIGNAL());
+    const row = await approvalRow(r.store);
+    decideApproval(r.store, { id: row.id, decision: "once", by: "owner", answers: {}, other: { "Process the queue?": "Neither: wait for L2" } }, new Date(START));
+    const got = (await waiting) as { behavior: string; updatedInput: { answers: unknown } };
+    expect(got).toMatchObject({ behavior: "allow", updatedInput: { answers: { "Process the queue?": "Neither: wait for L2" } } });
+    expect(() => readFileSync(called)).toThrow();
+    expect(events(r.store, "lane_answered")).toEqual([]);
+    expect(events(r.store, "lane_card_delivery").map((e) => e.payload)).toEqual([expect.objectContaining({ approval_id: row.id, kind: "failed", lane: "L3", tool_use_id: "toolu_lane3" })]);
+    expect(r.store.prepare("SELECT title FROM notifications WHERE source = 'kernel:lane-card'").pluck().all()).toEqual(["Your typed answer didn't reach lane L3"]);
+  });
+
   it("S1: a card that mirrors a lane's question reaches that lane through lane-answer, with its note, before the session gets the answer, which tells it so", async () => {
     const r = await rig();
     const l = await launch(r, "mason");

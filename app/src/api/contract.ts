@@ -74,7 +74,8 @@ export type RouteOrigin =
   | "d72"
   | "d62"
   | "d66"
-  | "d70";
+  | "d70"
+  | "d80";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -267,6 +268,10 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/plugin-update", origin: "d62" },
   { method: "POST", path: "/loomwright/plugin-update", origin: "d62" },
   { method: "PUT", path: "/loomwright/plugin-update/unattended", origin: "d66" },
+  { method: "GET", path: "/loomwright/workspaces/:id/merge-overlap", origin: "d80" },
+  { method: "GET", path: "/loomwright/workspaces/:id/merge-overlap/policy", origin: "d80" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/merge-overlap/policy", origin: "d80" },
+  { method: "GET", path: "/loomwright/merge-overlap/pr", origin: "d80" },
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
   { method: "POST", path: "/health/kill", origin: "d70" },
@@ -569,6 +574,13 @@ export interface Approval {
   readonly answers?: Readonly<Record<string, string>>;
   /** 28o: the owner's notes on those answers, by question text. */
   readonly notes?: Readonly<Record<string, string>>;
+  /** C5: the questions the owner answered by typing ("Other") instead of picking, with the typed text (also in `answers`). Untrusted text: render escaped. */
+  readonly other?: Readonly<Record<string, string>>;
+  /**
+   * C5 (D85): on a pending owner question that takes no typed answer (a lane question's own card, or a coordinator's
+   * card that mirrors one), the kernel's reason; the card then offers no Other…. Absent when Other is offered.
+   */
+  readonly other_refused?: string;
   /** 28o: why the kernel withdrew an owner question before it was answered (`session_ended`, `kernel_start`; S5, a lane question's card: `lane_question_gone`, `lane_run_closed`; item 11: `lane_question_answered`). */
   readonly withdrawn_question?: string;
   /**
@@ -609,6 +621,12 @@ export interface ApproveBody {
   readonly answers?: Readonly<Record<string, string | readonly string[]>>;
   /** 28o: optional notes by question text. */
   readonly notes?: Readonly<Record<string, string>>;
+  /**
+   * C5: typed answers ("Other"), question text to 1-2,000 characters, each for a question with no entry in `answers`.
+   * A pick and a typed answer on one question, an unknown question or an empty text is refused `invalid_approval`, and
+   * so is any typed answer on a lane question's own card (Loomwright's lane-answer takes only its options).
+   */
+  readonly other?: Readonly<Record<string, string>>;
 }
 
 /** The tracker tools the owner ticks on a held card: one MCP kind and the server's own tool names its connection lists. */
@@ -2161,6 +2179,10 @@ export interface ContractRouteMap {
   "POST /health/kill": Route<NoQuery, HealthKillBody, HealthKillResponse>;
   "GET /health/storage": Route<{ readonly fresh?: "1" }, undefined, HealthStorageResponse>;
   "POST /health/hold": Route<NoQuery, HealthHoldBody, HealthHoldResponse>;
+  "GET /loomwright/workspaces/:id/merge-overlap": Route<{ readonly run: string; readonly fresh?: "1" }, undefined, LanesOverlapResponse>;
+  "GET /loomwright/workspaces/:id/merge-overlap/policy": Route<NoQuery, undefined, MergeOverlapPolicyResponse>;
+  "PUT /loomwright/workspaces/:id/merge-overlap/policy": Route<NoQuery, MergeOverlapPolicyBody, MergeOverlapPolicySaveResponse>;
+  "GET /loomwright/merge-overlap/pr": Route<{ readonly repo: string; readonly pr: string; readonly fresh?: "1" }, undefined, PrOverlapResponse>;
 }
 
 /** lq8 (D60): one lane of a kernel-started parallel run, as Loomwright's `lane-status` and the kernel's usage count report it. */
@@ -3949,4 +3971,126 @@ export interface PluginUpdateResponse {
 /** D66: `PUT /loomwright/plugin-update/unattended`, the owner's switch. Answers `PluginUpdateResponse`. */
 export interface PluginUpdateUnattendedBody {
   readonly enabled: boolean;
+}
+
+// ---- D80: merge overlap with a live parallel wave -------------------------------------------------------------------
+// Mirrors `kernel/src/loomwright/merge-overlap.ts` and `kernel/src/loomwright/overlap-view.ts`. Every fact is
+// Loomwright's `merge-overlap --json` (MERGE_OVERLAP_JSON v1); Studio computes no overlap. Paths, lane names and
+// reasons are Loomwright's text: render as text only.
+
+export type MergeOverlapMode = "warn" | "refuse" | "off";
+export type ConflictGrade = "complex" | "simple" | "unknown" | "clean";
+
+/** The owner's line between a simple and a complex conflict. */
+export interface SimpleConflictLine {
+  readonly max_files: number;
+  readonly max_hunks: number;
+  readonly max_hunk_lines: number;
+}
+
+export interface MergeOverlapPolicy {
+  readonly mode: MergeOverlapMode;
+  readonly source: "config" | "default";
+  readonly note: string | null;
+  readonly simple: SimpleConflictLine;
+}
+
+export interface OverlapLane {
+  readonly lane: string;
+  readonly run: string;
+  readonly primary: string;
+  readonly pr: string | null;
+  readonly shared: readonly string[];
+  readonly regenerated: readonly string[];
+  readonly conflict: "yes" | "no" | "unknown" | null;
+  readonly conflict_why: string | null;
+  readonly conflict_grade: ConflictGrade | null;
+  readonly conflict_files: readonly { readonly path: string; readonly hunks: number; readonly max_hunk_lines: number }[] | null;
+}
+
+export interface MergeOverlapReading {
+  readonly pr: number;
+  readonly repo: string | null;
+  readonly base: string | null;
+  readonly state: "conflict" | "overlap" | "unreadable" | "clear" | "own_wave" | "no_live_wave";
+  readonly check_failed: boolean;
+  readonly why: string | null;
+  readonly policy: MergeOverlapPolicy;
+  readonly conflict_grade: ConflictGrade | null;
+  readonly waves: readonly { readonly parent_run_id: string; readonly primary: string; readonly found_by: string; readonly own_pr: boolean }[];
+  readonly lanes: readonly OverlapLane[];
+  readonly unreadable: readonly { readonly run: string; readonly lane: string | null; readonly why: string }[];
+  readonly stale: readonly { readonly parent_run_id: string; readonly primary: string; readonly why: string }[];
+}
+
+/** One check: not offered by the active install, failed with why, or read. */
+export type MergeOverlapCheck =
+  | { readonly kind: "unsupported"; readonly why: string }
+  | { readonly kind: "failed"; readonly why: string }
+  | { readonly kind: "read"; readonly reading: MergeOverlapReading };
+
+export interface LaneScope {
+  readonly lane: string;
+  readonly read: "ok" | "unreadable";
+  readonly why: string | null;
+  readonly base: string | null;
+  readonly declared: readonly string[];
+  readonly changed: readonly string[];
+}
+
+export interface OpenPrOverlap {
+  readonly number: number;
+  readonly title: string;
+  readonly url: string;
+  readonly draft: boolean;
+  readonly check: MergeOverlapCheck;
+}
+
+export interface LanesOverlapView {
+  readonly supported: boolean;
+  readonly loomwright_version: string | null;
+  readonly repo: string | null;
+  readonly scope: { readonly state: "read"; readonly lanes: readonly LaneScope[] } | { readonly state: "failed" | "unsupported"; readonly why: string };
+  readonly open_prs:
+    | { readonly state: "read"; readonly prs: readonly OpenPrOverlap[]; readonly open_count: number; readonly cut: boolean }
+    | { readonly state: "no_github" | "failed" | "unsupported"; readonly why: string };
+  readonly read_at: IsoTime;
+}
+
+/** `GET /loomwright/workspaces/:id/merge-overlap?run=`: the Lanes page's block, from the kernel's slow cache (`overlap` null until the first read lands). */
+export interface LanesOverlapResponse {
+  readonly workspace_id: number;
+  readonly run_id: string;
+  readonly overlap: LanesOverlapView | null;
+  readonly reading: boolean;
+}
+
+/** `GET /loomwright/merge-overlap/pr?repo=&pr=`: one PR's check, for the merge approval card. */
+export interface PrOverlapResponse {
+  readonly repo: string;
+  readonly pr: number;
+  readonly overlap: { readonly check: MergeOverlapCheck; readonly read_at: IsoTime } | null;
+  readonly reading: boolean;
+}
+
+/** `GET /loomwright/workspaces/:id/merge-overlap/policy`: the project's repo policy as Loomwright reads it. */
+export interface MergeOverlapPolicyResponse {
+  readonly workspace_id: number;
+  readonly repo: string | null;
+  /** Whether the active install declares MERGE_OVERLAP_JSON v1. */
+  readonly supported: boolean;
+  /** Why the policy can't be shown or saved now; null when it can. */
+  readonly why: string | null;
+  readonly policy: MergeOverlapPolicy | null;
+}
+
+/** `PUT …/merge-overlap/policy`: the owner's Save, through Loomwright's one writer. 403 from a session. */
+export interface MergeOverlapPolicyBody {
+  readonly mode: MergeOverlapMode;
+  readonly simple: SimpleConflictLine;
+}
+
+export interface MergeOverlapPolicySaveResponse {
+  readonly ok: true;
+  readonly line: string;
 }

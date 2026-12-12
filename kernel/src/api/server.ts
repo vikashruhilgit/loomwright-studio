@@ -28,6 +28,7 @@ import { isPluginUpdateStart } from "../loomwright/plugin-update.js";
 import { isManagerSlotWrite } from "../loomwright/project-crew.js";
 import { isMachineWatchWrite } from "../automate/machine-watch.js";
 import { isHealthActionWrite } from "../console/health.js";
+import { isMergeOverlapPolicyWrite } from "../loomwright/merge-overlap.js";
 import { isApprovalDecideWrite } from "../approvals/routes.js";
 import type { AwayState } from "../console/away.js";
 import { isPaused, pauseOrigin, releasePause } from "../console/pause.js";
@@ -790,6 +791,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D70: the machine watch and its watcher are the owner's; a kernel-started session (the watcher included) never sets them.
       req.resume();
       send(res, 403, { error: "session_refused", message: "the machine watch is the owner's to set: a session can't name a watcher or turn it on" });
+      return;
+    }
+    if (isMergeOverlapPolicyWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D80: a project's merge-overlap policy is the owner's; a kernel-started session (Wright, the Manager) may only propose it.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "the merge-overlap policy is the owner's to save: a session can only propose a value" });
       return;
     }
     if (isHealthActionWrite(req.method, path) && seenClientOf(req.headers) === "session") {
