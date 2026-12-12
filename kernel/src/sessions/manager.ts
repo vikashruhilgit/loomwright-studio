@@ -433,8 +433,6 @@ interface Attempt {
    * message's `usage`), recorded as `session_context` at each result. A subagent's messages are its own context.
    */
   lastContextTokens: number | undefined;
-  /** How many results this attempt has had: a CLI context count answered after a newer result is dropped. */
-  results: number;
 }
 
 /** The outcome computed from a finished stream, before the group cleanup. */
@@ -471,6 +469,12 @@ interface LiveSession {
   settled: boolean;
   readonly done: Promise<SessionStatus>;
   resolveDone: (status: SessionStatus) => void;
+  /**
+   * How many results this session has had, across every attempt (a resume reuses this object): a CLI context
+   * count answered after a newer result of the same session is dropped, even one from an attempt that has since
+   * died and been resumed (PR #451 review).
+   */
+  results: number;
   /** `SessionHandle.result`: derived from `done`, never rejects. */
   readonly result: Promise<string | null>;
   /**
@@ -1859,6 +1863,7 @@ export class SessionManager {
       stopPromise: undefined,
       stopIntent: undefined,
       cutGrace: undefined,
+      results: 0,
       authFailed: false,
       verdict: undefined,
       settled: false,
@@ -1905,7 +1910,6 @@ export class SessionManager {
       credentialAccepted: false,
       contextModel: config.model,
       lastContextTokens: undefined,
-      results: 0,
       query: undefined,
       child: undefined,
       pgid: undefined,
@@ -2264,7 +2268,7 @@ export class SessionManager {
     }
     if (message.type === "result") {
       attempt.lastResult = message;
-      attempt.results += 1;
+      live.results += 1;
       // The session's context size at this result (the thread rollover and the thread figures read it).
       // First the newest call's own reading, at once (exact on the input side, short by that call's output: probe p19);
       // then the CLI's own count, asked now, before the input may close, and recorded when it answers (the newest wins).
@@ -3038,7 +3042,7 @@ export class SessionManager {
   #recordCliContext(live: LiveSession, attempt: Attempt, window: number | null): void {
     const ask = attempt.query?.getContextUsage;
     if (ask === undefined) return;
-    const asked = attempt.results;
+    const asked = live.results;
     let pending: Promise<{ readonly totalTokens: number; readonly rawMaxTokens: number }>;
     try {
       pending = ask.call(attempt.query);
@@ -3047,8 +3051,9 @@ export class SessionManager {
     }
     void pending.then(
       (usage) => {
-        // A later turn's result came first: its reading is newer, so this answer is stale (PR #451 review).
-        if (attempt.results !== asked) return;
+        // A later result of this session came first (this attempt's, or a resumed attempt's): its reading is newer,
+        // so this answer is stale (PR #451 review).
+        if (live.results !== asked) return;
         const tokens = usage.totalTokens;
         if (typeof tokens !== "number" || !Number.isFinite(tokens) || tokens <= 0) return;
         const raw = usage.rawMaxTokens;
