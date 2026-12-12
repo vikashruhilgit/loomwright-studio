@@ -1078,7 +1078,7 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
   // admission and relay reads this session. Synchronous with the start's return: the session's first tool call reaches
   // the gate from an I/O callback, which cannot run before this.
   if (runPolicy.loomwrightLaneCoordinator === true) linkAtStart(store, run, checkout, continuation?.session, handle.id, taskId);
-  // 28l: one event per run session started with the claim off, so Tasks reads a skipped claim, never a broken one.
+  // 28l: one event per run session started or resumed with the claim off (a resume or continuation records its own), so Tasks reads a skipped claim, never a broken one.
   if (claimOff !== undefined) recordClaimSkipped(store, handle.id, taskId, run.repo, claimOff);
   // 27a: the run session inherits the kernel's env (the manager sets no PATH of its own), so the kernel's PATH is the run's.
   if (declared !== undefined) recordDeclaredChecks(store, handle.id, taskId, run, checkout, declared, process.env.PATH);

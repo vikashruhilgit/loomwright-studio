@@ -100,7 +100,9 @@ export const CLAIM_OWNERS_ENV = "LOOMWRIGHT_CLAIM_OWNERS";
 
 /**
  * The one value the kernel sets for `CLAIM_OWNERS_ENV`: a name no GitHub owner can have (a login has no `.`), so it
- * puts every repo out of scope, and keeps that meaning when a later Loomwright reads an unset name as "skip".
+ * puts every repo out of scope, and keeps that meaning when a later Loomwright reads an unset name as "skip". Probed on
+ * 18.16.1 (`docs/evidence/phase-8-28l-claim-off-probe.md`: exact, case-insensitive token match, no substring or glob);
+ * a later Loomwright that changes `in_scope` needs the probe re-run (`docs/OPEN_QUESTIONS.md`).
  */
 export const CLAIM_OFF_OWNERS = "studio.claim-off";
 
