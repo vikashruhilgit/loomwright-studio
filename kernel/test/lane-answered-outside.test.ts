@@ -156,7 +156,7 @@ describe("readLaneAnswer reads Loomwright's answer file by its contract, and not
   const laneDir = () => join(lanesRootOf(checkout, RUN), "L5");
   it("joins a multi-part answer's labels in file order", () => {
     answerFile({ answers: { "Part one?": "A", "Part two?": "B,C" }, note: null, source: "human", via: "cli", at: "x" });
-    expect(readLaneAnswer(laneDir(), ID)).toEqual({ answers: { "Part one?": "A", "Part two?": "B,C" }, label: "A / B,C", note: null, source: "human", via: "cli" });
+    expect(readLaneAnswer(laneDir(), ID)).toEqual({ answers: { "Part one?": "A", "Part two?": "B,C" }, label: "A / B,C", note: null, source: "human", via: "cli", at: "x" });
   });
   it("is undefined for no file, a bad id, unreadable JSON, or answers that are not all text", () => {
     expect(readLaneAnswer(laneDir(), ID)).toBeUndefined();

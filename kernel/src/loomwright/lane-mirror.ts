@@ -30,6 +30,16 @@ function words(text: string): string[] {
     .filter((w) => w !== "");
 }
 
+/** Whether every word of `card` appears in `lane` in the same order (both already split by `words`). Pure. */
+function inOrder(c: readonly string[], l: readonly string[]): boolean {
+  if (c.length === 0) return false;
+  let i = 0;
+  for (const w of l) {
+    if (i < c.length && w === c[i]) i += 1;
+  }
+  return i === c.length;
+}
+
 /**
  * Whether `card` restates `lane`: every word of the card text appears in the lane text in the same order, and the card
  * keeps at least half of the lane's words. A coordinator relaying a lane's question often trims it (seen live, cards
@@ -40,19 +50,15 @@ function words(text: string): string[] {
 export function restates(card: string, lane: string): boolean {
   const c = words(card);
   const l = words(lane);
-  if (c.length === 0 || l.length === 0 || c.length * 2 < l.length) return false;
-  let i = 0;
-  for (const w of l) {
-    if (i < c.length && w === c[i]) i += 1;
-  }
-  return i === c.length;
+  return l.length > 0 && c.length * 2 >= l.length && inOrder(c, l);
 }
 
 /**
  * The candidates among `qs` that `card` mirrors: the same header, the same option labels, and the lane's question text:
  * the whole card text, quoted in it (a coordinator may say which lane asks), or restated by it (`restates`). Header and
  * labels alone are not enough: the coordinator may ask the same gate about its own work. An exact text wins over a
- * quoted one, and a quoted one over a restatement. Pure.
+ * quoted one, and a quoted one over a restatement; a restatement whose words also run in order through another lane's
+ * question returns both (ambiguous). Pure.
  */
 export function mirroredOf<T extends LaneQuestionPart>(card: OwnerQuestion, qs: readonly T[]): T[] {
   const labels = card.options.map((o) => o.label);
@@ -61,7 +67,12 @@ export function mirroredOf<T extends LaneQuestionPart>(card: OwnerQuestion, qs: 
   if (exact.length > 0) return exact;
   const quoted = same.filter((q) => card.question.includes((q.question as string).trim()));
   if (quoted.length > 0) return quoted;
-  return same.filter((q) => restates(card.question, q.question as string));
+  if (!same.some((q) => restates(card.question, q.question as string))) return [];
+  // A run's lanes ask templated questions (one gate, one set of options, one boilerplate lead). A card whose words run
+  // in order through more than one of them can't be told apart, even when it keeps half of only one: every such lane
+  // question is returned, so the caller sees the card as ambiguous and leaves it to the owner.
+  const c = words(card.question);
+  return same.filter((q) => inOrder(c, words(q.question as string)));
 }
 
 /** A question's parts: its own `parts`, or itself as its one part (a record from before S10). Pure. */

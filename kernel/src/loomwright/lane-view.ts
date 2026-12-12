@@ -501,23 +501,25 @@ export const LANE_QUESTION_SOURCE = "kernel:lane-question";
 
 /** The questions of linked run `r` the kernel notified (`lane_question_notified`), as data. */
 export type NotifiedPart = { readonly header: string | null; readonly question: string | null; readonly options: readonly string[] };
-export function notifiedQuestions(store: Store, r: Pick<LaneRunRow, "id">): (NotifiedPart & { readonly lane: string; readonly tool_use_id: string; readonly parts?: readonly NotifiedPart[] })[] {
+export function notifiedQuestions(
+  store: Store,
+  r: Pick<LaneRunRow, "id">,
+): (NotifiedPart & { readonly lane: string; readonly tool_use_id: string; readonly notified_at: string; readonly parts?: readonly NotifiedPart[] })[] {
   const rows = store
-    .prepare<[string, number], string>(`SELECT payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id`)
-    .pluck()
+    .prepare<[string, number], { at: string; payload_json: string }>(`SELECT at, payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id`)
     .all(LANE_QUESTION_NOTIFIED_EVENT, r.id);
-  const out: (NotifiedPart & { lane: string; tool_use_id: string; parts?: NotifiedPart[] })[] = [];
+  const out: (NotifiedPart & { lane: string; tool_use_id: string; notified_at: string; parts?: NotifiedPart[] })[] = [];
   const partOf = (e: Record<string, unknown>): NotifiedPart => ({
     header: typeof e.header === "string" ? e.header : null,
     question: typeof e.question === "string" ? e.question : null,
     options: Array.isArray(e.options) ? e.options.filter((o): o is string => typeof o === "string") : [],
   });
-  for (const p of rows) {
-    const e = JSON.parse(p) as Record<string, unknown>;
+  for (const row of rows) {
+    const e = JSON.parse(row.payload_json) as Record<string, unknown>;
     if (typeof e.lane !== "string" || typeof e.tool_use_id !== "string" || e.tool_use_id.startsWith(SCOPE_HOLD_ID)) continue;
     // S10: a several-part question's notified record carries every part.
     const parts = Array.isArray(e.parts) ? e.parts.filter((p): p is Record<string, unknown> => typeof p === "object" && p !== null).map(partOf) : undefined;
-    out.push({ lane: e.lane, tool_use_id: e.tool_use_id, ...partOf(e), ...(parts === undefined ? {} : { parts }) });
+    out.push({ lane: e.lane, tool_use_id: e.tool_use_id, notified_at: row.at, ...partOf(e), ...(parts === undefined ? {} : { parts }) });
   }
   return out;
 }
@@ -645,6 +647,42 @@ function answerInFlight(store: Store, laneRun: number, lane: string, toolUseId: 
   return answersInFlight(store).has(inFlightKey(laneRun, lane, toolUseId));
 }
 
+/** `iso` as epoch milliseconds, or `undefined` when it is not a time. Pure. */
+function timeOf(iso: string | null | undefined): number | undefined {
+  if (typeof iso !== "string") return undefined;
+  const t = Date.parse(iso);
+  return Number.isNaN(t) ? undefined : t;
+}
+
+/**
+ * When lane question `toolUseId` was answered: Loomwright's answer file `at`, else the time Studio recorded its own
+ * answer (`lane_answered`), else `undefined` (unknown).
+ */
+function answeredAtOf(store: Store, laneRun: number, lane: string, toolUseId: string, fileAt: string | null): string | undefined {
+  if (timeOf(fileAt) !== undefined) return fileAt as string;
+  const at = store
+    .prepare<[number, string, string], string>(
+      `SELECT at FROM events WHERE kind = 'lane_answered' AND json_extract(payload_json, '$.lane_run') = ? AND json_extract(payload_json, '$.lane') = ?
+         AND json_extract(payload_json, '$.tool_use_id') = ? ORDER BY id LIMIT 1`,
+    )
+    .pluck()
+    .get(laneRun, lane, toolUseId);
+  return at ?? undefined;
+}
+
+/**
+ * Whether a card requested at `requestedAt` was asked while the lane question was pending: at or after it was notified
+ * (`notifiedAt`), and no later than it was answered (`answeredAt`). Fails closed: a time that does not read, or an
+ * unknown answer time, is no. Pure.
+ */
+export function askedWhilePending(requestedAt: string, notifiedAt: string, answeredAt: string | undefined): boolean {
+  const asked = timeOf(requestedAt);
+  const notified = timeOf(notifiedAt);
+  const answered = timeOf(answeredAt);
+  if (asked === undefined || notified === undefined || answered === undefined) return false;
+  return asked >= notified && asked <= answered;
+}
+
 /**
  * Item 11: the coordinator's own pending question cards (28o) of run `r` that restate a lane question which has left the
  * inbox with its answer (the Lanes tab, the lane's own card, the Manager, or outside Studio). Before, such a card stayed
@@ -654,13 +692,14 @@ function answerInFlight(store: Store, laneRun: number, lane: string, toolUseId: 
  *
  * Which lane question a card restates is the S1 mirror rule (`./lane-mirror.ts`), over the questions this run notified:
  * the card must mirror exactly one of them, and none still pending in the inbox (one asked again, or another lane asking
- * the same, leaves the card to the owner). Its answer is read from the lane's answer file; a question gone with no
- * answer file leaves the card pending. Answers how many it closed; throws only on a store error.
+ * the same, leaves the card to the owner), and it must have been asked while that question was pending
+ * (`askedWhilePending`). Its answer is read from the lane's answer file; a question gone with no answer file leaves the
+ * card pending. Answers how many it closed; throws only on a store error.
  */
 function closeAnsweredTwins(store: Store, r: LaneRunRow, inbox: readonly LaneQuestion[], at: string): number {
   const rows = store
-    .prepare<[number, string, string], { id: number; payload_json: string }>(
-      `SELECT id, payload_json FROM approvals WHERE status = 'pending' AND requesting_session = ? AND json_valid(payload_json)
+    .prepare<[number, string, string], { id: number; payload_json: string; requested_at: string }>(
+      `SELECT id, payload_json, requested_at FROM approvals WHERE status = 'pending' AND requesting_session = ? AND json_valid(payload_json)
          AND json_extract(payload_json, '$.kind') = ? AND COALESCE(json_extract(payload_json, '$.source'), '') <> ? ORDER BY id`,
     )
     .all(r.coordinator_session, OWNER_QUESTION_KIND, LANE_QUESTION_CARD_SOURCE);
@@ -678,6 +717,10 @@ function closeAnsweredTwins(store: Store, r: LaneRunRow, inbox: readonly LaneQue
     if (answerInFlight(store, r.id, q.lane, q.tool_use_id)) continue;
     const answer = readLaneAnswer(`${lanesRootOf(r.checkout, r.parent_run_id)}/${q.lane}`, q.tool_use_id);
     if (answer === undefined) continue;
+    // A copy is asked while the lane waits: at or after the question was notified, before it was answered. A question of
+    // the coordinator's own that happens to match a lane's templated text (the same gate, options and boilerplate) but
+    // was asked before that lane asked, or after it was answered, is not its copy and stays the owner's.
+    if (!askedWhilePending(row.requested_at, q.notified_at, answeredAtOf(store, r.id, q.lane, q.tool_use_id, answer.at))) continue;
     // Each part's label, by the lane's question text (Loomwright's answer file keys), else by place.
     const values = Object.values(answer.answers);
     const answers: Record<string, string> = {};

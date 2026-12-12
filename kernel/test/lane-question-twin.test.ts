@@ -23,7 +23,13 @@ import type { OwnerQuestion } from "../src/sessions/owner-question.js";
 import { Store } from "../src/store/index.js";
 import { makeCheckout } from "./fixtures/loomwright-run-files/harness.js";
 
+/** The live order: lane L8 asks and is notified, the coordinator asks its copy, the owner answers, the inbox is read. */
+const T_NOTIFIED = new Date("2026-12-11T21:58:37.959Z");
+const T_ASKED = new Date("2026-12-11T21:58:49.692Z");
+const T_ANSWERED = new Date("2026-12-12T03:04:24.000Z");
 const T0 = new Date("2026-12-12T03:04:29.000Z");
+/** The kernel's clock in a test: moved on as the live run moved. */
+let clock = T_NOTIFIED;
 const RUN = "automate-2026-12-09-005520";
 const ID = "toolu_018JRr2tnkE25BmhYHRny73o";
 const OPTIONS = ["Fix none (follow-up all)", "Fix all listed on this PR", "Fix selected on this PR"];
@@ -56,10 +62,10 @@ let holdLaneAnswer = false;
 const question = (lane = "L8", id = ID, text = LANE_TEXT) => ({ lane, tool_use_id: id, question: text, asked_at: "2026-12-11T21:58:00Z", header: "AUT-DISMISS", options: OPTIONS });
 
 /** Writes the lane's answer file as Loomwright's `lane-answer` does. */
-function answerFile(label: string, opts: { lane?: string; id?: string; text?: string; note?: string | null; via?: string } = {}): void {
+function answerFile(label: string, opts: { lane?: string; id?: string; text?: string; note?: string | null; via?: string; at?: Date } = {}): void {
   const dir = join(lanesRootOf(checkout, RUN), opts.lane ?? "L8", ".supervisor", "inbox", "answers");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, `${opts.id ?? ID}.json`), JSON.stringify({ answers: { [opts.text ?? LANE_TEXT]: label }, note: opts.note ?? null, source: "human", via: opts.via ?? "cli", at: "2026-12-12T03:04:28Z" }));
+  writeFileSync(join(dir, `${opts.id ?? ID}.json`), JSON.stringify({ answers: { [opts.text ?? LANE_TEXT]: label }, note: opts.note ?? null, source: "human", via: opts.via ?? "cli", at: (opts.at ?? T_ANSWERED).toISOString() }));
 }
 
 const run: ScriptRun = async (_script, args, opts) => {
@@ -77,7 +83,7 @@ const run: ScriptRun = async (_script, args, opts) => {
   return { code: 1, stdout: "", stderr: "unexpected" };
 };
 const installOf = (id: number): string | undefined => (id === coord ? "/lw-install" : undefined);
-const deps = () => ({ run, installOf, envOf: () => ({ PATH: "/usr/bin" }), now: () => T0, boot: "kernel-1" });
+const deps = () => ({ run, installOf, envOf: () => ({ PATH: "/usr/bin" }), now: () => clock, boot: "kernel-1" });
 
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), "studio-lane-twin-"));
@@ -91,6 +97,7 @@ beforeEach(() => {
   inbox = [question()];
   holdLaneAnswer = false;
   release = undefined;
+  clock = T_NOTIFIED;
 });
 
 afterEach(() => {
@@ -104,8 +111,13 @@ const view = (id: number): ApprovalView | undefined => {
 };
 const laneCardId = (): number => laneCardsOf(store)[0]?.approval_id ?? 0;
 /** The coordinator's own card for the question (card 137's shape: a rail-held `AskUserQuestion`). */
-const askTwin = (qs: OwnerQuestion[] = twinQuestions()): number =>
-  requestApproval(store, { agent: "lw-manager", sessionId: coord, action: questionAction(qs), payload: questionPayload(qs), source: "rail" }, T0).id;
+const askTwin = (qs: OwnerQuestion[] = twinQuestions(), at: Date = T_ASKED): number =>
+  requestApproval(store, { agent: "lw-manager", sessionId: coord, action: questionAction(qs), payload: questionPayload(qs), source: "rail" }, at).id;
+/** The inbox is read again after the answer, as the live pass at 03:04:29 did. */
+const passAfterAnswer = async (): Promise<void> => {
+  clock = T0;
+  await notifyLaneQuestions(store, deps());
+};
 const notifications = (): number => store.prepare<[], number>("SELECT COUNT(*) FROM notifications").pluck().get() ?? 0;
 
 describe("the lane card and the coordinator's copy close as answered when the lane is answered (live cards 136, 137)", () => {
@@ -114,7 +126,7 @@ describe("the lane card and the coordinator's copy close as answered when the la
     const lane = laneCardId();
     const twin = askTwin();
     expect(await answerLane(store, checkout, { parent_run_id: RUN, lane: "L8", tool_use_id: ID, label: "Fix selected on this PR", note: "1, 3" }, { ...deps(), by: "owner", client: "app" })).toMatchObject({ ok: true });
-    await notifyLaneQuestions(store, deps());
+    await passAfterAnswer();
 
     expect(view(lane)).toMatchObject({
       status: "approved",
@@ -144,7 +156,7 @@ describe("the lane card and the coordinator's copy close as answered when the la
     const twin = askTwin();
     answerFile("Fix none (follow-up all)");
     inbox = [];
-    await notifyLaneQuestions(store, deps());
+    await passAfterAnswer();
     expect(view(lane)).toMatchObject({ status: "approved", decision: "once", decided_by: "kernel", answered_elsewhere: { studio_by: null, via: "cli" } });
     expect(view(twin)).toMatchObject({ status: "approved", decision: "once", decided_by: "kernel", answers: { [TWIN_TEXT]: "Fix none (follow-up all)" } });
 
@@ -168,12 +180,12 @@ describe("the lane card and the coordinator's copy close as answered when the la
     // Loomwright has written the answer file and dropped the question, but its relaunch has not returned yet.
     await new Promise((r) => setTimeout(r, 20));
     expect(release).toBeDefined();
-    await notifyLaneQuestions(store, deps());
+    await passAfterAnswer();
     expect(view(lane)?.status).toBe("pending");
     expect(view(twin)?.status).toBe("pending");
     release?.({ code: 0, stdout: "lane-launch: launched L8\n", stderr: "" });
     expect(await answering).toMatchObject({ ok: true });
-    await notifyLaneQuestions(store, deps());
+    await passAfterAnswer();
     expect(view(lane)).toMatchObject({ status: "approved", decided_by: "owner", answered_elsewhere: { studio_by: "owner" } });
     expect(view(twin)).toMatchObject({ status: "approved", decided_by: "owner" });
   });
@@ -184,7 +196,7 @@ describe("the lane card and the coordinator's copy close as answered when the la
     const twin = askTwin();
     decideApproval(store, { id: lane, decision: "once", by: "owner", client: "app", answers: { [LANE_TEXT]: "Fix all listed on this PR" } }, T0);
     expect(await deliverCardAnswer(store, lane, deps())).toMatchObject({ kind: "delivered", lane: "L8" });
-    await notifyLaneQuestions(store, deps());
+    await passAfterAnswer();
     expect(view(twin)).toMatchObject({ status: "approved", decided_by: "owner", answers: { [TWIN_TEXT]: "Fix all listed on this PR" }, lane_twin_of: { lane: "L8" } });
   });
 
@@ -194,7 +206,7 @@ describe("the lane card and the coordinator's copy close as answered when the la
     const twin = askTwin();
     decideApproval(store, { id: twin, decision: "once", by: "owner", client: "app", answers: { [TWIN_TEXT]: "Fix selected on this PR" }, notes: { [TWIN_TEXT]: "1, 3" } }, T0);
     expect(await deliverCardAnswer(store, twin, deps())).toMatchObject({ kind: "delivered", lane: "L8", tool_use_id: ID });
-    await notifyLaneQuestions(store, deps());
+    await passAfterAnswer();
     expect(view(lane)).toMatchObject({ status: "approved", decided_by: "owner", answered_elsewhere: { label: "Fix selected on this PR", studio_by: "owner" }, notes: { [LANE_TEXT]: "1, 3" } });
   });
 });
@@ -205,7 +217,7 @@ describe("a coordinator card that is not this lane question's copy stays the own
     const own = askTwin(twinQuestions("2 dismissed review findings on the wave PR could still be fixed now. Fix them?"));
     answerFile("Fix none (follow-up all)");
     inbox = [];
-    await notifyLaneQuestions(store, deps());
+    await passAfterAnswer();
     expect(view(own)?.status).toBe("pending");
   });
 
@@ -215,7 +227,7 @@ describe("a coordinator card that is not this lane question's copy stays the own
     const twin = askTwin();
     answerFile("Fix none (follow-up all)");
     inbox = [question("L9", "toolu_01OtherLaneSameQuestionXYZ")];
-    await notifyLaneQuestions(store, deps());
+    await passAfterAnswer();
     expect(view(twin)?.status).toBe("pending");
   });
 
@@ -223,7 +235,7 @@ describe("a coordinator card that is not this lane question's copy stays the own
     await notifyLaneQuestions(store, deps());
     const twin = askTwin();
     inbox = [];
-    await notifyLaneQuestions(store, deps());
+    await passAfterAnswer();
     expect(view(twin)?.status).toBe("pending");
     expect(view(laneCardId())).toMatchObject({ status: "denied", withdrawn_question: "lane_question_gone" });
   });
@@ -233,7 +245,7 @@ describe("a coordinator card that is not this lane question's copy stays the own
     const twin = askTwin();
     answerFile("Something Loomwright never offered");
     inbox = [];
-    await notifyLaneQuestions(store, deps());
+    await passAfterAnswer();
     expect(view(twin)?.status).toBe("pending");
   });
 });
@@ -246,5 +258,77 @@ describe("restates: a coordinator's trimmed copy of a lane's question", () => {
     expect(restates("Fix the dismissed review findings on this PR now?", LANE_TEXT)).toBe(false);
     expect(restates(TITLES.slice().reverse().map((t) => `"${t}"`).join("; ") + LEAD, LANE_TEXT)).toBe(false);
     expect(restates("", LANE_TEXT)).toBe(false);
+  });
+});
+
+// Review of ac12a2c: `restates` is a fuzzy match, and a run's lanes ask templated questions (the same gate, options and
+// boilerplate lead). A copy closes only when it restates exactly one lane question of its own run, no question still
+// pending matches it, and it was asked while that question was pending; anything else stays the owner's.
+describe("templated lane questions in one run never close the wrong copy", () => {
+  const L9_ID = "toolu_01L9AskedTheSameGateXYZ";
+  const L9_TITLES = ["Dismissed finding: lane-sampler.sh reads the wrong field", "Dismissed finding: wave PR body omits the lane list"];
+  const L9_TEXT = LEAD + L9_TITLES.map((t, i) => `${i + 1}. "${t}" — draft automate-2026-12-09-005520-L9--x--dismissed-${i}.md`).join("; ");
+  const L9_COPY = LEAD + L9_TITLES.map((t, i) => `${i + 1}. "${t}"`).join("; ");
+
+  it("each lane's copy closes with its own lane's answer only; the other lane's copy waits for its lane", async () => {
+    inbox = [question("L8"), question("L9", L9_ID, L9_TEXT)];
+    await notifyLaneQuestions(store, deps());
+    const l8Copy = askTwin();
+    const l9Copy = askTwin(twinQuestions(L9_COPY));
+    answerFile("Fix none (follow-up all)");
+    inbox = [question("L9", L9_ID, L9_TEXT)];
+    await passAfterAnswer();
+    expect(view(l8Copy)).toMatchObject({ status: "approved", answers: { [TWIN_TEXT]: "Fix none (follow-up all)" }, lane_twin_of: { lane: "L8" } });
+    expect(view(l9Copy)?.status).toBe("pending");
+    // L9 answered later: its copy closes with L9's answer, never L8's.
+    answerFile("Fix all listed on this PR", { lane: "L9", id: L9_ID, text: L9_TEXT, at: new Date("2026-12-12T03:10:00.000Z") });
+    inbox = [];
+    clock = new Date("2026-12-12T03:10:05.000Z");
+    await notifyLaneQuestions(store, deps());
+    expect(view(l9Copy)).toMatchObject({ status: "approved", answers: { [L9_COPY]: "Fix all listed on this PR" }, lane_twin_of: { lane: "L9", tool_use_id: L9_ID } });
+  });
+
+  it("a copy of only the shared boilerplate matches both lanes, so it waits, even once both are answered", async () => {
+    inbox = [question("L8"), question("L9", L9_ID, L9_TEXT)];
+    await notifyLaneQuestions(store, deps());
+    // The lead alone: a subsequence of both lanes' texts. It keeps 37 of L9's 63 words, so it restates L9 too.
+    const boiler = askTwin(twinQuestions(LEAD + "1. 2."));
+    answerFile("Fix none (follow-up all)");
+    answerFile("Fix none (follow-up all)", { lane: "L9", id: L9_ID, text: L9_TEXT });
+    inbox = [];
+    await passAfterAnswer();
+    expect(view(boiler)?.status).toBe("pending");
+  });
+
+  it("the coordinator's own question in the lane's template, asked after the lane was answered, is not its copy", async () => {
+    await notifyLaneQuestions(store, deps());
+    answerFile("Fix none (follow-up all)");
+    inbox = [];
+    await passAfterAnswer();
+    // Asked later, about the same findings on its own wave PR, in the same words: it waits for the owner.
+    const later = askTwin(twinQuestions(), new Date("2026-12-12T04:00:00.000Z"));
+    clock = new Date("2026-12-12T04:00:05.000Z");
+    await notifyLaneQuestions(store, deps());
+    expect(view(later)?.status).toBe("pending");
+  });
+
+  it("a question asked before the lane asked is not its copy", async () => {
+    const earlier = askTwin(twinQuestions(), new Date("2026-12-11T21:00:00.000Z"));
+    await notifyLaneQuestions(store, deps());
+    answerFile("Fix none (follow-up all)");
+    inbox = [];
+    await passAfterAnswer();
+    expect(view(earlier)?.status).toBe("pending");
+  });
+
+  it("an answer with no readable time (no file `at`, no Studio record) closes nothing: it fails closed", async () => {
+    await notifyLaneQuestions(store, deps());
+    const twin = askTwin();
+    const dir = join(lanesRootOf(checkout, RUN), "L8", ".supervisor", "inbox", "answers");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${ID}.json`), JSON.stringify({ answers: { [LANE_TEXT]: "Fix none (follow-up all)" }, note: null, source: "human", via: "cli" }));
+    inbox = [];
+    await passAfterAnswer();
+    expect(view(twin)?.status).toBe("pending");
   });
 });
