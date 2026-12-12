@@ -46,6 +46,7 @@ import type { LaneAnsweredElsewhere, LaneTwinOf } from "./replace.js";
 import { checkOwnerAnswers, ownerQuestionsOf } from "../sessions/owner-question.js";
 import { mirroredPartsOf } from "../loomwright/lane-mirror.js";
 import type { LaneQuestionPart } from "../loomwright/lane-mirror.js";
+import { SCOPE_HOLD_ID } from "../loomwright/lanes.js";
 import type { OwnerAnswers } from "../sessions/owner-question.js";
 
 /** `approvals.status`. */
@@ -769,7 +770,7 @@ export const MIRROR_CARD_OTHER_REFUSED =
   "this card asks a lane's question, which takes one of its own options: Loomwright's lane-answer refuses a typed answer";
 
 /** One notified lane question of linked run `laneRun` (`lane_question_notified`, written by `../loomwright/lane-view.ts`), its parts included. */
-function notifiedLaneQuestions(store: Store, laneRun: number): (LaneQuestionPart & { readonly parts?: readonly LaneQuestionPart[] })[] {
+function notifiedLaneQuestions(store: Store, laneRun: number): (LaneQuestionPart & { readonly lane: string; readonly parts?: readonly LaneQuestionPart[] })[] {
   const rows = store
     .prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'lane_question_notified' AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id")
     .pluck()
@@ -779,14 +780,15 @@ function notifiedLaneQuestions(store: Store, laneRun: number): (LaneQuestionPart
     question: typeof e.question === "string" ? e.question : null,
     options: Array.isArray(e.options) ? e.options.filter((o): o is string => typeof o === "string") : [],
   });
-  const out: (LaneQuestionPart & { parts?: LaneQuestionPart[] })[] = [];
+  // The lane is kept: a card that only names the lane (D78) mirrors it, as at delivery (`mirroredOf`).
+  const out: (LaneQuestionPart & { lane: string; parts?: LaneQuestionPart[] })[] = [];
   for (const json of rows) {
     const e = parsed(json);
     if (typeof e !== "object" || e === null) continue;
     const r = e as Record<string, unknown>;
-    if (typeof r.tool_use_id !== "string" || r.tool_use_id.startsWith("scope_hold")) continue;
+    if (typeof r.lane !== "string" || typeof r.tool_use_id !== "string" || r.tool_use_id.startsWith(SCOPE_HOLD_ID)) continue;
     const parts = Array.isArray(r.parts) ? r.parts.filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null).map(partOf) : undefined;
-    out.push({ ...partOf(r), ...(parts === undefined ? {} : { parts }) });
+    out.push({ lane: r.lane, ...partOf(r), ...(parts === undefined ? {} : { parts }) });
   }
   return out;
 }

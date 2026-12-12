@@ -1724,10 +1724,13 @@ describe("the /approvals routes and studio approvals / approve / deny", () => {
       .run(env.now().toISOString(), coordinator, JSON.stringify({ lane_run: laneRun, lane: "L2", tool_use_id: "toolu_2", header: Q.header, question: Q.question, options: ["Prompt", "Folder"] }));
     const mirror = requestApproval(env.store, { agent: "mason", sessionId: coordinator, action: "Question: AUT-SOURCE", payload: questionPayload([Q]), source: "rail" }, env.now()).id;
     const own = requestApproval(env.store, { agent: "mason", sessionId: coordinator, action: "Question: Own", payload: questionPayload([{ ...Q, header: "Own", question: "Your own gate?" }]), source: "rail" }, env.now()).id;
+    // D78: a card that neither quotes nor restates the lane's question but names its lane mirrors it too.
+    const named = requestApproval(env.store, { agent: "mason", sessionId: coordinator, action: "Question: AUT-SOURCE", payload: questionPayload([{ ...Q, question: "Lane L2 needs a source to read (lane L2)." }]), source: "rail" }, env.now()).id;
     const listed = (await api("GET", "/approvals")) as { body: { approvals: { id: number; other_refused?: string }[] } };
     const byId = new Map(listed.body.approvals.map((a) => [a.id, a]));
     expect(byId.get(mirror)?.other_refused).toBe("this card asks a lane's question, which takes one of its own options: Loomwright's lane-answer refuses a typed answer");
     expect(byId.get(own)?.other_refused).toBeUndefined();
+    expect(byId.get(named)?.other_refused).toBe("this card asks a lane's question, which takes one of its own options: Loomwright's lane-answer refuses a typed answer");
     expect(await api("POST", `/approvals/${mirror}/approve`, { decision: "once", answers: {}, other: { [Q.question]: "mine" } })).toMatchObject({ status: 400, body: { error: "invalid_approval" } });
     expect(getApproval(env.store, mirror)).toMatchObject({ status: "pending" });
     // A pick on the same card is fine, and once the run settles the card is no mirror any more.
