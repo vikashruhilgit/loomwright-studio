@@ -9,14 +9,19 @@
 //   `run_stop_question` for a turn that ended on a question with no held call; human-only is never answerable
 //   (Loomwright's own invariant, invariant 4);
 // - the card: one single-select question whose offered labels are exactly the catalog row's (Loomwright's `label`
-//   trigger rule), answered with one of them;
+//   trigger rule), answered with one of them. D86: a `(free text)` row names no labels, so any the ask offers match it,
+//   and a `<slot>` in a row label (LP-APPROACH's `Keep <chosen>`) matches the text the ask put there; the answer is
+//   still one of the question's own options;
 // - the source: every quoted span is found verbatim in its file, which lies in the run's checkout under
 //   `.supervisor/requirements/` or `.supervisor/jobs/` (the backlog item and the Launch Pad brief) or in the
 //   Manager's own memory directory;
 // - the cap, when the owner set one: fewer Manager answers in this run than the cap.
 // A parallel run's lane question (Loomwright's lane inbox, `../loomwright/lane-view.ts`) passes the same checks, with
 // its header as the kind and the parent run as the run, and is answered through the owner's own lane-answer path
-// (`answerLane`: `lane-answer`, a held lane's `scope_hold` included, D79), recorded `by` the Manager.
+// (`answerLane`: `lane-answer`, a held lane's `scope_hold` included, D79), recorded `by` the Manager. D86: a lane
+// question with several parts is answered with `answers`, one option per part in order; each part is its own kind,
+// checked against its own catalog row, its own options and the earlier answers on its own gate, and all parts go in
+// one `lane-answer`.
 // An accepted card answer decides the run's held owner-question approval `once`, `decided_by` the Manager, and the
 // waiting session gets it inline (28o); a turn-ending question is continued through D47's `continue`. The Manager
 // never decides any other approval (an outward or persistent call is never an owner question), and its answer grants
@@ -25,8 +30,8 @@
 //
 // D65, auto mode (owner-set per project, off by default): the Manager answers EVERY run question, whatever its header
 // (a human-only or policy-exempt catalog code, a coordinator's ad-hoc header, a lane question with none), and escalates
-// only a risky one or a diversion (`ground`). The shape checks stay (one single-select question, an offered option, a
-// catalog code's own labels); an answer that abandons, deletes, dismisses or waives needs a `reason`, and a waive needs
+// only a risky one or a diversion (`ground`). The shape checks stay (one single-select question per card, an offered
+// option for each part, a catalog code's own labels as D86 reads them); an answer that abandons, deletes, dismisses or waives needs a `reason`, and a waive needs
 // `post_merge_validation`, recorded as a tracked follow-up (`tasks`, kind `post_merge_validation`). Citations may then
 // come from the run's whole checkout, its lane checkouts, Loomwright's host state under the data dir, and the kernel's
 // PR facts (`pr:<repo>#<n>`). Approval cards stay the owner's: only an owner question is ever decided, in either mode.

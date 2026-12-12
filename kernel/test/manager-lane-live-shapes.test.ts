@@ -16,7 +16,7 @@ import { z } from "zod";
 import { ANSWERED_EVENT, MAX_PRIOR_ACKS, QUESTION_TOOLS, answerLaneQuestion, labelsMatch, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
 import type { CatalogRead } from "../src/automate/question-routing.js";
 import { STOP_KIND, priorAnswers } from "../src/automate/prior-answers.js";
-import { resetRunFileSweep, wakeManagersOnRunEvents } from "../src/automate/run-events.js";
+import { fence, resetRunFileSweep, wakeManagersOnRunEvents } from "../src/automate/run-events.js";
 import { notifyLaneQuestions } from "../src/loomwright/lane-view.js";
 import type { ScriptResult, ScriptRun } from "../src/loomwright/lanes.js";
 import { resolvedPath } from "../src/protected-paths.js";
@@ -255,6 +255,36 @@ describe("a lane question with two parts (L11, approval 147)", () => {
     const l10 = (JSON.parse(store.prepare("SELECT payload_json FROM event_queue WHERE source_ref = ?").pluck().get(`lw-manager-lane:1:L10:${L10_ID}`) as string) as { text: string }).text;
     expect(l10).toContain("asks LP-CLARIFY.");
     expect(l10).not.toContain("pass answers");
+  });
+});
+
+describe("the wake of a question at the inbox's bounds (PR #461 review)", () => {
+  it("shows every part's whole question and every option of 4 maximal parts; nothing is cut", async () => {
+    const ID = "toolu_maxparts";
+    // The inbox read's bounds (`lanes.ts`): question 2,000 characters, header 60, each option 200; 4 options per part.
+    const parts = [1, 2, 3, 4].map((n) => ({
+      header: `H${n}-${"X".repeat(57)}`,
+      question: `${"q".repeat(1990)} END-OF-Q${n}`,
+      options: [1, 2, 3, 4].map((o) => `P${n}O${o} ${"o".repeat(195)}`),
+    }));
+    for (const p of parts) expect([p.header.length, p.question.length, ...p.options.map((o) => o.length)]).toEqual([60, 2000, 200, 200, 200, 200]);
+    inbox = parts.map((p) => ({ lane: "L12", tool_use_id: ID, asked_at: "2026-12-12T19:00:00Z", ...p }));
+    await notifyLaneQuestions(store, { run, installOf, now: () => T1 });
+    wakeManagersOnRunEvents(store, T1, CATALOG);
+    const text = (JSON.parse(store.prepare("SELECT payload_json FROM event_queue WHERE source_ref = ?").pluck().get(`lw-manager-lane:1:L12:${ID}`) as string) as { text: string }).text;
+    for (const [i, p] of parts.entries()) {
+      expect(text).toContain(`Part ${i + 1}, ${p.header}: ${p.question}`);
+      expect(text).toContain(`Options: ${p.options.join(" | ")}`);
+    }
+    expect(text).toContain("pass answers (not answer): 4 options in part order");
+    expect(text).not.toContain("The kernel cut");
+  });
+
+  it("a fenced text past its bound says so after the fence, never silently", () => {
+    expect(fence("short")).not.toContain("The kernel cut");
+    const cut = fence(`${"a".repeat(4000)}TAIL`);
+    expect(cut).not.toContain("TAIL");
+    expect(cut).toMatch(/RUN_TEXT>>>\n\(The kernel cut 4 more characters of the text above; read the rest at its source\.\)$/);
   });
 });
 
