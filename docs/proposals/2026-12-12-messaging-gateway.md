@@ -12,8 +12,8 @@
 - **Date:** 2026-12-12.
 - **Asked by:** the owner, after 2026-12-11. That day a watcher session and the phase 8 walk both stalled because Studio's window sat behind a full-screen app, and nothing could answer an approval.
 - **Read against:**
-  - Studio `main` at `be5d1ffe`;
-  - Loomwright 18.16.1, the active install (`~/.claude/plugins/cache/atelier/loomwright/18.16.1`);
+  - Studio `main` at `0435ad79` (first read at `be5d1ffe`; §2 and every line citation re-checked at `0435ad79`);
+  - Loomwright 18.17.0, the active install (`~/.claude/plugins/cache/atelier/loomwright/18.17.0`);
   - `feat/slack-connector` for D75 and D76.
 
 Studio paths are relative to this repo. Every outside claim carries its source in [§11](#11-sources).
@@ -60,26 +60,26 @@ A banner is easy to miss under a full-screen app or a Focus mode, and after that
 
 ## 2. What exists today (checked in code)
 
-These facts shape the design. Each one was read in code on `be5d1ffe`.
+These facts shape the design. Each one was read in code on `0435ad79`.
 
-**Every decision is already an approval row.** This is the most useful fact here: the gateway needs one source, the `approvals` table, plus two small extras (scope holds and the away ask, below).
+**Every decision is already an approval row.** This is the most useful fact here: the gateway needs one source, the `approvals` table, plus one small extra (the away ask, below). A lane's scope hold is a card too, since D79.
 
 | What waits for the owner | Where it's held | Answers it takes |
 |---|---|---|
 | A rail-held tool call (push, PR, `gh`, a held MCP write, …) | `sessions/manager.ts` → `requestApproval` | `once`, `deny`; `always` only for a rail call from a playbook session at its current version, never for `ALWAYS_HELD_TOOLS` (`approvals/store.ts`) |
 | An agent's `kernel_approval_request` (charters, memory, skills, playbook enable, …) | `approvals/tool.ts` | `once`, `deny`; enable also takes Draft or Live (`ownerMode`, D50); a crew create or update also takes the ticked tracker tools (`ownerGrant`, 21b) |
-| A run's `AskUserQuestion` (28o) | `sessions/owner-question.ts` | 1–4 questions, each with a header and 2–4 options, each single- or multi-select. One pick per single-select question, one or more per multi-select one, plus an optional note of up to 2,000 characters per question. Decline is `deny`. **There is no free-text "Other" answer today:** `checkOwnerAnswers` refuses any value that is not an offered label |
+| A run's `AskUserQuestion` (28o) | `sessions/owner-question.ts` | 1–4 questions, each with a header and 2–4 options, each single- or multi-select. One pick per single-select question, one or more per multi-select one, plus an optional note of up to 2,000 characters per question. Decline is `deny`. A typed answer (`other`) is taken for a question with no pick (#458, D85); a pick must still be an offered label (`checkOwnerAnswers`) |
 | A lane's question in a parallel run | `loomwright/lane-view.ts` `laneCardPayload` holds it as the same owner-question card. Its answer goes to the lane through `answerLane`, with the note (`loomwright/lane-card.ts`) | Same as above, single-select per part |
-| A lane's scope hold | Not a card: `laneCardPayload` returns `undefined` for `SCOPE_HOLD_ID`. A notification names the options, and the Lanes tab answers it | One of the hold's options (Release, Revise, Serialize, …) |
+| A lane's scope hold (D79) | The same lane card: `laneCardPayload` builds it for `SCOPE_HOLD_ID` when the install answers it (`scopeAnswers`, Loomwright 18.15.0+). It's answered only through `answerLane` → `lane-answer <lane_dir> scope_hold`; the kernel never runs `lane-scope-decide` (`loomwright/lane-view.ts`) | One of the hold's options, one choice and no note |
 | A health kill (D70) | `health/kill.ts` | `once` (kill) or `deny` |
 | A Loomwright cockpit action in Ask mode | `loomwright/actions.ts` | `once`, `deny` |
 | The away ask (D51) | A notification from `kernel:away`, not a card | Any owner act counts as seen; "Keep running" is the owner's act |
 
-**First answer wins, already.** `decideApproval` updates `… WHERE id = ? AND status = 'pending'` and throws `approval_not_pending` for a second decision (`approvals/store.ts:814`, `:849`). A lane answer is claimed once by a `lane_card_delivery` event, and Loomwright itself refuses a second answer to one question (`loomwright/lane-card.ts`).
+**First answer wins, already.** `decideApproval` updates `… WHERE id = ? AND status = 'pending'` and throws `approval_not_pending` for a second decision (`approvals/store.ts:928`, `:930`). A lane answer is claimed once by a `lane_card_delivery` event, and Loomwright itself refuses a second answer to one question (`loomwright/lane-card.ts`).
 
 **Attribution already has a channel field.** D65 records `client` (`app` or `cli`) on `approval_decided`. The API refuses a decision from a kernel-started session (`403 session_refused`).
 
-**Free-text gates exist in Loomwright.** The catalog marks several human-only gates `(free text)`: AUT-SOURCE, LP-CLARIFY, LP-MEMORY, SUP-INIT, AN-ESCALATED, JAN-ACT (`scripts/lane-policy.sh:133-197`). A waive with no note re-asks once, then parks; the owner's words come from the note (`skills/automate-loop/lanes.md:61`, and project memory "AUT-WAIVE needs a note"). So the note is load-bearing, not decoration.
+**Free-text gates exist in Loomwright.** The catalog marks several human-only gates `(free text)`: AUT-SOURCE, LP-CLARIFY, LP-MEMORY, SUP-INIT, AN-ESCALATED, JAN-ACT (`scripts/lane-policy.sh:133-199`). A waive with no note re-asks once, then parks; the owner's words come from the note (`skills/automate-loop/lanes.md:61`, and project memory "AUT-WAIVE needs a note"). So the note is load-bearing, not decoration.
 
 **Away and seen (D51).** "Seen" is a strict marker, `config/away-seen.json`, set only by owner acts the kernel can attribute: an app write, or a CLI approval decision, chat message or pause act.
 
@@ -89,7 +89,7 @@ These facts shape the design. Each one was read in code on `be5d1ffe`.
                  kernel (launchd)                                       outside
  ┌───────────────────────────────────────────────────────────┐
  │ approvals ─┐                                              │
- │ scope holds├─► gateway: outbox (decision → message)  ─────┼──► Telegram Bot API  (HTTPS, outbound only)
+ │            ├─► gateway: outbox (decision → message)  ─────┼──► Telegram Bot API  (HTTPS, outbound only)
  │ away ask  ─┘      │   pure renderer per channel           │
  │                   │   pinned owner id per channel         ├──► Slack Web API + Socket Mode (WSS, outbound only)
  │   decideApproval ◄┴── inbound router: nonce → decision ◄──┼─── getUpdates long poll / Socket Mode events
@@ -98,9 +98,9 @@ These facts shape the design. Each one was read in code on `be5d1ffe`.
 ```
 
 - **A kernel feature, `kernel/src/gateway/`.** It contributes due work, owner routes, and an event handler, like every feature. No LLM is involved anywhere in it (invariant 2): rendering is a pure function of the card, and inbound is a table lookup.
-- **Channels are adapters.** A small interface: `send(rendered)`, `edit(ref, rendered)`, `ack(interaction, text)`, and a receive loop. Telegram is first. Slack is second, on D76's app as a bot over Socket Mode, kept apart from the connector's user token.
+- **Channels are adapters.** A small interface: `send(rendered)`, `edit(ref, rendered)`, `ack(interaction, text)`, and a receive loop. Telegram is first. Slack is second, on its own small bot app over Socket Mode, apart from D76's connector app and token (C9).
 - **Outbox.** A table `gateway_messages` (migration N). Each row has:
-  - a decision ref (`approval:<id>`, or `scope:<lane_run>:<lane>:<key>`, or `away:<ask_id>`);
+  - a decision ref (`approval:<id>`, which covers lane cards and scope holds, or `away:<ask_id>`);
   - a channel;
   - the remote message ref;
   - a random nonce;
@@ -157,7 +157,7 @@ D47 still holds: a decision on a run session's held call continues that same ses
 
 ### 4.4 Scope holds
 
-A scope hold isn't a card (§2). The gateway sends it as a single-select question whose options are the hold's own (Release, Revise, Serialize, …). The answer goes through the owner's existing lane path (`answerLane` / `lane-scope-decide`), with `by: "owner"`, and the same first-answer rule.
+Since D79 a scope hold is a lane card (§2), so the gateway needs no special case for it: it renders as a single-select question with the hold's own options and no note, like any lane card. The answer goes through `answerLane`, which runs `lane-answer <lane_dir> scope_hold`; the gateway, like the kernel, never runs `lane-scope-decide`. The same first-answer rule holds. A hold the install can't answer yet has no card, so nothing goes out for it.
 
 ### 4.5 The away ask (D51)
 
@@ -318,9 +318,9 @@ The channel row holds only non-secret metadata: kind, bot name, pinned ids, stat
   2. "Paste the token": read once from an uncontrolled field and sent, like the GitHub token today.
   3. "Pair": a QR code and link.
   4. "Send a test": one sample card with harmless buttons.
-- **Slack**, on D76's app:
+- **Slack**, on its own bot app (C9), not D76's connector app:
   1. A manifest with a bot user, `chat:write` (a post to the owner's user id opens the DM [S9]), `im:history`, interactivity, and Socket Mode. Whether `im:write` is also needed is UNCONFIRMED and is checked live.
-  2. The owner re-installs the app once, and generates the app-level token on Slack's app page. Slack issues that token only there, so this is a web step.
+  2. The owner installs the app once, and generates the app-level token on Slack's app page. Slack issues that token only there, so this is a web step.
   3. Paste both tokens, then pair, then send a test.
 
   Gateway traffic never uses the connector's user token, and the connector never uses the bot token (D76). Turning either off leaves the other working.
