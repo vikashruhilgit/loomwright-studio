@@ -117,6 +117,7 @@ import { getAgent } from "../agents/registry.js";
 import { readAgentSettings } from "../agents/settings.js";
 import { getRepoPolicy, isRepoName, loomwrightMergeFlags, TRUST_UNPROTECTED_FLAG } from "../integrations/github/repo-policy.js";
 import { handRequiredChecks } from "../loomwright/required-checks.js";
+import { linkCoordinator, runsAtStart } from "../loomwright/coordinator-link.js";
 import { versionModelOf } from "../playbooks/runs.js";
 import type { Store } from "../store/index.js";
 import { appendEvent, isPositiveId, messageOf } from "../loop/internal.js";
@@ -1066,9 +1067,36 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
     if (continuation !== undefined && err instanceof SessionError && err.code === "not_resumable") return skip(`continue_session_refused: ${err.message}`);
     throw err;
   }
+  // D82: a parallel run's coordinator is linked to its run here, at its start, by every path that starts one (the owner's
+  // Resume, the D63 wake, a continuation carrying an owner, Manager or approval answer), so every coordinator-scoped
+  // admission and relay reads this session. Synchronous with the start's return: the session's first tool call reaches
+  // the gate from an I/O callback, which cannot run before this.
+  if (runPolicy.loomwrightLaneCoordinator === true) linkAtStart(store, run, checkout, continuation?.session, handle.id, taskId);
   // 27a: the run session inherits the kernel's env (the manager sets no PATH of its own), so the kernel's PATH is the run's.
   if (declared !== undefined) recordDeclaredChecks(store, handle.id, taskId, run, checkout, declared, process.env.PATH);
   return { session_id: handle.id, ...(releasedLockOf === undefined ? {} : { released_lock_of: releasedLockOf }), ...(comment === undefined ? {} : { comment }) };
+}
+
+/** The `coordinator_link_failed` event: the start's link could not be written (the lane watch links a resume on its next pass). */
+export const COORDINATOR_LINK_FAILED_EVENT = "coordinator_link_failed";
+
+/**
+ * Link coordinator session `sessionId` to each run it coordinates from its start (`runsAtStart`, D82). It never throws:
+ * the session has started, so a failed write is one `coordinator_link_failed` event and the step still stores the id.
+ */
+function linkAtStart(store: Store, run: Run, checkout: string, continuedFrom: number | undefined, sessionId: number, taskId: number | null): void {
+  try {
+    const at = new Date();
+    for (const r of runsAtStart(store, checkout, run.kind === "resume" ? run.run_id : undefined, continuedFrom)) {
+      linkCoordinator(store, checkout, r, sessionId, run.agent, at);
+    }
+  } catch (err) {
+    try {
+      appendEvent(store, COORDINATOR_LINK_FAILED_EVENT, { sessionId, taskId }, { checkout, error: messageOf(err) }, new Date().toISOString());
+    } catch {
+      // A closed store (the kernel stopping) loses only the record.
+    }
+  }
 }
 
 /** The run kinds whose policy carries the repo's declared checks (25d): never a merge. */

@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS lane_sessions (
  * Also `sessions.auth_provider` (D60): the auth provider id a session ran on, written by the session manager at insert,
  * read by admission, the cap tracker and a resume; NULL on every earlier row (the session provider).
  *
- * Only the kernel's lane watcher writes the four lane tables. Creates no SQL trigger. Safe to re-run: `CREATE TABLE IF NOT EXISTS`.
+ * Only the kernel writes the four lane tables: the lane watcher, and (for `lane_runs`, D82) a coordinator's start through `loomwright/coordinator-link.ts`. Creates no SQL trigger. Safe to re-run: `CREATE TABLE IF NOT EXISTS`.
  */
 export const laneRuns: Migration = {
   version: 33,

@@ -632,6 +632,11 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `Loomwright let the kernel resume run ${g("parent_run_id") ?? ""} after a merged wave, but it started nothing (${g("why") ?? "blocked"}); the merge wakes the run again once that clears.`;
   },
+  // D82: a coordinator's start could not write its run link: `{checkout, error}`. The lane watch links a resume on its next pass.
+  coordinator_link_failed: (p, r) => {
+    const g = reader(p);
+    return `${sessionNo(r)} started as a run's coordinator, but its link to the run could not be written${withText(g("error"), ": ")}; the lane watch links it on its next pass.`;
+  },
   coordinator_wake_cleared: (p) => {
     const f = fields(p);
     const g = reader(p);
