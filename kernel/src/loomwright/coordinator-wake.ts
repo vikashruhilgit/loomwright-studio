@@ -44,6 +44,22 @@
 // while one is live); the coordinator's last session did not end `completed` (the owner stopped or killed it, or it
 // failed: the owner decides); or its lanes were stopped. Budgets, the cap and admission apply at the launch, as for any
 // run session. The launch checks the run again (`staleCoordinatorWake`) before it starts.
+//
+// D81: a wake the kernel's own policy spent. A key wakes once, so a woken coordinator whose turn the kernel's command
+// policy refused (a `tool_decision` deny that is not a hold) ends `completed` with its lanes where they were, and no
+// later pass wakes it again: the keys are still current and already seen (`nothing_new`). Seen in run
+// automate-2026-12-09-005520 on 2026-12-12: session 499, woken for `state L8 ready_for_release`, was refused
+// `git -C <L9 lane> merge --no-ff …` (`checkout_confinement`); the policy was fixed (#448) and installed, and the run
+// sat for the owner's Resume. The policy is code in this kernel process, so it can only have changed since a
+// coordinator session that the kernel running now did not decide. So, once per such session, the first pass of a
+// later kernel process re-arms the run's current keys (`policyRearm`): a `coordinator_wake_rearmed` event, which
+// itself releases those keys from the seen ledger (no `coordinator_wake_cleared`: the lanes did not move), then the
+// ordinary wake in the same transaction. Only when every other gate passes
+// too (`wakeBlock`: the kill switch, Manual mode, the owner's Stop or Kill, a live coordinator or run session, the run
+// lock; and no launch already queued), nothing waits for the owner (no lane `awaiting_input`, no pending approval of
+// that session or of the run's lanes, no call of that session the owner refused), and never for a merged wave's keys
+// (those go through Loomwright's resumer claim, bug 6). A coordinator that is refused again ends a new session, which
+// a later kernel restart may re-arm once more: one extra wake per restart at most, never a loop within one process.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -53,7 +69,7 @@ import { enqueueEvent } from "../loop/queue.js";
 import type { Store } from "../store/store.js";
 import { readLoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
 import { readActiveRunState } from "../automate/retired-runs.js";
-import { AUTOMATE_RUN_KEY, runLaunchOf } from "../automate/run-sessions.js";
+import { AUTOMATE_RUN_KEY, latestRunSessionOf, runLaunchOf } from "../automate/run-sessions.js";
 import { liveRunSessions } from "../automate/run-queue.js";
 import { resolvedPath } from "../protected-paths.js";
 import { isTerminalStatus } from "../sessions/types.js";
@@ -61,6 +77,7 @@ import type { SessionStatus } from "../sessions/types.js";
 import { autoResumeLines, autoResumeScriptOf } from "./auto-resume.js";
 import { LANE_STOP_EVENT, LANE_WATCH_MS, openLaneRuns } from "./lane-watch.js";
 import type { LaneRunRow } from "./lane-watch.js";
+import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
 import { holderAlive } from "./run-lock.js";
 import { firstLine, isLaneName, laneScriptOf, parentRunFileOf, runScript } from "./lanes.js";
 import type { ScriptRun } from "./lanes.js";
@@ -75,6 +92,10 @@ export const COORDINATOR_WAKE_CLEARED_EVENT = "coordinator_wake_cleared";
  * Records no key, so the merge wakes again once the block clears; see `ownClaim`.
  */
 export const COORDINATOR_WAKE_UNLAUNCHED_EVENT = "coordinator_wake_unlaunched";
+/** D81: the event of a re-arm after a kernel policy denial: the linked run, the denied session and the keys it re-arms. */
+export const COORDINATOR_WAKE_REARMED_EVENT = "coordinator_wake_rearmed";
+/** When this kernel process started: the command policy it enforces is the one compiled into it (D81). */
+export const KERNEL_STARTED_AT: Date = new Date(Date.now() - Math.round(process.uptime() * 1000));
 /** The queue `source_ref` prefix of a wake (`lw-coordinator-wake:<lane_run>:<n>`). */
 export const COORDINATOR_WAKE_REF = "lw-coordinator-wake";
 /** The cockpit command whose Automate mode the wake respects (`../loomwright/actions.ts` `PAGE_RUN_COMMAND`). */
@@ -157,6 +178,8 @@ export interface CoordinatorWakeDeps {
   readonly envOf?: (coordinatorSession: number) => NodeJS.ProcessEnv;
   /** Whether a claim's holder pid runs (`run-lock.ts` `holderAlive`, by default). Injected by the tests. */
   readonly holderAlive?: (pid: number) => boolean;
+  /** When this kernel process started (`KERNEL_STARTED_AT`, by default), for D81's re-arm. Injected by the tests. */
+  readonly kernelStartedAt?: Date;
 }
 
 /**
@@ -215,15 +238,16 @@ function queuedLaunchOf(store: Store, runId: string, checkout: string): number |
 
 /**
  * The keys of linked run `laneRun` already woken for and still current: the append-only `events` log replayed in order,
- * each `coordinator_wake` adding its keys and each `coordinator_wake_cleared` removing its keys.
+ * each `coordinator_wake` adding its keys and each `coordinator_wake_cleared` or `coordinator_wake_rearmed` (D81: the
+ * re-arm releases its keys itself, then the wake after it in the same transaction adds them again) removing its keys.
  */
 export function seenKeys(store: Store, laneRun: number): Set<string> {
   const rows = store
-    .prepare<[string, string, number], { kind: string; keys: string | null }>(
+    .prepare<[string, string, string, number], { kind: string; keys: string | null }>(
       `SELECT kind, json_extract(payload_json, '$.keys') AS keys FROM events
-        WHERE kind IN (?, ?) AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id`,
+        WHERE kind IN (?, ?, ?) AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id`,
     )
-    .all(COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_CLEARED_EVENT, laneRun);
+    .all(COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_CLEARED_EVENT, COORDINATOR_WAKE_REARMED_EVENT, laneRun);
   const seen = new Set<string>();
   for (const row of rows) {
     let keys: unknown;
@@ -346,6 +370,61 @@ export function scopeHoldNotice(store: Store, run: LaneRunRow, lane: string, dep
   return block === undefined || PASSING_BLOCKS.some((b) => block === b || block.startsWith(`${b}:`)) ? "hold" : "notify";
 }
 
+/** The `at` of session `id`'s last `session_status` event, or `undefined`. */
+function endedAt(store: Store, id: number): string | undefined {
+  return store.prepare<[number], string>("SELECT at FROM events WHERE kind = 'session_status' AND session_id = ? ORDER BY id DESC LIMIT 1").pluck().get(id);
+}
+
+/**
+ * D81: the kernel policy denials of `run`'s last coordinator session (the newer of the linked coordinator and the run's
+ * newest kernel run session, `latestRunSessionOf`) that leave its current `keys` worth one more wake under this kernel
+ * process, or `undefined`. That session must have ended `completed` (not the owner's Stop or Kill). The keys are
+ * re-armed only when the session ended before this process
+ * started (the policy that refused it is not the one running now), it was refused at least one call that is not a
+ * hold (`NOT_MISTAKE_DENY_REASONS`), it was not re-armed before, and nothing waits for the owner: no lane
+ * `awaiting_input`, no pending approval of the session or of the run's lanes, no approval of the session the owner
+ * denied. Merged-wave keys are left out (Loomwright's resumer owns the wave close). Reads only; `wakeBlock` is the
+ * caller's.
+ */
+export function policyRearm(store: Store, run: LaneRunRow, doc: WakeDoc, keys: readonly string[], deps: Pick<CoordinatorWakeDeps, "kernelStartedAt">): { readonly session: number; readonly denials: readonly string[]; readonly keys: readonly string[] } | undefined {
+  const rearm = keys.filter((k) => !isMergeKey(k));
+  if (rearm.length === 0) return undefined;
+  if (doc.lanes.some((l) => l.state === LANE_QUESTION_STATE)) return undefined;
+  // The run's newest kernel run session: a resume that refused work may never have been linked (it ended before the
+  // lane watch's next pass), so `coordinator_session` alone can name an older one (live: 507 beside linked 505).
+  const session = Math.max(run.coordinator_session, latestRunSessionOf(store, run.checkout, run.parent_run_id) ?? 0);
+  const status = store.prepare<[number], string>("SELECT status FROM sessions WHERE id = ?").pluck().get(session);
+  if (status !== "completed") return undefined;
+  const reason = endReason(store, session);
+  if (reason === "owner_stop" || reason === "owner_kill") return undefined;
+  const ended = endedAt(store, session);
+  if (ended === undefined || Date.parse(ended) >= (deps.kernelStartedAt ?? KERNEL_STARTED_AT).getTime()) return undefined;
+  const done = store
+    .prepare<[string, number, number], number>("SELECT 1 FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? AND json_extract(payload_json, '$.session') = ? LIMIT 1")
+    .pluck()
+    .get(COORDINATOR_WAKE_REARMED_EVENT, run.id, session);
+  if (done !== undefined) return undefined;
+  const owner = store
+    .prepare<[number, number, number], number>(
+      `SELECT 1 FROM approvals WHERE (status = 'pending' AND (requesting_session = ? OR (json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ?)))
+          OR (status = 'denied' AND requesting_session = ?) LIMIT 1`,
+    )
+    .pluck()
+    .get(session, run.id, session);
+  if (owner !== undefined) return undefined;
+  const holds = NOT_MISTAKE_DENY_REASONS.map(() => "?").join(", ");
+  const denials = store
+    .prepare<(number | string)[], string>(
+      `SELECT DISTINCT COALESCE(json_extract(payload_json, '$.tool'), 'tool') || ': ' || COALESCE(json_extract(payload_json, '$.reason'), 'denied') FROM events
+        WHERE session_id = ? AND kind = 'tool_decision' AND json_valid(payload_json) AND json_extract(payload_json, '$.decision') = 'deny'
+          AND COALESCE(json_extract(payload_json, '$.reason'), '') NOT IN (${holds}) ORDER BY 1 LIMIT 5`,
+    )
+    .pluck()
+    .all(session, ...NOT_MISTAKE_DENY_REASONS);
+  if (denials.length === 0) return undefined;
+  return { session, denials, keys: rearm };
+}
+
 /**
  * D78: what will resume run `runId` in `checkout` without the owner, or `undefined` when nothing will (only then is the
  * run stalled): a kernel run session live in the checkout (a coordinator, D68's held-open session with its background
@@ -384,7 +463,7 @@ export type WakeOutcome =
  * not yet recorded, join a wake already queued for the run, or queue one now (unless `wakeBlock` says why not, which
  * records nothing). Answers what it did. Exported for the tests; `wakeCoordinators` is the caller.
  */
-export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pick<CoordinatorWakeDeps, "getSession" | "killSwitchEngaged" | "now" | "holderAlive">, merge?: MergeDecision): WakeOutcome {
+export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pick<CoordinatorWakeDeps, "getSession" | "killSwitchEngaged" | "now" | "holderAlive" | "kernelStartedAt">, merge?: MergeDecision): WakeOutcome {
   const keys = wakeKeysOf(doc);
   const at = deps.now().toISOString();
   return store.transaction((): WakeOutcome => {
@@ -392,15 +471,24 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
     const seen = seenKeys(store, run.id);
     const cleared = [...seen].filter((k) => !keys.includes(k));
     if (cleared.length > 0) appendEvent(store, COORDINATOR_WAKE_CLEARED_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, keys: cleared }, at);
-    const fresh = keys.filter((k) => !seen.has(k));
-    if (fresh.length === 0) return { lane_run: run.id, woke: false, why: "nothing_new", keys: [] };
+    let fresh = keys.filter((k) => !seen.has(k));
     const queued = queuedLaunchOf(store, run.parent_run_id, run.checkout);
+    // `wakeBlock` reads only, and nothing this pass writes before the second site changes what it reads: read it once.
+    let blockRead: { readonly why: string | undefined } | undefined;
+    const blockNow = (): string | undefined => (blockRead ??= { why: wakeBlock(store, run, doc, deps) }).why;
+    if (fresh.length === 0) {
+      // D81: the keys were spent on a coordinator the kernel's own policy refused; a later kernel may wake it once more.
+      const rearm = queued === undefined && blockNow() === undefined ? policyRearm(store, run, doc, keys, deps) : undefined;
+      if (rearm === undefined) return { lane_run: run.id, woke: false, why: "nothing_new", keys: [] };
+      appendEvent(store, COORDINATOR_WAKE_REARMED_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, session: rearm.session, denials: rearm.denials, keys: rearm.keys, kernel_started_at: (deps.kernelStartedAt ?? KERNEL_STARTED_AT).toISOString() }, at);
+      fresh = [...rearm.keys];
+    }
     if (queued !== undefined) {
       // A resume of this run is already waiting: its session reconciles every lane at start, so it carries these too.
       appendEvent(store, COORDINATOR_WAKE_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: fresh, queue_id: queued, joined: true }, at);
       return { lane_run: run.id, woke: false, why: `joined_queued: ${queued}`, keys: fresh };
     }
-    const block = wakeBlock(store, run, doc, deps);
+    const block = blockNow();
     if (block !== undefined) {
       // The block wins. A claim Loomwright handed the kernel for this pass goes unused: say so, so it is not lost.
       if (merge?.kind === "resumed") appendEvent(store, COORDINATOR_WAKE_UNLAUNCHED_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, why: block, lines: merge.lines }, at);

@@ -64,15 +64,20 @@ export function ownerQuestionsOf(a: Approval): readonly OwnerQuestion[] | undefi
  * S5: the lane a kernel-held lane question card asks for (`{lane, run}`), or `undefined` for any other card. The kernel
  * holds it with no session (payload `source: "lane-question"`) and sends the answer to the lane itself.
  */
-export function laneQuestionOf(a: Approval): { readonly lane: string; readonly run: string } | undefined {
+export function laneQuestionOf(a: Approval): { readonly lane: string; readonly run: string; readonly held: boolean } | undefined {
   const p = a.payload;
   if (a.requesting_session !== null || !isRecord(p) || p.source !== "lane-question" || typeof p.lane !== "string" || typeof p.parent_run_id !== "string") return undefined;
-  return { lane: p.lane, run: p.parent_run_id };
+  // A lane held before it writes code (`scope_hold`, Loomwright 18.15.0+): its decision carries no note.
+  return { lane: p.lane, run: p.parent_run_id, held: p.tool_use_id === "scope_hold" };
 }
 
 /** The gate line of a lane question card (S5), by its state. Every value read from the payload goes through `printable`. */
-function laneGateText(a: Approval, lane: { readonly lane: string; readonly run: string }, verb: string): string {
+function laneGateText(a: Approval, lane: { readonly lane: string; readonly run: string; readonly held: boolean }, verb: string): string {
   const l = printable(lane.lane);
+  if (a.status === "pending" && lane.held) {
+    return `Lane ${l} of run ${printable(lane.run)} is held before it writes code until you decide. ${verb} sends your choice to Loomwright, which decides the lane with it. Decline leaves the lane held; you can still decide it on the Loomwright page, Lanes tab.`;
+  }
+  if (a.withdrawn_question === "lane_question_gone" && lane.held) return `Withdrawn: lane ${l} is no longer held for this question. It was decided elsewhere, or Loomwright asks it again with other options.`;
   if (a.status === "pending") {
     return `Lane ${l} of run ${printable(lane.run)} waits until you answer. ${verb} sends your choice to the lane. Decline leaves the lane waiting; you can still answer it on the Loomwright page, Lanes tab.`;
   }
@@ -195,7 +200,7 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
                 {answered === undefined ? "Not answered." : <>Answered: <strong>{printable(answered)}</strong></>}
               </p>
             )}
-            {pending ? (
+            {pending && lane?.held === true ? null : pending ? (
               <label className="approvals-merge-text" style={{ display: "grid", gap: "var(--space-1, 4px)", marginTop: "var(--space-2, 8px)" }}>
                 <span className="approvals-label">Note (optional, goes to the run with your answer)</span>
                 <textarea
