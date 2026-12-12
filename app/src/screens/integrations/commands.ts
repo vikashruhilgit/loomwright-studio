@@ -43,7 +43,7 @@ export interface IntegrationsCommandHandlers {
   readonly connectJira: () => void;
   /** The ClickUp pane, and its Connect when ClickUp is not connected. */
   readonly connectClickup: () => void;
-  /** The Slack pane (D75): its setup when Slack is not connected (the connect needs the owner's app client typed there). */
+  /** The Slack pane, and its one-click Connect when Slack is not connected (D76: the build carries the app's client ID). */
   readonly connectSlack: () => void;
   /** The repo policy pane. */
   readonly repoPolicy: () => void;
