@@ -103,13 +103,30 @@ export function laneCompleted(lane: Pick<LaneDetail, "kernel_state" | "state" | 
 const ms = (iso: string | null): number => (iso === null ? Number.NaN : new Date(iso).getTime());
 
 /** The lane's elapsed time: start to end, or to now while it is in flight. */
-export function laneElapsed(lane: Pick<LaneDetail, "started_at" | "ended_at" | "kernel_state">, now: number): string {
+export function laneElapsed(lane: Pick<LaneDetail, "started_at" | "ended_at" | "kernel_state" | "holds">, now: number): string {
   const start = ms(lane.started_at);
   if (!Number.isFinite(start)) return "—";
-  const end = ms(lane.ended_at);
-  if (Number.isFinite(end)) return durationText(end - start);
-  const live = lane.kernel_state === "running" || lane.kernel_state === "awaiting_input" || lane.kernel_state === "resuming";
-  return live ? durationText(now - start) : "—";
+  let end = ms(lane.ended_at);
+  if (!Number.isFinite(end)) {
+    const live = lane.kernel_state === "running" || lane.kernel_state === "awaiting_input" || lane.kernel_state === "resuming";
+    if (!live) return "—";
+    end = now;
+  }
+  const waited = heldMs(lane.holds, start, end);
+  // The hours a lane sat held (a scope re-gate, a Serialize behind another lane) are not work: shown apart, from the
+  // lane's own recorded holds, and the whole span when they can't be read.
+  return waited > 0 ? `working ${durationText(end - start - waited)} · waited ${durationText(waited)}` : durationText(end - start);
+}
+
+/** How long `holds` overlap `[start, end]`, each open hold counted to `end`; 0 for none or unread. */
+function heldMs(holds: LaneDetail["holds"], start: number, end: number): number {
+  let sum = 0;
+  for (const h of holds ?? []) {
+    const from = Math.max(ms(h.from), start);
+    const to = Math.min(h.to === null ? end : ms(h.to), end);
+    if (Number.isFinite(from) && Number.isFinite(to) && to > from) sum += to - from;
+  }
+  return Math.min(sum, end - start);
 }
 
 /** The wave line: `Wave 2 (open), PR #41` or `Wave 3, being worked now`. */

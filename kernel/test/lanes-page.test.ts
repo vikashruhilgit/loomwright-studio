@@ -5,7 +5,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { isLaneStopWrite, LANE_STOP_OWNER_EVENT, lanePage, laneStopInputOf, parseLaneStatusDetail, stopOneLane } from "../src/loomwright/lane-page.js";
+import { isLaneStopWrite, LANE_STOP_OWNER_EVENT, laneHoldsOf, lanePage, laneStopInputOf, parseLaneStatusDetail, stopOneLane, waveOfBranch } from "../src/loomwright/lane-page.js";
 import { laneLogLines, laneSessionLog, laneSessionRows } from "../src/loomwright/lane-log.js";
 import { PsReadError, lanesRootOf, parsePsLine, psRead, psReadWith, readLanesOf, stopLane } from "../src/loomwright/lanes.js";
 import { laneReadInstallOf } from "../src/loomwright/lane-view.js";
@@ -181,6 +181,63 @@ describe("the Lanes page read (lanePage)", () => {
     const d = parseLaneStatusDetail(`note\n${j({ ...STATUS, lanes: [...STATUS.lanes, { lane: "nope" }], waves: [{ lanes: ["L1", "bad"], pr: 5 }] })}`);
     expect(d?.lanes.map((l) => l.lane)).toEqual(["L1", "L2"]);
     expect(d?.waves).toEqual([{ wave: null, state: null, pr: null, branch: null, lanes: ["L1"] }]);
+  });
+});
+
+// automate-2026-12-09-005520 as Loomwright 18.17.0's lane-status --json read it on 2026-12-12 (16:54:27Z), and L7's own
+// run file: its two built waves are rebuilds (`-w1-r2`, `-w2-r7`), so lane-status numbered neither and called L7's
+// wave 1 (the run's `## Current` says `wave: 3`); L7 sat held from 19:48:54Z to 09:34:31Z behind L9.
+const L7_WAVES = [
+  { built_at: "2026-12-10T12:07:49Z", branch: "wave/automate-2026-12-09-005520-w1-r2", pr: "https://github.com/vikashruhilgit/loomwright/pull/1148", lanes: ["L1", "L2", "L3"], wave: null, state: "merged" },
+  { built_at: "2026-12-11T18:35:57Z", branch: "wave/automate-2026-12-09-005520-w2-r7", pr: "https://github.com/vikashruhilgit/loomwright/pull/1165", lanes: ["L4", "L5", "L6"], wave: null, state: "merged" },
+];
+const L7_PROGRESS = [
+  "## Progress",
+  "- 2026-12-11T19:23:24Z run created (backlog .supervisor/lane-backlog.md, 1 item)",
+  "- trail-gate: clear — no open trail PR; sync skipped — already synced (main at origin/main)",
+  "- 2026-12-11T19:23:36Z picked .supervisor/requirements/2026-12-05-093303-one-close-out-leftover-handler-for-every-path.md",
+  "- 2026-12-11T19:48:54Z launch-pad saved .supervisor/jobs/pending/2026-12-12-one-close-out-leftover-handler-for-every-path.md",
+  "- 2026-12-11T19:48:54Z scope_hold — .supervisor/jobs/pending/2026-12-12-one-close-out-leftover-handler-for-every-path.md saved; held before the Supervisor phase for the coordinator's scope re-gate (lane-scope-check)",
+  "- 2026-12-11T20:04:54Z scope re-gate: scope_wait L9 (serialize)",
+  "- 2026-12-12T09:34:31Z scope re-gate released (serialized after L9 — merged PR #1171 head c66d4a377a2e)",
+  "- 2026-12-12T09:34:47Z auto_review suppressed (backup automate-2026-12-09-005520-L7.config-backup.json) — running the supervisor phase (fresh session)",
+  "- 2026-12-12T16:01:03Z ran /autonomous → PR https://github.com/vikashruhilgit/loomwright/pull/1173 (Supervisor completed, heal PASS after 3 Phase 4.5 iterations, PR #1173)",
+  "",
+].join("\n");
+
+describe("the wave and the held time of a lane (live L7, 2026-12-12)", () => {
+  it("numbers rebuilt waves from the branch lane-status reports, so L7's wave reads 3, not 1", () => {
+    const d = parseLaneStatusDetail(j({ ...STATUS, waves: L7_WAVES, next_wave: { wave: 1, lanes: ["L7", "L8", "L9"] } }));
+    expect(d?.waves.map((w) => [w.wave, w.state])).toEqual([[1, "merged"], [2, "merged"]]);
+    expect(d?.next_wave).toEqual({ wave: 3, lanes: ["L7", "L8", "L9"] });
+    // A built wave whose branch names no number: the next wave is left unnumbered, never counted.
+    const odd = parseLaneStatusDetail(j({ ...STATUS, waves: [L7_WAVES[0], { ...L7_WAVES[1], branch: "hand-built" }], next_wave: { wave: 1, lanes: ["L7"] } }));
+    expect(odd?.waves.map((w) => w.wave)).toEqual([1, null]);
+    expect(odd?.next_wave).toEqual({ wave: null, lanes: ["L7"] });
+    // Loomwright's own numbers stand when it gives them.
+    expect(parseLaneStatusDetail(j(STATUS))?.next_wave).toEqual({ wave: 2, lanes: ["L2"] });
+    expect([waveOfBranch("lw/automate/w1"), waveOfBranch("wave/x-w12"), waveOfBranch("wave/x-w2-r7"), waveOfBranch("wave/x-r7"), waveOfBranch(null)]).toEqual([null, 12, 2, null, null]);
+  });
+
+  it("reads L7's hold from its run file: scope_hold to the re-gate's release, the Serialize wait included", () => {
+    expect(laneHoldsOf(L7_PROGRESS)).toEqual([{ from: "2026-12-11T19:48:54Z", to: "2026-12-12T09:34:31Z" }]);
+    // Still held, a second hold after a release, and lines outside ## Progress or without a time: skipped.
+    const open = ["## Current", "- 2026-12-11T01:00:00Z scope_hold — not progress", "## Progress", "- scope_hold — no time", "- 2026-12-11T02:00:00Z scope_hold — a", "- 2026-12-11T02:10:00Z scope re-gate released (continue)", "- 2026-12-11T03:00:00Z scope_hold — b"].join("\n");
+    expect(laneHoldsOf(open)).toEqual([{ from: "2026-12-11T02:00:00Z", to: "2026-12-11T02:10:00Z" }, { from: "2026-12-11T03:00:00Z", to: null }]);
+    expect(laneHoldsOf("")).toEqual([]);
+  });
+
+  it("gives each lane its holds from its own run file on the Lanes page, null when the file can't be read", async () => {
+    mkdirSync(join(laneDir("L1"), ".supervisor", "automate"), { recursive: true });
+    writeFileSync(join(laneDir("L1"), ".supervisor", "automate", `${RUN}-L1.md`), L7_PROGRESS);
+    // A closed-out lane's run file sits in the checkout's .supervisor/automate.
+    writeFileSync(join(dir(), `${RUN}-L3.md`), "## Progress\n- 2026-12-08T17:30:00Z scope_hold — x\n- 2026-12-08T17:31:00Z scope re-gate released (continue)\n");
+    const view = await lanePage(env.store, env.checkout, RUN, deps);
+    expect(view?.lanes.map((l) => [l.lane, l.holds])).toEqual([
+      ["L1", [{ from: "2026-12-11T19:48:54Z", to: "2026-12-12T09:34:31Z" }]],
+      ["L2", null],
+      ["L3", [{ from: "2026-12-08T17:30:00Z", to: "2026-12-08T17:31:00Z" }]],
+    ]);
   });
 });
 

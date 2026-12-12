@@ -2323,6 +2323,12 @@ export interface LaneDetail {
   readonly ended_at: string | null;
   readonly steps: readonly LaneStep[];
   readonly wave: { readonly wave: number | null; readonly state: string | null; readonly pr: string | null; readonly branch: string | null } | null;
+  /**
+   * The spans the lane was held before its Supervisor phase (`scope_hold` to its release, a Serialize behind another
+   * lane included), read from its own run file (`laneHoldsOf` in `kernel/src/loomwright/lane-page.ts`); `to` is null
+   * while still held. `null` when the run file can't be read: the elapsed time is then shown whole.
+   */
+  readonly holds: readonly { readonly from: string; readonly to: string | null }[] | null;
   readonly counted_tokens: number;
   readonly partial: boolean;
   readonly progress: readonly LaneLogLine[];

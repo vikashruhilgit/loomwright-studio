@@ -68,6 +68,7 @@ function lane(over: Partial<LaneDetail>): LaneDetail {
     wave: { wave: 2, state: "working", pr: null, branch: null },
     counted_tokens: 182_400,
     partial: false,
+    holds: null,
     progress: [
       { kind: "text", at: "2026-12-10T10:02:00Z", tool: null, text: "Reading the requirement.", session: "s-1" },
       { kind: "tool", at: "2026-12-10T10:03:00Z", tool: "Bash", text: "Run the app's tests", session: "s-1" },
