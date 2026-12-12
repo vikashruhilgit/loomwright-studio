@@ -50,6 +50,7 @@ import { readActiveRunState } from "./retired-runs.js";
 import type { ParkedItem } from "./run-state.js";
 import type { Store } from "../store/store.js";
 import type { ConflictGrade, MergeOverlapCheck, MergeOverlapMode, MergeOverlapState, OverlapLane } from "../loomwright/merge-overlap.js";
+import { wrapUntrusted } from "../brain/context.js";
 
 /** The three answers: `go` (the kernel starts the invocation), `wait` (ask again later) and `park` (a person has to act). */
 export const MERGE_CHECK_ANSWERS = Object.freeze(["go", "wait", "park"] as const);
@@ -97,6 +98,30 @@ export type MergeOverlapFacts =
       readonly lanes: readonly Pick<OverlapLane, "lane" | "run" | "pr" | "shared" | "conflict" | "conflict_grade" | "conflict_files">[];
     };
 
+/**
+ * D80, invariant 3: the lanes' file paths are pull-request authors' text, and the answer below reaches the calling
+ * session's model. So a model sees them only inside the kernel's one untrusted-data wrapper (`wrapUntrusted`: an
+ * embedded `untrusted-data` tag is defused, so it can't close the block), each path capped at 200 characters; their
+ * control characters were already replaced when Loomwright's document was parsed (`merge-overlap.ts`).
+ */
+export const OVERLAP_UNTRUSTED_SOURCE = "merge-overlap";
+const capPath = (p: string): string => (p.length > 200 ? `${p.slice(0, 200)}…` : p);
+
+/** The facts as a model sees them: a read's `lanes` become one wrapped JSON text. */
+export type MergeOverlapFactsForModel =
+  | Exclude<MergeOverlapFacts, { readonly checked: "read" }>
+  | (Omit<Extract<MergeOverlapFacts, { readonly checked: "read" }>, "lanes"> & { readonly lanes: string });
+
+export function overlapForModel(facts: MergeOverlapFacts): MergeOverlapFactsForModel {
+  if (facts.checked !== "read") return facts;
+  const lanes = facts.lanes.map((l) => ({
+    ...l,
+    shared: l.shared.map(capPath),
+    conflict_files: l.conflict_files === null ? null : l.conflict_files.map((f) => ({ ...f, path: capPath(f.path) })),
+  }));
+  return { ...facts, lanes: wrapUntrusted(OVERLAP_UNTRUSTED_SOURCE, JSON.stringify(lanes)) };
+}
+
 /** `kernel_automate_merge_check`'s answer. */
 export type MergeCheckAnswer =
   | { readonly answer: "go"; readonly run_id: string; readonly ready_sha: string; readonly invocation: string; readonly overlap?: MergeOverlapFacts }
@@ -140,10 +165,11 @@ export function overlapVerdict(read: { readonly check: MergeOverlapCheck; readon
   if (r.check_failed) return { facts, park: `the repo's merge-overlap policy is refuse and Loomwright's check failed (${r.why ?? "no reason given"}); it fails closed` };
   const complex = r.lanes.filter((l) => l.conflict_grade === "complex");
   if (complex.length === 0 && grade !== "complex") return { facts, park: null };
-  const named = complex.map((l) => `${l.lane} of ${l.run} (${l.conflict_files?.length ?? l.shared.length} files: ${(l.conflict_files?.map((f) => f.path) ?? l.shared).slice(0, 5).join(", ")})`).join("; ");
+  const named = complex.map((l) => `${l.lane} of ${l.run} (${l.conflict_files?.length ?? l.shared.length} files: ${(l.conflict_files?.map((f) => f.path) ?? l.shared).slice(0, 5).map(capPath).join(", ")})`).join("; ");
   return {
     facts,
-    park: `the repo's merge-overlap policy is refuse and this pull request has a complex conflict with a live lane${named === "" ? "" : `: ${named}`}. The owner waits for the lane, or sets this project's policy to Warn`,
+    // the lane list is PR authors' text and this detail reaches the model: inside the one wrapper (invariant 3)
+    park: `the repo's merge-overlap policy is refuse and this pull request has a complex conflict with a live lane${named === "" ? "" : `:\n${wrapUntrusted(OVERLAP_UNTRUSTED_SOURCE, named)}\n`}. The owner waits for the lane, or sets this project's policy to Warn`,
   };
 }
 
