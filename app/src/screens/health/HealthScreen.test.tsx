@@ -146,6 +146,46 @@ describe("System health", () => {
     expect(screen.getByTestId(IDS.load).textContent).toContain("44 on 12 cores");
   });
 
+  it("a read slower than the poll is waited for, never overlapped or dropped, and its answer shows (the 2026-12-11 hang)", async () => {
+    const fake = fakeBridge();
+    let out = 0;
+    let most = 0;
+    // 12 s per answer, as GET /health took on the live kernel at load 15 to 20 on 12 cores, against a 5 s poll.
+    fake.route("GET /health", async () => {
+      out += 1;
+      most = Math.max(most, out);
+      await new Promise((done) => setTimeout(done, 12_000));
+      out -= 1;
+      return ok({ health: READING, freshness: { age_s: 0, refreshing: false, note: null } });
+    });
+    render(<HealthScreen api={fake.bridge} pollMs={5_000} />);
+    await settle(11_000);
+    expect(screen.getByTestId(IDS.source).textContent).toBe("Reading the machine…");
+    expect(fake.requestsTo("GET /health")).toHaveLength(1);
+    await settle(1_000);
+    // The first answer is shown, not thrown away because two polls came while it was out.
+    expect(screen.getByTestId(IDS.load).textContent).toContain("44 on 12 cores");
+    await settle(60_000);
+    expect(most).toBe(1);
+    // One read at a time: about one per 12 s answer plus the poll that follows it, never one per 5 s poll.
+    expect(fake.requestsTo("GET /health").length).toBeLessThanOrEqual(6);
+  });
+
+  it("stamps the cached reading with its age while the kernel refreshes, and says when the newest read failed", async () => {
+    const fake = fakeBridge();
+    let freshness = { age_s: 14, refreshing: true, note: null as string | null };
+    fake.route("GET /health", () => ok({ health: { ...READING, source: "loomwright", loomwright: { ...READING.loomwright, version: "18.16.1", machine_health: true } }, freshness }));
+    render(<HealthScreen api={fake.bridge} pollMs={5_000} />);
+    await settle();
+    expect(screen.getByTestId(IDS.source).textContent).toMatch(/^Read by Loomwright 18\.16\.1's machine-health\.sh, plus Studio's own sessions\. Read 14 s ago \(\d\d:\d\d:\d\d\), refreshing…$/);
+    freshness = { age_s: 0, refreshing: false, note: null };
+    await settle(5_000);
+    expect(screen.getByTestId(IDS.source).textContent).toMatch(/Read just now \(\d\d:\d\d:\d\d\)\.$/);
+    freshness = { age_s: 95, refreshing: false, note: "Loomwright's machine-health.sh gave no answer: timed out after 30 s." };
+    await settle(5_000);
+    expect(screen.getByTestId(IDS.source).textContent).toMatch(/Read 1 min ago \(\d\d:\d\d:\d\d\)\. The newest read failed, so these are the last good numbers: Loomwright's machine-health\.sh gave no answer: timed out after 30 s\.$/);
+  });
+
   it("shows Loomwright's own warnings as Loomwright's, and says where a low-disk warning comes from (D70 ruling 2)", async () => {
     const fake = fakeBridge();
     fake.route("GET /health", () => ok({ health: { ...READING, source: "loomwright", warnings: ["disk_low: / has 41 GB free"] } }));

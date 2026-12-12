@@ -70,7 +70,7 @@ function ownerModeOf(body: unknown): { readonly mode?: OwnerMode } | { readonly 
 function ownerGrantOf(body: unknown): { readonly grant?: OwnerGrant } | { readonly message: string } {
   const raw = (body as { owner_grant?: unknown } | undefined)?.owner_grant;
   if (raw === undefined) return {};
-  const bad = (why: string): { readonly message: string } => ({ message: `owner_grant must be {"kind": "jira" | "clickup", "tools": ["<tool>", ...]}: ${why}` });
+  const bad = (why: string): { readonly message: string } => ({ message: `owner_grant must be {"kind": "jira" | "clickup" | "slack", "tools": ["<tool>", ...]}: ${why}` });
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return bad("it is not an object");
   const keys = Object.keys(raw);
   if (keys.length !== 2 || !keys.includes("kind") || !keys.includes("tools")) return bad("it takes exactly kind and tools");

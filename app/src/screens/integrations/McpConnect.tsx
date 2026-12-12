@@ -422,6 +422,7 @@ function Wait({ kind, phase, controller }: { readonly kind: McpConnectionKind; r
 
 function Refused({ kind, refusal, message, controller, offline }: { readonly kind: McpConnectionKind; readonly refusal: McpRefusal; readonly message: string | undefined; readonly controller: McpController; readonly offline: boolean }) {
   const copy = mcpRefusalCopy(kind, refusal);
+  const unavailable = refusal.kind === "code" && refusal.code === "client_unavailable";
   return (
     <section className="integrations-sec" data-testid={IDS.mcpRefused} data-refusal={refusal.kind === "code" ? refusal.code : refusal.kind}>
       <div className="integrations-refusal" role="alert">
@@ -431,14 +432,21 @@ function Refused({ kind, refusal, message, controller, offline }: { readonly kin
         <p>{copy.text}</p>
         {message === undefined ? null : <p data-testid={IDS.mcpRefusedMessage}>{message}</p>}
       </div>
-      <p className="integrations-cap">You can try again. To connect, choose Allow on the page that opens.</p>
+      {/* A build without the service's app (D76) can never connect, so it offers no retry. */}
+      {unavailable ? (
+        <p className="integrations-cap">{`A build of Studio made with a ${MCP_VENDORS[kind].vendor} app connects in one click.`}</p>
+      ) : (
+        <p className="integrations-cap">You can try again. To connect, choose Allow on the page that opens.</p>
+      )}
       <div className="integrations-actions">
-        <Button variant="secondary" onClick={controller.dismiss} data-testid={IDS.mcpDismiss}>
+        <Button variant={unavailable ? "primary" : "secondary"} onClick={controller.dismiss} data-testid={IDS.mcpDismiss}>
           Close
         </Button>
-        <Button variant="primary" disabled={offline} title={offline ? "Needs the kernel" : undefined} onClick={() => controller.connect(kind)} data-testid={IDS.mcpRetry}>
-          Try again
-        </Button>
+        {unavailable ? null : (
+          <Button variant="primary" disabled={offline} title={offline ? "Needs the kernel" : undefined} onClick={() => controller.connect(kind)} data-testid={IDS.mcpRetry}>
+            Try again
+          </Button>
+        )}
       </div>
     </section>
   );
@@ -521,8 +529,8 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, now, contr
     designed = "none";
     body = (
       <div className="integrations-empty">
-        <h2>{`Connect ${name} so a playbook can read your tickets.`}</h2>
-        <p>{`Studio works with none. ${name} connects over MCP: you approve Studio at ${vendor} in your browser, the token stays in the Keychain, and each crew member sees only the tools you grant it.${kind === "clickup" ? " This is your personal ClickUp." : ""}`}</p>
+        <h2>{kind === "slack" ? "Connect Slack so Wright and your crew can search, read and, with your approval, post." : `Connect ${name} so a playbook can read your tickets.`}</h2>
+        <p>{`Studio works with none. ${name} connects over MCP: you approve Studio at ${vendor} in your browser, the token stays in the Keychain, and each crew member sees only the tools you grant it.${kind === "clickup" ? " This is your personal ClickUp." : kind === "slack" ? " Studio acts as you, and every post, reaction or edit waits for your approval." : ""}`}</p>
         <Button variant="primary" onClick={() => controller.connect(kind)} data-testid={IDS.mcpConnect} {...connectDis}>
           {`Connect ${name}`}
         </Button>
@@ -557,7 +565,11 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, now, contr
         {expired ? (
           <div className="integrations-inband" data-tone="danger" role="alert" data-testid={IDS.mcpExpired}>
             <WarnGlyph />
-            <span>{`${vendor} no longer accepts Studio's token: Studio tried to refresh it and failed. Playbooks that read ${name} tickets park. Reconnect to resume.`}</span>
+            <span>
+              {kind === "slack"
+                ? "Slack no longer accepts Studio's token: Studio tried to refresh it and failed. Slack reads and posts stop until you reconnect."
+                : `${vendor} no longer accepts Studio's token: Studio tried to refresh it and failed. Playbooks that read ${name} tickets park. Reconnect to resume.`}
+            </span>
           </div>
         ) : null}
         <dl className="integrations-kv">
@@ -615,7 +627,11 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, now, contr
           kind="confirm"
           wide
           title={`Disconnect ${name}?`}
-          description={`Deletes the tokens from the Keychain and drops every crew grant on them. Playbooks that read ${name} tickets park until you connect again.`}
+          description={
+            kind === "slack"
+              ? "Deletes the token from the Keychain and drops every crew grant on it. Slack reads and posts stop until you connect again."
+              : `Deletes the tokens from the Keychain and drops every crew grant on them. Playbooks that read ${name} tickets park until you connect again.`
+          }
           action={{ label: "Disconnect", onAction: () => void confirmDisconnect() }}
           cancelLabel="Cancel"
           onCancel={() => setConfirming(false)}

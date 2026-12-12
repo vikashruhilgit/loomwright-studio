@@ -61,7 +61,7 @@
 // graph, the Agent SDK never.
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { mcpConnectorGate } from "../integrations/mcp/connector.js";
-import type { McpKind } from "../integrations/mcp/rows.js";
+import type { McpKind, TrackerKind } from "../integrations/mcp/rows.js";
 import { MCP_TRACKERS, createMcpTicketReader } from "../integrations/mcp/trackers.js";
 import type { McpTicketReader } from "../integrations/mcp/trackers.js";
 import type { GitHubClient, GithubPollSpec, PollSpec, SourceItem } from "../integrations/types.js";
@@ -121,10 +121,10 @@ const POLL_SPEC_FIELDS = ["source", "repos", "filters", "interval_seconds"] as c
 const TRACKER_SPEC_FIELDS = ["source", "filters", "interval_seconds"] as const;
 
 /** The two ticket sources: the MCP connector kind each reads through. A tracker poll has no repos and no GitHub connector. */
-const TRACKER_SOURCES: Readonly<Record<"jira.issues" | "clickup.tasks", McpKind>> = Object.freeze({ "jira.issues": "jira", "clickup.tasks": "clickup" });
+const TRACKER_SOURCES: Readonly<Record<"jira.issues" | "clickup.tasks", TrackerKind>> = Object.freeze({ "jira.issues": "jira", "clickup.tasks": "clickup" });
 
 /** The tracker a poll `source` reads (`kind` and the owner's name for it), or `undefined` for a GitHub source. */
-export function trackerOf(source: string): { readonly kind: McpKind; readonly label: string } | undefined {
+export function trackerOf(source: string): { readonly kind: TrackerKind; readonly label: string } | undefined {
   if (!Object.hasOwn(TRACKER_SOURCES, source)) return undefined;
   const kind = TRACKER_SOURCES[source as keyof typeof TRACKER_SOURCES];
   return { kind, label: MCP_TRACKERS[kind].label };

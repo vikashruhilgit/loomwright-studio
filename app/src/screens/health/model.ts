@@ -1,7 +1,7 @@
 // System health (D70): the words and numbers the page and the Dock show. Pure. No threshold ships (invariant 1), so
 // nothing here judges a number "high" or colours it: the page shows raw numbers, the OS's own memory-pressure word as
 // the OS's, and Loomwright's admission state as Loomwright's behaviour.
-import type { HealthProcessOwner, HealthReading, HealthSummary, HealthKillRecord } from "../../api/contract";
+import type { HealthFreshness, HealthProcessOwner, HealthReading, HealthSummary, HealthKillRecord } from "../../api/contract";
 
 export const HEALTH_TEST_IDS = {
   screen: "health-screen",
@@ -101,6 +101,17 @@ export function ownerText(owner: HealthProcessOwner): string {
     case "other":
       return "Not Studio's or Loomwright's";
   }
+}
+
+/**
+ * When the shown reading was taken (D70). The kernel serves its last good reading at once while it takes a newer one,
+ * so a busy machine shows numbers stamped with their age, never an endless "Reading the machine…".
+ */
+export function freshnessText(freshness: HealthFreshness | undefined, clock: string): string {
+  if (freshness === undefined) return `Read at ${clock}.`;
+  const when = freshness.age_s < 2 ? `Read just now (${clock})` : `Read ${formatAge(freshness.age_s)} ago (${clock})`;
+  const note = freshness.note === null ? "" : ` The newest read failed, so these are the last good numbers: ${freshness.note}`;
+  return `${when}${freshness.refreshing ? ", refreshing…" : "."}${note}`;
 }
 
 /** Where the numbers came from. */

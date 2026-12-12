@@ -67,8 +67,12 @@ export const LONG_REQUEST_ROUTES: ReadonlySet<string> = new Set(["GET /automate/
  */
 export const SLOW_READ_TIMEOUT_MS = 60_000;
 
-/** The contract routes (`"<METHOD> <path>"`) that get `SLOW_READ_TIMEOUT_MS`. */
-export const SLOW_READ_ROUTES: ReadonlySet<string> = new Set(["GET /loomwright/workspaces/:id/lanes", "GET /loomwright/workspaces/:id/lanes/:run_id"]);
+/**
+ * The contract routes (`"<METHOD> <path>"`) that get `SLOW_READ_TIMEOUT_MS`. The health reads answer from the
+ * kernel's cached sample once there is one; only the first, which waits for `machine-health.sh` (up to its 30 s
+ * limit), needs the room: measured 2026-12-12 at load 15 to 20 on 12 CPUs, `GET /health` took 10 s to 13 s.
+ */
+export const SLOW_READ_ROUTES: ReadonlySet<string> = new Set(["GET /loomwright/workspaces/:id/lanes", "GET /loomwright/workspaces/:id/lanes/:run_id", "GET /health", "GET /health/summary"]);
 
 const TOKEN_SHAPE = /^[0-9a-f]{64}$/;
 

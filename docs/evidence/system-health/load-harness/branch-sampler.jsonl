@@ -1,0 +1,153 @@
+{"t":1797046175242,"ev":"probe","mine_scripts":1,"mh_all":13,"load1":122.17}
+{"t":1797046176780,"ev":"probe","mine_scripts":1,"mh_all":13,"load1":122.17}
+{"t":1797046177933,"ev":"probe","mine_scripts":1,"mh_all":14,"load1":123.52}
+{"t":1797046178977,"ev":"probe","mine_scripts":1,"mh_all":14,"load1":123.52}
+{"t":1797046179715,"ev":"probe","mine_scripts":1,"mh_all":15,"load1":123.52}
+{"t":1797046180874,"ev":"probe","mine_scripts":1,"mh_all":15,"load1":123.52}
+{"t":1797046181628,"ev":"probe","mine_scripts":1,"mh_all":15,"load1":123.52}
+{"t":1797046182666,"ev":"probe","mine_scripts":1,"mh_all":14,"load1":124.6}
+{"t":1797046184617,"ev":"probe","mine_scripts":1,"mh_all":13,"load1":124.6}
+{"t":1797046185847,"ev":"probe","mine_scripts":1,"mh_all":14,"load1":124.6}
+{"t":1797046186873,"ev":"probe","mine_scripts":1,"mh_all":14,"load1":124.6}
+{"t":1797046187861,"ev":"probe","mine_scripts":1,"mh_all":13,"load1":122.95}
+{"t":1797046188437,"ev":"probe","mine_scripts":1,"mh_all":13,"load1":122.95}
+{"t":1797046190630,"ev":"probe","mine_scripts":1,"mh_all":13,"load1":122.95}
+{"t":1797046192126,"ev":"probe","mine_scripts":1,"mh_all":13,"load1":126.08}
+{"t":1797046193367,"ev":"probe","mine_scripts":1,"mh_all":13,"load1":126.08}
+{"t":1797046193991,"ev":"probe","mine_scripts":1,"mh_all":12,"load1":126.08}
+{"t":1797046195600,"ev":"probe","mine_scripts":1,"mh_all":12,"load1":126.08}
+{"t":1797046196266,"ev":"probe","mine_scripts":1,"mh_all":12,"load1":126.08}
+{"t":1797046196898,"ev":"probe","mine_scripts":1,"mh_all":12,"load1":126.08}
+{"t":1797046199495,"ev":"probe","mine_scripts":1,"mh_all":12,"load1":124.47}
+{"t":1797046199885,"ev":"probe","mine_scripts":1,"mh_all":12,"load1":124.47}
+{"t":1797046201378,"ev":"probe","mine_scripts":1,"mh_all":10,"load1":124.47}
+{"t":1797046202637,"ev":"probe","mine_scripts":1,"mh_all":9,"load1":123.87}
+{"t":1797046204525,"ev":"probe","mine_scripts":1,"mh_all":9,"load1":123.87}
+{"t":1797046205625,"ev":"probe","mine_scripts":0,"mh_all":7,"load1":123.87}
+{"t":1797046207148,"ev":"probe","mine_scripts":0,"mh_all":7,"load1":123.87}
+{"t":1797046208211,"ev":"probe","mine_scripts":0,"mh_all":7,"load1":125.48}
+{"t":1797046208898,"ev":"probe","mine_scripts":0,"mh_all":6,"load1":125.48}
+{"t":1797046210035,"ev":"probe","mine_scripts":0,"mh_all":6,"load1":125.48}
+{"t":1797046210088,"ev":"read","who":"page","ms":36934,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":0,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046210088,"ev":"read","who":"dock","ms":36885,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":0,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046210088,"ev":"read","who":"page","ms":31108,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":0,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046210088,"ev":"read","who":"watch","ms":25467,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":0,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046210088,"ev":"read","who":"page","ms":25466,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":0,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046210088,"ev":"read","who":"dock","ms":21647,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":0,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046210088,"ev":"read","who":"page","ms":19456,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":0,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046210089,"ev":"read","who":"watch","ms":14486,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":0,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046210089,"ev":"read","who":"page","ms":13780,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":0,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046210089,"ev":"read","who":"page","ms":8710,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":0,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046210091,"ev":"read","who":"dock","ms":5528,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":0,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046210092,"ev":"read","who":"watch","ms":2941,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":0,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046210096,"ev":"read","who":"page","ms":2944,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":0,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046211588,"ev":"probe","mine_scripts":0,"mh_all":5,"load1":125.48}
+{"t":1797046212172,"ev":"probe","mine_scripts":0,"mh_all":5,"load1":122.72}
+{"t":1797046212177,"ev":"read","who":"page","ms":2,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":2,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046212845,"ev":"probe","mine_scripts":0,"mh_all":4,"load1":122.72}
+{"t":1797046214502,"ev":"probe","mine_scripts":0,"mh_all":4,"load1":122.72}
+{"t":1797046214991,"ev":"probe","mine_scripts":0,"mh_all":3,"load1":122.72}
+{"t":1797046216195,"ev":"probe","mine_scripts":0,"mh_all":3,"load1":122.72}
+{"t":1797046216721,"ev":"probe","mine_scripts":0,"mh_all":3,"load1":122.72}
+{"t":1797046217151,"ev":"read","who":"watch","ms":0,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":7,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046217176,"ev":"read","who":"page","ms":0,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":7,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046217814,"ev":"probe","mine_scripts":0,"mh_all":2,"load1":118.74}
+{"t":1797046218693,"ev":"probe","mine_scripts":0,"mh_all":2,"load1":118.74}
+{"t":1797046219566,"ev":"read","who":"dock","ms":1,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":9,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046219749,"ev":"probe","mine_scripts":0,"mh_all":2,"load1":118.74}
+{"t":1797046220715,"ev":"probe","mine_scripts":0,"mh_all":2,"load1":118.74}
+{"t":1797046221817,"ev":"probe","mine_scripts":0,"mh_all":2,"load1":118.74}
+{"t":1797046224486,"ev":"read","who":"page","ms":0,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":14,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046224811,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":109.79}
+{"t":1797046225933,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":109.79}
+{"t":1797046226587,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":109.79}
+{"t":1797046227153,"ev":"read","who":"watch","ms":0,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":17,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046227613,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":108.13}
+{"t":1797046228759,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":108.13}
+{"t":1797046229488,"ev":"read","who":"page","ms":1,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":19,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046229851,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":108.13}
+{"t":1797046230618,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":108.13}
+{"t":1797046231676,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":108.13}
+{"t":1797046232695,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":105.23}
+{"t":1797046233574,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":105.23}
+{"t":1797046234489,"ev":"read","who":"page","ms":0,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":24,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046234713,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":105.23}
+{"t":1797046234714,"ev":"read","who":"dock","ms":0,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":25,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046235667,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":105.23}
+{"t":1797046236642,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":105.23}
+{"t":1797046237154,"ev":"read","who":"watch","ms":0,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":27,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046237604,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":103.69}
+{"t":1797046238662,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":103.69}
+{"t":1797046239490,"ev":"read","who":"page","ms":0,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":29,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046239762,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":103.69}
+{"t":1797046240585,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":103.69}
+{"t":1797046241605,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":103.69}
+{"t":1797046242627,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":101.71}
+{"t":1797046243623,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":101.71}
+{"t":1797046244490,"ev":"read","who":"page","ms":0,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":34,"refreshing":false,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046244598,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":101.71}
+{"t":1797046245599,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":101.71}
+{"t":1797046246608,"ev":"probe","mine_scripts":0,"mh_all":0,"load1":101.71}
+{"t":1797046247157,"ev":"read","who":"watch","ms":3,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":37,"refreshing":true,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046247584,"ev":"probe","mine_scripts":1,"mh_all":1,"load1":100.22}
+{"t":1797046248591,"ev":"probe","mine_scripts":1,"mh_all":2,"load1":100.22}
+{"t":1797046249492,"ev":"read","who":"page","ms":0,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":39,"refreshing":true,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046249585,"ev":"probe","mine_scripts":1,"mh_all":2,"load1":100.22}
+{"t":1797046249714,"ev":"read","who":"dock","ms":0,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":40,"refreshing":true,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046250614,"ev":"probe","mine_scripts":1,"mh_all":2,"load1":100.22}
+{"t":1797046251619,"ev":"probe","mine_scripts":1,"mh_all":2,"load1":100.22}
+{"t":1797046252823,"ev":"probe","mine_scripts":1,"mh_all":2,"load1":97}
+{"t":1797046253611,"ev":"probe","mine_scripts":1,"mh_all":2,"load1":97}
+{"t":1797046254493,"ev":"read","who":"page","ms":0,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":44,"refreshing":true,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046254603,"ev":"probe","mine_scripts":1,"mh_all":2,"load1":97}
+{"t":1797046255598,"ev":"probe","mine_scripts":1,"mh_all":2,"load1":97}
+{"t":1797046256599,"ev":"probe","mine_scripts":1,"mh_all":2,"load1":97}
+{"t":1797046257158,"ev":"read","who":"watch","ms":0,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":47,"refreshing":true,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046257600,"ev":"probe","mine_scripts":1,"mh_all":2,"load1":93.15}
+{"t":1797046258648,"ev":"probe","mine_scripts":1,"mh_all":4,"load1":93.15}
+{"t":1797046259495,"ev":"read","who":"page","ms":0,"source":"kernel","fallback":"Loomwright's machine-health.sh gave no answer: timed out after 30 s.","load1":125.48,"fresh":{"age_s":49,"refreshing":true,"note":"Loomwright's machine-health.sh gave no answer: timed out after 30 s."}}
+{"t":1797046259678,"ev":"probe","mine_scripts":1,"mh_all":2,"load1":93.15}
+{"t":1797046260605,"ev":"probe","mine_scripts":0,"mh_all":1,"load1":93.15}
+{"t":1797046261622,"ev":"probe","mine_scripts":0,"mh_all":1,"load1":93.15}
+{"t":1797046262617,"ev":"probe","mine_scripts":0,"mh_all":1,"load1":89.06}
+{"t":1797046263625,"ev":"probe","mine_scripts":0,"mh_all":1,"load1":89.06}
+{"t":1797046264496,"ev":"read","who":"page","ms":0,"source":"loomwright","fallback":null,"load1":100.22,"fresh":{"age_s":4,"refreshing":false,"note":null}}
+{"t":1797046264644,"ev":"probe","mine_scripts":0,"mh_all":2,"load1":89.06}
+{"t":1797046264715,"ev":"read","who":"dock","ms":1,"source":"loomwright","fallback":null,"load1":100.22,"fresh":{"age_s":4,"refreshing":false,"note":null}}
+{"t":1797046265624,"ev":"probe","mine_scripts":0,"mh_all":2,"load1":89.06}
+{"t":1797046266607,"ev":"probe","mine_scripts":0,"mh_all":2,"load1":89.06}
+{"t":1797046267159,"ev":"read","who":"watch","ms":0,"source":"loomwright","fallback":null,"load1":100.22,"fresh":{"age_s":7,"refreshing":false,"note":null}}
+{"t":1797046267714,"ev":"probe","mine_scripts":0,"mh_all":2,"load1":85.29}
+{"t":1797046268636,"ev":"probe","mine_scripts":0,"mh_all":2,"load1":85.29}
+{"t":1797046269497,"ev":"read","who":"page","ms":0,"source":"loomwright","fallback":null,"load1":100.22,"fresh":{"age_s":9,"refreshing":false,"note":null}}
+{"t":1797046269669,"ev":"probe","mine_scripts":0,"mh_all":2,"load1":85.29}
+{"t":1797046270619,"ev":"probe","mine_scripts":0,"mh_all":2,"load1":85.29}
+{"t":1797046271654,"ev":"probe","mine_scripts":0,"mh_all":2,"load1":85.29}
+{"t":1797046272670,"ev":"probe","mine_scripts":0,"mh_all":2,"load1":81.34}
+{"t":1797046273677,"ev":"probe","mine_scripts":0,"mh_all":2,"load1":81.34}
+{"t":1797046274505,"ev":"read","who":"page","ms":6,"source":"loomwright","fallback":null,"load1":100.22,"fresh":{"age_s":14,"refreshing":true,"note":null}}
+{"t":1797046274606,"ev":"probe","mine_scripts":1,"mh_all":3,"load1":81.34}
+{"t":1797046275619,"ev":"probe","mine_scripts":1,"mh_all":3,"load1":81.34}
+{"t":1797046276661,"ev":"probe","mine_scripts":1,"mh_all":3,"load1":81.34}
+{"t":1797046277160,"ev":"read","who":"watch","ms":0,"source":"loomwright","fallback":null,"load1":100.22,"fresh":{"age_s":17,"refreshing":true,"note":null}}
+{"t":1797046277689,"ev":"probe","mine_scripts":1,"mh_all":3,"load1":79.39}
+{"t":1797046278647,"ev":"probe","mine_scripts":1,"mh_all":3,"load1":79.39}
+{"t":1797046279500,"ev":"read","who":"page","ms":0,"source":"loomwright","fallback":null,"load1":100.22,"fresh":{"age_s":19,"refreshing":true,"note":null}}
+{"t":1797046279674,"ev":"probe","mine_scripts":1,"mh_all":3,"load1":79.39}
+{"t":1797046279715,"ev":"read","who":"dock","ms":0,"source":"loomwright","fallback":null,"load1":100.22,"fresh":{"age_s":19,"refreshing":true,"note":null}}
+{"t":1797046280726,"ev":"probe","mine_scripts":1,"mh_all":3,"load1":79.39}
+{"t":1797046281628,"ev":"probe","mine_scripts":1,"mh_all":3,"load1":79.39}
+{"t":1797046282699,"ev":"probe","mine_scripts":1,"mh_all":3,"load1":77.04}
+{"t":1797046283646,"ev":"probe","mine_scripts":1,"mh_all":3,"load1":77.04}
+{"t":1797046284502,"ev":"read","who":"page","ms":1,"source":"loomwright","fallback":null,"load1":100.22,"fresh":{"age_s":24,"refreshing":true,"note":null}}
+{"t":1797046284640,"ev":"probe","mine_scripts":1,"mh_all":3,"load1":77.04}
+{"t":1797046285659,"ev":"probe","mine_scripts":1,"mh_all":3,"load1":77.04}
+{"t":1797046286649,"ev":"probe","mine_scripts":1,"mh_all":3,"load1":77.04}
+{"t":1797046287163,"ev":"read","who":"watch","ms":0,"source":"loomwright","fallback":null,"load1":100.22,"fresh":{"age_s":27,"refreshing":true,"note":null}}
+{"t":1797046287685,"ev":"probe","mine_scripts":1,"mh_all":3,"load1":74.63}
+{"t":1797046288669,"ev":"probe","mine_scripts":1,"mh_all":2,"load1":74.63}
+{"t":1797046289503,"ev":"read","who":"page","ms":1,"source":"loomwright","fallback":null,"load1":100.22,"fresh":{"age_s":29,"refreshing":true,"note":null}}
+{"t":1797046289805,"ev":"probe","mine_scripts":1,"mh_all":2,"load1":74.63}
+{"t":1797046290696,"ev":"probe","mine_scripts":0,"mh_all":1,"load1":74.63}
+{"t":1797046291693,"ev":"probe","mine_scripts":0,"mh_all":1,"load1":74.63}
+{"t":1797046292648,"ev":"probe","mine_scripts":0,"mh_all":1,"load1":73.54}

@@ -3,7 +3,7 @@
 //
 //   readHealth(ctx, deps?)        one fresh reading (never throws)
 //   healthContextOf(store, lw)    the context the kernel knows: saved checkouts, live Studio sessions, the active Loomwright
-//   HealthSampler                 a reading cached for `minIntervalMs`, so many readers share one sample
+//   HealthSampler                 one sample at a time, the last good one served with its age, to every reader
 //   summaryOf(reading)            the Dock's numbers
 //
 // Mechanism only (invariant 1): numbers and facts, no threshold, no verdict. Nothing here signals a process.
@@ -11,6 +11,7 @@ import type { Store } from "../store/store.js";
 import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
 import type { LiveStudioSession } from "./attribute.js";
 import { readHealth } from "./sample.js";
+import { SingleFlight } from "./single-flight.js";
 import type { HealthContext, HealthDeps } from "./sample.js";
 import type { MachineHealthSource, MachineSample } from "../automate/machine-health-source.js";
 import type { HealthReading, HealthSummary, MemoryPressure, ProcessReading } from "./types.js";
@@ -19,7 +20,9 @@ export type { AdmissionReading, DiskReading, HealthReading, HealthSource, Health
 export type { LiveStudioSession } from "./attribute.js";
 export type { ExecFn, ExecResult, HealthContext, HealthDeps, OsView } from "./sample.js";
 export { attributeProcesses, commandHash, isHostSessionCommand, isHostSessionProgram, ownerOfCwd, topPids } from "./attribute.js";
-export { PROCESS_TOP_N, REAL_DEPS, loomwrightCapability, readHealth } from "./sample.js";
+export { MACHINE_HEALTH_TIMEOUT_MS, PROCESS_TOP_N, REAL_DEPS, loomwrightCapability, readHealth, realExec } from "./sample.js";
+export { SingleFlight } from "./single-flight.js";
+export type { ReadOutcome, Served, SingleFlightOptions } from "./single-flight.js";
 
 /** The context the kernel knows: the owner's saved checkouts, Studio's live sessions with a group, and the active Loomwright. */
 export function healthContextOf(store: Store, loomwright: LoomwrightAdapterStatus | undefined, withoutProcesses = false): HealthContext {
@@ -41,27 +44,65 @@ export function summaryOf(reading: HealthReading): HealthSummary {
   return { at: reading.at, load1: reading.load?.one ?? null, cpus: reading.cpus, swap_used_mb: reading.memory.swap_used_mb, pressure: reading.memory.pressure, warnings: reading.warnings };
 }
 
+/** How long the last good reading is, and whether a newer one is being read: what the page stamps beside the numbers. */
+export interface HealthFreshness {
+  /** Seconds since the served reading was finished. */
+  readonly age_s: number;
+  /** A newer reading is being taken now. */
+  readonly refreshing: boolean;
+  /** Why the newest reading did not replace this one (machine-health.sh failed or timed out), or null. */
+  readonly note: string | null;
+}
+
+export interface HealthSnapshot {
+  readonly reading: HealthReading;
+  readonly freshness: HealthFreshness;
+}
+
+/** The longest gap between two readings, however slow or failing the machine's sample is. */
+export const HEALTH_MAX_BACKOFF_MS = 60_000;
+
+/** A fallback reading (the kernel's own) taken because the active Loomwright's machine-health.sh failed. */
+const lwFailed = (r: HealthReading): boolean => r.source === "kernel" && r.loomwright.machine_health && r.fallback_reason !== null;
+
 /**
- * One reading shared by every reader for `minIntervalMs` (the page polls, the Dock polls, the watch reads): the
- * machine is sampled at most once per interval, and a reading in flight is shared, never started twice.
+ * The one machine reading every reader shares: the page, the Dock and the machine watch. At most one sample runs at a
+ * time; a reader gets the last good reading at once with its age (`snapshot`), and only the first reader waits. The
+ * next sample is due `minIntervalMs` after the last one finished, or as long as that one took when it was slower, and
+ * a failed one doubles the gap up to `maxBackoffMs` (`./single-flight.ts`). It always reads the full table, so the
+ * Dock's summary and the page's processes are one sample, never two scripts.
  */
 export class HealthSampler {
-  readonly #minIntervalMs: number;
   readonly #deps: HealthDeps | undefined;
-  readonly #cache = new Map<string, { readonly atMs: number; readonly reading: Promise<HealthReading> }>();
+  readonly #flight: SingleFlight<HealthReading>;
 
-  constructor(minIntervalMs: number, deps?: HealthDeps) {
-    this.#minIntervalMs = minIntervalMs;
+  constructor(minIntervalMs: number, deps?: HealthDeps, options: { readonly maxBackoffMs?: number; readonly clock?: () => number } = {}) {
     this.#deps = deps;
+    this.#flight = new SingleFlight<HealthReading>({ minIntervalMs, maxBackoffMs: options.maxBackoffMs ?? HEALTH_MAX_BACKOFF_MS, clock: options.clock });
   }
 
-  read(ctx: HealthContext, nowMs: number): Promise<HealthReading> {
-    const key = ctx.withoutProcesses === true ? "summary" : "full";
-    const hit = this.#cache.get(key);
-    if (hit !== undefined && nowMs - hit.atMs < this.#minIntervalMs) return hit.reading;
-    const reading = readHealth(ctx, this.#deps);
-    this.#cache.set(key, { atMs: nowMs, reading });
-    return reading;
+  /** Whether a sample is running now. */
+  get inFlight(): boolean {
+    return this.#flight.inFlight;
+  }
+
+  /** The gap before the next sample is due. */
+  get gapMs(): number {
+    return this.#flight.gapMs;
+  }
+
+  /** The last good reading with its age; reads (and waits) only when there is none yet. Never throws. */
+  async snapshot(ctx: HealthContext): Promise<HealthSnapshot> {
+    const full: HealthContext = { ...ctx, withoutProcesses: false };
+    const served = await this.#flight.get(ctx.loomwright.status === "ok" ? ctx.loomwright.install_path : "", async () => {
+      const r = await readHealth(full, this.#deps);
+      return lwFailed(r) ? { value: r, ok: false, note: r.fallback_reason } : { value: r, ok: true };
+    });
+    return { reading: served.value, freshness: { age_s: Math.round(served.ageMs / 1000), refreshing: served.refreshing, note: served.note } };
+  }
+
+  async read(ctx: HealthContext): Promise<HealthReading> {
+    return (await this.snapshot(ctx)).reading;
   }
 }
 
@@ -111,7 +152,7 @@ export function machineSampleOf(r: HealthReading): MachineSample | undefined {
  * The machine watch's source (`setMachineHealthSource`): the System health page's own sampler, so the watch and the page
  * read one sample and never disagree. Never throws: a failed read is `undefined`.
  */
-export function healthWatchSource(sampler: HealthSampler, store: Store, loomwright: () => LoomwrightAdapterStatus | undefined, nowMs: () => number = () => Date.now()): MachineHealthSource {
+export function healthWatchSource(sampler: HealthSampler, store: Store, loomwright: () => LoomwrightAdapterStatus | undefined): MachineHealthSource {
   return Object.freeze({
     read: async (): Promise<MachineSample | undefined> => {
       let lw: LoomwrightAdapterStatus | undefined;
@@ -121,7 +162,7 @@ export function healthWatchSource(sampler: HealthSampler, store: Store, loomwrig
         lw = undefined;
       }
       try {
-        return machineSampleOf(await sampler.read(healthContextOf(store, lw), nowMs()));
+        return machineSampleOf(await sampler.read(healthContextOf(store, lw)));
       } catch {
         return undefined;
       }
