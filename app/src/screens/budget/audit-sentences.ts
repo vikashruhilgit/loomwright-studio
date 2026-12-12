@@ -185,7 +185,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       const where = by !== undefined ? `in Studio by ${by}` : e("source") === "policy" ? "by Loomwright's policy" : "outside Studio";
       return `${numbered("approval", g("id"))} was answered ${where}: ${label}${withText(g("action"), " · ")}.`;
     }
-    return `${numbered("approval", g("id"))} was ${g("decision") ?? "decided"}${withText(g("by"), " by ")}${withText(g("action"), " · ")}.`;
+    return `${numbered("approval", g("id"))} was ${g("decision") ?? "decided"}${withText(g("by"), " by ")}${withText(g("client"), " in ")}${withText(g("action"), " · ")}.`;
   },
   approval_grant_revoked: (p) => {
     const g = reader(p);
@@ -343,6 +343,43 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (state === "pulled") return `You pulled ${branch} in workspace ${g("workspace_id") ?? "?"} to GitHub's${withText(g("to"), ": now at ")}.`;
     if (state === "level") return `You pulled ${branch} in workspace ${g("workspace_id") ?? "?"}: it already matched GitHub's.`;
     return `Your pull of ${branch} in workspace ${g("workspace_id") ?? "?"} was refused (${words(state) ?? "no reason"}) and changed nothing${withText(g("message"), ": ")}.`;
+  },
+  // D77: the messaging gateway. Channel names and reasons are kernel codes; the owner's text itself is never in a payload.
+  gateway_away_kept: (p) => `You kept scheduled work running from ${reader(p)("channel") ?? "a paired channel"}.`,
+  gateway_channel_paired: (p) => {
+    const g = reader(p);
+    return `A messaging channel was paired: ${g("channel") ?? "unknown"}${paren(withText(words(g("text_mode")), "text "))}.`;
+  },
+  gateway_inbound_failed: (p) => {
+    const g = reader(p);
+    return `A message from ${g("channel") ?? "a channel"} could not be handled${withText(g("error"), ": ")}. Nothing was decided.`;
+  },
+  gateway_inbound_refused: (p) => {
+    const g = reader(p);
+    return `A ${g("kind") === "press" ? "button press" : "message"} from ${g("channel") ?? "a channel"} was refused${paren(words(g("reason")))}. Nothing was decided.`;
+  },
+  gateway_owner_text: (p) => {
+    const f = fields(p);
+    const chars = amount(f.chars);
+    return `You sent a message${withText(reader(p)("channel"), " from ")}${chars === undefined ? "" : ` (${chars} characters)`}. Typed text decides no card.`;
+  },
+  gateway_remote_mode_set: (p) => {
+    const f = fields(p);
+    const via = withText(reader(p)("via"), " from ");
+    if (f.on === true) return `Remote mode was turned on${via}: cards go to your paired channels.`;
+    if (f.on === false) return `Remote mode was turned off${via}.`;
+    return "Remote mode was changed.";
+  },
+  gateway_send_failed: (p) => {
+    const g = reader(p);
+    return `A card could not be sent to ${g("channel") ?? "a channel"}${withText(g("error"), ": ")}. It is still open in Studio.`;
+  },
+  gateway_settings_set: (p) => {
+    const f = fields(p);
+    const after = amount(f.send_after_minutes);
+    const timer = after === undefined ? "no send timer" : `send after ${after} ${after === "1" ? "minute" : "minutes"} unanswered`;
+    const outcomes = f.outcomes === true ? "outcome lines on" : f.outcomes === false ? "outcome lines off" : undefined;
+    return `The messaging gateway settings were set: ${timer}${withText(outcomes, ", ")}${withText(reader(p)("via"), ", from ")}.`;
   },
   // D70: System health's guarded kill of a leftover process. The card is the approval; these say what the kernel did.
   health_kill_requested: (p) => {
