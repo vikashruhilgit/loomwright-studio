@@ -151,17 +151,17 @@ describe("the Lanes page", () => {
       header: "AUT-OVERLAP",
       options: ["Continue in parallel", "Serialize", "Defer to next wave", "Revise"],
       asked_at: null,
-      scope: { gate: "AUT-OVERLAP" as const, waits_for: null, after: ["L1"], check: ["shares app/x.ts with L1"] },
+      scope: { gate: "AUT-OVERLAP", answerable: true, waits_for: null, check: ["shares app/x.ts with L1"] },
     };
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [lane(), lane({ lane: "L2", kernel_state: "stopped", questions: [held] })] }) }));
     fake.route("POST /loomwright/workspaces/:id/lanes/answer", (req) => {
-      expect(req.body).toEqual({ parent_run_id: RUN, lane: "L2", tool_use_id: "scope_hold", label: "Serialize", after: "L1" });
+      expect(req.body).toEqual({ parent_run_id: RUN, lane: "L2", tool_use_id: "scope_hold", label: "Serialize" });
       return ok({ ok: true, line: "L2 waits for L1.", status: "held" });
     });
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
     const row = await screen.findByTestId("loomwright-lane-scope-hold");
     expect(within(row).getByTestId("loomwright-lane-scope-check").textContent).toBe("shares app/x.ts with L1");
-    fireEvent.click(within(row).getByText("Serialize after L1"));
+    fireEvent.click(within(row).getByText("Serialize"));
     expect((await screen.findByTestId("loomwright-lane-scope-outcome")).textContent).toBe("L2 waits for L1.");
     expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")).toHaveLength(1);
   });
