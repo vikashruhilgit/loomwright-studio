@@ -189,6 +189,8 @@ describe("one parallel wave of Loomwright 18.17.0's coordinator protocol, throug
       `${L} lane-answer ${l9} scope_hold --owner-command ${OWN} <<< '{"answers": {"0": "Revise"}}'`,
       // the integrate merge stays confined to a live lane of this run
       `git -C ${co} merge --no-ff ${"a".repeat(40)} -m x`,
+      // events 112263 / 112543: the cd-chained form 18.17.0's bare printed merge invites (LW #1170 prints git -C instead)
+      `cd ${l9} && git merge --no-ff ${"a".repeat(40)} -m "Merge lane L8 (reqs/L8.md) PR #1166 — serialized before L9 (scope re-gate)" 2>&1 | tail -15`,
     ];
     for (const command of refused) {
       expect((await gate(command)).permissionDecision, command).toBe("deny");

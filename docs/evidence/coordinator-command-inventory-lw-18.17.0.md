@@ -47,7 +47,7 @@ This file decides every shape the protocol can issue, once.
 | 21 | `<L> lane-answer <lane> scope_hold --owner-command '<cmd>' --answer '<label>' [--via <client>]` (row 19's stdin form on 18.17.0) | 8a, the owner's re-gate answer | as rows 18 and 19. The kernel's own card answer (#447) runs it itself, outside the session gate |
 | 22 | `<L> lane-scope-check <lane\|L<n>>` | 8a | admitted (read-only). With LW PR #1170, a serialized lane's first line is `waiting — … no owner question …` |
 | 23 | `<L> lane-scope-decide <lane> continue\|serialize\|defer\|drop\|revise [--after L<m>] [--gate AUT-OVERLAP\|LP-SCOPE\|AUT-DRIFT]… [--owner-command '<cmd>']` | 8a, `no_pr_stop` | admitted |
-| 24 | the integrate merge `lane-scope-decide … serialize` prints: `git -C <lane> merge --no-ff <40-hex sha> -m "<msg>"` | 8a Serialize, once the other lane reads `ready_for_release` | **Studio admission (#448)**: exactly this shape, in a live lane of a run this session coordinates (D82). LW keeps printing the merge rather than running it. Its AG6 invariant (no lane subcommand merges) stays: reopening it is LW's call, and the printed line is already one plain command. The printed form is `git merge …` "in `<lane>`". A coordinator runs it as `git -C <lane> merge …`. A `cd <lane> && git merge …` is refused (event 111967) |
+| 24 | the integrate merge `lane-scope-decide … serialize` prints: `git -C <lane> merge --no-ff <40-hex sha> -m "<msg>"` | 8a Serialize, once the other lane reads `ready_for_release` | **Studio admission (#448)**: exactly this shape, in a live lane of a run this session coordinates (D82). LW keeps printing the merge rather than running it. Its AG6 invariant (no lane subcommand merges) stays: reopening it is LW's call, and the printed line is already one plain command. On 18.17.0 the printed form is a bare `git merge …` "in `<lane>`", so coordinators chain `cd <lane> && git merge … 2>&1 \| tail` first, every time, and are refused (events 111967, 112263, 112543) before retrying with `git -C`. **Fixed at the source in LW #1170**: the line is printed as `git -C <lane> merge --no-ff <sha> -m "<msg>"`, with "run the next line as it is (one command, no cd, no pipe)", and 8a says the same. Studio keeps refusing the chain |
 | 25 | `<H> lane-drain-check <lane>` | single-lane park | admitted |
 | 26 | `<H> lane-convert-ready <lane>` | step 9 and 10 | admitted |
 | 27 | `<H> lane-remove <lane> [--stop] [--abandon]` / `<L> lane-remove …` | `gone` lane, abandon | admitted |
@@ -81,17 +81,17 @@ Coordinator 509 raised AUT-DRIFT for L9 (card #138) while L9 was waiting on L8 a
 4. 8a maps a `drift` to the AUT-DRIFT question. The coordinator asked it, even noting "L8 is now ready_for_release, L9 was serialized behind it". Managers 506 and 510 then answered questions on it ("continue anyway", then "Revise"). `lane-answer` refused the result, since nothing in it was answerable.
 
 So **Loomwright's output led it there.** The plain line did not name the wait, 8a did not exclude a serialized lane, and the inbox text was not state-aware. The fix is at the source (LW PR #1170):
-- a waiting lane's `lane-status` line reads `scope_hold (L9 waits for L8 (Serialize): no owner question — …)`;
+- a waiting lane's `lane-status` line reads `scope_hold (waits for L8 after Serialize, no owner question: re-run the serialize now | … once L8 reads ready_for_release or closes out)`, and the wait also releases when L8 has already closed out (`awaiting_go`, or `done`), which `lane-scope-decide` now takes like `merged`;
 - `--json` carries `scope_wait: {after, ready}`;
 - the inbox row says "no owner question" and names the serialize re-run, "now" once L8 reads `ready_for_release`;
 - `lane-scope-check` prints a `waiting —` line first;
 - 8a says a serialized lane is not re-gated.
 
-On Studio's side, PR #447 (the held lane's card) is asked not to card, route to the Manager or offer "Serialize again" for a `scope_wait` row. Studio's current `question-routing.ts` routes that choice to the owner ("only the owner chooses Serialize again"). The re-run is the coordinator's mechanical step, under the owner's resume command.
+On Studio's side, PR #447 (merged) gives a `scope_wait` lane no card, no Manager wake and no "Serialize again" offer: `scopeHoldView` reads it not answerable, waiting for L8, and `question-routing.ts` refuses an answer with "there is nothing to answer". The live #138 case is pinned in `kernel/test/lane-scope-hold.test.ts`. The re-run is the coordinator's mechanical step, under the owner's resume command.
 
 ## Merge order
 
-- **LW #1169 and #1170** touch none of the wave-3 lanes' declared files:
+- **LW #1170** touches none of the wave-3 lanes' declared files, and **LW #1169** touches two of L7's (`automate-next-step.sh`, its fresh-phase `then` text, and the `automate-helpers.sh` header), so whichever lands second rebases:
   - L7: `remove.sh`, `automate-helpers.sh`, `automate-next-step.sh`, `per-item-loop.md`, new test parts;
   - L8 #1166: `capabilities.json`, `build-capabilities.sh`, `CAPABILITIES_CONTRACT.md`;
   - L9: plain-language skill, `janitor.md`, `prompt-token-budgets.json`.
