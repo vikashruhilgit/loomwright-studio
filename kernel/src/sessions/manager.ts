@@ -55,6 +55,7 @@ import type { MintedGithubToken } from "./github-session-auth.js";
 import { DRY_RUN_DENY_MESSAGE, classifyDryRunCall, dryRunUsage } from "./dry-run.js";
 import { GITHUB_CLI_DENY_REASON, draftDecision, draftDenyReason, draftPayloadOf, githubCliDecision } from "./draft-mode.js";
 import { latestOrphanReason } from "./orphans.js";
+import { SESSION_COMPACTED_EVENT, SESSION_CONTEXT_EVENT, contextTokensOf, contextWindowOf } from "./context-size.js";
 import { ALWAYS_HELD_TOOLS, boundaryDecision, boundaryDenyReason, classifyToolCall, decideToolUse, freezePolicy, mayCreateRunFile, NEVER_CATEGORIES, runGateView, runSystemPrompt, safeRunFileCreation, shellCommandOf, writeToolPath } from "./policy.js";
 import type { NeverCategory, ToolCallClass, ToolDecisionReason } from "./policy.js";
 import {
@@ -425,6 +426,13 @@ interface Attempt {
   readonly credentialFingerprint: string | undefined;
   /** The server answered this attempt (assistant output or a successful result): its credential works. Cleared once. */
   credentialAccepted: boolean;
+  /** The model this attempt runs (its launch's), for reading the context window off a result's `modelUsage`. */
+  readonly contextModel: string;
+  /**
+   * The context size of this attempt's newest main-loop API call (`contextTokensOf` of the last top-level assistant
+   * message's `usage`), recorded as `session_context` at each result. A subagent's messages are its own context.
+   */
+  lastContextTokens: number | undefined;
 }
 
 /** The outcome computed from a finished stream, before the group cleanup. */
@@ -1893,6 +1901,8 @@ export class SessionManager {
       confirmed: !config.resumeMode,
       credentialFingerprint: live.auth.credentialFingerprintOf?.(config.env),
       credentialAccepted: false,
+      contextModel: config.model,
+      lastContextTokens: undefined,
       query: undefined,
       child: undefined,
       pgid: undefined,
@@ -2220,6 +2230,21 @@ export class SessionManager {
     }
     // A turn started (the background work's notification): its own result closes a held input, not the grace.
     if (attempt.inputHeld && message.type === "assistant") this.#cancelHeldGrace(attempt);
+    // The context size: the newest main-loop API call's (each streamed assistant message of one call carries its usage).
+    if (message.type === "assistant" && message.parent_tool_use_id === null) {
+      const tokens = contextTokensOf((message.message as { usage?: unknown }).usage);
+      if (tokens !== undefined) attempt.lastContextTokens = tokens;
+    }
+    // A compaction the CLI did on its own is recorded, so a thread that lost detail is never silent about it.
+    if (message.type === "system" && message.subtype === "compact_boundary") {
+      const meta = (message as { compact_metadata?: { trigger?: unknown; pre_tokens?: unknown; post_tokens?: unknown } }).compact_metadata;
+      this.#recordSafely(SESSION_COMPACTED_EVENT, live.id, {
+        trigger: typeof meta?.trigger === "string" ? meta.trigger : null,
+        pre_tokens: typeof meta?.pre_tokens === "number" ? meta.pre_tokens : null,
+        post_tokens: typeof meta?.post_tokens === "number" ? meta.post_tokens : null,
+      });
+      attempt.lastContextTokens = undefined;
+    }
     if (message.type === "system" && message.subtype === "api_retry") {
       if (message.error_status === 401 || message.error === "authentication_failed") {
         this.#authFail(live, attempt, message.error_status, message.error);
@@ -2236,6 +2261,11 @@ export class SessionManager {
     }
     if (message.type === "result") {
       attempt.lastResult = message;
+      // The session's context size at this result (the thread rollover and the thread figures read it).
+      if (attempt.lastContextTokens !== undefined) {
+        const window = contextWindowOf((message as { modelUsage?: unknown }).modelUsage, attempt.contextModel);
+        this.#recordSafely(SESSION_CONTEXT_EVENT, live.id, { tokens: attempt.lastContextTokens, window, model: attempt.contextModel });
+      }
       // A cumulative total for the SDK session: the last one replaces the one before.
       if (live.dryRun !== undefined) live.dryRun.lastModelUsage = (message as { modelUsage?: unknown }).modelUsage;
       if (message.subtype === "success" && isSuccessResult(message)) {

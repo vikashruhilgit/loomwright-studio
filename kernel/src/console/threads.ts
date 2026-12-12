@@ -16,11 +16,12 @@
 //       and `session_title` (its session's title, `../brain/titles.ts`; null
 //       when it had no session), and `threads` is one `ThreadFigures` per
 //       thread a message item of the page is in, by thread id: its title (the
-//       owner's rename wins), message count, the tokens its latest reply read
-//       (that session's context size: input + cache-read + cache-write of its
-//       `sessions.model_usage_json`; deliberately NOT D26's counted tokens,
-//       which add output and drop cache reads for limits: output is not
-//       context, cache reads are) and, when its summary
+//       owner's rename wins), message count, the context size of its latest
+//       reply's session (its newest `session_context` reading,
+//       `../sessions/context-size.ts`: the newest main-loop call's input +
+//       cache-read + cache-write + output; null for a session that ran
+//       before it was recorded. Not `sessions.model_usage_json`, which is a
+//       cumulative billing total across every call and resume) and, when its summary
 //       file exists, the summary's size in tokens ESTIMATED as characters / 4.
 //       Tokens only, never dollars (D24)
 //
@@ -119,6 +120,7 @@ import type { Continuation } from "../brain/threads.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { enqueueEvent } from "../loop/queue.js";
 import { TERMINAL_STATUSES, isTerminalStatus } from "../sessions/types.js";
+import { latestSessionContext } from "../sessions/context-size.js";
 import type { Store } from "../store/store.js";
 import { emptyConsolePart } from "./types.js";
 import type { ConsolePart } from "./types.js";
@@ -204,7 +206,7 @@ export interface ThreadFigures {
   readonly renamed: boolean;
   /** How many `brain_messages` rows the thread holds. */
   readonly messages: number;
-  /** Input + cache-read + cache-write tokens of the session of the thread's newest replied row, from its `model_usage_json`: its context size, deliberately NOT D26's counted tokens (those add output and drop cache reads for limits; output is not context, cache reads are); null when none has a reading. */
+  /** The context size of the session of the thread's newest replied row (its newest `session_context` reading: the newest main-loop call's input + cache-read + cache-write + output, `../sessions/context-size.ts`); null when that session has no reading (it ran before readings were recorded). */
   readonly latest_reply_tokens: number | null;
   /** The summary file's size in tokens, an ESTIMATE (characters / 4, rounded up); null when the thread has no summary file. */
   readonly summary_estimated_tokens: number | null;
@@ -445,10 +447,12 @@ function messageItemOf(store: Store, row: BrainMessageRow): ThreadMessageItem {
 const tokenField = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.trunc(v) : 0);
 
 /**
- * The tokens a session read: input + cache-read + cache-write over every
- * model in its `model_usage_json` (`{<model>: {inputTokens, …}}`, the SDK's
- * `result.modelUsage` as stored). Null for no reading, or text that is not
- * a JSON object.
+ * The tokens a session read over its whole life: input + cache-read +
+ * cache-write over every model in its `model_usage_json` (`{<model>:
+ * {inputTokens, …}}`, the SDK's `result.modelUsage` as stored). Null for no
+ * reading, or text that is not a JSON object. A cumulative billing total, NOT
+ * the context size (2026-12-12: live session 311 reads ~17.97M), so the
+ * thread figures no longer use it: they read `latestSessionContext`.
  */
 export function readTokensOf(modelUsageJson: string | null): number | null {
   if (modelUsageJson === null) return null;
@@ -474,13 +478,13 @@ const THREAD_ROWS = "SELECT ? AS id UNION SELECT message_id FROM brain_message_t
 /** Thread `thread`'s figures (`ThreadFigures`). */
 export function threadFiguresOf(store: Store, thread: number): ThreadFigures {
   const counted = store
-    .prepare<number[], { messages: number; agent: string | null; usage: string | null }>(
+    .prepare<number[], { messages: number; agent: string | null; session: number | null }>(
       `SELECT (SELECT count(*) FROM brain_messages m WHERE m.id IN (${THREAD_ROWS})) AS messages,
               (SELECT agent FROM brain_messages WHERE id = ?) AS agent,
-              (SELECT s.model_usage_json FROM brain_messages m JOIN sessions s ON s.id = m.session_id
-                WHERE m.id IN (${THREAD_ROWS}) AND m.reply_text IS NOT NULL ORDER BY m.id DESC LIMIT 1) AS usage`,
+              (SELECT m.session_id FROM brain_messages m
+                WHERE m.id IN (${THREAD_ROWS}) AND m.reply_text IS NOT NULL AND m.session_id IS NOT NULL ORDER BY m.id DESC LIMIT 1) AS session`,
     )
-    .get(thread, thread, thread, thread, thread) as { messages: number; agent: string | null; usage: string | null };
+    .get(thread, thread, thread, thread, thread) as { messages: number; agent: string | null; session: number | null };
   const agent = counted.agent ?? ASK_AGENT;
   const read = readThreadSummary(store.dataDir, agent, thread, MAX_THREAD_SUMMARY_CHARS);
   const summaryChars = read.problem === null ? read.text.length + read.cut : null;
@@ -490,7 +494,7 @@ export function threadFiguresOf(store: Store, thread: number): ThreadFigures {
     title: threadTitle(store, thread),
     renamed: ownerTitle(store, thread) !== null,
     messages: counted.messages,
-    latest_reply_tokens: readTokensOf(counted.usage),
+    latest_reply_tokens: counted.session === null ? null : (latestSessionContext(store, counted.session)?.tokens ?? null),
     summary_estimated_tokens: summaryChars === null ? null : Math.ceil(summaryChars / 4),
   };
 }
