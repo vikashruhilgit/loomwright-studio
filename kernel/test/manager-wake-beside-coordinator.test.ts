@@ -403,4 +403,50 @@ describe("the coordinator's copy of a lane's question folds into the lane's (app
     const refs = wakes().map((w) => w.source_ref);
     for (const id of [unnamed, both, other, l18]) expect(refs).toContain(`lw-manager-question:${id}`);
   });
+
+  // The real store, no mocks: a temp trigger on the copy's row stands in for what happens between the fold's read and
+  // decideApproval's write. RAISE(IGNORE) makes the guarded UPDATE change nothing, which decideApproval reports as
+  // approval_not_pending, exactly as when the owner decided the card meanwhile; RAISE(ABORT) is a store failure.
+  function onDecide(copy: number, action: string): void {
+    store.prepare(`CREATE TEMP TRIGGER fold_race BEFORE UPDATE ON main.approvals WHEN old.id = ${copy} BEGIN SELECT ${action}; END`).run();
+  }
+  const foldEvents = (kind: string): Record<string, unknown>[] =>
+    (store.prepare("SELECT payload_json FROM events WHERE kind = ? ORDER BY id").pluck().all(kind) as string[]).map((j) => JSON.parse(j) as Record<string, unknown>);
+
+  it("a copy decided by the owner between the match and the fold (approval_not_pending) is skipped quietly, and the sweep goes on", () => {
+    const coordinator = runSession("running");
+    linkLanes(coordinator);
+    laneQuestion(coordinator, "L8", L8_TOOL);
+    const copy = coordinatorCard(coordinator, COPY);
+    laneAnswered("L8", L8_TOOL, "Save and exit", MANAGER);
+    onDecide(copy, "RAISE(IGNORE)");
+    expect(() => wakeManagersOnRunEvents(store, clock, CATALOG)).not.toThrow();
+    expect(getApproval(store, copy)?.status).toBe("pending");
+    expect(foldEvents("owner_question_folded")).toEqual([]);
+    expect(foldEvents("owner_question_fold_failed")).toEqual([]);
+  });
+
+  it("any other failure leaves the copy the owner's, is recorded once per card, and never stops the sweep's wakes", () => {
+    const coordinator = runSession("running");
+    linkLanes(coordinator);
+    laneQuestion(coordinator, "L9", L9_TOOL);
+    laneQuestion(coordinator, "L8", L8_TOOL);
+    const copy = coordinatorCard(coordinator, COPY);
+    laneAnswered("L8", L8_TOOL, "Save and exit", MANAGER);
+    onDecide(copy, `RAISE(ABORT, 'disk on fire ${"x".repeat(600)}')`);
+    expect(() => wakeManagersOnRunEvents(store, clock, CATALOG)).not.toThrow();
+    // The wakes after the fold still ran: lane L9's question, still unanswered, has its wake.
+    expect(wakes().map((w) => w.source_ref)).toContain(`lw-manager-lane:${laneRun}:L9:${L9_TOOL}`);
+    expect(getApproval(store, copy)?.status).toBe("pending");
+    wakeManagersOnRunEvents(store, clock, CATALOG);
+    const failed = foldEvents("owner_question_fold_failed");
+    expect(failed).toHaveLength(1);
+    expect(failed[0]?.approval_id).toBe(copy);
+    expect(String(failed[0]?.error)).toMatch(/^disk on fire x/);
+    expect(String(failed[0]?.error).length).toBeLessThanOrEqual(501);
+    // Once the cause is gone, the next sweep folds it.
+    store.prepare("DROP TRIGGER temp.fold_race").run();
+    wakeManagersOnRunEvents(store, clock, CATALOG);
+    expect(getApproval(store, copy)).toMatchObject({ status: "approved", decided_by: MANAGER });
+  });
 });

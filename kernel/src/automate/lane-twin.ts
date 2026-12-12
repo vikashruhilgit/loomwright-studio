@@ -28,6 +28,8 @@ import { runLaunchOf } from "./run-sessions.js";
 
 /** The event the kernel appends when it decides a twin with its lane question's answer. */
 export const TWIN_FOLDED_EVENT = "owner_question_folded";
+/** A fold that failed for a reason other than the decided-meanwhile race: `{approval_id, error}` (`foldLaneTwins`). */
+export const TWIN_FOLD_FAILED_EVENT = "owner_question_fold_failed";
 
 /** A card's lane twin: the lane question it re-asks, and the card's own question. */
 export interface LaneTwin {

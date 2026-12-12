@@ -68,10 +68,10 @@ import {
   runContextOf,
 } from "./question-routing.js";
 import type { CatalogRead, QuestionSettings } from "./question-routing.js";
-import { decideApproval } from "../approvals/store.js";
-import { appendEvent } from "../loop/internal.js";
+import { ApprovalError, decideApproval } from "../approvals/store.js";
+import { appendEvent, clip, errorMessage } from "../loop/internal.js";
 import { resumeComing } from "../loomwright/coordinator-wake.js";
-import { TWIN_FOLDED_EVENT, laneAnswerOf, laneTwinOf } from "./lane-twin.js";
+import { TWIN_FOLDED_EVENT, TWIN_FOLD_FAILED_EVENT, laneAnswerOf, laneTwinOf } from "./lane-twin.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { lastSessionMessage, laterRunSessionOf } from "./run-sessions.js";
 import { MANAGER_RUN_REF, laneQuestionSettled, stopMovedOn } from "./stale-run-wake.js";
@@ -410,11 +410,28 @@ function foldLaneTwins(store: Store, p: Project, now: Date): number {
         );
       });
       n++;
-    } catch {
-      // Decided meanwhile (the owner, by hand): nothing to fold.
+    } catch (err) {
+      // Decided meanwhile (the owner, by hand, between the read above and the write): nothing to fold.
+      if (err instanceof ApprovalError) continue;
+      // Anything else is a defect, not a race. A throw here would end this sweep before the wakes below run, for this
+      // project and every later one, on every tick while the card stays pending (the loop only records it as
+      // due_work_failed). So the card stays the owner's, the failure is recorded once per card, and the sweep goes on.
+      recordFoldFailure(store, row.id, row.requesting_session, err, at);
     }
   }
   return n;
+}
+
+/** `owner_question_fold_failed`, once per card: `{approval_id, error}` (the message, clipped to 500 characters). */
+function recordFoldFailure(store: Store, approvalId: number, sessionId: number, err: unknown, at: string): void {
+  const seen = store
+    .prepare<[number], number>(
+      `SELECT COUNT(*) FROM events WHERE kind = '${TWIN_FOLD_FAILED_EVENT}' AND json_valid(payload_json) AND json_extract(payload_json, '$.approval_id') = ?`,
+    )
+    .pluck()
+    .get(approvalId) as number;
+  if (seen > 0) return;
+  appendEvent(store, TWIN_FOLD_FAILED_EVENT, { sessionId, taskId: null }, { approval_id: approvalId, error: clip(errorMessage(err), 500) }, at);
 }
 
 const lastRunFileSweep = new Map<number, number>();

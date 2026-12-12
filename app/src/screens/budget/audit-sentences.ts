@@ -605,6 +605,14 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const who = by === undefined || by === "owner" ? "you" : agentOf(r, by, by);
     return `Studio answered the coordinator's copy of ${g("lane") ?? "a lane"}'s question${card} with the lane's answer, ${g("label") ?? ""} (given by ${who}).`;
   },
+  // D78: folding that copy failed for a reason other than the owner deciding it meanwhile; the card stays yours
+  // (`foldLaneTwins`, recorded once per card): `{approval_id, error}`.
+  owner_question_fold_failed: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const card = typeof f.approval_id === "number" && Number.isFinite(f.approval_id) ? ` (card #${f.approval_id})` : "";
+    return `Studio could not answer the coordinator's copy of a lane's question${card} with the lane's answer, so it is still yours to answer${withText(g("error"), ": ")}.`;
+  },
   // The owner's Stop on one lane from the Lanes page (`kernel/src/loomwright/lane-page.ts`).
   lane_stop_owner: (p) => {
     const g = reader(p);
