@@ -219,11 +219,20 @@ export const RUN_EXCLUSIONS: readonly RunExclusion[] = Object.freeze([
   // ---- Deliberate: outward posts, memory writes, harness hooks, refused subcommands ----
   {
     id: "outward-scripts",
-    match: { type: "script", deny: NOT_LISTED, scripts: ["send-webhook.sh", "automate-merge-watch.sh", "automate-trail.sh", "automate-wave.sh", "lane-sampler.sh"] },
+    match: { type: "script", deny: NOT_LISTED, scripts: ["send-webhook.sh", "automate-merge-watch.sh", "automate-trail.sh", "automate-wave.sh"] },
     kinds: ALL,
     reason_class: "posts outward past the approval gate",
     reason: "launch.ts:202-206, :233: each posts a webhook, pushes, or opens a PR itself, past the approval gate (invariant 3); the driver runs what safe mode needs.",
     consequence: "consequence if denied: no webhook or trail PR from the session; the rail and the gate see the session's own git push and gh pr create.",
+  },
+  {
+    id: "lane-sampler-shape",
+    match: { type: "script", deny: NOT_LISTED, scripts: ["lane-sampler.sh"] },
+    kinds: ["parallel"],
+    reason_class: "refused subcommand or driver option",
+    reason:
+      "2026-12-12 (events 98411, 98860, 108450): the coordinator's sampler is admitted only as exactly `bash <install>/scripts/lane-sampler.sh --parent-run-id <its own run id> --parent-pid <digits>` (`LANE_SAMPLER`, `sessions/loomwright-scripts.ts`), started detached with `run_in_background`. A bare mention, a placeholder, a foreign run id, `$PPID` or any other option (`--root`, `--fleet-log`, `--once`) is refused. No other kind runs it (no lanes).",
+    consequence: "consequence if denied: no fleet log, memory guard or hold-rule tick for the wave; the coordinator retries in the admitted shape.",
   },
   {
     id: "memory-writes",

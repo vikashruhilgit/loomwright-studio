@@ -451,6 +451,49 @@ function basenameOf(path: string): string {
 const BASH_WORD = "bash ";
 
 /**
+ * Loomwright's fleet sampler for a `--parallel` wave (`skills/automate-loop/lanes.md` step 7, Loomwright 18.16.1): the
+ * coordinator starts it as its own detached child (`run_in_background`; a `&` is a metacharacter, refused before this),
+ * and it runs the owner's machine hold rule each sample (`automate-hold.sh tick-run`, D70). Admitted to the coordinator
+ * only (`ToolPolicy.loomwrightLaneCoordinator`), and only in the shape `laneSamplerArgsRunId` reads, for the run the
+ * call is pinned to.
+ */
+export const LANE_SAMPLER = "lane-sampler.sh";
+
+/** A process id as the sampler's `--parent-pid` must be written: digits, no leading zero (never `$PPID`, never 0). */
+const SAMPLER_PID = /^[1-9][0-9]{0,9}$/;
+
+/**
+ * The run id a sampler call's arguments name, or `undefined` unless they are exactly `--parent-run-id <run id>
+ * --parent-pid <pid>` (the two pairs in either order, each once, nothing else: no `--root`, `--fleet-log`,
+ * `--interval`, `--max-samples` or `--once`, which would move what it reads or writes). Read as bash passes the words
+ * (`shellWords`, fail closed). Pure.
+ */
+function laneSamplerArgsRunId(args: string): string | undefined {
+  const words = shellWords(args);
+  if (words === undefined || words.length !== 4) return undefined;
+  const pairs = new Map<string, string>();
+  for (let i = 0; i < 4; i += 2) pairs.set(words[i] as string, words[i + 1] as string);
+  const runId = pairs.get("--parent-run-id");
+  const pid = pairs.get("--parent-pid");
+  if (pairs.size !== 2 || runId === undefined || pid === undefined) return undefined;
+  return LOOMWRIGHT_RUN_ID.test(runId) && SAMPLER_PID.test(pid) ? runId : undefined;
+}
+
+/**
+ * The run id a Bash `command` asks the sampler to watch when it is an admitted path to `lane-sampler.sh` in its one
+ * shape (`laneSamplerArgsRunId`), else `undefined`. The gate uses it to pin an unpinned coordinator (a new parallel
+ * run, whose id Loomwright makes after launch) to its checkout's one running parallel run before it decides. Pure.
+ */
+export function laneSamplerRunId(command: string, admitted: readonly string[]): string | undefined {
+  const sampler = admitted.find((p) => basenameOf(p) === LANE_SAMPLER);
+  if (sampler === undefined) return undefined;
+  for (const head of [`${BASH_WORD}${sampler} `, `${BASH_WORD}"${sampler}" `]) {
+    if (command.startsWith(head)) return laneSamplerArgsRunId(command.slice(head.length - 1));
+  }
+  return undefined;
+}
+
+/**
  * An unquoted path word bash reads as written: absolute, and only characters
  * that no expansion touches (no quote, backslash, glob, brace, tilde, `!`,
  * `#`, space or tab).
@@ -502,6 +545,12 @@ export function matchLoomwrightScript(
   }
   if (after !== "" && !after.startsWith(" ")) return undefined;
   if (!admitted.includes(path)) return undefined;
+  if (basenameOf(path) === LANE_SAMPLER) {
+    // The coordinator's own sampler only, at its one shape, for the run this call is pinned to (`laneSamplerRunId`).
+    if (!laneCoordinator) return undefined;
+    const sampled = laneSamplerArgsRunId(after);
+    return sampled !== undefined && runId !== undefined && sampled === runId ? path : undefined;
+  }
   if (laneCoordinator) {
     if (asksCoordinatorRefused(path, after)) return undefined;
   } else {

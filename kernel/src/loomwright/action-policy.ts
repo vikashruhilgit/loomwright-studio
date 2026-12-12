@@ -124,7 +124,8 @@ export const NEVER_ADMITTED_SCRIPTS: Readonly<Record<string, string>> = Object.f
   "hook-dispatch-on-pr-create.sh": "starts a claude process the kernel does not own",
   "automate-merge-watch.sh": "merges past the kernel's merge check",
   "automate-wave.sh": "builds and merges wave PRs past the kernel's merge check",
-  "lane-sampler.sh": "starts detached lane processes",
+  // Only a parallel run's coordinator runs it, as its own detached child for its own run (`AUTOMATE_PARALLEL_RUN_POLICY`).
+  "lane-sampler.sh": "runs only as a parallel coordinator's own wave sampler",
   // 28q (owner, 2026-12-06): it reaches an external budget CLI and history store past the kernel.
   "automate-budget.sh": "reaches an external budget store past the kernel (owner ruling 28q)",
   "adapters/usage-budget.sh": "reaches an external budget store past the kernel (owner ruling 28q)",

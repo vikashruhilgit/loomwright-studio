@@ -275,8 +275,8 @@ const RUN_TOOLS: readonly string[] = Object.freeze(["Skill", "Read", "Write", "E
  * phases only, `INLINE_PHASE_SCRIPTS`), `automate-wave.sh` (`wave-build` pushes and opens a PR
  * past the approval gate), `automate-merge-watch.sh` (a detached
  * watcher whose close-out pushes a trail PR and posts a webhook; the driver arms
- * it itself) and `lane-sampler.sh` (a `--parallel` lane sampler that posts a
- * webhook). An admitted script's own merging, pushing or spawning subcommands are
+ * it itself) and `lane-sampler.sh` (a `--parallel` wave's sampler: only the
+ * coordinator runs it, `AUTOMATE_PARALLEL_SCRIPTS`). An admitted script's own merging, pushing or spawning subcommands are
  * refused too (`LOOMWRIGHT_DENIED_SUBCOMMANDS`, `sessions/loomwright-scripts.ts`).
  * A script the run calls by another path, or that is not listed, stays denied (a
  * live-run finding, never a wider grant).
@@ -465,12 +465,23 @@ export const MERGE_PARKED_TRUSTED_RUN_POLICY: ToolPolicy = Object.freeze({
  * backlog run's (`AUTOMATE_RUN_SCRIPTS`: the coordinator runs the same start, intake, gates and resume reconcile), plus
  * `automate-lanes.sh` (the lanes; `COORDINATOR_ALLOWED_SUBCOMMANDS` lists which subcommands), `automate-wave.sh`
  * (`wave-build` only: pushes the wave branch and opens the wave PR, owner question e), `automate-budget.sh` (`fit`
- * only, the wave's usage-budget check) and `automate-trail.sh` (the trail PR helper the close-out names). Left out:
- * `lane-sampler.sh` (posts a webhook past the approval gate; `run-exclusions.ts` records it).
+ * only, the wave's usage-budget check), `automate-trail.sh` (the trail PR helper the close-out names) and
+ * `lane-sampler.sh` (step 7, Loomwright 18.16.1: the wave's fleet sampler, which runs the owner's machine hold rule each
+ * sample, `automate-hold.sh tick-run`, D70). The sampler is admitted only as `--parent-run-id <this run> --parent-pid
+ * <digits>` (`LANE_SAMPLER`, `sessions/loomwright-scripts.ts`). It was left out until 2026-12-12 as "posts a webhook
+ * past the approval gate", which did not hold: its notifications go through `send-webhook.sh`, which posts only to the
+ * webhook URL the owner set in user-scope `egress.json` (or `LOOMWRIGHT_WEBHOOK_URL`), the same path the admitted
+ * `automate-lanes.sh` takes (`automate-lanes.d/notify-guards.sh`). Refusing it meant D70's hold never ran mid-wave
+ * (events 98411, 98860, 108450).
+ *
+ * Hand-kept, not derived: `capabilities.json` declarations drive only cockpit starts (#432, `loomwright/action-policy.ts`),
+ * Loomwright 18.16.1 declares no scripts, and Loomwright main's `/automate` declaration (#1162) is keyed to
+ * `commands/automate.md`'s text, so it names none of `lanes.md`'s coordinator scripts (this one, `automate-wave.sh`,
+ * `automate-budget.sh`, `automate-trail.sh`).
  */
 const AUTOMATE_PARALLEL_SCRIPTS: readonly string[] = Object.freeze([
   ...AUTOMATE_RUN_SCRIPTS,
-  "automate-wave.sh", "automate-budget.sh", "automate-trail.sh",
+  "automate-wave.sh", "automate-budget.sh", "automate-trail.sh", "lane-sampler.sh",
 ]);
 
 /**
@@ -727,7 +738,10 @@ function promptOf(store: EventContext["store"], run: Run, checkout: string): { r
       return { prompt: reviewPrRunPrompt(run.repo, run.pr), policy: RUN_POLICIES.review_pr };
     case "resume":
       // lq8 (D60): a parallel run resumes bare, never re-passing `--parallel` or `--inline-phases`.
-      if (runIsParallel(checkout, run.run_id)) return { prompt: parallelResumePrompt(run.run_id), policy: AUTOMATE_PARALLEL_RUN_POLICY };
+      // Pinned to the resumed run: the coordinator's sampler may watch no other run (`ToolPolicy.loomwrightRunId`).
+      if (runIsParallel(checkout, run.run_id)) {
+        return { prompt: parallelResumePrompt(run.run_id), policy: Object.freeze({ ...AUTOMATE_PARALLEL_RUN_POLICY, loomwrightRunId: run.run_id }) };
+      }
       return { prompt: resumeRunPrompt(run.run_id), policy: RUN_POLICIES.resume };
     case "merge_parked": {
       const flags = loomwrightMergeFlags(store, run.repo);
