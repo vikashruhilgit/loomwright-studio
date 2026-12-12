@@ -164,8 +164,11 @@ export interface ToolPolicy {
    * `--merge-parked <run_id>` for. Under a merge profile every driver `--run`
    * must equal it and every `<run_file> --result` must name `<run_id>.md`
    * (`matchLoomwrightScript`); a merge profile without it admits neither (fail
-   * closed). Set only by the kernel's launch (`automate/launch.ts`) from the
-   * checked payload, never by a charter or settings file.
+   * closed). A parallel coordinator's resume is pinned to its run too: its
+   * `lane-sampler.sh` call must name it (`LANE_SAMPLER`); an unpinned
+   * coordinator (a new run) is pinned per call by the gate to its checkout's one
+   * running parallel run. Set only by the kernel's launch (`automate/launch.ts`)
+   * from the checked payload, never by a charter or settings file.
    */
   readonly loomwrightRunId?: string;
   /**

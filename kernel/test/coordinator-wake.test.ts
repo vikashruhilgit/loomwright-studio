@@ -269,7 +269,7 @@ describe("the launch runs a wake under the run's own lanes (D63), and nothing el
     expect(checkoutBusy(store, checkout, wake as NonNullable<typeof wake>)).toBeUndefined();
     await loop.tick();
     expect(starts).toHaveLength(1);
-    expect(starts[0]).toMatchObject({ prompt: `/loomwright:automate --resume ${RUN}`, cwd: checkout, policy: { loomwrightLaneCoordinator: AUTOMATE_PARALLEL_RUN_POLICY.loomwrightLaneCoordinator } });
+    expect(starts[0]).toMatchObject({ prompt: `/loomwright:automate --resume ${RUN}`, cwd: checkout, policy: { loomwrightLaneCoordinator: AUTOMATE_PARALLEL_RUN_POLICY.loomwrightLaneCoordinator, loomwrightRunId: RUN } });
   });
 
   it("a wake that went stale before it ran (the run parked) starts nothing", async () => {
