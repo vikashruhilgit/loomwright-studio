@@ -72,7 +72,7 @@ import { verifyCarried } from "./carry-check.js";
 import type { CarryCheckDeps } from "./carry-check.js";
 import { checkoutOf } from "./checkout.js";
 import { AUTOMATE_RUN_KEY, type AutomateRunPayload, type MergeParkedRunPayload } from "./launch.js";
-import { mergeCheck } from "./merge-check.js";
+import { mergeCheck, overlapForModel } from "./merge-check.js";
 import { MAX_DEFER_REASON, deferralCount, recordDeferral, runOfSession } from "../playbooks/deferral.js";
 import { readActiveRunState, recordHandedAgain, retiredItemNames } from "./retired-runs.js";
 import { summarizeRuns } from "./run-state.js";
@@ -273,7 +273,9 @@ export function createAutomateRunnerTools(deps: AutomateRunnerDeps = {}): readon
         { repo: args.repo, pr: args.pr, checkout, playbookRequirement: session.mergeRequirement },
         { store: ctx.store, now: ctx.now, ...(deps.client === undefined ? {} : { client: deps.client }) },
       );
-      if (answer.answer !== "go") return { repo: args.repo, pr: args.pr, ...answer };
+      // D80: the overlap facts reach this session's model, so their PR-authored paths go inside the untrusted wrapper
+      const forModel = answer.overlap === undefined ? {} : { overlap: overlapForModel(answer.overlap) };
+      if (answer.answer !== "go") return { repo: args.repo, pr: args.pr, ...answer, ...forModel };
       // `go`: the kernel's merge run (D45, extending D44's path). The payload carries the run id `mergeCheck` read (an `isRunId`),
       // never a flag: the launch reads `loomwrightMergeFlags` for the repo again when it starts the session.
       const run: MergeParkedRunPayload = {
@@ -292,6 +294,7 @@ export function createAutomateRunnerTools(deps: AutomateRunnerDeps = {}): readon
         repo: args.repo,
         pr: args.pr,
         ...answer,
+        ...forModel,
         run: "started_by_kernel",
         event: queued.id,
         note: "The kernel starts the merge as its own session: do not run the invocation yourself, and end your turn. Loomwright's own gate decides and merges; the kernel never merges, and it starts nothing while a run is live.",

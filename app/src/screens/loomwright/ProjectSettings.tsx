@@ -13,18 +13,25 @@
 //               kernel reports it, and sent only then.
 //   Run limit   runs at once across every project (lq1, D55), `PUT /automate/run-queue/limit`; unset is one at a time.
 //   Merging     not set up in Studio (the owner parked lq4/lq7 on 2026-12-06): a placeholder that says to merge by hand.
+//               D80: "When a merge overlaps a live lane": Warn (Loomwright's default), Refuse or Off, and the three
+//               limits of a simple conflict, read with Loomwright's `merge-overlap-policy get` for the project's repo and
+//               saved on the owner's Save through Loomwright's one writer (`merge-overlap-policy set … --owner-command`,
+//               `PUT …/merge-overlap/policy`; the kernel refuses a kernel-started session). Nothing is written unasked:
+//               the form shows Loomwright's own values (its defaults 2 files / 3 hunks / 20 lines when nothing is set).
+//               An install without MERGE_OVERLAP_JSON v1 shows that it doesn't check, and no form.
 //   Answers     every answer the Manager gave, with its question, citations, run and time (lq3), read only.
 //
 // Catalog, crew and model text renders as React text only. Nothing here decides a default.
 import { useCallback, useState } from "react";
-import type { ManagerAnswer, ProjectQuestionSettingsResponse, RosterEntry } from "../../api/contract";
+import type { ManagerAnswer, MergeOverlapMode, ProjectQuestionSettingsResponse, RosterEntry } from "../../api/contract";
+import { MODE_WORDS } from "./MergeOverlap";
 import { WRIGHT_ID } from "../../components/Avatar/Avatar";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { type Reply } from "../schedules/model";
-import { readManager, readManagerAnswers, readQuestionSettings, readRunQueue, replyProblem, saveQuestionSettings, send, setManager, setRunLimit, usePolledRead, type PolledRead } from "./cockpit-api";
+import { readManager, readManagerAnswers, readOverlapPolicy, readQuestionSettings, readRunQueue, replyProblem, saveOverlapPolicy, saveQuestionSettings, send, setManager, setRunLimit, usePolledRead, type PolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
@@ -441,6 +448,121 @@ function Answers({ api, workspace, pollMs }: Pick<TabProps, "api" | "workspace" 
   );
 }
 
+// ---- Merge overlap (D80) ---------------------------------------------------------------------------------------------
+
+/** The largest simple-conflict limit the form takes (the kernel's `SIMPLE_LINE_MAX`). */
+export const SIMPLE_LIMIT_MAX = 9999;
+
+/** The mode choices, Loomwright's default first. */
+export const OVERLAP_MODES: readonly { readonly mode: MergeOverlapMode; readonly label: string }[] = Object.freeze([
+  { mode: "warn", label: "Warn (default)" },
+  { mode: "refuse", label: "Refuse" },
+  { mode: "off", label: "Off" },
+]);
+
+/** The merge-overlap form as typed. */
+interface OverlapForm {
+  readonly mode: MergeOverlapMode;
+  readonly files: string;
+  readonly hunks: string;
+  readonly lines: string;
+}
+
+/** A whole number from 0 to `SIMPLE_LIMIT_MAX`, or undefined. */
+function limitOf(text: string): number | undefined {
+  const t = text.trim();
+  if (!/^[0-9]{1,4}$/.test(t)) return undefined;
+  return Number(t);
+}
+
+function MergeOverlapSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "workspace" | "pollMs">) {
+  const polled = usePolledRead(`settings-merge-overlap:${workspace}`, () => readOverlapPolicy(api, workspace), () => false, pollMs);
+  const { read, reload } = polled;
+  const body = read.lastOk;
+  const form = useOwnerDraft<OverlapForm>(polled);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
+  if (body === undefined) {
+    const latest = read.latest;
+    return <Note testId="loomwright-settings-overlap-state">{latest === undefined || latest.kind === "ok" ? "Reading the merge-overlap setting…" : `The merge-overlap setting can't be read: ${replyProblem("GET /loomwright/workspaces/:id/merge-overlap/policy", latest)}.`}</Note>;
+  }
+  if (!body.supported) return <Note testId="loomwright-settings-overlap-unsupported">{safe(body.why ?? "This Loomwright doesn't check merges against lanes; update Loomwright.")}</Note>;
+  const policy = body.policy;
+  if (policy === null) return <Note testId="loomwright-settings-overlap-unread">{safe(body.why ?? "Loomwright's merge-overlap setting can't be read now.")}</Note>;
+  const shown: OverlapForm = form.draft ?? { mode: policy.mode, files: String(policy.simple.max_files), hunks: String(policy.simple.max_hunks), lines: String(policy.simple.max_hunk_lines) };
+  const edit = (change: Partial<OverlapForm>): void => {
+    form.edit({ ...shown, ...change });
+    setSaid(null);
+  };
+  const files = limitOf(shown.files);
+  const hunks = limitOf(shown.hunks);
+  const lines = limitOf(shown.lines);
+  const valid = files !== undefined && hunks !== undefined && lines !== undefined;
+  const dirty = !form.settling && (shown.mode !== policy.mode || files !== policy.simple.max_files || hunks !== policy.simple.max_hunks || lines !== policy.simple.max_hunk_lines);
+  const save = async (): Promise<void> => {
+    if (!valid) return;
+    setBusy(true);
+    setProblem(null);
+    setSaid(null);
+    const reply = await saveOverlapPolicy(api, workspace, { mode: shown.mode, simple: { max_files: files, max_hunks: hunks, max_hunk_lines: lines } });
+    setBusy(false);
+    if (reply.kind !== "ok") setProblem(refusalText(reply, "PUT /loomwright/workspaces/:id/merge-overlap/policy"));
+    else {
+      setSaid(reply.body.line === "" ? "Saved." : `Saved. Loomwright: ${safe(reply.body.line)}`);
+      form.saved();
+    }
+    reload();
+  };
+  const err = (v: number | undefined): string | undefined => (v === undefined ? `A whole number from 0 to ${SIMPLE_LIMIT_MAX}.` : undefined);
+  return (
+    <div data-testid="loomwright-settings-overlap" data-mode={policy.mode} data-source={policy.source}>
+      <p data-testid="loomwright-settings-overlap-now">
+        {`${body.repo === null ? "" : `${safe(body.repo)}: `}${MODE_WORDS[policy.mode] ?? safe(policy.mode)}${policy.source === "default" ? " Nothing is set, so this is Loomwright's default." : ""}`}
+      </p>
+      {policy.note === null ? null : <Note testId="loomwright-settings-overlap-note">{`Loomwright: ${safe(policy.note)}`}</Note>}
+      <fieldset className="loomwright-kinds" disabled={busy} data-testid="loomwright-settings-overlap-modes">
+        <legend className="loomwright-label">When a merge overlaps a live lane</legend>
+        {OVERLAP_MODES.map((m) => (
+          <label key={m.mode} className="loomwright-kind">
+            <input type="radio" name={`merge-overlap-${workspace}`} value={m.mode} checked={shown.mode === m.mode} onChange={() => edit({ mode: m.mode })} data-testid={`loomwright-settings-overlap-mode-${m.mode}`} />
+            <span>
+              {m.label}
+              <span className="loomwright-quiet">{` ${(MODE_WORDS[m.mode] ?? "").replace(/^[^:]+: /, "")}`}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <p className="loomwright-quiet">A conflict is simple when it stays within all three limits; anything larger, or a binary or delete conflict, is complex. Refuse holds only a complex one. One small hunk can still clash in meaning, so every overlap lists its files.</p>
+      <div className="loomwright-queue-start-row">
+        <TextField label="Most files" hint="Conflicted files in a simple conflict." inputMode="numeric" value={shown.files} error={err(files)} disabled={busy} onChange={(e) => edit({ files: e.target.value })} data-testid="loomwright-settings-overlap-files" />
+        <TextField label="Most hunks" hint="Conflict hunks in all." inputMode="numeric" value={shown.hunks} error={err(hunks)} disabled={busy} onChange={(e) => edit({ hunks: e.target.value })} data-testid="loomwright-settings-overlap-hunks" />
+        <TextField label="Most lines a hunk" hint="Both sides counted." inputMode="numeric" value={shown.lines} error={err(lines)} disabled={busy} onChange={(e) => edit({ lines: e.target.value })} data-testid="loomwright-settings-overlap-lines" />
+      </div>
+      <div className="loomwright-queue-start-row">
+        <Button size="row" variant="primary" loading={busy} disabled={!valid || !dirty} onClick={() => void save()} data-testid="loomwright-settings-overlap-save">
+          Save merge-overlap setting
+        </Button>
+      </div>
+      <p className="loomwright-quiet">{`Saved by Loomwright for this repo, so a merge from any checkout of it reads the same setting. Nothing changes until you save.`}</p>
+      {said !== null ? (
+        <p className="loomwright-note" role="status" data-testid="loomwright-settings-overlap-saved">
+          {said}
+        </p>
+      ) : dirty ? (
+        <p className="loomwright-note" role="status" data-testid="loomwright-settings-overlap-unsaved">
+          You have unsaved changes.
+        </p>
+      ) : null}
+      {problem === null ? null : (
+        <p className="loomwright-problem" role="alert" data-testid="loomwright-settings-overlap-problem">
+          {problem}
+        </p>
+      )}
+    </div>
+  );
+}
+
 // ---- The tab ---------------------------------------------------------------------------------------------------------
 
 /** The placeholder where the merge setting will go (lq4/lq7 parked by the owner, 2026-12-06). */
@@ -468,6 +590,7 @@ export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
       <section className="loomwright-group" aria-label="Merging">
         <h3 className="loomwright-label">Merging</h3>
         <Note testId="loomwright-settings-merge">{MERGE_PLACEHOLDER}</Note>
+        <MergeOverlapSettings key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
       </section>
       <section className="loomwright-group" aria-label="The Manager's answers">
         <h3 className="loomwright-label">The Manager's answers</h3>
