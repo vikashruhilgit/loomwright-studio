@@ -473,9 +473,12 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
     if (cleared.length > 0) appendEvent(store, COORDINATOR_WAKE_CLEARED_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, keys: cleared }, at);
     let fresh = keys.filter((k) => !seen.has(k));
     const queued = queuedLaunchOf(store, run.parent_run_id, run.checkout);
+    // `wakeBlock` reads only, and nothing this pass writes before the second site changes what it reads: read it once.
+    let blockRead: { readonly why: string | undefined } | undefined;
+    const blockNow = (): string | undefined => (blockRead ??= { why: wakeBlock(store, run, doc, deps) }).why;
     if (fresh.length === 0) {
       // D81: the keys were spent on a coordinator the kernel's own policy refused; a later kernel may wake it once more.
-      const rearm = queued === undefined && wakeBlock(store, run, doc, deps) === undefined ? policyRearm(store, run, doc, keys, deps) : undefined;
+      const rearm = queued === undefined && blockNow() === undefined ? policyRearm(store, run, doc, keys, deps) : undefined;
       if (rearm === undefined) return { lane_run: run.id, woke: false, why: "nothing_new", keys: [] };
       appendEvent(store, COORDINATOR_WAKE_REARMED_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, session: rearm.session, denials: rearm.denials, keys: rearm.keys, kernel_started_at: (deps.kernelStartedAt ?? KERNEL_STARTED_AT).toISOString() }, at);
       fresh = [...rearm.keys];
@@ -485,7 +488,7 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
       appendEvent(store, COORDINATOR_WAKE_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: fresh, queue_id: queued, joined: true }, at);
       return { lane_run: run.id, woke: false, why: `joined_queued: ${queued}`, keys: fresh };
     }
-    const block = wakeBlock(store, run, doc, deps);
+    const block = blockNow();
     if (block !== undefined) {
       // The block wins. A claim Loomwright handed the kernel for this pass goes unused: say so, so it is not lost.
       if (merge?.kind === "resumed") appendEvent(store, COORDINATOR_WAKE_UNLAUNCHED_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, why: block, lines: merge.lines }, at);
