@@ -55,6 +55,7 @@ import type { MintedGithubToken } from "./github-session-auth.js";
 import { DRY_RUN_DENY_MESSAGE, classifyDryRunCall, dryRunUsage } from "./dry-run.js";
 import { GITHUB_CLI_DENY_REASON, draftDecision, draftDenyReason, draftPayloadOf, githubCliDecision } from "./draft-mode.js";
 import { latestOrphanReason } from "./orphans.js";
+import { SESSION_COMPACTED_EVENT, SESSION_CONTEXT_EVENT, contextTokensOf, contextWindowOf } from "./context-size.js";
 import { ALWAYS_HELD_TOOLS, boundaryDecision, boundaryDenyReason, classifyToolCall, decideToolUse, freezePolicy, mayCreateRunFile, NEVER_CATEGORIES, runGateView, runSystemPrompt, safeRunFileCreation, shellCommandOf, writeToolPath } from "./policy.js";
 import type { NeverCategory, ToolCallClass, ToolDecisionReason } from "./policy.js";
 import {
@@ -425,6 +426,13 @@ interface Attempt {
   readonly credentialFingerprint: string | undefined;
   /** The server answered this attempt (assistant output or a successful result): its credential works. Cleared once. */
   credentialAccepted: boolean;
+  /** The model this attempt runs (its launch's), for reading the context window off a result's `modelUsage`. */
+  readonly contextModel: string;
+  /**
+   * The context size of this attempt's newest main-loop API call (`contextTokensOf` of the last top-level assistant
+   * message's `usage`), recorded as `session_context` at each result. A subagent's messages are its own context.
+   */
+  lastContextTokens: number | undefined;
 }
 
 /** The outcome computed from a finished stream, before the group cleanup. */
@@ -461,6 +469,12 @@ interface LiveSession {
   settled: boolean;
   readonly done: Promise<SessionStatus>;
   resolveDone: (status: SessionStatus) => void;
+  /**
+   * How many results this session has had, across every attempt (a resume reuses this object): a CLI context
+   * count answered after a newer result of the same session is dropped, even one from an attempt that has since
+   * died and been resumed (PR #451 review).
+   */
+  results: number;
   /** `SessionHandle.result`: derived from `done`, never rejects. */
   readonly result: Promise<string | null>;
   /**
@@ -1869,6 +1883,7 @@ export class SessionManager {
       stopPromise: undefined,
       stopIntent: undefined,
       cutGrace: undefined,
+      results: 0,
       authFailed: false,
       verdict: undefined,
       settled: false,
@@ -1913,6 +1928,8 @@ export class SessionManager {
       confirmed: !config.resumeMode,
       credentialFingerprint: live.auth.credentialFingerprintOf?.(config.env),
       credentialAccepted: false,
+      contextModel: config.model,
+      lastContextTokens: undefined,
       query: undefined,
       child: undefined,
       pgid: undefined,
@@ -2240,6 +2257,21 @@ export class SessionManager {
     }
     // A turn started (the background work's notification): its own result closes a held input, not the grace.
     if (attempt.inputHeld && message.type === "assistant") this.#cancelHeldGrace(attempt);
+    // The context size: the newest main-loop API call's (each streamed assistant message of one call carries its usage).
+    if (message.type === "assistant" && message.parent_tool_use_id === null) {
+      const tokens = contextTokensOf((message.message as { usage?: unknown }).usage);
+      if (tokens !== undefined) attempt.lastContextTokens = tokens;
+    }
+    // A compaction the CLI did on its own is recorded, so a thread that lost detail is never silent about it.
+    if (message.type === "system" && message.subtype === "compact_boundary") {
+      const meta = (message as { compact_metadata?: { trigger?: unknown; pre_tokens?: unknown; post_tokens?: unknown } }).compact_metadata;
+      this.#recordSafely(SESSION_COMPACTED_EVENT, live.id, {
+        trigger: typeof meta?.trigger === "string" ? meta.trigger : null,
+        pre_tokens: typeof meta?.pre_tokens === "number" ? meta.pre_tokens : null,
+        post_tokens: typeof meta?.post_tokens === "number" ? meta.post_tokens : null,
+      });
+      attempt.lastContextTokens = undefined;
+    }
     if (message.type === "system" && message.subtype === "api_retry") {
       if (message.error_status === 401 || message.error === "authentication_failed") {
         this.#authFail(live, attempt, message.error_status, message.error);
@@ -2256,6 +2288,15 @@ export class SessionManager {
     }
     if (message.type === "result") {
       attempt.lastResult = message;
+      live.results += 1;
+      // The session's context size at this result (the thread rollover and the thread figures read it).
+      // First the newest call's own reading, at once (exact on the input side, short by that call's output: probe p19);
+      // then the CLI's own count, asked now, before the input may close, and recorded when it answers (the newest wins).
+      const window = contextWindowOf((message as { modelUsage?: unknown }).modelUsage, attempt.contextModel);
+      if (attempt.lastContextTokens !== undefined) {
+        this.#recordSafely(SESSION_CONTEXT_EVENT, live.id, { tokens: attempt.lastContextTokens, window, model: attempt.contextModel, source: "last_call" });
+      }
+      this.#recordCliContext(live, attempt, window);
       // A cumulative total for the SDK session: the last one replaces the one before.
       if (live.dryRun !== undefined) live.dryRun.lastModelUsage = (message as { modelUsage?: unknown }).modelUsage;
       if (message.subtype === "success" && isSuccessResult(message)) {
@@ -3013,6 +3054,38 @@ export class SessionManager {
   }
 
   /** Append an event; a store failure is swallowed (nothing more can be done). */
+  /**
+   * Ask the CLI for its own count of the conversation's context and record it as `session_context` (`source: "cli"`)
+   * when it answers, unless a newer result has come meanwhile (that result's own readings are newer). Never awaited and never throws: a CLI that has exited, a fake without the call, or an odd answer
+   * records nothing (the per-call reading stands).
+   */
+  #recordCliContext(live: LiveSession, attempt: Attempt, window: number | null): void {
+    const ask = attempt.query?.getContextUsage;
+    if (ask === undefined) return;
+    const asked = live.results;
+    let pending: Promise<{ readonly totalTokens: number; readonly rawMaxTokens: number }>;
+    try {
+      pending = ask.call(attempt.query);
+    } catch {
+      return;
+    }
+    void pending.then(
+      (usage) => {
+        // A later result of this session came first (this attempt's, or a resumed attempt's): its reading is newer,
+        // so this answer is stale (PR #451 review).
+        if (live.results !== asked) return;
+        const tokens = usage.totalTokens;
+        if (typeof tokens !== "number" || !Number.isFinite(tokens) || tokens <= 0) return;
+        const raw = usage.rawMaxTokens;
+        const max = typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : window;
+        this.#recordSafely(SESSION_CONTEXT_EVENT, live.id, { tokens, window: max, model: attempt.contextModel, source: "cli" });
+      },
+      () => {
+        // The CLI exited first, or refused: the per-call reading stands.
+      },
+    );
+  }
+
   #recordSafely(kind: string, sessionId: number | null, payload: Record<string, unknown>): void {
     try {
       this.#appendEvent(kind, sessionId, payload, this.#nowIso());
