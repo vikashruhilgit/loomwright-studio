@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { decideApproval, getApproval } from "../src/approvals/store.js";
-import { laneCardsOf, settleLaneCards } from "../src/loomwright/lane-card.js";
+import { deliverCardAnswer, laneCardsOf, settleLaneCards } from "../src/loomwright/lane-card.js";
 import {
   LANE_QUESTION_NOTIFIED_EVENT,
   answerLane,
@@ -53,7 +53,7 @@ const held = (over: Record<string, unknown> = {}) => ({ lane: "L6", tool_use_id:
 const run: ScriptRun = async (_script, args, opts) => {
   calls.push({ args, input: opts?.input });
   if (args[0] === "lane-status") {
-    const body = args.includes("--inbox") ? { schema_version: 1, parent_run_id: RUN, questions: inbox } : { lanes: [{ lane: "L6", path: lane6(), state: "parked", reason: "scope_hold" }] };
+    const body = args.includes("--inbox") ? { schema_version: 1, parent_run_id: RUN, questions: inbox } : { lanes: [{ lane: "L6", path: lane6(), state: "parked", reason: "scope_hold" }, { lane: "L9", path: laneDir("L9"), state: "parked", reason: "scope_hold" }] };
     return { code: 0, stdout: `${JSON.stringify(body)}\n`, stderr: "" };
   }
   if (args[0] === "lane-scope-check") return { code: 0, stdout: "clear\nwidening — app/src/x.tsx\n", stderr: "" };
@@ -71,7 +71,8 @@ const deps = () => ({
   now: () => new Date("2026-12-10T13:30:00.000Z"),
 });
 const answer = (label: string, extra: Record<string, unknown> = {}) => answerLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L6", tool_use_id: "scope_hold", label, ...extra }, deps());
-const lane6 = (): string => `${lanesRootOf(resolvedPath(env.checkout), RUN)}/L6`;
+const laneDir = (lane: string): string => `${lanesRootOf(resolvedPath(env.checkout), RUN)}/${lane}`;
+const lane6 = (): string => laneDir("L6");
 const called = (verb: string) => calls.filter((c) => c.args[0] === verb);
 
 function fakeInstall(version: string): string {
@@ -320,5 +321,77 @@ describe("a scope hold notifies the owner once per hold", () => {
     expect(await notifyLaneQuestions(env.store, ndeps())).toBe(1);
     const keys = env.store.prepare<[string], string>("SELECT json_extract(payload_json, '$.tool_use_id') FROM events WHERE kind = ? ORDER BY id").pluck().all(LANE_QUESTION_NOTIFIED_EVENT);
     expect(keys).toEqual(["scope_hold@2026-12-10T13:23:05Z", "scope_hold@2026-12-10T13:40:00Z"]);
+  });
+});
+
+// Live 2026-12-12 05:40Z, run automate-2026-12-09-005520: coordinator 509 relayed L9's AUT-DRIFT hold as its own card
+// (#138, "Question: AUT-DRIFT"), the Manager answered Revise, and the coordinator could not apply it: `lane-answer` reads
+// stdin, and the session policy refused both the pipe (event 112425, bash_shell_metacharacter) and the here-string
+// (112428, bash_unparsed). On 18.15.0+ the kernel delivers such a card itself, as it does any mirrored lane card.
+describe("a coordinator's own card relaying a held lane's question (live card #138)", () => {
+  const DRIFT_OPTIONS = ["Revise", "Continue anyway", "Defer"];
+  // #138's text and options, verbatim from the owner's store.
+  const CARD_138 =
+    "L9 (plain-language-rule-and-glossary) is held. Its requirement changed since the brief was saved (unrecorded..c37343b20225). It shares capabilities.json with L8 (L8 is now ready_for_release, L9 was serialized behind it) and commands/automate.md with L7. Pending widening paths: docs/prompt-history-refs-baseline.json, scripts/test-plain-language-eval.sh, docs/evidence/plain-language-readability.md, capabilities.json. How should L9 proceed?";
+  const card138 = () => ({
+    kind: "owner_question",
+    tool: "AskUserQuestion",
+    questions: [
+      {
+        header: "AUT-DRIFT",
+        multiSelect: false,
+        question: CARD_138,
+        options: [
+          { label: "Revise", description: "Refresh the requirement copy from the metadata branch, re-run Launch Pad for L9, then check it again" },
+          { label: "Continue anyway", description: "Release L9 on the changed requirement; also accepts the overlap and the widening paths (needs the L8 head merged first for the serialize)" },
+          { label: "Defer", description: "Remove L9 from this wave; its Queue row stays open for the next wave" },
+        ],
+      },
+    ],
+  });
+  // L9's inbox entry: Loomwright's AUT-DRIFT header and labels (18.17.0 `lane-policy.sh`); its text is Loomwright's, not the card's.
+  const drift = (over: Record<string, unknown> = {}) =>
+    held({ lane: "L9", header: "AUT-DRIFT", options: DRIFT_OPTIONS, asked_at: "2026-12-12T05:30:00Z", question: "L9's requirement changed on the metadata branch since its brief was saved (unrecorded..c37343b20225). Revise, continue anyway, or defer?", ...over });
+  const coordinatorCard = (): number => {
+    const id = Number(
+      env.store
+        .prepare("INSERT INTO approvals (requesting_agent, requesting_session, action, payload_json) VALUES ('mason', ?, 'Question: AUT-DRIFT', ?)")
+        .run(COORD, JSON.stringify(card138())).lastInsertRowid,
+    );
+    decideApproval(env.store, { id, decision: "once", by: "lw-manager", answers: { [CARD_138]: "Revise" } }, deps().now());
+    return id;
+  };
+  const cardDeps = () => ({ run, installOf: deps().installOf, envOf: deps().envOf, now: deps().now, boot: "kernel-1" });
+
+  beforeEach(() => {
+    inbox = [drift()];
+    answerResult = { code: 0, stdout: "lane-answer: L9 AUT-DRIFT — Revise ⇒ lane-scope-decide revise\nlane-scope-decide: released L9 (revise)\n", stderr: "" };
+  });
+
+  it("is delivered to the lane through lane-answer scope_hold: no stdin command from the coordinator", async () => {
+    const id = coordinatorCard();
+    const out = await deliverCardAnswer(env.store, id, cardDeps());
+    expect(out).toMatchObject({ kind: "delivered", parent_run_id: RUN, lane: "L9", tool_use_id: "scope_hold" });
+    expect(called("lane-scope-decide")).toEqual([]);
+    expect(called("lane-answer").map((c) => c.args)).toEqual([["lane-answer", laneDir("L9"), "scope_hold", "--owner-command", OWNER_CMD, "--via", "studio"]]);
+    expect(JSON.parse(called("lane-answer")[0]?.input ?? "null")).toEqual({ answers: { "0": "Revise" } });
+    expect(env.store.prepare<[], string>("SELECT json_extract(payload_json, '$.by') FROM events WHERE kind = 'lane_answered'").pluck().all()).toEqual(["lw-manager"]);
+    // Once: a second delivery of the card sends nothing.
+    expect(await deliverCardAnswer(env.store, id, cardDeps())).toMatchObject({ kind: "delivered" });
+    expect(called("lane-answer")).toHaveLength(1);
+  });
+
+  it("on an install older than 18.15.0 it is no mirror: nothing is sent (the coordinator decides its own re-gate there)", async () => {
+    install = oldInstall;
+    const id = coordinatorCard();
+    expect(await deliverCardAnswer(env.store, id, cardDeps())).toEqual({ kind: "not_mirrored" });
+    expect(called("lane-answer")).toEqual([]);
+  });
+
+  it("a card whose labels are not the hold's is no mirror", async () => {
+    inbox = [drift({ options: ["Revise", "Defer"] })];
+    const id = coordinatorCard();
+    expect(await deliverCardAnswer(env.store, id, cardDeps())).toEqual({ kind: "not_mirrored" });
+    expect(called("lane-answer")).toEqual([]);
   });
 });
