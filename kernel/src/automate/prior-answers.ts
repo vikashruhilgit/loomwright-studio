@@ -90,6 +90,12 @@ function recordLanes(r: Readonly<Record<string, unknown>>): string[] {
   return lanesNamed(kind, str(r.question), kind === STOP_KIND ? str(r.answer) : undefined);
 }
 
+/** A several-part answer record's parts (`parts: [{kind, answer}]`), or none. Pure. */
+function recordParts(r: Readonly<Record<string, unknown>>): { readonly kind: string; readonly answer: string }[] {
+  if (!Array.isArray(r.parts)) return [];
+  return r.parts.flatMap((p: unknown) => (typeof p === "object" && p !== null ? [{ kind: str((p as Record<string, unknown>).kind), answer: str((p as Record<string, unknown>).answer) }] : []));
+}
+
 /** The Manager's earlier answers in run `runId` of the project that share `scope`'s gate and a lane, oldest first (the newest `MAX_PRIOR_ANSWERS`). */
 export function priorAnswers(store: Store, workspaceId: number, runId: string, scope: QuestionScope): PriorAnswer[] {
   if (scope.lanes.length === 0) return [];
@@ -103,11 +109,13 @@ export function priorAnswers(store: Store, workspaceId: number, runId: string, s
   const out: PriorAnswer[] = [];
   for (const row of rows) {
     const r = JSON.parse(row.payload_json) as Record<string, unknown>;
-    const kind = str(r.kind);
+    // S10: a lane answer to several parts records each part's gate and answer; the part on this gate is the prior.
+    const part = recordParts(r).find((p) => sameGate(p.kind, scope.kind));
+    const kind = part?.kind ?? str(r.kind);
     if (!sameGate(kind, scope.kind)) continue;
     const lanes = recordLanes(r);
     if (!lanes.some((l) => want.has(l))) continue;
-    out.push({ id: row.id, at: row.at, by: str(r.by), kind, lanes, answer: str(r.answer) });
+    out.push({ id: row.id, at: row.at, by: str(r.by), kind, lanes, answer: part?.answer ?? str(r.answer) });
   }
   return out.slice(-MAX_PRIOR_ANSWERS);
 }

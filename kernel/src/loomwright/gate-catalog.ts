@@ -68,12 +68,51 @@ export const catalogLabel = (label: string): string => label.replace(/[!?]$/, ""
 export const offeredLabel = (label: string): string => label.replace(/\s*\(Recommended\)\s*$/, "");
 
 /**
+ * The catalog's mark for a gate whose answer is free-form (`lane-policy.sh`: "`(free text)` marks a gate whose answer is
+ * free-form"): LP-CLARIFY, AUT-SOURCE, LP-MEMORY, SUP-INIT, AN-ESCALATED and JAN-ACT in 18.18.0. Such a row names no
+ * labels, so each ask offers its own.
+ */
+export const FREE_TEXT_LABEL = "(free text)";
+
+/** A `<name>` slot in a catalog label (LP-APPROACH's `Keep <chosen>`), which each ask fills in. */
+const SLOT = /<[^<>]+>/;
+
+/** Whether one offered label (marker stripped) fits one catalog label (marker stripped): equal, or its `<slot>`s filled with text. Pure. */
+function fits(offered: string, label: string): boolean {
+  if (!SLOT.test(label)) return offered === label;
+  const pattern = label.split(SLOT).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".+");
+  return new RegExp(`^${pattern}$`, "s").test(offered);
+}
+
+/** Whether each offered label fits a different one of `want` (a perfect matching; the lists are a handful long). Pure. */
+function fitsAll(got: readonly string[], want: readonly string[]): boolean {
+  if (got.length !== want.length) return false;
+  const used = new Array<boolean>(want.length).fill(false);
+  const place = (i: number): boolean => {
+    if (i === got.length) return true;
+    for (let j = 0; j < want.length; j++) {
+      if (used[j] === true || !fits(got[i] as string, want[j] as string)) continue;
+      used[j] = true;
+      if (place(i + 1)) return true;
+      used[j] = false;
+    }
+    return false;
+  };
+  return place(0);
+}
+
+/**
  * Whether `offered` (a card's labels) are exactly `row`'s labels, or its non-`?` core, each without its marker
  * (Loomwright's `label` trigger, LANE_GATES.md: "the offered labels, `(Recommended)` stripped, are not exactly the
- * row's labels or its non-`?` core"). Order does not matter; a repeat does. Pure.
+ * row's labels or its non-`?` core"). Order does not matter; a repeat does. A `<slot>` in a row label (LP-APPROACH's
+ * `Keep <chosen>`) matches the text the ask put there. A `(free text)` row names no labels, so any labels the ask offers
+ * match it (live, automate-2026-12-09-005520 L10: LP-CLARIFY offered "Store now, wire later (Recommended)" and two
+ * more, and the literal compare against "(free text)" refused every answer `labels_mismatch`). The answer itself is
+ * still checked against the question's own options by the caller. Pure.
  */
 export function labelsMatch(offered: readonly string[], row: CatalogRow): boolean {
-  const got = offered.map(offeredLabel).sort();
-  const same = (want: string[]): boolean => want.length === got.length && want.sort().every((w, i) => w === got[i]);
-  return same(row.labels.map(catalogLabel)) || same(row.labels.filter((l) => !l.endsWith("?")).map(catalogLabel));
+  const all = row.labels.map(catalogLabel);
+  if (all.length === 1 && all[0] === FREE_TEXT_LABEL) return offered.length > 0;
+  const got = offered.map(offeredLabel);
+  return fitsAll(got, all) || fitsAll(got, row.labels.filter((l) => !l.endsWith("?")).map(catalogLabel));
 }
