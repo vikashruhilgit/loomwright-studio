@@ -254,12 +254,7 @@ No token, code, verifier, client secret or `state` reaches a row, an event, a no
 - **ClickUp's list lookup (item 21a).** Probed read-only on 2026-11-13 ([evidence](../evidence/phase-8-21a-clickup-list-by-name.md)): one match, no match and a partial name were observed. Not observed, and not observable read-only: several lists with one name (the server returns the first), a list inside a folder, a workspace with more than one workspace, and a space lookup (none callable). The kernel stores the ID the server returns and cannot refuse an ambiguous name.
 - **Atlassian's v2 endpoint.** Atlassian also documents `https://mcp.atlassian.com/v2/mcp`; the v1 address ships. Whether v2 should replace it is NEEDS VERIFICATION; Jira is not touched live, so this stays `not_exercised`.
 - **Jira is the owner's work (Tray) account**, so nothing touches it live: it is built and tested against the fake server, and its live check is recorded `not_exercised`. ClickUp is personal, so a live run may read it.
-- **Slack (D75, D76).** Not verified until the live case:
-  - that Slack issues a token to a PKCE public client with no secret;
-  - that it accepts the `http://localhost:47253/callback` redirect;
-  - the token answer's exact shape;
-  - which scope each tool needs, and whether `is_mcp_enabled` is required;
-  - the real `tools/list` names, and which tools set `readOnlyHint` (the pinned write list holds the writes either way).
+- **Slack (D75, D76): verified live on 2026-12-12** ([evidence](../evidence/phase-9-slack/live/README.md)). With the manifest's `is_mcp_enabled` set, a scratch build connected in one click and one Allow, with no admin step. Slack issued a rotating user token with a refresh token to the PKCE client, with no secret, and accepted the fixed redirect. `tools/list` gave 29 tools: every read set `readOnlyHint`, and every write is pinned. One read came back through the proxy, wrapped. Still unseen: `token_type` and `team`, which the Agent SDK drops before the kernel sees them. Which scope each tool needs one by one was not probed: the full scope set raised no missing-scope error.
 
   The owner chose the work workspace for Slack (D76). Live reads are read-only. A test send goes only to the owner's own DM with themself, or to a channel the owner names, after the owner approves that send. No message contents, names or channel names enter the repository.
-- **The system browser.** The app opening `authorize_url` and the real browser's redirect to the loopback listener were not run; the tests play the browser with `fetch`.
+- **The system browser.** The app opening `authorize_url` and the real browser's redirect to the loopback listener were not run; the tests play the browser with `fetch`. Slack's live case ran the real browser's redirect to the listener, with the page opened from the shell rather than the app.
