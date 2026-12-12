@@ -7,6 +7,8 @@
 //   and end times, item, branch, PR, CI slot, reason) and the run's waves (`waves`, `next_wave`), as Loomwright reports
 //   them;
 // - tokens: the kernel's count from the lanes' stream logs (`lane_usage`, `../automate/lane-usage.ts`);
+// - held time: the `scope_hold` → `scope re-gate released` spans in the lane's own run file's `## Progress`
+//   (`laneHoldsOf`), so its elapsed time can leave out the hours it waited behind another lane (Serialize);
 // - recent progress: the end of the lane's newest stream log (`./lane-log.ts`), the logs the lane watch reads;
 // - CI: the PR's CI state the kernel's PR tracker last read (`pr_tracks`), only when it tracks that PR; no GitHub read here;
 // - pending questions: `lane-status --inbox --json`, a scope hold with the Queue tab's own scope view (`questionViews`),
@@ -19,12 +21,14 @@
 // The API server refuses it to a kernel-started session (`isLaneStopWrite`). Everything read from Loomwright is data
 // (invariant 3).
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { resolvedPath } from "../protected-paths.js";
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { laneUsageOf } from "../automate/lane-usage.js";
 import { isRunId } from "../automate/run-state.js";
-import { firstLine, isLaneName, laneInbox, laneScriptOf, parentRunFileOf, parseLaneStatus, psRead, readLaneTable, readLanesOf, realStopDeps, runScript, stopLane } from "./lanes.js";
+import { firstLine, isLaneDirOf, isLaneName, laneInbox, laneScriptOf, parentRunFileOf, parseLaneStatus, psRead, readLaneTable, readLanesOf, realStopDeps, runScript, stopLane } from "./lanes.js";
 import type { LaneCounts, LaneKernelState, LaneStopOutcome, PsRead, ScriptRun, StopLaneDeps } from "./lanes.js";
 import { laneProgress } from "./lane-log.js";
 import type { LaneLogLine } from "./lane-log.js";
@@ -61,6 +65,12 @@ export interface LaneWave {
   readonly branch: string | null;
 }
 
+/** One span a lane was held before its Supervisor phase (`scope_hold`), to its release; `to` is null while it is still held. */
+export interface LaneHold {
+  readonly from: string;
+  readonly to: string | null;
+}
+
 /** One lane block on the Lanes page. */
 export interface LaneDetail {
   readonly lane: string;
@@ -81,6 +91,11 @@ export interface LaneDetail {
   readonly ended_at: string | null;
   readonly steps: readonly LaneStep[];
   readonly wave: LaneWave | null;
+  /**
+   * The spans the lane was held (`laneHoldsOf`), oldest first, read from its own run file; `null` when that file can't
+   * be read, so its elapsed time is shown whole, never split on a guess.
+   */
+  readonly holds: readonly LaneHold[] | null;
   readonly counted_tokens: number;
   readonly partial: boolean;
   readonly progress: readonly LaneLogLine[];
@@ -178,13 +193,82 @@ export function parseLaneStatusDetail(out: string): { readonly generated_at: str
       })
     : [];
   const nw = rec(doc.next_wave);
+  const nextWave = Array.isArray(nw.lanes) ? { wave: intOrNull(nw.wave), lanes: lanesOf(nw.lanes) } : null;
+  // Loomwright numbers a built wave from its branch's `w<n>` suffix, and the wave being worked now one past the last
+  // numbered one. A rebuilt wave's branch ends `w<n>-r<k>` (`wave/<run>-w1-r2`, seen 2026-12-12 on 18.17.0), which its
+  // read leaves unnumbered, so every built wave reads null and the wave being worked now reads 1. The number is in
+  // the branch Loomwright reports: read it there; when a built wave's branch names none, the next wave is left
+  // unnumbered rather than counted.
+  const numbered = waves.map((w) => (w.wave === null ? { ...w, wave: waveOfBranch(w.branch) } : w));
+  const nums = numbered.map((w) => w.wave);
+  const next =
+    nextWave === null || !waves.some((w) => w.wave === null)
+      ? nextWave
+      : { ...nextWave, wave: nums.every((n): n is number => n !== null) ? Math.max(0, ...nums) + 1 : null };
   return {
     generated_at: text(doc.generated_at, 40),
     run_started_at: text(doc.run_started_at, 40),
     lanes,
-    waves,
-    next_wave: Array.isArray(nw.lanes) ? { wave: intOrNull(nw.wave), lanes: lanesOf(nw.lanes) } : null,
+    waves: numbered,
+    next_wave: next,
   };
+}
+
+/** A wave branch's number: `…-w2` or `…-w2-r7` (a rebuild) read 2; anything else `null`. Pure. */
+export function waveOfBranch(branch: string | null): number | null {
+  const m = branch === null ? null : /-w([1-9]\d{0,3})(?:-r\d{1,4})?$/.exec(branch);
+  return m === null ? null : Number(m[1]);
+}
+
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+/**
+ * The spans a lane was held, from its run file's `## Progress`: a `- <ts> scope_hold — …` line opens one (the driver
+ * parks before the Supervisor phase for the coordinator's scope re-gate, a Serialize behind another lane included) and
+ * the next `- <ts> scope re-gate released …` line closes it. A line with no timestamp is skipped; a hold not yet
+ * released stays open (`to: null`). Pure.
+ */
+export function laneHoldsOf(runFile: string): LaneHold[] {
+  const holds: LaneHold[] = [];
+  let open: string | null = null;
+  let inProgress = false;
+  for (const line of runFile.split("\n")) {
+    if (line.startsWith("## ")) {
+      inProgress = line.trim() === "## Progress";
+      continue;
+    }
+    if (!inProgress) continue;
+    const m = /^- (\S+) (.*)$/.exec(line);
+    if (m === null || !ISO.test(m[1] as string)) continue;
+    const at = m[1] as string;
+    const rest = m[2] as string;
+    if (rest.startsWith("scope_hold — ") || rest === "scope_hold") {
+      if (open === null) open = at;
+    } else if (rest.startsWith("scope re-gate released") && open !== null) {
+      holds.push({ from: open, to: at });
+      open = null;
+    }
+  }
+  if (open !== null) holds.push({ from: open, to: null });
+  return holds.slice(-50);
+}
+
+/**
+ * A lane's holds, read from its own run file: `<lane dir>/.supervisor/automate/<run_id>.md` while the lane is there,
+ * else the copy in the checkout's `.supervisor/automate/` once it closed out. Only a lane directory of this run and a
+ * run id of this parent are read; `null` when neither file reads.
+ */
+function readHolds(checkout: string, parentRunId: string, row: { readonly lane: string; readonly path: string; readonly run_id: string | null } | undefined): LaneHold[] | null {
+  if (row === undefined || row.run_id !== `${parentRunId}-${row.lane}`) return null;
+  const candidates = [...(isLaneDirOf(row.path, checkout, parentRunId) ? [join(row.path, ".supervisor", "automate", `${row.run_id}.md`)] : []), join(checkout, ".supervisor", "automate", `${row.run_id}.md`)];
+  for (const file of candidates) {
+    try {
+      return laneHoldsOf(readFileSync(file, "utf8"));
+    } catch {
+      // not there: the next place
+    }
+  }
+  return null;
 }
 
 /** A github.com pull request URL's repo and number. */
@@ -284,6 +368,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       ended_at: lw?.ended_at ?? null,
       steps: lw?.steps ?? [],
       wave,
+      holds: readHolds(r.checkout, r.parent_run_id, row),
       counted_tokens: u?.counted_tokens ?? 0,
       partial: u?.partial ?? false,
       progress,

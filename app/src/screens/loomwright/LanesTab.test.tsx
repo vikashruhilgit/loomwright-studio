@@ -37,6 +37,7 @@ function lane(over: Partial<LaneDetail> = {}): LaneDetail {
     wave: { wave: 1, state: "open", pr: "https://github.com/o/r/pull/40", branch: "lw/automate/w1" },
     counted_tokens: 1500,
     partial: false,
+    holds: null,
     progress: [
       { kind: "text", at: "2026-12-08T17:10:00Z", tool: null, text: "Reading the requirement.", session: "s-1" },
       { kind: "tool", at: null, tool: "Bash", text: "Check the tree", session: "s-1" },
@@ -239,12 +240,31 @@ describe("the Lanes page", () => {
 
   it("words elapsed time and the wave", () => {
     const now = Date.parse("2026-12-08T17:15:30Z");
-    expect(laneElapsed({ started_at: "2026-12-08T17:05:00Z", ended_at: null, kernel_state: "running" }, now)).toBe("10m 30s");
-    expect(laneElapsed({ started_at: "2026-12-08T17:05:00Z", ended_at: "2026-12-08T19:05:00Z", kernel_state: "done" }, now)).toBe("2h 00m");
-    expect(laneElapsed({ started_at: "2026-12-08T17:05:00Z", ended_at: null, kernel_state: "stopped" }, now)).toBe("—");
-    expect(laneElapsed({ started_at: null, ended_at: null, kernel_state: "running" }, now)).toBe("—");
+    expect(laneElapsed({ started_at: "2026-12-08T17:05:00Z", ended_at: null, kernel_state: "running", holds: null }, now)).toBe("10m 30s");
+    expect(laneElapsed({ started_at: "2026-12-08T17:05:00Z", ended_at: "2026-12-08T19:05:00Z", kernel_state: "done", holds: [] }, now)).toBe("2h 00m");
+    expect(laneElapsed({ started_at: "2026-12-08T17:05:00Z", ended_at: null, kernel_state: "stopped", holds: null }, now)).toBe("—");
+    expect(laneElapsed({ started_at: null, ended_at: null, kernel_state: "running", holds: null }, now)).toBe("—");
     expect(waveText(null)).toBeNull();
     expect(waveText({ wave: null, state: "merged", pr: null, branch: null })).toBe("A wave (merged)");
+  });
+
+  // Seen live 2026-12-12 on automate-2026-12-09-005520 L7: started 2026-12-11T19:23:24Z, held from its scope_hold at
+  // 19:48:54Z to the re-gate's release at 09:34:31Z (Serialize behind L9). The page read "17h49m" at 13:12:24Z and
+  // "21h 31m" at lane-status's generated_at 16:54:27Z, the held hours counted as work.
+  it("leaves L7's held hours out of its working time and shows them as waited", () => {
+    const l7 = { started_at: "2026-12-11T19:23:24Z", ended_at: null, kernel_state: "running" as const, holds: [{ from: "2026-12-11T19:48:54Z", to: "2026-12-12T09:34:31Z" }] };
+    expect(laneElapsed(l7, Date.parse("2026-12-12T16:54:27Z"))).toBe("working 7h 45m · waited 13h 45m");
+    expect(laneElapsed(l7, Date.parse("2026-12-12T13:12:24Z"))).toBe("working 4h 03m · waited 13h 45m");
+    // Still held: the open hold counts to now, so the working time stands still while it waits.
+    const held = { ...l7, holds: [{ from: "2026-12-11T19:48:54Z", to: null }] };
+    expect(laneElapsed(held, Date.parse("2026-12-12T06:00:00Z"))).toBe("working 25m 30s · waited 10h 11m");
+    // A run file that can't be read: the whole span, never a guessed split.
+    expect(laneElapsed({ ...l7, holds: null }, Date.parse("2026-12-12T16:54:27Z"))).toBe("21h 31m");
+  });
+
+  it("words the wave being worked now with its real number (L7's third wave)", () => {
+    expect(waveText({ wave: 3, state: "working", pr: null, branch: null })).toBe("Wave 3, being worked now");
+    expect(waveText({ wave: null, state: "working", pr: null, branch: null })).toBe("A wave, being worked now");
   });
 });
 
