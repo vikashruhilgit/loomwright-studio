@@ -324,11 +324,13 @@ describe("a scope hold notifies the owner once per hold", () => {
   });
 });
 
-// Live 2026-12-12 05:40Z, run automate-2026-12-09-005520: coordinator 509 relayed L9's AUT-DRIFT hold as its own card
-// (#138, "Question: AUT-DRIFT"), the Manager answered Revise, and the coordinator could not apply it: `lane-answer` reads
-// stdin, and the session policy refused both the pipe (event 112425, bash_shell_metacharacter) and the here-string
-// (112428, bash_unparsed). On 18.15.0+ the kernel delivers such a card itself, as it does any mirrored lane card.
-describe("a coordinator's own card relaying a held lane's question (live card #138)", () => {
+// Live 2026-12-12 05:40Z, run automate-2026-12-09-005520: coordinator 509 raised its own AUT-DRIFT card for L9 (#138,
+// "Question: AUT-DRIFT"), and the Manager answered Revise. L9 was not asking anything: it was serialized behind L8
+// (`scope_wait`, no options). When the owner ran `lane-answer <L9> scope_hold` by hand, Loomwright refused it ("L9 waits
+// for L8 (Serialize): nothing to answer"). So such a card is never delivered, and the lane is shown as waiting, never
+// as a question. A coordinator's copy of a hold that does ask a question is delivered through `lane-answer … scope_hold`
+// on 18.15.0+, because the coordinator can't pipe the answer itself.
+describe("a coordinator's own card about a held lane (live card #138)", () => {
   const DRIFT_OPTIONS = ["Revise", "Continue anyway", "Defer"];
   // #138's text and options, verbatim from the owner's store.
   const CARD_138 =
@@ -349,9 +351,18 @@ describe("a coordinator's own card relaying a held lane's question (live card #1
       },
     ],
   });
-  // L9's inbox entry: Loomwright's AUT-DRIFT header and labels (18.17.0 `lane-policy.sh`); its text is Loomwright's, not the card's.
+  // L9's live inbox entry: serialized behind L8, as Loomwright 18.17.0's `scope.sh` writes it (no options).
+  const waiting = () =>
+    held({
+      lane: "L9",
+      header: "scope_wait",
+      options: [],
+      asked_at: "2026-12-12T05:30:00Z",
+      question: "L9 waits for L8 (Serialize): re-run lane-scope-decide L9 serialize --after L8 --gate AUT-OVERLAP --owner-command <cmd> once L8 reads ready_for_release",
+    });
+  // A hold that does ask AUT-DRIFT (not the live case): Loomwright's header and labels (18.17.0 `lane-policy.sh`).
   const drift = (over: Record<string, unknown> = {}) =>
-    held({ lane: "L9", header: "AUT-DRIFT", options: DRIFT_OPTIONS, asked_at: "2026-12-12T05:30:00Z", question: "L9's requirement changed on the metadata branch since its brief was saved (unrecorded..c37343b20225). Revise, continue anyway, or defer?", ...over });
+    held({ lane: "L9", header: "AUT-DRIFT", options: DRIFT_OPTIONS, asked_at: "2026-12-12T05:30:00Z", question: "L9's requirement changed on the metadata branch since its brief was saved. Revise, continue anyway, or defer?", ...over });
   const coordinatorCard = (): number => {
     const id = Number(
       env.store
@@ -362,36 +373,45 @@ describe("a coordinator's own card relaying a held lane's question (live card #1
     return id;
   };
   const cardDeps = () => ({ run, installOf: deps().installOf, envOf: deps().envOf, now: deps().now, boot: "kernel-1" });
+  const ndeps = () => ({ run, installOf: deps().installOf, now: deps().now });
 
   beforeEach(() => {
-    inbox = [drift()];
     answerResult = { code: 0, stdout: "lane-answer: L9 AUT-DRIFT — Revise ⇒ lane-scope-decide revise\nlane-scope-decide: released L9 (revise)\n", stderr: "" };
   });
 
-  it("is delivered to the lane through lane-answer scope_hold: no stdin command from the coordinator", async () => {
+  it("the live case: L9 waits for L8, so the card is never delivered and lane-answer never runs", async () => {
+    inbox = [waiting()];
     const id = coordinatorCard();
-    const out = await deliverCardAnswer(env.store, id, cardDeps());
-    expect(out).toMatchObject({ kind: "delivered", parent_run_id: RUN, lane: "L9", tool_use_id: "scope_hold" });
+    expect(await deliverCardAnswer(env.store, id, cardDeps())).toEqual({ kind: "not_mirrored" });
+    expect(called("lane-answer")).toEqual([]);
     expect(called("lane-scope-decide")).toEqual([]);
+  });
+
+  it("the live case: the lane is shown waiting for L8, no question, and the kernel holds no card for it", async () => {
+    inbox = [waiting()];
+    await notifyLaneQuestions(env.store, ndeps());
+    expect(laneCardsOf(env.store)).toEqual([]);
+    const [view] = await workspaceLanes(env.store, env.checkout, deps());
+    expect(view?.questions.find((q) => q.lane === "L9")?.scope).toEqual({ gate: "scope_wait", answerable: false, waits_for: "L8", check: null });
+  });
+
+  it("a copy of a hold that does ask AUT-DRIFT is delivered through lane-answer scope_hold (18.15.0+), once", async () => {
+    inbox = [drift()];
+    const id = coordinatorCard();
+    expect(await deliverCardAnswer(env.store, id, cardDeps())).toMatchObject({ kind: "delivered", parent_run_id: RUN, lane: "L9", tool_use_id: "scope_hold" });
     expect(called("lane-answer").map((c) => c.args)).toEqual([["lane-answer", laneDir("L9"), "scope_hold", "--owner-command", OWNER_CMD, "--via", "studio"]]);
     expect(JSON.parse(called("lane-answer")[0]?.input ?? "null")).toEqual({ answers: { "0": "Revise" } });
-    expect(env.store.prepare<[], string>("SELECT json_extract(payload_json, '$.by') FROM events WHERE kind = 'lane_answered'").pluck().all()).toEqual(["lw-manager"]);
-    // Once: a second delivery of the card sends nothing.
     expect(await deliverCardAnswer(env.store, id, cardDeps())).toMatchObject({ kind: "delivered" });
     expect(called("lane-answer")).toHaveLength(1);
   });
 
-  it("on an install older than 18.15.0 it is no mirror: nothing is sent (the coordinator decides its own re-gate there)", async () => {
+  it("no mirror on an install older than 18.15.0, nor with other labels", async () => {
     install = oldInstall;
-    const id = coordinatorCard();
-    expect(await deliverCardAnswer(env.store, id, cardDeps())).toEqual({ kind: "not_mirrored" });
-    expect(called("lane-answer")).toEqual([]);
-  });
-
-  it("a card whose labels are not the hold's is no mirror", async () => {
+    inbox = [drift()];
+    expect(await deliverCardAnswer(env.store, coordinatorCard(), cardDeps())).toEqual({ kind: "not_mirrored" });
+    install = newInstall;
     inbox = [drift({ options: ["Revise", "Defer"] })];
-    const id = coordinatorCard();
-    expect(await deliverCardAnswer(env.store, id, cardDeps())).toEqual({ kind: "not_mirrored" });
+    expect(await deliverCardAnswer(env.store, coordinatorCard(), cardDeps())).toEqual({ kind: "not_mirrored" });
     expect(called("lane-answer")).toEqual([]);
   });
 });

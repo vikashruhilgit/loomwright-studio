@@ -16,7 +16,7 @@
 // note (a scope decision has no lane session to carry it). On such an install a coordinator's own card relaying the
 // hold's question is mirrored too, by the same rule, and delivered the same way: Loomwright tells the coordinator to
 // record the owner's answer with `lane-answer`, which reads stdin, and the kernel's policy refuses a pipe or a here-
-// string (seen live 2026-12-12: card #138, L9's AUT-DRIFT, events 112425 and 112428). On an older install a scope
+// string. A lane that waits for another after Serialize (`scope_wait`) asks nothing and is never a mirror. On an older install a scope
 // hold is never a mirror: there the coordinator decides its own re-gate with `lane-scope-decide` (D63). Anything else is
 // no mirror, and nothing is sent.
 //
@@ -42,7 +42,7 @@ import { resolvedPath } from "../protected-paths.js";
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import type { OwnerQuestion } from "../sessions/owner-question.js";
 import type { Store } from "../store/store.js";
-import { answerLane, answeredBefore, answersScopeQuestion, cardAsks, laneCardTargetOf, laneCardsOf, notifiedQuestions } from "./lane-view.js";
+import { answerLane, answeredBefore, answersScopeQuestion, cardAsks, scopeGateOf, scopeWaitOf, laneCardTargetOf, laneCardsOf, notifiedQuestions } from "./lane-view.js";
 import { mirroredPartsOf } from "./lane-mirror.js";
 import type { LaneAnswerDeps, LaneCardTarget } from "./lane-view.js";
 
@@ -247,9 +247,13 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
     }
     // A held lane's question: for its own kernel-held card, only the hold that card asks about; for a coordinator's card,
     // only on an install that answers it through `lane-answer … scope_hold` (Loomwright 18.15.0+, D79), where the
-    // coordinator's own copy of the hold's question is mirrored like any lane question (live case: card #138).
+    // coordinator's own copy of the hold's question is mirrored like any lane question, and only while the hold asks one:
+    // never a lane that waits for another after Serialize (`scope_wait`, nothing to answer: Loomwright refuses it, seen
+    // live 2026-12-12 on L9 behind L8) nor a hold with no options.
     const scopeAnswers = answersScopeQuestion(install);
-    const asked = inbox.questions.filter((x) => x.tool_use_id !== SCOPE_HOLD_ID || (held !== undefined ? cardAsks(held, x) : scopeAnswers));
+    const asked = inbox.questions.filter(
+      (x) => x.tool_use_id !== SCOPE_HOLD_ID || (held !== undefined ? cardAsks(held, x) : scopeAnswers && scopeGateOf(x) !== null && scopeWaitOf(x) === null),
+    );
     // A stale claim finishes only its own question, never a new one the card might also mirror now; a lane card only its own.
     const own = stale ?? held;
     const mirrored = own === undefined ? mirroredPartsOf(cards, asked) : asked.filter((x) => x.lane === own.lane && x.tool_use_id === own.tool_use_id);
