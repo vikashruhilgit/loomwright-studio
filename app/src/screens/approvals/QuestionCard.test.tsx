@@ -230,3 +230,36 @@ describe("the coordinator's copy of a lane question (item 11)", () => {
     );
   });
 });
+
+// Live card #143 (lane L9, vikashruhilgit/loomwright#1171): finding 2 named 6352e3d0, the PR's own heal commit, and
+// nothing on the card said so. The kernel's fact (`introduced_by_pr`) is shown under the question it is about.
+describe("the AUT-DISMISS card's \"introduced by this PR\" fact", () => {
+  const PR = "https://github.com/vikashruhilgit/loomwright/pull/1171";
+  const DISMISS: OwnerQuestion = { question: '2 dismissed finding(s): 1. "a" — draft x.md; 2. "prose_of() regression from 6352e3d0" — draft y.md', header: "AUT-DISMISS", multiSelect: false, options: [{ label: "Fix none (follow-up all)", description: "" }, { label: "Fix all listed on this PR", description: "" }] };
+  const lane = (fact: unknown): Approval =>
+    held([DISMISS], { requesting_session: null, payload: { kind: "owner_question", tool: "AskUserQuestion", questions: [DISMISS], source: "lane-question", lane: "L9", parent_run_id: "automate-2026-12-09-005520", tool_use_id: "toolu_x", introduced_by_pr: fact } });
+  const show = (a: Approval) => render(<QuestionCard approval={a} questions={[DISMISS]} draft={EMPTY_DRAFT} onChange={() => undefined} disabled={false} />);
+
+  it("labels the finding that names a commit on the PR's own branch", () => {
+    show(lane({ kind: "read", part: 0, pr: PR, commits: 11, findings: [{ finding: 2, commits: ["6352e3d00a4cf763857c86a7d0e6efe2e6a728df"] }] }));
+    expect(screen.getByTestId("question-introduced").textContent).toBe(`Introduced by this PR: finding 2 names commit 6352e3d00a4c, which is on the PR's own branch (${PR}).`);
+    // The question text is the run's, unchanged.
+    expect(screen.getByTestId("question-text").textContent).toBe(DISMISS.question);
+  });
+
+  it("says why there is no label when the commit list could not be read, and says so when nothing matched", () => {
+    show(lane({ kind: "unread", part: 0, pr: PR, reason: "the pull request's commit list could not be read from GitHub (HTTP 404)" }));
+    expect(screen.getByTestId("question-introduced").textContent).toBe("No \"introduced by this PR\" label: the pull request's commit list could not be read from GitHub (HTTP 404).");
+    cleanup();
+    show(lane({ kind: "read", part: 0, pr: PR, commits: 11, findings: [] }));
+    expect(screen.getByTestId("question-introduced").textContent).toBe(`No dismissed finding names a commit on this PR (${PR}, 11 commits read).`);
+  });
+
+  it("shows nothing for a card with no fact, or one that does not read", () => {
+    show(held([DISMISS]));
+    expect(screen.queryByTestId("question-introduced")).toBeNull();
+    cleanup();
+    show(lane({ kind: "read", part: 0, pr: PR, commits: 11, findings: [{ finding: "2", commits: [] }] }));
+    expect(screen.queryByTestId("question-introduced")).toBeNull();
+  });
+});
