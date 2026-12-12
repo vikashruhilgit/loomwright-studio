@@ -1215,11 +1215,14 @@ export function classifyToolCall(toolName: string, toolInput: unknown, ctx: Rail
       const classes = stages.map((stage) => classifyToolCall("Bash", { command: stage }, ctx));
       const denied = classes.find((c) => c.kind === "deny");
       if (denied !== undefined) return denied;
-      const outward = classes.find((c) => c.kind === "outward");
-      // The approval names the whole call the owner is asked about (and a grant is scoped to it), never one stage:
-      // a stage alone would hide what the pipe feeds it.
-      if (outward?.kind === "outward") return outward.payload.tool === "Bash" && "command" in outward.payload ? { ...outward, payload: { ...outward.payload, command } } : outward;
-      return { kind: "ordinary" };
+      const outwards = classes.flatMap((c) => (c.kind === "outward" ? [c] : []));
+      const first = outwards[0];
+      if (first === undefined) return { kind: "ordinary" };
+      // The approval names the whole call the owner is asked about (and a grant is scoped to it), never one stage: a
+      // stage alone would hide what the pipe feeds it. Every other stage's outward forms still feed `alsoReads`, so the
+      // never-boundary reads them all, as it does for one command.
+      const others = [...(first.alsoReads ?? []), ...outwards.slice(1).flatMap((c) => [c.action, ...(c.alsoReads ?? [])])];
+      return outwardClass(first.action, others, { tool: "Bash", command, cwd: payloadCwd });
     }
     if (command.length > MAX_RAIL_COMMAND_LENGTH) return { kind: "deny", reason: "bash_command_too_large" };
     const words = shellWords(command);

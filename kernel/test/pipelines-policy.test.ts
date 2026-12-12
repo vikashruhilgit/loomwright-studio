@@ -69,6 +69,9 @@ describe("a read-only pipe (D84)", () => {
     // An outward stage's approval names the whole pipe, never the stage alone, so a card shows what the pipe feeds it.
     const piped = "git push origin main | tail -1";
     expect(classifyToolCall("Bash", { command: piped }, ctx)).toMatchObject({ kind: "outward", action: "git push", payload: { tool: "Bash", command: piped } });
+    // A later outward stage still feeds alsoReads, so the never-boundary reads every stage, as it does for one command.
+    const two = "git push origin main | gh pr comment 1 --body-file f";
+    expect(classifyToolCall("Bash", { command: two }, ctx)).toMatchObject({ kind: "outward", action: "git push", payload: { command: two }, alsoReads: ["gh pr comment"] });
   });
 });
 
