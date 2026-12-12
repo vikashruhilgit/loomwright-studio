@@ -139,6 +139,8 @@ describe("the sentences", () => {
       ["admission_refused", { kind: "start", agent: "mason", reason: "agent_sessions_at_once", retry_at: "2026-10-30T15:30:00.000Z" }, "A session start for Mason was refused: agent sessions at once. Retry at 15:30.", {}],
       ["cap_warning", { rate_limit_type: "seven_day", utilization: 0.83, resets_at: "2026-11-02T09:00:00.000Z" }, "The seven_day window is near its cap at 83% · resets at 09:00.", {}],
       ["kill_switch_released", { anything: 1 }, "The kill switch was released.", {}],
+      ["pr_claim_skipped", { playbook: 5, playbook_name: "Studio tickets", repo: "o/r", session: 101 }, "PR claim skipped: playbook Studio tickets has it off, so session 101 runs on o/r without Loomwright's PR claim.", { sessionId: 101 }],
+      ["pr_claim_skipped", {}, "PR claim skipped: its playbook has it off, so a session runs without Loomwright's PR claim.", {}],
       ["run_deferred", { run_id: 3675, playbook_id: 21, item_ref: "github:o/r#49", reason: "a /automate run is live" }, "Session 273 started nothing for github:o/r#49 and deferred run 3675: a /automate run is live. The next poll wakes it again.", { sessionId: 273 }],
       ["poll_item_queued", { item_ref: "github:o/r#49", revision: "sha49" }, "A poll found github:o/r#49 at sha49 and queued a run for it.", {}],
       ["poll_item_queued", { item_ref: "github:o/r#49", revision: "sha49", deferrals: 2 }, "A poll found github:o/r#49 at sha49 and queued a run for it (deferred 2 times before).", {}],

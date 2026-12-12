@@ -10,6 +10,8 @@
 //   for a `from` of `null`. Only the payload keys the tracker writes are read (`pr`, `from`, `to`, `ci`, `approvals`,
 //   `reason`); a part whose field is missing or the wrong type is left out. `approvals` is the count the tracker records
 //   (not the repo policy's `n/N` word, which the event does not carry).
+// - `pr_claim_skipped` (28l, one per run session started with its playbook's PR claim off) reads
+//   `PR claim skipped: playbook <name> has it off`, from the payload's `playbook_name` (else its id).
 // - The actor is the agent of the event's session (from the history's sessions, else the card's `creator_agent`
 //   when the session is the card's `creator_session`: that session is not in the history's sessions), `kernel`
 //   when the event has no session, else `session #N`.
@@ -101,6 +103,11 @@ function sentenceOf(kind: string, payload: unknown): string | undefined {
     return `${fields.length === 0 ? "Changed the task" : `Changed ${fields.join(", ")}`}${stateSuffix(payload)}`;
   }
   if (kind === "pr_state_changed") return prStateSentence(payload);
+  // 28l: the run session was started out of Loomwright's PR claim scope by its playbook's own setting, never a broken claim.
+  if (kind === "pr_claim_skipped") {
+    const name = textOf(payload, "playbook_name") ?? countOf(payload, "playbook");
+    return `PR claim skipped: ${name === undefined ? "its playbook" : `playbook ${name}`} has it off`;
+  }
   return undefined;
 }
 

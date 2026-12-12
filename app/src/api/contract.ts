@@ -714,6 +714,12 @@ export interface Playbook {
   /** `none`, `studio_approval` or `reviews:<N>` (the kernel's `MERGE_REQUIREMENT_KINDS`; migration 21); null until set, the kernel ships no default. */
   readonly merge_requirement: string | null;
   readonly merge_requirement_set_by: string | null;
+  /**
+   * 28l (migration 37): whether the playbook's runs use Loomwright's PR claim, `off` or `on` (the kernel's
+   * `PR_CLAIM_VALUES`); null until set, which the kernel reads as `off`. Optional: a kernel before 28l sends none.
+   */
+  readonly pr_claim?: string | null;
+  readonly pr_claim_set_by?: string | null;
   /** hk-1 (migration 29): when the owner archived it; null when it is not archived. Optional: a kernel before hk-1 sends none. */
   readonly archived_at?: IsoTime | null;
 }

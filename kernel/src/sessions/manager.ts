@@ -33,8 +33,8 @@ import { recordDraftOutput } from "../integrations/drafts.js";
 import type { DraftRecord } from "../integrations/drafts.js";
 import { CONNECTOR_KINDS } from "../integrations/types.js";
 import type { ConnectorKind } from "../integrations/types.js";
-import { PLAYBOOK_MODES } from "../playbooks/types.js";
-import type { PlaybookMode } from "../playbooks/types.js";
+import { PLAYBOOK_MODES, prClaimOf } from "../playbooks/types.js";
+import type { PlaybookMode, PrClaim } from "../playbooks/types.js";
 import { AuthProviderError } from "../auth/types.js";
 import type { AuthProvider, BaseEnv, ChildEnv } from "../auth/types.js";
 import { isProtectedPath, protectedLocationsText, resolvedPath } from "../protected-paths.js";
@@ -49,12 +49,13 @@ import type { LoomwrightHostSwitch } from "../loomwright/contract.js";
 import type { Store } from "../store/store.js";
 import { LoomwrightSessionError, loomwrightSessionErrorCode, readSessionLoomwright, resolveSessionLoomwright } from "./loomwright-path.js";
 import { admittedScriptForm, LOOMWRIGHT_DRIVER_PROFILES, LOOMWRIGHT_RUN_ID, loomwrightScriptPaths } from "./loomwright-scripts.js";
-import { CLAIM_HOLDER_ENV, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, isClaimHolder } from "./kernel-env.js";
+import { CLAIM_HOLDER_ENV, CLAIM_OFF_OWNERS, CLAIM_OWNERS_ENV, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, isClaimHolder, isClaimOwnersValue } from "./kernel-env.js";
 import { GithubSessionAuth, GithubTokenUnavailableError } from "./github-session-auth.js";
 import type { MintedGithubToken } from "./github-session-auth.js";
 import { DRY_RUN_DENY_MESSAGE, classifyDryRunCall, dryRunUsage } from "./dry-run.js";
 import { GITHUB_CLI_DENY_REASON, draftDecision, draftDenyReason, draftPayloadOf, githubCliDecision } from "./draft-mode.js";
 import { latestOrphanReason } from "./orphans.js";
+import { SESSION_COMPACTED_EVENT, SESSION_CONTEXT_EVENT, contextTokensOf, contextWindowOf } from "./context-size.js";
 import { ALWAYS_HELD_TOOLS, boundaryDecision, boundaryDenyReason, classifyToolCall, decideToolUse, freezePolicy, mayCreateRunFile, NEVER_CATEGORIES, runGateView, runSystemPrompt, safeRunFileCreation, shellCommandOf, writeToolPath } from "./policy.js";
 import type { NeverCategory, ToolCallClass, ToolDecisionReason } from "./policy.js";
 import {
@@ -425,6 +426,13 @@ interface Attempt {
   readonly credentialFingerprint: string | undefined;
   /** The server answered this attempt (assistant output or a successful result): its credential works. Cleared once. */
   credentialAccepted: boolean;
+  /** The model this attempt runs (its launch's), for reading the context window off a result's `modelUsage`. */
+  readonly contextModel: string;
+  /**
+   * The context size of this attempt's newest main-loop API call (`contextTokensOf` of the last top-level assistant
+   * message's `usage`), recorded as `session_context` at each result. A subagent's messages are its own context.
+   */
+  lastContextTokens: number | undefined;
 }
 
 /** The outcome computed from a finished stream, before the group cleanup. */
@@ -461,6 +469,12 @@ interface LiveSession {
   settled: boolean;
   readonly done: Promise<SessionStatus>;
   resolveDone: (status: SessionStatus) => void;
+  /**
+   * How many results this session has had, across every attempt (a resume reuses this object): a CLI context
+   * count answered after a newer result of the same session is dropped, even one from an attempt that has since
+   * died and been resumed (PR #451 review).
+   */
+  results: number;
   /** `SessionHandle.result`: derived from `done`, never rejects. */
   readonly result: Promise<string | null>;
   /**
@@ -539,6 +553,8 @@ interface ResumeContext {
   readonly githubEnv: ChildEnv;
   /** Loomwright's PR claim holder (28g, `ResumeSessionParams.claimHolder`), or `undefined`. Every retry attempt launches with it. */
   readonly claimHolder: string | undefined;
+  /** Loomwright's PR claim scope (28l, `ResumeSessionParams.claimOwners`), or `undefined`. Every retry attempt launches with it. */
+  readonly claimOwners: string | undefined;
   /** D78: every retry attempt's admission is asked beside the agent's run sessions (`ResumeSessionParams.besideRuns`). */
   readonly besideRuns: boolean;
 }
@@ -757,15 +773,27 @@ function withHostSwitch(env: ChildEnv, hostSwitch: LoomwrightHostSwitch, stateDi
  * name dropped, so a holder inherited from the daemon's environment never reaches a
  * session the kernel gave none. Spread after the auth and GitHub env, so neither wins.
  */
-function withClaimHolder(env: ChildEnv, holder: string | undefined): ChildEnv {
-  const { [CLAIM_HOLDER_ENV]: _inherited, ...rest } = env;
-  return holder === undefined ? rest : { ...rest, [CLAIM_HOLDER_ENV]: holder };
+function withClaimHolder(env: ChildEnv, holder: string | undefined, owners?: string): ChildEnv {
+  // 28l: the claim scope likewise: the kernel's own value or none, never an inherited one.
+  const { [CLAIM_HOLDER_ENV]: _inherited, [CLAIM_OWNERS_ENV]: _inheritedOwners, ...rest } = env;
+  return { ...rest, ...(holder === undefined ? {} : { [CLAIM_HOLDER_ENV]: holder }), ...(owners === undefined ? {} : { [CLAIM_OWNERS_ENV]: owners }) };
 }
 
 /** A start's or resume's `claimHolder`: absent, or one Loomwright accepts (`invalid_params` otherwise). */
 function checkClaimHolder(value: unknown): string | undefined {
   if (value === undefined) return undefined;
   if (!isClaimHolder(value)) throw new SessionError("invalid_params", "claimHolder must start with loomwright@ and match Loomwright's holder rule");
+  return value;
+}
+
+/**
+ * A start's or resume's `claimOwners` (28l): absent, or `studio.claim-off` on a run session (one with a `claimHolder`);
+ * anything else is `invalid_params`.
+ */
+function checkClaimOwners(value: unknown, holder: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  if (!isClaimOwnersValue(value)) throw new SessionError("invalid_params", "claimOwners must be studio.claim-off or absent");
+  if (holder === undefined) throw new SessionError("invalid_params", "claimOwners is only for a run session, which has a claimHolder");
   return value;
 }
 
@@ -991,7 +1019,8 @@ export class SessionManager {
    * (`lane-answer`, which resumes a lane's `claude -p`): the env of the provider that session ran on (`#providerOfRow`;
    * for a run on `cli-login`, no credential at all, so the resumed lane uses the CLI's own login, never Studio's key),
    * plus that session's Loomwright host switch and state dir (the coordinator's own, which its lanes inherit), and no claim holder (Loomwright
-   * resolves each lane's own). Throws `SessionError` `not_found` for an unknown session, a Loomwright error for an install
+   * resolves each lane's own). 28l: `LOOMWRIGHT_CLAIM_OWNERS=studio.claim-off` when the session's playbook has its PR
+   * claim off (read now), else none (a page run's session has no playbook). Throws `SessionError` `not_found` for an unknown session, a Loomwright error for an install
    * that no longer reads, and the provider's error when it cannot build the env.
    */
   laneCommandEnv(id: number): ChildEnv {
@@ -1001,7 +1030,9 @@ export class SessionManager {
     const loomwright = readSessionLoomwright(row.loomwright_path);
     // The provider that session ran on (D60: a run on the CLI login gives its lanes no key either).
     const env = this.#providerOfRow(row).buildEnv(withoutHostSwitch(this.#baseEnv, loomwright.hostSwitch));
-    return withHostSwitch(withClaimHolder(env, undefined), loomwright.hostSwitch, this.#makeLoomwrightStateDir(id));
+    // 28l: a lane of a playbook whose PR claim is off resumes out of the claim's scope too, as its coordinator runs.
+    const owners = row.playbook !== null && this.#storedPrClaim(row.playbook) === "off" ? CLAIM_OFF_OWNERS : undefined;
+    return withHostSwitch(withClaimHolder(env, undefined, owners), loomwright.hostSwitch, this.#makeLoomwrightStateDir(id));
   }
 
   /**
@@ -1066,6 +1097,7 @@ export class SessionManager {
     if (!isNonEmptyString(params.agent)) throw new SessionError("invalid_params", "agent is required");
     if (!isNonEmptyString(params.cwd)) throw new SessionError("invalid_params", "cwd is required");
     const claimHolder = checkClaimHolder(params.claimHolder);
+    const claimOwners = checkClaimOwners(params.claimOwners, claimHolder);
     this.#refuseProtectedCwd(params.cwd, null);
     if (!isNonEmptyString(params.prompt)) throw new SessionError("invalid_params", "prompt is required");
     if (params.task !== undefined && !Number.isInteger(params.task)) throw new SessionError("invalid_params", "task must be an integer id");
@@ -1146,7 +1178,7 @@ export class SessionManager {
         model: params.model,
         permissionMode,
         cwd: params.cwd,
-        env: withHostSwitch(withClaimHolder({ ...env, ...githubEnv }, claimHolder), loomwright.hostSwitch, stateDir),
+        env: withHostSwitch(withClaimHolder({ ...env, ...githubEnv }, claimHolder, claimOwners), loomwright.hostSwitch, stateDir),
         loomwrightPath,
         closeInputOnResult: params.closeInputOnResult ?? true,
         sessionOptions: from === undefined ? { sessionId: sdkSessionId } : { resume: sdkSessionId },
@@ -1379,6 +1411,7 @@ export class SessionManager {
     const permissionMode = checkPermissionMode(params.permissionMode);
     if (!isNonEmptyString(params.cwd)) throw new SessionError("invalid_params", "cwd is required");
     const claimHolder = checkClaimHolder(params.claimHolder);
+    const claimOwners = checkClaimOwners(params.claimOwners, claimHolder);
     // Before admission and the group check: the row is not touched, only the refusal is logged.
     this.#refuseProtectedCwd(params.cwd, this.getSession(id) === undefined ? null : id);
     if (params.prompt !== undefined && !isNonEmptyString(params.prompt)) throw new SessionError("invalid_params", "prompt must be non-empty");
@@ -1473,6 +1506,7 @@ export class SessionManager {
       playbook,
       githubEnv,
       claimHolder,
+      claimOwners,
       besideRuns: params.besideRuns === true,
     };
 
@@ -1849,6 +1883,7 @@ export class SessionManager {
       stopPromise: undefined,
       stopIntent: undefined,
       cutGrace: undefined,
+      results: 0,
       authFailed: false,
       verdict: undefined,
       settled: false,
@@ -1893,6 +1928,8 @@ export class SessionManager {
       confirmed: !config.resumeMode,
       credentialFingerprint: live.auth.credentialFingerprintOf?.(config.env),
       credentialAccepted: false,
+      contextModel: config.model,
+      lastContextTokens: undefined,
       query: undefined,
       child: undefined,
       pgid: undefined,
@@ -2029,7 +2066,7 @@ export class SessionManager {
       model: ctx.model,
       permissionMode: ctx.permissionMode,
       cwd: ctx.cwd,
-      env: withHostSwitch(withClaimHolder({ ...env, ...ctx.githubEnv }, ctx.claimHolder), ctx.hostSwitch, stateDir),
+      env: withHostSwitch(withClaimHolder({ ...env, ...ctx.githubEnv }, ctx.claimHolder, ctx.claimOwners), ctx.hostSwitch, stateDir),
       loomwrightPath: ctx.loomwrightPath,
       closeInputOnResult: ctx.closeInputOnResult,
       sessionOptions: { resume: ctx.sdkSessionId },
@@ -2220,6 +2257,21 @@ export class SessionManager {
     }
     // A turn started (the background work's notification): its own result closes a held input, not the grace.
     if (attempt.inputHeld && message.type === "assistant") this.#cancelHeldGrace(attempt);
+    // The context size: the newest main-loop API call's (each streamed assistant message of one call carries its usage).
+    if (message.type === "assistant" && message.parent_tool_use_id === null) {
+      const tokens = contextTokensOf((message.message as { usage?: unknown }).usage);
+      if (tokens !== undefined) attempt.lastContextTokens = tokens;
+    }
+    // A compaction the CLI did on its own is recorded, so a thread that lost detail is never silent about it.
+    if (message.type === "system" && message.subtype === "compact_boundary") {
+      const meta = (message as { compact_metadata?: { trigger?: unknown; pre_tokens?: unknown; post_tokens?: unknown } }).compact_metadata;
+      this.#recordSafely(SESSION_COMPACTED_EVENT, live.id, {
+        trigger: typeof meta?.trigger === "string" ? meta.trigger : null,
+        pre_tokens: typeof meta?.pre_tokens === "number" ? meta.pre_tokens : null,
+        post_tokens: typeof meta?.post_tokens === "number" ? meta.post_tokens : null,
+      });
+      attempt.lastContextTokens = undefined;
+    }
     if (message.type === "system" && message.subtype === "api_retry") {
       if (message.error_status === 401 || message.error === "authentication_failed") {
         this.#authFail(live, attempt, message.error_status, message.error);
@@ -2236,6 +2288,15 @@ export class SessionManager {
     }
     if (message.type === "result") {
       attempt.lastResult = message;
+      live.results += 1;
+      // The session's context size at this result (the thread rollover and the thread figures read it).
+      // First the newest call's own reading, at once (exact on the input side, short by that call's output: probe p19);
+      // then the CLI's own count, asked now, before the input may close, and recorded when it answers (the newest wins).
+      const window = contextWindowOf((message as { modelUsage?: unknown }).modelUsage, attempt.contextModel);
+      if (attempt.lastContextTokens !== undefined) {
+        this.#recordSafely(SESSION_CONTEXT_EVENT, live.id, { tokens: attempt.lastContextTokens, window, model: attempt.contextModel, source: "last_call" });
+      }
+      this.#recordCliContext(live, attempt, window);
       // A cumulative total for the SDK session: the last one replaces the one before.
       if (live.dryRun !== undefined) live.dryRun.lastModelUsage = (message as { modelUsage?: unknown }).modelUsage;
       if (message.subtype === "success" && isSuccessResult(message)) {
@@ -2993,6 +3054,38 @@ export class SessionManager {
   }
 
   /** Append an event; a store failure is swallowed (nothing more can be done). */
+  /**
+   * Ask the CLI for its own count of the conversation's context and record it as `session_context` (`source: "cli"`)
+   * when it answers, unless a newer result has come meanwhile (that result's own readings are newer). Never awaited and never throws: a CLI that has exited, a fake without the call, or an odd answer
+   * records nothing (the per-call reading stands).
+   */
+  #recordCliContext(live: LiveSession, attempt: Attempt, window: number | null): void {
+    const ask = attempt.query?.getContextUsage;
+    if (ask === undefined) return;
+    const asked = live.results;
+    let pending: Promise<{ readonly totalTokens: number; readonly rawMaxTokens: number }>;
+    try {
+      pending = ask.call(attempt.query);
+    } catch {
+      return;
+    }
+    void pending.then(
+      (usage) => {
+        // A later result of this session came first (this attempt's, or a resumed attempt's): its reading is newer,
+        // so this answer is stale (PR #451 review).
+        if (live.results !== asked) return;
+        const tokens = usage.totalTokens;
+        if (typeof tokens !== "number" || !Number.isFinite(tokens) || tokens <= 0) return;
+        const raw = usage.rawMaxTokens;
+        const max = typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : window;
+        this.#recordSafely(SESSION_CONTEXT_EVENT, live.id, { tokens, window: max, model: attempt.contextModel, source: "cli" });
+      },
+      () => {
+        // The CLI exited first, or refused: the per-call reading stands.
+      },
+    );
+  }
+
   #recordSafely(kind: string, sessionId: number | null, payload: Record<string, unknown>): void {
     try {
       this.#appendEvent(kind, sessionId, payload, this.#nowIso());
@@ -3647,6 +3740,11 @@ export class SessionManager {
       // Fail closed: no grant, so no connector's tool is listed.
     }
     return [];
+  }
+
+  /** 28l: the playbook's stored `pr_claim` as read (`prClaimOf`: null, a missing playbook or anything but `on` reads `off`). */
+  #storedPrClaim(playbook: number): PrClaim {
+    return prClaimOf(this.#store.prepare<[number], unknown>("SELECT pr_claim FROM playbooks WHERE id = ?").pluck().get(playbook));
   }
 
   /** The playbook's stored `mode`; one outside `PLAYBOOK_MODES` reads as `draft`, the mode that sends nothing. */

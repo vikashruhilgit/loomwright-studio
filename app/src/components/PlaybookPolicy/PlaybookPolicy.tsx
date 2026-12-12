@@ -32,9 +32,10 @@ export const POLICY_FIELDS = ["dedupe_key", "priority", "model", "token_limit"] 
  * `live_mode_owner_only`. The Playbooks screen edits it through `modePolicyRow`.
  * `merge_requirement` (migration 21): shown through `mergeRequirementPolicyRow`; the kernel takes
  * it from the owner's `set` and refuses an enable looser than the playbook's repo, and the
- * editor for it comes with a later item.
+ * editor for it comes with a later item. `pr_claim` (28l, migration 37): not on Chat's card; the
+ * Playbooks screen shows it in the detail's Policy rows and edits it through `prClaimPolicyRow`.
  */
-export const READ_ONLY_POLICY_FIELDS = ["mode", "merge_requirement"] as const;
+export const READ_ONLY_POLICY_FIELDS = ["mode", "merge_requirement", "pr_claim"] as const;
 export type PolicyField = (typeof POLICY_FIELDS)[number];
 /** Every field the kernel's `POST /playbooks/:id/set` takes: what a row can be for. */
 export type KernelPolicyField = PolicyField | (typeof READ_ONLY_POLICY_FIELDS)[number];
@@ -188,6 +189,49 @@ export function mergeRequirementPolicyRow(playbook: PlaybookListing): PolicyRow<
     draft: playbook.merge_requirement ?? "",
     hint: "none, studio_approval or reviews:N; once set it is changed, never cleared",
     options: null,
+  };
+}
+
+/** 28l: what a playbook whose PR claim is off means for its runs. */
+export const PR_CLAIM_OFF_TEXT =
+  "Off: Loomwright skips its PR claim for this playbook's runs, so another agent draining the same repo could overlap with Studio's drain.";
+
+/** 28l: what a playbook whose PR claim is on means for its runs, with the GitHub App connector. */
+export const PR_CLAIM_ON_TEXT =
+  "On: Loomwright's PR claim applies. With the GitHub App connector, Studio's bot is not yet counted as a holder (that needs Loomwright's trusted bots), so its drains will park claim_unreadable.";
+
+/** A playbook's PR claim as the kernel reads it: `on` only for exactly `on`; unset (a playbook from before 28l included) reads `off`. */
+export function prClaimOf(playbook: Pick<PlaybookListing, "pr_claim">): "off" | "on" {
+  return playbook.pr_claim === "on" ? "on" : "off";
+}
+
+/** The words for the playbook's PR claim as it stands: `PR_CLAIM_OFF_TEXT` or `PR_CLAIM_ON_TEXT`. */
+export function prClaimText(playbook: Pick<PlaybookListing, "pr_claim">): string {
+  return prClaimOf(playbook) === "on" ? PR_CLAIM_ON_TEXT : PR_CLAIM_OFF_TEXT;
+}
+
+/**
+ * The `pr_claim` row (28l): `off` or `on`, both selectable. Unset reads `off` (the kernel's reading), with no
+ * provenance; a set value shows who set it like every other row. Once set it is changed, never cleared. The hint
+ * names what each value means, so the owner reads the overlap risk and the `claim_unreadable` park before choosing.
+ */
+export function prClaimPolicyRow(playbook: PlaybookListing): PolicyRow<"pr_claim"> {
+  const value = prClaimOf(playbook);
+  const setBy = playbook.pr_claim_set_by ?? null;
+  return {
+    field: "pr_claim",
+    label: "PR claim",
+    name: "PR claim",
+    shown: value,
+    unset: playbook.pr_claim === null || playbook.pr_claim === undefined,
+    setBy,
+    mono: false,
+    draft: value,
+    hint: `${PR_CLAIM_OFF_TEXT} ${PR_CLAIM_ON_TEXT}`,
+    options: [
+      { value: "off", label: "off" },
+      { value: "on", label: "on" },
+    ],
   };
 }
 

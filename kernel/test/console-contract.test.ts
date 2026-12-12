@@ -429,7 +429,7 @@ describe("the shared policy editor's fields (app/src/components/PlaybookPolicy/P
     const edited = constStringList(cards, "POLICY_FIELDS");
     const shown = constStringList(cards, "READ_ONLY_POLICY_FIELDS");
     expect([...edited, ...shown]).toEqual([...PLAYBOOK_POLICY_FIELDS]);
-    expect(shown).toEqual(["mode", "merge_requirement"]);
+    expect(shown).toEqual(["mode", "merge_requirement", "pr_claim"]);
   });
 });
 

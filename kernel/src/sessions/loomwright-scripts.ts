@@ -238,6 +238,9 @@ export const COORDINATOR_ALLOWED_SUBCOMMANDS: Readonly<Record<string, readonly s
   "automate-lanes.sh": COORDINATOR_LANE_SUBCOMMANDS,
   "automate-wave.sh": Object.freeze(["wave-build"]),
   "automate-budget.sh": Object.freeze(["fit"]),
+  // D84: `set` writes one `## Run Config` line (`pause_after_wave` / `auto_resume`); `fire` and `scan` resume a run or a
+  // lane by starting a headless `claude` the kernel does not own (invariant 2), so they stay refused.
+  "automate-auto-resume.sh": Object.freeze(["set"]),
 });
 
 export const COORDINATOR_DENIED_SUBCOMMANDS: Readonly<Record<string, DeniedSubcommands>> = Object.freeze({
