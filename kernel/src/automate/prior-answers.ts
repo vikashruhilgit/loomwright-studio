@@ -90,6 +90,12 @@ function recordLanes(r: Readonly<Record<string, unknown>>): string[] {
   return lanesNamed(kind, str(r.question), kind === STOP_KIND ? str(r.answer) : undefined);
 }
 
+/** A several-part answer record's parts (`parts: [{kind, answer}]`), or none. Pure. */
+function recordParts(r: Readonly<Record<string, unknown>>): { readonly kind: string; readonly answer: string }[] {
+  if (!Array.isArray(r.parts)) return [];
+  return r.parts.flatMap((p: unknown) => (typeof p === "object" && p !== null ? [{ kind: str((p as Record<string, unknown>).kind), answer: str((p as Record<string, unknown>).answer) }] : []));
+}
+
 /** The Manager's earlier answers in run `runId` of the project that share `scope`'s gate and a lane, oldest first (the newest `MAX_PRIOR_ANSWERS`). */
 export function priorAnswers(store: Store, workspaceId: number, runId: string, scope: QuestionScope): PriorAnswer[] {
   if (scope.lanes.length === 0) return [];
@@ -103,13 +109,18 @@ export function priorAnswers(store: Store, workspaceId: number, runId: string, s
   const out: PriorAnswer[] = [];
   for (const row of rows) {
     const r = JSON.parse(row.payload_json) as Record<string, unknown>;
-    const kind = str(r.kind);
-    if (!sameGate(kind, scope.kind)) continue;
     const lanes = recordLanes(r);
     if (!lanes.some((l) => want.has(l))) continue;
-    out.push({ id: row.id, at: row.at, by: str(r.by), kind, lanes, answer: str(r.answer) });
+    // S10 (D86): a lane answer to several parts records each part's gate and answer, and each part on this gate is a
+    // prior: a coded gate gets its own part only, a stop question (which `sameGate` matches to every gate) every part.
+    const parts = recordParts(r);
+    const matched = (parts.length === 0 ? [{ kind: str(r.kind), answer: str(r.answer) }] : parts).filter((p) => sameGate(p.kind, scope.kind));
+    for (const p of matched) out.push({ id: row.id, at: row.at, by: str(r.by), kind: p.kind, lanes, answer: p.answer });
   }
-  return out.slice(-MAX_PRIOR_ANSWERS);
+  // The newest MAX_PRIOR_ANSWERS answers, each with all its matching parts (one acknowledgement per answer id).
+  const ids = [...new Set(out.map((p) => p.id))].slice(-MAX_PRIOR_ANSWERS);
+  const keep = new Set(ids);
+  return out.filter((p) => keep.has(p.id));
 }
 
 const line = (p: PriorAnswer): string => `answer ${p.id} at ${p.at} by ${p.by}, ${p.kind} on ${p.lanes.join(", ")}: ${p.answer.slice(0, MAX_SHOWN)}`;
@@ -157,6 +168,8 @@ export function checkPriorAcks(priors: readonly PriorAnswer[], acks: readonly Pr
     if (a.stance === "same" && coded && offeredLabel(p.answer) !== offeredLabel(current.answer)) {
       return { ok: false, error: "prior_stance_wrong", message: `answer ${p.id} chose "${p.answer.slice(0, 200)}" on the same gate, so "${current.answer.slice(0, 200)}" is not the same: acknowledge it as differs (held for the owner) or unrelated, with why` };
     }
+    // One answer may be listed once per matching part (D86): it is acknowledged, and held as differing, once.
+    if (out.some((x) => x.id === p.id)) continue;
     out.push({ id: p.id, stance: a.stance, ...(why === "" ? {} : { why }) });
     if (a.stance === "differs") differs.push(p);
   }

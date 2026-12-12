@@ -9,14 +9,19 @@
 //   `run_stop_question` for a turn that ended on a question with no held call; human-only is never answerable
 //   (Loomwright's own invariant, invariant 4);
 // - the card: one single-select question whose offered labels are exactly the catalog row's (Loomwright's `label`
-//   trigger rule), answered with one of them;
+//   trigger rule), answered with one of them. D86: a `(free text)` row names no labels, so any the ask offers match it,
+//   and a `<slot>` in a row label (LP-APPROACH's `Keep <chosen>`) matches the text the ask put there; the answer is
+//   still one of the question's own options;
 // - the source: every quoted span is found verbatim in its file, which lies in the run's checkout under
 //   `.supervisor/requirements/` or `.supervisor/jobs/` (the backlog item and the Launch Pad brief) or in the
 //   Manager's own memory directory;
 // - the cap, when the owner set one: fewer Manager answers in this run than the cap.
 // A parallel run's lane question (Loomwright's lane inbox, `../loomwright/lane-view.ts`) passes the same checks, with
 // its header as the kind and the parent run as the run, and is answered through the owner's own lane-answer path
-// (`answerLane`: `lane-answer`, a held lane's `scope_hold` included, D79), recorded `by` the Manager.
+// (`answerLane`: `lane-answer`, a held lane's `scope_hold` included, D79), recorded `by` the Manager. D86: a lane
+// question with several parts is answered with `answers`, one option per part in order; each part is its own kind,
+// checked against its own catalog row, its own options and the earlier answers on its own gate, and all parts go in
+// one `lane-answer`.
 // An accepted card answer decides the run's held owner-question approval `once`, `decided_by` the Manager, and the
 // waiting session gets it inline (28o); a turn-ending question is continued through D47's `continue`. The Manager
 // never decides any other approval (an outward or persistent call is never an owner question), and its answer grants
@@ -25,8 +30,8 @@
 //
 // D65, auto mode (owner-set per project, off by default): the Manager answers EVERY run question, whatever its header
 // (a human-only or policy-exempt catalog code, a coordinator's ad-hoc header, a lane question with none), and escalates
-// only a risky one or a diversion (`ground`). The shape checks stay (one single-select question, an offered option, a
-// catalog code's own labels); an answer that abandons, deletes, dismisses or waives needs a `reason`, and a waive needs
+// only a risky one or a diversion (`ground`). The shape checks stay (one single-select question per card, an offered
+// option for each part, a catalog code's own labels as D86 reads them); an answer that abandons, deletes, dismisses or waives needs a `reason`, and a waive needs
 // `post_merge_validation`, recorded as a tracked follow-up (`tasks`, kind `post_merge_validation`). Citations may then
 // come from the run's whole checkout, its lane checkouts, Loomwright's host state under the data dir, and the kernel's
 // PR facts (`pr:<repo>#<n>`). Approval cards stay the owner's: only an owner question is ever decided, in either mode.
@@ -48,9 +53,9 @@ import { defineTool } from "../features/contribution.js";
 import type { ContributedTool } from "../features/contribution.js";
 import { catalogLabel, labelsMatch, offeredLabel, policyAnswerable, readGateCatalog } from "../loomwright/gate-catalog.js";
 import type { CatalogRead } from "../loomwright/gate-catalog.js";
-import { answerLane, installOfSession, scopeGateOf, scopeWaitOf } from "../loomwright/lane-view.js";
+import { MAX_LANE_PARTS, answerLane, installOfSession, scopeGateOf, scopeWaitOf } from "../loomwright/lane-view.js";
 import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneInbox, lanesRootOf, runScript } from "../loomwright/lanes.js";
-import type { ScriptRun } from "../loomwright/lanes.js";
+import type { LaneQuestionPart, ScriptRun } from "../loomwright/lanes.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
 import { projectManager } from "../loomwright/project-crew.js";
 import { resolvedPath } from "../protected-paths.js";
@@ -589,14 +594,24 @@ type HeldRef = { readonly approval_id: number } | { readonly session: number } |
  */
 function priorGate(
   store: Store,
-  f: { readonly agent: string; readonly sessionId: number; readonly workspaceId: number; readonly runId: string; readonly scope: QuestionScope; readonly answer: string; readonly acks: readonly PriorAck[] | undefined; readonly ref: HeldRef; readonly where: string },
+  f: {
+    readonly agent: string; readonly sessionId: number; readonly workspaceId: number; readonly runId: string; readonly scope: QuestionScope; readonly answer: string; readonly acks: readonly PriorAck[] | undefined; readonly ref: HeldRef; readonly where: string;
+    /** S10: a lane question's parts, each checked against the priors on its own gate (absent: the one `scope.kind` and `answer`). */
+    readonly parts?: readonly { readonly kind: string; readonly answer: string }[];
+  },
   now: Date,
 ): { readonly acks: readonly PriorAck[] } | ManagerResult {
-  const priors = priorAnswers(store, f.workspaceId, f.runId, f.scope);
-  const checked = checkPriorAcks(priors, f.acks, { kind: f.scope.kind, answer: f.answer });
-  if (!checked.ok) return no(checked.error, checked.message);
-  if (checked.differs.length === 0) return { acks: checked.acks };
-  return holdContradiction(store, f, checked.differs, checked.acks, now);
+  const acks = new Map<number, PriorAck>();
+  const differs = new Map<number, PriorAnswer>();
+  for (const part of f.parts ?? [{ kind: f.scope.kind, answer: f.answer }]) {
+    const priors = priorAnswers(store, f.workspaceId, f.runId, { kind: part.kind, lanes: f.scope.lanes });
+    const checked = checkPriorAcks(priors, f.acks, part);
+    if (!checked.ok) return no(checked.error, checked.message);
+    for (const a of checked.acks) if (!acks.has(a.id)) acks.set(a.id, a);
+    for (const p of checked.differs) differs.set(p.id, p);
+  }
+  if (differs.size === 0) return { acks: [...acks.values()] };
+  return holdContradiction(store, f, [...differs.values()], [...acks.values()], now);
 }
 
 function holdContradiction(
@@ -714,8 +729,11 @@ export interface LaneRef {
   readonly after?: string;
 }
 
-/** A lane answer as the Manager gives it (D64), with D65's reason and post-merge validation. */
-export type LaneAnswerFull = LaneRef & { readonly answer: string; readonly note?: string; readonly citations: readonly Citation[]; readonly reason?: string; readonly post_merge_validation?: string; readonly prior_answers?: readonly PriorAck[] };
+/**
+ * A lane answer as the Manager gives it (D64), with D65's reason and post-merge validation: `answer` for a one-part
+ * question, or `answers`, one of each part's own options in Loomwright's part order (S10), for any question.
+ */
+export type LaneAnswerFull = LaneRef & { readonly answer?: string; readonly answers?: readonly string[]; readonly note?: string; readonly citations: readonly Citation[]; readonly reason?: string; readonly post_merge_validation?: string; readonly prior_answers?: readonly PriorAck[] };
 
 /** What the lane answer path needs beyond the store: the script runner, the install, the lane command env, the clock. */
 export interface LaneAnswerPathDeps {
@@ -763,6 +781,29 @@ export function laneQuestionKind(q: { readonly tool_use_id: string; readonly hea
   return q.header ?? (auto ? LANE_NO_HEADER : no("not_a_gate_code", "a lane question with no header is always the owner's"));
 }
 
+/** One part of a lane question as the Manager answers it: its kind (gate), text and own options. */
+interface LanePart {
+  readonly kind: string;
+  readonly question: string | null;
+  readonly options: readonly string[];
+}
+
+/**
+ * A lane question's parts, each with its kind (S10): part 0's kind is `kind` (the question's header, or a scope hold's
+ * gate); a later part's is its own header, or with none `lane_question` in auto mode (D65) and the owner's otherwise.
+ * Live, automate-2026-12-09-005520 L11 (approval 147): part 1 LP-NO-GO and part 2 LP-CLARIFY, each with its own options.
+ */
+export function laneParts(q: { readonly tool_use_id: string; readonly parts: readonly LaneQuestionPart[]; readonly question: string | null; readonly options: readonly string[] }, kind: string, auto: boolean): readonly LanePart[] | ManagerResult {
+  if (q.tool_use_id === SCOPE_HOLD_ID || q.parts.length <= 1) return [{ kind, question: q.question, options: q.options }];
+  const out: LanePart[] = [];
+  for (const [i, p] of q.parts.entries()) {
+    const header = p.header?.trim() ?? "";
+    if (i > 0 && header === "" && !auto) return no("not_a_gate_code", `part ${i + 1} of the question has no header, so it is the owner's`);
+    out.push({ kind: i === 0 ? kind : header === "" ? LANE_NO_HEADER : header, question: p.question, options: p.options });
+  }
+  return out;
+}
+
 /**
  * The Manager's answer to a parallel run's lane question (D64): the same checks as a card (the caller is the project's
  * Manager, the kind is an allowed, policy-answerable catalog code, the question's options are exactly the catalog
@@ -775,6 +816,7 @@ export async function answerLaneQuestion(store: Store, callerSession: number, in
   if (!isRunId(input.parent_run_id) || !isLaneName(input.lane) || !isToolUseId(input.tool_use_id) || (input.after !== undefined && !isLaneName(input.after))) {
     return no("invalid_input", "lane is {parent_run_id, lane (L1 to L99), tool_use_id, after?}");
   }
+  if ((input.answer === undefined) === (input.answers === undefined)) return no("invalid_input", "give exactly one of answer (one option) or answers (one option per part, in order)");
   const found = laneRunOf(store, input.parent_run_id, agent);
   if ("ok" in found) return found;
   const flight = inFlightOf(store);
@@ -821,19 +863,36 @@ async function answerClaimedLaneQuestion(
   if (q === undefined) return no("question_not_pending", `${input.lane} has no pending question ${input.tool_use_id}`);
   const kind = laneQuestionKind(q, auto);
   if (typeof kind !== "string") return kind;
+  // S10: each part is its own gate with its own options (part 0 is the question's own header, or a scope hold's gate).
+  const parts = laneParts(q, kind, auto);
+  if ("ok" in parts) return parts;
+  const picks = input.answers ?? (input.answer === undefined ? [] : [input.answer]);
+  if (picks.length !== parts.length) {
+    return no("parts_mismatch", parts.length === 1 ? "this question has one part: give one option as answer (or answers with one entry)" : `this question has ${parts.length} parts: give answers, one option of each part in order (part 1 first)`);
+  }
   // D57/D64: a catalog code only. D65 (auto mode): any header; a catalog code still keeps its own labels.
   if (!auto && !catalog.ok) return no("catalog_unreadable", `Loomwright's gate catalog can't be read (${catalog.reason})`);
-  const row = catalog.ok ? catalog.rows.find((r) => r.code === kind) : undefined;
-  if (!auto && row === undefined) return no("not_a_gate_code", "a question whose header is not a catalog code is always the owner's");
-  const refused = kindRefusal(settings, kind, catalog);
-  if (refused !== undefined || settings === undefined) return refused ?? no("answers_nothing", "no settings");
+  const rows = parts.map((p) => (catalog.ok ? catalog.rows.find((r) => r.code === p.kind) : undefined));
+  if (!auto && rows.some((r) => r === undefined)) return no("not_a_gate_code", "a question whose header is not a catalog code is always the owner's");
+  for (const p of parts) {
+    const refused = kindRefusal(settings, p.kind, catalog);
+    if (refused !== undefined) return refused;
+  }
+  if (settings === undefined) return no("answers_nothing", "no settings");
   const capped = capRefusal(store, settings, workspaceId, lr.parent_run_id);
   if (capped !== undefined) return capped;
   // No await between the cap check and the reservation: a second call in flight sees this one counted.
   reserve(runKey(workspaceId, lr.parent_run_id));
-  if (row !== undefined && !labelsMatch(q.options, row)) return no("labels_mismatch", `the question's options are not exactly ${kind}'s catalog labels`);
-  const label = q.options.find((o) => o === input.answer || offeredLabel(o) === input.answer);
-  if (label === undefined) return no("not_an_option", "the answer must be exactly one of the question's options");
+  const labels: string[] = [];
+  for (const [i, p] of parts.entries()) {
+    const which = parts.length === 1 ? "the question's" : `part ${i + 1}'s`;
+    const row = rows[i];
+    if (row !== undefined && !labelsMatch(p.options, row)) return no("labels_mismatch", `${which} options are not exactly ${p.kind}'s catalog labels`);
+    const picked = p.options.find((o) => o === picks[i] || offeredLabel(o) === picks[i]);
+    if (picked === undefined) return no("not_an_option", `${parts.length === 1 ? "the answer" : `answers[${i}]`} must be exactly one of ${which} options: ${p.options.map((o) => JSON.stringify(o)).join(", ")}`);
+    labels.push(picked);
+  }
+  const label = labels.join(" / ");
   const extras = extrasOf(auto, label, input);
   if ("ok" in extras) return extras;
   const laneDir = `${lanesRootOf(lr.checkout, lr.parent_run_id)}/${q.lane}`;
@@ -842,7 +901,10 @@ async function answerClaimedLaneQuestion(
   if (problem !== undefined) return no("citation_refused", problem);
   const prior = priorGate(
     store,
-    { agent, sessionId: lr.coordinator_session, workspaceId, runId: lr.parent_run_id, scope: { kind, lanes: [q.lane] }, answer: label, acks: input.prior_answers, ref: { lane: q.lane, tool_use_id: q.tool_use_id }, where: `lane ${q.lane} waits on the Lanes page: ${(q.question ?? "").slice(0, 400)}` },
+    {
+      agent, sessionId: lr.coordinator_session, workspaceId, runId: lr.parent_run_id, scope: { kind, lanes: [q.lane] }, answer: label, acks: input.prior_answers, ref: { lane: q.lane, tool_use_id: q.tool_use_id },
+      where: `lane ${q.lane} waits on the Lanes page: ${(q.question ?? "").slice(0, 400)}`, ...(parts.length === 1 ? {} : { parts: parts.map((p, i) => ({ kind: p.kind, answer: labels[i] as string })) }),
+    },
     deps.now(),
   );
   if ("ok" in prior) return prior;
@@ -857,7 +919,7 @@ async function answerClaimedLaneQuestion(
     store,
     lr.checkout,
     {
-      parent_run_id: lr.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label,
+      parent_run_id: lr.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: labels[0] as string, ...(labels.length === 1 ? {} : { labels }),
       ...(input.after === undefined ? {} : { after: input.after }), ...(scopeHold || note === undefined ? {} : { note }),
     },
     { run, installOf: deps.installOf, envOf, now: deps.now, by: agent },
@@ -871,11 +933,13 @@ async function answerClaimedLaneQuestion(
       : recordPostMergeFollowUp(store, { agent, callerSession, workspaceId, runId: lr.parent_run_id, ref: `lane:${q.lane}:${q.tool_use_id}`, question: q.question ?? "", answer: label, validation: extras.validation, ...(extras.reason === undefined ? {} : { reason: extras.reason }) }, at);
   const record = {
     by: agent, kind, workspace_id: workspaceId, run_id: lr.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, question: q.question ?? "",
-    answer: label, after: input.after ?? null, ...(input.note === undefined || input.note.trim() === "" ? {} : { note: input.note }), citations: input.citations, line: answered.line,
+    answer: label, after: input.after ?? null, ...(parts.length === 1 ? {} : { parts: parts.map((p, i) => ({ kind: p.kind, question: p.question ?? "", answer: labels[i] as string })) }),
+    ...(input.note === undefined || input.note.trim() === "" ? {} : { note: input.note }), citations: input.citations, line: answered.line,
     ...priorRecord(prior.acks), ...extrasRecord(auto, extras, task),
   };
   appendEvent(store, ANSWERED_EVENT, { sessionId: lr.coordinator_session, taskId: task ?? null }, record, at);
-  notifyOwner(store, `${agent} answered ${kind} for lane ${q.lane}${auto ? " (auto mode)" : ""}`, [`Run ${lr.parent_run_id}, lane ${q.lane}: ${(q.question ?? "").slice(0, 500)}`, `Answer: ${label}`, answered.line, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
+  const answerLines = parts.length === 1 ? [`Answer: ${label}`] : parts.map((p, i) => `Part ${i + 1} (${p.kind}): ${(p.question ?? "").slice(0, 200)} Answer: ${labels[i] as string}`);
+  notifyOwner(store, `${agent} answered ${parts.map((p) => p.kind).join(" + ")} for lane ${q.lane}${auto ? " (auto mode)" : ""}`, [`Run ${lr.parent_run_id}, lane ${q.lane}: ${(q.question ?? "").slice(0, 500)}`, ...answerLines, answered.line, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
   return { ok: true, answered: "lane", lane: q.lane, run_id: lr.parent_run_id, line: answered.line, ...(answered.status === undefined ? {} : { status: answered.status }), answers_left: answersLeft(store, settings, workspaceId, lr.parent_run_id), ...(task === undefined ? {} : { follow_up_task: task }), ...(scopeHold && (input.note?.trim() ?? "") !== "" ? { note_not_sent: "a held lane's decision takes no note: Loomwright got the decision only; the note is in Studio's record" } : {}) };
 }
 
@@ -997,6 +1061,8 @@ const citationShape = z.object({ file: z.string().min(1).max(1024), quote: z.str
 /** A parallel run's lane question, as its Manager wake names it (D64). */
 /** D83: one acknowledgement of an earlier answer in the run on the same gate and lane. */
 const priorAckShape = z.object({ id: z.number().int().positive(), stance: z.enum(PRIOR_STANCES), why: z.string().max(MAX_REASON).optional() }).strict();
+/** The most acknowledgements one answer carries: each part of a lane question has up to `MAX_PRIOR_ANSWERS` priors of its own (D86). */
+export const MAX_PRIOR_ACKS = MAX_PRIOR_ANSWERS * MAX_LANE_PARTS;
 const laneShape = z.object({ parent_run_id: z.string().min(1).max(120), lane: z.string().min(1).max(4), tool_use_id: z.string().min(1).max(120), after: z.string().min(1).max(4).optional() }).strict();
 
 /** The lane answer path's deps from a tool call's context: the store's install record, the session manager's lane env. */
@@ -1019,23 +1085,30 @@ export const QUESTION_TOOLS: readonly ContributedTool[] = Object.freeze([
   defineTool({
     name: "kernel_run_question_answer",
     job: "answer_run_questions",
-    description: "Manager: answer a run question (approval_id, session_id or lane): option, verbatim citations {file, quote}; reason, post_merge_validation, prior_answers per the wake.",
+    description: "Manager: answer a run question (approval_id, session_id or lane): answer, or answers = one option per part; verbatim citations {file, quote}; the rest per the wake.",
     shape: {
       approval_id: z.number().int().positive().optional(),
       session_id: z.number().int().positive().optional(),
       lane: laneShape.optional(),
-      answer: z.string().min(1).max(RUN_REPLY_MAX),
+      answer: z.string().min(1).max(RUN_REPLY_MAX).optional(),
+      answers: z.array(z.string().min(1).max(RUN_REPLY_MAX)).min(1).max(MAX_LANE_PARTS).optional(),
       note: z.string().max(2000).optional(),
       citations: z.array(citationShape).min(1).max(MAX_CITATIONS),
       reason: z.string().max(MAX_REASON).optional(),
       post_merge_validation: z.string().max(MAX_VALIDATION).optional(),
-      prior_answers: z.array(priorAckShape).max(MAX_PRIOR_ANSWERS).optional(),
+      // Each part of a lane question is checked against up to MAX_PRIOR_ANSWERS priors on its own gate (D83, D86).
+      prior_answers: z.array(priorAckShape).max(MAX_PRIOR_ACKS).optional(),
     },
     handler: async (args, ctx) => {
-      const { lane, ...rest } = args;
-      if (lane === undefined) return result(answerRunQuestion(ctx.store, ctx.sessionId, rest, readGateCatalog(), ctx.now()));
+      const { lane, answers, answer: one, ...rest } = args;
+      if ((one === undefined) === (answers === undefined)) return result(no("invalid_input", "give exactly one of answer (one option) or answers (a lane question's parts, one option each, in order)"));
+      if (lane === undefined) {
+        if (one === undefined) return result(no("invalid_input", "answers (one per part) is for a lane question; a card or a stopped session takes one answer"));
+        return result(answerRunQuestion(ctx.store, ctx.sessionId, { ...rest, answer: one }, readGateCatalog(), ctx.now()));
+      }
       if (rest.approval_id !== undefined || rest.session_id !== undefined) return result(no("invalid_input", "name the question by exactly one of approval_id, session_id or lane"));
-      const { approval_id: _a, session_id: _s, ...answer } = rest;
+      const { approval_id: _a, session_id: _s, ...other } = rest;
+      const answer = { ...other, ...(one === undefined ? {} : { answer: one }), ...(answers === undefined ? {} : { answers }) };
       return result(await answerLaneQuestion(ctx.store, ctx.sessionId, { ...lane, ...answer }, readGateCatalog(), laneDepsOf(ctx)));
     },
   }),
