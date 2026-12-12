@@ -3,6 +3,7 @@ import { clip } from "../loop/internal.js";
 import { firmlinkForms, withoutFirmlink } from "../protected-paths.js";
 import { admittedScriptsNote, matchLoomwrightScript } from "./loomwright-scripts.js";
 import { confinedShape, EXACT_RUN_PREFIXES, finalizeStdinForm, installReadWords, monitorCommandOf, splitGitC } from "./run-confinement.js";
+import { asksLaneAnswer, laneAnswerStdinCall, pipelineStages, readOnlyPipeline } from "./pipelines.js";
 import type { ConfinedShape } from "./run-confinement.js";
 import { parseBashCommand, scanShellWords } from "./shell-words.js";
 import type { HeldLoomwrightStep, ToolPolicy } from "./types.js";
@@ -59,6 +60,18 @@ export type ToolDecisionReason =
    * the whole command must be this shape, and the session gate confines both paths to the checkout.
    */
   | "loomwright_finalize_stdin"
+  /**
+   * In a Loomwright run policy (D84): a read-only pipe, two to four stages joined by `|`, its first stage one of
+   * `grep cat ls head tail wc jq` and each later stage one of `grep head tail wc jq`, every stage allowed by the same
+   * policy as a command on its own (`readOnlyPipeline`, `pipelines.ts`). The session gate confines each stage.
+   */
+  | "bash_read_pipeline"
+  /**
+   * The parallel coordinator only (D84, Loomwright 18.17.0, whose `lane-answer` reads its answer from stdin alone):
+   * exactly `echo '<JSON object with answers>' | bash <admitted automate-lanes.sh or automate-helpers.sh> lane-answer …`,
+   * the script call admitted as the coordinator's own (`laneAnswerStdinCall`, `pipelines.ts`).
+   */
+  | "loomwright_lane_answer_stdin"
   /**
    * An outward call in one of the session policy's `never` categories
    * (`boundaryDecision`): denied whatever the policy, never held, never
@@ -219,6 +232,21 @@ export function decideToolUse(policy: ToolPolicy, toolName: string, toolInput: u
       if (finalize !== undefined && matchLoomwrightScript(finalize.call, policy.admittedScriptPaths ?? [], policy.loomwrightDriverProfile, policy.loomwrightRunId, policy.loomwrightLaneCoordinator === true) !== undefined) {
         return { decision: "allow", reason: "loomwright_finalize_stdin" };
       }
+      // D84: a read-only pipe of readers each allowed alone, and the coordinator's 18.17.0 `lane-answer` stdin shape.
+      const stages = runPolicy ? pipelineStages(command) : undefined;
+      if (stages !== undefined) {
+        if (readOnlyPipeline(stages) && stages.every((stage) => decideToolUse(policy, "Bash", { command: stage }).decision === "allow")) {
+          return { decision: "allow", reason: "bash_read_pipeline" };
+        }
+        const call = policy.loomwrightLaneCoordinator === true ? laneAnswerStdinCall(stages) : undefined;
+        if (
+          call !== undefined &&
+          asksLaneAnswer(call, policy.admittedScriptPaths ?? []) &&
+          matchLoomwrightScript(call, policy.admittedScriptPaths ?? [], policy.loomwrightDriverProfile, policy.loomwrightRunId, true) !== undefined
+        ) {
+          return { decision: "allow", reason: "loomwright_lane_answer_stdin" };
+        }
+      }
       return { decision: "deny", reason: "bash_shell_metacharacter" };
     }
     // A Loomwright driver by exact path (AC15), after the metacharacter check: never a `bash` prefix.
@@ -337,7 +365,16 @@ export function runGateView(command: string): RunGateView | undefined {
   if (parsed.kind === "metacharacter") {
     // 28q: the finalize redirect's brief and stdin file are confined like a file operation's operands.
     const finalize = finalizeStdinForm(command);
-    return finalize === undefined ? undefined : { checkout: undefined, shape: { kind: "paths", operands: [finalize.brief, finalize.stdin], recursive: false, moved: 0 } };
+    if (finalize !== undefined) return { checkout: undefined, shape: { kind: "paths", operands: [finalize.brief, finalize.stdin], recursive: false, moved: 0 } };
+    // D84: a pipe is confined only when no stage has anything to confine (no `git -C`, no checkout target, no file
+    // operation): the two admitted pipes are readers, `echo` and a Loomwright script call. Anything else reads as unknown.
+    const stages = pipelineStages(command);
+    if (stages === undefined) return undefined;
+    for (const stage of stages) {
+      const view = runGateView(stage);
+      if (view === undefined || view.dir !== undefined || view.checkout !== undefined || view.shape.kind !== "none") return undefined;
+    }
+    return { checkout: undefined, shape: { kind: "none" } };
   }
   if (parsed.kind !== "words") return undefined;
   const split = splitGitC(parsed.words);
@@ -438,7 +475,8 @@ export function mayCreateRunFile(policy: ToolPolicy): boolean {
 /**
  * The system prompt a session that may create a run file starts with (item 23e). Without it the
  * ticket run follows Loomwright's skill, which writes the run file only through `runfile-write`
- * on stdin; the policy refuses every pipe and redirect, so the run stopped before its run file
+ * on stdin; the policy refuses every redirect and every pipe into a script (D84 admits only a
+ * read-only pipe of readers), so the run stopped before its run file
  * existed (live, session 205). It is a frozen kernel constant, never from a charter or a payload.
  * The SDK sends an empty system prompt when none is given, as read from its bundle code, not observed
  * (NEEDS VERIFICATION, `docs/OPEN_QUESTIONS.md`; `@anthropic-ai/claude-agent-sdk`
@@ -446,10 +484,10 @@ export function mayCreateRunFile(policy: ToolPolicy): boolean {
  * and nothing else about the session changes.
  */
 export const TICKET_RUN_SYSTEM_NOTE = [
-  "Studio kernel note for this Loomwright /automate run. The kernel's tool policy refuses every shell pipe and redirect (`|`, `<`, `>`), so `automate-helpers.sh runfile-write` cannot receive its content on stdin here.",
+  "Studio kernel note for this Loomwright /automate run. The kernel's tool policy refuses every redirect (`<`, `>`) and every pipe except a read-only pipe whose stages are all readers (grep, cat, ls, head, tail, wc, jq). Piping into a script is refused, so `automate-helpers.sh runfile-write` cannot receive its content on stdin here.",
   "To create this run's FIRST run file (`.supervisor/automate/<run_id>.md`), use the Write tool once with exactly the content runfile-write would have received. The kernel allows that one Write only while nothing exists at that path, and only for a safe-mode run file: the `## Run Config` first `- mode:` line says `mode: safe`, `trust_unprotected` is absent or `false`, and there is no `- ready_sha:` line.",
   "Every later change to the run file or its `.next-step.json` sidecar goes through Loomwright's own scripts (automate-next-step.sh, progress-append, current-set, queue-checkoff), never Write or Edit: the kernel refuses those.",
-  "Read Loomwright's skill and script files with the Read tool, not cat or grep in a shell.",
+  "Prefer the Read tool for Loomwright's skill and script files.",
 ].join("\n");
 
 /**
@@ -1169,6 +1207,23 @@ export function classifyToolCall(toolName: string, toolInput: unknown, ctx: Rail
     const command = bashCommandOf(toolInput);
     if (command === undefined) return { kind: "ordinary" };
     if (UNREADABLE_BASH_CHARS.test(command)) return { kind: "deny", reason: "bash_shell_metacharacter" };
+    // D84: a plain pipe is railed stage by stage, each as the command it is (so an admitted script stage keeps its
+    // path exemption): a deny anywhere is the answer, else the first outward stage, else ordinary. It reads every word
+    // the whole command holds, so it is no weaker than reading the command as one.
+    const stages = command.length > MAX_RAIL_COMMAND_LENGTH ? undefined : pipelineStages(command);
+    if (stages !== undefined) {
+      const classes = stages.map((stage) => classifyToolCall("Bash", { command: stage }, ctx));
+      const denied = classes.find((c) => c.kind === "deny");
+      if (denied !== undefined) return denied;
+      const outwards = classes.flatMap((c) => (c.kind === "outward" ? [c] : []));
+      const first = outwards[0];
+      if (first === undefined) return { kind: "ordinary" };
+      // The approval names the whole call the owner is asked about (and a grant is scoped to it), never one stage: a
+      // stage alone would hide what the pipe feeds it. Every other stage's outward forms still feed `alsoReads`, so the
+      // never-boundary reads them all, as it does for one command.
+      const others = [...(first.alsoReads ?? []), ...outwards.slice(1).flatMap((c) => [c.action, ...(c.alsoReads ?? [])])];
+      return outwardClass(first.action, others, { tool: "Bash", command, cwd: payloadCwd });
+    }
     if (command.length > MAX_RAIL_COMMAND_LENGTH) return { kind: "deny", reason: "bash_command_too_large" };
     const words = shellWords(command);
     const read = bashPathPatterns(words, cwd, homeDir);
