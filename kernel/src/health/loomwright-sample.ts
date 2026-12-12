@@ -14,7 +14,7 @@ import { type LiveStudioSession, COMMAND_MAX, commandHash, isHostSessionCommand,
 import { parseLstart } from "./parse.js";
 import type { PsRow } from "./parse.js";
 import type { HealthContext, HealthDeps } from "./sample.js";
-import { readProcessTable } from "./sample.js";
+import { MACHINE_HEALTH_TIMEOUT_MS, readProcessTable } from "./sample.js";
 import type { AdmissionReading, DiskReading, HealthReading, KillOffer, LoadReading, MemoryPressure, MemoryReading, ProcessOwner, ProcessReading } from "./types.js";
 
 type Obj = Readonly<Record<string, unknown>>;
@@ -239,7 +239,7 @@ export function parseLoomwrightMachine(stdout: string, table: readonly PsRow[], 
 }
 
 export async function readLoomwrightMachine(deps: HealthDeps, ctx: HealthContext, script: string): Promise<LoomwrightMachine> {
-  const [run, table] = await Promise.all([deps.exec("/bin/bash", [script, "--json"]), ctx.withoutProcesses === true ? Promise.resolve({ table: [] as PsRow[], note: null }) : readProcessTable(deps)]);
+  const [run, table] = await Promise.all([deps.exec("/bin/bash", [script, "--json"], { timeoutMs: MACHINE_HEALTH_TIMEOUT_MS }), ctx.withoutProcesses === true ? Promise.resolve({ table: [] as PsRow[], note: null }) : readProcessTable(deps)]);
   if (run.stdout.trim() === "") return { ok: false, reason: `Loomwright's machine-health.sh gave no answer${run.message === "" ? "" : `: ${run.message.slice(0, 200)}`}.` };
   return parseLoomwrightMachine(run.stdout, table.table, ctx, deps.now().getTime(), Math.round(deps.os.totalmem() / 1048576));
 }

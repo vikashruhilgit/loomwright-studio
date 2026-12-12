@@ -10,6 +10,8 @@ The System health page and the Dock link from D70, in the built app against the 
 | `system-health-actions-dark.png` | The same in the dark theme. |
 | `system-health-memory-light.png` | The Memory card on Loomwright 18.16.1's reading: "16 GB of 24 GB used", the OS's pressure level, "8 GB available · 4.1 GB compressed", and the used-of-total bar in plain ink. |
 | `system-health-memory-dark.png` | The same in the dark theme. |
+| `system-health-refreshing-light.png` | **A busy machine (the 2026-12-11 hang).** The kernel served its last good reading at once while it took a newer one, so the page shows the numbers stamped "Read 14 s ago (19:23:00), refreshing…" instead of an endless "Reading the machine…". |
+| `system-health-refreshing-dark.png` | The same in the dark theme. |
 | `system-health-memory-live-light.png` | **The live case.** The Memory card alone, rendered from the reading this branch's kernel `readHealth` took on the owner's Mac on 2026-12-11 from Loomwright 18.16.1's own `machine-health.sh --json` (read-only): `total_mb 24576, available_mb 7754, compressed_mb 5869, free_mb 1518, pressure normal`. It says "16.4 GB of 24 GB used" (24576 − 7754 = 16822 MB) with a plain-ink bar. Only the card is captured, so the machine's process list stays out of the evidence. |
 | `system-health-memory-live-dark.png` | The same in the dark theme. |
 
