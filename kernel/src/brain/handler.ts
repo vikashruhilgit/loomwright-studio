@@ -121,6 +121,7 @@ import {
   writeSummaryReply,
 } from "./threads.js";
 import type { Continuation } from "./threads.js";
+import { maybeQueueRolloverSummary, tryRollover } from "./rollover.js";
 
 export interface BrainHandlerDeps {
   /** Defaults to `() => new Date()`. */
@@ -236,6 +237,8 @@ function attachReply(store: Store, row: BrainMessageRow, handle: SessionHandle, 
       const summarizes = ending.status === "replied" ? summaryRequestOf(store, row.id) : undefined;
       const detail = summarizes === undefined || ending.status !== "replied" ? null : writeSummaryReply(store, row.agent, summarizes, ending.replyText);
       finish(store, row, ["running"], { ...ending, sessionId: handle.id, ...(detail === null ? {} : { detail }) }, now());
+      // The owner's rollover size (`./rollover.ts`): a thread this reply took past it gets its summary queued, once.
+      if (ending.status === "replied") maybeQueueRolloverSummary(store, row, handle.id, now());
     })
     .catch(() => {
       // The store is closed or the write failed: nothing else to do.
@@ -448,6 +451,9 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     }
 
     // c. The context (a continuation's: its plan, read now; a history past its bound fails the row).
+    // The owner's rollover (`./rollover.ts`): the owner's message in a thread past their size, whose summary is written,
+    // becomes the first message of a fresh thread from that summary (Start fresh's records), before it is planned.
+    if (replayOf === undefined && approvalId === undefined && (row.status === "queued" || row.status === "parked")) tryRollover(store, row, now());
     const thread = getMessageThread(store, row.id);
     let plan = thread === undefined ? undefined : continuationPlan(store, row, thread, replayOf !== undefined);
     // An approval's decision is never lost to its thread: a history past its bound starts it fresh, as before item 21f.
