@@ -10,8 +10,11 @@
 //   the screen's decision keys do nothing (`isEditableTarget`), as on the enable card.
 // - A question is answered once: no Always button (the kernel refuses `always` for it too).
 // - Once decided, the card shows the owner's answers (the kernel's `approval.answers`) read-only.
+// - An AUT-DISMISS question the kernel checked against its PR's commits shows which dismissed finding names a commit on
+//   the PR's own branch, "introduced by this PR", under its text (`./introduced.ts`). A fact only; it picks nothing.
 import { useId } from "react";
 import type { Approval } from "../../api/contract";
+import { introducedLines, introducedOf } from "./introduced";
 import { printable } from "./printable";
 import "./approvals.css";
 
@@ -157,6 +160,7 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
   const groupId = useId();
   const pending = a.status === "pending";
   const lane = laneQuestionOf(a);
+  const introduced = introducedOf(a);
   return (
     <section className="approvals-merge" aria-labelledby={titleId} data-testid="question-card">
       <header className="approvals-merge-head">
@@ -177,6 +181,13 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
             <p className="approvals-merge-text" data-testid="question-text">
               {printable(q.question)}
             </p>
+            {introduced?.part === qi ? (
+              <ul className="approvals-merge-text" data-testid="question-introduced">
+                {introducedLines(introduced).map((l) => (
+                  <li key={l}>{l.startsWith("Introduced by this PR:") ? <><strong>Introduced by this PR:</strong>{l.slice("Introduced by this PR:".length)}</> : l}</li>
+                ))}
+              </ul>
+            ) : null}
             {pending ? (
               <div role="presentation" style={{ display: "grid", gap: "var(--space-1, 4px)" }}>
                 {q.options.map((o) => (

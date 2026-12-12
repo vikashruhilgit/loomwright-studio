@@ -29,6 +29,10 @@ import { laneUsageOf } from "../automate/lane-usage.js";
 import { LANE_STOP_EVENT, LANE_WATCH_MS, nonCliLoginSessions, openLaneRuns } from "./lane-watch.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { isRunId } from "../automate/run-state.js";
+import { INTRODUCED_FIELD, dismissPartOf, ghPrCommits, introducedFacts } from "../automate/dismiss-introduced.js";
+import type { IntroducedFacts, PrCommitsReader } from "../automate/dismiss-introduced.js";
+import { stripCredentialEnv } from "../auth/credential-env.js";
+import { runGh } from "./readiness.js";
 
 /** Whether `method path` is the owner's lane answer: refused to a marked session by the API server. */
 export function isLaneAnswerWrite(method: string | undefined, path: string): boolean {
@@ -599,7 +603,7 @@ export function cardAsks(c: Pick<LaneCardTarget, "lane" | "tool_use_id" | "hold_
  * has one only when `scopeAnswers` (its installs answer it, `answersScopeQuestion`) and its question takes an answer;
  * its card names the hold (`hold_key`). Pure.
  */
-export function laneCardPayload(r: Pick<LaneRunRow, "id" | "parent_run_id">, q: LaneQuestion, scopeAnswers = false): Record<string, unknown> | undefined {
+export function laneCardPayload(r: Pick<LaneRunRow, "id" | "parent_run_id">, q: LaneQuestion, scopeAnswers = false, introduced?: IntroducedFacts): Record<string, unknown> | undefined {
   const scope = q.tool_use_id === SCOPE_HOLD_ID;
   if (scope && (!scopeAnswers || scopeWaitOf(q) !== null || scopeGateOf(q) === null)) return undefined;
   // S10: every part is its own question on the card, in order; the card's answers go back as one `lane-answer`.
@@ -608,7 +612,9 @@ export function laneCardPayload(r: Pick<LaneRunRow, "id" | "parent_run_id">, q: 
   const checked = parseOwnerQuestions({ questions });
   if ("error" in checked) return undefined;
   const target: LaneCardTarget = { lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, ...(scope ? { hold_key: scopeHoldKeyOf(q) } : {}) };
-  return { ...questionPayload(checked.questions), source: LANE_QUESTION_CARD_SOURCE, ...target };
+  // An AUT-DISMISS question's "introduced by this PR" fact (`../automate/dismiss-introduced.ts`), beside the question
+  // text, which stays as Loomwright wrote it (the mirror rule matches on it).
+  return { ...questionPayload(checked.questions), source: LANE_QUESTION_CARD_SOURCE, ...target, ...(introduced === undefined ? {} : { [INTRODUCED_FIELD]: introduced }) };
 }
 
 /** The lane target of a lane question card's payload, or `undefined` for any other payload. Pure. */
@@ -814,9 +820,12 @@ export async function notifyLaneQuestions(
      * (`./coordinator-wake.ts` `scopeHoldNotice`). Absent: every hold notifies at once.
      */
     readonly scopeHoldNotice?: (run: LaneRunRow, lane: string) => "notify" | "hold";
+    /** Reads a PR's commit SHAs for an AUT-DISMISS question's label; default `gh api` (read-only) in the run's checkout. */
+    readonly prCommits?: (checkout: string) => PrCommitsReader;
   },
 ): Promise<number> {
   const run = deps.run ?? runScript;
+  const prCommits = deps.prCommits ?? ((checkout: string) => ghPrCommits(runGh, checkout, stripCredentialEnv(process.env)));
   let recorded = 0;
   const open = openLaneRuns(store);
   // S5: a closed run's lane cards can't be answered any more.
@@ -857,6 +866,8 @@ export async function notifyLaneQuestions(
         // Tried again on a later pass.
       }
       const scopeAnswers = answersScopeQuestion(install);
+      // The lanes' PRs, read once per pass and only when an AUT-DISMISS question is about to be recorded.
+      let lanePrs: Promise<{ readonly ok: true; readonly lanes: LaneRow[] } | { readonly ok: false; readonly reason: string }> | undefined;
       for (const q of inbox.questions) {
         // A scope hold is keyed by when it was held, so a lane held again (after Revise) notifies again; a decided
         // Serialize (`scope_wait`) waits on another lane, not on the owner, so it notifies nothing.
@@ -864,11 +875,23 @@ export async function notifyLaneQuestions(
         const key = q.tool_use_id === SCOPE_HOLD_ID ? `${SCOPE_HOLD_ID}@${q.asked_at ?? "unknown"}` : q.tool_use_id;
         // D63: the coordinator's re-gate comes first; the owner hears of a hold only if Loomwright leaves it to them.
         if (q.tool_use_id === SCOPE_HOLD_ID && deps.scopeHoldNotice?.(r, q.lane) === "hold") continue;
+        // An AUT-DISMISS question not yet recorded: which finding names a commit on the lane's own PR, read before the
+        // write (the read is async). Facts only (invariant 1); the question text is only matched (invariant 3).
+        let introduced: IntroducedFacts | undefined;
+        const dismissPart = q.tool_use_id === SCOPE_HOLD_ID ? -1 : dismissPartOf(q.parts);
+        if (dismissPart >= 0 && !(questionNotified(store, r, q.lane, key) && laneCardExists(store, r.id, q.lane, q.tool_use_id))) {
+          lanePrs ??= laneStatus(run, install, r.checkout, r.parent_run_id).catch((err: unknown) => ({ ok: false as const, reason: err instanceof Error ? err.message : "unreadable" }));
+          const status = await lanePrs;
+          const text = q.parts[dismissPart]?.question ?? "";
+          introduced = status.ok
+            ? await introducedFacts(text, dismissPart, status.lanes.find((l) => l.lane === q.lane)?.pr ?? null, prCommits(r.checkout))
+            : await introducedFacts(text, dismissPart, null, prCommits(r.checkout), status.reason);
+        }
         const at = deps.now();
         const wrote = store.transaction(() => {
           const notified = questionNotified(store, r, q.lane, key);
           // S5: the question's Approvals card, once per question, ever (also for one notified before cards existed).
-          const payload = laneCardPayload(r, q, scopeAnswers);
+          const payload = laneCardPayload(r, q, scopeAnswers, introduced);
           const card = payload !== undefined && !laneCardExists(store, r.id, q.lane, q.tool_use_id, q.tool_use_id === SCOPE_HOLD_ID ? scopeHoldKeyOf(q) : undefined);
           if (notified && !card) return false;
           const approvalId = card
@@ -887,6 +910,7 @@ export async function notifyLaneQuestions(
               // D64: the Manager's wake (`../automate/run-events.ts`) shows these, as data.
               question: (q.question ?? "").slice(0, 2000), options: q.options.slice(0, 10).map((o) => o.slice(0, 200)),
               ...(q.parts.length > 1 ? { parts: q.parts.map((p) => ({ header: p.header, question: (p.question ?? "").slice(0, 2000), options: p.options.slice(0, 10).map((o) => o.slice(0, 200)) })) } : {}),
+              ...(introduced === undefined ? {} : { [INTRODUCED_FIELD]: introduced }),
             },
             at.toISOString(),
           );

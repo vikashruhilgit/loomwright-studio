@@ -77,6 +77,7 @@ import { laneTwinOf } from "./lane-twin.js";
 import { lanesNamed, priorAnswers, priorAnswersLines } from "./prior-answers.js";
 import type { QuestionScope } from "./prior-answers.js";
 import { readActiveRunState } from "./retired-runs.js";
+import { INTRODUCED_FIELD, introducedFactsOf, introducedLines } from "./dismiss-introduced.js";
 import { lastSessionMessage, laterRunSessionOf } from "./run-sessions.js";
 import { MANAGER_RUN_REF, laneQuestionSettled, stopMovedOn } from "./stale-run-wake.js";
 
@@ -339,7 +340,7 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
     .all(LANE_QUESTION_NOTIFIED_EVENT, resolvedPath(p.path), p.settings.set_at);
   let n = 0;
   for (const row of rows) {
-    const e = JSON.parse(row.payload_json) as { lane?: unknown; tool_use_id?: unknown; header?: unknown; question?: unknown; options?: unknown };
+    const e = JSON.parse(row.payload_json) as { lane?: unknown; tool_use_id?: unknown; header?: unknown; question?: unknown; options?: unknown; [INTRODUCED_FIELD]?: unknown };
     if (typeof e.lane !== "string" || typeof e.tool_use_id !== "string") continue;
     const key = e.tool_use_id;
     const toolUseId = key.startsWith(`${SCOPE_HOLD_ID}@`) ? SCOPE_HOLD_ID : key;
@@ -356,6 +357,7 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
     const lines = [
       `Lane ${e.lane} of parallel run ${row.parent_run_id} in project ${p.path} asks ${kind === LANE_NO_HEADER ? "a question with no header" : kind}.`,
       fence(`${kind}: ${question ?? "(Loomwright recorded no question text)"}\nOptions: ${options.join(" | ")}`),
+      ...introducedWake(e[INTRODUCED_FIELD]),
       auto
         ? autoStanding(p, row.parent_run_id, answersLeft(store, p.settings, p.workspaceId, row.parent_run_id), `and lane ${JSON.stringify(lane)}, or escalate with the same lane`)
         : `The owner allows you to answer ${kind} (${leftText(answersLeft(store, p.settings, p.workspaceId, row.parent_run_id))}). Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/, or the lane's own under the lane directory) or your memory, with kernel_run_question_answer and lane ${JSON.stringify(lane)}; otherwise call kernel_run_question_escalate with the same lane. Never guess.`,
@@ -365,6 +367,20 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
     if (wake(store, p, `lw-manager-lane:${row.lane_run}:${e.lane}:${key}`, lines, now)) n++;
   }
   return n;
+}
+
+/**
+ * An AUT-DISMISS question's "introduced by this PR" fact, as the kernel recorded it (`./dismiss-introduced.ts`), outside
+ * the fence: the kernel read it from GitHub, and it names the PR's own commits, never the question's text. A fact only:
+ * which answer to give stays with the charter the owner wrote (invariant 1).
+ */
+function introducedWake(v: unknown): string[] {
+  const facts = v === undefined ? undefined : introducedFactsOf(v);
+  if (facts === undefined) return [];
+  return [
+    `A fact the kernel read about the dismissed findings above (from the pull request's commit list on GitHub; it picks no answer):`,
+    ...introducedLines(facts).map((l) => `- ${l}`),
+  ];
 }
 
 /**
