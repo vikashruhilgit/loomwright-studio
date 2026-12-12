@@ -13,7 +13,7 @@
 - **Asked by:** the owner, after 2026-12-11. That day a watcher session and the phase 8 walk both stalled because Studio's window sat behind a full-screen app, and nothing could answer an approval.
 - **Read against:**
   - Studio `main` at `0435ad79` (first read at `be5d1ffe`; §2 and every line citation re-checked at `0435ad79`);
-  - Loomwright 18.17.0, the active install (`~/.claude/plugins/cache/atelier/loomwright/18.17.0`);
+  - Loomwright 18.17.0 when drafted; the active install is now 18.18.0 (2026-12-12), which predates #1174 (`~/.claude/plugins/cache/atelier/loomwright/18.18.0`);
   - `feat/slack-connector` for D75 and D76.
 
 Studio paths are relative to this repo. Every outside claim carries its source in [§11](#11-sources).
