@@ -1,6 +1,6 @@
 # Accepted proposal (D80): warn before a merge into the base branch breaks a live parallel wave
 
-- **Status:** accepted. The owner approved **D80** on 2026-12-12 ("Approve D75", given before the renumbering to D80) with both recommendations in §5: `refuse` acts only on a real git conflict, and the build order is Parts A to E.1, then E.2, E.3 and E.5, then Studio. **Amended by the owner the same day: a real conflict is graded `simple` or `complex`, and `refuse` holds only `complex`** ([the amendment](#amendment-2026-12-12-conflicts-are-graded-not-rigid)). Parts A to E.1 are being built in Loomwright PR [#1168](https://github.com/vikashruhilgit/loomwright/pull/1168), not merged yet.
+- **Status:** accepted. The owner approved **D80** on 2026-12-12 ("Approve D75", given before the renumbering to D80) with both recommendations in §5: `refuse` acts only on a real git conflict, and the build order is Parts A to E.1, then E.2, E.3 and E.5, then Studio. **Amended by the owner the same day: a real conflict is graded `simple` or `complex`, and `refuse` holds only `complex`**, which the owner approved the same day ("D80 yes") ([the amendment](#amendment-2026-12-12-conflicts-are-graded-not-rigid)). Parts A to E.1 are being built in Loomwright PR [#1168](https://github.com/vikashruhilgit/loomwright/pull/1168), not merged yet.
 - **Date:** 2026-12-12.
 - **Asked by:** the owner's direction that a merge into a repo's base branch must not silently break a running parallel `/automate` wave.
 - **Read against:**
