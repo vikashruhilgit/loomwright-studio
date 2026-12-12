@@ -294,6 +294,29 @@ describe("two taps per answer (C3), through the same decideApproval as the app",
     expect(labels("Merge it now?")).toEqual(["Yes", "No", "Decline"]);
   });
 
+  it("a lane's scope hold takes no note (D79): no Add a note after the pick, a forged note press is refused, and Send carries no note", async () => {
+    const run = Number(store.prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES ('/x', 'automate-2026-12-12-000001', 1, 'wright', '/automate', ?)").run(clock.toISOString()).lastInsertRowid);
+    const id = laneCard([Q("Lane L1 is held before it writes code. What now?", "Scope", ["Release", "Serialize"])], run, "scope_hold");
+    await pass();
+    expect(labels("held before it writes code")).toEqual(["Release", "Serialize", "Decline"]);
+    await press("held before it writes code", "Release");
+    expect(labels("held before it writes code")).toEqual(["Send", "Back"]);
+    // A message rendered with a note button anyway (an older build's render, still open): the router refuses the press
+    // with a plain ack and sends no prompt.
+    const row = messagesOf(store, `approval:${id}`)[0];
+    const actions = JSON.parse(row?.actions_json ?? "[]") as unknown[];
+    store.prepare("UPDATE gateway_messages SET actions_json = ? WHERE id = ?").run(JSON.stringify([...actions, { t: "note", q: 0 }]), row?.id);
+    const sentBefore = fake.messages.length;
+    fake.pressData(OWNER, `g1:${row?.nonce ?? ""}:${actions.length}`);
+    await pass();
+    expect(fake.acks.at(-1)?.text).toBe("A held lane's decision takes no note: pick one option, then Send.");
+    expect(fake.messages.length).toBe(sentBefore);
+    expect(fake.find("Type your note")).toBeUndefined();
+    await press("held before it writes code", "Send");
+    expect(decisions()).toEqual([expect.objectContaining({ id, decision: "once", client: "fake", answers: { "Lane L1 is held before it writes code. What now?": "Release" } })]);
+    expect(decisions()[0]).not.toHaveProperty("notes");
+  });
+
   it("decline: Decline, then Send, denies the question card", async () => {
     const id = questionCard([Q("Which colour?", "Colour", ["Red", "Green"])]);
     await pass();

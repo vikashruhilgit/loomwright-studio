@@ -123,16 +123,19 @@ function questionMessage(card: QuestionCard, q: number, view: string, draft: Dra
   const single = card.questions.length === 1;
   const text = [...header(card, q === 0), "", ...questionBlock(card, q, draft), ...(q === 0 && card.extras.length > 0 ? ["", ...card.extras] : [])];
   const answer = answerText(card, draft, q);
-  const note = draft.notes[String(q)];
+  // A lane's scope hold takes no note (D79: `lane-view.ts` refuses one, and the app hides it): no "Add a note" there.
+  const noteOffered = card.kind !== "scope_hold";
+  const note = noteOffered ? draft.notes[String(q)] : undefined;
   const noteLine = note === undefined ? [] : [`Your note: ${note}`];
   if (single && view === "confirm" && (answer !== undefined || draft.declined === true)) {
     const what = draft.declined === true ? "You decline to answer: the run stops at this step." : `Your answer: ${answer as string}`;
-    const labels = draft.declined === true ? ["Send", "Back"] : ["Send", "Add a note", "Back"];
-    const actions: GatewayAction[] = draft.declined === true ? [{ t: "send", v: draft.v }, { t: "back" }] : [{ t: "send", v: draft.v }, { t: "note", q }, { t: "back" }];
+    const bare = draft.declined === true || !noteOffered;
+    const labels = bare ? ["Send", "Back"] : ["Send", "Add a note", "Back"];
+    const actions: GatewayAction[] = bare ? [{ t: "send", v: draft.v }, { t: "back" }] : [{ t: "send", v: draft.v }, { t: "note", q }, { t: "back" }];
     return { text: [...text, "", what, ...noteLine, "Send it?"], labels, actions };
   }
   if (!single && view === "picked" && answer !== undefined) {
-    return { text: [...text, "", `Your answer: ${answer}`, ...noteLine, "Send everything from the summary message."], labels: ["Add a note", "Change"], actions: [{ t: "note", q }, { t: "change", q }] };
+    return { text: [...text, "", `Your answer: ${answer}`, ...noteLine, "Send everything from the summary message."], labels: noteOffered ? ["Add a note", "Change"] : ["Change"], actions: noteOffered ? [{ t: "note", q }, { t: "change", q }] : [{ t: "change", q }] };
   }
   const labels: string[] = [];
   const actions: GatewayAction[] = [];

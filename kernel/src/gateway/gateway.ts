@@ -555,6 +555,7 @@ function applyAction(store: Store, reg: Registration, channel: string, row: Mess
     case "other":
     case "note": {
       if (action.t === "other" && !card.otherOffered) return [ack("This card takes one of its own options.")];
+      if (action.t === "note" && card.kind === "scope_hold") return [ack("A held lane's decision takes no note: pick one option, then Send.")];
       if (card.questions[action.q] === undefined) return [ack("This button is no longer live.")];
       // One prompt per press, keyed by the draft version, so asking again sends a new prompt.
       const prompt = queueMessage(store, ref, channel, `${action.t}:${action.q}:${draft.v}`, "prompt", now);
@@ -606,7 +607,7 @@ function sendQuestion(store: Store, reg: Registration, channel: string, row: Mes
       const picks = draft.picks[String(i)] ?? [];
       answers[q.question] = q.multiSelect ? [...picks] : (picks[0] as string);
     }
-    const note = draft.notes[String(i)];
+    const note = card.kind === "scope_hold" ? undefined : draft.notes[String(i)];
     if (note !== undefined) notes[q.question] = note;
   });
   return decide(channel, card, { id, decision: "once", answers, ...(Object.keys(notes).length === 0 ? {} : { notes }), ...(Object.keys(other).length === 0 ? {} : { other }) }, ack, row);
