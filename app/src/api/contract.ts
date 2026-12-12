@@ -574,6 +574,8 @@ export interface Approval {
   readonly answers?: Readonly<Record<string, string>>;
   /** 28o: the owner's notes on those answers, by question text. */
   readonly notes?: Readonly<Record<string, string>>;
+  /** C5: the questions the owner answered by typing ("Other") instead of picking, with the typed text (also in `answers`). Untrusted text: render escaped. */
+  readonly other?: Readonly<Record<string, string>>;
   /** 28o: why the kernel withdrew an owner question before it was answered (`session_ended`, `kernel_start`; S5, a lane question's card: `lane_question_gone`, `lane_run_closed`; item 11: `lane_question_answered`). */
   readonly withdrawn_question?: string;
   /**
@@ -614,6 +616,12 @@ export interface ApproveBody {
   readonly answers?: Readonly<Record<string, string | readonly string[]>>;
   /** 28o: optional notes by question text. */
   readonly notes?: Readonly<Record<string, string>>;
+  /**
+   * C5: typed answers ("Other"), question text to 1-2,000 characters, each for a question with no entry in `answers`.
+   * A pick and a typed answer on one question, an unknown question or an empty text is refused `invalid_approval`, and
+   * so is any typed answer on a lane question's own card (Loomwright's lane-answer takes only its options).
+   */
+  readonly other?: Readonly<Record<string, string>>;
 }
 
 /** The tracker tools the owner ticks on a held card: one MCP kind and the server's own tool names its connection lists. */

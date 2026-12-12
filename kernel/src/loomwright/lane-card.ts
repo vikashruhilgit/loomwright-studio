@@ -320,6 +320,15 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
   }
 
   const { r, q } = pending[0] as { r: LaneRunRow; q: LaneQuestion };
+  // C5: a typed answer ("Other") reached the coordinator as its tool answer, but Loomwright's `lane-answer` takes only
+  // the question's own option labels (18.17.0), so it is never sent: the owner is told to pick on the Lanes tab.
+  const typed = cards.filter((c) => owner?.other?.[c.question] !== undefined);
+  if (typed.length > 0) {
+    return record(store, approvalId, sessionId, { kind: "failed", parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, message: "a typed answer can't be sent to a lane: Loomwright's lane-answer takes only the question's own options" }, at, {
+      title: `Your typed answer didn't reach lane ${q.lane}`,
+      body: `Your "${card.header}" card went to the run's coordinator with your typed answer, but lane ${q.lane} of run ${r.parent_run_id} takes only one of its own options, so Studio sent the lane nothing. Pick one on the Loomwright page, Lanes tab, if the lane still asks.`,
+    });
+  }
   // The claim: once per card, before Loomwright runs, so a second delivery of this card sends nothing.
   const claimed = store.transaction(() => {
     if (priorDelivery(store, approvalId)?.id !== prior?.id) return false;

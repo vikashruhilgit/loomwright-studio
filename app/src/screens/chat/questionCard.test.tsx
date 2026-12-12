@@ -78,7 +78,7 @@ describe("a question in Chat is answered with its own options (item 12)", () => 
       fireEvent.click(within(card).getByRole("button", { name: "Submit" }));
     });
     expect(k.posted("POST /approvals/:id/approve")).toHaveLength(0);
-    expect(within(card).getByRole("alert").textContent).toBe("Pick an answer for every question first. Nothing was sent.");
+    expect(within(card).getByRole("alert").textContent).toBe("Pick or type an answer for every question first. Nothing was sent.");
   });
 
   it("⇧A on a question sends nothing: there is no standing answer", async () => {

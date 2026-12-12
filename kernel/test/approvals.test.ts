@@ -38,6 +38,7 @@ import {
 } from "../src/approvals/index.js";
 import type { AppliedApproval, ApprovalApplier, ApprovalApplyOutcome, ApprovalRow, ApprovalView } from "../src/approvals/index.js";
 import { runCli } from "../src/cli/index.js";
+import { questionPayload } from "../src/sessions/owner-question.js";
 import { PHASE1_RESERVED, SHIPPED_CONTRIBUTIONS, mergeContributions } from "../src/features/index.js";
 import { APP_DIRNAME } from "../src/service/launchd.js";
 import { SessionManager } from "../src/sessions/index.js";
@@ -1681,6 +1682,32 @@ describe("the /approvals routes and studio approvals / approve / deny", () => {
     expect(await studio("approve", String(id), "always")).toEqual({ code: 1, stdout: "", stderr: `studio: approval 1 not approved: ${message}\n` });
     expect(await api("POST", `/approvals/${id}/approve`, { decision: "always" })).toEqual({ status: 409, body: { error: "always_not_supported", message } });
     expect(getApproval(env.store, id)).toMatchObject({ status: "pending", decision: null });
+    expect(written()).toEqual(before);
+  });
+
+  // C5: the owner API takes a typed answer ("Other") beside the picks, for an owner question only; a lane question's own
+  // card refuses one (Loomwright's lane-answer takes only the question's own options).
+  it("C5: POST /approvals/:id/approve takes other for a question with no pick; a lane question's card and any other approval refuse it, writing nothing", async () => {
+    const Q = { question: "Which source?", header: "AUT-SOURCE", multiSelect: false, options: [{ label: "Prompt", description: "" }, { label: "Folder", description: "" }] };
+    const sessionId = Number(env.store.prepare("INSERT INTO sessions (agent, status) VALUES ('wright', 'running')").run().lastInsertRowid);
+    const asked = requestApproval(env.store, { agent: "wright", sessionId, action: "Question: AUT-SOURCE", payload: questionPayload([Q]), source: "rail" }, env.now()).id;
+    const res = await api("POST", `/approvals/${asked}/approve`, { decision: "once", answers: {}, other: { "Which source?": "docs/backlog.md, items 3-5" } });
+    expect(res).toMatchObject({ status: 200, body: { approval: { status: "approved", answers: { "Which source?": "docs/backlog.md, items 3-5" }, other: { "Which source?": "docs/backlog.md, items 3-5" } } } });
+
+    const lane = requestApproval(
+      env.store,
+      { agent: null, sessionId: null, action: "Question: AUT-SOURCE", payload: { ...questionPayload([Q]), source: "lane-question", lane_run: 1, parent_run_id: "automate-2026-12-12-000000", lane: "L1", tool_use_id: "toolu_1" }, source: "kernel" },
+      env.now(),
+    ).id;
+    const push = seed();
+    const before = written();
+    expect(await api("POST", `/approvals/${lane}/approve`, { decision: "once", answers: {}, other: { "Which source?": "mine" } })).toEqual({
+      status: 400,
+      body: { error: "invalid_approval", message: "a lane's question takes one of its own options: Loomwright's lane-answer refuses a typed answer" },
+    });
+    expect(await api("POST", `/approvals/${push}/approve`, { decision: "once", other: { x: "y" } })).toEqual({ status: 400, body: { error: "invalid_approval", message: "only an approved question takes answers" } });
+    expect(getApproval(env.store, lane)).toMatchObject({ status: "pending" });
+    expect(getApproval(env.store, push)).toMatchObject({ status: "pending" });
     expect(written()).toEqual(before);
   });
 

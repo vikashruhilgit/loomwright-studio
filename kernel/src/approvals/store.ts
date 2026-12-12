@@ -277,6 +277,8 @@ export interface ApprovalView {
   readonly answers?: Readonly<Record<string, string>>;
   /** The owner's notes on those answers, by question text. Present only when the owner wrote one. */
   readonly notes?: Readonly<Record<string, string>>;
+  /** C5: the questions the owner answered by typing instead of picking, with the typed text (also in `answers`). Present only then. */
+  readonly other?: Readonly<Record<string, string>>;
   /** For an owner question the kernel withdrew (28o): why (`session_ended`, `kernel_start`). Present only then. */
   readonly withdrawn_question?: string;
   /**
@@ -487,7 +489,7 @@ function approvalDisplay(store: Store, id: number): string | null {
 function approvalApply(
   store: Store,
   id: number,
-): Pick<ApprovalView, "applied" | "apply_refused" | "apply_detail" | "replaced_by" | "withdrawn_for_discard" | "answers" | "notes" | "withdrawn_question" | "answered_elsewhere" | "lane_twin_of"> {
+): Pick<ApprovalView, "applied" | "apply_refused" | "apply_detail" | "replaced_by" | "withdrawn_for_discard" | "answers" | "notes" | "other" | "withdrawn_question" | "answered_elsewhere" | "lane_twin_of"> {
   const json = store
     .prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'approval_decided' AND json_extract(payload_json, '$.id') = ? ORDER BY id LIMIT 1")
     .pluck()
@@ -502,6 +504,7 @@ function approvalApply(
           withdrawn_for_discard?: unknown;
           answers?: unknown;
           notes?: unknown;
+          other?: unknown;
           withdrawn_question?: unknown;
           answered_elsewhere?: unknown;
           lane_twin_of?: unknown;
@@ -513,6 +516,7 @@ function approvalApply(
   const answered = {
     ...(stringRecord(decided?.answers) === undefined ? {} : { answers: stringRecord(decided?.answers) as Record<string, string> }),
     ...(stringRecord(decided?.notes) === undefined ? {} : { notes: stringRecord(decided?.notes) as Record<string, string> }),
+    ...(stringRecord(decided?.other) === undefined ? {} : { other: stringRecord(decided?.other) as Record<string, string> }),
     ...(typeof decided?.withdrawn_question === "string" ? { withdrawn_question: decided.withdrawn_question } : {}),
     ...(laneAnsweredElsewhereOf(decided?.answered_elsewhere) === undefined ? {} : { answered_elsewhere: laneAnsweredElsewhereOf(decided?.answered_elsewhere) as LaneAnsweredElsewhere }),
     ...(laneTwinOfOf(decided?.lane_twin_of) === undefined ? {} : { lane_twin_of: laneTwinOfOf(decided?.lane_twin_of) as LaneTwinOf }),
@@ -534,7 +538,7 @@ function stringRecord(v: unknown): Record<string, string> | undefined {
 export function ownerAnswersOf(store: Store, id: number): OwnerAnswers | undefined {
   const decided = approvalApply(store, id);
   if (decided.answers === undefined) return undefined;
-  return decided.notes === undefined ? { answers: decided.answers } : { answers: decided.answers, notes: decided.notes };
+  return { answers: decided.answers, ...(decided.notes === undefined ? {} : { notes: decided.notes }), ...(decided.other === undefined ? {} : { other: decided.other }) };
 }
 
 /**
@@ -584,6 +588,13 @@ export interface DecisionInput {
    */
   readonly answers?: unknown;
   readonly notes?: unknown;
+  /**
+   * C5: the owner's typed answers ("Other"), question text to the text, for questions with no pick in `answers`.
+   * Checked with the answers (`checkOwnerAnswers`), and taken by the same approvals only. A lane question's own card
+   * (`LANE_QUESTION_CARD_SOURCE`) refuses it `invalid_approval`: Loomwright's `lane-answer` takes only the question's
+   * own option labels (18.17.0, `_lanes_validate_answers`), so a typed answer could never reach the lane.
+   */
+  readonly other?: unknown;
   /** D65: the channel an owner's decision came in on (`app` or `cli`), recorded on `approval_decided`. Absent for the kernel's and the Manager's. */
   readonly client?: string;
 }
@@ -743,6 +754,12 @@ export const KERNEL_HELD_CARD_SOURCE = "cockpit" as const;
  */
 export const LANE_QUESTION_CARD_SOURCE = "lane-question" as const;
 
+/** Whether a stored payload is a lane question's own card (`LANE_QUESTION_CARD_SOURCE`). Pure. */
+function isLaneQuestionCard(payloadJson: string): boolean {
+  const p = parsed(payloadJson) as { source?: unknown } | null;
+  return typeof p === "object" && p !== null && p.source === LANE_QUESTION_CARD_SOURCE;
+}
+
 /**
  * The payload `source` of a kill card the owner asked for from System health (D70, `../health/kill.ts`): no session
  * waits on it; on the owner's yes the kernel re-checks the pid's identity and signals it itself.
@@ -845,10 +862,13 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
     let answered: OwnerAnswers | undefined;
     if (questions !== undefined && decision === "once") {
       if (input.answers === undefined) throw new ApprovalError("invalid_approval", "a question needs the owner's answer: approve it with answers");
-      const checked = checkOwnerAnswers(questions, input.answers, input.notes);
+      if (input.other !== undefined && isLaneQuestionCard(row.payload_json)) {
+        throw new ApprovalError("invalid_approval", "a lane's question takes one of its own options: Loomwright's lane-answer refuses a typed answer");
+      }
+      const checked = checkOwnerAnswers(questions, input.answers, input.notes, input.other);
       if ("error" in checked) throw new ApprovalError("invalid_approval", checked.error);
       answered = checked;
-    } else if (input.answers !== undefined || input.notes !== undefined) {
+    } else if (input.answers !== undefined || input.notes !== undefined || input.other !== undefined) {
       throw new ApprovalError("invalid_approval", "only an approved question takes answers");
     }
     const status: ApprovalStatus = decision === "deny" ? "denied" : "approved";
@@ -882,7 +902,10 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
     const granted = ownerGrant !== undefined && record !== undefined && "applied" in record ? { owner_grant: { kind: ownerGrant.kind, tools: ownerGrant.tools } } : {};
     // D50: the owner's Live is recorded only when the enable was applied; Draft (no mode change) records nothing, as before.
     const live = ownerMode === "live" && record !== undefined && "applied" in record ? { mode: "live" } : {};
-    const answers = answered === undefined ? {} : { answers: answered.answers, ...(answered.notes === undefined ? {} : { notes: answered.notes }) };
+    const answers =
+      answered === undefined
+        ? {}
+        : { answers: answered.answers, ...(answered.notes === undefined ? {} : { notes: answered.notes }), ...(answered.other === undefined ? {} : { other: answered.other }) };
     appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision, by, ...(input.client === undefined ? {} : { client: input.client }), action: row.action, ...record, ...granted, ...live, ...answers }, at);
     // 23o: a decision on a kernel run session's held call continues THAT session (`../automate/launch.ts`, kind
     // `continue`), so its Supervisor carries on from the held step; it never wakes the crew member's own thread, whose
