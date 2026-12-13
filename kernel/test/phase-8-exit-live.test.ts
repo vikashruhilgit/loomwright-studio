@@ -18,7 +18,10 @@
 // step in the app. It holds no GitHub token and makes no network request.
 //
 // When it begins it records a run start (the highest `events` id). Only what comes
-// after that counts. It then polls the store every few seconds and checks three
+// after that counts. A harness restarted mid-walk (the wait is at most 240 minutes,
+// and a kernel reinstall restarts it too) takes the run start an earlier harness
+// recorded instead: `STUDIO_LIVE_RUN_START_FROM=<earlier summary path>`, checked by
+// `pinRunStart` and recorded in the summary as `run_start_pinned`. It then polls the store every few seconds and checks three
 // things, each from the store, never from what a reply says:
 //
 //   1. pr_states        each tracked PR's `pr_state_changed` events appear in order
@@ -135,11 +138,67 @@ export function readRunStart(db: Database.Database, now: Date = new Date()): Run
   return { at: now.toISOString(), event_id: db.prepare<[], number>("SELECT COALESCE(MAX(id), 0) FROM events").pluck().get() ?? 0 };
 }
 
-/** The minutes to wait: `STUDIO_LIVE_WAIT_MIN` when it is a whole number 1-240, else the default. */
-export function waitMinutes(raw: string | undefined): number {
-  if (raw === undefined || !/^\d+$/.test(raw.trim())) return DEFAULT_WAIT_MIN;
-  const n = Number(raw.trim());
-  return n >= 1 && n <= MAX_WAIT_MIN ? n : DEFAULT_WAIT_MIN;
+export type WaitCheck = { readonly ok: true; readonly minutes: number } | { readonly ok: false; readonly reason: string };
+
+/**
+ * The minutes to wait: the default when `STUDIO_LIVE_WAIT_MIN` is unset or blank, the value when it is a whole number
+ * 1-240, and a refusal otherwise. A value out of range used to fall back to the default without a word, so a 300 ran
+ * for 120 minutes and stopped mid-walk (2026-12-12).
+ */
+export function waitMinutes(raw: string | undefined): WaitCheck {
+  if (raw === undefined || raw.trim() === "") return { ok: true, minutes: DEFAULT_WAIT_MIN };
+  const text = raw.trim();
+  if (!/^\d+$/.test(text)) return { ok: false, reason: `STUDIO_LIVE_WAIT_MIN is "${text}", not a whole number of minutes (1 to ${MAX_WAIT_MIN})` };
+  const n = Number(text);
+  if (n < 1 || n > MAX_WAIT_MIN) return { ok: false, reason: `STUDIO_LIVE_WAIT_MIN is ${n}, outside 1 to ${MAX_WAIT_MIN}: for a longer walk, restart the harness pinned with STUDIO_LIVE_RUN_START_FROM` };
+  return { ok: true, minutes: n };
+}
+
+/** A run start taken from an earlier harness's summary, and where it came from. */
+export interface PinnedRunStart {
+  /** The earlier summary's file name (never its directory: the summary holds no path to the owner's files). */
+  readonly from: string;
+  readonly event_id: number;
+  readonly at: string;
+  /** The store's highest event id when this harness began; the pin is never above it. */
+  readonly store_max_at_start: number;
+}
+
+export type PinCheck = { readonly ok: true; readonly start: RunStart; readonly pinned: PinnedRunStart } | { readonly ok: false; readonly reason: string };
+
+const SUMMARY_FILE = /^studio-phase-8-exit-live-summary-[A-Za-z0-9._-]+\.json$/;
+
+/**
+ * The run start an earlier harness recorded, for a harness restarted mid-walk (`STUDIO_LIVE_RUN_START_FROM`). A
+ * restart is forced by the wait's 240-minute bound and by any kernel reinstall, and without a pin every PR tracked
+ * before it fails `pr_states` ("not from a new track"). Accepted only from an earlier summary of this harness for the
+ * same sandbox repo, never from a free event id, and never above the store's highest event id now. An earlier start
+ * can only add store rows to the three checks, so the one thing it could add wrongly is a PR from an older walk: the
+ * pin is exactly a start that harness recorded, which the owner picks so that no older walk's PR is in the window.
+ */
+export function pinRunStart(fileName: string, summary: unknown, repo: string, storeMax: number): PinCheck {
+  const base = fileName.split("/").pop() ?? fileName;
+  if (!SUMMARY_FILE.test(base)) return { ok: false, reason: `${base} is not a phase 8 harness summary file (studio-phase-8-exit-live-summary-*.json)` };
+  if (!isRecord(summary)) return { ok: false, reason: `${base} does not hold a JSON object` };
+  if (summary.test !== "phase-8-exit-live") return { ok: false, reason: `${base} is not a phase-8-exit-live summary` };
+  const sandbox = summary.sandbox;
+  if (!isRecord(sandbox) || sandbox.repo !== repo) return { ok: false, reason: `${base} is for another sandbox repo, not ${repo}` };
+  const start = summary.run_start;
+  if (!isRecord(start) || typeof start.event_id !== "number" || !Number.isInteger(start.event_id) || start.event_id < 0) return { ok: false, reason: `${base} has no run_start.event_id` };
+  if (typeof start.at !== "string" || Number.isNaN(Date.parse(start.at))) return { ok: false, reason: `${base} has no run_start.at time` };
+  if (start.event_id > storeMax) return { ok: false, reason: `${base}'s run start (event ${start.event_id}) is above the store's highest event id (${storeMax}): it is not an earlier run of this store` };
+  return { ok: true, start: { at: start.at, event_id: start.event_id }, pinned: { from: base, event_id: start.event_id, at: start.at, store_max_at_start: storeMax } };
+}
+
+/** `pinRunStart` over the file at `path`: unreadable or not JSON is a refusal. */
+export function readPinnedRunStart(path: string, repo: string, storeMax: number): PinCheck {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
+  } catch (err) {
+    return { ok: false, reason: `the summary at STUDIO_LIVE_RUN_START_FROM can't be read as JSON: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  return pinRunStart(path, parsed, repo, storeMax);
 }
 
 const SECRET_SHAPES: ReadonlyArray<readonly [RegExp, string]> = [
@@ -594,6 +653,26 @@ function ownerProblem(where: string, owner: unknown): string | null {
 }
 
 /**
+ * A harness restarted mid-walk records the run start it was pinned to (`harness.run_start_pinned`, the summary's
+ * `run_start_pinned` copied as is): the earlier summary's file name, its event id and time, and the store's highest id
+ * when the pinned harness began, which the pin may not exceed. Absent when the harness was not pinned.
+ */
+function pinnedProblem(harness: unknown): string | null {
+  if (!isRecord(harness) || harness.run_start_pinned === undefined) return null;
+  const pin = harness.run_start_pinned;
+  const where = "harness.run_start_pinned";
+  if (!isRecord(pin)) return `${where} must be an object`;
+  if (typeof pin.from !== "string" || !SUMMARY_FILE.test(pin.from)) return `${where}.from must name the earlier harness summary file (studio-phase-8-exit-live-summary-*.json)`;
+  const id = pin.event_id;
+  const max = pin.store_max_at_start;
+  if (typeof id !== "number" || !Number.isInteger(id) || id < 0) return `${where}.event_id must be a whole number`;
+  if (typeof max !== "number" || !Number.isInteger(max) || max < 0) return `${where}.store_max_at_start must be a whole number`;
+  if (id > max) return `${where}.event_id is above store_max_at_start: a pin is always an earlier start`;
+  if (typeof pin.at !== "string" || Number.isNaN(Date.parse(pin.at))) return `${where}.at must be the earlier run start's time`;
+  return null;
+}
+
+/**
  * Whether `evidence` has the shape `docs/evidence/phase-8-exit-runbook.md` names for
  * `docs/evidence/phase-8-exit-live-<date>.json`: `run_by`, every click the agent made
  * recorded as "the agent, on the owner's word" (D35), `owner` fields that hold only
@@ -639,6 +718,7 @@ export function checkEvidenceShape(evidence: unknown): ShapeCheck {
   }
   if (!isRecord(evidence.owner) || typeof evidence.owner.every_decision_made_by !== "string" || typeof evidence.owner.notes !== "string") problems.push("owner must hold every_decision_made_by and notes (strings)");
   if (!Array.isArray(evidence.findings)) problems.push("findings must be an array");
+  add(pinnedProblem(evidence.harness));
   return problems.length === 0 ? { ok: true } : { ok: false, problems };
 }
 
@@ -779,6 +859,15 @@ describe("phase 8 live checkers against a canned store", () => {
       change(21, "open", "merged");
       track(21, "merged", 1);
       expect(run((db) => checkPrStates(db, START, REPO)).findings.join(" ")).toContain("not from a new track");
+    });
+
+    it("pr_states: a start pinned before a harness restart counts a PR tracked before it, which the restart's own start fails", () => {
+      change(21, null, "open");
+      const restart = run((db) => readRunStart(db, env.now()));
+      change(21, "open", "parked");
+      track(21, "parked", 0);
+      expect(run((db) => checkPrStates(db, restart, REPO)).findings.join(" ")).toContain("not from a new track");
+      expect(run((db) => checkPrStates(db, START, REPO)).findings.join(" ")).not.toContain("not from a new track");
     });
 
     it("pr_states: is not_exercised until both PRs are tracked and both have merged", () => {
@@ -949,12 +1038,81 @@ describe("phase 8 live: the sandbox guard and the wait", () => {
     expect(checkSandboxRepo(repo, account).ok).toBe(false);
   });
 
-  it("waits the default unless STUDIO_LIVE_WAIT_MIN is a whole number 1-240", () => {
-    expect(waitMinutes(undefined)).toBe(DEFAULT_WAIT_MIN);
-    expect(waitMinutes("30")).toBe(30);
-    expect(waitMinutes("0")).toBe(DEFAULT_WAIT_MIN);
-    expect(waitMinutes("241")).toBe(DEFAULT_WAIT_MIN);
-    expect(waitMinutes("1e2")).toBe(DEFAULT_WAIT_MIN);
+  it("waits the default when STUDIO_LIVE_WAIT_MIN is unset or blank, and the value when it is a whole number 1-240", () => {
+    expect(waitMinutes(undefined)).toEqual({ ok: true, minutes: DEFAULT_WAIT_MIN });
+    expect(waitMinutes("  ")).toEqual({ ok: true, minutes: DEFAULT_WAIT_MIN });
+    expect(waitMinutes("30")).toEqual({ ok: true, minutes: 30 });
+    expect(waitMinutes(" 240 ")).toEqual({ ok: true, minutes: 240 });
+  });
+
+  it.each([
+    ["0", "outside 1 to 240"],
+    ["241", "outside 1 to 240"],
+    ["300", "STUDIO_LIVE_RUN_START_FROM"],
+    ["1e2", "not a whole number"],
+    ["90.5", "not a whole number"],
+    ["-5", "not a whole number"],
+    ["two hours", "not a whole number"],
+  ])("refuses STUDIO_LIVE_WAIT_MIN=%s with a reason, never a silent default", (raw, expected) => {
+    const r = waitMinutes(raw);
+    expect(r.ok).toBe(false);
+    expect(r.ok ? "" : r.reason).toContain(expected);
+  });
+});
+
+describe("phase 8 live: a restarted harness pinned to an earlier run start", () => {
+  const FILE = "studio-phase-8-exit-live-summary-1797009319682-12171.json";
+  const earlier = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    test: "phase-8-exit-live",
+    result: "failed",
+    run_start: { at: "2026-12-11T17:15:20.529Z", event_id: 106465 },
+    sandbox: { repo: REPO },
+    ...over,
+  });
+
+  it("takes an earlier summary's run start for the same sandbox repo, and records where it came from", () => {
+    expect(pinRunStart(`/some/notes/${FILE}`, earlier(), REPO, 115683)).toEqual({
+      ok: true,
+      start: { at: "2026-12-11T17:15:20.529Z", event_id: 106465 },
+      pinned: { from: FILE, event_id: 106465, at: "2026-12-11T17:15:20.529Z", store_max_at_start: 115683 },
+    });
+  });
+
+  it("accepts a pin equal to the store's highest event id", () => {
+    expect(pinRunStart(FILE, earlier(), REPO, 106465).ok).toBe(true);
+  });
+
+  it.each([
+    ["a start above the store's highest event id", FILE, earlier(), "above the store's highest event id"],
+    ["another sandbox repo", FILE, earlier({ sandbox: { repo: "vikashruhilgit/other" } }), "another sandbox repo"],
+    ["no sandbox", FILE, earlier({ sandbox: undefined }), "another sandbox repo"],
+    ["another harness's summary", FILE, earlier({ test: "phase-7-exit-live" }), "not a phase-8-exit-live summary"],
+    ["a file that is not a harness summary", "evidence.json", earlier(), "not a phase 8 harness summary file"],
+    ["a summary with no run start", FILE, earlier({ run_start: undefined }), "no run_start.event_id"],
+    ["a fractional event id", FILE, earlier({ run_start: { at: "2026-12-11T17:15:20.529Z", event_id: 1.5 } }), "no run_start.event_id"],
+    ["a negative event id", FILE, earlier({ run_start: { at: "2026-12-11T17:15:20.529Z", event_id: -1 } }), "no run_start.event_id"],
+    ["a run start with no time", FILE, earlier({ run_start: { event_id: 10 } }), "no run_start.at"],
+    ["a value that is not an object", FILE, [], "does not hold a JSON object"],
+  ])("refuses %s", (_name, file, summary, expected) => {
+    const storeMax = _name === "a start above the store's highest event id" ? 106000 : 115683;
+    const r = pinRunStart(file, summary, REPO, storeMax);
+    expect(r.ok).toBe(false);
+    expect(r.ok ? "" : r.reason).toContain(expected);
+  });
+
+  it("reads the summary from disk, and refuses a file that is missing or not JSON", () => {
+    const dir = mkdtempSync(join(tmpdir(), "studio-phase8-pin-"));
+    try {
+      const good = join(dir, FILE);
+      writeFileSync(good, JSON.stringify(earlier()));
+      expect(readPinnedRunStart(good, REPO, 115683)).toMatchObject({ ok: true, start: { event_id: 106465 } });
+      const bad = join(dir, "studio-phase-8-exit-live-summary-bad.json");
+      writeFileSync(bad, "{not json");
+      expect(readPinnedRunStart(bad, REPO, 115683)).toMatchObject({ ok: false });
+      expect(readPinnedRunStart(join(dir, "studio-phase-8-exit-live-summary-gone.json"), REPO, 115683)).toMatchObject({ ok: false });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -1157,6 +1315,22 @@ describe("phase 8 live: the evidence shape", () => {
     expect(problems(e)).toContain(expected);
   });
 
+  it("accepts a harness pinned to an earlier run start, and rejects a pin that is not an earlier start", () => {
+    const pinned = (pin: unknown): Record<string, unknown> => {
+      const e = evidence();
+      (e.harness as Record<string, unknown>).run_start_pinned = pin;
+      return e;
+    };
+    const ok = { from: "studio-phase-8-exit-live-summary-1797009319682-12171.json", event_id: 106465, at: "2026-12-11T17:15:20.529Z", store_max_at_start: 115683 };
+    expect(problems(pinned(ok))).toBe("");
+    expect(problems(pinned({ ...ok, event_id: 120000 }))).toContain("above store_max_at_start");
+    expect(problems(pinned({ ...ok, from: "/Users/x/notes/summary.json" }))).toContain("run_start_pinned.from");
+    expect(problems(pinned({ ...ok, event_id: "106465" }))).toContain("run_start_pinned.event_id");
+    expect(problems(pinned({ ...ok, store_max_at_start: undefined }))).toContain("store_max_at_start");
+    expect(problems(pinned({ ...ok, at: "yesterday" }))).toContain("run_start_pinned.at");
+    expect(problems(pinned("106465"))).toContain("run_start_pinned must be an object");
+  });
+
   it("rejects a value that is not an object", () => {
     expect(checkEvidenceShape(null).ok).toBe(false);
     expect(checkEvidenceShape([]).ok).toBe(false);
@@ -1218,7 +1392,8 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 describe.skipIf(!LIVE)("live phase 8 exit: tickets to PRs, merged through the gate, the store only read (STUDIO_LIVE=1)", () => {
   const dataDir = resolveDataDir(process.env);
   const summaryPath = join(tmpdir(), `studio-phase-8-exit-live-summary-${Date.now()}-${process.pid}.json`);
-  const waitMs = waitMinutes(process.env.STUDIO_LIVE_WAIT_MIN) * MINUTE;
+  const wait = waitMinutes(process.env.STUDIO_LIVE_WAIT_MIN);
+  const waitMs = (wait.ok ? wait.minutes : DEFAULT_WAIT_MIN) * MINUTE;
   let repo = "";
   let start: RunStart | undefined;
   let last: Checks | undefined;
@@ -1261,14 +1436,27 @@ describe.skipIf(!LIVE)("live phase 8 exit: tickets to PRs, merged through the ga
     const configured = checkSandboxRepo(process.env.STUDIO_LIVE_SANDBOX_REPO, process.env.STUDIO_LIVE_GITHUB_ACCOUNT);
     expect(configured.ok ? "" : configured.reason).toBe("");
     if (!configured.ok) return;
+    expect(wait.ok ? "" : wait.reason).toBe("");
+    if (!wait.ok) return;
     repo = configured.repo;
     expect(existsSync(join(dataDir, "studio.db")), `no store at ${redact(dataDir)}: install the service first (runbook setup)`).toBe(true);
-    start = withDb(dataDir, (db) => readRunStart(db));
-    Object.assign(summary, { date: start.at.slice(0, 10), run_start: start, sandbox: { repo }, harness_summary: summaryPath, wait_minutes: waitMs / MINUTE });
+    const now = withDb(dataDir, (db) => readRunStart(db));
+    const pinFrom = process.env.STUDIO_LIVE_RUN_START_FROM;
+    let pinned: PinnedRunStart | undefined;
+    if (pinFrom !== undefined && pinFrom.trim() !== "") {
+      const pin = readPinnedRunStart(pinFrom.trim(), repo, now.event_id);
+      expect(pin.ok ? "" : redact(pin.reason)).toBe("");
+      if (!pin.ok) return;
+      pinned = pin.pinned;
+    }
+    start = pinned === undefined ? now : { at: pinned.at, event_id: pinned.event_id };
+    Object.assign(summary, { date: now.at.slice(0, 10), run_start: start, sandbox: { repo }, harness_summary: summaryPath, wait_minutes: waitMs / MINUTE });
+    if (pinned !== undefined) summary.run_start_pinned = pinned;
     save();
     process.once("SIGINT", onInterrupt);
     process.once("exit", onExit);
-    report(`phase-8-exit-live summary: ${summaryPath} (run start: event ${start.event_id}, ${start.at})`);
+    const pinNote = pinned === undefined ? "" : `, pinned from ${pinned.from}; the store was at event ${pinned.store_max_at_start}`;
+    report(`phase-8-exit-live summary: ${summaryPath} (run start: event ${start.event_id}, ${start.at}${pinNote})`);
     report("phase-8-exit-live: do the walk in Loomwright Studio.app now; this harness only reads the store and never decides an approval.");
   }, 60_000);
 
