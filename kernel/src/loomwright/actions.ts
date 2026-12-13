@@ -595,6 +595,9 @@ function wordsOf(action: CockpitActionDef, req: CockpitStartRequest, signalArgs:
   const missing = action.needs_input.find((n) => input[n] === undefined);
   if (missing !== undefined) return `input ${missing} is required`;
   const ids = idsOf(input.ids);
+  // An action that names no report (`report: null`, e.g. automate-hold) has no rows to pick, and no report read could
+  // confirm them afterwards: refuse ids before the script runs, not after.
+  if (action.report === null && ids.length > 0) return "this action names no report, so it takes no row ids";
   if (ids.length > MAX_ACTION_ARGS) return `at most ${MAX_ACTION_ARGS} row ids`;
   for (const id of [...ids, ...action.needs_input.map((n) => input[n] as string)]) {
     if (!SAFE_WORD.test(id) || id.startsWith("-")) return "each row id and input must be one word of letters, digits and ._:/@=+,%- not starting with -";

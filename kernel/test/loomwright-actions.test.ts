@@ -492,6 +492,21 @@ describe("AC8: manual, ask and auto", () => {
     setMode("lane-remove", "auto", contract);
     expect(await start(e, { action: "lane-remove" })).toMatchObject({ ok: false, error: "invalid_input", message: "input lane is required" });
   });
+
+  it("an action that names no report (report: null, 18.18.0's automate-hold) takes no row ids: refused before anything runs", async () => {
+    const contract = declared([
+      { name: "automate-hold", script: "scripts/automate-hold.sh", args: ["hold", "<runfile>", "--by", "owner"], needs_input: ["runfile"], report: null },
+    ]);
+    const e = env({}, contract);
+    setMode("automate-hold", "auto", contract);
+    expect(await start(e, { action: "automate-hold", input: { runfile: "run.md", ids: "r1" } })).toMatchObject({
+      ok: false,
+      error: "invalid_input",
+      message: "this action names no report, so it takes no row ids",
+    });
+    expect(runRows()).toEqual([]);
+    expect(e.fake.sessions.startSession).not.toHaveBeenCalled();
+  });
 });
 
 // ---- AC9: guarded actions and policies --------------------------------------------------------------------------

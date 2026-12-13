@@ -62,7 +62,7 @@ A read-only report: a script under the install that prints JSON and changes noth
 | `name` | string, required | The report's id, unique in the list. |
 | `script` | string, required | Install-relative path (see Scripts above). |
 | `args` | string[] (default `[]`) | Its arguments. |
-| `schema_version` | non-negative integer \| absent (`null`) | The version of the JSON it prints. |
+| `schema_version` | non-negative integer \| `null` \| absent (`null`) | The version of the JSON it prints. |
 | `typical_seconds` | non-negative integer \| absent (`null`) | How long a run usually takes. |
 | `host_mode_safe` | boolean \| `"unknown"` (default `"unknown"`) | Whether it may run with the host switch on. |
 | `scope` | string \| absent (`null`) | What it reports on, for example `checkout` or `machine`. |
@@ -78,7 +78,7 @@ A guarded action: a script under the install that acts on rows of a report.
 | Field | Type | Meaning |
 |---|---|---|
 | `name` | string, required | The action's id, unique in the list. |
-| `report` | string \| absent (`null`) | The report whose row ids it takes. |
+| `report` | string \| `null` \| absent (`null`) | The report whose row ids it takes; `null` (Loomwright's `automate-hold`, `automate-release`): it takes no row ids. |
 | `script` | string, required | Install-relative path (see Scripts above). |
 | `args` | string[] (default `[]`) | A template: `<ids>` stands for the picked row ids, and any other `<name>` for the `needs_input` field of that name. |
 | `effect` | `"read"` \| `"local-write"` \| `"outward"` \| absent (`null`) | What it changes. `null` means unknown, and a caller treats it as the strongest. |
