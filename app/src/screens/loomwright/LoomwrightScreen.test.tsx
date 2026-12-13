@@ -117,6 +117,25 @@ describe("LoomwrightScreen", () => {
     expect(root.querySelector("h1")).toBeNull();
   });
 
+  // 2026-12-13: D55's run limit is one machine setting, so its one control is the overview's, beside "Watch this
+  // machine"; a project's page never has it.
+  it("the overview has the run limit beside Watch this machine, and a project's page has no run-limit control", async () => {
+    const fake = kernel();
+    fake.route("GET /automate/run-queue", () => ok({ limit: { state: "set", runs_at_once: 2, effective: 2 }, running: [], queued: [], checkouts: [] }));
+    window.location.hash = "#/loomwright";
+    const { unmount } = render(<LoomwrightScreen api={fake.bridge} registry={createCommandRegistry()} pollMs={10} />);
+    const limit = screen.getByTestId("loomwright-run-limit");
+    // Adjacent: the run limit is the overview's section just before the machine watch (still reading here).
+    expect(limit.nextElementSibling?.getAttribute("data-testid")).toBe("loomwright-watch-state");
+    await waitFor(() => expect(screen.getByTestId("loomwright-run-limit-now").textContent).toBe("2 runs at once, across every project."));
+    unmount();
+    window.location.hash = "#/loomwright/5/run-settings";
+    render(<LoomwrightScreen api={fake.bridge} registry={createCommandRegistry()} pollMs={10} />);
+    await screen.findByTestId("loomwright-run-settings");
+    expect(screen.queryByTestId("loomwright-run-limit")).toBeNull();
+    expect(screen.queryByLabelText("Runs at once")).toBeNull();
+  });
+
   it("follows the hash: a deep link opens the workspace's Actions area on its card, and a hash change moves to another tab", async () => {
     window.location.hash = actionLink(5, "janitor-act", { ids: "r1" });
     render(<LoomwrightScreen api={kernel().bridge} registry={createCommandRegistry()} pollMs={10} />);

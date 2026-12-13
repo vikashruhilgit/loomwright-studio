@@ -35,7 +35,7 @@ import type { PlanRunReads } from "./planRun";
 import { QueueRuns } from "./QueueRuns";
 import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
-import { workspaceLink } from "./route";
+import { RUN_LIMIT_LINK, runLimitLine } from "./RunLimit";
 import { ClippedValue, CopyButton } from "../../components/CopyValue/CopyValue";
 
 /** One read of everything the queue view shows: the queue, the parked runs, whether work is paused, the roster and the Manager's suggestions. */
@@ -217,9 +217,9 @@ export function RunQueueTab(props: TabProps) {
           <>
             {read.latest !== undefined && read.latest.kind !== "ok" ? <Note testId="loomwright-queue-stale">{`The last read failed (${replyProblem("GET /automate/run-queue", read.latest)}); this is the earlier good one.`}</Note> : null}
             <p className="loomwright-quiet" data-testid="loomwright-queue-limit">
-              {limit === undefined ? "" : limit.state === "set" ? `Runs at once across projects: ${limit.runs_at_once}.` : limit.state === "invalid" ? "The run limit file can't be read: one run at a time." : "Runs at once across projects: not set, so one at a time."}{" "}
-              <a href={workspaceLink(workspace, "run-settings")} className="loomwright-link">
-                Change it in Run settings
+              {limit === undefined ? "" : `${runLimitLine(limit)} `}
+              <a href={RUN_LIMIT_LINK} className="loomwright-link" data-testid="loomwright-queue-limit-link">
+                Change it on the Loomwright page
               </a>
             </p>
             {(here?.blocked_by ?? []).length === 0 ? null : (
