@@ -968,6 +968,48 @@ describe("a token a detached process still carries outlives its session (D88)", 
     expect(existsSync(t.dirOf(h.id))).toBe(true);
   });
 
+  it("a natural end with a failing process snapshot never leaves an unhandled rejection, with or without a token", async () => {
+    const unhandled: unknown[] = [];
+    const spy = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", spy);
+    try {
+      let snapshots = 0;
+      const failing = async (): Promise<ProcessTable> => {
+        snapshots++;
+        throw new Error("ps -A failed");
+      };
+      // No GitHub entry (a draft playbook mints nothing), then a token session: both end on their own.
+      const noToken = setup({ snapshot: failing });
+      const draft = await noToken.start(noToken.playbook("draft"));
+      expect(existsSync(noToken.dirOf(draft.id))).toBe(false);
+      // It has a recorded tool group, so an eager snapshot at its end would reach `ps` and reject.
+      noToken.store
+        .prepare("INSERT INTO session_groups (session_id, pgid, leader_command, leader_started_at, first_seen) VALUES (?, 92031, '/bin/zsh', ?, ?)")
+        .run(draft.id, NOW0.toISOString(), NOW0.toISOString());
+      const before = snapshots;
+      noToken.fakes.calls[0]?.stream.end();
+      await draft.done;
+      await flushAll();
+      // A session with no token never takes a snapshot for D88.
+      expect(snapshots).toBe(before);
+
+      const withToken = setup({ holders: async () => [], snapshot: failing });
+      const h = await withToken.start(withToken.playbook());
+      withToken.store
+        .prepare("INSERT INTO session_groups (session_id, pgid, leader_command, leader_started_at, first_seen) VALUES (?, 92031, '/bin/zsh', ?, ?)")
+        .run(h.id, NOW0.toISOString(), NOW0.toISOString());
+      withToken.fakes.calls[0]?.stream.end();
+      await h.done;
+      // The failed snapshot tracks nothing, so the directory goes (fail closed).
+      await vi.waitFor(() => expect(existsSync(withToken.dirOf(h.id))).toBe(false), { timeout: 2000 });
+      await flushAll();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", spy);
+    }
+  });
+
   it("the kill switch (stopAll) removes a retired directory a process still holds", async () => {
     const t = setup({ holders: async () => [4242] });
     const h = await t.start(t.playbook());

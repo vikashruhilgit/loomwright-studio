@@ -3639,7 +3639,7 @@ export class SessionManager {
     // The session's GitHub token (if it held one), D88: a stopped or abandoned session's goes now; after any other end
     // it stays, still renewed, while a process the session started (a detached helper) carries its directory.
     if (live.status === "stopped" || live.status === "abandoned") this.#github.release(live.id);
-    else this.#github.retire(live.id, this.#leftRunning(live.id));
+    else this.#github.retire(live.id, () => this.#leftRunning(live.id));
     live.resolveDone(live.status);
   }
 
@@ -3653,10 +3653,18 @@ export class SessionManager {
    * it counts; when none does (the leader exited), only members started no
    * earlier than the newest recorded leader of that pgid count, since every
    * member of the session's group descends from that leader. `[]` with no
-   * snapshot or no group; rejects when the snapshot fails (`retire` then tracks
-   * nothing).
+   * snapshot, no group, or a snapshot or store read that fails: it never
+   * rejects (a rejection here would end the kernel).
    */
   async #leftRunning(id: number): Promise<TrackedProcess[]> {
+    try {
+      return await this.#leftRunningOrThrow(id);
+    } catch {
+      return [];
+    }
+  }
+
+  async #leftRunningOrThrow(id: number): Promise<TrackedProcess[]> {
     const snapshot = this.#snapshot;
     if (snapshot === undefined) return [];
     const rows = this.#store

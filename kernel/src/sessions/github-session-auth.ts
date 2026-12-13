@@ -352,11 +352,13 @@ export class GithubSessionAuth {
    * Session `id` ended in a way that leaves its processes running (D88): keep
    * its directory, and renew its token, while a process still carries it or a
    * `tracked` process still runs; then remove it. With no probe, or nothing
-   * found, or probes that fail, it is `release` (fail closed). `tracked` may be
-   * a promise (the manager's process snapshot); one that rejects tracks
-   * nothing. Never throws.
+   * found, or probes that fail, it is `release` (fail closed). `tracked` is
+   * called only when the session holds a directory and a probe is wired (so a
+   * session with no token never pays for a process snapshot); a throw or a
+   * rejection tracks nothing. Never throws, and never leaves a rejection
+   * unhandled.
    */
-  retire(id: number, tracked: readonly TrackedProcess[] | Promise<readonly TrackedProcess[]> = []): void {
+  retire(id: number, tracked: () => readonly TrackedProcess[] | Promise<readonly TrackedProcess[]> = () => []): void {
     const entry = this.#entries.get(id);
     if (entry === undefined) return;
     if (this.#deps.holders === undefined && this.#deps.snapshot === undefined) {
@@ -366,12 +368,14 @@ export class GithubSessionAuth {
     entry.retired = true;
     void (async () => {
       try {
-        entry.tracked = await tracked;
+        entry.tracked = await tracked();
       } catch {
         entry.tracked = [];
       }
       await this.#checkHolders(id, entry);
-    })();
+    })().catch(() => {
+      // `#checkHolders` catches its own probes; anything else leaves the directory to the next sweep.
+    });
   }
 
   /** The kill switch: remove every retired directory now, whatever still carries it. Never throws. */
