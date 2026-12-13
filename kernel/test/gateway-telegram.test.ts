@@ -374,6 +374,16 @@ describe("the bot token lives only in the Keychain (§8)", () => {
     expect(tg.calls).toEqual([]);
     expect(adapter.state).toBe("no_token");
   });
+
+  it("once a token is saved the state leaves no_token while the first long poll is still waiting (seen live: it read no_token for 50 s)", async () => {
+    await adapter.receive();
+    await vi.waitFor(() => expect(adapter.state).toBe("no_token"));
+    await route("POST", "/gateway/telegram/token", { token: TOKEN });
+    // The fake's getUpdates holds, as Telegram's does, until an update arrives: the poll is in flight, not answered.
+    await vi.waitFor(() => expect(tg.calls.some((c) => c.method === "getUpdates")).toBe(true));
+    expect(adapter.state).toBe("polling");
+    expect((await route("GET", "/gateway/telegram")).body.telegram).toMatchObject({ poll: "polling" });
+  });
 });
 
 // ---- Pairing ------------------------------------------------------------------------------------------------------

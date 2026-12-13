@@ -270,6 +270,9 @@ export class TelegramAdapter implements GatewayAdapter {
         if (this.#token === undefined && !wake.aborted) this.#token = null;
         continue;
       }
+      // A token is in hand: the first long poll can take 50 s, and Integrations must not read "no token" meanwhile
+      // (seen live on 2026-12-13, right after Save). An earlier failure's state stays until the poll answers.
+      if (this.#state === "idle" || this.#state === "no_token" || this.#state === "keychain_failed") this.#state = "polling";
       let updates: unknown[];
       try {
         updates = await this.#api.getUpdates(this.#offset(), wake);
