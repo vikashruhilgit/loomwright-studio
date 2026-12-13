@@ -201,6 +201,26 @@ describe("Run in each mode", () => {
     expect(within(el).queryByTestId("loomwright-approval-link")).toBeNull();
   });
 
+  it("Manual, an action that names no report (18.18.0's automate-hold, report: null): no row-ids field, only its named inputs", async () => {
+    const fake = kernel();
+    fake.route("POST /loomwright/workspaces/:id/actions/:action/start", () =>
+      ok({ mode: "manual", run: null, step: "Studio does not run Loomwright's automate-hold action in repo-1 because Loomwright marks it as one only you run.", inputs: [], forced_manual: "manual_only" }),
+    );
+    const hold = JANITOR_ACT({
+      name: "automate-hold",
+      effect: "outward",
+      report: null,
+      refuses: "refuses an empty owner command",
+      needs_input: ["runfile", "reason", "owner_command"],
+    });
+    const el = card(fake, hold);
+    await act(async () => {
+      fireEvent.click(within(el).getByTestId("loomwright-run"));
+    });
+    await within(el).findByTestId("loomwright-step");
+    expect(within(el).getAllByTestId("loomwright-input").map((i) => i.getAttribute("data-field"))).toEqual(["runfile", "reason", "owner_command"]);
+  });
+
   it("a secret input says where to set it and offers no text field, before and after Run", async () => {
     const fake = kernel();
     fake.route("POST /loomwright/workspaces/:id/actions/:action/start", () =>

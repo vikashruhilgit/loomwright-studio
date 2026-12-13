@@ -7,7 +7,7 @@
 // argument: none gets as far as a Keychain read.
 import Database from "better-sqlite3";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -192,9 +192,16 @@ describe("the built daemon (end to end, no Keychain)", () => {
    */
   const daemonTestTimeout = (runs: number): number => runs * DAEMON_TIMEOUT_MS + 10_000;
 
+  /**
+   * The daemon's `HOME`: an empty dir, so it never reads this machine's `~/.claude/plugins` (an installed Loomwright
+   * whose contract warns would add stderr lines, and these tests pin exactly one). Without `HOME`, `os.homedir()`
+   * falls back to the account's real home.
+   */
   function daemon(args: readonly string[]): { status: number | null; stderr: string } {
+    const home = join(tmp, "home");
+    mkdirSync(home, { recursive: true });
     const r = spawnSync(process.execPath, [join(build.outDir, "daemon.js"), ...args], {
-      env: { STUDIO_DATA_DIR: dataDir, PATH: process.env.PATH ?? "/usr/bin:/bin" },
+      env: { STUDIO_DATA_DIR: dataDir, HOME: home, PATH: process.env.PATH ?? "/usr/bin:/bin" },
       encoding: "utf8",
       timeout: DAEMON_TIMEOUT_MS,
     });

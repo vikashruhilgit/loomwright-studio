@@ -81,6 +81,7 @@ export interface CockpitReport {
   /** Install-relative. */
   readonly script: string;
   readonly args: readonly string[];
+  /** `null` when the report carries none (Loomwright's contract allows an explicit `null`): nothing checks its output's version. */
   readonly schema_version: number | null;
   readonly typical_seconds: number | null;
   /** Whether it may run with the host switch on; `"unknown"` when the source does not say. */
@@ -91,7 +92,7 @@ export interface CockpitReport {
 /** A guarded action: a script under the install that acts on rows of a report. */
 export interface CockpitAction {
   readonly name: string;
-  /** The report whose row ids it takes. */
+  /** The report whose row ids it takes; `null` when it takes none (Loomwright's contract allows an explicit `null`). */
   readonly report: string | null;
   /** Install-relative. */
   readonly script: string;
@@ -209,6 +210,16 @@ class FieldReader {
     return this.read<number | null>(field, null, (v) => typeof v === "number" && Number.isInteger(v) && v >= 0, "a non-negative integer", (v) => v as number);
   }
 
+  /** `string`, where an explicit `null` is allowed too and reads as absent (no note). */
+  nullableString(field: string): string | null {
+    return this.entry[field] === null ? null : this.string(field);
+  }
+
+  /** `integer`, where an explicit `null` is allowed too and reads as absent (no note). */
+  nullableInteger(field: string): number | null {
+    return this.entry[field] === null ? null : this.integer(field);
+  }
+
   strings(field: string): string[] {
     return this.read(field, [], (v) => Array.isArray(v) && v.every((s) => typeof s === "string"), "an array of strings", (v) => [...(v as string[])]);
   }
@@ -289,7 +300,8 @@ function parseReport(entry: Raw, where: string, installPath: string, drop: DropN
     name,
     script,
     args: f.strings("args"),
-    schema_version: f.integer("schema_version"),
+    // Loomwright's contract: "the integer … or `null` when it carries none".
+    schema_version: f.nullableInteger("schema_version"),
     typical_seconds: f.integer("typical_seconds"),
     host_mode_safe: hostModeSafe,
     scope: f.string("scope"),
@@ -304,7 +316,8 @@ function parseAction(entry: Raw, where: string, installPath: string, drop: DropN
   const f = new FieldReader(entry, where, drop);
   return {
     name,
-    report: f.string("report"),
+    // Loomwright's contract: "the report whose row ids it takes, or `null`".
+    report: f.nullableString("report"),
     script,
     args: f.strings("args"),
     effect: f.effect("effect"),
