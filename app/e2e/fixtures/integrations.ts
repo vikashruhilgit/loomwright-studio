@@ -79,6 +79,7 @@ import type {
   RosterEntry,
 } from "../../src/api/contract";
 import type { FixtureAnswer, FixtureKernel, FixtureKernelOptions, FixtureRequest } from "../fixture-kernel";
+import { cannedGateway, cannedTelegram } from "../fixture-kernel";
 import { ADA, MASON, WRIGHT } from "./team";
 
 /** A distinctive token: the secrecy checks search every page text, attribute and console line for exactly this string. */
@@ -541,6 +542,8 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     options: {
       routes: {
         "GET /agents": () => ({ status: 200, body: { agents: rosterOf(options.masonTools) } }),
+        "GET /gateway": () => ({ status: 200, body: cannedGateway() }),
+        "GET /gateway/telegram": () => ({ status: 200, body: cannedTelegram() }),
         // Mason's detail only, and only for the kinds he is given tools of; every other crew member is a 404 (unknown, as before phase 8).
         "GET /agents/:id": ({ params }) => (params.id === "mason" ? { status: 200, body: masonDetail(options.masonTools) } : { status: 404, body: { error: "unknown_agent" } }),
         "GET /connectors": async () => {

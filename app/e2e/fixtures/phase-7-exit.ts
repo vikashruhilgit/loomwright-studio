@@ -108,6 +108,9 @@ export const PHASE_7_EXIT_ROUTE_KEYS = [
   "POST /connectors/github/disconnect",
   "POST /connectors/github/app/setup",
   "POST /connectors/github/app/setup/cancel",
+  // D77: the Telegram row and pane read these on mount.
+  "GET /gateway",
+  "GET /gateway/telegram",
 ] as const satisfies readonly RouteKey[];
 
 export type Phase7ExitKey = (typeof PHASE_7_EXIT_ROUTE_KEYS)[number];
@@ -240,6 +243,8 @@ export function phase7ExitFixture(init: Phase7ExitInit = {}): Phase7ExitFixture 
     "POST /connectors/github/disconnect": i("POST /connectors/github/disconnect"),
     "POST /connectors/github/app/setup": i("POST /connectors/github/app/setup"),
     "POST /connectors/github/app/setup/cancel": i("POST /connectors/github/app/setup/cancel"),
+    "GET /gateway": i("GET /gateway"),
+    "GET /gateway/telegram": i("GET /gateway/telegram"),
   };
 
   const routes: Phase7ExitRoutes = { ...table, ...init.overrides };
