@@ -3646,19 +3646,47 @@ export class SessionManager {
   /**
    * D88: the processes still running in session `id`'s recorded tool groups
    * (`session_groups`, whatever their resolution: a group whose leader exited
-   * is `leader_gone` yet its members run on), started no earlier than the
-   * session, by pid and start time. `[]` with no snapshot or no group; rejects
-   * when the snapshot fails (`retire` then tracks nothing).
+   * is `leader_gone` yet its members run on), by pid and start time. A pgid
+   * counts only while it can still be the recorded group, by the same identity
+   * rule as a kill: when a process leads that pgid now, it must be a recorded
+   * leader (same start time and command), or the pgid was reused and nothing in
+   * it counts; when none does (the leader exited), only members started no
+   * earlier than the newest recorded leader of that pgid count, since every
+   * member of the session's group descends from that leader. `[]` with no
+   * snapshot or no group; rejects when the snapshot fails (`retire` then tracks
+   * nothing).
    */
   async #leftRunning(id: number): Promise<TrackedProcess[]> {
     const snapshot = this.#snapshot;
     if (snapshot === undefined) return [];
-    const pgids = new Set(this.#store.prepare<[number], number>("SELECT DISTINCT pgid FROM session_groups WHERE session_id = ?").pluck().all(id));
-    if (pgids.size === 0) return [];
-    const started = this.#store.prepare<[number], string | null>("SELECT started_at FROM sessions WHERE id = ?").pluck().get(id);
-    const sinceMs = started === undefined || started === null ? Number.NEGATIVE_INFINITY : Date.parse(started) - 1000;
+    const rows = this.#store
+      .prepare<[number], { pgid: number; leader_command: string; leader_started_at: string }>(
+        "SELECT pgid, leader_command, leader_started_at FROM session_groups WHERE session_id = ?",
+      )
+      .all(id);
+    if (rows.length === 0) return [];
+    const leaders = new Map<number, { command: string; startedAtMs: number }[]>();
+    for (const r of rows) {
+      const list = leaders.get(r.pgid) ?? [];
+      list.push({ command: r.leader_command, startedAtMs: Date.parse(r.leader_started_at) });
+      leaders.set(r.pgid, list);
+    }
     const table = await snapshot();
-    return table.filter((p) => pgids.has(p.pgid) && p.pid !== process.pid && p.startedAtMs >= sinceMs).map((p) => ({ pid: p.pid, startedAtMs: p.startedAtMs }));
+    const byPid = new Map(table.map((p) => [p.pid, p]));
+    /** For each pgid that can still be the session's group, the earliest start a member of it may have. */
+    const since = new Map<number, number>();
+    for (const [pgid, recorded] of leaders) {
+      const current = byPid.get(pgid);
+      if (current !== undefined) {
+        const match = recorded.find((r) => r.startedAtMs === current.startedAtMs && r.command === current.command);
+        if (match !== undefined) since.set(pgid, match.startedAtMs);
+        continue;
+      }
+      since.set(pgid, Math.max(...recorded.map((r) => r.startedAtMs)));
+    }
+    return table
+      .filter((p) => p.pid !== process.pid && since.has(p.pgid) && p.startedAtMs >= (since.get(p.pgid) as number))
+      .map((p) => ({ pid: p.pid, startedAtMs: p.startedAtMs }));
   }
 
   #recordResumeFailure(live: LiveSession, attempt: number, err: unknown, stderr: string | undefined): void {

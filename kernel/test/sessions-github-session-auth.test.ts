@@ -928,6 +928,46 @@ describe("a token a detached process still carries outlives its session (D88)", 
     expect(live(t)).toEqual([]);
   });
 
+  it("a reused pgid tracks nothing: a new leader of that pgid, or a member that started before the recorded leader", async () => {
+    const recordedLeaderMs = NOW0.getTime();
+    for (const table of [
+      // Another process leads pgid 92031 now (a different start time): the pgid was reused, so its members never count.
+      [
+        { pid: 92031, ppid: 1, pgid: 92031, startedAtMs: recordedLeaderMs + 60_000, command: "/bin/zsh" },
+        { pid: 95750, ppid: 92031, pgid: 92031, startedAtMs: recordedLeaderMs + 61_000, command: "/bin/bash" },
+      ],
+      // No leader, and the only member started before the recorded leader did: it cannot descend from it.
+      [{ pid: 95750, ppid: 1, pgid: 92031, startedAtMs: recordedLeaderMs - 5000, command: "/bin/bash" }],
+    ] satisfies ProcessTable[]) {
+      const t = setup({ holders: async () => [], snapshot: async () => table });
+      const h = await t.start(t.playbook());
+      t.store
+        .prepare("INSERT INTO session_groups (session_id, pgid, leader_command, leader_started_at, first_seen) VALUES (?, 92031, '/bin/zsh', ?, ?)")
+        .run(h.id, new Date(recordedLeaderMs).toISOString(), NOW0.toISOString());
+      t.fakes.calls[0]?.stream.end();
+      await h.done;
+      await vi.waitFor(() => expect(existsSync(t.dirOf(h.id))).toBe(false), { timeout: 2000 });
+      expect(live(t)).toEqual([]);
+    }
+  });
+
+  it("a recorded leader still leading its group keeps its members tracked", async () => {
+    const recordedLeaderMs = NOW0.getTime();
+    const table: ProcessTable = [
+      { pid: 92031, ppid: 1, pgid: 92031, startedAtMs: recordedLeaderMs, command: "/bin/zsh" },
+      { pid: 95750, ppid: 92031, pgid: 92031, startedAtMs: recordedLeaderMs + 1000, command: "/bin/bash" },
+    ];
+    const t = setup({ holders: async () => [], snapshot: async () => table });
+    const h = await t.start(t.playbook());
+    t.store
+      .prepare("INSERT INTO session_groups (session_id, pgid, leader_command, leader_started_at, first_seen) VALUES (?, 92031, '/bin/zsh', ?, ?)")
+      .run(h.id, new Date(recordedLeaderMs).toISOString(), NOW0.toISOString());
+    t.fakes.calls[0]?.stream.end();
+    await h.done;
+    await vi.waitFor(() => expect(rechecks(t)).toHaveLength(1), { timeout: 2000 });
+    expect(existsSync(t.dirOf(h.id))).toBe(true);
+  });
+
   it("the kill switch (stopAll) removes a retired directory a process still holds", async () => {
     const t = setup({ holders: async () => [4242] });
     const h = await t.start(t.playbook());
