@@ -34,7 +34,9 @@ export {
   DEFAULT_STOP_GRACE_MS,
   MAX_RESUME_ATTEMPTS,
   SessionError,
+  ENDED_STATUSES,
   TERMINAL_STATUSES,
+  hasEnded,
   isTerminalStatus,
 } from "./types.js";
 export type {

@@ -60,11 +60,13 @@ export interface LaneView {
  * `answerable` whether Studio can answer it here: both the install the inbox was read from and the coordinator's own
  * install (the one `lane-answer` runs from) are `SCOPE_QUESTION_MIN_VERSION` or later, and the entry has options;
  * `waits_for` the lane a decided Serialize waits for (nothing to answer); `check` `lane-scope-check`'s lines (`null`
- * when not read or unreadable).
+ * when not read or unreadable); `in_approvals` whether its own card is pending now (D87).
  */
 export interface ScopeHoldView {
   readonly gate: string | null;
   readonly answerable: boolean;
+  /** D87: whether the hold's own card is pending in Approvals now; the Lanes tab says "Also in Approvals" only then. */
+  readonly in_approvals: boolean;
   readonly waits_for: string | null;
   readonly check: readonly string[] | null;
 }
@@ -179,7 +181,7 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
       if (inbox.ok) questions = inbox.questions;
       else readError = readError ?? inbox.reason;
     }
-    const viewed = await questionViews(run, install, r, questions, answersScopeQuestion(install) && answersScopeQuestion((deps.answerInstallOf ?? deps.installOf)(r.coordinator_session)));
+    const viewed = await questionViews(store, run, install, r, questions, answersScopeQuestion(install) && answersScopeQuestion((deps.answerInstallOf ?? deps.installOf)(r.coordinator_session)));
     const names = [...new Set([...rows.map((l) => l.lane), ...usage.keys()])].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
     const lanes: LaneView[] = names.map((name) => {
       const row = rows.find((l) => l.lane === name);
@@ -217,9 +219,9 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
  * The pending questions as the owner sees them: a scope hold (`scope_hold`) carries its `scope` view (the Queue tab and
  * the Lanes page read the same). `scopeAnswers`: the installs answer a held lane's question (`answersScopeQuestion`).
  */
-export async function questionViews(run: ScriptRun, install: string | undefined, r: LaneRunRow, questions: readonly LaneQuestion[], scopeAnswers: boolean): Promise<LaneQuestionView[]> {
+export async function questionViews(store: Store, run: ScriptRun, install: string | undefined, r: LaneRunRow, questions: readonly LaneQuestion[], scopeAnswers: boolean): Promise<LaneQuestionView[]> {
   const viewed: LaneQuestionView[] = [];
-  for (const q of questions) viewed.push(q.tool_use_id === SCOPE_HOLD_ID && install !== undefined ? { ...q, scope: await scopeHoldView(run, install, r, q, scopeAnswers) } : q);
+  for (const q of questions) viewed.push(q.tool_use_id === SCOPE_HOLD_ID && install !== undefined ? { ...q, scope: await scopeHoldView(store, run, install, r, q, scopeAnswers) } : q);
   return viewed;
 }
 
@@ -238,7 +240,7 @@ export function scopeGateOf(q: Pick<LaneQuestion, "header" | "options">): string
 }
 
 /** A held lane's view: its header, whether Studio can answer it, the lane a Serialize waits for, and the read-only re-check (an undecided hold only). */
-async function scopeHoldView(run: ScriptRun, install: string, r: LaneRunRow, q: LaneQuestion, scopeAnswers: boolean): Promise<ScopeHoldView> {
+async function scopeHoldView(store: Store, run: ScriptRun, install: string, r: LaneRunRow, q: LaneQuestion, scopeAnswers: boolean): Promise<ScopeHoldView> {
   const waits = scopeWaitOf(q);
   let check: string[] | null = null;
   if (waits === null) {
@@ -248,7 +250,9 @@ async function scopeHoldView(run: ScriptRun, install: string, r: LaneRunRow, q: 
       check = null;
     }
   }
-  return { gate: q.header, answerable: scopeAnswers && waits === null && scopeGateOf(q) !== null, waits_for: waits, check };
+  const holdKey = scopeHoldKeyOf(q);
+  const inApprovals = pendingLaneCards(store).some((c) => c.lane_run === r.id && c.lane === q.lane && c.tool_use_id === SCOPE_HOLD_ID && c.hold_key === holdKey);
+  return { gate: q.header, answerable: scopeAnswers && waits === null && scopeGateOf(q) !== null, in_approvals: inApprovals, waits_for: waits, check };
 }
 
 /** The longest note an answer may carry to a lane (the approval card's own bound, `MAX_NOTE`). */

@@ -196,7 +196,7 @@ describe("the Queue tab's lanes", () => {
       header: "LP-SCOPE",
       options: ["Extend Touches", "Revise plan", "Stop"],
       asked_at: "2026-12-10T13:23:05Z",
-      scope: { gate: "LP-SCOPE", answerable: true, waits_for: null, check: ["clear", "widening — app/src/x.tsx"] },
+      scope: { gate: "LP-SCOPE", answerable: true, in_approvals: true, waits_for: null, check: ["clear", "widening — app/src/x.tsx"] },
       ...over,
     });
 
@@ -220,6 +220,16 @@ describe("the Queue tab's lanes", () => {
       expect(screen.queryByTestId("loomwright-lane-question")).toBeNull();
       fireEvent.click(within(row).getByText("Extend Touches"));
       expect((await screen.findByTestId("loomwright-lane-scope-outcome")).textContent).toBe("L6 is released and relaunched.");
+    });
+
+    // D87 gap 2 (live, 2026-12-12): L12's box said "Also in Approvals" for 7 hours with no card there.
+    it("says Also in Approvals only while the hold's own card is pending there", async () => {
+      const fake = fakeBridge();
+      fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [laneRun({ questions: [hold({ scope: { gate: "AUT-OVERLAP", answerable: true, in_approvals: false, waits_for: null, check: null } })] })] }));
+      render(<LaneRuns api={fake.bridge} workspace={5} pollMs={10_000} />);
+      const row = await screen.findByTestId("loomwright-lane-scope-hold");
+      expect(row.getAttribute("data-answerable")).toBe("true");
+      expect(row.textContent).not.toMatch(/Also in Approvals/);
     });
 
     it("AUT-OVERLAP's Serialize is one button: Loomwright's question names the lane, so no lane picker", async () => {

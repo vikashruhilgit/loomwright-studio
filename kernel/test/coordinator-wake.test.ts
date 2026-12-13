@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath } from "../src/agents/index.js";
 import { AUTOMATE_PARALLEL_RUN_POLICY, AUTOMATE_RUN_KEY, handleAutomateRun } from "../src/automate/launch.js";
 import { checkoutBusy, queuedRuns } from "../src/automate/run-queue.js";
-import { COORDINATOR_WAKE_CLEARED_EVENT, COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_REARMED_EVENT, COORDINATOR_WAKE_UNLAUNCHED_EVENT, FIRE_RETRY_MS, applyWake, fireAnswer, scopeHoldNotice, seenKeys, parseWakeDoc, wakeCoordinators, wakeKeysOf } from "../src/loomwright/coordinator-wake.js";
+import { COORDINATOR_WAKE_CLEARED_EVENT, COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_REARMED_EVENT, COORDINATOR_WAKE_UNLAUNCHED_EVENT, FIRE_RETRY_MS, applyWake, fireAnswer, resumeComing, scopeHoldNotice, seenKeys, parseWakeDoc, wakeCoordinators, wakeKeysOf } from "../src/loomwright/coordinator-wake.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "../src/loomwright/coordinator-wake.js";
 import { notifyLaneQuestions } from "../src/loomwright/lane-view.js";
 import { openLaneRuns } from "../src/loomwright/lane-watch.js";
@@ -204,6 +204,30 @@ describe("waking the coordinator (applyWake)", () => {
     expect(applyWake(store, run, doc([["L1", "stalled"]]), deps())).toMatchObject({ woke: false, why: "lanes_stopped" });
     sessionStatus.set(COORD, "failed");
     expect(applyWake(store, run, doc([["L1", "stalled"]]), deps())).toMatchObject({ woke: false, why: "coordinator_failed" });
+  });
+
+  // D87 gap 1 (run automate-2026-12-09-005520, 2026-12-12): session 524 was woken for `state L8 stalled` and a kernel
+  // restart for an install interrupted it 10 s later (`kernel_shutdown`). `interrupted` is not a terminal status (it is
+  // resumable), so the wake read it as `coordinator_live`, a block that clears by itself, for 7 hours: no wake, no
+  // scope-hold notice, and no Resume. An interrupted session runs nothing; the next lane event wakes its run.
+  it("an interrupted coordinator (a kernel restart killed it) never reads as live: a lane entering scope_hold wakes it within one pass", async () => {
+    const run = coordinator("interrupted", "kernel_shutdown");
+    const status: ScriptRun = async () => ({ code: 0, stdout: `${JSON.stringify({ run_status: "running", lanes: [{ lane: "L1", state: "scope_hold" }], waves: [] })}\n`, stderr: "" });
+    expect(await wakeCoordinators(store, deps({ run: status }))).toEqual([expect.objectContaining({ lane_run: run.id, woke: true, keys: ["state L1 scope_hold"] })]);
+    expect(queuedWakes()).toEqual([expect.objectContaining({ kind: "resume", run_id: RUN, coordinator_wake: run.id })]);
+    // The session manager's view may also read it, through `getSession`: still not live.
+    expect(resumeComing(store, checkout, RUN)).toMatch(/^resume_queued: /);
+  });
+
+  it("a woken coordinator a kernel restart interrupted lets the hold notify: nothing will act on it", () => {
+    const run = coordinator();
+    applyWake(store, run, doc([["L1", "scope_hold"]]), deps());
+    const queueId = queuedRuns(store)[0]?.queue_id as number;
+    store.prepare("UPDATE event_queue SET status = 'done' WHERE id = ?").run(queueId);
+    store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run(`event:${queueId}:automate-run`, JSON.stringify({ session_id: 524 }));
+    store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (524, 'mason', 'interrupted', ?)").run(checkout);
+    sessionStatus.set(524, "interrupted");
+    expect(scopeHoldNotice(store, run, "L1", deps())).toBe("notify");
   });
 
   it("respects the project's Automate mode: Manual wakes nothing (the owner drives it), Ask and Auto wake", () => {

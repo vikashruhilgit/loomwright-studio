@@ -717,6 +717,39 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const how = f.joined === true ? "joined the resume already queued" : "queued a resume of its coordinator";
     return `The lanes${run} changed (${what}), so the kernel ${how}${typeof f.queue_id === "number" && Number.isFinite(f.queue_id) ? ` (queue ${f.queue_id})` : ""}.`;
   },
+  // D87: the lane watchdog (`kernel/src/loomwright/lane-watchdog.ts`): a lane's wait starts or ends (`{lane_run,
+  // parent_run_id, key}`), a step for a wait nothing acted on (`{lane, key, step, why, quiet_minutes, queue_id?,
+  // approval_id?}`), a watchdog card's decision acted on (`{approval_id, outcome}`), and the owner's setting.
+  lane_wait_started: (p) => {
+    const g = reader(p);
+    return `The kernel saw ${g("key")?.replace(/^state /, "") ?? "a lane wait"}${withText(g("parent_run_id"), " in run ")} and started watching it.`;
+  },
+  lane_wait_ended: (p) => {
+    const g = reader(p);
+    return `${g("key")?.replace(/^state /, "") ?? "A lane's wait"}${withText(g("parent_run_id"), " in run ")} ended.`;
+  },
+  lane_watchdog: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const lane = g("lane") ?? "a lane";
+    const why = withText(g("why"), ": ");
+    if (f.step === "wake") return `Nothing acted on ${lane}${withText(g("parent_run_id"), " of run ")}${why}, so the watchdog queued a resume of its coordinator${typeof f.queue_id === "number" && Number.isFinite(f.queue_id) ? ` (queue ${f.queue_id})` : ""}.`;
+    if (f.step === "release") return `Nothing acted on ${lane}'s scope hold${withText(g("parent_run_id"), " of run ")}${why}, so the watchdog sent its question to Approvals.`;
+    return `Nothing acted on ${lane}${withText(g("parent_run_id"), " of run ")}${why}, so the watchdog asked you in Approvals${typeof f.approval_id === "number" && Number.isFinite(f.approval_id) ? ` (#${f.approval_id})` : ""}.`;
+  },
+  lane_watchdog_settled: (p) => {
+    const f = fields(p);
+    const card = typeof f.approval_id === "number" && Number.isFinite(f.approval_id) ? `card #${f.approval_id}` : "a stuck-lane card";
+    if (f.outcome === "woke") return `On your yes to ${card}, the kernel queued a resume of the lane's coordinator.`;
+    if (f.outcome === "left") return `You left the lane of ${card} as it was.`;
+    if (f.outcome === "withdrawn") return `The lane of ${card} moved on, so the card was withdrawn.`;
+    return `On your yes to ${card}, nothing was queued: the run is closed or a resume of it is already waiting.`;
+  },
+  lane_watchdog_set: (p) => {
+    const f = fields(p);
+    if (typeof f.after_minutes !== "number" || typeof f.action !== "string") return "You set the stuck-lane watchdog back to its default.";
+    return `You set the stuck-lane watchdog to act after ${f.after_minutes} min: ${f.action === "off" ? "off" : f.action === "card" ? "ask in Approvals only" : "wake the coordinator, else ask"}.`;
+  },
   // D69: Loomwright's resumer answered "resumed" for a merged wave, but a block (the kill switch, Manual mode, the
   // owner's Stop) landed first: `{lane_run, parent_run_id, checkout, why, lines}`. The merge wakes again once it clears.
   coordinator_wake_unlaunched: (p) => {

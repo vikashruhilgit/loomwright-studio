@@ -14,7 +14,7 @@
 //
 // Everything read here is untrusted data (invariant 3): it is only ever shown, as literal text.
 import { resolve } from "node:path";
-import { OWNER_GRANT_ACTIONS, OWNER_MODE_ACTIONS, alwaysRefusal, approvalView, getApproval, HEALTH_KILL_CARD_SOURCE, KERNEL_HELD_CARD_SOURCE, LANE_QUESTION_CARD_SOURCE } from "../approvals/store.js";
+import { OWNER_GRANT_ACTIONS, OWNER_MODE_ACTIONS, alwaysRefusal, approvalView, getApproval, HEALTH_KILL_CARD_SOURCE, KERNEL_HELD_CARD_SOURCE, LANE_QUESTION_CARD_SOURCE, LANE_WATCHDOG_CARD_SOURCE } from "../approvals/store.js";
 import type { ApprovalRow, ApprovalView } from "../approvals/store.js";
 import { ESCALATED_EVENT, questionSettings, runContextOf } from "../automate/question-routing.js";
 import { AWAY_ASK_POSTED, readOwnerSeen } from "../console/away.js";
@@ -36,6 +36,7 @@ export const CARD_KINDS = [
   "scope_hold",
   "health_kill",
   "cockpit_action",
+  "lane_watchdog",
   "unknown",
 ] as const;
 export type CardKind = (typeof CARD_KINDS)[number];
@@ -113,6 +114,7 @@ export function cardKindOf(view: Pick<ApprovalView, "payload" | "requesting_sess
   }
   if (view.requesting_session === null) {
     if (source === HEALTH_KILL_CARD_SOURCE) return "health_kill";
+    if (source === LANE_WATCHDOG_CARD_SOURCE) return "lane_watchdog";
     if (source === KERNEL_HELD_CARD_SOURCE) return "cockpit_action";
     return "unknown";
   }
@@ -205,6 +207,7 @@ function originLines(store: Store, view: ApprovalView): string[] {
 function choicesOf(store: Store, kind: CardKind, row: ApprovalRow): CardChoice[] {
   if (kind === "health_kill") return [{ label: "Kill", decision: "once" }, { label: "Don't kill", decision: "deny" }];
   if (kind === "cockpit_action") return [{ label: "Run", decision: "once" }, { label: "Don't run", decision: "deny" }];
+  if (kind === "lane_watchdog") return [{ label: "Wake it", decision: "once" }, { label: "Leave it", decision: "deny" }];
   if (kind === "playbook_enable") return [{ label: "Allow: Draft", decision: "once", mode: "draft" }, { label: "Allow: Live", decision: "once", mode: "live" }, { label: "Deny", decision: "deny" }];
   const always = alwaysRefusal(store, row) === undefined ? [{ label: "Always (this playbook)", decision: "always" as const }] : [];
   return [{ label: "Allow once", decision: "once" }, ...always, { label: "Deny", decision: "deny" }];

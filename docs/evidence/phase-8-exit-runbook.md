@@ -102,7 +102,15 @@ export STUDIO_LIVE_SANDBOX_REPO=vikashruhilgit/studio-sandbox
 cd kernel && STUDIO_LIVE=1 npx vitest run test/phase-8-exit-live.test.ts
 ```
 
-It refuses a repo whose owner is not the named personal account, records a run start (the store's highest event id) and prints the path of its summary (under `tmpdir()`, mode `0600`) within a few seconds of starting. It then re-reads the store every few seconds and prints a line whenever a check changes, and rewrites the summary file on every change. `STUDIO_LIVE_WAIT_MIN` (1 to 240, default 120) bounds the wait. It ends when the three checks are all `pass` or one `fail`s, or at the wait's end. It never decides an approval: when a card is waiting, decide it in the app.
+It refuses a repo whose owner is not the named personal account, records a run start (the store's highest event id) and prints the path of its summary (under `tmpdir()`, mode `0600`) within a few seconds of starting. It then re-reads the store every few seconds and prints a line whenever a check changes, and rewrites the summary file on every change. `STUDIO_LIVE_WAIT_MIN` (a whole number 1 to 240, default 120) bounds the wait; any other value is refused with its reason at the start, never silently replaced by the default. It ends when the three checks are all `pass` or one `fail`s, or at the wait's end. It never decides an approval: when a card is waiting, decide it in the app.
+
+**After a restart, pin the harness to the walk's first run start.** A walk can outlast one harness: the wait is at most 240 minutes, and a stop to fix a product gap needs a kernel reinstall. A harness started fresh only counts events after its own start, so every PR the walk tracked before it fails `pr_states` ("not from a new track"), although the PR did nothing wrong (2026-12-13: PR A, #65, tracked on 2026-12-11 at event 107213, failed under a harness started at 115683). Restart it pinned to the start an earlier harness recorded:
+
+1. **Keep the summary of the walk's first harness.** It is under `tmpdir()`, which macOS clears, so copy it somewhere durable (outside the repo, mode `0600`) as soon as the walk stops.
+2. **Check that it is the right start.** Its `run_start.event_id` must come after the previous walk's last PR change on the sandbox repo and before this walk's first one (`sqlite3 -readonly ~/.loomwright-studio/studio.db "SELECT id, payload_json FROM events WHERE kind = 'pr_state_changed' ORDER BY id DESC LIMIT 5"`), so no older walk's PR is counted.
+3. **Start the harness with it:** `STUDIO_LIVE_RUN_START_FROM=<that summary's path>` beside the command above.
+
+The harness takes only a summary of its own (`studio-phase-8-exit-live-summary-*.json`, test `phase-8-exit-live`) for the same sandbox repo, never a free event id, and refuses a start above the store's highest event id. Its first line names the pin, and its summary records `run_start_pinned` (the earlier summary's file name, its event id and time, and the store's highest id when this harness began). Copy that object into the evidence file's `harness.run_start_pinned`; `checkEvidenceShape` checks it.
 
 **It prints as it runs.** vitest holds `console.log` until the test ends, which is why the 2026-11-12 run showed nothing for about 75 minutes. The harness writes each line straight to the terminal's file descriptor instead (`report` in `kernel/test/phase-8-exit-live.test.ts`), so the command above needs no extra flag. If you stop it early with Ctrl-C, the summary file keeps the checks seen so far and its `result` is `interrupted` (the "(interrupted)" line may not reach the terminal, because vitest is already shutting down, so read the path from the first line it printed). A kernel test starts this exact command on a scratch store and pins both ([evidence](phase-8-20b-harness-reports.md)).
 
@@ -166,6 +174,7 @@ The repo is public and some screens show real data, so:
   "sandbox": { "repo": "vikashruhilgit/studio-sandbox" },
   "harness": {
     "summary": "<the summary path the harness printed>",
+    "run_start_pinned": "<only for a restarted harness: its summary's run_start_pinned object, as is>",
     "checks": { "pr_states": "pass | fail | not_exercised", "merged_by_gate": "pass | fail | not_exercised", "no_kernel_merge": "pass | fail | not_exercised" }
   },
   "clicks": [

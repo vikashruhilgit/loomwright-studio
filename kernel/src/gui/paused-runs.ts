@@ -84,7 +84,7 @@ import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { enqueueEvent } from "../loop/queue.js";
 import { resolvedPath } from "../protected-paths.js";
-import { TERMINAL_STATUSES } from "../sessions/types.js";
+import { ENDED_STATUSES } from "../sessions/types.js";
 import { prClaimOf } from "../playbooks/types.js";
 import type { Store } from "../store/index.js";
 import { AUTOMATE_RUN_KEY, pausedPlaybook, type ResumeRunPayload } from "../automate/launch.js";
@@ -275,7 +275,7 @@ export function queuedLaunchOf(store: Store, runId: string, checkout: string): "
  * offered. `sessions.cwd` is a realpath, so both sides are compared resolved.
  */
 export function runSessionLive(store: Store, agent: string, checkout: string): boolean {
-  const placeholders = TERMINAL_STATUSES.map(() => "?").join(", ");
+  const placeholders = ENDED_STATUSES.map(() => "?").join(", ");
   const cwds = store
     .prepare<unknown[], string | null>(
       `SELECT s.cwd FROM sessions s WHERE s.agent = ? AND s.status NOT IN (${placeholders}) AND s.id IN (
@@ -283,7 +283,7 @@ export function runSessionLive(store: Store, agent: string, checkout: string): b
          FROM work_steps w WHERE w.key LIKE 'event:%:automate-run' AND w.status = 'done' AND w.result_json IS NOT NULL)`,
     )
     .pluck()
-    .all(agent, ...TERMINAL_STATUSES);
+    .all(agent, ...ENDED_STATUSES);
   const want = resolvedPath(checkout);
   return cwds.some((cwd) => cwd !== null && resolvedPath(cwd) === want);
 }
@@ -408,7 +408,7 @@ function ownSessionLive(store: Store, checkout: string, runId: string): boolean 
   const id = latestRunSessionOf(store, checkout, runId);
   if (id === undefined) return false;
   const status = store.prepare<[number], string>("SELECT status FROM sessions WHERE id = ?").pluck().get(id);
-  return status !== undefined && !(TERMINAL_STATUSES as readonly string[]).includes(status);
+  return status !== undefined && !(ENDED_STATUSES as readonly string[]).includes(status);
 }
 
 /** The run's newest kernel run session, its status and last message (`last_session`), or `null`. */

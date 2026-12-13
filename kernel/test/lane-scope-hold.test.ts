@@ -228,7 +228,7 @@ describe("the lanes view: a held lane's header, whether Studio can answer it, an
   it("a hold that takes no answer (scope_clear, a decided Serialize): read-only", async () => {
     inbox = [held({ header: "scope_wait", options: [], question: "L6 waits for L2 (Serialize): re-run …" })];
     const [view] = await workspaceLanes(env.store, env.checkout, deps());
-    expect(view?.questions[0]?.scope).toEqual({ gate: "scope_wait", answerable: false, waits_for: "L2", check: null });
+    expect(view?.questions[0]?.scope).toEqual({ gate: "scope_wait", answerable: false, in_approvals: false, waits_for: "L2", check: null });
     expect(called("lane-scope-check")).toEqual([]);
     inbox = [held({ header: "scope_clear", options: [] })];
     const [clear] = await workspaceLanes(env.store, env.checkout, deps());
@@ -250,6 +250,20 @@ describe("a held lane's owner card in Approvals (18.15.0+)", () => {
     expect(ownerQuestionsOf(JSON.parse(card?.payload_json ?? "null"))).toEqual([expect.objectContaining({ header: "LP-SCOPE", question: LP_SCOPE_TEXT, options: LP_SCOPE_OPTIONS.map((label) => ({ label, description: "" })) })]);
     const title = env.store.prepare<[], string>("SELECT title FROM notifications").pluck().all();
     expect(title).toEqual(["Lane L6 is held: it plans files outside its item's Touches"]);
+  });
+
+  // D87 gap 2 (live, 2026-12-12): L12's Lanes-tab box said "Also in Approvals" for 7 hours while no card existed (the
+  // hold's notice was held for a coordinator wake that never came), so the Manager never saw it. The view says so only
+  // while the hold's own card is pending.
+  it("the Lanes view says the hold is in Approvals only while its own card is pending there", async () => {
+    const before = await workspaceLanes(env.store, env.checkout, deps());
+    expect(before[0]?.questions[0]?.scope).toMatchObject({ answerable: true, in_approvals: false });
+    await notifyLaneQuestions(env.store, ndeps());
+    const after = await workspaceLanes(env.store, env.checkout, deps());
+    expect(after[0]?.questions[0]?.scope).toMatchObject({ answerable: true, in_approvals: true });
+    decideApproval(env.store, { id: cards()[0]?.approval_id ?? 0, decision: "deny", by: "owner", client: "app" }, deps().now());
+    const decided = await workspaceLanes(env.store, env.checkout, deps());
+    expect(decided[0]?.questions[0]?.scope).toMatchObject({ in_approvals: false });
   });
 
   it("no card for an older install, nor for a hold that takes no answer", async () => {
@@ -393,7 +407,7 @@ describe("a coordinator's own card about a held lane (live card #138)", () => {
     await notifyLaneQuestions(env.store, ndeps());
     expect(laneCardsOf(env.store)).toEqual([]);
     const [view] = await workspaceLanes(env.store, env.checkout, deps());
-    expect(view?.questions.find((q) => q.lane === "L9")?.scope).toEqual({ gate: "scope_wait", answerable: false, waits_for: "L8", check: null });
+    expect(view?.questions.find((q) => q.lane === "L9")?.scope).toEqual({ gate: "scope_wait", answerable: false, in_approvals: false, waits_for: "L8", check: null });
   });
 
   it("the live case: the Manager is given nothing to answer, and the owner is not asked to Serialize again", () => {

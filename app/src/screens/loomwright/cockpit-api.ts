@@ -44,6 +44,9 @@ import type {
   ReadyPullResponse,
   PluginUpdateResponse,
   RunLimitResponse,
+  LaneWatchdogAction,
+  LaneWatchdogResponse,
+  LaneWatchdogWriteResponse,
   RunQueueResponse,
   RunQueueWriteResponse,
   StatusBody,
@@ -208,6 +211,13 @@ export const removeQueuedRun = (api: StudioBridge, queueId: number): Promise<Rep
 /** lq1/lq5: the owner's runs-at-once limit across checkouts; null is unset (one at a time). */
 export const setRunLimit = (api: StudioBridge, runsAtOnce: number | null): Promise<Reply<RunLimitResponse>> =>
   send(api, { method: "PUT", path: "/automate/run-queue/limit", body: { runs_at_once: runsAtOnce } });
+
+/** D87: the lane watchdog's setting and open waits. */
+export const readLaneWatchdog = (api: StudioBridge): Promise<Reply<LaneWatchdogResponse>> => send(api, { method: "GET", path: "/automate/lane-watchdog" });
+
+/** D87: the owner's lane watchdog setting; `null` goes back to the visible default. */
+export const setLaneWatchdog = (api: StudioBridge, value: { readonly after_minutes: number; readonly action: LaneWatchdogAction } | null): Promise<Reply<LaneWatchdogWriteResponse>> =>
+  send(api, { method: "PUT", path: "/automate/lane-watchdog", body: value === null ? { setting: null } : value });
 
 /** Whether new work is paused (`GET /status`), for the queue's Pause all. */
 export const readStatus = (api: StudioBridge): Promise<Reply<StatusBody>> => send(api, { method: "GET", path: "/status" });
