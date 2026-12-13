@@ -118,11 +118,24 @@ describe("the gateway feature", () => {
   it("is a shipped contribution with the owner's routes and one due work, and no tool (no session gets a gateway tool)", () => {
     expect(SHIPPED_CONTRIBUTIONS.at(-2)).toBe(gatewayContribution); // automate stays last
     expect(gatewayContribution.tools ?? []).toEqual([]);
-    expect(gatewayContribution.routes?.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /gateway", "PUT /gateway/settings", "POST /gateway/remote"]);
+    expect(gatewayContribution.routes?.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /gateway",
+      "PUT /gateway/settings",
+      "POST /gateway/remote",
+      "GET /gateway/telegram",
+      "POST /gateway/telegram/token",
+      "POST /gateway/telegram/pair",
+      "POST /gateway/telegram/unpair",
+      "POST /gateway/telegram/disconnect",
+      "PUT /gateway/telegram/text-mode",
+    ]);
     expect(gatewayContribution.dueWork).toHaveLength(1);
     expect(isGatewayWrite("POST", "/gateway/remote")).toBe(true);
     expect(isGatewayWrite("PUT", "/gateway/settings")).toBe(true);
     expect(isGatewayWrite("GET", "/gateway")).toBe(false);
+    expect(isGatewayWrite("POST", "/gateway/telegram/token")).toBe(true);
+    expect(isGatewayWrite("POST", "/gateway/telegram/pair")).toBe(true);
+    expect(isGatewayWrite("GET", "/gateway/telegram")).toBe(false);
   });
 
   it("with no adapter registered it does nothing (invariant 5)", async () => {

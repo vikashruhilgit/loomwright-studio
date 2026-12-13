@@ -9,8 +9,13 @@
 //   - the session token minter (D39), so a live, write-granted playbook session
 //     gets its down-scoped GitHub token: `mintSessionToken` over the kernel's own
 //     store, answered in the shape the session manager's port expects.
+//   - the messaging gateway's Telegram adapter (D77 build 3), which reads its bot
+//     token from the Keychain and long-polls Telegram only once one is stored.
 // Every other dependency keeps `startKernel`'s default. A composition that is not
 // the shipped daemon (the tests) passes its own client and minter, or none.
+import { TelegramAdapter } from "./gateway/telegram/adapter.js";
+import type { TelegramAdapterDeps } from "./gateway/telegram/adapter.js";
+import type { TelegramFetch } from "./gateway/telegram/bot-api.js";
 import { createGitHubAppTokens } from "./integrations/github/app-token.js";
 import { mintSessionToken } from "./integrations/github/app-port.js";
 import type { GitHubAppPortDeps, GitHubSessionTokenError, GitHubSessionTokenResult } from "./integrations/github/app-port.js";
@@ -84,5 +89,23 @@ export function daemonKernelDeps(clientDeps: GitHubClientDeps = {}): KernelDeps 
   return {
     githubClient: createResolvingGitHubClient(clientDeps),
     sessionTokenMintFor: (store) => daemonSessionTokenMint(store, appDeps),
+    // D77 build 3: the messaging gateway's Telegram channel. Idle until the owner stores a bot token and pairs a chat on
+    // Integrations; it reads the Keychain once, and polls Telegram only with a token.
+    gatewayAdapters: [new TelegramAdapter(telegramDepsOf(clientDeps))],
+  };
+}
+
+/**
+ * The Telegram adapter's Keychain and `fetch`: the real ones, unless a test injected a Keychain reader or `fetch` for
+ * GitHub, in which case the adapter reads (and sends) only through those, and can never write or delete a real item.
+ */
+function telegramDepsOf(clientDeps: GitHubClientDeps): TelegramAdapterDeps {
+  if (clientDeps.keychain === undefined && clientDeps.fetch === undefined) return {};
+  const refuse = (): never => {
+    throw new Error("an injected composition stores no Telegram token");
+  };
+  return {
+    keychain: { reader: clientDeps.keychain ?? { read: () => undefined }, writer: { add: refuse }, deleter: { delete: refuse } },
+    ...(clientDeps.fetch !== undefined ? { fetch: clientDeps.fetch as unknown as TelegramFetch } : {}),
   };
 }

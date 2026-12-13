@@ -210,7 +210,7 @@ describe("startKernel", () => {
     expect(daemonSource).not.toMatch(/handlers/);
   });
 
-  it("daemon.ts passes daemonKernelDeps(), whose only dependencies are the real GitHub client and the session token minter factory, built with no Keychain read and no request", () => {
+  it("daemon.ts passes daemonKernelDeps(), whose only dependencies are the real GitHub client, the session token minter factory and the gateway's Telegram adapter, built with no Keychain read and no request", () => {
     // The production entry point is the one composition no other test starts: pin that it wires the client and the minter.
     const daemonSource = readFileSync(fileURLToPath(new URL("../src/daemon.ts", import.meta.url)), "utf8");
     // The start options, D42's restart included, are daemon-exit.ts's `daemonStartOptions`, tested by what it does there.
@@ -224,7 +224,8 @@ describe("startKernel", () => {
         return new Response("[]");
       }) as typeof fetch,
     });
-    expect(Object.keys(d)).toEqual(["githubClient", "sessionTokenMintFor"]);
+    expect(Object.keys(d)).toEqual(["githubClient", "sessionTokenMintFor", "gatewayAdapters"]);
+    expect(d.gatewayAdapters?.map((a) => a.channel)).toEqual(["telegram"]);
     expect(typeof d.githubClient?.listOpenPulls).toBe("function");
     expect(reads).toEqual([]);
     expect(requests).toEqual([]);

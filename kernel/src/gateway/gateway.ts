@@ -37,6 +37,7 @@ import {
   closingMessages,
   getChannel,
   getMessage,
+  pinChannel,
   hasMessages,
   messageByNonce,
   messageByRemote,
@@ -54,6 +55,7 @@ import {
 import type { ChannelRow, MessageRow, MessageState } from "./ledger.js";
 import { EMPTY_DRAFT, draftComplete, initialView, renderClosed, renderMessage, rolesOf } from "./render.js";
 import type { Draft, GatewayAction } from "./render.js";
+import { START_COMMAND, redeemPairing } from "./pairing.js";
 import { readGatewaySettings, writeGatewaySettings } from "./settings.js";
 import type { GatewaySettings } from "./settings.js";
 import type { GatewayAdapter, InboundPress, InboundText, InboundUpdate, OwnerTextSink, RenderedMessage } from "./types.js";
@@ -95,7 +97,19 @@ export function registerGateway(store: Store, deps: GatewayDeps): () => void {
   registrations.set(store, reg);
   return () => {
     if (registrations.get(store) === reg) registrations.delete(store);
+    for (const adapter of reg.adapters.values()) {
+      try {
+        adapter.close?.();
+      } catch {
+        // Closing is best effort: the process is going.
+      }
+    }
   };
+}
+
+/** The registered adapter for `channel` over `store`, or `undefined` (the gateway's setup routes reach their channel this way). */
+export function gatewayAdapterOf(store: Store, channel: string): GatewayAdapter | undefined {
+  return registrations.get(store)?.adapters.get(channel);
 }
 
 /** The due work: start one pass off the tick when none is running. Never awaited by the loop, never throws. */
@@ -323,7 +337,10 @@ async function sendRow(store: Store, reg: Registration, row: MessageRow, now: ()
   const message = store.transaction(() => rerender(store, row, card, now()));
   reg.lastSend.set(row.channel, now().getTime());
   try {
-    const ref = await runStepAsync(store, `gateway:${row.channel}:${row.decision_ref}:send:${row.role}`, () => live.adapter.send(live.row.owner_chat, message), { now });
+    // Keyed by the row's own nonce too (a queued row keeps the nonce it was queued with): unpairing drops a channel's
+    // open rows, and a later pairing queues the same decision again as a new row, which must be sent to the new chat,
+    // not answered from the old row's step.
+    const ref = await runStepAsync(store, `gateway:${row.channel}:${row.decision_ref}:send:${row.role}:${row.nonce}`, () => live.adapter.send(live.row.owner_chat, message), { now });
     store.transaction(() => updateMessage(store, row.id, { state: "sent", remoteRef: String(ref) }, now()));
     return true;
   } catch (err) {
@@ -432,6 +449,8 @@ function senderRefusal(row: ChannelRow | undefined, update: InboundUpdate): stri
 /** Apply one update (in a transaction with its claim). Returns the channel effects to run after the commit. */
 function handleUpdate(store: Store, reg: Registration, channel: string, update: InboundUpdate, now: Date): Effect[] {
   if (typeof update.updateId !== "string" || update.updateId === "" || !claimInbound(store, channel, update.updateId, now)) return [];
+  const paired = pairingOf(store, channel, update, now);
+  if (paired !== undefined) return paired;
   const refused = senderRefusal(getChannel(store, channel), update);
   if (refused !== undefined) {
     // Dropped and counted, with no text kept, and answered with nothing (§5 step 2).
@@ -439,7 +458,12 @@ function handleUpdate(store: Store, reg: Registration, channel: string, update: 
     settleInbound(store, channel, update.updateId, `refused:${refused}`);
     return [];
   }
-  const effects = update.kind === "press" ? handlePress(store, reg, channel, update, now) : handleText(store, reg, channel, update, now);
+  const effects =
+    update.kind === "press"
+      ? handlePress(store, reg, channel, update, now)
+      : update.kind === "text"
+        ? handleText(store, reg, channel, update, now)
+        : [{ t: "reply" as const, channel, text: "Studio reads only typed text and button presses here: nothing was done with that." }];
   settleInbound(store, channel, update.updateId, "handled");
   // A pinned owner's act is attributable, so it counts as seen (D51, C7). Marked after the update is handled, so the
   // away ask it answers is still live while its press is read.
@@ -449,6 +473,29 @@ function handleUpdate(store: Store, reg: Registration, channel: string, update: 
     // Seen is best effort, as the API server's hook.
   }
   return effects;
+}
+
+/**
+ * `/start <code>` with `channel`'s pending pairing code, from a private chat (build 3, §6): pin that account and chat,
+ * spend the code, and say so. `undefined` for anything else, which goes on to the router's own checks (so a wrong,
+ * spent or expired code from someone not pinned is refused and counted like any stranger's message). A right code from
+ * a group or a channel pins nothing and leaves the code pending (§6: "from a private chat").
+ */
+function pairingOf(store: Store, channel: string, update: InboundUpdate, now: Date): Effect[] | undefined {
+  if (update.kind !== "text" || typeof update.text !== "string") return undefined;
+  const m = START_COMMAND.exec(update.text);
+  if (m === null || update.from.chatType !== "private" || update.from.userId === "" || update.from.chatId === "") return undefined;
+  if (!redeemPairing(store, channel, m[1] as string, now)) return undefined;
+  const prior = getChannel(store, channel);
+  pinChannel(store, { channel, kind: prior?.kind ?? channel, userId: update.from.userId, chatId: update.from.chatId, ...(prior === undefined ? {} : { textMode: prior.text_mode }) }, now);
+  settleInbound(store, channel, update.updateId, "paired");
+  return [
+    {
+      t: "reply",
+      channel,
+      text: "Paired: this chat now answers Studio's decisions. Only this account, in this private chat, is accepted. Decisions come here in Remote mode (/away to turn it on, /back to turn it off) or by the timer you set in Studio. Turn on Telegram's two-step verification: this chat can do what you can do in Studio.",
+    },
+  ];
 }
 
 const PRESS_DATA = /^g1:([A-Za-z0-9_-]{22}):(\d{1,2})$/;

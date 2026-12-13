@@ -43,7 +43,14 @@ export interface InboundText {
   readonly replyTo?: string;
 }
 
-export type InboundUpdate = InboundPress | InboundText;
+/** Anything else from a chat (a photo, a sticker, a file): never read, only answered with a fixed line (build 3). */
+export interface InboundUnsupported {
+  readonly kind: "unsupported";
+  readonly updateId: string;
+  readonly from: InboundSender;
+}
+
+export type InboundUpdate = InboundPress | InboundText | InboundUnsupported;
 
 /** What a channel adapter does for the core: send, edit, answer a press, and hand over what came in. */
 export interface GatewayAdapter {
@@ -59,6 +66,8 @@ export interface GatewayAdapter {
   receive(): Promise<readonly InboundUpdate[]>;
   /** The update was handled and committed: the channel may drop it (Telegram's `offset`). */
   confirm(updateId: string): Promise<void>;
+  /** Stop for good (the kernel's teardown): end any long poll in flight. Optional; the fake has none. */
+  close?(): void;
 }
 
 /** What an owner's typed message (not a reply to a prompt, not a command) is handed to: Wright's phone thread, build 4 (§13). */

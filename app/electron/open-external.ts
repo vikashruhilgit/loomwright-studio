@@ -11,7 +11,9 @@
 //   4. `https://github.com/<owner>/<repo>/settings`, where owner and repo each match a strict GitHub name pattern
 //   5. exactly `https://github.com/settings/billing/plans`
 //   6. a URL the kernel itself answered (`rememberKernelUrl`): an MCP connect's `authorize_url` while its
-//      window is live, or the App upgrade `url`; an https string byte-equal to the remembered one
+//      window is live, the App upgrade `url`, or a Telegram pairing `link` (D77 build 3) until its code expires;
+//      an https string byte-equal to the remembered one
+//   7. exactly `https://t.me/BotFather`, where the owner makes the gateway's Telegram bot (D77 build 3)
 //
 // The address is untrusted text (it comes from the renderer, which renders
 // untrusted text), so it is parsed here and must also be byte-for-byte what
@@ -41,15 +43,23 @@ const MCP_CONNECT_PATH = "/connectors/mcp/:kind/connect";
 const MCP_CANCEL_PATH = "/connectors/mcp/:kind/connect/cancel";
 const MCP_DISCONNECT_PATH = "/connectors/mcp/:kind/disconnect";
 const UPGRADE_PATH = "/connectors/github/app/upgrade";
+/** D77 build 3: the gateway's Telegram pairing route, its unpair and disconnect, and BotFather's page. */
+const TELEGRAM_PAIR_PATH = "/gateway/telegram/pair";
+const TELEGRAM_FORGET_PATHS: ReadonlySet<string> = new Set(["/gateway/telegram/unpair", "/gateway/telegram/disconnect"]);
+/** A pairing link: `https://t.me/<bot username>?start=<22-character code>`, nothing else. */
+const TELEGRAM_PAIR_LINK = /^https:\/\/t\.me\/[A-Za-z][A-Za-z0-9_]{3,31}\?start=[A-Za-z0-9_-]{22}$/;
+export const BOTFATHER_URL = "https://t.me/BotFather";
 
 /** The addresses the kernel itself answered: one live MCP authorize URL per kind, and the App upgrade URL. */
 export interface KernelUrls {
   readonly mcp: Readonly<Record<string, { readonly url: string; readonly expiresAt: number }>>;
   readonly upgrade: string | null;
+  /** D77 build 3: the live Telegram pairing link, until its code expires. Absent is none. */
+  readonly pairing?: { readonly url: string; readonly expiresAt: number } | null;
 }
 
 /** Nothing remembered. */
-export const NO_KERNEL_URLS: KernelUrls = { mcp: {}, upgrade: null };
+export const NO_KERNEL_URLS: KernelUrls = { mcp: {}, upgrade: null, pairing: null };
 
 /**
  * True when `url` parses, is https with no userinfo and no fragment, and is the parser's own spelling.
@@ -97,6 +107,14 @@ export function rememberKernelUrl(before: KernelUrls, request: unknown, result: 
     }
     return current;
   }
+  if (request.method === "POST" && TELEGRAM_FORGET_PATHS.has(request.path)) return { ...current, pairing: null };
+  if (request.method === "POST" && request.path === TELEGRAM_PAIR_PATH && answered) {
+    const pairing = isRecord(body?.pairing) ? body.pairing : undefined;
+    const url = pairing?.link;
+    const expiresAt = typeof pairing?.expires_at === "string" ? Date.parse(pairing.expires_at) : Number.NaN;
+    if (typeof url !== "string" || !isPlainHttps(url) || !TELEGRAM_PAIR_LINK.test(url) || !Number.isFinite(expiresAt)) return { ...current, pairing: null };
+    return { ...current, pairing: { url, expiresAt } };
+  }
   if (request.method === "GET" && request.path === UPGRADE_PATH && answered) {
     const url = body?.url;
     return { ...current, upgrade: typeof url === "string" && isPlainHttps(url) ? url : null };
@@ -106,7 +124,9 @@ export function rememberKernelUrl(before: KernelUrls, request: unknown, result: 
 
 function withoutExpired(current: KernelUrls, now: number): KernelUrls {
   const live = Object.entries(current.mcp).filter(([, entry]) => now < entry.expiresAt);
-  return live.length === Object.keys(current.mcp).length ? current : { ...current, mcp: Object.fromEntries(live) };
+  const pairingLive = current.pairing === undefined || current.pairing === null || now < current.pairing.expiresAt;
+  if (live.length === Object.keys(current.mcp).length && pairingLive) return current;
+  return { ...current, mcp: Object.fromEntries(live), ...(pairingLive ? {} : { pairing: null }) };
 }
 
 function withoutMcp(current: KernelUrls, kind: string): KernelUrls {
@@ -119,6 +139,7 @@ function withoutMcp(current: KernelUrls, kind: string): KernelUrls {
 function isKernelAnswered(url: string, kernel: KernelUrls, now: number): boolean {
   if (!isPlainHttps(url)) return false;
   if (kernel.upgrade === url) return true;
+  if (kernel.pairing !== undefined && kernel.pairing !== null && kernel.pairing.url === url && now < kernel.pairing.expiresAt) return true;
   return Object.values(kernel.mcp).some((entry) => entry.url === url && now < entry.expiresAt);
 }
 
@@ -140,7 +161,7 @@ export function isAllowedExternal(url: unknown, kernelPort: number, kernel: Kern
   if (parsed.href !== url) return false;
 
   if (parsed.protocol === "http:") return isKernelStart(parsed, kernelPort);
-  if (parsed.protocol === "https:") return isGitHubPage(parsed) || isKernelAnswered(url, kernel, now);
+  if (parsed.protocol === "https:") return url === BOTFATHER_URL || isGitHubPage(parsed) || isKernelAnswered(url, kernel, now);
   return false;
 }
 

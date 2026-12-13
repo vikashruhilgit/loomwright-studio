@@ -76,6 +76,33 @@ export function pinChannel(store: Store, input: { readonly channel: string; read
   return getChannel(store, input.channel) as ChannelRow;
 }
 
+/**
+ * Unpair `channel` (the owner's act on Integrations, build 3): forget the pinned account and chat, so everything from
+ * them is refused from now on, and mark the row `disconnected` when the token went too. The channel's open messages are
+ * dropped from the ledger with their nonces and drafts: a press on one now names nothing, and a later pairing gets every
+ * still-pending decision afresh. Records `gateway_channel_unpaired`, with no ids.
+ */
+export function unpinChannel(store: Store, channel: string, disconnected: boolean, now: Date): void {
+  const at = now.toISOString();
+  store.transaction(() => {
+    const row = getChannel(store, channel);
+    if (row === undefined) return;
+    store.prepare("UPDATE gateway_channels SET owner_user = NULL, owner_chat = NULL, paired_at = NULL, status = ?, updated_at = ? WHERE channel = ?").run(disconnected ? "disconnected" : "connected", at, channel);
+    store.prepare("DELETE FROM gateway_nonces WHERE message_id IN (SELECT id FROM gateway_messages WHERE channel = ? AND state IN ('queued', 'sent'))").run(channel);
+    store.prepare("DELETE FROM gateway_messages WHERE channel = ? AND state IN ('queued', 'sent')").run(channel);
+    store.prepare("DELETE FROM gateway_drafts WHERE channel = ?").run(channel);
+    appendEvent(store, "gateway_channel_unpaired", NO_REF, { channel, was_paired: row.owner_user !== null, disconnected }, at);
+  });
+}
+
+/** C8: the channel's text mode, `full` (the card as the app shows it) or `brief` (header, project and a link; no buttons). Records `gateway_text_mode_set`. */
+export function setTextMode(store: Store, channel: string, mode: "full" | "brief", now: Date): void {
+  store.transaction(() => {
+    store.prepare("UPDATE gateway_channels SET text_mode = ?, updated_at = ? WHERE channel = ?").run(mode, now.toISOString(), channel);
+    appendEvent(store, "gateway_text_mode_set", NO_REF, { channel, text_mode: mode }, now.toISOString());
+  });
+}
+
 export function setChannelStatus(store: Store, channel: string, status: ChannelStatus, now: Date): void {
   store.prepare("UPDATE gateway_channels SET status = ?, updated_at = ? WHERE channel = ?").run(status, now.toISOString(), channel);
 }
