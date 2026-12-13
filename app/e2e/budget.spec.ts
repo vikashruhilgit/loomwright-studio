@@ -594,9 +594,13 @@ test("keyboard: the audit log is walked by Tab, Enter, Space, type-ahead, J, K a
   await expect(byId(page, IDS.filtered)).toHaveCount(0);
   await expect(byId(page, IDS.filterKind)).toBeFocused();
 
-  // Older with Enter, Newer with Enter.
+  // Older with Enter, Newer with Enter. Wait for the unfiltered first page itself, not for 8 rows: until it lands the
+  // filtered page stays on screen and Older is disabled (`moving`), so a focus and Enter then would do nothing.
   await expect.poll(() => auditIds(page)).toHaveLength(8);
+  await expect(byId(page, IDS.footer)).toContainText("of 20");
+  await expect(byId(page, IDS.older)).toBeEnabled();
   await byId(page, IDS.older).focus();
+  await expect(byId(page, IDS.older)).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(byId(page, IDS.footer)).toContainText("page 2");
   await byId(page, IDS.newer).focus();

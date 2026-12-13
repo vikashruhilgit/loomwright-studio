@@ -50,6 +50,7 @@ import type { Store } from "../store/store.js";
 import { LoomwrightSessionError, loomwrightSessionErrorCode, readSessionLoomwright, resolveSessionLoomwright } from "./loomwright-path.js";
 import { admittedScriptForm, LOOMWRIGHT_DRIVER_PROFILES, LOOMWRIGHT_RUN_ID, loomwrightScriptPaths } from "./loomwright-scripts.js";
 import { CLAIM_HOLDER_ENV, CLAIM_OFF_OWNERS, CLAIM_OWNERS_ENV, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, isClaimHolder, isClaimOwnersValue } from "./kernel-env.js";
+import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { GithubSessionAuth, GithubTokenUnavailableError } from "./github-session-auth.js";
 import type { MintedGithubToken, TrackedProcess } from "./github-session-auth.js";
 import { DRY_RUN_DENY_MESSAGE, classifyDryRunCall, dryRunUsage } from "./dry-run.js";
@@ -996,6 +997,14 @@ export class SessionManager {
       schedule: this.#schedule,
       ...(holders === undefined ? {} : { holders }),
       ...(this.#snapshot === undefined ? {} : { snapshot: this.#snapshot }),
+      // D88: the persisted switch, so a session that ends during or after a stop-all keeps nothing.
+      killSwitchEngaged: () => isKillSwitchEngaged(this.#store),
+      // D88: a retired directory is kept only while its session would still be given a token (a live session that had
+      // one was not a dry run).
+      stillGranted: (id) => {
+        const row = this.getSession(id);
+        return row !== undefined && this.#githubWriteQualifies(row.agent, row.playbook, false);
+      },
     });
   }
 
@@ -1311,6 +1320,8 @@ export class SessionManager {
     if (mode === "stop") this.#github.releaseRetired();
     const ids = [...this.#live.keys()];
     const results = await Promise.allSettled(ids.map((id) => this.#stopForAll(id, mode)));
+    // And again once they are stopped: one whose kill could not be confirmed ends `failed` and retires during the stop.
+    if (mode === "stop") this.#github.releaseRetired();
     return results.map((result, i): StopAllOutcome => {
       const id = ids[i] as number;
       if (result.status === "rejected") return { id, status: "stop_failed", error: errorMessage(result.reason) };
@@ -1604,6 +1615,8 @@ export class SessionManager {
     });
     // A reap or resume moved it between the read and the write.
     if (!moved) throw new SessionError("not_abandonable", `session ${id} changed status while being abandoned`);
+    // D88: an abandoned session keeps no GitHub login, even one a sweep adopted for a process it left running.
+    this.#github.releaseSession(id);
     return "abandoned";
   }
 
@@ -3636,9 +3649,10 @@ export class SessionManager {
         // The store is gone or refused: a kernel start withdraws any question card left pending.
       }
     }
-    // The session's GitHub token (if it held one), D88: a stopped or abandoned session's goes now; after any other end
-    // it stays, still renewed, while a process the session started (a detached helper) carries its directory.
-    if (live.status === "stopped" || live.status === "abandoned") this.#github.release(live.id);
+    // The session's GitHub token (if it held one), D88: a stopped session's goes now; after any other end it stays, still
+    // renewed, while a process the session started (a detached helper) carries its directory. (An abandoned session is
+    // never live, so it never settles here: `abandonSession` releases its directories itself.)
+    if (live.status === "stopped") this.#github.release(live.id);
     else this.#github.retire(live.id, () => this.#leftRunning(live.id));
     live.resolveDone(live.status);
   }

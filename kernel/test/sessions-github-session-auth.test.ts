@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HookCallback, HookInput, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { engageKillSwitch } from "../src/api/kill-switch.js";
 import { decideApproval } from "../src/approvals/index.js";
 import { stripCredentialEnv } from "../src/auth/credential-env.js";
 import { agentSettingsPath } from "../src/agents/index.js";
@@ -1023,6 +1024,88 @@ describe("a token a detached process still carries outlives its session (D88)", 
     } finally {
       process.off("unhandledRejection", spy);
     }
+  });
+
+  it("a resume never touches a retired directory a helper still holds: it gets its own, and the helper keeps its token", async () => {
+    const clock = { at: NOW0 };
+    const m = minter(undefined, clock);
+    let heldGh = "";
+    const t = setup({ mint: m.fn, clock, holders: async (ghDir) => (ghDir === heldGh ? [4242] : []) });
+    const h = await t.start(t.playbook());
+    heldGh = join(t.dirOf(h.id), "gh");
+    await t.manager.stopAll({ mode: "shutdown" });
+    expect(await h.done).toBe("interrupted");
+    await vi.waitFor(() => expect(rechecks(t)).toHaveLength(1), { timeout: 2000 });
+    expect(tokenOf(t.dirOf(h.id))).toBe("ghs_token0abcdefgh");
+
+    await t.manager.resumeSession(h.id, { permissionMode: "default", cwd: tmp, policy: LIVE_POLICY });
+    const resumedDir = `${t.dirOf(h.id)}-2`;
+    expect(t.envOf()["GH_CONFIG_DIR"]).toBe(join(resumedDir, "gh"));
+    expect(tokenOf(resumedDir)).toBe("ghs_token1abcdefgh");
+    // The helper's directory, token and recheck are untouched.
+    expect(tokenOf(t.dirOf(h.id))).toBe("ghs_token0abcdefgh");
+    expect(rechecks(t)).toHaveLength(1);
+    // The helper exits: its directory goes; the resumed session's stays.
+    heldGh = "";
+    rechecks(t)[0]?.fn();
+    await vi.waitFor(() => expect(existsSync(t.dirOf(h.id))).toBe(false), { timeout: 2000 });
+    expect(existsSync(resumedDir)).toBe(true);
+  });
+
+  it("with the kill switch engaged nothing is kept: a session ending after it, a retired directory's next check, and its next renewal", async () => {
+    const t = setup({ holders: async () => [4242] });
+    const pb = t.playbook();
+    const retiredFirst = await t.start(pb);
+    const renewed = await t.start(pb);
+    const endsLater = await t.start(pb);
+    for (const n of [0, 1]) t.fakes.calls[n]?.stream.end();
+    await retiredFirst.done;
+    await renewed.done;
+    await vi.waitFor(() => expect(rechecks(t)).toHaveLength(2), { timeout: 2000 });
+
+    // Engaged the way POST /stop-all does, before any session is stopped.
+    engageKillSwitch(t.store, NOW0.toISOString());
+    // A session that ends now (as one whose kill was not confirmed ends `failed` during a stop-all) keeps nothing.
+    t.fakes.calls[2]?.stream.end();
+    await endsLater.done;
+    expect(existsSync(t.dirOf(endsLater.id))).toBe(false);
+    // A retired directory goes at its next check, and another at its next renewal.
+    rechecks(t)[0]?.fn();
+    live(t).find((x) => x.ms === HOUR - 5 * 60_000)?.fn();
+    await vi.waitFor(() => expect([existsSync(t.dirOf(retiredFirst.id)), existsSync(t.dirOf(renewed.id))]).toEqual([false, false]), { timeout: 2000 });
+    expect(live(t)).toEqual([]);
+  });
+
+  it("a retired directory goes once its session would no longer get a token (the playbook left live)", async () => {
+    const t = setup({ holders: async () => [4242] });
+    const pb = t.playbook();
+    const h = await t.start(pb);
+    t.fakes.calls[0]?.stream.end();
+    await h.done;
+    await vi.waitFor(() => expect(rechecks(t)).toHaveLength(1), { timeout: 2000 });
+    t.store.prepare("UPDATE playbooks SET mode = 'draft' WHERE id = ?").run(pb);
+    rechecks(t)[0]?.fn();
+    await vi.waitFor(() => expect(existsSync(t.dirOf(h.id))).toBe(false), { timeout: 2000 });
+    expect(live(t)).toEqual([]);
+  });
+
+  it("abandoning a session removes a directory a restarted kernel adopted for it", async () => {
+    const dataDir = join(tmp, "data-abandon");
+    const first = setup({ dataDir, holders: async () => [4242] });
+    const h = await first.start(first.playbook());
+    first.store.close();
+    stores.splice(stores.indexOf(first.store), 1);
+    const second = setup({ dataDir, holders: async () => [4242] });
+    await second.manager.reapOrphans();
+    await flushAll();
+    expect(existsSync(first.dirOf(h.id))).toBe(true);
+    second.store.prepare("UPDATE sessions SET status = 'orphaned' WHERE id = ?").run(h.id);
+    second.store
+      .prepare("INSERT INTO events (at, kind, session_id, actor, payload_json) VALUES (?, 'session_reap_deferred', ?, 'kernel', ?)")
+      .run(NOW0.toISOString(), h.id, JSON.stringify({ reason: "leader_unverified" }));
+    expect(second.manager.abandonSession(h.id, { via: "api" })).toBe("abandoned");
+    expect(existsSync(first.dirOf(h.id))).toBe(false);
+    expect(live(second)).toEqual([]);
   });
 
   it("the kill switch (stopAll) removes a retired directory a process still holds", async () => {

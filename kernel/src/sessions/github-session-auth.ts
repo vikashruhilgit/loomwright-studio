@@ -44,7 +44,7 @@
 //
 // Dependency-light on purpose: `./types.js` (the error), node's fs and the
 // store's `prepare` for the playbook's repos. It never imports `manager.ts`.
-import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Store } from "../store/store.js";
 import { SessionError } from "./types.js";
@@ -221,8 +221,9 @@ function readRepos(dir: string): readonly string[] | undefined {
   }
 }
 
-/** One installed session: its directory, the timer that renews its token, whether it ended, and (once retired) its holder recheck. */
+/** One installed directory: its session, path, repos, renewal timer, whether it ended, and (once retired) its holder recheck. */
 interface Entry {
+  readonly id: number;
   readonly dir: string;
   readonly repos: readonly string[];
   expiresAtMs: number;
@@ -254,26 +255,69 @@ export interface GithubSessionAuthDeps {
   readonly holders?: GithubTokenHolders;
   /** Every process on the host, to see whether a tracked one still runs. Rejects when it cannot tell. */
   readonly snapshot?: () => Promise<ProcessTable>;
+  /**
+   * Whether the kill switch is engaged (D88): while it is, nothing is kept for
+   * an ended session. A retire releases at once, a retired directory goes at
+   * its next check or renewal, and a sweep adopts nothing. Absent: never engaged.
+   */
+  readonly killSwitchEngaged?: () => boolean;
+  /**
+   * Whether session `id` would still be given a token now (its playbook live,
+   * its agent's GitHub write grant held): a retired directory whose session
+   * lost it goes at its next check or renewal, and a sweep adopts none. Absent:
+   * always.
+   */
+  readonly stillGranted?: (id: number) => boolean;
 }
 
+/** A `session-<id>` directory, or `session-<id>-<n>` for a later install of the same session while an earlier one is retired. */
+const SESSION_DIR_NAME = /^session-(\d+)(?:-(\d+))?$/;
+
 /**
- * The token lifecycle of the live, write-granted sessions of one manager:
- * `mint` (before the session's row exists), `install` (the files, the env and
- * the renewal timer), `release` (the session ended) and `sweep` (directories
- * a dead kernel left).
+ * The token lifecycle of the live, write-granted sessions of one manager.
+ * Every path a directory takes (D88):
+ *
+ * - `install`: a start or resume writes a fresh directory and arms its renewal.
+ *   It is `session-<id>`, or `session-<id>-<n>` when an earlier install of the
+ *   same session is still retired or still on disk, so a resume never touches
+ *   a directory a helper still holds, whatever repos the resume is minted for.
+ *   A second install while the first is live replaces it (released first).
+ * - Renewal (`#remint`): rewrites the token in place while live or retired;
+ *   a retired one found with the kill switch engaged, or whose session is no
+ *   longer granted (`stillGranted`: the playbook left `live` or the agent's
+ *   write grant was revoked), is released instead.
+ * - The session ends `stopped`: `release` (removed now). It is abandoned:
+ *   `releaseSession` removes every directory it has, retired ones included.
+ * - Any other end: `retire`. With no probe wired, the kill switch engaged or
+ *   the grant gone, that is `release`. Otherwise the directory is checked now
+ *   and every `GITHUB_TOKEN_HOLDER_RECHECK_MS`, and released at the first
+ *   check that finds no holder, both probes failed, the kill switch engaged,
+ *   or the grant gone.
+ * - The kill switch (`releaseRetired`): every retired directory goes now. A
+ *   session that retires later, during or after the same stop, is released by
+ *   `retire`'s own kill-switch check.
+ * - `sweep` (kernel start): a directory no entry owns is removed, unless a
+ *   live process carries it, it records its repos, a minter is wired, the
+ *   kill switch is not engaged and its session is still granted. Then it is
+ *   adopted as retired and renewed now.
+ * - A failed install removes its partial directory; a failed removal is left
+ *   for the next sweep (the token expires within the hour).
  */
 export class GithubSessionAuth {
   readonly #deps: GithubSessionAuthDeps;
-  readonly #entries = new Map<number, Entry>();
+  /** The installed, not yet ended directory of each session. */
+  readonly #live = new Map<number, Entry>();
+  /** The directories of ended sessions that a process still holds. */
+  readonly #retired = new Set<Entry>();
   #nonce = 0;
 
   constructor(deps: GithubSessionAuthDeps) {
     this.#deps = deps;
   }
 
-  /** The directory of session `id`. */
-  dirOf(id: number): string {
-    return join(this.#deps.dataDir, GITHUB_SESSION_DIR, `session-${id}`);
+  /** The directory session `id`'s current install uses, or `undefined` when it has none. */
+  dirOf(id: number): string | undefined {
+    return this.#live.get(id)?.dir;
   }
 
   /**
@@ -308,16 +352,31 @@ export class GithubSessionAuth {
     return { token: result.token, expiresAtMs, repos };
   }
 
+  /** Every directory an entry owns, live or retired. */
+  #ownedDirs(): Set<string> {
+    return new Set([...this.#live.values(), ...this.#retired].map((e) => e.dir));
+  }
+
+  /** The first of `session-<id>`, `session-<id>-2`, … that no entry owns and that is not on disk. */
+  #freshDir(id: number): string {
+    const owned = this.#ownedDirs();
+    for (let n = 1; ; n++) {
+      const dir = join(this.#deps.dataDir, GITHUB_SESSION_DIR, n === 1 ? `session-${id}` : `session-${id}-${n}`);
+      if (!owned.has(dir) && !existsSync(dir)) return dir;
+    }
+  }
+
   /**
-   * Write session `id`'s directory (0700) with the token's two files (0600),
-   * arm the renewal timer, and return the env additions. A directory left by an
-   * earlier run is replaced. A failure removes the partial directory and throws.
+   * Write a fresh directory (0700) for session `id` with the token's two files
+   * (0600) and its repos record, arm the renewal timer, and return the env
+   * additions. A live install of the same session is released first; a retired
+   * one is left to its holder. A failure removes the partial directory and throws.
    */
   install(id: number, minted: MintedGithubToken): Record<string, string> {
-    const dir = this.dirOf(id);
-    this.release(id);
+    const prior = this.#live.get(id);
+    if (prior !== undefined) this.#releaseEntry(prior);
+    const dir = this.#freshDir(id);
     try {
-      removeTree(dir);
       mkdirSync(join(dir, "gh"), { recursive: true, mode: 0o700 });
       for (const path of [join(this.#deps.dataDir, GITHUB_SESSION_DIR), dir, join(dir, "gh")]) chmodSync(path, 0o700);
       writeTokenFiles(dir, minted.token, this.#nextNonce());
@@ -326,22 +385,32 @@ export class GithubSessionAuth {
       removeTree(dir);
       throw err;
     }
-    const entry: Entry = { dir, repos: minted.repos, expiresAtMs: minted.expiresAtMs, cancel: undefined, closed: false, retired: false, recheck: undefined, tracked: [] };
-    this.#entries.set(id, entry);
+    const entry: Entry = { id, dir, repos: minted.repos, expiresAtMs: minted.expiresAtMs, cancel: undefined, closed: false, retired: false, recheck: undefined, tracked: [] };
+    this.#live.set(id, entry);
     this.#arm(entry);
     return githubSessionEnv(dir);
   }
 
-  /** Stop session `id`'s renewal and remove its directory now, retired or not. Never throws; a session with no token is a no-op. */
+  /** Stop session `id`'s current install renewing and remove its directory now. Never throws; a session with no live install is a no-op. */
   release(id: number): void {
-    const entry = this.#entries.get(id);
-    if (entry === undefined) return;
+    const entry = this.#live.get(id);
+    if (entry !== undefined) this.#releaseEntry(entry);
+  }
+
+  /** Every directory of session `id`, live or retired, removed now (an abandoned session keeps none). Never throws. */
+  releaseSession(id: number): void {
+    for (const entry of [...this.#live.values(), ...this.#retired]) if (entry.id === id) this.#releaseEntry(entry);
+  }
+
+  /** Stop `entry` renewing, forget it, and remove its directory. Never throws. */
+  #releaseEntry(entry: Entry): void {
     entry.closed = true;
     entry.cancel?.();
     entry.cancel = undefined;
     entry.recheck?.();
     entry.recheck = undefined;
-    this.#entries.delete(id);
+    if (this.#live.get(entry.id) === entry) this.#live.delete(entry.id);
+    this.#retired.delete(entry);
     try {
       removeTree(entry.dir);
     } catch {
@@ -349,31 +418,52 @@ export class GithubSessionAuth {
     }
   }
 
+  /** Whether a retired `entry` may still be kept: the kill switch is off and its session is still granted. Fails closed. */
+  #mayKeep(id: number): boolean {
+    if (this.#killSwitchEngaged()) return false;
+    try {
+      return this.#deps.stillGranted?.(id) ?? true;
+    } catch {
+      return false;
+    }
+  }
+
+  #killSwitchEngaged(): boolean {
+    try {
+      return this.#deps.killSwitchEngaged?.() === true;
+    } catch {
+      // Unknown: nothing is kept (fail closed).
+      return true;
+    }
+  }
+
   /**
    * Session `id` ended in a way that leaves its processes running (D88): keep
    * its directory, and renew its token, while a process still carries it or a
-   * `tracked` process still runs; then remove it. With no probe, or nothing
-   * found, or probes that fail, it is `release` (fail closed). `tracked` is
-   * called only when the session holds a directory and a probe is wired (so a
-   * session with no token never pays for a process snapshot); a throw or a
-   * rejection tracks nothing. Never throws, and never leaves a rejection
-   * unhandled.
+   * `tracked` process still runs; then remove it. With no probe, the kill
+   * switch engaged, nothing found, or probes that fail, it is `release` (fail
+   * closed). `tracked` is called only when the session holds a directory and a
+   * probe is wired (so a session with no token never pays for a process
+   * snapshot); a throw or a rejection tracks nothing. Never throws, and never
+   * leaves a rejection unhandled.
    */
   retire(id: number, tracked: () => readonly TrackedProcess[] | Promise<readonly TrackedProcess[]> = () => []): void {
-    const entry = this.#entries.get(id);
+    const entry = this.#live.get(id);
     if (entry === undefined) return;
-    if (this.#deps.holders === undefined && this.#deps.snapshot === undefined) {
-      this.release(id);
+    if ((this.#deps.holders === undefined && this.#deps.snapshot === undefined) || !this.#mayKeep(id)) {
+      this.#releaseEntry(entry);
       return;
     }
+    this.#live.delete(id);
     entry.retired = true;
+    this.#retired.add(entry);
     void (async () => {
       try {
         entry.tracked = await tracked();
       } catch {
         entry.tracked = [];
       }
-      await this.#checkHolders(id, entry);
+      await this.#checkHolders(entry);
     })().catch(() => {
       // `#checkHolders` catches its own probes; anything else leaves the directory to the next sweep.
     });
@@ -381,7 +471,7 @@ export class GithubSessionAuth {
 
   /** The kill switch: remove every retired directory now, whatever still carries it. Never throws. */
   releaseRetired(): void {
-    for (const [id, entry] of [...this.#entries]) if (entry.retired) this.release(id);
+    for (const entry of [...this.#retired]) this.#releaseEntry(entry);
   }
 
   /**
@@ -411,26 +501,25 @@ export class GithubSessionAuth {
     return entry.tracked.length > 0;
   }
 
-  /** A retired entry: kept and checked again later while held, released once not. */
-  async #checkHolders(id: number, entry: Entry): Promise<void> {
+  /** A retired entry: kept and checked again later while held, released once not (or once the kill switch is engaged). */
+  async #checkHolders(entry: Entry): Promise<void> {
     entry.recheck = undefined;
     if (entry.closed) return;
-    const held = await this.#held(entry.dir, entry);
-    // Released, or replaced by a resume's `install`, while the probe ran.
-    if (entry.closed || this.#entries.get(id) !== entry) return;
-    if (!held) {
-      this.release(id);
+    const held = this.#mayKeep(entry.id) && (await this.#held(entry.dir, entry));
+    if (entry.closed) return;
+    if (!held || !this.#mayKeep(entry.id)) {
+      this.#releaseEntry(entry);
       return;
     }
-    entry.recheck = this.#deps.schedule(() => void this.#checkHolders(id, entry), GITHUB_TOKEN_HOLDER_RECHECK_MS);
+    entry.recheck = this.#deps.schedule(() => void this.#checkHolders(entry), GITHUB_TOKEN_HOLDER_RECHECK_MS);
   }
 
   /**
-   * Remove every `session-<id>` directory no installed session owns: what a
-   * killed or restarted kernel left. A directory a live process still carries,
-   * whose `repos.json` reads and for which a minter is wired, is adopted
-   * instead (D88): retired, re-minted at once, and checked like any retired
-   * one. Never throws.
+   * Remove every `session-<id>` (or `session-<id>-<n>`) directory no entry
+   * owns: what a killed or restarted kernel left. A directory a live process
+   * still carries, whose `repos.json` reads and for which a minter is wired, is
+   * adopted instead (D88), unless the kill switch is engaged: retired, renewed
+   * at once, and checked like any retired one. Never throws.
    */
   async sweep(): Promise<void> {
     const root = join(this.#deps.dataDir, GITHUB_SESSION_DIR);
@@ -441,17 +530,15 @@ export class GithubSessionAuth {
       return;
     }
     for (const name of names) {
-      const id = /^session-(\d+)$/.exec(name)?.[1];
-      if (id !== undefined && this.#entries.has(Number(id))) continue;
       const dir = join(root, name);
-      const repos = id === undefined || this.#deps.mint === undefined ? undefined : readRepos(dir);
+      if (this.#ownedDirs().has(dir)) continue;
+      const id = SESSION_DIR_NAME.exec(name)?.[1];
+      const repos = id === undefined || this.#deps.mint === undefined || !this.#mayKeep(Number(id)) ? undefined : readRepos(dir);
       if (id !== undefined && repos !== undefined && (await this.#held(dir))) {
-        // A session installed while the probe ran owns it now.
-        if (this.#entries.has(Number(id))) continue;
-        this.#adopt(Number(id), dir, repos);
+        // An install picks a name that is not on disk, so nothing took this one while the probe ran.
+        if (!this.#ownedDirs().has(dir) && this.#mayKeep(Number(id))) this.#adopt(Number(id), dir, repos);
         continue;
       }
-      if (id !== undefined && this.#entries.has(Number(id))) continue;
       try {
         removeTree(dir);
       } catch {
@@ -462,10 +549,10 @@ export class GithubSessionAuth {
 
   /** Keep a directory a dead kernel left and a live process carries: renew it now (its token may be stale) and check its holders from then on. */
   #adopt(id: number, dir: string, repos: readonly string[]): void {
-    const entry: Entry = { dir, repos, expiresAtMs: 0, cancel: undefined, closed: false, retired: true, recheck: undefined, tracked: [] };
-    this.#entries.set(id, entry);
+    const entry: Entry = { id, dir, repos, expiresAtMs: 0, cancel: undefined, closed: false, retired: true, recheck: undefined, tracked: [] };
+    this.#retired.add(entry);
     void this.#remint(entry);
-    entry.recheck = this.#deps.schedule(() => void this.#checkHolders(id, entry), GITHUB_TOKEN_HOLDER_RECHECK_MS);
+    entry.recheck = this.#deps.schedule(() => void this.#checkHolders(entry), GITHUB_TOKEN_HOLDER_RECHECK_MS);
   }
 
   #nextNonce(): string {
@@ -492,6 +579,11 @@ export class GithubSessionAuth {
   async #remint(entry: Entry): Promise<void> {
     entry.cancel = undefined;
     if (entry.closed) return;
+    // A retired directory is never renewed with the kill switch engaged or its session's grant gone.
+    if (entry.retired && !this.#mayKeep(entry.id)) {
+      this.#releaseEntry(entry);
+      return;
+    }
     let outcome: MintedGithubToken | string;
     try {
       outcome = await this.#mintChecked(entry.repos);
