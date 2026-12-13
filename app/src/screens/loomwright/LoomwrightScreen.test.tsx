@@ -134,6 +134,14 @@ describe("LoomwrightScreen", () => {
     await screen.findByTestId("loomwright-run-settings");
     expect(screen.queryByTestId("loomwright-run-limit")).toBeNull();
     expect(screen.queryByLabelText("Runs at once")).toBeNull();
+    // D87: the stuck-lane watchdog is a machine setting too: the overview's, never a project's.
+    expect(screen.queryByTestId("loomwright-lane-watchdog")).toBeNull();
+  });
+
+  it("the overview has the stuck-lane watchdog (D87), a machine setting", async () => {
+    window.location.hash = "#/loomwright";
+    render(<LoomwrightScreen api={kernel().bridge} registry={createCommandRegistry()} pollMs={10} />);
+    expect(screen.getByTestId("loomwright-lane-watchdog").textContent).toContain("Stuck lanes, all projects");
   });
 
   it("follows the hash: a deep link opens the workspace's Actions area on its card, and a hash change moves to another tab", async () => {

@@ -294,7 +294,7 @@ export function ScopeHoldRow({ api, workspace, parentRunId, q, scope, onAnswered
             {safe(label)}
           </Button>
         ))}
-        {scope.answerable ? <span className="loomwright-quiet">Also in Approvals.</span> : null}
+        {scope.answerable && scope.in_approvals === true ? <span className="loomwright-quiet">Also in Approvals.</span> : null}
         {problem === null ? null : (
           <span className="loomwright-problem" role="alert">
             {problem}

@@ -54,7 +54,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { appendEvent, clip } from "../loop/internal.js";
 import { resolvedPath } from "../protected-paths.js";
-import { TERMINAL_STATUSES } from "../sessions/types.js";
+import { ENDED_STATUSES } from "../sessions/types.js";
 import type { Store } from "../store/index.js";
 import { writeFileAtomic } from "../tools/handoff.js";
 import { readActiveRunState } from "./retired-runs.js";
@@ -201,9 +201,9 @@ export function queuedRuns(store: Store): QueuedRun[] {
   return out;
 }
 
-/** The live kernel run sessions (an `automate-run` step's stored session, not terminal), with their realpath cwd. */
+/** The live kernel run sessions (an `automate-run` step's stored session that has not ended, `ENDED_STATUSES`: an interrupted one is not live, D87), with their realpath cwd. */
 export function liveRunSessions(store: Store): { readonly id: number; readonly agent: string; readonly checkout: string }[] {
-  const placeholders = TERMINAL_STATUSES.map(() => "?").join(", ");
+  const placeholders = ENDED_STATUSES.map(() => "?").join(", ");
   const rows = store
     .prepare<unknown[], { id: number; agent: string; cwd: string | null }>(
       `SELECT s.id, s.agent, s.cwd FROM sessions s WHERE s.status NOT IN (${placeholders}) AND s.id IN (
@@ -211,7 +211,7 @@ export function liveRunSessions(store: Store): { readonly id: number; readonly a
          FROM work_steps w WHERE w.key LIKE 'event:%:automate-run' AND w.status = 'done' AND w.result_json IS NOT NULL)
        ORDER BY s.id`,
     )
-    .all(...TERMINAL_STATUSES);
+    .all(...ENDED_STATUSES);
   return rows.filter((r) => r.cwd !== null).map((r) => ({ id: r.id, agent: r.agent, checkout: resolvedPath(r.cwd as string) }));
 }
 

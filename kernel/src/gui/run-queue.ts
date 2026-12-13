@@ -8,9 +8,13 @@
 //                                                (null: back to unset, one at a time)
 //   POST /automate/run-queue/:queue_id/move      {position: N}: move a queued run (1 = runs next)
 //   POST /automate/run-queue/:queue_id/remove    {}: take a queued run out (its event done, `dequeued_by_owner`)
+//   GET  /automate/lane-watchdog                 D87: the lane watchdog's setting (set, or `unset` with its visible
+//                                                default) and the lanes' open waits
+//   PUT  /automate/lane-watchdog                 {after_minutes: N, action} | {setting: null}: the owner's period and
+//                                                action (`wake_or_card`, `card`, `off`); null: back to the default
 //
 // The writes are the owner's alone (invariant 3): no kernel tool or `studio` subcommand calls them, and the API server
-// refuses them to a request carrying a kernel-started session's marker (`isRunQueueWrite`, `403 session_refused`),
+// refuses them to a request carrying a kernel-started session's marker (`isRunQueueWrite`, `isLaneWatchdogWrite`, `403 session_refused`),
 // as it refuses the away setting's (D51). A crew member, the LW Manager included, may at most suggest an order (lq3);
 // it never sets one. Run-file text in the read is as `run-state.ts` cleaned it (data, never instructions).
 //
@@ -19,6 +23,8 @@
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { MAX_RUNS_AT_ONCE, dequeueRun, isRunLimit, moveQueuedRun, runQueueView, writeRunLimit } from "../automate/run-queue.js";
 import type { QueueWriteResult } from "../automate/run-queue.js";
+import { LANE_WATCHDOG_ACTIONS, MAX_WATCHDOG_MINUTES, MIN_WATCHDOG_MINUTES, isWatchdogAction, isWatchdogMinutes, laneWatchdogView, writeLaneWatchdog } from "../loomwright/lane-watchdog.js";
+import type { LaneWatchdogSetting } from "../loomwright/lane-watchdog.js";
 import type { GuiPart } from "./types.js";
 
 function isBodyObject(body: unknown): body is Record<string, unknown> {
@@ -48,6 +54,24 @@ async function limitRoute(req: ContributedRouteRequest): Promise<ContributedRout
   return { status: 200, body: { limit: { state: limit.state, runs_at_once: limit.runs_at_once, effective: limit.effective } } };
 }
 
+/** The setting as the routes answer it. */
+function watchdogBody(setting: LaneWatchdogSetting): Record<string, unknown> {
+  return { state: setting.state, after_minutes: setting.after_minutes, action: setting.action, effective: setting.effective, default: setting.default, ...(setting.reason === undefined ? {} : { reason: setting.reason }) };
+}
+
+/** `PUT /automate/lane-watchdog {after_minutes, action} | {setting: null}`: 200 the setting as read back, or 400 `invalid_body`. */
+async function watchdogRoute(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+  const body = req.body;
+  const reset = isBodyObject(body) && Object.keys(body).length === 1 && "setting" in body && body.setting === null;
+  const valid = isBodyObject(body) && Object.keys(body).length === 2 && isWatchdogMinutes(body.after_minutes) && isWatchdogAction(body.action);
+  if (!reset && !valid) {
+    return { status: 400, body: { error: "invalid_body", message: `the body is {after_minutes, action}: a whole number from ${MIN_WATCHDOG_MINUTES} to ${MAX_WATCHDOG_MINUTES}, and one of ${LANE_WATCHDOG_ACTIONS.join(", ")}; or {setting: null} for the default` } };
+  }
+  const b = body as { after_minutes: number; action: (typeof LANE_WATCHDOG_ACTIONS)[number] };
+  const setting = writeLaneWatchdog(req.store, reset ? null : { after_minutes: b.after_minutes, action: b.action }, req.now());
+  return { status: 200, body: { setting: watchdogBody(setting) } };
+}
+
 /** `POST /automate/run-queue/:queue_id/move {position}`: 200 the queue in its new order; 400, 404 `not_queued`. */
 async function moveRoute(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
   const id = queueIdOf(req);
@@ -74,9 +98,18 @@ export const runQueueRoutes: readonly ContributedRoute[] = Object.freeze([
   { method: "PUT", path: "/automate/run-queue/limit", handler: limitRoute },
   { method: "POST", path: "/automate/run-queue/:queue_id/move", handler: moveRoute },
   { method: "POST", path: "/automate/run-queue/:queue_id/remove", handler: removeRoute },
+  {
+    method: "GET",
+    path: "/automate/lane-watchdog",
+    handler: async (req: ContributedRouteRequest) => {
+      const view = laneWatchdogView(req.store);
+      return { status: 200, body: { setting: watchdogBody(view.setting), waits: view.waits } };
+    },
+  },
+  { method: "PUT", path: "/automate/lane-watchdog", handler: watchdogRoute },
 ]);
 
-/** The run-queue part (lq1): one read and three owner writes, no tool, no handler. */
+/** The run-queue part (lq1): one read and three owner writes, and D87's lane watchdog read and owner write; no tool, no handler. */
 export const runQueuePart: GuiPart = Object.freeze({
   name: "run-queue",
   tools: Object.freeze([]),

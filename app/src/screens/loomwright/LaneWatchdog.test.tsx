@@ -1,0 +1,57 @@
+// @vitest-environment jsdom
+// D87's lane watchdog, on the Loomwright overview beside the run limit: one machine setting with one control. Its period
+// and action are the owner's (invariant 1): unset shows the default that runs, a save writes exactly
+// `PUT /automate/lane-watchdog`, "Use the default" sends `{setting: null}`, and a refusal shows in words.
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
+import { LaneWatchdog } from "./LaneWatchdog";
+import { refused } from "./test-fixtures";
+
+afterEach(cleanup);
+
+const kernel = (): FakeBridge => fakeBridge();
+const mount = (fake: FakeBridge) => render(<LaneWatchdog api={fake.bridge} pollMs={10_000} />);
+
+describe("the overview's stuck lanes", () => {
+  // D87: the lane watchdog's period and action are the owner's (invariant 1); unset shows the default that runs.
+  it("shows the default that runs while unset, saves the owner's minutes and action, and goes back to the default", async () => {
+    const fake = kernel();
+    const DEFAULT = { after_minutes: 20, action: "wake_or_card" as const };
+    let stored: { after_minutes: number; action: "wake_or_card" | "card" | "off" } | null = null;
+    const view = () => ({ state: stored === null ? ("unset" as const) : ("set" as const), after_minutes: stored?.after_minutes ?? null, action: stored?.action ?? null, effective: stored ?? DEFAULT, default: DEFAULT });
+    const puts: unknown[] = [];
+    fake.route("GET /automate/lane-watchdog", () => ok({ setting: view(), waits: [] }));
+    fake.route("PUT /automate/lane-watchdog", (req) => {
+      puts.push(req.body);
+      const b = req.body as { after_minutes?: number; action?: "card"; setting?: null };
+      stored = b.setting === null ? null : { after_minutes: b.after_minutes as number, action: b.action as "card" };
+      return ok({ setting: view() });
+    });
+    mount(fake);
+    expect((await screen.findByTestId("loomwright-lane-watchdog-now")).textContent).toBe("Not set, so the default runs: after 20 min. Wake the run's coordinator; if it can't be woken, or the wake didn't help, ask in Approvals.");
+    expect((screen.getByTestId("loomwright-lane-watchdog-save") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByTestId("loomwright-lane-watchdog-default")).toBeNull();
+    fireEvent.change(screen.getByTestId("loomwright-lane-watchdog-minutes"), { target: { value: "45" } });
+    fireEvent.change(screen.getByTestId("loomwright-lane-watchdog-action"), { target: { value: "card" } });
+    fireEvent.click(screen.getByTestId("loomwright-lane-watchdog-save"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-lane-watchdog-now").textContent).toBe("Set: after 45 min. Ask in Approvals only (never wake by itself)."));
+    fireEvent.click(screen.getByTestId("loomwright-lane-watchdog-default"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-lane-watchdog-form").getAttribute("data-state")).toBe("unset"));
+    expect(puts).toEqual([{ after_minutes: 45, action: "card" }, { setting: null }]);
+  });
+
+  it("is a machine section that says it applies to every project, and shows a refused save in words", async () => {
+    const fake = kernel();
+    const DEFAULT = { after_minutes: 20, action: "wake_or_card" as const };
+    fake.route("GET /automate/lane-watchdog", () => ok({ setting: { state: "unset", after_minutes: null, action: null, effective: DEFAULT, default: DEFAULT }, waits: [] }));
+    fake.route("PUT /automate/lane-watchdog", () => refused(403, "session_refused", "only the owner sets this"));
+    mount(fake);
+    const section = await screen.findByTestId("loomwright-lane-watchdog");
+    expect(section.textContent).toContain("Stuck lanes, all projects");
+    expect(section.textContent).toContain("across every project; no project has its own");
+    fireEvent.change(await screen.findByTestId("loomwright-lane-watchdog-minutes"), { target: { value: "30" } });
+    fireEvent.click(screen.getByTestId("loomwright-lane-watchdog-save"));
+    expect((await screen.findByRole("alert")).textContent).toBe("only the owner sets this");
+  });
+});

@@ -75,7 +75,8 @@ export type RouteOrigin =
   | "d62"
   | "d66"
   | "d70"
-  | "d80";
+  | "d80"
+  | "d87";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -229,6 +230,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "PUT", path: "/automate/run-queue/limit", origin: "lq1" },
   { method: "POST", path: "/automate/run-queue/:queue_id/move", origin: "lq1" },
   { method: "POST", path: "/automate/run-queue/:queue_id/remove", origin: "lq1" },
+  { method: "GET", path: "/automate/lane-watchdog", origin: "d87" },
+  { method: "PUT", path: "/automate/lane-watchdog", origin: "d87" },
   { method: "GET", path: "/away", origin: "d51" },
   { method: "PUT", path: "/away", origin: "d51" },
   { method: "POST", path: "/away/off", origin: "d51" },
@@ -2135,6 +2138,8 @@ export interface ContractRouteMap {
   "GET /automate/run-queue": Route<NoQuery, undefined, RunQueueResponse>;
   "PUT /automate/run-queue/limit": Route<NoQuery, RunLimitBody, RunLimitResponse>;
   "POST /automate/run-queue/:queue_id/move": Route<NoQuery, RunQueueMoveBody, RunQueueWriteResponse>;
+  "GET /automate/lane-watchdog": Route<NoQuery, undefined, LaneWatchdogResponse>;
+  "PUT /automate/lane-watchdog": Route<NoQuery, LaneWatchdogBody, LaneWatchdogWriteResponse>;
   "POST /automate/run-queue/:queue_id/remove": Route<NoQuery, Record<string, never>, RunQueueWriteResponse>;
   "GET /away": Route<NoQuery, undefined, AwayResponse>;
   "PUT /away": Route<NoQuery, AwaySetting, AwayResponse>;
@@ -2224,11 +2229,13 @@ export interface LaneQuestion {
  * A lane held before it writes code (Loomwright's scope re-gate). `gate` is the question's header (`LP-SCOPE`,
  * `AUT-OVERLAP`, …; `scope_clear` and `scope_wait` take no answer); `answerable` whether Studio can answer it here
  * (Loomwright 18.15.0 or later, and the question has options; else it is shown read-only); `waits_for` the lane a
- * chosen Serialize waits for; `check` Loomwright's read-only re-check lines.
+ * chosen Serialize waits for; `check` Loomwright's read-only re-check lines; `in_approvals` whether the hold's own
+ * card is pending in Approvals now (D87: say so only when it is).
  */
 export interface ScopeHoldView {
   readonly gate: string | null;
   readonly answerable: boolean;
+  readonly in_approvals?: boolean;
   readonly waits_for: string | null;
   readonly check: readonly string[] | null;
 }
@@ -2980,6 +2987,32 @@ export interface RunLimitBody {
 
 export interface RunLimitResponse {
   readonly limit: RunQueueLimit;
+}
+
+/** D87: what the lane watchdog may do when a lane waits with no card and nothing coming. */
+export type LaneWatchdogAction = "wake_or_card" | "card" | "off";
+
+/** D87: the lane watchdog's setting. `unset` and `invalid` run the visible `default`; `effective` is what runs. */
+export interface LaneWatchdogSetting {
+  readonly state: "set" | "unset" | "invalid";
+  readonly after_minutes: number | null;
+  readonly action: LaneWatchdogAction | null;
+  readonly effective: { readonly after_minutes: number; readonly action: LaneWatchdogAction };
+  readonly default: { readonly after_minutes: number; readonly action: LaneWatchdogAction };
+  readonly reason?: string;
+}
+
+/** `GET /automate/lane-watchdog`: the setting and every lane wait the watchdog has open. */
+export interface LaneWatchdogResponse {
+  readonly setting: LaneWatchdogSetting;
+  readonly waits: readonly { readonly lane_run: number; readonly parent_run_id: string; readonly key: string; readonly since: string }[];
+}
+
+/** `PUT /automate/lane-watchdog`: minutes 1 to 1440 and an action, or `{setting: null}` for the default. Owner only. */
+export type LaneWatchdogBody = { readonly after_minutes: number; readonly action: LaneWatchdogAction } | { readonly setting: null };
+
+export interface LaneWatchdogWriteResponse {
+  readonly setting: LaneWatchdogSetting;
 }
 
 /** `POST /automate/run-queue/:queue_id/move`: 1 runs it next. 400 `invalid_position` / `invalid_body`, 404 `not_queued`. */
