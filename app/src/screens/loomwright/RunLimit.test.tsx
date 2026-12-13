@@ -124,7 +124,12 @@ describe("the overview's run limit", () => {
     const fake = kernel();
     fake.route("GET /automate/run-queue", () => refused(500, "boom", "boom"));
     mount(fake);
-    expect((await screen.findByTestId("loomwright-run-limit-state")).textContent).toMatch(/The run limit can't be read/);
+    // The same testid carries "Reading the run limit…" from the first render until the read lands, so wait for the
+    // refusal's text, not for the element: `findByTestId` resolves on the loading note whenever the read is still in
+    // flight, and that raced the refused read (green or red by scheduling alone).
+    const state = (): string | null => screen.getByTestId("loomwright-run-limit-state").textContent;
+    expect(state()).toBe("Reading the run limit…");
+    await waitFor(() => expect(state()).toMatch(/The run limit can't be read/));
     expect(screen.queryByTestId("loomwright-run-limit-input")).toBeNull();
   });
 });
