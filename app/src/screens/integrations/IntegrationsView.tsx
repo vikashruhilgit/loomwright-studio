@@ -55,6 +55,7 @@ import type { SheetMode } from "./ConnectSheet";
 import { useIntegrationsCommands } from "./commands";
 import { McpConnect, useMcpConnect } from "./McpConnect";
 import { RepoPolicyPane, useRepoPolicies } from "./RepoPolicyCard";
+import { TelegramPane, telegramRowMeta, useTelegram } from "./TelegramPane";
 import {
   type ConnectorsRead,
   INTEGRATIONS_TEST_IDS as IDS,
@@ -139,7 +140,7 @@ function useGithubConnectors(api: StudioBridge, eventId: number, live: boolean):
 // ---- Panes ------------------------------------------------------------------------------------------------
 
 /** The panes the list selects: GitHub's (the default) and the phase 8 ones. */
-type Pane = "github" | "policy" | McpConnectionKind;
+type Pane = "github" | "policy" | "telegram" | McpConnectionKind;
 
 interface ExtraRowProps {
   readonly testId: string;
@@ -199,10 +200,12 @@ interface ListPaneProps {
   /** The phase 8 rows' dots and words. */
   readonly policyMeta: { readonly dot: RowDot; readonly text: string };
   readonly mcpMeta: Readonly<Record<McpConnectionKind, { readonly dot: RowDot; readonly text: string }>>;
+  /** D77 build 3: the messaging gateway's Telegram row. */
+  readonly telegramMeta: { readonly dot: RowDot; readonly text: string };
 }
 
 /** The list pane: GitHub (the default row), then Repo policy, Jira, ClickUp and Slack, each with its dot and words. */
-function ListPane({ view, connecting, now, rowRef, setup, switching, selected, onSelect, policyMeta, mcpMeta }: ListPaneProps) {
+function ListPane({ view, connecting, now, rowRef, setup, switching, selected, onSelect, policyMeta, mcpMeta, telegramMeta }: ListPaneProps) {
   const meta = setup === undefined ? rowMeta(view, connecting, now) : switching ? switchRowMeta(setup, rowMeta(view, false, now)) : appRowMeta(setup);
   return (
     <div className="integrations-list" data-testid={IDS.list}>
@@ -223,6 +226,7 @@ function ListPane({ view, connecting, now, rowRef, setup, switching, selected, o
         <ExtraRow testId={IDS.rowJira} title="Jira" badge="work · stub" meta={mcpMeta.jira} selected={selected === "jira"} onSelect={() => onSelect("jira")} />
         <ExtraRow testId={IDS.rowClickup} title="ClickUp" meta={mcpMeta.clickup} selected={selected === "clickup"} onSelect={() => onSelect("clickup")} />
         <ExtraRow testId={IDS.rowSlack} title="Slack" meta={mcpMeta.slack} selected={selected === "slack"} onSelect={() => onSelect("slack")} />
+        <ExtraRow testId={IDS.rowTelegram} title="Telegram" badge="decisions" meta={telegramMeta} selected={selected === "telegram"} onSelect={() => onSelect("telegram")} />
       </div>
       <p className="integrations-cap integrations-more">More connectors come later. Studio works with none connected.</p>
     </div>
@@ -486,6 +490,8 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   const [policyOpened, setPolicyOpened] = useState(false);
   if (selected === "policy" && !policyOpened) setPolicyOpened(true);
   const policies = useRepoPolicies(api, newestConnectorEventId(eventLog), policyOpened);
+  // D77 build 3: Telegram's setup, read once on mount (and after each of its writes).
+  const telegram = useTelegram(api);
 
   const [sheet, setSheet] = useState<SheetState | undefined>(undefined);
   const [app, setApp] = useState<AppRun | undefined>(undefined);
@@ -752,6 +758,8 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
         rosterError={rosterError}
         onChanged={refetch}
       />
+    ) : selected === "telegram" ? (
+      <TelegramPane api={api} read={telegram.read} offline={offline} refetch={telegram.refetch} replace={telegram.replace} />
     ) : selected === "policy" ? (
       <RepoPolicyPane api={api} read={policies.read} offline={offline} now={now} onUpdated={policies.replace} />
     ) : (
@@ -777,7 +785,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
         </p>
       )}
       <div className="integrations-split">
-        <ListPane view={view} connecting={connecting} now={now} rowRef={rowRef} setup={app === undefined || appConnected ? undefined : appPhase} switching={switching} selected={selected} onSelect={setSelected} policyMeta={policyRowMeta(policies.read, offline)} mcpMeta={mcpMeta} />
+        <ListPane view={view} connecting={connecting} now={now} rowRef={rowRef} setup={app === undefined || appConnected ? undefined : appPhase} switching={switching} selected={selected} onSelect={setSelected} policyMeta={policyRowMeta(policies.read, offline)} mcpMeta={mcpMeta} telegramMeta={telegramRowMeta(telegram.read, offline)} />
         {detail}
       </div>
       {sheet === undefined ? null : (

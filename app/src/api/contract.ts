@@ -76,6 +76,7 @@ export type RouteOrigin =
   | "d66"
   | "d70"
   | "d80"
+  | "d77"
   | "d87";
 
 export interface ContractRoute {
@@ -280,7 +281,66 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/health/kill", origin: "d70" },
   { method: "GET", path: "/health/storage", origin: "d70" },
   { method: "POST", path: "/health/hold", origin: "d70" },
+  { method: "GET", path: "/gateway", origin: "d77" },
+  { method: "POST", path: "/gateway/remote", origin: "d77" },
+  { method: "GET", path: "/gateway/telegram", origin: "d77" },
+  { method: "POST", path: "/gateway/telegram/token", origin: "d77" },
+  { method: "POST", path: "/gateway/telegram/pair", origin: "d77" },
+  { method: "POST", path: "/gateway/telegram/unpair", origin: "d77" },
+  { method: "POST", path: "/gateway/telegram/disconnect", origin: "d77" },
+  { method: "PUT", path: "/gateway/telegram/text-mode", origin: "d77" },
 ]);
+
+// ---- D77: the messaging gateway (build 3: Telegram's setup on Integrations) ----------------------------
+
+/** One gateway channel as `GET /gateway` lists it: never a token, never the pinned ids. */
+export interface GatewayChannel {
+  readonly channel: string;
+  readonly kind: string;
+  readonly paired: boolean;
+  readonly text_mode: "full" | "brief";
+  readonly status: "connected" | "unreachable" | "disconnected";
+}
+
+/** The owner's gateway settings (`<dataDir>/config/gateway.json`). */
+export interface GatewaySettings {
+  readonly remote: boolean;
+  readonly remote_since_event: number | null;
+  readonly send_after_minutes: number | null;
+  readonly outcomes: boolean;
+  readonly digest: boolean;
+}
+
+/** `GET /gateway`, and the answer of `POST /gateway/remote`. */
+export interface GatewayResponse {
+  readonly settings: GatewaySettings;
+  readonly channels: readonly GatewayChannel[];
+  readonly open_messages: number;
+}
+
+/** How Telegram's long poll stands. */
+export type TelegramPollState = "idle" | "no_token" | "polling" | "unreachable" | "unauthorized" | "conflict" | "keychain_failed" | "stopped";
+
+/** Telegram's channel as Integrations shows it: whether a token is stored (null: the Keychain could not be read), never the token. */
+export interface TelegramChannelView {
+  readonly token_stored: boolean | null;
+  readonly bot_username: string | null;
+  readonly paired: boolean;
+  readonly paired_at: IsoTime | null;
+  readonly text_mode: "full" | "brief";
+  readonly status: "connected" | "unreachable" | "disconnected" | null;
+  readonly poll: TelegramPollState;
+  readonly pairing_until: IsoTime | null;
+}
+
+export interface TelegramResponse {
+  readonly telegram: TelegramChannelView;
+}
+
+/** `POST /gateway/telegram/pair`: the one-time code (10 minutes) and the link that sends it. */
+export interface TelegramPairResponse extends TelegramResponse {
+  readonly pairing: { readonly code: string; readonly link: string; readonly expires_at: IsoTime };
+}
 
 // ---- Shared shapes -------------------------------------------------------------
 
@@ -2184,6 +2244,14 @@ export interface ContractRouteMap {
   "POST /health/kill": Route<NoQuery, HealthKillBody, HealthKillResponse>;
   "GET /health/storage": Route<{ readonly fresh?: "1" }, undefined, HealthStorageResponse>;
   "POST /health/hold": Route<NoQuery, HealthHoldBody, HealthHoldResponse>;
+  "GET /gateway": Route<NoQuery, undefined, GatewayResponse>;
+  "POST /gateway/remote": Route<NoQuery, { readonly on: boolean }, GatewayResponse>;
+  "GET /gateway/telegram": Route<NoQuery, undefined, TelegramResponse>;
+  "POST /gateway/telegram/token": Route<NoQuery, { readonly token: string }, TelegramResponse>;
+  "POST /gateway/telegram/pair": Route<NoQuery, Record<string, never>, TelegramPairResponse>;
+  "POST /gateway/telegram/unpair": Route<NoQuery, Record<string, never>, TelegramResponse>;
+  "POST /gateway/telegram/disconnect": Route<NoQuery, Record<string, never>, TelegramResponse>;
+  "PUT /gateway/telegram/text-mode": Route<NoQuery, { readonly text_mode: "full" | "brief" }, TelegramResponse>;
   "GET /loomwright/workspaces/:id/merge-overlap": Route<{ readonly run: string; readonly fresh?: "1" }, undefined, LanesOverlapResponse>;
   "GET /loomwright/workspaces/:id/merge-overlap/policy": Route<NoQuery, undefined, MergeOverlapPolicyResponse>;
   "PUT /loomwright/workspaces/:id/merge-overlap/policy": Route<NoQuery, MergeOverlapPolicyBody, MergeOverlapPolicySaveResponse>;

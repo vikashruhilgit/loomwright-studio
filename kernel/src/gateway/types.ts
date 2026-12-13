@@ -43,7 +43,14 @@ export interface InboundText {
   readonly replyTo?: string;
 }
 
-export type InboundUpdate = InboundPress | InboundText;
+/** Anything else from a chat (a photo, a sticker, a file): never read, only answered with a fixed line (build 3). */
+export interface InboundUnsupported {
+  readonly kind: "unsupported";
+  readonly updateId: string;
+  readonly from: InboundSender;
+}
+
+export type InboundUpdate = InboundPress | InboundText | InboundUnsupported;
 
 /** What a channel adapter does for the core: send, edit, answer a press, and hand over what came in. */
 export interface GatewayAdapter {
@@ -51,7 +58,10 @@ export interface GatewayAdapter {
   readonly channel: string;
   /** Send `message` to the pinned private chat; resolves to the channel's ref for it (used by `edit`). Rejects when it was not sent. */
   send(chatId: string, message: RenderedMessage): Promise<string>;
-  /** Replace message `ref`'s text and buttons. */
+  /**
+   * Replace message `ref`'s text and buttons. Rejects with `EditRefusedError` when the channel refused this edit for
+   * good (the message is gone, or can no longer be edited): the core stops trying. Any other rejection is retried.
+   */
   edit(chatId: string, ref: string, message: RenderedMessage): Promise<void>;
   /** Answer a press (Telegram's `answerCallbackQuery`), with a short line or none. */
   ack(interactionId: string, text?: string): Promise<void>;
@@ -59,6 +69,17 @@ export interface GatewayAdapter {
   receive(): Promise<readonly InboundUpdate[]>;
   /** The update was handled and committed: the channel may drop it (Telegram's `offset`). */
   confirm(updateId: string): Promise<void>;
+  /** Stop for good (the kernel's teardown): end any long poll in flight. Optional; the fake has none. */
+  close?(): void;
+}
+
+/**
+ * An edit the channel refused for good: sending the same edit again cannot succeed (Telegram answers a 400). Its
+ * message is the channel's own reason, never a token. Seen live on 2026-12-13: a closing edit Telegram refused was
+ * tried again every minute for as long as the kernel ran.
+ */
+export class EditRefusedError extends Error {
+  override readonly name = "EditRefusedError";
 }
 
 /** What an owner's typed message (not a reply to a prompt, not a command) is handed to: Wright's phone thread, build 4 (§13). */

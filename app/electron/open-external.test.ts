@@ -311,3 +311,41 @@ describe("a kernel-answered address", () => {
     expect(JSON.stringify(state)).toBe(before);
   });
 });
+
+describe("D77 build 3: Telegram", () => {
+  const NOW = Date.parse("2026-12-13T10:00:00.000Z");
+  const CODE = "AbCdEfGhIjKlMnOpQrStUv";
+  const LINK = `https://t.me/studio_test_bot?start=${CODE}`;
+  const pair = (link: unknown, expires = new Date(NOW + 600_000).toISOString()) => ({
+    request: { method: "POST", path: "/gateway/telegram/pair" },
+    result: { ok: true, status: 200, body: { telegram: {}, pairing: { code: CODE, link, expires_at: expires } } },
+  });
+
+  it("allows exactly BotFather's page", () => {
+    expect(isAllowedExternal("https://t.me/BotFather", PORT)).toBe(true);
+    for (const off of ["https://t.me/botfather", "https://t.me/BotFather?start=x", "http://t.me/BotFather", "https://t.me/BotFather/", "https://t.me/someone_else"]) {
+      expect(isAllowedExternal(off, PORT)).toBe(false);
+    }
+  });
+
+  it("allows the pairing link the kernel answered until its code expires, and drops it on unpair or disconnect", () => {
+    expect(isAllowedExternal(LINK, PORT)).toBe(false);
+    const p = pair(LINK);
+    const state = rememberKernelUrl(NO_KERNEL_URLS, p.request, p.result, NOW);
+    expect(isAllowedExternal(LINK, PORT, state, NOW)).toBe(true);
+    expect(isAllowedExternal(`${LINK}x`, PORT, state, NOW)).toBe(false);
+    expect(isAllowedExternal(LINK, PORT, state, NOW + 600_000)).toBe(false);
+    for (const path of ["/gateway/telegram/unpair", "/gateway/telegram/disconnect"]) {
+      const dropped = rememberKernelUrl(state, { method: "POST", path }, { ok: true, status: 200, body: {} }, NOW);
+      expect(isAllowedExternal(LINK, PORT, dropped, NOW)).toBe(false);
+    }
+  });
+
+  it("remembers no pairing link that is not exactly a t.me start link", () => {
+    for (const link of ["https://evil.example/?start=" + CODE, `https://t.me/bot?start=${CODE}&x=1`, "https://t.me/studio_test_bot?start=short", `http://t.me/studio_test_bot?start=${CODE}`, 7]) {
+      const p = pair(link);
+      const state = rememberKernelUrl(NO_KERNEL_URLS, p.request, p.result, NOW);
+      expect(state.pairing ?? null).toBeNull();
+    }
+  });
+});

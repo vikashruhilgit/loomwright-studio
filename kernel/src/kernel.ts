@@ -142,10 +142,10 @@ export interface KernelDeps {
    */
   readonly sessionTokenMintFor?: (store: Store) => SessionTokenMint;
   /**
-   * The messaging gateway's channel adapters (D77). Defaults to none: no channel
-   * is built into this build yet, so the gateway sends and receives nothing. A
-   * composition that is not the shipped daemon (the gateway's live check) passes
-   * the in-memory fake.
+   * The messaging gateway's channel adapters (D77). Defaults to none, and the
+   * gateway then sends and receives nothing. The shipped daemon passes Telegram's
+   * (`daemonKernelDeps`, daemon-deps.ts, build 3); a composition that is not the
+   * shipped daemon (the gateway's live checks) passes its own.
    */
   readonly gatewayAdapters?: readonly GatewayAdapter[];
   readonly startApiServer?: (options: ApiServerOptions, deps: ApiServerDeps) => Promise<ApiServer>;
@@ -460,7 +460,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
   // lc-2: the Loomwright cockpit engine registered over this store (Design decision 2); dropped before the store closes.
   let unregisterCockpit: (() => void) | undefined;
   // D77 build 2: the messaging gateway's live parts over this store, with the kernel's applier, so a decision from a
-  // chat channel is applied as one from the app. No channel adapter yet (Telegram is build 3), so its due work does nothing.
+  // chat channel is applied as one from the app. The shipped daemon passes Telegram's adapter (build 3); the unregister closes it.
   const unregisterGateway = registerGateway(store, { adapters: deps.gatewayAdapters ?? [], applier: approvalApplier });
   // D42 (23u): set while an auth-switch restart is under way; admission refuses `restarting` until then.
   let restartingUntil: Date | undefined;

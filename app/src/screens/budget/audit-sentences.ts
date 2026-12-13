@@ -358,6 +358,18 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `A ${g("kind") === "press" ? "button press" : "message"} from ${g("channel") ?? "a channel"} was refused${paren(words(g("reason")))}. Nothing was decided.`;
   },
+  gateway_channel_unpaired: (p) => {
+    const g = reader(p);
+    const f = fields(p);
+    return `A messaging channel was ${f.disconnected === true ? "disconnected (its token deleted)" : "unpaired"}: ${g("channel") ?? "unknown"}. Nothing from its chat is accepted now.`;
+  },
+  gateway_pairing_started: (p) => `You asked to pair ${reader(p)("channel") ?? "a messaging channel"}: a one-time code, good for 10 minutes.`,
+  gateway_text_mode_set: (p) => {
+    const g = reader(p);
+    return `The card text for ${g("channel") ?? "a messaging channel"} was set to ${words(g("text_mode")) ?? "unknown"}.`;
+  },
+  gateway_token_deleted: (p) => `The bot token for ${reader(p)("channel") ?? "a messaging channel"} was deleted from the Keychain.`,
+  gateway_token_set: (p) => `A bot token for ${reader(p)("channel") ?? "a messaging channel"} was checked and kept in the Keychain.`,
   gateway_owner_text: (p) => {
     const f = fields(p);
     const chars = amount(f.chars);
@@ -369,6 +381,10 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (f.on === true) return `Remote mode was turned on${via}: cards go to your paired channels.`;
     if (f.on === false) return `Remote mode was turned off${via}.`;
     return "Remote mode was changed.";
+  },
+  gateway_edit_refused: (p) => {
+    const g = reader(p);
+    return `${g("channel") ?? "A channel"} refused an edit to a message${withText(g("error"), ": ")}. It is not tried again; the decision itself is unchanged.`;
   },
   gateway_send_failed: (p) => {
     const g = reader(p);

@@ -943,8 +943,10 @@ describe("the connector list by keyboard", () => {
     fireEvent.keyDown(document.activeElement ?? github, { key: "ArrowDown" });
     expect(document.activeElement).toBe(screen.getByTestId(IDS.rowJira));
     fireEvent.keyDown(document.activeElement ?? github, { key: "End" });
-    expect(document.activeElement).toBe(screen.getByTestId(IDS.rowSlack));
+    expect(document.activeElement).toBe(screen.getByTestId(IDS.rowTelegram));
     fireEvent.keyDown(document.activeElement ?? github, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(screen.getByTestId(IDS.rowTelegram));
+    fireEvent.keyDown(document.activeElement ?? github, { key: "ArrowUp" });
     expect(document.activeElement).toBe(screen.getByTestId(IDS.rowSlack));
     fireEvent.keyDown(document.activeElement ?? github, { key: "ArrowUp" });
     expect(document.activeElement).toBe(screen.getByTestId(IDS.rowClickup));

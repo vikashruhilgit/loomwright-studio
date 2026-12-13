@@ -6,13 +6,15 @@
 //   POST /gateway/remote         {on: true | false}: Remote mode, the same switch as /away and /back in a pinned chat
 //
 // Every write is the owner's: the API server refuses it to a kernel-started session (`isGatewayWrite`), so Wright or a
-// run can never turn Remote mode on or set the timer (it may only propose a value, invariant 1). No route here takes a
-// token or pairs a channel: pairing and tokens are build 3's (Integrations, the Keychain).
+// run can never turn Remote mode on or set the timer (it may only propose a value, invariant 1). Telegram's setup routes
+// (the token into the Keychain, pairing, unpairing, the text mode) are build 3's, in `./telegram/routes.ts`, and are
+// refused to a session by the same rule.
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import { setRemoteMode } from "./gateway.js";
 import { listChannels } from "./ledger.js";
 import { parseSettingsWrite, readGatewaySettings, writeGatewaySettings } from "./settings.js";
+import { telegramRoutes } from "./telegram/routes.js";
 
 /** Whether `method path` changes the gateway's settings: refused to a kernel-started session by the API server. */
 export function isGatewayWrite(method: string | undefined, path: string): boolean {
@@ -52,4 +54,5 @@ export const gatewayRoutes: readonly ContributedRoute[] = Object.freeze([
   { method: "GET", path: "/gateway", handler: async (req) => view(req) },
   { method: "PUT", path: "/gateway/settings", handler: putSettings },
   { method: "POST", path: "/gateway/remote", handler: postRemote },
+  ...telegramRoutes,
 ]);

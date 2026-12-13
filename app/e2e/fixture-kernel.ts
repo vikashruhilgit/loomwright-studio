@@ -24,6 +24,7 @@ import type {
   ConnectorsResponse,
   DraftsResponse,
   EventFrame,
+  GatewayResponse,
   GitHubAppUpgradeResponse,
   MemoryFileResponse,
   MemoryTreeResponse,
@@ -37,6 +38,7 @@ import type {
   TaskBoardKind,
   TaskHistoryResponse,
   TasksResponse,
+  TelegramResponse,
   ThreadRenameResponse,
   ThreadStartFreshResponse,
   ThreadSummarizeResponse,
@@ -144,7 +146,17 @@ function summaryFile(params: Readonly<Record<string, string>>): string {
   return `memory/${params.agent ?? ""}/threads/${params.thread ?? ""}.md`;
 }
 
+/** D77: Telegram as a fresh install shows it (no token stored, never paired) and the gateway with Remote mode off. */
+export function cannedTelegram(): TelegramResponse {
+  return { telegram: { token_stored: false, bot_username: null, paired: false, paired_at: null, text_mode: "full", status: null, poll: "no_token", pairing_until: null } };
+}
+export function cannedGateway(): GatewayResponse {
+  return { settings: { remote: false, remote_since_event: null, send_after_minutes: null, outcomes: true, digest: false }, channels: [], open_messages: 0 };
+}
+
 const DEFAULT_ROUTES: Partial<Record<RouteKey, FixtureRoute>> = {
+  "GET /gateway": () => ({ status: 200, body: cannedGateway() }),
+  "GET /gateway/telegram": () => ({ status: 200, body: cannedTelegram() }),
   "GET /status": () => ({ status: 200, body: cannedStatus() }),
   "GET /connectors": () => ({ status: 200, body: { connectors: [] } satisfies ConnectorsResponse }),
   "GET /connectors/github/repos": () => ({ status: 200, body: { repos: [], verified_at: null } satisfies ConnectorReposResponse }),
