@@ -15,8 +15,27 @@
 //
 // A re-mint, a little before the token's expiry, rewrites both files in place
 // (a temp file and a rename, so a reader sees the old token or the new one,
-// never half of one). The directory is removed when the session ends, and
-// `sweep` removes the ones a dead kernel left. No `GH_TOKEN` is ever set.
+// never half of one). No `GH_TOKEN` is ever set.
+//
+// When the session ends (D88): a stopped or abandoned session's directory is
+// removed at once (`release`). Any other end `retire`s it: a process the
+// session started may legitimately outlive it (Loomwright's merge watcher waits
+// for a parked PR), and it inherited this directory's path in its environment.
+// So the directory, and its renewal, stay while some process still carries
+// `GH_CONFIG_DIR=<dir>/gh` (the `holders` probe), or one of the processes the
+// manager found in the session's recorded tool groups when it ended is still
+// alive with the same start time (`retire`'s `tracked`: macOS hides the
+// environment of an Apple platform binary such as `/bin/bash` from `ps -E`,
+// probed 2026-12-13, so the environment alone would miss a helper run by it).
+// Both are read again every `GITHUB_TOKEN_HOLDER_RECHECK_MS`; the directory
+// goes once neither finds anything or both probes fail.
+//
+// No new process is ever handed the path: only one that already had it keeps
+// it, with the same down-scoped token for the same repos. The kill switch
+// (`releaseRetired`) removes every retired directory at once. `sweep`, at a
+// kernel start, removes what a dead kernel left, except a directory a live
+// process still carries, which it adopts as retired and re-mints from the
+// repos the directory records (`repos.json`).
 //
 // The token is never in an event, a log, a row or an error message: it exists
 // in memory here and in those two files. An error's text carries only the
@@ -24,17 +43,20 @@
 //
 // Dependency-light on purpose: `./types.js` (the error), node's fs and the
 // store's `prepare` for the playbook's repos. It never imports `manager.ts`.
-import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Store } from "../store/store.js";
 import { SessionError } from "./types.js";
-import type { CancelTimer } from "./types.js";
+import type { CancelTimer, ProcessTable } from "./types.js";
 
 /** How long before a token's `expires_at` the kernel mints a fresh one. */
 export const GITHUB_TOKEN_REMINT_MARGIN_MS = 5 * 60_000;
 
 /** A failed re-mint (or one that left less than this) is tried again after this long, so a failure never spins. */
 export const GITHUB_TOKEN_REMINT_RETRY_MS = 30_000;
+
+/** How often a retired session's directory checks whether a process still carries it (D88). */
+export const GITHUB_TOKEN_HOLDER_RECHECK_MS = 60_000;
 
 /** The longest delay `setTimeout` accepts (a signed 32-bit count of ms); longer fires after 1 ms. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -184,13 +206,41 @@ function writeTokenFiles(dir: string, token: string, nonce: string): void {
   writeAtomic(join(dir, "gh", "hosts.yml"), `github.com:\n    oauth_token: ${token}\n    user: x-access-token\n    git_protocol: https\n`, nonce);
 }
 
-/** One installed session: its directory, the timer that renews its token, and whether it ended. */
+/** The non-secret record of the repos a directory's token is minted for, so a restarted kernel can renew a directory it adopts. */
+const REPOS_FILE = "repos.json";
+
+/** The repos `dir` records, or `undefined` when the file is missing or unreadable. */
+function readRepos(dir: string): readonly string[] | undefined {
+  try {
+    const repos = JSON.parse(readFileSync(join(dir, REPOS_FILE), "utf8")) as unknown;
+    if (!Array.isArray(repos) || repos.length === 0 || !repos.every((r) => typeof r === "string" && REPO_SHAPE.test(r))) return undefined;
+    return repos as string[];
+  } catch {
+    return undefined;
+  }
+}
+
+/** One installed session: its directory, the timer that renews its token, whether it ended, and (once retired) its holder recheck. */
 interface Entry {
   readonly dir: string;
   readonly repos: readonly string[];
   expiresAtMs: number;
   cancel: CancelTimer | undefined;
   closed: boolean;
+  /** The session ended but a process still carries the directory (D88). */
+  retired: boolean;
+  recheck: CancelTimer | undefined;
+  /** The processes `retire` was given, pruned to the ones still alive at each check. */
+  tracked: readonly TrackedProcess[];
+}
+
+/** The pids that still carry `GH_CONFIG_DIR=<ghDir>`. Rejects when it cannot tell. */
+export type GithubTokenHolders = (ghDir: string) => Promise<readonly number[]>;
+
+/** A process an ended session left running, known by pid and start time (so a reused pid never counts). */
+export interface TrackedProcess {
+  readonly pid: number;
+  readonly startedAtMs: number;
 }
 
 export interface GithubSessionAuthDeps {
@@ -199,6 +249,10 @@ export interface GithubSessionAuthDeps {
   readonly mint: SessionTokenMint | undefined;
   readonly now: () => Date;
   readonly schedule: (fn: () => void, ms: number) => CancelTimer;
+  /** Absent (with `snapshot`): nothing outlives its session, so `retire` is `release`. */
+  readonly holders?: GithubTokenHolders;
+  /** Every process on the host, to see whether a tracked one still runs. Rejects when it cannot tell. */
+  readonly snapshot?: () => Promise<ProcessTable>;
 }
 
 /**
@@ -266,23 +320,26 @@ export class GithubSessionAuth {
       mkdirSync(join(dir, "gh"), { recursive: true, mode: 0o700 });
       for (const path of [join(this.#deps.dataDir, GITHUB_SESSION_DIR), dir, join(dir, "gh")]) chmodSync(path, 0o700);
       writeTokenFiles(dir, minted.token, this.#nextNonce());
+      writeAtomic(join(dir, REPOS_FILE), JSON.stringify(minted.repos), this.#nextNonce());
     } catch (err) {
       removeTree(dir);
       throw err;
     }
-    const entry: Entry = { dir, repos: minted.repos, expiresAtMs: minted.expiresAtMs, cancel: undefined, closed: false };
+    const entry: Entry = { dir, repos: minted.repos, expiresAtMs: minted.expiresAtMs, cancel: undefined, closed: false, retired: false, recheck: undefined, tracked: [] };
     this.#entries.set(id, entry);
     this.#arm(entry);
     return githubSessionEnv(dir);
   }
 
-  /** The session ended: stop its renewal and remove its directory. Never throws; a session with no token is a no-op. */
+  /** Stop session `id`'s renewal and remove its directory now, retired or not. Never throws; a session with no token is a no-op. */
   release(id: number): void {
     const entry = this.#entries.get(id);
     if (entry === undefined) return;
     entry.closed = true;
     entry.cancel?.();
     entry.cancel = undefined;
+    entry.recheck?.();
+    entry.recheck = undefined;
     this.#entries.delete(id);
     try {
       removeTree(entry.dir);
@@ -291,8 +348,86 @@ export class GithubSessionAuth {
     }
   }
 
-  /** Remove every `session-<id>` directory no installed session owns: what a killed kernel left. Never throws. */
-  sweep(): void {
+  /**
+   * Session `id` ended in a way that leaves its processes running (D88): keep
+   * its directory, and renew its token, while a process still carries it or a
+   * `tracked` process still runs; then remove it. With no probe, or nothing
+   * found, or probes that fail, it is `release` (fail closed). `tracked` may be
+   * a promise (the manager's process snapshot); one that rejects tracks
+   * nothing. Never throws.
+   */
+  retire(id: number, tracked: readonly TrackedProcess[] | Promise<readonly TrackedProcess[]> = []): void {
+    const entry = this.#entries.get(id);
+    if (entry === undefined) return;
+    if (this.#deps.holders === undefined && this.#deps.snapshot === undefined) {
+      this.release(id);
+      return;
+    }
+    entry.retired = true;
+    void (async () => {
+      try {
+        entry.tracked = await tracked;
+      } catch {
+        entry.tracked = [];
+      }
+      await this.#checkHolders(id, entry);
+    })();
+  }
+
+  /** The kill switch: remove every retired directory now, whatever still carries it. Never throws. */
+  releaseRetired(): void {
+    for (const [id, entry] of [...this.#entries]) if (entry.retired) this.release(id);
+  }
+
+  /**
+   * Whether a process carries `dir`'s `gh` directory, or one of `entry`'s
+   * tracked processes still runs (pruning the ones that do not). A probe that
+   * is absent or fails finds nothing.
+   */
+  async #held(dir: string, entry?: Entry): Promise<boolean> {
+    const holders = this.#deps.holders;
+    if (holders !== undefined) {
+      try {
+        if ((await holders(join(dir, "gh"))).length > 0) return true;
+      } catch {
+        // Unknown: the tracked processes may still answer.
+      }
+    }
+    const snapshot = this.#deps.snapshot;
+    if (entry === undefined || entry.tracked.length === 0 || snapshot === undefined) return false;
+    let table: ProcessTable;
+    try {
+      table = await snapshot();
+    } catch {
+      return false;
+    }
+    const running = new Set(table.map((p) => `${p.pid}@${p.startedAtMs}`));
+    entry.tracked = entry.tracked.filter((p) => running.has(`${p.pid}@${p.startedAtMs}`));
+    return entry.tracked.length > 0;
+  }
+
+  /** A retired entry: kept and checked again later while held, released once not. */
+  async #checkHolders(id: number, entry: Entry): Promise<void> {
+    entry.recheck = undefined;
+    if (entry.closed) return;
+    const held = await this.#held(entry.dir, entry);
+    // Released, or replaced by a resume's `install`, while the probe ran.
+    if (entry.closed || this.#entries.get(id) !== entry) return;
+    if (!held) {
+      this.release(id);
+      return;
+    }
+    entry.recheck = this.#deps.schedule(() => void this.#checkHolders(id, entry), GITHUB_TOKEN_HOLDER_RECHECK_MS);
+  }
+
+  /**
+   * Remove every `session-<id>` directory no installed session owns: what a
+   * killed or restarted kernel left. A directory a live process still carries,
+   * whose `repos.json` reads and for which a minter is wired, is adopted
+   * instead (D88): retired, re-minted at once, and checked like any retired
+   * one. Never throws.
+   */
+  async sweep(): Promise<void> {
     const root = join(this.#deps.dataDir, GITHUB_SESSION_DIR);
     let names: string[];
     try {
@@ -303,12 +438,29 @@ export class GithubSessionAuth {
     for (const name of names) {
       const id = /^session-(\d+)$/.exec(name)?.[1];
       if (id !== undefined && this.#entries.has(Number(id))) continue;
+      const dir = join(root, name);
+      const repos = id === undefined || this.#deps.mint === undefined ? undefined : readRepos(dir);
+      if (id !== undefined && repos !== undefined && (await this.#held(dir))) {
+        // A session installed while the probe ran owns it now.
+        if (this.#entries.has(Number(id))) continue;
+        this.#adopt(Number(id), dir, repos);
+        continue;
+      }
+      if (id !== undefined && this.#entries.has(Number(id))) continue;
       try {
-        removeTree(join(root, name));
+        removeTree(dir);
       } catch {
         // Retried by the next sweep.
       }
     }
+  }
+
+  /** Keep a directory a dead kernel left and a live process carries: renew it now (its token may be stale) and check its holders from then on. */
+  #adopt(id: number, dir: string, repos: readonly string[]): void {
+    const entry: Entry = { dir, repos, expiresAtMs: 0, cancel: undefined, closed: false, retired: true, recheck: undefined, tracked: [] };
+    this.#entries.set(id, entry);
+    void this.#remint(entry);
+    entry.recheck = this.#deps.schedule(() => void this.#checkHolders(id, entry), GITHUB_TOKEN_HOLDER_RECHECK_MS);
   }
 
   #nextNonce(): string {

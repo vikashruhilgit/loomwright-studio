@@ -719,6 +719,14 @@ export interface SessionManagerDeps {
   readonly randomUUID?: () => string;
   /** The home dir `PROTECTED_LOCATIONS` are under (D31, the `protected_cwd` refusal). Defaults to `os.homedir()`. */
   readonly homeDir?: string;
+  /**
+   * D88: the pids that still carry a session's `GH_CONFIG_DIR` (`<dir>/gh`),
+   * so an ended session's GitHub token stays while a detached helper uses it.
+   * Rejects when it cannot tell. Defaults to `pidsHoldingEnv("GH_CONFIG_DIR", …)`,
+   * or, when `readGroupLeader` is injected without it, to nothing: every ended
+   * session's directory is removed at once (a fake never reaches the real `ps`).
+   */
+  readonly githubTokenHolders?: (ghDir: string) => Promise<readonly number[]>;
 }
 
 export interface SessionManagerOptions {

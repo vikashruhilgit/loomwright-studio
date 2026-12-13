@@ -18,6 +18,7 @@
 // group is gone" therefore goes through `killGroupUntilGone`.
 import { execFile, execFileSync, spawn } from "node:child_process";
 import type { ChildProcessByStdio } from "node:child_process";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
@@ -423,4 +424,102 @@ export function descendantGroups(table: ProcessTable, leaderPid: number): Proces
     }
   }
   return [...groups.values()];
+}
+
+/**
+ * The pids of the owner's processes whose environment holds `name=value`
+ * exactly (D88: which processes still carry a session's `GH_CONFIG_DIR`).
+ * Rejects when the process table cannot be read: a failed probe is never read
+ * as "nobody holds it" here; the caller decides what a failure means.
+ *
+ * Linux reads `/proc/<pid>/environ` (NUL-separated, exact). macOS has no
+ * `/proc`, and `ps -E` prints a process's environment after its arguments
+ * with nothing between them, so an argument that merely names the value would
+ * look like a holder. It is read twice instead, `ps -ww -o pid= -o command=`
+ * without `-E` and with it, and only what `-E` adds after the arguments is
+ * searched (`envTailsFromPs`). A process that started or ended between the two
+ * reads is in one of them only and is skipped.
+ */
+export async function pidsHoldingEnv(name: string, value: string): Promise<number[]> {
+  if (process.platform === "linux") return pidsHoldingEnvLinux(`${name}=${value}`);
+  const uid = String(process.getuid?.() ?? "");
+  const read = (env: boolean): Promise<string> =>
+    new Promise<string>((resolve, reject) => {
+      const args = [...(env ? ["-E"] : []), "-ww", "-U", uid, "-o", "pid=", "-o", "command="];
+      execFile("/bin/ps", args, { encoding: "utf8", env: PS_ENV, timeout: PS_TIMEOUT_MS * 5, maxBuffer: PS_SNAPSHOT_MAX_BUFFER * 4 }, (err, stdout, stderr) => {
+        if (err !== null) reject(new LeaderProbeError(`ps -U failed: ${stderr.trim() !== "" ? stderr.trim() : err.message}`));
+        else resolve(stdout);
+      });
+    });
+  const [plain, withEnv] = await Promise.all([read(false), read(true)]);
+  const holders: number[] = [];
+  for (const [pid, tail] of envTailsFromPs(plain, withEnv)) if (envTailHolds(tail, `${name}=${value}`)) holders.push(pid);
+  return holders;
+}
+
+/** `pid=` `command=` lines as a map: the text after the pid, one leading space dropped. */
+function psCommandLines(text: string): Map<number, string> {
+  const lines = new Map<number, string>();
+  for (const line of text.split("\n")) {
+    const m = /^\s*(\d+) (.*)$/.exec(line);
+    if (m !== null) lines.set(Number(m[1]), m[2] as string);
+  }
+  return lines;
+}
+
+/**
+ * For each pid in both reads, what `ps -E` printed after the process's
+ * arguments (its environment, space-separated). An environment value may hold
+ * a newline, so a `-E` line starts a new process only when its pid is in the
+ * plain read and it starts with that process's plain line; a line with no
+ * leading pid continues the one before (joined with a space). A pid the plain
+ * read lacks, or whose `-E` line does not start with its plain line (it
+ * started or exec'd between the reads), is skipped with its continuations.
+ */
+export function envTailsFromPs(plain: string, withEnv: string): Map<number, string> {
+  const before = psCommandLines(plain);
+  const tails = new Map<number, string>();
+  let current: number | undefined;
+  for (const line of withEnv.split("\n")) {
+    const m = /^\s*(\d+) (.*)$/.exec(line);
+    const pid = m === null ? undefined : Number(m[1]);
+    const args = pid === undefined ? undefined : before.get(pid);
+    if (pid !== undefined && args !== undefined && (m?.[2] as string).startsWith(args)) {
+      current = pid;
+      tails.set(pid, (m?.[2] as string).slice(args.length));
+    } else if (m === null && current !== undefined) {
+      tails.set(current, `${tails.get(current) ?? ""} ${line}`);
+    } else {
+      // A process the plain read does not have (or that exec'd between the reads): skipped, with any line that continues it.
+      current = undefined;
+    }
+  }
+  return tails;
+}
+
+/** `entry` (`NAME=value`) is one whole space-separated item of `tail`: preceded by a space and followed by a space or the end. */
+export function envTailHolds(tail: string, entry: string): boolean {
+  let from = 0;
+  for (;;) {
+    const at = tail.indexOf(` ${entry}`, from);
+    if (at < 0) return false;
+    const after = at + 1 + entry.length;
+    if (after === tail.length || tail[after] === " ") return true;
+    from = at + 1;
+  }
+}
+
+function pidsHoldingEnvLinux(entry: string): number[] {
+  const holders: number[] = [];
+  const mine = process.getuid?.();
+  for (const name of readdirSync("/proc")) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      if (mine !== undefined && statSync(`/proc/${name}`).uid !== mine) continue;
+      if (readFileSync(`/proc/${name}/environ`, "latin1").split("\0").includes(entry)) holders.push(Number(name));
+    } catch {
+      // Gone between the listing and the read, or not ours to read.
+    }
+  }
+  return holders;
 }

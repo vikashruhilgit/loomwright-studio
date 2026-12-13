@@ -51,7 +51,7 @@ import { LoomwrightSessionError, loomwrightSessionErrorCode, readSessionLoomwrig
 import { admittedScriptForm, LOOMWRIGHT_DRIVER_PROFILES, LOOMWRIGHT_RUN_ID, loomwrightScriptPaths } from "./loomwright-scripts.js";
 import { CLAIM_HOLDER_ENV, CLAIM_OFF_OWNERS, CLAIM_OWNERS_ENV, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, isClaimHolder, isClaimOwnersValue } from "./kernel-env.js";
 import { GithubSessionAuth, GithubTokenUnavailableError } from "./github-session-auth.js";
-import type { MintedGithubToken } from "./github-session-auth.js";
+import type { MintedGithubToken, TrackedProcess } from "./github-session-auth.js";
 import { DRY_RUN_DENY_MESSAGE, classifyDryRunCall, dryRunUsage } from "./dry-run.js";
 import { GITHUB_CLI_DENY_REASON, draftDecision, draftDenyReason, draftPayloadOf, githubCliDecision } from "./draft-mode.js";
 import { latestOrphanReason } from "./orphans.js";
@@ -71,6 +71,7 @@ import {
   killGroupUntilGone,
   killProcessGroup,
   leaderBasename,
+  pidsHoldingEnv,
   readGroupLeader,
   readGroupLeaderAsync,
   snapshotProcessTable,
@@ -986,7 +987,16 @@ export class SessionManager {
     this.#randomUUID = deps.randomUUID ?? nodeRandomUUID;
     this.#homeDir = deps.homeDir ?? homedir();
     this.#githubWriteFor = options.githubWriteFor;
-    this.#github = new GithubSessionAuth({ dataDir: this.#store.dataDir, mint: options.sessionTokenMint, now: this.#now, schedule: this.#schedule });
+    // D88: like the other probes, a test that injects only the sync leader probe never reaches the real `ps`.
+    const holders = deps.githubTokenHolders ?? (injectedLeader === undefined ? (ghDir: string) => pidsHoldingEnv("GH_CONFIG_DIR", ghDir) : undefined);
+    this.#github = new GithubSessionAuth({
+      dataDir: this.#store.dataDir,
+      mint: options.sessionTokenMint,
+      now: this.#now,
+      schedule: this.#schedule,
+      ...(holders === undefined ? {} : { holders }),
+      ...(this.#snapshot === undefined ? {} : { snapshot: this.#snapshot }),
+    });
   }
 
   /** The stored row, or `undefined`. */
@@ -1297,6 +1307,8 @@ export class SessionManager {
     const mode = options.mode ?? "stop";
     // Synchronously, before any await: a start or resume suspended on its token mint sees it change and refuses.
     this.#stopEpoch++;
+    // D88: the kill switch also takes the GitHub login from every process an ended session left running.
+    if (mode === "stop") this.#github.releaseRetired();
     const ids = [...this.#live.keys()];
     const results = await Promise.allSettled(ids.map((id) => this.#stopForAll(id, mode)));
     return results.map((result, i): StopAllOutcome => {
@@ -1649,8 +1661,9 @@ export class SessionManager {
   }
 
   async #reapAll(): Promise<ReapResult[]> {
-    // Token directories no live session owns (a killed kernel's) go with the orphans they belonged to.
-    this.#github.sweep();
+    // Token directories no live session owns (a killed kernel's) go with the orphans they belonged to. Started first and
+    // awaited last (D88: it may probe for a process still carrying one), so the reap's own kills start in the same tick.
+    const swept = this.#github.sweep();
     const rows = this.#store
       .prepare<[], { id: number; pgid: number | null; status: string; leader_started_at: string | null }>(
         "SELECT id, pgid, status, leader_started_at FROM sessions WHERE status IN ('starting', 'running', 'orphaned') ORDER BY id",
@@ -1693,6 +1706,7 @@ export class SessionManager {
       results.push({ sessionId: row.id, pgid: row.pgid, status, reason });
     }
     await this.#retryTerminalKills(handled);
+    await swept;
     return results;
   }
 
@@ -3622,9 +3636,29 @@ export class SessionManager {
         // The store is gone or refused: a kernel start withdraws any question card left pending.
       }
     }
-    // The session's GitHub token (if it held one) stops renewing and its directory is removed, whatever status it ended in.
-    this.#github.release(live.id);
+    // The session's GitHub token (if it held one), D88: a stopped or abandoned session's goes now; after any other end
+    // it stays, still renewed, while a process the session started (a detached helper) carries its directory.
+    if (live.status === "stopped" || live.status === "abandoned") this.#github.release(live.id);
+    else this.#github.retire(live.id, this.#leftRunning(live.id));
     live.resolveDone(live.status);
+  }
+
+  /**
+   * D88: the processes still running in session `id`'s recorded tool groups
+   * (`session_groups`, whatever their resolution: a group whose leader exited
+   * is `leader_gone` yet its members run on), started no earlier than the
+   * session, by pid and start time. `[]` with no snapshot or no group; rejects
+   * when the snapshot fails (`retire` then tracks nothing).
+   */
+  async #leftRunning(id: number): Promise<TrackedProcess[]> {
+    const snapshot = this.#snapshot;
+    if (snapshot === undefined) return [];
+    const pgids = new Set(this.#store.prepare<[number], number>("SELECT DISTINCT pgid FROM session_groups WHERE session_id = ?").pluck().all(id));
+    if (pgids.size === 0) return [];
+    const started = this.#store.prepare<[number], string | null>("SELECT started_at FROM sessions WHERE id = ?").pluck().get(id);
+    const sinceMs = started === undefined || started === null ? Number.NEGATIVE_INFINITY : Date.parse(started) - 1000;
+    const table = await snapshot();
+    return table.filter((p) => pgids.has(p.pgid) && p.pid !== process.pid && p.startedAtMs >= sinceMs).map((p) => ({ pid: p.pid, startedAtMs: p.startedAtMs }));
   }
 
   #recordResumeFailure(live: LiveSession, attempt: number, err: unknown, stderr: string | undefined): void {

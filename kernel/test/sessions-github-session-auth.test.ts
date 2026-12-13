@@ -5,23 +5,24 @@
 // for `gh`, an env-scoped credential helper for git), never in `GH_TOKEN`; a
 // re-mint rewrites both before the token expires; the directory goes with the
 // session; a mint that cannot happen refuses the session `github_token_unavailable`.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HookCallback, HookInput, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decideApproval } from "../src/approvals/index.js";
 import { stripCredentialEnv } from "../src/auth/credential-env.js";
 import { agentSettingsPath } from "../src/agents/index.js";
 import type { ConnectorKind } from "../src/integrations/index.js";
 import { githubWriteFor } from "../src/kernel.js";
-import { GITHUB_TOKEN_REMINT_MARGIN_MS, GITHUB_TOKEN_REMINT_RETRY_MS, GithubTokenUnavailableError, githubSessionEnv } from "../src/sessions/github-session-auth.js";
+import { GITHUB_TOKEN_HOLDER_RECHECK_MS, GITHUB_TOKEN_REMINT_MARGIN_MS, GITHUB_TOKEN_REMINT_RETRY_MS, GithubTokenUnavailableError, githubSessionEnv } from "../src/sessions/github-session-auth.js";
 import type { SessionTokenMint, SessionTokenMintResult } from "../src/sessions/github-session-auth.js";
 import { GITHUB_SESSION_ENV_NAMES, isKernelSessionEnvVar } from "../src/sessions/kernel-env.js";
 import { GITHUB_CLI_DENY_REASON } from "../src/sessions/draft-mode.js";
-import { SessionError, SessionManager } from "../src/sessions/index.js";
-import type { AdmissionDecision, AdmissionRequest, ToolPolicy } from "../src/sessions/index.js";
+import { SessionError, SessionManager, envTailHolds, envTailsFromPs, pidsHoldingEnv } from "../src/sessions/index.js";
+import type { AdmissionDecision, AdmissionRequest, ProcessTable, ToolPolicy } from "../src/sessions/index.js";
 import { Store } from "../src/store/index.js";
 import { count, events } from "./loop-helpers.js";
 import { fakeSessions, makePluginDir, startParams, stubProvider } from "./session-fakes.js";
@@ -71,10 +72,16 @@ interface Options {
   readonly clock?: { at: Date };
   /** The manager's admission check. */
   readonly admission?: (request: AdmissionRequest) => AdmissionDecision;
+  /** D88: the holder probe (none: an ended session's directory goes at once). */
+  readonly holders?: (ghDir: string) => Promise<readonly number[]>;
+  /** D88: the manager's process snapshot (none: no tool-group tracking). */
+  readonly snapshot?: () => Promise<ProcessTable>;
+  /** The data dir, to stand up a second manager on the first one's data (a kernel restart). */
+  readonly dataDir?: string;
 }
 
 function setup(o: Options = {}) {
-  const store = new Store({ dataDir: join(tmp, `data-${stores.length}`) });
+  const store = new Store({ dataDir: o.dataDir ?? join(tmp, `data-${stores.length}`) });
   stores.push(store);
   const fakes = fakeSessions();
   const clock = o.clock ?? { at: NOW0 };
@@ -112,7 +119,7 @@ function setup(o: Options = {}) {
       ...(o.admission === undefined ? {} : { admission: o.admission }),
       ...(mint === undefined ? {} : { sessionTokenMint: mint }),
     },
-    { ...fakes.deps, homeDir: home, now: () => clock.at, schedule },
+    { ...fakes.deps, homeDir: home, now: () => clock.at, schedule, ...(o.holders === undefined ? {} : { githubTokenHolders: o.holders }), ...(o.snapshot === undefined ? {} : { snapshotProcesses: o.snapshot }) },
   );
   /** A playbook of agent wright (live by default), with a poll trigger naming `repos` unless `repos` is null. */
   const playbook = (mode: "draft" | "live" = "live", repos: readonly string[] | null = REPOS): number => {
@@ -445,7 +452,7 @@ describe("re-mint before expiry and cleanup (AC5)", () => {
     expect(m.asked).toEqual([REPOS, REPOS]);
     expect(tokenOf(dir)).toBe("ghs_token1abcdefgh");
     expect(hostsOf(dir)).toContain("oauth_token: ghs_token1abcdefgh\n");
-    expect(readdirSync(dir).sort()).toEqual(["gh", "token"]);
+    expect(readdirSync(dir).sort()).toEqual(["gh", "repos.json", "token"]);
     expect(readdirSync(join(dir, "gh"))).toEqual(["hosts.yml"]);
     expect([mode(join(dir, "token")), mode(join(dir, "gh", "hosts.yml"))]).toEqual([0o600, 0o600]);
     // The helper reads the new token without a restart, and the next re-mint is armed from the new expiry.
@@ -766,5 +773,194 @@ describe("the re-mint timer is bounded", () => {
     await flushAll();
     expect(t.timers.map((x) => x.ms)).toEqual([MAX, MAX]);
     expect(m.asked).toHaveLength(2);
+  });
+});
+
+// D88: a process a session started may outlive it (Loomwright's merge watcher waits for a parked PR). It inherited
+// the session's GH_CONFIG_DIR, so the directory, still renewed, stays while some process carries it, and goes once
+// none does, the probe fails, the session was stopped, or the kill switch is pulled.
+describe("a token a detached process still carries outlives its session (D88)", () => {
+  const children: ChildProcess[] = [];
+  afterEach(() => {
+    for (const c of children.splice(0)) if (c.exitCode === null && c.signalCode === null) c.kill("SIGKILL");
+  });
+
+  /**
+   * A real process that idles, detached into its own process group the way a helper is, with `env`. Node, not
+   * `/bin/sleep`: macOS hides an Apple platform binary's environment from `ps -E` (probed 2026-12-13), and Homebrew's
+   * bash, which runs Loomwright's helpers here, is not one either.
+   */
+  const IDLE = "setTimeout(() => {}, 60000)";
+  const detached = (env: Record<string, string | undefined>, extraArgs: readonly string[] = []): ChildProcess => {
+    const child = spawn(process.execPath, ["-e", IDLE, ...extraArgs], { env: env as NodeJS.ProcessEnv, detached: true, stdio: "ignore" });
+    child.unref();
+    children.push(child);
+    return child;
+  };
+  const exited = (child: ChildProcess) =>
+    new Promise<void>((r) => (child.exitCode !== null || child.signalCode !== null ? r() : child.once("exit", () => r())));
+  const realHolders = (ghDir: string) => pidsHoldingEnv("GH_CONFIG_DIR", ghDir);
+  /** Whether this host lets the probe read a child's environment at all (Linux reads /proc; macOS `ps -E` reads a non-platform binary's). */
+  let envVisible: boolean | undefined;
+  const canSeeEnv = async (): Promise<boolean> => {
+    if (envVisible !== undefined) return envVisible;
+    const marker = join(tmp, "env-visibility-probe");
+    const probe = detached({ PATH: "/usr/bin:/bin", GH_CONFIG_DIR: marker });
+    const deadline = Date.now() + 2000;
+    let seen = false;
+    while (!seen && Date.now() < deadline) {
+      seen = (await realHolders(marker)).includes(probe.pid as number);
+      if (!seen) await new Promise((r) => setTimeout(r, 50));
+    }
+    probe.kill("SIGKILL");
+    await exited(probe);
+    envVisible = seen || process.platform === "linux";
+    return envVisible;
+  };
+  const live = (t: ReturnType<typeof setup>) => t.timers.filter((x) => !x.cancelled && !x.fired);
+  const rechecks = (t: ReturnType<typeof setup>) => live(t).filter((x) => x.ms === GITHUB_TOKEN_HOLDER_RECHECK_MS);
+
+  it("the probe finds a detached child by its environment, never by an argument that only names the path, and not once it exits", async (ctx) => {
+    if (!(await canSeeEnv())) ctx.skip();
+    const ghDir = join(tmp, "session-github", "session-7", "gh");
+    const otherDir = join(tmp, "session-github", "session-77", "gh");
+    const holder = detached({ PATH: "/usr/bin:/bin", GH_CONFIG_DIR: ghDir });
+    detached({ PATH: "/usr/bin:/bin" }, [`GH_CONFIG_DIR=${ghDir}`]);
+    const sibling = detached({ PATH: "/usr/bin:/bin", GH_CONFIG_DIR: otherDir });
+    await vi.waitFor(async () => expect(await realHolders(ghDir)).toEqual([holder.pid]), { timeout: 5000 });
+    expect(await realHolders(otherDir)).toEqual([sibling.pid]);
+    holder.kill("SIGKILL");
+    await exited(holder);
+    expect(await realHolders(ghDir)).toEqual([]);
+  });
+
+  it("reads ps -E's environment tail only: an argument, a longer path, a newline in a value and a process that exec'd between the reads", () => {
+    const plain = ["  10 /bin/sh -c x GH_CONFIG_DIR=/d/gh", "  11 /bin/sleep 60", "  12 bash w.sh", "  13 /bin/old"].join("\n");
+    const withEnv = [
+      "  10 /bin/sh -c x GH_CONFIG_DIR=/d/gh PATH=/bin",
+      "  11 /bin/sleep 60 A=1 GH_CONFIG_DIR=/d/gh2 B=2",
+      "  12 bash w.sh MULTI=line one",
+      "line two GH_CONFIG_DIR=/d/gh HOME=/h",
+      "  13 /bin/new GH_CONFIG_DIR=/d/gh",
+      "  14 /bin/started GH_CONFIG_DIR=/d/gh",
+    ].join("\n");
+    const tails = envTailsFromPs(plain, withEnv);
+    expect([...tails.keys()]).toEqual([10, 11, 12]);
+    expect([...tails].filter(([, tail]) => envTailHolds(tail, "GH_CONFIG_DIR=/d/gh")).map(([pid]) => pid)).toEqual([12]);
+    expect(envTailHolds(" A=1 GH_CONFIG_DIR=/d/gh", "GH_CONFIG_DIR=/d/gh")).toBe(true);
+    expect(envTailHolds(" XGH_CONFIG_DIR=/d/gh", "GH_CONFIG_DIR=/d/gh")).toBe(false);
+  });
+
+  it("a completed session's directory stays and is re-minted while its detached child runs, and goes when the child exits", async (ctx) => {
+    if (!(await canSeeEnv())) ctx.skip();
+    const clock = { at: NOW0 };
+    const m = minter(undefined, clock);
+    const t = setup({ mint: m.fn, clock, holders: realHolders });
+    const h = await t.start(t.playbook());
+    const dir = t.dirOf(h.id);
+    const env = t.envOf();
+    const child = detached({ ...env, PATH: "/usr/bin:/bin" });
+    t.fakes.calls[0]?.stream.end();
+    expect(["completed", "failed"]).toContain(await h.done);
+    // Retired, not removed: the holder recheck is armed and the re-mint timer still runs.
+    await vi.waitFor(() => expect(rechecks(t)).toHaveLength(1), { timeout: 5000 });
+    expect(existsSync(dir)).toBe(true);
+    expect(live(t).map((x) => x.ms).sort((a, b) => a - b)).toEqual([GITHUB_TOKEN_HOLDER_RECHECK_MS, HOUR - 5 * 60_000]);
+    // The token is renewed after the session ended, and the child's git helper reads the new one.
+    clock.at = new Date(NOW0.getTime() + HOUR - 5 * 60_000);
+    live(t).find((x) => x.ms === HOUR - 5 * 60_000)?.fn();
+    await flushAll();
+    expect(m.asked).toEqual([REPOS, REPOS]);
+    expect(tokenOf(dir)).toBe("ghs_token1abcdefgh");
+    expect(helperPrints(env, "github.com")).toContain("password=ghs_token1abcdefgh");
+    // Still held at the recheck: checked again later.
+    rechecks(t)[0]?.fn();
+    await vi.waitFor(() => expect(rechecks(t)).toHaveLength(1), { timeout: 5000 });
+    expect(existsSync(dir)).toBe(true);
+    // The child exits: the next recheck removes the directory and every timer.
+    child.kill("SIGKILL");
+    await exited(child);
+    rechecks(t)[0]?.fn();
+    await vi.waitFor(() => expect(existsSync(dir)).toBe(false), { timeout: 5000 });
+    expect(live(t)).toEqual([]);
+  });
+
+  it("goes at once with no holder, when the probe fails, and when the session was stopped even though a process holds it", async () => {
+    const cases: [(ghDir: string) => Promise<readonly number[]>, "end" | "stop"][] = [
+      [async () => [], "end"],
+      [async () => Promise.reject(new Error("ps failed")), "end"],
+      [async () => [4242], "stop"],
+    ];
+    for (const [holders, end] of cases) {
+      const t = setup({ holders });
+      const h = await t.start(t.playbook());
+      if (end === "stop") expect(await t.manager.stopSession(h.id)).toBe("stopped");
+      else {
+        t.fakes.calls[0]?.stream.end();
+        await h.done;
+      }
+      await vi.waitFor(() => expect(existsSync(t.dirOf(h.id))).toBe(false), { timeout: 2000 });
+      expect(live(t)).toEqual([]);
+    }
+  });
+
+  it("a process left running in a recorded tool group keeps it when its environment cannot be read (a platform bash on macOS), by pid and start time", async () => {
+    const startedAtMs = Date.parse("2026-12-13T03:32:47.000Z");
+    let table: ProcessTable = [];
+    const t = setup({ holders: async () => [], snapshot: async () => table });
+    const h = await t.start(t.playbook());
+    // The poll recorded the Bash tool's group; its leader has exited (leader_gone), and the watcher in it runs on.
+    t.store
+      .prepare("INSERT INTO session_groups (session_id, pgid, leader_command, leader_started_at, first_seen, resolved_at, resolution) VALUES (?, 92031, '/bin/zsh', ?, ?, ?, 'leader_gone')")
+      .run(h.id, NOW0.toISOString(), NOW0.toISOString(), NOW0.toISOString());
+    table = [
+      { pid: 95750, ppid: 1, pgid: 92031, startedAtMs: NOW0.getTime() + 5000, command: "/bin/bash" },
+      { pid: 777, ppid: 1, pgid: 4444, startedAtMs: NOW0.getTime() + 5000, command: "/bin/bash" },
+    ];
+    t.fakes.calls[0]?.stream.end();
+    await h.done;
+    await vi.waitFor(() => expect(rechecks(t)).toHaveLength(1), { timeout: 2000 });
+    expect(existsSync(t.dirOf(h.id))).toBe(true);
+    // Its pid now names another process (a different start time): not a holder, so the next recheck removes it.
+    table = [{ pid: 95750, ppid: 1, pgid: 92031, startedAtMs, command: "/bin/bash" }];
+    rechecks(t)[0]?.fn();
+    await vi.waitFor(() => expect(existsSync(t.dirOf(h.id))).toBe(false), { timeout: 2000 });
+    expect(live(t)).toEqual([]);
+  });
+
+  it("the kill switch (stopAll) removes a retired directory a process still holds", async () => {
+    const t = setup({ holders: async () => [4242] });
+    const h = await t.start(t.playbook());
+    t.fakes.calls[0]?.stream.end();
+    await h.done;
+    await vi.waitFor(() => expect(rechecks(t)).toHaveLength(1), { timeout: 2000 });
+    expect(existsSync(t.dirOf(h.id))).toBe(true);
+    await t.manager.stopAll();
+    expect(existsSync(t.dirOf(h.id))).toBe(false);
+    expect(live(t)).toEqual([]);
+  });
+
+  it("a restarted kernel adopts a directory a live process holds (re-minted at once), and removes one nobody holds or with no repos record", async () => {
+    const dataDir = join(tmp, "data-shared");
+    const first = setup({ dataDir, holders: async () => [4242] });
+    const held = await first.start(first.playbook());
+    const idle = await first.start(first.playbook());
+    const noRecord = join(dataDir, "session-github", "session-9999");
+    mkdirSync(join(noRecord, "gh"), { recursive: true });
+    writeFileSync(join(noRecord, "token"), "ghs_stale0000abcdef");
+    // The kernel dies without settling either session: its directories are left behind (and its data-dir lock freed).
+    first.store.close();
+    stores.splice(stores.indexOf(first.store), 1);
+    const m = minter((n, now) => ({ ok: true, token: `ghs_adopt${n}abcdefgh`, expires_at: new Date(now.getTime() + HOUR).toISOString() }));
+    const heldGh = join(first.dirOf(held.id), "gh");
+    const second = setup({ dataDir, mint: m.fn, holders: async (ghDir) => (ghDir === heldGh ? [4242] : []) });
+    await second.manager.reapOrphans();
+    await flushAll();
+    expect(existsSync(first.dirOf(held.id))).toBe(true);
+    expect(m.asked).toEqual([REPOS]);
+    expect(tokenOf(first.dirOf(held.id))).toBe("ghs_adopt0abcdefgh");
+    expect(existsSync(first.dirOf(idle.id))).toBe(false);
+    expect(existsSync(noRecord)).toBe(false);
+    expect(rechecks(second)).toHaveLength(1);
   });
 });
