@@ -11,7 +11,8 @@
 //               Auto mode (D65), off by default: the Manager answers every run question, human-only ones included, and
 //               hands the owner only risky ones or diversions; approval cards stay the owner's. Shown only when the
 //               kernel reports it, and sent only then.
-//   Run limit   runs at once across every project (lq1, D55), `PUT /automate/run-queue/limit`; unset is one at a time.
+//   (Run limit  D55's runs at once is one machine setting, so it is not here: its one control is the Loomwright
+//               overview's, beside "Watch this machine" (`./RunLimit.tsx`; owner, 2026-12-13). The Queue tab shows it.)
 //   Merging     not set up in Studio (the owner parked lq4/lq7 on 2026-12-06): a placeholder that says to merge by hand.
 //               D80: "When a merge overlaps a live lane": Warn (Loomwright's default), Refuse or Off, and the three
 //               limits of a simple conflict, read with Loomwright's `merge-overlap-policy get` for the project's repo and
@@ -31,16 +32,13 @@ import { Button } from "../../components/Button/Button";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { type Reply } from "../schedules/model";
-import { readManager, readManagerAnswers, readOverlapPolicy, readQuestionSettings, readRunQueue, replyProblem, saveOverlapPolicy, saveQuestionSettings, send, setManager, setRunLimit, usePolledRead, type PolledRead } from "./cockpit-api";
+import { readManager, readManagerAnswers, readOverlapPolicy, readQuestionSettings, replyProblem, saveOverlapPolicy, saveQuestionSettings, send, setManager, usePolledRead, type PolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 
 /** Studio's own kind: a run session ended its turn on a question (lq3). */
 export const RUN_STOP_QUESTION = "run_stop_question";
-
-/** The run limit's bounds (`PUT /automate/run-queue/limit`). */
-export const RUN_LIMIT_MAX = 32;
 
 /** The answer cap's bounds: the kernel's `MAX_ANSWER_CAP` (`setQuestionSettings` takes 1 to 50, or null for no limit, D64). */
 export const ANSWER_CAP_MAX = 50;
@@ -76,7 +74,7 @@ export function wholeOrEmpty(text: string, min: number, max: number): number | n
  * made in that gap was overwritten by the effect, so the save sent nothing ticked (a CI flake on #436, about 1 run in
  * 10 under load), and every idle re-read (15 s) wiped an edit the owner had not saved yet.
  */
-function useOwnerDraft<D>(polled: Pick<PolledRead<unknown>, "lastOkSeq" | "readsStarted">): { readonly draft: D | null; readonly edit: (next: D) => void; readonly saved: () => void; readonly settling: boolean } {
+export function useOwnerDraft<D>(polled: Pick<PolledRead<unknown>, "lastOkSeq" | "readsStarted">): { readonly draft: D | null; readonly edit: (next: D) => void; readonly saved: () => void; readonly settling: boolean } {
   const { lastOkSeq, readsStarted } = polled;
   const [draft, setDraft] = useState<D | null>(null);
   // How many reads had started when the save was accepted; a good answer from a later read means the post-save read landed.
@@ -355,56 +353,6 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
   );
 }
 
-// ---- Run limit -------------------------------------------------------------------------------------------------------
-
-function RunLimit({ api, pollMs }: Pick<TabProps, "api" | "pollMs">) {
-  const polled = usePolledRead("settings-run-limit", () => readRunQueue(api), () => false, pollMs);
-  const { read, reload } = polled;
-  const limit = read.lastOk?.limit;
-  // The owner's typing over the stored limit (`useOwnerDraft`): no read overwrites it. A re-read that did was a CI flake
-  // on #402; an effect keyed on the stored value still ran after the first read was on screen (#436's mechanism).
-  const box = useOwnerDraft<string>(polled);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  if (limit === undefined) {
-    const latest = read.latest;
-    return <Note testId="loomwright-settings-limit-state">{latest === undefined || latest.kind === "ok" ? "Reading the run limit…" : `The run limit can't be read: ${replyProblem("GET /automate/run-queue", latest)}.`}</Note>;
-  }
-  const text = box.draft ?? (limit.runs_at_once === null ? "" : String(limit.runs_at_once));
-  const value = wholeOrEmpty(text, 1, RUN_LIMIT_MAX);
-  const save = async (): Promise<void> => {
-    if (value === undefined) return;
-    setBusy(true);
-    setProblem(null);
-    const reply = await setRunLimit(api, value);
-    setBusy(false);
-    if (reply.kind !== "ok") setProblem(refusalText(reply, "PUT /automate/run-queue/limit"));
-    else box.saved();
-    reload();
-  };
-  return (
-    <div data-testid="loomwright-settings-limit" data-state={limit.state}>
-      <p data-testid="loomwright-settings-limit-now">
-        {limit.state === "set" ? `${limit.runs_at_once} ${limit.runs_at_once === 1 ? "run" : "runs"} at once, across every project.` : limit.state === "invalid" ? "The limit file can't be read, so runs start one at a time." : "Not set: one run at a time, across every project."}
-      </p>
-      <p className="loomwright-quiet" data-testid="loomwright-settings-limit-explain">
-        {"How many /automate runs Studio runs at the same time, across all your projects (one per project at most: a checkout runs one at a time). It is not Loomwright's --limit (how many items one run works through; Loomwright's default is 5) or --parallel (lanes inside one run). A Start sets those per run under Options; left empty, a run works through up to 5 items, one after another."}
-      </p>
-      <div className="loomwright-queue-start-row">
-        <TextField label="Runs at once" hint={`1 to ${RUN_LIMIT_MAX}; empty is not set (one at a time).`} inputMode="numeric" value={text} error={value === undefined ? `A whole number from 1 to ${RUN_LIMIT_MAX}, or empty.` : undefined} onChange={(e) => box.edit(e.target.value)} data-testid="loomwright-settings-limit-input" />
-        <Button size="row" variant="secondary" loading={busy} disabled={value === undefined || value === limit.runs_at_once || box.settling} onClick={() => void save()} data-testid="loomwright-settings-limit-save">
-          Save run limit
-        </Button>
-      </div>
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert">
-          {problem}
-        </p>
-      )}
-    </div>
-  );
-}
-
 // ---- Answers ---------------------------------------------------------------------------------------------------------
 
 /** One Manager answer: who answered which question of which run, the answer, and each citation (file and quote). */
@@ -571,8 +519,7 @@ export const MERGE_PLACEHOLDER = "Merging: not set up in Studio yet; merge PRs b
 export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
   // Switching the project keeps this tab mounted with a new `workspace` (review r4-4). A project's unsaved form state
   // (the Manager pick, the question settings draft) belongs to that project, so those two are keyed by it and each
-  // project gets a fresh instance: an edit made for one is never shown, or saved, against another. The run limit is
-  // global, so it stays unkeyed and its unsaved edit survives the switch.
+  // project gets a fresh instance: an edit made for one is never shown, or saved, against another.
   return (
     <div className="loomwright-area loomwright-settings" data-testid="loomwright-run-settings">
       <section className="loomwright-group" aria-label="Manager">
@@ -582,10 +529,6 @@ export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
       <section className="loomwright-group" aria-label="Questions">
         <h3 className="loomwright-label">Questions the Manager answers</h3>
         <QuestionSettings key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
-      </section>
-      <section className="loomwright-group" aria-label="Run limit">
-        <h3 className="loomwright-label">Run limit</h3>
-        <RunLimit api={api} pollMs={pollMs} />
       </section>
       <section className="loomwright-group" aria-label="Merging">
         <h3 className="loomwright-label">Merging</h3>

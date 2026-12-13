@@ -1,7 +1,8 @@
 // lq5: the Loomwright page's Queue and Run settings tabs in the built app against the fixture kernel. It asserts what
 // the owner's clicks send (a Start is exactly `--backlog <a listed plan doc>`, a reorder is the owner's move route, a
 // question-settings save is the owner's PUT) and what the page says (the blocking parked run first, why a run waits,
-// "answers nothing" while unset, the merge placeholder). It also writes each tab's light and dark screenshot: to the
+// "answers nothing" while unset, the merge placeholder). The run limit (D55) is one machine setting: its one control is
+// the overview's, beside "Watch this machine", and the Queue tab links to it read-only (2026-12-13). It also writes each tab's light and dark screenshot: to the
 // test's output dir, or to `LQ5_SHOTS=<dir>` for the owner's layout look (D54). Run `npm run build` first.
 //
 // The e2e project has no `jsx`, so the test ids below are repeated from `RunQueue.tsx` and `ProjectSettings.tsx`.
@@ -98,6 +99,7 @@ interface State {
   starts: unknown[];
   moves: unknown[];
   saves: unknown[];
+  limits: unknown[];
 }
 
 function state(): State {
@@ -128,6 +130,7 @@ function state(): State {
     starts: [],
     moves: [],
     saves: [],
+    limits: [],
   };
 }
 
@@ -175,6 +178,14 @@ function routes(s: State) {
     },
     "GET /loomwright/workspaces/:id/manager/answers": ok(answers),
     "GET /automate/run-queue": () => ok(s.queue),
+    "PUT /automate/run-queue/limit": (req: FixtureRequest) => {
+      s.limits.push(req.body);
+      const runs = (req.body as { runs_at_once: number | null }).runs_at_once;
+      s.queue = { ...s.queue, limit: runs === null ? { state: "unset", runs_at_once: null, effective: 1 } : { state: "set", runs_at_once: runs, effective: runs } };
+      return ok({ limit: s.queue.limit });
+    },
+    "GET /loomwright/plugin-update": ok({ plugin: "loomwright@atelier", marketplace_name: "atelier", installed: { version: "18.10.0", reason: null }, marketplace: { version: "18.10.0", reason: null }, installed_pinned: true, binary: "/usr/local/bin/claude", commands: [], blockers: [], waiting: [], configured_dir: null, run: null, unattended: { enabled: false, set_at: null } }),
+    "GET /loomwright/machine-watch": ok({ enabled: false, watcher: null, set_at: null, state: "off", granted: false, tool: "mcp__kernel__kernel_health_propose", pending_approval: null, holders: [], rule: null, crossing: null }),
     "GET /automate/paused-runs": ok(parked),
     "POST /automate/run-queue/:queue_id/move": (req: FixtureRequest) => {
       s.moves.push([req.params.queue_id, req.body]);
@@ -187,7 +198,7 @@ function routes(s: State) {
   };
 }
 
-async function open(s: State, tab: string): Promise<Page> {
+async function open(s: State, tab: string | null): Promise<Page> {
   fixture = await startFixtureKernel({ routes: routes(s) as never });
   app = await launchApp(fixture.env);
   const page = await app.firstWindow();
@@ -196,7 +207,7 @@ async function open(s: State, tab: string): Promise<Page> {
   await page.setViewportSize({ width: 1280, height: 1700 });
   await page.evaluate((hash) => {
     window.location.hash = hash;
-  }, `#/loomwright/1/${tab}`);
+  }, tab === null ? "#/loomwright" : `#/loomwright/1/${tab}`);
   return page;
 }
 
@@ -260,7 +271,10 @@ test("Run settings: unset answers nothing, human-only codes can't be picked, a s
   const page = await open(s, "run-settings");
   await expect(page.getByTestId("loomwright-settings-questions-summary")).toContainText("answers nothing");
   await expect(page.getByTestId("loomwright-settings-merge")).toHaveText("Merging: not set up in Studio yet; merge PRs by hand.");
-  await expect(page.getByTestId("loomwright-settings-limit-now")).toHaveText("Not set: one run at a time, across every project.");
+  // The run limit is the overview's, not a project's (2026-12-13).
+  await expect(page.getByTestId("loomwright-run-settings")).toBeVisible();
+  await expect(page.getByTestId("loomwright-run-limit")).toHaveCount(0);
+  await expect(page.getByLabel("Runs at once")).toHaveCount(0);
   await expect(page.getByTestId("loomwright-answer")).toContainText("keep the run summary for the owner");
   const kind = (code: string) => page.locator(`[data-testid="loomwright-settings-kind"][data-kind="${code}"] input`);
   await expect(kind("LP-CLARIFY")).toBeDisabled();
@@ -272,6 +286,25 @@ test("Run settings: unset answers nothing, human-only codes can't be picked, a s
   await page.getByTestId("loomwright-settings-questions-save").click();
   await expect(page.getByTestId("loomwright-settings-questions-summary")).toContainText("may answer 1 kind, at most 2 per run");
   expect(s.saves).toEqual([{ allowed_kinds: ["AUT-SUMMARY"], answer_cap: 2 }]);
+});
+
+test("Runs at once: one control on the overview beside Watch this machine; the Queue tab shows it read-only and links there", async ({}, testInfo) => {
+  const s = state();
+  const page = await open(s, "queue");
+  const line = page.getByTestId("loomwright-queue-limit");
+  await expect(line).toHaveText("Not set: one run at a time, across every project. Change it on the Loomwright page");
+  await line.getByTestId("loomwright-queue-limit-link").click();
+  await expect(page.getByTestId("screen-loomwright")).toHaveAttribute("data-route", "overview");
+  const section = page.getByTestId("loomwright-run-limit");
+  await expect(section).toBeVisible();
+  await expect(section.getByTestId("loomwright-run-limit-help")).toContainText("It applies to every project; no project has its own.");
+  await expect(page.getByTestId("loomwright-watch")).toBeVisible();
+  await expect(section.getByTestId("loomwright-run-limit-now")).toHaveText("Not set: one run at a time, across every project.");
+  await section.getByLabel("Runs at once").fill("2");
+  await section.getByTestId("loomwright-run-limit-save").click();
+  await expect(section.getByTestId("loomwright-run-limit-now")).toHaveText("2 runs at once, across every project.");
+  expect(s.limits).toEqual([{ runs_at_once: 2 }]);
+  await screenshots(page, "run-limit-overview", testInfo);
 });
 
 test("Automate runs: every plan row has Start, and the badges are explained", async ({}, testInfo) => {

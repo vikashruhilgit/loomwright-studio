@@ -240,7 +240,12 @@ describe("the queue view", () => {
     expect(within(rows[0] as HTMLElement).queryByTestId("loomwright-queue-suggestion")).toBeNull();
     expect((within(rows[1] as HTMLElement).getByTestId("loomwright-queue-down") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId("loomwright-queue-others").textContent).toMatch(/1 more run is queued in other projects/);
-    expect(screen.getByTestId("loomwright-queue-limit").textContent).toMatch(/not set, so one at a time/);
+    // The run limit is read-only here, with a link to its one control on the Loomwright overview (2026-12-13).
+    const limit = screen.getByTestId("loomwright-queue-limit");
+    expect(limit.textContent).toBe("Not set: one run at a time, across every project. Change it on the Loomwright page");
+    expect(within(limit).getByTestId("loomwright-queue-limit-link").getAttribute("href")).toBe("#/loomwright");
+    expect(within(limit).queryByRole("textbox")).toBeNull();
+    expect(within(limit).queryByRole("button")).toBeNull();
   });
 
   it("Move up, Run next and Remove send the owner's queue routes, and a refused removal says why", async () => {
