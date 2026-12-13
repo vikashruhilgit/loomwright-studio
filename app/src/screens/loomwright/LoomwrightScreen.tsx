@@ -18,6 +18,8 @@ import { Overview, WorkspaceSummary, workspaceName } from "./Overview";
 import { ProjectTabs } from "./ProjectTabs";
 import { parseLoomwrightHash, workspaceLink } from "./route";
 import { MachineWatch } from "./MachineWatch";
+import { LaneWatchdog } from "./LaneWatchdog";
+import { RunLimit } from "./RunLimit";
 import { UpdateLoomwright } from "./UpdateLoomwright";
 
 /** `window.location.hash`, kept current. */
@@ -139,7 +141,9 @@ export function LoomwrightScreen({ api, registry = commandRegistry, pollMs = POL
     content = (
       <>
         {update}
+        <RunLimit api={api} pollMs={pollMs} />
         <MachineWatch api={api} pollMs={pollMs} />
+        <LaneWatchdog api={api} pollMs={pollMs} />
         <Overview read={overview.read} refreshing={refreshing} catching={catching} offline={offline} onRefresh={(id) => void refresh([id])} onCatchUp={(id) => void catchUp(id)} onRefreshAll={refreshAll} notice={notice} noticeTone={noticeTone} />
       </>
     );

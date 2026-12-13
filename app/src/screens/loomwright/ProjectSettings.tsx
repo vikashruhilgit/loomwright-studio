@@ -11,8 +11,8 @@
 //               Auto mode (D65), off by default: the Manager answers every run question, human-only ones included, and
 //               hands the owner only risky ones or diversions; approval cards stay the owner's. Shown only when the
 //               kernel reports it, and sent only then.
-//   Run limit   runs at once across every project (lq1, D55), `PUT /automate/run-queue/limit`; unset is one at a time.
-//   Stuck lanes the lane watchdog's period and action (D87), `PUT /automate/lane-watchdog`; unset runs its shown default.
+//   (Run limit  D55's runs at once is one machine setting, so it is not here: its one control is the Loomwright
+//               overview's, beside "Watch this machine" (`./RunLimit.tsx`; owner, 2026-12-13). The Queue tab shows it.)
 //   Merging     not set up in Studio (the owner parked lq4/lq7 on 2026-12-06): a placeholder that says to merge by hand.
 //               D80: "When a merge overlaps a live lane": Warn (Loomwright's default), Refuse or Off, and the three
 //               limits of a simple conflict, read with Loomwright's `merge-overlap-policy get` for the project's repo and
@@ -32,17 +32,13 @@ import { Button } from "../../components/Button/Button";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { type Reply } from "../schedules/model";
-import { readLaneWatchdog, readManager, readManagerAnswers, readOverlapPolicy, readQuestionSettings, readRunQueue, replyProblem, saveOverlapPolicy, saveQuestionSettings, send, setLaneWatchdog, setManager, setRunLimit, usePolledRead, type PolledRead } from "./cockpit-api";
-import type { LaneWatchdogAction } from "../../api/contract";
+import { readManager, readManagerAnswers, readOverlapPolicy, readQuestionSettings, replyProblem, saveOverlapPolicy, saveQuestionSettings, send, setManager, usePolledRead, type PolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 
 /** Studio's own kind: a run session ended its turn on a question (lq3). */
 export const RUN_STOP_QUESTION = "run_stop_question";
-
-/** The run limit's bounds (`PUT /automate/run-queue/limit`). */
-export const RUN_LIMIT_MAX = 32;
 
 /** The answer cap's bounds: the kernel's `MAX_ANSWER_CAP` (`setQuestionSettings` takes 1 to 50, or null for no limit, D64). */
 export const ANSWER_CAP_MAX = 50;
@@ -78,7 +74,7 @@ export function wholeOrEmpty(text: string, min: number, max: number): number | n
  * made in that gap was overwritten by the effect, so the save sent nothing ticked (a CI flake on #436, about 1 run in
  * 10 under load), and every idle re-read (15 s) wiped an edit the owner had not saved yet.
  */
-function useOwnerDraft<D>(polled: Pick<PolledRead<unknown>, "lastOkSeq" | "readsStarted">): { readonly draft: D | null; readonly edit: (next: D) => void; readonly saved: () => void; readonly settling: boolean } {
+export function useOwnerDraft<D>(polled: Pick<PolledRead<unknown>, "lastOkSeq" | "readsStarted">): { readonly draft: D | null; readonly edit: (next: D) => void; readonly saved: () => void; readonly settling: boolean } {
   const { lastOkSeq, readsStarted } = polled;
   const [draft, setDraft] = useState<D | null>(null);
   // How many reads had started when the save was accepted; a good answer from a later read means the post-save read landed.
@@ -357,132 +353,6 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
   );
 }
 
-// ---- Run limit -------------------------------------------------------------------------------------------------------
-
-function RunLimit({ api, pollMs }: Pick<TabProps, "api" | "pollMs">) {
-  const polled = usePolledRead("settings-run-limit", () => readRunQueue(api), () => false, pollMs);
-  const { read, reload } = polled;
-  const limit = read.lastOk?.limit;
-  // The owner's typing over the stored limit (`useOwnerDraft`): no read overwrites it. A re-read that did was a CI flake
-  // on #402; an effect keyed on the stored value still ran after the first read was on screen (#436's mechanism).
-  const box = useOwnerDraft<string>(polled);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  if (limit === undefined) {
-    const latest = read.latest;
-    return <Note testId="loomwright-settings-limit-state">{latest === undefined || latest.kind === "ok" ? "Reading the run limit…" : `The run limit can't be read: ${replyProblem("GET /automate/run-queue", latest)}.`}</Note>;
-  }
-  const text = box.draft ?? (limit.runs_at_once === null ? "" : String(limit.runs_at_once));
-  const value = wholeOrEmpty(text, 1, RUN_LIMIT_MAX);
-  const save = async (): Promise<void> => {
-    if (value === undefined) return;
-    setBusy(true);
-    setProblem(null);
-    const reply = await setRunLimit(api, value);
-    setBusy(false);
-    if (reply.kind !== "ok") setProblem(refusalText(reply, "PUT /automate/run-queue/limit"));
-    else box.saved();
-    reload();
-  };
-  return (
-    <div data-testid="loomwright-settings-limit" data-state={limit.state}>
-      <p data-testid="loomwright-settings-limit-now">
-        {limit.state === "set" ? `${limit.runs_at_once} ${limit.runs_at_once === 1 ? "run" : "runs"} at once, across every project.` : limit.state === "invalid" ? "The limit file can't be read, so runs start one at a time." : "Not set: one run at a time, across every project."}
-      </p>
-      <p className="loomwright-quiet" data-testid="loomwright-settings-limit-explain">
-        {"How many /automate runs Studio runs at the same time, across all your projects (one per project at most: a checkout runs one at a time). It is not Loomwright's --limit (how many items one run works through; Loomwright's default is 5) or --parallel (lanes inside one run). A Start sets those per run under Options; left empty, a run works through up to 5 items, one after another."}
-      </p>
-      <div className="loomwright-queue-start-row">
-        <TextField label="Runs at once" hint={`1 to ${RUN_LIMIT_MAX}; empty is not set (one at a time).`} inputMode="numeric" value={text} error={value === undefined ? `A whole number from 1 to ${RUN_LIMIT_MAX}, or empty.` : undefined} onChange={(e) => box.edit(e.target.value)} data-testid="loomwright-settings-limit-input" />
-        <Button size="row" variant="secondary" loading={busy} disabled={value === undefined || value === limit.runs_at_once || box.settling} onClick={() => void save()} data-testid="loomwright-settings-limit-save">
-          Save run limit
-        </Button>
-      </div>
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert">
-          {problem}
-        </p>
-      )}
-    </div>
-  );
-}
-
-// ---- Stuck lanes (D87) ------------------------------------------------------------------------------------------------
-
-/** The watchdog's period bounds (`PUT /automate/lane-watchdog`). */
-export const WATCHDOG_MINUTES_MAX = 1440;
-
-/** Each action in the owner's words. */
-export const WATCHDOG_ACTION_WORDS: Readonly<Record<LaneWatchdogAction, string>> = Object.freeze({
-  wake_or_card: "Wake the run's coordinator; if it can't be woken, or the wake didn't help, ask in Approvals",
-  card: "Ask in Approvals only (never wake by itself)",
-  off: "Off: do nothing (a stuck lane waits silently)",
-});
-
-function LaneWatchdog({ api, pollMs }: Pick<TabProps, "api" | "pollMs">) {
-  const polled = usePolledRead("settings-lane-watchdog", () => readLaneWatchdog(api), () => false, pollMs);
-  const { read, reload } = polled;
-  const setting = read.lastOk?.setting;
-  const form = useOwnerDraft<{ readonly minutes: string; readonly action: LaneWatchdogAction }>(polled);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  if (setting === undefined) {
-    const latest = read.latest;
-    return <Note testId="loomwright-settings-watchdog-state">{latest === undefined || latest.kind === "ok" ? "Reading the stuck-lane setting…" : `The stuck-lane setting can't be read: ${replyProblem("GET /automate/lane-watchdog", latest)}.`}</Note>;
-  }
-  const shown = form.draft ?? { minutes: String(setting.effective.after_minutes), action: setting.effective.action };
-  const minutes = wholeOrEmpty(shown.minutes, 1, WATCHDOG_MINUTES_MAX);
-  const valid = typeof minutes === "number";
-  const dirty = !form.settling && (minutes !== setting.effective.after_minutes || shown.action !== setting.effective.action);
-  const write = async (value: { readonly after_minutes: number; readonly action: LaneWatchdogAction } | null): Promise<void> => {
-    setBusy(true);
-    setProblem(null);
-    const reply = await setLaneWatchdog(api, value);
-    setBusy(false);
-    if (reply.kind !== "ok") setProblem(refusalText(reply, "PUT /automate/lane-watchdog"));
-    else form.saved();
-    reload();
-  };
-  const def = setting.default;
-  const now =
-    setting.state === "set"
-      ? `Set: after ${setting.effective.after_minutes} min. ${WATCHDOG_ACTION_WORDS[setting.effective.action]}.`
-      : `${setting.state === "invalid" ? "The setting file can't be read, so the default runs" : "Not set, so the default runs"}: after ${def.after_minutes} min. ${WATCHDOG_ACTION_WORDS[def.action]}.`;
-  return (
-    <div data-testid="loomwright-settings-watchdog" data-state={setting.state}>
-      <p data-testid="loomwright-settings-watchdog-now">{now}</p>
-      <p className="loomwright-quiet">
-        {"When a lane of a parallel run waits for its coordinator (held, stalled, held for load) with no card in Approvals and no wake coming, Studio acts after this many minutes, across every project. A held lane's own question goes to Approvals first, where the Manager can answer it."}
-      </p>
-      <div className="loomwright-queue-start-row">
-        <TextField label="Minutes" hint={`1 to ${WATCHDOG_MINUTES_MAX}.`} inputMode="numeric" value={shown.minutes} error={valid ? undefined : `A whole number from 1 to ${WATCHDOG_MINUTES_MAX}.`} disabled={busy} onChange={(e) => form.edit({ ...shown, minutes: e.target.value })} data-testid="loomwright-settings-watchdog-minutes" />
-        <SelectField label="Then" value={shown.action} disabled={busy} onChange={(e) => form.edit({ ...shown, action: e.target.value as LaneWatchdogAction })} data-testid="loomwright-settings-watchdog-action">
-          {(Object.keys(WATCHDOG_ACTION_WORDS) as LaneWatchdogAction[]).map((a) => (
-            <option key={a} value={a}>
-              {WATCHDOG_ACTION_WORDS[a]}
-            </option>
-          ))}
-        </SelectField>
-      </div>
-      <div className="loomwright-queue-start-row">
-        <Button size="row" variant="secondary" loading={busy} disabled={!valid || !dirty} onClick={() => void (valid ? write({ after_minutes: minutes, action: shown.action }) : undefined)} data-testid="loomwright-settings-watchdog-save">
-          Save stuck-lane setting
-        </Button>
-        {setting.state === "unset" ? null : (
-          <Button size="row" variant="ghost" disabled={busy} onClick={() => void write(null)} data-testid="loomwright-settings-watchdog-default">
-            Use the default
-          </Button>
-        )}
-      </div>
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert">
-          {problem}
-        </p>
-      )}
-    </div>
-  );
-}
-
 // ---- Answers ---------------------------------------------------------------------------------------------------------
 
 /** One Manager answer: who answered which question of which run, the answer, and each citation (file and quote). */
@@ -649,8 +519,7 @@ export const MERGE_PLACEHOLDER = "Merging: not set up in Studio yet; merge PRs b
 export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
   // Switching the project keeps this tab mounted with a new `workspace` (review r4-4). A project's unsaved form state
   // (the Manager pick, the question settings draft) belongs to that project, so those two are keyed by it and each
-  // project gets a fresh instance: an edit made for one is never shown, or saved, against another. The run limit is
-  // global, so it stays unkeyed and its unsaved edit survives the switch.
+  // project gets a fresh instance: an edit made for one is never shown, or saved, against another.
   return (
     <div className="loomwright-area loomwright-settings" data-testid="loomwright-run-settings">
       <section className="loomwright-group" aria-label="Manager">
@@ -660,14 +529,6 @@ export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
       <section className="loomwright-group" aria-label="Questions">
         <h3 className="loomwright-label">Questions the Manager answers</h3>
         <QuestionSettings key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
-      </section>
-      <section className="loomwright-group" aria-label="Run limit">
-        <h3 className="loomwright-label">Run limit</h3>
-        <RunLimit api={api} pollMs={pollMs} />
-      </section>
-      <section className="loomwright-group" aria-label="Stuck lanes">
-        <h3 className="loomwright-label">Stuck lanes</h3>
-        <LaneWatchdog api={api} pollMs={pollMs} />
       </section>
       <section className="loomwright-group" aria-label="Merging">
         <h3 className="loomwright-label">Merging</h3>

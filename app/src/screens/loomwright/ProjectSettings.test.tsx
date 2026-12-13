@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 // lq5: the Run settings tab. The Manager picker (any crew member but Wright; the kernel's refusal in words), the
 // question kinds from the active catalog (human-only and policy-exempt codes listed but not selectable; unset answers
-// nothing), the answer cap, the run limit (unset reads one at a time), the merge placeholder, and the Manager's answers
+// nothing), the answer cap, the merge placeholder, and the Manager's answers. The run limit is not here (it is the
+// overview's, `RunLimit.test.tsx`); this tab never shows or edits it.
+//
 // with their citations. Each write is exactly its owner route.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -83,7 +85,6 @@ describe("Run settings", () => {
     mount(fake);
     expect(screen.getByTestId("loomwright-settings-merge").textContent).toBe(MERGE_PLACEHOLDER);
     expect((await screen.findByTestId("loomwright-settings-questions-summary")).textContent).toMatch(/answers nothing/);
-    expect((await screen.findByTestId("loomwright-settings-limit-now")).textContent).toBe("Not set: one run at a time, across every project.");
     expect((await screen.findByTestId("loomwright-settings-answers-none")).textContent).toMatch(/answered no question/);
   });
 
@@ -136,21 +137,15 @@ describe("Run settings", () => {
 
   // #436's CI flake: the form was copied from each read in an effect, so a read landing after the owner's tick (the first
   // read's effect, or any re-read) wiped it and the save sent nothing ticked. A refused save re-reads; the edit stays.
-  it("never lets a read overwrite the owner's unsaved edit, in the question settings or the run limit", async () => {
+  it("never lets a read overwrite the owner's unsaved edit in the question settings", async () => {
     const fake = kernel();
-    // Each re-read is told apart on screen (the catalog version; the stored limit, as another writer would change it).
+    // Each re-read is told apart on screen (the catalog version).
     let gets = 0;
     fake.route("GET /loomwright/workspaces/:id/manager/questions", () => {
       gets += 1;
       return ok(settings({ catalog: { ...CATALOG, version: `18.10.${gets}` } }));
     });
     fake.route("PUT /loomwright/workspaces/:id/manager/questions", () => refused(409, "busy", "Try again"));
-    let limitGets = 0;
-    fake.route("GET /automate/run-queue", () => {
-      limitGets += 1;
-      return ok(limitQueue(limitGets === 1 ? null : 3));
-    });
-    fake.route("PUT /automate/run-queue/limit", () => refused(409, "busy", "Try again"));
     mount(fake);
     const kinds = await screen.findAllByTestId("loomwright-settings-kind");
     const tick = within(kinds.find((k) => k.getAttribute("data-kind") === "AUT-SUMMARY") as HTMLElement).getByRole("checkbox") as HTMLInputElement;
@@ -163,13 +158,6 @@ describe("Run settings", () => {
     expect(tick.checked).toBe(true);
     expect((within(screen.getByTestId("loomwright-settings-questions")).getByLabelText("Most answers per run") as HTMLInputElement).value).toBe("2");
     expect(screen.getByTestId("loomwright-settings-questions-unsaved")).toBeTruthy();
-    const input = (await screen.findByTestId("loomwright-settings-limit-input")) as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "4" } });
-    fireEvent.click(screen.getByTestId("loomwright-settings-limit-save"));
-    await screen.findByText("Try again", { selector: "[data-testid='loomwright-settings-limit'] [role='alert']" });
-    await waitFor(() => expect(screen.getByTestId("loomwright-settings-limit-now").textContent).toBe("3 runs at once, across every project."));
-    await act(async () => undefined);
-    expect((screen.getByTestId("loomwright-settings-limit-input") as HTMLInputElement).value).toBe("4");
   });
 
   // An accepted save gives way to the read that follows, unless the owner edits again before that read lands: the new
@@ -210,65 +198,6 @@ describe("Run settings", () => {
     await act(async () => undefined);
     expect(cap().value).toBe("3");
     expect(screen.getByTestId("loomwright-settings-questions-unsaved")).toBeTruthy();
-  });
-
-  // D87: the lane watchdog's period and action are the owner's (invariant 1); unset shows the default that runs.
-  it("stuck lanes: shows the default that runs while unset, saves the owner's minutes and action, and goes back to the default", async () => {
-    const fake = kernel();
-    const DEFAULT = { after_minutes: 20, action: "wake_or_card" as const };
-    let stored: { after_minutes: number; action: "wake_or_card" | "card" | "off" } | null = null;
-    const view = () => ({ state: stored === null ? ("unset" as const) : ("set" as const), after_minutes: stored?.after_minutes ?? null, action: stored?.action ?? null, effective: stored ?? DEFAULT, default: DEFAULT });
-    const puts: unknown[] = [];
-    fake.route("GET /automate/lane-watchdog", () => ok({ setting: view(), waits: [] }));
-    fake.route("PUT /automate/lane-watchdog", (req) => {
-      puts.push(req.body);
-      const b = req.body as { after_minutes?: number; action?: "card"; setting?: null };
-      stored = b.setting === null ? null : { after_minutes: b.after_minutes as number, action: b.action as "card" };
-      return ok({ setting: view() });
-    });
-    mount(fake);
-    expect((await screen.findByTestId("loomwright-settings-watchdog-now")).textContent).toBe("Not set, so the default runs: after 20 min. Wake the run's coordinator; if it can't be woken, or the wake didn't help, ask in Approvals.");
-    expect((screen.getByTestId("loomwright-settings-watchdog-save") as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.queryByTestId("loomwright-settings-watchdog-default")).toBeNull();
-    fireEvent.change(screen.getByTestId("loomwright-settings-watchdog-minutes"), { target: { value: "45" } });
-    fireEvent.change(screen.getByTestId("loomwright-settings-watchdog-action"), { target: { value: "card" } });
-    fireEvent.click(screen.getByTestId("loomwright-settings-watchdog-save"));
-    await waitFor(() => expect(screen.getByTestId("loomwright-settings-watchdog-now").textContent).toBe("Set: after 45 min. Ask in Approvals only (never wake by itself)."));
-    fireEvent.click(screen.getByTestId("loomwright-settings-watchdog-default"));
-    await waitFor(() => expect(screen.getByTestId("loomwright-settings-watchdog").getAttribute("data-state")).toBe("unset"));
-    expect(puts).toEqual([{ after_minutes: 45, action: "card" }, { setting: null }]);
-  });
-
-  it("run limit: Save is off while an accepted save's read is in flight, and an edit made before that read lands survives it", async () => {
-    const fake = kernel();
-    let putDone = false;
-    let land: (() => void) | null = null;
-    fake.route("GET /automate/run-queue", () => {
-      if (!putDone) return ok(limitQueue(fake.state.limit));
-      // The post-save read: held until the test lets it land.
-      return new Promise((resolve) => {
-        land = () => resolve(ok(limitQueue(fake.state.limit)));
-      });
-    });
-    fake.route("PUT /automate/run-queue/limit", (req) => {
-      fake.state.limit = (req.body as { runs_at_once: number | null }).runs_at_once;
-      putDone = true;
-      return ok({ limit: limitQueue(fake.state.limit).limit });
-    });
-    mount(fake);
-    const input = (): HTMLInputElement => screen.getByTestId("loomwright-settings-limit-input");
-    const saveButton = (): HTMLButtonElement => screen.getByTestId("loomwright-settings-limit-save");
-    await screen.findByTestId("loomwright-settings-limit-input");
-    fireEvent.change(input(), { target: { value: "3" } });
-    fireEvent.click(saveButton());
-    await waitFor(() => expect(land).not.toBeNull());
-    expect(saveButton().disabled).toBe(true);
-    fireEvent.change(input(), { target: { value: "5" } });
-    act(() => (land as unknown as () => void)());
-    await waitFor(() => expect(screen.getByTestId("loomwright-settings-limit-now").textContent).toBe("3 runs at once, across every project."));
-    await act(async () => undefined);
-    expect(input().value).toBe("5");
-    expect(saveButton().disabled).toBe(false);
   });
 
   // r3-3: a read started before the save (here the re-read after a refused save) that answers after the save was accepted
@@ -354,9 +283,8 @@ describe("Run settings", () => {
   });
 
   // r4-4: switching the project keeps the tab mounted with a new `workspace`. A project's unsaved form (its question
-  // settings, its Manager pick) belongs to that project and must not show, or be saved, against the next one. The run
-  // limit is global, so its unsaved edit survives the switch.
-  it("switching the project starts its question settings and Manager pick fresh; the global run-limit edit survives", async () => {
+  // settings, its Manager pick) belongs to that project and must not show, or be saved, against the next one.
+  it("switching the project starts its question settings and Manager pick fresh", async () => {
     const fake = kernel();
     const puts: { id: unknown; body: unknown }[] = [];
     fake.route("GET /loomwright/workspaces/:id/manager/questions", (req) => ok(settings({ workspace_id: Number(req.params?.id), catalog: { ...CATALOG, version: `18.10.0-ws${String(req.params?.id)}` } })));
@@ -377,7 +305,6 @@ describe("Run settings", () => {
     await waitFor(() => expect(Array.from(pick().options).map((o) => o.value)).toEqual(["lw-manager", "quiet"]));
     fireEvent.change(pick(), { target: { value: "quiet" } });
     expect(pick().value).toBe("quiet");
-    fireEvent.change(await screen.findByTestId("loomwright-settings-limit-input"), { target: { value: "4" } });
     rerender(<ProjectSettingsTab {...props} workspace={7} data={workspace(7)} />);
     await screen.findByText("From Loomwright 18.10.0-ws7's question catalog.");
     await act(async () => undefined);
@@ -388,7 +315,6 @@ describe("Run settings", () => {
     expect((screen.getByTestId("loomwright-settings-questions-save") as HTMLButtonElement).disabled).toBe(true);
     await waitFor(() => expect(Array.from(pick().options).map((o) => o.value)).toEqual(["lw-manager", "quiet"]));
     expect(pick().value).toBe("lw-manager");
-    expect((screen.getByTestId("loomwright-settings-limit-input") as HTMLInputElement).value).toBe("4");
     expect(puts).toEqual([]);
   });
 
@@ -430,24 +356,22 @@ describe("Run settings", () => {
     expect((await screen.findByTestId("loomwright-settings-questions-problem")).textContent).toBe("LP-CLARIFY is human-only");
   });
 
-  it("sets and clears the run limit", async () => {
+  // 2026-12-13: the run limit is one machine setting; its one control is the Loomwright overview's (RunLimit.test.tsx).
+  it("neither shows nor edits the run limit, and never writes it", async () => {
     const fake = kernel();
-    const sent: unknown[] = [];
+    const limitWrites: unknown[] = [];
     fake.route("PUT /automate/run-queue/limit", (req) => {
-      sent.push(req.body);
-      fake.state.limit = (req.body as { runs_at_once: number | null }).runs_at_once;
-      return ok({ limit: limitQueue(fake.state.limit).limit });
+      limitWrites.push(req.body);
+      return ok({ limit: limitQueue(3).limit });
     });
     mount(fake);
-    const input = await screen.findByTestId("loomwright-settings-limit-input");
-    fireEvent.change(input, { target: { value: "40" } });
-    expect((screen.getByTestId("loomwright-settings-limit-save") as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(input, { target: { value: "3" } });
-    fireEvent.click(screen.getByTestId("loomwright-settings-limit-save"));
-    await waitFor(() => expect(screen.getByTestId("loomwright-settings-limit-now").textContent).toBe("3 runs at once, across every project."));
-    fireEvent.change(screen.getByTestId("loomwright-settings-limit-input"), { target: { value: "" } });
-    fireEvent.click(screen.getByTestId("loomwright-settings-limit-save"));
-    await waitFor(() => expect(sent).toEqual([{ runs_at_once: 3 }, { runs_at_once: null }]));
+    await screen.findByTestId("loomwright-settings-questions-summary");
+    await screen.findByTestId("loomwright-settings-answers-none");
+    expect(screen.queryByTestId("loomwright-run-limit")).toBeNull();
+    expect(screen.queryByLabelText("Runs at once")).toBeNull();
+    expect(screen.queryByText(/run limit/i)).toBeNull();
+    expect(screen.queryByRole("region", { name: "Run limit" })).toBeNull();
+    expect(limitWrites).toEqual([]);
   });
 
   it("lists the Manager's answers with question, answer, citations, run and who", async () => {
