@@ -58,6 +58,7 @@ import type { Draft, GatewayAction } from "./render.js";
 import { START_COMMAND, redeemPairing } from "./pairing.js";
 import { readGatewaySettings, writeGatewaySettings } from "./settings.js";
 import type { GatewaySettings } from "./settings.js";
+import { EditRefusedError } from "./types.js";
 import type { GatewayAdapter, InboundPress, InboundText, InboundUpdate, OwnerTextSink, RenderedMessage } from "./types.js";
 
 /** The fewest milliseconds between two sends on one channel (Telegram: about one message a second per chat, §8). */
@@ -190,7 +191,17 @@ async function runEffects(store: Store, reg: Registration, effects: readonly Eff
         const chat = row === undefined ? undefined : getChannel(store, row.channel)?.owner_chat;
         const adapter = row === undefined ? undefined : reg.adapters.get(row.channel);
         if (row === undefined || row.remote_ref === null || chat === null || chat === undefined || adapter === undefined) continue;
-        await adapter.edit(chat, row.remote_ref, e.message);
+        try {
+          await adapter.edit(chat, row.remote_ref, e.message);
+        } catch (err) {
+          if (!(err instanceof EditRefusedError)) throw err;
+          // Refused for good: recorded with the channel's reason, and a closing edit is not tried again.
+          store.transaction(() => {
+            if (e.closing) updateMessage(store, row.id, { view: "closed" }, now());
+            appendEvent(store, "gateway_edit_refused", NO_REF, { channel: row.channel, decision: row.decision_ref, role: row.role, closing: e.closing, error: clip(errorMessage(err), 300) }, now().toISOString());
+          });
+          continue;
+        }
         if (e.closing) store.transaction(() => updateMessage(store, row.id, { view: "closed" }, now()));
       }
     } catch {

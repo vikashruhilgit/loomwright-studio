@@ -320,6 +320,7 @@ Each part is documented on its own page, a stub today that names what the later 
   - It runs a `getUpdates` long poll in its own loop, so a 50-second wait never holds up a pass. The offset never passes an update the core hasn't confirmed.
   - The BotFather token lives in the Keychain only (`telegram/token.ts`). The colon is stored as a dot, because the writer takes no colon.
   - The setup routes are `/gateway/telegram/*`, and every write is refused to a kernel-started session.
+  - An edit Telegram answers 400 is refused for good (`EditRefusedError`): the core closes that message and records `gateway_edit_refused` with Telegram's reason. A network failure, 429 or 5xx is retried.
   - The shipped daemon registers the adapter (`daemon-deps.ts`). It does nothing until a token is stored.
 - **The app** has a Telegram pane on Integrations (`app/src/screens/integrations/TelegramPane.tsx`). The main process may open `https://t.me/BotFather` and the kernel's own pairing link until it expires (`app/electron/open-external.ts`).
 

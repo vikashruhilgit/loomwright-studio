@@ -18,6 +18,7 @@
 //   the bot (409) waits longer and shows on Integrations (`state`). That is a connection retrying, never a decision
 //   re-sent (D17).
 import { securityCliKeychain, securityCliKeychainDeleter, securityCliKeychainWriter } from "../../auth/keychain.js";
+import { EditRefusedError } from "../types.js";
 import type { GatewayAdapter, InboundSender, InboundUpdate, RenderedMessage } from "../types.js";
 import { MAX_CALLBACK_DATA_BYTES, TelegramApiError, TelegramBotApi } from "./bot-api.js";
 import type { TelegramBot, TelegramButton, TelegramFetch } from "./bot-api.js";
@@ -140,7 +141,14 @@ export class TelegramAdapter implements GatewayAdapter {
   async edit(chatId: string, ref: string, message: RenderedMessage): Promise<void> {
     const id = Number(ref);
     if (!Number.isSafeInteger(id)) throw new RangeError("not a Telegram message id");
-    await this.#api.editMessageText(chatId, id, message.text, keyboardOf(message));
+    try {
+      await this.#api.editMessageText(chatId, id, message.text, keyboardOf(message));
+    } catch (err) {
+      // A 400 is Telegram refusing this request as made ("message to edit not found", "message can't be edited"):
+      // the same edit again fails the same way. A network failure, 429 or 5xx may pass later, so it stays retryable.
+      if (err instanceof TelegramApiError && err.status === 400) throw new EditRefusedError(err.message);
+      throw err;
+    }
   }
 
   async ack(interactionId: string, text?: string): Promise<void> {

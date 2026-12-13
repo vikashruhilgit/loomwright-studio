@@ -30,4 +30,5 @@ export type { Draft, GatewayAction, Rendered } from "./render.js";
 export { gatewayRoutes, isGatewayWrite } from "./routes.js";
 export { DEFAULT_GATEWAY_SETTINGS, GATEWAY_SETTINGS_FILE, MAX_SEND_AFTER_MINUTES, readGatewaySettings } from "./settings.js";
 export type { GatewaySettings } from "./settings.js";
+export { EditRefusedError } from "./types.js";
 export type { GatewayAdapter, InboundPress, InboundSender, InboundText, InboundUnsupported, InboundUpdate, OwnerTextSink, RenderedButton, RenderedMessage } from "./types.js";

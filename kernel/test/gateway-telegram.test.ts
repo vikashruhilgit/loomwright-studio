@@ -11,9 +11,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WRITE_ARG } from "../src/auth/keychain.js";
-import { getApproval, requestApproval } from "../src/approvals/store.js";
+import { OWNER as BY_OWNER, decideApproval, getApproval, requestApproval } from "../src/approvals/store.js";
 import type { ContributedRouteRequest } from "../src/features/contribution.js";
-import { gatewayRoutes, getChannel, messagesOf, pairingPendingUntil, PAIRING_TTL_MS, readGatewaySettings, registerGateway, runGatewayPass, setRemoteMode } from "../src/gateway/index.js";
+import { CLOSING_RETRY_MS, gatewayRoutes, getChannel, messagesOf, pairingPendingUntil, PAIRING_TTL_MS, readGatewaySettings, registerGateway, runGatewayPass, setRemoteMode } from "../src/gateway/index.js";
 import { TelegramAdapter, inboundOf, keyboardOf } from "../src/gateway/telegram/adapter.js";
 import { TelegramApiError, TelegramBotApi } from "../src/gateway/telegram/bot-api.js";
 import type { TelegramFetch } from "../src/gateway/telegram/bot-api.js";
@@ -478,6 +478,49 @@ describe("pairing: a one-time 10-minute code, from a private chat (§6)", () => 
 });
 
 // ---- Remote mode and the two taps ----------------------------------------------------------------------------------
+
+describe("an edit Telegram refuses for good is not tried again", () => {
+  const edits = (): number => tg.calls.filter((c) => c.method === "editMessageText").length;
+
+  it("a closing edit answered 400 (the owner deleted the message) is recorded once and never retried (seen live: once a minute, for as long as the kernel ran)", async () => {
+    await pairOwner();
+    setRemoteMode(store, true, "app", clock);
+    const id = railCard();
+    await pass();
+    const card = tg.find("git push");
+    expect(card).toBeDefined();
+    tg.messages.splice(tg.messages.indexOf(card!), 1); // deleted in the chat
+    decideApproval(store, { id, decision: "deny", by: BY_OWNER, client: "app" }, clock);
+    await pass();
+    expect(edits()).toBe(1);
+    expect(eventsOf("gateway_edit_refused")).toEqual([
+      { channel: "telegram", decision: `approval:${id}`, role: "card", closing: true, error: expect.stringContaining("message to edit not found") },
+    ]);
+    for (let i = 1; i <= 3; i++) {
+      clock = new Date(clock.getTime() + CLOSING_RETRY_MS * 2);
+      await pass();
+    }
+    expect(edits()).toBe(1);
+    expect(eventsOf("gateway_edit_refused")).toHaveLength(1);
+  });
+
+  it("a closing edit that failed on the network is still tried again after a minute", async () => {
+    await pairOwner();
+    setRemoteMode(store, true, "app", clock);
+    const id = railCard();
+    await pass();
+    tg.unreachable = true;
+    decideApproval(store, { id, decision: "deny", by: BY_OWNER, client: "app" }, clock);
+    await pass();
+    tg.unreachable = false;
+    expect(tg.find("git push")?.edits).toHaveLength(0);
+    clock = new Date(clock.getTime() + CLOSING_RETRY_MS + 1);
+    await pass();
+    expect(tg.find("git push")?.text).toContain("Answered: denied, by you in Studio");
+    expect(eventsOf("gateway_edit_refused")).toEqual([]);
+  });
+});
+
 
 describe("Remote mode gates outbound only; two taps decide through decideApproval with client telegram", () => {
   it("off: nothing is sent; /away from the paired chat turns it on and the card goes out; two taps decide it; the message is edited", async () => {

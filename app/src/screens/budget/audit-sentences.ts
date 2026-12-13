@@ -382,6 +382,10 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (f.on === false) return `Remote mode was turned off${via}.`;
     return "Remote mode was changed.";
   },
+  gateway_edit_refused: (p) => {
+    const g = reader(p);
+    return `${g("channel") ?? "A channel"} refused an edit to a message${withText(g("error"), ": ")}. It is not tried again; the decision itself is unchanged.`;
+  },
   gateway_send_failed: (p) => {
     const g = reader(p);
     return `A card could not be sent to ${g("channel") ?? "a channel"}${withText(g("error"), ": ")}. It is still open in Studio.`;
