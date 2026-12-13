@@ -439,6 +439,11 @@ export function descendantGroups(table: ProcessTable, leaderPid: number): Proces
  * without `-E` and with it, and only what `-E` adds after the arguments is
  * searched (`envTailsFromPs`). A process that started or ended between the two
  * reads is in one of them only and is skipped.
+ *
+ * macOS hides an Apple platform binary's environment (`/bin/bash`, `/bin/sleep`)
+ * from `ps -E` entirely, so a helper run by one is found only by the manager's
+ * tool-group tracking (D88). Captured on macOS 26.6.2:
+ * `docs/evidence/d88-ps-env-platform-binary-2026-12-13.md`.
  */
 export async function pidsHoldingEnv(name: string, value: string): Promise<number[]> {
   if (process.platform === "linux") return pidsHoldingEnvLinux(`${name}=${value}`);
@@ -457,11 +462,14 @@ export async function pidsHoldingEnv(name: string, value: string): Promise<numbe
   return holders;
 }
 
-/** `pid=` `command=` lines as a map: the text after the pid, one leading space dropped. */
+/** A `pid=` `command=` line: the pid, then any run of whitespace (ps pads the pid column), then the command. */
+const PS_PID_LINE = /^\s*(\d+)\s+(.*)$/;
+
+/** `pid=` `command=` lines as a map: the text after the pid and the whitespace that follows it. */
 function psCommandLines(text: string): Map<number, string> {
   const lines = new Map<number, string>();
   for (const line of text.split("\n")) {
-    const m = /^\s*(\d+) (.*)$/.exec(line);
+    const m = PS_PID_LINE.exec(line);
     if (m !== null) lines.set(Number(m[1]), m[2] as string);
   }
   return lines;
@@ -481,7 +489,7 @@ export function envTailsFromPs(plain: string, withEnv: string): Map<number, stri
   const tails = new Map<number, string>();
   let current: number | undefined;
   for (const line of withEnv.split("\n")) {
-    const m = /^\s*(\d+) (.*)$/.exec(line);
+    const m = PS_PID_LINE.exec(line);
     const pid = m === null ? undefined : Number(m[1]);
     const args = pid === undefined ? undefined : before.get(pid);
     if (pid !== undefined && args !== undefined && (m?.[2] as string).startsWith(args)) {
@@ -497,14 +505,14 @@ export function envTailsFromPs(plain: string, withEnv: string): Map<number, stri
   return tails;
 }
 
-/** `entry` (`NAME=value`) is one whole space-separated item of `tail`: preceded by a space and followed by a space or the end. */
+/** `entry` (`NAME=value`) is one whole whitespace-separated item of `tail`: preceded by whitespace and followed by whitespace or the end. */
 export function envTailHolds(tail: string, entry: string): boolean {
   let from = 0;
   for (;;) {
-    const at = tail.indexOf(` ${entry}`, from);
+    const at = tail.indexOf(entry, from);
     if (at < 0) return false;
-    const after = at + 1 + entry.length;
-    if (after === tail.length || tail[after] === " ") return true;
+    const after = at + entry.length;
+    if (at > 0 && /\s/.test(tail[at - 1] as string) && (after === tail.length || /\s/.test(tail[after] as string))) return true;
     from = at + 1;
   }
 }

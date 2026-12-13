@@ -787,7 +787,7 @@ describe("a token a detached process still carries outlives its session (D88)", 
 
   /**
    * A real process that idles, detached into its own process group the way a helper is, with `env`. Node, not
-   * `/bin/sleep`: macOS hides an Apple platform binary's environment from `ps -E` (probed 2026-12-13), and Homebrew's
+   * `/bin/sleep`: macOS hides an Apple platform binary's environment from `ps -E` (`docs/evidence/d88-ps-env-platform-binary-2026-12-13.md`), and Homebrew's
    * bash, which runs Loomwright's helpers here, is not one either.
    */
   const IDLE = "setTimeout(() => {}, 60000)";
@@ -832,6 +832,21 @@ describe("a token a detached process still carries outlives its session (D88)", 
     holder.kill("SIGKILL");
     await exited(holder);
     expect(await realHolders(ghDir)).toEqual([]);
+  });
+
+  it("reads the real ps lines captured for D88 (docs/evidence/d88-ps-env-platform-binary-2026-12-13.md): Homebrew bash shows its env, /bin/bash shows none", () => {
+    // Verbatim from the evidence file (macOS 26.6.2), with the pid column padded the way a multi-row ps read pads it.
+    const plain = ["39774 /opt/homebrew/bin/bash -c sleep 30; :", "  39775 /bin/bash -c sleep 30; :"].join("\n");
+    const withEnv = ["39774 /opt/homebrew/bin/bash -c sleep 30; : PATH=/usr/bin:/bin GH_CONFIG_DIR=/tmp/d88-evidence/brew/gh", "39775\t/bin/bash -c sleep 30; :"].join("\n");
+    const tails = envTailsFromPs(plain, withEnv);
+    expect([...tails.keys()]).toEqual([39774, 39775]);
+    expect(envTailHolds(tails.get(39774) as string, "GH_CONFIG_DIR=/tmp/d88-evidence/brew/gh")).toBe(true);
+    expect(tails.get(39775)).toBe("");
+    expect(envTailHolds(tails.get(39775) as string, "GH_CONFIG_DIR=/tmp/d88-evidence/platform/gh")).toBe(false);
+    // Any whitespace separates entries, not only one space.
+    expect(envTailHolds("\tA=1\t\tGH_CONFIG_DIR=/d/gh\n", "GH_CONFIG_DIR=/d/gh")).toBe(true);
+    expect(envTailHolds("  GH_CONFIG_DIR=/d/gh", "GH_CONFIG_DIR=/d/gh")).toBe(true);
+    expect(envTailHolds("GH_CONFIG_DIR=/d/gh", "GH_CONFIG_DIR=/d/gh")).toBe(false);
   });
 
   it("reads ps -E's environment tail only: an argument, a longer path, a newline in a value and a process that exec'd between the reads", () => {

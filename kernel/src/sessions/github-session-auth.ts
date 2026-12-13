@@ -26,7 +26,8 @@
 // manager found in the session's recorded tool groups when it ended is still
 // alive with the same start time (`retire`'s `tracked`: macOS hides the
 // environment of an Apple platform binary such as `/bin/bash` from `ps -E`,
-// probed 2026-12-13, so the environment alone would miss a helper run by it).
+// captured on macOS 26.6.2 in `docs/evidence/d88-ps-env-platform-binary-2026-12-13.md`,
+// so the environment alone would miss a helper run by it).
 // Both are read again every `GITHUB_TOKEN_HOLDER_RECHECK_MS`; the directory
 // goes once neither finds anything or both probes fail.
 //
