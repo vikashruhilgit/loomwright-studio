@@ -310,6 +310,19 @@ Each part is documented on its own page, a stub today that names what the later 
 | [repo policy](architecture/repo-policy.md) | the per-repo merge policy, detect and propose, trust-unprotected and the "merge when ready" flow (D40) |
 | [MCP connectors](architecture/mcp-connectors.md) | Jira and ClickUp as hosted MCP servers with OAuth 2.1 (D38) |
 
+## Messaging gateway (D77)
+
+`kernel/src/gateway/` sends the decisions that wait for the owner to the chat channels they connect, and applies the owner's answers from there through the same `decideApproval` the app's click uses. It is a feature with one due work (one pass at a time: inbound, reconcile, outbound), the owner's `/gateway` routes, and no tool. No LLM runs in it.
+
+- **The core (build 2)** keeps the delivery ledger (`gateway_messages`, migration 38). Each message carries its own random nonce, and a button carries only `g1:<nonce>:<n>`. The core also holds the inbound router (the pinned owner, in a private chat, or nothing), Remote mode and the timer (they gate outbound only), the two taps, and edit-on-decide.
+- **Pairing (build 3, `pairing.ts`)** uses a one-time code of 16 random bytes, good for 10 minutes and held in the kernel's memory only. The first `/start <code>` from a private chat pins that account and chat (`pinChannel`). `unpinChannel` forgets the pin and drops the channel's open messages, so a later pairing gets every pending decision afresh.
+- **Telegram (build 3, `telegram/`)** is an adapter behind `GatewayAdapter`.
+  - It runs a `getUpdates` long poll in its own loop, so a 50-second wait never holds up a pass. The offset never passes an update the core hasn't confirmed.
+  - The BotFather token lives in the Keychain only (`telegram/token.ts`). The colon is stored as a dot, because the writer takes no colon.
+  - The setup routes are `/gateway/telegram/*`, and every write is refused to a kernel-started session.
+  - The shipped daemon registers the adapter (`daemon-deps.ts`). It does nothing until a token is stored.
+- **The app** has a Telegram pane on Integrations (`app/src/screens/integrations/TelegramPane.tsx`). The main process may open `https://t.me/BotFather` and the kernel's own pairing link until it expires (`app/electron/open-external.ts`).
+
 ## Auth (D15, D16, D27, D29)
 
 - A pluggable provider interface: `subscription-token`, `api-key` (Keychain); `bedrock`, `vertex` later (D16).
