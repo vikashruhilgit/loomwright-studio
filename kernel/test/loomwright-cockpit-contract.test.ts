@@ -2,9 +2,10 @@
 // optional fields parse drop-not-throw, a script must stay inside the install (`isInsideResolved`, symlinks
 // followed), and each section resolves from the contract alone, else the pinned table for the exact version, else
 // nothing. Every install is a fixture under a temp dir: no test reads a real Loomwright install.
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { changesOf, cockpitActionsOf } from "../src/loomwright/actions.js";
 import { loomwrightCapabilities } from "../src/loomwright/capabilities.js";
@@ -434,5 +435,78 @@ describe("wrong-typed entries and fields, and escaping scripts, are dropped with
     const contract = readLoomwrightContract(install("valid"), quiet());
     for (const c of contract.commands) expect(Object.keys(c).sort(), c.name).toEqual(["description", "name"]);
     expect(contract.cockpit).toEqual({ reports: null, actions: null, setup: null, signals: null, command_effects_declared: false, dropped: [] });
+  });
+});
+
+describe("explicit null, as Loomwright's contract allows it: reports[].schema_version and actions[].report", () => {
+  /** The real 18.18.0 `reports[]` and `actions[]`, verbatim (`fixtures/loomwright/cockpit-18.18.0.json`). */
+  const real = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "loomwright", "cockpit-18.18.0.json"), "utf8")) as {
+    reports: Record<string, unknown>[];
+    actions: Record<string, unknown>[];
+  };
+
+  function install18180(edit?: (c: Record<string, unknown>) => void): string {
+    const c = fixtureContract("valid");
+    c.plugin_version = "18.18.0";
+    c.reports = real.reports.map((r) => ({ ...r }));
+    c.actions = real.actions.map((a) => ({ ...a }));
+    edit?.(c);
+    const dir = install(c);
+    mkdirSync(join(dir, "scripts"), { recursive: true });
+    for (const e of [...real.reports, ...real.actions]) writeFileSync(join(dir, e.script as string), "#!/bin/sh\n");
+    return dir;
+  }
+
+  it("the real 18.18.0 entries all parse with no drop note: machine-load, loop-evidence, automate-hold and automate-release survive with null", () => {
+    const sink = quiet();
+    const contract = readLoomwrightContract(install18180(), sink);
+    expect(contract.cockpit?.dropped).toEqual([]);
+    expect(sink.lines).toEqual([]);
+    expect(contract.cockpit?.reports?.map((r) => r.name)).toEqual(real.reports.map((r) => r.name));
+    expect(contract.cockpit?.actions?.map((a) => a.name)).toEqual(real.actions.map((a) => a.name));
+    const report = (name: string) => contract.cockpit?.reports?.find((r) => r.name === name);
+    const action = (name: string) => contract.cockpit?.actions?.find((a) => a.name === name);
+    expect(report("machine-load")).toEqual({ name: "machine-load", script: "scripts/machine-load.sh", args: ["--json"], schema_version: null, typical_seconds: null, host_mode_safe: true, scope: "machine" });
+    expect(report("loop-evidence")).toEqual({ name: "loop-evidence", script: "scripts/build-loop-evidence.sh", args: ["--jsonl"], schema_version: null, typical_seconds: null, host_mode_safe: true, scope: "checkout" });
+    expect(report("curation-status")?.schema_version).toBe(2);
+    expect(action("automate-hold")).toMatchObject({ name: "automate-hold", report: null, script: "scripts/automate-hold.sh", effect: "outward", manual_only: true, needs_input: ["runfile", "reason", "owner_command"] });
+    expect(action("automate-release")).toMatchObject({ name: "automate-release", report: null, script: "scripts/automate-hold.sh", effect: "outward", manual_only: true, needs_input: ["runfile", "owner_command"] });
+    expect(action("janitor-act")?.report).toBe("janitor");
+
+    // And they reach the cockpit: the resolved contract keeps all four from the contract.
+    const resolved = resolveCockpitContract(contract);
+    expect(resolved.reports.filter((r) => r.name === "machine-load" || r.name === "loop-evidence").map((r) => [r.name, r.schema_version, r.source])).toEqual([
+      ["machine-load", null, "contract"],
+      ["loop-evidence", null, "contract"],
+    ]);
+    expect(resolved.actions.filter((a) => a.report === null).map((a) => a.name)).toEqual(["automate-hold", "automate-release"]);
+  });
+
+  it("null is allowed for exactly these two fields: a wrong type there, and null anywhere else, is still dropped and noted", () => {
+    const sink = quiet();
+    const contract = readLoomwrightContract(
+      install18180((c) => {
+        const reports = c.reports as Record<string, unknown>[];
+        const actions = c.actions as Record<string, unknown>[];
+        (reports[0] as Record<string, unknown>).schema_version = -1;
+        (reports[1] as Record<string, unknown>).schema_version = "1";
+        (reports[2] as Record<string, unknown>).typical_seconds = null;
+        (reports[3] as Record<string, unknown>).scope = null;
+        (actions[0] as Record<string, unknown>).report = 42;
+        (actions[1] as Record<string, unknown>).report = "";
+        (actions[2] as Record<string, unknown>).refuses = null;
+      }),
+      sink,
+    );
+    expect(contract.cockpit?.dropped).toEqual([
+      "reports[0].schema_version: must be a non-negative integer",
+      "reports[1].schema_version: must be a non-negative integer",
+      "reports[2].typical_seconds: must be a non-negative integer",
+      "reports[3].scope: must be a non-empty string",
+      "actions[0].report: must be a non-empty string",
+      "actions[1].report: must be a non-empty string",
+      "actions[2].refuses: must be a non-empty string",
+    ]);
+    expect(sink.lines).toHaveLength(7);
   });
 });

@@ -3473,7 +3473,7 @@ export interface LoomwrightCatalogueEntry {
   readonly secret_input: boolean;
   /** A guarded action's own statement of what it refuses to do; null for a command. */
   readonly refuses: string | null;
-  /** The report a guarded action acts on; null for a command. */
+  /** The report a guarded action acts on; null for a command, and for an action that takes no row ids (18.18.0's automate-hold). */
   readonly report: string | null;
   readonly source: LoomwrightSource | null;
   /** The owner's stored mode (no stored mode: `manual`); when `forced_manual` is set it runs as `manual` whatever this says. */
