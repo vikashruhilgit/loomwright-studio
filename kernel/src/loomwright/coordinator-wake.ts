@@ -41,8 +41,8 @@
 // project's Automate mode is Manual (the owner drives it); the run file does not read `running` (paused, done: the
 // owner's to resume); the run lock is held by a live process (a coordinator is running, perhaps the owner's own in a
 // terminal); a kernel run session is live in the checkout (single drain: one coordinator per checkout, and no wake
-// while one is live); the coordinator's last session did not end `completed` (the owner stopped or killed it, or it
-// failed: the owner decides); or its lanes were stopped. Budgets, the cap and admission apply at the launch, as for any
+// while one is live); the coordinator's last session did not end `completed` or `interrupted` (the owner stopped or
+// killed it, or it failed: the owner decides; D87: a kernel restart's `interrupted` ran nothing and is no one's decision); or its lanes were stopped. Budgets, the cap and admission apply at the launch, as for any
 // run session. The launch checks the run again (`staleCoordinatorWake`) before it starts.
 //
 // D81: a wake the kernel's own policy spent. A key wakes once, so a woken coordinator whose turn the kernel's command
@@ -72,9 +72,9 @@ import { readActiveRunState } from "../automate/retired-runs.js";
 import { AUTOMATE_RUN_KEY, latestRunSessionOf, runLaunchOf } from "../automate/run-sessions.js";
 import { liveRunSessions } from "../automate/run-queue.js";
 import { resolvedPath } from "../protected-paths.js";
-import { isTerminalStatus } from "../sessions/types.js";
-import type { SessionStatus } from "../sessions/types.js";
+import { hasEnded } from "../sessions/types.js";
 import { autoResumeLines, autoResumeScriptOf } from "./auto-resume.js";
+import { settleWatchdogCards, watchLanes, watchdogReleased } from "./lane-watchdog.js";
 import { LANE_STOP_EVENT, LANE_WATCH_MS, openLaneRuns } from "./lane-watch.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
@@ -221,7 +221,7 @@ function endReason(store: Store, id: number): string | null {
 }
 
 /** The pending (not yet started) launch of `runId` in `checkout`, a resume or a continuation, by queue id. */
-function queuedLaunchOf(store: Store, runId: string, checkout: string): number | undefined {
+export function queuedLaunchOf(store: Store, runId: string, checkout: string): number | undefined {
   const want = resolve(checkout);
   const rows = store
     .prepare<[string], { id: number; checkout: unknown }>(
@@ -284,8 +284,10 @@ export function wakeBlock(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
   if (doc.run_status !== "running" || !runFileRunning(run.checkout, run.parent_run_id)) return `run_not_running: ${doc.run_status ?? "unreadable"}`;
   const coord = deps.getSession(run.coordinator_session);
   if (coord === undefined) return "coordinator_unknown";
-  if (!isTerminalStatus(coord.status as SessionStatus)) return "coordinator_live";
-  if (coord.status !== "completed") return `coordinator_${coord.status}`;
+  if (!hasEnded(coord.status)) return "coordinator_live";
+  // D87: a coordinator a kernel restart interrupted ran nothing since; the kernel ended it, not the owner, so its run
+  // wakes as after a completed turn. A stopped, failed or abandoned one is the owner's to resume.
+  if (coord.status !== "completed" && coord.status !== "interrupted") return `coordinator_${coord.status}`;
   const reason = endReason(store, run.coordinator_session);
   if (reason === "owner_stop" || reason === "owner_kill") return reason;
   const stopped = store
@@ -337,10 +339,14 @@ function wakeFor(store: Store, laneRun: number, key: string): { readonly queue_i
  *   (a stored skip) is `notify`.
  * - No wake recorded yet: `hold` while a wake is coming (nothing blocks it, or only a block that clears by itself);
  *   `notify` when none is (the kill switch, Manual mode, the owner's Stop or Kill, ...), as before D63.
+ * - D87: `notify` once the watchdog released the hold (`./lane-watchdog.ts`): the hold sat with no card and nothing
+ *   coming for the owner's period, so a `hold` read above was not followed by anything.
  * Reads only.
  */
 export function scopeHoldNotice(store: Store, run: LaneRunRow, lane: string, deps: Pick<CoordinatorWakeDeps, "getSession" | "killSwitchEngaged">): "notify" | "hold" {
   const key = `state ${lane} scope_hold`;
+  // D87: the watchdog found this hold with no card and nothing coming for the owner's period, and released it.
+  if (watchdogReleased(store, run.id, lane)) return "notify";
   if (seenKeys(store, run.id).has(key)) {
     const wake = wakeFor(store, run.id, key);
     if (wake === undefined) return "notify";
@@ -358,7 +364,7 @@ export function scopeHoldNotice(store: Store, run: LaneRunRow, lane: string, dep
     }
     if (typeof session !== "number") return "notify";
     const row = deps.getSession(session);
-    if (row !== undefined && !isTerminalStatus(row.status as SessionStatus)) return "hold";
+    if (row !== undefined && !hasEnded(row.status)) return "hold";
     const asked = store.prepare<[number], number>("SELECT 1 FROM approvals WHERE requesting_session = ? AND status = 'pending' LIMIT 1").pluck().get(session);
     if (asked !== undefined) return "hold";
     // The owner decided that card: its continuation (a `continue` of the same run) is queued or running and will act.
@@ -523,15 +529,27 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
       }
     }
     if (wakeKeys.length === 0) return { lane_run: run.id, ...(notWoken ?? { woke: false, why: "nothing_new", keys: [] }) };
-    const launch = runLaunchOf(store, run.coordinator_session);
-    if (launch === undefined) return { lane_run: run.id, woke: false, why: "no_kernel_launch", keys: wakeKeys };
-    const resume: Record<string, unknown> = { kind: "resume", run_id: run.parent_run_id, coordinator_wake: run.id };
-    for (const f of ATTRIBUTION) if (launch.run[f] !== undefined) resume[f] = launch.run[f];
-    const n = (store.prepare<[string, number], number>("SELECT COUNT(*) FROM events WHERE kind = ? AND json_extract(payload_json, '$.lane_run') = ?").pluck().get(COORDINATOR_WAKE_EVENT, run.id) ?? 0) + 1;
-    const q = enqueueEvent(store, { kind: "message", payload: { agent: launch.agent, [AUTOMATE_RUN_KEY]: resume }, sourceRef: `${COORDINATOR_WAKE_REF}:${run.id}:${n}` }, deps.now());
-    appendEvent(store, COORDINATOR_WAKE_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: wakeKeys, queue_id: q.id, joined: false, ...(merge?.kind === "resumed" ? { via: "loomwright_auto_resume", lines: merge.lines } : {}) }, at);
-    return { lane_run: run.id, woke: true, queue_id: q.id, keys: wakeKeys };
+    const q = queueCoordinatorWake(store, run, wakeKeys, deps.now(), merge?.kind === "resumed" ? { via: "loomwright_auto_resume", lines: merge.lines } : {});
+    if (q === undefined) return { lane_run: run.id, woke: false, why: "no_kernel_launch", keys: wakeKeys };
+    return { lane_run: run.id, woke: true, queue_id: q, keys: wakeKeys };
   });
+}
+
+/**
+ * Queue one resume of `run`'s coordinator carrying `keys` (the launch an owner's Resume makes, with `coordinator_wake`
+ * set) and record its `coordinator_wake` event with `extra`; answers the queue id, or `undefined` when the coordinator
+ * has no kernel launch to copy (nothing queued). Writes only; every gate is the caller's, and the launch checks the run
+ * again before it starts (`staleCoordinatorWake`, single drain, admission). Call it inside a transaction.
+ */
+export function queueCoordinatorWake(store: Store, run: LaneRunRow, keys: readonly string[], now: Date, extra: Readonly<Record<string, unknown>> = {}): number | undefined {
+  const launch = runLaunchOf(store, run.coordinator_session);
+  if (launch === undefined) return undefined;
+  const resume: Record<string, unknown> = { kind: "resume", run_id: run.parent_run_id, coordinator_wake: run.id };
+  for (const f of ATTRIBUTION) if (launch.run[f] !== undefined) resume[f] = launch.run[f];
+  const n = (store.prepare<[string, number], number>("SELECT COUNT(*) FROM events WHERE kind = ? AND json_extract(payload_json, '$.lane_run') = ?").pluck().get(COORDINATOR_WAKE_EVENT, run.id) ?? 0) + 1;
+  const q = enqueueEvent(store, { kind: "message", payload: { agent: launch.agent, [AUTOMATE_RUN_KEY]: resume }, sourceRef: `${COORDINATOR_WAKE_REF}:${run.id}:${n}` }, now);
+  appendEvent(store, COORDINATOR_WAKE_EVENT, { sessionId: run.coordinator_session, taskId: null }, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: [...keys], queue_id: q.id, joined: false, ...extra }, now.toISOString());
+  return q.id;
 }
 
 /** The pid in a `fire` line: `resumed the coordinator (pid <n>)` or `held — claimed by pid <n>`. */
@@ -641,6 +659,12 @@ async function mergeDecision(store: Store, r: LaneRunRow, doc: WakeDoc, install:
 export async function wakeCoordinators(store: Store, deps: CoordinatorWakeDeps): Promise<WakeOutcome[]> {
   const run = deps.run ?? runScript;
   const out: WakeOutcome[] = [];
+  try {
+    // D87: a watchdog card the owner decided queues its wake (or leaves the lane) before this pass reads the waits.
+    settleWatchdogCards(store, deps.now());
+  } catch {
+    // Tried again on a later pass.
+  }
   for (const r of openLaneRuns(store)) {
     try {
       const install = deps.installOf(r.coordinator_session);
@@ -653,6 +677,8 @@ export async function wakeCoordinators(store: Store, deps: CoordinatorWakeDeps):
         continue;
       }
       out.push(applyWake(store, r, doc, deps, await mergeDecision(store, r, doc, install, deps, run)));
+      // D87: the same read, for the watchdog: a wait nothing acts on gets a wake or a card within the owner's period.
+      watchLanes(store, r, doc, deps);
     } catch {
       // A run that can't be read or recorded now is tried again on a later pass; it never fails the due work.
     }

@@ -50,6 +50,20 @@ export function isTerminalStatus(status: string): boolean {
 }
 
 /**
+ * The statuses in which nothing of the session runs, and nothing will without an explicit resume: the terminal ones and
+ * `interrupted` (its kernel is gone and its process group gone or proven foreign). D87: no read of "live", "in flight"
+ * or "toward a limit" counts such a session (live, 2026-12-12: session 524, interrupted by a kernel restart, held the
+ * one-run limit and blocked every coordinator wake for 7 hours). `orphaned` is not one: its group may still run, so it
+ * still counts, failing toward the limit.
+ */
+export const ENDED_STATUSES: readonly SessionStatus[] = [...TERMINAL_STATUSES, "interrupted"];
+
+/** Whether nothing of a session with `status` runs (`ENDED_STATUSES`); the opposite is live, in flight. */
+export function hasEnded(status: string): boolean {
+  return (ENDED_STATUSES as readonly string[]).includes(status);
+}
+
+/**
  * The ended statuses a continuation (`StartSessionParams.continueFrom`) may resume the conversation of. Never
  * `abandoned` (its group may be alive), and never `interrupted`/`orphaned`, which only `resumeSession` takes. The
  * manager enforces it; D47's run continuation (`automate/launch.ts`) reads the same list, so the two cannot drift.

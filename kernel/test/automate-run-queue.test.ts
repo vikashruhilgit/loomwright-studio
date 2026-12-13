@@ -17,7 +17,9 @@ import type { AutomateRunPayload } from "../src/automate/launch.js";
 import {
   DEQUEUED_BY_OWNER,
   RUN_LIMIT_FILE,
+  checkoutBusy,
   isRunQueueWrite,
+  liveRunSessions,
   moveQueuedRun,
   queuedRuns,
   readRunLimit,
@@ -34,6 +36,7 @@ import { AdmissionRefusedError } from "../src/sessions/index.js";
 import type { SessionHandle, SessionRow, StartSessionParams } from "../src/sessions/index.js";
 import { Store } from "../src/store/index.js";
 import { installRunFiles, makeCheckout, writeRunLock } from "./fixtures/loomwright-run-files/harness.js";
+import { runSessionLive } from "../src/gui/paused-runs.js";
 import { events } from "./loop-helpers.js";
 
 const MODEL = "claude-opus-4-1";
@@ -191,6 +194,28 @@ describe("the owner's limit of runs at once (lq1)", () => {
     expect(e.startedIn()).toEqual(["x", "y"]);
     expect(e.stepOf(a)).toEqual({ session_id: 101 });
     expect(e.stepOf(b)).toEqual({ session_id: 102 });
+  });
+
+  // D87 gap 1 (live, 2026-12-12/13): coordinator session 524, interrupted by a kernel restart (`kernel_shutdown`), held
+  // the one-run limit for 7 hours, so studio-sandbox's resume (queue row 14033) waited `run limit reached: 1 of 1`, and
+  // the Queue tab offered no Resume for its own run. An interrupted session runs nothing: it holds no slot.
+  it("a run session a kernel restart interrupted holds no run slot, keeps no checkout busy, and hides no Resume", async () => {
+    const e = env();
+    e.queue(e.x);
+    await e.loop.tick();
+    expect(e.startedIn()).toEqual(["x"]);
+    e.store.prepare("UPDATE sessions SET status = 'interrupted' WHERE id = 101").run();
+    expect(liveRunSessions(e.store)).toEqual([]);
+    expect(checkoutBusy(e.store, e.x, { kind: "backlog" })).toBeUndefined();
+    expect(runSessionLive(e.store, "mason", e.x)).toBe(false);
+    const b = e.queue(e.y);
+    await e.loop.tick();
+    expect(e.startedIn()).toEqual(["x", "y"]);
+    expect(e.stepOf(b)).toEqual({ session_id: 102 });
+    // `orphaned` may still run (its group was not proven gone): it still counts, failing toward the limit.
+    e.store.prepare("UPDATE sessions SET status = 'orphaned' WHERE id = 101").run();
+    expect(liveRunSessions(e.store).map((s) => s.id)).toEqual([101, 102]);
+    expect(runSessionLive(e.store, "mason", e.x)).toBe(true);
   });
 
   it("set to 2: two checkouts start side by side, a second run in one of them still waits for it", async () => {

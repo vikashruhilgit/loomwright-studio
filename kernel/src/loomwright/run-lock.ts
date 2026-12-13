@@ -30,7 +30,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/index.js";
-import { TERMINAL_STATUSES } from "../sessions/types.js";
+import { ENDED_STATUSES } from "../sessions/types.js";
 
 /**
  * Loomwright's reclaim age for a lock whose holder is dead, in seconds
@@ -38,9 +38,6 @@ import { TERMINAL_STATUSES } from "../sessions/types.js";
  * recorded pid is dead ... AND age >= LOCK_TTL_SECONDS (1800s)").
  */
 export const LOOMWRIGHT_LOCK_TTL_SECONDS = 1800;
-
-/** A session status whose process the kernel no longer runs: every terminal status, and `interrupted` (kernel shutdown). */
-const ENDED_STATUSES: readonly string[] = [...TERMINAL_STATUSES, "interrupted"];
 
 /** A Loomwright session id as `close-stranded-run.sh` keeps it (`tr -cd 'A-Za-z0-9_-'`). */
 const LOCK_SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;

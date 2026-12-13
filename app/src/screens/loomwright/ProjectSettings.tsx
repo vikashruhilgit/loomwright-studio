@@ -12,6 +12,7 @@
 //               hands the owner only risky ones or diversions; approval cards stay the owner's. Shown only when the
 //               kernel reports it, and sent only then.
 //   Run limit   runs at once across every project (lq1, D55), `PUT /automate/run-queue/limit`; unset is one at a time.
+//   Stuck lanes the lane watchdog's period and action (D87), `PUT /automate/lane-watchdog`; unset runs its shown default.
 //   Merging     not set up in Studio (the owner parked lq4/lq7 on 2026-12-06): a placeholder that says to merge by hand.
 //               D80: "When a merge overlaps a live lane": Warn (Loomwright's default), Refuse or Off, and the three
 //               limits of a simple conflict, read with Loomwright's `merge-overlap-policy get` for the project's repo and
@@ -31,7 +32,8 @@ import { Button } from "../../components/Button/Button";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { type Reply } from "../schedules/model";
-import { readManager, readManagerAnswers, readOverlapPolicy, readQuestionSettings, readRunQueue, replyProblem, saveOverlapPolicy, saveQuestionSettings, send, setManager, setRunLimit, usePolledRead, type PolledRead } from "./cockpit-api";
+import { readLaneWatchdog, readManager, readManagerAnswers, readOverlapPolicy, readQuestionSettings, readRunQueue, replyProblem, saveOverlapPolicy, saveQuestionSettings, send, setLaneWatchdog, setManager, setRunLimit, usePolledRead, type PolledRead } from "./cockpit-api";
+import type { LaneWatchdogAction } from "../../api/contract";
 import { timeText } from "./model";
 import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
@@ -405,6 +407,82 @@ function RunLimit({ api, pollMs }: Pick<TabProps, "api" | "pollMs">) {
   );
 }
 
+// ---- Stuck lanes (D87) ------------------------------------------------------------------------------------------------
+
+/** The watchdog's period bounds (`PUT /automate/lane-watchdog`). */
+export const WATCHDOG_MINUTES_MAX = 1440;
+
+/** Each action in the owner's words. */
+export const WATCHDOG_ACTION_WORDS: Readonly<Record<LaneWatchdogAction, string>> = Object.freeze({
+  wake_or_card: "Wake the run's coordinator; if it can't be woken, or the wake didn't help, ask in Approvals",
+  card: "Ask in Approvals only (never wake by itself)",
+  off: "Off: do nothing (a stuck lane waits silently)",
+});
+
+function LaneWatchdog({ api, pollMs }: Pick<TabProps, "api" | "pollMs">) {
+  const polled = usePolledRead("settings-lane-watchdog", () => readLaneWatchdog(api), () => false, pollMs);
+  const { read, reload } = polled;
+  const setting = read.lastOk?.setting;
+  const form = useOwnerDraft<{ readonly minutes: string; readonly action: LaneWatchdogAction }>(polled);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  if (setting === undefined) {
+    const latest = read.latest;
+    return <Note testId="loomwright-settings-watchdog-state">{latest === undefined || latest.kind === "ok" ? "Reading the stuck-lane setting…" : `The stuck-lane setting can't be read: ${replyProblem("GET /automate/lane-watchdog", latest)}.`}</Note>;
+  }
+  const shown = form.draft ?? { minutes: String(setting.effective.after_minutes), action: setting.effective.action };
+  const minutes = wholeOrEmpty(shown.minutes, 1, WATCHDOG_MINUTES_MAX);
+  const valid = typeof minutes === "number";
+  const dirty = !form.settling && (minutes !== setting.effective.after_minutes || shown.action !== setting.effective.action);
+  const write = async (value: { readonly after_minutes: number; readonly action: LaneWatchdogAction } | null): Promise<void> => {
+    setBusy(true);
+    setProblem(null);
+    const reply = await setLaneWatchdog(api, value);
+    setBusy(false);
+    if (reply.kind !== "ok") setProblem(refusalText(reply, "PUT /automate/lane-watchdog"));
+    else form.saved();
+    reload();
+  };
+  const def = setting.default;
+  const now =
+    setting.state === "set"
+      ? `Set: after ${setting.effective.after_minutes} min. ${WATCHDOG_ACTION_WORDS[setting.effective.action]}.`
+      : `${setting.state === "invalid" ? "The setting file can't be read, so the default runs" : "Not set, so the default runs"}: after ${def.after_minutes} min. ${WATCHDOG_ACTION_WORDS[def.action]}.`;
+  return (
+    <div data-testid="loomwright-settings-watchdog" data-state={setting.state}>
+      <p data-testid="loomwright-settings-watchdog-now">{now}</p>
+      <p className="loomwright-quiet">
+        {"When a lane of a parallel run waits for its coordinator (held, stalled, held for load) with no card in Approvals and no wake coming, Studio acts after this many minutes, across every project. A held lane's own question goes to Approvals first, where the Manager can answer it."}
+      </p>
+      <div className="loomwright-queue-start-row">
+        <TextField label="Minutes" hint={`1 to ${WATCHDOG_MINUTES_MAX}.`} inputMode="numeric" value={shown.minutes} error={valid ? undefined : `A whole number from 1 to ${WATCHDOG_MINUTES_MAX}.`} disabled={busy} onChange={(e) => form.edit({ ...shown, minutes: e.target.value })} data-testid="loomwright-settings-watchdog-minutes" />
+        <SelectField label="Then" value={shown.action} disabled={busy} onChange={(e) => form.edit({ ...shown, action: e.target.value as LaneWatchdogAction })} data-testid="loomwright-settings-watchdog-action">
+          {(Object.keys(WATCHDOG_ACTION_WORDS) as LaneWatchdogAction[]).map((a) => (
+            <option key={a} value={a}>
+              {WATCHDOG_ACTION_WORDS[a]}
+            </option>
+          ))}
+        </SelectField>
+      </div>
+      <div className="loomwright-queue-start-row">
+        <Button size="row" variant="secondary" loading={busy} disabled={!valid || !dirty} onClick={() => void (valid ? write({ after_minutes: minutes, action: shown.action }) : undefined)} data-testid="loomwright-settings-watchdog-save">
+          Save stuck-lane setting
+        </Button>
+        {setting.state === "unset" ? null : (
+          <Button size="row" variant="ghost" disabled={busy} onClick={() => void write(null)} data-testid="loomwright-settings-watchdog-default">
+            Use the default
+          </Button>
+        )}
+      </div>
+      {problem === null ? null : (
+        <p className="loomwright-problem" role="alert">
+          {problem}
+        </p>
+      )}
+    </div>
+  );
+}
+
 // ---- Answers ---------------------------------------------------------------------------------------------------------
 
 /** One Manager answer: who answered which question of which run, the answer, and each citation (file and quote). */
@@ -586,6 +664,10 @@ export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
       <section className="loomwright-group" aria-label="Run limit">
         <h3 className="loomwright-label">Run limit</h3>
         <RunLimit api={api} pollMs={pollMs} />
+      </section>
+      <section className="loomwright-group" aria-label="Stuck lanes">
+        <h3 className="loomwright-label">Stuck lanes</h3>
+        <LaneWatchdog api={api} pollMs={pollMs} />
       </section>
       <section className="loomwright-group" aria-label="Merging">
         <h3 className="loomwright-label">Merging</h3>

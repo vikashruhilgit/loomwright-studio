@@ -212,6 +212,33 @@ describe("Run settings", () => {
     expect(screen.getByTestId("loomwright-settings-questions-unsaved")).toBeTruthy();
   });
 
+  // D87: the lane watchdog's period and action are the owner's (invariant 1); unset shows the default that runs.
+  it("stuck lanes: shows the default that runs while unset, saves the owner's minutes and action, and goes back to the default", async () => {
+    const fake = kernel();
+    const DEFAULT = { after_minutes: 20, action: "wake_or_card" as const };
+    let stored: { after_minutes: number; action: "wake_or_card" | "card" | "off" } | null = null;
+    const view = () => ({ state: stored === null ? ("unset" as const) : ("set" as const), after_minutes: stored?.after_minutes ?? null, action: stored?.action ?? null, effective: stored ?? DEFAULT, default: DEFAULT });
+    const puts: unknown[] = [];
+    fake.route("GET /automate/lane-watchdog", () => ok({ setting: view(), waits: [] }));
+    fake.route("PUT /automate/lane-watchdog", (req) => {
+      puts.push(req.body);
+      const b = req.body as { after_minutes?: number; action?: "card"; setting?: null };
+      stored = b.setting === null ? null : { after_minutes: b.after_minutes as number, action: b.action as "card" };
+      return ok({ setting: view() });
+    });
+    mount(fake);
+    expect((await screen.findByTestId("loomwright-settings-watchdog-now")).textContent).toBe("Not set, so the default runs: after 20 min. Wake the run's coordinator; if it can't be woken, or the wake didn't help, ask in Approvals.");
+    expect((screen.getByTestId("loomwright-settings-watchdog-save") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByTestId("loomwright-settings-watchdog-default")).toBeNull();
+    fireEvent.change(screen.getByTestId("loomwright-settings-watchdog-minutes"), { target: { value: "45" } });
+    fireEvent.change(screen.getByTestId("loomwright-settings-watchdog-action"), { target: { value: "card" } });
+    fireEvent.click(screen.getByTestId("loomwright-settings-watchdog-save"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-watchdog-now").textContent).toBe("Set: after 45 min. Ask in Approvals only (never wake by itself)."));
+    fireEvent.click(screen.getByTestId("loomwright-settings-watchdog-default"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-watchdog").getAttribute("data-state")).toBe("unset"));
+    expect(puts).toEqual([{ after_minutes: 45, action: "card" }, { setting: null }]);
+  });
+
   it("run limit: Save is off while an accepted save's read is in flight, and an edit made before that read lands survives it", async () => {
     const fake = kernel();
     let putDone = false;

@@ -123,7 +123,7 @@ import type { Store } from "../store/index.js";
 import { appendEvent, isPositiveId, messageOf } from "../loop/internal.js";
 import type { EventContext, EventSessions } from "../loop/types.js";
 import { resolvedPath } from "../protected-paths.js";
-import { AdmissionRefusedError, SessionError, TERMINAL_STATUSES, isContinuableStatus, isTerminalStatus } from "../sessions/types.js";
+import { AdmissionRefusedError, ENDED_STATUSES, SessionError, hasEnded, isContinuableStatus } from "../sessions/types.js";
 import type { SessionHandle, ToolPolicy } from "../sessions/types.js";
 import { CLAIM_OFF_OWNERS, studioClaimHolder } from "../sessions/kernel-env.js";
 import { prClaimOf } from "../playbooks/types.js";
@@ -690,17 +690,17 @@ function runIsParallel(checkout: string, runId: string): boolean {
   }
 }
 
-/** The id of a non-terminal session this handler started (an `automate-run` step's stored `session_id`) for `agent` in `checkout`, if any. */
+/** The id of a session this handler started that has not ended (`ENDED_STATUSES`: an interrupted one has, D87) (an `automate-run` step's stored `session_id`) for `agent` in `checkout`, if any. */
 function liveRunSession(store: EventContext["store"], sessions: EventSessions, agent: string, checkout: string, except?: number): number | undefined {
   // `sessions.cwd` is the REALPATH of the start cwd (the manager's `resolvedPath`), so compare realpaths: a symlinked
   // workspace (or macOS /tmp, /var) never matches on `resolve()` alone. `resolvedPath` never throws (a missing path
   // resolves as far as it exists), so a deleted checkout compares lexically instead of wedging the event.
   const want = resolvedPath(checkout);
   // The candidates are scoped in SQL, so the answer never depends on how many other `automate-run` steps exist: the
-  // run sessions this handler started (the steps' stored `session_id`) that are this agent's and not terminal. The
+  // run sessions this handler started (the steps' stored `session_id`) that are this agent's and have not ended. The
   // `CASE json_valid` keeps a malformed `result_json` from raising (SQLite does not order AND operands). The cwd
   // (a realpath compare) and the terminal check are then made on the session row itself.
-  const placeholders = TERMINAL_STATUSES.map(() => "?").join(", ");
+  const placeholders = ENDED_STATUSES.map(() => "?").join(", ");
   const ids = store
     .prepare<unknown[], number>(
       `SELECT s.id FROM sessions s WHERE s.agent = ? AND s.status NOT IN (${placeholders}) AND s.id IN (
@@ -709,12 +709,12 @@ function liveRunSession(store: EventContext["store"], sessions: EventSessions, a
        ORDER BY s.id DESC`,
     )
     .pluck()
-    .all(agent, ...TERMINAL_STATUSES);
+    .all(agent, ...ENDED_STATUSES);
   for (const id of ids) {
     if (!isPositiveId(id) || id === except) continue;
     const row = sessions.getSession(id);
     if (row === undefined || row.agent !== agent || row.cwd === null || resolvedPath(row.cwd) !== want) continue;
-    if (!isTerminalStatus(row.status)) return id;
+    if (!hasEnded(row.status)) return id;
   }
   return undefined;
 }

@@ -322,7 +322,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
     ]);
     detail = parseLaneStatusDetail(status.stdout);
     if (detail === undefined) readError = readError ?? `lane_status_unreadable: ${firstLine(status.stdout) || firstLine(status.stderr) || `exit ${String(status.code)}`}`;
-    if (inbox.ok) questions = await questionViews(run, install, r, inbox.questions, answersScopeQuestion(install) && answersScopeQuestion((deps.answerInstallOf ?? deps.installOf)(r.coordinator_session)));
+    if (inbox.ok) questions = await questionViews(store, run, install, r, inbox.questions, answersScopeQuestion(install) && answersScopeQuestion((deps.answerInstallOf ?? deps.installOf)(r.coordinator_session)));
     else readError = readError ?? inbox.reason;
   }
   const kernelStates = new Map((kernel?.states ?? []).map((s) => [s.lane, s.state]));
