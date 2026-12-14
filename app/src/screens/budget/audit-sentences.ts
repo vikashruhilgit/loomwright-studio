@@ -794,6 +794,28 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (typeof f.after_minutes !== "number" || typeof f.action !== "string") return "You set the stuck-lane watchdog back to its default.";
     return `You set the stuck-lane watchdog to act after ${f.after_minutes} min: ${f.action === "off" ? "off" : f.action === "card" ? "ask in Approvals only" : "wake the coordinator, else ask"}.`;
   },
+  // D91: the run stall net (`kernel/src/loomwright/run-stall.ts`): a linked run goes still with nothing working, coming
+  // or pending (`{lane_run, parent_run_id, lanes}`), it moves again (`{stall, why}`), the owner is asked (`{stall,
+  // approval_id, quiet_minutes, message_from}`), and a stall card's decision is acted on (`{approval_id, outcome}`).
+  run_stall_started: (p) => `Run${withText(reader(p)("parent_run_id"), " ")} went still: no lane working, nothing starting or running for it, and no card pending.`,
+  run_stall_ended: (p) => {
+    const g = reader(p);
+    return `Run${withText(g("parent_run_id"), " ")} moved again${paren(g("why"))}.`;
+  },
+  run_stall: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const minutes = typeof f.quiet_minutes === "number" && Number.isFinite(f.quiet_minutes) ? ` for ${f.quiet_minutes} min` : "";
+    return `Run${withText(g("parent_run_id"), " ")} stood still${minutes} with nothing coming, so the kernel asked you in Approvals${typeof f.approval_id === "number" && Number.isFinite(f.approval_id) ? ` (#${f.approval_id})` : ""}.`;
+  },
+  run_stall_settled: (p) => {
+    const f = fields(p);
+    const card = typeof f.approval_id === "number" && Number.isFinite(f.approval_id) ? `card #${f.approval_id}` : "a stalled-run card";
+    if (f.outcome === "woke") return `On your yes to ${card}, the kernel queued a resume of the run's coordinator.`;
+    if (f.outcome === "left") return `You left the run of ${card} as it was.`;
+    if (f.outcome === "withdrawn") return `The run of ${card} moved again, so the card was withdrawn.`;
+    return `On your yes to ${card}, nothing was queued: the run is closed or a resume of it is already waiting.`;
+  },
   // D69: Loomwright's resumer answered "resumed" for a merged wave, but a block (the kill switch, Manual mode, the
   // owner's Stop) landed first: `{lane_run, parent_run_id, checkout, why, lines}`. The merge wakes again once it clears.
   coordinator_wake_unlaunched: (p) => {

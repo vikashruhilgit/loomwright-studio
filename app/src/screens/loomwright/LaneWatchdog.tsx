@@ -1,4 +1,4 @@
-// D87's lane watchdog ("Stuck lanes"), on the Loomwright overview beside "Runs at once". Like the run limit it is one
+// D87's lane watchdog ("Stuck lanes"; since D91 its period also covers a stalled run), on the Loomwright overview beside "Runs at once". Like the run limit it is one
 // machine setting (`<dataDir>/config/lane-watchdog.json`), not a project's, so it lives with the machine-wide controls
 // and not in any project's Run settings tab (owner, 2026-12-13, for the run limit). The period and action are the
 // owner's (invariant 1): unset shows the default that runs, and "Use the default" removes the file. The write is the
@@ -69,6 +69,9 @@ export function LaneWatchdog({ api, pollMs }: { readonly api: StudioBridge; read
       <p data-testid="loomwright-lane-watchdog-now">{now}</p>
       <p className="loomwright-quiet">
         {"When a lane of a parallel run waits for its coordinator (held, stalled, held for load) with no card in Approvals and no wake coming, Studio acts after this many minutes, on this machine, across every project; no project has its own. A held lane's own question goes to Approvals first, where the Manager can answer it."}
+      </p>
+      <p className="loomwright-quiet" data-testid="loomwright-lane-watchdog-runs">
+        {"The same period covers a whole run that has gone still: not finished, no lane working, nothing starting or running for it, and no card pending. Studio then asks you in Approvals, with the coordinator's last message. Your own Stop is never a stall. Off turns this off too."}
       </p>
       <div className="loomwright-queue-start-row">
         <TextField label="Minutes" hint={`1 to ${WATCHDOG_MINUTES_MAX}.`} inputMode="numeric" value={shown.minutes} error={valid ? undefined : `A whole number from 1 to ${WATCHDOG_MINUTES_MAX}.`} disabled={busy} onChange={(e) => form.edit({ ...shown, minutes: e.target.value })} data-testid="loomwright-lane-watchdog-minutes" />

@@ -32,6 +32,10 @@
 // Mechanism only (invariant 1): how long, and which action (`wake_or_card`, `card`, `off`), are the owner's setting
 // (`config/lane-watchdog.json`, `PUT /automate/lane-watchdog`, refused to a kernel-started session). Unset, the visible
 // default applies (20 minutes, `wake_or_card`); Wright may propose another in a draft the owner sees, never set it.
+//
+// D91 (`./run-stall.ts`) widens this to the whole run, with the same period and the same `off`: a run with no lane
+// working, nothing starting or running for it and no card pending gets the owner's card. A lane wait listed here is
+// this module's, so a run with one is never a stall there.
 
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";

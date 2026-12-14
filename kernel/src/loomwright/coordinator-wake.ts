@@ -75,6 +75,7 @@ import { resolvedPath } from "../protected-paths.js";
 import { hasEnded } from "../sessions/types.js";
 import { autoResumeLines, autoResumeScriptOf } from "./auto-resume.js";
 import { settleWatchdogCards, watchLanes, watchdogReleased } from "./lane-watchdog.js";
+import { settleStallCards, watchRunStall } from "./run-stall.js";
 import { LANE_STOP_EVENT, LANE_WATCH_MS, openLaneRuns } from "./lane-watch.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
@@ -210,7 +211,7 @@ export type MergeDecision =
 const isMergeKey = (k: string): boolean => k.startsWith("wave ") || / merged$/.test(k);
 
 /** The reason of session `id`'s last `session_status` event, or `null`. */
-function endReason(store: Store, id: number): string | null {
+export function endReason(store: Store, id: number): string | null {
   const payload = store.prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'session_status' AND session_id = ? ORDER BY id DESC LIMIT 1").pluck().get(id);
   try {
     const r = payload === undefined ? undefined : (JSON.parse(payload) as { reason?: unknown }).reason;
@@ -665,6 +666,12 @@ export async function wakeCoordinators(store: Store, deps: CoordinatorWakeDeps):
   } catch {
     // Tried again on a later pass.
   }
+  try {
+    // D91: likewise a stall card the owner decided.
+    settleStallCards(store, deps.now());
+  } catch {
+    // Tried again on a later pass.
+  }
   for (const r of openLaneRuns(store)) {
     try {
       const install = deps.installOf(r.coordinator_session);
@@ -676,9 +683,19 @@ export async function wakeCoordinators(store: Store, deps: CoordinatorWakeDeps):
         out.push({ lane_run: r.id, woke: false, why: `lane_status_unreadable: ${firstLine(res.stdout) || firstLine(res.stderr) || `exit ${String(res.code)}`}`, keys: [] });
         continue;
       }
-      out.push(applyWake(store, r, doc, deps, await mergeDecision(store, r, doc, install, deps, run)));
-      // D87: the same read, for the watchdog: a wait nothing acts on gets a wake or a card within the owner's period.
-      watchLanes(store, r, doc, deps);
+      try {
+        out.push(applyWake(store, r, doc, deps, await mergeDecision(store, r, doc, install, deps, run)));
+        // D87: the same read, for the watchdog: a wait nothing acts on gets a wake or a card within the owner's period.
+        watchLanes(store, r, doc, deps);
+      } finally {
+        // D91: the same read, for the run as a whole: a run with nothing working, coming or pending reaches the owner.
+        // After the wake and the watchdog (a wake they queued is something coming), and whatever either of them threw.
+        try {
+          watchRunStall(store, r, doc, deps);
+        } catch {
+          // Tried again on a later pass.
+        }
+      }
     } catch {
       // A run that can't be read or recorded now is tried again on a later pass; it never fails the due work.
     }
