@@ -6,9 +6,10 @@
 // `lane-answer … --answer 'Re-plan now' --via lw-manager` itself, which closed #164. The owner's choice to wait existed
 // nowhere Studio could read.
 //
-// So the owner can hold a pending question card: `approvals.owner_hold_at` (migration 39), set and lifted only through
-// the owner's API routes (`POST /approvals/:id/hold`, `/release`, refused to a kernel-started session), each an event
-// (`approval_held`, `approval_hold_lifted`). While a card is held, every automatic answer path refuses it with
+// So the owner can hold a pending question card: `approvals.owner_hold_at` (migration 39), set by the owner's API routes
+// (`POST /approvals/:id/hold`, `/release`, refused to a kernel-started session), or by the kernel when the Manager picks
+// an option Loomwright marks owner-only (D92, below); only the owner lifts it. Each is an event (`approval_held`,
+// `approval_hold_lifted`). While a card is held, every automatic answer path refuses it with
 // `owner_hold` and nothing is written: the Manager's card, stop-question and lane answers
 // (`../automate/question-routing.ts`), its wakes (`../automate/run-events.ts`, read again on delivery by
 // `staleManagerWake`), and a kernel session's own `lane-answer` call (the session gate, `../sessions/manager.ts`). A hold
@@ -16,9 +17,8 @@
 // and a held copy holds the lane's own question. The owner still answers it on any surface, which ends the hold with the
 // card. Mechanism only (invariant 1): nothing ships held.
 //
-// D92 (amends D90, under which only the owner's routes set a hold; this comment used to say "the kernel never holds a
-// card itself"): the kernel holds a card in one case, when the Manager picks
-// an option Loomwright's gate catalog marks owner-only (`kernelHoldApproval`): the answer is not applied and the card
+// D92 (amends D90, under which only the owner's routes set a hold): the kernel holds a card in one case, when the
+// Manager picks an option Loomwright's gate catalog marks owner-only (`kernelHoldApproval`): the answer is not applied and the card
 // waits for the owner, its `approval_held` event `by: "kernel"` with the rule, the option and who proposed it. Which
 // options are owner-only is Loomwright's catalog data; the kernel only applies the mark. The owner lifts it as any hold.
 
@@ -39,7 +39,7 @@ export const OWNER_HOLD = "owner_hold";
 
 /** The words every refusal and wake line uses. */
 export function ownerHoldText(approvalId: number): string {
-  return `the owner holds card ${approvalId} to answer it themselves ("Leave for me"): no automatic answer, not even through the run or the lane`;
+  return `card ${approvalId} is held for the owner to answer ("Leave for me", or an option only the owner picks, D92): no automatic answer, not even through the run or the lane`;
 }
 
 /** The time a pending card was held, or `undefined` when it is not pending or not held. */

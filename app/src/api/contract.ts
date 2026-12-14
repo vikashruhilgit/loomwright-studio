@@ -658,8 +658,9 @@ export interface Approval {
   /** Item 11: for the coordinator's copy of a lane question, closed when the lane had its answer: that lane question. Untrusted text: render escaped. */
   readonly lane_twin_of?: { readonly parent_run_id: string; readonly lane: string; readonly tool_use_id: string };
   /**
-   * D90: on a pending question card the owner holds ("Leave for me"), when they held it. While held, neither the
-   * project Manager (auto mode or allowed kinds) nor a run session answers it; only the owner does. Present only then.
+   * D90: on a pending question card held for the owner, when it was held: by the owner ("Leave for me"), or by the
+   * kernel when the Manager picked an option Loomwright marks owner-only (D92). While held, neither the project Manager
+   * (auto mode or allowed kinds) nor a run session answers it; only the owner does. Present only then.
    */
   readonly owner_hold?: { readonly held_at: string };
   /**

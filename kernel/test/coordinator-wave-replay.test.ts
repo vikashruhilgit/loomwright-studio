@@ -219,7 +219,7 @@ describe("D90: a coordinator's own lane-answer on a question the owner holds", (
     const live = `bash ${lw}/scripts/automate-lanes.sh lane-answer ${l10} ${id} --owner-command ${OWN} --answer 'Re-plan now' --via lw-manager`;
     const refused = await gate(live);
     expect(refused.permissionDecision).toBe("deny");
-    expect(refused.permissionDecisionReason).toContain(`owner_hold: the owner holds card ${card}`);
+    expect(refused.permissionDecisionReason).toContain(`owner_hold: card ${card} is held for the owner`);
     const stdin = await gate(`echo '{"answers": {"0": "Re-plan now"}}' | bash ${lw}/scripts/automate-lanes.sh lane-answer ${l10} ${id} --owner-command ${OWN}`);
     expect(stdin.permissionDecision).toBe("deny");
     const reasons = (store.prepare("SELECT payload_json FROM events WHERE kind = 'tool_decision' ORDER BY id DESC LIMIT 2").pluck().all() as string[]).map((p) => JSON.parse(p).reason);

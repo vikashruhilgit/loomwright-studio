@@ -258,7 +258,7 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date): n
     if ("error" in ctx || ctx.workspaceId !== p.workspaceId) continue;
     // D78: a coordinator's copy of a lane's question: the lane's own wake asks it, and the answer folds into this card.
     if (laneTwinOf(store, row.id) !== undefined) continue;
-    // D90: a card the owner holds is theirs alone: nothing wakes for it.
+    // D90: a card held for the owner is theirs alone: nothing wakes for it.
     if (cardHold(store, row.id) !== undefined) continue;
     const questions = ownerQuestionsOf(JSON.parse(row.payload_json) as unknown) ?? [];
     const kind = questions.length === 1 ? (questions[0]?.header ?? "") : "(several questions)";
@@ -345,7 +345,7 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date): n
 }
 
 /**
- * D90: the stop wake's line naming the lane questions the owner holds in this run, if any: the Manager answers none of
+ * D90: the stop wake's line naming the lane questions held for the owner in this run, if any: the Manager answers none of
  * them, not through the stop question and not by asking the coordinator to relay an answer (its `lane-answer` call is
  * refused too).
  */
@@ -358,7 +358,7 @@ function heldLinesOf(store: Store, checkout: string, runId: string): string[] {
   const held = runs.length === 0 ? [] : heldLanesOf(store, runs);
   if (held.length === 0) return [];
   return [
-    `The owner holds ${held.map((h) => `lane ${h.lane}'s question (card ${h.approval_id})`).join(", ")} to answer themselves ("Leave for me"). Never answer it, not by this stop question and not by asking the run to answer it: the kernel refuses both. If the stop is about it, escalate with ground "cannot_answer".`,
+    `${held.map((h) => `Lane ${h.lane}'s question (card ${h.approval_id})`).join(", ")} ${held.length === 1 ? "is" : "are"} held for the owner to answer ("Leave for me", or an option only the owner picks, D92). Never answer it, not by this stop question and not by asking the run to answer it: the kernel refuses both. If the stop is about it, escalate with ground "cannot_answer".`,
   ];
 }
 
@@ -406,7 +406,7 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
     // its card closed: nothing to wake for. A scope hold's id repeats, so only an answer after this hold counts (D78:
     // the same read the handler makes again when the wake is delivered, `laneQuestionSettled`).
     if (laneQuestionSettled(store, row.lane_run, e.lane, key) !== undefined) continue;
-    // D90: a lane question the owner holds (its card, or the coordinator's copy) wakes nobody.
+    // D90: a lane question held for the owner (its card, or the coordinator's copy) wakes nobody.
     if (laneQuestionHold(store, row.lane_run, e.lane, toolUseId) !== undefined) continue;
     const lane = { parent_run_id: row.parent_run_id, lane: e.lane, tool_use_id: toolUseId };
     const lines = [

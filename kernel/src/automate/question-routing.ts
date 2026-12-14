@@ -726,7 +726,7 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
   if ((input.approval_id === undefined) === (input.session_id === undefined)) return no("invalid_input", "name the question by exactly one of approval_id, session_id or lane");
   const at = now.toISOString();
   if (input.approval_id !== undefined) {
-    // D90: a card the owner holds (or one asking the same lane question as a held card) is the owner's alone.
+    // D90: a card held for the owner (or one asking the same lane question as a held card) is the owner's alone.
     const holder = cardHold(store, input.approval_id);
     if (holder !== undefined) return no(OWNER_HOLD, ownerHoldText(holder));
     const card = questionCard(store, input.approval_id);
@@ -786,7 +786,7 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
   const problem = citationProblem(store, input.citations, ctx.checkout, agent, [], auto ? { roots: autoCitationRoots(store, ctx.checkout, g.runId), repo: repoOf(store, ctx.workspaceId) } : undefined);
   if (problem !== undefined) return no("citation_refused", problem);
   const question = lastSessionMessage(store, sessionId) ?? "";
-  // D90: a stop question about a lane whose question the owner holds is the owner's (live 2026-12-13: card #164's
+  // D90: a stop question about a lane whose question is held for the owner is the owner's (live 2026-12-13: card #164's
   // question was answered through the stopped coordinator's "L10 has a question open" and the coordinator's relay).
   const heldNamed = heldLanesOfRun(store, ctx.checkout, g.runId).find((h) => lanesNamed(question).includes(h.lane));
   if (heldNamed !== undefined) return no(OWNER_HOLD, `session ${sessionId}'s question is about lane ${heldNamed.lane}, and ${ownerHoldText(heldNamed.approval_id)}`);
@@ -949,7 +949,7 @@ async function answerClaimedLaneQuestion(
 ): Promise<ManagerResult> {
   const { run: lr, workspaceId, checkout } = found;
   if (lr.settled_at !== null) return no("question_not_pending", `run ${lr.parent_run_id} is settled`);
-  // D90: a lane question the owner holds (its card, or the coordinator's copy of it) is the owner's alone.
+  // D90: a lane question held for the owner (its card, or the coordinator's copy of it) is the owner's alone.
   const holder = laneQuestionHold(store, lr.id, input.lane, input.tool_use_id);
   if (holder !== undefined) return no(OWNER_HOLD, ownerHoldText(holder));
   const settings = questionSettings(store, workspaceId);

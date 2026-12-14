@@ -6,7 +6,7 @@
 // 551, resumed with the Manager's stop answer, ran `lane-answer … L10 toolu_01U38… --answer 'Re-plan now' --via
 // lw-manager` on the question the owner was holding (card #164), and Studio then read the card as answered outside it.
 //
-// So the session gate reads every such call before it runs: on a question the owner holds (`../approvals/hold.ts`) it is
+// So the session gate reads every such call before it runs: on a question held for the owner (`../approvals/hold.ts`) it is
 // refused `owner_hold`; otherwise the kernel records who ran it (`lane_answer_relayed`, with Studio's `answered_by`), so
 // the card it closes says who chose. Everything read from the command is untrusted text: matched, never run here.
 

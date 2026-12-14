@@ -3367,7 +3367,7 @@ export class SessionManager {
           if (d.decision === "allow" && command !== undefined && refoldRunsRepoCode(command, input.cwd, live.policy.admittedScriptPaths ?? [])) {
             d = { decision: "deny", reason: "loomwright_repo_code" };
           }
-          // D90: a session's own `lane-answer` on a lane question the owner holds is the owner's, never the session's.
+          // D90: a session's own `lane-answer` on a lane question held for the owner is the owner's, never the session's.
           relay = d.decision === "allow" && command !== undefined ? laneAnswerRelayOf(this.#store, command) : undefined;
           if (relay?.held !== undefined) {
             decision = "deny";
