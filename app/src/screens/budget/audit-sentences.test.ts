@@ -441,3 +441,21 @@ describe("System health's kill sentences (D70)", () => {
     expect(auditSentence("health_kill_settled", { approval_id: 42, pid: 10550, outcome: "denied", text: null }, refs())).toBe("Kill of leftover process 10550 ended denied.");
   });
 });
+
+describe("D90: who chose an answer", () => {
+  it("names the Manager in auto mode on a decided card, the hold and its lift, and a relayed lane answer", () => {
+    const r = refs();
+    expect(AUDIT_SENTENCES.approval_decided!({ id: 164, decision: "approved", by: "lw-manager", answered_by: { role: "manager", agent: "lw-manager", mode: "auto" } }, r)).toBe(
+      "Approval 164 was approved by the Manager (auto mode), lw-manager.",
+    );
+    expect(AUDIT_SENTENCES.approval_decided!({ id: 7, decision: "approved", by: "owner", answered_by: { role: "owner", agent: "owner", mode: null } }, r)).toBe("Approval 7 was approved by owner.");
+    expect(AUDIT_SENTENCES.approval_held!({ id: 164, by: "owner", client: "desktop" }, r)).toContain("You held question card 164");
+    expect(AUDIT_SENTENCES.approval_hold_lifted!({ id: 164, by: "owner" }, r)).toContain("question card 164 again");
+    expect(
+      AUDIT_SENTENCES.lane_answer_relayed!(
+        { by: "lw-coordinator", session: 551, lane: "L10", parent_run_id: "automate-x", label: "Re-plan now", answered_by: { role: "manager", agent: "lw-manager", mode: "auto", session: 550 } },
+        r,
+      ),
+    ).toBe("L10's question in run automate-x was answered by the Manager (auto mode), lw-manager, sent by session #551: Re-plan now.");
+  });
+});

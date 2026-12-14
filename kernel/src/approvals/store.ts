@@ -43,6 +43,8 @@ import { ALWAYS_HELD_TOOLS } from "../sessions/policy.js";
 import type { Store } from "../store/store.js";
 import { laneAnsweredElsewhereOf, laneTwinOfOf, withdrawReplaced } from "./replace.js";
 import type { LaneAnsweredElsewhere, LaneTwinOf } from "./replace.js";
+import { answeredByOf } from "./provenance.js";
+import type { AnsweredBy } from "./provenance.js";
 import { checkOwnerAnswers, ownerQuestionsOf } from "../sessions/owner-question.js";
 import { mirroredPartsOf } from "../loomwright/lane-mirror.js";
 import type { LaneQuestionPart } from "../loomwright/lane-mirror.js";
@@ -202,7 +204,7 @@ export const MAX_DECIDED_LIST = 500;
 
 /** A refusal: nothing was written. */
 export class ApprovalError extends Error {
-  readonly code: "no_such_approval" | "approval_not_pending" | "always_not_supported" | "invalid_approval" | "no_such_grant" | "grant_revoked";
+  readonly code: "no_such_approval" | "approval_not_pending" | "always_not_supported" | "invalid_approval" | "no_such_grant" | "grant_revoked" | "not_a_question";
 
   constructor(code: ApprovalError["code"], message: string) {
     super(message);
@@ -300,6 +302,17 @@ export interface ApprovalView {
    * (`closeAnsweredLaneCard`'s `twinOf`): that lane question. Present only then.
    */
   readonly lane_twin_of?: LaneTwinOf;
+  /**
+   * D90: on a pending question card the owner holds ("Leave for me"), when they held it. No automatic answer path
+   * answers it (`./hold.ts`). Present only then.
+   */
+  readonly owner_hold?: { readonly held_at: string };
+  /**
+   * D90: on a decided question card, who chose the answer, as Studio recorded it on the `approval_decided` event
+   * (`./provenance.ts`): the owner, the project Manager (with its mode), another crew member, Loomwright's policy, or
+   * nothing Studio saw. Present only when the event records it (a card decided before D90 has none).
+   */
+  readonly answered_by?: AnsweredBy;
 }
 
 const COLUMNS = "id, requesting_agent, requesting_session, action, payload_json, requested_at, status, decision, decided_by, decided_at, playbook";
@@ -497,7 +510,7 @@ function approvalDisplay(store: Store, id: number): string | null {
 function approvalApply(
   store: Store,
   id: number,
-): Pick<ApprovalView, "applied" | "apply_refused" | "apply_detail" | "replaced_by" | "withdrawn_for_discard" | "answers" | "notes" | "other" | "withdrawn_question" | "answered_elsewhere" | "lane_twin_of"> {
+): Pick<ApprovalView, "applied" | "apply_refused" | "apply_detail" | "replaced_by" | "withdrawn_for_discard" | "answers" | "notes" | "other" | "withdrawn_question" | "answered_elsewhere" | "lane_twin_of" | "answered_by"> {
   const json = store
     .prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'approval_decided' AND json_extract(payload_json, '$.id') = ? ORDER BY id LIMIT 1")
     .pluck()
@@ -516,6 +529,7 @@ function approvalApply(
           withdrawn_question?: unknown;
           answered_elsewhere?: unknown;
           lane_twin_of?: unknown;
+          answered_by?: unknown;
         } | null)
       : null;
   const replaced = typeof decided?.replaced_by === "number" ? { replaced_by: decided.replaced_by } : {};
@@ -528,6 +542,7 @@ function approvalApply(
     ...(typeof decided?.withdrawn_question === "string" ? { withdrawn_question: decided.withdrawn_question } : {}),
     ...(laneAnsweredElsewhereOf(decided?.answered_elsewhere) === undefined ? {} : { answered_elsewhere: laneAnsweredElsewhereOf(decided?.answered_elsewhere) as LaneAnsweredElsewhere }),
     ...(laneTwinOfOf(decided?.lane_twin_of) === undefined ? {} : { lane_twin_of: laneTwinOfOf(decided?.lane_twin_of) as LaneTwinOf }),
+    ...(answeredByOf(decided?.answered_by) === undefined ? {} : { answered_by: answeredByOf(decided?.answered_by) as AnsweredBy }),
   };
   if (typeof decided?.applied === "string") return { applied: decided.applied, ...replaced, ...discarded, ...answered };
   if (typeof decided?.apply_refused === "string") {
@@ -562,7 +577,12 @@ export function approvalView(store: Store, row: ApprovalRow): ApprovalView {
   const display = approvalDisplay(store, row.id);
   const apply = row.status === "pending" ? {} : approvalApply(store, row.id);
   const refused = row.status === "pending" ? otherRefusal(store, row) : undefined;
-  return { ...rest, payload: parsed(raw), playbook: approvalPlaybook(store, row), ...(display === null ? {} : { display }), ...apply, ...(refused === undefined ? {} : { other_refused: refused }) };
+  // D90: the owner's hold (`./hold.ts`), read here directly (hold.ts imports this module).
+  const heldAt = row.status === "pending" ? store.prepare<[number], string | null>("SELECT owner_hold_at FROM approvals WHERE id = ?").pluck().get(row.id) : null;
+  return {
+    ...rest, payload: parsed(raw), playbook: approvalPlaybook(store, row), ...(display === null ? {} : { display }), ...apply, ...(refused === undefined ? {} : { other_refused: refused }),
+    ...(typeof heldAt === "string" ? { owner_hold: { held_at: heldAt } } : {}),
+  };
 }
 
 /** Every pending approval (oldest first); with `all`, then the decided ones (newest first, at most `MAX_DECIDED_LIST`). */
@@ -606,6 +626,11 @@ export interface DecisionInput {
   readonly other?: unknown;
   /** D65: the channel an owner's decision came in on (`app` or `cli`), recorded on `approval_decided`. Absent for the kernel's and the Manager's. */
   readonly client?: string;
+  /**
+   * D90: who chose the answer, recorded on `approval_decided` as `answered_by` (`./provenance.ts`): the Manager's
+   * answer tool passes the Manager and its mode. Absent: none is recorded (the owner's route records `by: owner`).
+   */
+  readonly answeredBy?: AnsweredBy;
 }
 
 /** The agent the decision's message is addressed to: the requesting session's agent (`null` for a session with none). */
@@ -965,7 +990,7 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
       answered === undefined
         ? {}
         : { answers: answered.answers, ...(answered.notes === undefined ? {} : { notes: answered.notes }), ...(answered.other === undefined ? {} : { other: answered.other }) };
-    appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision, by, ...(input.client === undefined ? {} : { client: input.client }), action: row.action, ...record, ...granted, ...live, ...answers }, at);
+    appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision, by, ...(input.client === undefined ? {} : { client: input.client }), ...(input.answeredBy === undefined ? {} : { answered_by: input.answeredBy }), action: row.action, ...record, ...granted, ...live, ...answers }, at);
     // 23o: a decision on a kernel run session's held call continues THAT session (`../automate/launch.ts`, kind
     // `continue`), so its Supervisor carries on from the held step; it never wakes the crew member's own thread, whose
     // session would try the run's call itself. lc-2: a kernel-held card (no session) queues nothing: the kernel reads

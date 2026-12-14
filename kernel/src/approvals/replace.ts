@@ -27,6 +27,7 @@
 // feature without the Agent SDK.
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
+import type { AnsweredBy } from "./provenance.js";
 
 /** Who decides a withdrawn approval: the kernel, as `approval_used` records a kernel-applied grant's use. */
 export const WITHDRAWN_BY = "kernel";
@@ -249,7 +250,7 @@ export function answeredBy(studioBy: string | null): string {
 export function closeAnsweredLaneCard(
   store: Store,
   id: number,
-  answered: LaneAnsweredElsewhere & { readonly answers: Readonly<Record<string, string>>; readonly note: string | null },
+  answered: LaneAnsweredElsewhere & { readonly answers: Readonly<Record<string, string>>; readonly note: string | null; readonly answered_by?: AnsweredBy },
   at: string,
   twinOf?: LaneTwinOf,
 ): boolean {
@@ -272,13 +273,26 @@ export function closeAnsweredLaneCard(
       "approval_decided",
       { sessionId: row.requesting_session, taskId: null },
       {
-        id, decision: "once", by, action: row.action, withdrawn_question: "lane_question_answered", answered_elsewhere: elsewhere, answers, ...notes,
+        id, decision: "once", by, action: row.action, withdrawn_question: "lane_question_answered", answered_elsewhere: elsewhere, answered_by: answeredByElsewhere(answered), answers, ...notes,
         ...(twinOf === undefined ? {} : { lane_twin_of: { parent_run_id: twinOf.parent_run_id, lane: twinOf.lane, tool_use_id: twinOf.tool_use_id } }),
       },
       at,
     );
     return true;
   });
+}
+
+/**
+ * D90: who chose an answer that closed a card from outside it: what Studio recorded when it ran the answer (the owner's
+ * Lanes page, the Manager's lane path, a kernel session's own `lane-answer` call), else Loomwright's policy, else
+ * nothing Studio saw. Loomwright's `source` (`human` for every `lane-answer`) is never read as the owner. Pure.
+ */
+export function answeredByElsewhere(a: LaneAnsweredElsewhere & { readonly answered_by?: AnsweredBy }): AnsweredBy {
+  if (a.answered_by !== undefined) return a.answered_by;
+  if (a.studio_by === "owner") return { role: "owner", agent: null, mode: null };
+  if (a.studio_by !== null) return { role: "agent", agent: a.studio_by, mode: null };
+  if (a.source === "policy") return { role: "loomwright_policy", agent: null, mode: null };
+  return { role: "outside", agent: null, mode: null };
 }
 
 /**

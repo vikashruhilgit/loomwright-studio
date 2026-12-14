@@ -1,0 +1,170 @@
+// D90: the owner's per-card hold ("Leave for me").
+//
+// Seen live 2026-12-13 (run automate-2026-12-09-005520): the owner left L10's lane card #164 ("Re-plan?") unanswered on
+// purpose, waiting for a Loomwright fix. When the owner stopped coordinator 549, the kernel woke the Manager (auto
+// mode, D65) on the stop; session 550 answered the stop question "Re-plan now", and the resumed coordinator (551) ran
+// `lane-answer … --answer 'Re-plan now' --via lw-manager` itself, which closed #164. The owner's choice to wait existed
+// nowhere Studio could read.
+//
+// So the owner can hold a pending question card: `approvals.owner_hold_at` (migration 39), set and lifted only through
+// the owner's API routes (`POST /approvals/:id/hold`, `/release`, refused to a kernel-started session), each an event
+// (`approval_held`, `approval_hold_lifted`). While a card is held, every automatic answer path refuses it with
+// `owner_hold` and nothing is written: the Manager's card, stop-question and lane answers
+// (`../automate/question-routing.ts`), its wakes (`../automate/run-events.ts`, read again on delivery by
+// `staleManagerWake`), and a kernel session's own `lane-answer` call (the session gate, `../sessions/manager.ts`). A hold
+// covers the question, not only the card: a held lane question card holds the coordinator's copy of it (`laneTwinOf`)
+// and a held copy holds the lane's own question. The owner still answers it on any surface, which ends the hold with the
+// card. Mechanism only (invariant 1): the kernel never holds a card itself, and nothing ships held.
+
+import { appendEvent } from "../loop/internal.js";
+import { laneCardTargetOf } from "../loomwright/lane-view.js";
+import { laneTwinOf } from "../automate/lane-twin.js";
+import { SCOPE_HOLD_ID } from "../loomwright/lanes.js";
+import { ownerQuestionsOf } from "../sessions/owner-question.js";
+import type { Store } from "../store/store.js";
+import { ApprovalError, getApproval } from "./store.js";
+import type { ApprovalRow } from "./store.js";
+
+export const APPROVAL_HELD_EVENT = "approval_held";
+export const APPROVAL_HOLD_LIFTED_EVENT = "approval_hold_lifted";
+
+/** The refusal code every automatic answer path gives a held card. */
+export const OWNER_HOLD = "owner_hold";
+
+/** The words every refusal and wake line uses. */
+export function ownerHoldText(approvalId: number): string {
+  return `the owner holds card ${approvalId} to answer it themselves ("Leave for me"): no automatic answer, not even through the run or the lane`;
+}
+
+/** The time a pending card was held, or `undefined` when it is not pending or not held. */
+export function ownerHoldOf(store: Store, approvalId: number): string | undefined {
+  const at = store.prepare<[number], string | null>("SELECT owner_hold_at FROM approvals WHERE id = ? AND status = 'pending'").pluck().get(approvalId);
+  return typeof at === "string" ? at : undefined;
+}
+
+/** A lane question as a hold names it: its linked run, lane and question id (a scope hold's key read as `scope_hold`). */
+export interface HeldLaneQuestion {
+  readonly approval_id: number;
+  readonly lane_run: number;
+  readonly lane: string;
+  readonly tool_use_id: string;
+}
+
+/** `scope_hold@<key>` (a lane-question record's key) read as `scope_hold`; any other id as given. Pure. */
+export function baseQuestionId(id: string): string {
+  return id.startsWith(`${SCOPE_HOLD_ID}@`) ? SCOPE_HOLD_ID : id;
+}
+
+/** Every pending held card's lane question: a lane question card's own, or a coordinator card's lane twin. */
+export function heldLaneQuestions(store: Store): HeldLaneQuestion[] {
+  const rows = store
+    .prepare<[], { id: number; payload_json: string }>("SELECT id, payload_json FROM approvals WHERE status = 'pending' AND owner_hold_at IS NOT NULL ORDER BY id")
+    .all();
+  const out: HeldLaneQuestion[] = [];
+  for (const row of rows) {
+    let payload: unknown;
+    try {
+      payload = JSON.parse(row.payload_json);
+    } catch {
+      continue;
+    }
+    const own = laneCardTargetOf(payload);
+    if (own !== undefined) {
+      out.push({ approval_id: row.id, lane_run: own.lane_run, lane: own.lane, tool_use_id: own.tool_use_id });
+      continue;
+    }
+    const twin = laneTwinOf(store, row.id);
+    if (twin !== undefined) out.push({ approval_id: row.id, lane_run: twin.laneRun, lane: twin.lane, tool_use_id: baseQuestionId(twin.toolUseId) });
+  }
+  return out;
+}
+
+/** The held card that holds lane question (`laneRun`, `lane`, `toolUseId`), if any. */
+export function laneQuestionHold(store: Store, laneRun: number, lane: string, toolUseId: string): number | undefined {
+  const id = baseQuestionId(toolUseId);
+  return heldLaneQuestions(store).find((h) => h.lane_run === laneRun && h.lane === lane && h.tool_use_id === id)?.approval_id;
+}
+
+/**
+ * The held card that holds card `approvalId`: the card itself when the owner held it, or, for a lane question's card
+ * or a coordinator's copy of one, a held card on the same lane question. `undefined` when nothing holds it.
+ */
+export function cardHold(store: Store, approvalId: number): number | undefined {
+  if (ownerHoldOf(store, approvalId) !== undefined) return approvalId;
+  const row = getApproval(store, approvalId);
+  if (row === undefined || row.status !== "pending") return undefined;
+  let payload: unknown;
+  try {
+    payload = JSON.parse(row.payload_json);
+  } catch {
+    return undefined;
+  }
+  const own = laneCardTargetOf(payload);
+  if (own !== undefined) return laneQuestionHold(store, own.lane_run, own.lane, own.tool_use_id);
+  const twin = laneTwinOf(store, approvalId);
+  return twin === undefined ? undefined : laneQuestionHold(store, twin.laneRun, twin.lane, twin.toolUseId);
+}
+
+/** The lanes of linked runs `laneRuns` that a held card holds a question of, each with the card. */
+export function heldLanesOf(store: Store, laneRuns: readonly number[]): { readonly lane: string; readonly approval_id: number }[] {
+  return heldLaneQuestions(store)
+    .filter((h) => laneRuns.includes(h.lane_run))
+    .map((h) => ({ lane: h.lane, approval_id: h.approval_id }));
+}
+
+/** Who held or lifted it, and through which channel (`app`, `cli`), as the API route knows it. */
+export interface HoldInput {
+  readonly id: number;
+  readonly client?: string;
+}
+
+/** A pending question card, or the refusal: `no_such_approval`, `approval_not_pending`, `not_a_question`. */
+function pendingQuestion(store: Store, id: number): ApprovalRow {
+  const row = getApproval(store, id);
+  if (row === undefined) throw new ApprovalError("no_such_approval", `no approval ${id}`);
+  if (row.status !== "pending") throw new ApprovalError("approval_not_pending", `approval ${id} is not pending (it is ${row.status})`);
+  let payload: unknown;
+  try {
+    payload = JSON.parse(row.payload_json);
+  } catch {
+    payload = undefined;
+  }
+  // An approval card (push, PR, merge, settings) is the owner's already (invariant 3): only a question takes a hold.
+  if (ownerQuestionsOf(payload) === undefined) throw new ApprovalError("not_a_question", "only a question card can be held: an approval card is always the owner's");
+  return row;
+}
+
+/**
+ * The owner holds pending question card `id`: no automatic path answers it until the owner lifts the hold or answers
+ * it. Holding a held card changes nothing and writes nothing. Throws `ApprovalError` (`no_such_approval`,
+ * `approval_not_pending`, `not_a_question`), writing nothing.
+ */
+export function holdApproval(store: Store, input: HoldInput, now: Date): ApprovalRow {
+  const at = now.toISOString();
+  return store.transaction(() => {
+    const row = pendingQuestion(store, input.id);
+    if (ownerHoldOf(store, input.id) !== undefined) return row;
+    store.prepare("UPDATE approvals SET owner_hold_at = ? WHERE id = ? AND status = 'pending'").run(at, input.id);
+    appendEvent(store, APPROVAL_HELD_EVENT, { sessionId: row.requesting_session, taskId: null }, { id: input.id, by: "owner", ...(input.client === undefined ? {} : { client: input.client }), action: row.action }, at);
+    return getApproval(store, input.id) as ApprovalRow;
+  });
+}
+
+/** The owner lifts the hold on pending card `id`. Lifting a card that is not held writes nothing. Throws as `holdApproval`. */
+export function liftApprovalHold(store: Store, input: HoldInput, now: Date): ApprovalRow {
+  const at = now.toISOString();
+  return store.transaction(() => {
+    const row = pendingQuestion(store, input.id);
+    const held = ownerHoldOf(store, input.id);
+    if (held === undefined) return row;
+    store.prepare("UPDATE approvals SET owner_hold_at = NULL WHERE id = ? AND status = 'pending'").run(input.id);
+    appendEvent(
+      store,
+      APPROVAL_HOLD_LIFTED_EVENT,
+      { sessionId: row.requesting_session, taskId: null },
+      { id: input.id, by: "owner", ...(input.client === undefined ? {} : { client: input.client }), action: row.action, held_at: held },
+      at,
+    );
+    return getApproval(store, input.id) as ApprovalRow;
+  });
+}

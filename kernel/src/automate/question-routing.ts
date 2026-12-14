@@ -47,6 +47,8 @@ import { isAbsolute, join, resolve, sep } from "node:path";
 import { z } from "zod";
 import { agentMemoryDir } from "../agents/memory.js";
 import { readAgentSettings } from "../agents/settings.js";
+import { OWNER_HOLD, cardHold, heldLanesOf, laneQuestionHold, ownerHoldText } from "../approvals/hold.js";
+import { managerAnsweredBy } from "../approvals/provenance.js";
 import { ApprovalError, decideApproval, getApproval } from "../approvals/store.js";
 import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
 import { defineTool } from "../features/contribution.js";
@@ -649,6 +651,9 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
   if ((input.approval_id === undefined) === (input.session_id === undefined)) return no("invalid_input", "name the question by exactly one of approval_id, session_id or lane");
   const at = now.toISOString();
   if (input.approval_id !== undefined) {
+    // D90: a card the owner holds (or one asking the same lane question as a held card) is the owner's alone.
+    const holder = cardHold(store, input.approval_id);
+    if (holder !== undefined) return no(OWNER_HOLD, ownerHoldText(holder));
     const card = questionCard(store, input.approval_id);
     if ("ok" in card) return card;
     const { questions, ctx, session } = card;
@@ -678,7 +683,7 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
     if ("ok" in prior) return prior;
     const note = noteFor(input);
     try {
-      decideApproval(store, { id: input.approval_id, decision: "once", by: agent, answers: { [q.question]: picked.label }, ...(note === undefined ? {} : { notes: { [q.question]: note } }) }, now);
+      decideApproval(store, { id: input.approval_id, decision: "once", by: agent, answeredBy: managerAnsweredBy(agent, auto), answers: { [q.question]: picked.label }, ...(note === undefined ? {} : { notes: { [q.question]: note } }) }, now);
     } catch (err) {
       if (err instanceof ApprovalError) return no(err.code, err.message);
       throw err;
@@ -703,6 +708,10 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
   const problem = citationProblem(store, input.citations, ctx.checkout, agent, [], auto ? { roots: autoCitationRoots(store, ctx.checkout, g.runId), repo: repoOf(store, ctx.workspaceId) } : undefined);
   if (problem !== undefined) return no("citation_refused", problem);
   const question = lastSessionMessage(store, sessionId) ?? "";
+  // D90: a stop question about a lane whose question the owner holds is the owner's (live 2026-12-13: card #164's
+  // question was answered through the stopped coordinator's "L10 has a question open" and the coordinator's relay).
+  const heldNamed = heldLanesOfRun(store, ctx.checkout, g.runId).find((h) => lanesNamed(question).includes(h.lane));
+  if (heldNamed !== undefined) return no(OWNER_HOLD, `session ${sessionId}'s question is about lane ${heldNamed.lane}, and ${ownerHoldText(heldNamed.approval_id)}`);
   const prior = priorGate(
     store,
     { agent, sessionId, workspaceId: ctx.workspaceId, runId: g.runId, scope: { kind: RUN_STOP_QUESTION, lanes: lanesNamed(question) }, answer, acks: input.prior_answers, ref: { session: sessionId }, where: `session ${sessionId} waits for your Reply: ${question.slice(0, 400)}` },
@@ -717,6 +726,16 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
   appendEvent(store, ANSWERED_EVENT, { sessionId, taskId: task ?? null }, record, at);
   notifyOwner(store, `${agent} answered a run's question for you${auto ? " (auto mode)" : ""}`, [`Run ${g.runId}: ${question.slice(0, 500)}`, `Answer: ${answer.slice(0, 1000)}`, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
   return { ok: true, answered: "stop_question", session_id: sessionId, queue_id: queued.id, run_id: g.runId };
+}
+
+/** D90: the held lane questions of run `runId`'s open linked runs in `checkout`, each with its card. */
+function heldLanesOfRun(store: Store, checkout: string, runId: string): { readonly lane: string; readonly approval_id: number }[] {
+  const ids = store
+    .prepare<[string], { id: number; checkout: string }>("SELECT id, checkout FROM lane_runs WHERE parent_run_id = ? AND settled_at IS NULL")
+    .all(runId)
+    .filter((r) => resolvedPath(r.checkout) === resolvedPath(checkout))
+    .map((r) => r.id);
+  return ids.length === 0 ? [] : heldLanesOf(store, ids);
 }
 
 // ---- A parallel run's lane question (D64) -----------------------------------------------------------------------
@@ -852,6 +871,9 @@ async function answerClaimedLaneQuestion(
 ): Promise<ManagerResult> {
   const { run: lr, workspaceId, checkout } = found;
   if (lr.settled_at !== null) return no("question_not_pending", `run ${lr.parent_run_id} is settled`);
+  // D90: a lane question the owner holds (its card, or the coordinator's copy of it) is the owner's alone.
+  const holder = laneQuestionHold(store, lr.id, input.lane, input.tool_use_id);
+  if (holder !== undefined) return no(OWNER_HOLD, ownerHoldText(holder));
   const settings = questionSettings(store, workspaceId);
   const auto = settings?.auto_mode === true;
   const install = deps.installOf(lr.coordinator_session);
@@ -914,6 +936,9 @@ async function answerClaimedLaneQuestion(
   // decision carries none, so none is sent there; the note stays in Studio's record below.
   const scopeHold = q.tool_use_id === SCOPE_HOLD_ID;
   const note = noteFor(input);
+  // D90: read again after the inbox read's await: the owner may have held the card meanwhile.
+  const heldNow = laneQuestionHold(store, lr.id, q.lane, q.tool_use_id);
+  if (heldNow !== undefined) return no(OWNER_HOLD, ownerHoldText(heldNow));
   // The owner's own path: the same inbox re-read, label check, Loomwright command and `lane_answered` event.
   const answered = await answerLane(
     store,
@@ -922,7 +947,7 @@ async function answerClaimedLaneQuestion(
       parent_run_id: lr.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: labels[0] as string, ...(labels.length === 1 ? {} : { labels }),
       ...(input.after === undefined ? {} : { after: input.after }), ...(scopeHold || note === undefined ? {} : { note }),
     },
-    { run, installOf: deps.installOf, envOf, now: deps.now, by: agent },
+    { run, installOf: deps.installOf, envOf, now: deps.now, by: agent, answeredBy: managerAnsweredBy(agent, auto) },
   );
   if (!answered.ok) return no(answered.error, answered.message);
   const now = deps.now();

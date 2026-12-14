@@ -9,6 +9,9 @@
 //                                     answers?: {<question text>: "<label>" | ["<label>", ...]}, notes?: {<question text>: "<note>"}
 //                                     only with "once", and required then, for an owner question (28o: a run's AskUserQuestion)
 //   POST /approvals/:id/deny
+//   POST /approvals/:id/hold          {approval}: D90, the owner keeps a pending question card ("Leave for me"); no automatic
+//                                     answer path answers it while held. 409 not_a_question for an approval card
+//   POST /approvals/:id/release       {approval}: D90, the owner lifts that hold
 //   GET  /approvals/grants            {grants: [...]}: every standing grant not revoked (oldest first)
 //   POST /approvals/grants/:id/revoke {grant}: the grant, now revoked
 //
@@ -36,6 +39,7 @@ import { parseConnectorsGrant } from "../agents/settings.js";
 import { isMcpKind } from "../integrations/mcp/rows.js";
 import { ApprovalError, OWNER, approvalView, decideApproval, getApproval, isOwnerMode, listApprovals, listGrants, revokeGrant } from "./store.js";
 import type { ApprovalDecision, OwnerGrant, OwnerMode } from "./store.js";
+import { holdApproval, liftApprovalHold } from "./hold.js";
 
 const ID = /^[1-9]\d{0,15}$/;
 
@@ -92,9 +96,28 @@ function answersOf(body: unknown): { readonly answers?: unknown; readonly notes?
   };
 }
 
-/** D65: an approve or deny of one approval, which the API server refuses to a kernel-started session. */
+/** D65: an approve or deny of one approval, and (D90) a hold or its release, which the API server refuses to a kernel-started session. */
 export function isApprovalDecideWrite(method: string | undefined, path: string): boolean {
-  return method === "POST" && /^\/approvals\/[^/]+\/(?:approve|deny)$/.test(path);
+  return method === "POST" && /^\/approvals\/[^/]+\/(?:approve|deny|hold|release)$/.test(path);
+}
+
+/** D90: the owner's hold on a pending question card, or its release. Takes no body. */
+function holdRoute(hold: boolean): (req: ContributedRouteRequest) => Promise<ContributedRouteResponse> {
+  return async (req) => {
+    const id = idOf(req);
+    if (id === undefined) return { status: 400, body: { error: "invalid_id" } };
+    if (!objectOrAbsent(req.body)) return { status: 400, body: { error: "invalid_body", message: `${hold ? "hold" : "release"} takes no body` } };
+    const input = { id, ...(req.caller === undefined ? {} : { client: req.caller.client }) };
+    try {
+      const row = hold ? holdApproval(req.store, input, req.now()) : liftApprovalHold(req.store, input, req.now());
+      return { status: 200, body: { approval: approvalView(req.store, row) } };
+    } catch (err) {
+      if (!(err instanceof ApprovalError)) throw err;
+      if (err.code === "no_such_approval") return { status: 404, body: { error: "no_such_approval" } };
+      if (err.code === "approval_not_pending") return { status: 409, body: { error: "approval_not_pending", status: getApproval(req.store, id)?.status ?? null } };
+      return { status: 409, body: { error: err.code, message: err.message } };
+    }
+  };
 }
 
 function decide(approve: boolean): (req: ContributedRouteRequest) => Promise<ContributedRouteResponse> {
@@ -154,6 +177,8 @@ export const approvalRoutes: readonly ContributedRoute[] = Object.freeze([
   },
   { method: "POST", path: "/approvals/:id/approve", handler: decide(true) },
   { method: "POST", path: "/approvals/:id/deny", handler: decide(false) },
+  { method: "POST", path: "/approvals/:id/hold", handler: holdRoute(true) },
+  { method: "POST", path: "/approvals/:id/release", handler: holdRoute(false) },
   { method: "GET", path: "/approvals/grants", handler: async (req) => ({ status: 200, body: { grants: listGrants(req.store) } }) },
   { method: "POST", path: "/approvals/grants/:id/revoke", handler: revoke },
 ]);

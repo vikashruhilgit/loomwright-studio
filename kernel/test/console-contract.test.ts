@@ -122,6 +122,8 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "GET", path: "/approvals", origin: "approvals" },
   { method: "POST", path: "/approvals/:id/approve", origin: "approvals" },
   { method: "POST", path: "/approvals/:id/deny", origin: "approvals" },
+  { method: "POST", path: "/approvals/:id/hold", origin: "approvals" },
+  { method: "POST", path: "/approvals/:id/release", origin: "approvals" },
   { method: "GET", path: "/approvals/grants", origin: "approvals" },
   { method: "POST", path: "/approvals/grants/:id/revoke", origin: "approvals" },
   { method: "GET", path: "/triggers", origin: "triggers" },
@@ -287,7 +289,7 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     const served = new Set([...PHASE1_ROUTES.map(key), ...merged.routes.map(key)]);
     const existing = routes.filter(isExisting);
     // 87 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes, D52's skill file delete, lc-1's seven Loomwright cockpit routes, lc-2's four, the Catch up route, lc-6's run list, lc-9's run details, hk-1's four archive and restore routes and lq1's four run queue routes and lq2's Manager slot read and write, and lq3's question settings read and write and the Manager's answers list, and lq8's lanes read and lane answer and the run-provider write, the Lanes page's run read, one-lane stop and Tell this lane, and the Sessions page's lane sessions and lane log reads, and D61's Ready check read and Check again, and D62's Update Loomwright read and start, and D66's unattended-update switch, and D70's machine-watch switch read and write, its System health reads, its guarded kill, its storage read and its Hold/Release, and D80's merge-overlap reads for the Lanes page and the merge card and the project's policy read and owner Save, D87's lane watchdog read and owner write, and D77's gateway read, Remote mode switch and Telegram's six setup routes (build 3).
-    expect(existing).toHaveLength(102);
+    expect(existing).toHaveLength(104);
     expect(existing.filter((r) => r.origin === "d87").map(key)).toEqual(["GET /automate/lane-watchdog", "PUT /automate/lane-watchdog"]);
     expect(existing.filter((r) => r.origin === "d77").map(key)).toEqual([
       "GET /gateway",

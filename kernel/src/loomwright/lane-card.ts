@@ -343,7 +343,8 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
     store,
     r.checkout,
     { parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: answerLabels[0] as string, ...(answerLabels.length > 1 ? { labels: answerLabels } : {}), ...(note === undefined || q.tool_use_id === SCOPE_HOLD_ID ? {} : { note }) },
-    { ...deps, by: row.decided_by ?? "owner", approvalId, ...(client === undefined ? {} : { client }) },
+    // D90: who chose it, as the decision recorded it (the Manager and its mode on a card it answered).
+    { ...deps, by: row.decided_by ?? "owner", approvalId, ...(client === undefined ? {} : { client }), ...(closed.answered_by === undefined ? {} : { answeredBy: closed.answered_by }) },
   );
   const done = deps.now();
   if (answered.ok) return record(store, approvalId, sessionId, { kind: "delivered", parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, line: answered.line }, done);

@@ -151,7 +151,7 @@ describe("the card's answer reaches the lane, once (S5)", () => {
     const out = await settleLaneCards(store, cardDeps());
     expect(out).toEqual([expect.objectContaining({ approval_id: id, kind: "delivered", lane: "L3", tool_use_id: PG })]);
     expect(answers).toHaveLength(1);
-    expect(answers[0]?.args).toEqual(["lane-answer", `${lanesRootOf(resolvedPath(checkout), RUN)}/L3`, PG, "--owner-command", OWNER_CMD]);
+    expect(answers[0]?.args).toEqual(["lane-answer", `${lanesRootOf(resolvedPath(checkout), RUN)}/L3`, PG, "--owner-command", OWNER_CMD, "--via", "studio"]);
     expect(JSON.parse(answers[0]?.input ?? "null")).toEqual({ answers: { "0": "Re-write finalize marker" }, note: "then push once" });
     const answered = store.prepare("SELECT payload_json FROM events WHERE kind = 'lane_answered'").pluck().all() as string[];
     expect(answered.map((p) => JSON.parse(p) as unknown)).toEqual([expect.objectContaining({ by: "owner", client: "app", approval_id: id, lane: "L3", tool_use_id: PG, ok: true })]);

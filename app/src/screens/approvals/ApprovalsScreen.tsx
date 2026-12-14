@@ -83,8 +83,9 @@ import { EnableAlreadyLive, EnableModeChoice, EnableModeUnknown, heldEnableMode 
 import type { EnableMode, HeldEnableMode, PlaybooksRead } from "./EnableModeChoice";
 import { nextOwnerGrant, trackerLine } from "./charterBlocks";
 import { MergeApprovalCard } from "./MergeApprovalCard";
+import { OwnerHold } from "./OwnerHold";
 import { MEMORY_ALWAYS_REFUSED, MemoryProposalCard, isMemoryProposal, memoryProposalOf } from "./MemoryProposalCard";
-import { EMPTY_DRAFT, QUESTION_ALWAYS_REFUSED, QUESTION_INCOMPLETE, QuestionCard, answeredElsewhereSentence, isOwnerQuestion, ownerQuestionsOf, questionBody, questionComplete } from "./QuestionCard";
+import { EMPTY_DRAFT, QUESTION_ALWAYS_REFUSED, QUESTION_INCOMPLETE, QuestionCard, answeredBySentence, answeredElsewhereSentence, isOwnerQuestion, ownerQuestionsOf, questionBody, questionComplete } from "./QuestionCard";
 import type { QuestionDraft } from "./QuestionCard";
 import { SKILL_ALWAYS_REFUSED, SkillProposalCard, isSkillProposal, skillProposalOf } from "./SkillProposalCard";
 import { payloadText, printable } from "./printable";
@@ -165,10 +166,11 @@ function clock(iso: string | null): string {
 }
 
 function decisionWord(a: Approval): string {
-  if (a.status === "pending") return "waiting on you";
+  if (a.status === "pending") return a.owner_hold === undefined ? "waiting on you" : "held for you";
   // 23s: the kernel withdrew it when the owner discarded its run's attempt. Stored as denied, but nobody decided it.
   if (a.withdrawn_for_discard !== undefined) return "withdrawn";
   // Item 11: a lane question answered without its card (or the coordinator's copy of one). Stored as an answer.
+  if (a.answered_by?.role === "manager") return a.answered_by.mode === "auto" ? "answered by Manager (auto mode)" : "answered by Manager";
   if (a.answered_elsewhere !== undefined) return a.answered_elsewhere.studio_by === null ? "answered outside Studio" : "answered in Studio";
   if (a.status === "denied") return "denied";
   return a.decision === "always" ? "always for this playbook" : "allowed once";
@@ -178,7 +180,10 @@ function decisionSentence(a: Approval): string {
   const by = a.decided_by === null ? "" : ` by ${printable(a.decided_by)}`;
   const at = a.decided_at === null ? "" : ` at ${clock(a.decided_at)}`;
   if (a.status !== "pending" && a.withdrawn_for_discard !== undefined) return `Withdrawn: its attempt was discarded${at}.`;
-  if (a.status !== "pending" && a.answered_elsewhere !== undefined) return `${answeredElsewhereSentence(a.answered_elsewhere)}${at === "" ? "" : ` Seen${at}.`}`;
+  if (a.status !== "pending" && a.answered_elsewhere !== undefined) return `${answeredElsewhereSentence(a.answered_elsewhere, a.answered_by)}${at === "" ? "" : ` Seen${at}.`}`;
+  // D90: a question the Manager (or another crew member) answered says so, never just "allowed once by <name>".
+  const chose = a.status === "approved" ? answeredBySentence(a) : undefined;
+  if (chose !== undefined && a.answered_by?.role !== "owner") return `${chose.slice(0, -1)}${at}.`;
   if (a.status === "denied") return `Denied${by}${at}.`;
   return `${a.decision === "always" ? "Always allowed for this playbook" : "Allowed once"}${by}${at}.`;
 }
@@ -631,7 +636,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
         status: a.status === "pending" ? "waiting" : "idle",
         statusLabel: decisionWord(a),
         subject: printable(a.action),
-        meta: `${printable(a.requesting_agent)} · ${a.playbook === null ? IN_CHAT : playbookText(a.playbook)}${a.status === "pending" ? "" : ` · ${decisionWord(a)}`}`,
+        meta: `${printable(a.requesting_agent)} · ${a.playbook === null ? IN_CHAT : playbookText(a.playbook)}${a.status === "pending" ? (a.owner_hold === undefined ? "" : " · held for you") : ` · ${decisionWord(a)}`}`,
         aside: clock(a.requested_at),
       })),
     [rows],
@@ -1090,6 +1095,8 @@ function ApprovalDetail({
               {questions === undefined ? "Deny" : "Decline"}
             </Button>
           </div>
+          {/* D90: a question can be kept for the owner, out of auto mode's and the Manager's reach. */}
+          {questions === undefined ? null : <OwnerHold api={api} approval={a} disabled={disabled} onChanged={() => liveStoreFor(api).refetch("approvals")} />}
           {alwaysRefused === undefined ? null : (
             <p className="approvals-reason" id={reasonId} data-testid="always-reason">
               {alwaysRefused}

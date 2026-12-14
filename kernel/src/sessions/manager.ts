@@ -58,6 +58,9 @@ import { latestOrphanReason } from "./orphans.js";
 import { SESSION_COMPACTED_EVENT, SESSION_CONTEXT_EVENT, contextTokensOf, contextWindowOf } from "./context-size.js";
 import { ALWAYS_HELD_TOOLS, boundaryDecision, boundaryDenyReason, classifyToolCall, decideToolUse, freezePolicy, mayCreateRunFile, NEVER_CATEGORIES, runGateView, runSystemPrompt, safeRunFileCreation, shellCommandOf, writeToolPath } from "./policy.js";
 import type { NeverCategory, ToolCallClass, ToolDecisionReason } from "./policy.js";
+import { laneAnswerRelayOf, recordLaneAnswerRelay } from "./lane-answer-relay.js";
+import type { LaneAnswerRelay } from "./lane-answer-relay.js";
+import { ownerHoldText } from "../approvals/hold.js";
 import {
   KILL_GROUP_DEADLINE_MS,
   LEADER_EXIT_WAIT_MS,
@@ -139,8 +142,11 @@ function toolDecisionPayload(
   };
 }
 
+/** D90: thrown inside the gate to leave the decision chain with an `owner_hold` deny already set (not a gate error). */
+class OwnerHoldDeny extends Error {}
+
 /** The gate-local `tool_decision` reasons, beside the public `ToolDecisionReason` (`policy.ts`). */
-type GateReason = ToolDecisionReason | "kernel_gate_error" | "dry_run" | "held_refused";
+type GateReason = ToolDecisionReason | "kernel_gate_error" | "dry_run" | "held_refused" | "owner_hold";
 
 /**
  * A pre-hold check's answer, checked for its exact shape (`HeldToolVerdict`):
@@ -3305,6 +3311,8 @@ export class SessionManager {
       let refusal: string | undefined;
       /** The matched never category, for an `agent_boundary` deny. */
       let category: NeverCategory | undefined;
+      /** D90: a `lane-answer` call of this session's own (`./lane-answer-relay.ts`): refused when held, else recorded once allowed. */
+      let relay: LaneAnswerRelay | undefined;
       const record = (): void =>
         this.#appendEvent(
           "tool_decision",
@@ -3358,6 +3366,14 @@ export class SessionManager {
           // where the script would look (23q, `../loomwright/release-refold-gate.ts`).
           if (d.decision === "allow" && command !== undefined && refoldRunsRepoCode(command, input.cwd, live.policy.admittedScriptPaths ?? [])) {
             d = { decision: "deny", reason: "loomwright_repo_code" };
+          }
+          // D90: a session's own `lane-answer` on a lane question the owner holds is the owner's, never the session's.
+          relay = d.decision === "allow" && command !== undefined ? laneAnswerRelayOf(this.#store, command) : undefined;
+          if (relay?.held !== undefined) {
+            decision = "deny";
+            reason = "owner_hold";
+            refusal = `owner_hold: ${ownerHoldText(relay.held)}. Leave lane ${relay.target.lane}'s question for the owner, and end your turn if it is all that is left.`;
+            throw new OwnerHoldDeny();
           }
           // The rail applies only after the policy allowed: it never widens a policy. A Monitor's command is railed as Bash (25c).
           const railCall = command !== undefined && input.tool_name === "Monitor" ? { name: "Bash", input: { command } } : { name: input.tool_name, input: input.tool_input };
@@ -3463,15 +3479,25 @@ export class SessionManager {
             reason = rail.kind === "deny" ? rail.reason : d.reason;
           }
         }
-      } catch {
-        decision = "deny";
-        reason = "kernel_gate_error";
-        wouldDo = undefined;
-        refusal = undefined;
-        category = undefined;
+      } catch (err) {
+        if (!(err instanceof OwnerHoldDeny)) {
+          decision = "deny";
+          reason = "kernel_gate_error";
+          wouldDo = undefined;
+          refusal = undefined;
+          category = undefined;
+        }
       }
       try {
         record();
+        // D90: who ran an allowed `lane-answer` itself, so the card it closes is not read as answered outside Studio.
+        if (decision === "allow" && relay !== undefined && relay.held === undefined) {
+          try {
+            recordLaneAnswerRelay(this.#store, live.id, this.getSession(live.id)?.agent ?? null, relay, this.#nowIso());
+          } catch {
+            // The call's own decision is recorded; a lost relay record only reads the card as answered outside Studio.
+          }
+        }
       } catch {
         // A dry_run deny claims the call was recorded: unrecorded, it is a gate error instead.
         if (decision === "allow" || reason === "dry_run") {
@@ -3500,7 +3526,7 @@ export class SessionManager {
           permissionDecisionReason:
             reason === "dry_run"
               ? DRY_RUN_DENY_MESSAGE
-              : reason === "held_refused"
+              : reason === "held_refused" || reason === "owner_hold"
                 ? (refusal ?? reason)
                 : reason === "agent_boundary" && category !== undefined
                   ? boundaryDenyReason(category)

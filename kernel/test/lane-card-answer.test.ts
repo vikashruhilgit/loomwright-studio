@@ -110,7 +110,7 @@ describe("a card that mirrors a lane's question (S1)", () => {
     const out = await deliverCardAnswer(store, id, deps());
     expect(out).toMatchObject({ kind: "delivered", lane: "L3", tool_use_id: "toolu_0162JAiUQTqr6KLbiLEnxX44" });
     expect(answers).toHaveLength(1);
-    expect(answers[0]?.args).toEqual(["lane-answer", `${lanesRootOf(resolvedPath(checkout), RUN)}/L3`, "toolu_0162JAiUQTqr6KLbiLEnxX44", "--owner-command", OWNER_CMD]);
+    expect(answers[0]?.args).toEqual(["lane-answer", `${lanesRootOf(resolvedPath(checkout), RUN)}/L3`, "toolu_0162JAiUQTqr6KLbiLEnxX44", "--owner-command", OWNER_CMD, "--via", "studio"]);
     expect(JSON.parse(answers[0]?.input ?? "null")).toEqual({ answers: { "0": "Keep parked" }, note: NOTE });
     expect(laneAnswered()).toEqual([
       expect.objectContaining({ by: "owner", client: "app", approval_id: id, lane: "L3", tool_use_id: "toolu_0162JAiUQTqr6KLbiLEnxX44", label: "Keep parked", note: NOTE, ok: true }),

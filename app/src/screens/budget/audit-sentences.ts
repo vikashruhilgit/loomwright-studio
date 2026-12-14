@@ -126,6 +126,28 @@ function fileName(value: unknown): string | undefined {
 }
 
 /** The table: one entry per kind the kernel writes. */
+
+/** D90: who chose an answer, as the kernel recorded it (`answered_by`); undefined when the event has none. */
+function answeredByClause(value: unknown): string | undefined {
+  const b = reader(value);
+  const role = b("role");
+  if (role === undefined) return undefined;
+  const mode = b("mode") === "auto" ? " (auto mode)" : b("mode") === "allowed_kinds" ? " (allowed kinds)" : "";
+  const agent = withText(b("agent"), ", ");
+  switch (role) {
+    case "owner":
+      return "by you";
+    case "manager":
+      return `by the Manager${mode}${agent}`;
+    case "agent":
+      return `by ${b("agent") ?? "a crew member"}`;
+    case "loomwright_policy":
+      return "by Loomwright's policy";
+    default:
+      return "outside Studio";
+  }
+}
+
 export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   admission_refused: (p, r) => {
     const g = reader(p);
@@ -182,10 +204,22 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const label = e("label");
     if (g("withdrawn_question") === "lane_question_answered" && label !== undefined) {
       const by = e("studio_by");
-      const where = by !== undefined ? `in Studio by ${by}` : e("source") === "policy" ? "by Loomwright's policy" : "outside Studio";
+      const chose = answeredByClause(fields(p).answered_by);
+      const where = chose ?? (by !== undefined ? `in Studio by ${by}` : e("source") === "policy" ? "by Loomwright's policy" : "outside Studio");
       return `${numbered("approval", g("id"))} was answered ${where}: ${label}${withText(g("action"), " · ")}.`;
     }
-    return `${numbered("approval", g("id"))} was ${g("decision") ?? "decided"}${withText(g("by"), " by ")}${withText(g("client"), " in ")}${withText(g("action"), " · ")}.`;
+    const chose = answeredByClause(fields(p).answered_by);
+    const by = chose !== undefined && !chose.startsWith("by you") ? ` ${chose}` : withText(g("by"), " by ");
+    return `${numbered("approval", g("id"))} was ${g("decision") ?? "decided"}${by}${withText(g("client"), " in ")}${withText(g("action"), " · ")}.`;
+  },
+  // D90: the owner's "Leave for me" on a question card, and its lift (`kernel/src/approvals/hold.ts`).
+  approval_held: (p) => {
+    const g = reader(p);
+    return `You held ${g("id") === undefined ? "a question card" : `question card ${g("id")}`} to answer it yourself: no automatic answer${withText(g("client"), " · in ")}.`;
+  },
+  approval_hold_lifted: (p) => {
+    const g = reader(p);
+    return `You let auto mode answer ${g("id") === undefined ? "a question card" : `question card ${g("id")}`} again${withText(g("client"), " · in ")}.`;
   },
   approval_grant_revoked: (p) => {
     const g = reader(p);
@@ -666,6 +700,12 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const card = typeof f.approval_id === "number" && Number.isFinite(f.approval_id) ? ` on approval card #${f.approval_id}` : "";
     const note = g("note") === undefined ? "" : ", with a note";
     return `${who} answered ${g("lane") ?? "a lane"}'s question in run ${g("parent_run_id") ?? ""}${card}: ${g("label") ?? ""}${note}${withText(g("line"), "; Loomwright said: ")}.`;
+  },
+  // D90: a session's own `lane-answer` call, recorded by the session gate (`kernel/src/sessions/lane-answer-relay.ts`).
+  lane_answer_relayed: (p) => {
+    const g = reader(p);
+    const chose = answeredByClause(fields(p).answered_by) ?? (g("by") === undefined ? "by a session" : `by ${g("by")}`);
+    return `${g("lane") ?? "A lane"}'s question in run ${g("parent_run_id") ?? ""} was answered ${chose}${withText(g("session"), ", sent by session #")}: ${g("label") ?? ""}.`;
   },
   // S1: what an approved card that mirrors a lane's question came to (`kernel/src/loomwright/lane-card.ts`).
   lane_card_delivery: (p) => {

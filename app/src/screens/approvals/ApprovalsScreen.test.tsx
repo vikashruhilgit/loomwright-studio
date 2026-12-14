@@ -1918,6 +1918,58 @@ describe("a lane question's card (S5, item 11) is answered on the Approvals scre
     expect(posts(fake, "POST /approvals/:id/approve")[0]?.body).toEqual({ decision: "once", answers: {}, other: { [TEXT]: "Dismiss only the lint nits" } });
   });
 
+  // D90: live 2026-12-13, card #164: the owner left it on purpose, and auto mode answered it.
+  it("D90: Leave for me holds the card on the owner route, shows it held, and Let auto mode answer lifts it; it decides nothing", async () => {
+    const { fake, kernel } = await mount({ approvals: [laneCard()] });
+    const heldCard = { ...laneCard(), owner_hold: { held_at: "2026-12-13T15:59:00.000Z" } };
+    fake.route("POST /approvals/:id/hold", () => {
+      kernel.approvals = [heldCard];
+      return ok({ approval: heldCard });
+    });
+    fake.route("POST /approvals/:id/release", () => {
+      kernel.approvals = [laneCard()];
+      return ok({ approval: laneCard() });
+    });
+    expect(screen.getByTestId("owner-hold").dataset.held).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: /^Leave for me/ }));
+    await waitFor(() => expect(screen.getByTestId("owner-hold").dataset.held).toBe("true"));
+    expect(posts(fake, "POST /approvals/:id/hold")[0]?.params).toEqual({ id: 136 });
+    expect(screen.getByTestId("owner-hold").textContent).toContain("The Manager won't answer it, even in auto mode");
+    await waitFor(() => expect(screen.getAllByText(/held for you/).length).toBeGreaterThan(0));
+    // The card is still the owner's to answer: Answer and Decline stay, and nothing was decided.
+    expect(screen.getByRole("button", { name: /^Decline/ })).toBeTruthy();
+    expect(posts(fake, "POST /approvals/:id/approve")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: /^Let auto mode answer/ }));
+    await waitFor(() => expect(screen.getByTestId("owner-hold").dataset.held).toBe("false"));
+    expect(posts(fake, "POST /approvals/:id/release")).toHaveLength(1);
+  });
+
+  it("D90: a card with no question offers no hold", async () => {
+    const push = approval(9, { action: "git push", payload: { tool: "Bash", command: "git push", cwd: "/w" } });
+    await mount({ approvals: [push] });
+    expect(screen.queryByTestId("owner-hold")).toBeNull();
+  });
+
+  it("D90: a card the Manager answered says so, never the owner's: answered by Manager (auto mode)", async () => {
+    const decided: Approval = {
+      ...laneCard(164),
+      status: "approved",
+      decision: "once",
+      decided_by: "kernel",
+      decided_at: "2026-12-13T16:03:31.472Z",
+      withdrawn_question: "lane_question_answered",
+      answered_elsewhere: { label: "Re-plan now", source: "human", via: "lw-manager", studio_by: "lw-manager" },
+      answered_by: { role: "manager", agent: "lw-manager", mode: "auto", session: 551 },
+      answers: { [TEXT]: "Re-plan now" },
+    };
+    await mount({ approvals: [], decided: [decided] });
+    fireEvent.click(screen.getByRole("button", { name: /decided/i }));
+    await waitFor(() => expect(screen.getAllByText(/answered by Manager \(auto mode\)/).length).toBeGreaterThan(0));
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Answered by Manager (auto mode), lw-manager: Re-plan now. Run session #551 sent it to the lane.");
+    expect(text).not.toContain("Answered outside Studio");
+  });
+
   it("Decline sends a deny on the owner route, once", async () => {
     const { fake } = await mount({ approvals: [laneCard()] });
     fake.route("POST /approvals/:id/deny", () => ok({ approval: { ...laneCard(), status: "denied", decision: "deny", decided_by: "owner", decided_at: "2026-12-12T03:04:00.000Z" } }));

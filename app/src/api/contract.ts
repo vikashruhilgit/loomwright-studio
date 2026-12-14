@@ -151,6 +151,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/approvals", origin: "approvals" },
   { method: "POST", path: "/approvals/:id/approve", origin: "approvals" },
   { method: "POST", path: "/approvals/:id/deny", origin: "approvals" },
+  { method: "POST", path: "/approvals/:id/hold", origin: "approvals" },
+  { method: "POST", path: "/approvals/:id/release", origin: "approvals" },
   { method: "GET", path: "/approvals/grants", origin: "approvals" },
   { method: "POST", path: "/approvals/grants/:id/revoke", origin: "approvals" },
   { method: "GET", path: "/triggers", origin: "triggers" },
@@ -655,6 +657,27 @@ export interface Approval {
   readonly answered_elsewhere?: { readonly label: string; readonly source: string | null; readonly via: string | null; readonly studio_by: string | null };
   /** Item 11: for the coordinator's copy of a lane question, closed when the lane had its answer: that lane question. Untrusted text: render escaped. */
   readonly lane_twin_of?: { readonly parent_run_id: string; readonly lane: string; readonly tool_use_id: string };
+  /**
+   * D90: on a pending question card the owner holds ("Leave for me"), when they held it. While held, neither the
+   * project Manager (auto mode or allowed kinds) nor a run session answers it; only the owner does. Present only then.
+   */
+  readonly owner_hold?: { readonly held_at: string };
+  /**
+   * D90: on a decided question card, who chose the answer, as Studio recorded it (the kernel's `AnsweredBy`). Loomwright's
+   * own `source` says `human` for every lane answer, so this, not `answered_elsewhere.source`, says who chose. Absent on
+   * a card decided before D90. `agent` is untrusted text: render escaped.
+   */
+  readonly answered_by?: AnsweredBy;
+}
+
+/** D90: who chose an answer. `loomwright_policy`: Loomwright's lane relay hook; `outside`: nothing Studio ran or saw. */
+export interface AnsweredBy {
+  readonly role: "owner" | "manager" | "agent" | "loomwright_policy" | "outside";
+  readonly agent: string | null;
+  /** For the Manager: auto mode (D65) or the owner's allowed kinds (D57). */
+  readonly mode: "auto" | "allowed_kinds" | null;
+  /** The kernel session that ran Loomwright's `lane-answer` itself (a run session relaying the answer), when one did. */
+  readonly session?: number;
 }
 
 export interface ApprovalsQuery {
@@ -2122,6 +2145,8 @@ export interface ContractRouteMap {
   "GET /approvals": Route<ApprovalsQuery, undefined, ApprovalsResponse>;
   "POST /approvals/:id/approve": Route<NoQuery, ApproveBody, ApprovalDecisionResponse>;
   "POST /approvals/:id/deny": Route<NoQuery, undefined, ApprovalDecisionResponse>;
+  "POST /approvals/:id/hold": Route<NoQuery, undefined, ApprovalDecisionResponse>;
+  "POST /approvals/:id/release": Route<NoQuery, undefined, ApprovalDecisionResponse>;
   "GET /approvals/grants": Route<NoQuery, undefined, GrantsResponse>;
   "POST /approvals/grants/:id/revoke": Route<NoQuery, undefined, RevokeGrantResponse>;
   "GET /triggers": Route<TriggersQuery, undefined, TriggersResponse>;
