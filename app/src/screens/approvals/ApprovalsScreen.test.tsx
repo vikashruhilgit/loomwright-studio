@@ -395,6 +395,28 @@ describe("the detail", () => {
     expect(screen.queryByTestId("approval-kernel-will")).toBeNull();
   });
 
+  it("D91: a stalled run's kernel card waits on the owner with the coordinator's last message, as data", async () => {
+    const said = "Wave 5's build stopped on a conflict.\nYour decision: settle the clash by hand, or fix it on item 15's own pull request.";
+    await mount({
+      approvals: [
+        approval(1, {
+          requesting_agent: "lw-manager",
+          action: "Run automate-2026-12-09-005520 has stopped with nothing coming: it needs you",
+          payload: { source: "run-stall", lane_run: 2, parent_run_id: "automate-2026-12-09-005520", stall: 7, quiet_minutes: 20, message: { from: "loomwright_resumer", text: said, at: null } },
+          display: `Run: automate-2026-12-09-005520 in /w\nLanes: L13 awaiting_merge, L14 awaiting_merge, L15 awaiting_merge\nThe coordinator's last message (Loomwright's resumer log), as it wrote it:\n${said}\nApprove: the kernel queues one resume of the run's coordinator.`,
+          playbook: null,
+        }),
+      ],
+    });
+    expect(rowIds()).toEqual([1]);
+    expect(screen.getByTestId("screen-approvals").textContent).toContain("has stopped with nothing coming: it needs you");
+    const display = screen.getByTestId("approval-display");
+    expect(display.textContent).toContain("Your decision: settle the clash by hand");
+    expect(display.textContent).toContain("L15 awaiting_merge");
+    expect(screen.getByRole("button", { name: /Allow once/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Deny/ })).toBeTruthy();
+  });
+
   it("AC4: an ANSI escape and a bidi override show escaped, in monospace, and never raw", async () => {
     const { fake } = await mount({
       approvals: [

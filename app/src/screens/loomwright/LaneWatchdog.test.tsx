@@ -50,6 +50,8 @@ describe("the overview's stuck lanes", () => {
     const section = await screen.findByTestId("loomwright-lane-watchdog");
     expect(section.textContent).toContain("Stuck lanes, all projects");
     expect(section.textContent).toContain("across every project; no project has its own");
+    // D91: the same period covers a whole run that has gone still, and says so.
+    expect(screen.getByTestId("loomwright-lane-watchdog-runs").textContent).toContain("a whole run that has gone still");
     fireEvent.change(await screen.findByTestId("loomwright-lane-watchdog-minutes"), { target: { value: "30" } });
     fireEvent.click(screen.getByTestId("loomwright-lane-watchdog-save"));
     expect((await screen.findByRole("alert")).textContent).toBe("only the owner sets this");
