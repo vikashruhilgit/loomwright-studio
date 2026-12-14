@@ -165,6 +165,23 @@ describe("approval #154's real payload", () => {
   });
 });
 
+describe("an earlier several-question card is a prior per question, on that question's own lanes (PR #468 review)", () => {
+  const OVERLAP = ["Serialize", "Continue in parallel", "Defer to next wave", "Revise"];
+
+  it("a later L5 question is checked against the earlier card's L5 answer only, never its L2 answer", () => {
+    autoOn();
+    const earlier = card([Q("AUT-OVERLAP", OVERLAP, "Lane L2 shares a file: how to go on?"), Q("AUT-OVERLAP", OVERLAP, "Lane L5 shares a file: how to go on?")]);
+    expect(answerRunQuestion(store, session(), { approval_id: earlier, answers: ["Serialize", "Revise"], citations: cite }, CATALOG, T1)).toMatchObject({ ok: true });
+    const prior = store.prepare("SELECT id FROM events WHERE kind = ?").pluck().get(ANSWERED_EVENT) as number;
+    const later = card([Q("AUT-OVERLAP", OVERLAP, "Lane L5 shares another file: how to go on?")]);
+    // Repeating L5's earlier "Revise" is "same", checked by label against L5's part, not L2's "Serialize".
+    expect(answerRunQuestion(store, session(), { approval_id: later, answer: "Revise", prior_answers: [{ id: prior, stance: "same" }], citations: cite }, CATALOG, T1)).toMatchObject({ ok: true });
+    // A question about a lane the earlier card did not name has no prior from it.
+    const other = card([Q("AUT-OVERLAP", OVERLAP, "Lane L7 shares a file: how to go on?")]);
+    expect(answerRunQuestion(store, session(), { approval_id: other, answer: "Serialize", citations: cite }, CATALOG, T1)).toMatchObject({ ok: true });
+  });
+});
+
 describe("a held contradiction names the question that differs (PR #468 review)", () => {
   it("only question 2 differs: the escalation records its gate and answer, not question 1's gate and the whole set", () => {
     autoOn();

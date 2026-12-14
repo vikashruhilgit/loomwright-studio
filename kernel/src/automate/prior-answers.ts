@@ -90,10 +90,22 @@ function recordLanes(r: Readonly<Record<string, unknown>>): string[] {
   return lanesNamed(kind, str(r.question), kind === STOP_KIND ? str(r.answer) : undefined);
 }
 
-/** A several-part answer record's parts (`parts: [{kind, answer}]`), or none. Pure. */
-function recordParts(r: Readonly<Record<string, unknown>>): { readonly kind: string; readonly answer: string }[] {
+/**
+ * A several-part answer record's parts (`parts: [{kind, question, answer}]`), each with its own lanes, or none. Pure.
+ * A lane answer's parts share the record's lane. A card's questions (D89) are each about their own lanes, read from the
+ * part's own question text, so a later question about one lane is never checked against another question's answer
+ * (PR #468 review). A part with no question text keeps the record's lanes.
+ */
+function recordParts(r: Readonly<Record<string, unknown>>, lanes: readonly string[]): { readonly kind: string; readonly answer: string; readonly lanes: readonly string[] }[] {
   if (!Array.isArray(r.parts)) return [];
-  return r.parts.flatMap((p: unknown) => (typeof p === "object" && p !== null ? [{ kind: str((p as Record<string, unknown>).kind), answer: str((p as Record<string, unknown>).answer) }] : []));
+  const shared = typeof r.lane === "string" && r.lane !== "";
+  return r.parts.flatMap((p: unknown) => {
+    if (typeof p !== "object" || p === null) return [];
+    const part = p as Record<string, unknown>;
+    const kind = str(part.kind);
+    const question = str(part.question);
+    return [{ kind, answer: str(part.answer), lanes: shared || question === "" ? lanes : lanesNamed(kind, question) }];
+  });
 }
 
 /** The Manager's earlier answers in run `runId` of the project that share `scope`'s gate and a lane, oldest first (the newest `MAX_PRIOR_ANSWERS`). */
@@ -113,9 +125,9 @@ export function priorAnswers(store: Store, workspaceId: number, runId: string, s
     if (!lanes.some((l) => want.has(l))) continue;
     // S10 (D86): a lane answer to several parts records each part's gate and answer, and each part on this gate is a
     // prior: a coded gate gets its own part only, a stop question (which `sameGate` matches to every gate) every part.
-    const parts = recordParts(r);
-    const matched = (parts.length === 0 ? [{ kind: str(r.kind), answer: str(r.answer) }] : parts).filter((p) => sameGate(p.kind, scope.kind));
-    for (const p of matched) out.push({ id: row.id, at: row.at, by: str(r.by), kind: p.kind, lanes, answer: p.answer });
+    const parts = recordParts(r, lanes);
+    const matched = (parts.length === 0 ? [{ kind: str(r.kind), answer: str(r.answer), lanes }] : parts).filter((p) => sameGate(p.kind, scope.kind) && p.lanes.some((l) => want.has(l)));
+    for (const p of matched) out.push({ id: row.id, at: row.at, by: str(r.by), kind: p.kind, lanes: p.lanes, answer: p.answer });
   }
   // The newest MAX_PRIOR_ANSWERS answers, each with all its matching parts (one acknowledgement per answer id).
   const ids = [...new Set(out.map((p) => p.id))].slice(-MAX_PRIOR_ANSWERS);
