@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { APPROVAL_HELD_EVENT, cardHold, liftApprovalHold } from "../src/approvals/hold.js";
 import { approvalRoutes } from "../src/approvals/routes.js";
 import { getApproval, requestApproval } from "../src/approvals/store.js";
-import { answerLaneQuestion, answerRunQuestion, labelsMatch, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
+import { answerLaneQuestion, answerRunQuestion, labelsMatch, ownerOnlyOption, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
 import type { CatalogRead } from "../src/automate/question-routing.js";
 import { resetRunFileSweep, wakeManagersOnRunEvents } from "../src/automate/run-events.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/run-sessions.js";
@@ -103,6 +103,15 @@ describe("the catalog's owner-only labels (pure)", () => {
     expect(parseCatalog(ROW_MARKED)[0]).toMatchObject({ code: "AUT-CONFLICT", labels: ["Resolve with my note", "Keep parked"], owner_only: ["Resolve with my note"] });
     expect(parseCatalog(ROW_TODAY)[0]?.owner_only).toEqual([]);
     expect(parseCatalog("AUT-X\tauto\tGo!|Stop?\tp\tStop?|Not a label|")[0]?.owner_only).toEqual(["Stop"]);
+  });
+
+  it("a marked <slot> label matches the text the ask put there, as labelsMatch reads it (PR #473 review)", () => {
+    const row = parseCatalog("LP-APPROACH\thuman-only\tKeep <chosen>|Switch to <other>\tp\tKeep <chosen>")[0]!;
+    expect(row.owner_only).toEqual(["Keep <chosen>"]);
+    expect(labelsMatch(["Keep the table rewrite (Recommended)", "Switch to the view"], row)).toBe(true);
+    expect(ownerOnlyOption(row, "Keep the table rewrite (Recommended)")).toBe(true);
+    expect(ownerOnlyOption(row, "Switch to the view")).toBe(false);
+    expect(ownerOnlyOption(undefined, "Keep the table rewrite")).toBe(false);
   });
 
   it("a label suffix instead of a column would break label matching in every Studio build that predates it", () => {

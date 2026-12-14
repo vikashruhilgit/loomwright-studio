@@ -46,9 +46,15 @@ export function parseCatalog(tsv: string): CatalogRow[] {
   return rows;
 }
 
-/** D91: whether `answer` (an offered label, `(Recommended)` allowed) is one `row` marks owner-only. Pure. */
+/**
+ * D91: whether `answer` (an offered label, `(Recommended)` allowed) is one `row` marks owner-only, matched as
+ * `labelsMatch` matches it: equal, or a marked `<slot>` label (LP-APPROACH's `Keep <chosen>`) filled with the ask's text.
+ * Pure.
+ */
 export function ownerOnlyOption(row: CatalogRow | undefined, answer: string): boolean {
-  return row !== undefined && row.owner_only.includes(offeredLabel(answer));
+  if (row === undefined) return false;
+  const picked = offeredLabel(answer);
+  return row.owner_only.some((label) => fits(picked, label));
 }
 
 let cached: { readonly key: string; readonly at: number; readonly read: CatalogRead } | undefined;
