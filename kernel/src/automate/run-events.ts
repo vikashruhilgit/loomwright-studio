@@ -193,8 +193,8 @@ function laneEvidence(store: Store, checkout: string, runId: string, lane: strin
   ];
 }
 
-/** What the Manager may do with a question of `kind` now, as one line for its wake. */
-function standing(store: Store, p: Project, kind: string, catalog: CatalogRead, how = "naming it as above"): string {
+/** What the Manager may do with a question of `kind` (D89: a card's questions, each its own kind) now, as one line for its wake. */
+function standing(store: Store, p: Project, kinds: string | readonly string[], catalog: CatalogRead, how = "naming it as above"): string {
   const s = p.settings;
   if (s.auto_mode) {
     const runId = activeRunId(store, p.path);
@@ -202,9 +202,13 @@ function standing(store: Store, p: Project, kind: string, catalog: CatalogRead, 
     return autoStanding(p, runId, left, how);
   }
   if (s.allowed_kinds.length === 0) return "The owner has not allowed you to answer any question in this project: leave it to the owner.";
-  if (!s.allowed_kinds.includes(kind)) return `The owner has not allowed ${kind}: leave it to the owner (or escalate with a reason).`;
-  const state = kindState(kind, catalog);
-  if (state !== "selectable") return `${kind} reads ${state} in Loomwright's catalog: only the owner answers it.`;
+  const all = typeof kinds === "string" ? [kinds] : kinds;
+  for (const kind of all) {
+    if (!s.allowed_kinds.includes(kind)) return `The owner has not allowed ${kind}: leave it to the owner (or escalate with a reason).`;
+    const state = kindState(kind, catalog);
+    if (state !== "selectable") return `${kind} reads ${state} in Loomwright's catalog: only the owner answers it.`;
+  }
+  const kind = [...new Set(all)].join(" and ");
   const runId = activeRunId(store, p.path);
   const left = runId === undefined ? (s.answer_cap === null ? null : undefined) : answersLeft(store, s, p.workspaceId, runId);
   return `The owner allows you to answer ${kind} (${leftText(left)}). Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/) or your memory, with kernel_run_question_answer; otherwise call kernel_run_question_escalate. Never guess.`;
@@ -230,6 +234,14 @@ function notifiedParts(v: unknown): LaneQuestionPart[] {
     const r = x as Record<string, unknown>;
     return [{ header: str(r.header), question: str(r.question), options: Array.isArray(r.options) ? r.options.filter((o): o is string => typeof o === "string") : [] }];
   });
+}
+
+/** D83 (D89) for a card's questions: the earlier answers on each question's own gate and lanes, each once. */
+function priorLinesOfCard(store: Store, p: Project, runId: string | undefined, questions: readonly { readonly header: string; readonly question: string }[]): string[] {
+  if (runId === undefined) return [];
+  const seen = new Set<number>();
+  const priors = questions.flatMap((q) => priorAnswers(store, p.workspaceId, runId, { kind: q.header, lanes: lanesNamed(q.header, q.question) })).filter((a) => !seen.has(a.id) && (seen.add(a.id), true));
+  return priorAnswersLines(priors.sort((a, b) => a.id - b.id));
 }
 
 /** D83 for a lane question's parts: the earlier answers on any part's gate and the lane, each once. */
@@ -261,19 +273,39 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date): n
     // D90: a card held for the owner is theirs alone: nothing wakes for it.
     if (cardHold(store, row.id) !== undefined) continue;
     const questions = ownerQuestionsOf(JSON.parse(row.payload_json) as unknown) ?? [];
-    const kind = questions.length === 1 ? (questions[0]?.header ?? "") : "(several questions)";
-    const body = questions.map((q) => `${q.header}: ${q.question}\nOptions: ${q.options.map((o) => o.label).join(" | ")}`).join("\n\n");
+    if (questions.length === 1) {
+      const kind = questions[0]?.header ?? "";
+      const lines = [
+        `A run in project ${p.path} asks a question (approval ${row.id}, session ${row.requesting_session}).`,
+        fence(`${kind}: ${questions[0]?.question ?? ""}\nOptions: ${questions[0]?.options.map((o) => o.label).join(" | ") ?? ""}`),
+        standing(store, p, kind, catalog, `and approval_id ${row.id}`),
+        // D92: the options the catalog marks owner-only, named before the Manager picks.
+        ...[ownerOnlyWakeLine(catalog, kind, questions[0]?.options.map((o) => o.label) ?? [])].filter((l): l is string => l !== undefined),
+        ...priorLines(store, p, activeRunId(store, p.path), { kind, lanes: lanesNamed(kind, questions[0]?.question) }),
+        lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
+      ];
+      if (wake(store, p, `lw-manager-question:${row.id}`, lines, now)) n++;
+      continue;
+    }
+    // D89: several questions on one card are answered together, one option each in card order, each its own gate (as D86's lane parts).
+    const kinds = questions.map((q) => q.header);
+    const multi = questions.some((q) => q.multiSelect);
     const lines = [
-      `A run in project ${p.path} asks a question (approval ${row.id}, session ${row.requesting_session}).`,
-      fence(body),
-      questions.length === 1
-        ? standing(store, p, kind, catalog, `and approval_id ${row.id}`)
-        : p.settings.auto_mode
-          ? `It asks several questions on one card, which the kernel answers only one at a time: call kernel_run_question_escalate with approval_id ${row.id} and ground "cannot_answer".`
-          : "It asks several questions on one card: only the owner answers it.",
-      // D92: the options the catalog marks owner-only, named before the Manager picks.
-      ...(questions.length === 1 ? [ownerOnlyWakeLine(catalog, kind, questions[0]?.options.map((o) => o.label) ?? [])].filter((l): l is string => l !== undefined) : []),
-      ...(questions.length === 1 ? priorLines(store, p, activeRunId(store, p.path), { kind, lanes: lanesNamed(kind, questions[0]?.question) }) : []),
+      `A run in project ${p.path} asks ${questions.length} questions on one card (approval ${row.id}, session ${row.requesting_session}: ${kinds.join(", ")}), answered together.`,
+      // One fence per question, so a long question can't push a later one's text or options out of the wake.
+      ...questions.map((q, i) => fence(`Question ${i + 1}, ${q.header}: ${q.question}\nOptions: ${q.options.map((o) => o.label).join(" | ")}`)),
+      ...(multi
+        ? [p.settings.auto_mode ? `It has a multi-select question, which stays the owner's: call kernel_run_question_escalate with approval_id ${row.id} and ground "cannot_answer".` : "It has a multi-select question: only the owner answers it."]
+        : [
+            `To answer, pass answers (not answer): ${questions.length} options in card order, each one of its own question's options, for example answers: ${JSON.stringify(questions.map((q) => q.options[0]?.label ?? ""))}. Each question is checked against its own options and gate; if any one is refused, none is applied. A citation may back any question.`,
+            standing(store, p, kinds, catalog, `and approval_id ${row.id}`),
+            // D92: each question's options the catalog marks owner-only (picking one holds the whole card for the owner).
+            ...questions.flatMap((q, i) => {
+              const line = ownerOnlyWakeLine(catalog, q.header, q.options.map((o) => o.label));
+              return line === undefined ? [] : [`Question ${i + 1}: ${line}`];
+            }),
+            ...priorLinesOfCard(store, p, activeRunId(store, p.path), questions),
+          ]),
       lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
     ];
     if (wake(store, p, `lw-manager-question:${row.id}`, lines, now)) n++;

@@ -292,10 +292,12 @@ describe("the answer tool", () => {
   const tool = QUESTION_TOOLS.find((t) => t.name === "kernel_run_question_answer")!;
   const call = (args: Record<string, unknown>) => tool.handler(args as never, { store, sessionId: manager(), now: () => T1, sessions: {} } as never);
 
-  it("describes the per-part shape and takes exactly one of answer or answers; answers only for a lane", async () => {
-    expect(tool.description).toContain("answers = one option per part");
+  it("describes the per-part shape and takes exactly one of answer or answers; answers for a lane or a card (D89)", async () => {
+    expect(tool.description).toContain("answers = one per part/question");
     await expect(call({ lane: laneOf("L11", L11_ID), answer: "Abort", answers: ["Abort", "Enforce the rule"], citations: cite })).rejects.toThrow(/invalid_input/);
     await expect(call({ lane: laneOf("L11", L11_ID), citations: cite })).rejects.toThrow(/invalid_input/);
-    await expect(call({ approval_id: 147, answers: ["Override and continue", "Enforce the rule"], citations: cite })).rejects.toThrow(/invalid_input: answers \(one per part\) is for a lane question/);
+    // D89: answers reaches the card path (here no such card), and a stopped session never takes it.
+    await expect(call({ approval_id: 147, answers: ["Override and continue", "Enforce the rule"], citations: cite })).rejects.toThrow(/not_found: no approval 147/);
+    await expect(call({ session_id: 1, answers: ["go on"], citations: cite })).rejects.toThrow(/invalid_input: a stopped session takes one answer/);
   });
 });

@@ -168,7 +168,8 @@ describe("auto mode answers what D57 never could", () => {
     settings({ allowed_kinds: [], answer_cap: 1, auto_mode: true });
     const sess = manager();
     expect(answerRunQuestion(store, sess, { approval_id: card([Q("LP-CLARIFY", ["Answer", "Skip"], "uncited?")]), answer: "Skip", citations: [{ file: BRIEF, quote: "a sentence nowhere in it" }] }, CATALOG, T1)).toMatchObject({ ok: false, error: "citation_refused" });
-    expect(answerRunQuestion(store, sess, { approval_id: card([Q("LP-CLARIFY", ["Answer", "Skip"], "a?"), Q("LP-CLARIFY", ["Answer", "Skip"], "b?")]), answer: "Skip", citations: cite }, CATALOG, T1)).toMatchObject({ ok: false, error: "batched" });
+    // D89: a card with two questions takes answers, one per question; a single answer is the wrong count.
+    expect(answerRunQuestion(store, sess, { approval_id: card([Q("LP-CLARIFY", ["Answer", "Skip"], "a?"), Q("LP-CLARIFY", ["Answer", "Skip"], "b?")]), answer: "Skip", citations: cite }, CATALOG, T1)).toMatchObject({ ok: false, error: "parts_mismatch" });
     const id = card([Q("LP-CLARIFY", ["Answer", "Skip"], "c?")]);
     expect(answerRunQuestion(store, run, { approval_id: id, answer: "Skip", citations: cite }, CATALOG, T1)).toMatchObject({ ok: false, error: "run_session_refused" });
     expect(answerRunQuestion(store, session("other", "running"), { approval_id: id, answer: "Skip", citations: cite }, CATALOG, T1)).toMatchObject({ ok: false, error: "not_the_manager" });

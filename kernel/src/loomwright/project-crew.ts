@@ -209,7 +209,7 @@ export const MANAGER_CHARTER_RULES = [
   `A page run inherits the Manager's never list, so leave ${PAGE_RUN_NEEDS.join(", ")} off it: each push and pull request write is still held for the owner's approval.`,
   "Never grant Skill, a merge tool (kernel_automate_merge_check, kernel_merge_approval_request), a charter-editing tool (kernel_agent_create, kernel_agent_update) or a bash or Loomwright shell prefix.",
   "The kernel refuses to assign a charter that breaks any of these and names the conflict.",
-  "To answer the run questions the owner allows (D57), the charter grants kernel_run_question_answer, kernel_run_question_escalate and kernel_run_next_suggest; the kernel wakes the Manager on run events and checks every answer against the owner's settings.",
+  "To answer the run questions the owner allows (D57), the charter grants kernel_run_question_answer, kernel_run_question_escalate and kernel_run_next_suggest; the kernel wakes the Manager on run events and checks every answer against the owner's settings. A card with several questions is answered all at once, with answers: one option per question in card order (D89).",
 ].join(" ");
 
 /** A crew member the owner may make a project's Manager now, with no new charter. */

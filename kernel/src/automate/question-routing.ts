@@ -493,7 +493,10 @@ export function managerReplyPrompt(manager: string, answer: string): string {
 export interface AnswerInput {
   readonly approval_id?: number;
   readonly session_id?: number;
-  readonly answer: string;
+  /** One option for a one-question card, or a stop question's reply. */
+  readonly answer?: string;
+  /** D89: a card's answers, one of each question's own options in card order (any card; required for several questions). */
+  readonly answers?: readonly string[];
   readonly note?: string;
   readonly citations: readonly Citation[];
   /** D65: why, required (auto mode) for an answer that abandons, deletes, dismisses or waives. */
@@ -604,45 +607,64 @@ function priorGate(
   store: Store,
   f: {
     readonly agent: string; readonly sessionId: number; readonly workspaceId: number; readonly runId: string; readonly scope: QuestionScope; readonly answer: string; readonly acks: readonly PriorAck[] | undefined; readonly ref: HeldRef; readonly where: string;
-    /** S10: a lane question's parts, each checked against the priors on its own gate (absent: the one `scope.kind` and `answer`). */
-    readonly parts?: readonly { readonly kind: string; readonly answer: string }[];
+    /** S10: a lane question's parts, each checked against the priors on its own gate (absent: the one `scope.kind` and `answer`). D89: a card's questions, each on its own lanes too. */
+    readonly parts?: readonly { readonly kind: string; readonly answer: string; readonly lanes?: readonly string[] }[];
   },
   now: Date,
 ): { readonly acks: readonly PriorAck[] } | ManagerResult {
   const acks = new Map<number, PriorAck>();
   const differs = new Map<number, PriorAnswer>();
-  for (const part of f.parts ?? [{ kind: f.scope.kind, answer: f.answer }]) {
-    const priors = priorAnswers(store, f.workspaceId, f.runId, { kind: part.kind, lanes: f.scope.lanes });
-    const checked = checkPriorAcks(priors, f.acks, part);
+  const conflicts: Conflict[] = [];
+  for (const [i, part] of (f.parts ?? [{ kind: f.scope.kind, answer: f.answer }]).entries()) {
+    const priors = priorAnswers(store, f.workspaceId, f.runId, { kind: part.kind, lanes: part.lanes ?? f.scope.lanes });
+    const checked = checkPriorAcks(priors, f.acks, { kind: part.kind, answer: part.answer });
     if (!checked.ok) return no(checked.error, checked.message);
     for (const a of checked.acks) if (!acks.has(a.id)) acks.set(a.id, a);
     for (const p of checked.differs) differs.set(p.id, p);
+    if (checked.differs.length > 0) conflicts.push({ part: i + 1, kind: part.kind, answer: part.answer, prior_answers: checked.differs.map((p) => p.id) });
   }
   if (differs.size === 0) return { acks: [...acks.values()] };
-  return holdContradiction(store, f, [...differs.values()], [...acks.values()], now);
+  return holdContradiction(store, { ...f, several: f.parts !== undefined }, conflicts, [...differs.values()], [...acks.values()], now);
+}
+
+/** D83 (PR #468 review): one part (a lane question's part, a card's question) whose answer differs from its own earlier answers. */
+interface Conflict {
+  /** 1-based, in Loomwright's part order or the card's question order. */
+  readonly part: number;
+  readonly kind: string;
+  readonly answer: string;
+  readonly prior_answers: readonly number[];
 }
 
 function holdContradiction(
   store: Store,
-  f: { readonly agent: string; readonly sessionId: number; readonly workspaceId: number; readonly runId: string; readonly scope: QuestionScope; readonly answer: string; readonly ref: HeldRef; readonly where: string },
+  f: { readonly agent: string; readonly sessionId: number; readonly workspaceId: number; readonly runId: string; readonly scope: QuestionScope; readonly answer: string; readonly ref: HeldRef; readonly where: string; readonly several: boolean },
+  conflicts: readonly Conflict[],
   differs: readonly PriorAnswer[],
   acks: readonly PriorAck[],
   now: Date,
 ): ManagerResult {
   const why = acks.filter((a) => a.stance === "differs").map((a) => a.why ?? "").join(" ").slice(0, MAX_REASON);
   const ids = differs.map((p) => p.id);
-  const reason = `It would answer "${f.answer.slice(0, 300)}", which differs from earlier answer${ids.length === 1 ? "" : "s"} ${ids.join(", ")} in this run. ${why}`.slice(0, MAX_REASON);
+  // With several parts, name the parts that differ (their own gates and answers), not part 1's gate and the whole set.
+  const kind = f.several ? [...new Set(conflicts.map((c) => c.kind))].join(" + ") : f.scope.kind;
+  const proposed = f.several ? conflicts.map((c) => c.answer).join(" / ") : f.answer;
+  const reason = `It would answer "${proposed.slice(0, 300)}"${f.several ? ` (part${conflicts.length === 1 ? "" : "s"} ${conflicts.map((c) => c.part).join(", ")})` : ""}, which differs from earlier answer${ids.length === 1 ? "" : "s"} ${ids.join(", ")} in this run. ${why}`.slice(0, MAX_REASON);
   appendEvent(
     store,
     ESCALATED_EVENT,
     { sessionId: f.sessionId, taskId: null },
-    { by: f.agent, workspace_id: f.workspaceId, run_id: f.runId, ...f.ref, kind: f.scope.kind, reason, ground: CONTRADICTS_PRIOR, proposed_answer: f.answer, prior_answers: acks },
+    {
+      by: f.agent, workspace_id: f.workspaceId, run_id: f.runId, ...f.ref, kind, reason, ground: CONTRADICTS_PRIOR, proposed_answer: proposed,
+      ...(f.several ? { conflicting_parts: conflicts, proposed_set: f.answer } : {}), prior_answers: acks,
+    },
     now.toISOString(),
   );
+  const proposedLines = f.several ? [...conflicts.map((c) => `Proposed now, part ${c.part} (${c.kind}): ${c.answer.slice(0, 500)}`), `The whole answer, not applied: ${f.answer.slice(0, 500)}`] : [`Proposed now: ${f.answer.slice(0, 500)}`];
   notifyOwner(
     store,
     `${f.agent} left a run's question for you (it contradicts an earlier answer)`,
-    [`Run ${f.runId}: ${f.where}`, `Proposed now: ${f.answer.slice(0, 500)}`, ...differs.map((p) => `Earlier (answer ${p.id}, ${p.at}, ${p.by}): ${p.answer.slice(0, 500)}`), `Why it differs: ${why}`],
+    [`Run ${f.runId}: ${f.where}`, ...proposedLines, ...differs.map((p) => `Earlier (answer ${p.id}, ${p.at}, ${p.by}${f.several ? `, ${p.kind}` : ""}): ${p.answer.slice(0, 500)}`), `Why it differs: ${why}`],
     now,
   );
   return { ok: true, applied: false, held: CONTRADICTS_PRIOR, escalated: true, prior_answers: ids, message: "not applied: it differs from an earlier answer in this run, so the owner decides; the question stays open for the owner" };
@@ -724,61 +746,112 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
   const agent = callerAgent(store, callerSession);
   if (typeof agent !== "string") return agent;
   if ((input.approval_id === undefined) === (input.session_id === undefined)) return no("invalid_input", "name the question by exactly one of approval_id, session_id or lane");
+  if ((input.answer === undefined) === (input.answers === undefined)) return no("invalid_input", "give exactly one of answer (one option) or answers (one option per question, in order)");
+  if (input.approval_id !== undefined) return answerCard(store, callerSession, agent, input.approval_id, input, catalog, now);
+  if (input.answer === undefined) return no("invalid_input", "a stopped session takes one answer: answers is for a card or a lane question");
+  return answerStopQuestion(store, callerSession, agent, input.session_id as number, input.answer, input, catalog, now);
+}
+
+/**
+ * The Manager's answer to a held card (D57, D65). D89: a card asks 1-4 questions, and `answers` gives one option per
+ * question in card order (`answer` stays the shape for one). Each question is its own gate, checked as D86 checks a lane
+ * question's part: its header is its kind (each must be answerable now), a catalog code's question keeps its own labels
+ * (`labelsMatch`, with D86's `(free text)` and `<slot>` rules) and each answer must be one of its own question's
+ * options; D83's prior check runs per question on its own gate and lanes. Any refusal refuses the whole set and writes
+ * nothing; the set is applied as one approval decision, keyed by question text as the owner's card sends it.
+ */
+function answerCard(store: Store, callerSession: number, agent: string, approvalId: number, input: AnswerInput, catalog: CatalogRead, now: Date): ManagerResult {
   const at = now.toISOString();
-  if (input.approval_id !== undefined) {
-    // D90: a card held for the owner (or one asking the same lane question as a held card) is the owner's alone.
-    const holder = cardHold(store, input.approval_id);
-    if (holder !== undefined) return no(OWNER_HOLD, ownerHoldText(holder));
-    const card = questionCard(store, input.approval_id);
-    if ("ok" in card) return card;
-    const { questions, ctx, session } = card;
-    if (questions.length !== 1) return no("batched", "the card asks several questions: Loomwright asks one gate per card, so it stays the owner's");
-    const q = questions[0] as OwnerQuestion;
-    if (q.multiSelect) return no("multi_select", "a multi-select question stays the owner's");
-    const auto = questionSettings(store, ctx.workspaceId)?.auto_mode === true;
-    const kind = q.header.trim() === "" ? "(no header)" : q.header;
-    // D57: a catalog code only. D65 (auto mode): any header; a catalog code still keeps its own labels.
-    if (!auto && !catalog.ok) return no("catalog_unreadable", `Loomwright's gate catalog can't be read (${catalog.reason})`);
-    const row = catalog.ok ? catalog.rows.find((r) => r.code === kind) : undefined;
-    if (!auto && row === undefined) return no("not_a_gate_code", "a question whose header is not a catalog code is always the owner's");
-    const g = gate(store, ctx, agent, kind, catalog);
-    if ("ok" in g) return g;
-    if (row !== undefined && !labelsMatch(q.options.map((o) => o.label), row)) return no("labels_mismatch", `the card's options are not exactly ${kind}'s catalog labels`);
-    const picked = q.options.find((o) => o.label === input.answer || offeredLabel(o.label) === input.answer);
-    if (picked === undefined) return no("not_an_option", "the answer must be exactly one of the card's options");
-    if (ownerOnlyOption(row, picked.label)) {
-      return holdOwnerOnly(store, { agent, sessionId: session, workspaceId: ctx.workspaceId, runId: g.runId, kind, option: offeredLabel(picked.label), card: input.approval_id, ref: { approval_id: input.approval_id }, question: q.question, input }, now);
+  // D90: a card held for the owner (or one asking the same lane question as a held card) is the owner's alone.
+  const holder = cardHold(store, approvalId);
+  if (holder !== undefined) return no(OWNER_HOLD, ownerHoldText(holder));
+  const card = questionCard(store, approvalId);
+  if ("ok" in card) return card;
+  const { questions, ctx, session } = card;
+  const one = questions.length === 1;
+  const picks = input.answers ?? (input.answer === undefined ? [] : [input.answer]);
+  if (picks.length !== questions.length) {
+    return no("parts_mismatch", one ? "this card asks one question: give one option as answer (or answers with one entry)" : `this card asks ${questions.length} questions: give answers, one option of each question in card order (question 1 first)`);
+  }
+  if (questions.some((q) => q.multiSelect)) return no("multi_select", "a multi-select question stays the owner's");
+  const auto = questionSettings(store, ctx.workspaceId)?.auto_mode === true;
+  const kinds = questions.map((q) => (q.header.trim() === "" ? "(no header)" : q.header));
+  // D57: a catalog code only. D65 (auto mode): any header; a catalog code still keeps its own labels.
+  if (!auto && !catalog.ok) return no("catalog_unreadable", `Loomwright's gate catalog can't be read (${catalog.reason})`);
+  const rows = kinds.map((kind) => (catalog.ok ? catalog.rows.find((r) => r.code === kind) : undefined));
+  if (!auto && rows.some((r) => r === undefined)) return no("not_a_gate_code", "a question whose header is not a catalog code is always the owner's");
+  const g = gate(store, ctx, agent, kinds[0] as string, catalog);
+  if ("ok" in g) return g;
+  for (const kind of kinds.slice(1)) {
+    const refused = kindRefusal(g.settings, kind, catalog);
+    if (refused !== undefined) return refused;
+  }
+  const labels: string[] = [];
+  for (const [i, q] of questions.entries()) {
+    const which = one ? "the card's" : `question ${i + 1}'s`;
+    const row = rows[i];
+    if (row !== undefined && !labelsMatch(q.options.map((o) => o.label), row)) return no("labels_mismatch", `${which} options are not exactly ${kinds[i] as string}'s catalog labels`);
+    const picked = q.options.find((o) => o.label === picks[i] || offeredLabel(o.label) === picks[i]);
+    if (picked === undefined) {
+      return no("not_an_option", one ? "the answer must be exactly one of the card's options" : `answers[${i}] must be exactly one of ${which} options: ${q.options.map((o) => JSON.stringify(o.label)).join(", ")}`);
     }
-    const extras = extrasOf(auto, picked.label, input);
-    if ("ok" in extras) return extras;
-    const problem = citationProblem(store, input.citations, ctx.checkout, agent, [], auto ? { roots: autoCitationRoots(store, ctx.checkout, g.runId), repo: repoOf(store, ctx.workspaceId) } : undefined);
-    if (problem !== undefined) return no("citation_refused", problem);
-    const prior = priorGate(
+    labels.push(picked.label);
+  }
+  // D92: an option the catalog marks owner-only, on any question, is never applied: the whole card is held for the owner.
+  const marked = questions.findIndex((_q, i) => ownerOnlyOption(rows[i], labels[i] as string));
+  if (marked >= 0) {
+    const mq = questions[marked] as OwnerQuestion;
+    return holdOwnerOnly(store, { agent, sessionId: session, workspaceId: ctx.workspaceId, runId: g.runId, kind: kinds[marked] as string, option: offeredLabel(labels[marked] as string), card: approvalId, ref: { approval_id: approvalId }, question: mq.question, input }, now);
+  }
+  const label = labels.join(" / ");
+  const extras = extrasOf(auto, label, input);
+  if ("ok" in extras) return extras;
+  const problem = citationProblem(store, input.citations, ctx.checkout, agent, [], auto ? { roots: autoCitationRoots(store, ctx.checkout, g.runId), repo: repoOf(store, ctx.workspaceId) } : undefined);
+  if (problem !== undefined) return no("citation_refused", problem);
+  const kind = kinds.join(" + ");
+  const question = questions.map((q) => q.question).join("\n\n");
+  const prior = priorGate(
+    store,
+    {
+      agent, sessionId: session, workspaceId: ctx.workspaceId, runId: g.runId, scope: { kind: kinds[0] as string, lanes: lanesNamed(...questions.flatMap((q) => [q.header, q.question])) }, answer: label, acks: input.prior_answers,
+      ref: { approval_id: approvalId }, where: `approval ${approvalId} (${kind}) waits in Approvals: ${question.slice(0, 400)}`,
+      ...(one ? {} : { parts: questions.map((q, i) => ({ kind: kinds[i] as string, answer: labels[i] as string, lanes: lanesNamed(q.header, q.question) })) }),
+    },
+    now,
+  );
+  if ("ok" in prior) return prior;
+  const note = noteFor(input);
+  try {
+    decideApproval(
       store,
-      { agent, sessionId: session, workspaceId: ctx.workspaceId, runId: g.runId, scope: { kind, lanes: lanesNamed(q.header, q.question) }, answer: picked.label, acks: input.prior_answers, ref: { approval_id: input.approval_id }, where: `approval ${input.approval_id} (${kind}) waits in Approvals: ${q.question.slice(0, 400)}` },
+      { id: approvalId, decision: "once", by: agent, answeredBy: managerAnsweredBy(agent, auto), answers: Object.fromEntries(questions.map((q, i) => [q.question, labels[i] as string])), ...(note === undefined ? {} : { notes: Object.fromEntries(questions.map((q) => [q.question, note])) }) },
       now,
     );
-    if ("ok" in prior) return prior;
-    const note = noteFor(input);
-    try {
-      decideApproval(store, { id: input.approval_id, decision: "once", by: agent, answeredBy: managerAnsweredBy(agent, auto), answers: { [q.question]: picked.label }, ...(note === undefined ? {} : { notes: { [q.question]: note } }) }, now);
-    } catch (err) {
-      if (err instanceof ApprovalError) return no(err.code, err.message);
-      throw err;
-    }
-    const task = extras.validation === undefined ? undefined : recordPostMergeFollowUp(store, { agent, callerSession, workspaceId: ctx.workspaceId, runId: g.runId, ref: `approval:${input.approval_id}`, question: q.question, answer: picked.label, validation: extras.validation, ...(extras.reason === undefined ? {} : { reason: extras.reason }) }, at);
-    const record = { by: agent, kind, workspace_id: ctx.workspaceId, run_id: g.runId, session, approval_id: input.approval_id, question: q.question, answer: picked.label, citations: input.citations, ...priorRecord(prior.acks), ...extrasRecord(auto, extras, task) };
-    appendEvent(store, ANSWERED_EVENT, { sessionId: session, taskId: task ?? null }, record, at);
-    notifyOwner(store, `${agent} answered ${kind} for you${auto ? " (auto mode)" : ""}`, [`Run ${g.runId}: ${q.question}`, `Answer: ${picked.label}`, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
-    return { ok: true, answered: "card", approval_id: input.approval_id, run_id: g.runId, answers_left: answersLeft(store, g.settings, ctx.workspaceId, g.runId), ...(task === undefined ? {} : { follow_up_task: task }) };
+  } catch (err) {
+    if (err instanceof ApprovalError) return no(err.code, err.message);
+    throw err;
   }
-  const sessionId = input.session_id as number;
+  const task = extras.validation === undefined ? undefined : recordPostMergeFollowUp(store, { agent, callerSession, workspaceId: ctx.workspaceId, runId: g.runId, ref: `approval:${approvalId}`, question, answer: label, validation: extras.validation, ...(extras.reason === undefined ? {} : { reason: extras.reason }) }, at);
+  const record = {
+    by: agent, kind: kinds[0] as string, workspace_id: ctx.workspaceId, run_id: g.runId, session, approval_id: approvalId, question, answer: label,
+    ...(one ? {} : { parts: questions.map((q, i) => ({ kind: kinds[i] as string, question: q.question, answer: labels[i] as string })) }),
+    citations: input.citations, ...priorRecord(prior.acks), ...extrasRecord(auto, extras, task),
+  };
+  appendEvent(store, ANSWERED_EVENT, { sessionId: session, taskId: task ?? null }, record, at);
+  const answerLines = one ? [`Run ${g.runId}: ${questions[0]?.question ?? ""}`, `Answer: ${label}`] : [`Run ${g.runId}:`, ...questions.map((q, i) => `Question ${i + 1} (${kinds[i] as string}): ${q.question.slice(0, 200)} Answer: ${labels[i] as string}`)];
+  notifyOwner(store, `${agent} answered ${kind} for you${auto ? " (auto mode)" : ""}`, [...answerLines, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
+  return { ok: true, answered: "card", approval_id: approvalId, run_id: g.runId, answers_left: answersLeft(store, g.settings, ctx.workspaceId, g.runId), ...(task === undefined ? {} : { follow_up_task: task }) };
+}
+
+/** The Manager's reply to a run session that ended its turn on a question (`RUN_STOP_QUESTION`). */
+function answerStopQuestion(store: Store, callerSession: number, agent: string, sessionId: number, reply: string, input: AnswerInput, catalog: CatalogRead, now: Date): ManagerResult {
+  const at = now.toISOString();
   const stopped = stoppedSession(store, sessionId);
   if ("ok" in stopped) return stopped;
   const { ctx } = stopped;
   const g = gate(store, ctx, agent, RUN_STOP_QUESTION, catalog);
   if ("ok" in g) return g;
-  const answer = input.answer.trim();
+  const answer = reply.trim();
   if (answer === "" || answer.length > RUN_REPLY_MAX) return no("invalid_input", `the answer is 1 to ${RUN_REPLY_MAX} characters`);
   const auto = g.settings.auto_mode;
   const extras = extrasOf(auto, answer, input);
@@ -1200,7 +1273,7 @@ export const QUESTION_TOOLS: readonly ContributedTool[] = Object.freeze([
   defineTool({
     name: "kernel_run_question_answer",
     job: "answer_run_questions",
-    description: "Manager: answer a run question (approval_id, session_id or lane): answer, or answers = one option per part; verbatim citations {file, quote}; the rest per the wake.",
+    description: "Manager: answer a run question (approval_id, session_id or lane): answer, or answers = one per part/question; verbatim citations {file, quote}; the rest per the wake.",
     shape: {
       approval_id: z.number().int().positive().optional(),
       session_id: z.number().int().positive().optional(),
@@ -1216,10 +1289,9 @@ export const QUESTION_TOOLS: readonly ContributedTool[] = Object.freeze([
     },
     handler: async (args, ctx) => {
       const { lane, answers, answer: one, ...rest } = args;
-      if ((one === undefined) === (answers === undefined)) return result(no("invalid_input", "give exactly one of answer (one option) or answers (a lane question's parts, one option each, in order)"));
+      if ((one === undefined) === (answers === undefined)) return result(no("invalid_input", "give exactly one of answer (one option) or answers (one option per card question or lane part, in order)"));
       if (lane === undefined) {
-        if (one === undefined) return result(no("invalid_input", "answers (one per part) is for a lane question; a card or a stopped session takes one answer"));
-        return result(answerRunQuestion(ctx.store, ctx.sessionId, { ...rest, answer: one }, readGateCatalog(), ctx.now()));
+        return result(answerRunQuestion(ctx.store, ctx.sessionId, { ...rest, ...(one === undefined ? {} : { answer: one }), ...(answers === undefined ? {} : { answers }) }, readGateCatalog(), ctx.now()));
       }
       if (rest.approval_id !== undefined || rest.session_id !== undefined) return result(no("invalid_input", "name the question by exactly one of approval_id, session_id or lane"));
       const { approval_id: _a, session_id: _s, ...other } = rest;
