@@ -18,19 +18,37 @@ export interface CatalogRow {
   readonly policy: string;
   /** As the catalog prints them: `!` marks an `auto` row's auto label, `?` an optional one. */
   readonly labels: readonly string[];
+  /**
+   * D91: the row's labels no automatic answer may pick, even in auto mode (markers stripped): the options that throw
+   * away or overwrite a lane's work, or that decide how two lanes' work is combined. Read from the catalog's fifth
+   * column (`|`-joined), which Loomwright adds; a catalog without it marks nothing (`[]`). Only labels the row offers.
+   */
+  readonly owner_only: readonly string[];
 }
 
 export type CatalogRead = { readonly ok: true; readonly version: string; readonly rows: readonly CatalogRow[] } | { readonly ok: false; readonly reason: string };
 
-/** `lane-policy.sh catalog`'s TSV (`code, policy, labels, purpose`), rows with a code and a policy only. Pure. */
+/**
+ * `lane-policy.sh catalog`'s TSV (`code, policy, labels, purpose`, and D91's optional fifth column, the owner-only
+ * labels), rows with a code and a policy only. The fifth column is a column, not a label suffix, so a build that
+ * predates it still matches the row's labels. Pure.
+ */
 export function parseCatalog(tsv: string): CatalogRow[] {
   const rows: CatalogRow[] = [];
   for (const line of tsv.split("\n")) {
-    const [code, policy, labels] = line.split("\t");
+    const [code, policy, labels, , ownerOnly] = line.split("\t");
     if (code === undefined || policy === undefined || labels === undefined || !/^[A-Z][A-Z0-9-]{1,40}$/.test(code)) continue;
-    rows.push({ code, policy, labels: labels.split("|").filter((l) => l !== "") });
+    const all = labels.split("|").filter((l) => l !== "");
+    const offered = new Set(all.map(catalogLabel));
+    const marked = (ownerOnly ?? "").split("|").map((l) => catalogLabel(l.trim())).filter((l) => offered.has(l));
+    rows.push({ code, policy, labels: all, owner_only: [...new Set(marked)] });
   }
   return rows;
+}
+
+/** D91: whether `answer` (an offered label, `(Recommended)` allowed) is one `row` marks owner-only. Pure. */
+export function ownerOnlyOption(row: CatalogRow | undefined, answer: string): boolean {
+  return row !== undefined && row.owner_only.includes(offeredLabel(answer));
 }
 
 let cached: { readonly key: string; readonly at: number; readonly read: CatalogRead } | undefined;
