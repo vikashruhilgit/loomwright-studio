@@ -211,6 +211,28 @@ describe("a lane question with two parts (L11, approval 147)", () => {
     expect(await answerLaneQuestion(store, manager(), { ...later, prior_answers: [{ id: firstId, stance: "same" }] }, CATALOG, deps())).toMatchObject({ ok: true });
   });
 
+  it("only part 2 differs from an earlier answer: held for the owner, naming part 2's gate and answer, nothing sent (PR #468 review)", async () => {
+    const insert = store.prepare("INSERT INTO events (at, kind, actor, payload_json) VALUES (?, ?, 'kernel', ?)");
+    const prior = Number(insert.run(T0.toISOString(), ANSWERED_EVENT, JSON.stringify({ by: MANAGER, kind: "LP-CLARIFY", workspace_id: ws, run_id: RUN, lane: "L11", answer: "Allow manual_only targets" })).lastInsertRowid);
+    const out = await answerLaneQuestion(
+      store,
+      manager(),
+      { ...laneOf("L11", L11_ID), answers: ["Override and continue", "Enforce the rule"], prior_answers: [{ id: prior, stance: "differs", why: "The brief now says every target is enforced." }], citations: cite },
+      CATALOG,
+      deps(),
+    );
+    expect(out).toMatchObject({ ok: true, applied: false, held: "contradicts_prior", prior_answers: [prior] });
+    expect(sent).toEqual([]);
+    const ev = JSON.parse(store.prepare("SELECT payload_json FROM events WHERE kind = 'run_question_escalated'").pluck().get() as string) as Record<string, unknown>;
+    expect(ev).toMatchObject({
+      lane: "L11", kind: "LP-CLARIFY", proposed_answer: "Enforce the rule", proposed_set: "Override and continue / Enforce the rule",
+      conflicting_parts: [{ part: 2, kind: "LP-CLARIFY", answer: "Enforce the rule", prior_answers: [prior] }],
+    });
+    const body = store.prepare("SELECT body FROM notifications ORDER BY id DESC LIMIT 1").pluck().get() as string;
+    expect(body).toContain("Proposed now, part 2 (LP-CLARIFY): Enforce the rule");
+    expect(body).not.toContain("part 1");
+  });
+
   it("a stop question's prior lookup lists every part of a multi-part answer; a coded gate's lists only its own part (PR #461 review)", async () => {
     expect(await answerLaneQuestion(store, manager(), { ...laneOf("L11", L11_ID), answers: ["Override and continue", "Enforce the rule"], citations: cite }, CATALOG, deps())).toMatchObject({ ok: true });
     const id = store.prepare("SELECT id FROM events WHERE kind = ?").pluck().get(ANSWERED_EVENT) as number;
@@ -292,10 +314,12 @@ describe("the answer tool", () => {
   const tool = QUESTION_TOOLS.find((t) => t.name === "kernel_run_question_answer")!;
   const call = (args: Record<string, unknown>) => tool.handler(args as never, { store, sessionId: manager(), now: () => T1, sessions: {} } as never);
 
-  it("describes the per-part shape and takes exactly one of answer or answers; answers only for a lane", async () => {
-    expect(tool.description).toContain("answers = one option per part");
+  it("describes the per-part shape and takes exactly one of answer or answers; answers for a lane or a card (D89)", async () => {
+    expect(tool.description).toContain("answers = one per part/question");
     await expect(call({ lane: laneOf("L11", L11_ID), answer: "Abort", answers: ["Abort", "Enforce the rule"], citations: cite })).rejects.toThrow(/invalid_input/);
     await expect(call({ lane: laneOf("L11", L11_ID), citations: cite })).rejects.toThrow(/invalid_input/);
-    await expect(call({ approval_id: 147, answers: ["Override and continue", "Enforce the rule"], citations: cite })).rejects.toThrow(/invalid_input: answers \(one per part\) is for a lane question/);
+    // D89: answers reaches the card path (here no such card), and a stopped session never takes it.
+    await expect(call({ approval_id: 147, answers: ["Override and continue", "Enforce the rule"], citations: cite })).rejects.toThrow(/not_found: no approval 147/);
+    await expect(call({ session_id: 1, answers: ["go on"], citations: cite })).rejects.toThrow(/invalid_input: a stopped session takes one answer/);
   });
 });

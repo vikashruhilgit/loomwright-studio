@@ -169,7 +169,7 @@ describe("answering a held card", () => {
     expect(getApproval(store, next)?.status).toBe("pending");
   });
 
-  it("refuses, leaving the card the owner's: unset settings, a kind not allowed, human-only, no gate code, batched, multi-select, other labels, a non-option", () => {
+  it("refuses, leaving the card the owner's: unset settings, a kind not allowed, human-only, no gate code, a wrong answer count, multi-select, other labels, a non-option", () => {
     const sess = managerSession();
     const ask = (qs: readonly OwnerQuestion[], answer: string) => answerRunQuestion(store, sess, { approval_id: card(qs), answer, citations: cite }, CATALOG, T1);
     const summary = Q("AUT-SUMMARY", ["Keep summary", "Drop summary"]);
@@ -178,7 +178,7 @@ describe("answering a held card", () => {
     expect(ask([Q("SUP-CHILDREN", ["proceed anyway", "investigate", "abort"])], "abort")).toMatchObject({ ok: false, error: "kind_not_allowed" });
     expect(ask([Q("LP-CLARIFY", ["Answer", "Skip"])], "Skip")).toMatchObject({ ok: false, error: "kind_not_allowed" });
     expect(ask([Q("Which branch", ["main", "dev"])], "main")).toMatchObject({ ok: false, error: "not_a_gate_code" });
-    expect(ask([summary, Q("AUT-SUMMARY", ["Keep summary", "Drop summary"], false, "two?")], "Keep summary")).toMatchObject({ ok: false, error: "batched" });
+    expect(ask([summary, Q("AUT-SUMMARY", ["Keep summary", "Drop summary"], false, "two?")], "Keep summary")).toMatchObject({ ok: false, error: "parts_mismatch" });
     expect(ask([Q("AUT-SUMMARY", ["Keep summary", "Drop summary"], true)], "Keep summary")).toMatchObject({ ok: false, error: "multi_select" });
     expect(ask([Q("AUT-SUMMARY", ["Keep summary", "Drop summary", "Merge it"])], "Keep summary")).toMatchObject({ ok: false, error: "labels_mismatch" });
     expect(ask([summary], "Keep it all")).toMatchObject({ ok: false, error: "not_an_option" });

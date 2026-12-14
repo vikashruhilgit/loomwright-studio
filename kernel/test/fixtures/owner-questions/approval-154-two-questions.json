@@ -1,0 +1,48 @@
+{
+  "kind": "owner_question",
+  "questions": [
+    {
+      "header": "AUT-OVERLAP",
+      "multiSelect": false,
+      "options": [
+        {
+          "description": "Wait for L10's PR, then take its head first",
+          "label": "Serialize"
+        },
+        {
+          "description": "Release L11 now; wave-build regenerates capabilities.json",
+          "label": "Continue in parallel"
+        },
+        {
+          "description": "Remove the lane; the item stays in the Queue",
+          "label": "Defer to next wave"
+        },
+        {
+          "description": "Re-run Launch Pad told which files to keep off",
+          "label": "Revise"
+        }
+      ],
+      "question": "L11 (.supervisor/requirements/2026-12-03-190510-host-surfaces-registry-reports-actions-signals.md) shares loomwright/capabilities.json with L10 in this wave. Continue in parallel is safe for them: every shared file is generated (loomwright/capabilities.json), so wave-build regenerates it with its declared generator on the merged tree. It also plans files outside its Touches: loomwright/docs/cockpit.json, loomwright/scripts/test-build-capabilities.4.sh, docs/evidence/cockpit-host-rules-mutants.md (Continue in parallel or Serialize accepts them). Serialize after L10 (wait for its PR, then take its head first), continue in parallel, defer to the next wave, or revise the plan to keep off the shared files?"
+    },
+    {
+      "header": "AUT-OVERLAP",
+      "multiSelect": false,
+      "options": [
+        {
+          "description": "Release L10 now; hand-written conflicts stop wave-build for you",
+          "label": "Continue in parallel"
+        },
+        {
+          "description": "Remove the lane; the item stays in the Queue",
+          "label": "Defer to next wave"
+        },
+        {
+          "description": "Re-run Launch Pad told which files to keep off",
+          "label": "Revise"
+        }
+      ],
+      "question": "L10 (.supervisor/requirements/2026-12-05-093304-per-repo-automation-profile-set-via-setup.md) shares README.md, loomwright/capabilities.json, loomwright/skills/automate-loop/per-item-loop.md with L11, L12 in this wave. Continue in parallel means a conflict in README.md, loomwright/skills/automate-loop/per-item-loop.md (hand-written) stops the wave build for the owner to integrate by hand \u2014 only loomwright/capabilities.json is generated and regenerated at wave build. It also plans files outside its Touches (15 paths, incl. setup docs, setup-status.sh, tests, result-schemas, loop-inventory, resume.md, SKILL.md; Continue in parallel or Serialize accepts them). Continue in parallel, defer to the next wave, or revise the plan?"
+    }
+  ],
+  "tool": "AskUserQuestion"
+}
