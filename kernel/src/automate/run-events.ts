@@ -69,6 +69,7 @@ import {
   laneParts,
   laneQuestionKind,
   managerGrantMissing,
+  ownerOnlyWakeLine,
   questionSettings,
   readGateCatalog,
   runContextOf,
@@ -257,7 +258,7 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date): n
     if ("error" in ctx || ctx.workspaceId !== p.workspaceId) continue;
     // D78: a coordinator's copy of a lane's question: the lane's own wake asks it, and the answer folds into this card.
     if (laneTwinOf(store, row.id) !== undefined) continue;
-    // D90: a card the owner holds is theirs alone: nothing wakes for it.
+    // D90: a card held for the owner is theirs alone: nothing wakes for it.
     if (cardHold(store, row.id) !== undefined) continue;
     const questions = ownerQuestionsOf(JSON.parse(row.payload_json) as unknown) ?? [];
     const kind = questions.length === 1 ? (questions[0]?.header ?? "") : "(several questions)";
@@ -270,6 +271,8 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date): n
         : p.settings.auto_mode
           ? `It asks several questions on one card, which the kernel answers only one at a time: call kernel_run_question_escalate with approval_id ${row.id} and ground "cannot_answer".`
           : "It asks several questions on one card: only the owner answers it.",
+      // D92: the options the catalog marks owner-only, named before the Manager picks.
+      ...(questions.length === 1 ? [ownerOnlyWakeLine(catalog, kind, questions[0]?.options.map((o) => o.label) ?? [])].filter((l): l is string => l !== undefined) : []),
       ...(questions.length === 1 ? priorLines(store, p, activeRunId(store, p.path), { kind, lanes: lanesNamed(kind, questions[0]?.question) }) : []),
       lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
     ];
@@ -342,7 +345,7 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date): n
 }
 
 /**
- * D90: the stop wake's line naming the lane questions the owner holds in this run, if any: the Manager answers none of
+ * D90: the stop wake's line naming the lane questions held for the owner in this run, if any: the Manager answers none of
  * them, not through the stop question and not by asking the coordinator to relay an answer (its `lane-answer` call is
  * refused too).
  */
@@ -355,7 +358,7 @@ function heldLinesOf(store: Store, checkout: string, runId: string): string[] {
   const held = runs.length === 0 ? [] : heldLanesOf(store, runs);
   if (held.length === 0) return [];
   return [
-    `The owner holds ${held.map((h) => `lane ${h.lane}'s question (card ${h.approval_id})`).join(", ")} to answer themselves ("Leave for me"). Never answer it, not by this stop question and not by asking the run to answer it: the kernel refuses both. If the stop is about it, escalate with ground "cannot_answer".`,
+    `${held.map((h) => `Lane ${h.lane}'s question (card ${h.approval_id})`).join(", ")} ${held.length === 1 ? "is" : "are"} held for the owner to answer ("Leave for me", or an option only the owner picks, D92). Never answer it, not by this stop question and not by asking the run to answer it: the kernel refuses both. If the stop is about it, escalate with ground "cannot_answer".`,
   ];
 }
 
@@ -403,7 +406,7 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
     // its card closed: nothing to wake for. A scope hold's id repeats, so only an answer after this hold counts (D78:
     // the same read the handler makes again when the wake is delivered, `laneQuestionSettled`).
     if (laneQuestionSettled(store, row.lane_run, e.lane, key) !== undefined) continue;
-    // D90: a lane question the owner holds (its card, or the coordinator's copy) wakes nobody.
+    // D90: a lane question held for the owner (its card, or the coordinator's copy) wakes nobody.
     if (laneQuestionHold(store, row.lane_run, e.lane, toolUseId) !== undefined) continue;
     const lane = { parent_run_id: row.parent_run_id, lane: e.lane, tool_use_id: toolUseId };
     const lines = [
@@ -414,6 +417,8 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
       ...parts.map((part, i) => fence(`${parts.length === 1 ? "" : `Part ${i + 1}, `}${part.kind}: ${part.question ?? "(Loomwright recorded no question text)"}\nOptions: ${part.options.join(" | ")}`)),
       ...(parts.length === 1 ? [] : [`To answer, pass answers (not answer): ${parts.length} options in part order, each one of its own part's options, for example answers: ${JSON.stringify(parts.map((part) => part.options[0] ?? ""))}. Each part is checked against its own options; a citation may back any part.`]),
       ...introducedWake(e[INTRODUCED_FIELD]),
+      // D92: the options the catalog marks owner-only, named before the Manager picks.
+      ...parts.flatMap((part) => ownerOnlyWakeLine(catalog, part.kind, part.options) ?? []),
       auto
         ? autoStanding(p, row.parent_run_id, answersLeft(store, p.settings, p.workspaceId, row.parent_run_id), `and lane ${JSON.stringify(lane)}, or escalate with the same lane`)
         : `The owner allows you to answer ${kind} (${leftText(answersLeft(store, p.settings, p.workspaceId, row.parent_run_id))}). Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/, or the lane's own under the lane directory) or your memory, with kernel_run_question_answer and lane ${JSON.stringify(lane)}; otherwise call kernel_run_question_escalate with the same lane. Never guess.`,

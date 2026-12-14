@@ -303,8 +303,9 @@ export interface ApprovalView {
    */
   readonly lane_twin_of?: LaneTwinOf;
   /**
-   * D90: on a pending question card the owner holds ("Leave for me"), when they held it. No automatic answer path
-   * answers it (`./hold.ts`). Present only then.
+   * D90: on a pending question card held for the owner, when it was held: by the owner ("Leave for me"), or by the
+   * kernel when the Manager picked an option Loomwright marks owner-only (D92). No automatic answer path answers it
+   * (`./hold.ts`). Present only then.
    */
   readonly owner_hold?: { readonly held_at: string };
   /**

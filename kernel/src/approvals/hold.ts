@@ -6,15 +6,21 @@
 // `lane-answer … --answer 'Re-plan now' --via lw-manager` itself, which closed #164. The owner's choice to wait existed
 // nowhere Studio could read.
 //
-// So the owner can hold a pending question card: `approvals.owner_hold_at` (migration 39), set and lifted only through
-// the owner's API routes (`POST /approvals/:id/hold`, `/release`, refused to a kernel-started session), each an event
-// (`approval_held`, `approval_hold_lifted`). While a card is held, every automatic answer path refuses it with
+// So the owner can hold a pending question card: `approvals.owner_hold_at` (migration 39), set by the owner's API routes
+// (`POST /approvals/:id/hold`, `/release`, refused to a kernel-started session), or by the kernel when the Manager picks
+// an option Loomwright marks owner-only (D92, below); only the owner lifts it. Each is an event (`approval_held`,
+// `approval_hold_lifted`). While a card is held, every automatic answer path refuses it with
 // `owner_hold` and nothing is written: the Manager's card, stop-question and lane answers
 // (`../automate/question-routing.ts`), its wakes (`../automate/run-events.ts`, read again on delivery by
 // `staleManagerWake`), and a kernel session's own `lane-answer` call (the session gate, `../sessions/manager.ts`). A hold
 // covers the question, not only the card: a held lane question card holds the coordinator's copy of it (`laneTwinOf`)
 // and a held copy holds the lane's own question. The owner still answers it on any surface, which ends the hold with the
-// card. Mechanism only (invariant 1): the kernel never holds a card itself, and nothing ships held.
+// card. Mechanism only (invariant 1): nothing ships held.
+//
+// D92 (amends D90, under which only the owner's routes set a hold): the kernel holds a card in one case, when the
+// Manager picks an option Loomwright's gate catalog marks owner-only (`kernelHoldApproval`): the answer is not applied and the card
+// waits for the owner, its `approval_held` event `by: "kernel"` with the rule, the option and who proposed it. Which
+// options are owner-only is Loomwright's catalog data; the kernel only applies the mark. The owner lifts it as any hold.
 
 import { appendEvent } from "../loop/internal.js";
 import { laneCardTargetOf } from "../loomwright/lane-view.js";
@@ -33,7 +39,7 @@ export const OWNER_HOLD = "owner_hold";
 
 /** The words every refusal and wake line uses. */
 export function ownerHoldText(approvalId: number): string {
-  return `the owner holds card ${approvalId} to answer it themselves ("Leave for me"): no automatic answer, not even through the run or the lane`;
+  return `card ${approvalId} is held for the owner to answer ("Leave for me", or an option only the owner picks, D92): no automatic answer, not even through the run or the lane`;
 }
 
 /** The time a pending card was held, or `undefined` when it is not pending or not held. */
@@ -146,6 +152,42 @@ export function holdApproval(store: Store, input: HoldInput, now: Date): Approva
     if (ownerHoldOf(store, input.id) !== undefined) return row;
     store.prepare("UPDATE approvals SET owner_hold_at = ? WHERE id = ? AND status = 'pending'").run(at, input.id);
     appendEvent(store, APPROVAL_HELD_EVENT, { sessionId: row.requesting_session, taskId: null }, { id: input.id, by: "owner", ...(input.client === undefined ? {} : { client: input.client }), action: row.action }, at);
+    return getApproval(store, input.id) as ApprovalRow;
+  });
+}
+
+/** D92: why the kernel held a card: the Manager picked an option the catalog marks owner-only. */
+export interface KernelHoldInput {
+  readonly id: number;
+  /** The rule that held it (`owner_only_option`). */
+  readonly rule: string;
+  /** The gate code and the option the Manager picked. */
+  readonly kind: string;
+  readonly option: string;
+  /** The Manager that proposed it. */
+  readonly proposed_by: string;
+  /** A lane question's lane, when the card is one. */
+  readonly lane?: string;
+}
+
+/**
+ * D92: the kernel holds pending question card `id` for the owner, as the owner's hold does (every automatic path then
+ * refuses it `owner_hold`), recorded `by: "kernel"`. A card already held changes nothing and writes nothing. Throws as
+ * `holdApproval`, writing nothing.
+ */
+export function kernelHoldApproval(store: Store, input: KernelHoldInput, now: Date): ApprovalRow {
+  const at = now.toISOString();
+  return store.transaction(() => {
+    const row = pendingQuestion(store, input.id);
+    if (ownerHoldOf(store, input.id) !== undefined) return row;
+    store.prepare("UPDATE approvals SET owner_hold_at = ? WHERE id = ? AND status = 'pending'").run(at, input.id);
+    appendEvent(
+      store,
+      APPROVAL_HELD_EVENT,
+      { sessionId: row.requesting_session, taskId: null },
+      { id: input.id, by: "kernel", rule: input.rule, kind: input.kind, option: input.option, proposed_by: input.proposed_by, ...(input.lane === undefined ? {} : { lane: input.lane }), action: row.action },
+      at,
+    );
     return getApproval(store, input.id) as ApprovalRow;
   });
 }

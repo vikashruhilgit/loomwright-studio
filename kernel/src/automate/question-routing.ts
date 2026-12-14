@@ -36,6 +36,12 @@
 // come from the run's whole checkout, its lane checkouts, Loomwright's host state under the data dir, and the kernel's
 // PR facts (`pr:<repo>#<n>`). Approval cards stay the owner's: only an owner question is ever decided, in either mode.
 //
+// D92: an option Loomwright's gate catalog marks owner-only (its fifth column: an option that throws away or overwrites a
+// lane's work, or decides how two lanes' work is combined, such as AUT-CONFLICT's "Resolve with my note") is never an
+// automatic answer, in either mode: it is not applied, the kernel holds the card for the owner (D90's hold, `by:
+// "kernel"`), and the escalation is an event and an owner notification (ground `owner_only_option`). Which options are
+// marked is the catalog's data; the kernel keeps no list of its own.
+//
 // D83: an answer acknowledges every earlier Manager answer in the run on the same gate and lane (`prior_answers`:
 // same, differs or unrelated); a `differs` answer is not applied but held for the owner (ground `contradicts_prior`).
 // See `prior-answers.ts`.
@@ -47,15 +53,15 @@ import { isAbsolute, join, resolve, sep } from "node:path";
 import { z } from "zod";
 import { agentMemoryDir } from "../agents/memory.js";
 import { readAgentSettings } from "../agents/settings.js";
-import { OWNER_HOLD, cardHold, heldLanesOf, laneQuestionHold, ownerHoldText } from "../approvals/hold.js";
+import { OWNER_HOLD, baseQuestionId, cardHold, heldLanesOf, kernelHoldApproval, laneQuestionHold, ownerHoldText } from "../approvals/hold.js";
 import { managerAnsweredBy } from "../approvals/provenance.js";
 import { ApprovalError, decideApproval, getApproval } from "../approvals/store.js";
 import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
 import { defineTool } from "../features/contribution.js";
 import type { ContributedTool } from "../features/contribution.js";
-import { catalogLabel, labelsMatch, offeredLabel, policyAnswerable, readGateCatalog } from "../loomwright/gate-catalog.js";
+import { catalogLabel, labelsMatch, offeredLabel, ownerOnlyOption, policyAnswerable, readGateCatalog } from "../loomwright/gate-catalog.js";
 import type { CatalogRead } from "../loomwright/gate-catalog.js";
-import { MAX_LANE_PARTS, answerLane, installOfSession, scopeGateOf, scopeWaitOf } from "../loomwright/lane-view.js";
+import { MAX_LANE_PARTS, answerLane, installOfSession, laneCardsOf, scopeGateOf, scopeWaitOf } from "../loomwright/lane-view.js";
 import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneInbox, lanesRootOf, runScript } from "../loomwright/lanes.js";
 import type { LaneQuestionPart, ScriptRun } from "../loomwright/lanes.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
@@ -79,7 +85,7 @@ import type { PriorAck, PriorAnswer, QuestionScope } from "./prior-answers.js";
 export const RUN_STOP_QUESTION = "run_stop_question";
 
 // The catalog reader lives with the kernel's other Loomwright reads (`../loomwright/gate-catalog.ts`); re-exported here.
-export { POLICY_EXEMPT_CODES, labelsMatch, offeredLabel, parseCatalog, policyAnswerable, readGateCatalog } from "../loomwright/gate-catalog.js";
+export { POLICY_EXEMPT_CODES, labelsMatch, offeredLabel, ownerOnlyOption, parseCatalog, policyAnswerable, readGateCatalog } from "../loomwright/gate-catalog.js";
 export type { CatalogRead, CatalogRow } from "../loomwright/gate-catalog.js";
 
 
@@ -644,6 +650,75 @@ function holdContradiction(
 
 const priorRecord = (acks: readonly PriorAck[]): Record<string, unknown> => (acks.length === 0 ? {} : { prior_answers: acks });
 
+/** D92: the ground (and held reason) of an answer the catalog marks owner-only. */
+export const OWNER_ONLY_OPTION = "owner_only_option";
+
+/** D92: the pending lane question card of lane question (`laneRun`, `lane`, `toolUseId`), if the kernel holds one. */
+function pendingLaneCard(store: Store, laneRun: number, lane: string, toolUseId: string): number | undefined {
+  const id = baseQuestionId(toolUseId);
+  const pending = new Set(store.prepare<[], number>("SELECT id FROM approvals WHERE status = 'pending'").pluck().all());
+  return laneCardsOf(store).find((c) => pending.has(c.approval_id) && c.lane_run === laneRun && c.lane === lane && baseQuestionId(c.tool_use_id) === id)?.approval_id;
+}
+
+/**
+ * D92: the Manager picked an option the catalog marks owner-only. Nothing is applied: the kernel holds the question's
+ * card (when there is one) for the owner, and records the escalation (ground `owner_only_option`, with the proposed
+ * answer, note and reason) and an owner notification. The held card then refuses every automatic answer (D90).
+ */
+function holdOwnerOnly(
+  store: Store,
+  f: {
+    readonly agent: string; readonly sessionId: number; readonly workspaceId: number; readonly runId: string; readonly kind: string; readonly option: string; readonly card: number | undefined;
+    readonly ref: HeldRef; readonly lane?: string; readonly question: string; readonly input: { readonly note?: string; readonly reason?: string };
+  },
+  now: Date,
+): ManagerResult {
+  if (f.card !== undefined) {
+    try {
+      kernelHoldApproval(store, { id: f.card, rule: OWNER_ONLY_OPTION, kind: f.kind, option: f.option, proposed_by: f.agent, ...(f.lane === undefined ? {} : { lane: f.lane }) }, now);
+    } catch (err) {
+      if (err instanceof ApprovalError) return no(err.code, err.message);
+      throw err;
+    }
+  }
+  const note = f.input.note?.trim() ?? "";
+  const reason = f.input.reason?.trim() ?? "";
+  appendEvent(
+    store,
+    ESCALATED_EVENT,
+    { sessionId: f.sessionId, taskId: null },
+    {
+      by: f.agent, workspace_id: f.workspaceId, run_id: f.runId, ...f.ref, kind: f.kind, ground: OWNER_ONLY_OPTION, proposed_answer: f.option,
+      ...(note === "" ? {} : { proposed_note: note.slice(0, MAX_REASON) }), ...(reason === "" ? {} : { reason: reason.slice(0, MAX_REASON) }), ...(f.card === undefined ? {} : { held_card: f.card }),
+    },
+    now.toISOString(),
+  );
+  notifyOwner(
+    store,
+    `${f.agent} left ${f.kind} for you (an option only you choose)`,
+    [
+      `Run ${f.runId}${f.lane === undefined ? "" : `, lane ${f.lane}`}: ${f.question.slice(0, 500)}`,
+      `Proposed: ${f.option}`,
+      ...(note === "" ? [] : [`Its note: ${note.slice(0, 500)}`]),
+      ...(reason === "" ? [] : [`Why: ${reason.slice(0, 500)}`]),
+      `Loomwright marks "${f.option}" owner-only: it can throw away or overwrite a lane's work, or decide how two lanes' work is combined, so no automatic answer picks it.${f.card === undefined ? "" : ` Card ${f.card} is held for you.`}`,
+    ],
+    now,
+  );
+  return {
+    ok: true, applied: false, held: OWNER_ONLY_OPTION, escalated: true, ...(f.card === undefined ? {} : { approval_id: f.card }),
+    message: `not applied: Loomwright marks "${f.option}" owner-only, so only the owner picks it; ${f.card === undefined ? "the question stays open for the owner" : `card ${f.card} is held for the owner`}`,
+  };
+}
+
+/** D92: the wake line naming the options of `kind` the catalog marks owner-only among `options` (none: `undefined`). Pure. */
+export function ownerOnlyWakeLine(catalog: CatalogRead, kind: string, options: readonly string[]): string | undefined {
+  const row = catalog.ok ? catalog.rows.find((r) => r.code === kind) : undefined;
+  const marked = options.filter((o) => ownerOnlyOption(row, o)).map(offeredLabel);
+  if (marked.length === 0) return undefined;
+  return `Loomwright marks ${marked.map((m) => JSON.stringify(m)).join(" and ")} owner-only: never pick ${marked.length === 1 ? "it" : "them"} (the kernel would not apply it and would hold the card for the owner). Pick another option if the sources back one; otherwise escalate.`;
+}
+
 /** The Manager's answer to a run's question (a held card by `approval_id`, or a turn-ending question by `session_id`). */
 export function answerRunQuestion(store: Store, callerSession: number, input: AnswerInput, catalog: CatalogRead, now: Date): ManagerResult {
   const agent = callerAgent(store, callerSession);
@@ -651,7 +726,7 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
   if ((input.approval_id === undefined) === (input.session_id === undefined)) return no("invalid_input", "name the question by exactly one of approval_id, session_id or lane");
   const at = now.toISOString();
   if (input.approval_id !== undefined) {
-    // D90: a card the owner holds (or one asking the same lane question as a held card) is the owner's alone.
+    // D90: a card held for the owner (or one asking the same lane question as a held card) is the owner's alone.
     const holder = cardHold(store, input.approval_id);
     if (holder !== undefined) return no(OWNER_HOLD, ownerHoldText(holder));
     const card = questionCard(store, input.approval_id);
@@ -671,6 +746,9 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
     if (row !== undefined && !labelsMatch(q.options.map((o) => o.label), row)) return no("labels_mismatch", `the card's options are not exactly ${kind}'s catalog labels`);
     const picked = q.options.find((o) => o.label === input.answer || offeredLabel(o.label) === input.answer);
     if (picked === undefined) return no("not_an_option", "the answer must be exactly one of the card's options");
+    if (ownerOnlyOption(row, picked.label)) {
+      return holdOwnerOnly(store, { agent, sessionId: session, workspaceId: ctx.workspaceId, runId: g.runId, kind, option: offeredLabel(picked.label), card: input.approval_id, ref: { approval_id: input.approval_id }, question: q.question, input }, now);
+    }
     const extras = extrasOf(auto, picked.label, input);
     if ("ok" in extras) return extras;
     const problem = citationProblem(store, input.citations, ctx.checkout, agent, [], auto ? { roots: autoCitationRoots(store, ctx.checkout, g.runId), repo: repoOf(store, ctx.workspaceId) } : undefined);
@@ -708,7 +786,7 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
   const problem = citationProblem(store, input.citations, ctx.checkout, agent, [], auto ? { roots: autoCitationRoots(store, ctx.checkout, g.runId), repo: repoOf(store, ctx.workspaceId) } : undefined);
   if (problem !== undefined) return no("citation_refused", problem);
   const question = lastSessionMessage(store, sessionId) ?? "";
-  // D90: a stop question about a lane whose question the owner holds is the owner's (live 2026-12-13: card #164's
+  // D90: a stop question about a lane whose question is held for the owner is the owner's (live 2026-12-13: card #164's
   // question was answered through the stopped coordinator's "L10 has a question open" and the coordinator's relay).
   const heldNamed = heldLanesOfRun(store, ctx.checkout, g.runId).find((h) => lanesNamed(question).includes(h.lane));
   if (heldNamed !== undefined) return no(OWNER_HOLD, `session ${sessionId}'s question is about lane ${heldNamed.lane}, and ${ownerHoldText(heldNamed.approval_id)}`);
@@ -871,7 +949,7 @@ async function answerClaimedLaneQuestion(
 ): Promise<ManagerResult> {
   const { run: lr, workspaceId, checkout } = found;
   if (lr.settled_at !== null) return no("question_not_pending", `run ${lr.parent_run_id} is settled`);
-  // D90: a lane question the owner holds (its card, or the coordinator's copy of it) is the owner's alone.
+  // D90: a lane question held for the owner (its card, or the coordinator's copy of it) is the owner's alone.
   const holder = laneQuestionHold(store, lr.id, input.lane, input.tool_use_id);
   if (holder !== undefined) return no(OWNER_HOLD, ownerHoldText(holder));
   const settings = questionSettings(store, workspaceId);
@@ -913,6 +991,18 @@ async function answerClaimedLaneQuestion(
     const picked = p.options.find((o) => o === picks[i] || offeredLabel(o) === picks[i]);
     if (picked === undefined) return no("not_an_option", `${parts.length === 1 ? "the answer" : `answers[${i}]`} must be exactly one of ${which} options: ${p.options.map((o) => JSON.stringify(o)).join(", ")}`);
     labels.push(picked);
+  }
+  const marked = parts.findIndex((p, i) => ownerOnlyOption(rows[i], labels[i] as string));
+  if (marked >= 0) {
+    const part = parts[marked] as LanePart;
+    return holdOwnerOnly(
+      store,
+      {
+        agent, sessionId: lr.coordinator_session, workspaceId, runId: lr.parent_run_id, kind: part.kind, option: offeredLabel(labels[marked] as string), card: pendingLaneCard(store, lr.id, q.lane, q.tool_use_id),
+        ref: { lane: q.lane, tool_use_id: q.tool_use_id }, lane: q.lane, question: part.question ?? q.question ?? "", input,
+      },
+      deps.now(),
+    );
   }
   const label = labels.join(" / ");
   const extras = extrasOf(auto, label, input);

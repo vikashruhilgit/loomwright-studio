@@ -112,7 +112,7 @@ describe("auto mode skips a held card", () => {
     expect(store.prepare("SELECT COUNT(*) FROM event_queue WHERE source_ref = ?").pluck().get(ref)).toBe(1);
     holdApproval(store, { id }, T1);
     // The wake queued before the hold no longer stands when it is delivered.
-    expect(staleManagerWake(store, ref)).toContain("stale_wake: the owner holds card");
+    expect(staleManagerWake(store, ref)).toMatch(/^stale_wake: card \d+ is held for the owner/);
     store.prepare("DELETE FROM event_queue WHERE source_ref = ?").run(ref);
     wakeManagersOnRunEvents(store, T1, CATALOG);
     expect(store.prepare("SELECT COUNT(*) FROM event_queue WHERE source_ref = ?").pluck().get(ref)).toBe(0);
@@ -197,7 +197,7 @@ describe("a held lane question (the live card #164)", () => {
     wakeManagersOnRunEvents(store, T1, CATALOG);
     const wake = store.prepare("SELECT payload_json FROM event_queue WHERE source_ref = ?").pluck().get(`lw-manager-stop:${stopped}`) as string | undefined;
     expect(wake).toBeDefined();
-    expect((JSON.parse(wake as string) as { text: string }).text).toContain(`The owner holds lane L10's question (card ${laneCard})`);
+    expect((JSON.parse(wake as string) as { text: string }).text).toContain(`Lane L10's question (card ${laneCard}) is held for the owner`);
   });
 
   it("a session's own lane-answer on it (the live command) is read as held; released, it is recorded as the Manager's relay", () => {
@@ -300,7 +300,7 @@ describe("a held AUT-WAIVE lane card (the live card #178)", () => {
     const ref = `lw-manager-lane:${laneRun}:L14:${L14_ID}`;
     expect(store.prepare("SELECT COUNT(*) FROM event_queue WHERE source_ref = ?").pluck().get(ref)).toBe(1);
     expect(await route("/approvals/:id/hold").handler(req(card178, "app"))).toMatchObject({ status: 200 });
-    expect(staleManagerWake(store, ref)).toContain(`stale_wake: the owner holds card ${card178}`);
+    expect(staleManagerWake(store, ref)).toContain(`stale_wake: card ${card178} is held for the owner`);
     store.prepare("DELETE FROM event_queue WHERE source_ref = ?").run(ref);
     wakeManagersOnRunEvents(store, T1, CATALOG);
     expect(store.prepare("SELECT COUNT(*) FROM event_queue WHERE source_ref LIKE 'lw-manager-%'").pluck().get()).toBe(0);
