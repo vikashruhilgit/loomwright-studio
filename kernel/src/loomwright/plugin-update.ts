@@ -329,7 +329,8 @@ export function updateBlockers(
 export type UpdateStepName = "marketplace" | "plugin";
 
 /** Who started an update (D66). */
-export type UpdateStartedBy = "owner" | "unattended";
+/** Who started an update (D66); `hold`: the owner's Update when ready, once its hold reached a quiet point (D93). */
+export type UpdateStartedBy = "owner" | "unattended" | "hold";
 
 /** One of the two commands as it ran. */
 export interface UpdateStepRecord {
@@ -438,9 +439,15 @@ export function pluginUpdateView(deps: PluginUpdateDeps): PluginUpdateView {
   };
 }
 
+/**
+ * D93's hold, under the data dir (absent: no hold). Defined here, not in `update-hold.ts`, because the update start
+ * reads it: while the owner holds for the update, only the hold starts one.
+ */
+export const UPDATE_HOLD_FILE = join("config", "loomwright-update-hold.json");
+
 export type StartPluginUpdate =
   | { readonly ok: true; readonly run: UpdateRun; readonly done: Promise<UpdateRun> }
-  | { readonly ok: false; readonly error: "update_running" | "kill_switch_engaged" | "busy" | "claude_not_found"; readonly message: string; readonly blockers?: readonly UpdateBlocker[] };
+  | { readonly ok: false; readonly error: "update_running" | "hold_on" | "kill_switch_engaged" | "busy" | "claude_not_found"; readonly message: string; readonly blockers?: readonly UpdateBlocker[] };
 
 /** The version watcher's note for `before` → `after`, when it exists (a watcher tick may have written it first). */
 function findNote(store: Store, before: string | null, after: string): { readonly path: string | null; readonly notification_id: number | null } | null {
@@ -474,6 +481,11 @@ export function startPluginUpdate(deps: PluginUpdateDeps, opts: StartOptions = {
   const by = opts.by ?? "owner";
   const current = RUNS.get(deps.store);
   if (current?.state === "running") return { ok: false, error: "update_running", message: "an update of Loomwright is already running" };
+  // D93: while the owner holds for the update, the hold alone starts it (at its quiet point). Another start (the page's
+  // plain Update, the unattended update, a script) would run an update the hold did not record, and the hold's Cancel or
+  // lift could then resume runs mid-install. An unreadable hold file is still a hold (it exists).
+  if (by !== "hold" && existsSync(join(deps.store.dataDir, UPDATE_HOLD_FILE)))
+    return { ok: false, error: "hold_on", message: "Studio is holding for the update: it installs at the first quiet point, or cancel the hold first" };
   if (deps.killSwitchEngaged()) return { ok: false, error: "kill_switch_engaged", message: "the kill switch is engaged: nothing starts until it is released" };
   const paths = pathsOf(deps);
   const binary = resolveClaudeBinary(deps.env ?? process.env, paths.home, deps.isExecutable);
@@ -547,9 +559,20 @@ export function startPluginUpdate(deps: PluginUpdateDeps, opts: StartOptions = {
   return { ok: true, run, done };
 }
 
-/** Whether `method path` is the owner's update click: refused to a kernel-started session by the API server. */
+/**
+ * Whether `method path` is the owner's update click, the unattended switch, or (D93) one of the update hold's acts
+ * (`/loomwright/plugin-update/hold`, `/hold/cancel`, `/hold/stop`): each refused to a kernel-started session by the API server.
+ */
 export function isPluginUpdateStart(method: string | undefined, path: string): boolean {
-  return method !== undefined && method !== "GET" && method !== "HEAD" && (path === "/loomwright/plugin-update" || path === UNATTENDED_ROUTE);
+  return method !== undefined && method !== "GET" && method !== "HEAD" && OWNER_UPDATE_PATHS.includes(path);
+}
+
+/** The owner-only paths (`isPluginUpdateStart`): exact, never a prefix. */
+const OWNER_UPDATE_PATHS: readonly string[] = ["/loomwright/plugin-update", "/loomwright/plugin-update/unattended", "/loomwright/plugin-update/hold", "/loomwright/plugin-update/hold/cancel", "/loomwright/plugin-update/hold/stop"];
+
+/** The current or last update's record (in memory), or null: D93's hold reads how the update it started ended. */
+export function currentUpdateRun(store: Store): UpdateRun | null {
+  return RUNS.get(store) ?? null;
 }
 
 /** Tests only: forget `store`'s update record. */

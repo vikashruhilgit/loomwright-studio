@@ -387,7 +387,8 @@ describe("SessionManager admission hook", () => {
     expect(err).toMatchObject({ code: "admission_refused", reason: "cap_parked", retryAt: FIVE_HOUR_RESET });
     expect(counts).toEqual({ query: 0, spawn: 0, buildEnv: 0, groupProbe: 0 });
     expect(env.store.prepare("SELECT count(*) FROM sessions").pluck().get()).toBe(0);
-    expect(requests).toEqual([{ kind: "start", agent: "wright", account: AUTH.account, provider: AUTH.id, task: null }]);
+    // D93: a start's request also names its folder (only the update hold reads it).
+    expect(requests).toEqual([{ kind: "start", agent: "wright", account: AUTH.account, provider: AUTH.id, task: null, cwd: env.store.dataDir }]);
   });
 
   it("validates params before asking admission", async () => {
@@ -416,7 +417,7 @@ describe("SessionManager admission hook", () => {
       expect(manager.getSession(id)).toEqual(before.row);
       expect(sessionEvents(id)).toEqual(before.events);
       expect(counts).toEqual({ query: 0, spawn: 0, buildEnv: 0, groupProbe: 0 });
-      expect(requests).toEqual([{ kind: "resume", agent: "wright", account: AUTH.account, provider: AUTH.id, task: null, session: id }]);
+      expect(requests).toEqual([{ kind: "resume", agent: "wright", account: AUTH.account, provider: AUTH.id, task: null, session: id, cwd: RESUME.cwd }]);
     });
   }
 
@@ -509,8 +510,9 @@ describe("SessionManager admission hook", () => {
     expect(await handle.done).toBe("interrupted");
     expect(counts.query).toBe(1);
     expect(counts.spawn).toBe(1);
+    // D93: the first admission names the folder; a retry of the session already running does not (the hold never stops it).
     expect(requests).toEqual([
-      { kind: "resume", agent: "wright", account: AUTH.account, provider: AUTH.id, task: null, session: id },
+      { kind: "resume", agent: "wright", account: AUTH.account, provider: AUTH.id, task: null, session: id, cwd: RESUME.cwd },
       { kind: "resume", agent: "wright", account: AUTH.account, provider: AUTH.id, task: null, session: id },
     ]);
     const recheck = new Date(env.clock.at.getTime() + CAP_RECHECK_MS).toISOString();

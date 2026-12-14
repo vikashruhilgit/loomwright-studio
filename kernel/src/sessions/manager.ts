@@ -279,13 +279,15 @@ export type AbandonVia = "cli" | "api";
  * but ends it `interrupted` (`kernel_shutdown`), so it is resumable after the
  * restart, exactly as a `kill -9` of the kernel would leave it once reaped.
  */
-type StopIntent = "stop" | "owner_stop" | "owner_kill" | "shutdown";
+type StopIntent = "stop" | "owner_stop" | "owner_kill" | "hold_stop" | "shutdown";
 
 /** The `stopped` reason each intent that ends a session `stopped` records. */
 const STOPPED_REASON = {
   stop: "stop_requested",
   owner_stop: "owner_stop",
   owner_kill: "owner_kill",
+  // D93: the owner's stop of a session only waiting on them, for the update hold; the run resumes when the hold lifts.
+  hold_stop: "update_hold",
 } as const satisfies Record<Exclude<StopIntent, "shutdown">, string>;
 
 /** What `stopSession` takes: no mode keeps the kill switch's stop (`stop_requested`). */
@@ -297,6 +299,12 @@ export interface StopSessionOptions {
    * `stopped` (`owner_kill`). Absent: the kill switch's stop (`stop_requested`).
    */
   readonly mode?: "stop" | "kill";
+  /**
+   * D93: with `mode: "stop"`, the owner stopped it for the Loomwright update hold (`../loomwright/update-hold.ts`):
+   * the same graceful stop, ending `stopped` with reason `update_hold` instead of `owner_stop`, so nothing reads it as
+   * the owner's Stop of the run (its lanes are not stopped, and the Manager is not woken for it).
+   */
+  readonly reason?: "update_hold";
   /**
    * Called synchronously once the entry guards accept the stop (the session
    * runs in this manager and has not ended; a stop already in flight is
@@ -1126,7 +1134,7 @@ export class SessionManager {
 
     // lq8 (D60): a kernel run launch runs on the run provider; every other session on the session provider.
     const auth = this.#providerFor(params.authUse);
-    const startRequest: AdmissionRequest = { kind: "start", agent: params.agent, account: auth.account, provider: auth.id, task: params.task ?? null, ...playbookOf(params.playbook), ...besideRunsOf(params.besideRuns) };
+    const startRequest: AdmissionRequest = { kind: "start", agent: params.agent, account: auth.account, provider: auth.id, task: params.task ?? null, ...playbookOf(params.playbook), ...besideRunsOf(params.besideRuns), cwd: params.cwd };
     this.#admit(startRequest);
 
     let env: ChildEnv;
@@ -1248,7 +1256,10 @@ export class SessionManager {
     if (mode !== undefined && mode !== "stop" && mode !== "kill") {
       return Promise.reject(new SessionError("invalid_params", "mode must be stop or kill"));
     }
-    const intent: StopIntent = mode === undefined ? "stop" : mode === "stop" ? "owner_stop" : "owner_kill";
+    if (options.reason !== undefined && (options.reason !== "update_hold" || mode !== "stop")) {
+      return Promise.reject(new SessionError("invalid_params", "reason update_hold goes with mode stop only"));
+    }
+    const intent: StopIntent = mode === undefined ? "stop" : mode === "stop" ? (options.reason === "update_hold" ? "hold_stop" : "owner_stop") : "owner_kill";
     return this.#stopLive(id, intent, options.onAccepted);
   }
 
@@ -1452,7 +1463,7 @@ export class SessionManager {
     const playbook = params.playbook ?? row.playbook;
     // lq8 (D60): a resume runs on the provider the session ran on (a session never moves to another account).
     const auth = this.#providerOfRow(row);
-    const resumeRequest: AdmissionRequest = { kind: "resume", agent: row.agent, account: auth.account, provider: auth.id, task: row.task_id, ...playbookOf(playbook), session: id, ...besideRunsOf(params.besideRuns) };
+    const resumeRequest: AdmissionRequest = { kind: "resume", agent: row.agent, account: auth.account, provider: auth.id, task: row.task_id, ...playbookOf(playbook), session: id, ...besideRunsOf(params.besideRuns), cwd: params.cwd };
     this.#admit(resumeRequest);
 
     // A live, write-granted session needs its down-scoped token again: minted before the row is touched (a refusal leaves it as it was).

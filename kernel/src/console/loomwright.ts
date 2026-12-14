@@ -27,6 +27,11 @@
 //   POST /loomwright/plugin-update                        D62: the owner's Update Loomwright (refused to a session)
 //   PUT  /loomwright/plugin-update/unattended             D66: the owner's unattended-update switch ({enabled}),
 //                                                         refused to a session
+//   POST /loomwright/plugin-update/hold                   D93: the owner's Update when ready: hold new work, install at
+//                                                         the first quiet point, lift and resume (refused to a session)
+//   POST /loomwright/plugin-update/hold/cancel            D93: the owner's Cancel of the hold (refused to a session)
+//   POST /loomwright/plugin-update/hold/stop              D93: the owner's stop of one session that only waits
+//                                                         ({session}), resumed when the hold lifts (refused to a session)
 //   GET  /loomwright/machine-watch                        D70: the one Studio-wide "Watch this machine" switch and where
 //                                                         it stands
 //   PUT  /loomwright/machine-watch                        D70: the owner's switch ({watcher}), refused to a session; naming
@@ -99,6 +104,7 @@ import type { PullDeps } from "../loomwright/ready-pull.js";
 import { parseUnattendedBody, pluginUpdateView, setUnattendedUpdate, startPluginUpdate, unattendedUpdateDue } from "../loomwright/plugin-update.js";
 import { isPaused } from "./pause.js";
 import type { PluginUpdateDeps, UpdateRunner } from "../loomwright/plugin-update.js";
+import { cancelUpdateHold, holdView, isUpdateHeld, startUpdateHold, stopForHold, updateHoldDue } from "../loomwright/update-hold.js";
 import { checkLoomwrightVersion } from "../loomwright/version-note.js";
 import { setMergeOverlapReader } from "../automate/merge-check.js";
 import { checkMergeOverlap, isRepoSlug, liveRunRoots, overlapPolicyWriteOf, readOverlapPolicy, saveOverlapPolicy } from "../loomwright/merge-overlap.js";
@@ -153,6 +159,9 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "GET", path: "/loomwright/plugin-update" },
   { method: "POST", path: "/loomwright/plugin-update" },
   { method: "PUT", path: "/loomwright/plugin-update/unattended" },
+  { method: "POST", path: "/loomwright/plugin-update/hold" },
+  { method: "POST", path: "/loomwright/plugin-update/hold/cancel" },
+  { method: "POST", path: "/loomwright/plugin-update/hold/stop" },
   { method: "GET", path: "/loomwright/workspaces/:id/merge-overlap" },
   { method: "GET", path: "/loomwright/workspaces/:id/merge-overlap/policy" },
   { method: "PUT", path: "/loomwright/workspaces/:id/merge-overlap/policy" },
@@ -198,7 +207,7 @@ export interface LoomwrightCockpitDeps {
   readonly marketplacePath?: string;
   readonly lanes?: {
     readonly laneCommandEnv: (sessionId: number) => NodeJS.ProcessEnv;
-    readonly stopSession: (id: number, options?: { readonly mode?: "stop" | "kill" }) => Promise<unknown>;
+    readonly stopSession: (id: number, options?: { readonly mode?: "stop" | "kill"; readonly reason?: "update_hold" }) => Promise<unknown>;
   };
   /** D80: runs Loomwright's merge-overlap commands; a seam for tests. Default `runScript`. */
   readonly overlapRunner?: ScriptRun;
@@ -1106,8 +1115,41 @@ function pluginUpdateDeps(engine: Engine): PluginUpdateDeps {
   };
 }
 
+/** D62: the Update Loomwright panel's read; D93: with the update hold and the live sessions it waits for. */
+function updatePanelView(engine: Engine): Record<string, unknown> {
+  const deps = pluginUpdateDeps(engine);
+  return { ...pluginUpdateView(deps), hold: holdView(engine.store, deps.workspaces(), deps.readRunState) };
+}
+
 /** D62: the page's read of the Update Loomwright panel. */
-const pluginUpdateRoute = withEngine((engine) => ({ status: 200, body: pluginUpdateView(pluginUpdateDeps(engine)) }));
+const pluginUpdateRoute = withEngine((engine) => ({ status: 200, body: updatePanelView(engine) }));
+
+/** D93: the owner's Update when ready. Answers the panel's view, which carries the hold. */
+const startHoldRoute = withEngine((engine) => {
+  const started = startUpdateHold(pluginUpdateDeps(engine));
+  if (!started.ok) return refusal(started.error, started.message);
+  return { status: 200, body: updatePanelView(engine) };
+});
+
+/** D93: the owner's Cancel of the hold: lifted at once, the runs it stopped resume. */
+const cancelHoldRoute = withEngine((engine) => {
+  const cancelled = cancelUpdateHold(pluginUpdateDeps(engine));
+  if (!cancelled.ok) return refusal(cancelled.error, cancelled.message);
+  return { status: 200, body: updatePanelView(engine) };
+});
+
+/** D93: the owner's stop of one session that only waits (a card, or its own background work), for the hold. */
+const holdStopRoute = withEngine(async (engine, req) => {
+  const body = req.body;
+  if (typeof body !== "object" || body === null || Array.isArray(body) || Object.keys(body).length !== 1 || !Number.isSafeInteger((body as { session?: unknown }).session)) {
+    return refusal("invalid_input", "the body is exactly {session: <id>}");
+  }
+  const lanes = engine.deps.lanes;
+  if (lanes === undefined) return refusal("unavailable", "the session manager's stop is not wired in this kernel");
+  const stopped = await stopForHold({ ...pluginUpdateDeps(engine), stopSession: (id, options) => lanes.stopSession(id, options) }, (body as { session: number }).session);
+  if (!stopped.ok) return refusal(stopped.error, stopped.message);
+  return { status: 200, body: updatePanelView(engine) };
+});
 
 /** D62: the owner's Update Loomwright. Answers at once with the running update; the page reads it again until it ends. */
 const startPluginUpdateRoute = withEngine((engine) => {
@@ -1115,7 +1157,7 @@ const startPluginUpdateRoute = withEngine((engine) => {
   const started = startPluginUpdate(deps);
   if (!started.ok) return refusal(started.error, started.message, started.blockers === undefined ? {} : { blockers: started.blockers });
   started.done.catch(() => undefined);
-  return { status: 200, body: pluginUpdateView(deps) };
+  return { status: 200, body: updatePanelView(engine) };
 });
 
 /** D66: the owner's unattended-update switch. Answers the view, which carries the switch. */
@@ -1123,7 +1165,7 @@ const unattendedRoute = withEngine((engine, req) => {
   const parsed = parseUnattendedBody(req.body);
   if (!parsed.ok) return refusal("invalid_input", parsed.message);
   setUnattendedUpdate(engine.store, parsed.enabled, engine.deps.now());
-  return { status: 200, body: pluginUpdateView(pluginUpdateDeps(engine)) };
+  return { status: 200, body: updatePanelView(engine) };
 });
 
 const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.freeze({
@@ -1162,6 +1204,9 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "GET /loomwright/plugin-update": pluginUpdateRoute,
   "POST /loomwright/plugin-update": startPluginUpdateRoute,
   "PUT /loomwright/plugin-update/unattended": unattendedRoute,
+  "POST /loomwright/plugin-update/hold": startHoldRoute,
+  "POST /loomwright/plugin-update/hold/cancel": cancelHoldRoute,
+  "POST /loomwright/plugin-update/hold/stop": holdStopRoute,
   "GET /loomwright/workspaces/:id/merge-overlap": mergeOverlapRoute,
   "GET /loomwright/workspaces/:id/merge-overlap/policy": mergeOverlapPolicyRoute,
   "PUT /loomwright/workspaces/:id/merge-overlap/policy": setMergeOverlapPolicyRoute,
@@ -1209,6 +1254,11 @@ async function startSignalActions(engine: Engine, workspaces: readonly SavedWork
 async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
   const engine = ENGINES.get(ctx.store);
   if (engine === undefined) return;
+  // D93: while the owner's update hold is on, nothing here starts work in a saved workspace: no lane-answer delivery,
+  // coordinator wake, stuck-lane watchdog, auto-resume scan or wave-merge fire, Ask-card settle, signal start or
+  // unattended update. The lane watch and the owner's lane-question notices go on. The hold's own tick installs at the
+  // first quiet point and lifts the hold; the next tick then does all of the above again.
+  const held = isUpdateHeld(engine.store.dataDir);
   // lq8 (D60): the lane watch (link, usage, billing check, stop on the owner's Stop / Kill), throttled; it never awaits a stop.
   if (engine.deps.lanes !== undefined) {
     const lanes = engine.deps.lanes;
@@ -1222,10 +1272,12 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
         scopeHoldNotice(engine.store, run, lane, { getSession: (id) => engine.deps.sessions.getSession(id), killSwitchEngaged: engine.actions.killSwitchEngaged }),
     });
     // S5: a lane question's Approvals card the owner (or the Manager) answered is delivered to its lane, once (off the tick).
-    laneCardsDue(engine.store, { installOf: (id) => installOfSession(engine.store, id), envOf: lanes.laneCommandEnv, now: engine.deps.now });
+    // D93: not while the update hold is on: the answer's relaunch would start a lane; it is delivered once the hold lifts.
+    if (!held) laneCardsDue(engine.store, { installOf: (id) => installOfSession(engine.store, id), envOf: lanes.laneCommandEnv, now: engine.deps.now });
     // D63: a lane event that is the coordinator's (a scope hold, a stall, a park, a wave end, a merged wave) wakes the
-    // run's coordinator once, as Loomwright's `lane-wait` would have (read off the tick, never awaited).
-    coordinatorWakeDue(engine.store, {
+    // run's coordinator once, as Loomwright's `lane-wait` would have (read off the tick, never awaited). D93: not while
+    // the update hold is on (this pass also runs the D87 watchdog and the D69 wave-merge fire).
+    if (!held) coordinatorWakeDue(engine.store, {
       installOf: (id) => installOfSession(engine.store, id),
       // Bug 6: a merged wave is fired through Loomwright's resumer, under its claim, with the coordinator's lane env.
       envOf: lanes.laneCommandEnv,
@@ -1235,13 +1287,17 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
     });
     // Loomwright's auto-resume (`automate-auto-resume.sh scan`): its SessionStart hook does nothing under host mode ("the
     // host scans"), so the kernel scans each running parallel run's checkout after an install and on a timer, and
-    // Loomwright decides every resume (read off the tick, never awaited).
-    autoResumeDue(engine.store, {
+    // Loomwright decides every resume (read off the tick, never awaited). D93: not while the update hold is on.
+    if (!held) autoResumeDue(engine.store, {
       activeInstall: (checkout) => activeInstallOf(engine, checkout),
       envOf: lanes.laneCommandEnv,
       now: engine.deps.now,
       ...(engine.actions.killSwitchEngaged === undefined ? {} : { killSwitchEngaged: engine.actions.killSwitchEngaged }),
     });
+  }
+  if (held) {
+    updateHoldDue(pluginUpdateDeps(engine));
+    return;
   }
   await settleCockpitApprovals(engine.actions);
   const due = runDueReportRefreshes({ ...engine.reports, listWorkspaces: listSavedWorkspaces });

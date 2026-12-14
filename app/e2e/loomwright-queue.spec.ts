@@ -184,7 +184,7 @@ function routes(s: State) {
       s.queue = { ...s.queue, limit: runs === null ? { state: "unset", runs_at_once: null, effective: 1 } : { state: "set", runs_at_once: runs, effective: runs } };
       return ok({ limit: s.queue.limit });
     },
-    "GET /loomwright/plugin-update": ok({ plugin: "loomwright@atelier", marketplace_name: "atelier", installed: { version: "18.10.0", reason: null }, marketplace: { version: "18.10.0", reason: null }, installed_pinned: true, binary: "/usr/local/bin/claude", commands: [], blockers: [], waiting: [], configured_dir: null, run: null, unattended: { enabled: false, set_at: null } }),
+    "GET /loomwright/plugin-update": ok({ plugin: "loomwright@atelier", marketplace_name: "atelier", installed: { version: "18.10.0", reason: null }, marketplace: { version: "18.10.0", reason: null }, installed_pinned: true, binary: "/usr/local/bin/claude", commands: [], blockers: [], waiting: [], configured_dir: null, run: null, unattended: { enabled: false, set_at: null }, hold: { hold: null, sessions: [], last: null } }),
     "GET /loomwright/machine-watch": ok({ enabled: false, watcher: null, set_at: null, state: "off", granted: false, tool: "mcp__kernel__kernel_health_propose", pending_approval: null, holders: [], rule: null, crossing: null }),
     "GET /automate/paused-runs": ok(parked),
     "POST /automate/run-queue/:queue_id/move": (req: FixtureRequest) => {

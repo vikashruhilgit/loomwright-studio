@@ -4,9 +4,9 @@
 // and the version note's link.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { PluginUpdateResponse, PluginUpdateRun } from "../../api/contract";
+import type { PluginUpdateHoldSession, PluginUpdateResponse, PluginUpdateRun } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { UPDATE_CLICK_SLOW_TEXT, UpdateLoomwright, notePathText, runResultText, updateSummary, waitingText } from "./UpdateLoomwright";
+import { HOLD_KEEPS_RUNNING_TEXT, UPDATE_CLICK_SLOW_TEXT, UpdateLoomwright, holdLastText, holdSessionText, notePathText, runResultText, updateSummary, waitingText } from "./UpdateLoomwright";
 
 afterEach(cleanup);
 
@@ -25,6 +25,7 @@ const view = (extra: Partial<PluginUpdateResponse> = {}): PluginUpdateResponse =
   configured_dir: null,
   run: null,
   unattended: { enabled: false, set_at: null },
+  hold: { hold: null, sessions: [], last: null },
   ...extra,
 });
 
@@ -234,5 +235,119 @@ describe("UpdateLoomwright", () => {
     await waitFor(() => expect(calls).toBe(1));
     expect(screen.getByTestId("loomwright-update-result-text").textContent).toMatch(/^Updated .*Loomwright 18\.11\.11 → 18\.12\.0/);
     expect(screen.getByTestId("loomwright-update").textContent).not.toContain(UPDATE_CLICK_SLOW_TEXT);
+  });
+});
+
+describe("D93: Update when ready", () => {
+  // Live, 2026-12-13: "1 kernel session running" refused the update for hours; coordinator 549 sat on card #166. The owner
+  // stopped it at 16:01:48Z and the Manager started coordinator 551 at 16:03:14Z, so the update was refused again.
+  const parked: PluginUpdateHoldSession = {
+    id: 549,
+    agent: "lw-manager",
+    workspace_id: 3,
+    checkout: "/w",
+    waiting: "question",
+    since: "2026-12-13T14:20:00.000Z",
+    card: { id: 166, action: "Question: Re-plan?" },
+    run_id: "automate-2026-12-09-005520",
+    stoppable: true,
+    why_not: null,
+  };
+  const busy = { workspace_id: 3, text: "/w: 1 kernel session running (#549 lw-manager)" };
+  const lanes = { workspace_id: 3, text: "/w: Loomwright run automate-2026-12-09-005520 has lanes running (L12 running)" };
+
+  it("says what each waiting session waits on, and how the last hold ended", () => {
+    expect(holdSessionText(parked)).toBe("Session #549 (lw-manager) has waited on your answer since 2026-12-13 14:20 UTC: card #166, Question: Re-plan?.");
+    expect(holdSessionText({ ...parked, id: 551, waiting: "background", card: null, since: "2026-12-13T16:03:44.000Z" })).toContain("only its own background work");
+    expect(holdSessionText({ ...parked, waiting: "working", since: null, card: null, stoppable: false })).toBe("Session #549 (lw-manager) is working: the update waits for its turn to end.");
+    expect(
+      holdLastText({ at: "2026-12-13T16:30:00.000Z", reason: "installed", state: "updated", before: "18.18.0", after: "18.19.0", message: "Loomwright 18.18.0 → 18.19.0.", resumed: [{ session: 549, run_id: "automate-2026-12-09-005520", queue_id: 9 }] }),
+    ).toBe("Update when ready ended (2026-12-13 16:30 UTC): Loomwright 18.18.0 → 18.19.0. Resumed: automate-2026-12-09-005520 (stopped session #549).");
+  });
+
+  it("offers Update when ready while something runs, and its POST only from the confirm step that says what keeps running", async () => {
+    const fake = fakeBridge();
+    let held = false;
+    let posts = 0;
+    const current = (): PluginUpdateResponse =>
+      view({
+        marketplace: { version: "18.19.0", reason: null },
+        blockers: [busy, lanes],
+        hold: { hold: held ? { held_at: "2026-12-13T16:10:00.000Z", phase: "waiting", update_started_at: null, stopped: [], unreadable: false } : null, sessions: [parked], last: null },
+      });
+    fake.route("GET /loomwright/plugin-update", () => ok(current()));
+    fake.route("POST /loomwright/plugin-update/hold", () => {
+      posts += 1;
+      held = true;
+      return ok(current());
+    });
+    render(<UpdateLoomwright api={fake.bridge} pollMs={10_000} />);
+    expect(((await screen.findByTestId("loomwright-update-start")) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("loomwright-update-hold-start"));
+    expect(posts).toBe(0);
+    const confirm = screen.getByTestId("loomwright-update-hold-confirm");
+    expect(confirm.textContent).toContain("Loomwright's lanes already running");
+    expect(confirm.textContent).toContain("stopping withdraws its card");
+    fireEvent.click(screen.getByTestId("loomwright-update-hold-confirm-run"));
+    await waitFor(() => expect(posts).toBe(1));
+    const status = await screen.findByTestId("loomwright-update-hold");
+    expect(status.getAttribute("data-phase")).toBe("waiting");
+    expect(screen.getByTestId("loomwright-update-hold-status").textContent).toContain("Holding for the update since 2026-12-13 16:10 UTC");
+    // The session blocker is listed once, as its session; the lanes as the kernel names them; what keeps running is said.
+    expect(screen.getByTestId("loomwright-update-hold-waits").textContent).toContain("card #166");
+    expect(screen.getByTestId("loomwright-update-hold-waits").textContent).toContain("has lanes running (L12 running)");
+    expect(screen.getByTestId("loomwright-update-hold-waits").textContent).not.toContain("1 kernel session running");
+    expect(screen.getByTestId("loomwright-update-hold-keeps").textContent).toBe(HOLD_KEEPS_RUNNING_TEXT);
+    expect(screen.queryByTestId("loomwright-update-start")).toBeNull();
+  });
+
+  it("stops a session only waiting on the owner with one click per session, and Cancel lifts the hold", async () => {
+    const fake = fakeBridge();
+    const stops: unknown[] = [];
+    let cancels = 0;
+    const holding = view({
+      blockers: [busy],
+      hold: {
+        hold: { held_at: "2026-12-13T16:10:00.000Z", phase: "waiting", update_started_at: null, stopped: [], unreadable: false },
+        sessions: [parked, { ...parked, id: 552, waiting: "working", since: null, card: null, stoppable: false, why_not: "it is working: the update waits for its turn to end" }],
+        last: null,
+      },
+    });
+    fake.route("GET /loomwright/plugin-update", () => ok(holding));
+    fake.route("POST /loomwright/plugin-update/hold/stop", (req) => {
+      stops.push(req.body);
+      return ok(holding);
+    });
+    fake.route("POST /loomwright/plugin-update/hold/cancel", () => {
+      cancels += 1;
+      return ok(view());
+    });
+    render(<UpdateLoomwright api={fake.bridge} pollMs={10_000} />);
+    const buttons = await screen.findAllByTestId("loomwright-update-hold-stop");
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0] as HTMLElement);
+    await waitFor(() => expect(stops).toEqual([{ session: 549 }]));
+    expect(screen.getByTestId("loomwright-update-hold-stop-note").textContent).toContain("resumes its run where it stopped");
+    fireEvent.click(screen.getByTestId("loomwright-update-hold-cancel"));
+    await waitFor(() => expect(cancels).toBe(1));
+  });
+
+  it("while installing, offers no stop or cancel; once lifted, says how it ended and what resumed", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/plugin-update", () =>
+      ok(view({ hold: { hold: { held_at: "2026-12-13T16:10:00.000Z", phase: "installing", update_started_at: "2026-12-13T16:20:00.000Z", stopped: [{ session: 549, agent: "lw-manager", checkout: "/w", run_id: "automate-2026-12-09-005520", at: "2026-12-13T16:12:00.000Z" }], unreadable: false }, sessions: [], last: null } })),
+    );
+    render(<UpdateLoomwright api={fake.bridge} pollMs={10_000} />);
+    expect((await screen.findByTestId("loomwright-update-hold-status")).textContent).toContain("the update is installing");
+    expect(screen.getByTestId("loomwright-update-hold-stopped").textContent).toContain("automate-2026-12-09-005520 (session #549)");
+    expect(screen.queryByTestId("loomwright-update-hold-cancel")).toBeNull();
+    expect(screen.queryByTestId("loomwright-update-hold-stop")).toBeNull();
+    cleanup();
+    const after = fakeBridge();
+    after.route("GET /loomwright/plugin-update", () =>
+      ok(view({ hold: { hold: null, sessions: [], last: { at: "2026-12-13T16:21:00.000Z", reason: "installed", state: "updated", before: "18.18.0", after: "18.19.0", message: "Loomwright 18.18.0 → 18.19.0.", resumed: [{ session: 549, run_id: "automate-2026-12-09-005520", queue_id: 9 }] } } })),
+    );
+    render(<UpdateLoomwright api={after.bridge} pollMs={10_000} />);
+    expect((await screen.findByTestId("loomwright-update-hold-last")).textContent).toContain("Resumed: automate-2026-12-09-005520");
   });
 });

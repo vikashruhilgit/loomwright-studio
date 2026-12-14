@@ -77,7 +77,8 @@ export type RouteOrigin =
   | "d70"
   | "d80"
   | "d77"
-  | "d87";
+  | "d87"
+  | "d93";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -274,6 +275,9 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/plugin-update", origin: "d62" },
   { method: "POST", path: "/loomwright/plugin-update", origin: "d62" },
   { method: "PUT", path: "/loomwright/plugin-update/unattended", origin: "d66" },
+  { method: "POST", path: "/loomwright/plugin-update/hold", origin: "d93" },
+  { method: "POST", path: "/loomwright/plugin-update/hold/cancel", origin: "d93" },
+  { method: "POST", path: "/loomwright/plugin-update/hold/stop", origin: "d93" },
   { method: "GET", path: "/loomwright/workspaces/:id/merge-overlap", origin: "d80" },
   { method: "GET", path: "/loomwright/workspaces/:id/merge-overlap/policy", origin: "d80" },
   { method: "PUT", path: "/loomwright/workspaces/:id/merge-overlap/policy", origin: "d80" },
@@ -2265,6 +2269,9 @@ export interface ContractRouteMap {
   "POST /loomwright/workspaces/:id/ready-check/pull": Route<NoQuery, undefined, ReadyPullResponse>;
   "GET /loomwright/plugin-update": Route<NoQuery, undefined, PluginUpdateResponse>;
   "POST /loomwright/plugin-update": Route<NoQuery, undefined, PluginUpdateResponse>;
+  "POST /loomwright/plugin-update/hold": Route<NoQuery, undefined, PluginUpdateResponse>;
+  "POST /loomwright/plugin-update/hold/cancel": Route<NoQuery, undefined, PluginUpdateResponse>;
+  "POST /loomwright/plugin-update/hold/stop": Route<NoQuery, PluginUpdateHoldStopBody, PluginUpdateResponse>;
   "GET /health": Route<NoQuery, undefined, HealthResponse>;
   "GET /health/summary": Route<NoQuery, undefined, HealthSummaryResponse>;
   "POST /health/kill": Route<NoQuery, HealthKillBody, HealthKillResponse>;
@@ -4060,8 +4067,8 @@ export interface PluginUpdateStep {
 /** D62: the current or last Update Loomwright. */
 export interface PluginUpdateRun {
   readonly state: "running" | "updated" | "up_to_date" | "unchanged" | "refused" | "failed";
-  /** D66: the owner's click, or the kernel at a safe point under the owner's unattended switch. */
-  readonly by: "owner" | "unattended";
+  /** D66: the owner's click, or the kernel at a safe point under the owner's unattended switch; D93: the owner's Update when ready, at its quiet point. */
+  readonly by: "owner" | "unattended" | "hold";
   readonly started_at: IsoTime;
   readonly finished_at: IsoTime | null;
   readonly step: "marketplace" | "plugin" | null;
@@ -4099,6 +4106,59 @@ export interface PluginUpdateResponse {
   readonly run: PluginUpdateRun | null;
   /** D66: the owner's unattended-update switch (off by default). */
   readonly unattended: { readonly enabled: boolean; readonly set_at: IsoTime | null };
+  /** D93: the owner's Update when ready, the live sessions in saved workspaces, and how the last hold ended. */
+  readonly hold: PluginUpdateHoldView;
+}
+
+/** D93: a run the hold stopped, resumed when it lifts. */
+export interface PluginUpdateHoldStopped {
+  readonly session: number;
+  readonly agent: string;
+  readonly checkout: string;
+  readonly run_id: string;
+  readonly at: IsoTime;
+}
+
+/** D93: a live kernel session in a saved workspace and what it waits on. */
+export interface PluginUpdateHoldSession {
+  readonly id: number;
+  readonly agent: string;
+  readonly workspace_id: number;
+  readonly checkout: string;
+  /** `question`: a pending card; `background`: its turn ended, only its own background work keeps it open; `working`: mid-turn. */
+  readonly waiting: "question" | "background" | "working";
+  readonly since: IsoTime | null;
+  readonly card: { readonly id: number; readonly action: string } | null;
+  readonly run_id: string | null;
+  readonly stoppable: boolean;
+  readonly why_not: string | null;
+}
+
+/** D93: `PluginUpdateResponse.hold`. */
+export interface PluginUpdateHoldView {
+  readonly hold: {
+    readonly held_at: IsoTime;
+    readonly phase: "waiting" | "installing";
+    readonly update_started_at: IsoTime | null;
+    readonly stopped: readonly PluginUpdateHoldStopped[];
+    /** The hold file exists but can't be read: it still holds; Cancel removes it. */
+    readonly unreadable: boolean;
+  } | null;
+  readonly sessions: readonly PluginUpdateHoldSession[];
+  readonly last: {
+    readonly at: IsoTime;
+    readonly reason: string;
+    readonly state: string | null;
+    readonly before: string | null;
+    readonly after: string | null;
+    readonly message: string;
+    readonly resumed: readonly { readonly session: number; readonly run_id: string; readonly queue_id: number | null }[];
+  } | null;
+}
+
+/** D93: `POST /loomwright/plugin-update/hold/stop`, the owner's stop of one waiting session for the hold. */
+export interface PluginUpdateHoldStopBody {
+  readonly session: number;
 }
 
 /** D66: `PUT /loomwright/plugin-update/unattended`, the owner's switch. Answers `PluginUpdateResponse`. */

@@ -210,7 +210,7 @@ export type MergeDecision =
 /** A key a merged wave carries: the wave's own and its lanes' `merged` states. */
 const isMergeKey = (k: string): boolean => k.startsWith("wave ") || / merged$/.test(k);
 
-/** The reason of session `id`'s last `session_status` event, or `null`. */
+/** The reason of session `id`'s last `session_status` event (`owner_stop`, `update_hold`, ...), or null. */
 export function endReason(store: Store, id: number): string | null {
   const payload = store.prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'session_status' AND session_id = ? ORDER BY id DESC LIMIT 1").pluck().get(id);
   try {
@@ -460,6 +460,16 @@ export function resumeComing(store: Store, checkout: string, runId: string, deps
 /** The attribution fields a resume carries, copied from the coordinator's own checked launch payload. */
 const ATTRIBUTION = ["repo", "checkout", "playbook", "playbook_version", "task", "source_session", "workspace_id", "started_by"] as const;
 
+/**
+ * A bare `--resume` of `runId` copied from a kernel run launch's attribution (its repo, checkout, playbook or page
+ * workspace, ...): what a coordinator wake queues, and (D93) what the update hold queues for a run it stopped.
+ */
+export function resumeRunOf(launch: { readonly run: Readonly<Record<string, unknown>> }, runId: string): Record<string, unknown> {
+  const resume: Record<string, unknown> = { kind: "resume", run_id: runId };
+  for (const f of ATTRIBUTION) if (launch.run[f] !== undefined) resume[f] = launch.run[f];
+  return resume;
+}
+
 /** What one pass did for one linked run. */
 export type WakeOutcome =
   | { readonly lane_run: number; readonly woke: true; readonly queue_id: number; readonly keys: readonly string[] }
@@ -545,8 +555,7 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
 export function queueCoordinatorWake(store: Store, run: LaneRunRow, keys: readonly string[], now: Date, extra: Readonly<Record<string, unknown>> = {}): number | undefined {
   const launch = runLaunchOf(store, run.coordinator_session);
   if (launch === undefined) return undefined;
-  const resume: Record<string, unknown> = { kind: "resume", run_id: run.parent_run_id, coordinator_wake: run.id };
-  for (const f of ATTRIBUTION) if (launch.run[f] !== undefined) resume[f] = launch.run[f];
+  const resume: Record<string, unknown> = { ...resumeRunOf(launch, run.parent_run_id), coordinator_wake: run.id };
   const n = (store.prepare<[string, number], number>("SELECT COUNT(*) FROM events WHERE kind = ? AND json_extract(payload_json, '$.lane_run') = ?").pluck().get(COORDINATOR_WAKE_EVENT, run.id) ?? 0) + 1;
   const q = enqueueEvent(store, { kind: "message", payload: { agent: launch.agent, [AUTOMATE_RUN_KEY]: resume }, sourceRef: `${COORDINATOR_WAKE_REF}:${run.id}:${n}` }, now);
   appendEvent(store, COORDINATOR_WAKE_EVENT, { sessionId: run.coordinator_session, taskId: null }, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: [...keys], queue_id: q.id, joined: false, ...extra }, now.toISOString());
