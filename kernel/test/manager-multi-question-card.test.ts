@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { cardHold } from "../src/approvals/hold.js";
 import { getApproval, requestApproval } from "../src/approvals/store.js";
 import { ANSWERED_EVENT, QUESTION_TOOLS, answerRunQuestion, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
 import type { CatalogRead } from "../src/automate/question-routing.js";
@@ -202,6 +203,28 @@ describe("a held contradiction names the question that differs (PR #468 review)"
     expect(body).toContain("Proposed now, part 2 (AUT-DISMISS): Dismiss");
     expect(body).not.toContain("part 1");
     expect(body).toContain(`Earlier (answer ${prior}, ${T1.toISOString()}, ${MANAGER}, AUT-DISMISS): Keep`);
+  });
+});
+
+describe("D92 on a several-question card", () => {
+  const MARKED = catalogOf(OPTIONAL_SERIALIZE_ROW, "AUT-CONFLICT\thuman-only\tResolve with my note|Keep parked\tp\tResolve with my note");
+
+  it("an owner-only pick on question 2 applies nothing and holds the whole card; the wake names it per question", () => {
+    autoOn(new Date("2026-12-09T09:00:00.000Z"));
+    const id = card([Q("AUT-OVERLAP", ["Serialize", "Continue in parallel", "Defer to next wave", "Revise"], "Lane L2 shares a file?"), Q("AUT-CONFLICT", ["Resolve with my note", "Keep parked"], "Lane L5 conflicts with L2?")]);
+    wakeManagersOnRunEvents(store, T1, MARKED);
+    const wake = (JSON.parse(store.prepare("SELECT payload_json FROM event_queue WHERE source_ref = ?").pluck().get(`lw-manager-question:${id}`) as string) as { text: string }).text;
+    expect(wake).toContain('Question 2: Loomwright marks "Resolve with my note" owner-only');
+    const out = answerRunQuestion(store, session(), { approval_id: id, answers: ["Revise", "Resolve with my note"], citations: cite }, MARKED, T1);
+    expect(out).toMatchObject({ ok: true, applied: false, held: "owner_only_option", approval_id: id });
+    expect(getApproval(store, id)?.status).toBe("pending");
+    expect(cardHold(store, id)).toBe(id);
+    expect(decided()).toEqual([]);
+    expect(answered()).toEqual([]);
+    const ev = JSON.parse(store.prepare("SELECT payload_json FROM events WHERE kind = 'run_question_escalated'").pluck().get() as string) as Record<string, unknown>;
+    expect(ev).toMatchObject({ approval_id: id, kind: "AUT-CONFLICT", ground: "owner_only_option", proposed_answer: "Resolve with my note", held_card: id });
+    // Held for the owner: every later automatic answer is refused, the unmarked set included.
+    expect(answerRunQuestion(store, session(), { approval_id: id, answers: ["Revise", "Keep parked"], citations: cite }, MARKED, T1)).toMatchObject({ ok: false, error: "owner_hold" });
   });
 });
 
