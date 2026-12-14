@@ -236,6 +236,88 @@ describe("a held lane question (the live card #164)", () => {
   });
 });
 
+// Live card #178, 2026-12-14, the same run: L14's AUT-WAIVE (Validation 4, a really killed Supervisor phase, which the
+// owner wanted checked by hand) was raised at 01:56:33.715Z; the kernel woke the Manager (`lw-manager-lane:2:L14:…`);
+// lw-manager in auto mode answered "Waive this step" through the lane tool at 01:57:10Z, and the kernel closed #178 as
+// answered elsewhere at 01:57:20Z with `studio_by: "lw-manager"`. The owner had no way to hold it. The question, header,
+// options and tool_use_id below are the live row's (`approvals.payload_json` of #178, read with sqlite3 -readonly).
+describe("a held AUT-WAIVE lane card (the live card #178)", () => {
+  const L14_ID = "toolu_01TxeHyb4yAvb1TtdFVsmhYz";
+  const WAIVE =
+    'The validation gate held this PR back: validation-gate: unrun — V4 Running system — a killed Supervisor phase resumes: listed under a "Not verified" / "Not run" heading in the PR body; no changed docs/evidence/ file declares Validation 4 (docs/evidence/killed-supervisor-phase-resumes.md: no declared verdict line) — add `Verdict: PASS for 2026-11-21-052813-killed-supervisor-phase-resumes-instead-of-replanning Validation 4` and the fenced output to the step\'s docs/evidence/ file in this PR — it cannot run before merge (V4 Running system — a killed Supervisor phase resumes: no command a local runner can run is named in the step). Waive this running-system step (merge, then validate)? Your answer note is recorded verbatim as the waiver words.';
+  const NOTE = "Waived: the evidence file says the live killed-phase run cannot be produced before merge.";
+  let inbox: Record<string, unknown>[];
+  let coord: number;
+  const calls: string[][] = [];
+  const scripts: ScriptRun = async (_script, args) => {
+    calls.push([...args]);
+    if (args[0] === "lane-status") return { code: 0, stdout: `${JSON.stringify(args.includes("--inbox") ? { schema_version: 1, parent_run_id: RUN, questions: inbox } : { lanes: [] })}\n`, stderr: "" };
+    if (args[0] === "lane-answer") return { code: 0, stdout: "lane-launch: launched L14 (resume after answer)\n", stderr: "" };
+    return { code: 1, stdout: "", stderr: "unexpected" };
+  };
+  const installOf = (id: number): string | undefined => (id === coord ? "/lw-install" : undefined);
+  const deps = () => ({ run: scripts, installOf, envOf: () => ({ PATH: "/usr/bin" }), now: () => T1 });
+  const laneDir = (): string => join(lanesRootOf(resolvedPath(checkout), RUN), "L14");
+  const waive = { parent_run_id: RUN, lane: "L14", tool_use_id: L14_ID, answer: "Waive this step", note: NOTE, reason: NOTE, post_merge_validation: "Kill a live Supervisor phase after merge and check it resumes with --continue task:", citations: cite };
+  let laneRun: number;
+  let card178: number;
+
+  beforeEach(async () => {
+    calls.length = 0;
+    coord = runSession("running");
+    laneRun = Number(
+      store
+        .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(resolvedPath(checkout), RUN, coord, MANAGER, `/loomwright:automate --resume ${RUN}`, T0.toISOString()).lastInsertRowid,
+    );
+    inbox = [{ lane: "L14", tool_use_id: L14_ID, question: WAIVE, asked_at: "2026-12-14T01:56:30Z", header: "AUT-WAIVE", options: ["Waive this step", "Keep parked"] }];
+    mkdirSync(join(laneDir(), ".supervisor", "jobs"), { recursive: true });
+    writeFileSync(join(laneDir(), ".supervisor", "jobs", "brief.md"), "the saved brief is still the plan\n");
+    await notifyLaneQuestions(store, { run: scripts, installOf, now: () => T1 });
+    card178 = store.prepare("SELECT id FROM approvals WHERE requesting_session IS NULL AND status = 'pending'").pluck().get() as number;
+    expect(JSON.parse(getApproval(store, card178)!.payload_json)).toMatchObject({ source: "lane-question", lane: "L14", tool_use_id: L14_ID, questions: [{ header: "AUT-WAIVE" }] });
+  });
+
+  it("unheld, auto mode answers it within the pass and the card closes as the Manager's choice (not the owner's, not a crew member's)", async () => {
+    wakeManagersOnRunEvents(store, T1, CATALOG);
+    expect(store.prepare("SELECT COUNT(*) FROM event_queue WHERE source_ref = ?").pluck().get(`lw-manager-lane:${laneRun}:L14:${L14_ID}`)).toBe(1);
+    const unheld = await answerLaneQuestion(store, manager(), waive, CATALOG, deps());
+    expect(unheld, JSON.stringify(unheld)).toMatchObject({ ok: true, answered: "lane" });
+    expect(calls.find((c) => c[0] === "lane-answer")).toEqual(expect.arrayContaining(["--via", "studio-manager"]));
+    // Loomwright's answer file says `source: "human"` whatever sent it; the next inbox pass closes the card.
+    mkdirSync(join(laneDir(), ".supervisor", "inbox", "answers"), { recursive: true });
+    writeFileSync(join(laneDir(), ".supervisor", "inbox", "answers", `${L14_ID}.json`), JSON.stringify({ answers: { [WAIVE]: "Waive this step" }, note: NOTE, source: "human", via: "studio-manager", at: T1.toISOString() }));
+    inbox = [];
+    await notifyLaneQuestions(store, { run: scripts, installOf, now: () => T1 });
+    const view = approvalView(store, getApproval(store, card178)!);
+    expect(view).toMatchObject({ status: "approved", decided_by: MANAGER, withdrawn_question: "lane_question_answered" });
+    expect(view.answered_by).toEqual({ role: "manager", agent: MANAGER, mode: "auto" });
+  });
+
+  it("held, nothing automatic waives it: no wake, the lane tool and the card tool refuse owner_hold, a queued wake is stale, no lane-answer runs", async () => {
+    // The wake the live kernel queued 1.3 s after the card, queued before the owner could hold it.
+    wakeManagersOnRunEvents(store, T1, CATALOG);
+    const ref = `lw-manager-lane:${laneRun}:L14:${L14_ID}`;
+    expect(store.prepare("SELECT COUNT(*) FROM event_queue WHERE source_ref = ?").pluck().get(ref)).toBe(1);
+    expect(await route("/approvals/:id/hold").handler(req(card178, "app"))).toMatchObject({ status: 200 });
+    expect(staleManagerWake(store, ref)).toContain(`stale_wake: the owner holds card ${card178}`);
+    store.prepare("DELETE FROM event_queue WHERE source_ref = ?").run(ref);
+    wakeManagersOnRunEvents(store, T1, CATALOG);
+    expect(store.prepare("SELECT COUNT(*) FROM event_queue WHERE source_ref LIKE 'lw-manager-%'").pluck().get()).toBe(0);
+    expect(await answerLaneQuestion(store, manager(), waive, CATALOG, deps())).toMatchObject({ ok: false, error: "owner_hold" });
+    expect(answerRunQuestion(store, manager(), { approval_id: card178, answer: "Waive this step", note: NOTE, citations: cite }, CATALOG, T1)).toMatchObject({ ok: false, error: "owner_hold" });
+    // A session's own lane-answer on it is read as held (the session gate refuses it).
+    expect(laneAnswerRelayOf(store, `bash /lw-install/scripts/automate-lanes.sh lane-answer ${laneDir()} ${L14_ID} --owner-command x --answer 'Waive this step' --note '${NOTE}'`)).toMatchObject({ held: card178 });
+    expect(calls.some((c) => c[0] === "lane-answer")).toBe(false);
+    expect(events("lane_answered")).toEqual([]);
+    expect(getApproval(store, card178)).toMatchObject({ status: "pending", decided_by: null });
+    // The owner answers it themselves.
+    const out = await route("/approvals/:id/approve").handler({ ...req(card178, "app"), body: { decision: "once", answers: { [WAIVE]: "Keep parked" } } });
+    expect(out.status).toBe(200);
+    expect(getApproval(store, card178)).toMatchObject({ status: "approved", decided_by: "owner" });
+  });
+});
+
 describe("who chose, when Studio ran nothing (pure)", () => {
   it("never reads Loomwright's source human as the owner", () => {
     expect(answeredByElsewhere({ label: "x", source: "human", via: "lw-manager", studio_by: null })).toEqual({ role: "outside", agent: null, mode: null });
