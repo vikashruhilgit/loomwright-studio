@@ -206,15 +206,19 @@ describe("not a stall: something is working, coming or in front of someone, or t
       return { why: /^resume_queued/ };
     },
     manager_live: () => {
+      // The Manager's session that this project's stop wake started (as live, queue 14476 started session 584).
       store.prepare("INSERT INTO saved_workspaces (id, path, repo, added_at, last_used_at) VALUES (3, ?, 'o/r', 't', 't')").run(checkout);
       store.prepare("INSERT INTO loomwright_project_crew (workspace_id, manager, set_at) VALUES (3, 'mason', 't')").run();
-      store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (601, 'mason', 'starting', '/elsewhere')").run();
-      return { why: /^manager_live/ };
+      const q = enqueueEvent(store, { kind: "message", payload: { agent: "mason", text: `A run in project ${checkout} stopped: session ${COORD} ended its turn.` }, sourceRef: `lw-manager-stop:${COORD}` }, T0).id;
+      store.prepare("UPDATE event_queue SET status = 'done' WHERE id = ?").run(q);
+      store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (601, 'mason', 'starting', '/memory/mason')").run();
+      store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run(`event:${q}:start-session`, JSON.stringify({ session_id: 601 }));
+      return { why: /^manager_live: session 601/ };
     },
     manager_wake_queued: () => {
       store.prepare("INSERT INTO saved_workspaces (id, path, repo, added_at, last_used_at) VALUES (3, ?, 'o/r', 't', 't')").run(checkout);
       store.prepare("INSERT INTO loomwright_project_crew (workspace_id, manager, set_at) VALUES (3, 'mason', 't')").run();
-      enqueueEvent(store, { kind: "message", payload: { agent: "mason", text: "A run stopped" }, sourceRef: `lw-manager-stop:${COORD}` }, T0);
+      enqueueEvent(store, { kind: "message", payload: { agent: "mason", text: `A run in project ${checkout} stopped: session ${COORD} ended its turn.` }, sourceRef: `lw-manager-stop:${COORD}` }, T0);
       return { why: /^manager_wake_queued/ };
     },
     card_pending: (run) => {
@@ -248,6 +252,21 @@ describe("not a stall: something is working, coming or in front of someone, or t
       expect(store.prepare("SELECT COUNT(*) FROM events WHERE kind = ?").pluck().get(RUN_STALL_STARTED_EVENT)).toBe(0);
     });
   }
+
+  it("the same crew member managing ANOTHER project, busy there, does not mask this project's stall (review of #474)", () => {
+    const run = coordinator();
+    const other = makeCheckout(tmp, "other-project");
+    store.prepare("INSERT INTO saved_workspaces (id, path, repo, added_at, last_used_at) VALUES (3, ?, 'o/r', 't', 't'), (4, ?, 'o/s', 't', 't')").run(checkout, other);
+    store.prepare("INSERT INTO loomwright_project_crew (workspace_id, manager, set_at) VALUES (3, 'mason', 't'), (4, 'mason', 't')").run();
+    // A live session from a wake for the other project, a queued wake for it, and a page run of it.
+    const q = enqueueEvent(store, { kind: "message", payload: { agent: "mason", text: `A run in project ${other} stopped: session 700 ended its turn.` }, sourceRef: "lw-manager-stop:700" }, T0).id;
+    store.prepare("UPDATE event_queue SET status = 'done' WHERE id = ?").run(q);
+    store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (701, 'mason', 'running', '/memory/mason')").run();
+    store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run(`event:${q}:start-session`, JSON.stringify({ session_id: 701 }));
+    enqueueEvent(store, { kind: "message", payload: { agent: "mason", text: `Lane L1 of parallel run r in project ${other} asks AUT-WAIVE.` }, sourceRef: "lw-manager-lane:9:L1:t" }, T0);
+    enqueueEvent(store, { kind: "message", payload: { agent: "mason", text: "x" }, sourceRef: "lw-manager-run:4:r2:paused:none" }, T0);
+    expect(stallBlock(store, run, doc(), deps(T0))).toBeUndefined();
+  });
 
   it("an owner's lane stop under an EARLIER coordinator session is not this stop (live: event 117517, session 549, a day before)", () => {
     const run = coordinator();

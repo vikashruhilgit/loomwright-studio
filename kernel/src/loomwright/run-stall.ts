@@ -16,11 +16,13 @@
 //   no lane wait D87 owns (`waitKeysOf`: those get D87's wake or card, never a second one from here);
 // - nothing is starting or running for it: no live run lock holder (a coordinator Loomwright's own resumer started
 //   holds it), no live kernel session in the checkout or of its coordinator, no launch of the run queued, and no session
-//   or queued wake of the project's Manager;
+//   or queued wake of the project's Manager FOR THIS PROJECT (one crew member may be the Manager of many projects, so
+//   its work elsewhere never masks a stall here);
 // - no card is pending for it (the run's lanes, its coordinator's sessions, or the run named), this net's own card aside;
 // - and the owner did not stop it: not the kill switch, not the owner's Stop or Kill of its coordinator, not the owner's
-//   stop of its lanes, and not the update hold's stop (`update_hold`, D90's "Update when ready"; that hold also skips this
-//   whole pass while it stands).
+//   stop of its lanes, and not the update hold's stop. That hold ("Update when ready") is PR #472, open when this landed:
+//   it ends a session it stops with reason `update_hold` and skips this whole pass while it stands. Nothing on main
+//   writes `update_hold` yet, so the reason is listed ahead of it, and is a no-op until #472 merges.
 // A stall is a ledger entry (`run_stall_started` / `run_stall_ended`, the append-only log, so a restart keeps it). Once a
 // stall has lasted the owner's watchdog period (D87's setting, `config/lane-watchdog.json`: the same period, and `off`
 // turns this off too), the owner gets ONE kernel-held card (`RUN_STALL_CARD_SOURCE`) and a notification: the run, how
@@ -36,7 +38,8 @@ import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { RUN_STALL_CARD_SOURCE, requestApproval } from "../approvals/store.js";
 import { readActiveRunState } from "../automate/retired-runs.js";
 import { liveRunSessions } from "../automate/run-queue.js";
-import { lastSessionMessage, latestRunSessionOf } from "../automate/run-sessions.js";
+import { AUTOMATE_RUN_KEY, lastSessionMessage, latestRunSessionOf } from "../automate/run-sessions.js";
+import { MANAGER_RUN_REF } from "../automate/stale-run-wake.js";
 import { isRunId, lanesInFlight } from "../automate/run-state.js";
 import { appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
@@ -63,10 +66,12 @@ export const RESUMER_LOG_TAIL_BYTES = 512 * 1024;
 /** The card's display bound (`MAX_APPROVAL_DISPLAY`) and the most of the coordinator's message the payload keeps. */
 const MAX_DISPLAY = 4_000;
 const MAX_MESSAGE = 4_000;
-/** Session end reasons that are the owner's stop (or the update hold's, D90): never a stall. */
+/** Session end reasons that are the owner's stop (or the update hold's, PR #472, not yet on main): never a stall. */
 const STOPPED_REASONS: readonly string[] = Object.freeze(["owner_stop", "owner_kill", "update_hold"]);
 /** The `source_ref` prefix of every Manager wake (`../automate/run-events.ts`). */
 const MANAGER_WAKE_PREFIX = "lw-manager";
+/** How many of a Manager's newest wakes are read for a live or queued one (a live session's wake is among its newest). */
+const MANAGER_WAKES_READ = 200;
 
 /** The newest thing the run's coordinator said: where it came from, the text (model text: data), and when. */
 export interface CoordinatorMessage {
@@ -179,23 +184,50 @@ function pendingCardOf(store: Store, run: LaneRunRow): number | undefined {
     .get(RUN_STALL_CARD_SOURCE, ...sessions, run.id, run.parent_run_id, run.parent_run_id);
 }
 
-/** The project's Manager busy on anything: a live session of it, or a Manager wake of it queued. Reads only. */
+/**
+ * Whether Manager wake `q` (a `lw-manager*` queue item) is for project `path` (workspace `workspaceId`): a run launch of
+ * the checkout (`automate_run.checkout`), a run wake of the workspace (`lw-manager-run:<workspace>:…`), or a wake whose
+ * text names the project as every run, stop, card and lane wake does ("… in project <path> …", `../automate/run-events.ts`).
+ */
+function wakeIsFor(q: { readonly source_ref: string; readonly payload_json: string }, path: string, workspaceId: number): boolean {
+  if (q.source_ref.startsWith(`${MANAGER_RUN_REF}:${workspaceId}:`)) return true;
+  let p: unknown;
+  try {
+    p = JSON.parse(q.payload_json);
+  } catch {
+    return false;
+  }
+  if (typeof p !== "object" || p === null) return false;
+  const run = (p as Record<string, unknown>)[AUTOMATE_RUN_KEY];
+  if (typeof run === "object" && run !== null && typeof (run as { checkout?: unknown }).checkout === "string" && resolve((run as { checkout: string }).checkout) === resolve(path)) return true;
+  const text = (p as { text?: unknown }).text;
+  return typeof text === "string" && text.includes(`in project ${path} `);
+}
+
+/**
+ * The project's Manager busy on this project: a wake of it for the project still queued, or a session a wake for the
+ * project started (`event:<queue id>:start-session`) still live. Its work for another project does not count. Reads only.
+ */
 function managerBusy(store: Store, checkout: string): string | undefined {
   const want = resolve(checkout);
-  const slots = store.prepare<[], { manager: string; path: string }>("SELECT c.manager, w.path FROM loomwright_project_crew c JOIN saved_workspaces w ON w.id = c.workspace_id").all();
+  const slots = store.prepare<[], { manager: string; path: string; workspace_id: number }>("SELECT c.manager, w.path, c.workspace_id FROM loomwright_project_crew c JOIN saved_workspaces w ON w.id = c.workspace_id").all();
   for (const slot of slots.filter((s) => resolve(s.path) === want)) {
-    const live = store
-      .prepare<[string], { id: number; status: string }>("SELECT id, status FROM sessions WHERE agent = ? ORDER BY id DESC")
-      .all(slot.manager)
-      .find((s) => !hasEnded(s.status));
-    if (live !== undefined) return `manager_live: session ${live.id}`;
-    const queued = store
-      .prepare<[string, string], number>(
-        "SELECT id FROM event_queue WHERE status = 'pending' AND source_ref LIKE ? || '%' AND json_valid(payload_json) AND json_extract(payload_json, '$.agent') = ? ORDER BY id LIMIT 1",
+    const wakes = store
+      .prepare<[string, string], { id: number; status: string; source_ref: string; payload_json: string; session: number | null }>(
+        `SELECT q.id, q.status, q.source_ref, q.payload_json,
+                (SELECT CASE WHEN json_valid(w.result_json) THEN json_extract(w.result_json, '$.session_id') END FROM work_steps w WHERE w.key = 'event:' || q.id || ':start-session') AS session
+           FROM event_queue q WHERE q.source_ref LIKE ? || '%' AND json_valid(q.payload_json) AND json_extract(q.payload_json, '$.agent') = ?
+          ORDER BY q.id DESC LIMIT ${MANAGER_WAKES_READ}`,
       )
-      .pluck()
-      .get(MANAGER_WAKE_PREFIX, slot.manager);
-    if (queued !== undefined) return `manager_wake_queued: queue ${queued}`;
+      .all(MANAGER_WAKE_PREFIX, slot.manager)
+      .filter((q) => wakeIsFor(q, slot.path, slot.workspace_id));
+    const queued = wakes.find((q) => q.status === "pending");
+    if (queued !== undefined) return `manager_wake_queued: queue ${queued.id}`;
+    for (const q of wakes) {
+      if (typeof q.session !== "number") continue;
+      const status = store.prepare<[number], string>("SELECT status FROM sessions WHERE id = ?").pluck().get(q.session);
+      if (status !== undefined && !hasEnded(status)) return `manager_live: session ${q.session}`;
+    }
   }
   return undefined;
 }
