@@ -271,7 +271,7 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date): n
         : p.settings.auto_mode
           ? `It asks several questions on one card, which the kernel answers only one at a time: call kernel_run_question_escalate with approval_id ${row.id} and ground "cannot_answer".`
           : "It asks several questions on one card: only the owner answers it.",
-      // D91: the options the catalog marks owner-only, named before the Manager picks.
+      // D92: the options the catalog marks owner-only, named before the Manager picks.
       ...(questions.length === 1 ? [ownerOnlyWakeLine(catalog, kind, questions[0]?.options.map((o) => o.label) ?? [])].filter((l): l is string => l !== undefined) : []),
       ...(questions.length === 1 ? priorLines(store, p, activeRunId(store, p.path), { kind, lanes: lanesNamed(kind, questions[0]?.question) }) : []),
       lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
@@ -417,7 +417,7 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
       ...parts.map((part, i) => fence(`${parts.length === 1 ? "" : `Part ${i + 1}, `}${part.kind}: ${part.question ?? "(Loomwright recorded no question text)"}\nOptions: ${part.options.join(" | ")}`)),
       ...(parts.length === 1 ? [] : [`To answer, pass answers (not answer): ${parts.length} options in part order, each one of its own part's options, for example answers: ${JSON.stringify(parts.map((part) => part.options[0] ?? ""))}. Each part is checked against its own options; a citation may back any part.`]),
       ...introducedWake(e[INTRODUCED_FIELD]),
-      // D91: the options the catalog marks owner-only, named before the Manager picks.
+      // D92: the options the catalog marks owner-only, named before the Manager picks.
       ...parts.flatMap((part) => ownerOnlyWakeLine(catalog, part.kind, part.options) ?? []),
       auto
         ? autoStanding(p, row.parent_run_id, answersLeft(store, p.settings, p.workspaceId, row.parent_run_id), `and lane ${JSON.stringify(lane)}, or escalate with the same lane`)

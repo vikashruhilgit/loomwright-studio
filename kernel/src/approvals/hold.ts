@@ -16,7 +16,7 @@
 // and a held copy holds the lane's own question. The owner still answers it on any surface, which ends the hold with the
 // card. Mechanism only (invariant 1): nothing ships held.
 //
-// D91 (amends D90, under which only the owner's routes set a hold; this comment used to say "the kernel never holds a
+// D92 (amends D90, under which only the owner's routes set a hold; this comment used to say "the kernel never holds a
 // card itself"): the kernel holds a card in one case, when the Manager picks
 // an option Loomwright's gate catalog marks owner-only (`kernelHoldApproval`): the answer is not applied and the card
 // waits for the owner, its `approval_held` event `by: "kernel"` with the rule, the option and who proposed it. Which
@@ -156,7 +156,7 @@ export function holdApproval(store: Store, input: HoldInput, now: Date): Approva
   });
 }
 
-/** D91: why the kernel held a card: the Manager picked an option the catalog marks owner-only. */
+/** D92: why the kernel held a card: the Manager picked an option the catalog marks owner-only. */
 export interface KernelHoldInput {
   readonly id: number;
   /** The rule that held it (`owner_only_option`). */
@@ -171,7 +171,7 @@ export interface KernelHoldInput {
 }
 
 /**
- * D91: the kernel holds pending question card `id` for the owner, as the owner's hold does (every automatic path then
+ * D92: the kernel holds pending question card `id` for the owner, as the owner's hold does (every automatic path then
  * refuses it `owner_hold`), recorded `by: "kernel"`. A card already held changes nothing and writes nothing. Throws as
  * `holdApproval`, writing nothing.
  */

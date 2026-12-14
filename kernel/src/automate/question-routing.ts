@@ -36,7 +36,7 @@
 // come from the run's whole checkout, its lane checkouts, Loomwright's host state under the data dir, and the kernel's
 // PR facts (`pr:<repo>#<n>`). Approval cards stay the owner's: only an owner question is ever decided, in either mode.
 //
-// D91: an option Loomwright's gate catalog marks owner-only (its fifth column: an option that throws away or overwrites a
+// D92: an option Loomwright's gate catalog marks owner-only (its fifth column: an option that throws away or overwrites a
 // lane's work, or decides how two lanes' work is combined, such as AUT-CONFLICT's "Resolve with my note") is never an
 // automatic answer, in either mode: it is not applied, the kernel holds the card for the owner (D90's hold, `by:
 // "kernel"`), and the escalation is an event and an owner notification (ground `owner_only_option`). Which options are
@@ -650,10 +650,10 @@ function holdContradiction(
 
 const priorRecord = (acks: readonly PriorAck[]): Record<string, unknown> => (acks.length === 0 ? {} : { prior_answers: acks });
 
-/** D91: the ground (and held reason) of an answer the catalog marks owner-only. */
+/** D92: the ground (and held reason) of an answer the catalog marks owner-only. */
 export const OWNER_ONLY_OPTION = "owner_only_option";
 
-/** D91: the pending lane question card of lane question (`laneRun`, `lane`, `toolUseId`), if the kernel holds one. */
+/** D92: the pending lane question card of lane question (`laneRun`, `lane`, `toolUseId`), if the kernel holds one. */
 function pendingLaneCard(store: Store, laneRun: number, lane: string, toolUseId: string): number | undefined {
   const id = baseQuestionId(toolUseId);
   const pending = new Set(store.prepare<[], number>("SELECT id FROM approvals WHERE status = 'pending'").pluck().all());
@@ -661,7 +661,7 @@ function pendingLaneCard(store: Store, laneRun: number, lane: string, toolUseId:
 }
 
 /**
- * D91: the Manager picked an option the catalog marks owner-only. Nothing is applied: the kernel holds the question's
+ * D92: the Manager picked an option the catalog marks owner-only. Nothing is applied: the kernel holds the question's
  * card (when there is one) for the owner, and records the escalation (ground `owner_only_option`, with the proposed
  * answer, note and reason) and an owner notification. The held card then refuses every automatic answer (D90).
  */
@@ -711,7 +711,7 @@ function holdOwnerOnly(
   };
 }
 
-/** D91: the wake line naming the options of `kind` the catalog marks owner-only among `options` (none: `undefined`). Pure. */
+/** D92: the wake line naming the options of `kind` the catalog marks owner-only among `options` (none: `undefined`). Pure. */
 export function ownerOnlyWakeLine(catalog: CatalogRead, kind: string, options: readonly string[]): string | undefined {
   const row = catalog.ok ? catalog.rows.find((r) => r.code === kind) : undefined;
   const marked = options.filter((o) => ownerOnlyOption(row, o)).map(offeredLabel);

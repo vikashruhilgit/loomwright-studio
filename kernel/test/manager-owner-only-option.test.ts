@@ -1,4 +1,4 @@
-// D91: an option Loomwright's gate catalog marks owner-only is never an automatic answer, even in auto mode (D65). The
+// D92: an option Loomwright's gate catalog marks owner-only is never an automatic answer, even in auto mode (D65). The
 // Manager may pick any other option; picking a marked one holds the card for the owner (D90's hold, set by the kernel).
 //
 // Why: the owner's rule is that an automatic answer never throws away a lane's work, or decides how two lanes' work is
@@ -63,7 +63,7 @@ let run: number;
 
 beforeEach(() => {
   resetRunFileSweep();
-  tmp = mkdtempSync(join(tmpdir(), "studio-d91-"));
+  tmp = mkdtempSync(join(tmpdir(), "studio-d92-"));
   store = new Store({ dataDir: join(tmp, "data") });
   checkout = makeCheckout(tmp, "loomwright");
   installRunFiles(checkout, "live");

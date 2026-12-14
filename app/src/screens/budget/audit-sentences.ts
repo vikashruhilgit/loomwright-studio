@@ -215,7 +215,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   // D90: the owner's "Leave for me" on a question card, and its lift (`kernel/src/approvals/hold.ts`).
   approval_held: (p) => {
     const g = reader(p);
-    // D91: the kernel holds a card when the Manager picks an option Loomwright's catalog marks owner-only.
+    // D92: the kernel holds a card when the Manager picks an option Loomwright's catalog marks owner-only.
     if (g("by") === "kernel") {
       const card = g("id") === undefined ? "a question card" : `question card ${g("id")}`;
       return `Studio held ${card} for you: ${g("proposed_by") ?? "the Manager"} picked ${g("option") === undefined ? "an option" : `"${g("option")}"`}${withText(g("kind"), " on ")}, which Loomwright marks owner-only, so it was not applied.`;

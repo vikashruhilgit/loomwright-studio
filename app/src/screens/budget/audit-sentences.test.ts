@@ -451,7 +451,7 @@ describe("D90: who chose an answer", () => {
     expect(AUDIT_SENTENCES.approval_decided!({ id: 7, decision: "approved", by: "owner", answered_by: { role: "owner", agent: "owner", mode: null } }, r)).toBe("Approval 7 was approved by owner.");
     expect(AUDIT_SENTENCES.approval_held!({ id: 164, by: "owner", client: "desktop" }, r)).toContain("You held question card 164");
     expect(AUDIT_SENTENCES.approval_hold_lifted!({ id: 164, by: "owner" }, r)).toContain("question card 164 again");
-    // D91: a hold the kernel set when the Manager picked an owner-only option is never read as the owner's.
+    // D92: a hold the kernel set when the Manager picked an owner-only option is never read as the owner's.
     expect(AUDIT_SENTENCES.approval_held!({ id: 201, by: "kernel", rule: "owner_only_option", kind: "AUT-CONFLICT", option: "Resolve with my note", proposed_by: "lw-manager" }, r)).toBe(
       'Studio held question card 201 for you: lw-manager picked "Resolve with my note" on AUT-CONFLICT, which Loomwright marks owner-only, so it was not applied.',
     );
