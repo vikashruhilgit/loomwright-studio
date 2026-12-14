@@ -16,7 +16,8 @@
 // and a held copy holds the lane's own question. The owner still answers it on any surface, which ends the hold with the
 // card. Mechanism only (invariant 1): nothing ships held.
 //
-// D91 (amends D90's "the kernel never holds a card itself"): the kernel holds a card in one case, when the Manager picks
+// D91 (amends D90, under which only the owner's routes set a hold; this comment used to say "the kernel never holds a
+// card itself"): the kernel holds a card in one case, when the Manager picks
 // an option Loomwright's gate catalog marks owner-only (`kernelHoldApproval`): the answer is not applied and the card
 // waits for the owner, its `approval_held` event `by: "kernel"` with the rule, the option and who proposed it. Which
 // options are owner-only is Loomwright's catalog data; the kernel only applies the mark. The owner lifts it as any hold.
