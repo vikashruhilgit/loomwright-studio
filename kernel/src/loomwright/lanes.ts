@@ -671,9 +671,11 @@ export async function laneAnswer(
   ownerCommand: string,
   env: NodeJS.ProcessEnv,
   note?: string,
+  via?: string,
 ): Promise<{ readonly ok: boolean; readonly kept: boolean; readonly line: string }> {
   const answers = Object.fromEntries(labels.map((l, i) => [String(i), l]));
-  const r = await run(laneScriptOf(installPath), ["lane-answer", laneDir, toolUseId, "--owner-command", ownerCommand], {
+  // D90: `--via` names who sent it (`studio`, `studio-manager`); Loomwright 18.18.0 keeps `source: "human"` whatever it is.
+  const r = await run(laneScriptOf(installPath), ["lane-answer", laneDir, toolUseId, "--owner-command", ownerCommand, ...(via === undefined ? [] : ["--via", via])], {
     cwd: checkout,
     env,
     input: JSON.stringify(note === undefined || note.trim() === "" ? { answers } : { answers, note }),
@@ -726,8 +728,9 @@ export async function laneScopeAnswer(
   label: string,
   ownerCommand: string,
   env: NodeJS.ProcessEnv,
+  via = "studio",
 ): Promise<{ readonly code: number | null; readonly lines: readonly string[] }> {
-  const r = await run(laneScriptOf(installPath), ["lane-answer", laneDir, SCOPE_HOLD_ID, "--owner-command", ownerCommand, "--via", "studio"], {
+  const r = await run(laneScriptOf(installPath), ["lane-answer", laneDir, SCOPE_HOLD_ID, "--owner-command", ownerCommand, "--via", via], {
     cwd: checkout,
     env,
     input: JSON.stringify({ answers: { "0": label } }),

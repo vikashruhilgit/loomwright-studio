@@ -204,7 +204,7 @@ describe("the Manager's lane answer goes through the owner's lane path (D64)", (
     allow(["LP-SAVE"], 3);
     const out = await answerLaneQuestion(store, session(MANAGER, "running"), { ...laneOf(), answer: "Save and exit", citations: cite }, CATALOG, laneDeps());
     expect(out).toMatchObject({ ok: true, answered: "lane", lane: "L1", run_id: RUN, answers_left: 2 });
-    expect(calls.filter((c) => c[0] === "lane-answer")).toEqual([["lane-answer", laneDir("L1"), "toolu_save1", "--owner-command", OWNER_CMD]]);
+    expect(calls.filter((c) => c[0] === "lane-answer")).toEqual([["lane-answer", laneDir("L1"), "toolu_save1", "--owner-command", OWNER_CMD, "--via", "studio-manager"]]);
     const answered = (store.prepare("SELECT payload_json FROM events WHERE kind = 'lane_answered'").pluck().all() as string[]).map((p) => JSON.parse(p));
     expect(answered).toEqual([expect.objectContaining({ by: MANAGER, lane: "L1", tool_use_id: "toolu_save1", label: "Save and exit (Recommended)", ok: true })]);
     const logged = JSON.parse(store.prepare("SELECT payload_json FROM events WHERE kind = ?").pluck().get(ANSWERED_EVENT) as string);
@@ -221,7 +221,7 @@ describe("the Manager's lane answer goes through the owner's lane path (D64)", (
     const out = await answerLaneQuestion(store, session(MANAGER, "running"), { ...laneOf("L2", "scope_hold"), answer: "Continue in parallel", citations: cite }, CATALOG, laneDeps());
     expect(out).toMatchObject({ ok: true, answered: "lane", status: "released", answers_left: null });
     expect(calls.some((c) => c[0] === "lane-scope-decide")).toBe(false);
-    expect(calls.filter((c) => c[0] === "lane-answer")).toEqual([["lane-answer", laneDir("L2"), "scope_hold", "--owner-command", OWNER_CMD, "--via", "studio"]]);
+    expect(calls.filter((c) => c[0] === "lane-answer")).toEqual([["lane-answer", laneDir("L2"), "scope_hold", "--owner-command", OWNER_CMD, "--via", "studio-manager"]]);
     expect(laneAnswerInputs).toEqual([{ answers: { "0": "Continue in parallel" } }]);
     expect(JSON.parse(store.prepare("SELECT payload_json FROM events WHERE kind = 'lane_answered'").pluck().get() as string)).toMatchObject({ by: MANAGER, via: "lane-answer", decision: "continue" });
   });

@@ -12,7 +12,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { holdApproval, liftApprovalHold } from "../src/approvals/hold.js";
+import { LANE_QUESTION_CARD_SOURCE, requestApproval } from "../src/approvals/store.js";
 import { AUTOMATE_PARALLEL_RUN_POLICY } from "../src/automate/launch.js";
+import { questionPayload } from "../src/sessions/owner-question.js";
 import { SessionManager } from "../src/sessions/index.js";
 import { Store } from "../src/store/index.js";
 import { bashGate, fakeSessions, makePluginDir, startParams, stubProvider } from "./session-fakes.js";
@@ -195,6 +198,40 @@ describe("one parallel wave of Loomwright 18.17.0's coordinator protocol, throug
     for (const command of refused) {
       expect((await gate(command)).permissionDecision, command).toBe("deny");
     }
+    await end();
+  });
+});
+
+describe("D90: a coordinator's own lane-answer on a question the owner holds", () => {
+  it("is refused owner_hold through the real gate (the live 2026-12-13 command); released, it runs and is recorded as the Manager's relay", async () => {
+    const l10 = lane("L10", "awaiting_input");
+    const id = "toolu_01U38L1vvjauRwWPqCyqzQML";
+    const q = { question: "Re-plan?", header: "Re-plan?", multiSelect: false, options: [{ label: "Re-plan now", description: "" }, { label: "Stop the lane", description: "" }] };
+    const { gate, end } = await coordinator();
+    const laneRun = store.prepare("SELECT id FROM lane_runs WHERE parent_run_id = ?").pluck().get(RUN) as number;
+    // The kernel's own card for L10's question (S5), which the owner holds ("Leave for me").
+    const card = requestApproval(
+      store,
+      { agent: "kernel", sessionId: null, action: "Lane L10 asks: Re-plan?", payload: { ...questionPayload([q]), source: LANE_QUESTION_CARD_SOURCE, lane_run: laneRun, parent_run_id: RUN, lane: "L10", tool_use_id: id }, source: "tool" },
+      new Date(),
+    ).id;
+    holdApproval(store, { id: card }, new Date());
+    const live = `bash ${lw}/scripts/automate-lanes.sh lane-answer ${l10} ${id} --owner-command ${OWN} --answer 'Re-plan now' --via lw-manager`;
+    const refused = await gate(live);
+    expect(refused.permissionDecision).toBe("deny");
+    expect(refused.permissionDecisionReason).toContain(`owner_hold: the owner holds card ${card}`);
+    const stdin = await gate(`echo '{"answers": {"0": "Re-plan now"}}' | bash ${lw}/scripts/automate-lanes.sh lane-answer ${l10} ${id} --owner-command ${OWN}`);
+    expect(stdin.permissionDecision).toBe("deny");
+    const reasons = (store.prepare("SELECT payload_json FROM events WHERE kind = 'tool_decision' ORDER BY id DESC LIMIT 2").pluck().all() as string[]).map((p) => JSON.parse(p).reason);
+    expect(reasons).toEqual(["owner_hold", "owner_hold"]);
+    expect(store.prepare("SELECT COUNT(*) FROM events WHERE kind = 'lane_answer_relayed'").pluck().get()).toBe(0);
+
+    liftApprovalHold(store, { id: card }, new Date());
+    expect((await gate(live)).permissionDecision).toBe("allow");
+    const relayed = JSON.parse(store.prepare("SELECT payload_json FROM events WHERE kind = 'lane_answer_relayed'").pluck().get() as string);
+    expect(relayed).toMatchObject({ lane_run: laneRun, parent_run_id: RUN, lane: "L10", tool_use_id: id, label: "Re-plan now", via: "lw-manager" });
+    // The coordinator here runs as crew member `wright`, no project's Manager: an agent's choice, never the owner's.
+    expect(relayed.answered_by).toMatchObject({ role: "agent", agent: "wright" });
     await end();
   });
 });

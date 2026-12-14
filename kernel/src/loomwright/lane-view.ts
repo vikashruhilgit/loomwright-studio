@@ -19,6 +19,8 @@ import { MAX_NOTE, MAX_QUESTIONS, MAX_QUESTION_TEXT, OWNER_QUESTION_KIND, ownerQ
 import { mirroredPartsOf, partsOf } from "./lane-mirror.js";
 import { closeAnsweredLaneCard, withdrawLaneCards } from "../approvals/replace.js";
 import { LANE_QUESTION_CARD_SOURCE, requestApproval } from "../approvals/store.js";
+import { OWNER_ANSWERED_BY, answeredByName, answeredByOf, managerModeOf, viaFor } from "../approvals/provenance.js";
+import type { AnsweredBy } from "../approvals/provenance.js";
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { readSessionLoomwright } from "../sessions/loomwright-path.js";
@@ -315,6 +317,12 @@ export interface LaneAnswerDeps extends LaneViewDeps {
   readonly client?: string;
   /** The approval card the answer came from, when the owner (or the Manager) answered a card that mirrors this question (`./lane-card.ts`). */
   readonly approvalId?: number;
+  /**
+   * D90: who chose the answer, recorded on `lane_answered` as `answered_by` (`../approvals/provenance.ts`). The Manager's
+   * lane path passes the Manager and its mode; absent, the owner (`by`). Also picks Loomwright's `--via` word
+   * (`viaFor`): `studio` for the owner, `studio-manager` for anyone else.
+   */
+  readonly answeredBy?: AnsweredBy;
 }
 
 /** What a scope answer came to, for the owner: `released` (relaunched), `relaunch_not_started` (released, relaunch held or blocked), `held` (waits for another lane), `integrate` (a merge to run by hand), `deferred`, `dropped`, `done`. */
@@ -414,7 +422,7 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
   flight.set(key, (flight.get(key) ?? 0) + 1);
   let answered: Awaited<ReturnType<typeof laneAnswer>>;
   try {
-    answered = await laneAnswer(run, install, r.checkout, laneDir, input.tool_use_id, labels, r.owner_command, env, input.note);
+    answered = await laneAnswer(run, install, r.checkout, laneDir, input.tool_use_id, labels, r.owner_command, env, input.note, viaFor(deps.by));
   } finally {
     const n = (flight.get(key) ?? 1) - 1;
     if (n > 0) flight.set(key, n);
@@ -426,6 +434,7 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
     { sessionId: r.coordinator_session, taskId: null },
     {
       by: deps.by ?? "owner", ...(deps.client === undefined ? {} : { client: deps.client }), ...(deps.approvalId === undefined ? {} : { approval_id: deps.approvalId }),
+      answered_by: deps.answeredBy ?? OWNER_ANSWERED_BY, via: viaFor(deps.by),
       lane_run: r.id, parent_run_id: r.parent_run_id, lane: input.lane, tool_use_id: input.tool_use_id, label: labels.join(" / "),
       ...(labels.length > 1 ? { labels } : {}),
       ...(input.note === undefined ? {} : { note: input.note }), ok: answered.ok, ...(answered.kept ? { kept: true } : {}), line: answered.line,
@@ -461,7 +470,7 @@ async function answerScopeHold(store: Store, r: LaneRunRow, install: string, q: 
   }
   const run = deps.run ?? runScript;
   const laneDir = `${lanesRootOf(r.checkout, r.parent_run_id)}/${q.lane}`;
-  const answered = await laneScopeAnswer(run, install, r.checkout, laneDir, input.label, r.owner_command, env);
+  const answered = await laneScopeAnswer(run, install, r.checkout, laneDir, input.label, r.owner_command, env, viaFor(deps.by));
   const ran = scopeDecisionOf(answered.lines);
   const outcome = scopeOutcome(q.lane, ran?.decision, ran?.after, answered.code, answered.lines);
   appendEvent(
@@ -470,6 +479,7 @@ async function answerScopeHold(store: Store, r: LaneRunRow, install: string, q: 
     { sessionId: r.coordinator_session, taskId: null },
     {
       by: deps.by ?? "owner", ...(deps.client === undefined ? {} : { client: deps.client }), ...(deps.approvalId === undefined ? {} : { approval_id: deps.approvalId }),
+      answered_by: deps.answeredBy ?? OWNER_ANSWERED_BY,
       lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: input.label,
       via: "lane-answer", gate: q.header, decision: ran?.decision ?? null, after: ran?.after ?? null, asked_at: q.asked_at, code: answered.code, ok: outcome.ok,
       line: (answered.lines[answered.lines.length - 1] ?? "").slice(0, 300),
@@ -522,20 +532,32 @@ export function answeredBefore(
   laneRun: number,
   lane: string,
   toolUseId: string,
-  opts: { readonly kept?: boolean } = {},
-): { readonly by: string | null; readonly label: string | null } | undefined {
+  opts: { readonly kept?: boolean; readonly relayed?: boolean } = {},
+): { readonly by: string | null; readonly label: string | null; readonly answeredBy?: AnsweredBy } | undefined {
+  // D90 (`relayed`): a kernel session's own `lane-answer` call (`LANE_ANSWER_RELAYED_EVENT`, the session gate) also
+  // counts, for the card close only: Loomwright's answer file is then the proof it was taken.
   const p = store
-    .prepare<[number, string, string, number], string>(
-      `SELECT payload_json FROM events WHERE kind = 'lane_answered' AND json_extract(payload_json, '$.lane_run') = ?
+    .prepare<[number, string, string, number, number], string>(
+      `SELECT payload_json FROM events WHERE kind IN ('lane_answered', '${LANE_ANSWER_RELAYED_EVENT}') AND json_extract(payload_json, '$.lane_run') = ?
          AND json_extract(payload_json, '$.lane') = ? AND json_extract(payload_json, '$.tool_use_id') = ?
-         AND (json_extract(payload_json, '$.ok') = 1 OR (? = 1 AND json_extract(payload_json, '$.kept') = 1)) ORDER BY id DESC LIMIT 1`,
+         AND ((kind = 'lane_answered' AND (json_extract(payload_json, '$.ok') = 1 OR (? = 1 AND json_extract(payload_json, '$.kept') = 1)))
+              OR (? = 1 AND kind = '${LANE_ANSWER_RELAYED_EVENT}')) ORDER BY id DESC LIMIT 1`,
     )
     .pluck()
-    .get(laneRun, lane, toolUseId, opts.kept === true ? 1 : 0);
+    .get(laneRun, lane, toolUseId, opts.kept === true ? 1 : 0, opts.relayed === true ? 1 : 0);
   if (p === undefined) return undefined;
-  const e = JSON.parse(p) as { by?: unknown; label?: unknown };
-  return { by: typeof e.by === "string" ? e.by : null, label: typeof e.label === "string" ? e.label : null };
+  const e = JSON.parse(p) as { by?: unknown; label?: unknown; answered_by?: unknown; mode?: unknown; session?: unknown };
+  const by = typeof e.by === "string" ? e.by : null;
+  const answeredBy = answeredByOf(e.answered_by) ?? answeredByName(store, by, managerModeOf(e.mode));
+  return { by, label: typeof e.label === "string" ? e.label : null, ...(answeredBy === undefined ? {} : { answeredBy }) };
 }
+
+/**
+ * D90: the event the session gate appends when it lets a kernel session run Loomwright's `lane-answer` itself (a run
+ * session relaying an answer, as coordinator 551 did on 2026-12-13): who ran it, so the card it closes is not read as
+ * answered outside Studio. It records the call, not Loomwright's acceptance.
+ */
+export const LANE_ANSWER_RELAYED_EVENT = "lane_answer_relayed";
 
 /** The event that records a lane question's notification: one per run, lane and question id, ever. */
 export const LANE_QUESTION_NOTIFIED_EVENT = "lane_question_notified";
@@ -802,8 +824,8 @@ function closeAnsweredTwins(store: Store, r: LaneRunRow, inbox: readonly LaneQue
       else answers[card.question] = label;
     });
     if (!ok) continue;
-    const studioBy = answeredBefore(store, r.id, q.lane, q.tool_use_id, { kept: true })?.by ?? null;
-    if (closeAnsweredLaneCard(store, row.id, { ...answer, answers, studio_by: studioBy }, at, { parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id })) closed += 1;
+    const before = answeredBefore(store, r.id, q.lane, q.tool_use_id, { kept: true, relayed: true });
+    if (closeAnsweredLaneCard(store, row.id, { ...answer, answers, studio_by: before?.by ?? null, ...(before?.answeredBy === undefined ? {} : { answered_by: before.answeredBy }) }, at, { parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id })) closed += 1;
   }
   return closed;
 }
@@ -859,7 +881,10 @@ export async function notifyLaneQuestions(
         // A held lane's answer writes no answer file (Loomwright records it on the run file): its card is gone.
         const answer = c.tool_use_id === SCOPE_HOLD_ID ? undefined : readLaneAnswer(`${lanesRootOf(r.checkout, r.parent_run_id)}/${c.lane}`, c.tool_use_id);
         if (answer === undefined) stillGone.push(c.approval_id);
-        else closeAnsweredLaneCard(store, c.approval_id, { ...answer, studio_by: answeredBefore(store, r.id, c.lane, c.tool_use_id, { kept: true })?.by ?? null }, deps.now().toISOString());
+        else {
+          const before = answeredBefore(store, r.id, c.lane, c.tool_use_id, { kept: true, relayed: true });
+          closeAnsweredLaneCard(store, c.approval_id, { ...answer, studio_by: before?.by ?? null, ...(before?.answeredBy === undefined ? {} : { answered_by: before.answeredBy }) }, deps.now().toISOString());
+        }
       }
       if (stillGone.length > 0) withdrawLaneCards(store, stillGone, "lane_question_gone", deps.now().toISOString());
       // Item 11: the coordinator's copy of a lane question that now has its answer closes as answered too. A failure here

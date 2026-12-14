@@ -103,7 +103,7 @@ describe("the owner's route takes one choice per part", () => {
     const out = await answerLane(store, checkout, { parent_run_id: RUN, lane: "L3", tool_use_id: ID, label: "main", labels: ["main", "Delete it", "Push"], note: "rebase first" }, deps());
     expect(out).toMatchObject({ ok: true });
     expect(answers).toHaveLength(1);
-    expect(answers[0]?.args).toEqual(["lane-answer", `${lanesRootOf(resolvedPath(checkout), RUN)}/L3`, ID, "--owner-command", OWNER_CMD]);
+    expect(answers[0]?.args).toEqual(["lane-answer", `${lanesRootOf(resolvedPath(checkout), RUN)}/L3`, ID, "--owner-command", OWNER_CMD, "--via", "studio"]);
     expect(sent()).toEqual({ answers: { "0": "main", "1": "Delete it", "2": "Push" }, note: "rebase first" });
     const e = JSON.parse(store.prepare("SELECT payload_json FROM events WHERE kind = 'lane_answered'").pluck().get() as string) as Record<string, unknown>;
     expect(e).toMatchObject({ lane: "L3", tool_use_id: ID, labels: ["main", "Delete it", "Push"], ok: true });

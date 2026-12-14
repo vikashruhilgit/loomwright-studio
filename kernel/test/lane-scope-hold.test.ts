@@ -175,7 +175,7 @@ describe("a held lane is answered with lane-answer scope_hold, never lane-scope-
   it("still answers a relayed question with plain lane-answer", async () => {
     inbox = [{ lane: "L6", tool_use_id: "toolu_1", question: "Save?", asked_at: null, header: "LP-SAVE-NOTE", options: ["Save and exit", "Keep going"] }];
     await answerLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L6", tool_use_id: "toolu_1", label: "Save and exit" }, deps());
-    expect(called("lane-answer").map((c) => c.args)).toEqual([["lane-answer", lane6(), "toolu_1", "--owner-command", OWNER_CMD]]);
+    expect(called("lane-answer").map((c) => c.args)).toEqual([["lane-answer", lane6(), "toolu_1", "--owner-command", OWNER_CMD, "--via", "studio"]]);
   });
 
   it("reads an optional after lane in the body (accepted, not sent)", () => {
@@ -421,7 +421,7 @@ describe("a coordinator's own card about a held lane (live card #138)", () => {
     inbox = [drift()];
     const id = coordinatorCard();
     expect(await deliverCardAnswer(env.store, id, cardDeps())).toMatchObject({ kind: "delivered", parent_run_id: RUN, lane: "L9", tool_use_id: "scope_hold" });
-    expect(called("lane-answer").map((c) => c.args)).toEqual([["lane-answer", laneDir("L9"), "scope_hold", "--owner-command", OWNER_CMD, "--via", "studio"]]);
+    expect(called("lane-answer").map((c) => c.args)).toEqual([["lane-answer", laneDir("L9"), "scope_hold", "--owner-command", OWNER_CMD, "--via", "studio-manager"]]);
     expect(JSON.parse(called("lane-answer")[0]?.input ?? "null")).toEqual({ answers: { "0": "Revise" } });
     expect(await deliverCardAnswer(env.store, id, cardDeps())).toMatchObject({ kind: "delivered" });
     expect(called("lane-answer")).toHaveLength(1);

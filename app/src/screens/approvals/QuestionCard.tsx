@@ -17,7 +17,7 @@
 // - An AUT-DISMISS question the kernel checked against its PR's commits shows which dismissed finding names a commit on
 //   the PR's own branch, "introduced by this PR", under its text (`./introduced.ts`). A fact only; it picks nothing.
 import { useId } from "react";
-import type { Approval } from "../../api/contract";
+import type { Approval, AnsweredBy } from "../../api/contract";
 import { introducedLines, introducedOf } from "./introduced";
 import { printable } from "./printable";
 import "./approvals.css";
@@ -95,7 +95,7 @@ function laneGateText(a: Approval, lane: { readonly lane: string; readonly run: 
   if (a.status === "pending") {
     return `Lane ${l} of run ${printable(lane.run)} waits until you answer. ${verb} sends your choice to the lane. Decline leaves the lane waiting; you can still answer it on the Loomwright page, Lanes tab.`;
   }
-  if (a.withdrawn_question === "lane_question_answered" && a.answered_elsewhere !== undefined) return `${answeredElsewhereSentence(a.answered_elsewhere)} Lane ${l} has its answer; this card sent nothing.`;
+  if (a.withdrawn_question === "lane_question_answered" && a.answered_elsewhere !== undefined) return `${answeredElsewhereSentence(a.answered_elsewhere, a.answered_by)} Lane ${l} has its answer; this card sent nothing.`;
   if (a.withdrawn_question === "lane_question_gone") return `Withdrawn: lane ${l} no longer asks this. It was answered elsewhere, or asked again as a new question.`;
   if (a.withdrawn_question === "lane_run_closed") return "Withdrawn: the run closed before you answered.";
   if (a.status === "denied") return `You declined to answer. Lane ${l} still waits; answer it on the Loomwright page, Lanes tab.`;
@@ -108,18 +108,51 @@ function laneGateText(a: Approval, lane: { readonly lane: string; readonly run: 
  */
 function twinText(a: Approval, e: NonNullable<Approval["answered_elsewhere"]>): string {
   const lane = a.lane_twin_of === undefined ? "The lane" : `Lane ${printable(a.lane_twin_of.lane)}`;
-  return `${answeredElsewhereSentence(e)} ${lane} asked the same question and has this answer; the run got it too, so this card needed no answer.`;
+  return `${answeredElsewhereSentence(e, a.answered_by)} ${lane} asked the same question and has this answer; the run got it too, so this card needed no answer.`;
 }
 
 /**
  * Item 11: where a lane question was answered when its card was not what answered it, as one sentence: "Answered outside
  * Studio: <label>.", "Answered by Loomwright's policy: <label>." or "Answered in Studio by <who>: <label>.". Escaped.
  */
-export function answeredElsewhereSentence(e: NonNullable<Approval["answered_elsewhere"]>): string {
+export function answeredElsewhereSentence(e: NonNullable<Approval["answered_elsewhere"]>, by?: AnsweredBy): string {
   const label = printable(e.label);
+  // D90: Studio's own record of who chose wins over Loomwright's `source`, which says `human` for every lane answer.
+  if (by !== undefined && by.role !== "outside") return `Answered by ${answeredByWords(by)}: ${label}.${relayWords(by)}`;
   if (e.studio_by !== null) return `Answered in Studio by ${printable(e.studio_by)}: ${label}.`;
   if (e.source === "policy") return `Answered by Loomwright's policy: ${label}.`;
   return `Answered outside Studio${e.via === null ? "" : ` (${printable(e.via)})`}: ${label}.`;
+}
+
+/**
+ * D90: who chose an answer, in words: "you", "Manager (auto mode)", "Manager (allowed kinds)", "<crew member> (a crew
+ * member, not you)", "Loomwright's policy" or "someone outside Studio". The agent's name is escaped.
+ */
+export function answeredByWords(by: AnsweredBy): string {
+  switch (by.role) {
+    case "owner":
+      return "you";
+    case "manager":
+      return `Manager${by.mode === "auto" ? " (auto mode)" : by.mode === "allowed_kinds" ? " (allowed kinds)" : ""}${by.agent === null ? "" : `, ${printable(by.agent)}`}`;
+    case "agent":
+      return `${by.agent === null ? "a crew member" : printable(by.agent)} (a crew member, not you)`;
+    case "loomwright_policy":
+      return "Loomwright's policy";
+    default:
+      return "someone outside Studio";
+  }
+}
+
+/** D90: when a run session sent the answer to the lane itself, which one. "" otherwise. */
+function relayWords(by: AnsweredBy): string {
+  return by.session === undefined ? "" : ` Run session #${by.session} sent it to the lane.`;
+}
+
+/** D90: the sentence for a decided question card whose `answered_by` names who chose, or `undefined` without one. */
+export function answeredBySentence(a: Approval): string | undefined {
+  const by = a.answered_by;
+  if (by === undefined) return undefined;
+  return `Answered by ${answeredByWords(by)}.${relayWords(by)}`;
 }
 
 /** Whether `a` is an owner question (the screen's no-Always gate and its Answer / Decline buttons key on this). */

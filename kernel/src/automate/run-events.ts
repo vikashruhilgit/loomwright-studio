@@ -76,6 +76,7 @@ import {
 import type { CatalogRead, QuestionSettings } from "./question-routing.js";
 import { resumeComing } from "../loomwright/coordinator-wake.js";
 import { laneTwinOf } from "./lane-twin.js";
+import { cardHold, heldLanesOf, laneQuestionHold } from "../approvals/hold.js";
 import { lanesNamed, priorAnswers, priorAnswersLines } from "./prior-answers.js";
 import type { QuestionScope } from "./prior-answers.js";
 import { readActiveRunState } from "./retired-runs.js";
@@ -256,6 +257,8 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date): n
     if ("error" in ctx || ctx.workspaceId !== p.workspaceId) continue;
     // D78: a coordinator's copy of a lane's question: the lane's own wake asks it, and the answer folds into this card.
     if (laneTwinOf(store, row.id) !== undefined) continue;
+    // D90: a card the owner holds is theirs alone: nothing wakes for it.
+    if (cardHold(store, row.id) !== undefined) continue;
     const questions = ownerQuestionsOf(JSON.parse(row.payload_json) as unknown) ?? [];
     const kind = questions.length === 1 ? (questions[0]?.header ?? "") : "(several questions)";
     const body = questions.map((q) => `${q.header}: ${q.question}\nOptions: ${q.options.map((o) => o.label).join(" | ")}`).join("\n\n");
@@ -323,10 +326,12 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date): n
     if (runId === undefined) continue;
     const coming = resumeComing(store, p.path, typeof ctx.launch.run.run_id === "string" ? ctx.launch.run.run_id : runId);
     const last = lastSessionMessage(store, id);
+    const ownerHeld = heldLinesOf(store, p.path, runId);
     const lines = [
       `A run in project ${p.path} stopped: session ${id} ended its turn with no held call, and its run is not done. Its last words:`,
       fence(last ?? "(nothing)"),
       stalledLine(coming),
+      ...ownerHeld,
       `If it asks a question: ${standing(store, p, RUN_STOP_QUESTION, catalog, `and session_id ${id}`)} Name it by session_id ${id}.`,
       ...priorLines(store, p, runId, { kind: RUN_STOP_QUESTION, lanes: lanesNamed(last) }),
       lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
@@ -334,6 +339,24 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date): n
     if (wake(store, p, `lw-manager-stop:${id}`, lines, now)) n++;
   }
   return n;
+}
+
+/**
+ * D90: the stop wake's line naming the lane questions the owner holds in this run, if any: the Manager answers none of
+ * them, not through the stop question and not by asking the coordinator to relay an answer (its `lane-answer` call is
+ * refused too).
+ */
+function heldLinesOf(store: Store, checkout: string, runId: string): string[] {
+  const runs = store
+    .prepare<[string], { id: number; checkout: string }>("SELECT id, checkout FROM lane_runs WHERE parent_run_id = ? AND settled_at IS NULL")
+    .all(runId)
+    .filter((r) => resolvedPath(r.checkout) === resolvedPath(checkout))
+    .map((r) => r.id);
+  const held = runs.length === 0 ? [] : heldLanesOf(store, runs);
+  if (held.length === 0) return [];
+  return [
+    `The owner holds ${held.map((h) => `lane ${h.lane}'s question (card ${h.approval_id})`).join(", ")} to answer themselves ("Leave for me"). Never answer it, not by this stop question and not by asking the run to answer it: the kernel refuses both. If the stop is about it, escalate with ground "cannot_answer".`,
+  ];
 }
 
 /** Rows of `lane_question_notified` for this project's open linked runs, at or after the settings. */
@@ -380,6 +403,8 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
     // its card closed: nothing to wake for. A scope hold's id repeats, so only an answer after this hold counts (D78:
     // the same read the handler makes again when the wake is delivered, `laneQuestionSettled`).
     if (laneQuestionSettled(store, row.lane_run, e.lane, key) !== undefined) continue;
+    // D90: a lane question the owner holds (its card, or the coordinator's copy) wakes nobody.
+    if (laneQuestionHold(store, row.lane_run, e.lane, toolUseId) !== undefined) continue;
     const lane = { parent_run_id: row.parent_run_id, lane: e.lane, tool_use_id: toolUseId };
     const lines = [
       parts.length === 1

@@ -712,6 +712,7 @@ describe("the rail: an outward call is held as a pending approval", () => {
         decided_by: null,
         decided_at: null,
         playbook: null,
+        owner_hold_at: null,
       },
     ]);
     expect(count(t.store, "SELECT count(*) FROM notifications WHERE source = 'kernel:approval'")).toBe(1);
@@ -2068,7 +2069,7 @@ describe("the /approvals routes and studio approvals / approve / deny", () => {
 // ---- the contribution ---------------------------------------------------------
 
 describe("the approvals contribution", () => {
-  it("registers kernel_approval_request, the five /approvals routes and the approvals / approve / deny subcommands, and nothing else", () => {
+  it("registers kernel_approval_request, the seven /approvals routes (D90 adds hold and release) and the approvals / approve / deny subcommands, and nothing else", () => {
     expect(SHIPPED_CONTRIBUTIONS).toContain(approvalsContribution);
     const merged = mergeContributions([approvalsContribution], PHASE1_RESERVED);
     expect(merged.tools.map((t) => t.name)).toEqual(["kernel_approval_request"]);
@@ -2076,10 +2077,12 @@ describe("the approvals contribution", () => {
       "GET /approvals approvals",
       "POST /approvals/:id/approve approvals",
       "POST /approvals/:id/deny approvals",
+      "POST /approvals/:id/hold approvals",
+      "POST /approvals/:id/release approvals",
       "GET /approvals/grants approvals",
       "POST /approvals/grants/:id/revoke approvals",
     ]);
-    expect(approvalRoutes).toHaveLength(5);
+    expect(approvalRoutes).toHaveLength(7);
     const approvalsHelp = "studio approvals [--all] [--json] | grants [--json] | revoke <grant id>";
     expect(approvalsHelp.length).toBeLessThan(200);
     expect(merged.subcommands.map((s) => [s.name, s.help])).toEqual([
