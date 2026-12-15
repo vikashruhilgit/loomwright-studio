@@ -338,6 +338,11 @@ describe("the coordinator's copy of a lane's question gets no wake of its own (a
   // D100, live 2026-12-15: lane L19's LP-SAVE-NOTE was card #197 and coordinator session 638's copy was #198, both listed
   // and notified, so the owner saw one decision as two cards for 23 minutes.
   it("the copy folds into the lane's card while that is pending: not notified, not listed, not sent; listed again once it is decided", async () => {
+    // Auto mode off, so both cards are the owner's and the gateway sends what is due. With auto mode on (this file's
+    // setup), a card whose project resolves is the Manager's first and is not sent until escalated (D65), and whether the
+    // lane card's project resolves here depends on the OS: the lane run stores the checkout's realpath, the workspace the
+    // tmp path, and on macOS /var is a symlink (#482's first CI run: [] on Linux, the lane card on macOS).
+    expect(setQuestionSettings(store, ws, { allowed_kinds: [], auto_mode: false }, CATALOG, new Date("2026-12-11T00:00:00.000Z"))).toEqual({ ok: true });
     const coordinator = runSession("running");
     linkLanes(coordinator);
     const lane = laneQuestion(coordinator, "L8", L8_TOOL);
@@ -363,6 +368,7 @@ describe("the coordinator's copy of a lane's question gets no wake of its own (a
     store.prepare("UPDATE approvals SET status = 'denied', decided_by = 'kernel', decided_at = ? WHERE id = ?").run(clock.toISOString(), lane);
     expect(foldedLaneTwins(store).size).toBe(0);
     expect(await listed()).toEqual([copy, push]);
+    expect(dueRefs(store, { remote: true, remote_since_event: null, send_after_minutes: null, outcomes: false, digest: false }, clock)).toEqual([`approval:${copy}`, `approval:${push}`]);
   });
 
   it("is no twin of a lane question answered before it was asked: that card wakes the Manager as its own", () => {
