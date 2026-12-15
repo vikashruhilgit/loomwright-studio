@@ -5,7 +5,7 @@
 //
 // The fixtures mirror the live run of 2026-12-08 (`automate-2026-12-08-223227`, read-only): at 23:07 its one lane L1
 // had no process and one pending LP-SAVE-NOTE question (lanes running, not stranded); after the answer it parked at
-// `scope_hold` with no process and no question (nothing moves it without the coordinator: stranded, Resume offered).
+// `scope_hold` with no process and no question (nothing moves it without the coordinator: since D97 parked, not stranded; Resume offered).
 // Never a real Loomwright, lane process or model: `ps` and the lane script are fakes.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
