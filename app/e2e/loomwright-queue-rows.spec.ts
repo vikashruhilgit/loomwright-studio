@@ -231,6 +231,43 @@ test("stranded: Resume and the reply box in the row, and no separate card below"
   await screenshots(page, "stranded", testInfo);
 });
 
+// D94, live 2026-12-15 (`automate-2026-12-09-005520`, read-only): L16 and L17 parked at `awaiting_merge` with their
+// PRs, no lane process. The row read "Stranded", "Reply to the run", and session 602's words as the run's state,
+// including a command for the owner to type.
+const lanesParked: PausedRunView = {
+  ...stranded,
+  stranded: false,
+  lane_counts: { total: 18, running: 0, waiting: 0, done: 15, abandoned: 1, stopped: 2 },
+  lane_runs: [
+    { lane: "L16", run_id: `${RUN}-L16`, item: "item-16.md", state: "awaiting_merge", pr: "https://github.com/vikashruhilgit/loomwright/pull/1193" },
+    { lane: "L17", run_id: `${RUN}-L17`, item: "item-17.md", state: "awaiting_merge", pr: "https://github.com/vikashruhilgit/loomwright/pull/1195" },
+    { lane: "L18", run_id: `${RUN}-L18`, item: "item-18.md", state: "abandoned", pr: null },
+  ],
+  parked_lanes: [
+    { lane: "L16", state: "awaiting_merge" },
+    { lane: "L17", state: "awaiting_merge" },
+  ],
+  last_session: {
+    id: 602,
+    status: "completed",
+    message: `**L16** (PR #1193) and **L17** (PR #1195) are converted and waiting to be merged through the wave PR.\n\nThe wave PR is yours to merge, as always. After you merge it, run \`/automate --resume ${RUN}\` to close the wave out and plan the next one.`,
+  },
+};
+
+test("lanes parked: the row keeps the parallel framing, frames the session's words as its report, and offers Resume for its command", async ({}, testInfo) => {
+  const page = await open({ plan: plan("running"), parked: [lanesParked], running: null, lanes: [] });
+  const r = row(page);
+  await expect(r.getByTestId("loomwright-plan-run")).toHaveAttribute("data-state", "parked");
+  await expect(r.getByTestId("loomwright-plan-run")).not.toContainText("Stranded");
+  await expect(r.getByTestId("loomwright-plan-run-reason")).toHaveText("Its coordinator ended while its lanes wait for it: L16 awaiting merge, L17 awaiting merge. Resume wakes the coordinator.");
+  await expect(r.getByTestId("loomwright-plan-run-last")).toContainText("Session 602's report, in its own words (Studio hasn't checked it):");
+  await expect(r.getByTestId("session-report-command")).toHaveText(`It asks you to run /automate --resume ${RUN}. You don't type commands in Studio: Resume does exactly that.`);
+  await expect(r.getByTestId("loomwright-plan-run-resume")).toBeEnabled();
+  await expect(r.getByTestId("parked-run-reply")).toContainText("Reply to the run's coordinator");
+  await expect(r.getByTestId("parked-run-reply-lanes")).toHaveText("Its lanes are parked, waiting for it. Your reply goes to the session that runs them, which carries on from it.");
+  await screenshots(page, "lanes-parked", testInfo);
+});
+
 test("done: no card; the Queue points to Automate runs, where Start is", async ({}, testInfo) => {
   const page = await open({ plan: { ...plan("done"), items: items.map((i, n) => ({ ...i, checked: n < 3 })) }, parked: [], running: null, lanes: [] });
   await expect(page.getByTestId("loomwright-queue-runs-none")).toHaveText("No run is live or parked in this project. Start one on Automate runs");

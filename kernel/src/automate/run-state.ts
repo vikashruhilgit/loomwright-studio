@@ -35,7 +35,7 @@
 // the Agent SDK, the session manager or `kernel.ts`.
 import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { psRead, readLaneTable, readLanesOf } from "../loomwright/lanes.js";
+import { isLaneDirOf, psRead, readLaneTable, readLanesOf } from "../loomwright/lanes.js";
 import type { LaneCounts, LaneKernelState, LaneTableRow, LiveLane, PsRead } from "../loomwright/lanes.js";
 import { oneLine } from "./text-rules.js";
 
@@ -298,6 +298,7 @@ export function readRunState(checkout: string, opts: { readonly ps?: PsRead; rea
     // Each run's lane table rows, and each not-done run's lane states (`readLanesOf`), for the lane pass below.
     const tables = new Map<string, readonly LaneTableRow[]>();
     const kernelStates = new Map<string, ReadonlyMap<string, LaneKernelState>>();
+    const laneFiles = new Map<string, ReadonlyMap<string, RunFile>>();
     for (const name of names) {
       const path = join(dir, name);
       // A symlink or anything but a regular file is not a run file Loomwright wrote.
@@ -322,12 +323,41 @@ export function readRunState(checkout: string, opts: { readonly ps?: PsRead; rea
       if (table === undefined) return { ok: false, reason: "lane_table_unreadable" };
       if (table.length > 0) tables.set(runId, table);
       kernelStates.set(runId, new Map(lanes.states.map((l) => [l.lane, l.state])));
+      laneFiles.set(runId, laneFolderFiles(checkout, runId, table, lanes.states));
       runs.push({ ...run, ...(lanes.live.length === 0 ? {} : { lanes: lanes.live }), ...(lanes.counts === null ? {} : { lane_counts: lanes.counts }) });
     }
-    return { ok: true, runs: withLanes(runs, tables, kernelStates), lock: readLock(checkout) };
+    return { ok: true, runs: withLanes(runs, tables, kernelStates, laneFiles), lock: readLock(checkout) };
   } catch {
     return { ok: false, reason: "run_state_unreadable" };
   }
+}
+
+/**
+ * D94: each unsettled lane's own run file in its lane folder (`<lane path>/.supervisor/automate/<lane run_id>.md`), by
+ * lane. Loomwright keeps a converted lane's file there (live: `automate-2026-12-09-005520`'s L16 and L17 read
+ * `awaiting_merge` with their PRs while the parent's card read them `stopped` with none). Read only for a row whose lane
+ * is not done or abandoned, whose path is inside this run's lanes folder (`isLaneDirOf`), and whose file is a regular
+ * file under the size cap that starts with the run-file title. Display data: a file that can't be read is skipped,
+ * never a failed read. Reads only.
+ */
+function laneFolderFiles(checkout: string, parentRunId: string, table: readonly LaneTableRow[], states: readonly { readonly lane: string; readonly state: LaneKernelState }[]): ReadonlyMap<string, RunFile> {
+  const out = new Map<string, RunFile>();
+  const stateOf = new Map(states.map((l) => [l.lane, l.state]));
+  for (const row of table) {
+    const state = stateOf.get(row.lane);
+    if (row.run_id === null || !isRunId(row.run_id) || state === "done" || state === "abandoned") continue;
+    if (!isLaneDirOf(row.path, checkout, parentRunId)) continue;
+    const path = join(row.path, ".supervisor", "automate", `${row.run_id}.md`);
+    try {
+      const st = lstatSync(path);
+      if (!st.isFile() || st.size > MAX_RUN_FILE_BYTES) continue;
+      const file = parseRunFile(row.run_id, readFileSync(path, "utf8"));
+      if (file !== undefined) out.set(row.lane, file);
+    } catch {
+      continue;
+    }
+  }
+  return out;
 }
 
 /**
@@ -335,7 +365,12 @@ export function readRunState(checkout: string, opts: { readonly ps?: PsRead; rea
  * is a lane only when another run's `.lanes` table names its id in the `run_id` column (Loomwright's own marker),
  * never by its name alone. Pure.
  */
-function withLanes(runs: readonly RunFile[], tables: ReadonlyMap<string, readonly LaneTableRow[]>, kernelStates: ReadonlyMap<string, ReadonlyMap<string, LaneKernelState>>): RunFile[] {
+function withLanes(
+  runs: readonly RunFile[],
+  tables: ReadonlyMap<string, readonly LaneTableRow[]>,
+  kernelStates: ReadonlyMap<string, ReadonlyMap<string, LaneKernelState>>,
+  laneFiles: ReadonlyMap<string, ReadonlyMap<string, RunFile>> = new Map(),
+): RunFile[] {
   const byId = new Map(runs.map((r) => [r.run_id, r]));
   const parentOf = new Map<string, { parent_run_id: string; lane: string }>();
   for (const [parent, rows] of tables) {
@@ -350,7 +385,8 @@ function withLanes(runs: readonly RunFile[], tables: ReadonlyMap<string, readonl
       rows === undefined
         ? undefined
         : rows.map((row): RunLane => {
-            const file = row.run_id === null || parentOf.get(row.run_id)?.parent_run_id !== run.run_id ? undefined : byId.get(row.run_id);
+            // The lane's file beside the parent's, else (D94) its own in the lane's folder.
+            const file = (row.run_id === null || parentOf.get(row.run_id)?.parent_run_id !== run.run_id ? undefined : byId.get(row.run_id)) ?? laneFiles.get(run.run_id)?.get(row.lane);
             const kernel = kernelStates.get(run.run_id)?.get(row.lane);
             return {
               lane: row.lane,
@@ -425,6 +461,18 @@ export interface PausedRun {
   readonly lane_counts: LaneCounts | null;
   /** Every lane of a parallel run (`RunLane`: lane, state, PR), shown as rows in the run's own card; `[]` for none. */
   readonly lane_runs: readonly RunLane[];
+  /**
+   * D94: the run's lanes that are neither in flight (`lanes`) nor done nor abandoned, each with its row's state
+   * (`awaiting_merge`, `stopped`, …): parked, waiting on the run's coordinator. With any, the run is a parallel run
+   * between its coordinator's turns, never `stranded`; its Resume is that coordinator's `--resume`.
+   */
+  readonly parked_lanes: readonly { readonly lane: string; readonly state: string }[];
+}
+
+/** The lanes of `run` neither in flight, done nor abandoned, with their row's state (D94). Pure. */
+export function parkedLanesOf(run: Pick<RunFile, "lanes" | "lane_runs">): { readonly lane: string; readonly state: string }[] {
+  const live = new Set(lanesInFlight(run).map((l) => l.lane));
+  return (run.lane_runs ?? []).filter((l) => !live.has(l.lane) && l.state !== "done" && l.state !== "abandoned").map((l) => ({ lane: l.lane, state: l.state }));
 }
 
 /**
@@ -433,7 +481,8 @@ export interface PausedRun {
  * that do), and, only while the run lock has no live holder, each `running` one
  * (23l: stranded). A live holder means the run is running, so it is never listed
  * then. A `running` run with lanes in flight is listed with them and
- * `stranded: false`: its coordinator ended, its lanes did not. Whether a kernel
+ * `stranded: false`: its coordinator ended, its lanes did not. So is one whose
+ * lanes are parked (`parked_lanes`, D94): they wait on its coordinator. Whether a kernel
  * session is still starting it is the caller's check.
  */
 export function pausedRuns(read: Extract<RunStateRead, { ok: true }>): PausedRun[] {
@@ -447,10 +496,11 @@ export function pausedRuns(read: Extract<RunStateRead, { ok: true }>): PausedRun
       pause_reason: r.pause_reason,
       item: r.current?.item ?? null,
       pr: r.current?.pr ?? null,
-      stranded: r.status === "running" && lanesInFlight(r).length === 0,
+      stranded: r.status === "running" && lanesInFlight(r).length === 0 && parkedLanesOf(r).length === 0,
       lanes: lanesInFlight(r),
       lane_counts: r.lane_counts ?? null,
       lane_runs: r.lane_runs ?? [],
+      parked_lanes: parkedLanesOf(r),
     }));
 }
 

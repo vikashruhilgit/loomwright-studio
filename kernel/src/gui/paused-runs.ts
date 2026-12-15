@@ -128,7 +128,10 @@ export interface PausedRunView {
   readonly pause_reason: string | null;
   readonly item: string | null;
   readonly pr: string | null;
-  /** True when the run file still reads `running` with no live lock holder and no lane in flight (23l): its session ended mid-item. */
+  /**
+   * True when the run file still reads `running` with no live lock holder, no lane in flight and no lane parked (23l,
+   * D94): its session ended mid-item. A parallel run whose lanes are parked is not stranded (`parked_lanes`).
+   */
   readonly stranded: boolean;
   /** The run's own lanes in flight (`[]` when none): with any, the run is going and reads `blocked: "lanes_running"`. */
   readonly lanes: readonly LiveLane[];
@@ -139,6 +142,8 @@ export interface PausedRunView {
    * file in the checkout is part of this run, never listed as a paused run of its own (one drain: the run's Resume).
    */
   readonly lane_runs: readonly RunLane[];
+  /** D94: the lanes neither in flight, done nor abandoned (`parkedLanesOf`), each with its row's state; `[]` for none. */
+  readonly parked_lanes: readonly { readonly lane: string; readonly state: string }[];
   /** The saved Loomwright workspace whose folder is the checkout (the card links to its lanes there), or `null` when none is saved. */
   readonly workspace_id: number | null;
   readonly blocked: ResumeBlock;

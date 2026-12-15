@@ -152,8 +152,19 @@
   align-items: stretch;
   gap: 2px;
 }
+/* The Lanes page's coordinator report (a paragraph, not a card meta row). */
+p.parked-run-last {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
 .parked-run-last-head {
   font-weight: 600;
+}
+/* D94: a command the session told the owner to type, and the Studio action in its place. */
+.parked-run-command {
+  display: block;
 }
 .parked-run-last-text {
   white-space: pre-wrap;

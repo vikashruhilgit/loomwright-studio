@@ -43,7 +43,7 @@ import { LaneQuestionAnswers, pendingLaneCards } from "../approvals/LaneQuestion
 import { useResource } from "../../store/react";
 import { safe } from "../settings/model";
 import { durationText } from "../sessions/model";
-import { RunReply, laneSummary, replyToRun } from "../tasks/ParkedRunCard";
+import { RunReply, SessionReport, laneSummary, replyToRun, sessionReportHead } from "../tasks/ParkedRunCard";
 import { readLanePage, readLanes, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
 import { PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, tokenWords } from "./LaneRuns";
 import type { ScopeOutcome } from "./LaneRuns";
@@ -509,8 +509,8 @@ function CoordinatorReply({ api, workspace, runId, pollMs }: { readonly api: Tab
         <ReadControl reading={reading} lastOkAt={lastOkAt} onRefresh={reload} label="Refresh the coordinator" testId="lanes-coordinator-read" />
       </div>
       {last.message === null ? null : (
-        <p className="loomwright-quiet parked-run-last-text" data-testid="lanes-coordinator-last">
-          {printable(last.message, true)}
+        <p className="loomwright-quiet parked-run-last" data-testid="lanes-coordinator-report">
+          <SessionReport run={run} message={last.message} testId="lanes-coordinator-last" head={sessionReportHead(last.id)} className="parked-run-last-text" />
         </p>
       )}
       <RunReply

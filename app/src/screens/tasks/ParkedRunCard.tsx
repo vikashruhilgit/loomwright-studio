@@ -219,6 +219,90 @@ export function canReply(run: PausedRunView): boolean {
   return run.blocked === null || run.blocked === "lock_settling";
 }
 
+/**
+ * How the card frames a parallel run (D94): `running` while any lane is in flight (its coordinator ended, they work
+ * on), `parked` while none is but some wait on the coordinator (`parked_lanes`: `awaiting_merge`, `stopped`, …), and
+ * `null` for a run with neither (a sequential run, or a parallel one whose every lane is done or abandoned). Both
+ * kinds keep the parallel framing: the reply reaches the run's coordinator, never "the run".
+ */
+export function laneFraming(run: Pick<PausedRunView, "lanes" | "parked_lanes">): "running" | "parked" | null {
+  if ((run.lanes ?? []).length > 0) return "running";
+  return (run.parked_lanes ?? []).length > 0 ? "parked" : null;
+}
+
+/** The parked lanes in one line: `L16 awaiting merge, L17 awaiting merge` (run-file text, `printable`). */
+export function parkedLanesText(parked: NonNullable<PausedRunView["parked_lanes"]>): string {
+  return parked.map((l) => `${printable(l.lane)} ${printable(l.state).replace(/_/g, " ")}`).join(", ");
+}
+
+/** A slash command in model text: `/name` or `/plugin:name`, then its `--flag [value]` words; never a path (`/a/b`) or a URL. */
+const COMMAND = /(?<![\w/:.])\/((?:[a-z][a-z0-9-]*:)?[a-z][a-z0-9-]*)(?![\w/.:-])((?:[ \t]+--?[A-Za-z][\w-]*(?:[ \t]+(?!-)[A-Za-z0-9._:-]+)?)*)/g;
+
+/**
+ * D94: the commands a run session's text tells the owner to type, once each, in order. `resume` is true for
+ * `/automate --resume <this run>` (or `/loomwright:automate …`): exactly what the card's Resume queues (`/loomwright:automate
+ * --resume <run_id>`), so the card points there. The owner never types a command in Studio. Pure.
+ */
+export function sessionCommands(message: string, runId: string): { readonly command: string; readonly resume: boolean }[] {
+  const out: { command: string; resume: boolean }[] = [];
+  for (const m of message.matchAll(COMMAND)) {
+    const name = m[1] ?? "";
+    const args = (m[2] ?? "").trim().replace(/[ \t]+/g, " ");
+    const command = `/${name}${args === "" ? "" : ` ${args}`}`;
+    if (out.some((c) => c.command === command)) continue;
+    const resume = (name === "automate" || name === "loomwright:automate") && args === `--resume ${runId}`;
+    out.push({ command, resume });
+  }
+  return out;
+}
+
+/**
+ * A run session's last words as what they are (D94): that session's own report, which Studio has not checked against
+ * the run, never the run's state. Live, 2026-12-15: session 602 told the owner "The wave PR is yours to merge … After
+ * you merge it, run `/automate --resume …`" while no wave PR existed. Each command it tells the owner to type gets a
+ * line under it: its own run's resume points to Resume (with why it is off, when it is), any other says Studio has no
+ * button for it and points to the reply. The text is model text: `printable`, a text child only.
+ */
+export function SessionReport({
+  run,
+  message,
+  testId,
+  head,
+  className = "parked-run-last-text",
+  lines = true,
+}: {
+  readonly run: Pick<PausedRunView, "run_id" | "blocked">;
+  readonly message: string;
+  readonly testId: string;
+  readonly head?: string;
+  /** The text's class; the Queue row's one-line form passes its own. */
+  readonly className?: string;
+  /** Keep the text's line breaks (`printable`'s second argument). */
+  readonly lines?: boolean;
+}) {
+  const commands = sessionCommands(message, run.run_id);
+  return (
+    <>
+      {head === undefined ? null : <span className="parked-run-last-head">{head}</span>}
+      <span className={className} data-testid={testId}>
+        {printable(message, lines)}
+      </span>
+      {commands.map((c) => (
+        <span key={c.command} className="ticket-foot-note parked-run-command" role="note" data-testid="session-report-command">
+          {c.resume
+            ? `It asks you to run ${printable(c.command)}. You don't type commands in Studio: Resume does exactly that.${run.blocked === null ? "" : ` Resume is off now: ${blockText(run.blocked)}.`}`
+            : `It asks you to run ${printable(c.command)}. Studio has no button for that and you don't type commands here: reply to the run to have it do this.`}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** The head over a session's report (D94): whose words they are, and that Studio hasn't checked them. */
+export function sessionReportHead(id: number | string, hash = true): string {
+  return `Session ${hash ? "#" : ""}${id}'s report, in its own words (Studio hasn't checked it)`;
+}
+
 /** The lane summary as a link to the run's Lanes page on the Loomwright page, or text when the checkout is no saved workspace. */
 function LaneSummaryLine({ counts, workspace, runId }: { readonly counts: LaneCounts; readonly workspace: number | null; readonly runId: string }) {
   const parts = laneSummary(counts);
@@ -332,7 +416,8 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
   const where = printable(run.repo ?? run.checkout);
   const blocked = run.blocked;
   const lanes = run.lanes ?? [];
-  const laned = lanes.length > 0;
+  const framing = laneFraming(run);
+  const laned = framing !== null;
   const counts = run.lane_counts ?? null;
   const laneRuns = run.lane_runs ?? [];
 
@@ -365,7 +450,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
             Parked run
           </span>
           <span className="tasks-card-state">
-            <Badge tone="parked">{laned ? `lanes running (${lanes.length})` : run.stranded ? "stranded" : "paused"}</Badge>
+            <Badge tone="parked">{framing === "running" ? `lanes running (${lanes.length})` : framing === "parked" ? `lanes parked (${(run.parked_lanes ?? []).length})` : run.stranded ? "stranded" : "paused"}</Badge>
           </span>
         </span>
         <span className="tasks-card-title" data-testid="parked-run-title">
@@ -383,8 +468,10 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
         <span className="tasks-card-why" data-testid="parked-run-reason">
           {laned && counts !== null ? (
             <LaneSummaryLine counts={counts} workspace={run.workspace_id ?? null} runId={run.run_id} />
-          ) : laned
+          ) : framing === "running"
             ? lanesText(lanes)
+            : framing === "parked"
+            ? `Lanes waiting for its coordinator: ${parkedLanesText(run.parked_lanes ?? [])}`
             : run.stranded
             ? "Stopped mid-item: its session ended while the run was going"
             : run.pause_reason === null
@@ -412,10 +499,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
         )}
         {last === null || last.message === null ? null : (
           <span className="tasks-card-meta parked-run-last" data-testid="parked-run-last">
-            <span className="parked-run-last-head">{`Last message (session #${last.id})`}</span>
-            <span className="parked-run-last-text" data-testid="parked-run-last-text">
-              {printable(last.message, true)}
-            </span>
+            <SessionReport run={run} message={last.message} testId="parked-run-last-text" head={sessionReportHead(last.id)} />
           </span>
         )}
         <span className="tasks-card-meta">
@@ -497,7 +581,8 @@ export function RunReply({ run, offline, onReply }: { readonly run: PausedRunVie
   const [replyNote, setReplyNote] = useState<{ readonly tone: "ok" | "attention" | "danger"; readonly text: string } | undefined>();
   const replyId = useId();
   const replyable = canReply(run);
-  const laned = (run.lanes ?? []).length > 0;
+  const framing = laneFraming(run);
+  const laned = framing !== null;
   const send = async (): Promise<void> => {
     const text = draft.trim();
     if (offline || !replyable || sending || text === "" || text.length > RUN_REPLY_MAX) return;
@@ -527,7 +612,7 @@ export function RunReply({ run, offline, onReply }: { readonly run: PausedRunVie
           </label>
           {laned ? (
             <span className="ticket-foot-note" data-testid="parked-run-reply-lanes">
-              Its lanes keep working. Your reply goes to the session that runs them, which carries on from it.
+              {framing === "parked" ? "Its lanes are parked, waiting for it." : "Its lanes keep working."} Your reply goes to the session that runs them, which carries on from it.
             </span>
           ) : null}
           {laned ? (

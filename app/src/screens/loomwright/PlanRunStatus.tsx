@@ -9,7 +9,7 @@ import type { ApiResult, LoomwrightBacklogPlan, PausedRunView } from "../../api/
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
-import { blockText, ParkedRunCard, resumeErrorText, RunReply } from "../tasks/ParkedRunCard";
+import { blockText, laneFraming, ParkedRunCard, parkedLanesText, resumeErrorText, RunReply, SessionReport, sessionReportHead } from "../tasks/ParkedRunCard";
 import type { AvatarAgent } from "../../components/Avatar/Avatar";
 import { laneTallyText, waveProgressText } from "./planRun";
 import type { PlanRunState } from "./planRun";
@@ -103,6 +103,9 @@ export function PlanRunBody({ state, plan, start, calls, workspace }: { readonly
         </p>
       )}
       {state.kind === "parked" && state.run.pause_reason !== null ? <p className="loomwright-problem" data-testid="loomwright-plan-run-reason">{`${state.run.stranded ? "Stranded" : "Paused"}: ${safe(state.run.pause_reason)}`}</p> : null}
+      {state.kind === "parked" && !state.run.stranded && state.run.pause_reason === null && laneFraming(state.run) === "parked" ? (
+        <p className="loomwright-quiet" data-testid="loomwright-plan-run-reason">{`Its coordinator ended while its lanes wait for it: ${parkedLanesText(state.run.parked_lanes ?? [])}. Resume wakes the coordinator.`}</p>
+      ) : null}
       {state.kind === "parked" && state.run.stranded && state.run.pause_reason === null ? (
         <p className="loomwright-quiet" data-testid="loomwright-plan-run-reason">Stranded: its session ended mid-run and nothing is running it. Resume carries it on.</p>
       ) : null}
@@ -122,8 +125,8 @@ export function PlanRunBody({ state, plan, start, calls, workspace }: { readonly
       ) : null}
       {message === null ? null : (
         <p className="loomwright-quiet loomwright-plan-run-last" data-testid="loomwright-plan-run-last">
-          {`Last message from session ${listed?.last_session?.id ?? "?"}: `}
-          <span className="loomwright-plan-run-last-text">{safe(message)}</span>
+          {`${sessionReportHead(listed?.last_session?.id ?? "?", false)}: `}
+          <SessionReport run={listed ?? { run_id: state.runId, blocked: null }} message={message} testId="loomwright-plan-run-last-text" className="loomwright-plan-run-last-text" lines={false} />
         </p>
       )}
       {listed === null ? null : <RunReply run={listed} offline={false} onReply={calls.onReply} />}
