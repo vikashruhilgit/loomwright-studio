@@ -469,6 +469,15 @@ export interface PausedRun {
   readonly parked_lanes: readonly { readonly lane: string; readonly state: string }[];
 }
 
+/**
+ * Whether `run` is stranded (23l, D97): its file reads `running`, no lane is in flight and none is parked, so its session
+ * ended mid-item. The one rule Resume's list (`pausedRuns`) and the Loomwright update's waiting runs (`updateCheck`)
+ * share. The run lock is the caller's check: a live holder means the run is running, never stranded. Pure.
+ */
+export function isStranded(run: Pick<RunFile, "status" | "lanes" | "lane_runs">): boolean {
+  return run.status === "running" && lanesInFlight(run).length === 0 && parkedLanesOf(run).length === 0;
+}
+
 /** The lanes of `run` neither in flight, done nor abandoned, with their row's state (D97). Pure. */
 export function parkedLanesOf(run: Pick<RunFile, "lanes" | "lane_runs">): { readonly lane: string; readonly state: string }[] {
   const live = new Set(lanesInFlight(run).map((l) => l.lane));
@@ -496,7 +505,7 @@ export function pausedRuns(read: Extract<RunStateRead, { ok: true }>): PausedRun
       pause_reason: r.pause_reason,
       item: r.current?.item ?? null,
       pr: r.current?.pr ?? null,
-      stranded: r.status === "running" && lanesInFlight(r).length === 0 && parkedLanesOf(r).length === 0,
+      stranded: isStranded(r),
       lanes: lanesInFlight(r),
       lane_counts: r.lane_counts ?? null,
       lane_runs: r.lane_runs ?? [],

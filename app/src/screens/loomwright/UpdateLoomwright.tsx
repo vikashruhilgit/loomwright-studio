@@ -30,12 +30,14 @@ export function updateSummary(body: Pick<PluginUpdateResponse, "installed" | "ma
   return `Loomwright ${installed} is installed; the marketplace last offered ${offered}.`;
 }
 
-/** One workspace's paused and stranded runs, as the panel lists them. Pure. */
+/** One workspace's paused and stranded runs, and its waiting and parked lanes, as the panel lists them. Pure. */
 export function waitingText(w: PluginUpdateResponse["waiting"][number]): string {
   const parts = [
     ...(w.stranded.length === 0 ? [] : [`stranded (no run holds the lock): ${w.stranded.join(", ")}`]),
     ...(w.paused.length === 0 ? [] : [`paused: ${w.paused.join(", ")}`]),
     ...(w.lanes_awaiting_input.length === 0 ? [] : [`lanes awaiting your answer (they relaunch on the version installed then): ${w.lanes_awaiting_input.join(", ")}`]),
+    // D97: a run whose lanes are parked is a parallel run between its coordinator's turns, never "stranded".
+    ...((w.lanes_parked ?? []).length === 0 ? [] : [`lanes parked, waiting on their run's coordinator (it carries them on on the version installed then): ${(w.lanes_parked ?? []).join(", ")}`]),
   ];
   return `${w.path}: ${parts.join("; ")}.`;
 }

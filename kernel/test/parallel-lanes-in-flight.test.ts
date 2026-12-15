@@ -320,14 +320,21 @@ describe("a running run with lanes in flight is not stranded (bug A)", () => {
     const ws = [{ id: 1, path: env.checkout }];
     // Awaiting the owner's answer: no lane process runs, so the update may go; the lane is named as waiting.
     const waiting = readRunState(env.checkout, { ps: psNone });
-    expect(updateCheck(env.store, ws, () => waiting)).toEqual({ blockers: [], waiting: [{ workspace_id: 1, path: env.checkout, stranded: [], paused: [], lanes_awaiting_input: [`${RUN} L1`] }] });
+    expect(updateCheck(env.store, ws, () => waiting)).toEqual({ blockers: [], waiting: [{ workspace_id: 1, path: env.checkout, stranded: [], paused: [], lanes_awaiting_input: [`${RUN} L1`], lanes_parked: [] }] });
     // Just answered: its relaunch may be starting (resuming), so the update waits.
     question("L1", Q, 1_000);
     const resuming = readRunState(env.checkout, { ps: psNone });
     expect(updateCheck(env.store, ws, () => resuming).blockers).toEqual([{ workspace_id: 1, text: `${env.checkout}: Loomwright run ${RUN} has lanes running (L1 resuming)` }]);
     question("L1", Q, LANE_RESUME_GRACE_MS + 60_000);
     const after = readRunState(env.checkout, { ps: psNone });
-    expect(updateCheck(env.store, ws, () => after)).toEqual({ blockers: [], waiting: [{ workspace_id: 1, path: env.checkout, stranded: [RUN], paused: [], lanes_awaiting_input: [] }] });
+    // Parked once its answer's grace has passed (no process, no question): not stranded (D97), and still no blocker.
+    expect(updateCheck(env.store, ws, () => after)).toEqual({ blockers: [], waiting: [{ workspace_id: 1, path: env.checkout, stranded: [], paused: [], lanes_awaiting_input: [], lanes_parked: [`${RUN} L1`] }] });
+    // With every lane done or abandoned the run is stranded, the same rule as Resume's list (`isStranded`).
+    table([["L1", "1", "removed"]]);
+    const settled = readRunState(env.checkout, { ps: psNone });
+    expect(updateCheck(env.store, ws, () => settled)).toEqual({ blockers: [], waiting: [{ workspace_id: 1, path: env.checkout, stranded: [RUN], paused: [], lanes_awaiting_input: [], lanes_parked: [] }] });
+    if (!settled.ok) throw new Error(settled.reason);
+    expect(pausedRuns(settled)[0]?.stranded).toBe(true);
   });
 });
 

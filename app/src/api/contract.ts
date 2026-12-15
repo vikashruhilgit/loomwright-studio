@@ -4107,6 +4107,8 @@ export interface PluginUpdateResponse {
     readonly stranded: readonly string[];
     readonly paused: readonly string[];
     readonly lanes_awaiting_input: readonly string[];
+    /** D97: lanes of a running run parked on its coordinator (`<run_id> <lane>`); such a run is never stranded. Absent from an older kernel. */
+    readonly lanes_parked?: readonly string[];
   }[];
   readonly configured_dir: string | null;
   readonly run: PluginUpdateRun | null;

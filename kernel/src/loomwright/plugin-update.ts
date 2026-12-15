@@ -50,7 +50,7 @@ import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { stripCredentialEnv } from "../auth/credential-env.js";
 import { readActiveRunState } from "../automate/retired-runs.js";
-import { lanesInFlight } from "../automate/run-state.js";
+import { isStranded, lanesInFlight, parkedLanesOf } from "../automate/run-state.js";
 import type { RunFile, RunStateRead } from "../automate/run-state.js";
 import type { Store } from "../store/store.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
@@ -247,6 +247,12 @@ export interface UpdateWaitingRuns {
    * script, on whichever version is installed then, as a paused run resumes.
    */
   readonly lanes_awaiting_input: readonly string[];
+  /**
+   * D97: lanes of a `running` run that are parked (`parkedLanesOf`: neither in flight, done nor abandoned), as
+   * `<run_id> <lane>`. No lane process runs, so they don't block; the run's coordinator resumes them on whichever
+   * version is installed then. Such a run is never in `stranded`.
+   */
+  readonly lanes_parked: readonly string[];
 }
 
 /** What blocks an update now, and the runs that will resume on whichever version is installed. */
@@ -272,8 +278,9 @@ export function lanesRunning(run: Pick<RunFile, "lanes">): readonly { readonly l
  * recorded holder is alive, so a run is executing; this covers `/automate` started outside Studio), a run state that
  * can't be read (fail closed), and the kernel sessions working in it; then every running cockpit action run. A run
  * file that reads `running` with no live lock holder is stranded, not running: like a paused run it goes in `waiting`,
- * never in `blockers` (the same rule as Resume's `stranded`, `../automate/run-state.ts`), unless it has lanes in
- * flight: a parallel run's coordinator ends while its lanes go on, and those are a blocker. Reads only.
+ * never in `blockers` (Resume's own rule, `isStranded` in `../automate/run-state.ts`), unless it has lanes in
+ * flight: a parallel run's coordinator ends while its lanes go on, and those are a blocker. A run whose lanes are
+ * parked (D97) is not stranded: its parked lanes go in `waiting.lanes_parked`, never in `blockers`. Reads only.
  */
 export function updateCheck(
   store: Store,
@@ -298,11 +305,19 @@ export function updateCheck(
         const busy = lanesRunning(r);
         if (busy.length > 0) blockers.push({ workspace_id: ws.id, text: `${ws.path}: Loomwright run ${r.run_id} has lanes running (${busy.map((l) => `${l.lane} ${l.state}`).join(", ")})` });
       }
-      const stranded = read.runs.filter((r) => r.status === "running" && lanesInFlight(r).length === 0).map((r) => r.run_id);
+      const stranded = read.runs.filter((r) => isStranded(r)).map((r) => r.run_id);
       const paused = read.runs.filter((r) => r.status === "paused").map((r) => r.run_id);
       const awaiting = read.runs.flatMap((r) => lanesInFlight(r).filter((l) => l.state === "awaiting_input").map((l) => `${r.run_id} ${l.lane}`));
-      if (stranded.length + paused.length + awaiting.length > 0) {
-        waiting.push({ workspace_id: ws.id, path: ws.path, stranded: stranded.slice(0, MAX_NAMED_RUNS), paused: paused.slice(0, MAX_NAMED_RUNS), lanes_awaiting_input: awaiting.slice(0, MAX_NAMED_RUNS) });
+      const parked = read.runs.filter((r) => r.status === "running").flatMap((r) => parkedLanesOf(r).map((l) => `${r.run_id} ${l.lane}`));
+      if (stranded.length + paused.length + awaiting.length + parked.length > 0) {
+        waiting.push({
+          workspace_id: ws.id,
+          path: ws.path,
+          stranded: stranded.slice(0, MAX_NAMED_RUNS),
+          paused: paused.slice(0, MAX_NAMED_RUNS),
+          lanes_awaiting_input: awaiting.slice(0, MAX_NAMED_RUNS),
+          lanes_parked: parked.slice(0, MAX_NAMED_RUNS),
+        });
       }
     }
     if (running.sessions.length > 0) {
@@ -741,6 +756,7 @@ function waitingLines(waiting: readonly UpdateWaitingRuns[]): string[] {
     ...w.lanes_awaiting_input.map((l) => `- ${w.path}: lane ${l} awaits your answer; it relaunches on the version installed then`),
     ...w.paused.map((r) => `- ${w.path}: paused run ${r}`),
     ...w.stranded.map((r) => `- ${w.path}: stranded run ${r}`),
+    ...w.lanes_parked.map((l) => `- ${w.path}: lane ${l} is parked, waiting on its run's coordinator; it carries on on the version installed then`),
   ]);
 }
 
