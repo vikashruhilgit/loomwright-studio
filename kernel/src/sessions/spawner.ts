@@ -140,6 +140,16 @@ export function spawnInNewProcessGroup(
  * exists but is not ours). Throws `RangeError` for a pgid that is not an
  * integer greater than 1.
  */
+/**
+ * D95: start `command` as the leader of a new process group, its stdout and stderr on `outFd` (a file, so no pipe ties
+ * it to the kernel and a kernel restart leaves it running). Returns the leader's pid, which is the group's pgid. Throws when it did not start.
+ */
+export function spawnDetachedToFd(command: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv, outFd: number): number {
+  const child = spawn(command, [...args], { cwd, env, detached: true, stdio: ["ignore", outFd, outFd] });
+  if (typeof child.pid !== "number") throw new Error(`${command} did not start`);
+  return child.pid;
+}
+
 export function killProcessGroup(pgid: number, signal: NodeJS.Signals): boolean {
   assertValidPgid(pgid);
   try {

@@ -1,0 +1,429 @@
+// D95: a run session's long step runs as a kernel-owned detached process, never as a background task of the session.
+//
+// Live case, run automate-2026-12-09-005520 (2026-12-14/15): lw-manager session 602 ran `automate-wave.sh wave-build` as
+// its own Bash `run_in_background` task (session_output seq 49-51). The kernel held the session's input open for it
+// (bug 7, D68, ceiling two hours), the Mac slept at 17:25Z and woke at 02:27Z, the ceiling's timer fired six seconds
+// after the wake, the input closed, and the CLI killed its background task mid local CI (the task's output ends
+// `[killed]`). The session's last words still said "wave-build is running", so the Manager woken for the stop (604)
+// read the run as not stalled, and no lane event came to wake anything: L16 and L17 sat `awaiting_merge` with no wave PR.
+// The step's life belonged to a short LLM session, which breaks invariant 2.
+//
+// So the session gate (`../sessions/manager.ts` `#gate`) hands a run session's background Loomwright command to the
+// kernel instead of the CLI: a call the policy allowed, `Bash` with `run_in_background: true`, in a session whose policy
+// runs Loomwright scripts, except the lane sampler (it is tied to its coordinator's pid on purpose) is started here as
+// a detached process group (`setsid`), with the session's own environment and working directory, its output in a file
+// and its exit status written by a wrapper when it ends. The call itself is denied `kernel_step` with a reason that
+// names the step and tells the session to end its turn. Nothing here knows which commands are long: any background
+// command the policy admitted is a step (wave-build and lane-wait are Loomwright's two BACKGROUND commands in 18.20.0,
+// `skills/automate-loop/lanes.md` steps 8 and 9; the merge watcher already detaches itself).
+//
+// Durable state (invariant 2): `<dataDir>/run-steps/step-<id>/` holds `marker.json`, `output.log` and, once the command
+// has ended, `exit`; the append-only events log holds `run_step_started` / `run_step_ended` / `run_step_settled`. A
+// session that ends, a held input that closes, or a kernel that is killed and restarted leaves the step running: it is
+// not a descendant of the CLI (so not one of the session's recorded tool groups, which the kernel kills at the end) and
+// it does not depend on the kernel process.
+//
+// Every check pass (`checkRunSteps`, from the cockpit's due work) reads each open step: an `exit` file means it ended
+// (`exited`, with its code); a process group that is gone (or a pgid whose leader is another process now) with no `exit`
+// means it died (`died`). The owner's Stop or Kill of the session that started it, and the kill switch, kill its group
+// (`killed`): those were the owner's intent before the step left the session. Then the step is settled once: its run's
+// coordinator is woken (`queueCoordinatorWake`, D63's own gates first, `wakeBlock`), and the resumed coordinator
+// reconciles the run (a wave with no wave PR is built again, Loomwright's step 9); when a block that clears by itself
+// stands (a live coordinator, the run lock) it waits for the next pass; when nothing will wake it (Manual mode, the
+// owner's Stop, the kill switch, a run with no linked lanes), the owner gets a notification naming the step and why.
+// Mechanism only (invariant 1): what the step is and what its result means stay Loomwright's.
+
+import { randomBytes } from "node:crypto";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, fstatSync } from "node:fs";
+import { join } from "node:path";
+import { isKillSwitchEngaged } from "../api/kill-switch.js";
+import { runLaunchOf } from "../automate/run-sessions.js";
+import { appendEvent } from "../loop/internal.js";
+import { recordNotification } from "../notifications/record.js";
+import { resolvedPath } from "../protected-paths.js";
+import { isProcessGroupAlive, killGroupUntilGone, readGroupLeaderAsync, spawnDetachedToFd } from "./spawner.js";
+import type { GroupLeader } from "./types.js";
+import type { Store } from "../store/store.js";
+import { writeFileAtomic } from "../tools/handoff.js";
+import { endReason, queueCoordinatorWake, queuedLaunchOf, wakeBlock } from "../loomwright/coordinator-wake.js";
+import type { CoordinatorWakeDeps } from "../loomwright/coordinator-wake.js";
+import { openLaneRuns } from "../loomwright/lane-watch.js";
+import type { LaneRunRow } from "../loomwright/lane-watch.js";
+
+/** Where steps live, under the data dir (protected from every session, as the whole data dir is). */
+export const RUN_STEP_DIR = "run-steps";
+export const RUN_STEP_STARTED_EVENT = "run_step_started";
+export const RUN_STEP_ENDED_EVENT = "run_step_ended";
+/** A step's end was acted on: its coordinator woken, or the owner told. Once per step. */
+export const RUN_STEP_SETTLED_EVENT = "run_step_settled";
+/** The `tool_decision` reason of a call the kernel runs as a step. */
+export const RUN_STEP_DENY_REASON = "kernel_step";
+/** The notification source of a step the kernel could not hand to a coordinator. */
+export const RUN_STEP_SOURCE = "kernel:run-step";
+/** How often the due work reads open steps. */
+export const RUN_STEP_CHECK_MS = 15_000;
+
+/**
+ * The wrapper: run the command with bash, as the CLI's Bash tool does, then write its status atomically. Only the
+ * wrapper's own death leaves no `exit` (a signal that kills the command still ends in a status, 128 + n).
+ */
+const WRAPPER = `/bin/bash -c "$1"; c=$?; printf '%s\\n' "$c" > "$2.tmp" && mv -f "$2.tmp" "$2"`;
+
+/** What `marker.json` and `run_step_started` record. */
+export interface RunStepMarker {
+  readonly step: string;
+  readonly session: number;
+  readonly run_id: string | null;
+  readonly checkout: string | null;
+  readonly command: string;
+  readonly cwd: string;
+  readonly pid: number;
+  readonly pgid: number;
+  /** The leader's start time as `ps` read it at spawn (1 s resolution), or null when it could not be read. */
+  readonly leader_started_at: string | null;
+  readonly output: string;
+  readonly exit: string;
+  readonly started_at: string;
+}
+
+export interface RunStepRequest {
+  readonly sessionId: number;
+  readonly command: string;
+  readonly cwd: string;
+  readonly env: NodeJS.ProcessEnv;
+}
+
+/** The process side of a step, injected by the tests. */
+export interface RunStepProcs {
+  /** Start `/bin/bash -c <wrapper>` detached in its own group, stdout and stderr to `outFd`; answers its pid. */
+  readonly spawnDetached: (args: readonly string[], cwd: string, env: NodeJS.ProcessEnv, outFd: number) => number;
+  readonly readLeader: (pgid: number) => Promise<GroupLeader>;
+  readonly isGroupAlive: (pgid: number) => boolean;
+  readonly killGroup: (pgid: number) => Promise<boolean>;
+}
+
+export const realRunStepProcs: RunStepProcs = {
+  spawnDetached: (args, cwd, env, outFd) => spawnDetachedToFd("/bin/bash", args, cwd, env, outFd),
+  readLeader: readGroupLeaderAsync,
+  isGroupAlive: isProcessGroupAlive,
+  killGroup: (pgid) => killGroupUntilGone(pgid),
+};
+
+/**
+ * Start `request.command` as a kernel step of session `request.sessionId`: a detached group, the marker on disk and
+ * `run_step_started` recorded. Throws when it could not start (the gate then denies the call as a gate error).
+ */
+export async function startRunStep(store: Store, request: RunStepRequest, now: Date, procs: RunStepProcs = realRunStepProcs): Promise<RunStepMarker> {
+  const step = `${now.toISOString().replace(/[-:.]/g, "")}-${randomBytes(3).toString("hex")}`;
+  const dir = join(store.dataDir, RUN_STEP_DIR, `step-${step}`);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const output = join(dir, "output.log");
+  const exit = join(dir, "exit");
+  const fd = openSync(output, "a", 0o600);
+  let pid: number;
+  try {
+    pid = procs.spawnDetached(["-c", WRAPPER, "run-step", request.command, exit], request.cwd, request.env, fd);
+  } finally {
+    closeSync(fd);
+  }
+  let leader: string | null = null;
+  try {
+    const l = await procs.readLeader(pid);
+    if (l.status === "present") leader = new Date(l.startedAtMs).toISOString();
+  } catch {
+    // Unknown: liveness then rests on the group alone.
+  }
+  const launch = runLaunchOf(store, request.sessionId);
+  const marker: RunStepMarker = {
+    step,
+    session: request.sessionId,
+    run_id: typeof launch?.run.run_id === "string" ? launch.run.run_id : null,
+    checkout: typeof launch?.run.checkout === "string" ? resolvedPath(launch.run.checkout) : null,
+    command: request.command,
+    cwd: request.cwd,
+    pid,
+    pgid: pid,
+    leader_started_at: leader,
+    output,
+    exit,
+    started_at: now.toISOString(),
+  };
+  writeFileAtomic(join(dir, "marker.json"), `${JSON.stringify(marker, null, 2)}\n`);
+  appendEvent(store, RUN_STEP_STARTED_EVENT, { sessionId: request.sessionId, taskId: null }, { ...marker }, now.toISOString());
+  return marker;
+}
+
+/** The reason text the gate gives the session for a call it handed to the kernel. */
+export function runStepDenyText(marker: RunStepMarker): string {
+  return (
+    `${RUN_STEP_DENY_REASON}: the kernel runs this command itself as run step ${marker.step} (pid ${marker.pid}), detached from this session, ` +
+    `so it outlives this session, its input and a kernel restart (D95). Its output is written to ${marker.output}. ` +
+    "Do not run it again and do not wait for it: report that the kernel is running it and end your turn. " +
+    "When it ends, the kernel wakes the run's coordinator (or tells the owner when it can't), and that turn reads the result."
+  );
+}
+
+/** Every recorded step by id, with its ended and settled events, the log replayed in order. */
+interface StepLedger {
+  readonly marker: RunStepMarker;
+  ended: { readonly outcome: string; readonly at: string } | undefined;
+  settled: boolean;
+}
+
+function ledger(store: Store): Map<string, StepLedger> {
+  const rows = store
+    .prepare<[string, string, string], { kind: string; at: string; payload_json: string }>(
+      "SELECT kind, at, payload_json FROM events WHERE kind IN (?, ?, ?) AND json_valid(payload_json) ORDER BY id",
+    )
+    .all(RUN_STEP_STARTED_EVENT, RUN_STEP_ENDED_EVENT, RUN_STEP_SETTLED_EVENT);
+  const out = new Map<string, StepLedger>();
+  for (const r of rows) {
+    const p = JSON.parse(r.payload_json) as Record<string, unknown>;
+    if (typeof p.step !== "string") continue;
+    if (r.kind === RUN_STEP_STARTED_EVENT) out.set(p.step, { marker: p as unknown as RunStepMarker, ended: undefined, settled: false });
+    else {
+      const e = out.get(p.step);
+      if (e === undefined) continue;
+      if (r.kind === RUN_STEP_ENDED_EVENT) e.ended = { outcome: typeof p.outcome === "string" ? p.outcome : "ended", at: r.at };
+      else e.settled = true;
+    }
+  }
+  return out;
+}
+
+/** A step not yet seen to end. */
+export interface OpenRunStep {
+  readonly step: string;
+  readonly session: number;
+  readonly command: string;
+  readonly pid: number;
+  readonly started_at: string;
+}
+
+/**
+ * The steps of run `runId` in `checkout` that are running now: not yet recorded ended, and their process group alive.
+ * A group that is gone but not yet recorded (the check pass runs every `RUN_STEP_CHECK_MS`) is not something coming,
+ * so nothing reads "a step still runs" while the same moment's facts say it is gone.
+ */
+export function openRunStepsOf(store: Store, checkout: string, runId: string, isGroupAlive: (pgid: number) => boolean = isProcessGroupAlive): OpenRunStep[] {
+  const want = resolvedPath(checkout);
+  return [...ledger(store).values()]
+    .filter((e) => e.ended === undefined && e.marker.run_id === runId && e.marker.checkout === want && isGroupAlive(e.marker.pgid))
+    .map((e) => ({ step: e.marker.step, session: e.marker.session, command: e.marker.command, pid: e.marker.pid, started_at: e.marker.started_at }));
+}
+
+/** The steps session `sessionId` started, each with how it stands now: `running` or its recorded outcome. */
+export function runStepsOfSession(store: Store, sessionId: number): { readonly step: string; readonly command: string; readonly state: string }[] {
+  return [...ledger(store).values()].filter((e) => e.marker.session === sessionId).map((e) => ({ step: e.marker.step, command: e.marker.command, state: e.ended?.outcome ?? "running" }));
+}
+
+/** The last non-empty line of a step's output (its last 8 KiB read), or null. */
+export function lastOutputLine(path: string): string | null {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, "r");
+    const size = fstatSync(fd).size;
+    const len = Math.min(size, 8192);
+    const buf = Buffer.alloc(len);
+    readSync(fd, buf, 0, len, size - len);
+    const lines = buf.toString("utf8").split("\n").map((l) => l.replace(/[\u0000-\u001f\u007f]+/g, " ").trim()).filter((l) => l !== "");
+    return lines.length === 0 ? null : (lines[lines.length - 1] as string).slice(0, 300);
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function readExit(path: string): number | undefined {
+  try {
+    const t = readFileSync(path, "utf8").trim();
+    return /^\d{1,3}$/.test(t) ? Number(t) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether the step's group still runs as the step's own: alive, and its leader (when there is one) the one recorded. */
+async function stillRuns(m: RunStepMarker, procs: RunStepProcs): Promise<boolean> {
+  if (!procs.isGroupAlive(m.pgid)) return false;
+  if (m.leader_started_at === null) return true;
+  try {
+    const l = await procs.readLeader(m.pgid);
+    // The wrapper exited and its children run on: still the step's group (a pgid is not reused while it has members).
+    if (l.status === "absent") return true;
+    return Math.abs(l.startedAtMs - Date.parse(m.leader_started_at)) <= 1_000;
+  } catch {
+    return true;
+  }
+}
+
+/** The linked run a step belongs to, if its run has one open. */
+function laneRunOf(store: Store, m: RunStepMarker): LaneRunRow | undefined {
+  if (m.run_id === null || m.checkout === null) return undefined;
+  return openLaneRuns(store).find((r) => r.parent_run_id === m.run_id && resolvedPath(r.checkout) === m.checkout);
+}
+
+/** Blocks that clear by themselves: the settle waits for the next pass (as D63's `PASSING_BLOCKS`). */
+const WAITING_BLOCKS: readonly string[] = Object.freeze(["coordinator_live", "run_session_live", "run_lock_held", "run_state_unreadable"]);
+
+export interface RunStepCheckDeps extends Pick<CoordinatorWakeDeps, "getSession" | "killSwitchEngaged"> {
+  readonly now: () => Date;
+  readonly procs?: RunStepProcs;
+  /** D93: the owner's update hold is on: nothing is woken (the hold resumes its runs), the owner is told. */
+  readonly held?: boolean;
+  /** D95: the system woke from sleep within this pass's window: a death found now names it. */
+  readonly wokeFromSleep?: { readonly from: string; readonly to: string };
+}
+
+/** What one pass did for one step. */
+export interface RunStepOutcome {
+  readonly step: string;
+  readonly ended?: string;
+  readonly settled?: "woke" | "joined" | "told_owner" | "waiting";
+  readonly queue_id?: number;
+  readonly why?: string;
+}
+
+/** One check pass over every open or unsettled step. Never throws for one step's failure; answers what it did. */
+export async function checkRunSteps(store: Store, deps: RunStepCheckDeps): Promise<RunStepOutcome[]> {
+  const procs = deps.procs ?? realRunStepProcs;
+  const out: RunStepOutcome[] = [];
+  const killSwitch = (deps.killSwitchEngaged ?? (() => isKillSwitchEngaged(store)))();
+  for (const e of ledger(store).values()) {
+    if (e.settled) continue;
+    const m = e.marker;
+    try {
+      let ended: string | undefined;
+      if (e.ended === undefined) {
+        const code = readExit(m.exit);
+        const ownerEnd = endReason(store, m.session);
+        let record: Record<string, unknown> | undefined;
+        if (code !== undefined) record = { outcome: "exited", code };
+        else if (!(await stillRuns(m, procs))) record = { outcome: "died" };
+        else if (killSwitch || ownerEnd === "owner_stop" || ownerEnd === "owner_kill") {
+          await procs.killGroup(m.pgid);
+          record = { outcome: "killed", by: killSwitch ? "kill_switch" : ownerEnd };
+        }
+        if (record === undefined) continue;
+        const at = deps.now().toISOString();
+        appendEvent(store, RUN_STEP_ENDED_EVENT, { sessionId: m.session, taskId: null }, { step: m.step, run_id: m.run_id, checkout: m.checkout, ...record, last_line: lastOutputLine(m.output), ...(deps.wokeFromSleep === undefined ? {} : { after_sleep: deps.wokeFromSleep }) }, at);
+        e.ended = { outcome: record.outcome as string, at };
+        ended = e.ended.outcome;
+      }
+      const s = settle(store, m, e.ended.outcome, deps);
+      out.push({ step: m.step, ...(ended === undefined ? {} : { ended }), ...s });
+    } catch {
+      // Read again on the next pass.
+    }
+  }
+  return out;
+}
+
+/** Act on an ended step once: wake its coordinator, wait for a block that clears by itself, or tell the owner. */
+function settle(store: Store, m: RunStepMarker, outcome: string, deps: RunStepCheckDeps): Omit<RunStepOutcome, "step" | "ended"> {
+  const now = deps.now();
+  const at = now.toISOString();
+  const ref = { sessionId: m.session, taskId: null };
+  const run = laneRunOf(store, m);
+  const tell = (why: string): Omit<RunStepOutcome, "step" | "ended"> => {
+    const what = outcome === "exited" ? "ended" : outcome;
+    const slept = outcome === "died" && deps.wokeFromSleep !== undefined ? ` It was found after the computer slept from ${deps.wokeFromSleep.from} to ${deps.wokeFromSleep.to}.` : "";
+    recordNotification(
+      store,
+      {
+        source: RUN_STEP_SOURCE,
+        title: `Run step ${what}: ${firstWords(m.command)}`.slice(0, 200),
+        body: `Run step ${m.step} of ${m.run_id === null ? "a run" : `run ${m.run_id}`} (started by session ${m.session}) ${what}${outcome === "died" ? " with no exit status" : ""}. Last output: ${lastOutputLine(m.output) ?? "(none)"}.${slept} No coordinator was woken: ${why}. Its output: ${m.output}`.slice(0, 2000),
+        sessionId: m.session,
+      },
+      now,
+    );
+    appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "told_owner", why }, at);
+    return { settled: "told_owner", why };
+  };
+  if (outcome === "killed") return tell("the owner's Stop, Kill or kill switch ended it");
+  if (deps.held === true) return tell("the Loomwright update hold is on; it resumes the run when it lifts");
+  if (run === undefined) return tell(m.run_id === null ? "the step's session has no kernel run launch" : "the run has no open linked lanes for the kernel to wake");
+  return store.transaction(() => {
+    const queued = queuedLaunchOf(store, run.parent_run_id, run.checkout);
+    if (queued !== undefined) {
+      appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "joined", queue_id: queued }, at);
+      return { settled: "joined" as const, queue_id: queued };
+    }
+    const block = wakeBlock(store, run, { run_status: "running", lanes: [], waves: [] }, deps);
+    if (block !== undefined && WAITING_BLOCKS.some((b) => block === b || block.startsWith(`${b}:`))) return { settled: "waiting" as const, why: block };
+    if (block !== undefined) return tell(block);
+    const q = queueCoordinatorWake(store, run, [], now, { by: "run_step", step: m.step, outcome });
+    if (q === undefined) return tell("no_kernel_launch");
+    appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "woke", queue_id: q }, at);
+    return { settled: "woke" as const, queue_id: q };
+  });
+}
+
+/** A command's script and subcommand, for a title: `automate-wave.sh wave-build`. */
+function firstWords(command: string): string {
+  const words = command.trim().split(/\s+/);
+  const script = words.findIndex((w) => /\.sh$/.test(w));
+  if (script < 0) return words.slice(0, 3).join(" ");
+  return [words[script]?.split("/").pop(), words[script + 1]].filter((w) => w !== undefined).join(" ");
+}
+
+/**
+ * The kernel's facts about what session `id` left running, for a Manager wake (D95): never the session's own words.
+ * Its background tasks (bug 7's hold, `session_input_held` / `session_input_released`) and the kernel steps it started.
+ */
+export function sessionWorkFacts(store: Store, id: number, procs: Pick<RunStepProcs, "isGroupAlive"> = realRunStepProcs): string[] {
+  const lines: string[] = [];
+  const held = store.prepare<[number], string>("SELECT payload_json FROM events WHERE session_id = ? AND kind = 'session_input_held' ORDER BY id DESC LIMIT 1").pluck().get(id);
+  if (held !== undefined) {
+    const tasks = (JSON.parse(held) as { tasks?: unknown }).tasks;
+    const released = store.prepare<[number], string>("SELECT payload_json FROM events WHERE session_id = ? AND kind = 'session_input_released' ORDER BY id DESC LIMIT 1").pluck().get(id);
+    const reason = released === undefined ? undefined : (JSON.parse(released) as { reason?: unknown }).reason;
+    const names = Array.isArray(tasks) ? tasks.join(", ") : "?";
+    lines.push(
+      reason === "ceiling"
+        ? `Session ${id} left background work running when its turn ended (tasks ${names}); the kernel closed its input at the hold's ceiling, which makes the CLI end that work. Nothing it started in the background runs now.`
+        : reason === "background_done"
+          ? `Session ${id}'s background work (tasks ${names}) ended before the session did.`
+          : `Session ${id} ended with its background work (tasks ${names}) still held; the CLI ends a session's background work with it, so none of it runs now.`,
+    );
+  }
+  for (const s of runStepsOfSession(store, id)) {
+    const marker = ledger(store).get(s.step)?.marker;
+    const alive = s.state === "running" && marker !== undefined ? safeAlive(procs, marker.pgid) : false;
+    lines.push(`Kernel run step ${s.step} (${firstWords(s.command)}) that session ${id} started: ${s.state === "running" ? (alive ? `running now (process group ${marker?.pgid} alive)` : "not seen to end yet, and its process group is gone (the next check records it died)") : s.state}.`);
+  }
+  return lines;
+}
+
+function safeAlive(procs: Pick<RunStepProcs, "isGroupAlive">, pgid: number): boolean {
+  try {
+    return procs.isGroupAlive(pgid);
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `dir` is a run-step directory (for tests and the janitor). */
+export function isRunStepDir(dir: string): boolean {
+  return existsSync(join(dir, "marker.json"));
+}
+
+/** One check at a time per store, at most every `RUN_STEP_CHECK_MS` unless forced (a system wake). */
+const stepPass = new WeakMap<Store, { last: number; running: boolean }>();
+
+/** The due-work entry: start `checkRunSteps` off the tick (never awaited), throttled, one pass at a time. */
+export function runStepsDue(store: Store, deps: RunStepCheckDeps, force = false): void {
+  const nowMs = deps.now().getTime();
+  const state = stepPass.get(store) ?? { last: Number.NEGATIVE_INFINITY, running: false };
+  if (state.running || (!force && nowMs - state.last < RUN_STEP_CHECK_MS)) return;
+  state.last = nowMs;
+  state.running = true;
+  stepPass.set(store, state);
+  void checkRunSteps(store, deps)
+    .catch(() => [])
+    .finally(() => {
+      state.running = false;
+    });
+}
