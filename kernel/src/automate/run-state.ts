@@ -333,7 +333,7 @@ export function readRunState(checkout: string, opts: { readonly ps?: PsRead; rea
 }
 
 /**
- * D94: each unsettled lane's own run file in its lane folder (`<lane path>/.supervisor/automate/<lane run_id>.md`), by
+ * D97: each unsettled lane's own run file in its lane folder (`<lane path>/.supervisor/automate/<lane run_id>.md`), by
  * lane. Loomwright keeps a converted lane's file there (live: `automate-2026-12-09-005520`'s L16 and L17 read
  * `awaiting_merge` with their PRs while the parent's card read them `stopped` with none). Read only for a row whose lane
  * is not done or abandoned, whose path is inside this run's lanes folder (`isLaneDirOf`), and whose file is a regular
@@ -385,7 +385,7 @@ function withLanes(
       rows === undefined
         ? undefined
         : rows.map((row): RunLane => {
-            // The lane's file beside the parent's, else (D94) its own in the lane's folder.
+            // The lane's file beside the parent's, else (D97) its own in the lane's folder.
             const file = (row.run_id === null || parentOf.get(row.run_id)?.parent_run_id !== run.run_id ? undefined : byId.get(row.run_id)) ?? laneFiles.get(run.run_id)?.get(row.lane);
             const kernel = kernelStates.get(run.run_id)?.get(row.lane);
             return {
@@ -462,14 +462,14 @@ export interface PausedRun {
   /** Every lane of a parallel run (`RunLane`: lane, state, PR), shown as rows in the run's own card; `[]` for none. */
   readonly lane_runs: readonly RunLane[];
   /**
-   * D94: the run's lanes that are neither in flight (`lanes`) nor done nor abandoned, each with its row's state
+   * D97: the run's lanes that are neither in flight (`lanes`) nor done nor abandoned, each with its row's state
    * (`awaiting_merge`, `stopped`, …): parked, waiting on the run's coordinator. With any, the run is a parallel run
    * between its coordinator's turns, never `stranded`; its Resume is that coordinator's `--resume`.
    */
   readonly parked_lanes: readonly { readonly lane: string; readonly state: string }[];
 }
 
-/** The lanes of `run` neither in flight, done nor abandoned, with their row's state (D94). Pure. */
+/** The lanes of `run` neither in flight, done nor abandoned, with their row's state (D97). Pure. */
 export function parkedLanesOf(run: Pick<RunFile, "lanes" | "lane_runs">): { readonly lane: string; readonly state: string }[] {
   const live = new Set(lanesInFlight(run).map((l) => l.lane));
   return (run.lane_runs ?? []).filter((l) => !live.has(l.lane) && l.state !== "done" && l.state !== "abandoned").map((l) => ({ lane: l.lane, state: l.state }));
@@ -482,7 +482,7 @@ export function parkedLanesOf(run: Pick<RunFile, "lanes" | "lane_runs">): { read
  * (23l: stranded). A live holder means the run is running, so it is never listed
  * then. A `running` run with lanes in flight is listed with them and
  * `stranded: false`: its coordinator ended, its lanes did not. So is one whose
- * lanes are parked (`parked_lanes`, D94): they wait on its coordinator. Whether a kernel
+ * lanes are parked (`parked_lanes`, D97): they wait on its coordinator. Whether a kernel
  * session is still starting it is the caller's check.
  */
 export function pausedRuns(read: Extract<RunStateRead, { ok: true }>): PausedRun[] {

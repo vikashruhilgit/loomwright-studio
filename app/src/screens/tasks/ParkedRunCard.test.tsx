@@ -626,9 +626,9 @@ describe("a retired run Loomwright did not close", () => {
   });
 });
 
-// D94, live 2026-12-15 (`automate-2026-12-09-005520`): lanes parked at `awaiting_merge` read "stranded", and session
+// D97, live 2026-12-15 (`automate-2026-12-09-005520`): lanes parked at `awaiting_merge` read "stranded", and session
 // 602's last words, a command for the owner to type among them, read as the run's state.
-describe("a parallel run whose lanes are parked (D94)", () => {
+describe("a parallel run whose lanes are parked (D97)", () => {
   const RUN_ID = "automate-2026-12-09-005520";
   const parked = (over: Partial<PausedRunView> = {}): PausedRunView =>
     run({

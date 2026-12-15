@@ -162,7 +162,7 @@ p.parked-run-last {
 .parked-run-last-head {
   font-weight: 600;
 }
-/* D94: a command the session told the owner to type, and the Studio action in its place. */
+/* D97: a command the session told the owner to type, and the Studio action in its place. */
 .parked-run-command {
   display: block;
 }

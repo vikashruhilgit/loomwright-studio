@@ -239,7 +239,7 @@ describe("the Queue tab's live or parked run", () => {
   // Live, 2026-12-15 (`automate-2026-12-09-005520`, read-only): wave 6's L16 and L17 converted and parked at
   // `awaiting_merge` with their PRs, L18 abandoned, L1-L15 done, no lane process. The card read "Stranded", labelled
   // the reply "Reply to the run", and relayed session 602's last words as the run's state, including a command for the
-  // owner to type, while no wave PR existed (D94).
+  // owner to type, while no wave PR existed (D97).
   it("2026-12-15 live: a run whose lanes are parked keeps the parallel framing, and the session's words read as its report with Resume in place of its command", async () => {
     const parked = stranded({
       stranded: false,

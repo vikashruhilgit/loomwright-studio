@@ -231,7 +231,7 @@ test("stranded: Resume and the reply box in the row, and no separate card below"
   await screenshots(page, "stranded", testInfo);
 });
 
-// D94, live 2026-12-15 (`automate-2026-12-09-005520`, read-only): L16 and L17 parked at `awaiting_merge` with their
+// D97, live 2026-12-15 (`automate-2026-12-09-005520`, read-only): L16 and L17 parked at `awaiting_merge` with their
 // PRs, no lane process. The row read "Stranded", "Reply to the run", and session 602's words as the run's state,
 // including a command for the owner to type.
 const lanesParked: PausedRunView = {

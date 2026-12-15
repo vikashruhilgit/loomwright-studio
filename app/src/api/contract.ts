@@ -2965,7 +2965,7 @@ export interface PausedRunView {
    */
   readonly lane_runs?: readonly { readonly lane: string; readonly run_id: string | null; readonly item: string | null; readonly state: string; readonly pr: string | null }[];
   /**
-   * D94: the lanes neither in flight, done nor abandoned, each with its row's state (`awaiting_merge`, `stopped`, …):
+   * D97: the lanes neither in flight, done nor abandoned, each with its row's state (`awaiting_merge`, `stopped`, …):
    * parked, waiting on the run's coordinator. With any, the run is a parallel run between its coordinator's turns,
    * never `stranded`. Run-file text (untrusted). Absent from an older kernel.
    */

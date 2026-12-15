@@ -146,7 +146,7 @@ describe("a running run with lanes in flight is not stranded (bug A)", () => {
     expect(resumeWouldDoubleDrain(read, RUN)).toBe(true);
   });
 
-  it("is parked, not stranded, once no lane is in flight but one is parked (the live run after the answer: L1 at scope_hold); Resume wakes its coordinator (D94)", () => {
+  it("is parked, not stranded, once no lane is in flight but one is parked (the live run after the answer: L1 at scope_hold); Resume wakes its coordinator (D97)", () => {
     table([["L1", "40959", "launched"]]);
     question("L1", Q, LANE_RESUME_GRACE_MS + 60_000);
     const read = readRunState(env.checkout, { ps: psNone });
@@ -167,7 +167,7 @@ describe("a running run with lanes in flight is not stranded (bug A)", () => {
   // Live, 2026-12-15 (`automate-2026-12-09-005520`, read-only): wave 6's L16 and L17 were converted, their own run files
   // (in each lane's folder, not beside the parent's) reading `awaiting_merge` with their PRs, and no lane process. The
   // card read the run "stranded" and the two rows "stopped" with no PR. L18 was abandoned and L1-L15 removed.
-  it("reads a converted lane's own run file in its lane folder: its row and its parked state carry the file's status and PR (D94)", () => {
+  it("reads a converted lane's own run file in its lane folder: its row and its parked state carry the file's status and PR (D97)", () => {
     table([["L15", "1", "removed"], ["L16", "6584", "launched"], ["L17", "12099", "launched"], ["L18", "63297", "abandoned"]]);
     for (const [lane, pr] of [["L16", 1193], ["L17", 1195]] as const) {
       mkdirSync(join(laneDir(lane), ".supervisor", "automate"), { recursive: true });

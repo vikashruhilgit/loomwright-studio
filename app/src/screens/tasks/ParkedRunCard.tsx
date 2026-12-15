@@ -220,7 +220,7 @@ export function canReply(run: PausedRunView): boolean {
 }
 
 /**
- * How the card frames a parallel run (D94): `running` while any lane is in flight (its coordinator ended, they work
+ * How the card frames a parallel run (D97): `running` while any lane is in flight (its coordinator ended, they work
  * on), `parked` while none is but some wait on the coordinator (`parked_lanes`: `awaiting_merge`, `stopped`, …), and
  * `null` for a run with neither (a sequential run, or a parallel one whose every lane is done or abandoned). Both
  * kinds keep the parallel framing: the reply reaches the run's coordinator, never "the run".
@@ -239,7 +239,7 @@ export function parkedLanesText(parked: NonNullable<PausedRunView["parked_lanes"
 const COMMAND = /(?<![\w/:.])\/((?:[a-z][a-z0-9-]*:)?[a-z][a-z0-9-]*)(?![\w/.:-])((?:[ \t]+--?[A-Za-z][\w-]*(?:[ \t]+(?!-)[A-Za-z0-9._:-]+)?)*)/g;
 
 /**
- * D94: the commands a run session's text tells the owner to type, once each, in order. `resume` is true for
+ * D97: the commands a run session's text tells the owner to type, once each, in order. `resume` is true for
  * `/automate --resume <this run>` (or `/loomwright:automate …`): exactly what the card's Resume queues (`/loomwright:automate
  * --resume <run_id>`), so the card points there. The owner never types a command in Studio. Pure.
  */
@@ -257,7 +257,7 @@ export function sessionCommands(message: string, runId: string): { readonly comm
 }
 
 /**
- * A run session's last words as what they are (D94): that session's own report, which Studio has not checked against
+ * A run session's last words as what they are (D97): that session's own report, which Studio has not checked against
  * the run, never the run's state. Live, 2026-12-15: session 602 told the owner "The wave PR is yours to merge … After
  * you merge it, run `/automate --resume …`" while no wave PR existed. Each command it tells the owner to type gets a
  * line under it: its own run's resume points to Resume (with why it is off, when it is), any other says Studio has no
@@ -298,7 +298,7 @@ export function SessionReport({
   );
 }
 
-/** The head over a session's report (D94): whose words they are, and that Studio hasn't checked them. */
+/** The head over a session's report (D97): whose words they are, and that Studio hasn't checked them. */
 export function sessionReportHead(id: number | string, hash = true): string {
   return `Session ${hash ? "#" : ""}${id}'s report, in its own words (Studio hasn't checked it)`;
 }
