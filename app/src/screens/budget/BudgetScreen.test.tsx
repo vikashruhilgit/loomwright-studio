@@ -6,7 +6,7 @@
 // the keyboard and the ⌘K commands. The real kernel's routes are covered by
 // `kernel/test/gui-budget-audit.test.ts`; the built app by `e2e/budget.spec.ts`.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiRequest, ApiResult, AuditEvent, BudgetCapState, BudgetLimitUsage, BudgetUsageResponse, BudgetUsageRow, PlaybookListing, RosterEntry, StatusBody } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
@@ -19,6 +19,7 @@ import { Subtitle } from "./Subtitle";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   window.location.hash = "";
 });
 
@@ -46,6 +47,10 @@ const STATUS: StatusBody = {
 const UNREACHABLE: ApiResult<unknown> = { ok: false, status: 0, connection: { state: "unreachable", reason: "daemon_not_running" } };
 const refused = (status: number, body: { readonly error: string } & Record<string, unknown>): ApiResult<unknown> => ({ ok: false, status, body });
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+/** Fake the clock and the timers the live throttle uses (`Date.now`, `setTimeout`); `afterEach` puts the real ones back. Call it after the mount: `waitFor` polls on real timers. */
+const useFakeClock = (): void => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+};
 
 function agent(id: string, name: string, shape: string, hue: string): RosterEntry {
   return { id, display_name: name, avatar: { shape, hue }, status: "active", created_by: null, approval_id: null, model: null, settings_error: null, tokens_today: 0, tokens_per_day: null, sessions_running: 0, sessions_at_once: null };
@@ -902,14 +907,22 @@ describe("live updates", () => {
     expect(screen.getAllByTestId(IDS.dayRow)).toHaveLength(7);
   });
 
-  it("a burst of events is throttled to a read or two", async () => {
+  it("a burst of events is throttled to one read at once and one trailing read", async () => {
     const kernel = await start();
+    // The throttle reads the clock (`Date.now`) and schedules its trailing read (`setTimeout`), so the burst runs on a
+    // fake clock: on the real one a loaded machine can spread eight renders past the window, and the throttle is then
+    // right to read again.
+    useFakeClock();
     const before = reads(kernel, "GET /budget/usage").length;
+    const extra = (): number => reads(kernel, "GET /budget/usage").length - before;
     for (let i = 0; i < 8; i += 1) emit(kernel, "session_status");
-    await sleep(THROTTLE * 5);
-    const extra = reads(kernel, "GET /budget/usage").length - before;
-    expect(extra).toBeGreaterThanOrEqual(1);
-    expect(extra).toBeLessThanOrEqual(2);
+    expect(extra()).toBe(1);
+    act(() => vi.advanceTimersByTime(THROTTLE - 1));
+    expect(extra()).toBe(1);
+    act(() => vi.advanceTimersByTime(1));
+    expect(extra()).toBe(2);
+    act(() => vi.advanceTimersByTime(THROTTLE * 5));
+    expect(extra()).toBe(2);
   });
 
   it("the audit log's first page follows the feed; an older page does not move", async () => {
@@ -925,8 +938,10 @@ describe("live updates", () => {
     const ids = texts(IDS.auditId);
     const auditReads = reads(kernel, "GET /audit").length;
     kernel.events = [ev(402, "budget_limit_reached", { agent: "mason", text: "newer still" }), ...kernel.events];
+    // On the fake clock, so "no read" means the throttle's whole window passed, not that a loaded machine was slow.
+    useFakeClock();
     emit(kernel, "budget_limit_reached");
-    await sleep(THROTTLE * 4);
+    act(() => vi.advanceTimersByTime(THROTTLE * 4));
     expect(reads(kernel, "GET /audit")).toHaveLength(auditReads);
     expect(texts(IDS.auditId)).toEqual(ids);
   });
