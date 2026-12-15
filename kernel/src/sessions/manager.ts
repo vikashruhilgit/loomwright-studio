@@ -57,6 +57,7 @@ import { DRY_RUN_DENY_MESSAGE, classifyDryRunCall, dryRunUsage } from "./dry-run
 import { GITHUB_CLI_DENY_REASON, draftDecision, draftDenyReason, draftPayloadOf, githubCliDecision } from "./draft-mode.js";
 import { latestOrphanReason } from "./orphans.js";
 import { SESSION_COMPACTED_EVENT, SESSION_CONTEXT_EVENT, contextTokensOf, contextWindowOf } from "./context-size.js";
+import { readScopeVerdict, scopedGithubToolNames, searchToolOptIn } from "./read-scope.js";
 import { ALWAYS_HELD_TOOLS, boundaryDecision, boundaryDenyReason, classifyToolCall, decideToolUse, freezePolicy, mayCreateRunFile, NEVER_CATEGORIES, runGateView, runSystemPrompt, safeRunFileCreation, shellCommandOf, writeToolPath } from "./policy.js";
 import type { NeverCategory, ToolCallClass, ToolDecisionReason } from "./policy.js";
 import { laneAnswerRelayOf, recordLaneAnswerRelay } from "./lane-answer-relay.js";
@@ -694,6 +695,13 @@ function checkPolicy(policy: unknown): ToolPolicy {
   }
   if (p.declaredChecksBase !== undefined && (typeof p.declaredChecksBase !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(p.declaredChecksBase))) {
     throw new SessionError("invalid_params", "policy declaredChecksBase must be a commit id");
+  }
+  // D96: kernel-only, set by the brain handler for a Manager wake: absolute roots and owner/repo names.
+  if (
+    p.readScope !== undefined &&
+    (typeof p.readScope !== "object" || p.readScope === null || !isStringArray(p.readScope.roots) || !isStringArray(p.readScope.repos) || !p.readScope.roots.every((r) => r.startsWith("/")))
+  ) {
+    throw new SessionError("invalid_params", "policy readScope must be {roots: absolute paths, repos: owner/repo names}");
   }
   return freezePolicy(p as ToolPolicy);
 }
@@ -2065,6 +2073,9 @@ export class SessionManager {
       permissionMode: config.permissionMode,
       cwd: config.cwd,
       settingSources: [],
+      // D96: the CLI lists Glob and Grep only when the launch names them (probed on 2.1.284, `read-scope.ts`): pass the
+      // policy's own, so a session granted them has them. The gate below still decides every call.
+      ...(searchToolOptIn(live.policy.allowedTools).length === 0 ? {} : { allowedTools: searchToolOptIn(live.policy.allowedTools) }),
       plugins: [{ type: "local", path: config.loomwrightPath }],
       // Start and resume share this line, so they cannot diverge; the kernel's value wins.
       env: { ...config.env, ...TOOL_DEFERRAL_OFF },
@@ -3498,6 +3509,14 @@ export class SessionManager {
           // A Monitor's `command` is a shell command too (25c): recorded, checked and railed as a Bash call.
           command = shellCommandOf(input.tool_name, input.tool_input);
           let d = decideToolUse(samplerPinnedPolicy(live.policy, command, () => this.getSession(live.id)?.cwd), input.tool_name, input.tool_input);
+          // D96: a Manager wake reads only its runs' paths and its projects' repos.
+          if (d.decision === "allow" && live.policy.readScope !== undefined) {
+            const scoped = readScopeVerdict(live.policy.readScope, input.tool_name, input.tool_input, input.cwd);
+            if (!scoped.ok) {
+              d = { decision: "deny", reason: "read_scope" };
+              refusal = scoped.detail;
+            }
+          }
           // A new run's first run file (`loomwright_run_file_created`): safe mode only, and only while nothing is there.
           if (d.reason === "loomwright_run_state" && mayCreateRunFile(live.policy)) {
             const created = safeRunFileCreation(input.tool_name, input.tool_input, input.cwd);
@@ -3706,7 +3725,7 @@ export class SessionManager {
           permissionDecisionReason:
             reason === "dry_run"
               ? DRY_RUN_DENY_MESSAGE
-              : reason === "held_refused" || reason === "owner_hold" || reason === "kernel_step"
+              : reason === "held_refused" || reason === "owner_hold" || reason === "kernel_step" || reason === "read_scope"
                 ? (refusal ?? reason)
                 : reason === "agent_boundary" && category !== undefined
                   ? boundaryDenyReason(category)
@@ -3984,11 +4003,14 @@ export class SessionManager {
    * nothing here reads the disk or refuses; absent when it is empty.
    */
   #sessionPolicy(policy: ToolPolicy, agent: string | null, playbook: number | null, forceDraft = false, githubToken = false, scriptPaths: readonly string[] = []): ToolPolicy {
-    const connectors = Object.freeze([...new Set(this.#grantedConnectors(agent))]);
+    // D96: a Manager wake's read scope names its projects' repos: it reads them through the kernel's GitHub read tools,
+    // whatever its charter's connectors (a page run's charter may hold none, D56), and only those repos (the gate).
+    const scopedRepos = (policy.readScope?.repos.length ?? 0) > 0;
+    const connectors = Object.freeze([...new Set([...this.#grantedConnectors(agent), ...(scopedRepos ? (["github"] as const) : [])])]);
     let mode: PlaybookMode | undefined = forceDraft ? "draft" : undefined;
     if (!forceDraft && playbook !== null) mode = this.#storedMode(playbook);
     const githubWrite = githubToken && connectors.includes("github");
-    const proxies = this.#grantedProxyTools(agent, connectors);
+    const proxies = [...this.#grantedProxyTools(agent, connectors), ...(scopedRepos ? scopedGithubToolNames() : [])];
     return Object.freeze({
       ...policy,
       ...(proxies.length === 0 ? {} : { allowedTools: Object.freeze([...new Set([...policy.allowedTools, ...proxies])]) }),

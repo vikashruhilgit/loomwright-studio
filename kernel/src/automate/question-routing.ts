@@ -61,7 +61,8 @@ import { defineTool } from "../features/contribution.js";
 import type { ContributedTool } from "../features/contribution.js";
 import { catalogLabel, labelsMatch, offeredLabel, ownerOnlyOption, policyAnswerable, readGateCatalog } from "../loomwright/gate-catalog.js";
 import type { CatalogRead } from "../loomwright/gate-catalog.js";
-import { MAX_LANE_PARTS, answerLane, installOfSession, laneCardsOf, scopeGateOf, scopeWaitOf } from "../loomwright/lane-view.js";
+import { requestEscalationCard } from "./escalation-card.js";
+import { LANE_QUESTION_NOTIFIED_EVENT, MAX_LANE_PARTS, answerLane, installOfSession, laneCardsOf, scopeGateOf, scopeWaitOf } from "../loomwright/lane-view.js";
 import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneInbox, lanesRootOf, runScript } from "../loomwright/lanes.js";
 import type { LaneQuestionPart, ScriptRun } from "../loomwright/lanes.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
@@ -76,7 +77,7 @@ import { CONTINUABLE_STATUSES } from "../sessions/types.js";
 import type { Store } from "../store/index.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { isRunId } from "./run-state.js";
-import { AUTOMATE_RUN_KEY, RUN_REPLY_MAX, continuePayloadOf, lastSessionMessage, laterRunSessionOf, runLaunchOf } from "./run-sessions.js";
+import { AUTOMATE_RUN_KEY, RUN_REPLY_MAX, continuationQueued, continuePayloadOf, lastSessionMessage, laterRunSessionOf, runLaunchOf } from "./run-sessions.js";
 import type { RunLaunch } from "./run-sessions.js";
 import { CONTRADICTS_PRIOR, MAX_PRIOR_ANSWERS, PRIOR_STANCES, checkPriorAcks, lanesNamed, priorAnswers } from "./prior-answers.js";
 import type { PriorAck, PriorAnswer, QuestionScope } from "./prior-answers.js";
@@ -403,18 +404,8 @@ function stoppedSession(store: Store, sessionId: number): { ctx: RunContext } | 
   return { ctx };
 }
 
-/** Whether a `continue` of `sessionId` is queued and not yet handled. */
-export function continuationQueued(store: Store, sessionId: number): boolean {
-  return (
-    (store
-      .prepare<[number], number>(
-        `SELECT COUNT(*) FROM event_queue WHERE kind = 'message' AND status = 'pending' AND json_valid(payload_json)
-           AND json_extract(payload_json, '$.${AUTOMATE_RUN_KEY}.kind') = 'continue' AND json_extract(payload_json, '$.${AUTOMATE_RUN_KEY}.session') = ?`,
-      )
-      .pluck()
-      .get(sessionId) as number) > 0
-  );
-}
+/** Whether a `continue` of `sessionId` is queued and not yet handled (moved to `./run-sessions.ts` for D96's card). */
+export { continuationQueued };
 
 /**
  * Whether the project's settings let its Manager answer `kind` now, apart from the run's cap: settings saved with a
@@ -1162,7 +1153,12 @@ function groundText(ground: EscalationGround | undefined): string {
  * D65: in auto mode it names its `ground` (risky, diversion, cannot_answer); `explain_approval` explains an approval card
  * the owner alone decides, which stays pending.
  */
-export function escalateRunQuestion(store: Store, callerSession: number, input: { approval_id?: number; session_id?: number; lane?: LaneRef; reason: string; ground?: EscalationGround }, now: Date): ManagerResult {
+export function escalateRunQuestion(
+  store: Store,
+  callerSession: number,
+  input: { approval_id?: number; session_id?: number; lane?: LaneRef; reason: string; ground?: EscalationGround; recommendation?: string; evidence?: readonly Citation[] },
+  now: Date,
+): ManagerResult {
   const agent = callerAgent(store, callerSession);
   if (typeof agent !== "string") return agent;
   if ([input.approval_id, input.session_id, input.lane].filter((v) => v !== undefined).length !== 1) return no("invalid_input", "name the question by exactly one of approval_id, session_id or lane");
@@ -1176,9 +1172,18 @@ export function escalateRunQuestion(store: Store, callerSession: number, input: 
     if (refused !== undefined) return refused;
     const { lane, tool_use_id } = input.lane;
     const reason = input.reason.trim().slice(0, MAX_REASON);
-    appendEvent(store, ESCALATED_EVENT, { sessionId: found.run.coordinator_session, taskId: null }, { by: agent, workspace_id: found.workspaceId, run_id: found.run.parent_run_id, lane, tool_use_id, reason, ground: ground ?? null }, now.toISOString());
-    notifyOwner(store, `${agent} left lane ${lane}'s question for you${why}`, [`Run ${found.run.parent_run_id}, lane ${lane}: answer it on the Lanes page.`, `Why: ${reason}`], now);
-    return { ok: true, escalated: true };
+    // D96: the escalation reaches the owner as a card. A lane question with a card of its own names it; one without gets one.
+    const laneCard = laneCardsOf(store).find((c) => c.lane_run === found.run.id && c.lane === lane && c.tool_use_id === tool_use_id)?.approval_id;
+    const target = { kind: "lane" as const, lane_run: found.run.id, parent_run_id: found.run.parent_run_id, lane, tool_use_id };
+    const carried = escalationEvidence(store, input, ground, found.workspaceId, found.checkout, found.run.parent_run_id, agent, laneCard === undefined);
+    if ("ok" in carried) return carried;
+    const card =
+      laneCard !== undefined
+        ? { id: laneCard, created: false }
+        : requestEscalationCard(store, { manager: agent, workspace_id: found.workspaceId, run_id: found.run.parent_run_id, checkout: found.checkout, target, question: laneQuestionText(store, found.run.id, lane, tool_use_id), reason, ground: ground ?? null, ...carried }, now);
+    appendEvent(store, ESCALATED_EVENT, { sessionId: found.run.coordinator_session, taskId: null }, { by: agent, workspace_id: found.workspaceId, run_id: found.run.parent_run_id, lane, tool_use_id, reason, ground: ground ?? null, card: card.id, ...escalationRecord(carried) }, now.toISOString());
+    notifyOwner(store, `${agent} left lane ${lane}'s question for you${why}`, [`Run ${found.run.parent_run_id}, lane ${lane}: approval ${card.id} waits in Approvals with the Manager's recommendation and evidence; answer it on the Lanes page.`, `Why: ${reason}`, ...recommendationLines(carried)], now);
+    return { ok: true, escalated: true, approval_id: card.id, card_created: card.created };
   }
   const approval = input.approval_id === undefined ? undefined : getApproval(store, input.approval_id);
   const sessionId = input.approval_id !== undefined ? approval?.requesting_session : input.session_id;
@@ -1190,10 +1195,91 @@ export function escalateRunQuestion(store: Store, callerSession: number, input: 
   const refused = groundProblem(store, ctx.workspaceId, ground, isQuestion);
   if (refused !== undefined) return refused;
   const reason = input.reason.trim().slice(0, MAX_REASON);
-  appendEvent(store, ESCALATED_EVENT, { sessionId, taskId: null }, { by: agent, workspace_id: ctx.workspaceId, session: sessionId, approval_id: input.approval_id ?? null, reason, ground: ground ?? null }, now.toISOString());
-  const where = input.approval_id === undefined ? `Session ${sessionId} waits for your Reply.` : ground === "explain_approval" ? `Approval ${input.approval_id} waits in Approvals: only you decide it.` : `Approval ${input.approval_id} waits in Approvals.`;
-  notifyOwner(store, ground === "explain_approval" ? `${agent} explains approval ${input.approval_id} for you` : `${agent} left a run's question for you${why}`, [where, `${ground === "explain_approval" ? "Explanation" : "Why"}: ${reason}`], now);
-  return { ok: true, escalated: true };
+  const runId = (typeof ctx.launch.run.run_id === "string" ? ctx.launch.run.run_id : undefined) ?? activeRunId(store, ctx.checkout) ?? "(run unknown)";
+  // D96 (live, event 122534 / notification 402): a stop question has no card, so its escalation was a notification
+  // alone. While the session still waits (`stoppedSession`), the kernel holds the owner a card for it.
+  const waits = input.approval_id === undefined && !("ok" in stoppedSession(store, sessionId));
+  const carried = escalationEvidence(store, input, ground, ctx.workspaceId, ctx.checkout, runId, agent, waits);
+  if ("ok" in carried) return carried;
+  const card = waits
+    ? requestEscalationCard(store, { manager: agent, workspace_id: ctx.workspaceId, run_id: runId, checkout: ctx.checkout, target: { kind: "stop", session: sessionId }, question: lastSessionMessage(store, sessionId) ?? "(the session left no words)", reason, ground: ground ?? null, ...carried }, now)
+    : undefined;
+  appendEvent(
+    store,
+    ESCALATED_EVENT,
+    { sessionId, taskId: null },
+    { by: agent, workspace_id: ctx.workspaceId, session: sessionId, approval_id: input.approval_id ?? null, reason, ground: ground ?? null, ...(card === undefined ? {} : { card: card.id }), ...escalationRecord(carried) },
+    now.toISOString(),
+  );
+  const where =
+    card !== undefined
+      ? `Session ${sessionId} waits on you: approval ${card.id} in Approvals carries the Manager's recommendation and the evidence it read.`
+      : input.approval_id === undefined
+        ? `Session ${sessionId} waits for your Reply.`
+        : ground === "explain_approval"
+          ? `Approval ${input.approval_id} waits in Approvals: only you decide it.`
+          : `Approval ${input.approval_id} waits in Approvals.`;
+  notifyOwner(store, ground === "explain_approval" ? `${agent} explains approval ${input.approval_id} for you` : `${agent} left a run's question for you${why}`, [where, `${ground === "explain_approval" ? "Explanation" : "Why"}: ${reason}`, ...recommendationLines(carried)], now);
+  return { ok: true, escalated: true, ...(card === undefined ? {} : { approval_id: card.id, card_created: card.created }) };
+}
+
+/** D96: an escalation's recommendation and evidence, checked, as the card and the event carry them. */
+type CarriedEvidence = { readonly recommendation?: string; readonly evidence: readonly Citation[] };
+
+/**
+ * D96: the recommendation and evidence an escalation carries, or the refusal. Evidence quotes are checked verbatim as an
+ * answer's citations are (auto mode: D65's wider roots). An escalation that holds the owner a new card (`carded`) on the
+ * ground risky or diversion must say what it recommends and cite what it read: the owner decides from the card.
+ */
+function escalationEvidence(
+  store: Store,
+  input: { readonly recommendation?: string; readonly evidence?: readonly Citation[] },
+  ground: EscalationGround | undefined,
+  workspaceId: number,
+  checkout: string,
+  runId: string,
+  agent: string,
+  carded: boolean,
+): CarriedEvidence | ManagerResult {
+  const recommendation = input.recommendation?.trim();
+  const evidence = input.evidence ?? [];
+  if (carded && (ground === "risky" || ground === "diversion")) {
+    if (recommendation === undefined || recommendation === "") return no("recommendation_required", `a ${ground} escalation becomes the owner's card: say what you recommend (recommendation) and what you read (evidence)`);
+    if (evidence.length === 0) return no("evidence_required", `a ${ground} escalation becomes the owner's card: cite what you read (evidence, each {file, quote} verbatim)`);
+  }
+  if (evidence.length > 0) {
+    const auto = questionSettings(store, workspaceId)?.auto_mode === true;
+    const problem = citationProblem(store, evidence, checkout, agent, [], auto ? { roots: autoCitationRoots(store, checkout, runId), repo: repoOf(store, workspaceId) } : undefined);
+    if (problem !== undefined) return no("citation_refused", problem);
+  }
+  return { ...(recommendation === undefined || recommendation === "" ? {} : { recommendation: recommendation.slice(0, RUN_REPLY_MAX) }), evidence };
+}
+
+function escalationRecord(c: CarriedEvidence): Record<string, unknown> {
+  return { ...(c.recommendation === undefined ? {} : { recommendation: c.recommendation }), ...(c.evidence.length === 0 ? {} : { evidence: c.evidence }) };
+}
+
+function recommendationLines(c: CarriedEvidence): string[] {
+  return [...(c.recommendation === undefined ? [] : [`Recommendation: ${c.recommendation.slice(0, 1000)}`]), ...c.evidence.map((e) => `Source: ${e.file}: "${e.quote}"`)];
+}
+
+/** D96: the lane question's text as the kernel recorded it (`lane_question_notified`), for its escalation card. */
+function laneQuestionText(store: Store, laneRun: number, lane: string, toolUseId: string): string {
+  const row = store
+    .prepare<[string, number, string, string], { q: string | null; o: string | null }>(
+      `SELECT json_extract(payload_json, '$.question') AS q, json_extract(payload_json, '$.options') AS o FROM events WHERE kind = ? AND json_valid(payload_json)
+         AND json_extract(payload_json, '$.lane_run') = ? AND json_extract(payload_json, '$.lane') = ? AND json_extract(payload_json, '$.tool_use_id') = ? ORDER BY id DESC LIMIT 1`,
+    )
+    .get(LANE_QUESTION_NOTIFIED_EVENT, laneRun, lane, toolUseId);
+  if (row === undefined) return "(the kernel recorded no text for this question)";
+  let options = "";
+  try {
+    const o = JSON.parse(row.o ?? "[]") as unknown;
+    if (Array.isArray(o)) options = `\nOptions: ${o.filter((x) => typeof x === "string").join(" | ")}`;
+  } catch {
+    // no options shown
+  }
+  return `${row.q ?? "(no question text)"}${options}`;
 }
 
 /** The Manager proposes which queued run should start next: shown to the owner; the order never changes here (lq1). */
@@ -1309,6 +1395,9 @@ export const QUESTION_TOOLS: readonly ContributedTool[] = Object.freeze([
       lane: laneShape.optional(),
       reason: z.string().min(1).max(MAX_REASON),
       ground: z.enum(ESCALATION_GROUNDS).optional(),
+      // D96: what the owner's card shows: the answer you would give, and what you read (each quote checked verbatim).
+      recommendation: z.string().max(RUN_REPLY_MAX).optional(),
+      evidence: z.array(citationShape).max(MAX_CITATIONS).optional(),
     },
     handler: (args, ctx) => result(escalateRunQuestion(ctx.store, ctx.sessionId, args, ctx.now())),
   }),

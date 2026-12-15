@@ -90,6 +90,7 @@ import { getAgent } from "../agents/registry.js";
 import { readAgentSettings } from "../agents/settings.js";
 import type { AgentSettingsRefusal } from "../agents/settings.js";
 import { AUTOMATE_RUN_KEY, handleAutomateRun } from "../automate/launch.js";
+import { managerReadScope } from "../automate/manager-reads.js";
 import { isManagerWakeRef, staleManagerWake } from "../automate/stale-run-wake.js";
 import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
 import { messageOf } from "../loop/internal.js";
@@ -473,9 +474,14 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     const prompt = continuing ? "" : contextOf(refs);
 
     // d. Start (or resume) the session: the step's first effect, so an admission refusal leaves nothing to repeat.
-    const { model, permissionMode, policy } = session;
+    const { model, permissionMode } = session;
     // D78: a Manager wake is admitted beside the Manager's own run sessions (its coordinator), not queued behind them.
-    const beside = isManagerWakeRef(event.sourceRef) ? { besideRuns: true as const } : {};
+    const managerWake = isManagerWakeRef(event.sourceRef);
+    const beside = managerWake ? { besideRuns: true as const } : {};
+    // D96: a Manager wake reads only its projects' runs (checkouts, lane folders, Loomwright's state, its memory) and
+    // their PRs through the kernel's GitHub read tools; the scope is the kernel's, not the charter's.
+    const readScope = managerWake ? managerReadScope(store, agent, cwd) : undefined;
+    const policy = readScope === undefined ? session.policy : { ...session.policy, readScope };
     let handle: SessionHandle | undefined;
     let started: { session_id: number; continuation?: Continuation } | { refused: string };
     try {

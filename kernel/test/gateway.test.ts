@@ -701,6 +701,7 @@ describe("every requestApproval call site maps to a known card kind (§4.6)", ()
     "loomwright/lane-view.ts": ["lane_question", "scope_hold"],
     "loomwright/lane-watchdog.ts": ["lane_watchdog"],
     "loomwright/run-stall.ts": ["run_stall"],
+    "automate/escalation-card.ts": ["manager_escalation"],
     "sessions/manager.ts": ["owner_question"],
     // The rail's hold (`holdOrUseGrant` → `insertApproval`): any rail-held tool.
     "approvals/store.ts": ["rail_call", "playbook_enable", "crew_grant"],
@@ -736,6 +737,7 @@ describe("every requestApproval call site maps to a known card kind (§4.6)", ()
       "loomwright/lane-view.ts": [cardKindOf(view({ ...lane, tool_use_id: "toolu_1" }, null), "tool"), cardKindOf(view({ ...lane, tool_use_id: "scope_hold", hold_key: "k" }, null), "tool")],
       "loomwright/lane-watchdog.ts": [cardKindOf(view({ source: "lane-watchdog", lane_run: 1, lane: "L1", key: "state L1 stalled" }, null), "tool")],
       "loomwright/run-stall.ts": [cardKindOf(view({ source: "run-stall", lane_run: 1, parent_run_id: "r", stall: 7 }, null), "tool")],
+      "automate/escalation-card.ts": [cardKindOf(view({ source: "manager-escalation", run_id: "r", target: { kind: "stop", session: 1 } }, null), "tool")],
       "sessions/manager.ts": [cardKindOf(view(questionPayload([Q("q?", "H", ["a", "b"])]), s), "rail")],
       "approvals/store.ts": [
         cardKindOf(view({ tool: "Bash", command: "git push", cwd: "/x" }, s), "rail"),

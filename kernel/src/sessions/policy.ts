@@ -11,6 +11,8 @@ import type { HeldLoomwrightStep, ToolPolicy } from "./types.js";
 export type ToolDecisionReason =
   | "tool_allowed"
   | "tool_not_allowed"
+  /** D96: a Manager wake's Read, Glob, Grep or GitHub read outside its `readScope` (`read-scope.ts`). */
+  | "read_scope"
   | "bash_prefix_allowed"
   | "bash_prefix_not_allowed"
   | "bash_command_not_string"
@@ -1967,5 +1969,6 @@ export function freezePolicy(policy: ToolPolicy): ToolPolicy {
     ...(policy.loomwrightLaneCoordinator === true ? { loomwrightLaneCoordinator: true } : {}),
     ...(policy.declaredChecks === undefined ? {} : { declaredChecks: Object.freeze(policy.declaredChecks.map((c) => Object.freeze([...c]))) }),
     ...(policy.declaredChecksBase === undefined ? {} : { declaredChecksBase: policy.declaredChecksBase }),
+    ...(policy.readScope === undefined ? {} : { readScope: Object.freeze({ roots: Object.freeze([...policy.readScope.roots]), repos: Object.freeze([...policy.readScope.repos]) }) }),
   });
 }
