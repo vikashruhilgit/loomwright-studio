@@ -528,6 +528,34 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const n = Array.isArray(tasks) ? tasks.length : 0;
     return `${sessionNo(r)} stayed open after its turn while ${n === 1 ? "a background task runs" : n > 1 ? `${n} background tasks run` : "its background work runs"}.`;
   },
+  // D95 (`kernel/src/sessions/manager.ts`): the held-input ceiling counts awake time only; a gap the computer slept
+  // through is recorded `{slept_ms, remaining_ms}` and does not spend the ceiling.
+  session_input_hold_slept: (p, r) => {
+    const f = fields(p);
+    const min = typeof f.slept_ms === "number" && Number.isFinite(f.slept_ms) ? Math.round(f.slept_ms / 60_000) : undefined;
+    return `${sessionNo(r)}'s held turn did not count${min === undefined ? " a sleep" : ` ${min} min the computer slept`} against its time limit.`;
+  },
+  // D95 (`kernel/src/sessions/run-steps.ts`): a coordinator's backgrounded Loomwright step run by the kernel itself.
+  // `run_step_started` is its marker (`{step, command, run_id, pid, …}`); `run_step_ended` `{step, run_id, outcome:
+  // "exited" | "died" | "killed", code, last_line}`; `run_step_settled` `{step, settled: "woke" | "joined" |
+  // "told_owner", why}`.
+  run_step_started: (p, r) => {
+    const g = reader(p);
+    return `The kernel runs ${r.sessionId === null ? "a session's" : `session ${r.sessionId}'s`} background step${withText(g("run_id"), " for run ")} itself, so it keeps running when the session ends.`;
+  },
+  run_step_ended: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const how = f.outcome === "exited" ? `finished${typeof f.code === "number" ? ` (exit ${f.code})` : ""}` : f.outcome === "killed" ? "was stopped" : f.outcome === "died" ? "died before it finished" : "ended";
+    return `A kernel run step${withText(g("run_id"), " of run ")} ${how}${f.after_sleep === undefined ? "" : ", found after the computer slept"}.`;
+  },
+  run_step_settled: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    if (f.settled === "woke") return "The kernel woke the run's coordinator after its step ended.";
+    if (f.settled === "joined") return "A step ended while the run's next start was already queued; nothing more was needed.";
+    return `A kernel run step ended and the kernel told you${paren(g("why"))}.`;
+  },
   // The owner's thread rollover (2026-12-12, `kernel/src/sessions/context-size.ts`, `kernel/src/brain/rollover.ts`).
   // `session_context` {tokens, window, model}: the conversation's size at a result; `session_compacted` {trigger,
   // pre_tokens, post_tokens}: the CLI compacted it on its own.
@@ -813,6 +841,13 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   // D91: the run stall net (`kernel/src/loomwright/run-stall.ts`): a linked run goes still with nothing working, coming
   // or pending (`{lane_run, parent_run_id, lanes}`), it moves again (`{stall, why}`), the owner is asked (`{stall,
   // approval_id, quiet_minutes, message_from}`), and a stall card's decision is acted on (`{approval_id, outcome}`).
+  // D95 (`kernel/src/loop/system-wake.ts`): the kernel noticed it had not run for a while, `{from, to, gap_ms, kind:
+  // "sleep" | "pause"}`, and re-checked its live runs at once.
+  system_wake_detected: (p) => {
+    const f = fields(p);
+    const min = typeof f.gap_ms === "number" && Number.isFinite(f.gap_ms) ? ` for ${Math.round(f.gap_ms / 60_000)} min` : "";
+    return `${f.kind === "sleep" ? "The computer slept" : "The kernel was paused"}${min}; on waking it re-checked every live run.`;
+  },
   run_stall_started: (p) => `Run${withText(reader(p)("parent_run_id"), " ")} went still: no lane working, nothing starting or running for it, and no card pending.`,
   run_stall_ended: (p) => {
     const g = reader(p);

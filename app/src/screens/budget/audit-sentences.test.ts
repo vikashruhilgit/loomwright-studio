@@ -121,6 +121,18 @@ describe("the machine watch's lines claim a wake only when the event records one
 });
 
 describe("the sentences", () => {
+  it("D95: kernel run steps, a sleep the held-input ceiling skipped, and a system wake", () => {
+    expect(auditSentence("run_step_started", { run_id: "automate-1" }, refs({ sessionId: 602 }))).toBe(
+      "The kernel runs session 602's background step for run automate-1 itself, so it keeps running when the session ends.",
+    );
+    expect(auditSentence("run_step_ended", { run_id: "automate-1", outcome: "exited", code: 0 }, refs())).toBe("A kernel run step of run automate-1 finished (exit 0).");
+    expect(auditSentence("run_step_ended", { outcome: "died", after_sleep: { from: "a", to: "b" } }, refs())).toBe("A kernel run step died before it finished, found after the computer slept.");
+    expect(auditSentence("run_step_settled", { settled: "woke" }, refs())).toBe("The kernel woke the run's coordinator after its step ended.");
+    expect(auditSentence("run_step_settled", { settled: "told_owner", why: "automate_mode_manual" }, refs())).toBe("A kernel run step ended and the kernel told you (automate_mode_manual).");
+    expect(auditSentence("session_input_hold_slept", { slept_ms: 32_400_000 }, refs({ sessionId: 602 }))).toBe("Session 602's held turn did not count 540 min the computer slept against its time limit.");
+    expect(auditSentence("system_wake_detected", { kind: "sleep", gap_ms: 32_460_000 }, refs())).toBe("The computer slept for 541 min; on waking it re-checked every live run.");
+  });
+
   it("the example: a recorded draft says it was recorded, not sent", () => {
     expect(auditSentence("draft_output_recorded", { draft_output_id: 3, tool: "gh pr review", summary: "gh pr review studio-sandbox #3" }, refs({ sessionId: 41 }))).toBe(
       "Draft review recorded for studio-sandbox #3. Recorded, not sent.",
