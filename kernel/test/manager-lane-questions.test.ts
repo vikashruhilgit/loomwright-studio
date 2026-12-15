@@ -325,6 +325,24 @@ describe("the Manager's lane answer goes through the owner's lane path (D64)", (
     expect(store.prepare("SELECT COUNT(*) FROM events WHERE kind = ?").pluck().get(ANSWERED_EVENT)).toBe(0);
   });
 
+  it("an escalation cites the lane's own requirement file as an answer may, with auto mode off (D96, one root set)", async () => {
+    allow(["LP-SAVE"], null);
+    const req = join(laneDir("L1"), ".supervisor", "requirements", "2026-11-13-220043-ci-check.md");
+    mkdirSync(join(laneDir("L1"), ".supervisor", "requirements"), { recursive: true });
+    writeFileSync(req, "# CI check\n\n## Status: pending\n\nthe owner asked how to make sure jargon doesn't come back\n");
+    await notify();
+    const evidence = [{ file: req, quote: "## Status: pending" }];
+    // The answer path takes it (the lane's requirements are one of its roots)...
+    expect(await answerLaneQuestion(store, session(MANAGER, "running"), { ...laneOf(), answer: "Save and exit", citations: evidence }, CATALOG, laneDeps())).toMatchObject({ ok: true });
+    // ...and so does the escalation, which reads the same roots: before D96's fix it was refused citation_refused.
+    const out = escalateRunQuestion(store, session(MANAGER, "running"), { lane: laneOf("L1", "toolu_save2"), reason: "the owner decides whether to defer", recommendation: "Defer", evidence }, T1);
+    expect(out).toEqual(expect.objectContaining({ ok: true }));
+    // A file outside the lane's own folders is still refused.
+    const elsewhere = join(laneDir("L1"), "notes.md");
+    writeFileSync(elsewhere, "## Status: pending\n");
+    expect(escalateRunQuestion(store, session(MANAGER, "running"), { lane: laneOf("L1", "toolu_save3"), reason: "x", evidence: [{ file: elsewhere, quote: "## Status: pending" }] }, T1)).toMatchObject({ ok: false, error: "citation_refused" });
+  });
+
   it("escalating a lane question records it and tells the owner; the tool takes exactly one of approval_id, session_id or lane", async () => {
     expect(escalateRunQuestion(store, session(MANAGER, "running"), { lane: laneOf(), reason: "the brief says nothing about it" }, T1)).toMatchObject({ ok: true });
     expect(JSON.parse(store.prepare("SELECT payload_json FROM events WHERE kind = 'run_question_escalated'").pluck().get() as string)).toMatchObject({ by: MANAGER, run_id: RUN, lane: "L1" });

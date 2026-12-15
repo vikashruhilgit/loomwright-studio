@@ -81,6 +81,7 @@ import type { CatalogRead, QuestionSettings } from "./question-routing.js";
 import { endReason, resumeComing } from "../loomwright/coordinator-wake.js";
 import { sessionWorkFacts } from "../sessions/run-steps.js";
 import { HOLD_STOP_REASON } from "../loomwright/update-hold.js";
+import { settleEscalationCards } from "./escalation-card.js";
 import { laneTwinOf } from "./lane-twin.js";
 import { cardHold, heldLanesOf, laneQuestionHold } from "../approvals/hold.js";
 import { lanesNamed, priorAnswers, priorAnswersLines } from "./prior-answers.js";
@@ -133,7 +134,7 @@ function projects(store: Store): Project[] {
 export function autoStanding(p: { readonly path: string }, runId: string | undefined, left: number | null | undefined, how: string): string {
   return [
     `Auto mode is on for this project (${leftText(left)}): the owner wants you to answer this yourself, whatever its header (a human-only code or a coordinator's own question included), with kernel_run_question_answer ${how}.`,
-    'Escalate with kernel_run_question_escalate only when answering would be risky (ground "risky") or would divert the run from its plan (ground "diversion"); with nothing you can quote, or a card the kernel won\'t answer, use ground "cannot_answer". Never guess.',
+    'Escalate with kernel_run_question_escalate only when answering would be risky (ground "risky") or would divert the run from its plan (ground "diversion"); with nothing you can quote, or a card the kernel won\'t answer, use ground "cannot_answer". Never guess. An escalation reaches the owner as a card: give it your recommendation (the answer you would give) and evidence (what you read, each {file, quote} verbatim); a risky or diversion escalation of a question with no card of its own needs both.',
     `Every answer needs a verbatim citation from the run's checkout (${p.path}), its lane checkouts (${runId === undefined ? `${p.path}-lanes/<run>/L*` : `${lanesRootFor(p.path, runId)}/L*`}), Loomwright's state under the Studio data dir, a PR fact the kernel holds (file "pr:<owner>/<repo>#<n>", quoted as "field: value", for example "ci_state: success"), or your memory.`,
     "An answer that abandons, deletes, dismisses or waives needs a reason. Waive is for validation: if the step can be validated before the merge, validate it and don't waive; waive only what can be checked only after the merge, and give post_merge_validation (what to check after the merge), which becomes a tracked follow-up.",
     "Approval cards (push, PR, merge, settings, charter or tool changes) stay the owner's: never try to decide one.",
@@ -164,17 +165,31 @@ export function lookupGuide(store: Store, manager: string, evidence: readonly st
     prefixes.length === 0
       ? `You have no shell: your charter grants no Bash command, so a Bash call (grep, cat, ls, find) is refused.${how.length === 0 ? "" : ` ${how.map((h, i) => (i === 0 ? h.charAt(0).toUpperCase() + h.slice(1) : h)).join(", ")}.`}`
       : `Bash only for commands that start with: ${prefixes.join(", ")} (no pipes, ;, $ or redirects).`,
-    `Where the evidence is (absolute paths): ${evidence.join("; ")}.`,
+    ...prReadLines(store, manager),
+    `Where the evidence is (absolute paths): ${evidence.join("; ")}. You read only inside your projects' checkouts, their -lanes folders, Loomwright's state and your memory (D96).`,
+    "What a session or an earlier wake wrote about the run's state (running, built, PR open, merged, green) is a claim, not a fact: before you state it or act on it, check it against what the kernel's own records say is running (a stop wake lists them, D95), the lane's own run file and phase, and for a PR kernel_github_pr_get with checks: true.",
     "If the kernel refuses a tool call, that is not a dead end: retry the same lookup with a tool listed above before you escalate. Escalate as cannot_answer only after the tools you hold found nothing to quote.",
   ];
   return lines.join(" ");
+}
+
+/** D96: the kernel's GitHub read tools a Manager wake lists for its projects' repos (not its charter's grant). */
+function prReadLines(store: Store, manager: string): string[] {
+  const repos = store
+    .prepare<[string], string>("SELECT DISTINCT w.repo FROM loomwright_project_crew c JOIN saved_workspaces w ON w.id = c.workspace_id WHERE c.manager = ? AND w.repo IS NOT NULL AND w.repo <> '' ORDER BY w.repo")
+    .pluck()
+    .all(manager);
+  if (repos.length === 0) return [];
+  return [`For a pull request of ${repos.join(", ")}, the kernel gives this wake read-only GitHub tools: kernel_github_pr_get with checks: true (CI and approvals at its head), kernel_github_pr_comments (review comments), kernel_github_pr_files and kernel_github_pr_diff.`];
 }
 
 /** Item 16: a run's evidence in checkout `checkout` (absolute), with its run file when the run is known. */
 function runEvidence(store: Store, checkout: string, runId: string | undefined): string[] {
   const sup = join(checkout, ".supervisor");
   return [
-    runId === undefined ? `the run files ${join(sup, "automate")}/<run>.md` : `the run file ${join(sup, "automate", `${runId}.md`)}`,
+    runId === undefined ? `the run files ${join(sup, "automate")}/<run>.md` : `the run file ${join(sup, "automate", `${runId}.md`)} and its sidecars beside it (${runId}.*)`,
+    // D96: a parallel run's lanes (live, event 122534: "my tools can't list the lane folders").
+    ...(runId === undefined ? [] : [`the run's lane folders ${lanesRootOf(checkout, runId)} (list them with Glob: each lane's .supervisor/automate/${runId}-L<n>.md with its .phase and result files beside it, and salvage/)`]),
     `the Supervisor's session logs ${join(sup, "logs", "*.jsonl")} (worker heartbeats, stops and returns)`,
     `its state ${join(sup, "state.md")}`,
     `the Launch Pad briefs and requirements under ${join(sup, "jobs")} and ${join(sup, "requirements")}`,
@@ -605,9 +620,17 @@ export function resetRunFileSweep(): void {
   lastRunFileSweep.clear();
 }
 
-/** The due work the `questions` part registers. The catalog is read only when a project has settings. */
+/** The due work the `questions` part registers. Escalation cards settle on every pass; the catalog is read only when a project has settings. */
 export const wakeManagersDueWork: DueWorkFn = (ctx) => {
-  if (hasQuestionSettings(ctx.store)) wakeManagersOnRunEvents(ctx.store, ctx.now());
+  try {
+    // D96: the owner's escalation cards, on every pass whatever the settings: a decided one acts once, one whose
+    // question moved on is withdrawn. A card outlives the settings that let the Manager escalate it.
+    settleEscalationCards(ctx.store, ctx.now());
+  } catch {
+    // Tried again on a later pass.
+  }
+  if (!hasQuestionSettings(ctx.store)) return;
+  wakeManagersOnRunEvents(ctx.store, ctx.now());
 };
 
 function hasQuestionSettings(store: Store): boolean {

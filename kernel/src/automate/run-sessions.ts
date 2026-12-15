@@ -188,3 +188,16 @@ export function continuePayloadOf(launch: RunLaunch, sessionId: number, prompt: 
   const of = run.kind === "continue" ? run.of : (run.kind ?? "backlog");
   return { ...run, kind: "continue", of, session: sessionId, prompt };
 }
+
+/** Whether a `continue` of `sessionId` is queued and not yet handled. */
+export function continuationQueued(store: Store, sessionId: number): boolean {
+  return (
+    (store
+      .prepare<[number], number>(
+        `SELECT COUNT(*) FROM event_queue WHERE kind = 'message' AND status = 'pending' AND json_valid(payload_json)
+           AND json_extract(payload_json, '$.${AUTOMATE_RUN_KEY}.kind') = 'continue' AND json_extract(payload_json, '$.${AUTOMATE_RUN_KEY}.session') = ?`,
+      )
+      .pluck()
+      .get(sessionId) as number) > 0
+  );
+}

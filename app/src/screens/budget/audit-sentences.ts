@@ -719,6 +719,19 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `${g("by") ?? "The Manager"} left a run question to you${withText(g("reason"), ": ")}.`;
   },
+  // D96: a Manager escalation's card (`kernel/src/automate/escalation-card.ts`) is settled by the kernel: `{approval_id,
+  // outcome, why?}`; `replied` (the owner's yes sent the Manager's recommendation as their reply), `moved_on` (the
+  // question had already moved on), `left` (a no, or a card with nothing to send), `withdrawn` (the question moved on
+  // before the owner decided).
+  manager_escalation_settled: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const card = typeof f.approval_id === "number" && Number.isFinite(f.approval_id) ? `card #${f.approval_id}` : "the Manager's escalation card";
+    if (f.outcome === "replied") return `On your yes to ${card}, the kernel sent the Manager's recommendation as your reply; the run carries on from where it stopped.`;
+    if (f.outcome === "withdrawn") return `The question on ${card} moved on without it, so the card was withdrawn${paren(g("why"))}.`;
+    if (f.outcome === "moved_on") return `On your yes to ${card}, nothing was sent: the question had already moved on.`;
+    return `Your answer to ${card} sent nothing on your behalf: the question is yours to answer.`;
+  },
   run_next_suggested: (p) => {
     const g = reader(p);
     return `${g("by") ?? "The Manager"} suggested starting queued run ${g("queue_id") ?? ""} next${withText(g("reason"), ": ")}.`;

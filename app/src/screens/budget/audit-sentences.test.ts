@@ -120,6 +120,20 @@ describe("the machine watch's lines claim a wake only when the event records one
   });
 });
 
+describe("a Manager escalation card's settle line says what the kernel did (D96)", () => {
+  it("names the card and claims a sent reply only for outcome replied", () => {
+    expect(auditSentence("manager_escalation_settled", { approval_id: 12, outcome: "replied" }, refs())).toBe(
+      "On your yes to card #12, the kernel sent the Manager's recommendation as your reply; the run carries on from where it stopped.",
+    );
+    for (const outcome of ["withdrawn", "moved_on", "left", undefined]) {
+      const line = auditSentence("manager_escalation_settled", { approval_id: 12, outcome, why: "a later run session" }, refs());
+      expect(line).toContain("card #12");
+      expect(line).not.toMatch(/sent the Manager's recommendation/);
+    }
+    expect(auditSentence("manager_escalation_settled", { approval_id: 12, outcome: "withdrawn", why: "a later run session" }, refs())).toContain("(a later run session)");
+  });
+});
+
 describe("the sentences", () => {
   it("D95: kernel run steps, a sleep the held-input ceiling skipped, and a system wake", () => {
     expect(auditSentence("run_step_started", { run_id: "automate-1" }, refs({ sessionId: 602 }))).toBe(

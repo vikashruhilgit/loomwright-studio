@@ -15,6 +15,7 @@ import type { Store } from "../store/store.js";
 import type { SessionTokenMint } from "./github-session-auth.js";
 import type { LoomwrightDriverProfile } from "./loomwright-scripts.js";
 import type { NeverCategory } from "./policy.js";
+import type { ReadScope } from "./read-scope.js";
 
 /**
  * A session row's `status`. `failed:auth` is its own status so an auth failure
@@ -206,6 +207,12 @@ export interface ToolPolicy {
    * base resolved. Set only by the kernel's launch with `declaredChecks`, never by a charter or settings file.
    */
   readonly declaredChecksBase?: string;
+  /**
+   * D96: a project Manager's wake reads only inside these roots and repos (`./read-scope.ts`), and lists the kernel's
+   * GitHub read tools for those repos. Set only by the brain handler for a Manager wake (`managerReadScope`), never by
+   * a charter, a settings file or another session.
+   */
+  readonly readScope?: ReadScope;
   /**
    * The exact absolute paths `bash <path>` may run (`matchLoomwrightScript`,
    * `loomwright-scripts.ts`): `loomwrightScripts` under the install the
