@@ -1071,9 +1071,8 @@ async function answerClaimedLaneQuestion(
   const label = labels.join(" / ");
   const extras = extrasOf(auto, label, input);
   if ("ok" in extras) return extras;
-  const laneDir = `${lanesRootOf(lr.checkout, lr.parent_run_id)}/${q.lane}`;
   const wider = auto ? { roots: autoCitationRoots(store, lr.checkout, lr.parent_run_id), repo: repoOf(store, workspaceId) } : undefined;
-  const problem = citationProblem(store, input.citations, checkout, agent, [join(laneDir, ".supervisor", "requirements"), join(laneDir, ".supervisor", "jobs")], wider);
+  const problem = citationProblem(store, input.citations, checkout, agent, laneCitationRoots(lr.checkout, lr.parent_run_id, q.lane), wider);
   if (problem !== undefined) return no("citation_refused", problem);
   const prior = priorGate(
     store,
@@ -1175,7 +1174,7 @@ export function escalateRunQuestion(
     // D96: the escalation reaches the owner as a card. A lane question with a card of its own names it; one without gets one.
     const laneCard = laneCardsOf(store).find((c) => c.lane_run === found.run.id && c.lane === lane && c.tool_use_id === tool_use_id)?.approval_id;
     const target = { kind: "lane" as const, lane_run: found.run.id, parent_run_id: found.run.parent_run_id, lane, tool_use_id };
-    const carried = escalationEvidence(store, input, ground, found.workspaceId, found.checkout, found.run.parent_run_id, agent, laneCard === undefined);
+    const carried = escalationEvidence(store, input, ground, found.workspaceId, found.checkout, found.run.parent_run_id, agent, laneCard === undefined, laneCitationRoots(found.run.checkout, found.run.parent_run_id, lane));
     if ("ok" in carried) return carried;
     const card =
       laneCard !== undefined
@@ -1199,7 +1198,7 @@ export function escalateRunQuestion(
   // D96 (live, event 122534 / notification 402): a stop question has no card, so its escalation was a notification
   // alone. While the session still waits (`stoppedSession`), the kernel holds the owner a card for it.
   const waits = input.approval_id === undefined && !("ok" in stoppedSession(store, sessionId));
-  const carried = escalationEvidence(store, input, ground, ctx.workspaceId, ctx.checkout, runId, agent, waits);
+  const carried = escalationEvidence(store, input, ground, ctx.workspaceId, ctx.checkout, runId, agent, waits, []);
   if ("ok" in carried) return carried;
   const card = waits
     ? requestEscalationCard(store, { manager: agent, workspace_id: ctx.workspaceId, run_id: runId, checkout: ctx.checkout, target: { kind: "stop", session: sessionId }, question: lastSessionMessage(store, sessionId) ?? "(the session left no words)", reason, ground: ground ?? null, ...carried }, now)
@@ -1231,6 +1230,16 @@ type CarriedEvidence = { readonly recommendation?: string; readonly evidence: re
  * answer's citations are (auto mode: D65's wider roots). An escalation that holds the owner a new card (`carded`) on the
  * ground risky or diversion must say what it recommends and cite what it read: the owner decides from the card.
  */
+/**
+ * The roots a lane question's citations may come from beyond the run's checkout and the Manager's memory: the lane's
+ * own `.supervisor/requirements/` and `.supervisor/jobs/`. The lane answer and the lane escalation (D96) both read
+ * them here, so the escalation's evidence check is the answer's.
+ */
+function laneCitationRoots(checkout: string, parentRunId: string, lane: string): string[] {
+  const laneDir = `${lanesRootOf(checkout, parentRunId)}/${lane}`;
+  return [join(laneDir, ".supervisor", "requirements"), join(laneDir, ".supervisor", "jobs")];
+}
+
 function escalationEvidence(
   store: Store,
   input: { readonly recommendation?: string; readonly evidence?: readonly Citation[] },
@@ -1240,6 +1249,7 @@ function escalationEvidence(
   runId: string,
   agent: string,
   carded: boolean,
+  laneRoots: readonly string[],
 ): CarriedEvidence | ManagerResult {
   const recommendation = input.recommendation?.trim();
   const evidence = input.evidence ?? [];
@@ -1249,7 +1259,7 @@ function escalationEvidence(
   }
   if (evidence.length > 0) {
     const auto = questionSettings(store, workspaceId)?.auto_mode === true;
-    const problem = citationProblem(store, evidence, checkout, agent, [], auto ? { roots: autoCitationRoots(store, checkout, runId), repo: repoOf(store, workspaceId) } : undefined);
+    const problem = citationProblem(store, evidence, checkout, agent, laneRoots, auto ? { roots: autoCitationRoots(store, checkout, runId), repo: repoOf(store, workspaceId) } : undefined);
     if (problem !== undefined) return no("citation_refused", problem);
   }
   return { ...(recommendation === undefined || recommendation === "" ? {} : { recommendation: recommendation.slice(0, RUN_REPLY_MAX) }), evidence };
