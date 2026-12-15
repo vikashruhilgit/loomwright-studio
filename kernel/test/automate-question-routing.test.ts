@@ -391,6 +391,44 @@ describe("D100: a blocked question is offered again once the block clears", () =
     expect(answerRunQuestion(store, managerSession(), { approval_id: id, answer: "Keep summary", citations: cite }, CATALOG, T3)).toMatchObject({ ok: true });
   });
 
+  // #482 review: block A, re-offered, then blocked again before an answer. The new block must be recorded, so its clearing
+  // offers the question once more; while a block stands, one record and no wake, however many sweeps.
+  it("a question blocked again after its re-offer is offered again when that block clears too (a new cause, or the same one again)", () => {
+    const T4 = new Date("2026-12-06T10:20:00.000Z");
+    const T5 = new Date("2026-12-06T10:25:00.000Z");
+    const T6 = new Date("2026-12-06T10:30:00.000Z");
+    allow([RUN_STOP_QUESTION], new Date("2026-12-06T09:00:00.000Z"));
+    const id = card([Q("AUT-SUMMARY", ["Keep summary", "Drop summary"])]);
+    const offers = (): string[] => refs().filter((r) => r.startsWith(`lw-manager-question:${id}`));
+    wakeManagersOnRunEvents(store, T1, CATALOG); // A: kind_not_allowed
+    allow([RUN_STOP_QUESTION, "AUT-SUMMARY"], T2);
+    wakeManagersOnRunEvents(store, T2, CATALOG); // A clears: re-offer 1
+    expect(offers()).toHaveLength(2);
+    // B: the owner switches every kind off before the Manager answers (answers_nothing).
+    allow([], T3);
+    wakeManagersOnRunEvents(store, T3, CATALOG);
+    wakeManagersOnRunEvents(store, T3, CATALOG);
+    expect(blocks()).toEqual([
+      { target: `card:${id}`, code: "kind_not_allowed", message: expect.any(String) },
+      { target: `card:${id}`, code: "answers_nothing", message: expect.any(String) },
+    ]);
+    expect(offers()).toHaveLength(2);
+    allow([RUN_STOP_QUESTION, "AUT-SUMMARY"], T4);
+    wakeManagersOnRunEvents(store, T4, CATALOG); // B clears: re-offer 2
+    expect(offers()).toHaveLength(3);
+    expect((JSON.parse(store.prepare<[string], string>("SELECT payload_json FROM event_queue WHERE source_ref = ?").pluck().get(offers()[2] as string) as string) as { text: string }).text).toMatch(/^Offered again: .*answers_nothing/);
+    // A again, after its re-offer: recorded again, and offered again once it clears.
+    allow([RUN_STOP_QUESTION], T5);
+    wakeManagersOnRunEvents(store, T5, CATALOG);
+    expect(blocks()).toHaveLength(3);
+    expect(offers()).toHaveLength(3);
+    allow([RUN_STOP_QUESTION, "AUT-SUMMARY"], T6);
+    wakeManagersOnRunEvents(store, T6, CATALOG);
+    wakeManagersOnRunEvents(store, T6, CATALOG);
+    expect(offers()).toHaveLength(4);
+    expect(answerRunQuestion(store, managerSession(), { approval_id: id, answer: "Keep summary", citations: cite }, CATALOG, T6)).toMatchObject({ ok: true });
+  });
+
   it("a stop the settings did not allow is offered once more when the owner allows run_stop_question", () => {
     allow(["AUT-SUMMARY"], new Date("2026-12-06T09:00:00.000Z"));
     const ended = runSession(MANAGER, "completed", T1.toISOString());

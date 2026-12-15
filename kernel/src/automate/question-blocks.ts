@@ -9,15 +9,18 @@
 // mode off, the kind unticked, a human-only code), the catalog unreadable, or the run unreadable.
 //
 // Mechanism (invariant 2: the kernel decides, from its own records):
-// - A block is recorded once per question and block code, as a `run_question_blocked` event `{target, code, message}`:
+// - A block is recorded as a `run_question_blocked` event `{target, code, message}`:
 //   when the kernel refuses the Manager's answer with a block code (`question-routing.ts`), and when the wake sweep
 //   finds a question the Manager may not answer under the settings (`run-events.ts`: a card or stop is woken with
 //   "leave it to the owner", a lane question is not woken at all).
 // - The sweep re-offers a blocked question that is still pending, once the block no longer applies (the settings now
 //   let the Manager answer its kind, and its run reads), whenever it was asked: one more wake, with the original wake's
 //   `source_ref` plus `#reoffer:<block event id>`, saying what blocked it before.
-// - Bounded: one block record per (question, code), so a question is re-offered at most once per distinct block code,
-//   however often the owner changes the settings back and forth.
+// - Bounded: a new record only when the question's latest block has another code, or has already been re-offered
+//   (#482 review: blocked by A, re-offered, then blocked again by B, or by A again, before an answer: that block is
+//   recorded too, so its clearing offers the question once more). While a block stands, however many sweeps or
+//   refused answers meet it, nothing more is recorded and nothing woken. So every re-offer follows a block the kernel
+//   saw apply and then clear: at most one per change of the question's standing, never one per sweep.
 // - Not a block: the owner's own hold on a card (D90, the owner's choice), a shape the kernel never answers
 //   (multi-select), a refused citation, or a contradiction with an earlier answer (the Manager's to fix).
 // SQL only (no process, no Loomwright), so the brain handler and the sweep may both import it.
@@ -59,19 +62,23 @@ export interface Block {
 }
 
 /**
- * Record that `target` is blocked by `code`, once per (target, code); a code that is not a block records nothing.
- * Returns whether it recorded one.
+ * Record that `target` is blocked by `code`, unless its latest block has the same code and is not re-offered yet (that
+ * block still stands); a code that is not a block records nothing. Returns whether it recorded one.
  */
+/** Whether block `id` has been re-offered: a wake with its `#reoffer:<id>` suffix is queued (pending or delivered). */
+function reoffered(store: Store, id: number): boolean {
+  return store.prepare<[string], number>("SELECT 1 FROM event_queue WHERE source_ref LIKE ? LIMIT 1").pluck().get(`%#reoffer:${id}`) !== undefined;
+}
+
 export function recordBlock(store: Store, target: BlockTarget, code: string, message: string, at: Date): boolean {
   if (!isBlockCode(code)) return false;
   const key = targetKey(target);
-  const seen = store
-    .prepare<[string, string, string], number>(
-      "SELECT id FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.target') = ? AND json_extract(payload_json, '$.code') = ? LIMIT 1",
+  const latest = store
+    .prepare<[string, string], { id: number; code: string | null }>(
+      "SELECT id, json_extract(payload_json, '$.code') AS code FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.target') = ? ORDER BY id DESC LIMIT 1",
     )
-    .pluck()
-    .get(BLOCKED_EVENT, key, code);
-  if (seen !== undefined) return false;
+    .get(BLOCKED_EVENT, key);
+  if (latest !== undefined && latest.code === code && !reoffered(store, latest.id)) return false;
   appendEvent(store, BLOCKED_EVENT, { sessionId: "stop" in target ? target.stop : null, taskId: null }, { target: key, code, message: message.slice(0, 500) }, at.toISOString());
   return true;
 }

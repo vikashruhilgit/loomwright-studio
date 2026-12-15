@@ -281,7 +281,8 @@ function kindsBlock(p: Project, kinds: readonly string[], catalog: CatalogRead):
  * the settings, under its original `source_ref`; a block it meets now (`blockNow`) is recorded, and the question is
  * still woken with its "leave it to the owner" standing only when `wakeBlocked` (a card or a stop; a lane question is
  * woken only when the Manager may answer it). With a block recorded, it is offered again, once, as soon as nothing blocks
- * it (`blockNow` none and its run read), whenever it was asked. `undefined`: no wake now.
+ * it (`blockNow` none and its run read), whenever it was asked; a block it meets again is recorded (`recordBlock` keeps one
+ * per standing block), so that one's clearing offers it once more. `undefined`: no wake now.
  */
 function offerOf(
   store: Store,
@@ -300,7 +301,12 @@ function offerOf(
     }
     return { ref: q.base, lead: [] };
   }
-  if (q.blockNow !== undefined || !q.runKnown) return undefined;
+  // Blocked again (#482 review): record it (a new cause, or the same one after its re-offer), so its clearing re-offers.
+  if (q.blockNow !== undefined) {
+    recordBlock(store, q.target, q.blockNow.error, q.blockNow.message, now);
+    return undefined;
+  }
+  if (!q.runKnown) return undefined;
   return { ref: reofferRef(q.base, own), lead: [reofferLine(own)] };
 }
 
