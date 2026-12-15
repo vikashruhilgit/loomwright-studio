@@ -559,7 +559,28 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     if (f.settled === "woke") return "The kernel woke the run's coordinator after its step ended.";
     if (f.settled === "joined") return "A step ended while the run's next start was already queued; nothing more was needed.";
+    if (f.settled === "looped") return `A kernel run step failed again the same way, so the kernel did not wake the run's coordinator${paren(g("why"))}.`;
     return `A kernel run step ended and the kernel told you${paren(g("why"))}.`;
+  },
+  // D98 (`kernel/src/sessions/step-loop.ts`): the same step of a run failed again with no lane, PR or owner event in
+  // between, past the kernel's ceiling. `run_step_loop` `{step, run_id, lane_run, kind, repeats, ceiling, steps,
+  // approval_id, card: "raised" | "pending" | "already_asked"}`; `run_step_loop_settled` `{approval_id, lane_run,
+  // outcome: "woke" | "left" | "not_woken" | "withdrawn"}`.
+  run_step_loop: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const times = typeof f.repeats === "number" && Number.isFinite(f.repeats) ? ` ${f.repeats + 1} times in a row` : " again";
+    const card = typeof f.approval_id === "number" && Number.isFinite(f.approval_id) ? ` (#${f.approval_id})` : "";
+    const asked = f.card === "raised" ? `, so it stopped waking the coordinator and asked you in Approvals${card}` : `; the kernel did not wake the coordinator, and you were already asked${card}`;
+    return `Run${withText(g("run_id"), " ")}'s step${withText(g("kind"), " ")} failed${times}${asked}.`;
+  },
+  run_step_loop_settled: (p) => {
+    const f = fields(p);
+    const card = typeof f.approval_id === "number" && Number.isFinite(f.approval_id) ? `card #${f.approval_id}` : "a failing-step card";
+    if (f.outcome === "woke") return `On your yes to ${card}, the kernel queued a resume of the run's coordinator.`;
+    if (f.outcome === "left") return `You left the run of ${card} as it was.`;
+    if (f.outcome === "withdrawn") return `The run of ${card} moved on, so the card was withdrawn.`;
+    return `On your yes to ${card}, nothing was queued: the run is closed or a resume of it is already waiting.`;
   },
   // The owner's thread rollover (2026-12-12, `kernel/src/sessions/context-size.ts`, `kernel/src/brain/rollover.ts`).
   // `session_context` {tokens, window, model}: the conversation's size at a result; `session_compacted` {trigger,
