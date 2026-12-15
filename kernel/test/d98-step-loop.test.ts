@@ -150,6 +150,20 @@ describe("the live loop breaks at the ceiling, with one card", () => {
     expect(loopCards()).toHaveLength(1);
     expect(store.prepare<[], string>("SELECT payload_json FROM events WHERE kind = 'run_step_loop' ORDER BY id DESC LIMIT 1").pluck().get()).toContain('"card":"pending"');
   });
+
+  it("the second shape (09:19Z, 09:20Z): an hour-long `--resolved` build, then a plain one, with a watchdog wake and the owner's no on its card between, still chain", async () => {
+    await liveThree();
+    // 08:15: the watchdog's wake (a timer) and its own card; 09:16 the owner leaves that card (no wake follows).
+    store.prepare("INSERT INTO events (at, kind, actor, payload_json) VALUES (?, 'coordinator_wake', 'kernel', ?)").run(at(27).toISOString(), JSON.stringify({ lane_run: run.id, parent_run_id: RUN, keys: ["state L17 awaiting_merge"], queue_id: 996, joined: false, by: "watchdog" }));
+    store.prepare("INSERT INTO events (at, kind, actor, payload_json) VALUES (?, 'lane_watchdog_settled', 'kernel', ?)").run(at(88).toISOString(), JSON.stringify({ approval_id: 194, lane_run: run.id, outcome: "left", decided_by: "owner" }));
+    stepOf(615, at(29), 2, "wave-build: STOPPED — local CI failed (exit 1: ci-local: …)", `bash /lw/18.21.0/scripts/automate-wave.sh wave-build ${checkout}/.supervisor/automate/${RUN}.md --wave-branch wave/${RUN}-w1 --resolved`);
+    expect((await check(at(91))).map((o) => o.settled)).toEqual(["looped"]);
+    stepOf(617, at(92), 2, "wave-build: STOPPED — conflict merging L17 (PR #1195) …");
+    expect((await check(at(92.5))).map((o) => o.settled)).toEqual(["looped"]);
+    expect(store.prepare<[], number>("SELECT COUNT(*) FROM events WHERE kind = 'coordinator_wake' AND json_extract(payload_json, '$.by') = 'run_step'").pluck().get()).toBe(2);
+    expect(loopCards()).toHaveLength(1);
+    expect(loopCards()[0]?.status).toBe("pending");
+  });
 });
 
 describe("the owner's answer", () => {

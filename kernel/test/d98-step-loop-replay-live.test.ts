@@ -9,7 +9,7 @@
 // live kernel settled a step (events 123607, 123674, 123771) the kernel under test runs its own step check. The run's
 // checkout is a temp copy of its run file alone, so the live checkout's current lock and lanes are not read. No
 // process, Loomwright script or model runs. Results: `docs/evidence/d98-step-loop-replay-2026-12-15.md`.
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import Database from "better-sqlite3";
@@ -25,9 +25,13 @@ const REAL_CHECKOUT = join(homedir(), "studio-work", "loomwright");
 const REAL_STEPS = join(homedir(), ".loomwright-studio", "run-steps");
 /** The first step end the live kernel recorded (event 123584, 07:48:38.965Z): the copy is rolled back to just before it. */
 const FIRST_END = 123584;
-/** The live settle moments (events 123607, 123674, 123771), and the end of the record read (08:17:44Z, session 616 ended). */
-const SETTLES = ["2026-12-15T07:48:55.027Z", "2026-12-15T07:50:59.046Z", "2026-12-15T07:53:07.916Z"];
-const UNTIL = "2026-12-15T08:20:00.000Z";
+/**
+ * The live settle moments: 123607, 123674, 123771 (the first shape, two minutes apart), then 124159 (615's
+ * `wave-build … --resolved`, an hour's build that STOPPED on local CI, exit 2) and 124216 (617's plain `wave-build`,
+ * exit 2). Then the end of the record read (the backup of 09:24:42Z, 619's third build still running).
+ */
+const SETTLES = ["2026-12-15T07:48:55.027Z", "2026-12-15T07:50:59.046Z", "2026-12-15T07:53:07.916Z", "2026-12-15T09:19:19.003Z", "2026-12-15T09:20:37.706Z"];
+const UNTIL = "2026-12-15T09:24:42.556Z";
 /** What the kernel under test writes itself: a step's end and settle, and the wake a step's end queued. */
 const DERIVED = ["run_step_ended", "run_step_settled", "run_step_loop", "run_step_loop_settled"];
 const derived = (r: { readonly kind: string; readonly payload_json: string | null }): boolean => DERIVED.includes(r.kind) || (r.kind === "coordinator_wake" && (r.payload_json ?? "").includes('"by":"run_step"'));
@@ -47,7 +51,7 @@ interface Recorded {
   readonly payload_json: string | null;
 }
 
-function setUp(): { store: Store; later: Recorded[] } {
+function setUp(): { store: Store; later: Recorded[]; running: Set<number> } {
   if (LIVE === undefined) throw new Error("D98_LIVE_DB is unset");
   if (resolve(LIVE).startsWith(resolve(homedir(), ".loomwright-studio"))) throw new Error("D98_LIVE_DB must be a backup copy, never the live studio.db");
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "d98-replay-")));
@@ -79,14 +83,20 @@ function setUp(): { store: Store; later: Recorded[] } {
   for (const t of triggers) if (/events_no_(delete|update)/.test(t.sql)) db.exec(t.sql);
   db.close();
   const fix = (r: Recorded): Recorded => ({ ...r, payload_json: r.payload_json === null ? null : r.payload_json.split(REAL_STEPS).join(join(tmp, "run-steps")).split(REAL_CHECKOUT).join(checkout) });
-  return { store: new Store({ dataDir: data }), later: later.map(fix) };
+  // A step with no exit file in the backup was still building when it was taken: its group is alive.
+  const running = new Set<number>();
+  for (const d of readdirSync(join(tmp, "run-steps"))) {
+    if (existsSync(join(tmp, "run-steps", d, "exit"))) continue;
+    running.add((JSON.parse(readFileSync(join(tmp, "run-steps", d, "marker.json"), "utf8")) as { pgid: number }).pgid);
+  }
+  return { store: new Store({ dataDir: data }), later: later.map(fix), running };
 }
 
 describe.skipIf(LIVE === undefined)("D98 replay of the 2026-12-15 wake loop on a copy of the owner's studio.db", () => {
   it("the loop breaks at the ceiling: two wakes, not three, then one card naming the repeated wave-build", async () => {
-    const { store, later } = setUp();
-    // Every group is gone but the one still building at the end of the record (615's `--resolved` build, no exit yet).
-    const procs: RunStepProcs = { spawnDetached: () => 0, readLeader: async () => ({ status: "absent" }), isGroupAlive: (pgid) => pgid === 62496, killGroup: async () => true };
+    const { store, later, running } = setUp();
+    // Every group is gone but the ones still building when the backup was taken.
+    const procs: RunStepProcs = { spawnDetached: () => 0, readLeader: async () => ({ status: "absent" }), isGroupAlive: (pgid) => running.has(pgid), killGroup: async () => true };
     const getSession = (id: number) => store.prepare<[number], { status: string }>("SELECT status FROM sessions WHERE id = ?").get(id);
     const insert = store.prepare("INSERT INTO events (at, kind, actor, task_id, session_id, payload_json) VALUES (?, ?, ?, ?, ?, ?)");
     const outcomes: RunStepOutcome[] = [];
@@ -107,14 +117,17 @@ describe.skipIf(LIVE === undefined)("D98 replay of the 2026-12-15 wake loop on a
     console.log(`[d98-replay] outcomes: ${JSON.stringify(outcomes)}`);
     console.log(`[d98-replay] run_step wakes: ${wakes.length}; cards: ${JSON.stringify(cards)}; run_step_loop: ${JSON.stringify(loop)}`);
     console.log(`[d98-replay] card display:\n${display}`);
-    expect(outcomes.map((o) => o.settled)).toEqual(["woke", "woke", "looped"]);
+    // The second shape counts too: 615's hour-long `--resolved` build and 617's plain one are the same step failing,
+    // with only the 08:15 watchdog wake (a timer) and the owner's Leave it on its card #194 (no wake) between.
+    expect(outcomes.map((o) => o.settled)).toEqual(["woke", "woke", "looped", "looped", "looped"]);
     expect(wakes).toHaveLength(2);
     expect(cards).toEqual([{ id: expect.any(Number), status: "pending" }]);
     expect(display).toMatch(/1\. Session 607's step exited 1 .*already exists/);
     expect(display).toMatch(/2\. Session 609's step exited 2 .*STOPPED/);
     expect(display).toMatch(/3\. Session 611's step exited 1 .*conflict pack/);
-    // The watchdog's wake at 08:15 (a timer, not news) leaves the card standing.
-    expect(loop).toHaveLength(1);
+    // The watchdog's wake at 08:15 (a timer, not news) and the owner's no on the watchdog's card leave it standing.
+    expect(loop.map((l) => (JSON.parse(l) as { card: string; repeats: number }).card)).toEqual(["raised", "pending", "pending"]);
+    expect(loop.map((l) => (JSON.parse(l) as { repeats: number }).repeats)).toEqual([2, 3, 4]);
     store.close();
   });
 });
