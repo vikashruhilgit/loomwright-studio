@@ -120,7 +120,7 @@ beforeEach(() => {
   store
     .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, ?, ?, ?)")
     .run(resolvedPath(checkout), RUN, coord, MANAGER, OWNER_CMD, T0.toISOString());
-  expect(setQuestionSettings(store, ws, { allowed_kinds: [], answer_cap: null, auto_mode: true }, CATALOG, T0)).toEqual({ ok: true });
+  expect(setQuestionSettings(store, ws, { allowed_kinds: [], auto_mode: true }, CATALOG, T0)).toEqual({ ok: true });
   inbox = [L10, ...l11()];
   sent = [];
   laneAnswerResult = { code: 0, stdout: "lane-answer: answered; relaunched\n", stderr: "" };
@@ -197,7 +197,7 @@ describe("a lane question with two parts (L11, approval 147)", () => {
 
   it("each part's gate is checked: with auto mode off, a part whose gate is human-only stays the owner's", async () => {
     const allowedCatalog: CatalogRead = { ok: true, version: "18.18.0", rows: parseCatalog("LP-NO-GO\tallowed\tOverride and continue|Revise goal|Abort\tp\nLP-CLARIFY\thuman-only\t(free text)\tp") };
-    expect(setQuestionSettings(store, ws, { allowed_kinds: ["LP-NO-GO"], answer_cap: null, auto_mode: false }, allowedCatalog, T0)).toEqual({ ok: true });
+    expect(setQuestionSettings(store, ws, { allowed_kinds: ["LP-NO-GO"], auto_mode: false }, allowedCatalog, T0)).toEqual({ ok: true });
     expect(await answerLaneQuestion(store, manager(), { ...laneOf("L11", L11_ID), answers: ["Override and continue", "Enforce the rule"], citations: cite }, allowedCatalog, deps())).toMatchObject({ ok: false, error: "kind_not_allowed" });
     expect(sent).toEqual([]);
   });

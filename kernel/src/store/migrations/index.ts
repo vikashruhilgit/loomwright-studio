@@ -37,6 +37,7 @@ import { questionAutoMode } from "./036_question_auto_mode.js";
 import { playbookPrClaim } from "./037_playbook_pr_claim.js";
 import { messagingGateway } from "./038_messaging_gateway.js";
 import { approvalOwnerHold } from "./039_approval_owner_hold.js";
+import { questionCapRemoved } from "./040_question_cap_removed.js";
 import type { Migration } from "./types.js";
 
 export type { Migration } from "./types.js";
@@ -82,4 +83,5 @@ export const migrations: readonly Migration[] = [
   playbookPrClaim,
   messagingGateway,
   approvalOwnerHold,
+  questionCapRemoved,
 ];

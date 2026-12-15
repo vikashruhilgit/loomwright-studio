@@ -124,6 +124,7 @@ import { latestSessionContext } from "../sessions/context-size.js";
 import type { Store } from "../store/store.js";
 import { emptyConsolePart } from "./types.js";
 import type { ConsolePart } from "./types.js";
+import { foldedLaneTwins } from "../automate/lane-twin.js";
 
 /** `GET /threads/:agent`'s largest `limit`. */
 export const MAX_THREAD_LIMIT = 200;
@@ -512,10 +513,13 @@ export function decodeThreadCursor(raw: string): ThreadKey | undefined {
 
 /** Every pending approval `agent` requested, oldest first, as the API shows one. */
 function pendingApprovals(store: Store, agent: string): ApprovalView[] {
+  // D100: a coordinator's copy of a lane question is folded into the lane's pending card, which the owner answers.
+  const folded = foldedLaneTwins(store);
   return store
     .prepare<[string], number>("SELECT id FROM approvals WHERE status = 'pending' AND requesting_agent = ? ORDER BY id")
     .pluck()
     .all(agent)
+    .filter((id) => !folded.has(id))
     .map((id) => getApproval(store, id))
     .filter((row): row is ApprovalRow => row !== undefined)
     .map((row) => approvalView(store, row));

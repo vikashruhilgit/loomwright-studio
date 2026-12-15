@@ -93,7 +93,7 @@ beforeEach(() => {
   memory = join(store.dataDir, "memory", MANAGER);
   store.prepare("INSERT INTO loomwright_project_crew (workspace_id, manager, set_at) VALUES (?, ?, ?)").run(ws, MANAGER, T0.toISOString());
   store.prepare("INSERT INTO loomwright_action_modes (workspace_id, action, mode, set_at, set_by) VALUES (?, 'automate', 'ask', ?, 'owner')").run(ws, T0.toISOString());
-  expect(setQuestionSettings(store, ws, { allowed_kinds: [], answer_cap: null, auto_mode: true }, CATALOG, new Date("2026-12-14T00:00:00.000Z"))).toEqual({ ok: true });
+  expect(setQuestionSettings(store, ws, { allowed_kinds: [], auto_mode: true }, CATALOG, new Date("2026-12-14T00:00:00.000Z"))).toEqual({ ok: true });
   const provider = stubProvider();
   const budget = new Budget({ store, authProvider: provider, agentLimits: agentLimitsFor(store.dataDir) }, { now: () => clock });
   fakes = fakeSessions();

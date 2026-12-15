@@ -10,10 +10,11 @@
 //   the kernel and ask through Loomwright's lane inbox, which the cockpit's due work reads and records once per
 //   question as a `lane_question_notified` event (`../loomwright/lane-view.ts`); that event is what wakes here. Unlike a
 //   card, a lane question wakes the Manager only when it may answer it now: its kind (the header, or a scope hold's gate)
-//   is allowed for the project, policy-answerable in the active catalog, and the run's cap (if set) is not reached. A
-//   question the owner (or the Manager) already answered (`lane_answered`) wakes nobody.
+//   is allowed for the project and policy-answerable in the active catalog (D100: there is no per-run cap). A question
+//   the owner (or the Manager) already answered (`lane_answered`) wakes nobody.
 // Only projects with a Manager AND saved question settings are swept, and only events at or after the settings'
-// `set_at` wake (no backfill of older runs). A park or finish is read from the run file's own mtime, so a run in
+// `set_at` wake (no backfill of older runs), except a question the kernel recorded a block for (D100,
+// `./question-blocks.ts`): that one is offered again once its block no longer applies. A park or finish is read from the run file's own mtime, so a run in
 // Loomwright's branch mode (run files on the meta branch) wakes on its questions and stops, not on park or finish
 // (honest limit). The wake text carries the question as fenced data; what the Manager may do is checked again by the
 // kernel when it answers (`question-routing.ts`).
@@ -61,11 +62,9 @@ import {
   LANE_NO_HEADER,
   LOOMWRIGHT_STATE_ROOT,
   MANAGER_ANSWER_TOOLS,
-  answersLeft,
   activeRunId,
   lanesRootFor,
   openPostMergeFollowUps,
-  capRefusal,
   continuationQueued,
   kindRefusal,
   kindState,
@@ -77,7 +76,7 @@ import {
   readGateCatalog,
   runContextOf,
 } from "./question-routing.js";
-import type { CatalogRead, QuestionSettings } from "./question-routing.js";
+import type { CatalogRead, ManagerResult, QuestionSettings } from "./question-routing.js";
 import { endReason, resumeComing } from "../loomwright/coordinator-wake.js";
 import { sessionWorkFacts } from "../sessions/run-steps.js";
 import { HOLD_STOP_REASON } from "../loomwright/update-hold.js";
@@ -87,6 +86,8 @@ import { cardHold, heldLanesOf, laneQuestionHold } from "../approvals/hold.js";
 import { lanesNamed, priorAnswers, priorAnswersLines } from "./prior-answers.js";
 import type { QuestionScope } from "./prior-answers.js";
 import { readActiveRunState } from "./retired-runs.js";
+import { blockedStops, latestBlocks, recordBlock, reofferLine, reofferRef, targetKey } from "./question-blocks.js";
+import type { Block, BlockTarget } from "./question-blocks.js";
 import { INTRODUCED_FIELD, introducedFactsOf, introducedLines } from "../loomwright/dismiss-introduced.js";
 import { lastSessionMessage, laterRunSessionOf } from "./run-sessions.js";
 import { MANAGER_RUN_REF, laneQuestionSettled, stopMovedOn } from "./stale-run-wake.js";
@@ -131,9 +132,9 @@ function projects(store: Store): Project[] {
  * D65: what auto mode asks of the Manager, as the wake's standing. `runId`: the run whose lane checkouts may be cited.
  * Says what the kernel enforces (a citation, a reason, a post-merge check, the ground) and what stays the owner's.
  */
-export function autoStanding(p: { readonly path: string }, runId: string | undefined, left: number | null | undefined, how: string): string {
+export function autoStanding(p: { readonly path: string }, runId: string | undefined, how: string): string {
   return [
-    `Auto mode is on for this project (${leftText(left)}): the owner wants you to answer this yourself, whatever its header (a human-only code or a coordinator's own question included), with kernel_run_question_answer ${how}.`,
+    `Auto mode is on for this project: the owner wants you to answer this yourself, whatever its header (a human-only code or a coordinator's own question included), with kernel_run_question_answer ${how}.`,
     'Escalate with kernel_run_question_escalate only when answering would be risky (ground "risky") or would divert the run from its plan (ground "diversion"); with nothing you can quote, or a card the kernel won\'t answer, use ground "cannot_answer". Never guess. An escalation reaches the owner as a card: give it your recommendation (the answer you would give) and evidence (what you read, each {file, quote} verbatim); a risky or diversion escalation of a question with no card of its own needs both.',
     `Every answer needs a verbatim citation from the run's checkout (${p.path}), its lane checkouts (${runId === undefined ? `${p.path}-lanes/<run>/L*` : `${lanesRootFor(p.path, runId)}/L*`}), Loomwright's state under the Studio data dir, a PR fact the kernel holds (file "pr:<owner>/<repo>#<n>", quoted as "field: value", for example "ci_state: success"), or your memory.`,
     "An answer that abandons, deletes, dismisses or waives needs a reason. Waive is for validation: if the step can be validated before the merge, validate it and don't waive; waive only what can be checked only after the merge, and give post_merge_validation (what to check after the merge), which becomes a tracked follow-up.",
@@ -217,9 +218,7 @@ function laneEvidence(store: Store, checkout: string, runId: string, lane: strin
 function standing(store: Store, p: Project, kinds: string | readonly string[], catalog: CatalogRead, how = "naming it as above"): string {
   const s = p.settings;
   if (s.auto_mode) {
-    const runId = activeRunId(store, p.path);
-    const left = runId === undefined ? (s.answer_cap === null ? null : undefined) : answersLeft(store, s, p.workspaceId, runId);
-    return autoStanding(p, runId, left, how);
+    return autoStanding(p, activeRunId(store, p.path), how);
   }
   if (s.allowed_kinds.length === 0) return "The owner has not allowed you to answer any question in this project: leave it to the owner.";
   const all = typeof kinds === "string" ? [kinds] : kinds;
@@ -229,15 +228,7 @@ function standing(store: Store, p: Project, kinds: string | readonly string[], c
     if (state !== "selectable") return `${kind} reads ${state} in Loomwright's catalog: only the owner answers it.`;
   }
   const kind = [...new Set(all)].join(" and ");
-  const runId = activeRunId(store, p.path);
-  const left = runId === undefined ? (s.answer_cap === null ? null : undefined) : answersLeft(store, s, p.workspaceId, runId);
-  return `The owner allows you to answer ${kind} (${leftText(left)}). Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/) or your memory, with kernel_run_question_answer; otherwise call kernel_run_question_escalate. Never guess.`;
-}
-
-/** The cap part of a wake: `null` no limit, `undefined` unknown. */
-function leftText(left: number | null | undefined): string {
-  if (left === null) return "no answer cap";
-  return `answers left in this run: ${left === undefined ? "unknown" : String(left)}`;
+  return `The owner allows you to answer ${kind}. Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/) or your memory, with kernel_run_question_answer; otherwise call kernel_run_question_escalate. Never guess.`;
 }
 
 /** D83: the wake lines listing the run's earlier answers on the question's gate and lane (none when the run is unknown or there are none). */
@@ -275,17 +266,57 @@ function wake(store: Store, p: Project, sourceRef: string, lines: readonly strin
   return enqueueEvent(store, { kind: "message", payload: { text: lines.join("\n"), agent: p.manager }, sourceRef }, now).created;
 }
 
+/** The first refusal the project's settings give any of `kinds` now (`kindRefusal`), or `undefined` when all may be answered. */
+function kindsBlock(p: Project, kinds: readonly string[], catalog: CatalogRead): Extract<ManagerResult, { ok: false }> | undefined {
+  for (const kind of kinds) {
+    const r = kindRefusal(p.settings, kind, catalog);
+    if (r !== undefined && !r.ok) return r;
+  }
+  return undefined;
+}
+
+/**
+ * D100 (`./question-blocks.ts`): whether, and how, a pending question asked at `askedAt` is offered to the Manager now.
+ * With no block of its own recorded (one at or after it was asked), it is offered as before: only when asked at or after
+ * the settings, under its original `source_ref`; a block it meets now (`blockNow`) is recorded, and the question is
+ * still woken with its "leave it to the owner" standing only when `wakeBlocked` (a card or a stop; a lane question is
+ * woken only when the Manager may answer it). With a block recorded, it is offered again, once, as soon as nothing blocks
+ * it (`blockNow` none and its run read), whenever it was asked. `undefined`: no wake now.
+ */
+function offerOf(
+  store: Store,
+  p: Project,
+  q: { readonly target: BlockTarget; readonly base: string; readonly askedAt: string; readonly blockNow: Extract<ManagerResult, { ok: false }> | undefined; readonly runKnown: boolean; readonly wakeBlocked: boolean },
+  blocks: ReadonlyMap<string, Block>,
+  now: Date,
+): { readonly ref: string; readonly lead: readonly string[] } | undefined {
+  const block = blocks.get(targetKey(q.target));
+  const own = block !== undefined && block.at >= q.askedAt ? block : undefined;
+  if (own === undefined) {
+    if (q.askedAt < p.settings.set_at) return undefined;
+    if (q.blockNow !== undefined) {
+      recordBlock(store, q.target, q.blockNow.error, q.blockNow.message, now);
+      if (!q.wakeBlocked) return undefined;
+    }
+    return { ref: q.base, lead: [] };
+  }
+  if (q.blockNow !== undefined || !q.runKnown) return undefined;
+  return { ref: reofferRef(q.base, own), lead: [reofferLine(own)] };
+}
+
 /** Pending question cards of this project's runs, requested at or after the settings. */
-function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date): number {
+function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date, blocks: ReadonlyMap<string, Block>): number {
+  // D100: a card asked before the settings is read too, but offered only once a block recorded against it clears (`offerOf`).
   const rows = store
-    .prepare<[string], { id: number; requesting_session: number; payload_json: string }>(
-      `SELECT id, requesting_session, payload_json FROM approvals
-        WHERE status = 'pending' AND requesting_session IS NOT NULL AND requested_at >= ?
+    .prepare<[], { id: number; requesting_session: number; payload_json: string; requested_at: string }>(
+      `SELECT id, requesting_session, payload_json, requested_at FROM approvals
+        WHERE status = 'pending' AND requesting_session IS NOT NULL
           AND json_valid(payload_json) AND json_extract(payload_json, '$.kind') = 'owner_question' ORDER BY id`,
     )
-    .all(p.settings.set_at);
+    .all();
   let n = 0;
   for (const row of rows) {
+    if (row.requested_at < p.settings.set_at && !blocks.has(targetKey({ card: row.id }))) continue;
     const ctx = runContextOf(store, row.requesting_session);
     if ("error" in ctx || ctx.workspaceId !== p.workspaceId) continue;
     // D78: a coordinator's copy of a lane's question: the lane's own wake asks it, and the answer folds into this card.
@@ -293,9 +324,19 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date): n
     // D90: a card held for the owner is theirs alone: nothing wakes for it.
     if (cardHold(store, row.id) !== undefined) continue;
     const questions = ownerQuestionsOf(JSON.parse(row.payload_json) as unknown) ?? [];
+    const multiSelect = questions.some((q) => q.multiSelect);
+    const offer = offerOf(
+      store,
+      p,
+      { target: { card: row.id }, base: `lw-manager-question:${row.id}`, askedAt: row.requested_at, blockNow: multiSelect ? undefined : kindsBlock(p, questions.map((q) => q.header), catalog), runKnown: activeRunId(store, p.path) !== undefined, wakeBlocked: true },
+      blocks,
+      now,
+    );
+    if (offer === undefined) continue;
     if (questions.length === 1) {
       const kind = questions[0]?.header ?? "";
       const lines = [
+        ...offer.lead,
         `A run in project ${p.path} asks a question (approval ${row.id}, session ${row.requesting_session}).`,
         fence(`${kind}: ${questions[0]?.question ?? ""}\nOptions: ${questions[0]?.options.map((o) => o.label).join(" | ") ?? ""}`),
         standing(store, p, kind, catalog, `and approval_id ${row.id}`),
@@ -304,13 +345,14 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date): n
         ...priorLines(store, p, activeRunId(store, p.path), { kind, lanes: lanesNamed(kind, questions[0]?.question) }),
         lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
       ];
-      if (wake(store, p, `lw-manager-question:${row.id}`, lines, now)) n++;
+      if (wake(store, p, offer.ref, lines, now)) n++;
       continue;
     }
     // D89: several questions on one card are answered together, one option each in card order, each its own gate (as D86's lane parts).
     const kinds = questions.map((q) => q.header);
-    const multi = questions.some((q) => q.multiSelect);
+    const multi = multiSelect;
     const lines = [
+      ...offer.lead,
       `A run in project ${p.path} asks ${questions.length} questions on one card (approval ${row.id}, session ${row.requesting_session}: ${kinds.join(", ")}), answered together.`,
       // One fence per question, so a long question can't push a later one's text or options out of the wake.
       ...questions.map((q, i) => fence(`Question ${i + 1}, ${q.header}: ${q.question}\nOptions: ${q.options.map((o) => o.label).join(" | ")}`)),
@@ -328,7 +370,7 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date): n
           ]),
       lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
     ];
-    if (wake(store, p, `lw-manager-question:${row.id}`, lines, now)) n++;
+    if (wake(store, p, offer.ref, lines, now)) n++;
   }
   return n;
 }
@@ -361,14 +403,17 @@ function wakeApprovalCards(store: Store, p: Project, now: Date): number {
 }
 
 /** Any crew member's run sessions in this project's checkout (a playbook's runs too, not only the Manager's page runs) that ended a turn with no held call while their run is open; matched to the project by `runContextOf`, as cards are. */
-function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date): number {
-  const rows = store
-    .prepare<[string, string, string], { id: number }>(
+function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date, blocks: ReadonlyMap<string, Block>): number {
+  const recent = store
+    .prepare<[string, string, string], number>(
       `SELECT id FROM sessions WHERE cwd IN (?, ?) AND ended_at IS NOT NULL AND ended_at >= ? ORDER BY id DESC LIMIT ${STOP_SCAN_LIMIT}`,
     )
+    .pluck()
     .all(p.path, resolve(p.path), p.settings.set_at);
+  // D100: a stop with a block recorded is read too, whenever it ended, so it is offered again once the block clears.
+  const ids = [...new Set([...recent, ...blockedStops(blocks).slice(0, STOP_SCAN_LIMIT)])];
   let n = 0;
-  for (const { id } of rows) {
+  for (const id of ids) {
     const status = store.prepare<[number], string>("SELECT status FROM sessions WHERE id = ?").pluck().get(id);
     if (status === undefined || !(CONTINUABLE_STATUSES as readonly string[]).includes(status)) continue;
     // D93: the owner stopped it for the Loomwright update hold, which resumes its run when it lifts: nothing stalled.
@@ -381,10 +426,14 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date): n
     if (stopMovedOn(store, id) !== undefined) continue;
     const runId = activeRunId(store, p.path);
     if (runId === undefined) continue;
+    const endedAt = store.prepare<[number], string | null>("SELECT ended_at FROM sessions WHERE id = ?").pluck().get(id) ?? "";
+    const offer = offerOf(store, p, { target: { stop: id }, base: `lw-manager-stop:${id}`, askedAt: endedAt, blockNow: kindsBlock(p, [RUN_STOP_QUESTION], catalog), runKnown: true, wakeBlocked: true }, blocks, now);
+    if (offer === undefined) continue;
     const coming = resumeComing(store, p.path, typeof ctx.launch.run.run_id === "string" ? ctx.launch.run.run_id : runId);
     const last = lastSessionMessage(store, id);
     const ownerHeld = heldLinesOf(store, p.path, runId);
     const lines = [
+      ...offer.lead,
       `A run in project ${p.path} stopped: session ${id} ended its turn with no held call, and its run is not done. Its last words:`,
       fence(last ?? "(nothing)"),
       ...workFactLines(store, id),
@@ -394,7 +443,7 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date): n
       ...priorLines(store, p, runId, { kind: RUN_STOP_QUESTION, lanes: lanesNamed(last) }),
       lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
     ];
-    if (wake(store, p, `lw-manager-stop:${id}`, lines, now)) n++;
+    if (wake(store, p, offer.ref, lines, now)) n++;
   }
   return n;
 }
@@ -433,21 +482,24 @@ interface NotifiedLaneQuestion {
  * lane-inbox read (`notifyLaneQuestions`); this reads those records, so it needs no Loomwright call of its own. Only a
  * kind the Manager may answer wakes it (a disallowed or owner-only kind stays with the owner's notification).
  */
-function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: Date): number {
+function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: Date, blocks: ReadonlyMap<string, Block>): number {
   const auto = p.settings.auto_mode;
-  if (!auto && p.settings.allowed_kinds.length === 0) return 0;
+  // D100: every open linked run's notified question is read (a block is recorded even while the owner allows nothing),
+  // and one asked before the settings is offered only once a block recorded against it clears (`offerOf`).
   const rows = store
-    .prepare<[string, string, string], NotifiedLaneQuestion>(
-      `SELECT e.id, r.id AS lane_run, r.parent_run_id, r.coordinator_session, r.checkout, e.payload_json FROM events e
+    .prepare<[string, string], NotifiedLaneQuestion & { readonly at: string }>(
+      `SELECT e.id, e.at, r.id AS lane_run, r.parent_run_id, r.coordinator_session, r.checkout, e.payload_json FROM events e
          JOIN lane_runs r ON r.id = json_extract(e.payload_json, '$.lane_run')
-        WHERE e.kind = ? AND r.checkout = ? AND r.settled_at IS NULL AND e.at >= ? AND json_valid(e.payload_json) ORDER BY e.id`,
+        WHERE e.kind = ? AND r.checkout = ? AND r.settled_at IS NULL AND json_valid(e.payload_json) ORDER BY e.id`,
     )
-    .all(LANE_QUESTION_NOTIFIED_EVENT, resolvedPath(p.path), p.settings.set_at);
+    .all(LANE_QUESTION_NOTIFIED_EVENT, resolvedPath(p.path));
   let n = 0;
   for (const row of rows) {
     const e = JSON.parse(row.payload_json) as { lane?: unknown; tool_use_id?: unknown; header?: unknown; question?: unknown; options?: unknown; parts?: unknown; [INTRODUCED_FIELD]?: unknown };
     if (typeof e.lane !== "string" || typeof e.tool_use_id !== "string") continue;
     const key = e.tool_use_id;
+    const target: BlockTarget = { lane_run: row.lane_run, lane: e.lane, key };
+    if (row.at < p.settings.set_at && !blocks.has(targetKey(target))) continue;
     const toolUseId = key.startsWith(`${SCOPE_HOLD_ID}@`) ? SCOPE_HOLD_ID : key;
     const question = typeof e.question === "string" ? e.question : null;
     const options = Array.isArray(e.options) ? e.options.filter((o): o is string => typeof o === "string") : [];
@@ -456,15 +508,17 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
     // S10: a question with several parts is answered all at once, one option per part, each part its own gate.
     const parts = laneParts({ tool_use_id: toolUseId, question, options, parts: notifiedParts(e.parts) }, kind, auto);
     if ("ok" in parts) continue;
-    if (parts.some((part) => kindRefusal(p.settings, part.kind, catalog) !== undefined) || capRefusal(store, p.settings, p.workspaceId, row.parent_run_id) !== undefined) continue;
     // Already answered (by the owner on the Lanes page or its card, or by the Manager) with Loomwright's acceptance, or
     // its card closed: nothing to wake for. A scope hold's id repeats, so only an answer after this hold counts (D78:
     // the same read the handler makes again when the wake is delivered, `laneQuestionSettled`).
     if (laneQuestionSettled(store, row.lane_run, e.lane, key) !== undefined) continue;
     // D90: a lane question held for the owner (its card, or the coordinator's copy) wakes nobody.
     if (laneQuestionHold(store, row.lane_run, e.lane, toolUseId) !== undefined) continue;
+    const offer = offerOf(store, p, { target, base: `lw-manager-lane:${row.lane_run}:${e.lane}:${key}`, askedAt: row.at, blockNow: kindsBlock(p, parts.map((part) => part.kind), catalog), runKnown: true, wakeBlocked: false }, blocks, now);
+    if (offer === undefined) continue;
     const lane = { parent_run_id: row.parent_run_id, lane: e.lane, tool_use_id: toolUseId };
     const lines = [
+      ...offer.lead,
       parts.length === 1
         ? `Lane ${e.lane} of parallel run ${row.parent_run_id} in project ${p.path} asks ${kind === LANE_NO_HEADER ? "a question with no header" : kind}.`
         : `Lane ${e.lane} of parallel run ${row.parent_run_id} in project ${p.path} asks one question in ${parts.length} parts (${parts.map((part) => part.kind).join(", ")}), answered together.`,
@@ -475,12 +529,12 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
       // D92: the options the catalog marks owner-only, named before the Manager picks.
       ...parts.flatMap((part) => ownerOnlyWakeLine(catalog, part.kind, part.options) ?? []),
       auto
-        ? autoStanding(p, row.parent_run_id, answersLeft(store, p.settings, p.workspaceId, row.parent_run_id), `and lane ${JSON.stringify(lane)}, or escalate with the same lane`)
-        : `The owner allows you to answer ${kind} (${leftText(answersLeft(store, p.settings, p.workspaceId, row.parent_run_id))}). Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/, or the lane's own under the lane directory) or your memory, with kernel_run_question_answer and lane ${JSON.stringify(lane)}; otherwise call kernel_run_question_escalate with the same lane. Never guess.`,
+        ? autoStanding(p, row.parent_run_id, `and lane ${JSON.stringify(lane)}, or escalate with the same lane`)
+        : `The owner allows you to answer ${kind}. Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/, or the lane's own under the lane directory) or your memory, with kernel_run_question_answer and lane ${JSON.stringify(lane)}; otherwise call kernel_run_question_escalate with the same lane. Never guess.`,
       ...priorLinesOfParts(store, p, row.parent_run_id, parts.map((part) => part.kind), e.lane),
       lookupGuide(store, p.manager, laneEvidence(store, row.checkout, row.parent_run_id, e.lane, toolUseId)),
     ];
-    if (wake(store, p, `lw-manager-lane:${row.lane_run}:${e.lane}:${key}`, lines, now)) n++;
+    if (wake(store, p, offer.ref, lines, now)) n++;
   }
   return n;
 }
@@ -583,17 +637,19 @@ function wakeRunFiles(store: Store, p: Project, now: Date): number {
 /** One sweep: every project's wakes. Answers how many it queued. */
 export function wakeManagersOnRunEvents(store: Store, now: Date, catalog: CatalogRead = readGateCatalog()): number {
   let n = 0;
+  // D100: every question's latest recorded block, read once per sweep.
+  const blocks = latestBlocks(store);
   for (const p of projects(store)) {
     const missing = managerGrantMissing(store, p.manager);
     if (missing.length > 0) {
       if (p.settings.auto_mode || p.settings.allowed_kinds.length > 0) askWrightForGrant(store, p, missing, now);
       continue;
     }
-    n += wakeCards(store, p, catalog, now);
+    n += wakeCards(store, p, catalog, now, blocks);
     n += wakeApprovalCards(store, p, now);
-    n += wakeStops(store, p, catalog, now);
+    n += wakeStops(store, p, catalog, now, blocks);
     n += wakeRunFiles(store, p, now);
-    n += wakeLaneQuestions(store, p, catalog, now);
+    n += wakeLaneQuestions(store, p, catalog, now, blocks);
   }
   return n;
 }

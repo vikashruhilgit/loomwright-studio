@@ -813,8 +813,8 @@ const setManagerRoute = withEngine((_engine, req) => {
 });
 
 /**
- * lq3 (D57): the project's question routing, `{workspace_id, allowed_kinds: [{kind, state}], answer_cap, set_at,
- * answers_nothing, selectable, catalog}`. Each saved kind reads its state against the active Loomwright catalog now
+ * lq3 (D57): the project's question routing, `{workspace_id, allowed_kinds: [{kind, state}], set_at, auto_mode,
+ * answers_nothing, manager_grant_missing, selectable, catalog}` (D100: no answer cap). Each saved kind reads its state against the active Loomwright catalog now
  * (a code removed or reclassified since is shown, and never answered).
  */
 const questionSettingsRoute = withEngine((_engine, req) => {
@@ -824,8 +824,8 @@ const questionSettingsRoute = withEngine((_engine, req) => {
 });
 
 /**
- * lq3 (D57): the owner's write of the project's question routing, `{allowed_kinds, answer_cap}` (`answer_cap: null`
- * is no limit per run, D64). The only writer; the API server refuses it to a kernel-started session (`isManagerSlotWrite`).
+ * lq3 (D57): the owner's write of the project's question routing, `{allowed_kinds, auto_mode?}` (D100: there is no
+ * per-run answer cap; an older app's `answer_cap: null` is ignored and a number refused). The only writer; the API server refuses it to a kernel-started session (`isManagerSlotWrite`).
  * Refused, writing nothing: `invalid_input`, `human_only_code`, `policy_exempt_code`, `unknown_kind`, `catalog_unreadable`.
  */
 const setQuestionSettingsRoute = withEngine((_engine, req) => {

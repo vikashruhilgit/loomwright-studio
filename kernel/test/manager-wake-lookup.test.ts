@@ -68,7 +68,7 @@ beforeEach(() => {
   store
     .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, ?, ?, ?)")
     .run(resolvedPath(checkout), RUN, coord, MANAGER, "/loomwright:automate --backlog b --parallel 3", T0.toISOString());
-  expect(setQuestionSettings(store, ws, { allowed_kinds: [], answer_cap: null, auto_mode: true }, CATALOG, T0)).toEqual({ ok: true });
+  expect(setQuestionSettings(store, ws, { allowed_kinds: [], auto_mode: true }, CATALOG, T0)).toEqual({ ok: true });
 });
 
 afterEach(() => {

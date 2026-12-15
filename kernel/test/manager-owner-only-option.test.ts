@@ -73,7 +73,7 @@ beforeEach(() => {
   store.prepare("INSERT INTO agents (id, display_name, avatar_shape, avatar_hue, status, created_by, charter_json) VALUES (?, ?, 'crab', 'crew-teal', 'active', 'owner', '{}')").run(MANAGER, MANAGER);
   store.prepare("INSERT INTO loomwright_project_crew (workspace_id, manager, set_at) VALUES (?, ?, ?)").run(ws, MANAGER, T0.toISOString());
   writeManagerSettings(store.dataDir, MANAGER);
-  expect(setQuestionSettings(store, ws, { allowed_kinds: [], answer_cap: null, auto_mode: true }, MARKED, T0)).toEqual({ ok: true });
+  expect(setQuestionSettings(store, ws, { allowed_kinds: [], auto_mode: true }, MARKED, T0)).toEqual({ ok: true });
   run = runSession("running");
 });
 
@@ -176,7 +176,7 @@ describe("AUT-CONFLICT in auto mode (loomwright#1191's card)", () => {
 describe("outside auto mode", () => {
   it("an allowed code's owner-only option is held too; its other options are answered", () => {
     const allowed: CatalogRead = { ok: true, version: "18.21.0", rows: parseCatalog("AUT-QUEUE\tallowed\tDrain|Drop the rest\tp\tDrop the rest") };
-    expect(setQuestionSettings(store, ws, { allowed_kinds: ["AUT-QUEUE"], answer_cap: null, auto_mode: false }, allowed, T0)).toEqual({ ok: true });
+    expect(setQuestionSettings(store, ws, { allowed_kinds: ["AUT-QUEUE"], auto_mode: false }, allowed, T0)).toEqual({ ok: true });
     const drop = card(Q("AUT-QUEUE", ["Drain", "Drop the rest"], "queue?"));
     expect(answerRunQuestion(store, manager(), { approval_id: drop, answer: "Drop the rest", citations: cite }, allowed, T1)).toMatchObject({ held: "owner_only_option" });
     const drain = card(Q("AUT-QUEUE", ["Drain", "Drop the rest"], "queue again?"));

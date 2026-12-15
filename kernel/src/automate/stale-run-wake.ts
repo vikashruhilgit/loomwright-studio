@@ -3,6 +3,7 @@
 // agent for minutes, and by then a close-out may have moved the run on (sessions 433–438 read lanes already removed).
 // A module of its own so the brain handler (`../brain/handler.ts`) checks it without loading run-events' imports.
 
+import { baseWakeRef } from "./question-blocks.js";
 import type { Store } from "../store/store.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { laneTwinOf } from "./lane-twin.js";
@@ -124,8 +125,10 @@ export function stopMovedOn(store: Store, sessionId: number): string | undefined
  * approval's wake: the approval is no longer pending (or is gone), or the card is a lane question's twin. A lane question's: `laneQuestionSettled`. A stop's:
  * `stopMovedOn`. A park or finish: `staleManagerRunWake`. Any other message: `undefined`. Reads only.
  */
-export function staleManagerWake(store: Store, sourceRef: string | null): string | undefined {
-  if (sourceRef === null) return undefined;
+export function staleManagerWake(store: Store, ref: string | null): string | undefined {
+  if (ref === null) return undefined;
+  // D100: a re-offer (`<ref>#reoffer:<block>`, `./question-blocks.ts`) stands or not as its original wake does.
+  const sourceRef = baseWakeRef(ref);
   const card = /^lw-manager-(question|approval):([1-9]\d*)$/.exec(sourceRef);
   if (card !== null) {
     const status = store.prepare<[number], string>("SELECT status FROM approvals WHERE id = ?").pluck().get(Number(card[2]));

@@ -13,7 +13,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAgent } from "../src/agents/charter-files.js";
 import { decideApproval, getApproval, requestApproval } from "../src/approvals/store.js";
-import { laneTwinOf } from "../src/automate/lane-twin.js";
+import { foldedLaneTwins, laneCardOfTwin, laneTwinOf } from "../src/automate/lane-twin.js";
+import { approvalRoutes } from "../src/approvals/routes.js";
+import { dueRefs } from "../src/gateway/gateway.js";
 import { QUESTION_TOOLS, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
 import type { CatalogRead } from "../src/automate/question-routing.js";
 import { resetRunFileSweep, wakeManagersOnRunEvents } from "../src/automate/run-events.js";
@@ -86,7 +88,7 @@ beforeEach(() => {
   store.prepare("INSERT INTO loomwright_project_crew (workspace_id, manager, set_at) VALUES (?, ?, ?)").run(ws, MANAGER, T0.toISOString());
   // The live project's Automate mode is Ask (workspace 3), so the kernel's lane watcher (D63) is armed; Manual disarms it.
   store.prepare("INSERT INTO loomwright_action_modes (workspace_id, action, mode, set_at, set_by) VALUES (?, 'automate', 'ask', ?, 'owner')").run(ws, T0.toISOString());
-  expect(setQuestionSettings(store, ws, { allowed_kinds: [], answer_cap: null, auto_mode: true }, CATALOG, new Date("2026-12-11T00:00:00.000Z"))).toEqual({ ok: true });
+  expect(setQuestionSettings(store, ws, { allowed_kinds: [], auto_mode: true }, CATALOG, new Date("2026-12-11T00:00:00.000Z"))).toEqual({ ok: true });
   const provider = stubProvider();
   const budget = new Budget({ store, authProvider: provider, agentLimits: agentLimitsFor(store.dataDir) }, { now: () => clock });
   fakes = fakeSessions();
@@ -331,6 +333,36 @@ describe("the coordinator's copy of a lane's question gets no wake of its own (a
     laneAnswered("L8", L8_TOOL, "Save and exit", MANAGER);
     wakeManagersOnRunEvents(store, clock, CATALOG);
     expect(getApproval(store, copy)?.status).toBe("pending");
+  });
+
+  // D100, live 2026-12-15: lane L19's LP-SAVE-NOTE was card #197 and coordinator session 638's copy was #198, both listed
+  // and notified, so the owner saw one decision as two cards for 23 minutes.
+  it("the copy folds into the lane's card while that is pending: not notified, not listed, not sent; listed again once it is decided", async () => {
+    const coordinator = runSession("running");
+    linkLanes(coordinator);
+    const lane = laneQuestion(coordinator, "L8", L8_TOOL);
+    const qs = [question(COPY)];
+    // The rail's own request (`SessionManager` passes `laneCardOfTwin` as `fold`).
+    const copy = requestApproval(store, { agent: MANAGER, sessionId: coordinator, action: questionAction(qs), payload: questionPayload(qs), source: "rail", fold: (id) => laneCardOfTwin(store, id) }, clock).id;
+    expect(store.prepare("SELECT COUNT(*) FROM notifications WHERE source = 'kernel:approval'").pluck().get()).toBe(0);
+    const requested = store.prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'approval_requested' AND json_extract(payload_json, '$.id') = ?").pluck().get(copy) as string;
+    expect(JSON.parse(requested)).toMatchObject({ id: copy, folded_into: lane });
+    expect([...foldedLaneTwins(store)]).toEqual([[copy, lane]]);
+    const listed = async (): Promise<number[]> => {
+      const route = approvalRoutes.find((r) => r.method === "GET" && r.path === "/approvals");
+      const res = (await route?.handler({ store, query: {} } as never)) as { body: { approvals: { id: number }[] } };
+      return res.body.approvals.map((a) => a.id);
+    };
+    expect(await listed()).toEqual([lane]);
+    expect(dueRefs(store, { remote: true, remote_since_event: null, send_after_minutes: null, outcomes: false, digest: false }, clock)).toEqual([`approval:${lane}`]);
+    // A copy that re-asks nothing pending is the owner's as any card: notified and listed.
+    const push = requestApproval(store, { agent: MANAGER, sessionId: coordinator, action: "git push", payload: { tool: "Bash", command: "git push" }, source: "rail", fold: (id) => laneCardOfTwin(store, id) }, clock).id;
+    expect(store.prepare("SELECT COUNT(*) FROM notifications WHERE source = 'kernel:approval'").pluck().get()).toBe(1);
+    expect(await listed()).toEqual([lane, push]);
+    // The lane card leaves pending without the copy being closed (withdrawn): the copy is listed again, never stranded.
+    store.prepare("UPDATE approvals SET status = 'denied', decided_by = 'kernel', decided_at = ? WHERE id = ?").run(clock.toISOString(), lane);
+    expect(foldedLaneTwins(store).size).toBe(0);
+    expect(await listed()).toEqual([copy, push]);
   });
 
   it("is no twin of a lane question answered before it was asked: that card wakes the Manager as its own", () => {

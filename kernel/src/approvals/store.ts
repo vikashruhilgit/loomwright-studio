@@ -372,6 +372,12 @@ export interface ApprovalRequest {
    * question's own notification once, in the same transaction). Absent: the notification, as before.
    */
   readonly notify?: false;
+  /**
+   * D100: the lane question card this new card folds into, read once the row exists (the caller passes
+   * `../automate/lane-twin.ts` `laneCardOfTwin`, which this module may not import). A number: no `kernel:approval`
+   * notification, and `folded_into` on its `approval_requested` event; the owner's lists hide it while that card is pending.
+   */
+  readonly fold?: (id: number) => number | undefined;
 }
 
 /** The session's agent, or `null` when it has none. */
@@ -449,10 +455,12 @@ function insertApproval(store: Store, request: ApprovalRequest, now: Date): { ro
     if (typeof request.display === "string") requested.display = request.display.slice(0, MAX_REQUEST_PAYLOAD_JSON);
     if (typeof request.subjectVersion === "number") requested.subject_version = request.subjectVersion;
     if (subject !== undefined) requested.subject = subject;
+    const foldedInto = request.fold?.(id);
+    if (foldedInto !== undefined) requested.folded_into = foldedInto;
     appendEvent(store, "approval_requested", { sessionId, taskId: null }, requested, at);
     // The owner's 2026-11-11 decision 1: a newer version withdraws the older pending one (a deny, never an approval).
     const withdrawn = subject !== undefined ? withdrawReplaced(store, subject, id, at) : [];
-    if (request.notify === false) return { row: getApproval(store, id) as ApprovalRow, withdrawn };
+    if (request.notify === false || foldedInto !== undefined) return { row: getApproval(store, id) as ApprovalRow, withdrawn };
     recordNotification(
       store,
       {

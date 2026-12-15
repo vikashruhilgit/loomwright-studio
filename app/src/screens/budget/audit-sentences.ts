@@ -729,8 +729,20 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   question_settings_set: (p) => {
     const f = fields(p);
     const kinds = Array.isArray(f.allowed_kinds) ? f.allowed_kinds.filter((k): k is string => typeof k === "string") : [];
-    const cap = typeof f.answer_cap === "number" ? `up to ${f.answer_cap} per run` : "none (no cap set)";
-    return `You set which run questions the project's Manager may answer: ${kinds.length === 0 ? "none" : kinds.join(", ")}; answers ${cap}.`;
+    // D100: Studio has no per-run cap any more; an event from before it may still carry the one then set.
+    const cap = typeof f.answer_cap === "number" ? `; answers up to ${f.answer_cap} per run (a cap Studio no longer has)` : "";
+    const auto = f.auto_mode === true ? "; auto mode on" : "";
+    return `You set which run questions the project's Manager may answer: ${kinds.length === 0 ? "none" : kinds.join(", ")}${auto}${cap}.`;
+  },
+  // D100: migration 40 dropped a stored per-run answer cap; the kinds and auto mode stayed.
+  question_settings_cap_removed: (p) => {
+    const f = fields(p);
+    return `Studio removed the per-run answer cap${typeof f.answer_cap === "number" ? ` of ${f.answer_cap}` : ""} from the project's question settings: the Manager's answers are no longer counted.`;
+  },
+  // D100: the kernel could not let the Manager answer a question; it is offered again once that no longer applies.
+  run_question_blocked: (p) => {
+    const g = reader(p);
+    return `The kernel held a run question back from the Manager${withText(g("code"), " (")}${g("code") === undefined ? "" : ")"}${withText(g("message"), ": ")}. It is offered again once that no longer applies.`;
   },
   run_question_answered: (p) => {
     const g = reader(p);

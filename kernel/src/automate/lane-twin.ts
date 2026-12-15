@@ -78,3 +78,45 @@ export function laneTwinOf(store: Store, approvalId: number): LaneTwin | undefin
   if (!askedWhilePending(row.requested_at, q.notified_at, firstAnswerAt(store, r.id, q.lane, q.tool_use_id) ?? row.requested_at)) return undefined;
   return { laneRun: r.id, lane: q.lane, toolUseId: q.tool_use_id };
 }
+
+/**
+ * D100: the lane question card a pending coordinator card folds into, or `undefined`. Live, run
+ * automate-2026-12-09-005520 (2026-12-15): lane L19 asked LP-SAVE-NOTE, relayed as lane card #197 at 15:41:23Z, and
+ * coordinator session 638 asked the owner the same question with its own `AskUserQuestion` at 15:42:38Z (#198). Both
+ * were listed and notified, so the owner saw one decision as two cards for 23 minutes; answering #197 closed #198 with
+ * that answer 15 s later (`closeAnsweredTwins`). A twin (`laneTwinOf`) whose lane card is still pending is therefore
+ * not the owner's to see: it is not notified and not listed, and answering the lane card answers both. Once the lane
+ * card is no longer pending (decided, withdrawn) the twin is listed again, so a coordinator is never left waiting on a
+ * card nobody can see. Reads only.
+ */
+export function laneCardOfTwin(store: Store, approvalId: number): number | undefined {
+  const twin = laneTwinOf(store, approvalId);
+  if (twin === undefined) return undefined;
+  return (
+    store
+      .prepare<[number, string, string], number>(
+        `SELECT a.id FROM events e JOIN approvals a ON a.id = json_extract(e.payload_json, '$.approval_id')
+          WHERE e.kind = 'lane_question_notified' AND json_valid(e.payload_json) AND json_extract(e.payload_json, '$.lane_run') = ?
+            AND json_extract(e.payload_json, '$.lane') = ? AND json_extract(e.payload_json, '$.tool_use_id') = ? AND a.status = 'pending'
+          ORDER BY e.id DESC LIMIT 1`,
+      )
+      .pluck()
+      .get(twin.laneRun, twin.lane, twin.toolUseId) ?? undefined
+  );
+}
+
+/** D100: the pending coordinator cards folded into a pending lane card (`laneCardOfTwin`), twin id to lane card id. Reads only. */
+export function foldedLaneTwins(store: Store): Map<number, number> {
+  const ids = store
+    .prepare<[], number>(
+      "SELECT id FROM approvals WHERE status = 'pending' AND requesting_session IS NOT NULL AND json_valid(payload_json) AND json_extract(payload_json, '$.kind') = 'owner_question' ORDER BY id",
+    )
+    .pluck()
+    .all();
+  const out = new Map<number, number>();
+  for (const id of ids) {
+    const card = laneCardOfTwin(store, id);
+    if (card !== undefined) out.set(id, card);
+  }
+  return out;
+}
