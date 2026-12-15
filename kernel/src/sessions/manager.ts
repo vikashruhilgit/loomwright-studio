@@ -48,7 +48,7 @@ import { hostSwitchNameProblem } from "../loomwright/contract.js";
 import type { LoomwrightHostSwitch } from "../loomwright/contract.js";
 import type { Store } from "../store/store.js";
 import { LoomwrightSessionError, loomwrightSessionErrorCode, readSessionLoomwright, resolveSessionLoomwright } from "./loomwright-path.js";
-import { admittedScriptForm, LOOMWRIGHT_DRIVER_PROFILES, LOOMWRIGHT_RUN_ID, loomwrightScriptPaths } from "./loomwright-scripts.js";
+import { admittedScriptForm, LANE_SAMPLER, LOOMWRIGHT_DRIVER_PROFILES, LOOMWRIGHT_RUN_ID, loomwrightScriptPaths } from "./loomwright-scripts.js";
 import { CLAIM_HOLDER_ENV, CLAIM_OFF_OWNERS, CLAIM_OWNERS_ENV, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, isClaimHolder, isClaimOwnersValue } from "./kernel-env.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { GithubSessionAuth, GithubTokenUnavailableError } from "./github-session-auth.js";
@@ -62,6 +62,7 @@ import type { NeverCategory, ToolCallClass, ToolDecisionReason } from "./policy.
 import { laneAnswerRelayOf, recordLaneAnswerRelay } from "./lane-answer-relay.js";
 import type { LaneAnswerRelay } from "./lane-answer-relay.js";
 import { ownerHoldText } from "../approvals/hold.js";
+import { recordNotification } from "../notifications/record.js";
 import {
   KILL_GROUP_DEADLINE_MS,
   LEADER_EXIT_WAIT_MS,
@@ -148,7 +149,7 @@ function toolDecisionPayload(
 class OwnerHoldDeny extends Error {}
 
 /** The gate-local `tool_decision` reasons, beside the public `ToolDecisionReason` (`policy.ts`). */
-type GateReason = ToolDecisionReason | "kernel_gate_error" | "dry_run" | "held_refused" | "owner_hold";
+type GateReason = ToolDecisionReason | "kernel_gate_error" | "dry_run" | "held_refused" | "owner_hold" | "kernel_step";
 // D94 adds `not_gated`, recorded outside the gate (`#trackToolCalls`) for a call the CLI never asked the gate about.
 
 /**
@@ -391,6 +392,8 @@ interface Attempt {
   readonly abortController: AbortController;
   readonly stderrTail: StderrTail;
   readonly closeInputOnResult: boolean;
+  /** D95: the env this attempt's CLI was launched with: a run step the gate hands to the kernel runs with it. */
+  readonly env: ChildEnv;
   /** Resume attempts are not confirmed until assistant output or a successful result. */
   confirmed: boolean;
   query: QueryHandle | undefined;
@@ -902,10 +905,27 @@ export const BACKGROUND_WAIT_CEILING_MS = 2 * 60 * 60_000;
  */
 export const NOTIFICATION_TURN_GRACE_MS = 60_000;
 
+/** D95: the held-input ceiling counts awake time in steps of this length (`#scheduleAwake`). */
+export const AWAKE_CHECK_MS = 30_000;
+/** D95: a step whose wall time overran its length by more than this spanned a sleep. */
+export const AWAKE_SLACK_MS = 30_000;
+
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 28o: how often a waiting owner question reads its approval: a one-row read, so once a second costs nothing. */
 const QUESTION_POLL_MS = 1_000;
+
+/**
+ * D95: whether a call is a run session's background command, which the kernel runs as a detached step
+ * (`./run-steps.ts`): `Bash` with `run_in_background: true`, in a session whose policy runs Loomwright
+ * scripts, other than the lane sampler (tied to its coordinator's pid on purpose: it must end with it). Pure.
+ */
+export function isBackgroundRunCommand(policy: ToolPolicy, tool: string | null, command: string | undefined, input: unknown): boolean {
+  if (tool !== "Bash" || command === undefined || (policy.loomwrightScripts ?? []).length === 0) return false;
+  const ti = (input as { tool_input?: unknown }).tool_input;
+  if (typeof ti !== "object" || ti === null || (ti as { run_in_background?: unknown }).run_in_background !== true) return false;
+  return !new RegExp(`(^|[\\s/])${LANE_SAMPLER.replace(".", "\\.")}(\\s|$)`).test(command);
+}
 
 const defaultSchedule = (fn: () => void, ms: number): CancelTimer => {
   const timer = setTimeout(fn, ms);
@@ -947,6 +967,7 @@ export class SessionManager {
   readonly #admission: ((request: AdmissionRequest) => AdmissionDecision) | undefined;
   readonly #mcpServers: SessionManagerOptions["mcpServers"];
   readonly #heldToolCheck: HeldToolCheck | undefined;
+  readonly #runSteps: SessionManagerOptions["runSteps"];
   readonly #questionAnswered: SessionManagerOptions["questionAnswered"];
   readonly #connectorsFor: SessionManagerOptions["connectorsFor"];
   readonly #mcpProxyToolsFor: SessionManagerOptions["mcpProxyToolsFor"];
@@ -998,6 +1019,7 @@ export class SessionManager {
     this.#admission = options.admission;
     this.#mcpServers = options.mcpServers;
     this.#heldToolCheck = options.heldToolCheck;
+    this.#runSteps = options.runSteps;
     this.#questionAnswered = options.questionAnswered;
     this.#connectorsFor = options.connectorsFor;
     this.#mcpProxyToolsFor = options.mcpProxyToolsFor;
@@ -2003,6 +2025,7 @@ export class SessionManager {
       abortController: new AbortController(),
       stderrTail: new StderrTail(),
       closeInputOnResult: config.closeInputOnResult,
+      env: { ...config.env, ...TOOL_DEFERRAL_OFF },
       confirmed: !config.resumeMode,
       credentialFingerprint: live.auth.credentialFingerprintOf?.(config.env),
       credentialAccepted: false,
@@ -2266,8 +2289,38 @@ export class SessionManager {
     }
     attempt.inputHeld = true;
     attempt.everHeld = true;
-    attempt.heldTimer = this.#schedule(() => this.#releaseHeldInput(live, attempt, "ceiling"), this.#backgroundWaitCeilingMs);
+    attempt.heldTimer = this.#scheduleAwake(live, this.#backgroundWaitCeilingMs, () => this.#releaseHeldInput(live, attempt, "ceiling"));
     this.#recordSafely("session_input_held", live.id, { tasks: attempt.backgroundTasks, ceiling_ms: this.#backgroundWaitCeilingMs });
+  }
+
+  /**
+   * D95: `fn` after `ms` of the computer's AWAKE time, counted in steps of at most `AWAKE_CHECK_MS`. A step whose wall
+   * time ran past its length by more than `AWAKE_SLACK_MS` spanned a sleep (timers do not run while a Mac sleeps; in the
+   * live case, session 602, the two-hour ceiling set at 17:01:59Z fired six seconds after a nine-hour sleep ended and cut
+   * a wave-build that had resumed its local CI): it is counted as its own length only, and the sleep is recorded
+   * (`session_input_hold_slept`). Whether the platform's timers count the sleep or not, a sleep never spends the ceiling.
+   */
+  #scheduleAwake(live: LiveSession, ms: number, fn: () => void): CancelTimer {
+    let remaining = ms;
+    let cancel: CancelTimer | undefined;
+    let cancelled = false;
+    const arm = (): void => {
+      const chunk = Math.min(remaining, AWAKE_CHECK_MS);
+      const start = this.#now().getTime();
+      cancel = this.#schedule(() => {
+        if (cancelled) return;
+        const elapsed = this.#now().getTime() - start;
+        remaining -= chunk;
+        if (elapsed - chunk > AWAKE_SLACK_MS) this.#recordSafely("session_input_hold_slept", live.id, { slept_ms: elapsed - chunk, remaining_ms: Math.max(remaining, 0) });
+        if (remaining <= 0) fn();
+        else arm();
+      }, chunk);
+    };
+    arm();
+    return () => {
+      cancelled = true;
+      cancel?.();
+    };
   }
 
   /** Close a held input once: its background work ended (`background_done`) or the ceiling passed (`ceiling`). */
@@ -2279,6 +2332,24 @@ export class SessionManager {
     this.#cancelHeldGrace(attempt);
     attempt.input.close();
     this.#recordSafely("session_input_released", live.id, { reason, tasks: attempt.backgroundTasks });
+    // D95: closing the input makes the CLI end the session's background work, mid-step: the owner hears it from the
+    // kernel, never from the session's own last words (which still say the work is running).
+    if (reason === "ceiling" && attempt.backgroundTasks.length > 0) {
+      try {
+        recordNotification(
+          this.#store,
+          {
+            source: "kernel:session-background-cut",
+            title: `Session ${live.id}'s background work was ended at the kernel's ceiling`,
+            body: `Session ${live.id} held its input open for background work (tasks ${attempt.backgroundTasks.join(", ")}) for the kernel's ceiling of ${Math.round(this.#backgroundWaitCeilingMs / 60_000)} min of awake time. The kernel closed it, which makes the CLI end that work, so it did not finish. Whatever the session's last message says, it is not running now.`,
+            sessionId: live.id,
+          },
+          this.#now(),
+        );
+      } catch {
+        // The release itself is recorded; only the notice is lost.
+      }
+    }
   }
 
   /**
@@ -3579,6 +3650,15 @@ export class SessionManager {
             reason = rail.kind === "deny" ? rail.reason : d.reason;
           }
         }
+        // D95: a run session's background command runs as a kernel step, detached from the session, never in the CLI.
+        if (decision === "allow" && this.#runSteps !== undefined && isBackgroundRunCommand(live.policy, tool, command, input)) {
+          const env = live.attempt?.env;
+          if (env === undefined) throw new Error("no launch env for the run step");
+          const started = await this.#runSteps({ sessionId: live.id, command: command as string, cwd: (input as { cwd: string }).cwd, env });
+          decision = "deny";
+          reason = "kernel_step";
+          refusal = started.denyText;
+        }
       } catch (err) {
         if (!(err instanceof OwnerHoldDeny)) {
           decision = "deny";
@@ -3626,7 +3706,7 @@ export class SessionManager {
           permissionDecisionReason:
             reason === "dry_run"
               ? DRY_RUN_DENY_MESSAGE
-              : reason === "held_refused" || reason === "owner_hold"
+              : reason === "held_refused" || reason === "owner_hold" || reason === "kernel_step"
                 ? (refusal ?? reason)
                 : reason === "agent_boundary" && category !== undefined
                   ? boundaryDenyReason(category)
@@ -3743,6 +3823,29 @@ export class SessionManager {
   async #leftRunningOrThrow(id: number): Promise<TrackedProcess[]> {
     const snapshot = this.#snapshot;
     if (snapshot === undefined) return [];
+    // D95: a kernel run step the session started runs with its env, so its GitHub token stays while the step does.
+    const steps = this.#store
+      .prepare<[number], { pid: number | null; started: string | null }>(
+        `SELECT json_extract(s.payload_json, '$.pid') AS pid, json_extract(s.payload_json, '$.leader_started_at') AS started FROM events s
+          WHERE s.kind = 'run_step_started' AND s.session_id = ? AND json_valid(s.payload_json)
+            AND NOT EXISTS (SELECT 1 FROM events e WHERE e.kind = 'run_step_ended' AND json_extract(e.payload_json, '$.step') = json_extract(s.payload_json, '$.step'))`,
+      )
+      .all(id);
+    // A step whose leader's start time could not be read (`leader_started_at: null`) is still tracked, by the start time
+    // its pid has now, failing toward still running as the step check does (`stillRuns`): the step's env is hidden from
+    // `ps -E` when its leader is `/bin/bash`, so the holders probe would miss it too.
+    const unknown = steps.filter((r) => typeof r.pid === "number" && typeof r.started !== "string");
+    const now = unknown.length === 0 ? undefined : new Map((await snapshot()).map((p) => [p.pid, p.startedAtMs]));
+    const tracked = steps.flatMap((r): TrackedProcess[] => {
+      if (typeof r.pid !== "number") return [];
+      if (typeof r.started === "string") return [{ pid: r.pid, startedAtMs: Date.parse(r.started) }];
+      const startedAtMs = now?.get(r.pid);
+      return startedAtMs === undefined ? [] : [{ pid: r.pid, startedAtMs }];
+    });
+    return [...tracked, ...(await this.#groupsLeftRunning(id, snapshot))];
+  }
+
+  async #groupsLeftRunning(id: number, snapshot: () => Promise<ProcessTable>): Promise<TrackedProcess[]> {
     const rows = this.#store
       .prepare<[number], { pgid: number; leader_command: string; leader_started_at: string }>(
         "SELECT pgid, leader_command, leader_started_at FROM session_groups WHERE session_id = ?",

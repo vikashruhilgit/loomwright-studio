@@ -50,6 +50,7 @@ import { LANE_WORKING_STATES, endReason, queueCoordinatorWake, queuedLaunchOf } 
 import type { CoordinatorWakeDeps, WakeDoc } from "./coordinator-wake.js";
 import { readLaneWatchdog, waitKeysOf } from "./lane-watchdog.js";
 import { LANE_STOP_EVENT, openLaneRuns } from "./lane-watch.js";
+import { openRunStepsOf } from "../sessions/run-steps.js";
 import type { LaneRunRow } from "./lane-watch.js";
 
 export { RUN_STALL_CARD_SOURCE };
@@ -265,6 +266,9 @@ export function stallBlock(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pi
   if (session !== undefined) return `run_session_live: session ${session.id}`;
   const queued = queuedLaunchOf(store, run.parent_run_id, run.checkout);
   if (queued !== undefined) return `resume_queued: queue ${queued}`;
+  // D95: a kernel run step of the run still runs; its end wakes the coordinator.
+  const step = openRunStepsOf(store, run.checkout, run.parent_run_id)[0];
+  if (step !== undefined) return `kernel_step_live: step ${step.step}`;
   const manager = managerBusy(store, run.checkout);
   if (manager !== undefined) return manager;
   const card = pendingCardOf(store, run);

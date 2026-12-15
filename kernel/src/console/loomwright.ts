@@ -94,7 +94,9 @@ import type { LaneSessionRow } from "../loomwright/lane-log.js";
 import { resolvedPath } from "../protected-paths.js";
 import { laneWatchDue } from "../loomwright/lane-watch.js";
 import { autoResumeDue } from "../loomwright/auto-resume.js";
-import { coordinatorWakeDue, scopeHoldNotice } from "../loomwright/coordinator-wake.js";
+import { coordinatorWakeDue, forceCoordinatorWakePass, scopeHoldNotice } from "../loomwright/coordinator-wake.js";
+import { runStepsDue } from "../sessions/run-steps.js";
+import { detectSystemWake, recentSystemWake } from "../loop/system-wake.js";
 import { laneCardsDue } from "../loomwright/lane-card.js";
 import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
 import { fetchMetaMirror, metaReadOf } from "../loomwright/meta-mirror.js";
@@ -1259,6 +1261,25 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
   // unattended update. The lane watch and the owner's lane-question notices go on. The hold's own tick installs at the
   // first quiet point and lifts the hold; the next tick then does all of the above again.
   const held = isUpdateHeld(engine.store.dataDir);
+  // D95: a gap in the ticks (the computer slept, or the kernel's ticks stopped) re-reads every live run at once: the
+  // coordinator wake pass (lanes, the D87 watchdog, the D91 stall net) and the run-step check, which names the sleep on a
+  // step death it finds. Kernel run steps are read on every tick, the update hold too (a death is recorded and told; the
+  // hold, not the step, decides whether anything is woken).
+  const now = engine.deps.now();
+  const wake = detectSystemWake(engine.store, now);
+  if (wake !== undefined) forceCoordinatorWakePass(engine.store);
+  const slept = recentSystemWake(engine.store, now);
+  runStepsDue(
+    engine.store,
+    {
+      getSession: (id) => engine.deps.sessions.getSession(id),
+      now: engine.deps.now,
+      held,
+      ...(engine.actions.killSwitchEngaged === undefined ? {} : { killSwitchEngaged: engine.actions.killSwitchEngaged }),
+      ...(slept?.kind === "sleep" ? { wokeFromSleep: { from: slept.from, to: slept.to } } : {}),
+    },
+    wake !== undefined,
+  );
   // lq8 (D60): the lane watch (link, usage, billing check, stop on the owner's Stop / Kill), throttled; it never awaits a stop.
   if (engine.deps.lanes !== undefined) {
     const lanes = engine.deps.lanes;
