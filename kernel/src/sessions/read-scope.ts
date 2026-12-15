@@ -6,7 +6,8 @@
 // 1. **The search tools are listed only when the launch names them.** Probed 2026-12-15 on the bundled CLI 2.1.284
 //    (SDK 0.3.284): a session started with no `--allowedTools` lists `Bash` and `Read` but no `Glob` or `Grep` (the
 //    CLI's embedded search: "Grep is not available in this session — search file contents with `grep` via the Bash
-//    tool instead"); naming `Glob` or `Grep` in `--allowedTools` lists both. The kernel never passed one, so since
+//    tool instead"); naming both in `--allowedTools` lists both, and naming `Read` alone lists neither (probe p21,
+//    `docs/evidence/p21-search-tools-allowed-tools.md`). The kernel never passed one, so since
 //    session 486 every Grep and Glob call of every kernel session failed "No such tool available", and a Manager (no
 //    Bash, D45) could only `Read` a file by its exact name: Manager session 601 hit EISDIR on lane L18's folder and
 //    escalated event 122534 "my tools can't list the lane folders". `searchToolOptIn` is what the session manager now
