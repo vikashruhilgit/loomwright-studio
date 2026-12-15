@@ -549,6 +549,11 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const how = f.outcome === "exited" ? `finished${typeof f.code === "number" ? ` (exit ${f.code})` : ""}` : f.outcome === "killed" ? "was stopped" : f.outcome === "died" ? "died before it finished" : "ended";
     return `A kernel run step${withText(g("run_id"), " of run ")} ${how}${f.after_sleep === undefined ? "" : ", found after the computer slept"}.`;
   },
+  // `run_step_kill_incomplete` `{step, run_id, pgid, by}`: a kill of the step's group left it running; the kernel retries.
+  run_step_kill_incomplete: (p) => {
+    const g = reader(p);
+    return `A kernel run step${withText(g("run_id"), " of run ")} was still running after the kernel tried to stop it; the kernel keeps trying.`;
+  },
   run_step_settled: (p) => {
     const f = fields(p);
     const g = reader(p);
@@ -846,7 +851,10 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   system_wake_detected: (p) => {
     const f = fields(p);
     const min = typeof f.gap_ms === "number" && Number.isFinite(f.gap_ms) ? ` for ${Math.round(f.gap_ms / 60_000)} min` : "";
-    return `${f.kind === "sleep" ? "The computer slept" : "The kernel was paused"}${min}; on waking it re-checked every live run.`;
+    // `pause` is not the owner's Pause (`pause_engaged`): the kernel's own ticks stopped with no sleep the OS reports.
+    return f.kind === "sleep"
+      ? `The computer slept${min}; on waking the kernel re-checked every live run.`
+      : `The kernel's clock stalled${min} with no sleep the computer reports; it then re-checked every live run.`;
   },
   run_stall_started: (p) => `Run${withText(reader(p)("parent_run_id"), " ")} went still: no lane working, nothing starting or running for it, and no card pending.`,
   run_stall_ended: (p) => {

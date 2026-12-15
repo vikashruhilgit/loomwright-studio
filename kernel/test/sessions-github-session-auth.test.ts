@@ -944,6 +944,41 @@ describe("a token a detached process still carries outlives its session (D88)", 
     expect(live(t)).toEqual([]);
   });
 
+  it("D95: an open kernel run step whose leader's start time was never read keeps it, by the start time its pid has now; its end lets it go", async () => {
+    let table: ProcessTable = [];
+    const t = setup({ holders: async () => [], snapshot: async () => table });
+    const h = await t.start(t.playbook());
+    // `startRunStep` writes `leader_started_at: null` when it could not read the leader; the step's /bin/bash hides its env.
+    const marker = { step: "s1", session: h.id, run_id: "automate-1", pid: 81234, pgid: 81234, leader_started_at: null };
+    t.store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'run_step_started', 'kernel', ?, ?)").run(NOW0.toISOString(), h.id, JSON.stringify(marker));
+    table = [{ pid: 81234, ppid: 1, pgid: 81234, startedAtMs: NOW0.getTime() + 1000, command: "/bin/bash" }];
+    t.fakes.calls[0]?.stream.end();
+    await h.done;
+    await vi.waitFor(() => expect(rechecks(t)).toHaveLength(1), { timeout: 2000 });
+    expect(existsSync(t.dirOf(h.id))).toBe(true);
+    // Still running at the recheck: kept, and checked again later.
+    const first = rechecks(t)[0];
+    first?.fn();
+    await vi.waitFor(() => expect(rechecks(t).filter((x) => x !== first)).toHaveLength(1), { timeout: 2000 });
+    expect(existsSync(t.dirOf(h.id))).toBe(true);
+    // The step's process is gone: the directory goes.
+    table = [];
+    rechecks(t).find((x) => x !== first)?.fn();
+    await vi.waitFor(() => expect(existsSync(t.dirOf(h.id))).toBe(false), { timeout: 2000 });
+  });
+
+  it("D95: a kernel run step recorded ended is not tracked, whatever runs at its pid", async () => {
+    const table: ProcessTable = [{ pid: 81235, ppid: 1, pgid: 81235, startedAtMs: NOW0.getTime() + 1000, command: "/bin/bash" }];
+    const t = setup({ holders: async () => [], snapshot: async () => table });
+    const h = await t.start(t.playbook());
+    const ev = t.store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, ?, 'kernel', ?, ?)");
+    ev.run(NOW0.toISOString(), "run_step_started", h.id, JSON.stringify({ step: "s2", session: h.id, pid: 81235, pgid: 81235, leader_started_at: NOW0.toISOString() }));
+    ev.run(NOW0.toISOString(), "run_step_ended", h.id, JSON.stringify({ step: "s2", outcome: "exited", code: 0 }));
+    t.fakes.calls[0]?.stream.end();
+    await h.done;
+    await vi.waitFor(() => expect(existsSync(t.dirOf(h.id))).toBe(false), { timeout: 2000 });
+  });
+
   it("a reused pgid tracks nothing: a new leader of that pgid, or a member that started before the recorded leader", async () => {
     const recordedLeaderMs = NOW0.getTime();
     for (const table of [

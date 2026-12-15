@@ -3830,9 +3830,19 @@ export class SessionManager {
           WHERE s.kind = 'run_step_started' AND s.session_id = ? AND json_valid(s.payload_json)
             AND NOT EXISTS (SELECT 1 FROM events e WHERE e.kind = 'run_step_ended' AND json_extract(e.payload_json, '$.step') = json_extract(s.payload_json, '$.step'))`,
       )
-      .all(id)
-      .flatMap((r) => (typeof r.pid === "number" && typeof r.started === "string" ? [{ pid: r.pid, startedAtMs: Date.parse(r.started) }] : []));
-    return [...steps, ...(await this.#groupsLeftRunning(id, snapshot))];
+      .all(id);
+    // A step whose leader's start time could not be read (`leader_started_at: null`) is still tracked, by the start time
+    // its pid has now, failing toward still running as the step check does (`stillRuns`): the step's env is hidden from
+    // `ps -E` when its leader is `/bin/bash`, so the holders probe would miss it too.
+    const unknown = steps.filter((r) => typeof r.pid === "number" && typeof r.started !== "string");
+    const now = unknown.length === 0 ? undefined : new Map((await snapshot()).map((p) => [p.pid, p.startedAtMs]));
+    const tracked = steps.flatMap((r): TrackedProcess[] => {
+      if (typeof r.pid !== "number") return [];
+      if (typeof r.started === "string") return [{ pid: r.pid, startedAtMs: Date.parse(r.started) }];
+      const startedAtMs = now?.get(r.pid);
+      return startedAtMs === undefined ? [] : [{ pid: r.pid, startedAtMs }];
+    });
+    return [...tracked, ...(await this.#groupsLeftRunning(id, snapshot))];
   }
 
   async #groupsLeftRunning(id: number, snapshot: () => Promise<ProcessTable>): Promise<TrackedProcess[]> {

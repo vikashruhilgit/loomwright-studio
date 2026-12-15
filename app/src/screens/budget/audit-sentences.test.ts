@@ -127,10 +127,17 @@ describe("the sentences", () => {
     );
     expect(auditSentence("run_step_ended", { run_id: "automate-1", outcome: "exited", code: 0 }, refs())).toBe("A kernel run step of run automate-1 finished (exit 0).");
     expect(auditSentence("run_step_ended", { outcome: "died", after_sleep: { from: "a", to: "b" } }, refs())).toBe("A kernel run step died before it finished, found after the computer slept.");
+    expect(auditSentence("run_step_kill_incomplete", { run_id: "automate-1", pgid: 7 }, refs())).toBe(
+      "A kernel run step of run automate-1 was still running after the kernel tried to stop it; the kernel keeps trying.",
+    );
     expect(auditSentence("run_step_settled", { settled: "woke" }, refs())).toBe("The kernel woke the run's coordinator after its step ended.");
     expect(auditSentence("run_step_settled", { settled: "told_owner", why: "automate_mode_manual" }, refs())).toBe("A kernel run step ended and the kernel told you (automate_mode_manual).");
     expect(auditSentence("session_input_hold_slept", { slept_ms: 32_400_000 }, refs({ sessionId: 602 }))).toBe("Session 602's held turn did not count 540 min the computer slept against its time limit.");
-    expect(auditSentence("system_wake_detected", { kind: "sleep", gap_ms: 32_460_000 }, refs())).toBe("The computer slept for 541 min; on waking it re-checked every live run.");
+    expect(auditSentence("system_wake_detected", { kind: "sleep", gap_ms: 32_460_000 }, refs())).toBe("The computer slept for 541 min; on waking the kernel re-checked every live run.");
+    // Not the owner's Pause (`pause_engaged`): the kernel's own ticks stopped.
+    const stalled = auditSentence("system_wake_detected", { kind: "pause", gap_ms: 300_000 }, refs());
+    expect(stalled).toBe("The kernel's clock stalled for 5 min with no sleep the computer reports; it then re-checked every live run.");
+    expect(stalled).not.toMatch(/paused/i);
   });
 
   it("the example: a recorded draft says it was recorded, not sent", () => {

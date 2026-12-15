@@ -23,6 +23,7 @@ import type { LaneRunRow } from "../src/loomwright/lane-watch.js";
 import { stallBlock } from "../src/loomwright/run-stall.js";
 import {
   RUN_STEP_ENDED_EVENT,
+  RUN_STEP_KILL_INCOMPLETE_EVENT,
   RUN_STEP_SETTLED_EVENT,
   checkRunSteps,
   openRunStepsOf,
@@ -293,6 +294,36 @@ describe("a step's end is acted on once: the coordinator is woken, or the owner 
     const marker = await startRunStep(store, { sessionId: COORD, command: "wave-build", cwd: checkout, env: {} }, at(0), procs);
     await checkRunSteps(store, { now: () => at(1), getSession: wakeDeps(at(1)).getSession, killSwitchEngaged: () => true, procs });
     expect(killed).toEqual([marker.pgid]);
+  });
+
+  it("a kill that leaves the group running is recorded incomplete once and retried; the step is killed only once its group is gone", async () => {
+    coordinator();
+    const { procs } = fakeProcs();
+    let failKills = 2;
+    const attempts: number[] = [];
+    const stubborn: RunStepProcs = {
+      ...procs,
+      killGroup: async (pgid) => {
+        attempts.push(pgid);
+        if (failKills > 0) {
+          failKills -= 1;
+          return false;
+        }
+        return procs.killGroup(pgid);
+      },
+    };
+    const marker = await startRunStep(store, { sessionId: COORD, command: "wave-build", cwd: checkout, env: {} }, at(0), stubborn);
+    const deps = { now: () => at(1), getSession: wakeDeps(at(1)).getSession, killSwitchEngaged: () => true, procs: stubborn };
+    expect(await checkRunSteps(store, deps)).toEqual([{ step: marker.step, why: "kill_incomplete" }]);
+    expect(await checkRunSteps(store, deps)).toEqual([{ step: marker.step, why: "kill_incomplete" }]);
+    const count = (kind: string): number => store.prepare<[string], number>("SELECT COUNT(*) FROM events WHERE kind = ?").pluck().get(kind) as number;
+    expect(count(RUN_STEP_KILL_INCOMPLETE_EVENT)).toBe(1);
+    expect(count(RUN_STEP_ENDED_EVENT)).toBe(0);
+    expect(openRunStepsOf(store, checkout, RUN).map((s) => s.step)).toEqual([marker.step]);
+    const out = await checkRunSteps(store, deps);
+    expect(out[0]).toMatchObject({ step: marker.step, ended: "killed" });
+    expect(attempts).toEqual([marker.pgid, marker.pgid, marker.pgid]);
+    expect(count(RUN_STEP_ENDED_EVENT)).toBe(1);
   });
 
   it("Manual mode (nothing may wake the coordinator): the owner gets a notification naming the step and why", async () => {

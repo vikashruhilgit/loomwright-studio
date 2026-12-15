@@ -56,6 +56,12 @@ export const RUN_STEP_STARTED_EVENT = "run_step_started";
 export const RUN_STEP_ENDED_EVENT = "run_step_ended";
 /** A step's end was acted on: its coordinator woken, or the owner told. Once per step. */
 export const RUN_STEP_SETTLED_EVENT = "run_step_settled";
+/**
+ * A kill of a step's group that did not empty it by the deadline (`killGroupUntilGone` answered false), recorded once
+ * per step: the step stays open and the next pass kills it again, as the session manager retries a
+ * `session_kill_incomplete`. It is recorded `killed` only once its group is gone.
+ */
+export const RUN_STEP_KILL_INCOMPLETE_EVENT = "run_step_kill_incomplete";
 /** The `tool_decision` reason of a call the kernel runs as a step. */
 export const RUN_STEP_DENY_REASON = "kernel_step";
 /** The notification source of a step the kernel could not hand to a coordinator. */
@@ -302,7 +308,15 @@ export async function checkRunSteps(store: Store, deps: RunStepCheckDeps): Promi
         if (code !== undefined) record = { outcome: "exited", code };
         else if (!(await stillRuns(m, procs))) record = { outcome: "died" };
         else if (killSwitch || ownerEnd === "owner_stop" || ownerEnd === "owner_kill") {
-          await procs.killGroup(m.pgid);
+          if (!(await procs.killGroup(m.pgid))) {
+            const recorded = store
+              .prepare<[string, string], number>("SELECT COUNT(*) FROM events WHERE kind = ? AND json_extract(payload_json, '$.step') = ?")
+              .pluck()
+              .get(RUN_STEP_KILL_INCOMPLETE_EVENT, m.step) as number;
+            if (recorded === 0) appendEvent(store, RUN_STEP_KILL_INCOMPLETE_EVENT, { sessionId: m.session, taskId: null }, { step: m.step, run_id: m.run_id, pgid: m.pgid, by: killSwitch ? "kill_switch" : ownerEnd }, deps.now().toISOString());
+            out.push({ step: m.step, why: "kill_incomplete" });
+            continue;
+          }
           record = { outcome: "killed", by: killSwitch ? "kill_switch" : ownerEnd };
         }
         if (record === undefined) continue;
