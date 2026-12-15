@@ -447,6 +447,8 @@ describe("startSession: query options (AC1)", () => {
       type: "user",
       message: { role: "user", content: "Say hi." },
       parent_tool_use_id: null,
+      // D94: the prompt carries the uuid the CLI names on the result that answers it (this stub's randomUUID is fixed).
+      uuid: UUID,
     });
 
     expect(await handle.done).toBe("completed");

@@ -83,6 +83,10 @@ export interface FakeCall {
   readonly options: Options;
   readonly stream: FakeStream;
   readonly child: FakeChild;
+  /** Every user message the kernel sent on this call's input, in order. */
+  readonly prompts: SDKUserMessage[];
+  /** The kernel closed this call's input (the real CLI then can no longer ask the kernel's hooks: D94, probe p20). */
+  readonly inputEnded: () => boolean;
 }
 
 export const fakeMsg = {
@@ -129,13 +133,17 @@ export function fakeSessions(o: FakeSessionsOptions = {}) {
     stream.onEnd = () => child.exit(0, null);
     // The SDK ends the stream when the CLI exits.
     child.once("exit", () => stream.end());
+    const prompts: SDKUserMessage[] = [];
+    let ended = false;
     const inputEnded = (async () => {
-      for await (const _m of prompt as AsyncIterable<SDKUserMessage>) {
-        // Read and drop the prompt, like the CLI.
+      for await (const m of prompt as AsyncIterable<SDKUserMessage>) {
+        // Read the prompt, like the CLI; tests may read what was sent.
+        prompts.push(m);
       }
+      ended = true;
     })();
     if (o.exitOnInputEnd === true) void inputEnded.then(() => stream.end());
-    const call: FakeCall = { options, stream, child };
+    const call: FakeCall = { options, stream, child, prompts, inputEnded: () => ended };
     calls.push(call);
     if (o.script !== undefined) o.script(call, calls.length);
     else stream.push(fakeMsg.init(options.sessionId ?? options.resume ?? "unknown"));
