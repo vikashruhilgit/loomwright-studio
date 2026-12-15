@@ -139,6 +139,7 @@ function routes(s: State) {
     configured_dir: null,
     run: null,
     unattended: { enabled: false, set_at: null },
+    hold: { hold: null, sessions: [], last: null },
   };
   const manager: ProjectManagerResponse = { workspace_id: 1, manager: "lw-manager", set_at: AT, status: { state: "assigned", manager: "lw-manager", set_at: AT } };
   return {

@@ -189,6 +189,16 @@ export const setUnattendedUpdate = (api: StudioBridge, enabled: boolean): Promis
 /** D62: the owner's Update Loomwright (sent only from the panel's confirm step). */
 export const startPluginUpdate = (api: StudioBridge): Promise<Reply<PluginUpdateResponse>> => send(api, { method: "POST", path: "/loomwright/plugin-update" });
 
+/** D93: the owner's Update when ready: hold new work, install at the first quiet point, then lift and resume. */
+export const startUpdateHold = (api: StudioBridge): Promise<Reply<PluginUpdateResponse>> => send(api, { method: "POST", path: "/loomwright/plugin-update/hold" });
+
+/** D93: the owner's Cancel of the hold: nothing installs, and the runs it stopped resume. */
+export const cancelUpdateHold = (api: StudioBridge): Promise<Reply<PluginUpdateResponse>> => send(api, { method: "POST", path: "/loomwright/plugin-update/hold/cancel" });
+
+/** D93: the owner's stop of one session that only waits, for the hold; its run resumes when the hold lifts. */
+export const stopForUpdateHold = (api: StudioBridge, session: number): Promise<Reply<PluginUpdateResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/plugin-update/hold/stop", body: { session } });
+
 /** D61: the owner's "Check again": asks GitHub now; writes nothing. */
 export const recheckReady = (api: StudioBridge, id: number): Promise<Reply<ReadyCheckResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/ready-check", params: { id } });

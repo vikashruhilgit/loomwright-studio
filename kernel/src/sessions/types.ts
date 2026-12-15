@@ -518,6 +518,12 @@ export interface AdmissionRequest {
    * ends. Every other live session of the agent still counts. Absent: every live row counts, as before.
    */
   readonly besideRuns?: boolean;
+  /**
+   * D93: the session's working folder, on a start and on a resume's first admission (never a retry attempt of a
+   * session already running). Only the update hold reads it (a start inside a saved workspace waits while the hold is
+   * on); the budget ignores it.
+   */
+  readonly cwd?: string;
 }
 
 /**
@@ -541,6 +547,8 @@ export type AdmissionRefusalReason =
   | "paused"
   | "restarting"
   | "discard_running"
+  /** D93: the owner's Loomwright update hold is on, and this session would start in a saved workspace or is a Manager wake (`loomwright/update-hold.ts`). */
+  | "update_hold"
   /** 28m: the launch's playbook is a draft waiting for the owner's review; the enable wakes it (`playbooks/store.ts`). */
   | "playbook_draft"
   /** lq1 (D55): the run launch waits in the kernel's run queue (its checkout busy, or not its turn); `automate/run-queue.ts`. */

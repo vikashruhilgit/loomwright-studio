@@ -37,6 +37,9 @@
 // the lane's question is the one Loomwright waits on, and once it is answered the inbox pass closes the copy with that
 // answer (`../loomwright/lane-view.ts` `notifyLaneQuestions`).
 //
+// D93: a session the owner stopped for the Loomwright update hold (reason `update_hold`) wakes no stop: the hold
+// resumes its run when it lifts, and while it is on every Manager wake waits in the queue anyway.
+//
 // D83: a card, stop or lane wake lists the run's earlier Manager answers on the same gate and lane (`prior-answers.ts`),
 // since each wake is a fresh session; the answer tool refuses an answer that does not acknowledge them.
 
@@ -75,7 +78,8 @@ import {
   runContextOf,
 } from "./question-routing.js";
 import type { CatalogRead, QuestionSettings } from "./question-routing.js";
-import { resumeComing } from "../loomwright/coordinator-wake.js";
+import { endReason, resumeComing } from "../loomwright/coordinator-wake.js";
+import { HOLD_STOP_REASON } from "../loomwright/update-hold.js";
 import { laneTwinOf } from "./lane-twin.js";
 import { cardHold, heldLanesOf, laneQuestionHold } from "../approvals/hold.js";
 import { lanesNamed, priorAnswers, priorAnswersLines } from "./prior-answers.js";
@@ -351,6 +355,8 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date): n
   for (const { id } of rows) {
     const status = store.prepare<[number], string>("SELECT status FROM sessions WHERE id = ?").pluck().get(id);
     if (status === undefined || !(CONTINUABLE_STATUSES as readonly string[]).includes(status)) continue;
+    // D93: the owner stopped it for the Loomwright update hold, which resumes its run when it lifts: nothing stalled.
+    if (status === "stopped" && endReason(store, id) === HOLD_STOP_REASON) continue;
     const ctx = runContextOf(store, id);
     if ("error" in ctx || ctx.workspaceId !== p.workspaceId) continue;
     const held = store.prepare<[number], number>("SELECT COUNT(*) FROM approvals WHERE requesting_session = ? AND status = 'pending'").pluck().get(id) as number;

@@ -859,7 +859,7 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
     if (isPluginUpdateStart(req.method, path) && seenClientOf(req.headers) === "session") {
       // D62: Update Loomwright changes the user-scope plugin install on the owner's click only; a session reads its view (GET).
       req.resume();
-      send(res, 403, { error: "session_refused", message: "Update Loomwright is the owner's: a session can read the versions but not start an update" });
+      send(res, 403, { error: "session_refused", message: "Update Loomwright is the owner's: a session can read the versions but not start an update, set its switch or hold" });
       return;
     }
     const abandonMatch = ABANDON_PATH.exec(path);

@@ -4,13 +4,15 @@
 // again while an update runs. The update is the owner's `POST`, sent only from the confirm step, which names both
 // commands and lists the paused and stranded runs that would resume on a new version; the press is the consent (D62). After an update the panel says plainly whether Studio has a cockpit pin
 // for the new version and links the version watcher's note. D66: the owner's unattended switch (off by default) lets the
-// kernel run the same update on its own at a safe point; the panel shows it and sends its one PUT. Kernel text renders
-// as React text only.
+// kernel run the same update on its own at a safe point; the panel shows it and sends its one PUT. D93: while something
+// runs, Update when ready… asks Studio to bring the run to a quiet point: it holds new work, lists what it still waits
+// for (a session only waiting on the owner can be stopped here, one click each, and its run resumes after), installs,
+// lifts the hold and resumes. The panel says what keeps running. Kernel text renders as React text only.
 import { useEffect, useState } from "react";
-import type { PluginUpdateResponse, PluginUpdateRun, StudioBridge } from "../../api/contract";
+import type { PluginUpdateHoldSession, PluginUpdateHoldView, PluginUpdateResponse, PluginUpdateRun, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
-import { readPluginUpdate, replyProblem, setUnattendedUpdate, startPluginUpdate, usePolledRead } from "./cockpit-api";
+import { cancelUpdateHold, readPluginUpdate, replyProblem, setUnattendedUpdate, startPluginUpdate, startUpdateHold, stopForUpdateHold, usePolledRead } from "./cockpit-api";
 import { workspaceLink } from "./route";
 
 /** The note's path from `memory/` on (the Memory screen's tree), or the path as given. Pure. */
@@ -72,6 +74,32 @@ export function runResultText(run: PluginUpdateRun, now?: Pick<PluginUpdateRespo
   }
 }
 
+/** D93: what one live session in a saved workspace waits on, as the hold lists it. Pure. */
+export function holdSessionText(s: PluginUpdateHoldSession): string {
+  const who = `Session #${s.id} (${s.agent})`;
+  const since = s.since === null ? "" : ` since ${minuteText(s.since)}`;
+  switch (s.waiting) {
+    case "question":
+      return `${who} has waited on your answer${since}${s.card === null ? "" : `: card #${s.card.id}, ${s.card.action}`}.`;
+    case "background":
+      return `${who} ended its turn${since}; only its own background work (such as Loomwright's lane-wait) keeps it open.`;
+    default:
+      return `${who} is working: the update waits for its turn to end.`;
+  }
+}
+
+/** D93: how the last hold ended. Pure. */
+export function holdLastText(last: NonNullable<PluginUpdateHoldView["last"]>): string {
+  const resumed = last.resumed.length === 0 ? "" : ` Resumed: ${last.resumed.map((r) => `${r.run_id} (stopped session #${r.session})`).join(", ")}.`;
+  return `Update when ready ended (${minuteText(last.at)}): ${last.message}${resumed}`;
+}
+
+/** D93: what the hold stops from starting, and what it can't stop. Shown on the confirm step and while it holds. */
+export const HOLD_HOLDS_TEXT =
+  "Studio holds new work in every saved project: coordinator wakes, the stuck-lane watchdog, the Manager's wakes and answers, Loomwright's auto-resume scan, lane answers' delivery and new run sessions all wait in the queue. Sessions already working finish their turn.";
+export const HOLD_KEEPS_RUNNING_TEXT =
+  "Still running, which Studio can't hold: Loomwright's lanes already running (their own processes; the update waits for them to stop at their next step), Loomwright's own wave watcher (it can resume a run when a wave PR merges), and any run started outside Studio. Your own answers on lane cards reach their lanes after the update.";
+
 /** A click whose answer ran past its deadline: the update may have started; its own record says how it ended. */
 export const UPDATE_CLICK_SLOW_TEXT = "The kernel took too long to answer the click. The update may have started; how it ends shows here once the kernel answers.";
 
@@ -92,11 +120,14 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
    */
   const [watching, setWatching] = useState<string | null | false>(false);
   const [switching, setSwitching] = useState(false);
+  const [holdConfirming, setHoldConfirming] = useState(false);
+  const [holdSending, setHoldSending] = useState<string | null>(null);
   const { read, reload } = usePolledRead(
     "plugin-update",
     () => readPluginUpdate(api),
-    // While watching, read on until the update's own record says how it ended (a click that timed out included).
-    (body) => body.run?.state === "running" || watching !== false,
+    // While watching, read on until the update's own record says how it ended (a click that timed out included). D93:
+    // and while Studio holds for an update, until the hold lifts.
+    (body) => body.run?.state === "running" || watching !== false || body.hold.hold !== null,
     pollMs,
   );
   const body = read.lastOk;
@@ -139,6 +170,17 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
     reload();
   };
 
+  /** D93: one of the hold's three owner acts; `key` names the button that shows its spinner. */
+  const holdAct = async (key: string, act: () => ReturnType<typeof startUpdateHold>, route: string): Promise<void> => {
+    setHoldSending(key);
+    setProblem(null);
+    const reply = await act();
+    setHoldSending(null);
+    setHoldConfirming(false);
+    if (reply.kind !== "ok") setProblem(reply.kind === "refused" ? (reply.message ?? reply.error) : replyProblem(route, reply));
+    reload();
+  };
+
   const toggleUnattended = async (enabled: boolean): Promise<void> => {
     setSwitching(true);
     setProblem(null);
@@ -148,19 +190,34 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
     reload();
   };
 
+  const hold = body.hold.hold;
   return (
-    <details className="loomwright-update" data-testid="loomwright-update" open={running || confirming || (run !== null && (run.state !== "up_to_date" || offeredSince(run, body) !== null)) || problem !== null}>
+    <details
+      className="loomwright-update"
+      data-testid="loomwright-update"
+      open={running || confirming || holdConfirming || hold !== null || (run !== null && (run.state !== "up_to_date" || offeredSince(run, body) !== null)) || problem !== null}
+    >
       <summary>
         <span className="loomwright-ready-title">Update Loomwright</span> <span data-testid="loomwright-update-summary">{updateSummary(body)}</span>{" "}
         {body.installed_pinned === false ? <Badge tone="attention">No cockpit pin</Badge> : null}{" "}
-        {body.unattended.enabled ? <Badge>Updates on its own</Badge> : null}
+        {body.unattended.enabled ? <Badge>Updates on its own</Badge> : null}{" "}
+        {hold === null ? null : <Badge tone="attention">Holding for the update</Badge>}
       </summary>
       {body.configured_dir === null ? null : (
         <p className="loomwright-quiet" data-testid="loomwright-update-configured">
           Studio runs the Loomwright folder set in Settings ({body.configured_dir}), so an update here changes the user install only, not what Studio runs.
         </p>
       )}
-      {blocked ? (
+      {hold === null ? null : (
+        <HoldStatus
+          view={body.hold}
+          blockers={body.blockers}
+          sending={holdSending}
+          onStop={(id) => void holdAct(`stop-${id}`, () => stopForUpdateHold(api, id), "POST /loomwright/plugin-update/hold/stop")}
+          onCancel={() => void holdAct("cancel", () => cancelUpdateHold(api), "POST /loomwright/plugin-update/hold/cancel")}
+        />
+      )}
+      {blocked && hold === null ? (
         <div data-testid="loomwright-update-blockers">
           <p>Not while Loomwright is running: its next step would start on the new version.</p>
           <ul>
@@ -173,7 +230,40 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
               Unattended updates are on: a newer version installs on its own once nothing is running.
             </p>
           ) : null}
+          {holdConfirming ? (
+            <div className="loomwright-update-confirm" data-testid="loomwright-update-hold-confirm">
+              <p>Studio brings Loomwright to a quiet point, then runs the same two commands as Update Loomwright, then lets everything start again.</p>
+              <p>{HOLD_HOLDS_TEXT}</p>
+              <p>A session that is only waiting on you (a question or approval card, or its own background work) keeps the update waiting too. The panel lists each one with a Stop button: stopping withdraws its card, and its run resumes where it stopped once the update is in.</p>
+              <p className="loomwright-quiet">{HOLD_KEEPS_RUNNING_TEXT}</p>
+              <div className="loomwright-ready-foot">
+                <Button
+                  size="row"
+                  variant="primary"
+                  loading={holdSending === "start"}
+                  onClick={() => void holdAct("start", () => startUpdateHold(api), "POST /loomwright/plugin-update/hold")}
+                  data-testid="loomwright-update-hold-confirm-run"
+                >
+                  Hold and update when ready
+                </Button>
+                <Button size="row" variant="ghost" onClick={() => setHoldConfirming(false)} data-testid="loomwright-update-hold-cancel-confirm">
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="loomwright-ready-foot">
+              <Button size="row" variant="secondary" disabled={noBinary || running} onClick={() => setHoldConfirming(true)} data-testid="loomwright-update-hold-start">
+                Update when ready…
+              </Button>
+            </div>
+          )}
         </div>
+      ) : null}
+      {hold === null && body.hold.last !== null ? (
+        <p className="loomwright-quiet" data-testid="loomwright-update-hold-last">
+          {holdLastText(body.hold.last)}
+        </p>
       ) : null}
       <label className="loomwright-quiet" data-testid="loomwright-update-unattended-label">
         <input
@@ -227,7 +317,7 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
             </Button>
           </div>
         </div>
-      ) : (
+      ) : hold !== null ? null : (
         <div className="loomwright-ready-foot">
           <Button size="row" variant="secondary" loading={running} disabled={blocked || noBinary} onClick={() => setConfirming(true)} data-testid="loomwright-update-start">
             Update Loomwright…
@@ -241,6 +331,75 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
       )}
       {run === null ? null : <RunResult run={run} now={body} />}
     </details>
+  );
+}
+
+interface HoldStatusProps {
+  readonly view: PluginUpdateHoldView;
+  readonly blockers: PluginUpdateResponse["blockers"];
+  readonly sending: string | null;
+  readonly onStop: (session: number) => void;
+  readonly onCancel: () => void;
+}
+
+/** D93: the hold while it is on: since when, what it still waits for, the per-session Stop, and Cancel. */
+function HoldStatus({ view, blockers, sending, onStop, onCancel }: HoldStatusProps) {
+  const hold = view.hold;
+  if (hold === null) return null;
+  const installing = hold.phase === "installing";
+  // A blocker that is a kernel session is listed with its session below; the rest (a run lock, lanes, a cockpit action) as given.
+  const others = blockers.filter((b) => !/ kernel sessions? running \(/.test(b.text));
+  return (
+    <div className="loomwright-update-hold" data-testid="loomwright-update-hold" data-phase={hold.phase}>
+      <p role="status" data-testid="loomwright-update-hold-status">
+        {hold.unreadable
+          ? "Studio is holding for an update, but its hold file can't be read. Cancel the hold to lift it."
+          : installing
+            ? `Holding since ${minuteText(hold.held_at)}: nothing else runs now, so the update is installing.`
+            : `Holding for the update since ${minuteText(hold.held_at)}. It installs as soon as nothing runs.`}
+      </p>
+      {installing ? null : (
+        <>
+          {view.sessions.length + others.length === 0 ? null : <p>Still waiting for:</p>}
+          <ul data-testid="loomwright-update-hold-waits">
+            {view.sessions.map((s) => (
+              <li key={s.id} data-testid="loomwright-update-hold-session" data-waiting={s.waiting}>
+                {holdSessionText(s)}{" "}
+                {s.stoppable ? (
+                  <Button size="row" variant="secondary" loading={sending === `stop-${s.id}`} onClick={() => onStop(s.id)} data-testid="loomwright-update-hold-stop">
+                    Stop it; resume after the update
+                  </Button>
+                ) : s.waiting === "working" ? null : (
+                  <span className="loomwright-quiet">({s.why_not})</span>
+                )}
+              </li>
+            ))}
+            {others.map((b, i) => (
+              <li key={`b${i}`}>{b.text}</li>
+            ))}
+          </ul>
+          {view.sessions.some((s) => s.stoppable) ? (
+            <p className="loomwright-quiet" data-testid="loomwright-update-hold-stop-note">
+              Stopping withdraws its card and leaves its lanes running. When the update is in, Studio resumes its run where it stopped, and the run asks again if it still needs your answer.
+            </p>
+          ) : null}
+        </>
+      )}
+      {hold.stopped.length === 0 ? null : (
+        <p data-testid="loomwright-update-hold-stopped">Resumes after the update: {hold.stopped.map((x) => `${x.run_id} (session #${x.session})`).join(", ")}.</p>
+      )}
+      <p className="loomwright-quiet">{HOLD_HOLDS_TEXT}</p>
+      <p className="loomwright-quiet" data-testid="loomwright-update-hold-keeps">
+        {HOLD_KEEPS_RUNNING_TEXT}
+      </p>
+      {installing ? null : (
+        <div className="loomwright-ready-foot">
+          <Button size="row" variant="ghost" loading={sending === "cancel"} onClick={onCancel} data-testid="loomwright-update-hold-cancel">
+            Cancel the hold
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -362,7 +362,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   plugin_update_started: (p) => {
     const g = reader(p);
-    const who = g("by") === "unattended" ? "on its own (unattended updates are on)" : "by you";
+    const who = g("by") === "unattended" ? "on its own (unattended updates are on)" : g("by") === "hold" ? "by you, once nothing was running (Update when ready)" : "by you";
     return `A Loomwright update started ${who}${withText(g("before"), " from ")}${withText(g("pending"), "; the marketplace offered ")}.`;
   },
   plugin_update_ended: (p) => {
@@ -372,6 +372,17 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (state === "updated") return `${who} installed ${g("after") ?? "a new version"}${withText(g("before"), " over ")}.`;
     if (state === "up_to_date") return `${who} found Loomwright up to date${withText(g("after"), " at ")}.`;
     return `${who} ended ${words(state) ?? "without installing"}${withText(g("message"), ": ")}.`;
+  },
+  // D93: the owner's Update when ready.
+  update_hold_started: () => "You asked Studio to update Loomwright when ready: new work in your projects waits until the update is in.",
+  update_hold_stop: (p) => {
+    const g = reader(p);
+    return `You stopped this session for the Loomwright update; its run${withText(g("run_id"), " ")} resumes after it.`;
+  },
+  update_hold_install: (p) => `Nothing was running, so the held Loomwright update started${withText(reader(p)("before"), " from ")}.`,
+  update_hold_ended: (p) => {
+    const g = reader(p);
+    return g("reason") === "cancelled" ? "You cancelled the Loomwright update hold: new work starts again." : `The Loomwright update hold ended${withText(g("message"), ": ")}`;
   },
   plugin_update_unattended_set: (p) => (fields(p).enabled === true ? "Unattended Loomwright updates were turned on." : "Unattended Loomwright updates were turned off."),
   // D72: the Ready check's Pull, by the owner's click; a refusal changed nothing.

@@ -487,8 +487,8 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
     await route("GET", "/loomwright/workspaces/:id")(req({ id: String(id) }));
     await route("GET", "/loomwright/overview")(req({}));
     expect(writeCounts()).toEqual(before);
-    expect(LOOMWRIGHT_COCKPIT_ROUTES).toHaveLength(39);
-    expect(LOOMWRIGHT_COCKPIT_ROUTES.slice(-27)).toEqual([
+    expect(LOOMWRIGHT_COCKPIT_ROUTES).toHaveLength(42);
+    expect(LOOMWRIGHT_COCKPIT_ROUTES.slice(-30)).toEqual([
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs" },
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id" },
       { method: "GET", path: "/loomwright/workspaces/:id/manager" },
@@ -512,6 +512,9 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
       { method: "GET", path: "/loomwright/plugin-update" },
       { method: "POST", path: "/loomwright/plugin-update" },
       { method: "PUT", path: "/loomwright/plugin-update/unattended" },
+      { method: "POST", path: "/loomwright/plugin-update/hold" },
+      { method: "POST", path: "/loomwright/plugin-update/hold/cancel" },
+      { method: "POST", path: "/loomwright/plugin-update/hold/stop" },
       { method: "GET", path: "/loomwright/workspaces/:id/merge-overlap" },
       { method: "GET", path: "/loomwright/workspaces/:id/merge-overlap/policy" },
       { method: "PUT", path: "/loomwright/workspaces/:id/merge-overlap/policy" },
