@@ -83,7 +83,21 @@ function shown(text: string, max: number): string {
   return t.length > max ? `${t.slice(0, max)} …` : t;
 }
 
-/** The card's display. Pure. */
+/** Text cut to `max` characters, saying so. */
+function cut(text: string, max: number): string {
+  const t = text.replace(/\r/g, "").trim();
+  return t.length > max ? `${t.slice(0, Math.max(0, max - 6))} (cut)` : t;
+}
+
+/** The least of the run's question a card shows, whatever else it carries. */
+const MIN_QUESTION_SHOWN = 600;
+
+/**
+ * The card's display. Pure. Budgeted so what the owner decides is always shown whole: the recommendation (stored at
+ * most `ESCALATION_RECOMMENDATION_MAX`, and sent exactly as shown), how Approve and Deny act, and at least
+ * `MIN_QUESTION_SHOWN` of the question. The reason and the evidence share what is left, and each says "(cut)" where it
+ * was shortened.
+ */
 export function escalationDisplay(i: EscalationCardInput): string {
   const where = i.target.kind === "stop" ? `session ${i.target.session}'s last words` : `lane ${i.target.lane}'s question`;
   const decide =
@@ -92,18 +106,43 @@ export function escalationDisplay(i: EscalationCardInput): string {
       : i.recommendation === undefined
         ? ["The Manager gives no recommendation: answer it with Reply on the run's card in Tasks. Approve or Deny here sends nothing."]
         : ["Approve: the kernel sends the Manager's recommendation to the run as your reply, and the run goes on.", "Deny: nothing is sent; answer it with Reply on the run's card in Tasks."];
-  const head = [
+  const top = [
     `${i.manager} left this run question for you${i.ground === null ? "" : ` (${i.ground})`}.`,
-    `Run: ${i.run_id} in ${i.checkout}`,
+    `Run: ${cut(i.run_id, 120)} in ${cut(i.checkout, 400)}`,
     i.recommendation === undefined ? "Recommendation: none." : `Recommendation: ${i.recommendation}`,
-    `Why it is yours: ${shown(i.reason, 1_500)}`,
-    i.evidence.length === 0 ? "Evidence: the Manager cited nothing." : "Evidence the Manager read (each quote checked verbatim by the kernel):",
-    ...i.evidence.map((e) => `- ${e.file}: "${shown(e.quote, 400)}"`),
-    ...decide,
-    `The question, as ${where} put it:`,
   ];
-  const fixed = head.join("\n").length + 1;
-  return [...head, shown(i.question, Math.max(200, Math.min(MAX_QUESTION_SHOWN, MAX_DISPLAY - fixed)))].join("\n").slice(0, MAX_DISPLAY);
+  const tail = [...decide, `The question, as ${where} put it:`];
+  const size = (lines: readonly string[]): number => lines.reduce((n, l) => n + l.length + 1, 0);
+  const question = i.question.replace(/\r/g, "").trim();
+  const questionMin = Math.min(question.length, MIN_QUESTION_SHOWN) + 10;
+  // What the reason and the evidence may take between them.
+  let room = MAX_DISPLAY - size(top) - size(tail) - questionMin;
+  const reasonLine = `Why it is yours: ${cut(i.reason, Math.max(80, Math.min(1_500, Math.floor(room / 3))))}`;
+  room -= reasonLine.length + 1;
+  const middle = [reasonLine];
+  if (i.evidence.length === 0) {
+    middle.push("Evidence: the Manager cited nothing.");
+  } else {
+    const heading = "Evidence the Manager read (each quote checked verbatim by the kernel):";
+    middle.push(heading);
+    room -= heading.length + 1;
+    const each = Math.floor(room / i.evidence.length);
+    for (const [n, e] of i.evidence.entries()) {
+      const file = cut(e.file, Math.max(60, Math.floor(each / 2)));
+      const quote = cut(e.quote, Math.max(40, Math.min(400, each - file.length - 8)));
+      const line = `- ${file}: "${quote}"`;
+      if (line.length + 1 > room) {
+        const left = i.evidence.length - n;
+        middle.push(`- (cut: ${left} more cited source${left === 1 ? "" : "s"} not shown)`);
+        break;
+      }
+      middle.push(line);
+      room -= line.length + 1;
+    }
+  }
+  const used = size(top) + size(middle) + size(tail);
+  const shownQuestion = cut(question, Math.max(MIN_QUESTION_SHOWN, Math.min(MAX_QUESTION_SHOWN, MAX_DISPLAY - used - 1)));
+  return [...top, ...middle, ...tail, shownQuestion].join("\n");
 }
 
 /** Hold the escalation's card (or name the one the question already has). Answers its id and whether it is new. */

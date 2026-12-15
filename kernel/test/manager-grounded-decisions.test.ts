@@ -18,10 +18,10 @@ import type { HookCallback, HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAgent } from "../src/agents/charter-files.js";
 import { decideApproval, getApproval } from "../src/approvals/store.js";
-import { ESCALATION_CARD_SOURCE, settleEscalationCards } from "../src/automate/escalation-card.js";
-import { ESCALATION_RECOMMENDATION_MAX, QUESTION_TOOLS, escalateRunQuestion, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
+import { ESCALATION_CARD_SOURCE, escalationDisplay, settleEscalationCards } from "../src/automate/escalation-card.js";
+import { ESCALATION_RECOMMENDATION_MAX, MAX_CITATIONS, QUESTION_TOOLS, escalateRunQuestion, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
 import type { CatalogRead } from "../src/automate/question-routing.js";
-import { resetRunFileSweep, wakeManagersOnRunEvents } from "../src/automate/run-events.js";
+import { resetRunFileSweep, wakeManagersDueWork, wakeManagersOnRunEvents } from "../src/automate/run-events.js";
 import { AUTOMATE_RUN_KEY, runReplyPrompt } from "../src/automate/run-sessions.js";
 import { brainMessageHandler, getBrainMessageByQueueId } from "../src/brain/index.js";
 import type { LoomwrightSummary } from "../src/brain/index.js";
@@ -278,6 +278,36 @@ describe("3. escalate as a card (approval_id null, notification 402)", () => {
     expect(settleEscalationCards(store, clock)).toEqual([{ approval_id: card?.id, outcome: "replied" }]);
     const reply = JSON.parse(store.prepare<[string], string>("SELECT payload_json FROM event_queue WHERE source_ref = ?").pluck().get(`lw-escalation-reply:${card?.id}`) as string)[AUTOMATE_RUN_KEY] as { prompt: string };
     expect(reply.prompt).toBe(runReplyPrompt(shownText));
+  });
+
+  it("the due-work pass settles a decided card even when no project has question settings saved", async () => {
+    const coordinator = stoppedCoordinator(STOP_WORDS);
+    expect(escalateRunQuestion(store, managerSession(), { session_id: coordinator, ground: "diversion", reason: "r", recommendation: "Defer L18 to the next wave", evidence }, clock)).toMatchObject({ ok: true, card_created: true });
+    const [card] = cards();
+    // The owner cleared the project's question settings after the card was held; the card is still theirs to decide.
+    store.prepare("DELETE FROM project_question_settings").run();
+    decideApproval(store, { id: card?.id as number, decision: "once", by: "owner" }, clock);
+    await wakeManagersDueWork({ store, now: () => clock });
+    const reply = store.prepare<[string], string>("SELECT payload_json FROM event_queue WHERE source_ref = ?").pluck().get(`lw-escalation-reply:${card?.id}`);
+    expect(reply).toContain("Defer L18 to the next wave");
+  });
+
+  it("a card with a long reason and evidence still shows the whole recommendation, how to decide and the question", () => {
+    const question = `Wave 6 conflicts on L18. ${"q".repeat(3_000)} Which do you want?`;
+    const input = {
+      manager: MANAGER, workspace_id: ws, run_id: RUN, checkout, target: { kind: "stop" as const, session: 600 }, question,
+      reason: `Both choices change the queue. ${"r".repeat(1_500)}`, ground: "diversion", recommendation: `Defer L18. ${"d".repeat(ESCALATION_RECOMMENDATION_MAX - 11)}`,
+      evidence: Array.from({ length: MAX_CITATIONS }, (_, i) => ({ file: join(lanes, `L${i}`, "x".repeat(800), "run.md"), quote: `quote ${i} ${"e".repeat(400)}` })),
+    };
+    const display = escalationDisplay(input);
+    expect(display.length).toBeLessThanOrEqual(6_000);
+    expect(display).toContain(`Recommendation: ${input.recommendation}\n`);
+    expect(display).toContain("Approve: the kernel sends the Manager's recommendation to the run as your reply, and the run goes on.");
+    expect(display).toContain("Deny: nothing is sent");
+    expect(display).toContain("The question, as session 600's last words put it:");
+    expect(display).toContain("Wave 6 conflicts on L18.");
+    // What was shortened says so.
+    expect(display).toContain("(cut)");
   });
 
   it("a risky or diversion escalation that becomes a card must carry a recommendation and verbatim evidence", () => {

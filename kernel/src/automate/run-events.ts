@@ -620,12 +620,17 @@ export function resetRunFileSweep(): void {
   lastRunFileSweep.clear();
 }
 
-/** The due work the `questions` part registers. The catalog is read only when a project has settings. */
+/** The due work the `questions` part registers. Escalation cards settle on every pass; the catalog is read only when a project has settings. */
 export const wakeManagersDueWork: DueWorkFn = (ctx) => {
+  try {
+    // D96: the owner's escalation cards, on every pass whatever the settings: a decided one acts once, one whose
+    // question moved on is withdrawn. A card outlives the settings that let the Manager escalate it.
+    settleEscalationCards(ctx.store, ctx.now());
+  } catch {
+    // Tried again on a later pass.
+  }
   if (!hasQuestionSettings(ctx.store)) return;
   wakeManagersOnRunEvents(ctx.store, ctx.now());
-  // D96: the owner's escalation cards: a decided one acts once, one whose question moved on is withdrawn.
-  settleEscalationCards(ctx.store, ctx.now());
 };
 
 function hasQuestionSettings(store: Store): boolean {
