@@ -149,6 +149,7 @@ class OwnerHoldDeny extends Error {}
 
 /** The gate-local `tool_decision` reasons, beside the public `ToolDecisionReason` (`policy.ts`). */
 type GateReason = ToolDecisionReason | "kernel_gate_error" | "dry_run" | "held_refused" | "owner_hold";
+// D94 adds `not_gated`, recorded outside the gate (`#trackToolCalls`) for a call the CLI never asked the gate about.
 
 /**
  * A pre-hold check's answer, checked for its exact shape (`HeldToolVerdict`):
@@ -420,6 +421,13 @@ interface Attempt {
   sawInit: boolean;
   /** A start that resumes an earlier session's SDK conversation (`StartSessionParams.continueFrom`): its gone-conversation ending is told apart. */
   readonly continuation: boolean;
+  /**
+   * D94: the uuid the kernel stamps on this attempt's prompt. The CLI names it on the result of the turn that answered
+   * the prompt (`user_message_uuid(s)`), so a result the CLI made on its own (a resume's delivery of an earlier
+   * session's unfinished background task) is told apart from the prompt's.
+   */
+  readonly promptUuid: string;
+  /** The first result that answers the prompt (`answersPrompt`), not merely the stream's first. */
   firstResult: SDKResultMessage | undefined;
   lastResult: SDKResultMessage | undefined;
   /** The `result` text of this attempt's last successful `result` message (`SessionHandle.result`). */
@@ -507,6 +515,13 @@ interface LiveSession {
    * never widen the gate. `questions` holds the ids it admitted as owner questions (`owner_question`).
    */
   readonly admitted: { readonly allowed: Set<string>; readonly questions: Set<string> } | undefined;
+  /**
+   * D94: the `tool_use_id` of every call that reached the gate and is waiting for its `tool_result`, and the tool name
+   * of every streamed `tool_use` not yet answered. A `tool_result` for a call the gate never saw gets a `not_gated`
+   * `tool_decision`, so no tool call is ever left without one.
+   */
+  readonly gatedToolUses: Set<string>;
+  readonly pendingToolNames: Map<string, string>;
 }
 
 /**
@@ -813,8 +828,25 @@ function checkClaimOwners(value: unknown, holder: string | undefined): string | 
   return value;
 }
 
-function userMessage(prompt: string): SDKUserMessage {
-  return { type: "user", message: { role: "user", content: prompt }, parent_tool_use_id: null };
+function userMessage(prompt: string, uuid: string): SDKUserMessage {
+  return { type: "user", message: { role: "user", content: prompt }, parent_tool_use_id: null, uuid: uuid as SDKUserMessage["uuid"] };
+}
+
+/**
+ * D94: whether `result` answers the prompt the kernel sent with `promptUuid`. A result that names the user messages it
+ * answers (`user_message_uuid`, `user_message_uuids`) answers the prompt only when it names `promptUuid`. One that names
+ * none answers it unless it is a success that ran no turn (`num_turns: 0`): the result a resume streams for its delivery
+ * of an earlier session's unfinished background task, before the prompt's turn starts (probe p20, live session 605).
+ * An error result naming none still counts, so a resume whose conversation is gone (p17) or fails stays a failure.
+ */
+export function answersPrompt(result: SDKResultMessage, promptUuid: string): boolean {
+  const r = result as { user_message_uuid?: unknown; user_message_uuids?: unknown; num_turns?: unknown };
+  const named = [
+    ...(typeof r.user_message_uuid === "string" ? [r.user_message_uuid] : []),
+    ...(Array.isArray(r.user_message_uuids) ? r.user_message_uuids.filter((u): u is string => typeof u === "string") : []),
+  ];
+  if (named.length > 0) return named.includes(promptUuid);
+  return !(result.subtype === "success" && r.num_turns === 0);
 }
 
 /**
@@ -1937,6 +1969,8 @@ export class SessionManager {
       dryRun: dryState,
       dryRunReport,
       admitted: ownerQuestionsEnabled(policy.allowedTools) ? { allowed: new Set(), questions: new Set() } : undefined,
+      gatedToolUses: new Set(),
+      pendingToolNames: new Map(),
     };
     this.#live.set(id, live);
     return live;
@@ -1990,6 +2024,7 @@ export class SessionManager {
       markStreamEnded,
       sawInit: false,
       continuation: !config.resumeMode && config.sessionOptions.resume !== undefined,
+      promptUuid: this.#randomUUID(),
       firstResult: undefined,
       lastResult: undefined,
       lastSuccessText: undefined,
@@ -2024,7 +2059,7 @@ export class SessionManager {
       ...config.sessionOptions,
     };
     attempt.query = this.#query({ prompt: attempt.input, options });
-    attempt.input.push(userMessage(config.prompt));
+    attempt.input.push(userMessage(config.prompt, attempt.promptUuid));
     return attempt;
   }
 
@@ -2269,8 +2304,31 @@ export class SessionManager {
     attempt.heldGrace = undefined;
   }
 
+  /**
+   * D94: every tool call has a `tool_decision`. A streamed `tool_use` is remembered until its `tool_result`; a result for
+   * a call the gate never saw (the CLI refused or ran it without asking the kernel: live session 605) is recorded as a
+   * `not_gated` deny, since the kernel allowed nothing.
+   */
+  #trackToolCalls(live: LiveSession, message: SDKMessage): void {
+    if (message.type !== "assistant" && message.type !== "user") return;
+    const content: unknown = (message.message as { content?: unknown } | undefined)?.content;
+    if (!Array.isArray(content)) return;
+    for (const block of content as { type?: unknown; id?: unknown; name?: unknown; tool_use_id?: unknown }[]) {
+      if (message.type === "assistant" && block.type === "tool_use" && typeof block.id === "string") {
+        live.pendingToolNames.set(block.id, typeof block.name === "string" ? block.name : "");
+      } else if (message.type === "user" && block.type === "tool_result" && typeof block.tool_use_id === "string") {
+        const id = block.tool_use_id;
+        const name = live.pendingToolNames.get(id);
+        live.pendingToolNames.delete(id);
+        if (live.gatedToolUses.delete(id) || name === undefined) continue;
+        this.#recordSafely("tool_decision", live.id, toolDecisionPayload(name === "" ? null : name, "deny", "not_gated", undefined, undefined, id));
+      }
+    }
+  }
+
   /** Returns an error when an unconfirmed resume attempt has failed. */
   #handleMessage(live: LiveSession, attempt: Attempt, message: SDKMessage): Error | undefined {
+    this.#trackToolCalls(live, message);
     if (message.type === "system" && message.subtype === "init") {
       attempt.sawInit = true;
       // A held session's notification turn starts (each turn opens with init): its result closes the input, not the grace.
@@ -2348,7 +2406,10 @@ export class SessionManager {
         this.#credentialAccepted(live, attempt);
       }
       if (attempt.inputHeld && attempt.backgroundTasks.length === 0) this.#releaseHeldInput(live, attempt, "background_done");
-      if (attempt.firstResult === undefined) {
+      // D94: only the prompt's own result closes or holds the input. Closing it at a result the CLI made on its own (a
+      // resume's delivery of an earlier session's unfinished background task) left the prompt's turn with no input: the
+      // CLI refused every tool call without asking the gate (live session 605, probe p20).
+      if (attempt.firstResult === undefined && answersPrompt(message, attempt.promptUuid)) {
         attempt.firstResult = message;
         // A resume attempt whose first result fails is discarded (the loop retries): it closes, never holds.
         const failedResume = !attempt.confirmed && !live.stopping && !live.authFailed && !isSuccessResult(message);
@@ -3362,6 +3423,7 @@ export class SessionManager {
         if (input.hook_event_name === "PreToolUse") {
           tool = input.tool_name;
           if (typeof input.tool_use_id === "string" && input.tool_use_id !== "") toolUseId = input.tool_use_id;
+          if (toolUseId !== undefined) live.gatedToolUses.add(toolUseId);
           // A Monitor's `command` is a shell command too (25c): recorded, checked and railed as a Bash call.
           command = shellCommandOf(input.tool_name, input.tool_input);
           let d = decideToolUse(samplerPinnedPolicy(live.policy, command, () => this.getSession(live.id)?.cwd), input.tool_name, input.tool_input);
