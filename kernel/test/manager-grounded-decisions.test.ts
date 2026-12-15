@@ -33,6 +33,7 @@ import { runStep, runStepAsync } from "../src/loop/steps.js";
 import type { EventContext } from "../src/loop/types.js";
 import { resolvedPath } from "../src/protected-paths.js";
 import { SessionManager } from "../src/sessions/index.js";
+import { managerReadScope } from "../src/automate/manager-reads.js";
 import { readScopeVerdict, searchToolOptIn } from "../src/sessions/read-scope.js";
 import { Store } from "../src/store/index.js";
 import type { FakeCall } from "./session-fakes.js";
@@ -178,6 +179,23 @@ describe("1. read access, never write (event 122534)", () => {
     expect((await g("Bash", { command: "ls" })).permissionDecision).toBe("deny");
     // The wake names where the lane folders are.
     expect(wake.text).toContain(`the run's lane folders ${resolvedPath(lanes)}`);
+  });
+
+  it("a wake whose agent no longer manages a project fails closed: it reads nothing, and is dropped at delivery", async () => {
+    const coordinator = stoppedCoordinator(STOP_WORDS);
+    wakeManagersOnRunEvents(store, clock, CATALOG);
+    const wake = wakeOf(`lw-manager-stop:${coordinator}`);
+    // While the wake was queued, the owner gave the project to another crew member.
+    store.prepare("INSERT INTO agents (id, display_name, avatar_shape, avatar_hue, status, created_by, charter_json) VALUES ('other', 'Other', 'crab', 'crew-teal', 'active', 'owner', '{}')").run();
+    store.prepare("UPDATE loomwright_project_crew SET manager = 'other' WHERE workspace_id = ?").run(ws);
+    // The scope never falls back to the charter's plain reads: with no project it names no root and no repo.
+    expect(managerReadScope(store, MANAGER, memory)).toEqual({ roots: [], repos: [] });
+    expect(readScopeVerdict({ roots: [], repos: [] }, "Read", { file_path: join(tmp, "secrets", "token.txt") }, undefined).ok).toBe(false);
+    const before = fakes.calls.length;
+    await deliver(wake.id);
+    // No session starts for it, and its message records why (D78's stale-wake record).
+    expect(fakes.calls.length).toBe(before);
+    expect(getBrainMessageByQueueId(store, wake.id)).toMatchObject({ status: "failed", detail: `stale_wake: ${MANAGER} manages no project now` });
   });
 
   it("a session that is not a Manager wake gets no read scope (a coordinator reads as before)", () => {

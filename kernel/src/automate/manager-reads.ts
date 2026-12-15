@@ -13,14 +13,25 @@ import type { ReadScope } from "../sessions/read-scope.js";
 import type { Store } from "../store/index.js";
 import { LOOMWRIGHT_STATE_ROOT } from "./question-routing.js";
 
-/** Agent `agent`'s Manager read scope, with `memoryDir` (its session cwd), or `undefined` when it manages no project. */
-export function managerReadScope(store: Store, agent: string, memoryDir: string): ReadScope | undefined {
+/** The scope of a Manager wake whose agent manages no project: no root and no repo, so every read is refused. */
+export const NO_READS: ReadScope = Object.freeze({ roots: Object.freeze([]), repos: Object.freeze([]) });
+
+/** Whether agent `agent` manages any saved project now (a wake is dropped at delivery when it does not, D96). */
+export function managesAProject(store: Store, agent: string): boolean {
+  return store.prepare<[string], number>("SELECT 1 FROM loomwright_project_crew c JOIN saved_workspaces w ON w.id = c.workspace_id WHERE c.manager = ? LIMIT 1").pluck().get(agent) !== undefined;
+}
+
+/**
+ * Agent `agent`'s Manager read scope, with `memoryDir` (its session cwd). It fails closed: an agent that manages no
+ * project (reassigned or unsaved while its wake was queued) gets `NO_READS`, never the charter's plain reads.
+ */
+export function managerReadScope(store: Store, agent: string, memoryDir: string): ReadScope {
   const rows = store
     .prepare<[string], { path: string; repo: string | null }>(
       "SELECT w.path, w.repo FROM loomwright_project_crew c JOIN saved_workspaces w ON w.id = c.workspace_id WHERE c.manager = ? ORDER BY w.id",
     )
     .all(agent);
-  if (rows.length === 0) return undefined;
+  if (rows.length === 0) return NO_READS;
   const roots = new Set<string>();
   const repos = new Set<string>();
   for (const r of rows) {

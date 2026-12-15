@@ -90,7 +90,7 @@ import { getAgent } from "../agents/registry.js";
 import { readAgentSettings } from "../agents/settings.js";
 import type { AgentSettingsRefusal } from "../agents/settings.js";
 import { AUTOMATE_RUN_KEY, handleAutomateRun } from "../automate/launch.js";
-import { managerReadScope } from "../automate/manager-reads.js";
+import { managerReadScope, managesAProject } from "../automate/manager-reads.js";
 import { isManagerWakeRef, staleManagerWake } from "../automate/stale-run-wake.js";
 import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
 import { messageOf } from "../loop/internal.js";
@@ -385,7 +385,9 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // Bug 5, D78: a Manager wake is read again before it starts a session; one whose question was decided, or whose run
     // moved on, starts none.
     if (row.status === "queued" || row.status === "parked") {
-      const stale = staleManagerWake(store, event.sourceRef);
+      // D96: a Manager wake whose agent manages no project now (the slot was given to another crew member, or the
+      // project unsaved, while it was queued) starts no session: it has no run of its own to read or answer.
+      const stale = staleManagerWake(store, event.sourceRef) ?? (isManagerWakeRef(event.sourceRef) && !managesAProject(store, agent) ? `stale_wake: ${agent} manages no project now` : undefined);
       if (stale !== undefined) {
         finish(store, row, ["queued", "parked"], { status: "failed", detail: stale }, now());
         return;
@@ -480,6 +482,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     const beside = managerWake ? { besideRuns: true as const } : {};
     // D96: a Manager wake reads only its projects' runs (checkouts, lane folders, Loomwright's state, its memory) and
     // their PRs through the kernel's GitHub read tools; the scope is the kernel's, not the charter's.
+    // It fails closed: with no project the scope names no root, so every read is refused.
     const readScope = managerWake ? managerReadScope(store, agent, cwd) : undefined;
     const policy = readScope === undefined ? session.policy : { ...session.policy, readScope };
     let handle: SessionHandle | undefined;
