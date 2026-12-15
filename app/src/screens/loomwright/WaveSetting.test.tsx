@@ -63,6 +63,17 @@ describe("the wave PR switch", () => {
     expect(screen.getByTestId("loomwright-settings-wave").getAttribute("data-value")).toBe("on");
   });
 
+  it("a write held on an Approvals card (202) is never shown as saved, and the draft stays", async () => {
+    const fake = kernel(available("on", "default"));
+    fake.route("PUT /loomwright/workspaces/:id/wave-mode", () => ({ ok: true, status: 202, body: { ok: false, awaiting_approval: true, wave: fake.state.wave } }));
+    mount(fake);
+    fireEvent.change(await screen.findByTestId("loomwright-settings-wave-value"), { target: { value: "off" } });
+    fireEvent.click(screen.getByTestId("loomwright-settings-wave-save"));
+    expect((await screen.findByTestId("loomwright-settings-wave-saved")).textContent).toBe("Not saved yet: it waits for your approval in Approvals.");
+    expect(screen.getByTestId("loomwright-settings-wave").getAttribute("data-value")).toBe("on");
+    expect((screen.getByTestId("loomwright-settings-wave-value") as HTMLSelectElement).value).toBe("off");
+  });
+
   it("an install without the key (18.22.0) shows why and no control; Read it again asks for a fresh read", async () => {
     const fake = kernel({ state: "absent", why: "This Loomwright (18.22.0) has no wave PR setting. Loomwright's wave PR setting comes in a release after 18.22.0; update Loomwright to set it here.", plugin_version: "18.22.0" });
     mount(fake);

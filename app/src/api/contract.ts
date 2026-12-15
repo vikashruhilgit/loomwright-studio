@@ -4324,10 +4324,13 @@ export interface WaveModeBody {
   readonly value: "on" | "off";
 }
 
-export interface WaveModeSaveResponse {
-  readonly ok: true;
-  readonly wave: WaveModeView;
-}
+/**
+ * 200: Loomwright saved it (`ok: true`). 202: the action's mode held it on an Approvals card (`awaiting_approval`), so
+ * nothing is saved yet. Unreachable while Loomwright declares the action `manual_only`, but never read as saved.
+ */
+export type WaveModeSaveResponse =
+  | { readonly ok: true; readonly wave: WaveModeView }
+  | { readonly ok: false; readonly awaiting_approval: true; readonly wave: WaveModeView };
 
 /** `PUT …/merge-overlap/policy`: the owner's Save, through Loomwright's one writer. 403 from a session. */
 export interface MergeOverlapPolicyBody {

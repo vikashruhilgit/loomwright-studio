@@ -51,7 +51,10 @@ export function WaveSetting({ api, workspace, pollMs }: { readonly api: StudioBr
     setBusy(false);
     if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
     else if (reply.kind !== "ok") setProblem(replyProblem("PUT /loomwright/workspaces/:id/wave-mode", reply));
-    else {
+    else if (reply.body.ok !== true) {
+      // 202: the action's mode put it on an Approvals card; nothing is saved until the owner approves it there.
+      setSaid(reply.body.awaiting_approval ? "Not saved yet: it waits for your approval in Approvals." : "Not saved: Loomwright didn't confirm it.");
+    } else {
       setSaid("Saved by Loomwright. Runs that start from now use it.");
       form.saved();
     }

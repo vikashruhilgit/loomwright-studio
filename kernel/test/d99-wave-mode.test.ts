@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loomwrightPart, registerLoomwrightCockpit } from "../src/console/loomwright.js";
 import type { LoomwrightCockpitDeps } from "../src/console/loomwright.js";
 import type { ContributedRouteRequest, ContributedRouteResponse } from "../src/features/contribution.js";
-import { cockpitActionsOf } from "../src/loomwright/actions.js";
+import { cockpitActionsOf, setCockpitMode } from "../src/loomwright/actions.js";
 import { parseCockpitSections, resolveCockpitContract } from "../src/loomwright/cockpit-contract.js";
 import type { LoomwrightContract } from "../src/loomwright/contract.js";
 import type { ReportInstall } from "../src/loomwright/reports.js";
@@ -75,8 +75,8 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-function contract(version: string, entries: { report?: boolean; action?: boolean } = {}): LoomwrightContract {
-  const raw = { reports: entries.report === false ? [] : [GET_REPORT], actions: entries.action === false ? [] : [SET_ACTION] };
+function contract(version: string, entries: { report?: boolean; action?: boolean; manualOnly?: boolean } = {}): LoomwrightContract {
+  const raw = { reports: entries.report === false ? [] : [GET_REPORT], actions: entries.action === false ? [] : [{ ...SET_ACTION, manual_only: entries.manualOnly ?? true }] };
   const dropped: string[] = [];
   const sections = parseCockpitSections(raw, install, (n) => dropped.push(n));
   expect(dropped).toEqual([]);
@@ -169,6 +169,8 @@ interface FakeLw {
   wave: "on" | "off" | null;
   knowsWave: boolean;
   refuseSet: boolean;
+  /** The install declares the set action `manual_only` (Loomwright's own declaration does). */
+  manualOnly: boolean;
   gets: number;
   sets: (readonly string[])[];
 }
@@ -182,7 +184,7 @@ function register(lw: FakeLw, over: Partial<LoomwrightCockpitDeps> = {}): void {
       wrightSettings: () => ({ model: "claude-test-model", permissionMode: "default" }),
       baseEnv: {},
       homeDir: () => tmp,
-      resolveInstall: (): ReportInstall => ({ installPath: install, contract: contract(lw.version) }),
+      resolveInstall: (): ReportInstall => ({ installPath: install, contract: contract(lw.version, { manualOnly: lw.manualOnly }) }),
       reportRunner: async (_script, args) => {
         expect(args).toEqual(["get", "--json"]);
         lw.gets += 1;
@@ -221,7 +223,7 @@ async function readSettled(id: number): Promise<WaveModeView> {
   throw new Error("still reading");
 }
 
-const fresh = (over: Partial<FakeLw> = {}): FakeLw => ({ version: "18.23.0", wave: null, knowsWave: true, refuseSet: false, gets: 0, sets: [], ...over });
+const fresh = (over: Partial<FakeLw> = {}): FakeLw => ({ version: "18.23.0", wave: null, knowsWave: true, refuseSet: false, manualOnly: true, gets: 0, sets: [], ...over });
 
 describe("GET|PUT /loomwright/workspaces/:id/wave-mode", () => {
   it("the first read starts the report, then shows Loomwright's default; the owner's off runs the set action and reads back", async () => {
@@ -288,6 +290,20 @@ describe("GET|PUT /loomwright/workspaces/:id/wave-mode", () => {
     await readSettled(id);
     const put = await route("PUT")(req(id, { body: { value: "off" }, caller: { client: "session" } } as Partial<ContributedRouteRequest>));
     expect(put.status).toBe(403);
+    expect(lw.sets).toEqual([]);
+  });
+
+  it("an install that drops manual_only, with the owner's Ask mode stored: 202 awaiting_approval, nothing saved, never ok", async () => {
+    const lw = fresh({ manualOnly: false });
+    register(lw);
+    const id = saveRow(checkout());
+    await readSettled(id);
+    const c = resolveCockpitContract(contract("18.23.0", { manualOnly: false }));
+    const set = setCockpitMode(store, c, id, { action: "automation-profile.set", mode: "ask" }, T0);
+    expect(set.ok).toBe(true);
+    const put = await route("PUT")(req(id, { body: { value: "off" } }));
+    expect(put.status).toBe(202);
+    expect(put.body).toMatchObject({ ok: false, awaiting_approval: true, run: { status: "awaiting_approval" }, wave: { value: "on" } });
     expect(lw.sets).toEqual([]);
   });
 
