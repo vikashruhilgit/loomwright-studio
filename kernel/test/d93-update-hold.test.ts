@@ -121,7 +121,7 @@ beforeEach(() => {
   store.prepare("INSERT INTO loomwright_project_crew (workspace_id, manager, set_at) VALUES (?, ?, ?)").run(ws, MANAGER, T0.toISOString());
   store.prepare("INSERT INTO loomwright_action_modes (workspace_id, action, mode, set_at, set_by) VALUES (?, 'automate', 'ask', ?, 'owner')").run(ws, T0.toISOString());
   // Auto mode, as the live project: every stop wakes the Manager (D65).
-  expect(setQuestionSettings(store, ws, { allowed_kinds: [], answer_cap: null, auto_mode: true }, CATALOG, new Date("2026-12-13T00:00:00.000Z"))).toEqual({ ok: true });
+  expect(setQuestionSettings(store, ws, { allowed_kinds: [], auto_mode: true }, CATALOG, new Date("2026-12-13T00:00:00.000Z"))).toEqual({ ok: true });
   const provider = stubProvider();
   const budget = new Budget({ store, authProvider: provider, agentLimits: agentLimitsFor(store.dataDir) }, { now: () => clock });
   const fakes = fakeSessions();

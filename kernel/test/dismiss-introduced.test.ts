@@ -191,7 +191,7 @@ describe("the label reaches the card and the Manager's wake (card #143's path)",
     store
       .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(resolvedPath(checkout), RUN, coord, MANAGER, "/loomwright:automate --backlog b --parallel 3", T0.toISOString());
-    expect(setQuestionSettings(store, ws, { allowed_kinds: [], answer_cap: null, auto_mode: true }, CATALOG, T0)).toEqual({ ok: true });
+    expect(setQuestionSettings(store, ws, { allowed_kinds: [], auto_mode: true }, CATALOG, T0)).toEqual({ ok: true });
     lanes = [{ lane: "L9", path: "/lanes/L9", state: "launched", pr: PR, questions: [ID] }];
     reads = 0;
     read = async () => PR_1171;

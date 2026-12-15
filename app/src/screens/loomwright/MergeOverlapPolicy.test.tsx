@@ -11,7 +11,7 @@ import { refused, workspace } from "./test-fixtures";
 
 afterEach(cleanup);
 
-const questions: ProjectQuestionSettingsResponse = { workspace_id: 5, allowed_kinds: [], answer_cap: null, set_at: null, answers_nothing: true, selectable: [], catalog: { version: "18.18.0", codes: [] } };
+const questions: ProjectQuestionSettingsResponse = { workspace_id: 5, allowed_kinds: [], set_at: null, answers_nothing: true, selectable: [], catalog: { version: "18.18.0", codes: [] } };
 const queue: RunQueueResponse = { limit: { state: "unset", runs_at_once: null, effective: 1 }, running: [], queued: [], checkouts: [] };
 
 const policy = (over: Partial<MergeOverlapPolicyResponse> = {}): MergeOverlapPolicyResponse => ({

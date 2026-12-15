@@ -179,7 +179,7 @@ describe("the kernel never wakes a Manager its charter keeps from acting", () =>
 
   it("a stale charter: no wake; Wright is asked once to draft the grant; the owner's settings read the gap", () => {
     managerCharter(LIVE_STALE_LIST);
-    expect(setQuestionSettings(store, ws, { allowed_kinds: ["AUT-SUMMARY"], answer_cap: null }, CATALOG, T0)).toEqual({ ok: true });
+    expect(setQuestionSettings(store, ws, { allowed_kinds: ["AUT-SUMMARY"] }, CATALOG, T0)).toEqual({ ok: true });
     pendingCard();
     const later = new Date(T0.getTime() + 120_000);
     wakeManagersOnRunEvents(store, later, CATALOG);
@@ -194,14 +194,14 @@ describe("the kernel never wakes a Manager its charter keeps from acting", () =>
 
   it("with nothing allowed, a stale charter asks Wright for nothing", () => {
     managerCharter(LIVE_STALE_LIST);
-    expect(setQuestionSettings(store, ws, { allowed_kinds: [], answer_cap: null }, CATALOG, T0)).toEqual({ ok: true });
+    expect(setQuestionSettings(store, ws, { allowed_kinds: [] }, CATALOG, T0)).toEqual({ ok: true });
     wakeManagersOnRunEvents(store, new Date(T0.getTime() + 120_000), CATALOG);
     expect(queued("wright")).toEqual([]);
   });
 
   it("once the owner approves the charter change, the same card wakes the Manager", () => {
     managerCharter(LIVE_STALE_LIST);
-    expect(setQuestionSettings(store, ws, { allowed_kinds: ["AUT-SUMMARY"], answer_cap: null }, CATALOG, T0)).toEqual({ ok: true });
+    expect(setQuestionSettings(store, ws, { allowed_kinds: ["AUT-SUMMARY"] }, CATALOG, T0)).toEqual({ ok: true });
     pendingCard();
     wakeManagersOnRunEvents(store, new Date(T0.getTime() + 120_000), CATALOG);
     expect(queued(MANAGER)).toEqual([]);

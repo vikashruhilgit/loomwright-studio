@@ -108,23 +108,24 @@ const manager = (): number => session(MANAGER, "running");
 function settings(body: Record<string, unknown>, at = T0): void {
   expect(setQuestionSettings(store, ws, body, CATALOG, at)).toEqual({ ok: true });
 }
-const autoOn = (at = T0): void => settings({ allowed_kinds: [], answer_cap: null, auto_mode: true }, at);
+const autoOn = (at = T0): void => settings({ allowed_kinds: [], auto_mode: true }, at);
 
 describe("the switch (owner-set, off by default)", () => {
   it("ships off; the owner turns it on; a save without auto_mode keeps it; anything but a boolean is refused", () => {
     expect(settingsView(store, ws, CATALOG)).toMatchObject({ auto_mode: false, answers_nothing: true });
-    settings({ allowed_kinds: ["AUT-SUMMARY"], answer_cap: 3 });
+    settings({ allowed_kinds: ["AUT-SUMMARY"] });
     expect(questionSettings(store, ws)?.auto_mode).toBe(false);
     autoOn();
     // An empty allowed list answers everything while auto mode is on.
     expect(settingsView(store, ws, CATALOG)).toMatchObject({ auto_mode: true, answers_nothing: false });
-    settings({ allowed_kinds: ["AUT-SUMMARY"], answer_cap: 5 });
-    expect(questionSettings(store, ws)).toMatchObject({ auto_mode: true, answer_cap: 5 });
-    expect(setQuestionSettings(store, ws, { allowed_kinds: [], answer_cap: null, auto_mode: "yes" }, CATALOG, T0)).toMatchObject({ ok: false, error: "invalid_input" });
-    expect(setQuestionSettings(store, ws, { allowed_kinds: [], answer_cap: null, auto_mode: true, extra: 1 }, CATALOG, T0)).toMatchObject({ ok: false, error: "invalid_input" });
+    settings({ allowed_kinds: ["AUT-SUMMARY"] });
+    expect(questionSettings(store, ws)).toMatchObject({ auto_mode: true });
+    expect(questionSettings(store, ws)).not.toHaveProperty("answer_cap");
+    expect(setQuestionSettings(store, ws, { allowed_kinds: [], auto_mode: "yes" }, CATALOG, T0)).toMatchObject({ ok: false, error: "invalid_input" });
+    expect(setQuestionSettings(store, ws, { allowed_kinds: [], auto_mode: true, extra: 1 }, CATALOG, T0)).toMatchObject({ ok: false, error: "invalid_input" });
     // Human-only codes still can't be put in the allowed list: auto mode is the switch, not a list entry.
-    expect(setQuestionSettings(store, ws, { allowed_kinds: ["LP-CLARIFY"], answer_cap: null, auto_mode: true }, CATALOG, T0)).toMatchObject({ ok: false, error: "human_only_code" });
-    settings({ allowed_kinds: [], answer_cap: null, auto_mode: false });
+    expect(setQuestionSettings(store, ws, { allowed_kinds: ["LP-CLARIFY"], auto_mode: true }, CATALOG, T0)).toMatchObject({ ok: false, error: "human_only_code" });
+    settings({ allowed_kinds: [], auto_mode: false });
     expect(settingsView(store, ws, CATALOG)).toMatchObject({ auto_mode: false, answers_nothing: true });
     const set = store.prepare("SELECT payload_json FROM events WHERE kind = 'question_settings_set' ORDER BY id DESC LIMIT 1").pluck().get() as string;
     expect(JSON.parse(set)).toMatchObject({ auto_mode: false });
@@ -133,7 +134,7 @@ describe("the switch (owner-set, off by default)", () => {
 
 describe("auto mode answers what D57 never could", () => {
   it("a Loomwright human-only code: refused off, answered on, decided by the Manager and logged as auto", () => {
-    settings({ allowed_kinds: ["AUT-SUMMARY"], answer_cap: null });
+    settings({ allowed_kinds: ["AUT-SUMMARY"] });
     const id = card([Q("LP-CLARIFY", ["Answer", "Skip"])]);
     expect(answerRunQuestion(store, manager(), { approval_id: id, answer: "Skip", citations: cite }, CATALOG, T1)).toMatchObject({ ok: false, error: "kind_not_allowed" });
     autoOn();
@@ -155,7 +156,7 @@ describe("auto mode answers what D57 never could", () => {
   });
 
   it("a coordinator's ad-hoc header (no catalog code): answered on, with one of its own options; refused off", () => {
-    settings({ allowed_kinds: ["AUT-SUMMARY"], answer_cap: null });
+    settings({ allowed_kinds: ["AUT-SUMMARY"] });
     const id = card([Q("L1-ADOPT", ["Adopt L1's branch", "Start L1 again"])]);
     expect(answerRunQuestion(store, manager(), { approval_id: id, answer: "Adopt L1's branch", citations: cite }, CATALOG, T1)).toMatchObject({ ok: false, error: "not_a_gate_code" });
     autoOn();
@@ -164,8 +165,8 @@ describe("auto mode answers what D57 never could", () => {
     expect(getApproval(store, id)?.decided_by).toBe(MANAGER);
   });
 
-  it("keeps the cap, the citation, a single-select single question, and refuses a run session and another crew member", () => {
-    settings({ allowed_kinds: [], answer_cap: 1, auto_mode: true });
+  it("keeps the citation, a single-select single question, and refuses a run session and another crew member; no cap (D100)", () => {
+    settings({ allowed_kinds: [], auto_mode: true });
     const sess = manager();
     expect(answerRunQuestion(store, sess, { approval_id: card([Q("LP-CLARIFY", ["Answer", "Skip"], "uncited?")]), answer: "Skip", citations: [{ file: BRIEF, quote: "a sentence nowhere in it" }] }, CATALOG, T1)).toMatchObject({ ok: false, error: "citation_refused" });
     // D89: a card with two questions takes answers, one per question; a single answer is the wrong count.
@@ -174,7 +175,7 @@ describe("auto mode answers what D57 never could", () => {
     expect(answerRunQuestion(store, run, { approval_id: id, answer: "Skip", citations: cite }, CATALOG, T1)).toMatchObject({ ok: false, error: "run_session_refused" });
     expect(answerRunQuestion(store, session("other", "running"), { approval_id: id, answer: "Skip", citations: cite }, CATALOG, T1)).toMatchObject({ ok: false, error: "not_the_manager" });
     expect(answerRunQuestion(store, sess, { approval_id: id, answer: "Skip", citations: cite }, CATALOG, T1)).toMatchObject({ ok: true });
-    expect(answerRunQuestion(store, sess, { approval_id: card([Q("LP-CLARIFY", ["Answer", "Skip"], "d?")]), answer: "Skip", citations: cite }, CATALOG, T1)).toMatchObject({ ok: false, error: "cap_reached" });
+    expect(answerRunQuestion(store, sess, { approval_id: card([Q("LP-CLARIFY", ["Answer", "Skip"], "d?")]), answer: "Skip", citations: cite }, CATALOG, T1)).toMatchObject({ ok: true });
   });
 });
 
@@ -250,7 +251,7 @@ describe("wider evidence in auto mode", () => {
     mkdirSync(laneDir, { recursive: true });
     writeFileSync(join(laneDir, "lane.log"), "L2: CI green on 4f1c2d0, the adoption is safe\n");
     const laneCite = [{ file: join(laneDir, "lane.log"), quote: "CI green on 4f1c2d0, the adoption is safe" }];
-    settings({ allowed_kinds: ["AUT-SUMMARY"], answer_cap: null });
+    settings({ allowed_kinds: ["AUT-SUMMARY"] });
     const offCard = card([Q("AUT-SUMMARY", ["Keep summary", "Drop summary"], "off?")]);
     expect(answerRunQuestion(store, manager(), { approval_id: offCard, answer: "Keep summary", citations: laneCite }, CATALOG, T1)).toMatchObject({ ok: false, error: "citation_refused" });
     autoOn();
@@ -287,7 +288,7 @@ describe("escalation and approval cards", () => {
     expect(ev).toMatchObject({ by: MANAGER, approval_id: id, ground: "risky", reason: "both lanes rewrite the store schema" });
     expect(store.prepare("SELECT title FROM notifications WHERE source = 'kernel:lw-manager'").pluck().get()).toContain("(risky)");
     // Off, the ground stays optional (D57's escalation is unchanged).
-    settings({ allowed_kinds: [], answer_cap: null, auto_mode: false });
+    settings({ allowed_kinds: [], auto_mode: false });
     expect(escalateRunQuestion(store, manager(), { approval_id: id, reason: "left to you" }, T1)).toMatchObject({ ok: true });
   });
 
@@ -309,17 +310,18 @@ describe("escalation and approval cards", () => {
   });
 
   it("auto mode wakes the Manager for a card of any kind, with the auto standing; off, an approval card wakes nobody", () => {
-    settings({ allowed_kinds: ["AUT-SUMMARY"], answer_cap: null }, new Date("2026-12-09T09:00:00.000Z"));
+    settings({ allowed_kinds: ["AUT-SUMMARY"] }, new Date("2026-12-09T09:00:00.000Z"));
     const push = requestApproval(store, { agent: MANAGER, sessionId: run, action: "git push", payload: { tool: "Bash", command: "git push", cwd: checkout }, source: "rail" }, T0).id;
     const human = card([Q("AUT-LEFTOVER", ["Clean up", "Keep"])]);
     wakeManagersOnRunEvents(store, T1, CATALOG);
     expect(store.prepare("SELECT COUNT(*) FROM event_queue WHERE source_ref = ?").pluck().get(`lw-manager-approval:${push}`)).toBe(0);
     const offText = (JSON.parse(store.prepare("SELECT payload_json FROM event_queue WHERE source_ref = ?").pluck().get(`lw-manager-question:${human}`) as string) as { text: string }).text;
     expect(offText).toContain("The owner has not allowed AUT-LEFTOVER");
-    store.prepare("DELETE FROM event_queue WHERE source_ref LIKE 'lw-manager-%'").run();
     autoOn(new Date("2026-12-09T09:00:00.000Z"));
     wakeManagersOnRunEvents(store, T1, CATALOG);
-    const onText = (JSON.parse(store.prepare("SELECT payload_json FROM event_queue WHERE source_ref = ?").pluck().get(`lw-manager-question:${human}`) as string) as { text: string }).text;
+    // D100: the card the settings blocked is offered again once auto mode lifts the block.
+    const onText = (JSON.parse(store.prepare("SELECT payload_json FROM event_queue WHERE source_ref LIKE ?").pluck().get(`lw-manager-question:${human}#reoffer:%`) as string) as { text: string }).text;
+    expect(onText).toMatch(/^Offered again: .*kind_not_allowed/);
     expect(onText).toContain("Auto mode is on for this project");
     expect(onText).toContain('ground "risky"');
     expect(onText).toContain(`${lanesRootOf(checkout, LIVE_RUN_ID)}/L*`);
@@ -353,7 +355,7 @@ describe("a lane question in auto mode (D64's path)", () => {
     writeFileSync(join(laneDir, "NEXT.md"), "Item 7 is unblocked now that item 4 merged.\n");
     const laneCite = [{ file: join(laneDir, "NEXT.md"), quote: "Item 7 is unblocked now that item 4 merged" }];
     const lane = { parent_run_id: RUN, lane: "L3", tool_use_id: "toolu_next" };
-    settings({ allowed_kinds: ["AUT-SUMMARY"], answer_cap: null });
+    settings({ allowed_kinds: ["AUT-SUMMARY"] });
     await notifyLaneQuestions(store, { run: scripts, installOf, now: () => T1 });
     wakeManagersOnRunEvents(store, T1, CATALOG);
     expect(store.prepare("SELECT COUNT(*) FROM event_queue WHERE source_ref LIKE 'lw-manager-lane:%'").pluck().get()).toBe(0);

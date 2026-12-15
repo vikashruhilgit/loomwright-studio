@@ -79,7 +79,7 @@ function runSession(): number {
 const card = (questions: readonly OwnerQuestion[], at = T0): number => requestApproval(store, { agent: MANAGER, sessionId: run, action: questionAction(questions), payload: questionPayload(questions), source: "rail" }, at).id;
 const Q = (header: string, labels: readonly string[], question: string, multiSelect = false): OwnerQuestion => ({ question, header, multiSelect, options: labels.map((label) => ({ label, description: "" })) });
 const settings = (body: Record<string, unknown>, at = T0): void => expect(setQuestionSettings(store, ws, body, CATALOG, at)).toEqual({ ok: true });
-const autoOn = (at = T0): void => settings({ allowed_kinds: [], answer_cap: null, auto_mode: true }, at);
+const autoOn = (at = T0): void => settings({ allowed_kinds: [], auto_mode: true }, at);
 const decided = (): Record<string, unknown>[] => (store.prepare("SELECT payload_json FROM events WHERE kind = 'approval_decided' ORDER BY id").pluck().all() as string[]).map((p) => JSON.parse(p) as Record<string, unknown>);
 const answered = (): Record<string, unknown>[] => (store.prepare("SELECT payload_json FROM events WHERE kind = ? ORDER BY id").pluck().all(ANSWERED_EVENT) as string[]).map((p) => JSON.parse(p) as Record<string, unknown>);
 
@@ -230,7 +230,7 @@ describe("D92 on a several-question card", () => {
 
 describe("the rules beside auto mode", () => {
   it("off auto mode: answered when the owner allows every question's kind; one kind not allowed refuses the set", () => {
-    settings({ allowed_kinds: ["AUT-SUMMARY"], answer_cap: null });
+    settings({ allowed_kinds: ["AUT-SUMMARY"] });
     const both = card([Q("AUT-SUMMARY", ["Keep summary", "Drop summary"], "Lane L1's summary?"), Q("AUT-SUMMARY", ["Keep summary", "Drop summary"], "Lane L2's summary?")]);
     expect(answerRunQuestion(store, session(), { approval_id: both, answers: ["Keep summary", "Drop summary"], citations: cite }, CATALOG, T1)).toMatchObject({ ok: true, answered: "card" });
     expect(answered()[0]).toMatchObject({ mode: "allowed", answer: "Keep summary / Drop summary" });
@@ -282,7 +282,7 @@ describe("the wake for a several-question card", () => {
     autoOn(new Date("2026-12-09T09:00:00.000Z"));
     const multi = wakeText(card([Q("AUT-SUMMARY", ["Keep summary", "Drop summary"], "One?"), Q("AUT-SUMMARY", ["Keep summary", "Drop summary"], "Two?", true)]));
     expect(multi).toContain('multi-select question, which stays the owner\'s: call kernel_run_question_escalate');
-    settings({ allowed_kinds: ["AUT-SUMMARY"], answer_cap: null, auto_mode: false }, new Date("2026-12-09T09:30:00.000Z"));
+    settings({ allowed_kinds: ["AUT-SUMMARY"], auto_mode: false }, new Date("2026-12-09T09:30:00.000Z"));
     const mixed = wakeText(card([Q("AUT-SUMMARY", ["Keep summary", "Drop summary"], "Keep?"), Q("AUT-DISMISS", ["Dismiss", "Keep"], "Dismiss?")], new Date("2026-12-09T09:45:00.000Z")));
     expect(mixed).toContain("The owner has not allowed AUT-DISMISS");
   });

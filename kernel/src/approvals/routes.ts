@@ -40,6 +40,7 @@ import { isMcpKind } from "../integrations/mcp/rows.js";
 import { ApprovalError, OWNER, approvalView, decideApproval, getApproval, isOwnerMode, listApprovals, listGrants, revokeGrant } from "./store.js";
 import type { ApprovalDecision, OwnerGrant, OwnerMode } from "./store.js";
 import { holdApproval, liftApprovalHold } from "./hold.js";
+import { foldedLaneTwins } from "../automate/lane-twin.js";
 
 const ID = /^[1-9]\d{0,15}$/;
 
@@ -173,7 +174,11 @@ export const approvalRoutes: readonly ContributedRoute[] = Object.freeze([
   {
     method: "GET",
     path: "/approvals",
-    handler: async (req) => ({ status: 200, body: { approvals: listApprovals(req.store, { all: req.query.all === "1" || req.query.all === "true" }) } }),
+    // D100: a coordinator's copy of a lane question is folded into the lane's pending card (one card for one decision).
+    handler: async (req) => {
+      const folded = foldedLaneTwins(req.store);
+      return { status: 200, body: { approvals: listApprovals(req.store, { all: req.query.all === "1" || req.query.all === "true" }).filter((a) => a.status !== "pending" || !folded.has(a.id)) } };
+    },
   },
   { method: "POST", path: "/approvals/:id/approve", handler: decide(true) },
   { method: "POST", path: "/approvals/:id/deny", handler: decide(false) },

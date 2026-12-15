@@ -113,7 +113,6 @@ function state(): State {
     questions: {
       workspace_id: 1,
       allowed_kinds: [],
-      answer_cap: null,
       set_at: null,
       answers_nothing: true,
       selectable: ["run_stop_question", "AUT-SUMMARY", "AUT-PICK"],
@@ -172,8 +171,8 @@ function routes(s: State) {
     "GET /loomwright/workspaces/:id/manager/questions": () => ok(s.questions),
     "PUT /loomwright/workspaces/:id/manager/questions": (req: FixtureRequest) => {
       s.saves.push(req.body);
-      const body = req.body as { allowed_kinds: string[]; answer_cap: number | null };
-      s.questions = { ...s.questions, allowed_kinds: body.allowed_kinds.map((kind) => ({ kind, state: "selectable" as const })), answer_cap: body.answer_cap, answers_nothing: body.allowed_kinds.length === 0 };
+      const body = req.body as { allowed_kinds: string[] };
+      s.questions = { ...s.questions, allowed_kinds: body.allowed_kinds.map((kind) => ({ kind, state: "selectable" as const })), answers_nothing: body.allowed_kinds.length === 0 };
       return ok(s.questions);
     },
     "GET /loomwright/workspaces/:id/manager/answers": ok(answers),
@@ -266,7 +265,7 @@ test("Automate runs: Start lists plan docs with work by default; Show all names 
   expect(s.starts).toEqual([["automate", { args: ["--backlog", ".supervisor/requirements/docs/_BACKLOG-docs.md"] }]]);
 });
 
-test("Run settings: unset answers nothing, human-only codes can't be picked, a save sends the owner's PUT, merging is a placeholder", async ({}, testInfo) => {
+test("Run settings: unset answers nothing, human-only codes can't be picked, no answer cap (D100), a save sends the owner's PUT, merging is a placeholder", async ({}, testInfo) => {
   const s = state();
   const page = await open(s, "run-settings");
   await expect(page.getByTestId("loomwright-settings-questions-summary")).toContainText("answers nothing");
@@ -281,11 +280,14 @@ test("Run settings: unset answers nothing, human-only codes can't be picked, a s
   await expect(kind("LP-SAVE-NOTE")).toBeDisabled();
   await screenshots(page, "run-settings", testInfo);
 
+  // D100 (owner, 2026-12-15: "we need to get rid of this cap"): no cap field, and the tab says there is no limit.
+  await expect(page.getByTestId("loomwright-settings-cap")).toHaveCount(0);
+  await expect(page.getByLabel("Most answers per run")).toHaveCount(0);
+  await expect(page.getByTestId("loomwright-settings-questions")).not.toContainText("cap");
   await kind("AUT-SUMMARY").check();
-  await page.getByTestId("loomwright-settings-cap").fill("2");
   await page.getByTestId("loomwright-settings-questions-save").click();
-  await expect(page.getByTestId("loomwright-settings-questions-summary")).toContainText("may answer 1 kind, at most 2 per run");
-  expect(s.saves).toEqual([{ allowed_kinds: ["AUT-SUMMARY"], answer_cap: 2 }]);
+  await expect(page.getByTestId("loomwright-settings-questions-summary")).toContainText("may answer 1 kind, each with a citation, with no limit on how many in a run");
+  expect(s.saves).toEqual([{ allowed_kinds: ["AUT-SUMMARY"] }]);
 });
 
 test("Runs at once: one control on the overview beside Watch this machine; the Queue tab shows it read-only and links there", async ({}, testInfo) => {

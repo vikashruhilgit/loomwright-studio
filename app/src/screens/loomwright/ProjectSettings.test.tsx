@@ -26,7 +26,6 @@ const CATALOG = {
 const settings = (over: Partial<ProjectQuestionSettingsResponse> = {}): ProjectQuestionSettingsResponse => ({
   workspace_id: 5,
   allowed_kinds: [],
-  answer_cap: null,
   set_at: null,
   answers_nothing: true,
   selectable: ["run_stop_question", "AUT-SUMMARY"],
@@ -110,11 +109,11 @@ describe("Run settings", () => {
     await waitFor(() => expect(sent).toEqual([{ agent: "quiet" }, { agent: "lw-manager" }, { agent: null }]));
   });
 
-  it("saves only selectable kinds and the cap through the owner's route; a human-only code can't be ticked", async () => {
+  it("saves only selectable kinds through the owner's route, with no cap (D100); a human-only code can't be ticked", async () => {
     const fake = kernel();
     fake.route("PUT /loomwright/workspaces/:id/manager/questions", (req) => {
-      expect(req.body).toEqual({ allowed_kinds: ["AUT-SUMMARY"], answer_cap: 2 });
-      fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answer_cap: 2, answers_nothing: false });
+      expect(req.body).toEqual({ allowed_kinds: ["AUT-SUMMARY"] });
+      fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answers_nothing: false });
       return ok(fake.state.settings);
     });
     mount(fake);
@@ -123,16 +122,8 @@ describe("Run settings", () => {
     expect(box("LP-CLARIFY").disabled).toBe(true);
     expect(box("LP-SAVE-NOTE").disabled).toBe(true);
     fireEvent.click(box("AUT-SUMMARY"));
-    const cap = within(screen.getByTestId("loomwright-settings-questions")).getByLabelText("Most answers per run");
-    for (const bad of ["x", "0", "51"]) {
-      fireEvent.change(cap, { target: { value: bad } });
-      expect((screen.getByTestId("loomwright-settings-questions-save") as HTMLButtonElement).disabled, bad).toBe(true);
-    }
-    expect(screen.getByText("A whole number from 1 to 50, or empty.")).toBeTruthy();
-    expect((screen.getByTestId("loomwright-settings-questions-save") as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(cap, { target: { value: "2" } });
     fireEvent.click(screen.getByTestId("loomwright-settings-questions-save"));
-    await waitFor(() => expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/may answer 1 kind, at most 2 per run/));
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/may answer 1 kind, each with a citation, with no limit on how many in a run/));
   });
 
   // #436's CI flake: the form was copied from each read in an effect, so a read landing after the owner's tick (the first
@@ -150,13 +141,11 @@ describe("Run settings", () => {
     const kinds = await screen.findAllByTestId("loomwright-settings-kind");
     const tick = within(kinds.find((k) => k.getAttribute("data-kind") === "AUT-SUMMARY") as HTMLElement).getByRole("checkbox") as HTMLInputElement;
     fireEvent.click(tick);
-    fireEvent.change(within(screen.getByTestId("loomwright-settings-questions")).getByLabelText("Most answers per run"), { target: { value: "2" } });
     fireEvent.click(screen.getByTestId("loomwright-settings-questions-save"));
     expect((await screen.findByTestId("loomwright-settings-questions-problem")).textContent).toBe("Try again");
     await screen.findByText("From Loomwright 18.10.2's question catalog.");
     await act(async () => undefined); // let any effect of that read run before looking (the gap the flake lived in)
     expect(tick.checked).toBe(true);
-    expect((within(screen.getByTestId("loomwright-settings-questions")).getByLabelText("Most answers per run") as HTMLInputElement).value).toBe("2");
     expect(screen.getByTestId("loomwright-settings-questions-unsaved")).toBeTruthy();
   });
 
@@ -174,29 +163,28 @@ describe("Run settings", () => {
       });
     });
     fake.route("PUT /loomwright/workspaces/:id/manager/questions", (req) => {
-      expect(req.body).toEqual({ allowed_kinds: ["AUT-SUMMARY"], answer_cap: 2 });
-      fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answer_cap: 2, answers_nothing: false });
+      expect(req.body).toEqual({ allowed_kinds: ["AUT-SUMMARY"] });
+      fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answers_nothing: false });
       putDone = true;
       return ok(fake.state.settings);
     });
     mount(fake);
     const kinds = await screen.findAllByTestId("loomwright-settings-kind");
     const tick = within(kinds.find((k) => k.getAttribute("data-kind") === "AUT-SUMMARY") as HTMLElement).getByRole("checkbox") as HTMLInputElement;
-    const cap = (): HTMLInputElement => within(screen.getByTestId("loomwright-settings-questions")).getByLabelText("Most answers per run");
+    const stop = within(kinds.find((k) => k.getAttribute("data-kind") === "run_stop_question") as HTMLElement).getByRole("checkbox") as HTMLInputElement;
     fireEvent.click(tick);
-    fireEvent.change(cap(), { target: { value: "2" } });
     fireEvent.click(screen.getByTestId("loomwright-settings-questions-save"));
     await screen.findByText("Saved.");
     await waitFor(() => expect(land).not.toBeNull());
     // The save was accepted and its read is in flight: nothing is unsaved, so Save is off.
     expect((screen.getByTestId("loomwright-settings-questions-save") as HTMLButtonElement).disabled).toBe(true);
-    // Still the pre-save read on screen; the owner edits the cap again.
+    // Still the pre-save read on screen; the owner edits again.
     expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/answers nothing/);
-    fireEvent.change(cap(), { target: { value: "3" } });
+    fireEvent.click(stop);
     act(() => (land as unknown as () => void)());
-    await waitFor(() => expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/may answer 1 kind, at most 2 per run/));
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/may answer 1 kind, each with a citation, with no limit on how many in a run/));
     await act(async () => undefined);
-    expect(cap().value).toBe("3");
+    expect(stop.checked).toBe(true);
     expect(screen.getByTestId("loomwright-settings-questions-unsaved")).toBeTruthy();
   });
 
@@ -221,7 +209,7 @@ describe("Run settings", () => {
       if (puts === 1) return refused(409, "busy", "Try again");
       return new Promise((resolve) => {
         acceptPut = () => {
-          fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answer_cap: 2, answers_nothing: false });
+          fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answers_nothing: false });
           resolve(ok(fake.state.settings));
         };
       });
@@ -229,10 +217,8 @@ describe("Run settings", () => {
     mount(fake);
     const kinds = await screen.findAllByTestId("loomwright-settings-kind");
     const tick = within(kinds.find((k) => k.getAttribute("data-kind") === "AUT-SUMMARY") as HTMLElement).getByRole("checkbox") as HTMLInputElement;
-    const cap = (): HTMLInputElement => within(screen.getByTestId("loomwright-settings-questions")).getByLabelText("Most answers per run");
     const saveButton = (): HTMLButtonElement => screen.getByTestId("loomwright-settings-questions-save");
     fireEvent.click(tick);
-    fireEvent.change(cap(), { target: { value: "2" } });
     // A refused save re-reads: that read (GET 2) is in flight, held, when the owner saves again.
     fireEvent.click(saveButton());
     expect((await screen.findByTestId("loomwright-settings-questions-problem")).textContent).toBe("Try again");
@@ -248,15 +234,13 @@ describe("Run settings", () => {
     await screen.findByText("From Loomwright 18.10.2-pre-save's question catalog.");
     await act(async () => undefined);
     expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/answers nothing/);
-    expect(cap().value).toBe("2");
     expect(tick.checked).toBe(true);
     expect(saveButton().disabled).toBe(true);
     expect(screen.queryByTestId("loomwright-settings-questions-unsaved")).toBeNull();
     // GET 3 lands: the form gives way to what the kernel stored.
     act(() => (held[1] as (body: ProjectQuestionSettingsResponse) => void)(fake.state.settings));
-    await waitFor(() => expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/may answer 1 kind, at most 2 per run/));
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/may answer 1 kind, each with a citation, with no limit on how many in a run/));
     await act(async () => undefined);
-    expect(cap().value).toBe("2");
     expect(tick.checked).toBe(true);
     expect(saveButton().disabled).toBe(true);
     expect(screen.queryByTestId("loomwright-settings-questions-unsaved")).toBeNull();
@@ -265,19 +249,16 @@ describe("Run settings", () => {
   it("an accepted save with no later edit shows the stored values once the post-save read lands", async () => {
     const fake = kernel();
     fake.route("PUT /loomwright/workspaces/:id/manager/questions", () => {
-      fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answer_cap: 2, answers_nothing: false });
+      fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answers_nothing: false });
       return ok(fake.state.settings);
     });
     mount(fake);
     const kinds = await screen.findAllByTestId("loomwright-settings-kind");
     const tick = within(kinds.find((k) => k.getAttribute("data-kind") === "AUT-SUMMARY") as HTMLElement).getByRole("checkbox") as HTMLInputElement;
-    const cap = (): HTMLInputElement => within(screen.getByTestId("loomwright-settings-questions")).getByLabelText("Most answers per run");
     fireEvent.click(tick);
-    fireEvent.change(cap(), { target: { value: "2" } });
     fireEvent.click(screen.getByTestId("loomwright-settings-questions-save"));
-    await waitFor(() => expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/may answer 1 kind, at most 2 per run/));
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/may answer 1 kind, each with a citation, with no limit on how many in a run/));
     await act(async () => undefined);
-    expect(cap().value).toBe("2");
     expect(tick.checked).toBe(true);
     expect(screen.queryByTestId("loomwright-settings-questions-unsaved")).toBeNull();
   });
@@ -297,8 +278,6 @@ describe("Run settings", () => {
     await screen.findByText("From Loomwright 18.10.0-ws5's question catalog.");
     const kinds = await screen.findAllByTestId("loomwright-settings-kind");
     fireEvent.click(within(kinds.find((k) => k.getAttribute("data-kind") === "AUT-SUMMARY") as HTMLElement).getByRole("checkbox"));
-    const cap = (): HTMLInputElement => within(screen.getByTestId("loomwright-settings-questions")).getByLabelText("Most answers per run");
-    fireEvent.change(cap(), { target: { value: "2" } });
     expect(screen.getByTestId("loomwright-settings-questions-unsaved")).toBeTruthy();
     const pick = (): HTMLSelectElement => screen.getByTestId("loomwright-settings-manager-pick");
     await screen.findByTestId("loomwright-settings-manager-pick");
@@ -310,7 +289,6 @@ describe("Run settings", () => {
     await act(async () => undefined);
     const tick = within(screen.getAllByTestId("loomwright-settings-kind").find((k) => k.getAttribute("data-kind") === "AUT-SUMMARY") as HTMLElement).getByRole("checkbox") as HTMLInputElement;
     expect(tick.checked).toBe(false);
-    expect(cap().value).toBe("");
     expect(screen.queryByTestId("loomwright-settings-questions-unsaved")).toBeNull();
     expect((screen.getByTestId("loomwright-settings-questions-save") as HTMLButtonElement).disabled).toBe(true);
     await waitFor(() => expect(Array.from(pick().options).map((o) => o.value)).toEqual(["lw-manager", "quiet"]));
@@ -318,14 +296,25 @@ describe("Run settings", () => {
     expect(puts).toEqual([]);
   });
 
-  it("D64: an empty cap is no limit, never answers nothing", async () => {
+  // D100 (owner, 2026-12-15: "we need to get rid of this cap"): no cap field, and the tab says there is no limit.
+  it("D100: has no answer cap field and says the Manager's answers have no limit, auto mode or not", async () => {
     const fake = kernel();
-    fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answer_cap: null, answers_nothing: false });
+    fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answers_nothing: false, auto_mode: false });
     mount(fake);
     const summary = await screen.findByTestId("loomwright-settings-questions-summary");
-    await waitFor(() => expect(summary.textContent).toMatch(/may answer 1 kind, with no limit per run/));
-    expect(summary.textContent).not.toMatch(/answers nothing/);
-    expect(screen.getByText(/Empty: no limit\./)).toBeTruthy();
+    await waitFor(() => expect(summary.textContent).toMatch(/may answer 1 kind, each with a citation, with no limit on how many in a run/));
+    expect(summary.textContent).not.toMatch(/answers nothing|at most/);
+    expect(screen.queryByTestId("loomwright-settings-cap")).toBeNull();
+    expect(screen.queryByLabelText("Most answers per run")).toBeNull();
+    expect(screen.getByTestId("loomwright-settings-questions").textContent).not.toMatch(/cap/);
+    fireEvent.click(screen.getByTestId("loomwright-settings-auto-toggle"));
+    fake.state.settings = settings({ allowed_kinds: [{ kind: "AUT-SUMMARY", state: "selectable" }], answers_nothing: false, auto_mode: true });
+    fake.route("PUT /loomwright/workspaces/:id/manager/questions", (req) => {
+      expect(req.body).toEqual({ allowed_kinds: ["AUT-SUMMARY"], auto_mode: true });
+      return ok(fake.state.settings);
+    });
+    fireEvent.click(screen.getByTestId("loomwright-settings-questions-save"));
+    await waitFor(() => expect(summary.textContent).toMatch(/^Auto mode is on: .*with no limit on how many in a run\./));
   });
 
   // Live, 2026-12-09 (event 99438): a Manager approved before the answer tools existed could neither answer nor escalate.
@@ -435,7 +424,7 @@ describe("Run settings, auto mode (D65)", () => {
     expect(save.disabled).toBe(false);
     expect(screen.getByTestId("loomwright-settings-kinds-auto")).toBeTruthy();
     fireEvent.click(save);
-    await waitFor(() => expect(sent).toEqual([{ allowed_kinds: [], answer_cap: null, auto_mode: true }]));
+    await waitFor(() => expect(sent).toEqual([{ allowed_kinds: [], auto_mode: true }]));
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-questions-summary").getAttribute("data-auto")).toBe("true"));
     expect(screen.getByTestId("loomwright-settings-questions-summary").textContent).toMatch(/Auto mode is on: the Manager answers every run question, human-only ones included/);
   });

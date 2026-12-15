@@ -16,6 +16,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { KERNEL_APPLIED_ACTIONS, MAX_APPROVAL_SUBJECT, getApproval, holdOrUseGrant, ownerAnswersOf, requestApproval } from "../approvals/store.js";
 import { withdrawOwnerQuestions, withdrawnNote } from "../approvals/replace.js";
+import { laneCardOfTwin } from "../automate/lane-twin.js";
 import {
   DECLINED_TEXT,
   OWNER_QUESTION_TOOL,
@@ -3360,7 +3361,7 @@ export class SessionManager {
       try {
         approvalId = requestApproval(
           this.#store,
-          { agent: this.getSession(live.id)?.agent ?? null, sessionId: live.id, action: questionAction(read.questions), payload: questionPayload(read.questions), source: "rail" },
+          { agent: this.getSession(live.id)?.agent ?? null, sessionId: live.id, action: questionAction(read.questions), payload: questionPayload(read.questions), source: "rail", fold: (id) => laneCardOfTwin(this.#store, id) },
           this.#now(),
         ).id;
       } catch {

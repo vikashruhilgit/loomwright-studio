@@ -2534,12 +2534,12 @@ export interface LaneSessionLogResponse {
 
 /**
  * lq3 (D57): a project's question routing. `allowed_kinds` are Loomwright gate-catalog codes the active install marks
- * policy-answerable, or `run_stop_question`; `answer_cap: null` is no limit per run (D64). Owner-only: the API server refuses
+ * policy-answerable, or `run_stop_question`. D100: there is no per-run answer cap; a kernel before it took `answer_cap` (null for no limit).
+ * Owner-only: the API server refuses
  * the PUT to a kernel-started session (`403 session_refused`).
  */
 export interface ProjectQuestionSettingsBody {
   readonly allowed_kinds: readonly string[];
-  readonly answer_cap: number | null;
   /** D65: the owner's auto mode. Absent keeps the saved value (off for a new project). Sent only to a kernel that reports it. */
   readonly auto_mode?: boolean;
 }
@@ -2550,7 +2550,6 @@ export type QuestionKindState = "selectable" | "human_only" | "policy_exempt" | 
 export interface ProjectQuestionSettingsResponse {
   readonly workspace_id: number;
   readonly allowed_kinds: readonly { readonly kind: string; readonly state: QuestionKindState }[];
-  readonly answer_cap: number | null;
   readonly set_at: string | null;
   /**
    * D65: auto mode. On, the Manager answers every run question (Loomwright's human-only codes and a coordinator's own

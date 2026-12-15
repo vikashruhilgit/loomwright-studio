@@ -69,7 +69,7 @@ beforeEach(() => {
   };
   expect(createAgent(store, store.dataDir, charter, { by: "owner" }, T0).ok).toBe(true);
   store.prepare("INSERT INTO loomwright_project_crew (workspace_id, manager, set_at) VALUES (?, ?, ?)").run(ws, MANAGER, T0.toISOString());
-  expect(setQuestionSettings(store, ws, { allowed_kinds: [], answer_cap: null }, CATALOG, new Date("2026-12-09T00:00:00.000Z"))).toEqual({ ok: true });
+  expect(setQuestionSettings(store, ws, { allowed_kinds: [] }, CATALOG, new Date("2026-12-09T00:00:00.000Z"))).toEqual({ ok: true });
 });
 
 afterEach(() => {

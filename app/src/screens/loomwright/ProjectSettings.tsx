@@ -4,10 +4,11 @@
 //   Manager     the project's slot (lq2, D56): any crew member, or none. `PUT …/manager`; the kernel checks the charter
 //               and its refusal (for example `manager_scope_too_broad` naming the gaps) shows in words. The status line
 //               above the tabs (`ManagerStatus`) keeps Wright's drafting flow; this is the plain picker.
-//   Questions   the kinds the Manager may answer and the per-run cap (lq3, D57), `PUT …/manager/questions`. The choices
+//   Questions   the kinds the Manager may answer (lq3, D57), `PUT …/manager/questions`. The choices
 //               are the active install's gate catalog: policy-answerable codes are selectable, human-only and
 //               policy-exempt codes are listed but can't be picked, plus Studio's "a run stops on a question". No
-//               default ships: an empty list answers nothing, and the tab says so; an empty cap is no limit (D64).
+//               default ships: an empty list answers nothing, and the tab says so. D100: there is no per-run answer cap (the owner,
+//               2026-12-15: "we need to get rid of this cap"), so the tab has no cap field and says "no limit".
 //               Auto mode (D65), off by default: the Manager answers every run question, human-only ones included, and
 //               hands the owner only risky ones or diversions; approval cards stay the owner's. Shown only when the
 //               kernel reports it, and sent only then.
@@ -45,9 +46,6 @@ import { WaveSetting } from "./WaveSetting";
 
 /** Studio's own kind: a run session ended its turn on a question (lq3). */
 export const RUN_STOP_QUESTION = "run_stop_question";
-
-/** The answer cap's bounds: the kernel's `MAX_ANSWER_CAP` (`setQuestionSettings` takes 1 to 50, or null for no limit, D64). */
-export const ANSWER_CAP_MAX = 50;
 
 /** A refusal in words: the kernel's message when it sent one, else its code. */
 function refusalText(reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>, request: string): string {
@@ -208,10 +206,9 @@ function KindLabel({ row, checked, onToggle }: { readonly row: KindRow; readonly
   );
 }
 
-/** The question settings form: ticked kinds, the cap as typed, and auto mode. */
+/** The question settings form: ticked kinds and auto mode (D100: no cap). */
 interface QuestionForm {
   readonly kinds: ReadonlySet<string>;
-  readonly cap: string;
   readonly auto: boolean;
 }
 
@@ -228,21 +225,20 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
     return <Note testId="loomwright-settings-questions-state">{latest === undefined || latest.kind === "ok" ? "Reading the question settings…" : `The question settings can't be read: ${replyProblem("GET /loomwright/workspaces/:id/manager/questions", latest)}.`}</Note>;
   }
   // What the form shows: the owner's edit, else what the kernel holds.
-  const { kinds, cap, auto } = form.draft ?? { kinds: new Set(settings.allowed_kinds.map((k) => k.kind)), cap: settings.answer_cap === null ? "" : String(settings.answer_cap), auto: settings.auto_mode === true };
+  const { kinds, auto } = form.draft ?? { kinds: new Set(settings.allowed_kinds.map((k) => k.kind)), auto: settings.auto_mode === true };
   const edit = (change: Partial<QuestionForm>): void => {
-    form.edit({ kinds, cap, auto, ...change });
+    form.edit({ kinds, auto, ...change });
     setSaved(false);
   };
   const rows = kindRows(settings);
   const pickable = rows.filter((r) => r.selectable);
   const locked = rows.filter((r) => !r.selectable);
-  const capValue = wholeOrEmpty(cap, 1, ANSWER_CAP_MAX);
   // Whether the form differs from what the kernel holds (only pickable kinds are ever sent).
   const savedKinds = new Set(settings.allowed_kinds.filter((k) => pickable.some((r) => r.kind === k.kind)).map((k) => k.kind));
   const tickedKinds = pickable.filter((r) => kinds.has(r.kind)).map((r) => r.kind);
   // D65: a kernel that reports auto mode takes it; an older one never sees the key.
   const autoKnown = settings.auto_mode !== undefined;
-  const dirty = !form.settling && (tickedKinds.length !== savedKinds.size || tickedKinds.some((k) => !savedKinds.has(k)) || capValue !== settings.answer_cap || (autoKnown && auto !== settings.auto_mode));
+  const dirty = !form.settling && (tickedKinds.length !== savedKinds.size || tickedKinds.some((k) => !savedKinds.has(k)) || (autoKnown && auto !== settings.auto_mode));
   const toggle = (kind: string): void => {
     const next = new Set(kinds);
     if (next.has(kind)) next.delete(kind);
@@ -251,13 +247,12 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
   };
   const setAll = (on: boolean): void => edit({ kinds: on ? new Set(pickable.map((r) => r.kind)) : new Set() });
   const save = async (): Promise<void> => {
-    if (capValue === undefined) return;
     setBusy(true);
     setProblem(null);
     setSaved(false);
     // Only kinds the owner can pick now are sent; a saved kind the catalog no longer offers is dropped on save.
     const allowed = rows.filter((r) => r.selectable && kinds.has(r.kind)).map((r) => r.kind);
-    const reply = await saveQuestionSettings(api, workspace, { allowed_kinds: allowed, answer_cap: capValue, ...(autoKnown ? { auto_mode: auto } : {}) });
+    const reply = await saveQuestionSettings(api, workspace, { allowed_kinds: allowed, ...(autoKnown ? { auto_mode: auto } : {}) });
     setBusy(false);
     // A refused save keeps the owner's edit on screen; an accepted one gives way to the read that follows.
     if (reply.kind !== "ok") setProblem(refusalText(reply, "PUT /loomwright/workspaces/:id/manager/questions"));
@@ -288,10 +283,10 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
       ) : null}
       <p data-testid="loomwright-settings-questions-summary" data-auto={settings.auto_mode === true ? "true" : undefined}>
         {settings.auto_mode === true
-          ? `Auto mode is on: the Manager answers every run question, human-only ones included, ${settings.answer_cap === null ? "with no limit per run" : `at most ${settings.answer_cap} per run`}, each with a citation. It hands you only risky questions and diversions; approval cards stay yours.`
+          ? `Auto mode is on: the Manager answers every run question, human-only ones included, each with a citation, with no limit on how many in a run. It hands you only risky questions and diversions; approval cards stay yours.`
           : settings.answers_nothing
           ? "The Manager answers nothing here: every question stays yours. Pick kinds to let it answer."
-          : `The Manager may answer ${settings.allowed_kinds.length} ${settings.allowed_kinds.length === 1 ? "kind" : "kinds"}, ${settings.answer_cap === null ? "with no limit per run" : `at most ${settings.answer_cap} per run`}, each with a citation.`}
+          : `The Manager may answer ${settings.allowed_kinds.length} ${settings.allowed_kinds.length === 1 ? "kind" : "kinds"}, each with a citation, with no limit on how many in a run.`}
       </p>
       {settings.answers_nothing || (settings.manager_grant_missing ?? []).length === 0 ? null : (
         <Note testId="loomwright-settings-grant-missing">
@@ -327,20 +322,11 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
         </fieldset>
       )}
       <div className="loomwright-queue-start-row">
-        <TextField
-          label="Most answers per run"
-          hint="How many questions the Manager may answer in one run. Empty: no limit."
-          inputMode="numeric"
-          value={cap}
-          error={capValue === undefined ? `A whole number from 1 to ${ANSWER_CAP_MAX}, or empty.` : undefined}
-          onChange={(e) => edit({ cap: e.target.value })}
-          data-testid="loomwright-settings-cap"
-        />
-        <Button size="row" variant="primary" loading={busy} disabled={capValue === undefined || !dirty} onClick={() => void save()} data-testid="loomwright-settings-questions-save">
+        <Button size="row" variant="primary" loading={busy} disabled={!dirty} onClick={() => void save()} data-testid="loomwright-settings-questions-save">
           Save question settings
         </Button>
       </div>
-      <p className="loomwright-quiet">{`Saves ${autoKnown ? "auto mode, " : ""}the ticked questions and the per-run cap for this project only. Nothing changes until you save.`}</p>
+      <p className="loomwright-quiet">{`Saves ${autoKnown ? "auto mode, " : ""}the ticked questions for this project only. Nothing changes until you save.`}</p>
       {saved ? (
         <p className="loomwright-note" role="status">
           Saved.

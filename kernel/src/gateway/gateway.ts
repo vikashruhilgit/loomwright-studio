@@ -60,6 +60,7 @@ import { readGatewaySettings, writeGatewaySettings } from "./settings.js";
 import type { GatewaySettings } from "./settings.js";
 import { EditRefusedError } from "./types.js";
 import type { GatewayAdapter, InboundPress, InboundText, InboundUpdate, OwnerTextSink, RenderedMessage } from "./types.js";
+import { foldedLaneTwins } from "../automate/lane-twin.js";
 
 /** The fewest milliseconds between two sends on one channel (Telegram: about one message a second per chat, §8). */
 export const MIN_SEND_GAP_MS = 1_000;
@@ -317,7 +318,10 @@ async function reconcile(store: Store, reg: Registration, now: () => Date): Prom
 export function dueRefs(store: Store, settings: GatewaySettings, now: Date): string[] {
   const due = (clock: string): boolean => settings.remote || (settings.send_after_minutes !== null && now.getTime() - Date.parse(clock) >= settings.send_after_minutes * 60_000);
   const refs: string[] = [];
+  // D100: a coordinator's copy of a lane question goes out as the lane's card only.
+  const folded = foldedLaneTwins(store);
   for (const row of store.prepare<[], { id: number; requested_at: string; requesting_session: number | null; payload_json: string }>("SELECT id, requested_at, requesting_session, payload_json FROM approvals WHERE status = 'pending' ORDER BY id").all()) {
+    if (folded.has(row.id)) continue;
     let clock = row.requested_at;
     if (managerAnswersFirst(store, row)) {
       const escalated = escalationOf(store, row);

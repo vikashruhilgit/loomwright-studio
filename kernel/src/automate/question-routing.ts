@@ -1,8 +1,8 @@
 // lq3 (D57): the project's LW Manager answers the kinds of a run's question the owner allowed for that project.
 //
-// Mechanism only (invariant 1): no kind is allowed and no cap is set until the owner saves the project's settings
+// Mechanism only (invariant 1): no kind is allowed until the owner saves the project's settings
 // (`PUT /loomwright/workspaces/:id/manager/questions`, an owner route the API server refuses to a session); an
-// empty list answers nothing, and an unset cap is no limit (D64, superseding D57's "an unset cap answers nothing").
+// empty list answers nothing. D100: there is no per-run answer cap (it superseded D57's, D64's and D65's cap clauses).
 // The kernel never picks an answer. It checks the Manager's:
 // - the kind: a Loomwright gate-catalog code the active install marks policy-answerable (`allowed`, or `auto` and not
 //   in Loomwright's `_LP_POLICY_EXEMPT`), read from `lane-policy.sh catalog` by exact install path, or Studio's
@@ -14,8 +14,7 @@
 //   still one of the question's own options;
 // - the source: every quoted span is found verbatim in its file, which lies in the run's checkout under
 //   `.supervisor/requirements/` or `.supervisor/jobs/` (the backlog item and the Launch Pad brief) or in the
-//   Manager's own memory directory;
-// - the cap, when the owner set one: fewer Manager answers in this run than the cap.
+//   Manager's own memory directory.
 // A parallel run's lane question (Loomwright's lane inbox, `../loomwright/lane-view.ts`) passes the same checks, with
 // its header as the kind and the parent run as the run, and is answered through the owner's own lane-answer path
 // (`answerLane`: `lane-answer`, a held lane's `scope_hold` included, D79), recorded `by` the Manager. D86: a lane
@@ -62,6 +61,8 @@ import type { ContributedTool } from "../features/contribution.js";
 import { catalogLabel, labelsMatch, offeredLabel, ownerOnlyOption, policyAnswerable, readGateCatalog } from "../loomwright/gate-catalog.js";
 import type { CatalogRead } from "../loomwright/gate-catalog.js";
 import { requestEscalationCard } from "./escalation-card.js";
+import { isBlockCode, recordBlock } from "./question-blocks.js";
+import type { BlockTarget } from "./question-blocks.js";
 import { LANE_QUESTION_NOTIFIED_EVENT, MAX_LANE_PARTS, answerLane, installOfSession, laneCardsOf, scopeGateOf, scopeWaitOf } from "../loomwright/lane-view.js";
 import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneInbox, lanesRootOf, runScript } from "../loomwright/lanes.js";
 import type { LaneQuestionPart, ScriptRun } from "../loomwright/lanes.js";
@@ -92,7 +93,6 @@ export type { CatalogRead, CatalogRow } from "../loomwright/gate-catalog.js";
 
 /** Bounds on the owner's settings and the Manager's calls. */
 export const MAX_ALLOWED_KINDS = 64;
-export const MAX_ANSWER_CAP = 50;
 export const MAX_CITATIONS = 5;
 export const MIN_QUOTE = 12;
 export const MAX_QUOTE = 2000;
@@ -126,7 +126,6 @@ export const QUESTION_NOTIFICATION_SOURCE = "kernel:lw-manager";
 export interface QuestionSettings {
   readonly workspace_id: number;
   readonly allowed_kinds: readonly string[];
-  readonly answer_cap: number | null;
   readonly set_at: string;
   /** D65: the owner's auto mode (off unless the owner switched it on). */
   readonly auto_mode: boolean;
@@ -135,8 +134,8 @@ export interface QuestionSettings {
 /** The project's saved settings, or `undefined` when the owner saved none. */
 export function questionSettings(store: Store, workspaceId: number): QuestionSettings | undefined {
   const row = store
-    .prepare<[number], { workspace_id: number; allowed_kinds: string; answer_cap: number | null; set_at: string; auto_mode: number }>(
-      "SELECT workspace_id, allowed_kinds, answer_cap, set_at, auto_mode FROM project_question_settings WHERE workspace_id = ?",
+    .prepare<[number], { workspace_id: number; allowed_kinds: string; set_at: string; auto_mode: number }>(
+      "SELECT workspace_id, allowed_kinds, set_at, auto_mode FROM project_question_settings WHERE workspace_id = ?",
     )
     .get(workspaceId);
   if (row === undefined) return undefined;
@@ -147,7 +146,7 @@ export function questionSettings(store: Store, workspaceId: number): QuestionSet
     kinds = [];
   }
   const allowed = Array.isArray(kinds) ? kinds.filter((k): k is string => typeof k === "string") : [];
-  return { workspace_id: row.workspace_id, allowed_kinds: allowed, answer_cap: row.answer_cap, set_at: row.set_at, auto_mode: row.auto_mode === 1 };
+  return { workspace_id: row.workspace_id, allowed_kinds: allowed, set_at: row.set_at, auto_mode: row.auto_mode === 1 };
 }
 
 /** How a kind reads against the active catalog: answerable, or why not (a code removed or reclassified since it was saved). */
@@ -162,7 +161,7 @@ export function kindState(kind: string, catalog: CatalogRead): KindState {
   return policyAnswerable(row) ? "selectable" : "policy_exempt";
 }
 
-/** What the owner's settings route shows: the saved kinds with their state now, the cap, and what may be chosen. */
+/** What the owner's settings route shows: the saved kinds with their state now, auto mode, and what may be chosen. */
 export function settingsView(store: Store, workspaceId: number, catalog: CatalogRead): Record<string, unknown> {
   const s = questionSettings(store, workspaceId);
   const managerOf = projectManager(store, workspaceId)?.manager;
@@ -170,11 +169,10 @@ export function settingsView(store: Store, workspaceId: number, catalog: Catalog
   return {
     workspace_id: workspaceId,
     allowed_kinds: (s?.allowed_kinds ?? []).map((kind) => ({ kind, state: kindState(kind, catalog) })),
-    answer_cap: s?.answer_cap ?? null,
     set_at: s?.set_at ?? null,
     // D65: auto mode answers every run question (human-only codes included) and escalates only a risky one or a diversion.
     auto_mode: s?.auto_mode ?? false,
-    // D64: an unset cap is no limit; only an empty allowed list answers nothing (and only while auto mode is off).
+    // Only an empty allowed list answers nothing (and only while auto mode is off); D100: no answer cap per run.
     answers_nothing: s === undefined || (!s.auto_mode && s.allowed_kinds.length === 0),
     // The answer tools the project's Manager's own charter does not grant (`[]` with none missing or no Manager): while
     // any is missing the permission check refuses the call, so the Manager is never woken (`managerCanAct`).
@@ -187,22 +185,23 @@ export function settingsView(store: Store, workspaceId: number, catalog: Catalog
 export type SettingsWrite = { readonly ok: true } | { readonly ok: false; readonly error: string; readonly message: string };
 
 /**
- * The owner's write of a project's settings, `{allowed_kinds, answer_cap, auto_mode?}` (`auto_mode` absent keeps the
- * saved value, off for a new row: D65). Refused, writing nothing: `invalid_input`;
+ * The owner's write of a project's settings, `{allowed_kinds, auto_mode?}` (`auto_mode` absent keeps the saved value,
+ * off for a new row: D65). D100: there is no per-run answer cap; an older app's `answer_cap: null` (its "no limit") is
+ * taken and ignored, and a number is refused, so no save can bring a cap back. Refused, writing nothing: `invalid_input`;
  * `human_only_code` / `policy_exempt_code` for a code Loomwright never lets a policy answer; `unknown_kind` for a code
  * the active catalog lacks; `catalog_unreadable` when a code is given and the catalog can't be read.
  */
 export function setQuestionSettings(store: Store, workspaceId: number, body: unknown, catalog: CatalogRead, at: Date): SettingsWrite {
   const bad = (message: string): SettingsWrite => ({ ok: false, error: "invalid_input", message });
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return bad("the body is {allowed_kinds, answer_cap, auto_mode?}");
-  const keys = Object.keys(body).filter((k) => k !== "auto_mode").sort();
-  if (keys.length !== 2 || keys[0] !== "allowed_kinds" || keys[1] !== "answer_cap") return bad("the body is exactly {allowed_kinds, answer_cap} and an optional auto_mode");
-  const { allowed_kinds: kinds, answer_cap: cap, auto_mode: autoRaw } = body as { allowed_kinds: unknown; answer_cap: unknown; auto_mode?: unknown };
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return bad("the body is {allowed_kinds, auto_mode?}");
+  const keys = Object.keys(body).filter((k) => k !== "auto_mode" && k !== "answer_cap");
+  if (keys.length !== 1 || keys[0] !== "allowed_kinds") return bad("the body is exactly {allowed_kinds} and an optional auto_mode");
+  const { allowed_kinds: kinds, auto_mode: autoRaw } = body as { allowed_kinds: unknown; auto_mode?: unknown };
+  if ("answer_cap" in body && (body as { answer_cap?: unknown }).answer_cap !== null) return bad("Studio has no per-run answer cap (D100): leave answer_cap out (null is taken as no limit)");
   if (autoRaw !== undefined && typeof autoRaw !== "boolean") return bad("auto_mode is true or false");
   const auto = autoRaw ?? questionSettings(store, workspaceId)?.auto_mode ?? false;
   if (!Array.isArray(kinds) || kinds.length > MAX_ALLOWED_KINDS || kinds.some((k) => typeof k !== "string" || k === "")) return bad(`allowed_kinds is a list of at most ${MAX_ALLOWED_KINDS} kinds`);
   if (new Set(kinds).size !== kinds.length) return bad("allowed_kinds names a kind twice");
-  if (cap !== null && (typeof cap !== "number" || !Number.isInteger(cap) || cap < 1 || cap > MAX_ANSWER_CAP)) return bad(`answer_cap is null (no limit) or a whole number from 1 to ${MAX_ANSWER_CAP}`);
   for (const kind of kinds as string[]) {
     const state = kindState(kind, catalog);
     if (state === "human_only") return { ok: false, error: "human_only_code", message: `${kind} is human-only in Loomwright's catalog: only the owner answers it` };
@@ -212,11 +211,11 @@ export function setQuestionSettings(store: Store, workspaceId: number, body: unk
   }
   store
     .prepare(
-      `INSERT INTO project_question_settings (workspace_id, allowed_kinds, answer_cap, set_at, auto_mode) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (workspace_id) DO UPDATE SET allowed_kinds = excluded.allowed_kinds, answer_cap = excluded.answer_cap, set_at = excluded.set_at, auto_mode = excluded.auto_mode`,
+      `INSERT INTO project_question_settings (workspace_id, allowed_kinds, set_at, auto_mode) VALUES (?, ?, ?, ?)
+       ON CONFLICT (workspace_id) DO UPDATE SET allowed_kinds = excluded.allowed_kinds, set_at = excluded.set_at, auto_mode = excluded.auto_mode`,
     )
-    .run(workspaceId, JSON.stringify(kinds), cap, at.toISOString(), auto ? 1 : 0);
-  appendEvent(store, "question_settings_set", { sessionId: null, taskId: null }, { workspace_id: workspaceId, allowed_kinds: kinds, answer_cap: cap, auto_mode: auto }, at.toISOString());
+    .run(workspaceId, JSON.stringify(kinds), at.toISOString(), auto ? 1 : 0);
+  appendEvent(store, "question_settings_set", { sessionId: null, taskId: null }, { workspace_id: workspaceId, allowed_kinds: kinds, auto_mode: auto }, at.toISOString());
   return { ok: true };
 }
 
@@ -257,7 +256,7 @@ export function runContextOf(store: Store, sessionId: number): RunContext | { re
 
 /**
  * The run in `checkout` a question belongs to: the one run file reading `running` (single drain: at most one), else
- * the one `paused`, else `undefined` (several paused, or none: the cap cannot be counted, so the Manager escalates).
+ * the one `paused`, else `undefined` (several paused, or none: the answer can't be recorded against a run, so the Manager escalates).
  */
 export function activeRunId(store: Store, checkout: string): string | undefined {
   const read = readActiveRunState(store, checkout);
@@ -267,16 +266,6 @@ export function activeRunId(store: Store, checkout: string): string | undefined 
   if (running.length > 1) return undefined;
   const paused = read.runs.filter((r) => r.status === "paused");
   return paused.length === 1 ? paused[0]?.run_id : undefined;
-}
-
-/** The Manager answers already given in run `runId` of the project. */
-export function answersInRun(store: Store, workspaceId: number, runId: string): number {
-  return store
-    .prepare<[string, number, string], number>(
-      "SELECT COUNT(*) FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.workspace_id') = ? AND json_extract(payload_json, '$.run_id') = ?",
-    )
-    .pluck()
-    .get(ANSWERED_EVENT, workspaceId, runId) as number;
 }
 
 // ---- Citations ----------------------------------------------------------------------------------------------------
@@ -408,7 +397,7 @@ function stoppedSession(store: Store, sessionId: number): { ctx: RunContext } | 
 export { continuationQueued };
 
 /**
- * Whether the project's settings let its Manager answer `kind` now, apart from the run's cap: settings saved with a
+ * Whether the project's settings let its Manager answer `kind` now: settings saved with a
  * non-empty allowed list naming `kind`, and `kind` still policy-answerable in the active catalog. `undefined` = yes.
  */
 export function kindRefusal(settings: QuestionSettings | undefined, kind: string, catalog: CatalogRead): ManagerResult | undefined {
@@ -422,48 +411,30 @@ export function kindRefusal(settings: QuestionSettings | undefined, kind: string
 }
 
 /**
- * Lane answers in flight (D64, PR #401 review): a lane answer awaits Loomwright between its cap check and its
- * `run_question_answered` event, so two calls in flight at once could both pass a cap of 1. Each holds a slot per run,
- * taken in the same synchronous step as its cap check and counted by every cap check, and a claim on its question.
- * In-process only: the kernel is one process, and a restart leaves no answer in flight.
+ * Lane answers in flight (D64, PR #401 review): a lane answer awaits Loomwright before its `run_question_answered`
+ * event, so each call claims its question first and a second answer to the same question in flight is refused.
+ * In-process only: the kernel is one process, and a restart leaves no answer in flight. (D100 removed the per-run cap,
+ * and with it the per-run slots its count needed.)
  */
-interface InFlight {
-  readonly perRun: Map<string, number>;
-  readonly questions: Set<string>;
-}
-const inFlight = new WeakMap<Store, InFlight>();
-function inFlightOf(store: Store): InFlight {
+const inFlight = new WeakMap<Store, Set<string>>();
+function inFlightOf(store: Store): Set<string> {
   let f = inFlight.get(store);
   if (f === undefined) {
-    f = { perRun: new Map(), questions: new Set() };
+    f = new Set();
     inFlight.set(store, f);
   }
   return f;
 }
-const runKey = (workspaceId: number, runId: string): string => `${workspaceId}\u0000${runId}`;
 
-/** Whether the owner's cap, if set, is reached for run `runId`, answers in flight counted (D64: an unset cap is no limit). */
-export function capRefusal(store: Store, settings: QuestionSettings, workspaceId: number, runId: string): ManagerResult | undefined {
-  if (settings.answer_cap === null) return undefined;
-  if (answersInRun(store, workspaceId, runId) + (inFlightOf(store).perRun.get(runKey(workspaceId, runId)) ?? 0) >= settings.answer_cap) return no("cap_reached", `the owner's cap of ${settings.answer_cap} answers for run ${runId} is reached`);
-  return undefined;
-}
-
-/** Answers left under the cap in run `runId`, or `null` for no limit. */
-export function answersLeft(store: Store, settings: QuestionSettings | undefined, workspaceId: number, runId: string): number | null {
-  if (settings === undefined || settings.answer_cap === null) return null;
-  return Math.max(0, settings.answer_cap - answersInRun(store, workspaceId, runId));
-}
-
-/** The checks every answer shares: the caller is the run's Manager, the kind is allowed, the cap (if any) is not reached. */
+/** The checks every answer shares: the caller is the run's Manager, the kind is allowed, and the run is known (D100: no cap). */
 function gate(store: Store, ctx: RunContext, agent: string, kind: string, catalog: CatalogRead): { runId: string; settings: QuestionSettings } | ManagerResult {
   if (agent !== ctx.manager) return no("not_the_manager", `only the project's Manager (${ctx.manager}) answers its runs' questions`);
   const s = questionSettings(store, ctx.workspaceId);
   const refused = kindRefusal(s, kind, catalog);
   if (refused !== undefined || s === undefined) return refused ?? no("answers_nothing", "no settings");
   const runId = activeRunId(store, ctx.checkout);
-  if (runId === undefined) return no("run_unknown", "which run the question belongs to can't be read, so the answer can't be recorded against it (or counted against a cap)");
-  return capRefusal(store, s, ctx.workspaceId, runId) ?? { runId, settings: s };
+  if (runId === undefined) return no("run_unknown", "which run the question belongs to can't be read, so the answer can't be recorded against it");
+  return { runId, settings: s };
 }
 
 function notifyOwner(store: Store, title: string, lines: readonly string[], at: Date): void {
@@ -738,9 +709,15 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
   if (typeof agent !== "string") return agent;
   if ((input.approval_id === undefined) === (input.session_id === undefined)) return no("invalid_input", "name the question by exactly one of approval_id, session_id or lane");
   if ((input.answer === undefined) === (input.answers === undefined)) return no("invalid_input", "give exactly one of answer (one option) or answers (one option per question, in order)");
-  if (input.approval_id !== undefined) return answerCard(store, callerSession, agent, input.approval_id, input, catalog, now);
+  if (input.approval_id !== undefined) return blocked(store, { card: input.approval_id }, answerCard(store, callerSession, agent, input.approval_id, input, catalog, now), now);
   if (input.answer === undefined) return no("invalid_input", "a stopped session takes one answer: answers is for a card or a lane question");
-  return answerStopQuestion(store, callerSession, agent, input.session_id as number, input.answer, input, catalog, now);
+  return blocked(store, { stop: input.session_id as number }, answerStopQuestion(store, callerSession, agent, input.session_id as number, input.answer, input, catalog, now), now);
+}
+
+/** D100: a refusal that is a block (`./question-blocks.ts`) is recorded against its question, so the sweep offers it again once it clears. */
+function blocked(store: Store, target: BlockTarget, result: ManagerResult, now: Date): ManagerResult {
+  if (!result.ok) recordBlock(store, target, result.error, result.message, now);
+  return result;
 }
 
 /**
@@ -831,7 +808,7 @@ function answerCard(store: Store, callerSession: number, agent: string, approval
   appendEvent(store, ANSWERED_EVENT, { sessionId: session, taskId: task ?? null }, record, at);
   const answerLines = one ? [`Run ${g.runId}: ${questions[0]?.question ?? ""}`, `Answer: ${label}`] : [`Run ${g.runId}:`, ...questions.map((q, i) => `Question ${i + 1} (${kinds[i] as string}): ${q.question.slice(0, 200)} Answer: ${labels[i] as string}`)];
   notifyOwner(store, `${agent} answered ${kind} for you${auto ? " (auto mode)" : ""}`, [...answerLines, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
-  return { ok: true, answered: "card", approval_id: approvalId, run_id: g.runId, answers_left: answersLeft(store, g.settings, ctx.workspaceId, g.runId), ...(task === undefined ? {} : { follow_up_task: task }) };
+  return { ok: true, answered: "card", approval_id: approvalId, run_id: g.runId, ...(task === undefined ? {} : { follow_up_task: task }) };
 }
 
 /** The Manager's reply to a run session that ended its turn on a question (`RUN_STOP_QUESTION`). */
@@ -968,7 +945,7 @@ export function laneParts(q: { readonly tool_use_id: string; readonly parts: rea
 /**
  * The Manager's answer to a parallel run's lane question (D64): the same checks as a card (the caller is the project's
  * Manager, the kind is an allowed, policy-answerable catalog code, the question's options are exactly the catalog
- * row's and the answer is one of them, every citation is verbatim, the cap if any is not reached), then the owner's
+ * row's and the answer is one of them, every citation is verbatim), then the owner's
  * own lane path (`answerLane`: `lane-answer`, a held lane's `scope_hold` included), recorded `by` the Manager.
  */
 export async function answerLaneQuestion(store: Store, callerSession: number, input: LaneAnswerFull, catalog: CatalogRead, deps: LaneAnswerPathDeps): Promise<ManagerResult> {
@@ -982,25 +959,33 @@ export async function answerLaneQuestion(store: Store, callerSession: number, in
   if ("ok" in found) return found;
   const flight = inFlightOf(store);
   const questionKey = `${found.run.id}\u0000${input.lane}\u0000${input.tool_use_id}`;
-  if (flight.questions.has(questionKey)) return no("answer_in_flight", `an answer to ${input.lane}'s question ${input.tool_use_id} is already in flight`);
-  flight.questions.add(questionKey);
-  let slot: string | undefined;
+  if (flight.has(questionKey)) return no("answer_in_flight", `an answer to ${input.lane}'s question ${input.tool_use_id} is already in flight`);
+  flight.add(questionKey);
   try {
-    return await answerClaimedLaneQuestion(store, callerSession, agent, found, input, catalog, deps, (key) => {
-      slot = key;
-      flight.perRun.set(key, (flight.perRun.get(key) ?? 0) + 1);
-    });
-  } finally {
-    flight.questions.delete(questionKey);
-    if (slot !== undefined) {
-      const left = (flight.perRun.get(slot) ?? 1) - 1;
-      if (left <= 0) flight.perRun.delete(slot);
-      else flight.perRun.set(slot, left);
+    const result = await answerClaimedLaneQuestion(store, callerSession, agent, found, input, catalog, deps);
+    // D100: the block is recorded against the question's notified key (a scope hold's is `scope_hold@<asked_at>`).
+    if (!result.ok && isBlockCode(result.error)) {
+      const key = input.tool_use_id === SCOPE_HOLD_ID ? latestScopeHoldKey(store, found.run.id, input.lane) : input.tool_use_id;
+      if (key !== undefined) recordBlock(store, { lane_run: found.run.id, lane: input.lane, key }, result.error, result.message, deps.now());
     }
+    return result;
+  } finally {
+    flight.delete(questionKey);
   }
 }
 
-/** `answerLaneQuestion` once its question is claimed; `reserve` takes the run's in-flight slot right after the cap check. */
+/** The newest notified scope hold of `lane` in linked run `laneRun` (its `scope_hold@<asked_at>` key), if any. */
+function latestScopeHoldKey(store: Store, laneRun: number, lane: string): string | undefined {
+  return store
+    .prepare<[number, string, string], string>(
+      `SELECT json_extract(payload_json, '$.tool_use_id') FROM events WHERE kind = 'lane_question_notified' AND json_valid(payload_json)
+         AND json_extract(payload_json, '$.lane_run') = ? AND json_extract(payload_json, '$.lane') = ? AND json_extract(payload_json, '$.tool_use_id') LIKE ? ORDER BY id DESC LIMIT 1`,
+    )
+    .pluck()
+    .get(laneRun, lane, `${SCOPE_HOLD_ID}@%`);
+}
+
+/** `answerLaneQuestion` once its question is claimed. */
 async function answerClaimedLaneQuestion(
   store: Store,
   callerSession: number,
@@ -1009,7 +994,6 @@ async function answerClaimedLaneQuestion(
   input: LaneAnswerFull,
   catalog: CatalogRead,
   deps: LaneAnswerPathDeps,
-  reserve: (key: string) => void,
 ): Promise<ManagerResult> {
   const { run: lr, workspaceId, checkout } = found;
   if (lr.settled_at !== null) return no("question_not_pending", `run ${lr.parent_run_id} is settled`);
@@ -1043,10 +1027,6 @@ async function answerClaimedLaneQuestion(
     if (refused !== undefined) return refused;
   }
   if (settings === undefined) return no("answers_nothing", "no settings");
-  const capped = capRefusal(store, settings, workspaceId, lr.parent_run_id);
-  if (capped !== undefined) return capped;
-  // No await between the cap check and the reservation: a second call in flight sees this one counted.
-  reserve(runKey(workspaceId, lr.parent_run_id));
   const labels: string[] = [];
   for (const [i, p] of parts.entries()) {
     const which = parts.length === 1 ? "the question's" : `part ${i + 1}'s`;
@@ -1118,7 +1098,7 @@ async function answerClaimedLaneQuestion(
   appendEvent(store, ANSWERED_EVENT, { sessionId: lr.coordinator_session, taskId: task ?? null }, record, at);
   const answerLines = parts.length === 1 ? [`Answer: ${label}`] : parts.map((p, i) => `Part ${i + 1} (${p.kind}): ${(p.question ?? "").slice(0, 200)} Answer: ${labels[i] as string}`);
   notifyOwner(store, `${agent} answered ${parts.map((p) => p.kind).join(" + ")} for lane ${q.lane}${auto ? " (auto mode)" : ""}`, [`Run ${lr.parent_run_id}, lane ${q.lane}: ${(q.question ?? "").slice(0, 500)}`, ...answerLines, answered.line, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
-  return { ok: true, answered: "lane", lane: q.lane, run_id: lr.parent_run_id, line: answered.line, ...(answered.status === undefined ? {} : { status: answered.status }), answers_left: answersLeft(store, settings, workspaceId, lr.parent_run_id), ...(task === undefined ? {} : { follow_up_task: task }), ...(scopeHold && (input.note?.trim() ?? "") !== "" ? { note_not_sent: "a held lane's decision takes no note: Loomwright got the decision only; the note is in Studio's record" } : {}) };
+  return { ok: true, answered: "lane", lane: q.lane, run_id: lr.parent_run_id, line: answered.line, ...(answered.status === undefined ? {} : { status: answered.status }), ...(task === undefined ? {} : { follow_up_task: task }), ...(scopeHold && (input.note?.trim() ?? "") !== "" ? { note_not_sent: "a held lane's decision takes no note: Loomwright got the decision only; the note is in Studio's record" } : {}) };
 }
 
 /** D65: the ground a project's settings need on an escalation, or the refusal: required in auto mode, `explain_approval` only for an approval card. */

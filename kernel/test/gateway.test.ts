@@ -215,7 +215,7 @@ describe("when a decision goes out (§7.2)", () => {
   it("D65: in an auto-mode project a question goes out only once the Manager escalates it; an approval card goes out as any", async () => {
     const ws = Number(store.prepare("INSERT INTO saved_workspaces (path, added_at, last_used_at) VALUES ('/Users/owner/code/proj', ?, ?)").run(clock.toISOString(), clock.toISOString()).lastInsertRowid);
     store.prepare("INSERT INTO loomwright_project_crew (workspace_id, manager, set_at) VALUES (?, 'mgr', ?)").run(ws, clock.toISOString());
-    store.prepare("INSERT INTO project_question_settings (workspace_id, allowed_kinds, answer_cap, set_at, auto_mode) VALUES (?, '[]', NULL, ?, 1)").run(ws, clock.toISOString());
+    store.prepare("INSERT INTO project_question_settings (workspace_id, allowed_kinds, set_at, auto_mode) VALUES (?, '[]', ?, 1)").run(ws, clock.toISOString());
     const run = Number(store.prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES ('/Users/owner/code/proj', 'automate-2026-12-12-000001', 1, 'wright', '/automate', ?)").run(clock.toISOString()).lastInsertRowid);
     setRemoteMode(store, true, "app", clock);
     const q = laneCard([Q("Merge it now?", "Merge", ["Yes", "No"])], run);
