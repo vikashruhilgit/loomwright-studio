@@ -1226,6 +1226,12 @@ export function escalateRunQuestion(
 type CarriedEvidence = { readonly recommendation?: string; readonly evidence: readonly Citation[] };
 
 /**
+ * The most an escalation's recommendation may say: the card shows it whole, and Approve sends exactly what it shows
+ * (D96), so one limit bounds both.
+ */
+export const ESCALATION_RECOMMENDATION_MAX = 1_000;
+
+/**
  * The roots a lane question's citations may come from beyond the run's checkout and the Manager's memory: the lane's
  * own `.supervisor/requirements/` and `.supervisor/jobs/`. The lane answer and the lane escalation (D96) both read
  * them here, so the escalation's evidence check is the answer's.
@@ -1251,7 +1257,11 @@ function escalationEvidence(
   carded: boolean,
   laneRoots: readonly string[],
 ): CarriedEvidence | ManagerResult {
-  const recommendation = input.recommendation?.trim();
+  // One normal form, stored once: the card shows this string and Approve sends this string (D96).
+  const recommendation = input.recommendation?.replace(/\r/g, "").trim();
+  if (recommendation !== undefined && recommendation.length > ESCALATION_RECOMMENDATION_MAX) {
+    return no("recommendation_too_long", `a recommendation is at most ${ESCALATION_RECOMMENDATION_MAX} characters (this one is ${recommendation.length}): the owner's card shows it whole and Approve sends exactly that, so say it shorter`);
+  }
   const evidence = input.evidence ?? [];
   if (carded && (ground === "risky" || ground === "diversion")) {
     if (recommendation === undefined || recommendation === "") return no("recommendation_required", `a ${ground} escalation becomes the owner's card: say what you recommend (recommendation) and what you read (evidence)`);
@@ -1262,7 +1272,7 @@ function escalationEvidence(
     const problem = citationProblem(store, evidence, checkout, agent, laneRoots, auto ? { roots: autoCitationRoots(store, checkout, runId), repo: repoOf(store, workspaceId) } : undefined);
     if (problem !== undefined) return no("citation_refused", problem);
   }
-  return { ...(recommendation === undefined || recommendation === "" ? {} : { recommendation: recommendation.slice(0, RUN_REPLY_MAX) }), evidence };
+  return { ...(recommendation === undefined || recommendation === "" ? {} : { recommendation }), evidence };
 }
 
 function escalationRecord(c: CarriedEvidence): Record<string, unknown> {
@@ -1270,7 +1280,7 @@ function escalationRecord(c: CarriedEvidence): Record<string, unknown> {
 }
 
 function recommendationLines(c: CarriedEvidence): string[] {
-  return [...(c.recommendation === undefined ? [] : [`Recommendation: ${c.recommendation.slice(0, 1000)}`]), ...c.evidence.map((e) => `Source: ${e.file}: "${e.quote}"`)];
+  return [...(c.recommendation === undefined ? [] : [`Recommendation: ${c.recommendation}`]), ...c.evidence.map((e) => `Source: ${e.file}: "${e.quote}"`)];
 }
 
 /** D96: the lane question's text as the kernel recorded it (`lane_question_notified`), for its escalation card. */

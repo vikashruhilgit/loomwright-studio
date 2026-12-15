@@ -11,7 +11,7 @@
 //    groups had ended with it. Now the wake states what the kernel sees running and claims "not stalled" only for that.
 // 3. The same escalation had `approval_id: null`: a stop question has no card, so the owner got a notification alone.
 //    Now it holds the owner a card carrying the recommendation and the evidence read.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HookCallback, HookInput } from "@anthropic-ai/claude-agent-sdk";
@@ -19,10 +19,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAgent } from "../src/agents/charter-files.js";
 import { decideApproval, getApproval } from "../src/approvals/store.js";
 import { ESCALATION_CARD_SOURCE, settleEscalationCards } from "../src/automate/escalation-card.js";
-import { QUESTION_TOOLS, escalateRunQuestion, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
+import { ESCALATION_RECOMMENDATION_MAX, QUESTION_TOOLS, escalateRunQuestion, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
 import type { CatalogRead } from "../src/automate/question-routing.js";
 import { resetRunFileSweep, wakeManagersOnRunEvents } from "../src/automate/run-events.js";
-import { AUTOMATE_RUN_KEY } from "../src/automate/run-sessions.js";
+import { AUTOMATE_RUN_KEY, runReplyPrompt } from "../src/automate/run-sessions.js";
 import { brainMessageHandler, getBrainMessageByQueueId } from "../src/brain/index.js";
 import type { LoomwrightSummary } from "../src/brain/index.js";
 import { Budget } from "../src/budget/index.js";
@@ -188,6 +188,22 @@ describe("1. read access, never write (event 122534)", () => {
     expect(readScopeVerdict(scope, "Read", { file_path: join(lanes, "L18", ".supervisor", "automate", `${RUN}-L18.md`) }, undefined)).toEqual({ ok: true });
     expect(readScopeVerdict(scope, "Read", { file_path: join(lanes, "..", "..", "..", "secrets", "token.txt") }, undefined).ok).toBe(false);
     expect(readScopeVerdict(scope, "Edit", { file_path: "/etc/hosts" }, undefined)).toEqual({ ok: true });
+    // A link inside a root that points outside it (probe p22: the CLI's Glob and Grep never follow one they walk past,
+    // so only a call that names the link as its path could reach outside, and the gate resolves that path).
+    const outside = join(tmp, "outside-scope");
+    mkdirSync(outside, { recursive: true });
+    symlinkSync(outside, join(lanes, "dirlink"));
+    symlinkSync(join(outside, "secret.txt"), join(lanes, "filelink.txt"));
+    writeFileSync(join(outside, "secret.txt"), "OUTSIDE\n");
+    for (const [tool, input] of [
+      ["Glob", { pattern: "**/*", path: join(lanes, "dirlink") }],
+      ["Glob", { pattern: join(lanes, "dirlink", "**", "*") }],
+      ["Grep", { pattern: "OUTSIDE", path: join(lanes, "dirlink") }],
+      ["Grep", { pattern: "OUTSIDE", path: join(lanes, "filelink.txt") }],
+      ["Read", { file_path: join(lanes, "filelink.txt") }],
+    ] as const) {
+      expect(readScopeVerdict(scope, tool, input, undefined).ok, `${tool} ${JSON.stringify(input)}`).toBe(false);
+    }
   });
 });
 
@@ -242,6 +258,26 @@ describe("3. escalate as a card (approval_id null, notification 402)", () => {
     expect(JSON.parse(reply as string)[AUTOMATE_RUN_KEY]).toMatchObject({ kind: "continue", session: coordinator });
     expect(reply).toContain("Defer L18 to the next wave");
     expect(settleEscalationCards(store, clock)).toEqual([]);
+  });
+
+  it("the card shows exactly the recommendation Approve sends, and one longer than the card shows is refused", () => {
+    const coordinator = stoppedCoordinator(STOP_WORDS);
+    // Over the card's limit: refused, nothing held, so nothing unseen can be sent.
+    const long = `Defer L18. ${"x".repeat(ESCALATION_RECOMMENDATION_MAX)}`;
+    expect(escalateRunQuestion(store, managerSession(), { session_id: coordinator, ground: "diversion", reason: "r", recommendation: long, evidence }, clock)).toMatchObject({ ok: false, error: "recommendation_too_long" });
+    expect(cards()).toHaveLength(0);
+    // At the limit, with a CR and outer spaces: the card and the reply carry one string.
+    const body = `Defer L18 to the next wave.\r\nWhy: ${"y".repeat(ESCALATION_RECOMMENDATION_MAX - 40)}`;
+    const given = `  ${body}  `;
+    expect(escalateRunQuestion(store, managerSession(), { session_id: coordinator, ground: "diversion", reason: "r", recommendation: given, evidence }, clock)).toMatchObject({ ok: true, card_created: true });
+    const [card] = cards();
+    const display = card?.display ?? "";
+    const shownText = display.slice(display.indexOf("Recommendation: ") + "Recommendation: ".length, display.indexOf("\nWhy it is yours: "));
+    expect(shownText.length).toBeGreaterThan(900);
+    decideApproval(store, { id: card?.id as number, decision: "once", by: "owner" }, clock);
+    expect(settleEscalationCards(store, clock)).toEqual([{ approval_id: card?.id, outcome: "replied" }]);
+    const reply = JSON.parse(store.prepare<[string], string>("SELECT payload_json FROM event_queue WHERE source_ref = ?").pluck().get(`lw-escalation-reply:${card?.id}`) as string)[AUTOMATE_RUN_KEY] as { prompt: string };
+    expect(reply.prompt).toBe(runReplyPrompt(shownText));
   });
 
   it("a risky or diversion escalation that becomes a card must carry a recommendation and verbatim evidence", () => {

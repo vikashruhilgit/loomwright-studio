@@ -95,7 +95,7 @@ export function escalationDisplay(i: EscalationCardInput): string {
   const head = [
     `${i.manager} left this run question for you${i.ground === null ? "" : ` (${i.ground})`}.`,
     `Run: ${i.run_id} in ${i.checkout}`,
-    i.recommendation === undefined ? "Recommendation: none." : `Recommendation: ${shown(i.recommendation, 1_000)}`,
+    i.recommendation === undefined ? "Recommendation: none." : `Recommendation: ${i.recommendation}`,
     `Why it is yours: ${shown(i.reason, 1_500)}`,
     i.evidence.length === 0 ? "Evidence: the Manager cited nothing." : "Evidence the Manager read (each quote checked verbatim by the kernel):",
     ...i.evidence.map((e) => `- ${e.file}: "${shown(e.quote, 400)}"`),
@@ -180,13 +180,14 @@ export function settleEscalationCards(store: Store, now: Date): { readonly appro
       const p = JSON.parse(row.payload_json) as { target: EscalationTarget; recommendation: string | null; run_id: string; checkout: string };
       let outcome = "left";
       let queueId: number | undefined;
-      if (row.status === "approved" && p.target.kind === "stop" && typeof p.recommendation === "string" && p.recommendation.trim() !== "") {
+      // The reply is the stored recommendation exactly, the string the card showed (no re-trim or cut here).
+      if (row.status === "approved" && p.target.kind === "stop" && typeof p.recommendation === "string" && p.recommendation !== "") {
         const launch = runLaunchOf(store, p.target.session);
         if (launch === undefined || movedOn(store, p.target) !== undefined) outcome = "moved_on";
         else {
-          const payload = { agent: launch.agent, [AUTOMATE_RUN_KEY]: continuePayloadOf(launch, p.target.session, runReplyPrompt(p.recommendation.trim())) };
+          const payload = { agent: launch.agent, [AUTOMATE_RUN_KEY]: continuePayloadOf(launch, p.target.session, runReplyPrompt(p.recommendation)) };
           queueId = enqueueEvent(store, { kind: "message", payload, sourceRef: `lw-escalation-reply:${row.id}` }, now).id;
-          appendEvent(store, "run_reply_sent", { sessionId: p.target.session, taskId: null }, { run_id: p.run_id, checkout: p.checkout, queue_id: queueId, chars: p.recommendation.trim().length, by: "owner", approval_id: row.id }, at);
+          appendEvent(store, "run_reply_sent", { sessionId: p.target.session, taskId: null }, { run_id: p.run_id, checkout: p.checkout, queue_id: queueId, chars: p.recommendation.length, by: "owner", approval_id: row.id }, at);
           outcome = "replied";
         }
       }
