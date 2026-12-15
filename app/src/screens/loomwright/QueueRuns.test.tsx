@@ -68,6 +68,16 @@ const stranded = (over: Partial<PausedRunView> = {}): PausedRunView => ({
   ...over,
 });
 
+/** Session 602's last words in the live run, verbatim. */
+const SESSION_602 = [
+  "Wave 6 is converted and `wave-build` is running in the background. I'll relay its result when it finishes.",
+  "",
+  "**Where the run stands**",
+  "- **L16** (PR #1193) and **L17** (PR #1195) are converted and waiting to be merged through the wave PR.",
+  "",
+  "The wave PR is yours to merge, as always. After you merge it, run `/automate --resume automate-2026-12-09-005520` to close the wave out and plan the next one.",
+].join("\n");
+
 const laneRun: LaneRunView = {
   lane_run: 7,
   parent_run_id: RUN,
@@ -217,13 +227,48 @@ describe("the Queue tab's live or parked run", () => {
     const c = await card();
     await waitFor(() => expect(within(c).getByTestId("loomwright-plan-run").getAttribute("data-state")).toBe("stranded"));
     expect(within(c).getByTestId("loomwright-plan-run").textContent).toContain("Stranded");
-    expect(within(c).getByTestId("loomwright-plan-run-last").textContent).toBe("Last message from session 456: The lane helpers were refused; I stopped.");
+    expect(within(c).getByTestId("loomwright-plan-run-last").textContent).toBe("Session 456's report, in its own words (Studio hasn't checked it): The lane helpers were refused; I stopped.");
     expect(within(c).getByTestId("parked-run-reply")).toBeTruthy();
     await waitFor(() => expect(screen.queryByTestId("loomwright-queue-parked")).toBeNull());
     fireEvent.click(within(c).getByTestId("loomwright-plan-run-details"));
     expect(within(c).getByTestId("parked-run-retire")).toBeTruthy();
     fireEvent.click(within(c).getByTestId("loomwright-plan-run-resume"));
     await waitFor(() => expect(fake.requestsTo("POST /automate/paused-runs/:run_id/resume")).toHaveLength(1));
+  });
+
+  // Live, 2026-12-15 (`automate-2026-12-09-005520`, read-only): wave 6's L16 and L17 converted and parked at
+  // `awaiting_merge` with their PRs, L18 abandoned, L1-L15 done, no lane process. The card read "Stranded", labelled
+  // the reply "Reply to the run", and relayed session 602's last words as the run's state, including a command for the
+  // owner to type, while no wave PR existed (D97).
+  it("2026-12-15 live: a run whose lanes are parked keeps the parallel framing, and the session's words read as its report with Resume in place of its command", async () => {
+    const parked = stranded({
+      stranded: false,
+      lane_counts: { total: 18, running: 0, waiting: 0, done: 15, abandoned: 1, stopped: 2 },
+      lane_runs: [
+        { lane: "L15", run_id: `${RUN}-L15`, item: "l15.md", state: "done", pr: "https://github.com/vikashruhilgit/loomwright/pull/1189" },
+        { lane: "L16", run_id: `${RUN}-L16`, item: "l16.md", state: "awaiting_merge", pr: "https://github.com/vikashruhilgit/loomwright/pull/1193" },
+        { lane: "L17", run_id: `${RUN}-L17`, item: "l17.md", state: "awaiting_merge", pr: "https://github.com/vikashruhilgit/loomwright/pull/1195" },
+        { lane: "L18", run_id: `${RUN}-L18`, item: "l18.md", state: "abandoned", pr: null },
+      ],
+      parked_lanes: [
+        { lane: "L16", state: "awaiting_merge" },
+        { lane: "L17", state: "awaiting_merge" },
+      ],
+      last_session: { id: 602, status: "completed", message: SESSION_602 },
+    });
+    mount(kernel({ ...RUNS("running"), parked: [parked], queue: queue(), lanes: [] }));
+    const c = await card();
+    await waitFor(() => expect(within(c).getByTestId("loomwright-plan-run").getAttribute("data-state")).toBe("parked"));
+    expect(within(c).getByTestId("loomwright-plan-run").textContent).not.toContain("Stranded");
+    expect(within(c).getByTestId("loomwright-plan-run-reason").textContent).toBe("Its coordinator ended while its lanes wait for it: L16 awaiting merge, L17 awaiting merge. Resume wakes the coordinator.");
+    expect(within(c).getByTestId("parked-run-reply").textContent).toContain("Reply to the run's coordinator");
+    expect(within(c).getByTestId("parked-run-reply-lanes").textContent).toBe("Its lanes are parked, waiting for it. Your reply goes to the session that runs them, which carries on from it.");
+    const last = within(c).getByTestId("loomwright-plan-run-last");
+    expect(last.textContent).toContain("Session 602's report, in its own words (Studio hasn't checked it):");
+    expect(last.textContent).not.toContain("Last message from");
+    expect(within(c).getByTestId("session-report-command").textContent).toBe(
+      `It asks you to run /automate --resume ${RUN}. You don't type commands in Studio: Resume does exactly that.`,
+    );
   });
 
   it("parked: the pause reason in the card, and Resume off with why while it is blocked", async () => {

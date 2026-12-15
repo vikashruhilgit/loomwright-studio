@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiResult, PausedRunBlock, PausedRunRetireResponse, PausedRunView, UnclosedRunView } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { ParkedRunCard, UnclosedRunCard, blockText, closeAgainErrorText, closeRetiredRun, readPausedRuns, replyToRun, resumeErrorText, resumePausedRun, retireErrorText, retirePausedRun, unclosedText } from "./ParkedRunCard";
+import { ParkedRunCard, SessionReport, UnclosedRunCard, sessionCommands, blockText, closeAgainErrorText, closeRetiredRun, readPausedRuns, replyToRun, resumeErrorText, resumePausedRun, retireErrorText, retirePausedRun, unclosedText } from "./ParkedRunCard";
 
 const ESC = String.fromCharCode(0x1b);
 const RLO = "‮";
@@ -324,7 +324,7 @@ describe("reply to the run's last message", () => {
     const text = screen.getByTestId("parked-run-last-text");
     expect(text.textContent).toBe("<b>x</b>\\x1b\nline two");
     expect(text.querySelector("b")).toBeNull();
-    expect(screen.getByTestId("parked-run-last").textContent).toContain("session #235");
+    expect(screen.getByTestId("parked-run-last").textContent).toContain("Session #235's report, in its own words (Studio hasn't checked it)");
   });
 
   it("sends the trimmed reply once, clears the box, and says the run carries on", async () => {
@@ -623,5 +623,74 @@ describe("a retired run Loomwright did not close", () => {
     });
     expect(screen.getByTestId("unclosed-run-note").textContent).toMatch(/^Couldn't try again now: /);
     expect(closeAgainErrorText({ ok: false, status: 404, body: { error: "not_found" } })).toBe("Loomwright has closed this run already.");
+  });
+});
+
+// D97, live 2026-12-15 (`automate-2026-12-09-005520`): lanes parked at `awaiting_merge` read "stranded", and session
+// 602's last words, a command for the owner to type among them, read as the run's state.
+describe("a parallel run whose lanes are parked (D97)", () => {
+  const RUN_ID = "automate-2026-12-09-005520";
+  const parked = (over: Partial<PausedRunView> = {}): PausedRunView =>
+    run({
+      run_id: RUN_ID,
+      title: `${RUN_ID} — all open backlog items (parallel 3)`,
+      pause_reason: null,
+      lanes: [],
+      lane_counts: { total: 18, running: 0, waiting: 0, done: 15, abandoned: 1, stopped: 2 },
+      lane_runs: [
+        { lane: "L16", run_id: `${RUN_ID}-L16`, item: "l16.md", state: "awaiting_merge", pr: "https://github.com/vikashruhilgit/loomwright/pull/1193" },
+        { lane: "L17", run_id: `${RUN_ID}-L17`, item: "l17.md", state: "awaiting_merge", pr: "https://github.com/vikashruhilgit/loomwright/pull/1195" },
+      ],
+      parked_lanes: [
+        { lane: "L16", state: "awaiting_merge" },
+        { lane: "L17", state: "awaiting_merge" },
+      ],
+      last_session: { id: 602, status: "completed", message: `The wave PR is yours to merge. After you merge it, run \`/automate --resume ${RUN_ID}\` to close the wave out.` },
+      reply_blocked: null,
+      ...over,
+    });
+
+  it("badges it lanes parked, never stranded, keeps Resume on, and frames the reply for its coordinator", () => {
+    render(
+      <ul>
+        <ParkedRunCard run={parked()} agent={AGENT} offline={false} onResume={vi.fn<OnResume>(async () => ok({ queue_id: 1 }))} onReply={async () => ok({ queue_id: 2 })} />
+      </ul>,
+    );
+    const card = screen.getByTestId(`parked-run-${RUN_ID}`);
+    expect(card.textContent).toContain("lanes parked (2)");
+    expect(card.textContent).not.toContain("stranded");
+    expect(screen.getByTestId("parked-run-reason").textContent).toBe("18 lanes: 0 running, 0 waiting on you, 15 done, 2 stopped, 1 abandoned");
+    expect(resumeButton().disabled).toBe(false);
+    expect(screen.getByTestId("parked-run-reply").textContent).toContain("Reply to the run's coordinator");
+    expect(screen.getByTestId("parked-run-reply-lanes").textContent).toBe("Its lanes are parked, waiting for it. Your reply goes to the session that runs them, which carries on from it.");
+    expect(screen.getByTestId("parked-run-lane-L16").textContent).toBe("L16 · awaiting merge · PR: https://github.com/vikashruhilgit/loomwright/pull/1193");
+  });
+
+  it("labels the session's last words its own report, and turns its resume command into Resume", () => {
+    render(
+      <ul>
+        <ParkedRunCard run={parked()} agent={AGENT} offline={false} onResume={vi.fn<OnResume>(async () => ok({ queue_id: 1 }))} />
+      </ul>,
+    );
+    expect(screen.getByTestId("parked-run-last").textContent).toContain("Session #602's report, in its own words (Studio hasn't checked it)");
+    expect(screen.getByTestId("session-report-command").textContent).toBe(`It asks you to run /automate --resume ${RUN_ID}. You don't type commands in Studio: Resume does exactly that.`);
+  });
+
+  it("says why Resume is off when the command's Resume is blocked", () => {
+    render(<SessionReport run={parked({ blocked: "resume_queued" })} message={parked().last_session?.message ?? ""} testId="x" />);
+    expect(screen.getByTestId("session-report-command").textContent).toBe(`It asks you to run /automate --resume ${RUN_ID}. You don't type commands in Studio: Resume does exactly that. Resume is off now: Resume queued.`);
+  });
+
+  it("names any other command as one Studio has no button for, and points to the reply", () => {
+    render(<SessionReport run={parked()} message={"Run `/loomwright:janitor --apply` and then `/automate --resume automate-2026-01-01-000000`. Paths like /Users/owner/x.md are not commands."} testId="x" />);
+    expect(screen.getAllByTestId("session-report-command").map((n) => n.textContent)).toEqual([
+      "It asks you to run /loomwright:janitor --apply. Studio has no button for that and you don't type commands here: reply to the run to have it do this.",
+      "It asks you to run /automate --resume automate-2026-01-01-000000. Studio has no button for that and you don't type commands here: reply to the run to have it do this.",
+    ]);
+  });
+
+  it("finds each command once, its namespaced resume form included, and none in plain text", () => {
+    expect(sessionCommands(`Run /loomwright:automate --resume ${RUN_ID} now; again: /loomwright:automate --resume ${RUN_ID}`, RUN_ID)).toEqual([{ command: `/loomwright:automate --resume ${RUN_ID}`, resume: true }]);
+    expect(sessionCommands("No command here, only a/b and https://x.y/z and 1/2.", RUN_ID)).toEqual([]);
   });
 });

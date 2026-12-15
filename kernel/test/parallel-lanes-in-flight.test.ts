@@ -5,7 +5,7 @@
 //
 // The fixtures mirror the live run of 2026-12-08 (`automate-2026-12-08-223227`, read-only): at 23:07 its one lane L1
 // had no process and one pending LP-SAVE-NOTE question (lanes running, not stranded); after the answer it parked at
-// `scope_hold` with no process and no question (nothing moves it without the coordinator: stranded, Resume offered).
+// `scope_hold` with no process and no question (nothing moves it without the coordinator: since D97 parked, not stranded; Resume offered).
 // Never a real Loomwright, lane process or model: `ps` and the lane script are fakes.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -146,13 +146,58 @@ describe("a running run with lanes in flight is not stranded (bug A)", () => {
     expect(resumeWouldDoubleDrain(read, RUN)).toBe(true);
   });
 
-  it("is stranded again once no lane is in flight (the live run after the answer: L1 parked at scope_hold)", () => {
+  it("is parked, not stranded, once no lane is in flight but one is parked (the live run after the answer: L1 at scope_hold); Resume wakes its coordinator (D97)", () => {
     table([["L1", "40959", "launched"]]);
     question("L1", Q, LANE_RESUME_GRACE_MS + 60_000);
     const read = readRunState(env.checkout, { ps: psNone });
     if (!read.ok) throw new Error(read.reason);
-    expect(pausedRuns(read)).toEqual([expect.objectContaining({ run_id: RUN, stranded: true, lanes: [], lane_counts: { total: 1, running: 0, waiting: 0, done: 0, abandoned: 0, stopped: 1 } })]);
+    expect(pausedRuns(read)).toEqual([
+      expect.objectContaining({ run_id: RUN, stranded: false, lanes: [], parked_lanes: [{ lane: "L1", state: "stopped" }], lane_counts: { total: 1, running: 0, waiting: 0, done: 0, abandoned: 0, stopped: 1 } }),
+    ]);
     expect(resumeWouldDoubleDrain(read, RUN)).toBe(false);
+  });
+
+  it("is stranded when every lane is done or abandoned: nothing of the parallel run is left but its coordinator", () => {
+    table([["L1", "1", "removed"], ["L2", "2", "abandoned"]]);
+    const read = readRunState(env.checkout, { ps: psNone });
+    if (!read.ok) throw new Error(read.reason);
+    expect(pausedRuns(read)).toEqual([expect.objectContaining({ run_id: RUN, stranded: true, lanes: [], parked_lanes: [] })]);
+  });
+
+  // Live, 2026-12-15 (`automate-2026-12-09-005520`, read-only): wave 6's L16 and L17 were converted, their own run files
+  // (in each lane's folder, not beside the parent's) reading `awaiting_merge` with their PRs, and no lane process. The
+  // card read the run "stranded" and the two rows "stopped" with no PR. L18 was abandoned and L1-L15 removed.
+  it("reads a converted lane's own run file in its lane folder: its row and its parked state carry the file's status and PR (D97)", () => {
+    table([["L15", "1", "removed"], ["L16", "6584", "launched"], ["L17", "12099", "launched"], ["L18", "63297", "abandoned"]]);
+    for (const [lane, pr] of [["L16", 1193], ["L17", 1195]] as const) {
+      mkdirSync(join(laneDir(lane), ".supervisor", "automate"), { recursive: true });
+      writeFileSync(
+        join(laneDir(lane), ".supervisor", "automate", `${RUN}-${lane}.md`),
+        `# Automate Run: ${RUN}-${lane}\n## Status: paused\n## Current\n- item: .supervisor/requirements/${lane}.md | status: awaiting_merge | pr: https://github.com/vikashruhilgit/loomwright/pull/${pr} | branch: feature/${lane}\n- pause_reason: null\n`,
+      );
+    }
+    question("L16", Q, LANE_RESUME_GRACE_MS + 60_000);
+    const read = readRunState(env.checkout, { ps: psNone });
+    if (!read.ok) throw new Error(read.reason);
+    const [run] = pausedRuns(read);
+    expect(run).toMatchObject({ run_id: RUN, stranded: false, lanes: [], parked_lanes: [{ lane: "L16", state: "awaiting_merge" }, { lane: "L17", state: "awaiting_merge" }] });
+    expect(run?.lane_runs).toEqual([
+      expect.objectContaining({ lane: "L15", state: "done", pr: null }),
+      expect.objectContaining({ lane: "L16", state: "awaiting_merge", pr: "https://github.com/vikashruhilgit/loomwright/pull/1193" }),
+      expect.objectContaining({ lane: "L17", state: "awaiting_merge", pr: "https://github.com/vikashruhilgit/loomwright/pull/1195" }),
+      expect.objectContaining({ lane: "L18", state: "abandoned", pr: null }),
+    ]);
+    // A lane-folder file is the lane's, never a run of the checkout's own: nothing else is listed.
+    expect(pausedRuns(read).map((r) => r.run_id)).toEqual([RUN]);
+  });
+
+  it("never reads a lane run file outside the run's lanes folder, or one that is not a regular file", () => {
+    mkdirSync(join(env.checkout, "elsewhere", "L1", ".supervisor", "automate"), { recursive: true });
+    writeFileSync(join(env.checkout, "elsewhere", "L1", ".supervisor", "automate", `${RUN}-L1.md`), `# Automate Run: x\n## Status: paused\n## Current\n- item: a | status: awaiting_merge | pr: https://github.com/o/r/pull/9 | branch: b\n`);
+    writeFileSync(join(dir(), `${RUN}.lanes`), `L1\t${join(env.checkout, "elsewhere", "L1")}\tx.md\t${RUN}-L1\t-\t-\t-\tlaunched\t-\t-\n`);
+    const read = readRunState(env.checkout, { ps: psNone });
+    if (!read.ok) throw new Error(read.reason);
+    expect(pausedRuns(read)[0]?.lane_runs).toEqual([expect.objectContaining({ lane: "L1", state: "stopped", pr: null })]);
   });
 
   it("a paused run's live lanes block a resume as well", () => {
@@ -261,10 +306,10 @@ describe("a running run with lanes in flight is not stranded (bug A)", () => {
       expect(pendingContinues()).toEqual([]);
     });
 
-    it("offers Resume again once its lanes settle (stranded, nothing blocks)", async () => {
+    it("offers Resume again once no lane is in flight (its lane parked: not stranded, nothing blocks)", async () => {
       table([["L1", "40959", "launched"]]);
       queueSource();
-      expect(listPausedRuns(env.store).runs).toEqual([expect.objectContaining({ run_id: RUN, stranded: true, blocked: null, lanes: [] })]);
+      expect(listPausedRuns(env.store).runs).toEqual([expect.objectContaining({ run_id: RUN, stranded: false, blocked: null, lanes: [], parked_lanes: [{ lane: "L1", state: "stopped" }] })]);
       expect((await post("resume"))?.status).toBe(200);
     });
   });
@@ -275,14 +320,21 @@ describe("a running run with lanes in flight is not stranded (bug A)", () => {
     const ws = [{ id: 1, path: env.checkout }];
     // Awaiting the owner's answer: no lane process runs, so the update may go; the lane is named as waiting.
     const waiting = readRunState(env.checkout, { ps: psNone });
-    expect(updateCheck(env.store, ws, () => waiting)).toEqual({ blockers: [], waiting: [{ workspace_id: 1, path: env.checkout, stranded: [], paused: [], lanes_awaiting_input: [`${RUN} L1`] }] });
+    expect(updateCheck(env.store, ws, () => waiting)).toEqual({ blockers: [], waiting: [{ workspace_id: 1, path: env.checkout, stranded: [], paused: [], lanes_awaiting_input: [`${RUN} L1`], lanes_parked: [] }] });
     // Just answered: its relaunch may be starting (resuming), so the update waits.
     question("L1", Q, 1_000);
     const resuming = readRunState(env.checkout, { ps: psNone });
     expect(updateCheck(env.store, ws, () => resuming).blockers).toEqual([{ workspace_id: 1, text: `${env.checkout}: Loomwright run ${RUN} has lanes running (L1 resuming)` }]);
     question("L1", Q, LANE_RESUME_GRACE_MS + 60_000);
     const after = readRunState(env.checkout, { ps: psNone });
-    expect(updateCheck(env.store, ws, () => after)).toEqual({ blockers: [], waiting: [{ workspace_id: 1, path: env.checkout, stranded: [RUN], paused: [], lanes_awaiting_input: [] }] });
+    // Parked once its answer's grace has passed (no process, no question): not stranded (D97), and still no blocker.
+    expect(updateCheck(env.store, ws, () => after)).toEqual({ blockers: [], waiting: [{ workspace_id: 1, path: env.checkout, stranded: [], paused: [], lanes_awaiting_input: [], lanes_parked: [`${RUN} L1`] }] });
+    // With every lane done or abandoned the run is stranded, the same rule as Resume's list (`isStranded`).
+    table([["L1", "1", "removed"]]);
+    const settled = readRunState(env.checkout, { ps: psNone });
+    expect(updateCheck(env.store, ws, () => settled)).toEqual({ blockers: [], waiting: [{ workspace_id: 1, path: env.checkout, stranded: [RUN], paused: [], lanes_awaiting_input: [], lanes_parked: [] }] });
+    if (!settled.ok) throw new Error(settled.reason);
+    expect(pausedRuns(settled)[0]?.stranded).toBe(true);
   });
 });
 

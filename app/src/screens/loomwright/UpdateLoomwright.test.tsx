@@ -85,6 +85,12 @@ describe("S7: a past check is never shown as the marketplace's version now", () 
 });
 
 describe("D66: the unattended switch and S6's waiting lanes", () => {
+  it("D97: names a parked lane as waiting on its coordinator, never its run as stranded", () => {
+    expect(waitingText({ workspace_id: 3, path: "/w", stranded: [], paused: [], lanes_awaiting_input: [], lanes_parked: ["automate-2026-12-09-005520 L16", "automate-2026-12-09-005520 L17"] })).toBe(
+      "/w: lanes parked, waiting on their run's coordinator (it carries them on on the version installed then): automate-2026-12-09-005520 L16, automate-2026-12-09-005520 L17.",
+    );
+  });
+
   it("names a lane awaiting the owner's input as waiting, not running", () => {
     expect(waitingText({ workspace_id: 3, path: "/w", stranded: [], paused: [], lanes_awaiting_input: ["automate-2026-12-09-005520 L3"] })).toBe(
       "/w: lanes awaiting your answer (they relaunch on the version installed then): automate-2026-12-09-005520 L3.",

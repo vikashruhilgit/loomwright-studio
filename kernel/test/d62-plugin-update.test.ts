@@ -248,7 +248,7 @@ describe("what refuses it (single drain)", () => {
     const read: RunStateRead = { ok: true, runs: [run("s-1", "running"), run("p-1", "paused"), run("d-1", "done")], lock: { held: false, pid: null } };
     const view = pluginUpdateView(deps({ readRunState: () => read }));
     expect(view.blockers).toEqual([]);
-    expect(view.waiting).toEqual([{ workspace_id: 3, path: ws, stranded: ["s-1"], paused: ["p-1"], lanes_awaiting_input: [] }]);
+    expect(view.waiting).toEqual([{ workspace_id: 3, path: ws, stranded: ["s-1"], paused: ["p-1"], lanes_awaiting_input: [], lanes_parked: [] }]);
     const started = startPluginUpdate(deps({ readRunState: () => read }));
     if (!started.ok) throw new Error(started.message);
     expect((await started.done).state).toBe("updated");
@@ -264,7 +264,7 @@ describe("what refuses it (single drain)", () => {
     const waitingOnly = parallel([{ lane: "L3", state: "awaiting_input" }]);
     const view = pluginUpdateView(deps({ readRunState: () => waitingOnly }));
     expect(view.blockers).toEqual([]);
-    expect(view.waiting).toEqual([{ workspace_id: 3, path: ws, stranded: [], paused: [], lanes_awaiting_input: ["automate-2026-12-09-005520 L3"] }]);
+    expect(view.waiting).toEqual([{ workspace_id: 3, path: ws, stranded: [], paused: [], lanes_awaiting_input: ["automate-2026-12-09-005520 L3"], lanes_parked: [] }]);
     const started = startPluginUpdate(deps({ readRunState: () => waitingOnly }));
     if (!started.ok) throw new Error(started.message);
     expect((await started.done).state).toBe("updated");
