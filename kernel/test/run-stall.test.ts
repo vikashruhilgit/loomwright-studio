@@ -87,7 +87,11 @@ function coordinator(status = "completed", reason = "result_success", endedMinut
 
 /** Today's live read: every lane `awaiting_merge`, the run `running`. */
 const LIVE_LANES = [["L13", "awaiting_merge"], ["L14", "awaiting_merge"], ["L15", "awaiting_merge"]] as const;
-const doc = (lanes: readonly (readonly [string, string])[] = LIVE_LANES, runStatus = "running"): WakeDoc => ({ run_status: runStatus, lanes: lanes.map(([lane, state]) => ({ lane, state })), waves: [] });
+// D95: lanes awaiting_merge that no wave lists (wave-build stopped or died before the wave PR) are now a D87 wait, woken
+// once and then carded by the watchdog. The run stall net keeps what no lane wait covers: here the wave PR the owner
+// has open (as #1192 was when D91 was checked live).
+const LIVE_WAVES = [{ pr: "https://github.com/vikashruhilgit/loomwright/pull/1192", state: "open", lanes: ["L13", "L14", "L15"] }] as const;
+const doc = (lanes: readonly (readonly [string, string])[] = LIVE_LANES, runStatus = "running"): WakeDoc => ({ run_status: runStatus, lanes: lanes.map(([lane, state]) => ({ lane, state })), waves: LIVE_WAVES.map((w) => ({ ...w, lanes: [...w.lanes] })) });
 
 const deps = (now: Date, over: Partial<CoordinatorWakeDeps> = {}): CoordinatorWakeDeps => ({
   installOf: () => install,
@@ -137,7 +141,7 @@ describe("today's state: lanes awaiting_merge, coordinator ended, no card pendin
   it("is a stall: after the owner's period the owner gets one card quoting the coordinator's last message, and a notification", async () => {
     const run = coordinator();
     expect(stallBlock(store, run, doc(), deps(T0))).toBeUndefined();
-    const status: ScriptRun = async () => ({ code: 0, stdout: `${JSON.stringify({ run_status: "running", lanes: LIVE_LANES.map(([lane, state]) => ({ lane, state })), waves: [] })}\n`, stderr: "" });
+    const status: ScriptRun = async () => ({ code: 0, stdout: `${JSON.stringify({ run_status: "running", lanes: LIVE_LANES.map(([lane, state]) => ({ lane, state })), waves: LIVE_WAVES })}\n`, stderr: "" });
     // Through the kernel's own pass, as the due work runs it.
     await wakeCoordinators(store, deps(T0, { run: status }));
     expect(store.prepare("SELECT COUNT(*) FROM events WHERE kind = ?").pluck().get(RUN_STALL_STARTED_EVENT)).toBe(1);

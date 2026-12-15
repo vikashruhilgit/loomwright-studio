@@ -31,6 +31,7 @@ import { registerGateway } from "./gateway/gateway.js";
 import type { GatewayAdapter } from "./gateway/types.js";
 import { stopAllLanes } from "./loomwright/lane-watch.js";
 import { updateHoldRefusal } from "./loomwright/update-hold.js";
+import { runStepDenyText, startRunStep } from "./sessions/run-steps.js";
 import { recordSessionOutput } from "./console/output.js";
 import { isPaused } from "./console/pause.js";
 import { HEALTH_SAMPLER } from "./console/health.js";
@@ -541,6 +542,11 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         ...mintOf,
         ...options.sessions,
         onMessage: budget.observe,
+        // D95: a run session's background command runs as a kernel step, detached from the session (`sessions/run-steps.ts`).
+        runSteps: async (request) => {
+          const marker = await startRunStep(store, request, now());
+          return { step: marker.step, denyText: runStepDenyText(marker) };
+        },
         // The console's session output log (a no-op until phase 5 item 03 fills it in).
         onOutput: (sessionId, message) => recordSessionOutput(store, sessionId, message),
         // The owner's pause refuses every start and resume first (it never stops a running session).

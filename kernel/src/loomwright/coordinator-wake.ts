@@ -76,6 +76,7 @@ import { hasEnded } from "../sessions/types.js";
 import { autoResumeLines, autoResumeScriptOf } from "./auto-resume.js";
 import { settleWatchdogCards, watchLanes, watchdogReleased } from "./lane-watchdog.js";
 import { settleStallCards, watchRunStall } from "./run-stall.js";
+import { openRunStepsOf } from "../sessions/run-steps.js";
 import { LANE_STOP_EVENT, LANE_WATCH_MS, openLaneRuns } from "./lane-watch.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
@@ -446,6 +447,9 @@ export function resumeComing(store: Store, checkout: string, runId: string, deps
   if (live !== undefined) return `coordinator_live: run session ${live.id}`;
   const queued = queuedLaunchOf(store, runId, checkout);
   if (queued !== undefined) return `resume_queued: queue ${queued}`;
+  // D95: a kernel run step still runs for the run, by the kernel's own ledger, never by a session's words.
+  const step = openRunStepsOf(store, checkout, runId)[0];
+  if (step !== undefined) return `kernel_step_live: step ${step.step} (pid ${step.pid})`;
   const state = readActiveRunState(store, checkout);
   if (state.ok && state.lock.held) return "run_lock_held";
   const getSession = (id: number): { readonly status: string } | undefined => store.prepare<[number], { status: string }>("SELECT status FROM sessions WHERE id = ?").get(id);
@@ -714,6 +718,12 @@ export async function wakeCoordinators(store: Store, deps: CoordinatorWakeDeps):
 
 /** One pass at a time per store, at most every `LANE_WATCH_MS`. */
 const wakePass = new WeakMap<Store, { last: number; running: boolean }>();
+
+/** D95: the next `coordinatorWakeDue` runs a pass at once (a system wake: every live run is read again now). */
+export function forceCoordinatorWakePass(store: Store): void {
+  const state = wakePass.get(store);
+  if (state !== undefined) state.last = Number.NEGATIVE_INFINITY;
+}
 
 /** The due-work entry: start `wakeCoordinators` off the tick (never awaited), throttled and one pass at a time. */
 export function coordinatorWakeDue(store: Store, deps: CoordinatorWakeDeps): void {

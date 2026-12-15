@@ -7,7 +7,7 @@ import type {
   SpawnOptions,
   SpawnedProcess,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { AuthProvider, BaseEnv } from "../auth/types.js";
+import type { AuthProvider, BaseEnv, ChildEnv } from "../auth/types.js";
 import type { UsageTotals } from "../budget/types.js";
 import type { ConnectorKind } from "../integrations/types.js";
 import type { PlaybookMode } from "../playbooks/types.js";
@@ -809,6 +809,14 @@ export interface SessionManagerOptions {
    * `kernel_gate_error`. Absent: every such call is held as today.
    */
   readonly heldToolCheck?: HeldToolCheck;
+  /**
+   * D95: the kernel's run-step starter (`./run-steps.ts`). When set, a call the gate allowed that is `Bash`
+   * with `run_in_background: true`, in a session whose policy runs Loomwright scripts (a run session), except the lane
+   * sampler, is not given to the CLI: the kernel starts it as a detached step with the session's own env and cwd, and
+   * the call is denied `kernel_step` with the answer's `denyText`. A throw denies it `kernel_gate_error` (nothing ran).
+   * Absent: such a call runs in the CLI as before.
+   */
+  readonly runSteps?: (request: { readonly sessionId: number; readonly command: string; readonly cwd: string; readonly env: ChildEnv }) => Promise<{ readonly step: string; readonly denyText: string }>;
   /**
    * S1: called once when the owner (or the project's Manager) approved session `sessionId`'s owner-question card
    * `approvalId`, before the waiting call gets its answer. The kernel delivers a card that mirrors a lane's question

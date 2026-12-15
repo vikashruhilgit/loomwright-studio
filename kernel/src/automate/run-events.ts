@@ -79,6 +79,7 @@ import {
 } from "./question-routing.js";
 import type { CatalogRead, QuestionSettings } from "./question-routing.js";
 import { endReason, resumeComing } from "../loomwright/coordinator-wake.js";
+import { sessionWorkFacts } from "../sessions/run-steps.js";
 import { HOLD_STOP_REASON } from "../loomwright/update-hold.js";
 import { laneTwinOf } from "./lane-twin.js";
 import { cardHold, heldLanesOf, laneQuestionHold } from "../approvals/hold.js";
@@ -371,6 +372,7 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date): n
     const lines = [
       `A run in project ${p.path} stopped: session ${id} ended its turn with no held call, and its run is not done. Its last words:`,
       fence(last ?? "(nothing)"),
+      ...workFactLines(store, id),
       stalledLine(coming),
       ...ownerHeld,
       `If it asks a question: ${standing(store, p, RUN_STOP_QUESTION, catalog, `and session_id ${id}`)} Name it by session_id ${id}.`,
@@ -485,6 +487,21 @@ function introducedWake(v: unknown): string[] {
 }
 
 /**
+ * D95: what the kernel itself knows the stopped session left running (its background tasks' fate, the kernel run steps
+ * it started), outside the fence: the stop wake's judgment of "running" or "stalled" rests on these and the line after
+ * them, never on the session's own words. Session 604 (2026-12-15) read "wave-build is running" in 602's last words and
+ * ended its turn, nine hours after the kernel's ceiling had ended that wave-build.
+ */
+function workFactLines(store: Store, id: number): string[] {
+  const facts = sessionWorkFacts(store, id);
+  return [
+    "What the kernel's own records say is running (process and step state, not the session's words; where they disagree, these are right):",
+    ...(facts.length === 0 ? [`- Session ${id} left no background work and started no kernel run step.`] : facts.map((f) => `- ${f}`)),
+    "A session saying a command \"is running\" or \"in the background\" is not evidence that it still is: judge it only by the lines above and below.",
+  ];
+}
+
+/**
  * D78: what the stop wake says about a stall, from `resumeComing`. Session 491 (2026-12-11) told the owner "nothing will
  * continue until the run is resumed" while the coordinator's resume was queued and the lane watcher armed; the wake now
  * says which, and the Manager may call the run stalled only when the kernel says nothing will resume it.
@@ -495,11 +512,13 @@ function stalledLine(coming: string | undefined): string {
   }
   const why = coming.startsWith("coordinator_live")
     ? `a run session is live in its checkout (${coming.slice(coming.indexOf(":") + 2)})`
-    : coming.startsWith("resume_queued")
-      ? "its resume is queued"
-      : coming === "run_lock_held"
-        ? "a live process holds its run lock (Loomwright's own resume, or a coordinator outside Studio)"
-        : "the kernel watches its lanes and resumes the coordinator on their next event (D63)";
+    : coming.startsWith("kernel_step_live")
+      ? `a kernel run step of it still runs (${coming.slice(coming.indexOf(":") + 2)}), and its end wakes the coordinator (D95)`
+      : coming.startsWith("resume_queued")
+        ? "its resume is queued"
+        : coming === "run_lock_held"
+          ? "a live process holds its run lock (Loomwright's own resume, or a coordinator outside Studio)"
+          : "the kernel watches its lanes and resumes the coordinator on their next event (D63), and its watchdog wakes the coordinator or asks the owner when a lane waits with nothing acting on it, a converted lane with no wave PR included (D87, D95)";
   return `This run is not stalled: ${why}. Never tell the owner it is stalled or that they must resume it. If its last words ask nothing, end your turn without notifying the owner.`;
 }
 

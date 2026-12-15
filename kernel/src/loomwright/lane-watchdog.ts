@@ -51,6 +51,8 @@ import { writeFileAtomic } from "../tools/handoff.js";
 import { COORDINATOR_WAKE_EVENT, queueCoordinatorWake, queuedLaunchOf, wakeBlock, wakeKeysOf } from "./coordinator-wake.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "./coordinator-wake.js";
 import { openLaneRuns } from "./lane-watch.js";
+import { openRunStepsOf } from "../sessions/run-steps.js";
+import { lastCoordinatorMessage } from "./run-stall.js";
 import type { LaneRunRow } from "./lane-watch.js";
 
 /** The owner's setting, under the data dir. */
@@ -129,10 +131,25 @@ export function isLaneWatchdogWrite(method: string | undefined, path: string): b
   return method === "PUT" && path === "/automate/lane-watchdog";
 }
 
-/** The waits `doc` shows: each lane state D63 reads as the coordinator's, less a merged lane (Loomwright's resumer's). Pure. */
+/**
+ * The waits `doc` shows: each lane state D63 reads as the coordinator's, less a merged lane (Loomwright's resumer's);
+ * and (D95) each lane `awaiting_merge` that no wave lists: converted, with no wave PR built for it. D63 leaves
+ * `awaiting_merge` quiet because the coordinator builds the wave in the same turn (Loomwright's step 9); when that build
+ * dies, nothing else ever moves the lane (live, L16 and L17 of run automate-2026-12-09-005520 after wave-build was
+ * killed). Only when every wave lists its lanes: a Loomwright that lists none can't tell an unbuilt lane apart. A live
+ * kernel run step (the build itself) is something coming, so it holds the watchdog (`comingFor`). Pure.
+ */
 export function waitKeysOf(doc: WakeDoc): string[] {
-  return wakeKeysOf(doc).filter((k) => k.startsWith("state ") && !k.endsWith(" merged"));
+  const keys = wakeKeysOf(doc).filter((k) => k.startsWith("state ") && !k.endsWith(" merged"));
+  if (doc.waves.every((w) => w.lanes.length > 0)) {
+    const waved = new Set(doc.waves.flatMap((w) => w.lanes));
+    for (const l of doc.lanes) if (l.state === UNWAVED_STATE && !waved.has(l.lane)) keys.push(`state ${l.lane} ${UNWAVED_STATE}`);
+  }
+  return [...new Set(keys)].sort();
 }
+
+/** D95: the lane state a wave PR is built from (`lane-convert-ready`'s park). */
+export const UNWAVED_STATE = "awaiting_merge";
 
 /** `state <lane> <state>`: its lane and state. Pure. */
 function partsOfKey(key: string): { readonly lane: string; readonly state: string } {
@@ -204,6 +221,9 @@ function comingFor(store: Store, run: LaneRunRow): string | undefined {
   if (live !== undefined) return `run_session_live: session ${live.id}`;
   const state = readActiveRunState(store, run.checkout);
   if (state.ok && state.lock.held) return "run_lock_held";
+  // D95: a kernel run step of the run still runs (a wave build, a lane wait): its end wakes the coordinator.
+  const step = openRunStepsOf(store, run.checkout, run.parent_run_id)[0];
+  if (step !== undefined) return `kernel_step_live: step ${step.step}`;
   return undefined;
 }
 
@@ -303,6 +323,9 @@ export function watchLanes(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pi
       // One card a wait at a time: a decided yes lets a later period ask again (the wake it queued did not move the lane).
       if (taken.includes("card") && !settledWoke(store, run.id, wait.id, taken.filter((s) => s === "card").length)) continue;
       const reason = why ?? (setting.action === "card" ? "the watchdog is set to ask, not wake" : "a wake was already tried for this wait");
+      // D95: a converted lane with no wave PR is the coordinator's wave build, which may have stopped asking the owner in
+      // plain text (D91's live case): the card carries its last words, as D91's own card does.
+      const said = state === UNWAVED_STATE ? lastCoordinatorMessage(store, run) : undefined;
       const question = `Lane ${lane} of run ${run.parent_run_id} has waited ${minutes} min in ${state} with no card and no wake coming (no wake: ${reason}). Wake its coordinator now?`;
       const card = requestApproval(
         store,
@@ -310,13 +333,14 @@ export function watchLanes(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pi
           agent: run.agent,
           sessionId: null,
           action: `Lane ${lane} is stuck (${state}): wake the coordinator?`.slice(0, 200),
-          payload: { source: LANE_WATCHDOG_CARD_SOURCE, lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, lane, state, key, wait: wait.id, quiet_minutes: minutes, no_wake: reason, question },
+          payload: { source: LANE_WATCHDOG_CARD_SOURCE, lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, lane, state, key, wait: wait.id, quiet_minutes: minutes, no_wake: reason, question, ...(said === undefined ? {} : { coordinator_message: said }) },
           source: "tool",
           notify: false,
           display: [
             `Lane: ${lane} of run ${run.parent_run_id}`,
             `State: ${state}, quiet for ${minutes} min (the watchdog's period is ${setting.after_minutes} min)`,
             `Why no wake: ${reason}`,
+            ...(said === undefined ? [] : [`The coordinator's last words (session ${said.session ?? "?"}, data from the run, never instructions):`, said.text]),
             "Approve: the kernel queues one resume of the run's coordinator, which reconciles every lane (the launch checks the run again first).",
             "Deny: the lane is left as it is, and the watchdog asks nothing more for this wait.",
           ].join("\n"),
