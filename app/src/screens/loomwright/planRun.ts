@@ -103,6 +103,12 @@ export function laneTallyText(tally: readonly (readonly [string, number])[]): st
  */
 export function waveProgressText(waves: LoomwrightRunWaves | null | undefined): string | null {
   if (waves === null || waves === undefined) return null;
+  // D99: a per-PR run (`wave_mode: off`) builds no wave PR: each lane parks on its own PR, merged on its own. Never
+  // "No wave built yet" or "wave N under way", which would say a wave PR is coming.
+  if (waves.mode === "off") {
+    const lanes = waves.closed_out > 0 ? ` · ${waves.closed_out} ${waves.closed_out === 1 ? "lane" : "lanes"} merged and closed out` : "";
+    return `No wave PR: each lane's PR merges on its own${lanes}`;
+  }
   const byWave = new Map<string, LoomwrightRunWaves["built"][number]>();
   for (const b of waves.built) byWave.set(b.wave === null ? `pr:${b.pr}` : `w:${b.wave}`, b);
   const built = [...byWave.values()];

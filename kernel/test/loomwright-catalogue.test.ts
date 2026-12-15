@@ -487,8 +487,8 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
     await route("GET", "/loomwright/workspaces/:id")(req({ id: String(id) }));
     await route("GET", "/loomwright/overview")(req({}));
     expect(writeCounts()).toEqual(before);
-    expect(LOOMWRIGHT_COCKPIT_ROUTES).toHaveLength(42);
-    expect(LOOMWRIGHT_COCKPIT_ROUTES.slice(-30)).toEqual([
+    expect(LOOMWRIGHT_COCKPIT_ROUTES).toHaveLength(44);
+    expect(LOOMWRIGHT_COCKPIT_ROUTES.slice(-32)).toEqual([
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs" },
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id" },
       { method: "GET", path: "/loomwright/workspaces/:id/manager" },
@@ -519,6 +519,8 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
       { method: "GET", path: "/loomwright/workspaces/:id/merge-overlap/policy" },
       { method: "PUT", path: "/loomwright/workspaces/:id/merge-overlap/policy" },
       { method: "GET", path: "/loomwright/merge-overlap/pr" },
+      { method: "GET", path: "/loomwright/workspaces/:id/wave-mode" },
+      { method: "PUT", path: "/loomwright/workspaces/:id/wave-mode" },
     ]);
     expect(loomwrightPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual(LOOMWRIGHT_COCKPIT_ROUTES.map((r) => `${r.method} ${r.path}`));
   });

@@ -170,6 +170,8 @@ describe("the console contribution", () => {
       "GET /loomwright/workspaces/:id/merge-overlap/policy",
       "PUT /loomwright/workspaces/:id/merge-overlap/policy",
       "GET /loomwright/merge-overlap/pr",
+      "GET /loomwright/workspaces/:id/wave-mode",
+      "PUT /loomwright/workspaces/:id/wave-mode",
       "GET /usage-window",
       "PUT /usage-window",
       "GET /health",

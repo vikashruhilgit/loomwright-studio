@@ -50,11 +50,12 @@ describe("a parallel run's waves, read from its run file", () => {
       current: 2,
       built: [{ wave: 1, round: 2, pr: 1148, merged: true }],
       closed_out: 3,
+      mode: null,
     });
   });
 
   it("a wave built but not merged reads merged: false, with nothing closed out", () => {
-    expect(wavesOfText(runFile({ current: "- wave: 1 | items: a", progress: [WAVE_1[0] as string] }))).toEqual({ current: 1, built: [{ wave: 1, round: 2, pr: 1148, merged: false }], closed_out: 0 });
+    expect(wavesOfText(runFile({ current: "- wave: 1 | items: a", progress: [WAVE_1[0] as string] }))).toEqual({ current: 1, built: [{ wave: 1, round: 2, pr: 1148, merged: false }], closed_out: 0, mode: null });
   });
 
   it("a wave_closed line that does not read merged leaves the wave unmerged; a merge of another PR does not count", () => {
@@ -64,7 +65,22 @@ describe("a parallel run's waves, read from its run file", () => {
   });
 
   it("a parallel run before its first wave: no current wave, nothing built", () => {
-    expect(wavesOfText(runFile())).toEqual({ current: null, built: [], closed_out: 0 });
+    expect(wavesOfText(runFile())).toEqual({ current: null, built: [], closed_out: 0, mode: null });
+  });
+
+  it("D99: a per-PR run (`- wave_mode: off` in Run Config, loomwright#1200) reads mode off; its lanes close out with no wave built", () => {
+    const text = runFile({ progress: ["- 2026-12-16T01:00:00Z wave mode: off (source: profile) — each lane parks on its own PR", "- fleet closeout: L1 .supervisor/requirements/a.md done (PR https://github.com/o/r/pull/1130)"] }).replace(
+      "- parallel: 3",
+      "- parallel: 3\n- wave_mode: off (source: profile)",
+    );
+    expect(wavesOfText(text)).toEqual({ current: null, built: [], closed_out: 1, mode: "off" });
+  });
+
+  it("D99: read as Loomwright reads it: first line wins, any value but off reads on; a line outside Run Config is not read", () => {
+    expect(wavesOfText(runFile().replace("- parallel: 3", "- parallel: 3\n- wave_mode: on"))?.mode).toBe("on");
+    expect(wavesOfText(runFile().replace("- parallel: 3", "- parallel: 3\n- wave_mode: maybe"))?.mode).toBe("on");
+    expect(wavesOfText(runFile().replace("- parallel: 3", "- parallel: 3\n-wave_mode: off\n- wave_mode: on"))?.mode).toBe("off");
+    expect(wavesOfText(runFile({ progress: ["- wave_mode: off"] }))?.mode).toBeNull();
   });
 
   it("a run with no `- parallel:` line has no waves", () => {

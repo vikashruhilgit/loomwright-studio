@@ -78,7 +78,8 @@ export type RouteOrigin =
   | "d80"
   | "d77"
   | "d87"
-  | "d93";
+  | "d93"
+  | "d99";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -282,6 +283,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/workspaces/:id/merge-overlap/policy", origin: "d80" },
   { method: "PUT", path: "/loomwright/workspaces/:id/merge-overlap/policy", origin: "d80" },
   { method: "GET", path: "/loomwright/merge-overlap/pr", origin: "d80" },
+  { method: "GET", path: "/loomwright/workspaces/:id/wave-mode", origin: "d99" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/wave-mode", origin: "d99" },
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
   { method: "POST", path: "/health/kill", origin: "d70" },
@@ -2289,6 +2292,8 @@ export interface ContractRouteMap {
   "GET /loomwright/workspaces/:id/merge-overlap/policy": Route<NoQuery, undefined, MergeOverlapPolicyResponse>;
   "PUT /loomwright/workspaces/:id/merge-overlap/policy": Route<NoQuery, MergeOverlapPolicyBody, MergeOverlapPolicySaveResponse>;
   "GET /loomwright/merge-overlap/pr": Route<{ readonly repo: string; readonly pr: string; readonly fresh?: "1" }, undefined, PrOverlapResponse>;
+  "GET /loomwright/workspaces/:id/wave-mode": Route<{ readonly fresh?: "1" }, undefined, WaveModeResponse>;
+  "PUT /loomwright/workspaces/:id/wave-mode": Route<NoQuery, WaveModeBody, WaveModeSaveResponse>;
 }
 
 /** lq8 (D60): one lane of a kernel-started parallel run, as Loomwright's `lane-status` and the kernel's usage count report it. */
@@ -3801,6 +3806,11 @@ export interface LoomwrightRunWaves {
   readonly current: number | null;
   readonly built: readonly { readonly wave: number | null; readonly round: number | null; readonly pr: number; readonly merged: boolean }[];
   readonly closed_out: number;
+  /**
+   * D99: `## Run Config`'s `- wave_mode:` (loomwright#1200): `off` is per-PR mode, each lane merged on its own PR and no
+   * wave PR built. Null (or absent, from an older kernel) when the run has no such line: a wave run.
+   */
+  readonly mode?: "on" | "off" | null;
 }
 
 /** lc-7: the meta branch the page read: none, the one read (and its commit), or why it can't be read. */
@@ -4283,6 +4293,40 @@ export interface MergeOverlapPolicyResponse {
   /** Why the policy can't be shown or saved now; null when it can. */
   readonly why: string | null;
   readonly policy: MergeOverlapPolicy | null;
+}
+
+/**
+ * D99: the project's wave PR switch, Loomwright's automation-profile key `wave` (`kernel/src/loomwright/wave-mode.ts`).
+ * `available` only when the active install's own `automation-profile.get` lists the key; otherwise `absent` with why
+ * (an older Loomwright names its version), or `reading` while Loomwright's read runs.
+ */
+export type WaveModeView =
+  | {
+      readonly state: "available";
+      readonly value: "on" | "off";
+      /** `profile`: set for this repo; `default`: nothing set, Loomwright's default. */
+      readonly source: "profile" | "default";
+      readonly repo: string | null;
+      readonly advisory: string | null;
+      readonly plugin_version: string;
+    }
+  | { readonly state: "reading"; readonly plugin_version: string | null }
+  | { readonly state: "absent"; readonly why: string; readonly plugin_version: string | null };
+
+/** `GET /loomwright/workspaces/:id/wave-mode` (`?fresh=1`: read it again now). */
+export interface WaveModeResponse {
+  readonly workspace_id: number;
+  readonly wave: WaveModeView;
+}
+
+/** `PUT …/wave-mode`: the owner's switch, through the cockpit action `automation-profile.set`. 403 from a session. */
+export interface WaveModeBody {
+  readonly value: "on" | "off";
+}
+
+export interface WaveModeSaveResponse {
+  readonly ok: true;
+  readonly wave: WaveModeView;
 }
 
 /** `PUT …/merge-overlap/policy`: the owner's Save, through Loomwright's one writer. 403 from a session. */

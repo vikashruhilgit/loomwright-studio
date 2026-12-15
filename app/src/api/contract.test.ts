@@ -18,7 +18,7 @@ describe("CONTRACT_ROUTES", () => {
     }
   });
 
-  it("holds a PUT only on the memory write, the two Settings auth writes (D42), the away setting's write (D51), the Loomwright cockpit's mode write (lc-1) and its refresh schedule write (lc-2), the run queue's limit (lq1), a project's Manager slot (lq2), its question routing (lq3), the run provider (lq8), the unattended-update switch (D66), the machine-watch switch (D70), a project's merge-overlap policy (D80), a gateway channel's text mode (D77) and the lane watchdog's setting (D87)", () => {
+  it("holds a PUT only on the memory write, the two Settings auth writes (D42), the away setting's write (D51), the Loomwright cockpit's mode write (lc-1) and its refresh schedule write (lc-2), the run queue's limit (lq1), a project's Manager slot (lq2), its question routing (lq3), the run provider (lq8), the unattended-update switch (D66), the machine-watch switch (D70), a project's merge-overlap policy (D80), a project's wave PR switch (D99), a gateway channel's text mode (D77) and the lane watchdog's setting (D87)", () => {
     const puts = CONTRACT_ROUTES.filter((r) => r.method === "PUT");
     expect(puts.map((r) => `${r.method} ${r.path} ${r.origin}`)).toEqual([
       "PUT /memory/file p7-item-06",
@@ -35,6 +35,7 @@ describe("CONTRACT_ROUTES", () => {
       "PUT /loomwright/machine-watch d70",
       "PUT /loomwright/plugin-update/unattended d66",
       "PUT /loomwright/workspaces/:id/merge-overlap/policy d80",
+      "PUT /loomwright/workspaces/:id/wave-mode d99",
       "PUT /gateway/telegram/text-mode d77",
     ]);
   });
