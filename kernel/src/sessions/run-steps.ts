@@ -49,6 +49,7 @@ import { endReason, queueCoordinatorWake, queuedLaunchOf, wakeBlock } from "../l
 import type { CoordinatorWakeDeps } from "../loomwright/coordinator-wake.js";
 import { openLaneRuns } from "../loomwright/lane-watch.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
+import { STEP_LOOP_REPEAT_CEILING, holdLoopedStep, settleStepLoopCards, stepKind, stepLoopOf } from "./step-loop.js";
 
 /** Where steps live, under the data dir (protected from every session, as the whole data dir is). */
 export const RUN_STEP_DIR = "run-steps";
@@ -286,7 +287,7 @@ export interface RunStepCheckDeps extends Pick<CoordinatorWakeDeps, "getSession"
 export interface RunStepOutcome {
   readonly step: string;
   readonly ended?: string;
-  readonly settled?: "woke" | "joined" | "told_owner" | "waiting";
+  readonly settled?: "woke" | "joined" | "told_owner" | "waiting" | "looped";
   readonly queue_id?: number;
   readonly why?: string;
 }
@@ -296,6 +297,12 @@ export async function checkRunSteps(store: Store, deps: RunStepCheckDeps): Promi
   const procs = deps.procs ?? realRunStepProcs;
   const out: RunStepOutcome[] = [];
   const killSwitch = (deps.killSwitchEngaged ?? (() => isKillSwitchEngaged(store)))();
+  // D98: the owner's decisions on step-loop cards, and the withdrawal of a card whose loop was broken.
+  try {
+    settleStepLoopCards(store, deps.now());
+  } catch {
+    // Read again on the next pass.
+  }
   for (const e of ledger(store).values()) {
     if (e.settled) continue;
     const m = e.marker;
@@ -347,7 +354,7 @@ function settle(store: Store, m: RunStepMarker, outcome: string, deps: RunStepCh
       store,
       {
         source: RUN_STEP_SOURCE,
-        title: `Run step ${what}: ${firstWords(m.command)}`.slice(0, 200),
+        title: `Run step ${what}: ${stepKind(m.command)}`.slice(0, 200),
         body: `Run step ${m.step} of ${m.run_id === null ? "a run" : `run ${m.run_id}`} (started by session ${m.session}) ${what}${outcome === "died" ? " with no exit status" : ""}. Last output: ${lastOutputLine(m.output) ?? "(none)"}.${slept} No coordinator was woken: ${why}. Its output: ${m.output}`.slice(0, 2000),
         sessionId: m.session,
       },
@@ -365,6 +372,14 @@ function settle(store: Store, m: RunStepMarker, outcome: string, deps: RunStepCh
       appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "joined", queue_id: queued }, at);
       return { settled: "joined" as const, queue_id: queued };
     }
+    // D98: the same step failed again with nothing new in between, past the ceiling: no wake, one owner card.
+    const loop = stepLoopOf(store, run, m.checkout ?? resolvedPath(run.checkout), m.step);
+    if (loop !== undefined && loop.repeats >= STEP_LOOP_REPEAT_CEILING) {
+      const card = holdLoopedStep(store, run, loop, now);
+      const why = `step_loop: ${loop.kind} failed ${loop.links.length} times in a row`;
+      appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "looped", why, repeats: loop.repeats, approval_id: card.approval_id }, at);
+      return { settled: "looped" as const, why };
+    }
     const block = wakeBlock(store, run, { run_status: "running", lanes: [], waves: [] }, deps);
     if (block !== undefined && WAITING_BLOCKS.some((b) => block === b || block.startsWith(`${b}:`))) return { settled: "waiting" as const, why: block };
     if (block !== undefined) return tell(block);
@@ -373,14 +388,6 @@ function settle(store: Store, m: RunStepMarker, outcome: string, deps: RunStepCh
     appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "woke", queue_id: q }, at);
     return { settled: "woke" as const, queue_id: q };
   });
-}
-
-/** A command's script and subcommand, for a title: `automate-wave.sh wave-build`. */
-function firstWords(command: string): string {
-  const words = command.trim().split(/\s+/);
-  const script = words.findIndex((w) => /\.sh$/.test(w));
-  if (script < 0) return words.slice(0, 3).join(" ");
-  return [words[script]?.split("/").pop(), words[script + 1]].filter((w) => w !== undefined).join(" ");
 }
 
 /**
@@ -406,7 +413,16 @@ export function sessionWorkFacts(store: Store, id: number, procs: Pick<RunStepPr
   for (const s of runStepsOfSession(store, id)) {
     const marker = ledger(store).get(s.step)?.marker;
     const alive = s.state === "running" && marker !== undefined ? safeAlive(procs, marker.pgid) : false;
-    lines.push(`Kernel run step ${s.step} (${firstWords(s.command)}) that session ${id} started: ${s.state === "running" ? (alive ? `running now (process group ${marker?.pgid} alive)` : "not seen to end yet, and its process group is gone (the next check records it died)") : s.state}.`);
+    lines.push(`Kernel run step ${s.step} (${stepKind(s.command)}) that session ${id} started: ${s.state === "running" ? (alive ? `running now (process group ${marker?.pgid} alive)` : "not seen to end yet, and its process group is gone (the next check records it died)") : s.state}.`);
+    // D98: a step whose end the kernel did not wake the coordinator for, because the same step kept failing.
+    const looped = store
+      .prepare<[string, string], string>("SELECT payload_json FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.step') = ? AND json_extract(payload_json, '$.settled') = 'looped' LIMIT 1")
+      .pluck()
+      .get(RUN_STEP_SETTLED_EVENT, s.step);
+    if (looped !== undefined) {
+      const p = JSON.parse(looped) as { repeats?: unknown; approval_id?: unknown };
+      lines.push(`The kernel did not wake the coordinator for step ${s.step}'s end: the same step failed ${typeof p.repeats === "number" ? p.repeats + 1 : "several"} times in a row with no lane, PR or owner event in between, so the owner has ${typeof p.approval_id === "number" ? `card #${p.approval_id}` : "a card"} to resume or leave the run (D98).`);
+    }
   }
   return lines;
 }
