@@ -51,6 +51,9 @@ import type {
   RunQueueWriteResponse,
   StatusBody,
   StudioBridge,
+  WaveModeBody,
+  WaveModeResponse,
+  WaveModeSaveResponse,
 } from "../../api/contract";
 import { type Read, type Reply, NOT_READ, failureDetail, nextRead, replyOf } from "../schedules/model";
 
@@ -166,6 +169,14 @@ export const readOverlapPolicy = (api: StudioBridge, id: number): Promise<Reply<
 /** D80: the owner's Save of the project's merge-overlap policy, through Loomwright's one writer. */
 export const saveOverlapPolicy = (api: StudioBridge, id: number, body: MergeOverlapPolicyBody): Promise<Reply<MergeOverlapPolicySaveResponse>> =>
   send(api, { method: "PUT", path: "/loomwright/workspaces/:id/merge-overlap/policy", params: { id }, body });
+
+/** D99: the project's wave PR switch as the active Loomwright answers it (`fresh`: read it again now). */
+export const readWaveMode = (api: StudioBridge, id: number, fresh = false): Promise<Reply<WaveModeResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/wave-mode", params: { id }, query: fresh ? { fresh: "1" } : {} });
+
+/** D99: the owner's switch, through Loomwright's cockpit action `automation-profile.set`. */
+export const setWaveMode = (api: StudioBridge, id: number, body: WaveModeBody): Promise<Reply<WaveModeSaveResponse>> =>
+  send(api, { method: "PUT", path: "/loomwright/workspaces/:id/wave-mode", params: { id }, body });
 
 /** The owner's Stop on one lane (Loomwright's `lane-remove --stop` through the kernel's `stopLane`; never a kill). */
 export const stopOneLane = (api: StudioBridge, id: number, body: LaneStopBody): Promise<Reply<LaneStopResponse>> =>

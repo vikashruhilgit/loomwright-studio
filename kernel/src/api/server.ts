@@ -30,6 +30,7 @@ import { isManagerSlotWrite } from "../loomwright/project-crew.js";
 import { isMachineWatchWrite } from "../automate/machine-watch.js";
 import { isHealthActionWrite } from "../console/health.js";
 import { isMergeOverlapPolicyWrite } from "../loomwright/merge-overlap.js";
+import { isWaveModeWrite } from "../loomwright/wave-mode.js";
 import { isApprovalDecideWrite } from "../approvals/routes.js";
 import { isGatewayWrite } from "../gateway/routes.js";
 import type { AwayState } from "../console/away.js";
@@ -811,6 +812,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D80: a project's merge-overlap policy is the owner's; a kernel-started session (Wright, the Manager) may only propose it.
       req.resume();
       send(res, 403, { error: "session_refused", message: "the merge-overlap policy is the owner's to save: a session can only propose a value" });
+      return;
+    }
+    if (isWaveModeWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D99: a project's wave PR setting is the owner's; a kernel-started session (Wright, the Manager) may only propose it.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "the wave PR setting is the owner's to set: a session can only propose a value" });
       return;
     }
     if (isHealthActionWrite(req.method, path) && seenClientOf(req.headers) === "session") {

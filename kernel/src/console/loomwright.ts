@@ -37,6 +37,11 @@
 //   PUT  /loomwright/machine-watch                        D70: the owner's switch ({watcher}), refused to a session; naming
 //                                                         a watcher asks Wright to draft its charter change, which the
 //                                                         owner approves before any wake
+//   GET  /loomwright/workspaces/:id/wave-mode             D99, read only: the project's wave PR switch, Loomwright's
+//                                                         automation-profile key `wave` from the cockpit report
+//                                                         `automation-profile.get` (a read starts when none is current)
+//   PUT  /loomwright/workspaces/:id/wave-mode             D99: the owner's switch ({value: on|off}) through the cockpit
+//                                                         action `automation-profile.set`, refused to a session
 //   GET  /loomwright/workspaces/:id/automate-runs/:run_id  lc-9, read only: one run's details (config, current block, its
 //                                                         whole Progress timeline), checkout first, else the meta branch
 //
@@ -69,7 +74,7 @@ import type { ContributedRoute, ContributedRouteRequest, ContributedRouteRespons
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import type { DueWorkContext, EventSessions, LoomwrightInstallSettings } from "../loop/types.js";
 import { resolveLoomwrightInstall } from "../loomwright/active-install.js";
-import { PAGE_RUN_COMMAND, cockpitModesOf, endSignalEpisode, getCockpitRun, reconcileCockpitRuns, setCockpitMode, settleCockpitApprovals, startCockpitAction, stopCockpitRun } from "../loomwright/actions.js";
+import { PAGE_RUN_COMMAND, cockpitActionsOf, cockpitModesOf, endSignalEpisode, getCockpitRun, reconcileCockpitRuns, setCockpitMode, settleCockpitApprovals, startCockpitAction, stopCockpitRun } from "../loomwright/actions.js";
 import { managerStatus, offerManagerSetup, projectManager, setProjectManager } from "../loomwright/project-crew.js";
 import { managerAnswers, managerSuggestions, readGateCatalog, setQuestionSettings, settingsView } from "../automate/question-routing.js";
 import { setHealthExecutors } from "../automate/health-propose.js";
@@ -83,7 +88,9 @@ import { PINNED_SETUP_STATUS, readinessFixActions, readinessOf, registerReadines
 import type { GhRunner, ReadinessDeps } from "../loomwright/readiness.js";
 import { cockpitSignalValue, registerCockpitToolEngine } from "../loomwright/cockpit-tools.js";
 import type { CockpitToolBody } from "../loomwright/cockpit-tools.js";
-import { cachedReportBodies, parseReportScheduleInput, readJsonPointer, refreshReports, runDueReportRefreshes, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
+import { cachedReportBodies, isReportRunning, parseReportScheduleInput, readCachedReportBody, readJsonPointer, readReportResults, refreshReports, runDueReportRefreshes, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
+import { WAVE_KEY, WAVE_PROFILE_ACTION, WAVE_PROFILE_REPORT, waveModeView, waveWriteOf } from "../loomwright/wave-mode.js";
+import type { WaveModeView } from "../loomwright/wave-mode.js";
 import type { ReportInstall, ReportRunner, ReportsDeps, ServedReportBody } from "../loomwright/reports.js";
 import type { RunStateRead } from "../automate/run-state.js";
 import { answerLane, installOfSession, laneAnswerInputOf, laneQuestionsDue, laneReadInstallOf, workspaceLanes } from "../loomwright/lane-view.js";
@@ -168,6 +175,8 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "GET", path: "/loomwright/workspaces/:id/merge-overlap/policy" },
   { method: "PUT", path: "/loomwright/workspaces/:id/merge-overlap/policy" },
   { method: "GET", path: "/loomwright/merge-overlap/pr" },
+  { method: "GET", path: "/loomwright/workspaces/:id/wave-mode" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/wave-mode" },
 ]);
 
 // ---- The engine registry (Design decision 2) --------------------------------------------------------------------
@@ -985,6 +994,65 @@ const setMergeOverlapPolicyRoute = withEngine(async (engine, req) => {
 });
 
 /**
+ * D99: the wave PR switch as the active install answers it (`../loomwright/wave-mode.ts`). With no body read from the
+ * active install's version, one read of `automation-profile.get` starts (read-only, Loomwright's own script), unless
+ * the last read from this version failed: that failure is shown, and only the owner's `fresh` read retries it, so a
+ * poll never re-runs a failing script.
+ */
+function waveReadOf(engine: Engine, ws: SavedWorkspace, fresh: boolean): WaveModeView {
+  const { cockpit } = cockpitOf(engine, ws);
+  const actions = cockpit === null ? [] : cockpitActionsOf(cockpit);
+  const row = readReportResults(engine.store, ws.id).find((r) => r.report === WAVE_PROFILE_REPORT);
+  const body = row === undefined ? undefined : readCachedReportBody(engine.store.dataDir, row)?.body;
+  const read = { plugin_version: body === undefined ? null : (row?.plugin_version ?? null), body, running: isReportRunning(engine.store, ws.id, WAVE_PROFILE_REPORT) };
+  const view = waveModeView(cockpit, actions, read);
+  if (cockpit === null || read.running || !cockpit.reports.some((r) => r.name === WAVE_PROFILE_REPORT)) return view;
+  const current = body !== undefined && read.plugin_version === cockpit.plugin_version;
+  if (current && !fresh) return view;
+  const failedHere = row !== undefined && row.plugin_version === cockpit.plugin_version && row.finished_at !== null && row.status !== "ok";
+  if (failedHere && !fresh && !current) return { state: "absent", why: `Loomwright couldn't read its automation profile: ${row.reason ?? row.status}. Refresh to try again.`, plugin_version: cockpit.plugin_version };
+  const answer = refreshReports(engine.reports, { id: ws.id, path: ws.path }, [WAVE_PROFILE_REPORT]);
+  if (!answer.ok) return current ? view : { state: "absent", why: answer.message, plugin_version: cockpit.plugin_version };
+  answer.done.catch(() => undefined);
+  const skipped = answer.skipped.find((s) => s.report === WAVE_PROFILE_REPORT);
+  if (skipped !== undefined && !current) return { state: "absent", why: `Studio doesn't run this Loomwright's automation profile read (${skipped.reason}).`, plugin_version: cockpit.plugin_version };
+  return current ? view : { state: "reading", plugin_version: cockpit.plugin_version };
+}
+
+/** D99: the project's wave PR switch (`?fresh=1`: the owner's Refresh re-reads it). */
+const waveModeRoute = withEngine((engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  return { status: 200, body: { workspace_id: ws.id, wave: waveReadOf(engine, ws, req.query.fresh === "1") } };
+});
+
+/**
+ * D99: the owner's switch, through the cockpit action `automation-profile.set` (`--key wave --value <v> --by studio`):
+ * the owner's start of that `manual_only` action runs now, a run row records it, and the report is read again so the
+ * answer is what Loomwright now says. Refused to a kernel-started session here and at the API server
+ * (`isWaveModeWrite`): Wright or the Manager may only propose a value, in a draft the owner sees (invariant 1).
+ */
+const setWaveModeRoute = withEngine(async (engine, req) => {
+  if (req.caller?.client === "session") return { status: 403, body: { error: "session_refused", message: "The wave PR setting is the owner's to set; a session can only propose a value." } };
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const write = waveWriteOf(req.body);
+  if ("error" in write) return refusal("invalid_input", write.error);
+  const before = waveReadOf(engine, ws, false);
+  if (before.state !== "available") return refusal("unsupported", before.state === "absent" ? before.why : "Studio is still reading this Loomwright's automation profile; try again in a moment.");
+  const started = await startCockpitAction(engine.actions, { workspaceId: ws.id, action: WAVE_PROFILE_ACTION, startedBy: "owner", input: { key: WAVE_KEY, value: write.value } });
+  if (!started.ok) return refusal(started.error, started.message, started.run === undefined ? {} : { run: started.run });
+  if (started.mode === "manual") return refusal("not_started", started.step);
+  if (started.mode === "ask") return { status: 202, body: { ok: false, run: started.run, awaiting_approval: true, wave: before } };
+  const run = await started.done;
+  const reread = refreshReports(engine.reports, { id: ws.id, path: ws.path }, [WAVE_PROFILE_REPORT]);
+  if (reread.ok) await reread.done;
+  const after = waveReadOf(engine, ws, false);
+  if (run.status !== "done") return refusal("refused", `Loomwright didn't save it: ${run.outcome ?? run.status}`, { run, wave: after });
+  return { status: 200, body: { ok: true, run, wave: after } };
+});
+
+/**
  * D80: one PR's merge-overlap answer, for the merge approval card (`?repo=<owner/name>&pr=<n>`). Run from the saved
  * project that is a checkout of the repo, with Studio's live runs as roots. Slow-cached like the Lanes block.
  */
@@ -1213,6 +1281,8 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "GET /loomwright/workspaces/:id/merge-overlap/policy": mergeOverlapPolicyRoute,
   "PUT /loomwright/workspaces/:id/merge-overlap/policy": setMergeOverlapPolicyRoute,
   "GET /loomwright/merge-overlap/pr": prOverlapRoute,
+  "GET /loomwright/workspaces/:id/wave-mode": waveModeRoute,
+  "PUT /loomwright/workspaces/:id/wave-mode": setWaveModeRoute,
 });
 
 const routes: readonly ContributedRoute[] = Object.freeze(

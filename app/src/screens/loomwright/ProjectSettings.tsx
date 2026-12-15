@@ -13,6 +13,11 @@
 //               kernel reports it, and sent only then.
 //   (Run limit  D55's runs at once is one machine setting, so it is not here: its one control is the Loomwright
 //               overview's, beside "Watch this machine" (`./RunLimit.tsx`; owner, 2026-12-13). The Queue tab shows it.)
+//   Parallel runs  D99: the wave PR switch, Loomwright's per-repo automation-profile key `wave` (`./WaveSetting.tsx`):
+//               On (Loomwright's default) or Off (each lane gets its own PR, no wave PR), read through the cockpit
+//               report `automation-profile.get` and saved through the cockpit action `automation-profile.set` on the
+//               owner's Save (`PUT …/wave-mode`; the kernel refuses a kernel-started session). An install that doesn't
+//               answer the key shows why, and no control.
 //   Merging     not set up in Studio (the owner parked lq4/lq7 on 2026-12-06): a placeholder that says to merge by hand.
 //               D80: "When a merge overlaps a live lane": Warn (Loomwright's default), Refuse or Off, and the three
 //               limits of a simple conflict, read with Loomwright's `merge-overlap-policy get` for the project's repo and
@@ -36,6 +41,7 @@ import { readManager, readManagerAnswers, readOverlapPolicy, readQuestionSetting
 import { timeText } from "./model";
 import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
+import { WaveSetting } from "./WaveSetting";
 
 /** Studio's own kind: a run session ended its turn on a question (lq3). */
 export const RUN_STOP_QUESTION = "run_stop_question";
@@ -529,6 +535,10 @@ export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
       <section className="loomwright-group" aria-label="Questions">
         <h3 className="loomwright-label">Questions the Manager answers</h3>
         <QuestionSettings key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
+      </section>
+      <section className="loomwright-group" aria-label="Parallel runs">
+        <h3 className="loomwright-label">Parallel runs</h3>
+        <WaveSetting key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
       </section>
       <section className="loomwright-group" aria-label="Merging">
         <h3 className="loomwright-label">Merging</h3>

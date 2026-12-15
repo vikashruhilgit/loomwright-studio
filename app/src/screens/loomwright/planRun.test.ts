@@ -105,6 +105,14 @@ describe("words", () => {
     expect(waveProgressText(null)).toBeNull();
     expect(waveProgressText(undefined)).toBeNull();
   });
+
+  it("D99: a per-PR run (wave_mode off) says no wave PR is coming, never 'no wave built yet' or 'wave N under way'", () => {
+    expect(waveProgressText({ current: 1, built: [], closed_out: 0, mode: "off" })).toBe("No wave PR: each lane's PR merges on its own");
+    expect(waveProgressText({ current: null, built: [], closed_out: 2, mode: "off" })).toBe("No wave PR: each lane's PR merges on its own · 2 lanes merged and closed out");
+    // `on` (hand-written) and null read as a wave run.
+    expect(waveProgressText({ current: 1, built: [], closed_out: 0, mode: "on" })).toBe("Wave 1 under way");
+    expect(waveProgressText({ current: 1, built: [], closed_out: 0, mode: null })).toBe("Wave 1 under way");
+  });
 });
 
 // 2026-12-11 (owner, live on automate-2026-12-09-005520): the all-open-items run's 42 items span many plans. Only the

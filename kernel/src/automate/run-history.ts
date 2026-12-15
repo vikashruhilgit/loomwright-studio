@@ -145,6 +145,12 @@ export interface RunWaves {
   readonly built: readonly { readonly wave: number | null; readonly round: number | null; readonly pr: number; readonly merged: boolean }[];
   /** Distinct lanes a `fleet closeout: L<n> …` line closed out. */
   readonly closed_out: number;
+  /**
+   * D99: `## Run Config`'s `- wave_mode: off|on` (Loomwright 18.23+, loomwright#1200, written by the run's first
+   * lane-create when the automation profile's `wave` key reads `off`): `off` is per-PR mode, each lane parked on its own
+   * PR and no wave PR built. Null when the run carries no such line: a wave run, as every run before it.
+   */
+  readonly mode: "on" | "off" | null;
 }
 
 /** A run file this reader could not read: one row that says why. */
@@ -297,6 +303,8 @@ const WAVE_BRANCH = /\bwave\/\S*?-w([1-9]\d{0,3})(?:-r([1-9]\d{0,3}))?\b/;
 const WAVE_CLOSED_MERGED = /\bauto-resume: wave_closed\b.*?(https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/([1-9]\d{0,9}))\s+merged\b/;
 /** `fleet closeout: L<n> …` (not `fleet closeout leaks:`). */
 const FLEET_CLOSEOUT_LANE = /\bfleet closeout: (L[1-9]\d{0,2})\b/;
+/** `## Run Config`'s `- wave_mode: off (source: profile)`, as Loomwright's `_lanes_wave_mode` reads it (`automate-lanes.d/wave-mode.sh`). */
+const WAVE_MODE = /^-\s*wave_mode:\s*(\S*)/;
 /** `## Current`'s `- wave: N | …`. */
 const CURRENT_WAVE = /^- wave:\s*([1-9]\d{0,3})\b/;
 
@@ -327,7 +335,15 @@ export function wavesOf(lines: readonly string[], progress: readonly string[]): 
     const lane = FLEET_CLOSEOUT_LANE.exec(line);
     if (lane !== null) lanes.add(lane[1] as string);
   }
-  return { current, built, closed_out: lanes.size };
+  // Loomwright's own rule: the first `wave_mode` line wins, and any value but `off` reads `on`.
+  let mode: "on" | "off" | null = null;
+  for (const line of section(lines, "Run Config") ?? []) {
+    const m = WAVE_MODE.exec(line);
+    if (m === null) continue;
+    mode = m[1] === "off" ? "off" : "on";
+    break;
+  }
+  return { current, built, closed_out: lanes.size, mode };
 }
 
 function parallelOf(lines: readonly string[]): number | null {
