@@ -1226,11 +1226,6 @@ export function escalateRunQuestion(
 type CarriedEvidence = { readonly recommendation?: string; readonly evidence: readonly Citation[] };
 
 /**
- * D96: the recommendation and evidence an escalation carries, or the refusal. Evidence quotes are checked verbatim as an
- * answer's citations are (auto mode: D65's wider roots). An escalation that holds the owner a new card (`carded`) on the
- * ground risky or diversion must say what it recommends and cite what it read: the owner decides from the card.
- */
-/**
  * The roots a lane question's citations may come from beyond the run's checkout and the Manager's memory: the lane's
  * own `.supervisor/requirements/` and `.supervisor/jobs/`. The lane answer and the lane escalation (D96) both read
  * them here, so the escalation's evidence check is the answer's.
@@ -1240,6 +1235,11 @@ function laneCitationRoots(checkout: string, parentRunId: string, lane: string):
   return [join(laneDir, ".supervisor", "requirements"), join(laneDir, ".supervisor", "jobs")];
 }
 
+/**
+ * D96: the recommendation and evidence an escalation carries, or the refusal. Evidence quotes are checked verbatim as an
+ * answer's citations are (auto mode: D65's wider roots). An escalation that holds the owner a new card (`carded`) on the
+ * ground risky or diversion must say what it recommends and cite what it read: the owner decides from the card.
+ */
 function escalationEvidence(
   store: Store,
   input: { readonly recommendation?: string; readonly evidence?: readonly Citation[] },
