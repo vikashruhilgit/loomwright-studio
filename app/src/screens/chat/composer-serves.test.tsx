@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// D114: beside the composer's Workspace picker, which projects the member serves now (`GET /agents/:id` `serves`),
+// D115: beside the composer's Workspace picker, which projects the member serves now (`GET /agents/:id` `serves`),
 // so the picker (the charter's workspaces only) is never read as "what it's working on". The live case: LW Manager's
 // charter listed only studio-sandbox while it served loomwright (project 3) as Manager.
 import { screen, waitFor } from "@testing-library/react";
@@ -18,7 +18,7 @@ function picker(): HTMLSelectElement {
   return screen.getByLabelText("Workspace") as HTMLSelectElement;
 }
 
-describe("composer: what the member serves (D114)", () => {
+describe("composer: what the member serves (D115)", () => {
   it("names the served projects, and the one its charter doesn't list, with a link to Team", async () => {
     const k = kit({
       roster: [agent("wright"), agent("lw-manager", { display_name: "LW Manager" })],
@@ -47,7 +47,7 @@ describe("composer: what the member serves (D114)", () => {
     expect(screen.queryByTestId("chat-serves-unlisted")).toBeNull();
   });
 
-  it("says nothing for a member that serves no project, or a kernel before D114", async () => {
+  it("says nothing for a member that serves no project, or a kernel before D115", async () => {
     const k = kit({ threads: { pim: thread([]) } });
     await renderChat(k, "#/chat/pim");
     await waitFor(() => expect([...picker().options].map((o) => o.textContent)).toEqual(["No workspace", "~/work/a"]));

@@ -8,7 +8,7 @@
 //           POST /agents               body: a charter; the owner's create (`createAgent`)
 //           POST /agents/:id/rename    body {display_name}
 //           POST /agents/:id/set       body {field, value}: one scalar setting, or the connectors grant, in the file
-//           POST /agents/:id/workspaces/add  body {path}: D114, the owner's confirm of one folder `charterReach`
+//           POST /agents/:id/workspaces/add  body {path}: D115, the owner's confirm of one folder `charterReach`
 //                                      flags (a Manager slot or sessions outside the charter); refused to a session
 //           POST /agents/:id/off       status off (never deletes a file)
 //           POST /agents/:id/on        status active (refused `archived` while archived)
@@ -159,7 +159,7 @@ export interface RosterEntry {
   /** Its usage state and last use, against the owner's window (hk-1). */
   readonly usage: Usage;
   /**
-   * D114: how many folders the member reaches (a project's Manager slot, sessions started there) that no workspace in
+   * D115: how many folders the member reaches (a project's Manager slot, sessions started there) that no workspace in
    * its charter holds (`charterReach`); null when its settings file does not read ok (unknown, never none). Always 0
    * for Wright, which has no charter workspaces.
    */
@@ -340,7 +340,7 @@ function trackerAccessOf(store: Store, row: AgentRow, settings: unknown): unknow
   return items.flatMap((i) => (i.tracker === undefined ? [] : [{ duty: i.tracker.duty, source: i.tracker.source, status: i.tracker.status, line: i.tracker.sentence }]));
 }
 
-/** `GET /agents/:id`'s D114 fields: `serves` and `workspace_mismatches` (null when the charter's workspaces are unknown). */
+/** `GET /agents/:id`'s D115 fields: `serves` and `workspace_mismatches` (null when the charter's workspaces are unknown). */
 function reachOf(store: Store, row: AgentRow, listed: readonly string[] | null, homeDir: string): { serves: unknown[]; workspace_mismatches: unknown[] | null } {
   const reach = charterReach(store, row.id, row.display_name, listed, homeDir);
   return { serves: [...reach.serves], workspace_mismatches: reach.mismatches === null ? null : [...reach.mismatches] };
@@ -365,7 +365,7 @@ async function show(req: ContributedRouteRequest): Promise<ContributedRouteRespo
       },
       never: read.ok ? [...(read.settings.never ?? [])] : null,
       workspaces: read.ok ? [...(read.settings.workspaces ?? [])] : null,
-      // D114: the projects it serves as Manager, and each folder it reaches that no listed workspace holds.
+      // D115: the projects it serves as Manager, and each folder it reaches that no listed workspace holds.
       ...reachOf(req.store, row, read.ok ? (read.settings.workspaces ?? []) : null, homeDir),
       memory: { dir: paths.memoryDir, files: CREW_MEMORY_FILES.map((name, i) => ({ name, path: paths.memory[i], present: exists(paths.memory[i] as string) })) },
       charter: charterProse(row),
@@ -659,7 +659,7 @@ async function set(req: ContributedRouteRequest): Promise<ContributedRouteRespon
 
 /**
  * Write `next` over settings file `file`, whose bytes were `base` when read, and record `agent_settings_set` with
- * `payload`; the refusal, or undefined once written. The one write path of `set` and the D114 workspace add.
+ * `payload`; the refusal, or undefined once written. The one write path of `set` and the D115 workspace add.
  */
 function replaceSettingsFile(req: ContributedRouteRequest, file: string, base: Buffer, next: Body, payload: Body): ContributedRouteResponse | undefined {
   const text = `${JSON.stringify(next, null, 2)}\n`;
@@ -691,7 +691,7 @@ function replaceSettingsFile(req: ContributedRouteRequest, file: string, base: B
 }
 
 /**
- * D114: `POST /agents/:id/workspaces/add {path}`, the owner's confirm of the "add this workspace to the charter"
+ * D115: `POST /agents/:id/workspaces/add {path}`, the owner's confirm of the "add this workspace to the charter"
  * draft the Team inspector shows. Only a path `charterReach` flags now is taken (`not_offered` otherwise), so the
  * route widens a charter only to a folder the member already serves; a flagged path the settings reader would
  * refuse is refused with that reason (`workspace_blocked`). The API server refuses it to a kernel-started session

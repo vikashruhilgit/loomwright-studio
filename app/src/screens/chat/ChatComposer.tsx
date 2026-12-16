@@ -10,7 +10,7 @@
 // listed workspace is preselected; a remembered one the list no longer has
 // becomes "No workspace" (and stays so) once the list has answered.
 //
-// D114: beside the picker, a line says which projects the member serves now (its Manager slots, `GET /agents/:id`
+// D115: beside the picker, a line says which projects the member serves now (its Manager slots, `GET /agents/:id`
 // `serves`), so the picker, which lists only the charter's workspaces, is never read as "what it's working on". A
 // served project the charter doesn't list is named as such, with a link to Team, where the owner can add it.
 // The memory is a per-bridge map here, not in the live store: that store
@@ -101,7 +101,7 @@ export function servedName(p: ServedProject): string {
   return from.split("/").filter((s) => s !== "").pop() ?? from;
 }
 
-/** D114: the line beside the picker, or undefined when the member serves no project (or the kernel predates D114). */
+/** D115: the line beside the picker, or undefined when the member serves no project (or the kernel predates D115). */
 export function servesLine(agentName: string, serves: readonly ServedProject[]): { readonly text: string; readonly unlisted: readonly string[] } | undefined {
   if (serves.length === 0) return undefined;
   const names = serves.map(servedName);
@@ -150,7 +150,7 @@ function useWorkspaces(api: StudioBridge, agent: string): WorkspacesState {
   return state.agent === agent ? state : { list: [], serves: [], error: "" };
 }
 
-/** D114: which projects the member serves, and which of them its charter doesn't list (so the picker can't offer them). */
+/** D115: which projects the member serves, and which of them its charter doesn't list (so the picker can't offer them). */
 function ServesLine({ agent, agentName, serves }: { readonly agent: string; readonly agentName: string; readonly serves: readonly ServedProject[] }) {
   const line = servesLine(agentName, serves);
   if (line === undefined) return null;

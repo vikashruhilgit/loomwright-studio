@@ -1,4 +1,4 @@
-// D114: where a crew member actually works, against the workspaces its charter lists.
+// D115: where a crew member actually works, against the workspaces its charter lists.
 //
 // A member reaches a folder by two paths its charter's `workspaces` never shows:
 //
@@ -150,7 +150,7 @@ function kindsCount(json: string | null): number {
   }
 }
 
-/** D114: whether `method path` is the owner's workspace add, which the API server refuses to a kernel-started session. */
+/** D115: whether `method path` is the owner's workspace add, which the API server refuses to a kernel-started session. */
 export function isAgentWorkspaceAdd(method: string | undefined, path: string): boolean {
   return method === "POST" && /^\/agents\/[^/]+\/workspaces\/add\/?$/.test(path);
 }

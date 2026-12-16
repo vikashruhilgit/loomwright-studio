@@ -220,7 +220,7 @@
   color: var(--danger);
   overflow-wrap: anywhere;
 }
-/* D114: a folder the member reaches outside its charter, and the draft that adds it. */
+/* D115: a folder the member reaches outside its charter, and the draft that adds it. */
 .team-insp-reach li + li {
   margin-top: var(--space-2);
 }

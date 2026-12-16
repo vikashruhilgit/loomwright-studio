@@ -798,7 +798,7 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       return;
     }
     if (isAgentWorkspaceAdd(req.method, path) && seenClientOf(req.headers) === "session") {
-      // D114: a crew member's charter workspaces are the owner's; a kernel-started session (the member included) never widens them.
+      // D115: a crew member's charter workspaces are the owner's; a kernel-started session (the member included) never widens them.
       req.resume();
       send(res, 403, { error: "session_refused", message: "a crew member's workspaces are the owner's to add: a session can't widen a charter" });
       return;

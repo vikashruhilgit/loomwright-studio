@@ -219,8 +219,8 @@ interface TeamCardProps {
  * The whole card is the one action: Enter, Space or a click opens it.
  */
 /**
- * D114: the card's flag when the member reaches folders its charter doesn't list (a Manager slot, sessions started
- * there), from the roster's `workspace_mismatches`; nothing at 0, unknown (`null`) or from a kernel before D114.
+ * D115: the card's flag when the member reaches folders its charter doesn't list (a Manager slot, sessions started
+ * there), from the roster's `workspace_mismatches`; nothing at 0, unknown (`null`) or from a kernel before D115.
  */
 export function reachText(agent: RosterEntry): string | undefined {
   const n = agent.workspace_mismatches;

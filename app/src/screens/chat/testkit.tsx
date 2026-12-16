@@ -183,7 +183,7 @@ export interface KitState {
   /** Older pages, keyed `<agent> <before>`. */
   pages: Record<string, ThreadResponse>;
   workspaces: Record<string, readonly string[] | null>;
-  /** D114: `GET /agents/:id` `serves` per agent (absent: the field is left out, as a kernel before D114 sends). */
+  /** D115: `GET /agents/:id` `serves` per agent (absent: the field is left out, as a kernel before D115 sends). */
   serves: Record<string, readonly ServedProject[]>;
   /** POST answers by `"POST <path>"`, defaulting to 200 `{}` (202 for `/ask`). */
   posts: Record<string, (req: ApiRequest) => ApiResult<unknown>>;

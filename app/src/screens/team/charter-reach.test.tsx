@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// D114: the Team card and inspector flag a crew member that works outside its charter (a project's Manager slot,
+// D115: the Team card and inspector flag a crew member that works outside its charter (a project's Manager slot,
 // sessions started in a folder no listed workspace holds), and "Add to charter…" opens a draft whose only send is the
 // owner's "Add workspace" (`POST /agents/:id/workspaces/add`). The live case: LW Manager, charter studio-sandbox only,
 // Manager of loomwright (project 3).
@@ -118,7 +118,7 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-describe("works outside its charter (D114)", () => {
+describe("works outside its charter (D115)", () => {
   it("the card flags it; Wright's never does", async () => {
     await startTeam();
     expect(within(card("LW Manager")).getByTestId("team-card-reach").textContent).toBe("Works in 1 folder its charter doesn't list");

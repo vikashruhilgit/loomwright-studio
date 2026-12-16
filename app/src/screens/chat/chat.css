@@ -307,7 +307,7 @@
   max-width: 320px;
   margin-bottom: var(--space-2);
 }
-/* D114: which projects the member serves, under the Workspace picker. */
+/* D115: which projects the member serves, under the Workspace picker. */
 .chat-serves {
   margin: var(--space-1) 0 0;
   font-size: var(--type-caption-size);

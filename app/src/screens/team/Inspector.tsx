@@ -26,7 +26,7 @@
 //   roster-based Grant GitHub or Revoke; plus, per connected MCP kind (Jira,
 //   ClickUp), what the agent holds (the same `connectors`) as a list of capabilities
 //   in words (raw tool names when the kernel sent none), unknown for Wright.
-// - D114: under Workspaces, the projects the member serves as Manager (`serves`) and each folder it reaches that no
+// - D115: under Workspaces, the projects the member serves as Manager (`serves`) and each folder it reaches that no
 //   listed workspace holds (`workspace_mismatches`: a Manager slot, sessions started there), in the kernel's words.
 //   "Add to charter…" opens a draft (the workspaces list as it would be, the new path marked), and only its "Add
 //   workspace" calls `POST /agents/:id/workspaces/add`: nothing is added without the owner's confirm.
@@ -141,7 +141,7 @@ function List({ items, empty, mono = false, testId }: { readonly items: readonly
   );
 }
 
-/** D114: the heading over the folders a member reaches that its charter doesn't list. */
+/** D115: the heading over the folders a member reaches that its charter doesn't list. */
 export const REACH_HEADING = "Works outside its charter";
 
 /** A served project's name: its repo's, else its folder's. */
@@ -151,9 +151,9 @@ function projectName(path: string, repo: string | null): string {
 }
 
 /**
- * D114: the projects the member serves as Manager, then each folder it reaches that no listed workspace holds, each
+ * D115: the projects the member serves as Manager, then each folder it reaches that no listed workspace holds, each
  * with "Add to charter…" (when the kernel says it can be a workspace). The draft shows the list as it would be; only
- * its "Add workspace" sends. Nothing for a kernel before D114 (no `serves`), and nothing invented when the workspaces
+ * its "Add workspace" sends. Nothing for a kernel before D115 (no `serves`), and nothing invented when the workspaces
  * are unknown (`null`).
  */
 function Reach({ detail, busy, onAdd }: { readonly detail: AgentDetailResponse; readonly busy: boolean; readonly onAdd: (path: string) => void }) {

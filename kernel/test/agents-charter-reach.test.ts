@@ -1,4 +1,4 @@
-// D114: a crew member's charter shows the projects it actually serves. `charterReach` flags each folder the member
+// D115: a crew member's charter shows the projects it actually serves. `charterReach` flags each folder the member
 // reaches (a project's Manager slot, sessions started there) that no workspace in its charter holds; `GET /agents/:id`
 // carries `serves` and `workspace_mismatches`, the roster a count; `POST /agents/:id/workspaces/add` is the owner's
 // confirm of one flagged path, refused to a session and for any path not flagged. The live case is lw-manager on
@@ -96,7 +96,7 @@ function liveCase(): void {
   session.run(sandbox, "2026-12-09T02:50:46.666Z");
 }
 
-describe("charterReach (D114)", () => {
+describe("charterReach (D115)", () => {
   it("flags the served project its charter doesn't list, with its sessions, and never the member's own memory dir", () => {
     liveCase();
     const reach = charterReach(env.store, "lw-manager", "LW Manager", [sandbox], join(root, "home"));
@@ -147,7 +147,7 @@ describe("charterReach (D114)", () => {
   });
 });
 
-describe("the routes (D114)", () => {
+describe("the routes (D115)", () => {
   it("GET /agents/:id carries serves and the mismatch; GET /agents its count", async () => {
     liveCase();
     const shown = await api("GET", "/agents/lw-manager");
@@ -190,7 +190,7 @@ describe("the routes (D114)", () => {
 
   it("refuses a flagged path the settings reader would refuse, writing nothing", async () => {
     liveCase();
-    const docs = join(process.env.HOME ?? "/Users/x", "Documents", "d114-not-a-real-repo");
+    const docs = join(process.env.HOME ?? "/Users/x", "Documents", "d115-not-a-real-repo");
     env.store.prepare("INSERT INTO sessions (agent, status, cwd, started_at) VALUES ('lw-manager', 'completed', ?, 't')").run(docs);
     expect(await api("POST", "/agents/lw-manager/workspaces/add", { path: docs })).toMatchObject({ status: 409, body: { error: "workspace_blocked" } });
     expect(events(env.store, "agent_settings_set")).toEqual([]);
