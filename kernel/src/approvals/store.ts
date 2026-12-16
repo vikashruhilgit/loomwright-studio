@@ -314,6 +314,11 @@ export interface ApprovalView {
    * nothing Studio saw. Present only when the event records it (a card decided before D90 has none).
    */
   readonly answered_by?: AnsweredBy;
+  /**
+   * D107: on a pending kernel-held action card, its two answers, as every surface draws them (`KERNEL_HELD_CHOICES`):
+   * the first approves once, the second denies, and no Always. Absent on every other approval.
+   */
+  readonly choices?: readonly HeldCardChoice[];
 }
 
 const COLUMNS = "id, requesting_agent, requesting_session, action, payload_json, requested_at, status, decision, decided_by, decided_at, playbook";
@@ -588,9 +593,11 @@ export function approvalView(store: Store, row: ApprovalRow): ApprovalView {
   const refused = row.status === "pending" ? otherRefusal(store, row) : undefined;
   // D90: the owner's hold (`./hold.ts`), read here directly (hold.ts imports this module).
   const heldAt = row.status === "pending" ? store.prepare<[number], string | null>("SELECT owner_hold_at FROM approvals WHERE id = ?").pluck().get(row.id) : null;
+  const choices = row.status === "pending" ? heldChoicesOf(row) : undefined;
   return {
     ...rest, payload: parsed(raw), playbook: approvalPlaybook(store, row), ...(display === null ? {} : { display }), ...apply, ...(refused === undefined ? {} : { other_refused: refused }),
     ...(typeof heldAt === "string" ? { owner_hold: { held_at: heldAt } } : {}),
+    ...(choices === undefined ? {} : { choices }),
   };
 }
 
@@ -882,6 +889,44 @@ export const STEP_LOOP_CARD_SOURCE = "run-step-loop" as const;
  * yes (Retry, once they have signed in to Claude again in Terminal) the kernel queues one resume of each run it held.
  */
 export const RUN_LOGIN_CARD_SOURCE = "run-login" as const;
+
+/** One answer a kernel-held card takes (D107): the button's words and the decision it makes. */
+export interface HeldCardChoice {
+  readonly label: string;
+  readonly decision: "once" | "deny";
+}
+
+/**
+ * D107: the two answers of each kernel-held action card, by its payload `source`. This is the one table every surface
+ * draws a held card's buttons from: the gateway's cards (`../gateway/cards.ts`) and the app, through
+ * `ApprovalView.choices`. Before it the app drew Allow once / Always / Deny on every card, so the run-login card
+ * (card 202, 2026-12-16) said "sign in again in Terminal, then Retry" over buttons that never said Retry. A held card
+ * never takes Always: no session or playbook asked for it.
+ */
+export const KERNEL_HELD_CHOICES: Readonly<Record<string, readonly [HeldCardChoice, HeldCardChoice]>> = Object.freeze({
+  [HEALTH_KILL_CARD_SOURCE]: [{ label: "Kill", decision: "once" }, { label: "Don't kill", decision: "deny" }],
+  [KERNEL_HELD_CARD_SOURCE]: [{ label: "Run", decision: "once" }, { label: "Don't run", decision: "deny" }],
+  [LANE_WATCHDOG_CARD_SOURCE]: [{ label: "Wake it", decision: "once" }, { label: "Leave it", decision: "deny" }],
+  [RUN_STALL_CARD_SOURCE]: [{ label: "Resume it", decision: "once" }, { label: "Leave it", decision: "deny" }],
+  // D98: Resume it wakes the coordinator once; Leave it keeps the run on the Tasks page, whose card has Retire.
+  [STEP_LOOP_CARD_SOURCE]: [{ label: "Resume it", decision: "once" }, { label: "Leave it", decision: "deny" }],
+  // D102: Retry resumes each run the expired run login held, once the owner has signed in again in Terminal.
+  [RUN_LOGIN_CARD_SOURCE]: [{ label: "Retry", decision: "once" }, { label: "Leave it", decision: "deny" }],
+  // D96: the yes sends the Manager's recommendation as the owner's reply; the no leaves the question to the owner.
+  [MANAGER_ESCALATION_CARD_SOURCE]: [{ label: "Send its recommendation", decision: "once" }, { label: "I'll answer it", decision: "deny" }],
+} satisfies Record<string, readonly [HeldCardChoice, HeldCardChoice]>);
+
+/**
+ * The answers of approval `row` when it is a kernel-held action card (no requesting session, no questions, a source in
+ * `KERNEL_HELD_CHOICES`), else `undefined`: the card takes the ordinary Allow once / Always / Deny, or its questions.
+ */
+export function heldChoicesOf(row: Pick<ApprovalRow, "payload_json" | "requesting_session">): readonly HeldCardChoice[] | undefined {
+  if (row.requesting_session !== null) return undefined;
+  const payload = parsed(row.payload_json);
+  if (ownerQuestionsOf(payload) !== undefined) return undefined;
+  const source = typeof payload === "object" && payload !== null ? (payload as { source?: unknown }).source : undefined;
+  return typeof source === "string" && Object.hasOwn(KERNEL_HELD_CHOICES, source) ? KERNEL_HELD_CHOICES[source] : undefined;
+}
 
 /**
  * Whether `row` is a card the kernel holds itself: no requesting session (only the kernel can request one) and the
