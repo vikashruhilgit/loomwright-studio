@@ -1,0 +1,15 @@
+{
+  "//": "D104: the owner's words for every (effects/sections) pair at version 18.20.0. The kernel (cockpitLine, test/d104-update-cockpit-status.test.ts) and the app (cockpitText, app/src/screens/loomwright/cockpit-text.test.ts) both pin these lines.",
+  "version": "18.20.0",
+  "lines": {
+    "declared/declared": "Loomwright 18.20.0 declares its own command effects and cockpit, so Studio reads them from its contract (no pin is needed).",
+    "declared/pinned": "Loomwright 18.20.0 declares its own command effects, so Studio reads them from its contract; its reports, actions and signals come from Studio's pin.",
+    "declared/unchecked": "Loomwright 18.20.0 declares its own command effects, so Studio reads them from its contract; it declares no reports, actions or signals and Studio pins none, so project pages fall back to Catch up.",
+    "pinned/declared": "Studio has a cockpit pin for Loomwright 18.20.0's command effects; its reports, actions and signals come from its contract.",
+    "pinned/pinned": "Studio has a cockpit pin for Loomwright 18.20.0.",
+    "pinned/unchecked": "Studio has a cockpit pin for Loomwright 18.20.0's command effects; it declares no reports, actions or signals and Studio pins none, so project pages fall back to Catch up.",
+    "unread/declared": "Studio has no cockpit pin for Loomwright 18.20.0's command effects, and its contract declares none, so every Loomwright command counts as outward until one is written; its reports, actions and signals come from its contract.",
+    "unread/pinned": "Studio has no cockpit pin for Loomwright 18.20.0's command effects, and its contract declares none, so every Loomwright command counts as outward until one is written; its reports, actions and signals come from Studio's pin.",
+    "unread/unchecked": "Studio has no cockpit pin for Loomwright 18.20.0, and its contract declares no command effects: project pages fall back to Catch up, and every Loomwright command counts as outward until one is written."
+  }
+}

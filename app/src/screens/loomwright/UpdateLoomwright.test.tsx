@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it } from "vitest";
 import type { PluginUpdateHoldSession, PluginUpdateResponse, PluginUpdateRun } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { HOLD_KEEPS_RUNNING_TEXT, UPDATE_CLICK_SLOW_TEXT, UpdateLoomwright, holdLastText, holdSessionText, notePathText, runResultText, updateSummary, waitingText } from "./UpdateLoomwright";
+import { HOLD_KEEPS_RUNNING_TEXT, UPDATE_CLICK_SLOW_TEXT, UpdateLoomwright, cockpitText, holdLastText, holdSessionText, notePathText, runResultText, updateSummary, waitingText } from "./UpdateLoomwright";
 
 afterEach(cleanup);
 
@@ -197,6 +197,33 @@ describe("UpdateLoomwright", () => {
     expect(link.textContent).toBe("memory/shared/loomwright-updates/18.11.0-to-18.12.0.md");
     expect(screen.getByTestId("loomwright-update-output").textContent).toContain("✔ Updated loomwright to 18.12.0");
     expect(screen.getByTestId("loomwright-update").textContent).not.toMatch(/claude code/i);
+  });
+
+  it("D104: after an update to a version whose contract declares its effects and cockpit, says so and never says 'outward' (notification 401, 18.20.0)", async () => {
+    const fake = fakeBridge();
+    const run = updated({ before: "18.19.0", after: "18.20.0", pinned: true, cockpit: { effects: "declared", sections: "declared" } });
+    fake.route("GET /loomwright/plugin-update", () => ok(view({ installed: { version: "18.20.0", reason: null }, installed_pinned: true, installed_cockpit: { effects: "declared", sections: "declared" }, run })));
+    render(<UpdateLoomwright api={fake.bridge} pollMs={10_000} />);
+    const line = await screen.findByTestId("loomwright-update-pinned");
+    expect(line.textContent).toContain("Loomwright 18.20.0 declares its own command effects and cockpit");
+    expect(screen.queryByTestId("loomwright-update-nopin")).toBeNull();
+    expect(screen.getByTestId("loomwright-update").textContent).not.toContain("No cockpit pin");
+  });
+
+  it("D104: effects declared and sections pinned reads neither Catch up nor outward, and every pair says outward only for unread effects (review of #486)", async () => {
+    const fake = fakeBridge();
+    const run = updated({ before: "18.11.0", after: "18.11.4", pinned: true, cockpit: { effects: "declared", sections: "pinned" } });
+    fake.route("GET /loomwright/plugin-update", () => ok(view({ installed: { version: "18.11.4", reason: null }, installed_pinned: true, run })));
+    render(<UpdateLoomwright api={fake.bridge} pollMs={10_000} />);
+    const line = await screen.findByTestId("loomwright-update-pinned");
+    expect(line.textContent).toBe("Loomwright 18.11.4 declares its own command effects, so Studio reads them from its contract; its reports, actions and signals come from Studio's pin.");
+    for (const effects of ["declared", "pinned", "unread"] as const) {
+      for (const sections of ["declared", "pinned", "unchecked"] as const) {
+        const text = cockpitText("18.20.0", { effects, sections });
+        expect(text.includes("outward")).toBe(effects === "unread");
+        expect(text.includes("Catch up")).toBe(sections === "unchecked");
+      }
+    }
   });
 
   it("calls onUpdated once when the update it started ends", async () => {

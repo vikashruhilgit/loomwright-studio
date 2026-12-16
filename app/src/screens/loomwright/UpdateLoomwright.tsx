@@ -13,7 +13,10 @@ import type { PluginUpdateHoldSession, PluginUpdateHoldView, PluginUpdateRespons
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { cancelUpdateHold, readPluginUpdate, replyProblem, setUnattendedUpdate, startPluginUpdate, startUpdateHold, stopForUpdateHold, usePolledRead } from "./cockpit-api";
+import { cockpitText } from "./cockpit-text";
 import { workspaceLink } from "./route";
+
+export { cockpitText } from "./cockpit-text";
 
 /** The note's path from `memory/` on (the Memory screen's tree), or the path as given. Pure. */
 export function notePathText(path: string): string {
@@ -111,6 +114,7 @@ export interface UpdateLoomwrightProps {
   /** Called once an update the owner started here ends, so the page reads its reports and pin again. */
   readonly onUpdated?: () => void;
 }
+
 
 export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightProps) {
   const [confirming, setConfirming] = useState(false);
@@ -415,12 +419,12 @@ function RunResult({ run, now }: { readonly run: PluginUpdateRun; readonly now: 
       </p>
       {run.state === "updated" && run.pinned === false ? (
         <p className="loomwright-problem" data-testid="loomwright-update-nopin">
-          Studio has no cockpit pin for Loomwright {run.after}. Until one is written, project pages fall back to Catch up, and every Loomwright command counts as outward (the strongest effect), so each start asks as an outward one would.
+          {`${cockpitText(run.after ?? "(unknown)", run.cockpit ?? { effects: "unread", sections: "unchecked" })} Each start asks as an outward one would.`}
         </p>
       ) : null}
       {run.state === "updated" && run.pinned === true ? (
         <p className="loomwright-quiet" data-testid="loomwright-update-pinned">
-          Studio has a cockpit pin for Loomwright {run.after}.
+          {cockpitText(run.after ?? "(unknown)", run.cockpit ?? { effects: "pinned", sections: "pinned" })}
         </p>
       ) : null}
       {run.state === "updated" ? (
