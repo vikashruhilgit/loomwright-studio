@@ -325,10 +325,10 @@ export async function checkRunSteps(store: Store, deps: RunStepCheckDeps): Promi
     const m = e.marker;
     try {
       let ended: string | undefined;
+      let record: Record<string, unknown> | undefined;
       if (e.ended === undefined) {
         const code = readExit(m.exit);
         const ownerEnd = endReason(store, m.session);
-        let record: Record<string, unknown> | undefined;
         if (code !== undefined) record = { outcome: "exited", code };
         else if (!(await stillRuns(m, procs))) record = { outcome: "died" };
         else if (killSwitch || ownerEnd === "owner_stop" || ownerEnd === "owner_kill") {
@@ -344,15 +344,21 @@ export async function checkRunSteps(store: Store, deps: RunStepCheckDeps): Promi
           record = { outcome: "killed", by: killSwitch ? "kill_switch" : ownerEnd };
         }
         if (record === undefined) continue;
+      }
+      const outcome = e.ended?.outcome ?? (record?.outcome as string);
+      // D110: a lane-wait end that only relays questions Studio cards, read (async) before the settle's transaction.
+      const run = outcome === "exited" ? laneRunOf(store, m) : undefined;
+      const relay = run === undefined ? undefined : await relayCardedOf(store, run, m.output, deps);
+      // D113: the end is recorded only now, with its settle and no await between. A step not yet recorded ended holds
+      // the lane watchdog (`comingFor`); an end recorded before the relay read left a window, as long as that read, in
+      // which another pass saw the step ended and its end-wake not yet queued, and woke the coordinator itself.
+      if (record !== undefined) {
         const at = deps.now().toISOString();
         appendEvent(store, RUN_STEP_ENDED_EVENT, { sessionId: m.session, taskId: null }, { step: m.step, run_id: m.run_id, checkout: m.checkout, ...record, last_line: lastOutputLine(m.output), ...(deps.wokeFromSleep === undefined ? {} : { after_sleep: deps.wokeFromSleep }) }, at);
-        e.ended = { outcome: record.outcome as string, at };
-        ended = e.ended.outcome;
+        e.ended = { outcome, at };
+        ended = outcome;
       }
-      // D110: a lane-wait end that only relays questions Studio cards, read (async) before the settle's transaction.
-      const run = e.ended.outcome === "exited" ? laneRunOf(store, m) : undefined;
-      const relay = run === undefined ? undefined : await relayCardedOf(store, run, m.output, deps);
-      const s = settle(store, m, e.ended.outcome, deps, relay);
+      const s = settle(store, m, outcome, deps, relay);
       out.push({ step: m.step, ...(ended === undefined ? {} : { ended }), ...s });
     } catch {
       // Read again on the next pass.
