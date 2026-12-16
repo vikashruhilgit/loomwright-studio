@@ -148,6 +148,29 @@ describe("the app watch (D112)", () => {
     expect(notifications()).toEqual([]);
   });
 
+  it("a kernel whose ticks stay late (every 6-8 s for a minute) still notices a silent app, exactly once", async () => {
+    await beat({ pid: PID });
+    run(TICK_MS);
+    const gaps = [6_000, 7_000, 8_000, 6_500, 7_500, 6_000, 8_000, 7_000, 6_000];
+    for (const gap of gaps) {
+      clock += gap;
+      void watch.pass({ store, now });
+    }
+    expect(events(store, APP_UNRESPONSIVE_EVENT)).toHaveLength(1);
+    expect(notifications()).toHaveLength(1);
+  });
+
+  it("a slow kernel with a healthy app raises nothing: the beats read between late ticks keep it armed", async () => {
+    await beat({ pid: PID });
+    for (let i = 0; i < 10; i += 1) {
+      clock += 7_000;
+      void watch.pass({ store, now });
+      // The app beat during the stretch; the poll phase reads it before the next tick.
+      await beat({ pid: PID });
+    }
+    expect(notifications()).toEqual([]);
+  });
+
   it("refuses a kernel session's beat and any other body, and records nothing for them", async () => {
     expect(await beat({ pid: PID }, { client: "session" })).toEqual({ status: 403, body: { error: "session_refused" } });
     for (const body of [undefined, null, {}, { pid: "1200" }, { pid: 0 }, { pid: 1 }, { pid: 1.5 }, { pid: PID, closing: false }, { pid: PID, closing: "yes" }]) {

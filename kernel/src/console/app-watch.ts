@@ -13,9 +13,10 @@
 // The beat comes from a timer on the app's main thread, the very thread that hangs, so its silence is the signal.
 //
 // Fail-safe on both sides: the kernel arms only after a first beat (an app that never runs, or an older one that does
-// not beat, is never reported), one episode raises one notification, and a tick that comes late (the kernel itself
-// was stalled) restarts the window instead of blaming the app. The clock is monotonic, so a wall-clock step never
-// fires it; on macOS it does not advance while the machine sleeps, so a sleep is not a silence either.
+// not beat, is never reported), and one episode raises one notification. A tick that comes late (the kernel itself
+// was stalled) is not judged, but only one in a row: beats sent during the stall are read before the next tick, and a
+// kernel that stays slow still notices a hang. The clock is monotonic, so a wall-clock step never fires it; on macOS
+// it does not advance while the machine sleeps, so a sleep is not a silence either.
 // A heartbeat is never an owner act: `countsAsOwnerSeen` leaves this route out (D51's seen hook).
 //
 // Mechanism only (invariant 1): it reports a fact and does nothing to the app (invariant 2: the owner quits it).
@@ -69,6 +70,8 @@ export function createAppWatch(deps: AppWatchDeps = {}): { readonly routes: read
   /** The current episode, when the app is silent past the window. */
   let hungSince: number | undefined;
   let lastTick: number | undefined;
+  /** The previous tick was late and was not judged. */
+  let forgaveLast = false;
 
   const silentSeconds = (until: number): number => (beat === undefined ? 0 : Math.round((until - beat.at) / 1000));
 
@@ -92,11 +95,16 @@ export function createAppWatch(deps: AppWatchDeps = {}): { readonly routes: read
     const previous = lastTick;
     lastTick = t;
     if (beat === undefined) return;
-    // A late tick: the kernel itself was not running. The app's beats may be waiting unread, so restart the window.
-    if (previous !== undefined && t - previous > hangAfterMs / 2) {
-      if (hungSince === undefined) beat.at = t;
+    // A late tick: the kernel itself was not running, and the app's beats from that stretch may still be unread on the
+    // socket (the timer can run before the poll phase reads them). Skip judging this one tick, without moving the
+    // window: by the next tick the loop has read them. Only one tick in a row is skipped, so a kernel whose ticks
+    // stay late (5-10 s blocks under load, OPEN_QUESTIONS) still judges every other tick and a hang still fires.
+    const late = previous !== undefined && t - previous > hangAfterMs / 2;
+    if (late && !forgaveLast) {
+      forgaveLast = true;
       return;
     }
+    forgaveLast = false;
     if (t - beat.at <= hangAfterMs) return;
     const at = ctx.now().toISOString();
     if (!isAlive(beat.pid)) {
