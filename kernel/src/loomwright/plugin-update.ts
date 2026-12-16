@@ -30,9 +30,11 @@
 //
 // After an update: the version watcher (`./version-note.ts`) is asked to check now, so its note
 // (`memory/shared/loomwright-updates/<old>-to-<new>.md`) and notification exist when the page says the update is done.
-// The answer also says whether Studio has a cockpit pin for the new version (`isExactCockpitPin`); without one the page
-// falls back to Catch up and treats every command as outward until a pin is written
-// (`docs/evidence/pin-loomwright-18.11.0.md`).
+// The answer also says where Studio reads the new version's cockpit from (`installCockpitOf`, D104): the new install's
+// own contract when it declares its command effects and sections (Loomwright 18.16.0+ declares effects, 18.19.0+
+// reports, actions and signals), else Studio's exact pin, else nowhere. Only then does the page fall back to Catch up
+// and treat every command as outward (`docs/evidence/pin-loomwright-18.11.0.md`). It reads the same contract that
+// session policy reads (`resolveCockpitContract`), so it reports what policy does and never changes it.
 //
 // D66, the unattended update (S8): an owner switch, `<dataDir>/config/loomwright-unattended-update.json`, absent = off
 // (the default; `config/` is protected from every session). While it is on, each loop tick checks for a safe point
@@ -58,7 +60,11 @@ import { recordNotification } from "../notifications/record.js";
 import { writeFileAtomic } from "../tools/handoff.js";
 import { readBounded } from "./bounded-read.js";
 import { workspaceRunningOf } from "./catalogue.js";
-import { isExactCockpitPin } from "./pin-adoption.js";
+import type { CockpitStatus } from "./cockpit-contract.js";
+import { resolveCockpitContract } from "./cockpit-contract.js";
+import { readLoomwrightContract } from "./contract.js";
+import { effectsOf, isExactCockpitPin } from "./pin-adoption.js";
+import type { CatchUpEffects } from "./pin-adoption.js";
 import { VERSION_NOTES_DIR, VERSION_NOTE_SOURCE, safeVersionComponent } from "./version-note.js";
 
 /** The marketplace the update refreshes. A constant: never taken from a request. */
@@ -165,6 +171,53 @@ export function readInstalledVersion(file: string): VersionRead {
   const user = entries.find((e) => isObject(e) && e.scope === "user");
   if (!isObject(user)) return { version: null, reason: `${UPDATE_PLUGIN} has no user-scope install` };
   return versionOf(user.version, file, `${UPDATE_PLUGIN}'s user-scope entry`);
+}
+
+/** The user-scope entry's absolute `installPath`, or null when it can't be read (then only the pin table is asked). */
+export function readInstalledPath(file: string): string | null {
+  const json = readJson(file);
+  if (!json.ok) return null;
+  const plugins = isObject(json.value) ? json.value.plugins : undefined;
+  const entries = isObject(plugins) ? plugins[UPDATE_PLUGIN] : undefined;
+  const user = Array.isArray(entries) ? entries.find((e) => isObject(e) && e.scope === "user") : undefined;
+  const path = isObject(user) ? user.installPath : undefined;
+  return typeof path === "string" && isAbsolute(path) ? path : null;
+}
+
+/**
+ * Where Studio reads an install's cockpit from (D104): `effects` is where its command effects come from (`declared` by
+ * its contract, an exact `pinned` row, or `unread`, when every command reads outward); `sections` is its reports,
+ * actions, setup and signals (`CockpitStatus`). Read from `<installPath>/capabilities.json` through the same
+ * `resolveCockpitContract` that session policy uses, so this reports policy and never changes it. A contract that is
+ * missing, unreadable, invalid, or names another `plugin_version` is not trusted: then only the pin table is asked.
+ */
+export interface InstallCockpit {
+  readonly effects: CatchUpEffects;
+  readonly sections: CockpitStatus;
+}
+
+export function installCockpitOf(installPath: string | null, version: string): InstallCockpit {
+  const pinOnly: InstallCockpit = isExactCockpitPin(version) ? { effects: "pinned", sections: "pinned" } : { effects: "unread", sections: "unchecked" };
+  if (installPath === null) return pinOnly;
+  try {
+    const contract = readLoomwrightContract(installPath, { warn: () => undefined });
+    if (contract.plugin_version !== version) return pinOnly;
+    return { effects: effectsOf(contract), sections: resolveCockpitContract(contract).cockpit_status };
+  } catch {
+    return pinOnly;
+  }
+}
+
+/** Whether Studio reads an install's command effects (declared or pinned): false means every command reads outward. */
+const knowsEffects = (c: InstallCockpit): boolean => c.effects !== "unread";
+
+/** One line for the owner: where the new version's cockpit is read from, and what still falls back. */
+export function cockpitLine(version: string, c: InstallCockpit): string {
+  if (c.effects === "unread") return `Studio has no cockpit pin for ${version}, and its contract declares no command effects: project pages fall back to Catch up, and every Loomwright command counts as outward until one is written.`;
+  if (c.effects === "pinned") return `Studio has a cockpit pin for ${version}.`;
+  return c.sections === "declared"
+    ? `Loomwright ${version} declares its own command effects and cockpit, so Studio reads them from its contract (no pin is needed).`
+    : `Loomwright ${version} declares its own command effects, so Studio reads them from its contract; it declares no reports, actions or signals, so project pages fall back to Catch up.`;
 }
 
 /** The `loomwright` plugin's `version` in the atelier marketplace's `marketplace.json`. */
@@ -378,8 +431,13 @@ export interface UpdateRun {
   readonly message: string | null;
   /** The version watcher's note and notification for this update (`updated` only); null when none was found. */
   readonly note: { readonly path: string | null; readonly notification_id: number | null } | null;
-  /** Whether Studio has a cockpit pin for `after` (`updated` only). */
+  /**
+   * Whether Studio reads `after`'s command effects, from its contract or an exact pin (`updated` only); false: every
+   * command reads outward. D104: before, this asked only the pin table.
+   */
   readonly pinned: boolean | null;
+  /** Where `after`'s cockpit is read from (`updated` only). */
+  readonly cockpit: InstallCockpit | null;
 }
 
 /** `GET /loomwright/plugin-update`: what the page shows before and after the owner's click. */
@@ -389,8 +447,10 @@ export interface PluginUpdateView {
   readonly installed: VersionRead;
   /** The marketplace's version as it reads now (before the click, the copy last fetched). */
   readonly marketplace: VersionRead;
-  /** The installed version has an exact cockpit pin in this build. */
+  /** Studio reads the installed version's command effects (its contract declares them, or an exact pin; D104). */
   readonly installed_pinned: boolean | null;
+  /** Where the installed version's cockpit is read from; null when the version can't be read. */
+  readonly installed_cockpit: InstallCockpit | null;
   readonly binary: string | null;
   readonly commands: readonly string[];
   readonly blockers: readonly UpdateBlocker[];
@@ -438,13 +498,15 @@ function pathsOf(deps: PluginUpdateDeps): { readonly installed: string; readonly
 export function pluginUpdateView(deps: PluginUpdateDeps): PluginUpdateView {
   const paths = pathsOf(deps);
   const installed = readInstalledVersion(paths.installed);
+  const installedCockpit = installed.version === null ? null : installCockpitOf(readInstalledPath(paths.installed), installed.version);
   const configured = deps.configuredDir !== undefined && deps.configuredDir.trim() !== "" ? deps.configuredDir : null;
   return {
     plugin: UPDATE_PLUGIN,
     marketplace_name: UPDATE_MARKETPLACE,
     installed,
     marketplace: readMarketplaceVersion(paths.marketplace),
-    installed_pinned: installed.version === null ? null : isExactCockpitPin(installed.version),
+    installed_pinned: installedCockpit === null ? null : knowsEffects(installedCockpit),
+    installed_cockpit: installedCockpit,
     binary: resolveClaudeBinary(deps.env ?? process.env, paths.home, deps.isExecutable),
     commands: UPDATE_COMMANDS,
     ...updateCheck(deps.store, deps.workspaces(), deps.readRunState),
@@ -509,7 +571,7 @@ export function startPluginUpdate(deps: PluginUpdateDeps, opts: StartOptions = {
   if (blockers.length > 0) return { ok: false, error: "busy", message: `Loomwright is in use: ${blockers.map((b) => b.text).join("; ")}`, blockers };
 
   const before = readInstalledVersion(paths.installed).version;
-  let run: UpdateRun = { state: "running", by, started_at: deps.now().toISOString(), finished_at: null, step: "marketplace", before, marketplace: null, after: null, steps: [], message: null, note: null, pinned: null };
+  let run: UpdateRun = { state: "running", by, started_at: deps.now().toISOString(), finished_at: null, step: "marketplace", before, marketplace: null, after: null, steps: [], message: null, note: null, pinned: null, cockpit: null };
   RUNS.set(deps.store, run);
   appendEvent(deps.store, UPDATE_STARTED_EVENT, NO_REF, { by, before, pending: opts.pending ?? null }, run.started_at);
   const set = (patch: Partial<UpdateRun>): UpdateRun => {
@@ -566,7 +628,8 @@ export function startPluginUpdate(deps: PluginUpdateDeps, opts: StartOptions = {
         // The watcher's own due work checks again within a minute; the note is looked up below either way.
       }
       note ??= findNote(deps.store, before, after);
-      return end("updated", `Loomwright ${before ?? "(unknown)"} → ${after}`, { after, note, pinned: isExactCockpitPin(after) });
+      const cockpit = installCockpitOf(readInstalledPath(paths.installed), after);
+      return end("updated", `Loomwright ${before ?? "(unknown)"} → ${after}`, { after, note, pinned: knowsEffects(cockpit), cockpit });
     } catch (err) {
       return end("failed", `the update stopped: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -767,7 +830,7 @@ function notifyUnattended(store: Store, run: UpdateRun, setting: UnattendedUpdat
     const body = [
       why,
       `The same two commands as Update Loomwright ran: ${UPDATE_COMMANDS.join(", then ")}.`,
-      run.pinned === true ? `Studio has a cockpit pin for ${run.after}.` : `Studio has no cockpit pin for ${run.after}: project pages fall back to Catch up, and every Loomwright command counts as outward until one is written.`,
+      cockpitLine(run.after ?? "(unknown)", run.cockpit ?? { effects: run.pinned === true ? "pinned" : "unread", sections: "unchecked" }),
       ...(lines.length === 0 ? [] : ["Waiting work that resumes on the new version (Loomwright resumes it, not Studio):", ...lines]),
       ...(run.note?.path == null ? [] : [`What changed: ${run.note.path}`]),
     ].join("\n");

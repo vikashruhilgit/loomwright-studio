@@ -199,6 +199,17 @@ describe("UpdateLoomwright", () => {
     expect(screen.getByTestId("loomwright-update").textContent).not.toMatch(/claude code/i);
   });
 
+  it("D104: after an update to a version whose contract declares its effects and cockpit, says so and never says 'outward' (notification 401, 18.20.0)", async () => {
+    const fake = fakeBridge();
+    const run = updated({ before: "18.19.0", after: "18.20.0", pinned: true, cockpit: { effects: "declared", sections: "declared" } });
+    fake.route("GET /loomwright/plugin-update", () => ok(view({ installed: { version: "18.20.0", reason: null }, installed_pinned: true, installed_cockpit: { effects: "declared", sections: "declared" }, run })));
+    render(<UpdateLoomwright api={fake.bridge} pollMs={10_000} />);
+    const line = await screen.findByTestId("loomwright-update-pinned");
+    expect(line.textContent).toContain("Loomwright 18.20.0 declares its own command effects and cockpit");
+    expect(screen.queryByTestId("loomwright-update-nopin")).toBeNull();
+    expect(screen.getByTestId("loomwright-update").textContent).not.toContain("No cockpit pin");
+  });
+
   it("calls onUpdated once when the update it started ends", async () => {
     const fake = fakeBridge();
     let current = view();

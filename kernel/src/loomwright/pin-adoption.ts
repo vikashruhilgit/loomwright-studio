@@ -148,7 +148,8 @@ function declaredSections(contract: CockpitContractInput): { readonly reports: b
   return { reports: cockpit.reports !== null, actions: cockpit.actions !== null, signals: cockpit.signals !== null, setup: cockpit.setup !== null };
 }
 
-function effectsOf(contract: CockpitContractInput): CatchUpEffects {
+/** Where a contract's command effects come from: its own declaration, Studio's exact pin, or nowhere (`unread`: every command reads outward). */
+export function effectsOf(contract: CockpitContractInput): CatchUpEffects {
   const declares = contract.cockpit?.command_effects_declared === true || contract.commands.some((c) => c.effect !== undefined || c.exclusive !== undefined);
   if (declares) return "declared";
   if (isExactCockpitPin(contract.plugin_version)) return "pinned";

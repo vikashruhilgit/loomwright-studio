@@ -415,12 +415,16 @@ function RunResult({ run, now }: { readonly run: PluginUpdateRun; readonly now: 
       </p>
       {run.state === "updated" && run.pinned === false ? (
         <p className="loomwright-problem" data-testid="loomwright-update-nopin">
-          Studio has no cockpit pin for Loomwright {run.after}. Until one is written, project pages fall back to Catch up, and every Loomwright command counts as outward (the strongest effect), so each start asks as an outward one would.
+          Studio has no cockpit pin for Loomwright {run.after}, and its contract declares no command effects. Until one is written, project pages fall back to Catch up, and every Loomwright command counts as outward (the strongest effect), so each start asks as an outward one would.
         </p>
       ) : null}
       {run.state === "updated" && run.pinned === true ? (
         <p className="loomwright-quiet" data-testid="loomwright-update-pinned">
-          Studio has a cockpit pin for Loomwright {run.after}.
+          {run.cockpit?.effects === "declared"
+            ? run.cockpit.sections === "declared"
+              ? `Loomwright ${run.after} declares its own command effects and cockpit, so Studio reads them from its contract (no pin is needed).`
+              : `Loomwright ${run.after} declares its own command effects, so Studio reads them from its contract; it declares no reports, actions or signals, so project pages fall back to Catch up.`
+            : `Studio has a cockpit pin for Loomwright ${run.after}.`}
         </p>
       ) : null}
       {run.state === "updated" ? (

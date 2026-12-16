@@ -4093,7 +4093,16 @@ export interface PluginUpdateRun {
   readonly steps: readonly PluginUpdateStep[];
   readonly message: string | null;
   readonly note: { readonly path: string | null; readonly notification_id: number | null } | null;
+  /** D104: Studio reads `after`'s command effects (its contract declares them, or an exact pin); false: every command reads outward. */
   readonly pinned: boolean | null;
+  /** D104: where `after`'s cockpit is read from (`updated` only). */
+  readonly cockpit?: InstallCockpit | null;
+}
+
+/** D104: where Studio reads an install's cockpit from: its command effects, and its reports, actions, setup and signals. */
+export interface InstallCockpit {
+  readonly effects: "declared" | "pinned" | "unread";
+  readonly sections: "declared" | "pinned" | "unchecked";
 }
 
 /** D62: `GET`/`POST /loomwright/plugin-update`: the versions, the two commands, what blocks an update now, and the current or last one. */
@@ -4103,6 +4112,7 @@ export interface PluginUpdateResponse {
   readonly installed: PluginVersionRead;
   readonly marketplace: PluginVersionRead;
   readonly installed_pinned: boolean | null;
+  readonly installed_cockpit?: InstallCockpit | null;
   readonly binary: string | null;
   readonly commands: readonly string[];
   readonly blockers: readonly { readonly workspace_id: number | null; readonly text: string }[];
