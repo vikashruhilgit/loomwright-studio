@@ -49,7 +49,7 @@ import { endReason, queueCoordinatorWake, queuedLaunchOf, wakeBlock } from "../l
 import type { CoordinatorWakeDeps } from "../loomwright/coordinator-wake.js";
 import { openLaneRuns } from "../loomwright/lane-watch.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
-import { STEP_LOOP_REPEAT_CEILING, holdLoopedStep, settleStepLoopCards, stepKind, stepLoopOf } from "./step-loop.js";
+import { STEP_LOOP_REPEAT_CEILING, chainWords, holdLoopedStep, settleStepLoopCards, stepKind, stepLoopOf } from "./step-loop.js";
 
 /** Where steps live, under the data dir (protected from every session, as the whole data dir is). */
 export const RUN_STEP_DIR = "run-steps";
@@ -372,12 +372,13 @@ function settle(store: Store, m: RunStepMarker, outcome: string, deps: RunStepCh
       appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "joined", queue_id: queued }, at);
       return { settled: "joined" as const, queue_id: queued };
     }
-    // D98: the same step failed again with nothing new in between, past the ceiling: no wake, one owner card.
+    // D98: the same step failed again with nothing new in between, past the ceiling: no wake, one owner card. D101: the
+    // same for a step that ended well each time while nothing in the run moved (each woken coordinator re-armed it).
     const loop = stepLoopOf(store, run, m.checkout ?? resolvedPath(run.checkout), m.step);
     if (loop !== undefined && loop.repeats >= STEP_LOOP_REPEAT_CEILING) {
       const card = holdLoopedStep(store, run, loop, now);
-      const why = `step_loop: ${loop.kind} failed ${loop.links.length} times in a row`;
-      appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "looped", why, repeats: loop.repeats, approval_id: card.approval_id }, at);
+      const why = `step_loop: ${loop.kind} ${chainWords(loop.chain, loop.links.length)}`;
+      appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "looped", why, chain: loop.chain, repeats: loop.repeats, approval_id: card.approval_id }, at);
       return { settled: "looped" as const, why };
     }
     const block = wakeBlock(store, run, { run_status: "running", lanes: [], waves: [] }, deps);
@@ -420,8 +421,10 @@ export function sessionWorkFacts(store: Store, id: number, procs: Pick<RunStepPr
       .pluck()
       .get(RUN_STEP_SETTLED_EVENT, s.step);
     if (looped !== undefined) {
-      const p = JSON.parse(looped) as { repeats?: unknown; approval_id?: unknown };
-      lines.push(`The kernel did not wake the coordinator for step ${s.step}'s end: the same step failed ${typeof p.repeats === "number" ? p.repeats + 1 : "several"} times in a row with no lane, PR or owner event in between, so the owner has ${typeof p.approval_id === "number" ? `card #${p.approval_id}` : "a card"} to resume or leave the run (D98).`);
+      const p = JSON.parse(looped) as { repeats?: unknown; approval_id?: unknown; chain?: unknown };
+      const times = typeof p.repeats === "number" ? `${p.repeats + 1} times` : "several times";
+      const what = p.chain === "no_progress" ? `the same step ended ${times} in a row with each woken coordinator re-arming it and no lane, wave, PR or owner event in between (D101)` : `the same step failed ${times} in a row with no lane, PR or owner event in between (D98)`;
+      lines.push(`The kernel did not wake the coordinator for step ${s.step}'s end: ${what}, so the owner has ${typeof p.approval_id === "number" ? `card #${p.approval_id}` : "a card"} to resume or leave the run.`);
     }
   }
   return lines;

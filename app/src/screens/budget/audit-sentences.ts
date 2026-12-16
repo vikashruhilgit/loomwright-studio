@@ -559,11 +559,12 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     if (f.settled === "woke") return "The kernel woke the run's coordinator after its step ended.";
     if (f.settled === "joined") return "A step ended while the run's next start was already queued; nothing more was needed.";
+    if (f.settled === "looped" && f.chain === "no_progress") return `A kernel run step ended again with nothing in the run moving since the last wakes, so the kernel did not wake the run's coordinator${paren(g("why"))}.`;
     if (f.settled === "looped") return `A kernel run step failed again the same way, so the kernel did not wake the run's coordinator${paren(g("why"))}.`;
     return `A kernel run step ended and the kernel told you${paren(g("why"))}.`;
   },
   // D98 (`kernel/src/sessions/step-loop.ts`): the same step of a run failed again with no lane, PR or owner event in
-  // between, past the kernel's ceiling. `run_step_loop` `{step, run_id, lane_run, kind, repeats, ceiling, steps,
+  // between, past the kernel's ceiling. D101: or it ended well again while nothing in the run moved (`chain: "no_progress"`). `run_step_loop` `{step, run_id, lane_run, kind, repeats, ceiling, steps,
   // approval_id, card: "raised" | "pending" | "already_asked"}`; `run_step_loop_settled` `{approval_id, lane_run,
   // outcome: "woke" | "left" | "not_woken" | "withdrawn"}`.
   run_step_loop: (p) => {
@@ -572,7 +573,17 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const times = typeof f.repeats === "number" && Number.isFinite(f.repeats) ? ` ${f.repeats + 1} times in a row` : " again";
     const card = typeof f.approval_id === "number" && Number.isFinite(f.approval_id) ? ` (#${f.approval_id})` : "";
     const asked = f.card === "raised" ? `, so it stopped waking the coordinator and asked you in Approvals${card}` : `; the kernel did not wake the coordinator, and you were already asked${card}`;
+    if (f.chain === "no_progress") return `Run${withText(g("run_id"), " ")}'s step${withText(g("kind"), " ")} woke its coordinator${times} with nothing in the run moving${asked}.`;
     return `Run${withText(g("run_id"), " ")}'s step${withText(g("kind"), " ")} failed${times}${asked}.`;
+  },
+  // D101 (`kernel/src/loomwright/coordinator-wake.ts` `recordLaneStates`): the lane watch's read of a run's lane and
+  // wave states, recorded when it changed. `{lane_run, parent_run_id, run_status, lanes: {<lane>: <state>}, waves}`.
+  lane_states_seen: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const lanes = typeof f.lanes === "object" && f.lanes !== null && !Array.isArray(f.lanes) ? Object.keys(f.lanes as Record<string, unknown>).length : undefined;
+    const count = lanes === undefined ? "" : ` (${lanes} lane${lanes === 1 ? "" : "s"})`;
+    return `The kernel saw run${withText(g("parent_run_id"), " ")}'s lanes change state${count}.`;
   },
   run_step_loop_settled: (p) => {
     const f = fields(p);

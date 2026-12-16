@@ -96,6 +96,13 @@ export const COORDINATOR_WAKE_CLEARED_EVENT = "coordinator_wake_cleared";
 export const COORDINATOR_WAKE_UNLAUNCHED_EVENT = "coordinator_wake_unlaunched";
 /** D81: the event of a re-arm after a kernel policy denial: the linked run, the denied session and the keys it re-arms. */
 export const COORDINATOR_WAKE_REARMED_EVENT = "coordinator_wake_rearmed";
+/**
+ * D101: the run's lane and wave states as the lane watch last read them, recorded only when they differ from the last
+ * record: `{lane_run, parent_run_id, run_status, lanes: {<lane>: <state>}, waves: {<pr>: <state>}}`. A step that ended
+ * well and whose woken coordinator re-armed it with no such change between is a wake that moved nothing
+ * (`../sessions/step-loop.ts`).
+ */
+export const LANE_STATES_EVENT = "lane_states_seen";
 /** When this kernel process started: the command policy it enforces is the one compiled into it (D81). */
 export const KERNEL_STARTED_AT: Date = new Date(Date.now() - Math.round(process.uptime() * 1000));
 /** The queue `source_ref` prefix of a wake (`lw-coordinator-wake:<lane_run>:<n>`). */
@@ -398,6 +405,11 @@ export function policyRearm(store: Store, run: LaneRunRow, doc: WakeDoc, keys: r
   const rearm = keys.filter((k) => !isMergeKey(k));
   if (rearm.length === 0) return undefined;
   if (doc.lanes.some((l) => l.state === LANE_QUESTION_STATE)) return undefined;
+  // D101: a kernel run step of the run not yet seen to end (by the kernel's ledger, live or not: a gone group is recorded
+  // died by the next check) will wake the coordinator itself when it ends (D95). The refused session went on to arm it,
+  // so its turn was not spent, and a re-arm now only starts a second coordinator beside that step (live, 2026-12-15:
+  // 17:18Z re-armed 640's turn while its lane-wait ran, and 643 started a second lane-wait; 18:06Z did the same for 647).
+  if (openRunStepsOf(store, run.checkout, run.parent_run_id, () => true).length > 0) return undefined;
   // The run's newest kernel run session: a resume that refused work may never have been linked (it ended before the
   // lane watch's next pass), so `coordinator_session` alone can name an older one (live: 507 beside linked 505).
   const session = Math.max(run.coordinator_session, latestRunSessionOf(store, run.checkout, run.parent_run_id) ?? 0);
@@ -697,6 +709,12 @@ export async function wakeCoordinators(store: Store, deps: CoordinatorWakeDeps):
         continue;
       }
       try {
+        // D101: the same read, recorded when the run's lane or wave states changed (a step loop's progress signal).
+        recordLaneStates(store, r, doc, deps.now());
+      } catch {
+        // Recorded on a later pass.
+      }
+      try {
         out.push(applyWake(store, r, doc, deps, await mergeDecision(store, r, doc, install, deps, run)));
         // D87: the same read, for the watchdog: a wait nothing acts on gets a wake or a card within the owner's period.
         watchLanes(store, r, doc, deps);
@@ -714,6 +732,33 @@ export async function wakeCoordinators(store: Store, deps: CoordinatorWakeDeps):
     }
   }
   return out;
+}
+
+/** A lane-status read as the record D101 compares: run status, each lane's state and each wave's, in a stable order. */
+function laneStatesOf(doc: WakeDoc): { readonly run_status: string | null; readonly lanes: Record<string, string>; readonly waves: Record<string, string | null> } {
+  const lanes: Record<string, string> = {};
+  for (const l of [...doc.lanes].sort((a, b) => a.lane.localeCompare(b.lane))) lanes[l.lane] = l.state;
+  const waves: Record<string, string | null> = {};
+  for (const w of [...doc.waves].sort((a, b) => a.pr.localeCompare(b.pr))) waves[w.pr] = w.state;
+  return { run_status: doc.run_status, lanes, waves };
+}
+
+/**
+ * D101: record `run`'s lane and wave states from this pass's read when they differ from the last record (or none was
+ * made yet). Answers whether it recorded. Exported for the tests; `wakeCoordinators` is the caller.
+ */
+export function recordLaneStates(store: Store, run: LaneRunRow, doc: WakeDoc, now: Date): boolean {
+  const states = laneStatesOf(doc);
+  const last = store
+    .prepare<[string, number], string>("SELECT payload_json FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id DESC LIMIT 1")
+    .pluck()
+    .get(LANE_STATES_EVENT, run.id);
+  if (last !== undefined) {
+    const p = JSON.parse(last) as { run_status?: unknown; lanes?: unknown; waves?: unknown };
+    if (JSON.stringify({ run_status: p.run_status ?? null, lanes: p.lanes, waves: p.waves }) === JSON.stringify(states)) return false;
+  }
+  appendEvent(store, LANE_STATES_EVENT, { sessionId: null, taskId: null }, { lane_run: run.id, parent_run_id: run.parent_run_id, ...states }, now.toISOString());
+  return true;
 }
 
 /** One pass at a time per store, at most every `LANE_WATCH_MS`. */
