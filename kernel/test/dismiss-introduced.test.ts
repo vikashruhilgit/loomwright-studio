@@ -1,7 +1,7 @@
 // An AUT-DISMISS question labels each dismissed finding that names a commit on the PR's own branch "introduced by this
 // PR", on the card and in the Manager's wake. Seen live 2026-12-12: card #143 (lane L9 of run automate-2026-12-09-005520,
 // vikashruhilgit/loomwright#1171) listed finding 2, "prose_of() regression from 6352e3d0", and 6352e3d0 is #1171's own
-// heal commit. Manager session 517 answered "Fix none (follow-up all)" and the PR shipped the bug. CARD_143 is that
+// heal commit. Manager session 517 answered "Fix none (follow-up all)" (c66d4a37 had already fixed it). CARD_143 is that
 // card's stored question text, byte for byte (studio.db, approvals.id = 143); PR_1171 is #1171's commit list as
 // `gh api repos/vikashruhilgit/loomwright/pulls/1171/commits` returned it on 2026-12-12.
 

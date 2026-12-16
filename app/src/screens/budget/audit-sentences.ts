@@ -218,6 +218,10 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     // D92: the kernel holds a card when the Manager picks an option Loomwright's catalog marks owner-only.
     if (g("by") === "kernel") {
       const card = g("id") === undefined ? "a question card" : `question card ${g("id")}`;
+      // D105: an AUT-DISMISS answer that would leave a flagged finding unfixed.
+      if (g("rule") === "dismiss_flagged_finding") {
+        return `Studio held ${card} for you: ${g("proposed_by") ?? "the Manager"} picked ${g("option") === undefined ? "an option" : `"${g("option")}"`}${withText(g("kind"), " on ")}, which would leave a finding marked for your ruling, or introduced by the PR, unfixed, so it was not applied.`;
+      }
       return `Studio held ${card} for you: ${g("proposed_by") ?? "the Manager"} picked ${g("option") === undefined ? "an option" : `"${g("option")}"`}${withText(g("kind"), " on ")}, which Loomwright marks owner-only, so it was not applied.`;
     }
     return `You held ${g("id") === undefined ? "a question card" : `question card ${g("id")}`} to answer it yourself: no automatic answer${withText(g("client"), " · in ")}.`;
