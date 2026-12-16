@@ -30,6 +30,14 @@
 // nothing more. The card is withdrawn when the chain is broken some other way (a progress event, or the step ending
 // well). There is no wall-clock window: elapsed time is not progress, so two failures an hour apart are as much a loop
 // as two a minute apart. Lifecycle stays the kernel's (invariant 2); the owner is never given a command to type.
+//
+// D101 (live, same run, 2026-12-15 16:49Z–18:06Z): host-run `lane-wait` steps that exited 0 ("lane-wait: relaunch — …")
+// woke coordinators 643, 645 and 647, and each re-armed lane-wait without running `lane-launch`. D98 counted none of
+// them, because no end failed. So an end that exited 0 starts a second kind of chain (`no_progress`): the run's earlier
+// well ends of the same step, with no progress between them. Progress here also includes a change in the run's lane or
+// wave states, which the lane watch records (`lane_states_seen`, `../loomwright/coordinator-wake.ts`). A D81 re-arm's
+// wake is a link in either chain, never progress: it re-delivers keys already woken for. The ceiling and the card are
+// D98's. Failed and well ends never chain together.
 
 import { STEP_LOOP_CARD_SOURCE, requestApproval } from "../approvals/store.js";
 import { AUTOMATE_RUN_KEY } from "../automate/run-sessions.js";
@@ -37,7 +45,7 @@ import { appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
-import { COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_REF, queueCoordinatorWake, queuedLaunchOf } from "../loomwright/coordinator-wake.js";
+import { COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_REARMED_EVENT, COORDINATOR_WAKE_REF, LANE_STATES_EVENT, queueCoordinatorWake, queuedLaunchOf } from "../loomwright/coordinator-wake.js";
 import { lastCoordinatorMessage } from "../loomwright/run-stall.js";
 import { openLaneRuns } from "../loomwright/lane-watch.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
@@ -62,22 +70,32 @@ export const STEP_LOOP_CARD_WAKE_BY = "step_loop_card";
 /** The card's display bound. */
 const MAX_DISPLAY = 4_000;
 
-/** One ended step in a chain, from the kernel's ledger. */
+/** One link of a chain, from the kernel's ledger: a step's end, or (D101) a D81 re-arm's wake, which brought no news. */
 export interface StepLink {
+  readonly via: "step" | "rearm";
+  /** The step's id, or `rearm:<event id>` for a re-arm. */
   readonly step: string;
   readonly session: number;
   readonly command: string;
   readonly outcome: string;
   readonly code: number | null;
   readonly last_line: string | null;
-  /** The `run_step_ended` event's id and time. */
+  /** The `run_step_ended` (or `coordinator_wake_rearmed`) event's id and time. */
   readonly end_id: number;
   readonly at: string;
 }
 
-/** The chain of same failed steps that ends in one step's end, newest first, and its repeats (length minus one). */
+/**
+ * What a chain's step ends have in common: `failed` (D98: each exited non-zero or died), or `no_progress` (D101: each
+ * exited 0, and nothing the kernel can see moved between them, so each woken coordinator re-armed the step and changed
+ * nothing in the run's lanes, waves, owner events or PRs).
+ */
+export type StepChain = "failed" | "no_progress";
+
+/** The chain of same steps that ends in one step's end, newest first, and its repeats (length minus one). */
 export interface StepLoop {
   readonly kind: string;
+  readonly chain: StepChain;
   readonly links: readonly StepLink[];
   readonly repeats: number;
 }
@@ -121,6 +139,7 @@ function markersOf(store: Store, runId: string, checkout: string): Map<string, R
 function linkOf(row: EndedRow, marker: Record<string, unknown> | undefined): StepLink | undefined {
   if (marker === undefined || typeof row.payload.step !== "string") return undefined;
   return {
+    via: "step",
     step: row.payload.step,
     session: typeof marker.session === "number" ? marker.session : 0,
     command: typeof marker.command === "string" ? marker.command : "",
@@ -132,25 +151,55 @@ function linkOf(row: EndedRow, marker: Record<string, unknown> | undefined): Ste
   };
 }
 
+/** Whether a ended-step payload exited 0: the step ran to its end and reported (D101). */
+export function isWellEnd(p: { readonly outcome?: unknown; readonly code?: unknown }): boolean {
+  return p.outcome === "exited" && p.code === 0;
+}
+
+/**
+ * Whether `coordinator_wake` event `wakeId` of linked run `laneRun` is a D81 re-arm's wake: the run's newest wake-ledger
+ * event before it is a `coordinator_wake_rearmed` (both are written in one transaction, the re-arm first). Its keys are
+ * keys already woken for, so it is not news (D101).
+ */
+function isRearmWake(store: Store, laneRun: number, wakeId: number): boolean {
+  const kind = store
+    .prepare<[string, string, number, number], string>(
+      "SELECT kind FROM events WHERE kind IN (?, ?) AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? AND id < ? ORDER BY id DESC LIMIT 1",
+    )
+    .pluck()
+    .get(COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_REARMED_EVENT, laneRun, wakeId);
+  return kind === COORDINATOR_WAKE_REARMED_EVENT;
+}
+
 /**
  * The first progress event of linked run `run` with an id in (`fromId`, `toId`), as a short reason, or `undefined`.
- * Progress is what the kernel itself recorded about the run's lanes, PRs or owner; never a session's words. Reads only.
+ * Progress is what the kernel itself recorded about the run's lanes, PRs or owner; never a session's words. A D81
+ * re-arm's wake is not progress (D101: it re-delivers keys already woken for). With `laneStates` (D101's chains of steps
+ * that ended well), a change in the run's lane or wave states the lane watch recorded (`lane_states_seen`) is progress
+ * too: a coordinator that acted on the step's report moved a lane. Reads only.
  */
-export function progressBetween(store: Store, run: Pick<LaneRunRow, "id" | "parent_run_id" | "checkout">, fromId: number, toId: number): string | undefined {
+export function progressBetween(store: Store, run: Pick<LaneRunRow, "id" | "parent_run_id" | "checkout">, fromId: number, toId: number, opts: { readonly laneStates?: boolean } = {}): string | undefined {
   const rows = store
     .prepare<[number, number], { id: number; kind: string; payload_json: string }>(
       `SELECT id, kind, payload_json FROM events WHERE id > ? AND id < ? AND json_valid(payload_json)
-         AND kind IN ('coordinator_wake', 'lane_answered', 'lane_note_sent', 'lane_stop', 'run_reply_sent', 'automate_run_retired', 'event_enqueued')
+         AND kind IN ('coordinator_wake', 'lane_answered', 'lane_note_sent', 'lane_stop', 'run_reply_sent', 'automate_run_retired', 'event_enqueued', '${LANE_STATES_EVENT}')
        ORDER BY id`,
     )
     .all(fromId, toId);
   for (const r of rows) {
     const p = JSON.parse(r.payload_json) as Record<string, unknown>;
     const ofRun = p.lane_run === run.id || p.parent_run_id === run.parent_run_id || p.run_id === run.parent_run_id;
+    if (r.kind === LANE_STATES_EVENT) {
+      if (opts.laneStates === true && p.lane_run === run.id) return `lane_states: event ${r.id}`;
+      continue;
+    }
     if (r.kind === COORDINATOR_WAKE_EVENT) {
       if (p.lane_run !== run.id) continue;
       // D63's lane or wave event (no `by`), or a wake on the owner's yes to a kernel card of the run.
-      if (p.by === undefined && Array.isArray(p.keys) && p.keys.length > 0) return `lane_event: event ${r.id} (${(p.keys as unknown[]).join(", ")})`;
+      if (p.by === undefined && Array.isArray(p.keys) && p.keys.length > 0) {
+        if (isRearmWake(store, run.id, r.id)) continue;
+        return `lane_event: event ${r.id} (${(p.keys as unknown[]).join(", ")})`;
+      }
       if (p.by === "watchdog_card" || p.by === "run_stall_card" || p.by === STEP_LOOP_CARD_WAKE_BY) return `owner_yes: event ${r.id} (${String(p.by)})`;
       continue;
     }
@@ -178,9 +227,23 @@ export function progressBetween(store: Store, run: Pick<LaneRunRow, "id" | "pare
   return undefined;
 }
 
+/** The run's D81 re-arms, as chain links (D101: each woke a coordinator for keys already woken for). */
+function rearmLinksOf(store: Store, laneRun: number): StepLink[] {
+  return store
+    .prepare<[string, number], { id: number; at: string; session: number | null }>(
+      "SELECT id, at, json_extract(payload_json, '$.session') AS session FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id",
+    )
+    .all(COORDINATOR_WAKE_REARMED_EVENT, laneRun)
+    .map((r) => ({ via: "rearm" as const, step: `rearm:${r.id}`, session: typeof r.session === "number" ? r.session : 0, command: "", outcome: "rearmed", code: null, last_line: null, end_id: r.id, at: r.at }));
+}
+
 /**
- * The chain of same failed steps of `run` that ends in step `step`'s end (event `endId`), or `undefined` when that end
- * is not a failure. Reads the ledger only.
+ * The chain of same steps of `run` that ends in step `step`'s end, or `undefined` when that end neither failed nor
+ * exited 0 (a `killed` step is the owner's). D98: a failed end chains back through the run's earlier failed ends of the
+ * same step. D101: an end that exited 0 chains back through the run's earlier same steps that exited 0, with the run's
+ * lane and wave states unchanged between them (`progressBetween` with `laneStates`). In both, a D81 re-arm's wake between
+ * is a link too (a wake with no news), and any progress event, another step, or an end of the other kind ends the chain.
+ * Reads the ledger only.
  */
 export function stepLoopOf(store: Store, run: Pick<LaneRunRow, "id" | "parent_run_id" | "checkout">, checkout: string, step: string): StepLoop | undefined {
   const markers = markersOf(store, run.parent_run_id, checkout);
@@ -192,18 +255,29 @@ export function stepLoopOf(store: Store, run: Pick<LaneRunRow, "id" | "parent_ru
     .map((r) => ({ id: r.id, at: r.at, payload: JSON.parse(r.payload_json) as Record<string, unknown> }));
   const at = ends.findIndex((e) => e.payload.step === step);
   if (at < 0) return undefined;
-  const last = linkOf(ends[at] as EndedRow, markers.get(step));
-  if (last === undefined || !isFailedEnd(ends[at]?.payload ?? {})) return undefined;
+  const end = ends[at] as EndedRow;
+  const last = linkOf(end, markers.get(step));
+  if (last === undefined) return undefined;
+  const chain: StepChain | undefined = isFailedEnd(end.payload) ? "failed" : isWellEnd(end.payload) ? "no_progress" : undefined;
+  if (chain === undefined) return undefined;
+  const sameChain = chain === "failed" ? isFailedEnd : isWellEnd;
+  const opts = { laneStates: chain === "no_progress" };
   const kind = stepKind(last.command);
+  // The run's earlier ends and re-arms, newest first.
+  const earlier: (StepLink | { readonly other: true; readonly end_id: number })[] = [
+    ...ends.slice(0, at).map((e) => {
+      const link = linkOf(e, markers.get(String(e.payload.step)));
+      return link !== undefined && sameChain(e.payload) && stepKind(link.command) === kind ? link : { other: true as const, end_id: e.id };
+    }),
+    ...rearmLinksOf(store, run.id).filter((l) => l.end_id < end.id),
+  ].sort((a, b) => b.end_id - a.end_id);
   const links: StepLink[] = [last];
-  for (let i = at - 1; i >= 0; i--) {
-    const e = ends[i] as EndedRow;
-    const link = linkOf(e, markers.get(String(e.payload.step)));
-    if (link === undefined || !isFailedEnd(e.payload) || stepKind(link.command) !== kind) break;
-    if (progressBetween(store, run, link.end_id, (links[links.length - 1] as StepLink).end_id) !== undefined) break;
-    links.push(link);
+  for (const item of earlier) {
+    if ("other" in item) break;
+    if (progressBetween(store, run, item.end_id, (links[links.length - 1] as StepLink).end_id, opts) !== undefined) break;
+    links.push(item);
   }
-  return { kind, links, repeats: links.length - 1 };
+  return { kind, chain, links, repeats: links.length - 1 };
 }
 
 /** The step-loop cards of linked run `laneRun`: id, status, the chain's first step, and when requested. */
@@ -221,16 +295,31 @@ function oneLine(text: string, max: number): string {
   return t.length <= max ? t : `${t.slice(0, max - 1)}…`;
 }
 
+/** One link as a card line: a step's end with its exit status and last line, or a re-arm's wake. */
+function linkLine(l: StepLink): string {
+  if (l.via === "rearm") return `After a kernel restart, the kernel woke the coordinator again at ${l.at} for keys already woken for (a re-arm of session ${l.session}'s turn, which its policy had refused a call).`;
+  return `Session ${l.session}'s step ${l.outcome === "died" ? "died with no exit status" : `exited ${l.code ?? "?"}`} at ${l.at}: ${oneLine(l.last_line ?? "(no output)", 400)}`;
+}
+
+/** What a chain did, in a few words: "failed 3 times in a row" or "woke 3 coordinators in a row with nothing moving". */
+export function chainWords(chain: StepChain, links: number): string {
+  return chain === "failed" ? `failed ${links} times in a row` : `woke ${links} coordinators in a row with nothing moving`;
+}
+
 /** The card's display: what failed, how often, what the kernel did, the choices, then the coordinator's words. Pure but for the message read. */
 function displayOf(run: LaneRunRow, loop: StepLoop, message: ReturnType<typeof lastCoordinatorMessage>): string {
   const oldestFirst = [...loop.links].reverse();
   const head = [
     `Run: ${run.parent_run_id} in ${run.checkout}`,
-    `The kernel ran \`${loop.kind}\` for the run's coordinator ${oldestFirst.length} times in a row, and it failed each time, with no new lane, PR or owner event in between. Each failure woke a new coordinator, so the kernel has stopped waking it.`,
-    ...oldestFirst.map((l, i) => `${i + 1}. Session ${l.session}'s step ${l.outcome === "died" ? "died with no exit status" : `exited ${l.code ?? "?"}`} at ${l.at}: ${oneLine(l.last_line ?? "(no output)", 400)}`),
+    loop.chain === "failed"
+      ? `The kernel ran \`${loop.kind}\` for the run's coordinator ${oldestFirst.length} times in a row, and it failed each time, with no new lane, PR or owner event in between. Each failure woke a new coordinator, so the kernel has stopped waking it.`
+      : `The kernel woke the run's coordinator ${oldestFirst.length} times in a row for \`${loop.kind}\`, and each time it re-armed the same step with no lane or wave changing state and no PR or owner event in between: the coordinators changed nothing the kernel can see. So the kernel has stopped waking it.`,
+    ...oldestFirst.map((l, i) => `${i + 1}. ${linkLine(l)}`),
   ];
   const tail = [
-    "Approve (Resume it): the kernel queues one resume of the run's coordinator. Do first whatever the lines above ask a person to do.",
+    loop.chain === "failed"
+      ? "Approve (Resume it): the kernel queues one resume of the run's coordinator. Do first whatever the lines above ask a person to do."
+      : "Approve (Resume it): the kernel queues one resume of the run's coordinator. The lines above are the step's report to its coordinator (Loomwright's words), which no coordinator acted on.",
     "Deny (Leave it): the run stays as it is, on the Tasks page, and nothing more is asked about this step. To retire the run, use Retire on its card there.",
   ];
   const label = message === undefined ? "The coordinator left no report Studio can read." : `Session ${message.from === "kernel_session" ? String(message.session) : "(Loomwright's resumer)"}'s report, in its own words (Studio hasn't checked it):`;
@@ -266,17 +355,18 @@ export function holdLoopedStep(store: Store, run: LaneRunRow, loop: StepLoop, no
       {
         agent: run.agent,
         sessionId: null,
-        action: `Run ${run.parent_run_id}: ${loop.kind} failed ${loop.links.length} times in a row, so the kernel stopped waking its coordinator`.slice(0, 200),
+        action: `Run ${run.parent_run_id}: ${loop.kind} ${chainWords(loop.chain, loop.links.length)}, so the kernel stopped waking its coordinator`.slice(0, 200),
         payload: {
           source: STEP_LOOP_CARD_SOURCE,
           lane_run: run.id,
           parent_run_id: run.parent_run_id,
           checkout: run.checkout,
           kind: loop.kind,
+          chain: loop.chain,
           first_step: first.step,
           last_step: last.step,
           repeats: loop.repeats,
-          steps: [...loop.links].reverse().map((l) => ({ step: l.step, session: l.session, outcome: l.outcome, code: l.code, last_line: l.last_line, at: l.at })),
+          steps: [...loop.links].reverse().map((l) => ({ via: l.via, step: l.step, session: l.session, outcome: l.outcome, code: l.code, last_line: l.last_line, at: l.at })),
         },
         source: "tool",
         notify: false,
@@ -288,8 +378,11 @@ export function holdLoopedStep(store: Store, run: LaneRunRow, loop: StepLoop, no
       store,
       {
         source: RUN_STEP_LOOP_SOURCE,
-        title: `Run ${run.parent_run_id} needs you: ${loop.kind} keeps failing`.slice(0, 200),
-        body: `The kernel ran ${loop.kind} ${loop.links.length} times in a row for the run's coordinator and it failed each time (last: ${oneLine(last.last_line ?? "no output", 600)}). It stopped waking the coordinator. The card in Approvals resumes it on your yes.`.slice(0, 2_000),
+        title: `Run ${run.parent_run_id} needs you: ${loop.kind} ${loop.chain === "failed" ? "keeps failing" : "keeps waking its coordinator for nothing"}`.slice(0, 200),
+        body: (loop.chain === "failed"
+          ? `The kernel ran ${loop.kind} ${loop.links.length} times in a row for the run's coordinator and it failed each time (last: ${oneLine(last.last_line ?? "no output", 600)}). It stopped waking the coordinator. The card in Approvals resumes it on your yes.`
+          : `The kernel woke the run's coordinator ${loop.links.length} times in a row for ${loop.kind}, and each time it re-armed the step with nothing in the run moving (last report: ${oneLine(last.last_line ?? "no output", 600)}). It stopped waking the coordinator. The card in Approvals resumes it on your yes.`
+        ).slice(0, 2_000),
         sessionId: last.session,
       },
       now,
@@ -300,7 +393,7 @@ export function holdLoopedStep(store: Store, run: LaneRunRow, loop: StepLoop, no
     store,
     RUN_STEP_LOOP_EVENT,
     { sessionId: last.session, taskId: null },
-    { step: last.step, run_id: run.parent_run_id, lane_run: run.id, kind: loop.kind, repeats: loop.repeats, ceiling: STEP_LOOP_REPEAT_CEILING, steps: [...loop.links].reverse().map((l) => l.step), approval_id: result.approval_id, card: result.card },
+    { step: last.step, run_id: run.parent_run_id, lane_run: run.id, kind: loop.kind, chain: loop.chain, repeats: loop.repeats, ceiling: STEP_LOOP_REPEAT_CEILING, steps: [...loop.links].reverse().map((l) => l.step), approval_id: result.approval_id, card: result.card },
     at,
   );
   return result;
@@ -324,12 +417,12 @@ export function settleStepLoopCards(store: Store, now: Date): { readonly approva
   const at = now.toISOString();
   for (const row of rows) {
     store.transaction(() => {
-      const p = JSON.parse(row.payload_json) as { lane_run?: unknown; kind?: unknown; checkout?: unknown };
+      const p = JSON.parse(row.payload_json) as { lane_run?: unknown; kind?: unknown; checkout?: unknown; chain?: unknown };
       const run = openLaneRuns(store).find((r) => r.id === p.lane_run);
       let outcome: string;
       let queueId: number | undefined;
       if (row.status === "pending") {
-        const why = run === undefined ? "run_closed" : brokenSince(store, run, row.id, typeof p.kind === "string" ? p.kind : "");
+        const why = run === undefined ? "run_closed" : brokenSince(store, run, row.id, typeof p.kind === "string" ? p.kind : "", p.chain === "no_progress" ? "no_progress" : "failed");
         if (why === undefined) return;
         if (store.prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = 'kernel', decided_at = ? WHERE id = ? AND status = 'pending'").run(at, row.id).changes !== 1) return;
         appendEvent(store, "approval_decided", { sessionId: null, taskId: null }, { id: row.id, decision: "deny", by: "kernel", action: row.action, withdrawn_question: `step_loop_broken: ${why}` }, at);
@@ -347,13 +440,18 @@ export function settleStepLoopCards(store: Store, now: Date): { readonly approva
   return out;
 }
 
-/** Why a pending card's chain no longer stands: a progress event of the run since the card, or the same step ending well. */
-function brokenSince(store: Store, run: LaneRunRow, approvalId: number, kind: string): string | undefined {
+/**
+ * Why a pending card's chain no longer stands: a progress event of the run since the card (for a D101 chain, a lane or
+ * wave changing state too), or (D98) the same step ending well. A D101 chain's step ending well again is the chain
+ * going on, so only progress withdraws its card.
+ */
+function brokenSince(store: Store, run: LaneRunRow, approvalId: number, kind: string, chain: StepChain): string | undefined {
   const asked = store.prepare<[number], number>("SELECT id FROM events WHERE kind = 'approval_requested' AND json_extract(payload_json, '$.id') = ? ORDER BY id LIMIT 1").pluck().get(approvalId);
   if (asked === undefined) return undefined;
   const top = (store.prepare<[], number>("SELECT COALESCE(MAX(id), 0) FROM events").pluck().get() ?? 0) + 1;
-  const progress = progressBetween(store, run, asked, top);
+  const progress = progressBetween(store, run, asked, top, { laneStates: chain === "no_progress" });
   if (progress !== undefined) return progress;
+  if (chain === "no_progress") return undefined;
   const markers = markersOf(store, run.parent_run_id, resolvedPath(run.checkout));
   const ends = store
     .prepare<[number, string], { id: number; payload_json: string }>("SELECT id, payload_json FROM events WHERE kind = 'run_step_ended' AND id > ? AND json_valid(payload_json) AND json_extract(payload_json, '$.run_id') = ? ORDER BY id")

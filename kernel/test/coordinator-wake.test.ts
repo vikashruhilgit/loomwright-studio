@@ -20,6 +20,7 @@ import type { ScriptRun } from "../src/loomwright/lanes.js";
 import { EventLoop, enqueueEvent, getWorkStep } from "../src/loop/index.js";
 import type { EventSessions } from "../src/loop/types.js";
 import type { SessionHandle, SessionRow, StartSessionParams } from "../src/sessions/index.js";
+import { resolvedPath } from "../src/protected-paths.js";
 import { Store } from "../src/store/index.js";
 import { makeCheckout } from "./fixtures/loomwright-run-files/harness.js";
 
@@ -690,6 +691,21 @@ describe("a wake the kernel's own policy spent is re-armed once by a later kerne
     expect(applyWake(store, run, LIVE, deps({ kernelStartedAt: new Date(AFTER.getTime() + 60_000) }))).toMatchObject({ woke: false, why: "nothing_new" });
     expect(rearms()).toHaveLength(1);
     expect(store.prepare("SELECT COUNT(*) FROM event_queue WHERE source_ref LIKE 'lw-coordinator-wake:%'").pluck().get()).toBe(2);
+  });
+
+  // D101, live 2026-12-15 (run automate-2026-12-09-005520, read only): the 17:18Z restart re-armed session 640's turn
+  // (refused one `$(uuidgen …)` call, which it then ran without) while 640's own lane-wait step still ran; the woken 643
+  // armed a second lane-wait beside it. The 18:06Z restart did the same for 647. A step's end wakes the coordinator itself (D95).
+  it("D101: no re-arm while a kernel run step of the run is not yet seen to end, live or not; once it ended, D81 stands", () => {
+    const run = spentWake();
+    const marker = { step: "s-open", session: COORD, run_id: RUN, checkout: resolvedPath(checkout), command: "bash /lw/scripts/automate-lanes.sh lane-wait run.md", cwd: checkout, pid: 4242, pgid: 4242, leader_started_at: null, output: join(tmp, "o.log"), exit: join(tmp, "exit"), started_at: NOW.toISOString() };
+    store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'run_step_started', 'kernel', ?, ?)").run(NOW.toISOString(), COORD, JSON.stringify(marker));
+    // Its process group is gone here (pid 4242 is no step of this test): the next check records it died, which wakes.
+    expect(applyWake(store, run, LIVE, deps({ kernelStartedAt: AFTER }))).toMatchObject({ woke: false, why: "nothing_new" });
+    expect(rearms()).toEqual([]);
+    store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'run_step_ended', 'kernel', ?, ?)").run(NOW.toISOString(), COORD, JSON.stringify({ step: "s-open", run_id: RUN, checkout: resolvedPath(checkout), outcome: "exited", code: 0, last_line: "x" }));
+    expect(applyWake(store, run, LIVE, deps({ kernelStartedAt: AFTER }))).toMatchObject({ woke: true });
+    expect(rearms()).toHaveLength(1);
   });
 
   it("a pending owner question does not resume: a lane asking, a card of the session or of a lane, or a call the owner refused", () => {
