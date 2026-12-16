@@ -307,6 +307,12 @@
   max-width: 320px;
   margin-bottom: var(--space-2);
 }
+/* D115: which projects the member serves, under the Workspace picker. */
+.chat-serves {
+  margin: var(--space-1) 0 0;
+  font-size: var(--type-caption-size);
+  color: var(--ink-secondary);
+}
 
 /* The Crew group's rows (the mockup's crew row, as buttons: each opens a thread): avatar, name, one last line. */
 .chat-crew {

@@ -4,10 +4,12 @@
 // `agents` contribution.
 //
 //   routes  GET  /agents               {agents}: Wright first, then every member by id
-//           GET  /agents/:id           {agent, settings, never, workspaces, memory, charter, jobs, tracker_access}
+//           GET  /agents/:id           {agent, settings, never, workspaces, memory, charter, jobs, tracker_access, serves, workspace_mismatches}
 //           POST /agents               body: a charter; the owner's create (`createAgent`)
 //           POST /agents/:id/rename    body {display_name}
 //           POST /agents/:id/set       body {field, value}: one scalar setting, or the connectors grant, in the file
+//           POST /agents/:id/workspaces/add  body {path}: D115, the owner's confirm of one folder `charterReach`
+//                                      flags (a Manager slot or sessions outside the charter); refused to a session
 //           POST /agents/:id/off       status off (never deletes a file)
 //           POST /agents/:id/on        status active (refused `archived` while archived)
 //           POST /agents/:id/archive   hk-1: off and out of the lists; refused for Wright, a member an
@@ -83,6 +85,7 @@ import { trackerReadiness } from "./charter-readiness.js";
 import { trackerEnvOf } from "./charter-tools.js";
 import { getAgent, listAgents } from "./registry.js";
 import type { AgentRow } from "./registry.js";
+import { charterReach } from "./charter-reach.js";
 import { agentSettingsPath, mergeConnectorsGrant, parseMcpGrantValue, readAgentSettings } from "./settings.js";
 import type { ConnectorsGrantChange, ConnectorsObjectGrant } from "./settings.js";
 import { isValidAgentId } from "./types.js";
@@ -155,6 +158,12 @@ export interface RosterEntry {
   readonly archived_at: string | null;
   /** Its usage state and last use, against the owner's window (hk-1). */
   readonly usage: Usage;
+  /**
+   * D115: how many folders the member reaches (a project's Manager slot, sessions started there) that no workspace in
+   * its charter holds (`charterReach`); null when its settings file does not read ok (unknown, never none). Always 0
+   * for Wright, which has no charter workspaces.
+   */
+  readonly workspace_mismatches: number | null;
 }
 
 /** True when anything is at `path`. */
@@ -198,6 +207,7 @@ function wrightEntry(store: Store, now: Date, window: UsageWindow = readUsageWin
     connectors: read?.ok === true ? (read.settings.connectors ?? []) : null,
     archived_at: null,
     usage: usageOf({ on: true, archived: false, lastUsedAt: agentLastUsedAt(store, WRIGHT_ID) }, window, now),
+    workspace_mismatches: 0,
   };
 }
 
@@ -220,6 +230,7 @@ function memberEntry(store: Store, row: AgentRow, now: Date, homeDir: string, wi
     connectors: read.ok ? (read.settings.connectors ?? []) : null,
     archived_at: row.archived_at,
     usage: usageOf({ on: row.status === "active", archived: row.archived_at !== null, lastUsedAt: agentLastUsedAt(store, row.id) }, window, now),
+    workspace_mismatches: charterReach(store, row.id, row.display_name, read.ok ? (read.settings.workspaces ?? []) : null, homeDir).mismatches?.length ?? null,
   };
 }
 
@@ -329,6 +340,12 @@ function trackerAccessOf(store: Store, row: AgentRow, settings: unknown): unknow
   return items.flatMap((i) => (i.tracker === undefined ? [] : [{ duty: i.tracker.duty, source: i.tracker.source, status: i.tracker.status, line: i.tracker.sentence }]));
 }
 
+/** `GET /agents/:id`'s D115 fields: `serves` and `workspace_mismatches` (null when the charter's workspaces are unknown). */
+function reachOf(store: Store, row: AgentRow, listed: readonly string[] | null, homeDir: string): { serves: unknown[]; workspace_mismatches: unknown[] | null } {
+  const reach = charterReach(store, row.id, row.display_name, listed, homeDir);
+  return { serves: [...reach.serves], workspace_mismatches: reach.mismatches === null ? null : [...reach.mismatches] };
+}
+
 async function show(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
   const row = memberOf(req, "its settings are");
   if (!isRow(row)) return row;
@@ -348,6 +365,8 @@ async function show(req: ContributedRouteRequest): Promise<ContributedRouteRespo
       },
       never: read.ok ? [...(read.settings.never ?? [])] : null,
       workspaces: read.ok ? [...(read.settings.workspaces ?? [])] : null,
+      // D115: the projects it serves as Manager, and each folder it reaches that no listed workspace holds.
+      ...reachOf(req.store, row, read.ok ? (read.settings.workspaces ?? []) : null, homeDir),
       memory: { dir: paths.memoryDir, files: CREW_MEMORY_FILES.map((name, i) => ({ name, path: paths.memory[i], present: exists(paths.memory[i] as string) })) },
       charter: charterProse(row),
       // The granted kernel tools grouped by catalogue job, as the held charter card groups them (`jobGroups`): null when the file was refused
@@ -631,7 +650,19 @@ async function set(req: ContributedRouteRequest): Promise<ContributedRouteRespon
     return { released_parked: releaseDailyLimitParks(req.store, id, req.now().toISOString()) };
   };
   if (JSON.stringify(old) === JSON.stringify(next)) return { status: 200, body: { agent: agentOf(), field, old, new: next, changed: false, ...released() } };
-  const text = `${JSON.stringify(withValue(json, field, next), null, 2)}\n`;
+  // A member's payload is {id, field, old, new}; Wright's names who set it (only the owner's route can).
+  const eventBy = isWright ? { by: "owner" } : {};
+  const refused = replaceSettingsFile(req, file, base, withValue(json, field, next), { id, field, old, new: next, ...eventBy });
+  if (refused !== undefined) return refused;
+  return { status: 200, body: { agent: agentOf(), field, old, new: next, changed: true, ...released() } };
+}
+
+/**
+ * Write `next` over settings file `file`, whose bytes were `base` when read, and record `agent_settings_set` with
+ * `payload`; the refusal, or undefined once written. The one write path of `set` and the D115 workspace add.
+ */
+function replaceSettingsFile(req: ContributedRouteRequest, file: string, base: Buffer, next: Body, payload: Body): ContributedRouteResponse | undefined {
+  const text = `${JSON.stringify(next, null, 2)}\n`;
   if (Buffer.byteLength(text) > MAX_SETTINGS_BYTES) return refusal(409, "settings_invalid", `${file}: the change would make it over ${MAX_SETTINGS_BYTES} bytes`, { file, field: "the file" });
 
   // A temporary sibling, then a rename over the file (atomic on one file system): a reader
@@ -640,13 +671,11 @@ async function set(req: ContributedRouteRequest): Promise<ContributedRouteRespon
   // the two keeps the new file with no event (docs/architecture/agents.md, Honest limits).
   const temp = join(dirname(file), `.${basename(file)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
   writeFileSync(temp, text, { flag: "wx", mode: 0o600 });
-  // A member's payload is {id, field, old, new}; Wright's names who set it (only the owner's route can).
-  const eventBy = isWright ? { by: "owner" } : {};
   try {
     req.store.transaction(() => {
       // Re-read just before the rename: an owner's hand edit since the first read wins.
       if (!readFileSync(file).equals(base)) throw new ConcurrentEditError();
-      appendEvent(req.store, "agent_settings_set" satisfies AgentAuditKind, NO_REF, { id, field, old, new: next, ...eventBy }, req.now().toISOString());
+      appendEvent(req.store, "agent_settings_set" satisfies AgentAuditKind, NO_REF, payload, req.now().toISOString());
       renameSync(temp, file);
     });
   } catch (err) {
@@ -658,7 +687,50 @@ async function set(req: ContributedRouteRequest): Promise<ContributedRouteRespon
     if (err instanceof ConcurrentEditError) return refusal(409, "settings_changed", `${file} changed while it was being set; nothing was written; try again`, { file });
     throw err;
   }
-  return { status: 200, body: { agent: agentOf(), field, old, new: next, changed: true, ...released() } };
+  return undefined;
+}
+
+/**
+ * D115: `POST /agents/:id/workspaces/add {path}`, the owner's confirm of the "add this workspace to the charter"
+ * draft the Team inspector shows. Only a path `charterReach` flags now is taken (`not_offered` otherwise), so the
+ * route widens a charter only to a folder the member already serves; a flagged path the settings reader would
+ * refuse is refused with that reason (`workspace_blocked`). The API server refuses it to a kernel-started session
+ * (`isAgentWorkspaceAdd`), so no session, the member included, can widen its own charter. Appends the path to the
+ * settings file's `workspaces` through `set`'s one write path, event `agent_settings_set` {field: "workspaces", by: "owner"}.
+ */
+async function addWorkspace(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+  const row = memberOf(req, "its workspaces are in");
+  if (!isRow(row)) return row;
+  const path = isBodyObject(req.body) ? req.body.path : undefined;
+  if (typeof path !== "string" || path === "") return refusal(400, "invalid_body", "the body is {path}: one folder the member's charter is flagged as missing");
+  const dataDir = req.store.dataDir;
+  const homeDir = homedir();
+  const file = agentSettingsPath(dataDir, row.id);
+  const read = readAgentSettings(dataDir, row.id, { homeDir });
+  if (!read.ok) return refusal(409, read.error, read.message, { ...("file" in read ? { file: read.file } : {}), ...("field" in read ? { field: read.field } : {}) });
+  const listed = [...(read.settings.workspaces ?? [])];
+  const offered = charterReach(req.store, row.id, row.display_name, listed, homeDir).mismatches ?? [];
+  const found = offered.find((m) => m.path === path);
+  if (found === undefined) {
+    if (listed.includes(path)) return { status: 200, body: { agent: row, field: "workspaces", old: listed, new: listed, changed: false } };
+    return refusal(409, "not_offered", `${path.slice(0, 256)} is not a folder ${row.display_name} reaches outside its charter; edit ${file} to list another workspace`, { field: "path" });
+  }
+  if (found.blocked !== null) return refusal(409, "workspace_blocked", `${path} can't be a workspace: ${found.blocked}`, { field: "path" });
+  let base: Buffer;
+  let json: Body;
+  try {
+    base = readFileSync(file);
+    const value = JSON.parse(base.toString("utf8")) as unknown;
+    if (!isBodyObject(value)) return refusal(409, "settings_changed", `${file} changed while it was read; try again`, { file });
+    json = value;
+  } catch {
+    return refusal(409, "settings_changed", `${file} changed while it was read; try again`, { file });
+  }
+  const old = Array.isArray(json.workspaces) ? json.workspaces.filter((w): w is string => typeof w === "string") : [];
+  const next = [...old, path];
+  const refused = replaceSettingsFile(req, file, base, { ...json, workspaces: next }, { id: row.id, field: "workspaces", old, new: next, by: "owner" });
+  if (refused !== undefined) return refused;
+  return { status: 200, body: { agent: row, field: "workspaces", old, new: next, changed: true } };
 }
 
 export const rosterRoutes: readonly ContributedRoute[] = Object.freeze([
@@ -674,6 +746,7 @@ export const rosterRoutes: readonly ContributedRoute[] = Object.freeze([
   { method: "POST", path: "/agents", handler: create },
   { method: "POST", path: "/agents/:id/rename", handler: rename },
   { method: "POST", path: "/agents/:id/set", handler: set },
+  { method: "POST", path: "/agents/:id/workspaces/add", handler: addWorkspace },
   { method: "POST", path: "/agents/:id/off", handler: statusRoute("off") },
   { method: "POST", path: "/agents/:id/on", handler: statusRoute("active") },
   { method: "POST", path: "/agents/:id/archive", handler: archive },

@@ -26,6 +26,10 @@
 //   roster-based Grant GitHub or Revoke; plus, per connected MCP kind (Jira,
 //   ClickUp), what the agent holds (the same `connectors`) as a list of capabilities
 //   in words (raw tool names when the kernel sent none), unknown for Wright.
+// - D115: under Workspaces, the projects the member serves as Manager (`serves`) and each folder it reaches that no
+//   listed workspace holds (`workspace_mismatches`: a Manager slot, sessions started there), in the kernel's words.
+//   "Add to charter…" opens a draft (the workspaces list as it would be, the new path marked), and only its "Add
+//   workspace" calls `POST /agents/:id/workspaces/add`: nothing is added without the owner's confirm.
 // - The header avatar carries the card's state (`avatar`, from the task line),
 //   never a fixed one.
 //
@@ -33,7 +37,7 @@
 // through the feed (`agent_*` events refetch `agents`), never a local edit.
 // Every kernel string is a React text child (invariant 3).
 import { type FormEvent, type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
-import type { AgentDetailResponse, AgentSetField, McpCapability, McpConnectionKind, RosterEntry, StudioBridge, WrightSetField } from "../../api/contract";
+import type { AgentDetailResponse, AgentSetField, McpCapability, McpConnectionKind, RosterEntry, StudioBridge, WorkspaceMismatch, WrightSetField } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
 import type { AvatarState } from "../../components/Avatar/Avatar";
 import { Badge } from "../../components/Badge/Badge";
@@ -41,7 +45,7 @@ import { Button } from "../../components/Button/Button";
 import { formatTokens } from "../../components/Card/Card";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { UsageBadge } from "../../components/UsageBadge";
-import { archiveAgent, setAgentField, turnAgent } from "./actions";
+import { addAgentWorkspace, archiveAgent, setAgentField, turnAgent } from "./actions";
 import { Connectors, type GithubLevel, changeCapabilityGrant, changeGithubGrant, changeMcpGrant, githubLevel, mcpGrantRows } from "./Connectors";
 import {
   CLEAR_VALUE,
@@ -134,6 +138,76 @@ function List({ items, empty, mono = false, testId }: { readonly items: readonly
         <li key={i}>{item}</li>
       ))}
     </ul>
+  );
+}
+
+/** D115: the heading over the folders a member reaches that its charter doesn't list. */
+export const REACH_HEADING = "Works outside its charter";
+
+/** A served project's name: its repo's, else its folder's. */
+function projectName(path: string, repo: string | null): string {
+  const from = repo !== null && repo !== "" ? repo : path;
+  return from.split("/").filter((s) => s !== "").pop() ?? from;
+}
+
+/**
+ * D115: the projects the member serves as Manager, then each folder it reaches that no listed workspace holds, each
+ * with "Add to charter…" (when the kernel says it can be a workspace). The draft shows the list as it would be; only
+ * its "Add workspace" sends. Nothing for a kernel before D115 (no `serves`), and nothing invented when the workspaces
+ * are unknown (`null`).
+ */
+function Reach({ detail, busy, onAdd }: { readonly detail: AgentDetailResponse; readonly busy: boolean; readonly onAdd: (path: string) => void }) {
+  const [draft, setDraft] = useState<string | undefined>(undefined);
+  const serves = detail.serves ?? [];
+  const mismatches: readonly WorkspaceMismatch[] = detail.workspace_mismatches ?? [];
+  // A draft whose path is no longer flagged (added, or the kernel stopped flagging it) closes.
+  const open = draft !== undefined && mismatches.some((m) => m.path === draft) ? draft : undefined;
+  return (
+    <>
+      {serves.length === 0 ? null : (
+        <p className="team-insp-empty" data-testid="team-insp-serves">
+          Serves as Manager: {serves.map((p) => `${projectName(p.path, p.repo)}${p.listed === false ? " (not in its charter)" : ""}`).join(", ")}
+        </p>
+      )}
+      {mismatches.length === 0 ? null : (
+        <div className="team-insp-sub team-insp-reach" data-testid="team-insp-reach">
+          <span className="team-insp-subhead">
+            <Badge tone="attention">{REACH_HEADING}</Badge>
+          </span>
+          <ul className="team-insp-list">
+            {mismatches.map((m) => (
+              <li key={m.path} data-testid="team-insp-reach-line">
+                {m.line}{" "}
+                {m.blocked !== null || open === m.path ? null : (
+                  <Button size="row" variant="secondary" disabled={busy} onClick={() => setDraft(m.path)}>
+                    Add to charter…
+                  </Button>
+                )}
+                {open !== m.path ? null : (
+                  <div className="team-insp-draft" role="group" aria-label="Draft: add this workspace to the charter" data-testid="team-insp-reach-draft">
+                    <span className="team-insp-subhead">Draft · its workspaces would be</span>
+                    <ul className="team-insp-list team-insp-mono">
+                      {(detail.workspaces ?? []).map((w) => (
+                        <li key={w}>{w}</li>
+                      ))}
+                      <li data-testid="team-insp-reach-new">+ {m.path}</li>
+                    </ul>
+                    <div className="team-insp-draft-actions">
+                      <Button size="row" variant="primary" loading={busy} onClick={() => onAdd(m.path)}>
+                        Add workspace
+                      </Button>
+                      <Button size="row" variant="ghost" disabled={busy} onClick={() => setDraft(undefined)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -428,6 +502,17 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
     }
   };
 
+  const onAddWorkspace = async (path: string) => {
+    setBusy(true);
+    setNotice(undefined);
+    try {
+      const outcome = await addAgentWorkspace(api, agent.id, path);
+      setNotice(outcome.ok ? { kind: "ok", text: `Added ${path} to ${agent.display_name}'s workspaces.` } : { kind: "error", text: outcome.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const ok = detail?.status === "ok" ? detail.detail : undefined;
   const prose = ok === undefined ? undefined : charterProse(ok);
   // A charter list that does not parse is null: shown as not read, never as "None stated".
@@ -550,8 +635,9 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
 
       {ok === undefined ? null : (
         <>
-          <Section title="Workspaces">
-            {ok.workspaces === null ? <p className="team-insp-empty">Not read: the settings file does not read ok.</p> : <List items={ok.workspaces} empty="None" mono />}
+          <Section title="Workspaces" testId="team-insp-workspaces">
+            {ok.workspaces === null ? <p className="team-insp-empty">Not read: the settings file does not read ok.</p> : <List items={ok.workspaces} empty="None" mono testId="team-insp-workspace-list" />}
+            <Reach detail={ok} busy={busy} onAdd={(path) => void onAddWorkspace(path)} />
           </Section>
           <Section title="Memory" note="plain files" testId="team-insp-memory">
             <ul className="team-insp-list team-insp-mono">

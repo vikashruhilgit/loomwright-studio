@@ -11,6 +11,7 @@ import type {
   NotificationRow,
   PlaybookListing,
   RosterEntry,
+  ServedProject,
   ThreadItem,
   ThreadResponse,
   Trigger,
@@ -182,6 +183,8 @@ export interface KitState {
   /** Older pages, keyed `<agent> <before>`. */
   pages: Record<string, ThreadResponse>;
   workspaces: Record<string, readonly string[] | null>;
+  /** D115: `GET /agents/:id` `serves` per agent (absent: the field is left out, as a kernel before D115 sends). */
+  serves: Record<string, readonly ServedProject[]>;
   /** POST answers by `"POST <path>"`, defaulting to 200 `{}` (202 for `/ask`). */
   posts: Record<string, (req: ApiRequest) => ApiResult<unknown>>;
 }
@@ -221,6 +224,7 @@ export function kit(initial: Partial<KitState> = {}): Kit {
     threads: {},
     pages: {},
     workspaces: { pim: ["~/work/a"] },
+    serves: {},
     posts: {},
     ...initial,
   };
@@ -255,7 +259,7 @@ export function kit(initial: Partial<KitState> = {}): Kit {
     const id = String(req.params?.id);
     const entry = state.roster.find((a) => a.id === id);
     if (entry === undefined) return { ok: false, status: 404, body: { error: "not_found" } };
-    return ok({ agent: entry, settings: { file: "", content: {}, error: null }, never: null, workspaces: state.workspaces[id] ?? null, memory: { dir: "", files: [] }, charter: {} });
+    return ok({ agent: entry, settings: { file: "", content: {}, error: null }, never: null, workspaces: state.workspaces[id] ?? null, memory: { dir: "", files: [] }, charter: {}, ...(state.serves[id] === undefined ? {} : { serves: state.serves[id] }) });
   });
   for (const path of POSTS) {
     const key = `POST ${path}`;

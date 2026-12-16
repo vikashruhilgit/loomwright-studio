@@ -80,7 +80,8 @@ export type RouteOrigin =
   | "d87"
   | "d93"
   | "d99"
-  | "d112";
+  | "d112"
+  | "d115";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -173,6 +174,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/agents", origin: "agents" },
   { method: "POST", path: "/agents/:id/rename", origin: "agents" },
   { method: "POST", path: "/agents/:id/set", origin: "agents" },
+  { method: "POST", path: "/agents/:id/workspaces/add", origin: "d115" },
   { method: "POST", path: "/agents/:id/off", origin: "agents" },
   { method: "POST", path: "/agents/:id/on", origin: "agents" },
   { method: "POST", path: "/agents/:id/archive", origin: "hk-1" },
@@ -936,6 +938,12 @@ export interface RosterEntry {
   readonly archived_at?: IsoTime | null;
   /** hk-1: its usage state against the owner's window. Optional, as above. */
   readonly usage?: Usage;
+  /**
+   * D115: how many folders the member reaches (a project's Manager slot, sessions started there) that no workspace in
+   * its charter holds; `null` when its settings file does not read ok (unknown, never none); 0 for Wright. Optional:
+   * a kernel before D115 sends none, read as unknown.
+   */
+  readonly workspace_mismatches?: number | null;
 }
 
 /** `GET /agents[?archived=1]`: archived members only with `archived=1` (hk-1). */
@@ -981,6 +989,52 @@ export interface AgentDetailResponse {
    * (its grant is unknown); absent from an older kernel's answer.
    */
   readonly tracker_access?: readonly TrackerAccess[] | null;
+  /** D115: the saved projects whose Manager slot names the member. Absent from a kernel before D115. */
+  readonly serves?: readonly ServedProject[];
+  /**
+   * D115: each folder the member reaches that no workspace in its charter holds, Manager slots first. `[]` when
+   * none, `null` when the settings file was refused (its workspaces are unknown); absent from a kernel before D115.
+   */
+  readonly workspace_mismatches?: readonly WorkspaceMismatch[] | null;
+}
+
+/** D115: a saved project whose Manager slot names the member. */
+export interface ServedProject {
+  readonly workspace_id: number;
+  readonly path: string;
+  readonly repo: string | null;
+  /** Whether a workspace the charter lists holds this project's folder; `null` when its settings file does not read ok (unknown, never "not listed"). */
+  readonly listed: boolean | null;
+  readonly auto_mode: boolean;
+  readonly allowed_kinds: number;
+}
+
+/** D115: a folder the member reaches that its charter doesn't list. */
+export interface WorkspaceMismatch {
+  /** The folder `POST /agents/:id/workspaces/add` takes. */
+  readonly path: string;
+  readonly workspace_id: number | null;
+  readonly repo: string | null;
+  readonly manager_slot: boolean;
+  readonly sessions: number;
+  readonly last_session_at: IsoTime | null;
+  /** Why it can't be a workspace (a protected folder, the data dir), or null when it can be added. */
+  readonly blocked: string | null;
+  /** The finding in the kernel's words. */
+  readonly line: string;
+}
+
+/** D115: `POST /agents/:id/workspaces/add`, the owner's confirm of one flagged folder. Refused to a session. */
+export interface AgentWorkspaceAddBody {
+  readonly path: string;
+}
+
+export interface AgentWorkspaceAddResponse {
+  readonly agent: AgentRow;
+  readonly field: "workspaces";
+  readonly old: readonly string[];
+  readonly new: readonly string[];
+  readonly changed: boolean;
 }
 
 /** `TrackerAccess.status`: `granted`; `no_access` (connected, and the member lacks the read access); `not_connected`; `no_source` (the duty names no tracker). A closed list the kernel owns (`TRACKER_STATUSES`). */

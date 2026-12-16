@@ -359,7 +359,7 @@ function hasCode(err: unknown, code: string): boolean {
  * firmlink) is refused here too. A workspace that holds the data dir (`/`, the
  * home dir) is refused as well: it would scope a crew member's work over it.
  */
-function workspaceProblem(workspace: string, dataDir: string, homeDir: string): string | undefined {
+export function workspaceProblem(workspace: string, dataDir: string, homeDir: string): string | undefined {
   if (!isAbsolute(workspace)) return `${JSON.stringify(workspace)} is not an absolute path`;
   if (isProtectedPath(workspace, homeDir)) return `${workspace} is inside a macOS-protected folder (${protectedLocationsText()})`;
   if (isInsidePath(workspace, dataDir)) return `${workspace} is the data dir or inside it`;

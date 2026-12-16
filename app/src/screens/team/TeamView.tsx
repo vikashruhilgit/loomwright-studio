@@ -31,6 +31,7 @@ import { BUDGET_ATTENTION_PERCENT, CardGrid, budgetPercent, formatTokens } from 
 import { Dialog } from "../../components/Dialog/Dialog";
 import { TextField } from "../../components/Input/Input";
 import { StatusDot } from "../../components/StatusDot/StatusDot";
+import { Badge } from "../../components/Badge/Badge";
 import { UsageBadge, isUsage, windowText } from "../../components/UsageBadge";
 import type { StatusState } from "../../components/StatusDot/StatusDot";
 import { useLiveStore, useResource } from "../../store/react";
@@ -217,12 +218,23 @@ interface TeamCardProps {
  * meter is the only divider), sessions against sessions at once, and status.
  * The whole card is the one action: Enter, Space or a click opens it.
  */
+/**
+ * D115: the card's flag when the member reaches folders its charter doesn't list (a Manager slot, sessions started
+ * there), from the roster's `workspace_mismatches`; nothing at 0, unknown (`null`) or from a kernel before D115.
+ */
+export function reachText(agent: RosterEntry): string | undefined {
+  const n = agent.workspace_mismatches;
+  if (typeof n !== "number" || n <= 0) return undefined;
+  return n === 1 ? "Works in 1 folder its charter doesn't list" : `Works in ${n} folders its charter doesn't list`;
+}
+
 function TeamCard({ agent, role, task, idShown, selected, onOpen, cardRef, usageWindow }: TeamCardProps) {
   const id = useId();
   const limited = agent.tokens_per_day !== null;
   const percent = limited ? budgetPercent(agent.tokens_today, agent.tokens_per_day ?? 0) : 0;
   const dot = DOT_STATE[task.state];
   const avatar = avatarFor(agent, task);
+  const reach = reachText(agent);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === "Enter" || event.key === " ") {
@@ -241,7 +253,7 @@ function TeamCard({ agent, role, task, idShown, selected, onOpen, cardRef, usage
       tabIndex={0}
       aria-current={selected ? "true" : undefined}
       aria-labelledby={`${id}-name`}
-      aria-describedby={`${idShown ? `${id}-agent-id ` : ""}${id}-role ${id}-task ${id}-budget ${id}-sessions ${id}-status${isUsage(agent.usage) ? ` ${id}-usage` : ""}`}
+      aria-describedby={`${idShown ? `${id}-agent-id ` : ""}${id}-role ${id}-task ${id}-budget ${id}-sessions ${id}-status${isUsage(agent.usage) ? ` ${id}-usage` : ""}${reach === undefined ? "" : ` ${id}-reach`}`}
       title={role}
       onClick={onOpen}
       onKeyDown={onKeyDown}
@@ -302,6 +314,11 @@ function TeamCard({ agent, role, task, idShown, selected, onOpen, cardRef, usage
             <UsageBadge usage={agent.usage} window={usageWindow} testId="team-card-usage" />
           </div>
         ) : null}
+        {reach === undefined ? null : (
+          <div className="card-meta" id={`${id}-reach`} data-testid="team-card-reach">
+            <Badge tone="attention">{reach}</Badge>
+          </div>
+        )}
       </div>
     </div>
   );

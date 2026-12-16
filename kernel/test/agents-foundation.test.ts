@@ -104,6 +104,7 @@ const ROSTER_ROUTES = [
   ["POST", "/agents"],
   ["POST", "/agents/:id/rename"],
   ["POST", "/agents/:id/set"],
+  ["POST", "/agents/:id/workspaces/add"],
   ["POST", "/agents/:id/off"],
   ["POST", "/agents/:id/on"],
   ["POST", "/agents/:id/archive"],

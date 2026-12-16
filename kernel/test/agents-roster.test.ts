@@ -853,6 +853,7 @@ describe("studio agents list | show (AC8)", () => {
       connectors: [],
       archived_at: null,
       usage: { state: "in_use", last_used_at: at },
+      workspace_mismatches: 0,
     });
     // Wright's wright.json holds no grant: [] (null only when the file is absent or does not read ok).
     expect(body.agents[0]?.connectors).toEqual([]);
@@ -879,7 +880,7 @@ describe("studio agents list | show (AC8)", () => {
     expect(r.stdout).toContain(`  memory: ${paths.memoryDir}\n    role.md: ${join(paths.memoryDir, "role.md")}\n    preferences.md: ${join(paths.memoryDir, "preferences.md")}\n    people.md: ${join(paths.memoryDir, "people.md")} (missing)\n`);
     expect(r.stdout.endsWith("  persona:\n    Mason reviews code carefully.\n    It explains each finding plainly.\n  duties:\n    - Review the pull requests the owner sends.\n    - Summarise each review in three lines.\n  boundaries:\n    - Never push code.\n")).toBe(true);
     const json = JSON.parse((await studio("agents", "show", "mason", "--json")).stdout) as Record<string, unknown>;
-    expect(Object.keys(json)).toEqual(["agent", "settings", "never", "workspaces", "memory", "charter", "jobs", "tracker_access"]);
+    expect(Object.keys(json)).toEqual(["agent", "settings", "never", "workspaces", "serves", "workspace_mismatches", "memory", "charter", "jobs", "tracker_access"]);
     // This server was given no catalogue: the tools are not grouped (null), never a guessed grouping.
     expect(json.jobs).toBeNull();
     expect(json.settings).toEqual({ file: paths.settings, content: JSON.parse(readFileSync(paths.settings, "utf8")), error: null });
