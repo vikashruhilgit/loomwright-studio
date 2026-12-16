@@ -542,7 +542,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   // D95 (`kernel/src/sessions/run-steps.ts`): a coordinator's backgrounded Loomwright step run by the kernel itself.
   // `run_step_started` is its marker (`{step, command, run_id, pid, …}`); `run_step_ended` `{step, run_id, outcome:
   // "exited" | "died" | "killed", code, last_line}`; `run_step_settled` `{step, settled: "woke" | "joined" |
-  // "told_owner", why}`.
+  // "told_owner" | "looped" | "held" | "carded", why}` (`held`: D102's run-login card or D108's step-loop card, by `why`;
+  // `carded`: D110, `questions` `[{lane, tool_use_id}]`).
   run_step_started: (p, r) => {
     const g = reader(p);
     return `The kernel runs ${r.sessionId === null ? "a session's" : `session ${r.sessionId}'s`} background step${withText(g("run_id"), " for run ")} itself, so it keeps running when the session ends.`;
@@ -565,8 +566,19 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (f.settled === "joined") return "A step ended while the run's next start was already queued; nothing more was needed.";
     if (f.settled === "looped" && f.chain === "no_progress") return `A kernel run step ended again with nothing in the run moving since the last wakes, so the kernel did not wake the run's coordinator${paren(g("why"))}.`;
     if (f.settled === "looped") return `A kernel run step failed again the same way, so the kernel did not wake the run's coordinator${paren(g("why"))}.`;
+    // D108: held under the run's pending step-loop card; its yes resumes the coordinator.
+    if (f.settled === "held" && f.why === "step_loop_hold") return "A kernel run step ended while the run's step-loop card was waiting on you, so the kernel held it under that card instead of waking the run's coordinator.";
     // D102: held under the pending run-login card; its Retry wakes the coordinator.
     if (f.settled === "held") return "A kernel run step ended while Loomwright runs' sign-in had expired, so the kernel held it for the sign-in card's Retry.";
+    // D110: the step only relayed lane questions that have (or get) their Approvals cards; the answer there restarts the lane.
+    if (f.settled === "carded") {
+      const lanes = Array.isArray(f.questions)
+        ? [...new Set(f.questions.map((q) => (typeof q === "object" && q !== null && typeof (q as { lane?: unknown }).lane === "string" ? (q as { lane: string }).lane : null)).filter((l): l is string => l !== null))]
+        : [];
+      const one = lanes.length <= 1;
+      const of = lanes.length === 0 ? "a lane's question" : `${one ? "the question" : "the questions"} of ${lanes.join(", ")}`;
+      return `A kernel run step ended only to pass on ${of}, which ${one ? "its card in Approvals asks" : "their cards in Approvals ask"}, so the kernel woke no coordinator and left the answer to ${one ? "that card" : "those cards"}.`;
+    }
     return `A kernel run step ended and the kernel told you${paren(g("why"))}.`;
   },
   // D98 (`kernel/src/sessions/step-loop.ts`): the same step of a run failed again with no lane, PR or owner event in

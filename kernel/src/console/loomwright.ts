@@ -1345,6 +1345,8 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
       getSession: (id) => engine.deps.sessions.getSession(id),
       now: engine.deps.now,
       held,
+      // D110: a lane-wait relay's questions are read from the lane inbox with the install the lane-question pass uses.
+      installOf: (id) => installOfSession(engine.store, id),
       ...(engine.actions.killSwitchEngaged === undefined ? {} : { killSwitchEngaged: engine.actions.killSwitchEngaged }),
       ...(slept?.kind === "sleep" ? { wokeFromSleep: { from: slept.from, to: slept.to } } : {}),
     },

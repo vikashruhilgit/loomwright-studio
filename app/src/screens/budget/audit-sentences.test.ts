@@ -418,6 +418,23 @@ describe("the sentences", () => {
     expect(auditSentence("run_login_settled", { approval_id: 200, outcome: "left", runs: [] }, refs())).toBe("You left the runs of sign-in card #200 as they were.");
   });
 
+  it("D110: every run_step_settled value the kernel writes reads as what happened; a carded relay is left to its card", () => {
+    const run = "automate-2026-12-09-005520";
+    expect(auditSentence("run_step_settled", { step: "s", settled: "carded", run_id: run, questions: [{ lane: "L20", tool_use_id: "toolu_013unnWHVxmYcZF3HLYumoP2" }] }, refs())).toBe(
+      "A kernel run step ended only to pass on the question of L20, which its card in Approvals asks, so the kernel woke no coordinator and left the answer to that card.",
+    );
+    expect(auditSentence("run_step_settled", { step: "s", settled: "carded", run_id: run, questions: [{ lane: "L20", tool_use_id: "a" }, { lane: "L19", tool_use_id: "b" }, { lane: "L20", tool_use_id: "c" }] }, refs())).toBe(
+      "A kernel run step ended only to pass on the questions of L20, L19, which their cards in Approvals ask, so the kernel woke no coordinator and left the answer to those cards.",
+    );
+    expect(auditSentence("run_step_settled", { step: "s", settled: "held", run_id: run, why: "step_loop_hold", approval_id: 203 }, refs())).toBe(
+      "A kernel run step ended while the run's step-loop card was waiting on you, so the kernel held it under that card instead of waking the run's coordinator.",
+    );
+    // Every value `kernel/src/sessions/run-steps.ts` writes: none falls through to "the kernel told you" but told_owner.
+    const told = "A kernel run step ended and the kernel told you";
+    for (const settled of ["woke", "joined", "looped", "held", "carded"]) expect(auditSentence("run_step_settled", { step: "s", settled, why: "x" }, refs())).not.toContain(told);
+    expect(auditSentence("run_step_settled", { step: "s", settled: "told_owner", why: "manual_mode" }, refs())).toContain(told);
+  });
+
   it("D103: a kernel card withdrawn because a wake came, or because the owner's decision on another card moved the run", () => {
     expect(auditSentence("lane_watchdog_settled", { approval_id: 200, lane_run: 2, outcome: "wake_came", why: "coordinator_wake: event 126701 (run_login_card)", decided_by: "kernel" }, refs())).toBe(
       "A resume of the lane's coordinator came after card #200 asked, so the card was withdrawn.",
