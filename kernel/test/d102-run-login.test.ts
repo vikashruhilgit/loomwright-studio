@@ -17,6 +17,7 @@ import { queuedRuns } from "../src/automate/run-queue.js";
 import { cardKindOf } from "../src/gateway/cards.js";
 import { wakeBlock } from "../src/loomwright/coordinator-wake.js";
 import { stallBlock } from "../src/loomwright/run-stall.js";
+import { watchLanes, writeLaneWatchdog } from "../src/loomwright/lane-watchdog.js";
 import { openLaneRuns } from "../src/loomwright/lane-watch.js";
 import type { LaneRunRow } from "../src/loomwright/lane-watch.js";
 import { enqueueEvent } from "../src/loop/index.js";
@@ -200,6 +201,25 @@ describe("an expired run login: one card, a hold, a retry", () => {
     const settled = JSON.parse(store.prepare<[string], string>("SELECT payload_json FROM events WHERE kind = ?").pluck().get(RUN_LOGIN_SETTLED_EVENT) as string) as Record<string, unknown>;
     expect(settled).toMatchObject({ outcome: "login_works", session: 660, decided_by: "kernel" });
     expect(wakes()).toHaveLength(1);
+  });
+
+  it("D87's watchdog raises nothing while the card is pending, and acts again once it is settled", async () => {
+    coordinator651Fails(at(35));
+    laneWaitEnded(647, at(-1800));
+    await check(at(171));
+    writeLaneWatchdog(store, { after_minutes: 20, action: "card" }, at(171));
+    const doc = { run_status: "running", lanes: [{ lane: "L20", state: "stalled" }], waves: [] };
+    const watch = (when: Date) => watchLanes(store, laneRun(), doc, { getSession, killSwitchEngaged: () => false, now: () => when });
+    const watchdogCards = () => store.prepare<[], number>("SELECT COUNT(*) FROM approvals WHERE json_extract(payload_json, '$.source') = 'lane-watchdog'").pluck().get();
+    // The wait opens; well past the owner's period the pending run-login card keeps the watchdog quiet.
+    expect(watch(at(200))).toEqual([]);
+    expect(watch(at(200 + 3 * 3600))).toEqual([]);
+    expect(watchdogCards()).toBe(0);
+    // The owner leaves the sign-in card: the hold lifts, and the watchdog asks about the stuck lane again.
+    decideApproval(store, { id: (loginCards()[0] as { id: number }).id, decision: "deny", by: "owner" }, at(4 * 3600));
+    await check(at(4 * 3600 + 1));
+    expect(watch(at(4 * 3600 + 2)).map((s) => s.step)).toEqual(["card"]);
+    expect(watchdogCards()).toBe(1);
   });
 
   it("an API-key session's failed:auth is not the run login's: no card", async () => {
