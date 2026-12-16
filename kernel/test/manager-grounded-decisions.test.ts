@@ -348,4 +348,87 @@ describe("3. escalate as a card (approval_id null, notification 402)", () => {
     expect(settleEscalationCards(store, clock)).toEqual([{ approval_id: id, outcome: "withdrawn" }]);
     expect(getApproval(store, id)).toMatchObject({ status: "denied", decided_by: "kernel" });
   });
+
+  // D106, live 2026-12-15 (run automate-2026-12-09-005520): Manager 630 raised #195 for coordinator 629's stop at
+  // 13:35:19Z; a second wake for the same merged wave PR (#1206, already woken for at 13:29:45Z) started 631 at
+  // 13:36:06Z, and the next pass withdrew #195 as `run_moved_on: session 631`. The owner never saw it.
+  describe("D106: a later session withdraws the card only after news", () => {
+    const WAVE_KEY = "wave https://github.com/vikashruhilgit/loomwright/pull/1206 merged";
+    const ev = (kind: string, payload: Record<string, unknown>, session: number | null = null): number =>
+      Number(store.prepare("INSERT INTO events (kind, actor, session_id, payload_json) VALUES (?, 'kernel', ?, ?)").run(kind, session, JSON.stringify(payload)).lastInsertRowid);
+    const laneRun = (): number => store.prepare<[string], number>("SELECT id FROM lane_runs WHERE parent_run_id = ?").pluck().get(RUN) as number;
+    /** A resume of the run in the queue, already handled (its session is `startSession`'s). */
+    function laterSession(sourceRef: string | null, extra: Record<string, unknown> = {}): { queue: number } {
+      const q = Number(store.prepare("INSERT INTO event_queue (kind, payload_json, status, source_ref) VALUES ('message', ?, 'done', ?)").run(JSON.stringify({ agent: MANAGER, [AUTOMATE_RUN_KEY]: { kind: "resume", run_id: RUN, checkout, repo: "vikashruhilgit/loomwright", workspace_id: ws, ...extra } }), sourceRef).lastInsertRowid);
+      return { queue: q };
+    }
+    /** The run session queue row `q` started, with its start recorded. */
+    function startSession(q: number, status = "completed"): number {
+      const id = Number(store.prepare("INSERT INTO sessions (agent, status, cwd) VALUES (?, ?, ?)").run(MANAGER, status, checkout).lastInsertRowid);
+      store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run(`event:${q}:automate-run`, JSON.stringify({ session_id: id }));
+      ev("session_status", { from: null, to: "starting" }, id);
+      return id;
+    }
+    function stopped(): { coordinator: number; card: number } {
+      const coordinator = stoppedCoordinator(STOP_WORDS);
+      // 629's own wake for the merge (13:29:45Z) and its end (13:34:34Z).
+      ev("coordinator_wake", { lane_run: laneRun(), parent_run_id: RUN, checkout, keys: [WAVE_KEY], queue_id: 1, joined: false, via: "loomwright_auto_resume" }, coordinator);
+      ev("session_status", { from: "running", to: "completed", reason: "result_success" }, coordinator);
+      const r = escalateRunQuestion(store, managerSession(), { session_id: coordinator, ground: "cannot_answer", reason: "the answer cap is reached", recommendation: "Tell the run to start", evidence }, clock);
+      expect(r).toMatchObject({ ok: true, card_created: true });
+      return { coordinator, card: (r as unknown as { approval_id: number }).approval_id };
+    }
+
+    it("the live race: a session the repeated merge wake started leaves the card the owner's", () => {
+      const { card } = stopped();
+      const { queue } = laterSession(`lw-coordinator-wake:${laneRun()}:77`, { coordinator_wake: laneRun() });
+      ev("coordinator_wake", { lane_run: laneRun(), parent_run_id: RUN, checkout, keys: [WAVE_KEY], queue_id: queue, joined: false, via: "loomwright_auto_resume" });
+      startSession(queue, "running");
+      expect(settleEscalationCards(store, clock)).toEqual([]);
+      expect(getApproval(store, card)).toMatchObject({ status: "pending" });
+    });
+
+    it("a later session after news withdraws it, naming the news: the owner's Resume", () => {
+      const { card } = stopped();
+      const { queue } = laterSession(null);
+      const enq = ev("event_enqueued", { queue_id: queue, kind: "message" });
+      const later = startSession(queue);
+      expect(settleEscalationCards(store, clock)).toEqual([{ approval_id: card, outcome: "withdrawn" }]);
+      const why = store.prepare<[], string>("SELECT json_extract(payload_json, '$.why') FROM events WHERE kind = 'manager_escalation_settled'").pluck().get();
+      expect(why).toBe(`run_moved_on: session ${later} after owner_resume: event ${enq}`);
+    });
+
+    it("a later session after a lane event never woken for before withdraws it", () => {
+      const { card } = stopped();
+      const { queue } = laterSession(`lw-coordinator-wake:${laneRun()}:78`, { coordinator_wake: laneRun() });
+      ev("coordinator_wake", { lane_run: laneRun(), parent_run_id: RUN, checkout, keys: ["state L19 scope_hold"], queue_id: queue, joined: false });
+      startSession(queue);
+      expect(settleEscalationCards(store, clock)).toEqual([{ approval_id: card, outcome: "withdrawn" }]);
+    });
+
+    it("a newer stop of the run with its own card supersedes it, so the owner sees one card, the current one", () => {
+      const { card } = stopped();
+      const { queue } = laterSession(`lw-coordinator-wake:${laneRun()}:77`, { coordinator_wake: laneRun() });
+      ev("coordinator_wake", { lane_run: laneRun(), parent_run_id: RUN, checkout, keys: [WAVE_KEY], queue_id: queue, joined: false });
+      const later = startSession(queue);
+      store.prepare("INSERT INTO session_output (session_id, seq, kind, payload_json) VALUES (?, 1, 'assistant_text', ?)").run(later, JSON.stringify({ text: STOP_WORDS }));
+      ev("session_status", { from: "running", to: "completed", reason: "result_success" }, later);
+      expect(settleEscalationCards(store, clock)).toEqual([]);
+      const r = escalateRunQuestion(store, managerSession(), { session_id: later, ground: "cannot_answer", reason: "the answer cap is reached", recommendation: "Edit line 46 only", evidence }, clock);
+      expect(r).toMatchObject({ ok: true, card_created: true });
+      const newer = (r as unknown as { approval_id: number }).approval_id;
+      expect(settleEscalationCards(store, clock)).toEqual([{ approval_id: card, outcome: "withdrawn" }]);
+      expect(store.prepare<[], string>("SELECT json_extract(payload_json, '$.why') FROM events WHERE kind = 'manager_escalation_settled'").pluck().get()).toBe(`superseded: card #${newer}`);
+      expect(getApproval(store, newer)).toMatchObject({ status: "pending" });
+    });
+
+    it("Approve after a no-news session still sends the recommendation as the owner's reply", () => {
+      const { card } = stopped();
+      const { queue } = laterSession(`lw-coordinator-wake:${laneRun()}:77`, { coordinator_wake: laneRun() });
+      ev("coordinator_wake", { lane_run: laneRun(), parent_run_id: RUN, checkout, keys: [WAVE_KEY], queue_id: queue, joined: false });
+      startSession(queue);
+      decideApproval(store, { id: card, decision: "once", by: "owner" }, clock);
+      expect(settleEscalationCards(store, clock)).toEqual([{ approval_id: card, outcome: "replied" }]);
+    });
+  });
 });

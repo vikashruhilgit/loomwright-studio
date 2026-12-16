@@ -21,6 +21,7 @@ import { EventLoop, enqueueEvent, getWorkStep } from "../src/loop/index.js";
 import type { EventSessions } from "../src/loop/types.js";
 import type { SessionHandle, SessionRow, StartSessionParams } from "../src/sessions/index.js";
 import { resolvedPath } from "../src/protected-paths.js";
+import { progressBetween } from "../src/sessions/step-loop.js";
 import { Store } from "../src/store/index.js";
 import { makeCheckout } from "./fixtures/loomwright-run-files/harness.js";
 
@@ -458,6 +459,37 @@ describe("a merged wave resumes the coordinator once, under Loomwright's resume 
     const fire = s.calls.find((c) => c.argv[1] === "fire");
     // The coordinator's own lane command env, plus the host launcher: Loomwright spawns no claude -p of its own.
     expect(fire?.env).toMatchObject({ ...env, LOOMWRIGHT_AUTO_RESUME_LAUNCHER: "/usr/bin/true" });
+  });
+
+  // D106, live 2026-12-15 (run automate-2026-12-09-005520): #1206's merge woke coordinator 629 through the resumer
+  // (13:29:45Z). Mid-closeout Loomwright's read dropped the wave (cleared 13:33:15Z) and listed it again at 13:35:02Z, so
+  // the kernel fired wave_closed a second time and woke 631 for the same merge. A PR merges once: no second fire.
+  it("a merged wave that leaves lane-status and comes back fires nothing and wakes nothing (D106)", async () => {
+    const run = coordinator();
+    const s = scripts(`auto-resume: wave_closed — resumed the coordinator (pid 97824) — ${WAVE} merged\n`);
+    expect(await wakeCoordinators(store, deps(withResumer(s.run)))).toMatchObject([{ woke: true, keys: ["state L1 merged", `wave ${WAVE} merged`] }]);
+    store.prepare("UPDATE event_queue SET status = 'done' WHERE status = 'pending'").run();
+    // The closeout's read: L1 removed, the wave gone; both keys are cleared from the seen ledger.
+    expect(applyWake(store, run, doc([["L1", "removed"]]), deps())).toMatchObject({ woke: false, why: "nothing_new" });
+    expect(seenKeys(store, run.id).size).toBe(0);
+    // The wave is listed merged again (and L1 merged, for good measure): neither is news.
+    expect(await wakeCoordinators(store, deps(withResumer(s.run)))).toMatchObject([{ woke: false, why: "nothing_new", keys: [] }]);
+    expect(s.calls.filter((c) => c.argv[1] === "fire")).toHaveLength(1);
+    expect(queuedWakes()).toEqual([]);
+    // A state that is not a merge still wakes again when re-entered (D63), beside the spent merge keys.
+    expect(applyWake(store, run, doc([["L1", "merged"], ["L2", "scope_hold"]], { waves: [{ pr: WAVE, state: "merged", lanes: [] }] }), deps())).toMatchObject({ woke: true, keys: ["state L2 scope_hold"] });
+  });
+
+  it("a wake that only repeats a merge already woken for is not progress for D98's chains; a new key is (D106)", () => {
+    const run = coordinator();
+    const wake = (keys: string[]): number =>
+      Number(store.prepare("INSERT INTO events (kind, actor, session_id, payload_json) VALUES (?, 'kernel', ?, ?)").run(COORDINATOR_WAKE_EVENT, COORD, JSON.stringify({ lane_run: run.id, parent_run_id: RUN, checkout, keys, queue_id: 1, joined: false })).lastInsertRowid);
+    const first = wake([`wave ${WAVE} merged`]);
+    expect(progressBetween(store, run, 0, first + 1)).toBe(`lane_event: event ${first} (wave ${WAVE} merged)`);
+    const again = wake([`wave ${WAVE} merged`]);
+    expect(progressBetween(store, run, first, again + 1)).toBeUndefined();
+    const hold = wake(["state L2 scope_hold"]);
+    expect(progressBetween(store, run, first, hold + 1)).toBe(`lane_event: event ${hold} (state L2 scope_hold)`);
   });
 
   it("a resumer that could not run records nothing: the next pass fires again", async () => {

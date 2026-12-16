@@ -34,7 +34,9 @@
 //
 // Once per event: a key (`state L1 scope_hold`, `wave <pr> merged`) wakes once, recorded by the `coordinator_wake`
 // event that names it and the resume that carries it (the append-only `events` log is the ledger, `seenKeys`); like `lane-wait`'s seen ledger, a state key is dropped once the lane has left that
-// state (a `coordinator_wake_cleared` event), so a lane that stalls again is an event again. Several keys seen in one pass are one wake. A key seen while a
+// state (a `coordinator_wake_cleared` event), so a lane that stalls again is an event again. D106: a merge key is the
+// exception, spent once woken for: a PR merges once, so `wave <pr> merged` re-read after Loomwright's read dropped it
+// mid-closeout (live, #1206 at 13:33:15Z and back at 13:35:02Z on 2026-12-15) is not news. Several keys seen in one pass are one wake. A key seen while a
 // wake is already queued for the run is recorded against that wake (its session reconciles every lane at start).
 //
 // When it does not wake (and records nothing, so the key wakes once these clear): the kill switch is engaged; the
@@ -273,6 +275,48 @@ export function seenKeys(store: Store, laneRun: number): Set<string> {
   return seen;
 }
 
+/**
+ * D106: every key a `coordinator_wake` of linked run `laneRun` ever carried (a wake, a joined wake, a merge handed to
+ * Loomwright's resumer), clears and re-arms notwithstanding; `beforeId` bounds it to wakes recorded before that event.
+ * A merge key in it is spent for good: a PR merges once, so the same `wave <pr> merged` or `state <lane> merged` seen
+ * again after Loomwright's read dropped it for a while is the same event, not a new one. Reads only.
+ */
+export function everWokenKeys(store: Store, laneRun: number, beforeId?: number): Set<string> {
+  const rows = store
+    .prepare<[string, number, number], string | null>(
+      "SELECT json_extract(payload_json, '$.keys') FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? AND id < ? ORDER BY id",
+    )
+    .pluck()
+    .all(COORDINATOR_WAKE_EVENT, laneRun, beforeId ?? Number.MAX_SAFE_INTEGER);
+  const out = new Set<string>();
+  for (const raw of rows) {
+    let keys: unknown;
+    try {
+      keys = JSON.parse(raw ?? "[]");
+    } catch {
+      continue;
+    }
+    if (Array.isArray(keys)) for (const k of keys) if (typeof k === "string") out.add(k);
+  }
+  return out;
+}
+
+/**
+ * D106: whether `keys`, carried by wake event `wakeId` of linked run `laneRun`, only repeat events already woken for:
+ * every one a merge key an earlier wake carried. Such a wake (the kernel before D106 queued them, live 125140) is not
+ * news. A state key is never a repeat here: a wake carries one only once the lane left and re-entered that state (D63).
+ */
+export function isRepeatWake(store: Store, laneRun: number, wakeId: number, keys: readonly unknown[]): boolean {
+  if (keys.length === 0) return false;
+  const ever = everWokenKeys(store, laneRun, wakeId);
+  return keys.every((k) => typeof k === "string" && isMergeKey(k) && ever.has(k));
+}
+
+/** D106: whether `key` may wake now: not in the seen ledger, and not a merge key a wake of the run already carried. */
+function isFreshKey(key: string, seen: ReadonlySet<string>, ever: ReadonlySet<string>): boolean {
+  return !seen.has(key) && !(isMergeKey(key) && ever.has(key));
+}
+
 /** The saved workspace a linked run's Automate mode is read from: its launch's `workspace_id`, else the checkout's. */
 function workspaceOf(store: Store, run: LaneRunRow, launchRun: Readonly<Record<string, unknown>>): number | undefined {
   if (typeof launchRun.workspace_id === "number") return launchRun.workspace_id;
@@ -508,7 +552,8 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
     const seen = seenKeys(store, run.id);
     const cleared = [...seen].filter((k) => !keys.includes(k));
     if (cleared.length > 0) appendEvent(store, COORDINATOR_WAKE_CLEARED_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, keys: cleared }, at);
-    let fresh = keys.filter((k) => !seen.has(k));
+    const ever = everWokenKeys(store, run.id);
+    let fresh = keys.filter((k) => isFreshKey(k, seen, ever));
     const queued = queuedLaunchOf(store, run.parent_run_id, run.checkout);
     // `wakeBlock` reads only, and nothing this pass writes before the second site changes what it reads: read it once.
     let blockRead: { readonly why: string | undefined } | undefined;
@@ -654,7 +699,8 @@ const retryAfter = new WeakMap<Store, Map<string, number>>();
  */
 async function mergeDecision(store: Store, r: LaneRunRow, doc: WakeDoc, install: string, deps: CoordinatorWakeDeps, run: ScriptRun): Promise<MergeDecision | undefined> {
   const seen = seenKeys(store, r.id);
-  const wave = doc.waves.find((w) => w.state === "merged" && !seen.has(`wave ${w.pr} merged`));
+  const ever = everWokenKeys(store, r.id);
+  const wave = doc.waves.find((w) => w.state === "merged" && isFreshKey(`wave ${w.pr} merged`, seen, ever));
   if (wave === undefined || deps.envOf === undefined) return undefined;
   if (queuedLaunchOf(store, r.parent_run_id, r.checkout) !== undefined || wakeBlock(store, r, doc, deps) !== undefined) return undefined;
   const script = autoResumeScriptOf(install);

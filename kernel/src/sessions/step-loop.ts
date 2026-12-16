@@ -45,7 +45,7 @@ import { appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
-import { COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_REARMED_EVENT, COORDINATOR_WAKE_REF, LANE_STATES_EVENT, queueCoordinatorWake, queuedLaunchOf } from "../loomwright/coordinator-wake.js";
+import { COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_REARMED_EVENT, COORDINATOR_WAKE_REF, LANE_STATES_EVENT, isRepeatWake, queueCoordinatorWake, queuedLaunchOf } from "../loomwright/coordinator-wake.js";
 import { lastCoordinatorMessage } from "../loomwright/run-stall.js";
 import { KERNEL_CARD_WAKE_BYS, ownerDecisionProgress, recheckKernelCards } from "./kernel-cards.js";
 import type { CardRecheck } from "./kernel-cards.js";
@@ -176,7 +176,8 @@ function isRearmWake(store: Store, laneRun: number, wakeId: number): boolean {
 /**
  * The first progress event of linked run `run` with an id in (`fromId`, `toId`), as a short reason, or `undefined`.
  * Progress is what the kernel itself recorded about the run's lanes, PRs or owner; never a session's words. A D81
- * re-arm's wake is not progress (D101: it re-delivers keys already woken for). With `laneStates` (D101's chains of steps
+ * re-arm's wake is not progress (D101: it re-delivers keys already woken for), nor is a wake that only repeats a merge an
+ * earlier wake of the run carried (D106: a merged wave PR re-read is the same event). With `laneStates` (D101's chains of steps
  * that ended well), a change in the run's lane or wave states the lane watch recorded (`lane_states_seen`) is progress
  * too: a coordinator that acted on the step's report moved a lane. Reads only.
  */
@@ -200,6 +201,8 @@ export function progressBetween(store: Store, run: Pick<LaneRunRow, "id" | "pare
       // D63's lane or wave event (no `by`), or a wake on the owner's yes to a kernel card of the run.
       if (p.by === undefined && Array.isArray(p.keys) && p.keys.length > 0) {
         if (isRearmWake(store, run.id, r.id)) continue;
+        // D106: a wake that only repeats a merge an earlier wake of the run carried is not news.
+        if (isRepeatWake(store, run.id, r.id, p.keys as unknown[])) continue;
         return `lane_event: event ${r.id} (${(p.keys as unknown[]).join(", ")})`;
       }
       // D103: the wake a yes on any kernel card of the run queued (D102's run-login retry included).
