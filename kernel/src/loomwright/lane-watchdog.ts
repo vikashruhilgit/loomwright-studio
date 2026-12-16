@@ -48,6 +48,7 @@ import { recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
 import { writeFileAtomic } from "../tools/handoff.js";
+import { runLoginHold } from "../sessions/run-login.js";
 import { COORDINATOR_WAKE_EVENT, queueCoordinatorWake, queuedLaunchOf, wakeBlock, wakeKeysOf } from "./coordinator-wake.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "./coordinator-wake.js";
 import { openLaneRuns } from "./lane-watch.js";
@@ -292,6 +293,8 @@ export function watchLanes(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pi
     for (const key of current) if (!open.has(key)) appendEvent(store, LANE_WAIT_STARTED_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, key }, at);
     const setting = readLaneWatchdog(store.dataDir).effective;
     if (setting.action === "off") return [];
+    // D102: the run login expired and its card is pending: no wake would sign in, and that card is the owner's one notice.
+    if (runLoginHold(store, run) !== undefined) return [];
     const out: WatchdogStep[] = [];
     let blockRead: { readonly why: string | undefined } | undefined;
     const block = (): string | undefined => (blockRead ??= { why: wakeBlock(store, run, doc, deps) }).why;

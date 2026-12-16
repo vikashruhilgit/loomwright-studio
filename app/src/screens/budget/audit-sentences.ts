@@ -561,6 +561,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (f.settled === "joined") return "A step ended while the run's next start was already queued; nothing more was needed.";
     if (f.settled === "looped" && f.chain === "no_progress") return `A kernel run step ended again with nothing in the run moving since the last wakes, so the kernel did not wake the run's coordinator${paren(g("why"))}.`;
     if (f.settled === "looped") return `A kernel run step failed again the same way, so the kernel did not wake the run's coordinator${paren(g("why"))}.`;
+    // D102: held under the pending run-login card; its Retry wakes the coordinator.
+    if (f.settled === "held") return "A kernel run step ended while Loomwright runs' sign-in had expired, so the kernel held it for the sign-in card's Retry.";
     return `A kernel run step ended and the kernel told you${paren(g("why"))}.`;
   },
   // D98 (`kernel/src/sessions/step-loop.ts`): the same step of a run failed again with no lane, PR or owner event in
@@ -584,6 +586,28 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const lanes = typeof f.lanes === "object" && f.lanes !== null && !Array.isArray(f.lanes) ? Object.keys(f.lanes as Record<string, unknown>).length : undefined;
     const count = lanes === undefined ? "" : ` (${lanes} lane${lanes === 1 ? "" : "s"})`;
     return `The kernel saw run${withText(g("parent_run_id"), " ")}'s lanes change state${count}.`;
+  },
+  // D102 (`kernel/src/sessions/run-login.ts`): a run session failed to sign in with the Mac's Claude login (`cli-login`).
+  // `run_login_expired` `{session, run_id, checkout, lane_run, approval_id, card: "raised" | "pending" | "superseded"}`;
+  // `run_login_settled` `{approval_id, outcome: "retried" | "left" | "login_works", session, runs}`.
+  run_login_expired: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const who = typeof f.session === "number" && Number.isFinite(f.session) ? `Session ${f.session}` : "A run session";
+    const card = typeof f.approval_id === "number" && Number.isFinite(f.approval_id) ? ` (#${f.approval_id})` : "";
+    const head = `${who}${withText(g("run_id"), " of run ")} couldn't sign in with this Mac's Claude login`;
+    if (f.card === "raised") return `${head}, so the kernel held Loomwright runs on it and asked you in Approvals to sign in again${card}.`;
+    if (f.card === "pending") return `${head}; you were already asked to sign in again${card}.`;
+    return `${head}, but a later session of its run has run since, so nothing was asked.`;
+  },
+  run_login_settled: (p) => {
+    const f = fields(p);
+    const card = typeof f.approval_id === "number" && Number.isFinite(f.approval_id) ? `sign-in card #${f.approval_id}` : "the sign-in card";
+    const runs = Array.isArray(f.runs) ? f.runs.filter((r) => typeof r === "object" && r !== null && (r as { outcome?: unknown }).outcome === "woke").length : 0;
+    const woke = runs === 0 ? "nothing needed resuming" : `the kernel queued a resume of ${runs === 1 ? "1 held run" : `${runs} held runs`}`;
+    if (f.outcome === "retried") return `On your Retry of ${card}, ${woke}.`;
+    if (f.outcome === "login_works") return `A run on this Mac's Claude login worked again, so ${card} was withdrawn and ${woke}.`;
+    return `You left the runs of ${card} as they were.`;
   },
   run_step_loop_settled: (p) => {
     const f = fields(p);

@@ -44,6 +44,7 @@ import { isRunId, lanesInFlight } from "../automate/run-state.js";
 import { appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
+import { RUN_LOGIN_BLOCK, runLoginHold } from "../sessions/run-login.js";
 import { hasEnded } from "../sessions/types.js";
 import type { Store } from "../store/store.js";
 import { LANE_WORKING_STATES, endReason, queueCoordinatorWake, queuedLaunchOf } from "./coordinator-wake.js";
@@ -239,6 +240,8 @@ function managerBusy(store: Store, checkout: string): string | undefined {
  */
 export function stallBlock(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pick<CoordinatorWakeDeps, "getSession" | "killSwitchEngaged">): string | undefined {
   if ((deps.killSwitchEngaged ?? (() => isKillSwitchEngaged(store)))()) return "kill_switch";
+  // D102: the run login expired and its card is pending: that card is the owner's notice, and its Retry resumes the run.
+  if (runLoginHold(store, run) !== undefined) return RUN_LOGIN_BLOCK;
   const read = readActiveRunState(store, run.checkout);
   if (!read.ok) return `run_state_unreadable: ${read.reason}`;
   const file = read.runs.find((r) => r.run_id === run.parent_run_id);

@@ -77,6 +77,7 @@ import { autoResumeLines, autoResumeScriptOf } from "./auto-resume.js";
 import { settleWatchdogCards, watchLanes, watchdogReleased } from "./lane-watchdog.js";
 import { settleStallCards, watchRunStall } from "./run-stall.js";
 import { openRunStepsOf } from "../sessions/run-steps.js";
+import { RUN_LOGIN_BLOCK, runLoginHold } from "../sessions/run-login.js";
 import { LANE_STOP_EVENT, LANE_WATCH_MS, openLaneRuns } from "./lane-watch.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
@@ -294,6 +295,8 @@ export function wakeBlock(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
   const coord = deps.getSession(run.coordinator_session);
   if (coord === undefined) return "coordinator_unknown";
   if (!hasEnded(coord.status)) return "coordinator_live";
+  // D102: the run login (`cli-login`) expired and its card is pending: a coordinator on it would only fail the same way.
+  if (runLoginHold(store, run) !== undefined) return RUN_LOGIN_BLOCK;
   // D87: a coordinator a kernel restart interrupted ran nothing since; the kernel ended it, not the owner, so its run
   // wakes as after a completed turn. A stopped, failed or abandoned one is the owner's to resume.
   if (coord.status !== "completed" && coord.status !== "interrupted") return `coordinator_${coord.status}`;

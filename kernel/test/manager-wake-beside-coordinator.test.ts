@@ -421,3 +421,16 @@ describe("the coordinator's copy of a lane's question gets no wake of its own (a
     expect(refs).not.toContain(`lw-manager-question:${quoted}`);
   });
 });
+
+describe("D102: a coordinator that failed on the expired run login is the owner's card, not the Manager's", () => {
+  it("651's case: failed:auth on cli-login queues no Manager stop wake; the same failure on the API key still does", () => {
+    const failed = runSession("failed:auth");
+    store.prepare("UPDATE sessions SET ended_at = ?, auth_provider = 'cli-login' WHERE id = ?").run(new Date(T0.getTime() + 1000).toISOString(), failed);
+    linkLanes(failed);
+    wakeManagersOnRunEvents(store, clock, CATALOG);
+    expect(wakes().filter((w) => w.source_ref.startsWith("lw-manager-stop:"))).toEqual([]);
+    store.prepare("UPDATE sessions SET auth_provider = 'api-key' WHERE id = ?").run(failed);
+    wakeManagersOnRunEvents(store, clock, CATALOG);
+    expect(wakeOf(`lw-manager-stop:${failed}`)).toBeDefined();
+  });
+});
