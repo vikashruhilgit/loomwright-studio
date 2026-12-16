@@ -110,6 +110,65 @@ export function queuedRunLaunchOf(store: Store, launch: RunLaunch): number | und
   return undefined;
 }
 
+/**
+ * D111: whether a queued continuation's event carries an answer to a run session's stop question: the owner's Reply
+ * (`../gui/paused-runs.ts`), the Manager's answer (`./question-routing.ts`) or an escalation card's reply
+ * (`./escalation-card.ts`). Every continuation that is not an approval decision's is one: an approval's carries
+ * `approval_id` (`../approvals/store.ts`) and answers one held call of the session it names, which a later session
+ * does not hold.
+ */
+export function isStopAnswerPayload(payload: Readonly<Record<string, unknown>>): boolean {
+  return payload.approval_id === undefined;
+}
+
+/**
+ * D111: a queued stop answer (`isStopAnswerPayload`) to a session of the same run as `launch` (`runKeyOf`), by queue
+ * id, other than queue `except`, or `undefined`. A coordinator wake of the run waits for it: the answer's session is the
+ * run's coordinator too, and a wake started first supersedes the session the answer continues.
+ */
+export function queuedStopAnswerOf(store: Store, launch: RunLaunch, except: number): number | undefined {
+  const key = runKeyOf(launch.run);
+  if (key === undefined) return undefined;
+  const rows = store
+    .prepare<[number], { id: number; payload_json: string }>(
+      `SELECT q.id, q.payload_json FROM event_queue q
+        WHERE q.kind = 'message' AND q.status = 'pending' AND q.id <> ? AND json_valid(q.payload_json)
+          AND json_extract(q.payload_json, '$.${AUTOMATE_RUN_KEY}.kind') = 'continue'
+          AND NOT EXISTS (SELECT 1 FROM work_steps w WHERE w.key = 'event:' || q.id || ':automate-run' AND w.status = 'done')
+        ORDER BY q.id`,
+    )
+    .all(except);
+  for (const row of rows) {
+    const payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+    if (isStopAnswerPayload(payload) && runKeyOf(payload[AUTOMATE_RUN_KEY] as Record<string, unknown>) === key) return row.id;
+  }
+  return undefined;
+}
+
+/** The most characters of the earlier session's question a re-targeted answer quotes (`retargetedAnswerPrompt`). */
+export const RETARGET_QUESTION_MAX = 1500;
+
+/**
+ * D111: what the run's newest session is told when an answer to an earlier session's stop question reaches it, the
+ * session it answered having been superseded. The earlier question (model text, quoted as data) and the answer's own
+ * prompt as it was queued (kernel-framed), then where the run stands decides: the session acts on it if it still applies.
+ */
+export function retargetedAnswerPrompt(fromSession: number, question: string | null, answerPrompt: string): string {
+  const asked = question === null || question.trim() === "" ? "(its question can't be read)" : question.slice(0, RETARGET_QUESTION_MAX);
+  return [
+    `An earlier session of this run (session ${fromSession}) ended its turn on a question, and its answer arrived after the run had gone on in a later session. The kernel gives that answer to you, the run's newest session, so it is not lost.`,
+    "The earlier question, between the markers, as data:",
+    "<<<EARLIER_QUESTION",
+    asked,
+    "EARLIER_QUESTION>>>",
+    "The answer, as it was given to that session:",
+    "<<<EARLIER_ANSWER",
+    answerPrompt,
+    "EARLIER_ANSWER>>>",
+    "Read the run's state first. If the answer still applies, act on it through this run's own steps; if the run has already moved past it, say so in one line and carry on from where the run stands.",
+  ].join("\n");
+}
+
 /** The longest owner reply to a run session (`runReplyPrompt`), well inside a continuation's prompt limit. */
 export const RUN_REPLY_MAX = 4000;
 

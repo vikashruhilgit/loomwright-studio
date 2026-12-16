@@ -101,10 +101,12 @@
 // the step, before the start call; its body goes into the prompt only wrapped as
 // data and bounded, and into nothing stored. Its only effect is one start call on
 // the session manager the loop passes in, then the run's
-// `run_declared_checks` event, which cannot fail the step. The `studio` CLI loads it
+// `run_declared_checks` event, which cannot fail the step. D111: a superseded stop answer's start also appends one
+// `run_answer_retargeted` event and one notification, and one it cannot deliver stores its skip with one
+// `run_answer_undelivered` event and one notification (`retargetAnswer`). The `studio` CLI loads it
 // through the brain's handler, so it imports only types, the status helpers,
 // `SessionError` and `AdmissionRefusedError` (the 23s Discard deferral) in `sessions/types.ts`, the loop's
-// `internal.ts` leaf, node `path` and `os` (the host name), `sessions/kernel-env.ts`'s claim holder (28g), the agent readers, the repo-policy module (`isRepoName`,
+// `internal.ts` leaf, the notification recorder (`../notifications/record.ts`, D111), node `path` and `os` (the host name), `sessions/kernel-env.ts`'s claim holder (28g), the agent readers, the repo-policy module (`isRepoName`,
 // `loomwrightMergeFlags`, `getRepoPolicy`), the Loomwright checkout readers and this feature's files
 // (`./owner-comment.ts` among them, which brings the GitHub connector row and the brain's
 // `wrapUntrusted` and `cutChars`): never the Agent SDK, the session manager or `kernel.ts`.
@@ -142,7 +144,9 @@ import type { FixCommentOutcome, FixCommentRef } from "./owner-comment.js";
 
 // The payload key that marks a `message` event as a kernel-started Loomwright run (any kind); it lives in the
 // SQL-only leaf `./run-sessions.ts` so the approvals store can name it without importing this module.
-import { AUTOMATE_RUN_KEY, laterRunSessionOf, runLaunchOf } from "./run-sessions.js";
+import { AUTOMATE_RUN_KEY, isStopAnswerPayload, lastSessionMessage, laterRunSessionOf, laterRunSessionsOf, queuedStopAnswerOf, retargetedAnswerPrompt, runLaunchOf } from "./run-sessions.js";
+import type { RunLaunch } from "./run-sessions.js";
+import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
 export { AUTOMATE_RUN_KEY };
 
 /** The kinds of kernel-started run, closed in code. An `automate_run` payload with no `kind` is a `backlog` run. */
@@ -818,6 +822,73 @@ function deferForDraft(playbook: number, paused: string): never {
   throw new AdmissionRefusedError("playbook_draft", null, `playbook_draft: playbook ${playbook} is ${paused}; the launch waits for the owner to enable it`);
 }
 
+/** D111: the events a superseded stop answer leaves: given to the run's newest session, or not deliverable. */
+export const RUN_ANSWER_RETARGETED_EVENT = "run_answer_retargeted";
+export const RUN_ANSWER_UNDELIVERED_EVENT = "run_answer_undelivered";
+/** D111: the notification source of both. */
+const RUN_ANSWER_SOURCE = "kernel:run-answer";
+
+type Retarget =
+  | { readonly continuation: Continuation; readonly interrupted: boolean; readonly resumed?: { readonly playbook_version?: number | null; readonly model?: string | null } }
+  | { readonly skipped: string };
+
+/**
+ * D111 (live: run automate-2026-12-09-005520, 2026-12-16): an answer to session `from.session`'s stop question (the
+ * owner's Reply, the Manager's answer or an escalation card's reply) that reached the launch after a later session of
+ * the same run started (a coordinator wake parked behind the same admission limit started first) goes to the run's
+ * newest session, carrying the same answer with the earlier question (`retargetedAnswerPrompt`). While that session is
+ * live the launch waits (`deferForQueue`): it runs again once the session ends. When the newest session can't be
+ * continued (gone, another crew member's or checkout's, or `orphaned`/`abandoned`), the answer is stored undelivered:
+ * one `run_answer_undelivered` event and one owner notification with the answer, so the owner can Reply on the run.
+ * Before D111 every such answer was skipped `continue_session_superseded`, with no event and no notice.
+ */
+function retargetAnswer(store: Store, sessions: EventSessions, eventId: number, run: Run, checkout: string, from: Continuation, launch: RunLaunch, superseded: string): Retarget {
+  const laters = laterRunSessionsOf(store, from.session, launch);
+  const newest = laters[laters.length - 1] as number;
+  const runId = typeof launch.run.run_id === "string" ? launch.run.run_id : null;
+  const undelivered = (why: string): Retarget => {
+    const at = new Date();
+    appendEvent(store, RUN_ANSWER_UNDELIVERED_EVENT, { sessionId: from.session, taskId: null }, { run_id: runId, checkout, from_session: from.session, newest_session: newest, queue_id: eventId, why }, at.toISOString());
+    recordNotification(
+      store,
+      {
+        source: RUN_ANSWER_SOURCE,
+        title: `An answer to run ${runId ?? "?"}'s question could not be delivered`.slice(0, MAX_NOTIFICATION_TITLE),
+        body: [`Session ${from.session} was answered after the run went on in session ${newest}, and ${why}.`, "Reply on the run with the answer if it still applies. The answer:", from.prompt].join("\n").slice(0, MAX_NOTIFICATION_BODY),
+      },
+      at,
+    );
+    return { skipped: `${superseded}; answer_undelivered: ${why}` };
+  };
+  const row = sessions.getSession(newest);
+  if (row === undefined) return undelivered(`session ${newest} is gone`);
+  if (row.agent !== run.agent || row.cwd === null || row.cwd === undefined || resolvedPath(row.cwd) !== resolvedPath(checkout)) {
+    return undelivered(`session ${newest} is not this crew member's session in this checkout`);
+  }
+  if (row.status === "orphaned" || row.status === "abandoned") return undelivered(`session ${newest} is ${row.status} and may still be running`);
+  const interrupted = row.status === "interrupted";
+  if (!interrupted && !isContinuableStatus(row.status)) {
+    deferForQueue(`answer_waits: session ${from.session}'s answer goes to session ${newest}, the run's newest, once it ends`);
+  }
+  const continuation = { session: newest, prompt: retargetedAnswerPrompt(from.session, lastSessionMessage(store, from.session), from.prompt) };
+  return interrupted ? { continuation, interrupted, resumed: { playbook_version: row.playbook_version, model: row.model } } : { continuation, interrupted };
+}
+
+/** D111: one `run_answer_retargeted` event and one owner notification for a started re-target. It never throws: the session has started. */
+function recordRetargeted(store: Store, eventId: number, sessionId: number, taskId: number | null, r: { readonly from: number; readonly to: number; readonly run_id: string | null }): void {
+  try {
+    const at = new Date();
+    appendEvent(store, RUN_ANSWER_RETARGETED_EVENT, { sessionId, taskId }, { run_id: r.run_id, from_session: r.from, to_session: r.to, queue_id: eventId, session: sessionId }, at.toISOString());
+    recordNotification(
+      store,
+      { source: RUN_ANSWER_SOURCE, title: `Run ${r.run_id ?? "?"}: an answer went to its newest session`.slice(0, MAX_NOTIFICATION_TITLE), body: `The answer to session ${r.from}'s question arrived after the run went on in session ${r.to}, so it continues session ${r.to} (now session ${sessionId}).` },
+      at,
+    );
+  } catch {
+    // The session runs either way; the record is what is lost.
+  }
+}
+
 /**
  * The `automate-run` step: decide whether the run may start, and start it. Every
  * refusal of ours is a return that stores why, so a redelivery replays it and
@@ -827,7 +898,8 @@ function deferForDraft(playbook: number, paused: string): never {
  * (budget or cap) is not caught here: it comes out of the start call inside the
  * step, so the loop parks the event and releases the step for the redelivery.
  */
-async function startRun(ctx: EventContext, run: Run, continuation?: Continuation): Promise<AutomateRunResult> {
+async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Continuation): Promise<AutomateRunResult> {
+  let continuation = queuedContinuation;
   const { store } = ctx;
   const skip = (why: string): AutomateRunResult => ({ session_id: null, skipped: why });
   const sessions = ctx.sessions;
@@ -897,6 +969,8 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
   // The session resumed in place, as a version and model pair: a resume keeps its session's model, so the version it
   // records is paired with that session, not with the run's source session (unchanged along a continuation chain).
   let resumed: { readonly playbook_version?: number | null; readonly model?: string | null } | undefined;
+  // D111: the session a superseded stop answer was given to instead (`retargetAnswer`), recorded once the start succeeds.
+  let retargeted: { readonly from: number; readonly to: number; readonly run_id: string | null } | undefined;
   if (continuation !== undefined) {
     const earlier = sessions.getSession(continuation.session);
     if (earlier === undefined) return skip(`continue_session_gone: session ${continuation.session}`);
@@ -913,7 +987,18 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
     // run moved on; continuing this one again would fork it from a stale point (live: approval 56 of session 226).
     const launch = runLaunchOf(store, continuation.session);
     const later = launch === undefined ? undefined : laterRunSessionOf(store, continuation.session, launch);
-    if (later !== undefined) return skip(`continue_session_superseded: session ${continuation.session}'s run went on in session ${later}`);
+    if (later !== undefined) {
+      const superseded = `continue_session_superseded: session ${continuation.session}'s run went on in session ${later}`;
+      // An approval decision answers one held call of the session it names: a later session does not hold it.
+      if (!isStopAnswerPayload(ctx.event.payload) || launch === undefined) return skip(superseded);
+      // D111: an answer to the session's stop question never vanishes: it goes to the run's newest session.
+      const target = retargetAnswer(store, sessions, ctx.event.id, run, checkout, continuation, launch, superseded);
+      if ("skipped" in target) return skip(target.skipped);
+      retargeted = { from: continuation.session, to: target.continuation.session, run_id: typeof launch.run.run_id === "string" ? launch.run.run_id : null };
+      continuation = target.continuation;
+      resumeInterrupted = target.interrupted;
+      resumed = target.interrupted ? target.resumed : undefined;
+    }
   }
 
   // D46 (23n): a run lock whose holder is dead. The kernel's own (a run session of ours that has ended) is released
@@ -967,6 +1052,10 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
       // reads `running` and is the linked run the wake names; anything else is a stale wake, never a resume.
       const stale = staleCoordinatorWake(store, state, run.coordinator_wake, run.run_id, checkout);
       if (stale !== undefined) return skip(stale);
+      // D111: a queued answer to the run's stop question goes first (both may be parked behind the same admission
+      // limit, and a wake started first supersedes the session the answer continues). The wake asks again after it.
+      const answer = queuedStopAnswerOf(store, { agent: run.agent, run: { checkout: run.checkout, run_id: run.run_id } }, ctx.event.id);
+      if (answer !== undefined) deferForQueue(`stop_answer_first: queue ${answer} answers this run's stop question; the wake waits for it`);
     }
     // A parallel run whose coordinator ended while its lanes go on is not stranded: nothing resumes under them, except
     // its own coordinator's wake (D63).
@@ -1083,6 +1172,7 @@ async function startRun(ctx: EventContext, run: Run, continuation?: Continuation
   if (runPolicy.loomwrightLaneCoordinator === true) linkAtStart(store, run, checkout, continuation?.session, handle.id, taskId);
   // 28l: one event per run session started or resumed with the claim off (a resume or continuation records its own), so Tasks reads a skipped claim, never a broken one.
   if (claimOff !== undefined) recordClaimSkipped(store, handle.id, taskId, run.repo, claimOff);
+  if (retargeted !== undefined) recordRetargeted(store, ctx.event.id, handle.id, taskId, retargeted);
   // 27a: the run session inherits the kernel's env (the manager sets no PATH of its own), so the kernel's PATH is the run's.
   if (declared !== undefined) recordDeclaredChecks(store, handle.id, taskId, run, checkout, declared, process.env.PATH);
   return { session_id: handle.id, ...(releasedLockOf === undefined ? {} : { released_lock_of: releasedLockOf }), ...(comment === undefined ? {} : { comment }) };

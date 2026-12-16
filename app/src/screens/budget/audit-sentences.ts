@@ -750,6 +750,19 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `You replied to ${sessionNo(r).toLowerCase()}${withText(g("run_id"), ", run ")}; the run carries on from where it stopped.`;
   },
+  // D111: an answer to a run session's stop question that reached the kernel after a later session of the run started.
+  run_answer_retargeted: (p, r) => {
+    const g = reader(p);
+    const from = g("from_session");
+    const to = g("to_session");
+    return `An answer to ${from === undefined ? "an earlier session" : `session ${from}`}'s question${withText(g("run_id"), " in run ")} came after the run went on, so it went to ${to === undefined ? "the run's newest session" : `session ${to}, the run's newest`}; ${sessionNo(r).toLowerCase()} carries it.`;
+  },
+  run_answer_undelivered: (p) => {
+    const g = reader(p);
+    const from = g("from_session");
+    const why = g("why");
+    return `An answer to ${from === undefined ? "an earlier session" : `session ${from}`}'s question${withText(g("run_id"), " in run ")} came after the run went on and could not be given to its newest session${withText(why, ": ")}. You were notified with the answer, so you can reply on the run.`;
+  },
   // D70: the watcher's machine watch (`kernel/src/automate/machine-watch.ts`, `kernel/src/automate/health-propose.ts`).
   machine_watch_set: (p, r) => {
     const g = reader(p);
