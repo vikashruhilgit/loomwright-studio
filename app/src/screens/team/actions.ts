@@ -13,6 +13,8 @@ import type {
   AgentSetBody,
   AgentSetField,
   AgentSetResponse,
+  AgentWorkspaceAddBody,
+  AgentWorkspaceAddResponse,
   ApiRequest,
   ApiResult,
   AskResponse,
@@ -75,6 +77,12 @@ export function setAgentConnectors(api: StudioBridge, id: string, value: GithubG
 export function setAgentMcpTools(api: StudioBridge, id: string, kind: McpConnectionKind, tools: readonly string[]): Promise<CallOutcome<AgentSetResponse>> {
   const body: AgentConnectorsSetBody = { field: "connectors", value: `${kind}:${tools.length === 0 ? "none" : tools.join(",")}` };
   return call<AgentSetResponse>(api, { method: "POST", path: "/agents/:id/set", params: { id }, body });
+}
+
+/** D114: `POST /agents/:id/workspaces/add {path}`, the owner's confirm of one folder the kernel flagged. A session can't call it. */
+export function addAgentWorkspace(api: StudioBridge, id: string, path: string): Promise<CallOutcome<AgentWorkspaceAddResponse>> {
+  const body: AgentWorkspaceAddBody = { path };
+  return call<AgentWorkspaceAddResponse>(api, { method: "POST", path: "/agents/:id/workspaces/add", params: { id }, body });
 }
 
 /** `GET /connectors`: every connector row, none when nothing is connected. Read here, not a store resource. */

@@ -9,6 +9,10 @@
 // across leaving the thread or the Chat screen. With nothing chosen, a sole
 // listed workspace is preselected; a remembered one the list no longer has
 // becomes "No workspace" (and stays so) once the list has answered.
+//
+// D114: beside the picker, a line says which projects the member serves now (its Manager slots, `GET /agents/:id`
+// `serves`), so the picker, which lists only the charter's workspaces, is never read as "what it's working on". A
+// served project the charter doesn't list is named as such, with a link to Team, where the owner can add it.
 // The memory is a per-bridge map here, not in the live store: that store
 // holds kernel answers only, and this is the owner's choice.
 //
@@ -26,7 +30,7 @@
 // one handler that calls the kernel.
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { KeyboardEvent, Ref } from "react";
-import type { AgentDetailResponse, AskReference, AskResponse, StudioBridge } from "../../api/contract";
+import type { AgentDetailResponse, AskReference, AskResponse, ServedProject, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { askBodyOf, parseReference, refusalWords } from "./continuity";
@@ -91,9 +95,29 @@ function shownWorkspace(remembered: string | undefined, list: readonly string[])
   return remembered !== "" && list.includes(remembered) ? remembered : "";
 }
 
-/** The workspaces `GET /agents/:id` lists for `agent` (none for Wright, none while it has not answered). */
-function useWorkspaces(api: StudioBridge, agent: string): { readonly list: readonly string[]; readonly error: string } {
-  const [state, setState] = useState<{ readonly agent: string; readonly list: readonly string[]; readonly error: string }>({ agent, list: [], error: "" });
+/** A served project's name as the owner knows it: its repo's name, else its folder's. */
+export function servedName(p: ServedProject): string {
+  const from = p.repo !== null && p.repo !== "" ? p.repo : p.path;
+  return from.split("/").filter((s) => s !== "").pop() ?? from;
+}
+
+/** D114: the line beside the picker, or undefined when the member serves no project (or the kernel predates D114). */
+export function servesLine(agentName: string, serves: readonly ServedProject[]): { readonly text: string; readonly unlisted: readonly string[] } | undefined {
+  if (serves.length === 0) return undefined;
+  const names = serves.map(servedName);
+  const unlisted = serves.filter((p) => !p.listed).map(servedName);
+  return { text: `${agentName} serves ${names.join(", ")} as Manager.`, unlisted };
+}
+
+interface WorkspacesState {
+  readonly list: readonly string[];
+  readonly serves: readonly ServedProject[];
+  readonly error: string;
+}
+
+/** The workspaces `GET /agents/:id` lists for `agent` (none for Wright, none while it has not answered), and the projects it serves. */
+function useWorkspaces(api: StudioBridge, agent: string): WorkspacesState {
+  const [state, setState] = useState<WorkspacesState & { readonly agent: string }>({ agent, list: [], serves: [], error: "" });
   useEffect(() => {
     if (agent === WRIGHT) return;
     let live = true;
@@ -109,20 +133,43 @@ function useWorkspaces(api: StudioBridge, agent: string): { readonly list: reado
             const chosen = chosenFor(api);
             const remembered = chosen.get(agent);
             if (remembered !== undefined && remembered !== "" && !list.includes(remembered)) chosen.set(agent, "");
-            setState({ agent, list, error: "" });
+            const serves = Array.isArray(result.body.serves) ? result.body.serves : [];
+            setState({ agent, list, serves, error: "" });
           } else {
-            setState({ agent, list: [], error: refusalOf(result).text });
+            setState({ agent, list: [], serves: [], error: refusalOf(result).text });
           }
         },
         () => {
-          if (live) setState({ agent, list: [], error: refusalOf(undefined).text });
+          if (live) setState({ agent, list: [], serves: [], error: refusalOf(undefined).text });
         },
       );
     return () => {
       live = false;
     };
   }, [api, agent]);
-  return state.agent === agent ? state : { list: [], error: "" };
+  return state.agent === agent ? state : { list: [], serves: [], error: "" };
+}
+
+/** D114: which projects the member serves, and which of them its charter doesn't list (so the picker can't offer them). */
+function ServesLine({ agent, agentName, serves }: { readonly agent: string; readonly agentName: string; readonly serves: readonly ServedProject[] }) {
+  const line = servesLine(agentName, serves);
+  if (line === undefined) return null;
+  return (
+    <p className="chat-serves" data-testid="chat-serves">
+      {line.text}
+      {line.unlisted.length === 0 ? null : (
+        <>
+          {" "}
+          <span data-testid="chat-serves-unlisted">
+            Not in its charter, so not offered here: {line.unlisted.join(", ")}.
+          </span>{" "}
+          <a href={`#/team/${encodeURIComponent(agent)}`} data-testid="chat-serves-team">
+            Add in Team
+          </a>
+        </>
+      )}
+    </p>
+  );
 }
 
 export function ChatComposer({
@@ -230,6 +277,7 @@ export function ChatComposer({
               </option>
             ))}
           </SelectField>
+          <ServesLine agent={agent} agentName={agentName} serves={workspaces.serves} />
         </div>
       )}
       <div className="composer">
