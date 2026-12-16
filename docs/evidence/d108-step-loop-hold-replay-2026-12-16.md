@@ -12,6 +12,7 @@ Run `automate-2026-12-09-005520`, on a read-only `.backup` copy of the owner's `
 | — | 04:15:34 | Coordinator 657 starts and is linked to lane run 2. It arms lane-wait `…baba28` and changes nothing. |
 | 127093 | 04:29:05 | The owner denies #203 ("Leave it"). |
 | 127112 | 04:31:45 | `…baba28`'s end is `looped` under #203 (repeats 3). |
+| 127134 / 127136 | 04:44:57.840 | With #203 denied by the owner, `lane_watchdog` takes its `card` step for the same wait: watchdog card #204, "Lane L20 is stuck (held_for_load): wake the coordinator?" ("no wake: a wake was already tried for this wait"). A yes would wake a coordinator past the owner's "Leave it". |
 
 ## Why the watchdog woke
 
@@ -31,7 +32,14 @@ Run `automate-2026-12-09-005520`, on a read-only `.backup` copy of the owner's `
 [d108-replay] control (#203 withdrawn): [{"lane_run":2,"key":"state L20 held_for_load","step":"wake","why":"nothing acted on L20 (held_for_load) for 20 min","queue_id":15102}]
 ```
 
-With the fix, nothing is queued, so 657 would not have started. The control withdraws #203 by kernel decision. The same pass then reproduces the live wake word for word, down to queue id 15102. The hold is the only difference.
+```
+[d108-replay] hold at 2026-12-16T04:44:57.840Z: #203; watchdog steps: []; pending watchdog cards: 0
+[d108-replay] control (#203 withdrawn by the kernel): [{"lane_run":2,"key":"state L20 held_for_load","step":"card","why":"no card and no wake for L20 (held_for_load) for 20 min; no wake: a wake was already tried for this wait","approval_id":204}]
+```
+
+The second case is rolled back to just before event 127134, with #203 left denied by the owner as it was live, and the linked coordinator 657.
+
+With the fix, nothing is queued at 04:15:32Z, so 657 would not have started. At 04:44:57Z, after the owner's no, no watchdog card is raised, so #204 would not exist. Each control marks #203 as withdrawn by the kernel. The same pass then reproduces the live record word for word: the wake with queue 15102, and card #204. The hold is the only difference.
 
 ## Reproduced before the fix
 
