@@ -208,6 +208,13 @@ export interface ToolPolicy {
    */
   readonly declaredChecksBase?: string;
   /**
+   * D114: why a coordinator wake started this session, when a kernel run step's end failed or reported STOPPED: the
+   * kernel's note naming the step, its exit and log, with the step's last line wrapped as data (`stepWakeNote`).
+   * Appended to the run's system prompt (`runSystemPrompt`). Set only by the kernel's launch for a coordinator wake
+   * that names its step (`wake_step`), never by a charter or settings file.
+   */
+  readonly runWakeNote?: string;
+  /**
    * D96: a project Manager's wake reads only inside these roots and repos (`./read-scope.ts`), and lists the kernel's
    * GitHub read tools for those repos. Set only by the brain handler for a Manager wake (`managerReadScope`), never by
    * a charter, a settings file or another session.
