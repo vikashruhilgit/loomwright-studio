@@ -519,6 +519,52 @@ describe("cards", () => {
     });
   });
 
+  it("D107: a kernel-held card shows the kernel's own two answers, Retry and Leave it, with no Always, and each sends its decision", async () => {
+    // Card 202 (2026-12-16): the run-login card said "sign in again in Terminal, then Retry" over Allow once / Always / Deny.
+    const login = approval(202, {
+      action: "Loomwright runs' sign-in on this Mac has expired: sign in to Claude again in Terminal, then Retry",
+      payload: { source: "run-login", kind: "run_login" },
+      choices: [{ label: "Retry", decision: "once" }, { label: "Leave it", decision: "deny" }],
+    });
+    const k = kit({ threads: { wright: thread([], { pending_approvals: [login] }) } });
+    const view = await renderChat(k);
+    const card = view.container.querySelector('[data-approval="202"]') as HTMLElement;
+    const names = (await within(card).findAllByRole("button")).map((b) => b.textContent);
+    expect(names).toEqual(["RetryA", "Leave itD", "Full payload"]);
+    expect(within(card).queryByRole("button", { name: /Allow once|Always|^Deny/ })).toBeNull();
+    // ⇧A sends nothing: the card takes only its own two answers.
+    await act(async () => {
+      fireEvent.keyDown(within(card).getByRole("button", { name: /^Retry/ }), { key: "A", shiftKey: true });
+    });
+    expect(k.posted("POST /approvals/:id/approve")).toHaveLength(0);
+    expect(card.textContent).toContain("This card takes only its own two answers");
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: /^Retry/ }));
+    });
+    expect(k.posted("POST /approvals/:id/approve").map((r) => [r.params, r.body])).toEqual([[{ id: 202 }, { decision: "once" }]]);
+  });
+
+  it("D107: Leave it on a kernel-held card denies it", async () => {
+    const stall = approval(31, { payload: { source: "run-stall" }, choices: [{ label: "Resume it", decision: "once" }, { label: "Leave it", decision: "deny" }] });
+    const k = kit({ threads: { wright: thread([], { pending_approvals: [stall] }) } });
+    const view = await renderChat(k);
+    const card = view.container.querySelector('[data-approval="31"]') as HTMLElement;
+    await act(async () => {
+      fireEvent.click(await within(card).findByRole("button", { name: /^Leave it/ }));
+    });
+    expect(k.posted("POST /approvals/:id/deny").map((r) => r.params)).toEqual([{ id: 31 }]);
+    expect(k.posted("POST /approvals/:id/approve")).toHaveLength(0);
+  });
+
+  it("D107: an approval with no kernel choices keeps Allow once / Always / Deny", async () => {
+    const k = kit({ threads: { wright: thread([], { pending_approvals: [approval(7, { playbook: { id: 1, slug: "x", version: 1 } as never })] }) } });
+    const view = await renderChat(k);
+    const card = view.container.querySelector('[data-approval="7"]') as HTMLElement;
+    expect(await within(card).findByRole("button", { name: /^Allow once/ })).toBeTruthy();
+    expect(within(card).getByRole("button", { name: /^Always/ })).toBeTruthy();
+    expect(within(card).getByRole("button", { name: /^Deny/ })).toBeTruthy();
+  });
+
   it("AC4: an inline enable approval reads Requested by Wright in chat and links to its playbook's card by slug", async () => {
     const six = approval(6, {
       action: "kernel_playbook_enable",

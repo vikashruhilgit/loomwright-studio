@@ -14,7 +14,7 @@
 //
 // Everything read here is untrusted data (invariant 3): it is only ever shown, as literal text.
 import { resolve } from "node:path";
-import { OWNER_GRANT_ACTIONS, OWNER_MODE_ACTIONS, alwaysRefusal, approvalView, getApproval, HEALTH_KILL_CARD_SOURCE, KERNEL_HELD_CARD_SOURCE, LANE_QUESTION_CARD_SOURCE, LANE_WATCHDOG_CARD_SOURCE, MANAGER_ESCALATION_CARD_SOURCE, RUN_LOGIN_CARD_SOURCE, RUN_STALL_CARD_SOURCE, STEP_LOOP_CARD_SOURCE } from "../approvals/store.js";
+import { OWNER_GRANT_ACTIONS, OWNER_MODE_ACTIONS, alwaysRefusal, approvalView, getApproval, heldChoicesOf, HEALTH_KILL_CARD_SOURCE, KERNEL_HELD_CARD_SOURCE, LANE_QUESTION_CARD_SOURCE, LANE_WATCHDOG_CARD_SOURCE, MANAGER_ESCALATION_CARD_SOURCE, RUN_LOGIN_CARD_SOURCE, RUN_STALL_CARD_SOURCE, STEP_LOOP_CARD_SOURCE } from "../approvals/store.js";
 import type { ApprovalRow, ApprovalView } from "../approvals/store.js";
 import { ESCALATED_EVENT, questionSettings, runContextOf } from "../automate/question-routing.js";
 import { AWAY_ASK_POSTED, readOwnerSeen } from "../console/away.js";
@@ -213,16 +213,9 @@ function originLines(store: Store, view: ApprovalView): string[] {
 
 /** The choices a non-question approval takes, as the app offers them. */
 function choicesOf(store: Store, kind: CardKind, row: ApprovalRow): CardChoice[] {
-  if (kind === "health_kill") return [{ label: "Kill", decision: "once" }, { label: "Don't kill", decision: "deny" }];
-  if (kind === "cockpit_action") return [{ label: "Run", decision: "once" }, { label: "Don't run", decision: "deny" }];
-  if (kind === "lane_watchdog") return [{ label: "Wake it", decision: "once" }, { label: "Leave it", decision: "deny" }];
-  if (kind === "run_stall") return [{ label: "Resume it", decision: "once" }, { label: "Leave it", decision: "deny" }];
-  // D98: Approve resumes the coordinator once; Leave it keeps the run on the Tasks page, whose card has Retire.
-  if (kind === "run_step_loop") return [{ label: "Resume it", decision: "once" }, { label: "Leave it", decision: "deny" }];
-  // D102: Retry resumes each run the expired run login held, once the owner has signed in again in Terminal.
-  if (kind === "run_login") return [{ label: "Retry", decision: "once" }, { label: "Leave it", decision: "deny" }];
-  // D96: Approve sends the Manager's recommendation as the owner's reply (a stop question with one); otherwise nothing.
-  if (kind === "manager_escalation") return [{ label: "Send its recommendation", decision: "once" }, { label: "I'll answer it", decision: "deny" }];
+  // D107: a kernel-held card's two answers come from the one table the app draws too.
+  const held = heldChoicesOf(row);
+  if (held !== undefined) return held.map((c) => ({ label: c.label, decision: c.decision }));
   if (kind === "playbook_enable") return [{ label: "Allow: Draft", decision: "once", mode: "draft" }, { label: "Allow: Live", decision: "once", mode: "live" }, { label: "Deny", decision: "deny" }];
   const always = alwaysRefusal(store, row) === undefined ? [{ label: "Always (this playbook)", decision: "always" as const }] : [];
   return [{ label: "Allow once", decision: "once" }, ...always, { label: "Deny", decision: "deny" }];

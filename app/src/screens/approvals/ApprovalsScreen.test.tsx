@@ -19,7 +19,7 @@ import { alwaysRefusalFor } from "./kernel-mirror";
 import { NOT_LOADED_HERE, READ_FAILED } from "../chat/CharterAsk";
 import { CHOOSE_ACCESS, RETRY_TRACKER_READ } from "../chat/CharterCard";
 import { NOT_IN_REQUEST } from "./MergeApprovalCard";
-import { MERGE_APPROVAL_ACTION, mergeApprovalOf } from "./subject";
+import { HELD_ALWAYS_REFUSED, MERGE_APPROVAL_ACTION, mergeApprovalOf } from "./subject";
 
 const ESC = "\u001b";
 const RLO = "\u202e";
@@ -2001,3 +2001,75 @@ describe("a lane question's card (S5, item 11) is answered on the Approvals scre
     expect(posts(fake, "POST /approvals/:id/approve")).toHaveLength(0);
   });
 });
+
+describe("D107: a kernel-held card's own answers", () => {
+  // Card 202 (2026-12-16): "sign in to Claude again in Terminal, then Retry" over Allow once / Always (disabled) / Deny.
+  const LOGIN_CHOICES = [{ label: "Retry", decision: "once" }, { label: "Leave it", decision: "deny" }] as const;
+  const login = (id: number): Approval =>
+    approval(id, {
+      requesting_session: null,
+      action: "Loomwright runs' sign-in on this Mac has expired: sign in to Claude again in Terminal, then Retry",
+      payload: { source: "run-login", kind: "run_login" },
+      choices: LOGIN_CHOICES,
+    });
+
+  it("the run-login card offers Retry and Leave it only: no Allow once, no Always, no always reason", async () => {
+    await mount({ approvals: [login(202)] });
+    const detail = screen.getByTestId("approval-detail");
+    expect(within(detail).getByRole("button", { name: /^Retry/ })).toBeTruthy();
+    expect(within(detail).getByRole("button", { name: /^Leave it/ })).toBeTruthy();
+    expect(within(detail).queryByRole("button", { name: /Allow once|Always|^Deny/ })).toBeNull();
+    expect(screen.queryByTestId("always-reason")).toBeNull();
+  });
+
+  it("Retry sends approve once and Leave it sends deny", async () => {
+    const { fake } = await mount({ approvals: [login(202), login(203)] });
+    const decided = (id: number, decision: "once" | "deny"): ApiResult<unknown> =>
+      ok({ approval: { ...login(id), status: decision === "once" ? "approved" : "denied", decision, decided_by: "owner", decided_at: "2026-12-16T03:15:13.803Z" } });
+    fake.route("POST /approvals/:id/approve", (req) => decided(Number(req.params?.id), "once"));
+    fake.route("POST /approvals/:id/deny", (req) => decided(Number(req.params?.id), "deny"));
+    await act(async () => {
+      fireEvent.click(within(screen.getByTestId("approval-detail")).getByRole("button", { name: /^Retry/ }));
+    });
+    expect(posts(fake, "POST /approvals/:id/approve").map((r) => [r.params, r.body])).toEqual([[{ id: 202 }, { decision: "once" }]]);
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole("option").find((row) => row.getAttribute("data-key") === "203") as HTMLElement);
+    });
+    await waitFor(() => expect(selectedId()).toBe(203));
+    await act(async () => {
+      fireEvent.click(within(screen.getByTestId("approval-detail")).getByRole("button", { name: /^Leave it/ }));
+    });
+    expect(posts(fake, "POST /approvals/:id/deny").map((r) => r.params)).toEqual([{ id: 203 }]);
+  });
+
+  it("Shift+A and the ⇧A command send nothing on a held card", async () => {
+    const { fake, registry } = await mount({ approvals: [login(202)] });
+    expect(registry.get(APPROVAL_COMMANDS.approveAlways)?.enabled?.()).toBe(false);
+    press("A", { shiftKey: true });
+    await act(async () => registry.get(APPROVAL_COMMANDS.approveAlways)?.run());
+    expect(fake.requests.filter((r) => r.req.method === "POST")).toEqual([]);
+    expect(screen.getByTestId("approval-notice").textContent).toBe(HELD_ALWAYS_REFUSED);
+  });
+
+  it("every kernel-held kind's labels, as the kernel sends them, are the buttons", async () => {
+    const kinds: readonly (readonly [string, string, string])[] = [
+      ["health-kill", "Kill", "Don't kill"],
+      ["cockpit", "Run", "Don't run"],
+      ["lane-watchdog", "Wake it", "Leave it"],
+      ["run-stall", "Resume it", "Leave it"],
+      ["run-step-loop", "Resume it", "Leave it"],
+      ["manager-escalation", "Send its recommendation", "I'll answer it"],
+    ];
+    for (const [source, yes, no] of kinds) {
+      const view = await mount({ approvals: [approval(1, { requesting_session: null, payload: { source }, choices: [{ label: yes, decision: "once" }, { label: no, decision: "deny" }] })] });
+      const detail = screen.getByTestId("approval-detail");
+      const names = within(detail)
+        .getAllByRole("button")
+        .map((b) => b.textContent ?? "")
+        .filter((t) => t.startsWith(yes) || t.startsWith(no) || /Allow once|Always|^Deny/.test(t));
+      expect(names.map((t) => t.replace(/[A-Z⇧]+$/, "")), source).toEqual([yes, no]);
+      view.unmount();
+    }
+  });
+});
+

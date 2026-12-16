@@ -89,7 +89,7 @@ import { EMPTY_DRAFT, QUESTION_ALWAYS_REFUSED, QUESTION_INCOMPLETE, QuestionCard
 import type { QuestionDraft } from "./QuestionCard";
 import { SKILL_ALWAYS_REFUSED, SkillProposalCard, isSkillProposal, skillProposalOf } from "./SkillProposalCard";
 import { payloadText, printable } from "./printable";
-import { IN_CHAT, MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, approvalSubject, charterDisplayParts, isCharterApproval, isMergeApproval, mergeApprovalOf } from "./subject";
+import { HELD_ALWAYS_REFUSED, IN_CHAT, MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, approvalSubject, charterDisplayParts, heldChoiceLabels, isCharterApproval, isMergeApproval, mergeApprovalOf } from "./subject";
 import "./approvals.css";
 import { timeText } from "../../components/format";
 import { CopyButton } from "../../components/CopyValue/CopyValue";
@@ -405,6 +405,11 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
   const decide = useCallback(
     async (approval: Approval, decision: Decision): Promise<void> => {
       if (approval.status !== "pending" || inFlight.current.has(approval.id)) return;
+      // D107: a kernel-held card takes only its own two answers, whichever way `always` got here.
+      if (decision === "always" && heldChoiceLabels(approval) !== undefined) {
+        setNotice(approval.id, { tone: "attention", text: HELD_ALWAYS_REFUSED });
+        return;
+      }
       // A merge is asked every time: nothing is sent, whichever way `always` got here (the ⇧A command or Shift+A).
       if (decision === "always" && isMergeApproval(approval)) {
         setNotice(approval.id, { tone: "attention", text: MERGE_ALWAYS_REFUSED });
@@ -557,7 +562,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
         keywords: ["approve", "always", "grant"],
         enabled: () => {
           const { selected: current, canDecide: can } = latest.current;
-          return can && current !== undefined && alwaysRefusalFor(current) === undefined && !isMergeApproval(current) && !isMemoryProposal(current) && !isSkillProposal(current);
+          return can && current !== undefined && heldChoiceLabels(current) === undefined && alwaysRefusalFor(current) === undefined && !isMergeApproval(current) && !isMemoryProposal(current) && !isSkillProposal(current);
         },
         run: run("always"),
       },
@@ -922,7 +927,9 @@ function ApprovalDetail({
   // 28o: a run's question to the owner, answered once with a pick per question.
   const questions = ownerQuestionsOf(a);
   // A merge or a memory proposal is asked every time: no Always button (wa-f adds the memory proposal, D52 the skill, 28o a question).
-  const noAlways = isMergeApproval(a) || isMemoryProposal(a) || isSkillProposal(a) || isOwnerQuestion(a);
+  // D107: a kernel-held card (the run-login card, the watchdog's, ...) has the kernel's own two answers and no Always.
+  const held = heldChoiceLabels(a);
+  const noAlways = held !== undefined || isMergeApproval(a) || isMemoryProposal(a) || isSkillProposal(a) || isOwnerQuestion(a);
   // A held charter's display in plain words first; `undefined` (any other display, or one with no plain block) keeps the `<pre>`.
   const charter = a.display !== undefined && isCharterApproval(a) ? charterDisplayParts(a.display) : undefined;
   // A merge approval has no Always button, so no reason for one being off.
@@ -1076,7 +1083,7 @@ function ApprovalDetail({
               disabled={off("once") || (questions !== undefined && !questionComplete(questions, questionDraft))}
               onClick={() => onDecide("once")}
             >
-              {questions === undefined ? "Allow once" : "Answer"}
+              {questions !== undefined ? "Answer" : held !== undefined ? held.once : "Allow once"}
             </Button>
             {!noAlways ? (
               <Button
@@ -1092,7 +1099,7 @@ function ApprovalDetail({
               </Button>
             ) : null}
             <Button variant="danger" kbd="D" aria-keyshortcuts="D" loading={busyOn("deny")} disabled={off("deny")} onClick={() => onDecide("deny")}>
-              {questions === undefined ? "Deny" : "Decline"}
+              {questions !== undefined ? "Decline" : held !== undefined ? held.deny : "Deny"}
             </Button>
           </div>
           {/* D90: a question can be kept for the owner, out of auto mode's and the Manager's reach. */}

@@ -15,7 +15,7 @@ import { MEMORY_ALWAYS_REFUSED, isMemoryProposal } from "../approvals/MemoryProp
 import { SKILL_ALWAYS_REFUSED, isSkillProposal } from "../approvals/SkillProposalCard";
 import { EMPTY_DRAFT, QUESTION_INCOMPLETE, QuestionCard, laneQuestionOf, ownerQuestionsOf, questionBody, questionComplete } from "../approvals/QuestionCard";
 import type { OwnerQuestion, QuestionDraft } from "../approvals/QuestionCard";
-import { MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, isMergeApproval } from "../approvals/subject";
+import { HELD_ALWAYS_REFUSED, MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, heldChoiceLabels, isMergeApproval } from "../approvals/subject";
 import { Refusal, approvalChanges, useCardAction } from "./cardActions";
 import { focusLost, navigate, rehashIfCurrent, triggerSchedule, triggerState, when, write } from "./model";
 
@@ -103,7 +103,7 @@ function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardP
   );
 }
 
-/** Any other pending approval: EventCard's Allow once / Always / Deny. */
+/** Any other pending approval: EventCard's Allow once / Always / Deny, or a kernel-held card's own two answers (D107). */
 function ActionApprovalCard({ api, approval, agent, playbooks }: ApprovalCardProps) {
   const [refusal, setRefusal] = useState("");
   // EventCard's approval buttons take no `loading`, so the guard only drops repeats here.
@@ -114,6 +114,8 @@ function ActionApprovalCard({ api, approval, agent, playbooks }: ApprovalCardPro
   const merge = isMergeApproval(approval);
   const memory = isMemoryProposal(approval);
   const skill = isSkillProposal(approval);
+  // D107: a kernel-held card (the run-login card's Retry / Leave it, ...) says what the kernel will do, and has no Always.
+  const held = heldChoiceLabels(approval);
   const decide = (decision: "once" | "always"): void =>
     act(decision, async () => {
       const outcome = await write(api, "/approvals/:id/approve", params, { decision }, changes);
@@ -133,8 +135,13 @@ function ActionApprovalCard({ api, approval, agent, playbooks }: ApprovalCardPro
         }}
         onAllowOnce={() => decide("once")}
         // A merge, a memory proposal or a skill proposal is asked every time, as on the Approvals screen: no Always button, and ⇧A sends nothing.
-        offerAlways={!merge && !memory && !skill}
+        offerAlways={held === undefined && !merge && !memory && !skill}
+        {...(held === undefined ? {} : { allowLabel: held.once, denyLabel: held.deny })}
         onAlways={() => {
+          if (held !== undefined) {
+            setRefusal(HELD_ALWAYS_REFUSED);
+            return;
+          }
           if (merge) {
             setRefusal(MERGE_ALWAYS_REFUSED);
             return;
