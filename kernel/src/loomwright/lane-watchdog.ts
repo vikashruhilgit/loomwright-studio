@@ -24,7 +24,9 @@
 //    both (Loomwright's `lane-answer`, and the card withdrawn when the hold ends).
 // 3. `card`: a kernel-held card for the owner (`LANE_WATCHDOG_CARD_SOURCE`) naming the lane, its state, how long it
 //    waited and why no wake came. A yes queues one coordinator wake (the launch checks the run again); a no leaves it,
-//    and the watchdog asks nothing more for that wait. The card is withdrawn when the wait ends.
+//    and the watchdog asks nothing more for that wait. The card is withdrawn when the wait ends, or (D103,
+//    `../sessions/kernel-cards.ts`) once a coordinator wake of the run is queued or a run session of it starts: its
+//    premise, "no wake coming", is gone. A later period may then ask again, as after a yes.
 // The Manager stays card-driven: it acts on the lane's own card. The watchdog card is the owner's, since it asks to
 // start a coordinator outside the wake's own rules (the owner's Stop, Manual mode, a failed coordinator). An approved
 // card that wakes and leaves the lane stuck again starts the ladder's card step again after another period.
@@ -49,6 +51,7 @@ import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
 import { writeFileAtomic } from "../tools/handoff.js";
 import { runLoginHold } from "../sessions/run-login.js";
+import { WAKE_CAME_OUTCOME, withdrawKernelCard } from "../sessions/kernel-cards.js";
 import { COORDINATOR_WAKE_EVENT, queueCoordinatorWake, queuedLaunchOf, wakeBlock, wakeKeysOf } from "./coordinator-wake.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "./coordinator-wake.js";
 import { openLaneRuns } from "./lane-watch.js";
@@ -269,9 +272,7 @@ function withdrawEnded(store: Store, laneRun: number, keys: readonly string[], a
     .all(LANE_WATCHDOG_CARD_SOURCE, laneRun);
   for (const r of rows) {
     if (!keys.includes(r.key)) continue;
-    if (store.prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = 'kernel', decided_at = ? WHERE id = ? AND status = 'pending'").run(at, r.id).changes !== 1) continue;
-    appendEvent(store, "approval_decided", { sessionId: null, taskId: null }, { id: r.id, decision: "deny", by: "kernel", action: r.action, withdrawn_question: "lane_wait_ended" }, at);
-    appendEvent(store, LANE_WATCHDOG_SETTLED_EVENT, { sessionId: null, taskId: null }, { approval_id: r.id, lane_run: laneRun, outcome: "withdrawn" }, at);
+    withdrawKernelCard(store, { id: r.id, action: r.action, lane_run: laneRun }, LANE_WATCHDOG_SETTLED_EVENT, "lane_wait_ended", "withdrawn", `lane_wait_ended: ${r.key}`, at);
   }
 }
 
@@ -374,10 +375,13 @@ function settledLeft(store: Store, laneRun: number, wait: number): boolean {
   return settledOutcomes(store, laneRun, wait).includes("left");
 }
 
-/** Whether each of the wait's `cards` cards was settled with a wake (so another may be asked). */
+/**
+ * Whether each of the wait's `cards` cards was settled with a wake (so another may be asked): the owner's yes, or (D103)
+ * withdrawn because a wake came after it.
+ */
 function settledWoke(store: Store, laneRun: number, wait: number, cards: number): boolean {
   const outcomes = settledOutcomes(store, laneRun, wait);
-  return outcomes.length >= cards && outcomes.every((o) => o === "woke" || o === "not_woken");
+  return outcomes.length >= cards && outcomes.every((o) => o === "woke" || o === "not_woken" || o === WAKE_CAME_OUTCOME);
 }
 
 /**
