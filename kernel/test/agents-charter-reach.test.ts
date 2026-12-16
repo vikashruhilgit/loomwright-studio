@@ -4,7 +4,7 @@
 // confirm of one flagged path, refused to a session and for any path not flagged. The live case is lw-manager on
 // 2026-12-16: charter studio-sandbox only, Manager of loomwright (project 3, auto mode), 131 coordinator sessions in
 // the loomwright checkout and 187 wakes in its own memory dir. A temp data dir and a real loopback API server.
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentFilePaths, agentSettingsPath, agentsContribution, createAgent } from "../src/agents/index.js";
@@ -133,7 +133,23 @@ describe("charterReach (D115)", () => {
 
   it("says unknown (null), never none, when the charter's workspaces can't be read", () => {
     liveCase();
-    expect(charterReach(env.store, "lw-manager", "LW Manager", null, join(root, "home")).mismatches).toBeNull();
+    const reach = charterReach(env.store, "lw-manager", "LW Manager", null, join(root, "home"));
+    expect(reach.mismatches).toBeNull();
+    // Whether a served project is listed is unknown too: null, never false ("not in its charter").
+    expect(reach.serves.map((p) => [p.workspace_id, p.listed])).toEqual([
+      [1, null],
+      [3, null],
+    ]);
+  });
+
+  it("GET /agents/:id says serves[].listed is null when the settings file does not read ok", async () => {
+    liveCase();
+    writeFileSync(agentSettingsPath(env.dataDir, "lw-manager"), "{not json");
+    const shown = await api("GET", "/agents/lw-manager");
+    expect(shown.status).toBe(200);
+    expect(shown.body.workspaces).toBeNull();
+    expect(shown.body.workspace_mismatches).toBeNull();
+    expect((shown.body.serves as { listed: unknown }[]).map((p) => p.listed)).toEqual([null, null]);
   });
 
   it("flags a folder the settings reader would refuse, saying why it can't be added", () => {

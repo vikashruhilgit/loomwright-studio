@@ -166,7 +166,7 @@ function Reach({ detail, busy, onAdd }: { readonly detail: AgentDetailResponse; 
     <>
       {serves.length === 0 ? null : (
         <p className="team-insp-empty" data-testid="team-insp-serves">
-          Serves as Manager: {serves.map((p) => `${projectName(p.path, p.repo)}${p.listed ? "" : " (not in its charter)"}`).join(", ")}
+          Serves as Manager: {serves.map((p) => `${projectName(p.path, p.repo)}${p.listed === false ? " (not in its charter)" : ""}`).join(", ")}
         </p>
       )}
       {mismatches.length === 0 ? null : (

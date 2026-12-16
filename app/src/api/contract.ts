@@ -1003,8 +1003,8 @@ export interface ServedProject {
   readonly workspace_id: number;
   readonly path: string;
   readonly repo: string | null;
-  /** Whether a workspace the charter lists holds this project's folder. */
-  readonly listed: boolean;
+  /** Whether a workspace the charter lists holds this project's folder; `null` when its settings file does not read ok (unknown, never "not listed"). */
+  readonly listed: boolean | null;
   readonly auto_mode: boolean;
   readonly allowed_kinds: number;
 }

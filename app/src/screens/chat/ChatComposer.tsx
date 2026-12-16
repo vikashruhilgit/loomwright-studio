@@ -102,11 +102,12 @@ export function servedName(p: ServedProject): string {
 }
 
 /** D115: the line beside the picker, or undefined when the member serves no project (or the kernel predates D115). */
-export function servesLine(agentName: string, serves: readonly ServedProject[]): { readonly text: string; readonly unlisted: readonly string[] } | undefined {
+export function servesLine(agentName: string, serves: readonly ServedProject[]): { readonly text: string; readonly unlisted: readonly string[]; readonly unread: boolean } | undefined {
   if (serves.length === 0) return undefined;
   const names = serves.map(servedName);
-  const unlisted = serves.filter((p) => !p.listed).map(servedName);
-  return { text: `${agentName} serves ${names.join(", ")} as Manager.`, unlisted };
+  // Only a known "not listed" is named; `null` (the settings file does not read ok) is unknown, never missing.
+  const unlisted = serves.filter((p) => p.listed === false).map(servedName);
+  return { text: `${agentName} serves ${names.join(", ")} as Manager.`, unlisted, unread: serves.some((p) => p.listed === null) };
 }
 
 interface WorkspacesState {
@@ -157,6 +158,12 @@ function ServesLine({ agent, agentName, serves }: { readonly agent: string; read
   return (
     <p className="chat-serves" data-testid="chat-serves">
       {line.text}
+      {line.unread ? (
+        <>
+          {" "}
+          <span data-testid="chat-serves-unread">Its charter's workspaces couldn't be read.</span>
+        </>
+      ) : null}
       {line.unlisted.length === 0 ? null : (
         <>
           {" "}

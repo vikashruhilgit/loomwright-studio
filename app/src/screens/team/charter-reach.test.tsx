@@ -163,6 +163,35 @@ describe("works outside its charter (D115)", () => {
     expect([...within(insp).getByTestId("team-insp-workspace-list").querySelectorAll("li")].map((li) => li.textContent)).toEqual([SANDBOX, LOOMWRIGHT]);
   });
 
+  it("an unreadable settings file leaves the served projects unannotated, never \"not in its charter\"", async () => {
+    const fake = fakeBridge();
+    const manager = entry({ id: "lw-manager", display_name: "LW Manager", settings_error: "settings_invalid", workspace_mismatches: null });
+    const unread: AgentDetailResponse = {
+      ...detail(manager, [], []),
+      settings: { file: "/Users/o/.loomwright-studio/config/agents/lw-manager.json", content: null, error: { error: "settings_invalid", message: "not JSON" } },
+      workspaces: null,
+      serves: [
+        { workspace_id: 1, path: SANDBOX, repo: "o/studio-sandbox", listed: null, auto_mode: false, allowed_kinds: 0 },
+        { workspace_id: 3, path: LOOMWRIGHT, repo: "o/loomwright", listed: null, auto_mode: true, allowed_kinds: 0 },
+      ],
+      workspace_mismatches: null,
+    };
+    fake.route("GET /status", () => ok(STATUS));
+    fake.route("GET /agents", () => ok({ agents: [WRIGHT, manager] }));
+    fake.route("GET /approvals", () => ok({ approvals: [] }));
+    fake.route("GET /messages", () => ok({ messages: [] }));
+    fake.route("GET /sessions", () => ok({ sessions: [] }));
+    fake.route("GET /connectors", () => ok({ connectors: [] }));
+    fake.route("GET /agents/:id", () => ok(unread));
+    render(<TeamView api={fake.bridge} registry={createCommandRegistry()} />);
+    await screen.findAllByTestId("team-card");
+    expect(within(card("LW Manager")).queryByTestId("team-card-reach")).toBeNull();
+    fireEvent.click(card("LW Manager"));
+    const serves = await screen.findByTestId("team-insp-serves");
+    expect(serves.textContent).toBe("Serves as Manager: studio-sandbox, loomwright");
+    expect(screen.queryByTestId("team-insp-reach")).toBeNull();
+  });
+
   it("a folder the kernel says can't be a workspace is flagged with no Add", async () => {
     await startTeam([{ ...MISMATCH, blocked: "inside a macOS-protected folder", line: `${MISMATCH.line} It can't be added: inside a macOS-protected folder.` }]);
     fireEvent.click(card("LW Manager"));

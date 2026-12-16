@@ -26,8 +26,8 @@ export interface ServedProject {
   readonly workspace_id: number;
   readonly path: string;
   readonly repo: string | null;
-  /** Whether a workspace the charter lists holds this project's folder. */
-  readonly listed: boolean;
+  /** Whether a workspace the charter lists holds this project's folder; null when its settings file does not read ok (unknown, never "not listed"). */
+  readonly listed: boolean | null;
   /** The project's question routing (`project_question_settings`): auto mode on, or how many kinds it allows the Manager. */
   readonly auto_mode: boolean;
   readonly allowed_kinds: number;
@@ -96,7 +96,7 @@ export function charterReach(store: Store, agent: string, display: string, liste
     workspace_id: s.id,
     path: s.path,
     repo: s.repo,
-    listed: isListed(s.path),
+    listed: listed === null ? null : isListed(s.path),
     auto_mode: s.auto_mode === 1,
     allowed_kinds: kindsCount(s.allowed_kinds),
   }));
