@@ -13,8 +13,10 @@
 // - **A lane question with no card** (`lane`): the card carries the same lines; the owner answers on the Lanes page,
 //   and the card closes once the question is settled (Approve or Deny sends nothing: a lane's answer is one of its own
 //   options, chosen there).
-// - **Withdrawn** by the kernel when the question moved on without the card: a later run session carries the run, a
-//   continuation of the session is queued (the owner's Reply), or the lane's question is settled.
+// - **Withdrawn** by the kernel when the question moved on without the card: a continuation of the session is queued
+//   (the owner's Reply), the run was retired, a newer stop of the run has its own card, a later run session started
+//   after news (D106: D98's `progressBetween`; a later session alone, such as one a repeated wake started, is not
+//   enough), or the lane's question is settled.
 // - One pending card per question: a second escalation of the same question names the card it already has.
 //
 // The card's decision is the owner's (invariant 3): the Manager never decides it, and a reply sent on Approve is
@@ -26,7 +28,10 @@ import { SCOPE_HOLD_ID } from "../loomwright/lanes.js";
 import { appendEvent } from "../loop/internal.js";
 import { enqueueEvent } from "../loop/queue.js";
 import type { Store } from "../store/index.js";
-import { AUTOMATE_RUN_KEY, continuationQueued, continuePayloadOf, laterRunSessionOf, runLaunchOf, runReplyPrompt } from "./run-sessions.js";
+import type { LaneRunRow } from "../loomwright/lane-watch.js";
+import { resolvedPath } from "../protected-paths.js";
+import { progressBetween } from "../sessions/step-loop.js";
+import { AUTOMATE_RUN_KEY, continuationQueued, continuePayloadOf, laterRunSessionOf, laterRunSessionsOf, runLaunchOf, runReplyPrompt } from "./run-sessions.js";
 import { laneQuestionSettled } from "./stale-run-wake.js";
 
 export const ESCALATION_CARD_SOURCE = MANAGER_ESCALATION_CARD_SOURCE;
@@ -177,15 +182,74 @@ export function requestEscalationCard(store: Store, i: EscalationCardInput, now:
   return { id: card.id, created: true };
 }
 
-/** Why the card's question no longer waits on it, or `undefined` while it does. */
-function movedOn(store: Store, target: EscalationTarget): string | undefined {
+/** The newest `session_status` event of `session` (its end, once it ended), or `undefined`. */
+function lastStatusEventOf(store: Store, session: number): number | undefined {
+  return store.prepare<[number], number>("SELECT MAX(id) FROM events WHERE session_id = ? AND kind = 'session_status'").pluck().get(session) ?? undefined;
+}
+
+/** The `session_status` event that started `session`, or `undefined`. */
+function startEventOf(store: Store, session: number): number | undefined {
+  return store.prepare<[number], number>("SELECT MIN(id) FROM events WHERE session_id = ? AND kind = 'session_status'").pluck().get(session) ?? undefined;
+}
+
+/** The run `progressBetween` reads: its linked run when it has one, else the run alone (no lane event matches id 0). */
+function progressRunOf(store: Store, runId: string, checkout: string): Pick<LaneRunRow, "id" | "parent_run_id" | "checkout"> {
+  const want = resolvedPath(checkout);
+  const linked = store.prepare<[string], { id: number; checkout: string }>("SELECT id, checkout FROM lane_runs WHERE parent_run_id = ? ORDER BY id DESC").all(runId).find((r) => resolvedPath(r.checkout) === want);
+  return { id: linked?.id ?? 0, parent_run_id: runId, checkout };
+}
+
+/** A newer escalation card of a later stop of the same run (any status), by id, or `undefined`. */
+function newerStopCard(store: Store, cardId: number, runId: string, checkout: string, session: number): number | undefined {
+  const want = resolvedPath(checkout);
+  return store
+    .prepare<[string, number, string, number], { id: number; checkout: string | null }>(
+      `SELECT id, json_extract(payload_json, '$.checkout') AS checkout FROM approvals WHERE requesting_session IS NULL AND json_valid(payload_json)
+         AND json_extract(payload_json, '$.source') = ? AND id > ? AND json_extract(payload_json, '$.run_id') = ?
+         AND json_extract(payload_json, '$.target.kind') = 'stop' AND json_extract(payload_json, '$.target.session') > ? ORDER BY id`,
+    )
+    .all(ESCALATION_CARD_SOURCE, cardId, runId, session)
+    .find((r) => typeof r.checkout === "string" && resolvedPath(r.checkout) === want)?.id;
+}
+
+/**
+ * Why the card's question no longer waits on it, or `undefined` while it does. D106: a stop question is answered by a
+ * reply queued to its session, and is moot once the run is retired, once a newer stop of the run has its own card
+ * (that card asks the owner now), or once a later session of the run started after news: what D98's `progressBetween`
+ * counts between the stopped session's end and that session's start (the owner's Resume or reply, a lane or wave event
+ * never woken for before, a lane answered or stopped, the owner's decision on a kernel card of the run). A later session
+ * alone is not enough: a wake that repeated an event, a re-arm, or a step's end starts one with nothing the question was
+ * waiting on (live, 631 withdrew #195 at 13:36:07Z, 48 s after the Manager raised it).
+ */
+function movedOn(store: Store, target: EscalationTarget, card?: { readonly id: number; readonly run_id: string; readonly checkout: string }): string | undefined {
   if (target.kind === "lane") return target.tool_use_id === SCOPE_HOLD_ID ? undefined : laneQuestionSettled(store, target.lane_run, target.lane, target.tool_use_id);
   const launch = runLaunchOf(store, target.session);
   if (launch === undefined) return "not_a_run_session";
-  const later = laterRunSessionOf(store, target.session, launch);
-  if (later !== undefined) return `run_moved_on: session ${later}`;
   if (continuationQueued(store, target.session)) return "reply_queued";
-  return undefined;
+  if (card === undefined) {
+    // No card to read the run from (a caller without one): the pre-D106 reading.
+    const later = laterRunSessionOf(store, target.session, launch);
+    return later === undefined ? undefined : `run_moved_on: session ${later}`;
+  }
+  const asked = lastStatusEventOf(store, target.session) ?? 0;
+  const retired = store
+    .prepare<[number, string], number>("SELECT id FROM events WHERE id > ? AND kind = 'automate_run_retired' AND json_valid(payload_json) AND json_extract(payload_json, '$.run_id') = ? ORDER BY id LIMIT 1")
+    .pluck()
+    .get(asked, card.run_id);
+  if (retired !== undefined) return `run_retired: event ${retired}`;
+  const newer = newerStopCard(store, card.id, card.run_id, card.checkout, target.session);
+  if (newer !== undefined) return `superseded: card #${newer}`;
+  const later = laterRunSessionsOf(store, target.session, launch).at(-1);
+  if (later === undefined) return undefined;
+  const start = startEventOf(store, later);
+  if (start === undefined) return undefined;
+  const news = progressBetween(store, progressRunOf(store, card.run_id, card.checkout), asked, start);
+  return news === undefined ? undefined : `run_moved_on: session ${later} after ${news}`;
+}
+
+/** The card fields `movedOn` reads the run from. */
+function cardOf(id: number, payload: Record<string, unknown>): { readonly id: number; readonly run_id: string; readonly checkout: string } | undefined {
+  return typeof payload.run_id === "string" && typeof payload.checkout === "string" ? { id, run_id: payload.run_id, checkout: payload.checkout } : undefined;
 }
 
 /**
@@ -198,7 +262,7 @@ export function settleEscalationCards(store: Store, now: Date): { readonly appro
   const out: { approval_id: number; outcome: string }[] = [];
   for (const c of pendingCards(store)) {
     const target = c.payload.target as EscalationTarget;
-    const why = movedOn(store, target);
+    const why = movedOn(store, target, cardOf(c.id, c.payload));
     if (why === undefined) continue;
     store.transaction(() => {
       if (store.prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = 'kernel', decided_at = ? WHERE id = ? AND status = 'pending'").run(at, c.id).changes !== 1) return;
@@ -222,7 +286,7 @@ export function settleEscalationCards(store: Store, now: Date): { readonly appro
       // The reply is the stored recommendation exactly, the string the card showed (no re-trim or cut here).
       if (row.status === "approved" && p.target.kind === "stop" && typeof p.recommendation === "string" && p.recommendation !== "") {
         const launch = runLaunchOf(store, p.target.session);
-        if (launch === undefined || movedOn(store, p.target) !== undefined) outcome = "moved_on";
+        if (launch === undefined || movedOn(store, p.target, cardOf(row.id, p as unknown as Record<string, unknown>)) !== undefined) outcome = "moved_on";
         else {
           const payload = { agent: launch.agent, [AUTOMATE_RUN_KEY]: continuePayloadOf(launch, p.target.session, runReplyPrompt(p.recommendation)) };
           queueId = enqueueEvent(store, { kind: "message", payload, sourceRef: `lw-escalation-reply:${row.id}` }, now).id;

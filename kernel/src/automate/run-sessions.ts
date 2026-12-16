@@ -61,8 +61,13 @@ function runKeyOf(run: Readonly<Record<string, unknown>>): string | undefined {
  * created (by `run_id`) is not matched to it.
  */
 export function laterRunSessionOf(store: Store, sessionId: number, launch: RunLaunch): number | undefined {
+  return laterRunSessionsOf(store, sessionId, launch)[0];
+}
+
+/** Every kernel run session started after `sessionId` for the same run (`runKeyOf`), oldest first. */
+export function laterRunSessionsOf(store: Store, sessionId: number, launch: RunLaunch): number[] {
   const key = runKeyOf(launch.run);
-  if (key === undefined) return undefined;
+  if (key === undefined) return [];
   const rows = store
     .prepare<[number], { session_id: number; payload_json: string }>(
       `SELECT json_extract(w.result_json, '$.session_id') AS session_id, q.payload_json
@@ -72,11 +77,12 @@ export function laterRunSessionOf(store: Store, sessionId: number, launch: RunLa
         ORDER BY session_id`,
     )
     .all(sessionId);
+  const out: number[] = [];
   for (const row of rows) {
     const run = (JSON.parse(row.payload_json) as Record<string, unknown>)[AUTOMATE_RUN_KEY];
-    if (typeof run === "object" && run !== null && !Array.isArray(run) && runKeyOf(run as Record<string, unknown>) === key) return row.session_id;
+    if (typeof run === "object" && run !== null && !Array.isArray(run) && runKeyOf(run as Record<string, unknown>) === key && !out.includes(row.session_id)) out.push(row.session_id);
   }
-  return undefined;
+  return out;
 }
 
 /**
