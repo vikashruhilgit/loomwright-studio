@@ -47,6 +47,8 @@ import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
 import { COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_REARMED_EVENT, COORDINATOR_WAKE_REF, LANE_STATES_EVENT, queueCoordinatorWake, queuedLaunchOf } from "../loomwright/coordinator-wake.js";
 import { lastCoordinatorMessage } from "../loomwright/run-stall.js";
+import { KERNEL_CARD_WAKE_BYS, ownerDecisionProgress, recheckKernelCards } from "./kernel-cards.js";
+import type { CardRecheck } from "./kernel-cards.js";
 import { openLaneRuns } from "../loomwright/lane-watch.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
 
@@ -182,7 +184,7 @@ export function progressBetween(store: Store, run: Pick<LaneRunRow, "id" | "pare
   const rows = store
     .prepare<[number, number], { id: number; kind: string; payload_json: string }>(
       `SELECT id, kind, payload_json FROM events WHERE id > ? AND id < ? AND json_valid(payload_json)
-         AND kind IN ('coordinator_wake', 'lane_answered', 'lane_note_sent', 'lane_stop', 'run_reply_sent', 'automate_run_retired', 'event_enqueued', '${LANE_STATES_EVENT}')
+         AND kind IN ('coordinator_wake', 'lane_answered', 'lane_note_sent', 'lane_stop', 'run_reply_sent', 'automate_run_retired', 'event_enqueued', 'approval_decided', '${LANE_STATES_EVENT}')
        ORDER BY id`,
     )
     .all(fromId, toId);
@@ -200,7 +202,14 @@ export function progressBetween(store: Store, run: Pick<LaneRunRow, "id" | "pare
         if (isRearmWake(store, run.id, r.id)) continue;
         return `lane_event: event ${r.id} (${(p.keys as unknown[]).join(", ")})`;
       }
-      if (p.by === "watchdog_card" || p.by === "run_stall_card" || p.by === STEP_LOOP_CARD_WAKE_BY) return `owner_yes: event ${r.id} (${String(p.by)})`;
+      // D103: the wake a yes on any kernel card of the run queued (D102's run-login retry included).
+      if (typeof p.by === "string" && KERNEL_CARD_WAKE_BYS.includes(p.by)) return `owner_yes: event ${r.id} (${p.by})`;
+      continue;
+    }
+    if (r.kind === "approval_decided") {
+      // D103: the owner's decision on any kernel-held card of the run (a no on a step-loop card aside: D98's "leave it").
+      const why = ownerDecisionProgress(store, run, r.id, p);
+      if (why !== undefined) return why;
       continue;
     }
     if (r.kind === "event_enqueued") {
@@ -400,15 +409,15 @@ export function holdLoopedStep(store: Store, run: LaneRunRow, loop: StepLoop, no
 }
 
 /**
- * Act on each step-loop card: a decided one not yet settled (a yes queues one resume of the coordinator unless the run
- * is closed or a launch of it is already queued; a no leaves the run), and a pending one whose chain was broken since
- * it was asked (a progress event of the run, or a later end of the same step that did not fail) is withdrawn. Once per
- * card (`run_step_loop_settled`). Answers the settlements.
+ * Act on each decided step-loop card not yet settled: a yes queues one resume of the coordinator unless the run is
+ * closed or a launch of it is already queued; a no leaves the run. Once per card (`run_step_loop_settled`). A pending
+ * card whose chain was broken since it was asked is withdrawn by D103's shared re-check (`recheckRunCards`). Answers
+ * the settlements.
  */
 export function settleStepLoopCards(store: Store, now: Date): { readonly approval_id: number; readonly outcome: string }[] {
   const rows = store
     .prepare<[string, string], { id: number; status: string; action: string; decided_by: string | null; payload_json: string }>(
-      `SELECT a.id, a.status, a.action, a.decided_by, a.payload_json FROM approvals a WHERE a.requesting_session IS NULL AND json_valid(a.payload_json)
+      `SELECT a.id, a.status, a.action, a.decided_by, a.payload_json FROM approvals a WHERE a.status != 'pending' AND a.requesting_session IS NULL AND json_valid(a.payload_json)
          AND json_extract(a.payload_json, '$.source') = ?
          AND NOT EXISTS (SELECT 1 FROM events e WHERE e.kind = ? AND json_extract(e.payload_json, '$.approval_id') = a.id) ORDER BY a.id`,
     )
@@ -417,17 +426,11 @@ export function settleStepLoopCards(store: Store, now: Date): { readonly approva
   const at = now.toISOString();
   for (const row of rows) {
     store.transaction(() => {
-      const p = JSON.parse(row.payload_json) as { lane_run?: unknown; kind?: unknown; checkout?: unknown; chain?: unknown };
+      const p = JSON.parse(row.payload_json) as { lane_run?: unknown };
       const run = openLaneRuns(store).find((r) => r.id === p.lane_run);
       let outcome: string;
       let queueId: number | undefined;
-      if (row.status === "pending") {
-        const why = run === undefined ? "run_closed" : brokenSince(store, run, row.id, typeof p.kind === "string" ? p.kind : "", p.chain === "no_progress" ? "no_progress" : "failed");
-        if (why === undefined) return;
-        if (store.prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = 'kernel', decided_at = ? WHERE id = ? AND status = 'pending'").run(at, row.id).changes !== 1) return;
-        appendEvent(store, "approval_decided", { sessionId: null, taskId: null }, { id: row.id, decision: "deny", by: "kernel", action: row.action, withdrawn_question: `step_loop_broken: ${why}` }, at);
-        outcome = "withdrawn";
-      } else if (row.status !== "approved") outcome = "left";
+      if (row.status !== "approved") outcome = "left";
       else if (run === undefined || queuedLaunchOf(store, run.parent_run_id, run.checkout) !== undefined) outcome = "not_woken";
       else {
         queueId = queueCoordinatorWake(store, run, [], now, { by: STEP_LOOP_CARD_WAKE_BY, approval_id: row.id });
@@ -438,6 +441,16 @@ export function settleStepLoopCards(store: Store, now: Date): { readonly approva
     });
   }
   return out;
+}
+
+/** D98/D101's own rule for pending step-loop card `approvalId` (payload `p`), for D103's shared re-check. */
+export function stepLoopBroken(store: Store, run: LaneRunRow, approvalId: number, p: Record<string, unknown>): string | undefined {
+  return brokenSince(store, run, approvalId, typeof p.kind === "string" ? p.kind : "", p.chain === "no_progress" ? "no_progress" : "failed");
+}
+
+/** D103: re-check every pending kernel-held card of a linked run, each by its own rule, and withdraw the moot ones. */
+export function recheckRunCards(store: Store, now: Date): CardRecheck[] {
+  return recheckKernelCards(store, now, stepLoopBroken);
 }
 
 /**

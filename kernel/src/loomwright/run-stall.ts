@@ -29,7 +29,8 @@
 // long it has been still, its lanes, and the coordinator's newest message (`lastCoordinatorMessage`: the kernel's own run
 // session's last words or the last result Loomwright's resumer logged, whichever is newer), shown as data. A yes queues
 // one resume of the coordinator (the launch checks the run again); a no leaves the run, and nothing more is asked for that
-// stall. The card goes when the stall ends. Lifecycle stays the kernel's (invariant 2); the Manager is not asked, since a
+// stall. The card goes when the stall ends, or (D103, `../sessions/kernel-cards.ts`) once a coordinator wake of the run is
+// queued or a run session of it starts. Lifecycle stays the kernel's (invariant 2); the Manager is not asked, since a
 // stalled run is one no one else acted on.
 
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
@@ -46,6 +47,7 @@ import { recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
 import { RUN_LOGIN_BLOCK, runLoginHold } from "../sessions/run-login.js";
 import { hasEnded } from "../sessions/types.js";
+import { withdrawKernelCard } from "../sessions/kernel-cards.js";
 import type { Store } from "../store/store.js";
 import { LANE_WORKING_STATES, endReason, queueCoordinatorWake, queuedLaunchOf } from "./coordinator-wake.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "./coordinator-wake.js";
@@ -309,11 +311,7 @@ function withdrawCards(store: Store, laneRun: number, at: string): void {
          AND json_extract(payload_json, '$.source') = ? AND json_extract(payload_json, '$.lane_run') = ?`,
     )
     .all(RUN_STALL_CARD_SOURCE, laneRun);
-  for (const r of rows) {
-    if (store.prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = 'kernel', decided_at = ? WHERE id = ? AND status = 'pending'").run(at, r.id).changes !== 1) continue;
-    appendEvent(store, "approval_decided", { sessionId: null, taskId: null }, { id: r.id, decision: "deny", by: "kernel", action: r.action, withdrawn_question: "run_stall_ended" }, at);
-    appendEvent(store, RUN_STALL_SETTLED_EVENT, { sessionId: null, taskId: null }, { approval_id: r.id, lane_run: laneRun, outcome: "withdrawn" }, at);
-  }
+  for (const r of rows) withdrawKernelCard(store, { id: r.id, action: r.action, lane_run: laneRun }, RUN_STALL_SETTLED_EVENT, "run_stall_ended", "withdrawn", "run_stall_ended", at);
 }
 
 /** The card's display: the facts, then as much of the coordinator's message as fits `MAX_DISPLAY`. Pure. */

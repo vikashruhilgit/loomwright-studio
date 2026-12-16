@@ -78,6 +78,7 @@ import { settleWatchdogCards, watchLanes, watchdogReleased } from "./lane-watchd
 import { settleStallCards, watchRunStall } from "./run-stall.js";
 import { openRunStepsOf } from "../sessions/run-steps.js";
 import { RUN_LOGIN_BLOCK, runLoginHold } from "../sessions/run-login.js";
+import { recheckRunCards } from "../sessions/step-loop.js";
 import { LANE_STOP_EVENT, LANE_WATCH_MS, openLaneRuns } from "./lane-watch.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
@@ -697,6 +698,13 @@ export async function wakeCoordinators(store: Store, deps: CoordinatorWakeDeps):
   try {
     // D91: likewise a stall card the owner decided.
     settleStallCards(store, deps.now());
+  } catch {
+    // Tried again on a later pass.
+  }
+  try {
+    // D103: each pending kernel card of a run re-checked against its own premise (a wake queued since makes a watchdog
+    // or stall card moot).
+    recheckRunCards(store, deps.now());
   } catch {
     // Tried again on a later pass.
   }

@@ -50,7 +50,7 @@ import type { CoordinatorWakeDeps } from "../loomwright/coordinator-wake.js";
 import { openLaneRuns } from "../loomwright/lane-watch.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
 import { RUN_LOGIN_BLOCK, checkRunLogin, runLoginHold } from "./run-login.js";
-import { STEP_LOOP_REPEAT_CEILING, chainWords, holdLoopedStep, settleStepLoopCards, stepKind, stepLoopOf } from "./step-loop.js";
+import { STEP_LOOP_REPEAT_CEILING, chainWords, holdLoopedStep, recheckRunCards, settleStepLoopCards, stepKind, stepLoopOf } from "./step-loop.js";
 
 /** Where steps live, under the data dir (protected from every session, as the whole data dir is). */
 export const RUN_STEP_DIR = "run-steps";
@@ -308,6 +308,13 @@ export async function checkRunSteps(store: Store, deps: RunStepCheckDeps): Promi
   // step end below is settled, so a step that ends now is held under the card instead of told to the owner again.
   try {
     checkRunLogin(store, deps.now());
+  } catch {
+    // Read again on the next pass.
+  }
+  // D103: every pending kernel card of a run re-checked by its own rule, after the settles above (a run-login retry's
+  // wake makes the run's watchdog and stall cards moot, and is progress for its step-loop card).
+  try {
+    recheckRunCards(store, deps.now());
   } catch {
     // Read again on the next pass.
   }

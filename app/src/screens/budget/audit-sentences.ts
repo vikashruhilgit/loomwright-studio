@@ -917,6 +917,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (f.outcome === "woke") return `On your yes to ${card}, the kernel queued a resume of the lane's coordinator.`;
     if (f.outcome === "left") return `You left the lane of ${card} as it was.`;
     if (f.outcome === "withdrawn") return `The lane of ${card} moved on, so the card was withdrawn.`;
+    // D103: a coordinator wake of the run came after the card asked "no wake coming".
+    if (f.outcome === "wake_came") return `A resume of the lane's coordinator came after ${card} asked, so the card was withdrawn.`;
     return `On your yes to ${card}, nothing was queued: the run is closed or a resume of it is already waiting.`;
   },
   lane_watchdog_set: (p) => {
@@ -954,6 +956,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (f.outcome === "woke") return `On your yes to ${card}, the kernel queued a resume of the run's coordinator.`;
     if (f.outcome === "left") return `You left the run of ${card} as it was.`;
     if (f.outcome === "withdrawn") return `The run of ${card} moved again, so the card was withdrawn.`;
+    // D103: a coordinator wake of the run came after the card asked "nothing coming".
+    if (f.outcome === "wake_came") return `A resume of the run's coordinator came after ${card} asked, so the card was withdrawn.`;
     return `On your yes to ${card}, nothing was queued: the run is closed or a resume of it is already waiting.`;
   },
   // D69: Loomwright's resumer answered "resumed" for a merged wave, but a block (the kill switch, Manual mode, the

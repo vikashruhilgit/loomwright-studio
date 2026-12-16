@@ -418,6 +418,14 @@ describe("the sentences", () => {
     expect(auditSentence("run_login_settled", { approval_id: 200, outcome: "left", runs: [] }, refs())).toBe("You left the runs of sign-in card #200 as they were.");
   });
 
+  it("D103: a kernel card withdrawn because a wake came, or because the owner's decision on another card moved the run", () => {
+    expect(auditSentence("lane_watchdog_settled", { approval_id: 200, lane_run: 2, outcome: "wake_came", why: "coordinator_wake: event 126701 (run_login_card)", decided_by: "kernel" }, refs())).toBe(
+      "A resume of the lane's coordinator came after card #200 asked, so the card was withdrawn.",
+    );
+    expect(auditSentence("run_stall_settled", { approval_id: 203, lane_run: 2, outcome: "wake_came", why: "coordinator_wake: event 1", decided_by: "kernel" }, refs())).toBe("A resume of the run's coordinator came after card #203 asked, so the card was withdrawn.");
+    expect(auditSentence("run_step_loop_settled", { approval_id: 201, lane_run: 2, outcome: "withdrawn", why: "owner_decision: event 126699 (#202 run-login, once)", decided_by: "kernel" }, refs())).toBe("The run of card #201 moved on, so the card was withdrawn.");
+  });
+
   it("D81: a wake the kernel's own policy spent, re-armed by a later kernel, reads as what happened and claims no wake", () => {
     const run = "automate-2026-12-11-224501";
     expect(auditSentence("run_step_loop", { run_id: run, kind: "automate-lanes.sh lane-wait", chain: "no_progress", repeats: 2, approval_id: 200, card: "raised" }, refs())).toBe(
