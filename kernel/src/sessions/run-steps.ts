@@ -50,7 +50,7 @@ import type { CoordinatorWakeDeps } from "../loomwright/coordinator-wake.js";
 import { openLaneRuns } from "../loomwright/lane-watch.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
 import { RUN_LOGIN_BLOCK, checkRunLogin, runLoginHold } from "./run-login.js";
-import { STEP_LOOP_REPEAT_CEILING, chainWords, holdLoopedStep, recheckRunCards, settleStepLoopCards, stepKind, stepLoopOf } from "./step-loop.js";
+import { STEP_LOOP_BLOCK, STEP_LOOP_REPEAT_CEILING, chainWords, holdLoopedStep, recheckRunCards, settleStepLoopCards, stepKind, stepLoopHold, stepLoopOf } from "./step-loop.js";
 
 /** Where steps live, under the data dir (protected from every session, as the whole data dir is). */
 export const RUN_STEP_DIR = "run-steps";
@@ -402,6 +402,13 @@ function settle(store: Store, m: RunStepMarker, outcome: string, deps: RunStepCh
       const why = `step_loop: ${loop.kind} ${chainWords(loop.chain, loop.links.length)}`;
       appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "looped", why, chain: loop.chain, repeats: loop.repeats, approval_id: card.approval_id }, at);
       return { settled: "looped" as const, why };
+    }
+    // D107: another step's end while a step-loop card of the run is pending and its chain stands: held under that card,
+    // the owner's one notice, as D102's hold is. Its yes resumes the coordinator, which reads every step's result.
+    const hold = stepLoopHold(store, run);
+    if (hold !== undefined) {
+      appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "held", why: STEP_LOOP_BLOCK, run_id: m.run_id, approval_id: hold }, at);
+      return { settled: "held" as const, why: STEP_LOOP_BLOCK };
     }
     const block = wakeBlock(store, run, { run_status: "running", lanes: [], waves: [] }, deps);
     if (block !== undefined && WAITING_BLOCKS.some((b) => block === b || block.startsWith(`${b}:`))) return { settled: "waiting" as const, why: block };

@@ -46,6 +46,7 @@ import { appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
 import { RUN_LOGIN_BLOCK, runLoginHold } from "../sessions/run-login.js";
+import { STEP_LOOP_BLOCK, stepLoopHold } from "../sessions/step-loop.js";
 import { hasEnded } from "../sessions/types.js";
 import { withdrawKernelCard } from "../sessions/kernel-cards.js";
 import type { Store } from "../store/store.js";
@@ -244,6 +245,9 @@ export function stallBlock(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pi
   if ((deps.killSwitchEngaged ?? (() => isKillSwitchEngaged(store)))()) return "kill_switch";
   // D102: the run login expired and its card is pending: that card is the owner's notice, and its Retry resumes the run.
   if (runLoginHold(store, run) !== undefined) return RUN_LOGIN_BLOCK;
+  // D107: a step-loop card of the run holds it (pending, or the owner's "Leave it"), its chain standing: that card is the
+  // owner's one notice, and only the owner's decision resumes the run.
+  if (stepLoopHold(store, run) !== undefined) return STEP_LOOP_BLOCK;
   const read = readActiveRunState(store, run.checkout);
   if (!read.ok) return `run_state_unreadable: ${read.reason}`;
   const file = read.runs.find((r) => r.run_id === run.parent_run_id);

@@ -77,6 +77,7 @@ import { resolvedPath } from "../protected-paths.js";
 import { hasEnded } from "../sessions/types.js";
 import { autoResumeLines, autoResumeScriptOf } from "./auto-resume.js";
 import { settleWatchdogCards, watchLanes, watchdogReleased } from "./lane-watchdog.js";
+import { stepLoopHold } from "../sessions/step-loop.js";
 import { settleStallCards, watchRunStall } from "./run-stall.js";
 import { openRunStepsOf } from "../sessions/run-steps.js";
 import { RUN_LOGIN_BLOCK, runLoginHold } from "../sessions/run-login.js";
@@ -560,7 +561,8 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
     const blockNow = (): string | undefined => (blockRead ??= { why: wakeBlock(store, run, doc, deps) }).why;
     if (fresh.length === 0) {
       // D81: the keys were spent on a coordinator the kernel's own policy refused; a later kernel may wake it once more.
-      const rearm = queued === undefined && blockNow() === undefined ? policyRearm(store, run, doc, keys, deps) : undefined;
+      // D107: never past a pending step-loop hold: a re-arm re-delivers keys already woken for (D101), so it is no news.
+      const rearm = queued === undefined && blockNow() === undefined && stepLoopHold(store, run) === undefined ? policyRearm(store, run, doc, keys, deps) : undefined;
       if (rearm === undefined) return { lane_run: run.id, woke: false, why: "nothing_new", keys: [] };
       appendEvent(store, COORDINATOR_WAKE_REARMED_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, session: rearm.session, denials: rearm.denials, keys: rearm.keys, kernel_started_at: (deps.kernelStartedAt ?? KERNEL_STARTED_AT).toISOString() }, at);
       fresh = [...rearm.keys];
