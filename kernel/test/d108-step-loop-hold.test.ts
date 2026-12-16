@@ -17,7 +17,7 @@ import { agentSettingsPath } from "../src/agents/index.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
 import { STEP_LOOP_CARD_SOURCE } from "../src/approvals/store.js";
 import { queuedRuns } from "../src/automate/run-queue.js";
-import { COORDINATOR_WAKE_REARMED_EVENT, LANE_STATES_EVENT, recordLaneStates } from "../src/loomwright/coordinator-wake.js";
+import { applyWake, COORDINATOR_WAKE_REARMED_EVENT, LANE_STATES_EVENT, recordLaneStates } from "../src/loomwright/coordinator-wake.js";
 import type { WakeDoc } from "../src/loomwright/coordinator-wake.js";
 import { openLaneRuns } from "../src/loomwright/lane-watch.js";
 import type { LaneRunRow } from "../src/loomwright/lane-watch.js";
@@ -27,7 +27,7 @@ import type { RunStepOutcome, RunStepProcs } from "../src/sessions/run-steps.js"
 import { STEP_LOOP_BLOCK, settleStepLoopCards, stepLoopHold } from "../src/sessions/step-loop.js";
 import { watchLanes } from "../src/loomwright/lane-watchdog.js";
 import { stallBlock } from "../src/loomwright/run-stall.js";
-import { decideApproval } from "../src/approvals/store.js";
+import { decideApproval, LANE_WATCHDOG_CARD_SOURCE, requestApproval, RUN_LOGIN_CARD_SOURCE, RUN_STALL_CARD_SOURCE } from "../src/approvals/store.js";
 import { resolvedPath } from "../src/protected-paths.js";
 import { Store } from "../src/store/index.js";
 import { makeCheckout } from "./fixtures/loomwright-run-files/harness.js";
@@ -209,5 +209,57 @@ describe("the live sequence (04:09:44Z card #203, 04:15:32Z the watchdog's wake 
     expect((await wellEnd(649, 7)).map((o) => [o.settled, o.why])).toEqual([["looped", "step_loop: automate-lanes.sh lane-wait woke 4 coordinators in a row with nothing moving"]]);
     expect(cardCount()).toBe(1);
     expect(stepLoopHold(store, run)).toBe(card);
+  });
+});
+
+// D109, live 2026-12-16 07:05:28Z: with #203 denied by the owner (the hold), the owner said no to watchdog card #204, an
+// older kernel's card still pending (event 127328). The hold read that no as progress, so 25 s later a D81 re-arm woke
+// coordinator 659 for a paid no-op (127330, 127332). The owner's no on any kernel card queues nothing: it holds.
+describe("D109: the owner's no on another kernel card of the run keeps the hold", () => {
+  /** A kernel card of the run, raised before the hold's owner's no (as #204 was), with no session waiting on it. */
+  const kernelCard = (source: string, when: Date): number =>
+    requestApproval(store, { agent: "lw-manager", sessionId: null, action: `${source} card`, payload: { source, lane_run: run.id, parent_run_id: RUN, run_id: RUN, checkout, lane: "L20", key: "state L20 held_for_load" }, source: "tool", notify: false }, when).id;
+  /**
+   * The live re-arm's premise (D81): L20's key already woken for, and each coordinator of the run refused a call by the
+   * kernel's policy before the running kernel started (at(9)). Written before the loop, so it is no news to its chain.
+   */
+  const spent = (): void => {
+    event("coordinator_wake", at(-1), { lane_run: run.id, parent_run_id: RUN, checkout, keys: ["state L20 held_for_load"], queue_id: 15000, joined: false }, 605);
+  };
+  const refused = (): void => {
+    for (const id of [605, 643, 645, 647]) event("tool_decision", at(5.5), { tool: "Bash", decision: "deny", reason: "bash_shell_metacharacter" }, id);
+  };
+  const pass = () => applyWake(store, run, doc(LANES), { getSession, killSwitchEngaged: () => false, now: () => at(20.5), kernelStartedAt: at(9) });
+  const rearms = (): number => store.prepare<[string], number>("SELECT COUNT(*) FROM events WHERE kind = ?").pluck().get(COORDINATOR_WAKE_REARMED_EVENT) ?? 0;
+
+  for (const source of [LANE_WATCHDOG_CARD_SOURCE, RUN_STALL_CARD_SOURCE, RUN_LOGIN_CARD_SOURCE]) {
+    it(`the owner's no on a ${source} card: the hold stands, the watchdog and stall net do nothing, no re-arm wakes`, async () => {
+      spent();
+      const loop = await looped();
+      refused();
+      const other = kernelCard(source, at(6));
+      decideApproval(store, { id: loop, decision: "deny", by: "owner" }, at(10));
+      settleStepLoopCards(store, at(10));
+      decideApproval(store, { id: other, decision: "deny", by: "owner" }, at(20));
+      expect(stepLoopHold(store, run)).toBe(loop);
+      expect(watch(at(41))).toEqual([]);
+      expect(stallBlock(store, run, doc({}), { getSession, killSwitchEngaged: () => false })).toBe(STEP_LOOP_BLOCK);
+      expect(pass()).toEqual({ lane_run: run.id, woke: false, why: "nothing_new", keys: [] });
+      expect(rearms()).toBe(0);
+      expect(queued()).toBe(0);
+    });
+  }
+
+  it("control: the owner's yes on the same watchdog card is progress, so the hold lifts and D81 re-arms as live", async () => {
+    spent();
+    const loop = await looped();
+    refused();
+    const other = kernelCard(LANE_WATCHDOG_CARD_SOURCE, at(6));
+    decideApproval(store, { id: loop, decision: "deny", by: "owner" }, at(10));
+    settleStepLoopCards(store, at(10));
+    decideApproval(store, { id: other, decision: "once", by: "owner" }, at(20));
+    expect(stepLoopHold(store, run)).toBeUndefined();
+    expect(pass()).toMatchObject({ lane_run: run.id, woke: true, keys: ["state L20 held_for_load"] });
+    expect(rearms()).toBe(1);
   });
 });

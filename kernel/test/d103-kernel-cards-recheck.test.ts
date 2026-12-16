@@ -151,8 +151,8 @@ describe("the live shape: the owner's Retry on #202 withdraws #200 and #201", ()
   });
 });
 
-describe("D98 progress: the owner's decision on any kernel card of the run", () => {
-  it("a run-login card's yes and its wake are progress; a kernel withdrawal, a card of another run and a step-loop no are not", () => {
+describe("D98 progress: the owner's yes on any kernel card of the run (D109: never a no)", () => {
+  it("a run-login card's yes and its wake are progress; a kernel withdrawal, a card of another run and the owner's no are not", () => {
     const from = lastEventId();
     const login = kernelCard(RUN_LOGIN_CARD_SOURCE, at(10), { lane_run: laneRun().id, run_id: RUN });
     const mark = lastEventId();
@@ -163,11 +163,11 @@ describe("D98 progress: the owner's decision on any kernel card of the run", () 
     wake(at(12), { by: RUN_LOGIN_WAKE_BY, approval_id: login });
     expect(progressBetween(store, laneRun(), w, lastEventId() + 1)).toBe(`owner_yes: event ${lastEventId()} (run_login_card)`);
 
-    // The owner's no on a watchdog card is a decision on the run: progress.
+    // D109: the owner's no (Leave it) on a watchdog card queues nothing: not progress (live: #204, 2026-12-16 07:05Z).
     const dog = kernelCard(LANE_WATCHDOG_CARD_SOURCE, at(13), { lane: "L20", key: "state L20 held_for_load", wait: 1 });
     const d = lastEventId();
     decideApproval(store, { id: dog, decision: "deny", by: "owner" }, at(14));
-    expect(progressBetween(store, laneRun(), d, lastEventId() + 1)).toMatch(/^owner_decision: .*lane-watchdog, deny\)$/);
+    expect(progressBetween(store, laneRun(), d, lastEventId() + 1)).toBeUndefined();
 
     // Not progress: a step-loop card's no (D98's "leave it"), the kernel's own withdrawal, a card of another run, a
     // Loomwright lane question.
@@ -181,6 +181,19 @@ describe("D98 progress: the owner's decision on any kernel card of the run", () 
     store.prepare("INSERT INTO events (at, kind, actor, payload_json) VALUES (?, 'approval_decided', 'kernel', ?)").run(at(21).toISOString(), JSON.stringify({ id: dog, decision: "deny", by: "kernel", withdrawn_question: "x" }));
     expect(progressBetween(store, laneRun(), s, lastEventId() + 1)).toBeUndefined();
     expect(from).toBeGreaterThanOrEqual(0);
+  });
+
+  it("D109: the owner's no on each kernel card source is not progress; the owner's yes on each is", () => {
+    for (const source of [LANE_WATCHDOG_CARD_SOURCE, RUN_STALL_CARD_SOURCE, STEP_LOOP_CARD_SOURCE, RUN_LOGIN_CARD_SOURCE]) {
+      const no = kernelCard(source, at(30), { run_id: RUN });
+      const n = lastEventId();
+      decideApproval(store, { id: no, decision: "deny", by: "owner" }, at(31));
+      expect(progressBetween(store, laneRun(), n, lastEventId() + 1), `${source} no`).toBeUndefined();
+      const yes = kernelCard(source, at(32), { run_id: RUN });
+      const y = lastEventId();
+      decideApproval(store, { id: yes, decision: "once", by: "owner" }, at(33));
+      expect(progressBetween(store, laneRun(), y, lastEventId() + 1), `${source} yes`).toBe(`owner_decision: event ${lastEventId()} (#${yes} ${source}, once)`);
+    }
   });
 });
 
