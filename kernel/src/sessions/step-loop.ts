@@ -451,6 +451,32 @@ export function stepLoopBroken(store: Store, run: LaneRunRow, approvalId: number
   return brokenSince(store, run, approvalId, typeof p.kind === "string" ? p.kind : "", p.chain === "no_progress" ? "no_progress" : "failed");
 }
 
+/** The block a step-loop hold names (D108): the watchdog, a D81 re-arm and another step's end wake nothing past it. */
+export const STEP_LOOP_BLOCK = "step_loop_hold";
+
+/**
+ * D108: the step-loop card that holds linked run `run`'s coordinator, or `undefined`. The run's newest step-loop card
+ * holds while it is pending, or the owner said no to it (D98's "Leave it": the run stays as it is), and its chain still
+ * stands (`stepLoopBroken` reads no progress since it was asked). A progress event breaks the chain, so the news that
+ * broke it wakes as ever (D63), and D103's re-check withdraws a pending card. While it holds, no kernel timer or
+ * re-delivery wakes the coordinator: D87's watchdog takes no step (no wake, and no card beside this one), a D81 re-arm
+ * waits, and another step's end settles `held`. Only the owner's own decision moves it: a yes on the card queues the
+ * one resume (`settleStepLoopCards`), and the owner's Resume or Retire of the run is progress. A card the kernel
+ * withdrew holds nothing. Reads only.
+ */
+export function stepLoopHold(store: Store, run: LaneRunRow): number | undefined {
+  const newest = store
+    .prepare<[string, number], { id: number; status: string; decided_by: string | null; payload_json: string }>(
+      `SELECT id, status, decided_by, payload_json FROM approvals WHERE requesting_session IS NULL AND json_valid(payload_json)
+         AND json_extract(payload_json, '$.source') = ? AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id DESC LIMIT 1`,
+    )
+    .get(STEP_LOOP_CARD_SOURCE, run.id);
+  if (newest === undefined) return undefined;
+  const holds = newest.status === "pending" || (newest.status === "denied" && newest.decided_by !== null && newest.decided_by !== "kernel");
+  if (!holds) return undefined;
+  return stepLoopBroken(store, run, newest.id, JSON.parse(newest.payload_json) as Record<string, unknown>) === undefined ? newest.id : undefined;
+}
+
 /** D103: re-check every pending kernel-held card of a linked run, each by its own rule, and withdraw the moot ones. */
 export function recheckRunCards(store: Store, now: Date): CardRecheck[] {
   return recheckKernelCards(store, now, stepLoopBroken);

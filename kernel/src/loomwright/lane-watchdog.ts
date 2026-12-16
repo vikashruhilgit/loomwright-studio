@@ -56,6 +56,7 @@ import { COORDINATOR_WAKE_EVENT, queueCoordinatorWake, queuedLaunchOf, wakeBlock
 import type { CoordinatorWakeDeps, WakeDoc } from "./coordinator-wake.js";
 import { openLaneRuns } from "./lane-watch.js";
 import { openRunStepsOf } from "../sessions/run-steps.js";
+import { stepLoopHold } from "../sessions/step-loop.js";
 import { lastCoordinatorMessage } from "./run-stall.js";
 import type { LaneRunRow } from "./lane-watch.js";
 
@@ -296,6 +297,10 @@ export function watchLanes(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pi
     if (setting.action === "off") return [];
     // D102: the run login expired and its card is pending: no wake would sign in, and that card is the owner's one notice.
     if (runLoginHold(store, run) !== undefined) return [];
+    // D108: a step-loop card of the run is pending and its chain stands: the kernel stopped waking the coordinator and
+    // asked the owner. A watchdog wake is a timer, not news (D98), so it would only spend a coordinator past that hold;
+    // and the card is the owner's one notice, so no watchdog card beside it either. Its yes resumes the run.
+    if (stepLoopHold(store, run) !== undefined) return [];
     const out: WatchdogStep[] = [];
     let blockRead: { readonly why: string | undefined } | undefined;
     const block = (): string | undefined => (blockRead ??= { why: wakeBlock(store, run, doc, deps) }).why;
