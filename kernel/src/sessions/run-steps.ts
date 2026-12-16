@@ -50,6 +50,8 @@ import type { CoordinatorWakeDeps } from "../loomwright/coordinator-wake.js";
 import { openLaneRuns } from "../loomwright/lane-watch.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
 import { RUN_LOGIN_BLOCK, checkRunLogin, runLoginHold } from "./run-login.js";
+import { RELAY_CARDED, relayCardedOf } from "./relay-carded.js";
+import type { RelayCardedDeps, RelayQuestion } from "./relay-carded.js";
 import { STEP_LOOP_BLOCK, STEP_LOOP_REPEAT_CEILING, chainWords, holdLoopedStep, recheckRunCards, settleStepLoopCards, stepKind, stepLoopHold, stepLoopOf } from "./step-loop.js";
 
 /** Where steps live, under the data dir (protected from every session, as the whole data dir is). */
@@ -275,7 +277,7 @@ function laneRunOf(store: Store, m: RunStepMarker): LaneRunRow | undefined {
 /** Blocks that clear by themselves: the settle waits for the next pass (as D63's `PASSING_BLOCKS`). */
 const WAITING_BLOCKS: readonly string[] = Object.freeze(["coordinator_live", "run_session_live", "run_lock_held", "run_state_unreadable"]);
 
-export interface RunStepCheckDeps extends Pick<CoordinatorWakeDeps, "getSession" | "killSwitchEngaged"> {
+export interface RunStepCheckDeps extends Pick<CoordinatorWakeDeps, "getSession" | "killSwitchEngaged">, RelayCardedDeps {
   readonly now: () => Date;
   readonly procs?: RunStepProcs;
   /** D93: the owner's update hold is on: nothing is woken (the hold resumes its runs), the owner is told. */
@@ -288,7 +290,7 @@ export interface RunStepCheckDeps extends Pick<CoordinatorWakeDeps, "getSession"
 export interface RunStepOutcome {
   readonly step: string;
   readonly ended?: string;
-  readonly settled?: "woke" | "joined" | "told_owner" | "waiting" | "looped" | "held";
+  readonly settled?: "woke" | "joined" | "told_owner" | "waiting" | "looped" | "held" | typeof RELAY_CARDED;
   readonly queue_id?: number;
   readonly why?: string;
 }
@@ -347,7 +349,10 @@ export async function checkRunSteps(store: Store, deps: RunStepCheckDeps): Promi
         e.ended = { outcome: record.outcome as string, at };
         ended = e.ended.outcome;
       }
-      const s = settle(store, m, e.ended.outcome, deps);
+      // D110: a lane-wait end that only relays questions Studio cards, read (async) before the settle's transaction.
+      const run = e.ended.outcome === "exited" ? laneRunOf(store, m) : undefined;
+      const relay = run === undefined ? undefined : await relayCardedOf(store, run, m.output, deps);
+      const s = settle(store, m, e.ended.outcome, deps, relay);
       out.push({ step: m.step, ...(ended === undefined ? {} : { ended }), ...s });
     } catch {
       // Read again on the next pass.
@@ -356,8 +361,8 @@ export async function checkRunSteps(store: Store, deps: RunStepCheckDeps): Promi
   return out;
 }
 
-/** Act on an ended step once: wake its coordinator, wait for a block that clears by itself, or tell the owner. */
-function settle(store: Store, m: RunStepMarker, outcome: string, deps: RunStepCheckDeps): Omit<RunStepOutcome, "step" | "ended"> {
+/** Act on an ended step once: wake its coordinator, wait for a block that clears by itself, tell the owner, or leave a relay Studio cards to its cards (D110). */
+function settle(store: Store, m: RunStepMarker, outcome: string, deps: RunStepCheckDeps, relay?: readonly RelayQuestion[]): Omit<RunStepOutcome, "step" | "ended"> {
   const now = deps.now();
   const at = now.toISOString();
   const ref = { sessionId: m.session, taskId: null };
@@ -413,6 +418,13 @@ function settle(store: Store, m: RunStepMarker, outcome: string, deps: RunStepCh
     const block = wakeBlock(store, run, { run_status: "running", lanes: [], waves: [] }, deps);
     if (block !== undefined && WAITING_BLOCKS.some((b) => block === b || block.startsWith(`${b}:`))) return { settled: "waiting" as const, why: block };
     if (block !== undefined) return tell(block);
+    // D110: the step only relays lane questions, and Studio cards each one (the owner or the Manager answers it there, and
+    // that answer's `lane-answer` relaunches the lane, and D63's lane watch wakes the coordinator on the lane's next event): no wake.
+    if (relay !== undefined) {
+      const questions = relay.map((r) => ({ lane: r.lane, tool_use_id: r.tool_use_id }));
+      appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: RELAY_CARDED, run_id: m.run_id, questions }, at);
+      return { settled: RELAY_CARDED, why: `lane_questions_carded: ${questions.map((r) => `${r.lane} ${r.tool_use_id}`).join(", ")}` };
+    }
     const q = queueCoordinatorWake(store, run, [], now, { by: "run_step", step: m.step, outcome });
     if (q === undefined) return tell("no_kernel_launch");
     appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "woke", queue_id: q }, at);
