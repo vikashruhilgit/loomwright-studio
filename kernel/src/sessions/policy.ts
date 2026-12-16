@@ -535,7 +535,10 @@ export function fencedData(lines: readonly string[]): string {
 export function runSystemPrompt(policy: ToolPolicy): string | undefined {
   const ticket = mayCreateRunFile(policy) ? TICKET_RUN_SYSTEM_NOTE : undefined;
   const scripts = (policy.loomwrightScripts ?? []).length > 0 ? admittedScriptsNote(policy.admittedScriptPaths ?? []) : undefined;
-  const base = ticket === undefined ? scripts : scripts === undefined ? ticket : `${ticket}\n\n${scripts}`;
+  const joined = ticket === undefined ? scripts : scripts === undefined ? ticket : `${ticket}\n\n${scripts}`;
+  // D114: a coordinator woken by a failed or STOPPED kernel step reads why, the step's line wrapped as data.
+  const wake = policy.runWakeNote;
+  const base = wake === undefined ? joined : joined === undefined ? wake : `${joined}\n\n${wake}`;
   const checks = policy.declaredChecks;
   if (checks === undefined) return base;
   let paragraph: string;

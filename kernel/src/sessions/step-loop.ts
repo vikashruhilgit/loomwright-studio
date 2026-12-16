@@ -38,6 +38,13 @@
 // wave states, which the lane watch records (`lane_states_seen`, `../loomwright/coordinator-wake.ts`). A D81 re-arm's
 // wake is a link in either chain, never progress: it re-delivers keys already woken for. The ceiling and the card are
 // D98's. Failed and well ends never chain together.
+//
+// D114 (live, same run, 2026-12-16): card #212 said "wave-build failed 3 times in a row", but two of the three were
+// Loomwright refusing a second wave-build of the run while another held its lock (steps …3deba8 and …f50a3e, each
+// "wave-build: refused — another wave-build for … is running (lock …, holder pid …)", exit 1); only …78f8ea failed. A
+// lock refusal is a duplicate start, not a failed build: `isLockRefusal` reads it from the step's own last line, whole and
+// exact, and anything else (an unknown or cut line, another code or run) still counts. A refusal is no link of any chain:
+// it neither feeds one nor ends one.
 
 import { STEP_LOOP_CARD_SOURCE, requestApproval } from "../approvals/store.js";
 import { AUTOMATE_RUN_KEY } from "../automate/run-sessions.js";
@@ -151,6 +158,28 @@ function linkOf(row: EndedRow, marker: Record<string, unknown> | undefined): Ste
     end_id: row.id,
     at: row.at,
   };
+}
+
+/** The step kind whose lock refusal D114 reads: Loomwright's `wave-build`. */
+const WAVE_BUILD_KIND = "automate-wave.sh wave-build";
+
+function escapeRe(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * D114: whether a step's end is Loomwright's lock refusal of a second `wave-build` of the same run: a duplicate start
+ * that another build of the run already holds, not a failed build. Read from the step's own output, fail closed: kind
+ * `automate-wave.sh wave-build`, exited 1, and the whole last line exactly Loomwright 18.24.0's `_wb_refuse @lock_busy`
+ * text naming this run and this run's lock (`automate-wave.sh` line 575, pinned by its own `test-wave-build.sh` W3i):
+ * `wave-build: refused — another wave-build for <run_id> is running (lock <checkout>/.supervisor/automate/<run_id>.wave-build.lock, holder pid <n>)`.
+ * Anything else (another code, another run, a reworded or cut line, a line with more after it) is not one, so it still
+ * counts as a failure. Pure.
+ */
+export function isLockRefusal(kind: string, runId: string, p: { readonly outcome?: unknown; readonly code?: unknown; readonly last_line?: unknown }): boolean {
+  if (kind !== WAVE_BUILD_KIND || p.outcome !== "exited" || p.code !== 1 || typeof p.last_line !== "string") return false;
+  const run = escapeRe(runId);
+  return new RegExp(`^wave-build: refused — another wave-build for ${run} is running \\(lock /.+/\\.supervisor/automate/${run}\\.wave-build\\.lock, holder pid \\d+\\)$`).test(p.last_line);
 }
 
 /** Whether a ended-step payload exited 0: the step ran to its end and reported (D101). */
@@ -270,6 +299,9 @@ export function stepLoopOf(store: Store, run: Pick<LaneRunRow, "id" | "parent_ru
   const end = ends[at] as EndedRow;
   const last = linkOf(end, markers.get(step));
   if (last === undefined) return undefined;
+  // D114: a lock refusal is a duplicate start, never a link: it neither ends a chain nor feeds one.
+  const refused = (e: EndedRow, command: string): boolean => isLockRefusal(stepKind(command), run.parent_run_id, e.payload);
+  if (refused(end, last.command)) return undefined;
   const chain: StepChain | undefined = isFailedEnd(end.payload) ? "failed" : isWellEnd(end.payload) ? "no_progress" : undefined;
   if (chain === undefined) return undefined;
   const sameChain = chain === "failed" ? isFailedEnd : isWellEnd;
@@ -277,10 +309,13 @@ export function stepLoopOf(store: Store, run: Pick<LaneRunRow, "id" | "parent_ru
   const kind = stepKind(last.command);
   // The run's earlier ends and re-arms, newest first.
   const earlier: (StepLink | { readonly other: true; readonly end_id: number })[] = [
-    ...ends.slice(0, at).map((e) => {
-      const link = linkOf(e, markers.get(String(e.payload.step)));
-      return link !== undefined && sameChain(e.payload) && stepKind(link.command) === kind ? link : { other: true as const, end_id: e.id };
-    }),
+    ...ends
+      .slice(0, at)
+      .filter((e) => !refused(e, String(markers.get(String(e.payload.step))?.command ?? "")))
+      .map((e) => {
+        const link = linkOf(e, markers.get(String(e.payload.step)));
+        return link !== undefined && sameChain(e.payload) && stepKind(link.command) === kind ? link : { other: true as const, end_id: e.id };
+      }),
     ...rearmLinksOf(store, run.id).filter((l) => l.end_id < end.id),
   ].sort((a, b) => b.end_id - a.end_id);
   const links: StepLink[] = [last];

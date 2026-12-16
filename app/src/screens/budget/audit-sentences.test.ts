@@ -436,8 +436,12 @@ describe("the sentences", () => {
     );
     // Every value `kernel/src/sessions/run-steps.ts` writes: none falls through to "the kernel told you" but told_owner.
     const told = "A kernel run step ended and the kernel told you";
-    for (const settled of ["woke", "joined", "looped", "held", "carded"]) expect(auditSentence("run_step_settled", { step: "s", settled, why: "x" }, refs())).not.toContain(told);
+    for (const settled of ["woke", "joined", "looped", "held", "carded", "duplicate"]) expect(auditSentence("run_step_settled", { step: "s", settled, why: "x" }, refs())).not.toContain(told);
     expect(auditSentence("run_step_settled", { step: "s", settled: "told_owner", why: "manual_mode" }, refs())).toContain(told);
+    // D114: a wave-build refused on the lock another kernel step of the run holds.
+    expect(auditSentence("run_step_settled", { step: "s", settled: "duplicate", why: "lock_refused: held by step 20261216T131515065Z-adcf58", run_id: run, holder: "20261216T131515065Z-adcf58" }, refs())).toBe(
+      "A kernel run step was refused because another build of the run was already running (step 20261216T131515065Z-adcf58), so the kernel woke no coordinator: that build's own end reports it.",
+    );
   });
 
   it("D103: a kernel card withdrawn because a wake came, or because the owner's decision on another card moved the run", () => {

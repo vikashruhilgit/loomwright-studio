@@ -121,6 +121,8 @@ import type {
 const MAX_RECORDED_TEXT = 64 * 1024;
 /** A Bash command in a `tool_decision` event is truncated to this many characters. */
 const MAX_EVENT_COMMAND_CHARS = 500;
+/** D114: the longest coordinator wake note a run policy carries (`ToolPolicy.runWakeNote`). */
+const RUN_WAKE_NOTE_MAX = 4_000;
 
 /**
  * One `tool_decision` event's payload: the Bash command (truncated), the approval id and the SDK's
@@ -696,6 +698,10 @@ function checkPolicy(policy: unknown): ToolPolicy {
   }
   if (p.declaredChecksBase !== undefined && (typeof p.declaredChecksBase !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(p.declaredChecksBase))) {
     throw new SessionError("invalid_params", "policy declaredChecksBase must be a commit id");
+  }
+  // D114: kernel-only, set by the launch for a coordinator wake whose step failed: one bounded note.
+  if (p.runWakeNote !== undefined && (typeof p.runWakeNote !== "string" || p.runWakeNote === "" || p.runWakeNote.length > RUN_WAKE_NOTE_MAX)) {
+    throw new SessionError("invalid_params", `policy runWakeNote must be a string of 1 to ${RUN_WAKE_NOTE_MAX} characters`);
   }
   // D96: kernel-only, set by the brain handler for a Manager wake: absolute roots and owner/repo names.
   if (
