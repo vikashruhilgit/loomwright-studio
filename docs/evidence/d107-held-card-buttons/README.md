@@ -24,8 +24,9 @@ fixture kernel. Retry posts `approve {decision: "once"}`, and Leave it posts `de
 - The store's reconnect is sound. `app/e2e/store.spec.ts` "D107: after a real kernel restart…" models a real restart
   (api.json removed, new port). The band holds exactly while `GET /status` misses its deadline, and the store is live
   again within one backoff cycle once `/status` answers.
-- Live, 04:23–04:26Z, kernel pid 12570 (started 03:51): 15 of 18 `studio status` calls failed with "kernel daemon did not
-  answer within 5 s". A 2 s `sample` of the process showed the main thread in synchronous fs work the whole time
+- Live, 04:23–04:31Z, kernel pid 12570 (started 03:51): 40 of 90 `studio status` calls failed with "kernel daemon did not
+  answer within 5 s" (p50 1.33 s, p90 6.29 s, max 7.69 s for the ones that answered; the last failure was at 04:29:13Z, and
+  every call after 04:30:43Z answered in 0.2–1.5 s, so the stall comes and goes). A 2 s `sample` of the process showed the main thread in synchronous fs work the whole time
   (`readFileSync` utf8, `open`, `lstat`, mostly GC on the strings) from an async continuation. The process was up, but
   its event loop was not answering.
 - So the band was the app reporting a kernel that did not answer. The fix is in the kernel: find the pass that does
