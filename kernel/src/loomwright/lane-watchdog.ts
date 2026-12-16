@@ -297,7 +297,7 @@ export function watchLanes(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pi
     if (setting.action === "off") return [];
     // D102: the run login expired and its card is pending: no wake would sign in, and that card is the owner's one notice.
     if (runLoginHold(store, run) !== undefined) return [];
-    // D107: a step-loop card of the run is pending and its chain stands: the kernel stopped waking the coordinator and
+    // D108: a step-loop card of the run is pending and its chain stands: the kernel stopped waking the coordinator and
     // asked the owner. A watchdog wake is a timer, not news (D98), so it would only spend a coordinator past that hold;
     // and the card is the owner's one notice, so no watchdog card beside it either. Its yes resumes the run.
     if (stepLoopHold(store, run) !== undefined) return [];

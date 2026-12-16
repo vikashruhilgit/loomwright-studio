@@ -1,7 +1,7 @@
-// D107 done-gate: the 2026-12-16 04:15:32Z watchdog wake of run automate-2026-12-09-005520 replayed on a COPY of the
+// D108 done-gate: the 2026-12-16 04:15:32Z watchdog wake of run automate-2026-12-09-005520 replayed on a COPY of the
 // owner's studio.db.
 //
-// Opt-in, never in CI: it runs only when `D107_LIVE_DB` names a backup copy (`sqlite3 -readonly
+// Opt-in, never in CI: it runs only when `D108_LIVE_DB` names a backup copy (`sqlite3 -readonly
 // ~/.loomwright-studio/studio.db ".backup <dir>/studio.db"`), and refuses any path under the live data dir. The copy is
 // rolled back to just before the live wake (event 127001, the `event_enqueued` of queue 15102, 04:15:32.565Z), with the
 // run's linked coordinator as it was then (655; 657 was linked at 04:15:34Z), and the watchdog's pass is run at that
@@ -20,7 +20,7 @@ import type { LaneRunRow } from "../src/loomwright/lane-watch.js";
 import { stepLoopHold } from "../src/sessions/step-loop.js";
 import { Store } from "../src/store/index.js";
 
-const LIVE = process.env.D107_LIVE_DB;
+const LIVE = process.env.D108_LIVE_DB;
 const RUN = "automate-2026-12-09-005520";
 const REAL_CHECKOUT = join(homedir(), "studio-work", "loomwright");
 const CUT = 127001;
@@ -35,9 +35,9 @@ afterEach(() => {
 
 /** A temp copy rolled back to just before the live wake, the run's checkout a temp copy of its run file. */
 function setUp(): Store {
-  if (LIVE === undefined) throw new Error("D107_LIVE_DB is unset");
-  if (resolve(LIVE).startsWith(resolve(homedir(), ".loomwright-studio"))) throw new Error("D107_LIVE_DB must be a backup copy, never the live studio.db");
-  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "d107-replay-")));
+  if (LIVE === undefined) throw new Error("D108_LIVE_DB is unset");
+  if (resolve(LIVE).startsWith(resolve(homedir(), ".loomwright-studio"))) throw new Error("D108_LIVE_DB must be a backup copy, never the live studio.db");
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "d108-replay-")));
   dirs.push(tmp);
   const data = join(tmp, "data");
   mkdirSync(data, { recursive: true });
@@ -72,7 +72,7 @@ function docOf(store: Store): { run_status: string; lanes: { lane: string; state
   return { run_status: "running", lanes: Object.entries(p.lanes).map(([lane, state]) => ({ lane, state })), waves: [] };
 }
 
-describe.skipIf(LIVE === undefined)("D107 replay of the 2026-12-16 04:15:32Z watchdog wake on a copy of the owner's studio.db", () => {
+describe.skipIf(LIVE === undefined)("D108 replay of the 2026-12-16 04:15:32Z watchdog wake on a copy of the owner's studio.db", () => {
   it("with #203 pending the watchdog takes no step, so coordinator 657 does not start; with #203 withdrawn it wakes as live", () => {
     const store = setUp();
     const run = openLaneRuns(store).find((r) => r.parent_run_id === RUN) as LaneRunRow;
@@ -82,7 +82,7 @@ describe.skipIf(LIVE === undefined)("D107 replay of the 2026-12-16 04:15:32Z wat
     const hold = stepLoopHold(store, run);
     const held = watchLanes(store, run, doc, deps);
     const queued = store.prepare<[], number>("SELECT COUNT(*) FROM event_queue WHERE status = 'pending' AND source_ref LIKE 'lw-coordinator-wake:%'").pluck().get();
-    console.log(`[d107-replay] hold: #${String(hold)}; watchdog steps at ${AT}: ${JSON.stringify(held)}; coordinator wakes queued: ${String(queued)}`);
+    console.log(`[d108-replay] hold: #${String(hold)}; watchdog steps at ${AT}: ${JSON.stringify(held)}; coordinator wakes queued: ${String(queued)}`);
     expect(hold).toBe(203);
     expect(held).toEqual([]);
     expect(queued).toBe(0);
@@ -90,7 +90,7 @@ describe.skipIf(LIVE === undefined)("D107 replay of the 2026-12-16 04:15:32Z wat
     store.prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = 'kernel', decided_at = ? WHERE id = 203").run(AT);
     expect(stepLoopHold(store, run)).toBeUndefined();
     const woke = watchLanes(store, run, doc, deps);
-    console.log(`[d107-replay] control (#203 withdrawn): ${JSON.stringify(woke)}`);
+    console.log(`[d108-replay] control (#203 withdrawn): ${JSON.stringify(woke)}`);
     expect(woke).toEqual([expect.objectContaining({ key: "state L20 held_for_load", step: "wake", why: "nothing acted on L20 (held_for_load) for 20 min" })]);
     store.close();
   });

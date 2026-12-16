@@ -1,4 +1,4 @@
-// D107: while a D98/D101 step-loop card of a run holds it, no kernel timer or re-delivery wakes its coordinator: D87's
+// D108: while a D98/D101 step-loop card of a run holds it, no kernel timer or re-delivery wakes its coordinator: D87's
 // lane watchdog takes no step (no wake, no card of its own), another step's end settles held, the run stall net asks
 // nothing, and a D81 re-arm waits. Only the owner's decision on the card (or news that breaks the chain) moves it.
 //
@@ -45,7 +45,7 @@ let run: LaneRunRow;
 let n = 0;
 
 beforeEach(() => {
-  tmp = mkdtempSync(join(tmpdir(), "studio-d107-"));
+  tmp = mkdtempSync(join(tmpdir(), "studio-d108-"));
   const dataDir = join(tmp, "data");
   store = new Store({ dataDir });
   checkout = makeCheckout(tmp, "loomwright");
@@ -151,7 +151,7 @@ describe("the live sequence (04:09:44Z card #203, 04:15:32Z the watchdog's wake 
   it("the watchdog wakes nothing past the pending card, and raises no card of its own", async () => {
     const card = await looped();
     expect(stepLoopHold(store, run)).toBe(card);
-    // 04:15:32Z was 20 min past the wait's last activity; before D107 the watchdog woke here. Every later period too.
+    // 04:15:32Z was 20 min past the wait's last activity; before D108 the watchdog woke here. Every later period too.
     for (const minute of [26, 46, 90, 600]) expect(watch(at(minute))).toEqual([]);
     expect(watchdogWakes()).toBe(0);
     expect(queued()).toBe(0);

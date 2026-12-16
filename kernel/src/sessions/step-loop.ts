@@ -451,11 +451,11 @@ export function stepLoopBroken(store: Store, run: LaneRunRow, approvalId: number
   return brokenSince(store, run, approvalId, typeof p.kind === "string" ? p.kind : "", p.chain === "no_progress" ? "no_progress" : "failed");
 }
 
-/** The block a step-loop hold names (D107): the watchdog, a D81 re-arm and another step's end wake nothing past it. */
+/** The block a step-loop hold names (D108): the watchdog, a D81 re-arm and another step's end wake nothing past it. */
 export const STEP_LOOP_BLOCK = "step_loop_hold";
 
 /**
- * D107: the step-loop card that holds linked run `run`'s coordinator, or `undefined`. The run's newest step-loop card
+ * D108: the step-loop card that holds linked run `run`'s coordinator, or `undefined`. The run's newest step-loop card
  * holds while it is pending, or the owner said no to it (D98's "Leave it": the run stays as it is), and its chain still
  * stands (`stepLoopBroken` reads no progress since it was asked). A progress event breaks the chain, so the news that
  * broke it wakes as ever (D63), and D103's re-check withdraws a pending card. While it holds, no kernel timer or

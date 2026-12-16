@@ -403,7 +403,7 @@ function settle(store: Store, m: RunStepMarker, outcome: string, deps: RunStepCh
       appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "looped", why, chain: loop.chain, repeats: loop.repeats, approval_id: card.approval_id }, at);
       return { settled: "looped" as const, why };
     }
-    // D107: another step's end while a step-loop card of the run is pending and its chain stands: held under that card,
+    // D108: another step's end while a step-loop card of the run is pending and its chain stands: held under that card,
     // the owner's one notice, as D102's hold is. Its yes resumes the coordinator, which reads every step's result.
     const hold = stepLoopHold(store, run);
     if (hold !== undefined) {

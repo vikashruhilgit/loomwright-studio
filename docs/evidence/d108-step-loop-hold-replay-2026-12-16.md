@@ -1,4 +1,4 @@
-# D107: the watchdog's wake past step-loop card #203, replayed (2026-12-16)
+# D108: the watchdog's wake past step-loop card #203, replayed (2026-12-16)
 
 Run `automate-2026-12-09-005520`, on a read-only `.backup` copy of the owner's `studio.db`. Nothing was written to the live data dir or the checkout.
 
@@ -19,7 +19,7 @@ Run `automate-2026-12-09-005520`, on a read-only `.backup` copy of the owner's `
 
 ## Replay
 
-`kernel/test/d107-step-loop-hold-replay-live.test.ts`, run as `D107_LIVE_DB=<copy> npx vitest run test/d107-step-loop-hold-replay-live.test.ts --silent=false`. It sets up the copy like this:
+`kernel/test/d108-step-loop-hold-replay-live.test.ts`, run as `D108_LIVE_DB=<copy> npx vitest run test/d108-step-loop-hold-replay-live.test.ts --silent=false`. It sets up the copy like this:
 
 - rolled back to just before event 127001
 - #203 pending again
@@ -27,15 +27,15 @@ Run `automate-2026-12-09-005520`, on a read-only `.backup` copy of the owner's `
 - the watchdog's pass runs at 04:15:32.565Z, on the lanes recorded at event 126525
 
 ```
-[d107-replay] hold: #203; watchdog steps at 2026-12-16T04:15:32.565Z: []; coordinator wakes queued: 0
-[d107-replay] control (#203 withdrawn): [{"lane_run":2,"key":"state L20 held_for_load","step":"wake","why":"nothing acted on L20 (held_for_load) for 20 min","queue_id":15102}]
+[d108-replay] hold: #203; watchdog steps at 2026-12-16T04:15:32.565Z: []; coordinator wakes queued: 0
+[d108-replay] control (#203 withdrawn): [{"lane_run":2,"key":"state L20 held_for_load","step":"wake","why":"nothing acted on L20 (held_for_load) for 20 min","queue_id":15102}]
 ```
 
 With the fix, nothing is queued, so 657 would not have started. The control withdraws #203 by kernel decision. The same pass then reproduces the live wake word for word, down to queue id 15102. The hold is the only difference.
 
 ## Reproduced before the fix
 
-`kernel/test/d107-step-loop-hold.test.ts` was run with the four gate sites reverted and `stepLoopHold` kept. The four sites are `lane-watchdog.ts`, `run-stall.ts`, `coordinator-wake.ts` and `run-steps.ts`. Three of the seven tests failed:
+`kernel/test/d108-step-loop-hold.test.ts` was run with the four gate sites reverted and `stepLoopHold` kept. The four sites are `lane-watchdog.ts`, `run-stall.ts`, `coordinator-wake.ts` and `run-steps.ts`. Three of the seven tests failed:
 
 - the watchdog wakes past the pending card
 - it wakes past the owner's no, and the stall net answers something other than `step_loop_hold`
