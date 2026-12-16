@@ -44,7 +44,7 @@ import { useResource } from "../../store/react";
 import { safe } from "../settings/model";
 import { durationText } from "../sessions/model";
 import { RunReply, SessionReport, laneSummary, replyToRun, sessionReportHead } from "../tasks/ParkedRunCard";
-import { readLanePage, readLanes, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
+import { readLanePage, readLanes, readTellStatus, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
 import { PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, tokenWords } from "./LaneRuns";
 import type { ScopeOutcome } from "./LaneRuns";
 import { timeText } from "./model";
@@ -269,6 +269,7 @@ function LaneBlock({
   staleAt,
   focused = false,
   overlap,
+  pollMs,
 }: {
   readonly api: TabProps["api"];
   readonly workspace: number;
@@ -281,6 +282,8 @@ function LaneBlock({
   readonly focused?: boolean;
   /** D80: its files and the open PRs that share them, when Loomwright's check was read. */
   readonly overlap?: LaneOverlap | undefined;
+  /** The page's read interval; a note whose send's answer never arrived is asked about at most this often (D116). */
+  readonly pollMs: number;
 }) {
   const wave = waveText(lane.wave);
   const [outcome, setOutcome] = useState<ScopeOutcome | null>(null);
@@ -400,7 +403,7 @@ function LaneBlock({
           </ul>
         )}
         {outcome === null ? null : <ScopeOutcomeNote outcome={outcome} />}
-        {lane.kernel_state === "done" || lane.kernel_state === "abandoned" ? null : <TellLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} tell={lane.tell} onSent={onChanged} />}
+        {lane.kernel_state === "done" || lane.kernel_state === "abandoned" ? null : <TellLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} tell={lane.tell} onSent={onChanged} pollMs={pollMs} />}
         <h4 className="loomwright-label">Recent progress</h4>
         <ProgressLines lines={lane.progress} />
       </div>
@@ -422,55 +425,138 @@ export const TELL_LANE_WHY: Readonly<Record<Exclude<LaneTellState, "ready">, str
 /** UTF-8 bytes of `text`, as Loomwright counts the note. */
 const utf8Bytes = (text: string): number => new TextEncoder().encode(text).length;
 
+/** D116: the most milliseconds between two asks of where a note stands, after its send's answer never arrived. */
+export const TELL_CONFIRM_MS = 2000;
+
+/** D116: how many asks that get no answer before the box says it can't tell (a `pending` answer never counts). */
+export const TELL_CONFIRM_TRIES = 5;
+
+/** D116: the most asks in all, past Loomwright's own 180 s lane-launch bound at the longest interval. */
+const TELL_CONFIRM_MAX_ASKS = 120;
+
+/** What the box says after a send. `sent`: Loomwright queued it. `checking`: the answer never arrived, so it asks. */
+type TellSaid = { readonly tone: "sent" | "problem" | "checking"; readonly text: string };
+
+const sentText = (lane: string, noteId: string): string => `Sent to ${safe(lane)}. Loomwright queued your note${noteId === "" ? "" : ` (${safe(noteId)})`} and resumed the lane; it reads it once, as your input.`;
+
+/** A fresh id for one note the owner writes (D116): the kernel never queues one id twice. */
+const newNoteId = (): string => crypto.randomUUID();
+
+const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+
 /**
  * "Tell this lane": the owner's note to one parked lane. The kernel writes it to a file Loomwright reads
  * (`lane-launch --resume-run <lane run> --owner-note-file`, Loomwright 18.13.0 on), which queues it and resumes the
- * lane's own run; the lane's driver records it and hands it to the lane once, as untrusted owner input. On only when
- * the kernel says `ready` (a parked lane, a capable install); otherwise disabled, with the reason as a status.
+ * lane's own run; the lane's driver records it and hands it to the lane once, as untrusted owner input. Send is on only
+ * when the kernel says `ready` (a parked lane, a capable install); otherwise the reason shows as a status, before Send.
+ *
+ * D116 (live 2026-12-16): the send's answer can fail to arrive (a slow kernel, a dropped connection) while the note is
+ * queued. Each note carries the app's own id (`client_note_id`, new when the text changes), so the box then asks the
+ * kernel where that note stands and says "Sent" when it was queued; a second Send of the same note never queues it twice.
+ * The lane resumed by a sent note reads "working", and that is said as what the note did, never as a refusal. The box is
+ * never disabled, only read-only while a send runs, so a lane read that turns the lane untellable never takes the focus
+ * from a note being written (a disabled textarea drops it, and the next keys go to the window's shortcuts).
  */
-function TellLane({ api, workspace, parentRunId, lane, tell, onSent }: { readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly tell: LaneTellState; readonly onSent: () => void }) {
+function TellLane({ api, workspace, parentRunId, lane, tell, onSent, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly tell: LaneTellState; readonly onSent: () => void; readonly pollMs: number }) {
   const id = useId();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<{ readonly text: string; readonly problem: boolean } | null>(null);
+  const [said, setSaid] = useState<TellSaid | null>(null);
+  const noteId = useRef(newNoteId());
+  const box = useRef<HTMLTextAreaElement>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const ready = tell === "ready";
   const bytes = utf8Bytes(text);
   const tooLong = bytes > TELL_LANE_MAX_BYTES;
   const blank = text.trim() === "";
+  const edit = (next: string): void => {
+    // Another text is another note: a new id, so a send of it is never taken for the last one.
+    if (next !== text) noteId.current = newNoteId();
+    setText(next);
+    if (said?.tone !== "checking") setSaid(null);
+  };
+  /** Asks where the note stands until the kernel says, or until it has not answered `TELL_CONFIRM_TRIES` times. */
+  const confirm = async (cid: string, why: string): Promise<TellSaid> => {
+    const every = Math.min(pollMs, TELL_CONFIRM_MS);
+    let unanswered = 0;
+    for (let ask = 0; ask < TELL_CONFIRM_MAX_ASKS; ask += 1) {
+      if (ask > 0) await pause(every);
+      if (!mounted.current) break;
+      const read = await readTellStatus(api, workspace, cid, { parent_run_id: parentRunId, lane });
+      if (read.kind === "ok") {
+        const st = read.body;
+        if (st.state === "sent") return { tone: "sent", text: sentText(lane, st.note_id) };
+        if (st.state === "not_sent") return { tone: "problem", text: safe(st.message === "" ? `Not sent to ${lane}: ${st.error.replace(/_/g, " ")}.` : st.message) };
+        if (st.state === "none") return { tone: "problem", text: `Not sent to ${safe(lane)}: the kernel never got the note (${why}). Send it again; the same note is never queued twice.` };
+        if (mounted.current) setSaid({ tone: "checking", text: `Sending to ${safe(lane)}: Loomwright is still starting the lane with your note.` });
+        continue;
+      }
+      unanswered += 1;
+      if (unanswered >= TELL_CONFIRM_TRIES) break;
+    }
+    return { tone: "problem", text: `Studio can't tell yet whether ${safe(lane)} got the note (${why}). Read the lane before sending again; sending this same note again never queues it twice.` };
+  };
   const send = async (): Promise<void> => {
     setBusy(true);
     setSaid(null);
-    const reply = await tellOneLane(api, workspace, { parent_run_id: parentRunId, lane, note: text });
+    const cid = noteId.current;
+    const reply = await tellOneLane(api, workspace, { parent_run_id: parentRunId, lane, note: text, client_note_id: cid });
+    let outcome: TellSaid;
+    if (reply.kind === "ok") outcome = { tone: "sent", text: sentText(lane, reply.body.note_id) };
+    else if (reply.kind === "refused") outcome = { tone: "problem", text: safe(reply.message ?? reply.error) };
+    else {
+      // The answer never arrived: the note may be queued. Ask before saying anything about it.
+      const why = replyProblem("POST …/lanes/tell", reply);
+      if (mounted.current) setSaid({ tone: "checking", text: `${why[0]?.toUpperCase() ?? ""}${why.slice(1)}; checking whether ${safe(lane)} got the note…` });
+      outcome = await confirm(cid, why);
+    }
+    if (!mounted.current) return;
     setBusy(false);
-    if (reply.kind === "ok") {
+    setSaid(outcome);
+    if (outcome.tone === "sent") {
       setText("");
-      setSaid({ text: `Sent to ${safe(lane)}. Loomwright queued your note${reply.body.note_id === "" ? "" : ` (${safe(reply.body.note_id)})`} and resumed the lane; it reads it once, as your input.`, problem: false });
-    } else if (reply.kind === "refused") setSaid({ text: safe(reply.message ?? reply.error), problem: true });
-    else setSaid({ text: replyProblem("POST …/lanes/tell", reply), problem: true });
+      noteId.current = newNoteId();
+    }
+    // A Send click leaves focus on the button; give it back to the box when nothing else took it.
+    if (document.activeElement === null || document.activeElement === document.body) box.current?.focus({ preventScroll: true });
     onSent();
   };
-  const why = ready ? null : TELL_LANE_WHY[tell];
+  // "Working" is the pre-check before Send. Once this box's note resumed the lane, it is what the note did.
+  const resumedByNote = said?.tone === "sent" && tell === "working";
+  const why = ready || busy || resumedByNote ? null : TELL_LANE_WHY[tell];
   return (
     <section className="loomwright-area" aria-label={`Tell ${safe(lane)}`} data-testid="lanes-tell" data-tell={tell}>
       <label className="loomwright-label" htmlFor={id}>
         Tell this lane
       </label>
       <textarea
+        ref={box}
         id={id}
         className="field-control"
         rows={2}
         value={text}
-        disabled={!ready || busy}
-        onChange={(e) => setText(e.target.value)}
+        readOnly={busy}
+        aria-readonly={busy ? "true" : undefined}
+        onChange={(e) => edit(e.target.value)}
         aria-describedby={`${id}-why`}
         data-testid="lanes-tell-text"
       />
-      <Button variant="secondary" size="row" disabled={!ready || busy || blank || tooLong} loading={busy} onClick={() => void send()} data-testid="lanes-tell-send">
+      <Button variant="secondary" size="row" disabled={!ready || blank || tooLong} loading={busy} onClick={() => void send()} data-testid="lanes-tell-send">
         Send to lane
       </Button>
-      {ready ? (
+      {why === null ? (
         <p id={`${id}-why`} className={tooLong ? "loomwright-problem" : "loomwright-quiet"} data-testid="lanes-tell-size">
-          {tooLong ? `${bytes} bytes; Loomwright takes at most ${TELL_LANE_MAX_BYTES} (8 KiB).` : "Loomwright resumes the lane with your note. Plain text; no home-folder paths, e-mail addresses or tokens."}
+          {tooLong
+            ? `${bytes} bytes; Loomwright takes at most ${TELL_LANE_MAX_BYTES} (8 KiB).`
+            : resumedByNote
+              ? `${safe(lane)} is working on your note; you can tell it more once it parks.`
+              : "Loomwright resumes the lane with your note. Plain text; no home-folder paths, e-mail addresses or tokens."}
         </p>
       ) : (
         <p id={`${id}-why`} className="loomwright-problem" role="status" data-tone="attention" data-testid="lanes-tell-status">
@@ -478,7 +564,7 @@ function TellLane({ api, workspace, parentRunId, lane, tell, onSent }: { readonl
         </p>
       )}
       {said === null ? null : (
-        <p className={said.problem ? "loomwright-problem" : "loomwright-quiet"} role={said.problem ? "alert" : "status"} data-testid="lanes-tell-said">
+        <p className={said.tone === "problem" ? "loomwright-problem" : "loomwright-quiet"} role={said.tone === "problem" ? "alert" : "status"} data-testid="lanes-tell-said" data-said={said.tone}>
           {said.text}
         </p>
       )}
@@ -573,7 +659,7 @@ function RunLanesPage({ api, workspace, runId, focusLane, pollMs }: { readonly a
       ) : (
         <ul className="loomwright-rows" data-testid="lanes-list">
           {run.lanes.map((l) => (
-            <LaneBlock key={l.lane} api={api} workspace={workspace} run={run} lane={l} now={now} onChanged={reload} staleAt={staleAt} focused={l.lane === focusLane} overlap={overlapByLane?.get(l.lane)} />
+            <LaneBlock key={l.lane} api={api} workspace={workspace} run={run} lane={l} now={now} onChanged={reload} staleAt={staleAt} focused={l.lane === focusLane} overlap={overlapByLane?.get(l.lane)} pollMs={pollMs} />
           ))}
         </ul>
       )}

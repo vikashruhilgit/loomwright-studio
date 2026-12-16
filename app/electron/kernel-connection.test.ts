@@ -304,7 +304,10 @@ describe("the per-call deadline", () => {
     });
     expect(await conn.request({ method: "POST", path: "/automate/paused-runs/:run_id/discard", params: { run_id: "r1" }, body: {} })).toEqual({ ok: true, status: 200, body: { steps: [] } });
     expect(await conn.request({ method: "GET", path: "/automate/paused-runs/:run_id/discard-plan", params: { run_id: "r1" }, query: { agent: "a", checkout: "/c" } })).toEqual({ ok: true, status: 200, body: { steps: [] } });
-    expect(LONG_REQUEST_ROUTES).toEqual(new Set(["GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard"]));
+    expect(await conn.request({ method: "POST", path: "/loomwright/workspaces/:id/lanes/tell", params: { id: 3 }, body: { parent_run_id: "automate-2026-12-09-005520", lane: "L19", note: "n" } })).toEqual({ ok: true, status: 200, body: { steps: [] } });
+    expect(LONG_REQUEST_ROUTES).toEqual(new Set(["GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard", "POST /loomwright/workspaces/:id/lanes/tell"]));
+    // D116: above the kernel's 180 s lane-launch timeout for a note (plus its lane-state reads).
+    expect(LONG_REQUEST_TIMEOUT_MS).toBeGreaterThan(180_000 + 60_000);
     // Above the kernel's own worst case for a Discard: a plan (janitor 120 s, ls-remote 30 s, git reads), act and a re-read (120 s each), the deletes.
     expect(LONG_REQUEST_TIMEOUT_MS).toBeGreaterThan(120_000 * 3 + 30_000 * 2 + 10_000 * 6);
   });

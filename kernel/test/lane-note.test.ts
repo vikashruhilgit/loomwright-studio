@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { LANE_NOTE_EVENT, LANE_NOTE_MAX_BYTES, isLaneTellWrite, laneNoteInputOf, laneTellState, noteOutcome, supportsOwnerNote, tellLane } from "../src/loomwright/lane-note.js";
+import { LANE_NOTE_EVENT, LANE_NOTE_MAX_BYTES, isLaneTellWrite, laneNoteInputOf, laneNoteStatus, laneTellState, noteOutcome, supportsOwnerNote, tellLane } from "../src/loomwright/lane-note.js";
 import type { TellLaneDeps } from "../src/loomwright/lane-note.js";
 import { lanePage } from "../src/loomwright/lane-page.js";
 import { lanesRootOf } from "../src/loomwright/lanes.js";
@@ -223,6 +223,86 @@ describe("sending a note (tellLane)", () => {
     expect(calls).toHaveLength(1);
     expect(readdirSync(notesDir())).toEqual([]);
     expect(events()).toEqual([expect.objectContaining({ ok: false, error: "note_lane_running" })]);
+  });
+});
+
+// D116 (live 2026-12-16): the app's 10 s deadline passed while lane-launch queued the note to L19 (16 s, kernel at about
+// 90% CPU), so the card said it failed. The app now sends its own id for the note and asks where it stands; the kernel
+// never queues one id twice.
+describe("one note, sent again (client_note_id, D116)", () => {
+  const CID = "5f0c6d2e-7a51-4c1b-9f43-2b8e7c1d0a99";
+  const input = { parent_run_id: RUN, lane: "L4", note: "Merge origin/main and renumber AL-660.", client_note_id: CID };
+
+  /** A lane-launch that answers only when `release` is called, as a slow one under load does. */
+  function gated(answer: { code: number | null; stdout: string }): { run: ScriptRun; calls: Call[]; release: () => void } {
+    const calls: Call[] = [];
+    let release: () => void = () => undefined;
+    const open = new Promise<void>((done) => {
+      release = done;
+    });
+    const run: ScriptRun = async (script, args, opts) => {
+      calls.push({ script, args, note: null, env: opts.env });
+      await open;
+      return { code: answer.code, stdout: answer.stdout, stderr: "" };
+    };
+    return { run, calls, release: () => release() };
+  }
+
+  it("the body takes an optional client id of 8 to 64 letters, digits or dashes", () => {
+    expect(laneNoteInputOf(input)).toEqual(input);
+    expect(laneNoteInputOf({ ...input, client_note_id: "short" })).toMatchObject({ error: "invalid_input" });
+    expect(laneNoteInputOf({ ...input, client_note_id: "x; rm -rf ~" })).toMatchObject({ error: "invalid_input" });
+    expect(laneNoteInputOf({ ...input, client_note_id: 7 })).toMatchObject({ error: "invalid_input" });
+  });
+
+  it("a second send while the first launch still runs waits for it: one launch, one event, the same answer; the read says pending, then sent", async () => {
+    const { run, calls, release } = gated({ code: 0, stdout: QUEUED });
+    const first = tellLane(env.store, env.checkout, input, deps(run, { client: "app" }));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(calls).toHaveLength(1);
+    expect(laneNoteStatus(env.store, env.checkout, RUN, "L4", CID)).toEqual({ state: "pending" });
+    const second = tellLane(env.store, env.checkout, input, deps(run, { client: "app" }));
+    release();
+    const [a, b] = await Promise.all([first, second]);
+    expect(a).toEqual({ ok: true, note_id: "note-20261210T030559Z-0bd58d72", line: QUEUED.trim() });
+    expect(b).toEqual(a);
+    expect(calls).toHaveLength(1);
+    expect(events()).toEqual([expect.objectContaining({ lane: "L4", ok: true, client_note_id: CID, note_id: "note-20261210T030559Z-0bd58d72" })]);
+    expect(laneNoteStatus(env.store, env.checkout, RUN, "L4", CID)).toEqual({ state: "sent", note_id: "note-20261210T030559Z-0bd58d72", line: QUEUED.trim() });
+  });
+
+  it("a send after the note was queued answers with the recorded note and launches nothing", async () => {
+    const { run, calls } = recorder({ code: 0, stdout: QUEUED });
+    await tellLane(env.store, env.checkout, input, deps(run));
+    // The lane is still parked in this fixture, so only the client id keeps the retry from queueing it again.
+    const again = await tellLane(env.store, env.checkout, input, deps(run));
+    expect(again).toEqual({ ok: true, note_id: "note-20261210T030559Z-0bd58d72", line: QUEUED.trim() });
+    expect(calls).toHaveLength(1);
+    expect(events()).toHaveLength(1);
+    // Another note (another id) is a new send.
+    await tellLane(env.store, env.checkout, { ...input, client_note_id: "0b7f9a1c-2d3e-4f50-8a6b-7c8d9e0f1a2b" }, deps(run));
+    expect(calls).toHaveLength(2);
+  });
+
+  it("a launch Loomwright held reads not_sent with its words, and the owner's retry of the same note launches again", async () => {
+    const held = recorder({ code: 4, stdout: "lane-launch: HELD — L4 — memory_pressure — not_launched — note taken back\n" });
+    expect(await tellLane(env.store, env.checkout, input, deps(held.run))).toMatchObject({ ok: false, error: "lane_launch_held" });
+    expect(laneNoteStatus(env.store, env.checkout, RUN, "L4", CID)).toMatchObject({ state: "not_sent", error: "lane_launch_held", message: expect.stringContaining("Send it again in a minute") });
+    const queued = recorder({ code: 0, stdout: QUEUED });
+    expect(await tellLane(env.store, env.checkout, input, deps(queued.run))).toMatchObject({ ok: true });
+    expect(queued.calls).toHaveLength(1);
+    expect(laneNoteStatus(env.store, env.checkout, RUN, "L4", CID)).toMatchObject({ state: "sent" });
+  });
+
+  it("reads none for an id the kernel never took (or refused before any launch), and nothing for an unlinked run", async () => {
+    const { run } = recorder({ code: 0, stdout: QUEUED });
+    expect(laneNoteStatus(env.store, env.checkout, RUN, "L4", CID)).toEqual({ state: "none" });
+    expect(await tellLane(env.store, env.checkout, { ...input, lane: "L1" }, deps(run))).toMatchObject({ error: "lane_working" });
+    expect(laneNoteStatus(env.store, env.checkout, RUN, "L1", CID)).toEqual({ state: "none" });
+    await tellLane(env.store, env.checkout, input, deps(run));
+    // The same id names one lane's note: another lane's read of it is none.
+    expect(laneNoteStatus(env.store, env.checkout, RUN, "L2", CID)).toEqual({ state: "none" });
+    expect(laneNoteStatus(env.store, env.checkout, "automate-2026-01-01-000000", "L4", CID)).toBeUndefined();
   });
 });
 

@@ -22,7 +22,12 @@
 // - the file: the owner's text is written to a kernel-owned file under the Studio data dir (0600, never a shell
 //   string), passed by path, and deleted when the script returns. The text is data, never an instruction to Studio;
 // - the kill switch: engaged, nothing is launched;
-// - one `lane_note_sent` event with the outcome.
+// - one `lane_note_sent` event with the outcome;
+// - D116: the app's own id for the note (`client_note_id`), so a send the app could not hear back from is asked about,
+//   never guessed at, and a second send of the same note never queues it twice: while the first launch for that id runs,
+//   a second one waits for it and answers with its outcome, and once a launch queued it, any later send of that id
+//   answers with the recorded note instead of launching again. A refused or failed send records no success, so the
+//   owner's retry after one goes to Loomwright as a new launch (its own `lane_running` check refuses a lane it resumed).
 //
 // The script is the ACTIVE install's (`resolveLoomwrightInstall`), not the coordinator session's recorded one: the run
 // may have started on an install without the flag, and the lane's driver that consumes the note is the plugin the
@@ -107,6 +112,13 @@ export interface LaneNoteInput {
   readonly parent_run_id: string;
   readonly lane: string;
   readonly note: string;
+  /** D116: the app's id for this note, one per note the owner writes; a second send with it never queues it twice. */
+  readonly client_note_id?: string;
+}
+
+/** The shape of a client note id: a UUID, or any 8 to 64 letters, digits and dashes. */
+export function isClientNoteId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9-]{8,64}$/.test(value);
 }
 
 /** Checks the body's shape and the note's bounds (not blank, <= 8 KiB of UTF-8, no NUL). Pure. */
@@ -119,7 +131,8 @@ export function laneNoteInputOf(body: unknown): LaneNoteInput | { readonly error
   if (b.note.includes("\u0000")) return { error: "note_invalid", message: "The note can't contain a NUL character." };
   const bytes = Buffer.byteLength(b.note, "utf8");
   if (bytes > LANE_NOTE_MAX_BYTES) return { error: "note_too_long", message: `The note is ${bytes} bytes; Loomwright takes at most ${LANE_NOTE_MAX_BYTES} (8 KiB).` };
-  return { parent_run_id: b.parent_run_id, lane: b.lane, note: b.note };
+  if (b.client_note_id !== undefined && !isClientNoteId(b.client_note_id)) return { error: "invalid_input", message: "client_note_id must be 8 to 64 letters, digits or dashes" };
+  return { parent_run_id: b.parent_run_id, lane: b.lane, note: b.note, ...(b.client_note_id === undefined ? {} : { client_note_id: b.client_note_id }) };
 }
 
 export interface TellLaneDeps {
@@ -177,6 +190,69 @@ export function noteOutcome(lane: string, code: number | null, stdout: string, s
   return { ok: false, error: "lane_launch_refused", message: `Not sent to ${lane}: ${line.replace(/^lane-launch: /, "") || `lane-launch exited ${code}`}.`, line };
 }
 
+/** The launches running now, by `noteKey`: a second send of the same note waits for the first one's outcome. */
+const inFlight = new Map<string, Promise<TellLaneResult>>();
+
+const noteKey = (checkout: string, parentRunId: string, lane: string, clientNoteId: string): string => [resolvedPath(checkout), parentRunId, lane, clientNoteId].join("\u0000");
+
+/** What the kernel recorded for one client note id of `lane`: its `lane_note_sent` event, newest first. */
+interface RecordedNote {
+  readonly ok: boolean;
+  readonly note_id: string;
+  readonly error: string;
+  readonly message: string;
+  readonly line: string;
+}
+
+function recordedNote(store: Store, r: LaneRunRow, lane: string, clientNoteId: string): RecordedNote | undefined {
+  // Through the (session_id, kind, id) index: every note of a run is recorded on its coordinator session.
+  const rows = store
+    .prepare<[number, string], { payload_json: string | null }>("SELECT payload_json FROM events WHERE session_id = ? AND kind = ? ORDER BY id DESC")
+    .all(r.coordinator_session, LANE_NOTE_EVENT);
+  let failed: RecordedNote | undefined;
+  for (const row of rows) {
+    let p: Record<string, unknown>;
+    try {
+      p = JSON.parse(row.payload_json ?? "null") as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (p === null || typeof p !== "object" || p.client_note_id !== clientNoteId || p.lane !== lane || p.lane_run !== r.id) continue;
+    const seen: RecordedNote = {
+      ok: p.ok === true,
+      note_id: typeof p.note_id === "string" ? p.note_id : "",
+      error: typeof p.error === "string" ? p.error : "",
+      message: typeof p.message === "string" ? p.message : "",
+      line: typeof p.line === "string" ? p.line : "",
+    };
+    // A success anywhere in the note's history is the answer: a later failed retry never un-sends it.
+    if (seen.ok) return seen;
+    failed ??= seen;
+  }
+  return failed;
+}
+
+/** D116: where one note the app sent stands, by its client id. */
+export type LaneNoteStatus =
+  | { readonly state: "pending" }
+  | { readonly state: "sent"; readonly note_id: string; readonly line: string }
+  | { readonly state: "not_sent"; readonly error: string; readonly message: string; readonly line: string }
+  | { readonly state: "none" };
+
+/**
+ * Where the note with `clientNoteId` to `lane` of linked run `parentRunId` stands: `pending` while its launch runs,
+ * `sent` once a launch queued it, `not_sent` when its last launch was refused or failed, `none` when the kernel never
+ * took it (or refused it before any launch, which records nothing). `undefined` when no such run is linked. A pure read.
+ */
+export function laneNoteStatus(store: Store, checkout: string, parentRunId: string, lane: string, clientNoteId: string): LaneNoteStatus | undefined {
+  const r = laneRunOf(store, checkout, parentRunId);
+  if (r === undefined) return undefined;
+  if (inFlight.has(noteKey(r.checkout, parentRunId, lane, clientNoteId))) return { state: "pending" };
+  const seen = recordedNote(store, r, lane, clientNoteId);
+  if (seen === undefined) return { state: "none" };
+  return seen.ok ? { state: "sent", note_id: seen.note_id, line: seen.line } : { state: "not_sent", error: seen.error, message: seen.message, line: seen.line };
+}
+
 /** The linked run `parentRunId` in `checkout`. */
 function laneRunOf(store: Store, checkout: string, parentRunId: string): LaneRunRow | undefined {
   return store
@@ -193,6 +269,25 @@ const firstOf = (err: unknown): string => (err instanceof Error ? (err.message.s
 export async function tellLane(store: Store, checkout: string, input: LaneNoteInput, deps: TellLaneDeps): Promise<TellLaneResult> {
   const r = laneRunOf(store, checkout, input.parent_run_id);
   if (r === undefined) return { ok: false, error: "lane_run_unknown", message: `no kernel-started parallel run ${input.parent_run_id} in this workspace` };
+  const cid = input.client_note_id;
+  if (cid === undefined) return tellOnce(store, r, input, deps);
+  // D116: the same note again. Join the launch still running for it, or answer from the one that queued it.
+  const key = noteKey(r.checkout, input.parent_run_id, input.lane, cid);
+  const running = inFlight.get(key);
+  if (running !== undefined) return running;
+  const seen = recordedNote(store, r, input.lane, cid);
+  if (seen?.ok === true) return { ok: true, note_id: seen.note_id, line: seen.line };
+  const told = tellOnce(store, r, input, deps);
+  inFlight.set(key, told);
+  try {
+    return await told;
+  } finally {
+    inFlight.delete(key);
+  }
+}
+
+/** One send of `input` to linked run `r`: the checks, the launch, and its `lane_note_sent` event. Never throws. */
+async function tellOnce(store: Store, r: LaneRunRow, input: LaneNoteInput, deps: TellLaneDeps): Promise<TellLaneResult> {
   if (r.settled_at !== null) return { ok: false, error: "lane_run_settled", message: `${input.parent_run_id} has finished; its lanes are closed out` };
   if (deps.killSwitchEngaged()) return { ok: false, error: "kill_switch", message: "Everything is stopped; turn the stop off to tell a lane something." };
   if (r.owner_command === "") return { ok: false, error: "owner_command_unknown", message: "Studio has no command recorded for this run, and Loomwright needs it to resume a lane." };
@@ -246,7 +341,8 @@ export async function tellLane(store: Store, checkout: string, input: LaneNoteIn
       { sessionId: r.coordinator_session, taskId: null },
       {
         by: "owner", ...(deps.client === undefined ? {} : { client: deps.client }), lane_run: r.id, parent_run_id: r.parent_run_id, lane: input.lane,
-        note: input.note, ok: result.ok, ...(result.ok ? { note_id: result.note_id } : { error: result.error }), line: result.ok ? result.line : (result.line ?? ""),
+        note: input.note, ...(input.client_note_id === undefined ? {} : { client_note_id: input.client_note_id }),
+        ok: result.ok, ...(result.ok ? { note_id: result.note_id } : { error: result.error, message: result.message }), line: result.ok ? result.line : (result.line ?? ""),
       },
       deps.now().toISOString(),
     );

@@ -81,7 +81,8 @@ export type RouteOrigin =
   | "d93"
   | "d99"
   | "d112"
-  | "d115";
+  | "d115"
+  | "d116";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -271,6 +272,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/workspaces/:id/lanes/:run_id", origin: "lq8" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/stop", origin: "lq8" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/tell", origin: "lq8" },
+  { method: "GET", path: "/loomwright/workspaces/:id/lanes/tell/:note", origin: "d116" },
   { method: "GET", path: "/loomwright/lane-sessions", origin: "lq8" },
   { method: "GET", path: "/loomwright/lane-sessions/:session/log", origin: "lq8" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check", origin: "d61" },
@@ -2333,6 +2335,7 @@ export interface ContractRouteMap {
   "GET /loomwright/workspaces/:id/lanes/:run_id": Route<NoQuery, undefined, LanePageResponse>;
   "POST /loomwright/workspaces/:id/lanes/stop": Route<NoQuery, LaneStopBody, LaneStopResponse>;
   "POST /loomwright/workspaces/:id/lanes/tell": Route<NoQuery, LaneTellBody, LaneTellResponse>;
+  "GET /loomwright/workspaces/:id/lanes/tell/:note": Route<LaneTellStatusQuery, undefined, LaneTellStatusResponse>;
   "GET /loomwright/lane-sessions": Route<NoQuery, undefined, LaneSessionsResponse>;
   "GET /loomwright/lane-sessions/:session/log": Route<NoQuery, undefined, LaneSessionLogResponse>;
   "GET /loomwright/workspaces/:id/ready-check": Route<NoQuery, undefined, ReadyCheckResponse>;
@@ -2560,7 +2563,29 @@ export interface LaneTellBody {
   readonly lane: string;
   /** Plain text, not blank, at most 8 KiB of UTF-8. */
   readonly note: string;
+  /**
+   * D116: the app's id for this note (8 to 64 letters, digits or dashes), one per note the owner writes. The kernel
+   * never queues one id twice: a second send waits for a launch still running for it, or answers with the note it queued.
+   */
+  readonly client_note_id?: string;
 }
+
+/** D116: which lane a client note id was sent to. */
+export interface LaneTellStatusQuery {
+  readonly parent_run_id: string;
+  readonly lane: string;
+}
+
+/**
+ * D116: where one note the app sent stands. `pending`: its launch runs now. `sent`: Loomwright queued it. `not_sent`: its
+ * last launch was refused or failed. `none`: the kernel never took it, or refused it before any launch.
+ */
+export type LaneTellStatusResponse = { readonly client_note_id: string } & (
+  | { readonly state: "pending" }
+  | { readonly state: "sent"; readonly note_id: string; readonly line: string }
+  | { readonly state: "not_sent"; readonly error: string; readonly message: string; readonly line: string }
+  | { readonly state: "none" }
+);
 
 export interface LaneTellResponse {
   readonly ok: true;

@@ -204,3 +204,37 @@ test("Lanes with no run picked: Running now lists each working lane one click fr
   await first.getByTestId("lanes-now-open").click();
   await expect(page.locator(`[data-testid="lanes-lane"][data-lane="${name}"]`)).toHaveAttribute("data-focused", "true");
 });
+
+// D116 (2026-12-16 live case): the owner typed a note to L19 while the page read the lanes again under load; a read that
+// came back with the lane's state unreadable turned its box off, the focused box lost focus, and the next keys went to
+// the window's shortcuts (`/` opened the palette). The box keeps its focus and its text across a read that changes
+// whether the lane can be told; only Send follows the kernel's `tell`.
+test("Tell this lane: the note box keeps focus and keys across a lane read that turns the lane untellable", async () => {
+  let unreadable = false;
+  fixture = await startFixtureKernel({
+    routes: {
+      ...routes(),
+      "GET /loomwright/workspaces/:id/lanes/:run_id": () =>
+        ok({ workspace_id: 1, run: unreadable ? { ...run, lane_states_read: false, lanes: run.lanes.map((l) => ({ ...l, kernel_state: null, tell: "closed" })) } : run }),
+    } as never,
+  });
+  app = await launchApp(fixture.env);
+  const page = await app.firstWindow();
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await page.evaluate((hash) => {
+    window.location.hash = hash;
+  }, `#/loomwright/1/lanes?run=${RUN}&lane=L6`);
+  const l6 = page.locator('[data-testid="lanes-lane"][data-lane="L6"]');
+  const box = l6.getByTestId("lanes-tell-text");
+  await expect(l6.getByTestId("lanes-tell")).toHaveAttribute("data-tell", "ready");
+  await box.click();
+  await page.keyboard.type("Merge origin/main ");
+  unreadable = true;
+  await expect(l6.getByTestId("lanes-tell")).toHaveAttribute("data-tell", "closed", { timeout: 10_000 });
+  await page.keyboard.type("/and renumber");
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue("Merge origin/main /and renumber");
+  await expect(page.getByTestId("command-palette")).toBeHidden();
+  await expect(l6.getByTestId("lanes-tell-send")).toBeDisabled();
+});

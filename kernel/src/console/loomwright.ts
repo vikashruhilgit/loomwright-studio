@@ -92,10 +92,11 @@ import { cachedReportBodies, isReportRunning, parseReportScheduleInput, readCach
 import { WAVE_KEY, WAVE_PROFILE_ACTION, WAVE_PROFILE_REPORT, waveModeView, waveWriteOf } from "../loomwright/wave-mode.js";
 import type { WaveModeView } from "../loomwright/wave-mode.js";
 import type { ReportInstall, ReportRunner, ReportsDeps, ServedReportBody } from "../loomwright/reports.js";
+import { isRunId } from "../automate/run-state.js";
 import type { RunStateRead } from "../automate/run-state.js";
 import { answerLane, installOfSession, laneAnswerInputOf, laneQuestionsDue, laneReadInstallOf, workspaceLanes } from "../loomwright/lane-view.js";
 import { lanePage, laneStopInputOf, stopOneLane } from "../loomwright/lane-page.js";
-import { laneNoteInputOf, tellLane } from "../loomwright/lane-note.js";
+import { isClientNoteId, laneNoteInputOf, laneNoteStatus, tellLane } from "../loomwright/lane-note.js";
 import { isClaudeSessionId, laneSessionLog, laneSessionRows } from "../loomwright/lane-log.js";
 import type { LaneSessionRow } from "../loomwright/lane-log.js";
 import { resolvedPath } from "../protected-paths.js";
@@ -120,7 +121,7 @@ import { checkMergeOverlap, isRepoSlug, liveRunRoots, overlapPolicyWriteOf, read
 import type { MergeOverlapCheck, OverlapInstall } from "../loomwright/merge-overlap.js";
 import { SlowReads, lanesOverlapView } from "../loomwright/overlap-view.js";
 import type { GitHubFor, LanesOverlapView, PrOverlapView } from "../loomwright/overlap-view.js";
-import { runScript } from "../loomwright/lanes.js";
+import { isLaneName, runScript } from "../loomwright/lanes.js";
 import type { ScriptRun } from "../loomwright/lanes.js";
 import { connectorView, createResolvingGitHubClient, githubConnectorRow, isCredentialInUse } from "../integrations/github/connector.js";
 import type { GitHubClient } from "../integrations/types.js";
@@ -160,6 +161,7 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "GET", path: "/loomwright/workspaces/:id/lanes/:run_id" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/stop" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/tell" },
+  { method: "GET", path: "/loomwright/workspaces/:id/lanes/tell/:note" },
   { method: "GET", path: "/loomwright/lane-sessions" },
   { method: "GET", path: "/loomwright/lane-sessions/:session/log" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check" },
@@ -1099,6 +1101,22 @@ const laneTellRoute = withEngine(async (engine, req) => {
   return told.ok ? { status: 200, body: { ok: true, note_id: told.note_id, line: told.line } } : refusal(told.error, told.message, told.line === undefined ? {} : { line: told.line });
 });
 
+/**
+ * D116: where one note the app sent stands, by its client id (`?parent_run_id=&lane=`): the app asks this when its send
+ * timed out or failed in transit, before it says the note was not sent. A pure read; it never launches anything.
+ */
+const laneTellStatusRoute = withEngine((_engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const note = req.params.note;
+  const parentRunId = req.query.parent_run_id ?? "";
+  const lane = req.query.lane ?? "";
+  if (!isClientNoteId(note) || !isRunId(parentRunId) || !isLaneName(lane)) return refusal("invalid_input", "note must be a client note id, parent_run_id a Loomwright run id and lane L1 to L99");
+  const status = laneNoteStatus(req.store, ws.path, parentRunId, lane, note);
+  if (status === undefined) return refusal("lane_run_unknown", `no kernel-started parallel run ${parentRunId} in this workspace`);
+  return { status: 200, body: { client_note_id: note, ...status } };
+});
+
 /** A lane session row as the page gets it: the saved workspace's id for its checkout instead of the path. */
 function laneSessionView(row: LaneSessionRow, workspaces: readonly SavedWorkspace[]): Omit<LaneSessionRow, "checkout"> & { readonly workspace_id: number | null } {
   const { checkout, ...rest } = row;
@@ -1244,6 +1262,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "GET /loomwright/workspaces/:id/lanes/:run_id": lanePageRoute,
   "POST /loomwright/workspaces/:id/lanes/stop": laneStopRoute,
   "POST /loomwright/workspaces/:id/lanes/tell": laneTellRoute,
+  "GET /loomwright/workspaces/:id/lanes/tell/:note": laneTellStatusRoute,
   "GET /loomwright/lane-sessions": laneSessionsRoute,
   "GET /loomwright/lane-sessions/:session/log": laneSessionLogRoute,
   "GET /loomwright/overview": overviewRoute,
