@@ -10,6 +10,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath } from "../src/agents/index.js";
 import { AUTOMATE_PARALLEL_RUN_POLICY, AUTOMATE_RUN_KEY, handleAutomateRun } from "../src/automate/launch.js";
 import { checkoutBusy, queuedRuns } from "../src/automate/run-queue.js";
+import { continuePayloadOf, queuedStopAnswerOf, runLaunchOf } from "../src/automate/run-sessions.js";
+import { managerReplyPrompt } from "../src/automate/question-routing.js";
 import { COORDINATOR_WAKE_CLEARED_EVENT, COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_REARMED_EVENT, COORDINATOR_WAKE_UNLAUNCHED_EVENT, FIRE_RETRY_MS, applyWake, fireAnswer, resumeComing, scopeHoldNotice, seenKeys, parseWakeDoc, wakeCoordinators, wakeKeysOf } from "../src/loomwright/coordinator-wake.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "../src/loomwright/coordinator-wake.js";
 import { notifyLaneQuestions } from "../src/loomwright/lane-view.js";
@@ -308,6 +310,46 @@ describe("the launch runs a wake under the run's own lanes (D63), and nothing el
     await loop.tick();
     expect(starts).toEqual([]);
     expect(getWorkStep(store, `event:${queueId}:automate-run`)?.result).toEqual({ session_id: null, skipped: `coordinator_wake_stale: ${RUN} reads paused` });
+  });
+
+  // D111 (live 2026-12-16, run automate-2026-12-09-005520): wake 15240 and the Manager's answer 15241 to coordinator
+  // 680's stop question were parked behind the same sessions-at-once limit; the wake retried first, started 682, and
+  // the answer was skipped as superseded. A queued stop answer of the run now goes before the run's coordinator wake.
+  it("a coordinator wake waits for a queued answer to the run's stop question, which continues the stopped coordinator first", async () => {
+    const run = coordinator();
+    // The stopped coordinator, 340, started by an earlier wake of the run (as 680 was).
+    const prior = enqueueEvent(store, { kind: "message", payload: { agent: "mason", [AUTOMATE_RUN_KEY]: { kind: "resume", run_id: RUN, repo: "o/r", checkout, playbook: 5, playbook_version: 2, task: null, source_session: CALLER.id, coordinator_wake: run.id } } }, NOW).id;
+    store.prepare("UPDATE event_queue SET status = 'done' WHERE id = ?").run(prior);
+    store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (340, 'mason', 'completed', ?)").run(checkout);
+    store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run(`event:${prior}:automate-run`, JSON.stringify({ session_id: 340 }));
+    applyWake(store, run, doc([["L1", "scope_hold"]]), deps());
+    const wakeId = queuedRuns(store)[0]?.queue_id as number;
+    const launch = runLaunchOf(store, 340);
+    if (launch === undefined) throw new Error("340 is not a run session");
+    const answerId = enqueueEvent(store, { kind: "message", payload: { agent: "mason", [AUTOMATE_RUN_KEY]: continuePayloadOf(launch, 340, managerReplyPrompt("mason", "Option 1")) }, sourceRef: "lw-manager-reply:340" }, NOW).id;
+    expect(wakeId).toBeLessThan(answerId);
+    // The asking row itself never counts.
+    expect(queuedStopAnswerOf(store, { agent: "mason", run: { checkout, run_id: RUN } }, answerId)).toBeUndefined();
+    expect(queuedStopAnswerOf(store, { agent: "mason", run: { checkout, run_id: RUN } }, wakeId)).toBe(answerId);
+    const starts: StartSessionParams[] = [];
+    const sessions: EventSessions = {
+      async startSession(params) {
+        starts.push(params);
+        return { id: 400 + starts.length } as unknown as SessionHandle;
+      },
+      resumeSession: () => Promise.reject(new Error("unexpected resume")),
+      getSession: (id) => (id === CALLER.id ? ({ ...CALLER } as unknown as SessionRow) : (store.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as SessionRow | undefined)),
+      runAuthProviderId: "cli-login",
+    };
+    store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (?, 'mason', 'completed', ?)").run(CALLER.id, checkout);
+    await new EventLoop({ store, handlers: { message: handleAutomateRun }, sessions }).tick();
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toMatchObject({ continueFrom: 340 });
+    expect(starts[0]?.prompt).toContain("Option 1");
+    expect(store.prepare<[number], { status: string; last_error: string | null }>("SELECT status, last_error FROM event_queue WHERE id = ?").get(wakeId)).toEqual({
+      status: "pending",
+      last_error: `run_queued: stop_answer_first: queue ${answerId} answers this run's stop question; the wake waits for it`,
+    });
   });
 
   it("refuses a malformed coordinator_wake", async () => {

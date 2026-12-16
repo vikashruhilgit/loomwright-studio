@@ -10,7 +10,8 @@
 // - 23l: a run whose file still reads `running` while its lock has no live holder
 //   (the live case: session 214 ended mid-item, lock pid 32853 dead) is listed as
 //   stranded and resumable the same way; a live holder or session keeps it live.
-import { runContinuationPrompt } from "../src/automate/run-sessions.js";
+import { continuePayloadOf, isStopAnswerPayload, runContinuationPrompt, runLaunchOf } from "../src/automate/run-sessions.js";
+import { managerReplyPrompt } from "../src/automate/question-routing.js";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
@@ -790,6 +791,68 @@ describe("an approval held by a run session continues that session (23o)", () =>
     expect(starts).toHaveLength(2);
     const event = store.prepare<[string], { id: number }>("SELECT id FROM event_queue WHERE source_ref = ?").get(`approval:${stale}`);
     expect(getWorkStep(store, `event:${event?.id}:automate-run`)?.result).toEqual({ session_id: null, skipped: "continue_session_superseded: session 301's run went on in session 302" });
+  });
+
+  // D111 (live 2026-12-16, run automate-2026-12-09-005520): coordinator 680 stopped on a question; a coordinator wake
+  // parked behind the same admission limit started 682 first, and the Manager's answer (queue 15241) was then skipped
+  // `continue_session_superseded`, with no event and no notice. A stop answer never vanishes now.
+  describe("D111: an answer to a superseded run session's stop question", () => {
+    const ANSWER = "Option 1: resume L20 once with lane-launch (--resume-run) so it converts, then run wave-build.";
+
+    /** 301 stopped on a question, a later Resume started 302 (as `status`), then the Manager's answer to 301 is queued. */
+    async function answeredAfterLaterSession(loop: EventLoop, status: string): Promise<number> {
+      queueSourceLaunch();
+      await resume();
+      expect(await loop.tick()).toMatchObject({ done: 1, failed: 0 });
+      store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (301, 'mason', 'completed', ?)").run(checkout);
+      store.prepare("INSERT INTO session_output (session_id, seq, kind, payload_json) VALUES (301, 1, 'assistant_text', ?)").run(JSON.stringify({ text: "L20 is held. Options: 1 resume L20, 2 waive, 3 drop." }));
+      await resume();
+      expect(await loop.tick()).toMatchObject({ done: 1, failed: 0 });
+      store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (302, 'mason', ?, ?)").run(status, checkout);
+      const launch = runLaunchOf(store, 301);
+      if (launch === undefined) throw new Error("301 is not a run session");
+      const payload = { agent: launch.agent, [AUTOMATE_RUN_KEY]: continuePayloadOf(launch, 301, managerReplyPrompt("mason", ANSWER)) };
+      expect(isStopAnswerPayload(payload)).toBe(true);
+      return enqueueEvent(store, { kind: "message", payload, sourceRef: "lw-manager-reply:301" }, NOW).id;
+    }
+
+    it("waits while the run's newest session is live, then continues that session with the same answer and the earlier question", async () => {
+      const starts: StartSessionParams[] = [];
+      const loop = loopWith(starts);
+      const queueId = await answeredAfterLaterSession(loop, "running");
+      await loop.tick();
+      expect(starts).toHaveLength(2);
+      expect(getQueueRow(store, queueId)).toMatchObject({ status: "pending", last_error: expect.stringMatching(/answer_waits: session 301's answer goes to session 302/) });
+      store.prepare("UPDATE sessions SET status = 'completed' WHERE id = 302").run();
+      store.prepare("UPDATE event_queue SET not_before = NULL WHERE id = ?").run(queueId);
+      expect(await loop.tick()).toMatchObject({ done: 1, failed: 0 });
+      expect(starts).toHaveLength(3);
+      expect(starts[2]).toMatchObject({ continueFrom: 302, cwd: checkout, policy: starts[0]?.policy });
+      expect(starts[2]?.prompt).toContain(ANSWER);
+      expect(starts[2]?.prompt).toContain("session 301");
+      expect(starts[2]?.prompt).toContain("L20 is held. Options: 1 resume L20, 2 waive, 3 drop.");
+      expect(getWorkStep(store, `event:${queueId}:automate-run`)?.result).toEqual({ session_id: 303 });
+      const recorded = store.prepare<[], string>("SELECT payload_json FROM events WHERE kind = 'run_answer_retargeted'").pluck().all().map((p) => JSON.parse(p) as unknown);
+      expect(recorded).toEqual([{ run_id: RUN_ID, from_session: 301, to_session: 302, queue_id: queueId, session: 303 }]);
+      expect(store.prepare<[], string>("SELECT title FROM notifications WHERE source = 'kernel:run-answer'").pluck().all()).toEqual([`Run ${RUN_ID}: an answer went to its newest session`]);
+    });
+
+    it("when the newest session can't be continued, the answer is stored undelivered with one event and one owner notification carrying it", async () => {
+      const starts: StartSessionParams[] = [];
+      const loop = loopWith(starts);
+      const queueId = await answeredAfterLaterSession(loop, "orphaned");
+      expect(await loop.tick()).toMatchObject({ done: 1, failed: 0 });
+      expect(starts).toHaveLength(2);
+      expect(getWorkStep(store, `event:${queueId}:automate-run`)?.result).toEqual({
+        session_id: null,
+        skipped: "continue_session_superseded: session 301's run went on in session 302; answer_undelivered: session 302 is orphaned and may still be running",
+      });
+      const recorded = store.prepare<[], string>("SELECT payload_json FROM events WHERE kind = 'run_answer_undelivered'").pluck().all().map((p) => JSON.parse(p) as unknown);
+      expect(recorded).toEqual([expect.objectContaining({ run_id: RUN_ID, from_session: 301, newest_session: 302, queue_id: queueId })]);
+      const body = store.prepare<[], string>("SELECT body FROM notifications WHERE source = 'kernel:run-answer'").pluck().all();
+      expect(body).toHaveLength(1);
+      expect(body[0]).toContain(ANSWER);
+    });
   });
 
   it("a session no kernel run started (a crew session) still gets the decision as a message", () => {
