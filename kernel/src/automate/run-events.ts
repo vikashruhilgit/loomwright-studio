@@ -44,6 +44,7 @@
 // D83: a card, stop or lane wake lists the run's earlier Manager answers on the same gate and lane (`prior-answers.ts`),
 // since each wake is a fresh session; the answer tool refuses an answer that does not acknowledge them.
 
+import { isRunLoginFailure } from "../sessions/run-login.js";
 import { statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { DueWorkFn } from "../features/contribution.js";
@@ -424,6 +425,9 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
     if (status === undefined || !(CONTINUABLE_STATUSES as readonly string[]).includes(status)) continue;
     // D93: the owner stopped it for the Loomwright update hold, which resumes its run when it lifts: nothing stalled.
     if (status === "stopped" && endReason(store, id) === HOLD_STOP_REASON) continue;
+    // D102: it could not sign in with the run login (`cli-login`): the kernel's run-login card asks the owner to sign in
+    // again and retries the run on their yes. Nothing here is the Manager's (live: 652 was woken for 651 and did nothing).
+    if (isRunLoginFailure(store, id)) continue;
     const ctx = runContextOf(store, id);
     if ("error" in ctx || ctx.workspaceId !== p.workspaceId) continue;
     const held = store.prepare<[number], number>("SELECT COUNT(*) FROM approvals WHERE requesting_session = ? AND status = 'pending'").pluck().get(id) as number;

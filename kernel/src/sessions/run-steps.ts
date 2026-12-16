@@ -49,6 +49,7 @@ import { endReason, queueCoordinatorWake, queuedLaunchOf, wakeBlock } from "../l
 import type { CoordinatorWakeDeps } from "../loomwright/coordinator-wake.js";
 import { openLaneRuns } from "../loomwright/lane-watch.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
+import { RUN_LOGIN_BLOCK, checkRunLogin, runLoginHold } from "./run-login.js";
 import { STEP_LOOP_REPEAT_CEILING, chainWords, holdLoopedStep, settleStepLoopCards, stepKind, stepLoopOf } from "./step-loop.js";
 
 /** Where steps live, under the data dir (protected from every session, as the whole data dir is). */
@@ -287,7 +288,7 @@ export interface RunStepCheckDeps extends Pick<CoordinatorWakeDeps, "getSession"
 export interface RunStepOutcome {
   readonly step: string;
   readonly ended?: string;
-  readonly settled?: "woke" | "joined" | "told_owner" | "waiting" | "looped";
+  readonly settled?: "woke" | "joined" | "told_owner" | "waiting" | "looped" | "held";
   readonly queue_id?: number;
   readonly why?: string;
 }
@@ -300,6 +301,13 @@ export async function checkRunSteps(store: Store, deps: RunStepCheckDeps): Promi
   // D98: the owner's decisions on step-loop cards, and the withdrawal of a card whose loop was broken.
   try {
     settleStepLoopCards(store, deps.now());
+  } catch {
+    // Read again on the next pass.
+  }
+  // D102: a run session that failed on the expired run login raises its card (and a decided card retries) before any
+  // step end below is settled, so a step that ends now is held under the card instead of told to the owner again.
+  try {
+    checkRunLogin(store, deps.now());
   } catch {
     // Read again on the next pass.
   }
@@ -371,6 +379,13 @@ function settle(store: Store, m: RunStepMarker, outcome: string, deps: RunStepCh
     if (queued !== undefined) {
       appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "joined", queue_id: queued }, at);
       return { settled: "joined" as const, queue_id: queued };
+    }
+    // D102: the run login expired and its card is pending: held under that card, the owner's one notice (no step-loop
+    // card beside it, no "Run step ended" card); its Retry wakes the coordinator.
+    const login = runLoginHold(store, run);
+    if (login !== undefined) {
+      appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "held", why: RUN_LOGIN_BLOCK, run_id: m.run_id, approval_id: login }, at);
+      return { settled: "held" as const, why: RUN_LOGIN_BLOCK };
     }
     // D98: the same step failed again with nothing new in between, past the ceiling: no wake, one owner card. D101: the
     // same for a step that ended well each time while nothing in the run moved (each woken coordinator re-armed it).

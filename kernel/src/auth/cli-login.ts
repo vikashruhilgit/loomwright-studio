@@ -9,9 +9,11 @@
 //
 // Probed 2026-12-07 on @anthropic-ai/claude-agent-sdk 0.3.284: a session with `settingSources: []` and no credential
 // in its env authenticates on the stored login (`apiKeySource: "none"`), so no user setting is loaded
-// (`probes/p18-cli-login-isolated-auth.mjs`, `docs/evidence/p18-cli-login-isolated-auth.md`). NEEDS VERIFICATION
-// (docs/OPEN_QUESTIONS.md): whether an isolated session can refresh an EXPIRED stored token, which D27's probe 4 saw
-// fail. Until verified, a run may end `failed:auth` after the token's expiry while this health still reads `ok`.
+// (`probes/p18-cli-login-isolated-auth.mjs`, `docs/evidence/p18-cli-login-isolated-auth.md`). Answered live 2026-12-16
+// (docs/OPEN_QUESTIONS.md, D102): an isolated session can NOT refresh an expired access token ("OAuth session expired
+// and could not be refreshed", session 651), while `claude auth status` still reads `loggedIn: true` with a
+// `loginExpiresAt` weeks ahead. So this health reads `ok` while runs fail: the kernel's run-login card
+// (`../sessions/run-login.ts`) is what tells the owner, on the first `failed:auth`.
 //
 // Health is the CLI's own `claude auth status` (JSON, read-only), run with the same stripped env, cached for a
 // minute: `ok` while it reads `loggedIn: true` with `authMethod: "claude.ai"`, `missing` otherwise, and

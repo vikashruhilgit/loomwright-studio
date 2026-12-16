@@ -407,6 +407,17 @@ describe("the sentences", () => {
     );
   });
 
+  it("D102: an expired run login reads as the cause and the owner's one step", () => {
+    const run = "automate-2026-12-09-005520";
+    expect(auditSentence("run_login_expired", { session: 651, run_id: run, approval_id: 200, card: "raised" }, refs())).toBe(
+      `Session 651 of run ${run} couldn't sign in with this Mac's Claude login, so the kernel held Loomwright runs on it and asked you in Approvals to sign in again (#200).`,
+    );
+    expect(auditSentence("run_login_expired", { session: 653, run_id: run, approval_id: 200, card: "pending" }, refs())).toBe(`Session 653 of run ${run} couldn't sign in with this Mac's Claude login; you were already asked to sign in again (#200).`);
+    expect(auditSentence("run_step_settled", { step: "s", settled: "held", why: "run_login_expired" }, refs())).toBe("A kernel run step ended while Loomwright runs' sign-in had expired, so the kernel held it for the sign-in card's Retry.");
+    expect(auditSentence("run_login_settled", { approval_id: 200, outcome: "retried", runs: [{ lane_run: 2, outcome: "woke" }] }, refs())).toBe("On your Retry of sign-in card #200, the kernel queued a resume of 1 held run.");
+    expect(auditSentence("run_login_settled", { approval_id: 200, outcome: "left", runs: [] }, refs())).toBe("You left the runs of sign-in card #200 as they were.");
+  });
+
   it("D81: a wake the kernel's own policy spent, re-armed by a later kernel, reads as what happened and claims no wake", () => {
     const run = "automate-2026-12-11-224501";
     expect(auditSentence("run_step_loop", { run_id: run, kind: "automate-lanes.sh lane-wait", chain: "no_progress", repeats: 2, approval_id: 200, card: "raised" }, refs())).toBe(
