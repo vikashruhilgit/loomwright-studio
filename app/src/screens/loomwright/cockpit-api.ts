@@ -28,6 +28,7 @@ import type {
   LaneStopResponse,
   LaneTellBody,
   LaneTellResponse,
+  LaneTellStatusResponse,
   LanesOverlapResponse,
   MachineWatchResponse,
   MergeOverlapPolicyBody,
@@ -185,6 +186,10 @@ export const stopOneLane = (api: StudioBridge, id: number, body: LaneStopBody): 
 /** The owner's note to one parked lane (Loomwright's `lane-launch --resume-run --owner-note-file`, through the kernel). */
 export const tellOneLane = (api: StudioBridge, id: number, body: LaneTellBody): Promise<Reply<LaneTellResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/lanes/tell", params: { id }, body });
+
+/** D116: where one note the app sent stands, by its client id: asked when a send's answer never arrived. A pure read. */
+export const readTellStatus = (api: StudioBridge, id: number, note: string, query: { readonly parent_run_id: string; readonly lane: string }): Promise<Reply<LaneTellStatusResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/lanes/tell/:note", params: { id, note }, query });
 
 /** D61: the project's Ready check (read only; GitHub's answer is cached up to five minutes). */
 export const readReadyCheck = (api: StudioBridge, id: number): Promise<Reply<ReadyCheckResponse>> =>

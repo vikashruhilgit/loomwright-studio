@@ -517,7 +517,7 @@ describe("Tell this lane", () => {
   /** A page with L4 parked and its tell state `tell`. */
   const parked = (tell: LaneDetail["tell"]): LanePageView => page({ lanes: [lane({ lane: "L4", kernel_state: "stopped", state: "parked", tell })] });
 
-  it("a lane that can't be told now has a disabled box with the reason as a status; a done lane has none", async () => {
+  it("a lane that can't be told now has Send off with the reason as a status, before any send; a done lane has none", async () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
@@ -525,7 +525,8 @@ describe("Tell this lane", () => {
     const expected = ["The lane is working; it can be told once it parks.", "The lane is waiting on its own question: answer it, and add your note to the answer."];
     blocks.slice(0, 2).forEach((b, i) => {
       const l = within(b);
-      expect((l.getByLabelText("Tell this lane") as HTMLTextAreaElement).disabled).toBe(true);
+      // D116: the box itself stays on (a draft can wait for the lane to park); only Send follows the kernel's tell.
+      expect((l.getByLabelText("Tell this lane") as HTMLTextAreaElement).disabled).toBe(false);
       expect((l.getByTestId("lanes-tell-send") as HTMLButtonElement).disabled).toBe(true);
       const status = l.getByTestId("lanes-tell-status");
       expect(status.getAttribute("role")).toBe("status");
@@ -535,12 +536,13 @@ describe("Tell this lane", () => {
     expect(within(blocks[2] as HTMLElement).queryByTestId("lanes-tell")).toBeNull();
   });
 
-  it("an install without the note path: disabled, saying it needs Loomwright 18.13.0 or later", async () => {
+  it("an install without the note path: Send off, saying it needs Loomwright 18.13.0 or later", async () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: parked("needs_loomwright") }));
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
     const l = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
-    expect((l.getByLabelText("Tell this lane") as HTMLTextAreaElement).disabled).toBe(true);
+    fireEvent.change(l.getByLabelText("Tell this lane"), { target: { value: "carry on" } });
+    expect((l.getByTestId("lanes-tell-send") as HTMLButtonElement).disabled).toBe(true);
     expect(l.getByTestId("lanes-tell-status").textContent).toBe("Can't be sent: telling a lane something needs Loomwright 18.13.0 or later. Update Loomwright, then send it.");
   });
 
@@ -549,7 +551,7 @@ describe("Tell this lane", () => {
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: parked("ready") }));
     const note = "Re-check PR #1130 at its head; don't push.";
     fake.route("POST /loomwright/workspaces/:id/lanes/tell", (req) => {
-      expect(req.body).toEqual({ parent_run_id: RUN, lane: "L4", note });
+      expect(req.body).toEqual({ parent_run_id: RUN, lane: "L4", note, client_note_id: expect.stringMatching(/^[0-9a-f-]{36}$/) });
       return ok({ ok: true, note_id: "note-20261210T030559Z-0bd58d72", line: "lane-launch: NOTE_QUEUED — L4 — note-20261210T030559Z-0bd58d72 — queued" });
     });
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
@@ -584,6 +586,116 @@ describe("Tell this lane", () => {
     fireEvent.click(sendButton);
     await waitFor(() => expect(l.getByRole("alert").textContent).toBe("Not sent to L4: the lane is working now; it can be told once it parks."));
     expect(box.value).toBe("carry on");
+  });
+});
+
+// D116, the live case of 2026-12-16: the note to L19 was queued (event 129620 lane_note_sent, ok) 16 s after Send, the
+// app's 10 s deadline had passed, and the card said "the kernel took too long to answer", then "The lane is working; it
+// can be told once it parks" once the next read saw L19 running. The owner would have sent it again.
+describe("Tell this lane: a send whose answer never arrived (D116)", () => {
+  const TIMED_OUT: ApiResult<unknown> = { ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } } as ApiResult<unknown>;
+  const QUEUED_ID = "note-20261216T170642Z-b707fb41";
+  const L19 = (tell: LaneDetail["tell"], kernel_state: LaneDetail["kernel_state"] = tell === "working" ? "running" : "stopped"): LanePageView =>
+    page({ lanes: [lane({ lane: "L19", kernel_state, state: kernel_state === "running" ? "running" : "awaiting_merge", tell })] });
+
+  async function openL19(fake: ReturnType<typeof fakeBridge>, pollMs = 60_000) {
+    render(<LanesTab {...{ ...props(fake.bridge, { run: RUN }), pollMs }} />);
+    const block = (await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement;
+    const l = within(block);
+    return { l, box: l.getByLabelText("Tell this lane") as HTMLTextAreaElement, sendButton: l.getByTestId("lanes-tell-send") as HTMLButtonElement };
+  }
+
+  it("a timeout followed by a delivered note shows Sent, and no 'lane is working' error once the lane runs", async () => {
+    const fake = fakeBridge();
+    let resumed = false;
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: resumed ? L19("working") : L19("ready") }));
+    fake.route("POST /loomwright/workspaces/:id/lanes/tell", () => {
+      resumed = true;
+      return TIMED_OUT as never;
+    });
+    fake.route("GET /loomwright/workspaces/:id/lanes/tell/:note", (req) => ok({ client_note_id: req.params?.note, state: "sent", note_id: QUEUED_ID, line: `lane-launch: NOTE_QUEUED — L19 — ${QUEUED_ID} — queued` }));
+    const { l, box, sendButton } = await openL19(fake);
+    fireEvent.change(box, { target: { value: "Merge origin/main, renumber AL-660." } });
+    fireEvent.click(sendButton);
+    await waitFor(() => expect(l.getByTestId("lanes-tell-said").textContent).toBe(`Sent to L19. Loomwright queued your note (${QUEUED_ID}) and resumed the lane; it reads it once, as your input.`));
+    const posted = fake.requestsTo("POST /loomwright/workspaces/:id/lanes/tell");
+    expect(posted).toHaveLength(1);
+    const cid = (posted[0]?.req.body as { client_note_id: string }).client_note_id;
+    expect(fake.requestsTo("GET /loomwright/workspaces/:id/lanes/tell/:note")[0]?.req).toMatchObject({ params: { id: 5, note: cid }, query: { parent_run_id: RUN, lane: "L19" } });
+    // The re-read after the send sees L19 running: that is what the note did, never an error after it.
+    await waitFor(() => expect(l.getByTestId("lanes-tell").getAttribute("data-tell")).toBe("working"));
+    expect(l.queryByTestId("lanes-tell-status")).toBeNull();
+    expect(l.queryByRole("alert")).toBeNull();
+    expect(l.getByTestId("lanes-tell-size").textContent).toBe("L19 is working on your note; you can tell it more once it parks.");
+    expect(box.value).toBe("");
+  });
+
+  it("while Loomwright's launch still runs the box says it is sending, then Sent", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: L19("ready") }));
+    fake.route("POST /loomwright/workspaces/:id/lanes/tell", () => TIMED_OUT as never);
+    let asks = 0;
+    fake.route("GET /loomwright/workspaces/:id/lanes/tell/:note", (req) => {
+      asks += 1;
+      return ok(asks < 3 ? { client_note_id: req.params?.note, state: "pending" } : { client_note_id: req.params?.note, state: "sent", note_id: QUEUED_ID, line: "" });
+    });
+    const { l, box, sendButton } = await openL19(fake, 20);
+    fireEvent.change(box, { target: { value: "carry on" } });
+    fireEvent.click(sendButton);
+    await waitFor(() => expect(l.getByTestId("lanes-tell-said").textContent).toBe("Sending to L19: Loomwright is still starting the lane with your note."));
+    await waitFor(() => expect(l.getByTestId("lanes-tell-said").getAttribute("data-said")).toBe("sent"));
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/tell")).toHaveLength(1);
+  });
+
+  it("a note the kernel never got says so; Send again resends it with the same id, and an edited note gets a new one", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: L19("ready") }));
+    fake.route("POST /loomwright/workspaces/:id/lanes/tell", () => TIMED_OUT as never);
+    fake.route("GET /loomwright/workspaces/:id/lanes/tell/:note", (req) => ok({ client_note_id: req.params?.note, state: "none" }));
+    const { l, box, sendButton } = await openL19(fake);
+    fireEvent.change(box, { target: { value: "carry on" } });
+    fireEvent.click(sendButton);
+    await waitFor(() => expect(l.getByRole("alert").textContent).toBe("Not sent to L19: the kernel never got the note (the kernel took too long to answer). Send it again; the same note is never queued twice."));
+    expect(box.value).toBe("carry on");
+    fireEvent.click(sendButton);
+    await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/tell")).toHaveLength(2));
+    await waitFor(() => expect(sendButton.getAttribute("aria-busy")).toBeNull());
+    fireEvent.change(box, { target: { value: "carry on, and rebase" } });
+    fireEvent.click(sendButton);
+    await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/tell")).toHaveLength(3));
+    const ids = fake.requestsTo("POST /loomwright/workspaces/:id/lanes/tell").map((r) => (r.req.body as { client_note_id: string }).client_note_id);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
+  it("when the kernel can't be asked either, it says it can't tell yet, never 'not sent'", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: L19("ready") }));
+    fake.route("POST /loomwright/workspaces/:id/lanes/tell", () => TIMED_OUT as never);
+    fake.route("GET /loomwright/workspaces/:id/lanes/tell/:note", () => TIMED_OUT as never);
+    const { l, box, sendButton } = await openL19(fake, 10);
+    fireEvent.change(box, { target: { value: "carry on" } });
+    fireEvent.click(sendButton);
+    await waitFor(() => expect(l.getByRole("alert").textContent).toBe("Studio can't tell yet whether L19 got the note (the kernel took too long to answer). Read the lane before sending again; sending this same note again never queues it twice."));
+    expect(fake.requestsTo("GET /loomwright/workspaces/:id/lanes/tell/:note")).toHaveLength(5);
+  });
+
+  it("the box keeps its focus and its text across a lane read that turns the lane untellable (the box is never disabled)", async () => {
+    const fake = fakeBridge();
+    let reads = 0;
+    // Under load a read can come back with the lanes' states unread: L19 then reads closed.
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => {
+      reads += 1;
+      return ok({ workspace_id: 5, run: reads === 1 ? L19("ready") : { ...L19("closed", null), lane_states_read: false } });
+    });
+    const { l, box } = await openL19(fake, 20);
+    box.focus();
+    fireEvent.change(box, { target: { value: "Merge origin/main" } });
+    await waitFor(() => expect(l.getByTestId("lanes-tell").getAttribute("data-tell")).toBe("closed"));
+    expect(box.disabled).toBe(false);
+    expect(document.activeElement).toBe(box);
+    expect(box.value).toBe("Merge origin/main");
+    expect((l.getByTestId("lanes-tell-send") as HTMLButtonElement).disabled).toBe(true);
   });
 });
 
