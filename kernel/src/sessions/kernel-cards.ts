@@ -9,10 +9,12 @@
 //   card of the run is progress for D98, but its list named only the watchdog, stall and step-loop cards' wakes, not
 //   D102's `run_login_card`.
 // The owner asked why they had to answer them at all. So:
-// - `ownerDecisionProgress`: the owner's decision on ANY kernel-held card of the run (`KERNEL_CARD_SOURCES`) is progress
+// - `ownerDecisionProgress`: the owner's yes on ANY kernel-held card of the run (`KERNEL_CARD_SOURCES`) is progress
 //   for D98's chains (`../sessions/step-loop.ts` `progressBetween`), as is the wake a yes on one queued
-//   (`KERNEL_CARD_WAKE_BYS`). A no on a step-loop card is the one exception: it is that chain's own "leave it" (D98),
-//   and counting it would restart the chain it settled.
+//   (`KERNEL_CARD_WAKE_BYS`). D109: the owner's no (Leave it) on any of them is not: it queues nothing (D98), so it
+//   moves no lane, PR or run. Live 2026-12-16 07:05:28Z: the owner's no on watchdog card #204 (event 127328) read as
+//   progress, broke the D108 hold of step-loop card #203 (which the owner had also said no to), and a D81 re-arm woke
+//   coordinator 659 for a paid no-op (127330, 127332).
 // - `recheckKernelCards`: one pass over every pending kernel-held card of a linked run, each checked against ITS OWN
 //   premise, from the kernel's ledger only (never a session's words):
 //     lane-watchdog (D87): "no wake coming": gone once a coordinator wake of the run is queued, or a run session of the
@@ -37,7 +39,7 @@ import type { Store } from "../store/store.js";
 import { openLaneRuns } from "../loomwright/lane-watch.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
 
-/** The sources of the cards the kernel raises about a run: an owner decision on any of them is progress for D98. */
+/** The sources of the cards the kernel raises about a run: the owner's yes on any of them is progress for D98 (D109: never a no). */
 export const KERNEL_CARD_SOURCES: readonly string[] = Object.freeze([LANE_WATCHDOG_CARD_SOURCE, RUN_STALL_CARD_SOURCE, STEP_LOOP_CARD_SOURCE, RUN_LOGIN_CARD_SOURCE]);
 /**
  * The `by` of the coordinator wake a yes on each kernel card queues (`lane-watchdog.ts`, `run-stall.ts`, `step-loop.ts`,
@@ -56,12 +58,16 @@ export const RECHECKED_SOURCES: readonly string[] = Object.freeze(Object.keys(SE
 export const WAKE_CAME_OUTCOME = "wake_came";
 
 /**
- * Whether `approval_decided` payload `p` (event `eventId`) is the owner's decision on a kernel-held card of linked run
- * `run`, as a short reason, or `undefined`. A kernel withdrawal (`by: "kernel"`) is not the owner's; a no on a step-loop
- * card is D98's "leave it" and not progress. Reads only.
+ * Whether `approval_decided` payload `p` (event `eventId`) is the owner's yes on a kernel-held card of linked run `run`,
+ * as a short reason, or `undefined`. A kernel withdrawal (`by: "kernel"`) is not the owner's. The owner's no on any of
+ * them (every held card's Leave it is a `deny`, D107) is not progress either (D109): it queues nothing, and counting it
+ * would break the very hold or chain the owner left standing. Only a yes (`once`, or `always` were one ever written)
+ * counts: it is what queues the card's work. Reads only.
  */
 export function ownerDecisionProgress(store: Store, run: Pick<LaneRunRow, "id" | "parent_run_id">, eventId: number, p: Record<string, unknown>): string | undefined {
   if (typeof p.id !== "number" || p.by === "kernel" || typeof p.by !== "string") return undefined;
+  // D109: only a yes queues work; a no (deny) on any kernel card leaves the run as it is.
+  if (p.decision !== "once" && p.decision !== "always") return undefined;
   const row = store.prepare<[number], { payload_json: string; requesting_session: number | null }>("SELECT payload_json, requesting_session FROM approvals WHERE id = ?").get(p.id);
   if (row === undefined || row.requesting_session !== null) return undefined;
   let card: Record<string, unknown>;
@@ -72,7 +78,6 @@ export function ownerDecisionProgress(store: Store, run: Pick<LaneRunRow, "id" |
   }
   if (typeof card.source !== "string" || !KERNEL_CARD_SOURCES.includes(card.source)) return undefined;
   if (card.lane_run !== run.id && card.parent_run_id !== run.parent_run_id && card.run_id !== run.parent_run_id) return undefined;
-  if (card.source === STEP_LOOP_CARD_SOURCE && p.decision === "deny") return undefined;
   return `owner_decision: event ${eventId} (#${p.id} ${card.source}, ${String(p.decision)})`;
 }
 

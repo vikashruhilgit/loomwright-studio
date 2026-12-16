@@ -210,7 +210,7 @@ export function progressBetween(store: Store, run: Pick<LaneRunRow, "id" | "pare
       continue;
     }
     if (r.kind === "approval_decided") {
-      // D103: the owner's decision on any kernel-held card of the run (a no on a step-loop card aside: D98's "leave it").
+      // D103: the owner's yes on any kernel-held card of the run. D109: never a no, on any of them (it queues nothing).
       const why = ownerDecisionProgress(store, run, r.id, p);
       if (why !== undefined) return why;
       continue;
