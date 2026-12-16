@@ -4370,7 +4370,8 @@ export interface MergeOverlapPolicySaveResponse {
 /**
  * D112: `POST /app/heartbeat`, the main process's beat (`app/electron/app-heartbeat.ts`). The kernel notifies the owner
  * when the beats stop while the app's pid is alive (`kernel/src/console/app-watch.ts`); `closing: true` on Quit
- * disarms it. 400 `bad_request` on any other body, 403 `session_refused` from a kernel session.
+ * disarms it, only from the pid the watch is armed on. 400 `bad_request` on any other body, 403 `session_refused` from a
+ * kernel session, 403 `cli_refused` from the `studio` CLI.
  */
 export interface AppHeartbeatBody {
   readonly pid: number;

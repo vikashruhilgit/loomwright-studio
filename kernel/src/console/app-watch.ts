@@ -3,7 +3,12 @@
 //   route   POST /app/heartbeat   body {pid, closing?: true}: the app's main process says it is alive, every
 //                                  `APP_HEARTBEAT_MS` from its own timer; `closing: true` on Quit disarms the watch.
 //                                  Answers {ok: true}; 400 bad_request on any other body; 403 session_refused to a
-//                                  kernel-started session (only the app beats).
+//                                  kernel-started session and 403 cli_refused to the `studio` CLI. `closing` counts
+//                                  only from the pid the watch is armed on.
+//   Honest limit: the API token is shared, and the client is a label the caller sends (`seenClientOf`). The kernel
+//   refuses the two callers that label themselves (a session, the CLI) but cannot prove the rest is the app: any
+//   holder of the token that sends neither label can still beat. That holder can already pause, kill or stop
+//   everything, so the watch adds no new power.
 //   due     appWatchPass: once the app has beaten, a silence longer than `APP_HANG_AFTER_MS` while its pid is still
 //           alive records one `app_unresponsive` event and one notification ("The Studio window isn't responding").
 //           The next beat records `app_responsive`. A silence whose pid is gone records `app_exited` and nothing else.
@@ -77,10 +82,13 @@ export function createAppWatch(deps: AppWatchDeps = {}): { readonly routes: read
 
   const heartbeat = async (req: ContributedRouteRequest): Promise<ContributedRouteResponse> => {
     if (req.caller?.client === "session") return { status: 403, body: { error: "session_refused" } };
+    if (req.caller?.client === "cli") return { status: 403, body: { error: "cli_refused", message: "The heartbeat is the app's, not the CLI's." } };
     const body = req.body as { readonly pid?: unknown; readonly closing?: unknown } | null;
     if (typeof body !== "object" || body === null || !isPid(body.pid) || (body.closing !== undefined && body.closing !== true)) {
       return { status: 400, body: { error: "bad_request", message: "the body must be {pid, closing?: true}" } };
     }
+    // A closing from any other pid (an app already replaced, or a stray caller) is answered and changes nothing.
+    if (body.closing === true && beat !== undefined && beat.pid !== body.pid) return { status: 200, body: { ok: true } };
     const t = monotonic();
     if (hungSince !== undefined && beat !== undefined) {
       appendEvent(req.store, APP_RESPONSIVE_EVENT, NO_REF, { pid: beat.pid, silent_s: silentSeconds(t) }, req.now().toISOString());

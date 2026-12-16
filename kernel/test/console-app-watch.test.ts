@@ -171,6 +171,28 @@ describe("the app watch (D112)", () => {
     expect(notifications()).toEqual([]);
   });
 
+  it("only an app-labelled caller beats: a session and the CLI are refused, and change nothing", async () => {
+    await beat({ pid: PID });
+    expect(await beat({ pid: PID }, { client: "session" })).toEqual({ status: 403, body: { error: "session_refused" } });
+    expect(await beat({ pid: PID, closing: true }, { client: "session" })).toEqual({ status: 403, body: { error: "session_refused" } });
+    expect(await beat({ pid: PID }, { client: "cli" })).toMatchObject({ status: 403, body: { error: "cli_refused" } });
+    expect(await beat({ pid: PID, closing: true }, { client: "cli" })).toMatchObject({ status: 403, body: { error: "cli_refused" } });
+    // Still armed on the app's beat: the refused closings did not disarm it.
+    run(APP_HANG_AFTER_MS + 2 * TICK_MS);
+    expect(notifications()).toHaveLength(1);
+  });
+
+  it("a closing from another pid does not disarm the watch; the armed pid's own closing does", async () => {
+    await beat({ pid: PID });
+    expect(await beat({ pid: 4321, closing: true })).toEqual({ status: 200, body: { ok: true } });
+    run(APP_HANG_AFTER_MS + 2 * TICK_MS);
+    expect(notifications()).toHaveLength(1);
+    await beat({ pid: PID });
+    await beat({ pid: PID, closing: true });
+    run(60_000);
+    expect(notifications()).toHaveLength(1);
+  });
+
   it("refuses a kernel session's beat and any other body, and records nothing for them", async () => {
     expect(await beat({ pid: PID }, { client: "session" })).toEqual({ status: 403, body: { error: "session_refused" } });
     for (const body of [undefined, null, {}, { pid: "1200" }, { pid: 0 }, { pid: 1 }, { pid: 1.5 }, { pid: PID, closing: false }, { pid: PID, closing: "yes" }]) {
