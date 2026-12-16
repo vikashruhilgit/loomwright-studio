@@ -11,6 +11,8 @@
 // appears (the store reads `reconnecting`, and the shell shows the same band as
 // for `unreachable`, owner decision 3 of the shell item); restart it in place
 // and the band goes. Run `npm run build` first.
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication } from "@playwright/test";
 import { createKernelConnection } from "../electron/kernel-connection";
@@ -192,6 +194,45 @@ test("AC2: a fixture restart mid-stream resumes from the last id, exactly once",
   // Every resubscribe after the close asked for the ids above N (the last id seen before the close).
   for (const after of afters.slice(1)) expect(after).toBe(N);
   expect(current.resource("status")?.stale).toBe(false);
+});
+
+test("D107: after a real kernel restart (api.json gone, a new port), the store reads reconnecting only while GET /status misses its deadline, and live once it answers", async () => {
+  // Live 2026-12-16: the owner's Chat showed the band while the kernel process was up. The kernel's event loop was
+  // busy, so GET /status (the app's reach check, 10 s deadline) did not answer, while the process and its port were
+  // there. This pins the store's side: a real restart's shape alone never leaves the band up, and a slow /status
+  // holds it exactly as long as /status misses the deadline.
+  test.setTimeout(120_000);
+  const dataDir = tempDataDir();
+  fixture = await startFixture({ dataDir, events: events(1, 5) });
+  const { bridge } = nodeBridge(dataDir);
+  store = createLiveStore(bridge);
+  store.start();
+  const current = store;
+  await expect.poll(() => current.getSnapshot().connection.state, { timeout: STATE_TIMEOUT_MS }).toBe("live");
+
+  // The kernel stops: its listener goes and it removes api.json; the next one starts on another port.
+  await fixture.close();
+  fixture = undefined;
+  rmSync(join(dataDir, "api.json"));
+  await expect.poll(() => current.getSnapshot().connection.state, { timeout: STATE_TIMEOUT_MS }).toBe("reconnecting");
+  let slow = true;
+  fixture = await startFixture({
+    dataDir,
+    events: events(1, 8),
+    routes: {
+      "GET /status": async () => {
+        if (slow) await new Promise((done) => setTimeout(done, 11_000));
+        return { status: 200, body: { kernel: { version: "0.0.0-fixture", uptime_s: 1, pid: process.pid } } as never };
+      },
+    },
+  });
+  // Every attempt's GET /status misses the 10 s deadline: still reconnecting, well past a backoff cycle.
+  await new Promise((done) => setTimeout(done, BACKOFF_CAP_MS + 12_000));
+  expect(current.getSnapshot().connection.state).toBe("reconnecting");
+  // It answers again: the store is live within one backoff cycle and one settle, with no reload.
+  slow = false;
+  await expect.poll(() => current.getSnapshot().connection.state, { timeout: 11_000 + STATE_TIMEOUT_MS }).toBe("live");
+  await expect.poll(() => current.getSnapshot().lastEventId, { timeout: 2_000 }).toBe(8);
 });
 
 test("AC4: the window shows the shared red band while the fixture is down, and drops it when it is back", async () => {

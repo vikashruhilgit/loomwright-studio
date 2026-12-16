@@ -676,6 +676,18 @@ export interface Approval {
    * a card decided before D90. `agent` is untrusted text: render escaped.
    */
   readonly answered_by?: AnsweredBy;
+  /**
+   * D107: on a pending kernel-held action card (the run-login card's Retry / Leave it, the watchdog's Wake it / Leave
+   * it, and the rest), its two answers as the kernel names them (`KERNEL_HELD_CHOICES`): the `once` one approves, the
+   * `deny` one denies, and the card takes no Always. Absent on every other approval, which keeps Allow once / Deny.
+   */
+  readonly choices?: readonly ApprovalChoice[];
+}
+
+/** D107: one answer of a kernel-held card: the button's words (kernel text, render as text) and the decision it sends. */
+export interface ApprovalChoice {
+  readonly label: string;
+  readonly decision: "once" | "deny";
 }
 
 /** D90: who chose an answer. `loomwright_policy`: Loomwright's lane relay hook; `outside`: nothing Studio ran or saw. */

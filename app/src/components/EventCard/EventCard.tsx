@@ -57,6 +57,10 @@ export interface EventCardApprovalProps {
   /** `false` when Always can never be granted (a merge approval): no Always button. ⇧A still calls `onAlways`, which refuses. Default `true`. */
   readonly offerAlways?: boolean;
   readonly onDeny: (id: string) => void;
+  /** D107: the approve button's words for a card the kernel names them for (a held card's Retry, Wake it, ...). Default "Allow once". */
+  readonly allowLabel?: string;
+  /** D107: the deny button's words, likewise (Leave it, Don't kill, ...). Default "Deny". */
+  readonly denyLabel?: string;
   /** Opens the Approvals inbox on the exact payload. */
   readonly onFullPayload: (id: string) => void;
 }
@@ -119,7 +123,7 @@ function EventLineView({ event, onOpen }: { readonly event: EventLine; readonly 
 }
 
 function InlineApprovalView(props: EventCardApprovalProps) {
-  const { approval, onAllowOnce, onAlways, offerAlways = true, onDeny, onFullPayload } = props;
+  const { approval, onAllowOnce, onAlways, offerAlways = true, onDeny, onFullPayload, allowLabel = "Allow once", denyLabel = "Deny" } = props;
   const heading = approval.title ? `Waiting on you · ${approval.title}` : "Waiting on you";
 
   // Shortcuts work only while focus is inside the card; the global keymap is not this component's.
@@ -148,7 +152,7 @@ function InlineApprovalView(props: EventCardApprovalProps) {
       </div>
       <div className="eventcard-approval-actions">
         <button type="button" className="eventcard-btn eventcard-btn-primary" aria-keyshortcuts="A" onClick={() => onAllowOnce(approval.id)}>
-          Allow once
+          {allowLabel}
           <kbd className="eventcard-kbd" aria-hidden="true">
             A
           </kbd>
@@ -162,7 +166,7 @@ function InlineApprovalView(props: EventCardApprovalProps) {
           </button>
         ) : null}
         <button type="button" className="eventcard-btn eventcard-btn-danger" aria-keyshortcuts="D" onClick={() => onDeny(approval.id)}>
-          Deny
+          {denyLabel}
           <kbd className="eventcard-kbd" aria-hidden="true">
             D
           </kbd>

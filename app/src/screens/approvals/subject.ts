@@ -94,6 +94,22 @@ export function isMergeApproval(a: Approval): boolean {
 }
 
 /** Why `always` is never sent for a merge approval, on the Approvals screen and the thread's inline card alike. */
+/** What ⇧A says on a kernel-held card (D107): it takes only its own two answers. */
+export const HELD_ALWAYS_REFUSED = "This card takes only its own two answers, so there is no standing allowance for it. Nothing was sent.";
+
+/**
+ * D107: a pending kernel-held card's two button labels, from the kernel's `choices`, or `undefined` for any other
+ * approval (which keeps Allow once / Deny). Both labels must be there, or the card keeps the ordinary words: a button
+ * never sends a decision its label does not name.
+ */
+export function heldChoiceLabels(a: Pick<Approval, "choices">): { readonly once: string; readonly deny: string } | undefined {
+  const choices = a.choices;
+  if (!Array.isArray(choices)) return undefined;
+  const once = choices.find((c) => c.decision === "once" && typeof c.label === "string" && c.label !== "");
+  const deny = choices.find((c) => c.decision === "deny" && typeof c.label === "string" && c.label !== "");
+  return once === undefined || deny === undefined ? undefined : { once: once.label, deny: deny.label };
+}
+
 export const MERGE_ALWAYS_REFUSED = "A merge is asked every time, so there is no standing allowance for it. Nothing was sent; allow it once or deny it.";
 
 const KERNEL_KEYS = [MERGE_PAYLOAD_KEYS.repo, MERGE_PAYLOAD_KEYS.pr, MERGE_PAYLOAD_KEYS.headSha] as const;
