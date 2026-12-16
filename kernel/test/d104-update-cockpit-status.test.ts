@@ -8,6 +8,7 @@
 // What does not change: session policy (still `resolveCockpitContract` over the install's contract), and a version
 // whose contract declares nothing that Studio pins none for still reads every command as outward, and says so.
 // Every test stubs the runner: the real `claude plugin` commands never run here.
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,6 +26,8 @@ import {
   unattendedUpdateDue,
 } from "../src/loomwright/plugin-update.js";
 import type { PluginUpdateDeps, StepRun, UnattendedDeps, UpdateRunner } from "../src/loomwright/plugin-update.js";
+import { applyCatchUp } from "../src/loomwright/pin-adoption.js";
+import type { PinHashes } from "../src/loomwright/pin-adoption.js";
 import { Store } from "../src/store/store.js";
 
 const T0 = new Date("2026-12-14T16:38:00.000Z");
@@ -129,21 +132,21 @@ describe("what still reads outward", () => {
 
   it("an install with no readable contract falls back to the pin table only", () => {
     writeInstall("18.20.0", null);
-    expect(installCockpitOf(installDir("18.20.0"), "18.20.0")).toEqual({ effects: "unread", sections: "unchecked" });
-    expect(installCockpitOf(null, "18.11.4")).toEqual({ effects: "pinned", sections: "pinned" });
+    expect(installCockpitOf(installDir("18.20.0"), "18.20.0", store.dataDir)).toEqual({ effects: "unread", sections: "unchecked" });
+    expect(installCockpitOf(null, "18.11.4", store.dataDir)).toEqual({ effects: "pinned", sections: "pinned" });
   });
 
   it("a contract whose plugin_version is not the installed version is not trusted", () => {
     mkdirSync(installDir("18.20.0"), { recursive: true });
     writeFileSync(join(installDir("18.20.0"), "capabilities.json"), JSON.stringify({ ...FULL, plugin_version: "18.19.0" }));
-    expect(installCockpitOf(installDir("18.20.0"), "18.20.0")).toEqual({ effects: "unread", sections: "unchecked" });
+    expect(installCockpitOf(installDir("18.20.0"), "18.20.0", store.dataDir)).toEqual({ effects: "unread", sections: "unchecked" });
   });
 
   it("a contract that declares effects but no reports, actions, setup or signals reads declared effects, unchecked sections", () => {
     const effectsOnly: Record<string, unknown> = { ...FULL };
     for (const k of ["reports", "actions", "setup", "signals"]) delete effectsOnly[k];
     writeInstall("18.20.0", effectsOnly);
-    expect(installCockpitOf(installDir("18.20.0"), "18.20.0")).toEqual({ effects: "declared", sections: "unchecked" });
+    expect(installCockpitOf(installDir("18.20.0"), "18.20.0", store.dataDir)).toEqual({ effects: "declared", sections: "unchecked" });
   });
 });
 
@@ -152,7 +155,7 @@ describe("the owner's line for every pair of effects and sections (review of #48
     const effectsOnly: Record<string, unknown> = { ...FULL };
     for (const k of ["reports", "actions", "setup", "signals"]) delete effectsOnly[k];
     writeInstall("18.11.4", effectsOnly);
-    const c = installCockpitOf(installDir("18.11.4"), "18.11.4");
+    const c = installCockpitOf(installDir("18.11.4"), "18.11.4", store.dataDir);
     expect(c).toEqual({ effects: "declared", sections: "pinned" });
     const line = cockpitLine("18.11.4", c);
     expect(line).toBe("Loomwright 18.11.4 declares its own command effects, so Studio reads them from its contract; its reports, actions and signals come from Studio's pin.");
@@ -173,19 +176,59 @@ describe("the owner's line for every pair of effects and sections (review of #48
   }
 });
 
-describe("the app says exactly what the kernel says (review of #486)", () => {
-  // The app's words are `app/src/screens/loomwright/cockpit-text.ts`, a pure module with no imports. It is loaded
-  // by a computed path at test time, so no kernel file, and not the kernel's tsc program, depends on the app package
-  // (the kernel builds with `rootDir src`; see `console-contract.test.ts`).
-  it("every (effects, sections) pair gives the same text in cockpitLine and the app's cockpitText", async () => {
-    const appFile = join(__dirname, "..", "..", "app", "src", "screens", "loomwright", "cockpit-text.ts");
-    const app = (await import(/* @vite-ignore */ appFile)) as { cockpitText?: (version: string, c: { effects: string; sections: string }) => string };
-    expect(typeof app.cockpitText).toBe("function");
-    const cockpitText = app.cockpitText as NonNullable<typeof app.cockpitText>;
+describe("the kernel's words are the pinned table the app also pins (review of #486)", () => {
+  // `test/fixtures/loomwright/cockpit-lines-d104.json` holds the nine lines. `app/src/screens/loomwright/cockpit-text.test.ts`
+  // pins the app's `cockpitText` to the same file, read as text. No kernel file imports app code (`console-contract.test.ts`).
+  it("cockpitLine gives exactly the fixture's line for every (effects, sections) pair", () => {
+    const fixture = JSON.parse(readFileSync(join(__dirname, "fixtures/loomwright/cockpit-lines-d104.json"), "utf8")) as { version: string; lines: Record<string, string> };
+    const pairs: string[] = [];
     for (const effects of ["declared", "pinned", "unread"] as const) {
       for (const sections of ["declared", "pinned", "unchecked"] as const) {
-        expect(cockpitText("18.20.0", { effects, sections }), `${effects} / ${sections}`).toBe(cockpitLine("18.20.0", { effects, sections }));
+        pairs.push(`${effects}/${sections}`);
+        expect(cockpitLine(fixture.version, { effects, sections }), `${effects}/${sections}`).toBe(fixture.lines[`${effects}/${sections}`]);
       }
     }
+    expect(Object.keys(fixture.lines).sort()).toEqual(pairs.sort());
+  });
+});
+
+describe("the owner's Catch up counts (review of #486)", () => {
+  const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
+  const body = "janitor\n";
+  // The digest format, as `pin-adoption.test.ts` writes it out: one `<path>\0<sha256>\n` line per file, hashed.
+  const pin: PinHashes = { sha256: { "scripts/janitor-report.sh": sha(`scripts/janitor-report.sh\0${sha(body)}\n`) }, closure: {} };
+  const effectsOnly = (): Record<string, unknown> => {
+    const c: Record<string, unknown> = { ...FULL };
+    for (const k of ["reports", "actions", "setup", "signals"]) delete c[k];
+    return c;
+  };
+  /** 18.20.0 declaring only effects, with a janitor script the catch-up pin matches, caught up by the owner. */
+  function caughtUp(): void {
+    writeInstall("18.20.0", effectsOnly());
+    mkdirSync(join(installDir("18.20.0"), "scripts"), { recursive: true });
+    writeFileSync(join(installDir("18.20.0"), "scripts", "janitor-report.sh"), body);
+    const contract = { plugin_version: "18.20.0", commands: [] };
+    expect(applyCatchUp(store.dataDir, contract, installDir("18.20.0"), T0, pin).adoptable.length).toBeGreaterThan(0);
+  }
+
+  it("an install the owner caught up reads its sections pinned, not unchecked", () => {
+    writeInstall("18.20.0", effectsOnly());
+    expect(installCockpitOf(installDir("18.20.0"), "18.20.0", store.dataDir, pin)).toEqual({ effects: "declared", sections: "unchecked" });
+    caughtUp();
+    expect(installCockpitOf(installDir("18.20.0"), "18.20.0", store.dataDir, pin)).toEqual({ effects: "declared", sections: "pinned" });
+  });
+
+  it("the page's view and the update's result both read the adoption: neither says Catch up", async () => {
+    caughtUp();
+    writeInstalled("18.20.0");
+    writeMarket("18.20.0");
+    expect(pluginUpdateView({ ...deps(), pinHashes: pin } as PluginUpdateDeps)).toMatchObject({ installed_cockpit: { effects: "declared", sections: "pinned" } });
+
+    writeInstalled("18.19.0");
+    const started = startPluginUpdate({ ...deps(), pinHashes: pin }, { by: "owner" });
+    if (!started.ok) throw new Error(started.message);
+    const run = await started.done;
+    expect(run).toMatchObject({ state: "updated", after: "18.20.0", cockpit: { effects: "declared", sections: "pinned" } });
+    expect(cockpitLine("18.20.0", run.cockpit ?? { effects: "unread", sections: "unchecked" })).not.toContain("Catch up");
   });
 });

@@ -1,7 +1,7 @@
 // D104: the owner's words for where Studio reads an updated Loomwright version's cockpit from. They are the same
-// words, character for character, as the kernel's `cockpitLine` (`kernel/src/loomwright/plugin-update.ts`), which
-// the notification uses. `kernel/test/d104-update-cockpit-status.test.ts` imports this file and checks every pair
-// against `cockpitLine`. Pure and self-contained (no imports), so that kernel test can load it on its own.
+// words, character for character, as the kernel's `cockpitLine` (`kernel/src/loomwright/plugin-update.ts`), which the
+// notification uses. Both sides pin the nine lines in `kernel/test/fixtures/loomwright/cockpit-lines-d104.json`: this
+// side in `./cockpit-text.test.ts`, the kernel in `kernel/test/d104-update-cockpit-status.test.ts`. Pure, with no imports.
 
 /** Where Studio reads an install's cockpit from: its command effects, and its reports, actions, setup and signals. */
 export interface CockpitSource {

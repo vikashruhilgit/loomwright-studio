@@ -61,10 +61,9 @@ import { writeFileAtomic } from "../tools/handoff.js";
 import { readBounded } from "./bounded-read.js";
 import { workspaceRunningOf } from "./catalogue.js";
 import type { CockpitStatus } from "./cockpit-contract.js";
-import { resolveCockpitContract } from "./cockpit-contract.js";
 import { readLoomwrightContract } from "./contract.js";
-import { effectsOf, isExactCockpitPin } from "./pin-adoption.js";
-import type { CatchUpEffects } from "./pin-adoption.js";
+import { PIN_HASHES, effectsOf, isExactCockpitPin, resolveInstallCockpit } from "./pin-adoption.js";
+import type { CatchUpEffects, PinHashes } from "./pin-adoption.js";
 import { VERSION_NOTES_DIR, VERSION_NOTE_SOURCE, safeVersionComponent } from "./version-note.js";
 
 /** The marketplace the update refreshes. A constant: never taken from a request. */
@@ -187,22 +186,25 @@ export function readInstalledPath(file: string): string | null {
 /**
  * Where Studio reads an install's cockpit from (D104): `effects` is where its command effects come from (`declared` by
  * its contract, an exact `pinned` row, or `unread`, when every command reads outward); `sections` is its reports,
- * actions, setup and signals (`CockpitStatus`). Read from `<installPath>/capabilities.json` through the same
- * `resolveCockpitContract` that session policy uses, so this reports policy and never changes it. A contract that is
- * missing, unreadable, invalid, or names another `plugin_version` is not trusted: then only the pin table is asked.
+ * actions, setup and signals (`CockpitStatus`). Read from `<installPath>/capabilities.json` through
+ * `resolveInstallCockpit`, which the project pages use too (`readiness.ts`, `reports.ts`): the contract, the exact pin,
+ * and the owner's Catch up adoption for this install (under `dataDir`), whose scripts still match. Command effects come
+ * from the contract or the pin only, never from an adoption, so this reports policy and never changes it. A contract
+ * that is missing, unreadable, invalid, or names another `plugin_version` is not trusted: then only the pin table is
+ * asked.
  */
 export interface InstallCockpit {
   readonly effects: CatchUpEffects;
   readonly sections: CockpitStatus;
 }
 
-export function installCockpitOf(installPath: string | null, version: string): InstallCockpit {
+export function installCockpitOf(installPath: string | null, version: string, dataDir: string, pin: PinHashes = PIN_HASHES): InstallCockpit {
   const pinOnly: InstallCockpit = isExactCockpitPin(version) ? { effects: "pinned", sections: "pinned" } : { effects: "unread", sections: "unchecked" };
   if (installPath === null) return pinOnly;
   try {
     const contract = readLoomwrightContract(installPath, { warn: () => undefined });
     if (contract.plugin_version !== version) return pinOnly;
-    return { effects: effectsOf(contract), sections: resolveCockpitContract(contract).cockpit_status };
+    return { effects: effectsOf(contract), sections: resolveInstallCockpit(contract, installPath, dataDir, pin).cockpit_status };
   } catch {
     return pinOnly;
   }
@@ -215,7 +217,7 @@ const knowsEffects = (c: InstallCockpit): boolean => c.effects !== "unread";
  * One line for the owner: where the new version's cockpit is read from, and what still falls back. Every pair of
  * `effects` (declared / pinned / unread) and `sections` (declared / pinned / unchecked) has its own words. Only
  * `unread` effects make every command outward, and only `unchecked` sections make project pages fall back to Catch up.
- * `app/src/screens/loomwright/cockpit-text.ts` `cockpitText` gives the same words, which a test pins.
+ * `app/src/screens/loomwright/cockpit-text.ts` `cockpitText` gives the same words: both pin `kernel/test/fixtures/loomwright/cockpit-lines-d104.json`.
  */
 export function cockpitLine(version: string, c: InstallCockpit): string {
   if (c.effects === "declared" && c.sections === "declared") return `Loomwright ${version} declares its own command effects and cockpit, so Studio reads them from its contract (no pin is needed).`;
@@ -496,6 +498,8 @@ export interface PluginUpdateDeps {
   readonly configuredDir?: string;
   /** Ask the version watcher to check now; answers its note and notification when it wrote them. */
   readonly checkVersionNow?: () => { readonly note_path: string | null; readonly notification_id: number | null } | null;
+  /** The catch-up pin's script hashes (default `PIN_HASHES`): tests give their fixture scripts' hashes. */
+  readonly pinHashes?: PinHashes;
 }
 
 const RUNS = new WeakMap<Store, UpdateRun>();
@@ -514,7 +518,7 @@ function pathsOf(deps: PluginUpdateDeps): { readonly installed: string; readonly
 export function pluginUpdateView(deps: PluginUpdateDeps): PluginUpdateView {
   const paths = pathsOf(deps);
   const installed = readInstalledVersion(paths.installed);
-  const installedCockpit = installed.version === null ? null : installCockpitOf(readInstalledPath(paths.installed), installed.version);
+  const installedCockpit = installed.version === null ? null : installCockpitOf(readInstalledPath(paths.installed), installed.version, deps.store.dataDir, deps.pinHashes);
   const configured = deps.configuredDir !== undefined && deps.configuredDir.trim() !== "" ? deps.configuredDir : null;
   return {
     plugin: UPDATE_PLUGIN,
@@ -644,7 +648,7 @@ export function startPluginUpdate(deps: PluginUpdateDeps, opts: StartOptions = {
         // The watcher's own due work checks again within a minute; the note is looked up below either way.
       }
       note ??= findNote(deps.store, before, after);
-      const cockpit = installCockpitOf(readInstalledPath(paths.installed), after);
+      const cockpit = installCockpitOf(readInstalledPath(paths.installed), after, deps.store.dataDir, deps.pinHashes);
       return end("updated", `Loomwright ${before ?? "(unknown)"} → ${after}`, { after, note, pinned: knowsEffects(cockpit), cockpit });
     } catch (err) {
       return end("failed", `the update stopped: ${err instanceof Error ? err.message : String(err)}`);
