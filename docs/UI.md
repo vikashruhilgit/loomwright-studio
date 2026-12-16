@@ -47,7 +47,7 @@
 | **Settings** | Auth provider, data location, launch at login, notifications, theme |
 
 **Menu-bar icon:**
-- the MenubarGlyph (the app icon's Möbius ribbon as a template image, not a status dot): idle / working / waiting on you / paused at cap / killed, told apart by shape, strength and motion; see the design system's MenubarGlyph component
+- the MenubarGlyph (the app icon's Möbius ribbon as a template image, not a status dot): idle / working / waiting on you / paused at cap / killed, told apart by shape and strength; see the design system's MenubarGlyph component. The tray draws each state's still frame once per change, never a moving one (D112: a frame loop froze the app on 2026-12-16)
 - the approval count
 - quick actions: Open, **Pause all**, **Kill switch**
 

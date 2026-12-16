@@ -79,7 +79,8 @@ export type RouteOrigin =
   | "d77"
   | "d87"
   | "d93"
-  | "d99";
+  | "d99"
+  | "d112";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -290,6 +291,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/health/kill", origin: "d70" },
   { method: "GET", path: "/health/storage", origin: "d70" },
   { method: "POST", path: "/health/hold", origin: "d70" },
+  { method: "POST", path: "/app/heartbeat", origin: "d112" },
   { method: "GET", path: "/gateway", origin: "d77" },
   { method: "POST", path: "/gateway/remote", origin: "d77" },
   { method: "GET", path: "/gateway/telegram", origin: "d77" },
@@ -2292,6 +2294,7 @@ export interface ContractRouteMap {
   "POST /health/kill": Route<NoQuery, HealthKillBody, HealthKillResponse>;
   "GET /health/storage": Route<{ readonly fresh?: "1" }, undefined, HealthStorageResponse>;
   "POST /health/hold": Route<NoQuery, HealthHoldBody, HealthHoldResponse>;
+  "POST /app/heartbeat": Route<NoQuery, AppHeartbeatBody, AppHeartbeatResponse>;
   "GET /gateway": Route<NoQuery, undefined, GatewayResponse>;
   "POST /gateway/remote": Route<NoQuery, { readonly on: boolean }, GatewayResponse>;
   "GET /gateway/telegram": Route<NoQuery, undefined, TelegramResponse>;
@@ -4362,4 +4365,19 @@ export interface MergeOverlapPolicyBody {
 export interface MergeOverlapPolicySaveResponse {
   readonly ok: true;
   readonly line: string;
+}
+
+/**
+ * D112: `POST /app/heartbeat`, the main process's beat (`app/electron/app-heartbeat.ts`). The kernel notifies the owner
+ * when the beats stop while the app's pid is alive (`kernel/src/console/app-watch.ts`); `closing: true` on Quit
+ * disarms it, only from the pid the watch is armed on. 400 `bad_request` on any other body, 403 `session_refused` from a
+ * kernel session, 403 `cli_refused` from the `studio` CLI.
+ */
+export interface AppHeartbeatBody {
+  readonly pid: number;
+  readonly closing?: true;
+}
+
+export interface AppHeartbeatResponse {
+  readonly ok: true;
 }

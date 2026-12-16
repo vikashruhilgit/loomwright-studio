@@ -57,6 +57,11 @@ describe("the menu-bar glyph", () => {
     expect(glyphBitmap("working", 300, true).buffer.equals(glyphBitmap("working", 0).buffer)).toBe(true);
   });
 
+  it("tells all five states apart by their still frames alone, the only frames the tray draws (D112)", () => {
+    const frames = STATES.map((state) => glyphBitmap(state, 0, true).buffer);
+    for (let a = 0; a < frames.length; a += 1) for (let b = a + 1; b < frames.length; b += 1) expect(frames[a]!.equals(frames[b]!)).toBe(false);
+  });
+
   it("carries light on the working ribbon: brighter than the ribbon at rest", () => {
     expect(total("working", 500)).toBeGreaterThan(total("idle"));
   });

@@ -37,6 +37,7 @@ import { pausePart } from "../src/console/pause.js";
 import { threadsPart } from "../src/console/threads.js";
 import { usagePart } from "../src/console/usage.js";
 import { healthPart } from "../src/console/health.js";
+import { appWatchPart } from "../src/console/app-watch.js";
 import { workspacesPart } from "../src/console/workspaces.js";
 import { ContributionConflictError, PHASE1_RESERVED, SHIPPED_CONTRIBUTIONS, mergeContributions } from "../src/features/index.js";
 import type { ContributedRoute, ContributedSubcommand, DueWorkFn } from "../src/features/index.js";
@@ -88,7 +89,7 @@ describe("the console contribution", () => {
     expect(consoleContribution.name).toBe("console");
   });
 
-  it("is its name, the events, output, control, pause, threads, workspaces, away, loomwright, usage and health parts' routes, the output, pause, away and usage parts' subcommands and the away, loomwright and health parts' due work: no tools or handlers", () => {
+  it("is its name, the events, output, control, pause, threads, workspaces, away, loomwright, usage, health and app-watch parts' routes, the output, pause, away and usage parts' subcommands and the away, loomwright, health and app-watch parts' due work: no tools or handlers", () => {
     expect(Object.keys(consoleContribution)).toEqual(["name", "routes", "subcommands", "dueWork"]);
     expect(Object.isFrozen(consoleContribution)).toBe(true);
     expect(consoleContribution.routes).toEqual([
@@ -102,9 +103,10 @@ describe("the console contribution", () => {
       ...loomwrightPart.routes,
       ...usagePart.routes,
       ...healthPart.routes,
+      ...appWatchPart.routes,
     ]);
     expect(consoleContribution.subcommands).toEqual([...(outputPart.subcommands ?? []), ...(pausePart.subcommands ?? []), ...(awayPart.subcommands ?? []), ...(usagePart.subcommands ?? [])]);
-    expect(consoleContribution.dueWork).toEqual([AWAY_DUE_WORK, LOOMWRIGHT_DUE_WORK, ...(healthPart.dueWork ?? [])]);
+    expect(consoleContribution.dueWork).toEqual([AWAY_DUE_WORK, LOOMWRIGHT_DUE_WORK, ...(healthPart.dueWork ?? []), ...(appWatchPart.dueWork ?? [])]);
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     expect(merged.contributors[7]).toBe("console");
     expect(merged.routes.filter((r) => r.owner === "console").map((r) => `${r.method} ${r.path}`)).toEqual([
@@ -179,19 +181,24 @@ describe("the console contribution", () => {
       "POST /health/kill",
       "GET /health/storage",
       "POST /health/hold",
+      "POST /app/heartbeat",
     ]);
     expect(merged.subcommands.filter((s) => consoleContribution.subcommands?.includes(s)).map((s) => s.name)).toEqual(["sessions", "pause", "unpause", "away", "usage-window"]);
     expect(merged.dueWork.filter((d) => d.owner === "console")).toEqual([
       { owner: "console", run: AWAY_DUE_WORK },
       { owner: "console", run: LOOMWRIGHT_DUE_WORK },
       ...(healthPart.dueWork ?? []).map((run) => ({ owner: "console", run })),
+      ...(appWatchPart.dueWork ?? []).map((run) => ({ owner: "console", run })),
     ]);
   });
 
-  it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces, away, loomwright, usage; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes, away has its four routes, the away verb and one due work, loomwright has the sixteen cockpit routes (lq2 added the Manager's three) and one due work, usage has its two window routes and its verb (hk-1), health has D70's five routes and its one due work (settling kill cards)", () => {
+  it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces, away, loomwright, usage; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes, away has its four routes, the away verb and one due work, loomwright has the sixteen cockpit routes (lq2 added the Manager's three) and one due work, usage has its two window routes and its verb (hk-1), health has D70's five routes and its one due work (settling kill cards), app-watch has D112's heartbeat and its one due work", () => {
     expect(healthPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /health", "GET /health/summary", "POST /health/kill", "GET /health/storage", "POST /health/hold"]);
     expect(healthPart.dueWork).toHaveLength(1);
-    expect(CONSOLE_PARTS).toEqual([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart]);
+    expect(CONSOLE_PARTS).toEqual([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart, appWatchPart]);
+    expect(CONSOLE_PARTS[10]).toBe(appWatchPart);
+    expect(appWatchPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual(["POST /app/heartbeat"]);
+    expect(appWatchPart.dueWork).toHaveLength(1);
     expect(CONSOLE_PARTS[8]).toBe(usagePart);
     expect(CONSOLE_PARTS[9]).toBe(healthPart);
     expect(usagePart.routes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /usage-window", "PUT /usage-window"]);
@@ -203,7 +210,7 @@ describe("the console contribution", () => {
     expect(CONSOLE_PARTS[5]).toBe(workspacesPart);
     expect(CONSOLE_PARTS[6]).toBe(awayPart);
     expect(CONSOLE_PARTS[7]).toBe(loomwrightPart);
-    expect(CONSOLE_PARTS.map((p) => p.name)).toEqual(["events", "output", "control", "pause", "threads", "workspaces", "away", "loomwright", "usage", "health"]);
+    expect(CONSOLE_PARTS.map((p) => p.name)).toEqual(["events", "output", "control", "pause", "threads", "workspaces", "away", "loomwright", "usage", "health", "app-watch"]);
     // Item 02's part: the one `GET /events` route, nothing else.
     expect(eventsPart).toEqual({
       name: "events",
@@ -297,10 +304,11 @@ describe("the console contribution", () => {
         ...loomwrightPart.routes,
         ...usagePart.routes,
         ...healthPart.routes,
+        ...appWatchPart.routes,
       ],
       subcommands: [...(outputPart.subcommands ?? []), ...(pausePart.subcommands ?? []), ...(awayPart.subcommands ?? []), ...(usagePart.subcommands ?? [])],
       handlers: {},
-      dueWork: [AWAY_DUE_WORK, LOOMWRIGHT_DUE_WORK, ...(healthPart.dueWork ?? [])],
+      dueWork: [AWAY_DUE_WORK, LOOMWRIGHT_DUE_WORK, ...(healthPart.dueWork ?? []), ...(appWatchPart.dueWork ?? [])],
     });
   });
 

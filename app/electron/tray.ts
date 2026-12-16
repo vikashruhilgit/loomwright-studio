@@ -23,13 +23,13 @@
 // Feed frames are throttled: at most one re-read per `TRAY_FEED_THROTTLE_MS`
 // (the first frame reads at once, later ones fold into one trailing read), and
 // a heartbeat that does not advance the cursor reads nothing.
-import { Menu, Tray, app, dialog, nativeImage, systemPreferences } from "electron";
+import { Menu, Tray, app, dialog, nativeImage } from "electron";
 import type { MenuItemConstructorOptions, NativeImage } from "electron";
 import type { ApiResult, FeedRelayFrame, StatusBody } from "../src/api/contract";
 import { MENUBAR_DOTS, MENUBAR_WORDS, TRAY_SEAM_ENV, TRAY_SEAM_GLOBAL, menubarState } from "../src/screens/menubar/state";
 import type { MenubarDotState, TrayItemId, TrayModel, TrayModelItem, TrayModelState, TraySeam } from "../src/screens/menubar/state";
 import type { FeedHandle, KernelConnection } from "./kernel-connection";
-import { GLYPH_FRAME_MS, GLYPH_SCALE, glyphBitmap, isAnimated } from "./tray-glyph";
+import { GLYPH_SCALE, glyphBitmap } from "./tray-glyph";
 import type { GlyphState } from "./tray-glyph";
 
 export interface TrayDeps {
@@ -41,9 +41,6 @@ export interface TrayDeps {
 
 /** How often the tray re-reads, and retries its feed, while the feed is down. */
 export const TRAY_POLL_MS = 10_000;
-
-/** How often a moving glyph held still by reduce motion re-checks the setting. */
-export const TRAY_MOTION_RECHECK_MS = 1000;
 
 /** At most one re-read per this many ms from feed frames (the window store's `REFETCH_THROTTLE_MS`). */
 export const TRAY_FEED_THROTTLE_MS = 250;
@@ -92,21 +89,12 @@ const GLYPHS: Readonly<Record<MenubarDotState, GlyphState>> = {
   failed: "killed",
 };
 
-/** The glyph as a template image: black with alpha, which macOS recolours for the bar and the highlight. */
-function glyphImage(state: GlyphState, timeMs: number, still: boolean): NativeImage {
-  const { buffer, size } = glyphBitmap(state, timeMs, still);
+/** The glyph's still frame as a template image: black with alpha, which macOS recolours for the bar and the highlight. */
+function glyphImage(state: GlyphState): NativeImage {
+  const { buffer, size } = glyphBitmap(state, 0, true);
   const image = nativeImage.createFromBitmap(buffer, { width: size, height: size, scaleFactor: GLYPH_SCALE });
   image.setTemplateImage(true);
   return image;
-}
-
-/** The system's reduce-motion setting, read each frame so a change applies without a restart. */
-function reducedMotion(): boolean {
-  try {
-    return systemPreferences.getAnimationSettings().prefersReducedMotion;
-  } catch {
-    return false;
-  }
 }
 
 // ---- the tray --------------------------------------------------------------------------
@@ -116,8 +104,8 @@ let tray: Tray | undefined;
 
 /**
  * Creates the tray and starts reading the kernel. Never throws: a tray the platform cannot show still keeps its model.
- * Returns a stop that ends its timers and feed (the app keeps its tray for its lifetime; a test stops each one, or a
- * moving glyph's frame loop outlives it and draws onto the next test's tray).
+ * Returns a stop that ends its timers and feed (the app keeps its tray for its lifetime; a test stops each one, so no
+ * poll or feed outlives it).
  */
 export function createTray(deps: TrayDeps): () => void {
   const { kernel } = deps;
@@ -154,43 +142,23 @@ export function createTray(deps: TrayDeps): () => void {
     return { state, stale: state !== "unknown" && staleRead, count: pending, title: pending > 0 ? String(pending) : "", tooltip: `Loomwright Studio: ${word}`, items };
   };
 
-  // ---- the glyph: drawn once per change, or every frame while it moves ----
+  // ---- the glyph: one still image per state, set only when the state changes ----
+  //
+  // D112: never a frame loop. `setImage` on a macOS status item is a synchronous scene update on the main thread
+  // (`-[NSStatusItemScene updateSettings:transition:]`, which waits on the window server). Called ~15 times a second
+  // for a moving glyph, one of those waits never returned on 2026-12-16 and froze the whole app; a still image per
+  // state cuts that exposure to one call per state change. The states stay apart by shape and strength.
 
   let glyph: GlyphState | undefined;
-  let animation: ReturnType<typeof setTimeout> | undefined;
-  let animationStart = 0;
-  /** The frame on screen is the reduced-motion one: nothing to redraw until the setting changes. */
-  let drawnStill = false;
-  const drawGlyph = (): void => {
-    if (tray === undefined || glyph === undefined) return;
-    const still = !isAnimated(glyph) || reducedMotion();
-    if (still && drawnStill) return;
-    drawnStill = still;
+  const showGlyph = (next: GlyphState): void => {
+    if (tray === undefined || next === glyph) return;
     try {
-      tray.setImage(glyphImage(glyph, performance.now() - animationStart, still));
+      tray.setImage(glyphImage(next));
+      // Only once it is on screen: a failed set is tried again on the next render that changes the model.
+      glyph = next;
     } catch (err) {
       log("render", `could not update the menu-bar icon (${err instanceof Error ? err.name : "error"})`);
     }
-  };
-  const showGlyph = (next: GlyphState): void => {
-    if (next === glyph) return;
-    glyph = next;
-    drawnStill = false;
-    animationStart = performance.now();
-    if (animation !== undefined) clearTimeout(animation);
-    animation = undefined;
-    drawGlyph();
-    if (!isAnimated(next)) return;
-    // Every frame while it moves; under reduce motion only a slow re-check, so a
-    // held still frame costs one wakeup a second, not fifteen.
-    const tick = (): void => {
-      animation = setTimeout(() => {
-        drawGlyph();
-        tick();
-      }, drawnStill ? TRAY_MOTION_RECHECK_MS : GLYPH_FRAME_MS);
-      animation.unref();
-    };
-    tick();
   };
 
   let stopped = false;
@@ -431,7 +399,8 @@ export function createTray(deps: TrayDeps): () => void {
   // ---- start ----
 
   try {
-    tray = new Tray(glyphImage("idle", 0, true));
+    tray = new Tray(glyphImage("idle"));
+    glyph = "idle";
   } catch (err) {
     // A platform that cannot show a tray (a headless CI) keeps the model and the seam.
     tray = undefined;
@@ -448,10 +417,8 @@ export function createTray(deps: TrayDeps): () => void {
   void refresh();
 
   return () => {
-    // A read still in flight renders nothing after this, so no new frame loop starts.
+    // A read still in flight renders nothing after this.
     stopped = true;
-    if (animation !== undefined) clearTimeout(animation);
-    animation = undefined;
     if (feedWindow !== undefined) clearTimeout(feedWindow);
     feedWindow = undefined;
     clearInterval(poll);

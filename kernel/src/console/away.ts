@@ -54,6 +54,7 @@ import { recordNotification } from "../notifications/record.js";
 import { STUDIO_SESSION_ENV } from "../sessions/kernel-env.js";
 import type { Store } from "../store/store.js";
 import { writeFileAtomic } from "../tools/handoff.js";
+import { APP_HEARTBEAT_PATH } from "./app-watch.js";
 import { engagePause, errorOf, isPaused, pauseOrigin } from "./pause.js";
 import { emptyConsolePart } from "./types.js";
 import type { ConsolePart } from "./types.js";
@@ -194,11 +195,14 @@ const CLI_SEEN_ROUTES: readonly RegExp[] = Object.freeze([
 
 /**
  * Whether a 2xx, non-`GET`/`HEAD` request (the API server checks those two)
- * marks the owner seen: never for a marked session's, always for the app's,
+ * marks the owner seen: never for a marked session's, never for the app's
+ * heartbeat (D112), always for the app's other requests,
  * and for the CLI's only on `CLI_SEEN_ROUTES`.
  */
 export function countsAsOwnerSeen(method: string, path: string, client: SeenClient): boolean {
   if (client === "session") return false;
+  // D112: the app's heartbeat comes from a timer, never from the owner, so it would hold "seen" forever.
+  if (method === "POST" && path === APP_HEARTBEAT_PATH) return false;
   if (client === "app") return true;
   return CLI_SEEN_ROUTES.some((route) => route.test(`${method} ${path}`));
 }

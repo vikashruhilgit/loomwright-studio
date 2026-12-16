@@ -90,8 +90,10 @@ export interface FixtureKernel {
   readonly dataDir: string;
   /** The environment for `launchApp` (`e2e/electron-harness.ts`). */
   readonly env: Readonly<Record<string, string>>;
-  /** Every authenticated request, in order. */
+  /** Every authenticated request, in order, bar the app's heartbeat (D112), which beats on its own timer. */
   readonly requests: readonly { readonly method: string; readonly path: string }[];
+  /** The app's `POST /app/heartbeat` bodies, in order (D112): kept apart so a "no POST" check is about the owner's acts. */
+  readonly heartbeats: readonly unknown[];
   /** Append an event: subscribed feed clients receive it at once. */
   appendEvent(event: EventFrame): void;
   /**
@@ -299,6 +301,7 @@ export async function startFixtureKernel(options: FixtureKernelOptions = {}): Pr
   const events: EventFrame[] = [...(options.events ?? [])];
   const dataDir = options.dataDir ?? tempDataDir();
   const requests: { method: string; path: string }[] = [];
+  const heartbeats: unknown[] = [];
   const subscribers = new Map<WebSocket, number>();
   const sockets = new Set<Socket>();
 
@@ -310,9 +313,15 @@ export async function startFixtureKernel(options: FixtureKernelOptions = {}): Pr
     }
     const url = new URL(req.url ?? "/", "http://localhost");
     const method = req.method ?? "GET";
-    requests.push({ method, path: url.pathname });
+    const heartbeat = method === "POST" && url.pathname === "/app/heartbeat";
+    if (!heartbeat) requests.push({ method, path: url.pathname });
     void (async () => {
       const body = await readBody(req);
+      if (heartbeat) {
+        heartbeats.push(body);
+        send(res, 200, { ok: true });
+        return;
+      }
       for (const [key, route] of Object.entries(routes)) {
         const [routeMethod, pattern] = key.split(" ") as [string, string];
         if (routeMethod !== method || route === undefined) continue;
@@ -384,6 +393,7 @@ export async function startFixtureKernel(options: FixtureKernelOptions = {}): Pr
     dataDir,
     env: appEnv(dataDir),
     requests,
+    heartbeats,
     appendEvent(event) {
       events.push(event);
       for (const client of subscribers.keys()) client.send(JSON.stringify(event));

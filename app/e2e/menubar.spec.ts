@@ -391,6 +391,16 @@ test("AC4b + AC5 (macOS): with the window closed the app and the tray keep runni
   await expect(toasts(page)).toHaveCount(0);
 });
 
+test("D112: the main process beats the kernel with its own pid, from launch, on its own timer", async () => {
+  const { fixture: started } = await startKernel();
+  const { launched } = await launch(started.env);
+  const pid = launched.process().pid;
+  await expect.poll(() => started.heartbeats.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+  expect(started.heartbeats.every((body) => JSON.stringify(body) === JSON.stringify({ pid }))).toBe(true);
+  // Kept out of `requests`: a "no POST" check is about the owner's acts, never the heartbeat.
+  expect(started.requests.some((r) => r.path === "/app/heartbeat")).toBe(false);
+});
+
 test("AC5: Quit from the tray exits the app; the kernel still answers and got no stop, pause or session call from the quit", async () => {
   const { fixture: started } = await startKernel();
   const { launched } = await launch(started.env);
