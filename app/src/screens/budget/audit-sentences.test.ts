@@ -511,6 +511,10 @@ describe("D90: who chose an answer", () => {
     expect(AUDIT_SENTENCES.approval_held!({ id: 201, by: "kernel", rule: "owner_only_option", kind: "AUT-CONFLICT", option: "Resolve with my note", proposed_by: "lw-manager" }, r)).toBe(
       'Studio held question card 201 for you: lw-manager picked "Resolve with my note" on AUT-CONFLICT, which Loomwright marks owner-only, so it was not applied.',
     );
+    // D105: a Fix none that would leave a flagged AUT-DISMISS finding unfixed.
+    expect(AUDIT_SENTENCES.approval_held!({ id: 191, by: "kernel", rule: "dismiss_flagged_finding", kind: "AUT-DISMISS", option: "Fix none (follow-up all)", proposed_by: "lw-manager" }, r)).toBe(
+      'Studio held question card 191 for you: lw-manager picked "Fix none (follow-up all)" on AUT-DISMISS, which would leave a finding marked for your ruling, or introduced by the PR, unfixed, so it was not applied.',
+    );
     expect(
       AUDIT_SENTENCES.lane_answer_relayed!(
         { by: "lw-coordinator", session: 551, lane: "L10", parent_run_id: "automate-x", label: "Re-plan now", answered_by: { role: "manager", agent: "lw-manager", mode: "auto", session: 550 } },

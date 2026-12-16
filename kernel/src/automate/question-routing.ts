@@ -61,6 +61,10 @@ import type { ContributedTool } from "../features/contribution.js";
 import { catalogLabel, labelsMatch, offeredLabel, ownerOnlyOption, policyAnswerable, readGateCatalog } from "../loomwright/gate-catalog.js";
 import type { CatalogRead } from "../loomwright/gate-catalog.js";
 import { requestEscalationCard } from "./escalation-card.js";
+import { DISMISS_FLAGGED, DISMISS_HEADER, flaggedFindings, flaggedText, leftUnfixed } from "../loomwright/dismiss-guard.js";
+import type { FlaggedFinding } from "../loomwright/dismiss-guard.js";
+import { INTRODUCED_FIELD, introducedFactsOf } from "../loomwright/dismiss-introduced.js";
+import type { IntroducedFacts } from "../loomwright/dismiss-introduced.js";
 import { isBlockCode, recordBlock } from "./question-blocks.js";
 import type { BlockTarget } from "./question-blocks.js";
 import { LANE_QUESTION_NOTIFIED_EVENT, MAX_LANE_PARTS, answerLane, installOfSession, laneCardsOf, scopeGateOf, scopeWaitOf } from "../loomwright/lane-view.js";
@@ -656,10 +660,11 @@ function holdOwnerOnly(
     readonly ref: HeldRef; readonly lane?: string; readonly question: string; readonly input: { readonly note?: string; readonly reason?: string };
   },
   now: Date,
+  rule: HoldRule = ownerOnlyRule(f.option),
 ): ManagerResult {
   if (f.card !== undefined) {
     try {
-      kernelHoldApproval(store, { id: f.card, rule: OWNER_ONLY_OPTION, kind: f.kind, option: f.option, proposed_by: f.agent, ...(f.lane === undefined ? {} : { lane: f.lane }) }, now);
+      kernelHoldApproval(store, { id: f.card, rule: rule.ground, kind: f.kind, option: f.option, proposed_by: f.agent, ...(f.lane === undefined ? {} : { lane: f.lane }) }, now);
     } catch (err) {
       if (err instanceof ApprovalError) return no(err.code, err.message);
       throw err;
@@ -672,27 +677,111 @@ function holdOwnerOnly(
     ESCALATED_EVENT,
     { sessionId: f.sessionId, taskId: null },
     {
-      by: f.agent, workspace_id: f.workspaceId, run_id: f.runId, ...f.ref, kind: f.kind, ground: OWNER_ONLY_OPTION, proposed_answer: f.option,
+      by: f.agent, workspace_id: f.workspaceId, run_id: f.runId, ...f.ref, kind: f.kind, ground: rule.ground, proposed_answer: f.option,
       ...(note === "" ? {} : { proposed_note: note.slice(0, MAX_REASON) }), ...(reason === "" ? {} : { reason: reason.slice(0, MAX_REASON) }), ...(f.card === undefined ? {} : { held_card: f.card }),
+      ...(rule.record ?? {}),
     },
     now.toISOString(),
   );
   notifyOwner(
     store,
-    `${f.agent} left ${f.kind} for you (an option only you choose)`,
+    `${f.agent} left ${f.kind} for you (${rule.title})`,
     [
       `Run ${f.runId}${f.lane === undefined ? "" : `, lane ${f.lane}`}: ${f.question.slice(0, 500)}`,
       `Proposed: ${f.option}`,
       ...(note === "" ? [] : [`Its note: ${note.slice(0, 500)}`]),
       ...(reason === "" ? [] : [`Why: ${reason.slice(0, 500)}`]),
-      `Loomwright marks "${f.option}" owner-only: it can throw away or overwrite a lane's work, or decide how two lanes' work is combined, so no automatic answer picks it.${f.card === undefined ? "" : ` Card ${f.card} is held for you.`}`,
+      `${rule.line}${f.card === undefined ? "" : ` Card ${f.card} is held for you.`}`,
     ],
     now,
   );
   return {
-    ok: true, applied: false, held: OWNER_ONLY_OPTION, escalated: true, ...(f.card === undefined ? {} : { approval_id: f.card }),
-    message: `not applied: Loomwright marks "${f.option}" owner-only, so only the owner picks it; ${f.card === undefined ? "the question stays open for the owner" : `card ${f.card} is held for the owner`}`,
+    ok: true, applied: false, held: rule.ground, escalated: true, ...(f.card === undefined ? {} : { approval_id: f.card }),
+    message: `not applied: ${rule.because}; ${f.card === undefined ? "the question stays open for the owner" : `card ${f.card} is held for the owner`}`,
   };
+}
+
+/** Why the kernel holds a Manager's pick for the owner: D92's owner-only option or D105's flagged dismissed finding. */
+interface HoldRule {
+  readonly ground: string;
+  /** The notification title's reason, in brackets. */
+  readonly title: string;
+  /** The notification's last line. */
+  readonly line: string;
+  /** The tool result's reason. */
+  readonly because: string;
+  /** Extra fields of the escalation event. */
+  readonly record?: Record<string, unknown>;
+}
+
+function ownerOnlyRule(option: string): HoldRule {
+  return {
+    ground: OWNER_ONLY_OPTION,
+    title: "an option only you choose",
+    line: `Loomwright marks "${option}" owner-only: it can throw away or overwrite a lane's work, or decide how two lanes' work is combined, so no automatic answer picks it.`,
+    because: `Loomwright marks "${option}" owner-only, so only the owner picks it`,
+  };
+}
+
+/** D105: the hold rule for an AUT-DISMISS answer that leaves `left` (flagged findings) unfixed. */
+function flaggedDismissRule(option: string, left: readonly FlaggedFinding[]): HoldRule {
+  const which = left.map(flaggedText).join(", ");
+  return {
+    ground: DISMISS_FLAGGED,
+    title: "a finding it may not leave unfixed",
+    line: `"${option}" would leave ${which} unfixed. A finding Loomwright marks for your ruling, or one this PR's own commits introduced, is fixed or decided by you, never followed up automatically.`,
+    because: `"${option}" would leave ${which} unfixed, so the owner decides`,
+    record: { flagged_findings: left },
+  };
+}
+
+/**
+ * D105: the flagged findings an AUT-DISMISS pick leaves unfixed, for each part (`parts[i]`, `labels[i]`) whose kind is
+ * AUT-DISMISS; `introduced` is the kernel's recorded fact for the question. The first part that leaves any, or
+ * `undefined`.
+ */
+function dismissLeftUnfixed(
+  parts: readonly { readonly kind: string; readonly question: string }[],
+  labels: readonly string[],
+  note: string | undefined,
+  introduced: IntroducedFacts | undefined,
+): { readonly index: number; readonly left: FlaggedFinding[] } | undefined {
+  for (const [i, p] of parts.entries()) {
+    if (p.kind !== DISMISS_HEADER) continue;
+    const flagged = flaggedFindings(p.question, introduced?.part === i ? introduced : undefined);
+    const left = leftUnfixed(offeredLabel(labels[i] as string), note, flagged);
+    if (left.length > 0) return { index: i, left };
+  }
+  return undefined;
+}
+
+/** D105: the "introduced by this PR" fact the kernel recorded on card `approvalId`'s payload, if any. */
+function cardIntroduced(store: Store, approvalId: number): IntroducedFacts | undefined {
+  const raw = store.prepare<[number], string>("SELECT payload_json FROM approvals WHERE id = ?").pluck().get(approvalId);
+  if (raw === undefined) return undefined;
+  try {
+    return introducedFactsOf((JSON.parse(raw) as Record<string, unknown>)[INTRODUCED_FIELD]);
+  } catch {
+    return undefined;
+  }
+}
+
+/** D105: the fact the kernel recorded with lane question (`laneRun`, `lane`, `toolUseId`)'s newest notice, if any. */
+function laneIntroduced(store: Store, laneRun: number, lane: string, toolUseId: string): IntroducedFacts | undefined {
+  const raw = store
+    .prepare<[string, number, string, string], string | null>(
+      `SELECT json_extract(payload_json, '$.${INTRODUCED_FIELD}') FROM events WHERE kind = ? AND json_valid(payload_json)
+         AND json_extract(payload_json, '$.lane_run') = ? AND json_extract(payload_json, '$.lane') = ? AND json_extract(payload_json, '$.tool_use_id') = ?
+         AND json_extract(payload_json, '$.${INTRODUCED_FIELD}') IS NOT NULL ORDER BY id DESC LIMIT 1`,
+    )
+    .pluck()
+    .get(LANE_QUESTION_NOTIFIED_EVENT, laneRun, lane, toolUseId);
+  if (raw === undefined || raw === null) return undefined;
+  try {
+    return introducedFactsOf(JSON.parse(raw));
+  } catch {
+    return undefined;
+  }
 }
 
 /** D92: the wake line naming the options of `kind` the catalog marks owner-only among `options` (none: `undefined`). Pure. */
@@ -770,6 +859,13 @@ function answerCard(store: Store, callerSession: number, agent: string, approval
   if (marked >= 0) {
     const mq = questions[marked] as OwnerQuestion;
     return holdOwnerOnly(store, { agent, sessionId: session, workspaceId: ctx.workspaceId, runId: g.runId, kind: kinds[marked] as string, option: offeredLabel(labels[marked] as string), card: approvalId, ref: { approval_id: approvalId }, question: mq.question, input }, now);
+  }
+  // D105: an AUT-DISMISS pick that leaves a flagged finding unfixed is never applied: the card is held for the owner.
+  const unfixed = dismissLeftUnfixed(questions.map((q, i) => ({ kind: kinds[i] as string, question: q.question })), labels, noteFor(input), cardIntroduced(store, approvalId));
+  if (unfixed !== undefined) {
+    const option = offeredLabel(labels[unfixed.index] as string);
+    const uq = questions[unfixed.index] as OwnerQuestion;
+    return holdOwnerOnly(store, { agent, sessionId: session, workspaceId: ctx.workspaceId, runId: g.runId, kind: DISMISS_HEADER, option, card: approvalId, ref: { approval_id: approvalId }, question: uq.question, input }, now, flaggedDismissRule(option, unfixed.left));
   }
   const label = labels.join(" / ");
   const extras = extrasOf(auto, label, input);
@@ -1046,6 +1142,21 @@ async function answerClaimedLaneQuestion(
         ref: { lane: q.lane, tool_use_id: q.tool_use_id }, lane: q.lane, question: part.question ?? q.question ?? "", input,
       },
       deps.now(),
+    );
+  }
+  // D105: an AUT-DISMISS pick that leaves a flagged finding unfixed runs no lane-answer: the lane's card is held for the owner.
+  const unfixed = dismissLeftUnfixed(parts.map((p) => ({ kind: p.kind, question: p.question ?? q.question ?? "" })), labels, noteFor(input), laneIntroduced(store, lr.id, q.lane, q.tool_use_id));
+  if (unfixed !== undefined) {
+    const option = offeredLabel(labels[unfixed.index] as string);
+    const part = parts[unfixed.index] as LanePart;
+    return holdOwnerOnly(
+      store,
+      {
+        agent, sessionId: lr.coordinator_session, workspaceId, runId: lr.parent_run_id, kind: DISMISS_HEADER, option, card: pendingLaneCard(store, lr.id, q.lane, q.tool_use_id),
+        ref: { lane: q.lane, tool_use_id: q.tool_use_id }, lane: q.lane, question: part.question ?? q.question ?? "", input,
+      },
+      deps.now(),
+      flaggedDismissRule(option, unfixed.left),
     );
   }
   const label = labels.join(" / ");

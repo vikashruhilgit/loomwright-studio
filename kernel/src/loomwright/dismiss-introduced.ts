@@ -3,7 +3,8 @@
 // An AUT-DISMISS question lists the review findings a lane's drain dismissed and offers one fix-now round. Seen live on
 // 2026-12-12 (card #143, lane L9 of run automate-2026-12-09-005520, vikashruhilgit/loomwright#1171): finding 2 read
 // "prose_of() regression from 6352e3d0", 6352e3d0 is a commit on #1171's own branch (its heal commit), and the Manager
-// answered "Fix none (follow-up all)", so the PR shipped the bug it had introduced. Nothing in the question said so.
+// answered "Fix none (follow-up all)". Nothing in the question said so. (Checked 2026-12-16: c66d4a37 on the same PR had
+// already fixed that regression before the question, so the PR did not ship it; the Manager had not checked.)
 //
 // The kernel reads the PR's commits (`gh api repos/<o>/<r>/pulls/<n>/commits`, read-only) when it records the lane
 // question, and matches every 7- to 40-hex token in each finding's quoted title against them (a prefix of a full SHA,
@@ -12,6 +13,8 @@
 // and the Manager's charter the owner wrote. The question text is untrusted data (invariant 3): it is only matched,
 // never run, and stays in its own quoted place; the label names the PR's own SHA, read from GitHub, not the token.
 // When the commit list can't be read, there is no label and the card says why in one line. Never a guess.
+// D105 (`./dismiss-guard.ts`): a finding this fact flags is one no automatic answer may leave unfixed; the kernel holds
+// such an answer for the owner. The kernel still picks no answer.
 
 import type { GhRunner } from "./readiness.js";
 

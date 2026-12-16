@@ -90,6 +90,7 @@ import { readActiveRunState } from "./retired-runs.js";
 import { blockedStops, latestBlocks, recordBlock, reofferLine, reofferRef, targetKey } from "./question-blocks.js";
 import type { Block, BlockTarget } from "./question-blocks.js";
 import { INTRODUCED_FIELD, introducedFactsOf, introducedLines } from "../loomwright/dismiss-introduced.js";
+import { DISMISS_HEADER, flaggedFindings, flaggedWakeLine } from "../loomwright/dismiss-guard.js";
 import { lastSessionMessage, laterRunSessionOf } from "./run-sessions.js";
 import { MANAGER_RUN_REF, laneQuestionSettled, stopMovedOn } from "./stale-run-wake.js";
 
@@ -349,6 +350,8 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
         standing(store, p, kind, catalog, `and approval_id ${row.id}`),
         // D92: the options the catalog marks owner-only, named before the Manager picks.
         ...[ownerOnlyWakeLine(catalog, kind, questions[0]?.options.map((o) => o.label) ?? [])].filter((l): l is string => l !== undefined),
+        // D105: the AUT-DISMISS findings no automatic answer may leave unfixed.
+        ...dismissFlagWake([{ kind, question: questions[0]?.question ?? "" }], (JSON.parse(row.payload_json) as Record<string, unknown>)[INTRODUCED_FIELD], "Question"),
         ...priorLines(store, p, activeRunId(store, p.path), { kind, lanes: lanesNamed(kind, questions[0]?.question) }),
         lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
       ];
@@ -373,6 +376,7 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
               const line = ownerOnlyWakeLine(catalog, q.header, q.options.map((o) => o.label));
               return line === undefined ? [] : [`Question ${i + 1}: ${line}`];
             }),
+            ...dismissFlagWake(questions.map((q) => ({ kind: q.header, question: q.question })), (JSON.parse(row.payload_json) as Record<string, unknown>)[INTRODUCED_FIELD], "Question"),
             ...priorLinesOfCard(store, p, activeRunId(store, p.path), questions),
           ]),
       lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
@@ -536,6 +540,8 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
       ...parts.map((part, i) => fence(`${parts.length === 1 ? "" : `Part ${i + 1}, `}${part.kind}: ${part.question ?? "(Loomwright recorded no question text)"}\nOptions: ${part.options.join(" | ")}`)),
       ...(parts.length === 1 ? [] : [`To answer, pass answers (not answer): ${parts.length} options in part order, each one of its own part's options, for example answers: ${JSON.stringify(parts.map((part) => part.options[0] ?? ""))}. Each part is checked against its own options; a citation may back any part.`]),
       ...introducedWake(e[INTRODUCED_FIELD]),
+      // D105: the AUT-DISMISS findings no automatic answer may leave unfixed.
+      ...dismissFlagWake(parts.map((part) => ({ kind: part.kind, question: part.question ?? "" })), e[INTRODUCED_FIELD], "Part"),
       // D92: the options the catalog marks owner-only, named before the Manager picks.
       ...parts.flatMap((part) => ownerOnlyWakeLine(catalog, part.kind, part.options) ?? []),
       auto
@@ -547,6 +553,21 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
     if (wake(store, p, offer.ref, lines, now)) n++;
   }
   return n;
+}
+
+/**
+ * D105: for each AUT-DISMISS part (or card question), the line naming the findings the kernel flags (Loomwright's
+ * "needs your ruling" marker, or a commit on the PR's own branch), outside the fence: an answer that leaves one unfixed
+ * is held for the owner (`question-routing.ts`), so the Manager is told before it picks.
+ */
+function dismissFlagWake(parts: readonly { readonly kind: string; readonly question: string }[], introducedRaw: unknown, noun: string): string[] {
+  const facts = introducedRaw === undefined ? undefined : introducedFactsOf(introducedRaw);
+  return parts.flatMap((part, i) => {
+    if (part.kind !== DISMISS_HEADER) return [];
+    const line = flaggedWakeLine(flaggedFindings(part.question, facts?.part === i ? facts : undefined));
+    if (line === undefined) return [];
+    return [parts.length === 1 ? line : `${noun} ${i + 1}: ${line}`];
+  });
 }
 
 /**
