@@ -9,6 +9,7 @@ import { isAbsolute, join } from "node:path";
 import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, session, shell } from "electron";
 import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
 import type { ApiRequest, FeedRelayFrame, KernelLogReveal } from "../src/api/contract";
+import { startAppHeartbeat } from "./app-heartbeat";
 import { CHANNELS } from "./channels";
 import { appMenuTemplate, contextMenuTemplate } from "./context-menu";
 import { registerDeepLinks } from "./deeplink";
@@ -233,6 +234,9 @@ async function main(): Promise<void> {
   // The theme goes on before any window exists, so the first paint is already in the owner's theme.
   await prefs.load();
   createTray({ kernel, showWindow });
+  // D112: the kernel notices if this thread stops answering (a timer here is silent exactly when the app is hung).
+  const heartbeat = startAppHeartbeat({ kernel, pid: process.pid, log: (line) => console.warn(`loomwright-studio: ${line}`) });
+  app.on("before-quit", () => void heartbeat.closing());
   createWindow();
   // macOS: closing the window keeps the app (and, after item 17, the tray) running.
   app.on("activate", showWindow);

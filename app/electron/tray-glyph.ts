@@ -21,6 +21,10 @@
 // Drawing is analytic: strokes are distance-to-segment coverage, fills are
 // scanline even-odd with 4×4 samples per pixel. A working frame costs well
 // under a millisecond, so frames are drawn live, never shipped.
+//
+// D112: the tray draws only the still frame (`still: true`) of each state, once
+// per state change: a moving glyph's ~15 `setImage` calls a second froze the
+// app on 2026-12-16. The moving frames stay here, pure, for the design preview.
 
 /** The glyph's states. `killed` is the kill switch: a stop, drawn as a cut. */
 export type GlyphState = "idle" | "working" | "waiting" | "paused" | "killed";

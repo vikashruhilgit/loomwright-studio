@@ -763,6 +763,19 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const why = g("why");
     return `An answer to ${from === undefined ? "an earlier session" : `session ${from}`}'s question${withText(g("run_id"), " in run ")} came after the run went on and could not be given to its newest session${withText(why, ": ")}. You were notified with the answer, so you can reply on the run.`;
   },
+  // D112: the kernel's watch on the app's heartbeat (`kernel/src/console/app-watch.ts`).
+  app_unresponsive: (p) => {
+    const g = reader(p);
+    return `The Studio app stopped answering${withText(g("silent_s"), " for ")}${g("silent_s") === undefined ? "" : " s"} while it was still running. You were notified.`;
+  },
+  app_responsive: (p) => {
+    const g = reader(p);
+    return `The Studio app answered again${withText(g("silent_s"), " after ")}${g("silent_s") === undefined ? "" : " s"}.`;
+  },
+  app_exited: (p) => {
+    const f = fields(p);
+    return f.was_unresponsive === true ? "The Studio app closed while it was not answering." : "The Studio app closed without saying it was quitting.";
+  },
   // D70: the watcher's machine watch (`kernel/src/automate/machine-watch.ts`, `kernel/src/automate/health-propose.ts`).
   machine_watch_set: (p, r) => {
     const g = reader(p);

@@ -19,9 +19,10 @@
 // (D70's System health reads, its guarded kill, its storage read and its
 // Hold/Release: `GET /health`, `GET /health/summary`, `POST /health/kill`,
 // `GET /health/storage`, `POST /health/hold`, and its one due work, which
-// settles approved kill cards),
+// settles approved kill cards) and app-watch (D112's `POST /app/heartbeat`
+// and its one due work, which notices an app that stopped answering),
 // so the contribution is its name, those routes, those subcommands and those
-// three due works: no tools or handlers (the app's live feed
+// four due works: no tools or handlers (the app's live feed
 // socket is
 // `handleEventFeed` in `../api/feed.ts`, and the session manager's output
 // observer is `recordSessionOutput` in `./output.ts`, which keeps each
@@ -35,6 +36,7 @@
 import { ContributionConflictError } from "../features/contribution.js";
 import type { ContributedRoute, ContributedSubcommand, ContributedTool, DueWorkFn, FeatureContribution } from "../features/contribution.js";
 import type { EventHandler, EventKind } from "../loop/types.js";
+import { appWatchPart } from "./app-watch.js";
 import { awayPart } from "./away.js";
 import { controlPart } from "./control.js";
 import { eventsPart } from "./events.js";
@@ -51,7 +53,7 @@ import { workspacesPart } from "./workspaces.js";
 export const CONSOLE_NAME = "console";
 
 /** Every part, in merge order: tools, routes, subcommands and due work keep this order. */
-export const CONSOLE_PARTS: readonly ConsolePart[] = Object.freeze([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart]);
+export const CONSOLE_PARTS: readonly ConsolePart[] = Object.freeze([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart, appWatchPart]);
 
 /** The parts joined: tools, routes, subcommands and due work in part order, and the handlers. */
 export interface MergedConsoleParts {
@@ -117,6 +119,7 @@ export function consoleContributionOf(parts: readonly ConsolePart[]): FeatureCon
 /** The shipped contribution: `CONSOLE_PARTS` merged at module load (no two shipped parts claim one handler kind, so it does not throw). */
 export const consoleContribution: FeatureContribution = consoleContributionOf(CONSOLE_PARTS);
 
+export { APP_HEARTBEAT_PATH, appWatchPart, createAppWatch } from "./app-watch.js";
 export { awayPart, markOwnerSeen } from "./away.js";
 export type { AwayAsk, AwayResponse, AwaySetting, AwayState } from "./away.js";
 export { controlPart } from "./control.js";

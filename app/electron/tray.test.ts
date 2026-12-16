@@ -19,12 +19,10 @@ interface TemplateItem {
 }
 
 const electron = vi.hoisted(() => {
-  const trays: { image: unknown; title?: string; tooltip?: string; tooltips: string[]; menu?: { template: TemplateItem[] } }[] = [];
+  const trays: { image: unknown; setImages: number; title?: string; tooltip?: string; tooltips: string[]; menu?: { template: TemplateItem[] } }[] = [];
   return {
     trays,
     trayThrows: false,
-    reducedMotion: false,
-    motionReads: 0,
     app: { isPackaged: false, quit: (): void => undefined },
     dialog: { showMessageBox: async (_options: Record<string, unknown>): Promise<{ response: number }> => ({ response: 0 }) },
   };
@@ -35,11 +33,12 @@ vi.mock("electron", () => {
     readonly record: (typeof electron.trays)[number];
     constructor(image: unknown) {
       if (electron.trayThrows) throw new Error("no tray here");
-      this.record = { image, tooltips: [] };
+      this.record = { image, setImages: 0, tooltips: [] };
       electron.trays.push(this.record);
     }
     setImage(image: unknown): void {
       this.record.image = image;
+      this.record.setImages += 1;
     }
     setTitle(title: string): void {
       this.record.title = title;
@@ -61,19 +60,12 @@ vi.mock("electron", () => {
         return image;
       },
     },
-    systemPreferences: {
-      getAnimationSettings: () => {
-        electron.motionReads += 1;
-        return { prefersReducedMotion: electron.reducedMotion };
-      },
-    },
     app: electron.app,
     dialog: electron.dialog,
   };
 });
 
-const { createTray, KILL_CONFIRM_BUTTONS, TRAY_FEED_THROTTLE_MS, TRAY_MOTION_RECHECK_MS, TRAY_POLL_MS } = await import("./tray");
-const { GLYPH_FRAME_MS } = await import("./tray-glyph");
+const { createTray, KILL_CONFIRM_BUTTONS, TRAY_FEED_THROTTLE_MS, TRAY_POLL_MS } = await import("./tray");
 
 // ---- a fake kernel ------------------------------------------------------------------
 
@@ -178,7 +170,7 @@ const menuItem = (id: string) => lastTray()?.menu?.template.find((i) => i.id ===
 
 const showWindow = vi.fn();
 let warn: MockInstance<typeof console.warn>;
-/** Every tray a test started. Each is stopped after the test: a moving glyph left running would draw onto the next test's tray. */
+/** Every tray a test started. Each is stopped after the test, so no poll or feed outlives it. */
 const stops: (() => void)[] = [];
 
 async function start(kernel: KernelConnection): Promise<void> {
@@ -191,7 +183,6 @@ beforeEach(() => {
   vi.stubEnv(TRAY_SEAM_ENV, "1");
   electron.app.isPackaged = false;
   electron.trayThrows = false;
-  electron.reducedMotion = false;
   electron.trays.length = 0;
   electron.app.quit = vi.fn();
   electron.dialog.showMessageBox = vi.fn(async () => ({ response: 0 }));
@@ -243,40 +234,58 @@ describe("what the tray shows", () => {
     expect(lastTray()?.image).toMatchObject({ template: true, options: { width: 36, height: 36, scaleFactor: 2 } });
   });
 
-  it("redraws every frame while working, and holds one still frame under reduce motion", async () => {
+  // D112: the live freeze of 2026-12-16 was the app's main thread stuck inside one of ~15 `setImage` calls a second
+  // that a moving glyph made. The glyph is now one still image per state: `setImage` runs on a state change only.
+  it("an hour of a working tray sets the image once: no frame loop, however long it works", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { kernel } = fakeKernel({ sessions: 1 });
     await start(kernel);
     expect(model().state).toBe("working");
-    const first = lastTray()?.image;
-    vi.advanceTimersByTime(GLYPH_FRAME_MS);
-    const second = lastTray()?.image;
-    expect(second).not.toBe(first);
-    electron.reducedMotion = true;
-    vi.advanceTimersByTime(GLYPH_FRAME_MS);
-    const still = lastTray()?.image;
-    vi.advanceTimersByTime(GLYPH_FRAME_MS * 5);
-    expect(lastTray()?.image).toBe(still);
+    expect(lastTray()?.setImages).toBe(1);
+    vi.advanceTimersByTime(60 * 60 * 1000);
+    await settle();
+    expect(lastTray()?.setImages).toBe(1);
   });
 
-  it("under reduce motion re-checks the setting once a second, not every frame, and moves again when it is off", async () => {
+  it("an hour of a waiting tray sets the image once too", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    electron.reducedMotion = true;
-    const { kernel } = fakeKernel({ sessions: 1 });
+    const { kernel } = fakeKernel({ pending: 1 });
     await start(kernel);
+    expect(model().state).toBe("waiting");
+    expect(lastTray()?.setImages).toBe(1);
+    vi.advanceTimersByTime(60 * 60 * 1000);
+    expect(lastTray()?.setImages).toBe(1);
+  });
+
+  it("each state change sets exactly one image, and a re-read with no change sets none", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { kernel, world, feeds } = fakeKernel({ sessions: 1 });
+    await start(kernel);
+    feeds[0]?.open();
+    await settle();
+    const working = lastTray()?.image;
+    expect(lastTray()?.setImages).toBe(1);
+    let id = 0;
+    const frame = async (): Promise<void> => {
+      id += 1;
+      feeds[0]?.onFrame({ type: "heartbeat", latest_id: id });
+      await settle();
+      vi.advanceTimersByTime(TRAY_FEED_THROTTLE_MS);
+      await settle();
+    };
+    world.pending = 1;
+    await frame();
+    expect(model().state).toBe("waiting");
+    expect(lastTray()?.setImages).toBe(2);
+    expect(lastTray()?.image).not.toBe(working);
+    await frame();
+    expect(lastTray()?.setImages).toBe(2);
+    world.pending = 0;
+    await frame();
     expect(model().state).toBe("working");
-    electron.motionReads = 0;
-    vi.advanceTimersByTime(TRAY_MOTION_RECHECK_MS - 1);
-    expect(electron.motionReads).toBe(0);
-    vi.advanceTimersByTime(1);
-    expect(electron.motionReads).toBe(1);
-    const still = lastTray()?.image;
-    electron.reducedMotion = false;
-    vi.advanceTimersByTime(TRAY_MOTION_RECHECK_MS);
-    expect(lastTray()?.image).not.toBe(still);
-    const moving = lastTray()?.image;
-    vi.advanceTimersByTime(GLYPH_FRAME_MS);
-    expect(lastTray()?.image).not.toBe(moving);
+    expect(lastTray()?.setImages).toBe(3);
+    vi.advanceTimersByTime(10 * 60 * 1000);
+    expect(lastTray()?.setImages).toBe(3);
   });
 
   it("draws a still state once, with no frames after it", async () => {
@@ -284,21 +293,10 @@ describe("what the tray shows", () => {
     const { kernel } = fakeKernel();
     await start(kernel);
     const idle = lastTray()?.image;
-    vi.advanceTimersByTime(GLYPH_FRAME_MS * 5);
+    vi.advanceTimersByTime(60 * 1000);
     expect(lastTray()?.image).toBe(idle);
-  });
-
-  it("a stopped tray draws no more frames and reads the motion setting no more", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const { kernel } = fakeKernel({ sessions: 1 });
-    await start(kernel);
-    stops.splice(0).forEach((stop) => stop());
-    const stopped = lastTray()?.image;
-    electron.motionReads = 0;
-    vi.advanceTimersByTime(TRAY_MOTION_RECHECK_MS * 3);
-    await settle();
-    expect(lastTray()?.image).toBe(stopped);
-    expect(electron.motionReads).toBe(0);
+    // Idle is the image the tray is created with: nothing to set.
+    expect(lastTray()?.setImages).toBe(0);
   });
 
   it("re-renders the icon when the state changes", async () => {
