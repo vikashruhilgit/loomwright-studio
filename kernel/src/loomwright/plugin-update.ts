@@ -211,13 +211,29 @@ export function installCockpitOf(installPath: string | null, version: string): I
 /** Whether Studio reads an install's command effects (declared or pinned): false means every command reads outward. */
 const knowsEffects = (c: InstallCockpit): boolean => c.effects !== "unread";
 
-/** One line for the owner: where the new version's cockpit is read from, and what still falls back. */
+/**
+ * One line for the owner: where the new version's cockpit is read from, and what still falls back. Every pair of
+ * `effects` (declared / pinned / unread) and `sections` (declared / pinned / unchecked) has its own words. Only
+ * `unread` effects make every command outward, and only `unchecked` sections make project pages fall back to Catch up.
+ * `app/src/screens/loomwright/UpdateLoomwright.tsx` `cockpitText` mirrors it.
+ */
 export function cockpitLine(version: string, c: InstallCockpit): string {
-  if (c.effects === "unread") return `Studio has no cockpit pin for ${version}, and its contract declares no command effects: project pages fall back to Catch up, and every Loomwright command counts as outward until one is written.`;
-  if (c.effects === "pinned") return `Studio has a cockpit pin for ${version}.`;
-  return c.sections === "declared"
-    ? `Loomwright ${version} declares its own command effects and cockpit, so Studio reads them from its contract (no pin is needed).`
-    : `Loomwright ${version} declares its own command effects, so Studio reads them from its contract; it declares no reports, actions or signals, so project pages fall back to Catch up.`;
+  if (c.effects === "declared" && c.sections === "declared") return `Loomwright ${version} declares its own command effects and cockpit, so Studio reads them from its contract (no pin is needed).`;
+  if (c.effects === "pinned" && c.sections === "pinned") return `Studio has a cockpit pin for ${version}.`;
+  if (c.effects === "unread" && c.sections === "unchecked") return `Studio has no cockpit pin for ${version}, and its contract declares no command effects: project pages fall back to Catch up, and every Loomwright command counts as outward until one is written.`;
+  const effects =
+    c.effects === "declared"
+      ? `Loomwright ${version} declares its own command effects, so Studio reads them from its contract`
+      : c.effects === "pinned"
+        ? `Studio has a cockpit pin for ${version}'s command effects`
+        : `Studio has no cockpit pin for ${version}'s command effects, and its contract declares none, so every Loomwright command counts as outward until one is written`;
+  const sections =
+    c.sections === "declared"
+      ? "its reports, actions and signals come from its contract"
+      : c.sections === "pinned"
+        ? "its reports, actions and signals come from Studio's pin"
+        : "it declares no reports, actions or signals and Studio pins none, so project pages fall back to Catch up";
+  return `${effects}; ${sections}.`;
 }
 
 /** The `loomwright` plugin's `version` in the atelier marketplace's `marketplace.json`. */

@@ -16,6 +16,7 @@ import type { RunStateRead } from "../src/automate/run-state.js";
 import {
   MARKETPLACE_UPDATE_ARGS,
   UPDATE_NOTIFICATION_SOURCE,
+  cockpitLine,
   installCockpitOf,
   pluginUpdateView,
   resetPluginUpdateForTests,
@@ -144,4 +145,30 @@ describe("what still reads outward", () => {
     writeInstall("18.20.0", effectsOnly);
     expect(installCockpitOf(installDir("18.20.0"), "18.20.0")).toEqual({ effects: "declared", sections: "unchecked" });
   });
+});
+
+describe("the owner's line for every pair of effects and sections (review of #486)", () => {
+  it("effects declared, sections pinned: a pinned version whose contract declares only effects never says Catch up", () => {
+    const effectsOnly: Record<string, unknown> = { ...FULL };
+    for (const k of ["reports", "actions", "setup", "signals"]) delete effectsOnly[k];
+    writeInstall("18.11.4", effectsOnly);
+    const c = installCockpitOf(installDir("18.11.4"), "18.11.4");
+    expect(c).toEqual({ effects: "declared", sections: "pinned" });
+    const line = cockpitLine("18.11.4", c);
+    expect(line).toBe("Loomwright 18.11.4 declares its own command effects, so Studio reads them from its contract; its reports, actions and signals come from Studio's pin.");
+    expect(line).not.toContain("Catch up");
+    expect(line).not.toContain("outward");
+  });
+
+  const EFFECTS = ["declared", "pinned", "unread"] as const;
+  const SECTIONS = ["declared", "pinned", "unchecked"] as const;
+  for (const effects of EFFECTS) {
+    for (const sections of SECTIONS) {
+      it(`effects ${effects}, sections ${sections}: says outward only for unread effects, Catch up only for unchecked sections`, () => {
+        const line = cockpitLine("18.20.0", { effects, sections });
+        expect(line.includes("outward")).toBe(effects === "unread");
+        expect(line.includes("Catch up")).toBe(sections === "unchecked");
+      });
+    }
+  }
 });
