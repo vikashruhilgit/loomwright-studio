@@ -172,3 +172,20 @@ describe("the owner's line for every pair of effects and sections (review of #48
     }
   }
 });
+
+describe("the app says exactly what the kernel says (review of #486)", () => {
+  // The app's words are `app/src/screens/loomwright/cockpit-text.ts`, a pure module with no imports. It is loaded
+  // by a computed path at test time, so no kernel file, and not the kernel's tsc program, depends on the app package
+  // (the kernel builds with `rootDir src`; see `console-contract.test.ts`).
+  it("every (effects, sections) pair gives the same text in cockpitLine and the app's cockpitText", async () => {
+    const appFile = join(__dirname, "..", "..", "app", "src", "screens", "loomwright", "cockpit-text.ts");
+    const app = (await import(/* @vite-ignore */ appFile)) as { cockpitText?: (version: string, c: { effects: string; sections: string }) => string };
+    expect(typeof app.cockpitText).toBe("function");
+    const cockpitText = app.cockpitText as NonNullable<typeof app.cockpitText>;
+    for (const effects of ["declared", "pinned", "unread"] as const) {
+      for (const sections of ["declared", "pinned", "unchecked"] as const) {
+        expect(cockpitText("18.20.0", { effects, sections }), `${effects} / ${sections}`).toBe(cockpitLine("18.20.0", { effects, sections }));
+      }
+    }
+  });
+});

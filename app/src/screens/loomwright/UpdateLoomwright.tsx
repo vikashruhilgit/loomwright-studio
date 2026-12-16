@@ -9,11 +9,14 @@
 // for (a session only waiting on the owner can be stopped here, one click each, and its run resumes after), installs,
 // lifts the hold and resumes. The panel says what keeps running. Kernel text renders as React text only.
 import { useEffect, useState } from "react";
-import type { InstallCockpit, PluginUpdateHoldSession, PluginUpdateHoldView, PluginUpdateResponse, PluginUpdateRun, StudioBridge } from "../../api/contract";
+import type { PluginUpdateHoldSession, PluginUpdateHoldView, PluginUpdateResponse, PluginUpdateRun, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { cancelUpdateHold, readPluginUpdate, replyProblem, setUnattendedUpdate, startPluginUpdate, startUpdateHold, stopForUpdateHold, usePolledRead } from "./cockpit-api";
+import { cockpitText } from "./cockpit-text";
 import { workspaceLink } from "./route";
+
+export { cockpitText } from "./cockpit-text";
 
 /** The note's path from `memory/` on (the Memory screen's tree), or the path as given. Pure. */
 export function notePathText(path: string): string {
@@ -112,28 +115,6 @@ export interface UpdateLoomwrightProps {
   readonly onUpdated?: () => void;
 }
 
-/**
- * D104: where Studio reads an updated version's cockpit from, for every pair of effects and sections. It mirrors the
- * kernel's `cockpitLine` (`kernel/src/loomwright/plugin-update.ts`). Only `unread` effects make every command outward,
- * and only `unchecked` sections make project pages fall back to Catch up. Exported for its test.
- */
-export function cockpitText(version: string, c: InstallCockpit): string {
-  if (c.effects === "declared" && c.sections === "declared") return `Loomwright ${version} declares its own command effects and cockpit, so Studio reads them from its contract (no pin is needed).`;
-  if (c.effects === "pinned" && c.sections === "pinned") return `Studio has a cockpit pin for Loomwright ${version}.`;
-  const effects =
-    c.effects === "declared"
-      ? `Loomwright ${version} declares its own command effects, so Studio reads them from its contract`
-      : c.effects === "pinned"
-        ? `Studio has a cockpit pin for Loomwright ${version}'s command effects`
-        : `Studio has no cockpit pin for Loomwright ${version}'s command effects, and its contract declares none, so every Loomwright command counts as outward until one is written`;
-  const sections =
-    c.sections === "declared"
-      ? "its reports, actions and signals come from its contract"
-      : c.sections === "pinned"
-        ? "its reports, actions and signals come from Studio's pin"
-        : "it declares no reports, actions or signals and Studio pins none, so project pages fall back to Catch up";
-  return `${effects}; ${sections}.`;
-}
 
 export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightProps) {
   const [confirming, setConfirming] = useState(false);
@@ -438,9 +419,7 @@ function RunResult({ run, now }: { readonly run: PluginUpdateRun; readonly now: 
       </p>
       {run.state === "updated" && run.pinned === false ? (
         <p className="loomwright-problem" data-testid="loomwright-update-nopin">
-          {run.cockpit != null && run.cockpit.sections !== "unchecked"
-            ? `${cockpitText(run.after ?? "(unknown)", run.cockpit)} Each start asks as an outward one would.`
-            : `Studio has no cockpit pin for Loomwright ${run.after ?? "(unknown)"}, and its contract declares no command effects. Until one is written, project pages fall back to Catch up, and every Loomwright command counts as outward (the strongest effect), so each start asks as an outward one would.`}
+          {`${cockpitText(run.after ?? "(unknown)", run.cockpit ?? { effects: "unread", sections: "unchecked" })} Each start asks as an outward one would.`}
         </p>
       ) : null}
       {run.state === "updated" && run.pinned === true ? (
