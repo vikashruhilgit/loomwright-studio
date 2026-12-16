@@ -616,13 +616,15 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
 /**
  * Queue one resume of `run`'s coordinator carrying `keys` (the launch an owner's Resume makes, with `coordinator_wake`
  * set) and record its `coordinator_wake` event with `extra`; answers the queue id, or `undefined` when the coordinator
- * has no kernel launch to copy (nothing queued). Writes only; every gate is the caller's, and the launch checks the run
+ * has no kernel launch to copy (nothing queued). With `opts.wakeStep` (D114: a kernel run step's end), the resume names
+ * that step as `wake_step`. Writes only; every gate is the caller's, and the launch checks the run
  * again before it starts (`staleCoordinatorWake`, single drain, admission). Call it inside a transaction.
  */
-export function queueCoordinatorWake(store: Store, run: LaneRunRow, keys: readonly string[], now: Date, extra: Readonly<Record<string, unknown>> = {}): number | undefined {
+export function queueCoordinatorWake(store: Store, run: LaneRunRow, keys: readonly string[], now: Date, extra: Readonly<Record<string, unknown>> = {}, opts: { readonly wakeStep?: string } = {}): number | undefined {
   const launch = runLaunchOf(store, run.coordinator_session);
   if (launch === undefined) return undefined;
-  const resume: Record<string, unknown> = { ...resumeRunOf(launch, run.parent_run_id), coordinator_wake: run.id };
+  // D114: a step end's wake names the step (never its words); the launch re-reads its end from the ledger (`stepWakeNote`).
+  const resume: Record<string, unknown> = { ...resumeRunOf(launch, run.parent_run_id), coordinator_wake: run.id, ...(opts.wakeStep === undefined ? {} : { wake_step: opts.wakeStep }) };
   const n = (store.prepare<[string, number], number>("SELECT COUNT(*) FROM events WHERE kind = ? AND json_extract(payload_json, '$.lane_run') = ?").pluck().get(COORDINATOR_WAKE_EVENT, run.id) ?? 0) + 1;
   const q = enqueueEvent(store, { kind: "message", payload: { agent: launch.agent, [AUTOMATE_RUN_KEY]: resume }, sourceRef: `${COORDINATOR_WAKE_REF}:${run.id}:${n}` }, now);
   appendEvent(store, COORDINATOR_WAKE_EVENT, { sessionId: run.coordinator_session, taskId: null }, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: [...keys], queue_id: q.id, joined: false, ...extra }, now.toISOString());

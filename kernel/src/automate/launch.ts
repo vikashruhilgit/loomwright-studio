@@ -146,6 +146,7 @@ import type { FixCommentOutcome, FixCommentRef } from "./owner-comment.js";
 // SQL-only leaf `./run-sessions.ts` so the approvals store can name it without importing this module.
 import { AUTOMATE_RUN_KEY, isStopAnswerPayload, lastSessionMessage, laterRunSessionOf, laterRunSessionsOf, queuedStopAnswerOf, retargetedAnswerPrompt, runLaunchOf } from "./run-sessions.js";
 import type { RunLaunch } from "./run-sessions.js";
+import { stepWakeNote } from "../sessions/run-steps.js";
 import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
 export { AUTOMATE_RUN_KEY };
 
@@ -220,6 +221,12 @@ export interface ResumeRunPayload extends RunAttribution {
    * runs under the run's own lanes in flight (`ResumeAs.coordinator`), and only while that run still reads `running`.
    */
   readonly coordinator_wake?: number;
+  /**
+   * D114: set only with `coordinator_wake`, by a kernel run step's end (`../sessions/run-steps.ts` `settle`): the step's
+   * id, never its words. The launch re-reads that step's end from the kernel's ledger (`stepWakeNote`) and, when it
+   * failed or reported STOPPED, gives the session the reason in its system prompt.
+   */
+  readonly wake_step?: string;
 }
 
 /** Any `automate_run` payload. */
@@ -590,7 +597,7 @@ function automateRunOf(eventId: number, payload: Readonly<Record<string, unknown
       return { kind, ...page, backlog: r.backlog, ...(Object.keys(flags).length === 0 ? {} : { flags }) };
     }
     if (!isRunId(r.run_id)) throw bad("run_id, a Loomwright run id");
-    return { kind: "resume", ...page, run_id: r.run_id, ...coordinatorWakeOf(r, bad) };
+    return { kind: "resume", ...page, run_id: r.run_id, ...coordinatorWakeOf(r, bad), ...wakeStepOf(r, bad) };
   }
   if (!isPositiveId(r.playbook)) throw bad("playbook, a positive integer");
   if (r.playbook_version !== null && r.playbook_version !== undefined && !isPositiveId(r.playbook_version)) throw bad("playbook_version, absent, null or a positive integer");
@@ -615,7 +622,7 @@ function automateRunOf(eventId: number, payload: Readonly<Record<string, unknown
   // A resume names the run, never a PR.
   if (kind === "resume") {
     if (!isRunId(r.run_id)) throw bad("run_id, a Loomwright run id");
-    return { kind, ...common, run_id: r.run_id, ...coordinatorWakeOf(r, bad) };
+    return { kind, ...common, run_id: r.run_id, ...coordinatorWakeOf(r, bad), ...wakeStepOf(r, bad) };
   }
   if (!isPositiveId(r.pr)) throw bad("pr, a positive integer");
   if (kind === "review_pr") {
@@ -647,6 +654,13 @@ function coordinatorWakeOf(r: Readonly<Record<string, unknown>>, bad: (what: str
   if (r.coordinator_wake === undefined) return {};
   if (!isPositiveId(r.coordinator_wake)) throw bad("coordinator_wake, absent or a positive integer");
   return { coordinator_wake: r.coordinator_wake };
+}
+
+/** D114: a resume payload's `wake_step`, checked: absent, or a run step id beside a `coordinator_wake`. */
+function wakeStepOf(r: Readonly<Record<string, unknown>>, bad: (what: string) => TypeError): { readonly wake_step?: string } {
+  if (r.wake_step === undefined) return {};
+  if (r.coordinator_wake === undefined || typeof r.wake_step !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(r.wake_step)) throw bad("wake_step, absent or a run step id beside coordinator_wake");
+  return { wake_step: r.wake_step };
 }
 
 /**
@@ -1111,9 +1125,12 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
   // `run_declared_checks` event follows it and cannot fail the step (`recordDeclaredChecks`). The manager's
   // Loomwright refusal (no install, or no readable `scripts/`) wrote no row, so it is stored, never retried as is.
   let handle: SessionHandle;
+  // D114: a coordinator woken by a kernel step that failed or reported STOPPED is told why, read now from the ledger.
+  const wakeNote = run.kind === "resume" && run.wake_step !== undefined && continuation === undefined ? stepWakeNote(store, run.wake_step, run.run_id) : undefined;
   const policy = {
     ...runPolicy,
     ...(settings.never !== undefined ? { never: settings.never } : {}),
+    ...(wakeNote === undefined ? {} : { runWakeNote: wakeNote }),
     ...(declared === undefined ? {} : { declaredChecks: declaredCheckWords(declared), ...(declared.base_sha === null ? {} : { declaredChecksBase: declared.base_sha }) }),
   };
   // An enabled playbook's run runs under the version the owner enabled, not the one the run was first prepared under: a

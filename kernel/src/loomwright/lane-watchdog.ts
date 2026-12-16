@@ -226,8 +226,12 @@ function comingFor(store: Store, run: LaneRunRow): string | undefined {
   if (live !== undefined) return `run_session_live: session ${live.id}`;
   const state = readActiveRunState(store, run.checkout);
   if (state.ok && state.lock.held) return "run_lock_held";
-  // D95: a kernel run step of the run still runs (a wave build, a lane wait): its end wakes the coordinator.
-  const step = openRunStepsOf(store, run.checkout, run.parent_run_id)[0];
+  // D95: a kernel run step of the run still runs (a wave build, a lane wait): its end wakes the coordinator. D113: by the
+  // kernel's ledger, live or not, as D101's re-arm reads it. A step whose group is gone but whose end the step check
+  // (every `RUN_STEP_CHECK_MS`) has not yet recorded still owes its end-wake; live, 2026-12-16 13:14:02Z, the watchdog
+  // woke coordinator 692 one second after wave-build exited, 692 never saw the build's STOPPED, and started another.
+  // Once the end is recorded (with its settle, no await between) the next pass reads the wait again.
+  const step = openRunStepsOf(store, run.checkout, run.parent_run_id, () => true)[0];
   if (step !== undefined) return `kernel_step_live: step ${step.step}`;
   return undefined;
 }

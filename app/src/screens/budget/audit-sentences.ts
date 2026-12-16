@@ -542,8 +542,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   // D95 (`kernel/src/sessions/run-steps.ts`): a coordinator's backgrounded Loomwright step run by the kernel itself.
   // `run_step_started` is its marker (`{step, command, run_id, pid, …}`); `run_step_ended` `{step, run_id, outcome:
   // "exited" | "died" | "killed", code, last_line}`; `run_step_settled` `{step, settled: "woke" | "joined" |
-  // "told_owner" | "looped" | "held" | "carded", why}` (`held`: D102's run-login card or D108's step-loop card, by `why`;
-  // `carded`: D110, `questions` `[{lane, tool_use_id}]`).
+  // "told_owner" | "looped" | "held" | "carded" | "duplicate", why}` (`held`: D102's run-login card or D108's step-loop
+  // card, by `why`; `carded`: D110, `questions` `[{lane, tool_use_id}]`; `duplicate`: D114, `holder`, the step holding the lock).
   run_step_started: (p, r) => {
     const g = reader(p);
     return `The kernel runs ${r.sessionId === null ? "a session's" : `session ${r.sessionId}'s`} background step${withText(g("run_id"), " for run ")} itself, so it keeps running when the session ends.`;
@@ -579,6 +579,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       const of = lanes.length === 0 ? "a lane's question" : `${one ? "the question" : "the questions"} of ${lanes.join(", ")}`;
       return `A kernel run step ended only to pass on ${of}, which ${one ? "its card in Approvals asks" : "their cards in Approvals ask"}, so the kernel woke no coordinator and left the answer to ${one ? "that card" : "those cards"}.`;
     }
+    // D114: Loomwright refused a second wave-build because another kernel step of the run holds its lock; that step's end reports the build.
+    if (f.settled === "duplicate") return `A kernel run step was refused because another build of the run was already running${paren(withText(g("holder"), "step ") || undefined)}, so the kernel woke no coordinator: that build's own end reports it.`;
     return `A kernel run step ended and the kernel told you${paren(g("why"))}.`;
   },
   // D98 (`kernel/src/sessions/step-loop.ts`): the same step of a run failed again with no lane, PR or owner event in
