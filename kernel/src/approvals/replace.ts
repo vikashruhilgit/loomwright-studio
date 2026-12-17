@@ -197,6 +197,66 @@ export function withdrawLaneCards(store: Store, ids: readonly number[], reason: 
   });
 }
 
+/** D132: why the kernel withdrew a run session's held card that relayed a lane question (`withdrawRelayCard`). */
+export type RelayWithdrawReason = "relayed_lane_question_answered" | "relayed_lane_question_gone";
+
+/** D132: the lane question a withdrawn relay card asked, and its answer when it had one. */
+export interface RelayedLane {
+  readonly parent_run_id: string;
+  readonly lane: string;
+  readonly tool_use_id: string;
+  readonly label: string | null;
+  readonly by: string | null;
+}
+
+/**
+ * D132: withdraw the pending owner-question card `id` of a run session because the lane question it relays was answered
+ * elsewhere (`relayed_lane_question_answered`, with the lane's answer) or left the lane inbox with none
+ * (`relayed_lane_question_gone`). Live, card #233: coordinator 740 held its relay of lane L4's LP-SAVE-NOTE for 11
+ * minutes after the Manager had answered L4 and L4 had relaunched, until the owner answered the card by hand. The same
+ * withdraw as `withdrawOwnerQuestions` (denied by the kernel, one `approval_decided` event with `withdrawn_question:
+ * <reason>`, here with `relayed_lane`), and the held call is told why (`relayWithdrawText`). The `status = 'pending'`
+ * guard leaves a card decided in between as it is. Returns whether it withdrew the card.
+ */
+export function withdrawRelayCard(store: Store, id: number, reason: RelayWithdrawReason, relayed: RelayedLane, at: string): boolean {
+  return store.transaction(() => {
+    const row = store.prepare<[number], { action: string; requesting_session: number | null }>("SELECT action, requesting_session FROM approvals WHERE id = ? AND status = 'pending'").get(id);
+    if (row === undefined) return false;
+    const changed = store
+      .prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'")
+      .run(WITHDRAWN_BY, at, id).changes;
+    if (changed !== 1) return false;
+    const lane = { parent_run_id: relayed.parent_run_id, lane: relayed.lane, tool_use_id: relayed.tool_use_id, label: relayed.label?.slice(0, MAX_ANSWER_TEXT) ?? null, by: relayed.by };
+    appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision: "deny", by: WITHDRAWN_BY, action: row.action, withdrawn_question: reason, relayed_lane: lane }, at);
+    return true;
+  });
+}
+
+/**
+ * D132: what the held `AskUserQuestion` call of a card `withdrawRelayCard` withdrew is told, or `undefined` for any other
+ * withdraw (the caller keeps its own text). Reads the card's `approval_decided` event; the label is untrusted text, quoted.
+ */
+export function relayWithdrawText(store: Store, id: number): string | undefined {
+  const p = store
+    .prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'approval_decided' AND json_valid(payload_json) AND json_extract(payload_json, '$.id') = ? ORDER BY id DESC LIMIT 1")
+    .pluck()
+    .get(id);
+  if (p === undefined) return undefined;
+  const e = JSON.parse(p) as { withdrawn_question?: unknown; relayed_lane?: Partial<RelayedLane> };
+  const lane = e.relayed_lane;
+  if (lane === undefined || typeof lane.lane !== "string" || typeof lane.tool_use_id !== "string") return undefined;
+  const which = `lane ${lane.lane}'s question ${lane.tool_use_id}`;
+  if (e.withdrawn_question === "relayed_lane_question_answered") {
+    const label = typeof lane.label === "string" ? ` with ${JSON.stringify(lane.label)}` : "";
+    const by = typeof lane.by === "string" ? ` by ${lane.by}` : "";
+    return `This question relayed ${which}, which was already answered${label}${by}, so Studio withdrew this card. The lane has its answer: don't ask it again and don't run lane-answer for it.`;
+  }
+  if (e.withdrawn_question === "relayed_lane_question_gone") {
+    return `This question relayed ${which}, which the lane no longer asks (Loomwright's inbox no longer lists it, with no answer recorded), so Studio withdrew this card. Read the lane's state again before you ask anything; don't run lane-answer for it.`;
+  }
+  return undefined;
+}
+
 /**
  * Where a lane question's answer came from when its card was not what answered it (item 11): Loomwright's answer file
  * (`readLaneAnswer`, `../loomwright/lanes.ts`), with who answered it in Studio (`lane_answered`'s `by`: the owner on the
