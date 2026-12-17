@@ -135,6 +135,7 @@ import { deadLockOf, releaseKernelLock } from "../loomwright/run-lock.js";
 import { discardRunningIn } from "./discard-guard.js";
 import { RUN_QUEUE_RECHECK_MS, RUN_QUEUED, checkoutBusy, queueGate } from "./run-queue.js";
 import { committedReads } from "../loomwright/run-state-checkout.js";
+import { wakeReasonNote } from "../loomwright/coordinator-wake.js";
 import { pageRunRefusal } from "../loomwright/project-crew.js";
 import { declaredCheckWords, readDeclaredChecks, unrunnableDeclaredChecks } from "./declared-checks.js";
 import type { DeclaredChecksRead } from "./declared-checks.js";
@@ -1126,7 +1127,13 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
   // Loomwright refusal (no install, or no readable `scripts/`) wrote no row, so it is stored, never retried as is.
   let handle: SessionHandle;
   // D114: a coordinator woken by a kernel step that failed or reported STOPPED is told why, read now from the ledger.
-  const wakeNote = run.kind === "resume" && run.wake_step !== undefined && continuation === undefined ? stepWakeNote(store, run.wake_step, run.run_id) : undefined;
+  // D118: any other coordinator wake is told which lane events it was woken for (the kernel's words, never Loomwright's).
+  const wakeNote =
+    run.kind !== "resume" || continuation !== undefined || run.coordinator_wake === undefined
+      ? undefined
+      : run.wake_step !== undefined
+        ? stepWakeNote(store, run.wake_step, run.run_id)
+        : wakeReasonNote(store, ctx.event.id);
   const policy = {
     ...runPolicy,
     ...(settings.never !== undefined ? { never: settings.never } : {}),

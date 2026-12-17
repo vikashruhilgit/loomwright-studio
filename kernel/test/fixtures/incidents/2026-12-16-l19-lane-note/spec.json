@@ -1,0 +1,48 @@
+{
+ "run": "automate-2026-12-09-005520",
+ "history_kinds": [
+  "run_step_started",
+  "run_step_ended",
+  "run_step_settled",
+  "run_step_loop",
+  "run_step_loop_settled",
+  "run_step_kill_incomplete",
+  "lane_wait_started",
+  "lane_wait_ended",
+  "lane_watchdog",
+  "lane_watchdog_settled",
+  "coordinator_wake",
+  "coordinator_wake_cleared",
+  "coordinator_wake_rearmed",
+  "coordinator_wake_unlaunched",
+  "lane_answered",
+  "lane_note_sent",
+  "lane_stop",
+  "run_reply_sent",
+  "automate_run_retired",
+  "approval_requested",
+  "approval_decided",
+  "run_login_expired",
+  "run_login_settled",
+  "run_stall_started",
+  "run_stall_ended",
+  "event_enqueued",
+  "session_status"
+ ],
+ "window_kinds": [
+  "lane_states_seen",
+  "loomwright_auto_resume",
+  "lane_card_delivery",
+  "system_wake_detected",
+  "session_group_recorded",
+  "session_group_skipped"
+ ],
+ "run_file_head_lines": 8,
+ "incident": "2026-12-16-l19-lane-note",
+ "about": "The owner's Tell this lane note to L19 (event 129620): Loomwright queued it 16 s after Send while the app said the kernel took too long and then that the lane was working (D116).",
+ "window": {
+  "from_id": 129600,
+  "to_id": 129625
+ },
+ "history_from_id": 129600
+}

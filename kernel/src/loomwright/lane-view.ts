@@ -371,7 +371,7 @@ export function scopeOutcome(lane: string, decision: ScopeDecision | undefined, 
     return { ok: true, status: "released", line: `${lane} is released and relaunched${how}.`, lines };
   }
   if (find(/^lane-scope-decide: deferred /) !== undefined)
-    return { ok: true, status: "deferred", line: `${lane} left this wave: its item stays open for the next wave, the lane is removed and its work kept in salvage.`, lines };
+    return { ok: true, status: "deferred", line: `${lane} was set aside: its item stays open for a later lane, the lane is removed and its work kept in salvage.`, lines };
   if (find(/^lane-scope-decide: dropped /) !== undefined)
     return { ok: true, status: "dropped", line: `${lane} is stopped: its item is checked off as skipped, the lane is removed and its work kept in salvage.`, lines };
   return { ok: true, status: "done", line: lines[lines.length - 1] ?? `Loomwright answered ${lane}.`, lines };

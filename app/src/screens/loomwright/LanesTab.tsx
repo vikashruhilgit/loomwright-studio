@@ -4,7 +4,8 @@
 //   - where the lane stands (the kernel's own `readLanesOf`, the read behind the Tasks card's lane summary) and
 //     Loomwright's finer word when it says more;
 //   - its step strip (Loomwright's timeline: Pick, Plan, Build, Heal, Drain, Decide, Merge), start time and elapsed;
-//   - tokens (the kernel's count from the lane's stream logs), its wave, branch, PR and CI (the kernel's PR tracker,
+//   - who acts next on it (D118: the lane, Loomwright's coordinator, the owner, or nobody, from Loomwright's state);
+//   - tokens (the kernel's count from the lane's stream logs), the wave PR it goes out in (a wave run only), branch, PR and CI (the kernel's PR tracker,
 //     only for a PR it tracks; Loomwright's CI slot when the lane queues for one);
 //   - recent progress lines from the lane's newest stream log;
 //   - its pending question, answered with the Queue tab's own `QuestionRow` (a scope hold with its `ScopeHoldRow`), through
@@ -16,7 +17,11 @@
 //
 // A completed lane (done, which is Loomwright's `removed`, or abandoned, or one whose PR merged) with no pending question
 // is one line by default: lane, state, item, PR and its state. The owner opens it to see the full block. Live, parked
-// and questioned lanes are always full, so a wave's finished lanes don't push its working ones down the page.
+// and questioned lanes are always full, so a run's finished lanes don't push its working ones down the page.
+//
+// D118: above the lanes, the run's lane pool: a per-PR run (`wave: off`) says each lane's PR merges on its own, and
+// Loomwright's last fill (`lane-status --json` `fill`), when it reports one, reads "Running K of N lanes" with one line
+// per slot that runs no lane, in Loomwright's words, saying whether the owner can free it. Without a fill, nothing.
 //
 // Above the lanes, the run's coordinator: its newest session's last message and, once that turn has ended, the Tasks
 // card's own reply box (`RunReply`, `POST /automate/paused-runs/:run_id/reply`), which continues that session. The
@@ -33,7 +38,7 @@
 // and the logs renders as React text only; PR links only for github.com URLs. The page never merges, never edits a lane
 // or a run file, and the kernel refuses its Stop and its notes to a kernel-started session.
 import { useEffect, useId, useRef, useState } from "react";
-import type { LaneDetail, LaneLogLine, LanePageView, LaneStopResponse, LaneTellState, PausedRunsResponse } from "../../api/contract";
+import type { LaneDetail, LaneFill, LaneFillSlot, LaneLogLine, LanePageView, LaneStopResponse, LaneTellState, PausedRunsResponse } from "../../api/contract";
 import type { Reply } from "../schedules/model";
 import { Badge } from "../../components/Badge/Badge";
 import type { BadgeTone } from "../../components/Badge/Badge";
@@ -129,12 +134,59 @@ function heldMs(holds: LaneDetail["holds"], start: number, end: number): number 
   return Math.min(sum, end - start);
 }
 
-/** The wave line: `Wave 2 (open), PR #41` or `Wave 3, being worked now`. */
+/**
+ * The wave line of a wave run's lane (D118: what the lane's work goes out in, never "being worked now"): `Wave 2
+ * (open)` for a built wave, `Wave 3, whose PR is not built yet` for the wave its lanes still work on. A per-PR run's lanes have
+ * no wave (Loomwright reports none), so the page shows no wave line for them.
+ */
 export function waveText(wave: LaneDetail["wave"]): string | null {
   if (wave === null) return null;
   const name = wave.wave === null ? "A wave" : `Wave ${wave.wave}`;
-  if (wave.state === "working") return `${name}, being worked now`;
+  if (wave.state === "working") return `${name}, whose PR is not built yet`;
   return `${name}${wave.state === null ? "" : ` (${safe(wave.state)})`}`;
+}
+
+/** D118: `Running 2 of 3 lanes`, Loomwright's own count from its last fill. */
+export function fillHead(fill: LaneFill): string {
+  return `Running ${fill.running} of ${fill.max} ${fill.max === 1 ? "lane" : "lanes"}`;
+}
+
+/** D118: one slot's line, Loomwright's words: `Slot 2: <reason> (you can free it: <fix>)` or `(clears when: <fix>)`. */
+export function fillSlotText(slot: LaneFillSlot): string {
+  const fix = slot.fix === null ? "" : slot.fixable ? ` (you can free it: ${safe(slot.fix)})` : ` (clears when: ${safe(slot.fix)})`;
+  return `Slot ${slot.slot}: ${safe(slot.text)}${fix}`;
+}
+
+/**
+ * D118: the run's lane pool above its lanes. A per-PR run says its lane PRs merge on their own; Loomwright's last fill,
+ * when it reports one, shows running K of N and one line per slot that runs no lane. Nothing when Loomwright reports
+ * neither: no count or reason is made up.
+ */
+function LanePool({ run }: { readonly run: LanePageView }) {
+  const fill = run.fill ?? null;
+  if (run.mode !== "per_pr" && fill === null) return null;
+  return (
+    <div className="loomwright-area" data-testid="lanes-pool">
+      {run.mode === "per_pr" ? <p data-testid="lanes-mode">Each lane's PR merges on its own: this run builds no wave PR.</p> : null}
+      {fill === null ? null : (
+        <>
+          <p data-testid="lanes-fill">
+            <strong>{fillHead(fill)}</strong>
+            {fill.at === null ? null : <span className="loomwright-quiet">{` at Loomwright's last fill, ${timeText(fill.at)}`}</span>}
+          </p>
+          {fill.slots.length === 0 ? null : (
+            <ul className="loomwright-items" aria-label="Why the other slots run no lane">
+              {fill.slots.map((sl) => (
+                <li key={sl.slot} className="loomwright-item" data-testid="lanes-fill-slot" data-slot={sl.slot}>
+                  {fillSlotText(sl)}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </div>
+  );
 }
 
 /** A read's local clock time, `HH:MM:SS`. */
@@ -347,18 +399,28 @@ function LaneBlock({
             <dt>Tokens</dt>
             <dd data-testid="lanes-tokens">{`${tokenWords(lane.counted_tokens)}${lane.partial ? " or more" : ""}`}</dd>
           </div>
-          <div>
-            <dt>Wave</dt>
-            <dd data-testid="lanes-wave">
-              {wave ?? "—"}
-              {lane.wave?.pr == null ? null : (
-                <>
-                  {" "}
-                  <PrLink api={api} pr={lane.wave.pr} />
-                </>
-              )}
-            </dd>
-          </div>
+          {lane.next == null ? null : (
+            <div>
+              <dt>Who acts next</dt>
+              <dd data-testid="lanes-next" data-who={lane.next.who}>
+                {safe(lane.next.words)}
+              </dd>
+            </div>
+          )}
+          {wave === null ? null : (
+            <div>
+              <dt>Goes out in</dt>
+              <dd data-testid="lanes-wave">
+                {wave}
+                {lane.wave?.pr == null ? null : (
+                  <>
+                    {" "}
+                    <PrLink api={api} pr={lane.wave.pr} />
+                  </>
+                )}
+              </dd>
+            </div>
+          )}
           <div>
             <dt>Branch</dt>
             <dd data-testid="lanes-branch">{lane.branch === null ? "—" : <ClippedValue value={safe(lane.branch)} what="branch" mono />}</dd>
@@ -652,6 +714,7 @@ function RunLanesPage({ api, workspace, runId, focusLane, pollMs }: { readonly a
       </div>
       {failed === undefined || staleAt === null ? null : <Note testId="lanes-stale">{staleLanesText(failed, staleAt)}</Note>}
       {run.read_error === null ? null : <Note testId="lanes-read-error">{`Loomwright's lane state can't be read now (${safe(run.read_error)}); the kernel's own reads still show.`}</Note>}
+      {run.settled ? null : <LanePool run={run} />}
       {run.settled ? null : <CoordinatorReply api={api} workspace={workspace} runId={run.parent_run_id} pollMs={pollMs} />}
       {run.settled ? null : <OverlapSummary view={overlap.view} reading={overlap.reading} onRefresh={overlap.refresh} problem={overlap.problem} />}
       {run.lanes.length === 0 ? (
@@ -716,7 +779,9 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
         <a className="loomwright-link loomwright-mono" href={lanesLink(workspace, runId)}>
           {safe(runId)}
         </a>
-        <span className="loomwright-quiet">{`${live.length} ${live.length === 1 ? "lane" : "lanes"} working${done > 0 ? `, ${done} finished` : ""}`}</span>
+        <span className="loomwright-quiet" data-testid="lanes-now-count">
+          {run.fill == null ? `${live.length} ${live.length === 1 ? "lane" : "lanes"} working${done > 0 ? `, ${done} finished` : ""}` : `${fillHead(run.fill)}${done > 0 ? `, ${done} finished` : ""}`}
+        </span>
       </div>
       {live.length === 0 ? (
         <Note>No lane is working right now.</Note>
@@ -738,6 +803,11 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
                   )}
                 </span>
                 {l.item === null ? null : <span className="loomwright-mono loomwright-quiet loomwright-item-evidence">{safe(l.item)}</span>}
+                {l.next == null ? null : (
+                  <span className="loomwright-quiet loomwright-item-evidence" data-testid="lanes-now-next">
+                    {`Next: ${safe(l.next.words)}`}
+                  </span>
+                )}
                 {latest === undefined || latest === null ? null : (
                   <ClippedValue value={printable(latest.text, false)} what="log line" className="loomwright-quiet" testId="lanes-now-log" />
                 )}
