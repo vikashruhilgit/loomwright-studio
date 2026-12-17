@@ -441,12 +441,28 @@ function runConfigValue(line: string, key: string): string | undefined {
 }
 
 /**
+ * The ` (source: flag|profile|default)` marker Loomwright 18.28.0 writes after the `mode:` and
+ * `trust_unprotected:` values (`skills/automate-loop/run-file.md` §3; a field without one is legacy, read as is).
+ * Only these three words: the driver strips any `(source: *)` (`ns_cfg_val`), but an unknown word is not
+ * Loomwright's own line, so the kernel leaves it on and the value then reads as no safe value (fail closed, D127).
+ */
+const RUN_CONFIG_SOURCE = / \(source: (?:flag|profile|default)\)$/;
+
+/** A `mode:` or `trust_unprotected:` value with its one trailing source marker removed (D127). Pure. */
+function runConfigSetting(line: string, key: string): string | undefined {
+  const v = runConfigValue(line, key);
+  return v === undefined ? undefined : v.replace(RUN_CONFIG_SOURCE, "");
+}
+
+/**
  * The absolute run-file path a Write call creates, when its content is a
  * safe-mode run file, else `undefined` (pure: the session manager then checks
  * that nothing exists at the path, `loomwright_run_file_created`). Read as the
  * 17.38.0 driver reads the file (`ns_refresh`, `ns_mode`, `ns_trust`): the
  * `## Run Config` section's FIRST `- mode: ` line must exist and say
- * `mode: safe`, and `trust_unprotected` there must be absent or `false`; and
+ * `mode: safe`, and `trust_unprotected` there must be absent or `false`, each
+ * value with or without Loomwright 18.28.0's one trailing
+ * ` (source: flag|profile|default)` marker (D127; any other text stays refused); and
  * the content holds no `- ready_sha:` line (the READY head `--merge-parked`
  * trusts is the driver's to write). Only `Write` (a whole new file): an Edit
  * or NotebookEdit changes a file that already exists. A relative path is
@@ -569,8 +585,8 @@ export function safeRunFileCreation(toolName: string, toolInput: unknown, cwd: s
   const end = lines.findIndex((l, i) => i > start && l.startsWith("## "));
   const section = lines.slice(start + 1, end === -1 ? undefined : end);
   const modeLine = section.find((l) => l.startsWith("- mode: "));
-  if (modeLine === undefined || runConfigValue(modeLine, "mode") !== "safe") return undefined;
-  const trust = runConfigValue(modeLine, "trust_unprotected");
+  if (modeLine === undefined || runConfigSetting(modeLine, "mode") !== "safe") return undefined;
+  const trust = runConfigSetting(modeLine, "trust_unprotected");
   if (trust !== undefined && trust !== "false") return undefined;
   return resolve(raw.startsWith("/") ? "/" : (cwd as string), raw);
 }
