@@ -52,7 +52,8 @@ import { appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
-import { COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_REARMED_EVENT, COORDINATOR_WAKE_REF, LANE_STATES_EVENT, isRepeatWake, queueCoordinatorWake, queuedLaunchOf } from "../loomwright/coordinator-wake.js";
+import { COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_REARMED_EVENT, COORDINATOR_WAKE_REF, LANE_STATES_EVENT, isRepeatWake } from "../loomwright/coordinator-wake.js";
+import { requestWake } from "../loomwright/wake-supervisor.js";
 import { lastCoordinatorMessage } from "../loomwright/run-stall.js";
 import { KERNEL_CARD_WAKE_BYS, ownerDecisionProgress, recheckKernelCards } from "./kernel-cards.js";
 import type { CardRecheck } from "./kernel-cards.js";
@@ -469,10 +470,12 @@ export function settleStepLoopCards(store: Store, now: Date): { readonly approva
       let outcome: string;
       let queueId: number | undefined;
       if (row.status !== "approved") outcome = "left";
-      else if (run === undefined || queuedLaunchOf(store, run.parent_run_id, run.checkout) !== undefined) outcome = "not_woken";
+      else if (run === undefined) outcome = "not_woken";
       else {
-        queueId = queueCoordinatorWake(store, run, [], now, { by: STEP_LOOP_CARD_WAKE_BY, approval_id: row.id });
-        outcome = queueId === undefined ? "not_woken" : "woke";
+        // D124: through the supervisor (joined to a queued launch, or one wake that says why).
+        const w = requestWake(store, run, { owner: "step_loop_card", transition: `card ${row.id}`, reasons: [`the owner approved card #${row.id} (${row.action})`], now, extra: { approval_id: row.id } });
+        if (w.woke) queueId = w.queue_id;
+        outcome = w.woke ? "woke" : "not_woken";
       }
       appendEvent(store, RUN_STEP_LOOP_SETTLED_EVENT, { sessionId: null, taskId: null }, { approval_id: row.id, lane_run: p.lane_run, outcome, decided_by: row.decided_by, ...(queueId === undefined ? {} : { queue_id: queueId }) }, at);
       out.push({ approval_id: row.id, outcome });
