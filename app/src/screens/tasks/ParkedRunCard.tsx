@@ -623,7 +623,7 @@ export function RunReply({ run, offline, onReply }: { readonly run: PausedRunVie
           <div className="field">
             <textarea
               id={replyId}
-              className="field-control parked-run-reply-text"
+              className="field-control"
               rows={2}
               maxLength={RUN_REPLY_MAX}
               disabled={sending || offline}

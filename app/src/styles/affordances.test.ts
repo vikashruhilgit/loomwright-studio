@@ -45,6 +45,13 @@ describe("text-entry controls are visibly controls", () => {
     const rest = /\n\.field \{([^}]*)\}/.exec(css)?.[1] ?? "";
     expect(rest).toMatch(/border:\s*1px solid var\(--border\)/);
     expect(css).toMatch(/:not\(\.field\) > \.field-control \{[^}]*border:\s*1px solid var\(--border\)/);
+    // Hover darkens the edge (never while focused); a disabled field steps back to a hairline on the sunken fill.
+    expect(/\n\.field:hover:not\(:focus-within\) \{([^}]*)\}/.exec(css)?.[1] ?? "").toMatch(/border-color:\s*var\(--ink-tertiary\)/);
+    const disabled = /\n\.field:has\(> \.field-control:disabled\) \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(disabled).toMatch(/border-color:\s*var\(--hairline\)/);
+    expect(disabled).toMatch(/background:\s*var\(--surface-sunken\)/);
+    // The disabled rule comes after hover, so at equal specificity a disabled field never darkens on hover.
+    expect(css.indexOf(".field:has(> .field-control:disabled)")).toBeGreaterThan(css.indexOf(".field:hover:not(:focus-within)"));
     const composer = /\n\.composer \{([^}]*)\}/.exec(css)?.[1] ?? "";
     expect(composer).toMatch(/border:\s*1px solid var\(--border\)/);
     const memory = readFileSync(join(SRC, "screens/memory/memory.css"), "utf8");
