@@ -61,3 +61,29 @@ export function useResource<N extends ResourceName>(name: N, api: StudioBridge =
   }, [store, name]);
   return useSyncExternalStore(store.subscribe, () => store.resource(name));
 }
+
+/** The id of the newest roster event in `snapshot`'s feed (`agent_*`, not `agent_message_*`), 0 when none. */
+export function rosterEventIdOf(snapshot: LiveSnapshot): number {
+  const { eventLog } = snapshot;
+  for (let i = eventLog.length - 1; i >= 0; i -= 1) {
+    const e = eventLog[i];
+    if (e !== undefined && e.kind.startsWith("agent_") && !e.kind.startsWith("agent_message_")) return e.id;
+  }
+  return 0;
+}
+
+/**
+ * The newest roster event's id (`rosterEventIdOf`): what Team and the Chat composer refetch a member's
+ * `GET /agents/:id` on (an `agent_settings_set` from a charter change among them). A number, so a feed
+ * frame of another kind re-renders nothing.
+ */
+export function useRosterEventId(api: StudioBridge = getBridge()): number {
+  const store = useHeldStore(api);
+  return useSyncExternalStore(store.subscribe, () => rosterEventIdOf(store.getSnapshot()));
+}
+
+/** `api`'s store's connection state (`live`, `reconnecting` once it was live and is not now, ...), as a string so other changes re-render nothing. */
+export function useConnectionState(api: StudioBridge = getBridge()): LiveSnapshot["connection"]["state"] {
+  const store = useHeldStore(api);
+  return useSyncExternalStore(store.subscribe, () => store.getSnapshot().connection.state);
+}
