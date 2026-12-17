@@ -67,6 +67,7 @@ describe("parseSettings: the contract's known fields, nothing else", () => {
       loomwright: { ok: true, installPath: "/Users/o/.claude/plugins/loomwright" },
       // wa-c: absent from an older kernel, so no "Wright's tools" block.
       wrightTools: null,
+      slackApp: null,
     });
     // lq8 (D60): the run provider and the recorded choice; a malformed one reads as absent.
     expect(parseSettings(body({ runs_provider: { in_use: "cli-login", chosen: "cli-login" } }))?.runsProvider).toEqual({ inUse: "cli-login", chosen: "cli-login" });
@@ -83,6 +84,11 @@ describe("parseSettings: the contract's known fields, nothing else", () => {
     });
     // An older kernel sends no upgrade_pending: read as false, the rest still reads.
     expect(parseSettings(body({ wright_tools: { status: "proposed", missing } }))?.wrightTools?.upgradePending).toBe(false);
+    // D134: the build's Slack app, a boolean only; anything else (or an older kernel's absent field) is null.
+    expect(parseSettings(body({ build: { slack_app: true } }))?.slackApp).toBe(true);
+    expect(parseSettings(body({ build: { slack_app: false } }))?.slackApp).toBe(false);
+    expect(parseSettings(body({ build: { slack_app: "1" } }))?.slackApp).toBeNull();
+    expect(parseSettings(body({ build: null }))?.slackApp).toBeNull();
     expect(parseSettings(body({ wright_tools: null }))?.wrightTools).toBeNull();
     for (const bad of ["junk", 7, [], { status: 7, missing: [] }, { status: "owner" }, { status: "owner", missing: "Read" }]) {
       const reply = viewReply({ kind: "ok", status: 200, body: body({ wright_tools: bad }) as never });

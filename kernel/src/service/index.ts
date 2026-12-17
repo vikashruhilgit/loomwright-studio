@@ -28,6 +28,7 @@ export {
   STDOUT_LOG_FILENAME,
   ServiceError,
   THROTTLE_INTERVAL_SECONDS,
+  UNREAD_PLIST_BUILD_VALUES_WARNING,
   VERSION_MANAGER_DIRS,
   claudeCliToolWarning,
   copyKernelApp,
@@ -46,6 +47,15 @@ export {
   verifyServiceStart,
   versionManagerWarning,
 } from "./launchd.js";
+export {
+  BUILD_CONFIG_FILENAME,
+  CARRIED_BUILD_VALUES,
+  carriedBuildValuesWarning,
+  carryBuildConfig,
+  plistDistDir,
+  readBuildConfigObject,
+} from "./build-config.js";
+export type { CarriedBuildConfig } from "./build-config.js";
 export type {
   InstallResult,
   LaunchctlPrintFacts,

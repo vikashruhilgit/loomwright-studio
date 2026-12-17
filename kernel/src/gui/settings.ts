@@ -3,7 +3,7 @@
 // is set up and sets no policy. Every gui route is an owner route that needs the
 // API token: none sets `unauthenticated`. The route is read-only: nothing is written.
 //
-//   GET /settings                {provider, providers, provider_source, pending_provider, data_dir, notifier, loomwright, wright_tools}
+//   GET /settings                {provider, providers, provider_source, pending_provider, data_dir, notifier, loomwright, wright_tools, build}
 //   PUT /settings/auth-provider  {provider}  the owner's choice of provider (D42)
 //   PUT /settings/api-key        {key}       store the owner's API key in the Keychain (D42)
 //   PUT /settings/runs-auth-provider {provider|null}  the provider Loomwright's runs use (lq8, D60)
@@ -39,6 +39,9 @@
 //     next top-level read of Wright's settings, so the owner has nothing to
 //     edit. False for any other file. `null` when the file is absent or is not
 //     a readable settings object, never a 503.
+//   - `build`: `{slack_app}`, whether this build carries the Slack app a Slack
+//     connect goes through (D76, D134): `slackBuildClientId()` read afresh, so it
+//     is what a Connect would find. A boolean only: the client ID never leaves it.
 // A missing piece is a refusal, never a throw: `503 {"error":"settings_unavailable","reason":...}`
 // with reason `no_status_view` (the request carries no `StatusView`),
 // `no_auth_provider` or `no_loomwright_reader`.
@@ -50,6 +53,7 @@ import { readProviderMetadata } from "../auth/metadata.js";
 import { isWholeApiKey } from "../auth/token-shape.js";
 import { isUpgradableToolPolicy, proposedToolsMissing, readWrightToolPolicy } from "../agents/past-tool-lists.js";
 import { KERNEL_TOOL_PREFIX, TOOL_JOBS, catalogueTool } from "../features/catalogue.js";
+import { slackBuildClientId } from "../integrations/mcp/slack.js";
 import { chooseNotifier } from "../notifications/notifier.js";
 import type { NotifierChoice } from "../notifications/notifier.js";
 import type { GuiPart } from "./types.js";
@@ -116,6 +120,7 @@ async function settings(req: ContributedRouteRequest): Promise<ContributedRouteR
       notifier: notifierKindOf(chooseNotifier()),
       loomwright,
       wright_tools: wrightTools(req),
+      build: { slack_app: slackBuildClientId() !== undefined },
     },
   };
 }

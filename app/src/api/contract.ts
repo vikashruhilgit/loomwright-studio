@@ -2036,6 +2036,11 @@ export interface SettingsResponse {
     readonly missing: readonly { readonly name: string; readonly job: string | null; readonly purpose: string | null }[];
     readonly upgrade_pending?: boolean;
   } | null;
+  /**
+   * D134: what this build carries. `slack_app` is whether it carries the Slack app a Slack connect goes through (D76);
+   * a boolean only, never the client ID. Absent from an older kernel.
+   */
+  readonly build?: { readonly slack_app: boolean };
 }
 
 /** `PUT /settings/auth-provider` (D42): the provider the owner chooses for every session. */

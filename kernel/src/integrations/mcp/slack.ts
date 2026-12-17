@@ -12,6 +12,9 @@
 // public repository: it names the workspace the app lives in. A PKCE client ID
 // is not a secret (the token exchange needs the verifier). A build without one
 // refuses a Slack connect with `client_unavailable`; nothing is ever typed.
+// With the variable unset, a personal build reads the owner's build values file
+// (`~/.config/loomwright-studio/build.json`), and `service install` carries an
+// installed ID into a new build that has none (D134).
 //
 // Everything here is data: the address, the user scopes the manifest asks for,
 // the port, the tools in the owner's words and the pinned write list. Which

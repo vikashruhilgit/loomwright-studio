@@ -199,6 +199,20 @@ describe("the states", () => {
     expect(screen.queryByTestId(IDS.band)).toBeNull();
   });
 
+  it("D134: the Kernel pane says whether this build carries the Slack app; an older kernel's answer shows no row", async () => {
+    await start(() => ok(settingsBody({ extra: { build: { slack_app: true } } })));
+    expect(text(IDS.slackApp)).toBe("in this build");
+    cleanup();
+    await start(() => ok(settingsBody({ extra: { build: { slack_app: false } } })));
+    expect(text(IDS.slackApp)).toBe("not in this buildSlack can't connect until the kernel is built with the Slack app");
+    cleanup();
+    await start(() => ok(settingsBody({ extra: { build: { slack_app: "yes" } } })));
+    expect(screen.queryByTestId(IDS.slackApp)).toBeNull();
+    cleanup();
+    await start();
+    expect(screen.queryByTestId(IDS.slackApp)).toBeNull();
+  });
+
   it("a Loomwright that is not usable shows its reason, not a path", async () => {
     await start(() => ok(settingsBody({ loomwright: { status: "error", reason: "not_found", path: "/p", message: "no install" } })));
     expect(text(IDS.loomwright)).toBe("errornot_found");

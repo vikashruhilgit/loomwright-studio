@@ -74,6 +74,7 @@ import { fileURLToPath } from "node:url";
 import { API_TOKEN_KEYCHAIN_SERVICE } from "../api/token.js";
 import type { KeychainReader } from "../auth/keychain.js";
 import { AUTH_PROVIDER_ENV, authProviderFromEnv } from "../auth/provider-env.js";
+import { BUILD_CONFIG_FILENAME, carriedBuildValuesWarning, carryBuildConfig, plistDistDir, readBuildConfigObject } from "./build-config.js";
 import { isProtectedPath, protectedLocationsText } from "../protected-paths.js";
 import { DATA_DIR_ENV, resolveDataDir } from "../store/store.js";
 
@@ -458,6 +459,8 @@ export interface InstallResult extends ServiceResult {
   readonly previous: PreviousAgent;
   /** `kernel.err.log`'s size just before the bootstrap: a failed start shows only what was written after it (log window). */
   readonly errLogOffset: number;
+  /** D134: the build values (keys only) taken from the installed copy because the new build lacks them. Absent when none. */
+  readonly carriedBuildValues?: readonly string[];
 }
 
 export interface UninstallResult extends ServiceResult {
@@ -683,6 +686,13 @@ export const PREVIOUS_PLIST_FILENAME = ".previous.plist";
 export const NO_PREVIOUS_FILENAME = ".previous.none";
 
 /**
+ * D134: install's warning when the current plist does not name a `…/dist/daemon.js` it can read, so the build values
+ * it carries are looked for only in this version's installed copy.
+ */
+export const UNREAD_PLIST_BUILD_VALUES_WARNING =
+  "studio service: warning: the current plist names no kernel install can read, so build values (the Slack app) are carried only from this version's installed copy (D134)";
+
+/**
  * Install's warning when it finds a rollback point (a kept copy or a saved plist) an earlier install left: that install
  * was interrupted before its start check ended, so its kernel was never verified and the rollback point stays.
  */
@@ -699,7 +709,9 @@ export const INTERRUPTED_INSTALL_WARNING =
  * failed start can put it back) unless a copy is already kept there: that one,
  * an interrupted install's rollback point, stays and the replaced copy is removed. A failure removes the temp dir and leaves an
  * existing copy as it was. Other versions are never touched here
- * (`removeOldKernelApps`, after a verified start). Returns the copy's path.
+ * (`removeOldKernelApps`, after a verified start). `buildConfig`, when given, is
+ * written as the copy's `dist/build-config.json` before the rename (D134), so the
+ * copy is never in place without it. Returns the copy's path.
  */
 export function copyKernelApp(
   sourceRoot: string,
@@ -707,6 +719,7 @@ export function copyKernelApp(
   version: string,
   copy: (from: string, to: string) => void = defaultCopy,
   keepReplaced = false,
+  buildConfig?: string,
 ): string {
   if (!VERSION_DIR.test(version)) throw new ServiceError(`studio service: ${JSON.stringify(version)} is not a usable version dir name`);
   const modules = productionModules(sourceRoot);
@@ -721,6 +734,7 @@ export function copyKernelApp(
   try {
     mkdirSync(tmp);
     copy(join(sourceRoot, "dist"), join(tmp, "dist"));
+    if (buildConfig !== undefined) writeFileSync(join(tmp, "dist", BUILD_CONFIG_FILENAME), buildConfig, { mode: 0o644 });
     copy(join(sourceRoot, "package.json"), join(tmp, "package.json"));
     for (const module of modules) {
       mkdirSync(dirname(join(tmp, module)), { recursive: true });
@@ -796,6 +810,11 @@ export function versionManagerWarning(nodePath: string, homeDir: string): string
  * checkout, never copies an installed copy onto itself). A `nodePath` under a
  * version manager is warned about (`deps.warn`), not refused.
  *
+ * D134: a build value the installed copy carries (`dist/build-config.json`, the
+ * copy the current plist runs, else `<dataDir>/app/<version>`) and the new build
+ * lacks is carried into the new copy, with a warning naming the key, never the
+ * value. A value the new build carries wins.
+ *
  * Loaded is not running: the caller runs `verifyServiceStart` next, and only
  * then removes older versions (`removeOldKernelApps`).
  */
@@ -845,14 +864,25 @@ export function installService(options: ServiceOptions = {}, deps: ServiceDeps =
     mkdirSync(appRoot, { recursive: true });
     writeFileAtomic(creating, previousPlist ?? "");
   }
+  // D134: read before the copy replaces the installed one. The installed copy is the one the current plist runs.
+  const plistDist = plistDistDir(previousPlist);
+  // A previous plist install can't read (not renderPlist's shape) falls back to this version's copy, said aloud: a
+  // carry skipped there must never be silent.
+  if (previousPlist !== undefined && plistDist === undefined) r.warn(UNREAD_PLIST_BUILD_VALUES_WARNING);
+  const installedDist = plistDist ?? join(appDir, "dist");
+  const carry = carryBuildConfig(
+    readBuildConfigObject(join(installedDist, BUILD_CONFIG_FILENAME)),
+    readBuildConfigObject(join(sourceRoot, "dist", BUILD_CONFIG_FILENAME)),
+  );
   try {
     // With no previous agent, a copy this replaces is an interrupted install's, never verified: dropped, not kept.
-    copyKernelApp(sourceRoot, appRoot, version, r.copy, previousPlist !== undefined);
+    copyKernelApp(sourceRoot, appRoot, version, r.copy, previousPlist !== undefined, carry?.text);
   } catch (err) {
     // Nothing was replaced: the plist is as it was, so there is no rollback point to keep.
     if (creating !== undefined) rmSync(creating, { force: true });
     throw err;
   }
+  if (carry !== undefined) r.warn(carriedBuildValuesWarning(carry.carried));
   const logs = join(dataDir, "logs");
   mkdirSync(logs, { recursive: true, mode: 0o700 });
   chmodSync(logs, 0o700);
@@ -870,7 +900,18 @@ export function installService(options: ServiceOptions = {}, deps: ServiceDeps =
   } catch (err) {
     throw new ServiceError(`${firstLine(err)}${restoreAfterFailedLoad(r, previous)}`);
   }
-  return { label: SERVICE_LABEL, plistPath: path, dataDir, appDir, version, tools: tools.found, path: tools.path, previous, errLogOffset };
+  return {
+    label: SERVICE_LABEL,
+    plistPath: path,
+    dataDir,
+    appDir,
+    version,
+    tools: tools.found,
+    path: tools.path,
+    previous,
+    errLogOffset,
+    ...(carry === undefined ? {} : { carriedBuildValues: carry.carried }),
+  };
 }
 
 /** A file's content, or `undefined` when it does not exist. */
