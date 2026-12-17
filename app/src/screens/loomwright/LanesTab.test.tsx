@@ -121,7 +121,7 @@ describe("the Lanes page", () => {
     expect(l1.getByTestId("lanes-ci").textContent).toBe("running");
     expect(l1.getByTestId("lanes-progress").textContent).toMatch(/Reading the requirement\..*Bash Check the tree/);
     const l2 = within(blocks[1] as HTMLElement);
-    expect(l2.getByTestId("lanes-wave").textContent).toBe("Wave 2, being worked now");
+    expect(l2.getByTestId("lanes-wave").textContent).toBe("Wave 2, whose PR is not built yet");
     expect(l2.getByTestId("lanes-ci").textContent).toBe("— (waiting for a CI slot, position 2)");
     expect(l2.getByTestId("lanes-steps-none")).toBeTruthy();
     // A done lane has no Stop.
@@ -263,8 +263,8 @@ describe("the Lanes page", () => {
   });
 
   it("words the wave being worked now with its real number (L7's third wave)", () => {
-    expect(waveText({ wave: 3, state: "working", pr: null, branch: null })).toBe("Wave 3, being worked now");
-    expect(waveText({ wave: null, state: "working", pr: null, branch: null })).toBe("A wave, being worked now");
+    expect(waveText({ wave: 3, state: "working", pr: null, branch: null })).toBe("Wave 3, whose PR is not built yet");
+    expect(waveText({ wave: null, state: "working", pr: null, branch: null })).toBe("A wave, whose PR is not built yet");
   });
 });
 
