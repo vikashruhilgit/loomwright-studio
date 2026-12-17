@@ -516,7 +516,7 @@
   text-align: center;
 }
 
-/* D125: the search box and the quick filter chips, above the board. Every chip shows its edge at rest (the border
+/* D126: the search box and the quick filter chips, above the board. Every chip shows its edge at rest (the border
    token, at least 3:1), darkens it on hover, and a pressed chip fills with the accent's soft tone. */
 .tasks-filter {
   display: flex;

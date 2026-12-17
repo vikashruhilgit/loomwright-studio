@@ -1395,7 +1395,7 @@ test("a card from an earlier day shows its date with the time, so it never reads
   await expect(card(page, "task:7").locator(".tasks-card-meta")).toHaveText(/ · \d\d:\d\d$/);
 });
 
-// ---- D125: search and quick filters ---------------------------------------------------------------------------------
+// ---- D126: search and quick filters ---------------------------------------------------------------------------------
 //
 // The search box and the chips in the built app: typing narrows the board, a chip narrows it to a state or a kind,
 // Esc clears, ⌘F comes back to the box, nothing matching shows the no-match state, and every control shows its edge at
@@ -1436,7 +1436,7 @@ async function edgeRows(page: Page, selector: string): Promise<{ readonly what: 
   }, selector);
 }
 
-test("D125: the search box and chips narrow the board, Esc clears, ⌘F returns to the box, and nothing matching says so", async () => {
+test("D126: the search box and chips narrow the board, Esc clears, ⌘F returns to the box, and nothing matching says so", async () => {
   const { fixture: started } = await startKernel(reviewInit(waitingItems()));
   const page = await openWith(started);
   const search = page.getByRole("searchbox", { name: "Search tasks" });
@@ -1474,7 +1474,7 @@ test("D125: the search box and chips narrow the board, Esc clears, ⌘F returns 
   await expect(search).toHaveValue("j");
 });
 
-test("D125: every chip and the search box show their edge at rest (3:1) and their text at 4.5:1, in both themes", async () => {
+test("D126: every chip and the search box show their edge at rest (3:1) and their text at 4.5:1, in both themes", async () => {
   const { fixture: started } = await startKernel(reviewInit(waitingItems()));
   const page = await openWith(started);
   await page.getByRole("group", { name: "Filter by state" }).getByRole("button", { name: /^Working/ }).click();
@@ -1493,7 +1493,7 @@ test("D125: every chip and the search box show their edge at rest (3:1) and thei
   });
 });
 
-test("D125: the search and filter states, in light and dark", async ({}, testInfo) => {
+test("D126: the search and filter states, in light and dark", async ({}, testInfo) => {
   test.setTimeout(120_000);
   if (SEARCH_EVIDENCE) {
     mkdirSync(SEARCH_DIR, { recursive: true });
@@ -1531,7 +1531,7 @@ test("D125: the search and filter states, in light and dark", async ({}, testInf
   expect(shots.sort()).toEqual(SEARCH_SHOTS.flatMap((s) => THEMES.map((t) => `tasks-${s}-${t}.png`)).sort());
 });
 
-test("D125: the evidence README lists every search screenshot in both themes, and the folder holds nothing else", () => {
+test("D126: the evidence README lists every search screenshot in both themes, and the folder holds nothing else", () => {
   const readme = readFileSync(join(SEARCH_DIR, "README.md"), "utf8");
   const expected = SEARCH_SHOTS.flatMap((s) => THEMES.map((t) => `tasks-${s}-${t}.png`)).sort();
   expect([...new Set(readme.match(/\btasks-[a-z-]+-(?:light|dark)\.png/g) ?? [])].sort()).toEqual(expected);

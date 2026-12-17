@@ -30,7 +30,7 @@
 //   group with its own word; it is never guessed into a column.
 // - The keys: J / K and the arrows move between cards across the columns, Enter
 //   opens one, Esc (or Back) returns with focus on the card that opened it.
-// - Search and quick filters (D125, `./filter.ts`, `./TasksFilterBar.tsx`): one `TaskFilter` the screen keeps while
+// - Search and quick filters (D126, `./filter.ts`, `./TasksFilterBar.tsx`): one `TaskFilter` the screen keeps while
 //   it is mounted, so opening a card and coming back keeps it. ⌘F focuses the search box. Client-side over the cards
 //   already read; the attention band and the count line still count the whole board.
 // - ⌘K: `tasks.stop` and `tasks.kill`, registered only while a card with a live

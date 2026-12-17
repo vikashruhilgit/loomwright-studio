@@ -1,4 +1,4 @@
-# Tasks: search and quick filters (D125)
+# Tasks: search and quick filters (D126)
 
 The Tasks board's search box and quick filter chips in the built app, against the fixture kernel's "Waiting on you"
 board (ten cards). Each state is shown in the light and dark themes.
@@ -12,7 +12,7 @@ board (ten cards). Each state is shown in the light and dark themes.
 Regenerate them with a fresh build:
 
 ```bash
-cd app && npm run build && TASKS_SEARCH_EVIDENCE=1 npx playwright test e2e/tasks.spec.ts -g "D125"
+cd app && npm run build && TASKS_SEARCH_EVIDENCE=1 npx playwright test e2e/tasks.spec.ts -g "D126"
 ```
 
 Without `TASKS_SEARCH_EVIDENCE=1` the screenshots go to Playwright's per-test output folder, so plain runs never change
