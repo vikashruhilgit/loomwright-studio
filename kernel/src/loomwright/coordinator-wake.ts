@@ -81,6 +81,7 @@ import { stepLoopHold } from "../sessions/step-loop.js";
 import { settleStallCards, watchRunStall } from "./run-stall.js";
 import { openRunStepsOf } from "../sessions/run-steps.js";
 import { RUN_LOGIN_BLOCK, runLoginHold } from "../sessions/run-login.js";
+import { requestWake } from "./wake-supervisor.js";
 import { recheckRunCards } from "../sessions/step-loop.js";
 import { LANE_STOP_EVENT, LANE_WATCH_MS, openLaneRuns } from "./lane-watch.js";
 import type { LaneRunRow } from "./lane-watch.js";
@@ -237,14 +238,17 @@ export const HOST_LAUNCHER = "/usr/bin/true";
  * D118: the note a coordinator woken for queue event `queueId` reads: the `reasons` its wake recorded (`applyWake`),
  * every one the kernel's own words (`wakeReasonsOf`), or `undefined` when its wake recorded none. Reads only.
  */
-export function wakeReasonNote(store: Store, queueId: number): string | undefined {
+export function wakeReasonNote(store: Store, queueId: number, opts: { readonly exceptStep?: string } = {}): string | undefined {
   const rows = store
     .prepare<[string, number], string>("SELECT payload_json FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.queue_id') = ? ORDER BY id")
     .pluck()
     .all(COORDINATOR_WAKE_EVENT, queueId);
   const reasons: string[] = [];
   for (const raw of rows) {
-    const r = (JSON.parse(raw) as { reasons?: unknown }).reasons;
+    const p = JSON.parse(raw) as { reasons?: unknown; transition?: unknown };
+    // D124: the step's own end is told by D114's note; only what joined that launch is added here.
+    if (opts.exceptStep !== undefined && p.transition === `step ${opts.exceptStep}`) continue;
+    const r = p.reasons;
     if (Array.isArray(r)) for (const x of r) if (typeof x === "string" && !reasons.includes(x)) reasons.push(x);
   }
   if (reasons.length === 0) return undefined;
@@ -618,7 +622,8 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
     }
     if (queued !== undefined) {
       // A resume of this run is already waiting: its session reconciles every lane at start, so it carries these too.
-      appendEvent(store, COORDINATOR_WAKE_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: fresh, queue_id: queued, joined: true }, at);
+      // D124: through the supervisor, so its reasons reach that launch's note.
+      requestWake(store, run, { owner: "lane_watch", keys: fresh, reasons: wakeReasonsOf(fresh, doc), now: deps.now() });
       return { lane_run: run.id, woke: false, why: `joined_queued: ${queued}`, keys: fresh };
     }
     const block = blockNow();
@@ -657,10 +662,10 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
     }
     if (wakeKeys.length === 0) return { lane_run: run.id, ...(notWoken ?? { woke: false, why: "nothing_new", keys: [] }) };
     // D118: the wake carries its reason, the kernel's own words for each key (the woken session reads them too).
-    const reasons = { reasons: wakeReasonsOf(wakeKeys, doc) };
-    const q = queueCoordinatorWake(store, run, wakeKeys, deps.now(), merge?.kind === "resumed" ? { via: "loomwright_auto_resume", lines: merge.lines, ...reasons } : reasons);
-    if (q === undefined) return { lane_run: run.id, woke: false, why: "no_kernel_launch", keys: wakeKeys };
-    return { lane_run: run.id, woke: true, queue_id: q, keys: wakeKeys };
+    // D124: the lane watch is the one owner of a lane or wave event; the supervisor queues it.
+    const w = requestWake(store, run, { owner: "lane_watch", keys: wakeKeys, reasons: wakeReasonsOf(wakeKeys, doc), now: deps.now(), ...(merge?.kind === "resumed" ? { extra: { via: "loomwright_auto_resume", lines: merge.lines } } : {}) });
+    if (!w.woke) return { lane_run: run.id, woke: false, why: w.why === "joined" ? `joined_queued: ${w.queue_id}` : w.why, keys: wakeKeys };
+    return { lane_run: run.id, woke: true, queue_id: w.queue_id, keys: wakeKeys };
   });
 }
 

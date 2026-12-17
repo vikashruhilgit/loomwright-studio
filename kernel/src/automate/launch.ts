@@ -650,6 +650,19 @@ function staleCoordinatorWake(store: Store, read: Extract<ReturnType<typeof read
   return undefined;
 }
 
+/**
+ * D124: a step end's note (D114) and the reasons of the other wakes that joined its launch, one note within the policy's
+ * ceiling (the step's own note first, so it is never cut for the others).
+ */
+function joinNotes(step: string | undefined, others: string | undefined): string | undefined {
+  if (step === undefined) return others;
+  if (others === undefined) return step;
+  return `${step}\n\nAlso joined to this session: ${others}`.slice(0, RUN_WAKE_NOTE_CEILING);
+}
+
+/** The longest run note a run policy takes (the session layer's `RUN_WAKE_NOTE_MAX`). */
+const RUN_WAKE_NOTE_CEILING = 4_000;
+
 /** A resume payload's `coordinator_wake`, checked: absent, or a positive integer (a `lane_runs` id). */
 function coordinatorWakeOf(r: Readonly<Record<string, unknown>>, bad: (what: string) => TypeError): { readonly coordinator_wake?: number } {
   if (r.coordinator_wake === undefined) return {};
@@ -1132,7 +1145,7 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
     run.kind !== "resume" || continuation !== undefined || run.coordinator_wake === undefined
       ? undefined
       : run.wake_step !== undefined
-        ? stepWakeNote(store, run.wake_step, run.run_id)
+        ? joinNotes(stepWakeNote(store, run.wake_step, run.run_id), wakeReasonNote(store, ctx.event.id, { exceptStep: run.wake_step }))
         : wakeReasonNote(store, ctx.event.id);
   const policy = {
     ...runPolicy,

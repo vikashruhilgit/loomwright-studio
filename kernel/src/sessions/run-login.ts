@@ -33,7 +33,7 @@ import { RUN_LOGIN_CARD_SOURCE, requestApproval } from "../approvals/store.js";
 import { PARALLEL_AUTH_PROVIDER as CLI_LOGIN_ID } from "../automate/run-flags.js";
 import { latestRunSessionOf, runLaunchOf } from "../automate/run-sessions.js";
 import { appendEvent } from "../loop/internal.js";
-import { queueCoordinatorWake, queuedLaunchOf } from "../loomwright/coordinator-wake.js";
+import { requestWake } from "../loomwright/wake-supervisor.js";
 import { openLaneRuns } from "../loomwright/lane-watch.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
 import { recordNotification } from "../notifications/record.js";
@@ -190,13 +190,11 @@ function retryRuns(store: Store, approvalId: number, now: Date): RetryOutcome[] 
   const out: RetryOutcome[] = [];
   for (const run of openLaneRuns(store)) {
     if (!coveredBy(store, run, approvalId)) continue;
-    const queued = queuedLaunchOf(store, run.parent_run_id, run.checkout);
-    if (queued !== undefined) {
-      out.push({ lane_run: run.id, parent_run_id: run.parent_run_id, outcome: "joined", queue_id: queued });
-      continue;
-    }
-    const q = queueCoordinatorWake(store, run, [], now, { by: RUN_LOGIN_WAKE_BY, approval_id: approvalId });
-    out.push(q === undefined ? { lane_run: run.id, parent_run_id: run.parent_run_id, outcome: "not_woken" } : { lane_run: run.id, parent_run_id: run.parent_run_id, outcome: "woke", queue_id: q });
+    // D124: through the supervisor (joined to a queued launch, or one wake that says why).
+    const w = requestWake(store, run, { owner: "run_login_card", transition: `card ${approvalId}`, reasons: [`the run login works again or the owner chose Retry on card #${approvalId}`], now, extra: { approval_id: approvalId } });
+    if (w.woke) out.push({ lane_run: run.id, parent_run_id: run.parent_run_id, outcome: "woke", queue_id: w.queue_id });
+    else if (w.why === "joined") out.push({ lane_run: run.id, parent_run_id: run.parent_run_id, outcome: "joined", queue_id: w.queue_id });
+    else out.push({ lane_run: run.id, parent_run_id: run.parent_run_id, outcome: "not_woken" });
   }
   return out;
 }

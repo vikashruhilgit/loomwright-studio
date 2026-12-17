@@ -52,7 +52,8 @@ import type { Store } from "../store/store.js";
 import { writeFileAtomic } from "../tools/handoff.js";
 import { runLoginHold } from "../sessions/run-login.js";
 import { WAKE_CAME_OUTCOME, withdrawKernelCard } from "../sessions/kernel-cards.js";
-import { COORDINATOR_WAKE_EVENT, queueCoordinatorWake, queuedLaunchOf, wakeBlock, wakeKeysOf } from "./coordinator-wake.js";
+import { COORDINATOR_WAKE_EVENT, queuedLaunchOf, wakeBlock, wakeKeysOf } from "./coordinator-wake.js";
+import { backstopYield, requestWake } from "./wake-supervisor.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "./coordinator-wake.js";
 import { openLaneRuns } from "./lane-watch.js";
 import { openRunStepsOf } from "../sessions/run-steps.js";
@@ -218,22 +219,9 @@ function pendingCardOf(store: Store, run: LaneRunRow, lane: string): number | un
 }
 
 /** What will act on the run without anyone deciding, or `undefined`: a queued launch, a live run session, a live lock holder. */
+/** D124: the backstop yields to anything that acts or is coming; the rule is the supervisor's (`backstopYield`). */
 function comingFor(store: Store, run: LaneRunRow): string | undefined {
-  const queued = queuedLaunchOf(store, run.parent_run_id, run.checkout);
-  if (queued !== undefined) return `resume_queued: queue ${queued}`;
-  const want = resolvedPath(run.checkout);
-  const live = liveRunSessions(store).find((s) => s.checkout === want);
-  if (live !== undefined) return `run_session_live: session ${live.id}`;
-  const state = readActiveRunState(store, run.checkout);
-  if (state.ok && state.lock.held) return "run_lock_held";
-  // D95: a kernel run step of the run still runs (a wave build, a lane wait): its end wakes the coordinator. D113: by the
-  // kernel's ledger, live or not, as D101's re-arm reads it. A step whose group is gone but whose end the step check
-  // (every `RUN_STEP_CHECK_MS`) has not yet recorded still owes its end-wake; live, 2026-12-16 13:14:02Z, the watchdog
-  // woke coordinator 692 one second after wave-build exited, 692 never saw the build's STOPPED, and started another.
-  // Once the end is recorded (with its settle, no await between) the next pass reads the wait again.
-  const step = openRunStepsOf(store, run.checkout, run.parent_run_id, () => true)[0];
-  if (step !== undefined) return `kernel_step_live: step ${step.step}`;
-  return undefined;
+  return backstopYield(store, run);
 }
 
 /** The latest time something happened to `lane`'s wait: its start, a card of it asked or decided, a wake, a run session's end, a step. */
@@ -323,9 +311,11 @@ export function watchLanes(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pi
       };
       const why = block();
       if (setting.action === "wake_or_card" && !taken.includes("wake") && why === undefined) {
-        const q = queueCoordinatorWake(store, run, [key], now, { by: "watchdog", wait: wait.id });
-        if (q !== undefined) {
-          record("wake", `nothing acted on ${lane} (${state}) for ${minutes} min`, { queue_id: q });
+        // D124: the backstop's wake, through the supervisor, saying why.
+        const said = `nothing acted on ${lane} (${state}) for ${minutes} min`;
+        const w = requestWake(store, run, { owner: "watchdog", transition: `wait ${wait.id}`, keys: [key], reasons: [`${said} (the lane watchdog, the owner's period ${setting.after_minutes} min)`], now, extra: { wait: wait.id } });
+        if (w.woke) {
+          record("wake", said, { queue_id: w.queue_id });
           continue;
         }
       }
@@ -400,8 +390,8 @@ function settledWoke(store: Store, laneRun: number, wait: number, cards: number)
  */
 export function settleWatchdogCards(store: Store, now: Date): { readonly approval_id: number; readonly outcome: string }[] {
   const rows = store
-    .prepare<[string, string], { id: number; status: string; decided_by: string | null; payload_json: string }>(
-      `SELECT a.id, a.status, a.decided_by, a.payload_json FROM approvals a WHERE a.status != 'pending' AND a.requesting_session IS NULL AND json_valid(a.payload_json)
+    .prepare<[string, string], { id: number; status: string; action: string; requested_at: string; decided_by: string | null; payload_json: string }>(
+      `SELECT a.id, a.status, a.action, a.requested_at, a.decided_by, a.payload_json FROM approvals a WHERE a.status != 'pending' AND a.requesting_session IS NULL AND json_valid(a.payload_json)
          AND json_extract(a.payload_json, '$.source') = ?
          AND NOT EXISTS (SELECT 1 FROM events e WHERE e.kind = ? AND json_extract(e.payload_json, '$.approval_id') = a.id) ORDER BY a.id`,
     )
@@ -415,10 +405,20 @@ export function settleWatchdogCards(store: Store, now: Date): { readonly approva
       let queueId: number | undefined;
       if (row.status !== "approved") outcome = "left";
       else if (run === undefined) outcome = "not_woken";
-      else if (queuedLaunchOf(store, run.parent_run_id, run.checkout) !== undefined) outcome = "not_woken";
       else {
-        queueId = queueCoordinatorWake(store, run, typeof p.key === "string" ? [p.key] : [], now, { by: "watchdog_card", approval_id: row.id, ...(typeof p.wait === "number" ? { wait: p.wait } : {}) });
-        outcome = queueId === undefined ? "not_woken" : "woke";
+        // D124: the card's yes through the supervisor: joined to a queued launch, covered by a wake that came after the
+        // card was asked (D103's premise), or one wake that says why.
+        const w = requestWake(store, run, {
+          owner: "watchdog_card",
+          transition: `card ${row.id}`,
+          keys: typeof p.key === "string" ? [p.key] : [],
+          reasons: [`the owner approved card #${row.id} (${row.action})`],
+          now,
+          extra: { approval_id: row.id, ...(typeof p.wait === "number" ? { wait: p.wait } : {}) },
+          card: { id: row.id, requested_at: row.requested_at },
+        });
+        if (w.woke) queueId = w.queue_id;
+        outcome = w.woke ? "woke" : w.why === "covered" ? WAKE_CAME_OUTCOME : "not_woken";
       }
       appendEvent(store, LANE_WATCHDOG_SETTLED_EVENT, { sessionId: null, taskId: null }, { approval_id: row.id, lane_run: p.lane_run, outcome, decided_by: row.decided_by, ...(queueId === undefined ? {} : { queue_id: queueId }) }, now.toISOString());
       out.push({ approval_id: row.id, outcome });
