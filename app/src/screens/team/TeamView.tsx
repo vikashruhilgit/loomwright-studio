@@ -34,7 +34,7 @@ import { StatusDot } from "../../components/StatusDot/StatusDot";
 import { Badge } from "../../components/Badge/Badge";
 import { UsageBadge, isUsage, windowText } from "../../components/UsageBadge";
 import type { StatusState } from "../../components/StatusDot/StatusDot";
-import { useLiveStore, useResource } from "../../store/react";
+import { useLiveStore, useResource, useRosterEventId } from "../../store/react";
 import type { ResourceError } from "../../store/store";
 import { REFETCH_THROTTLE_MS } from "../../store/store";
 import { focusLost } from "../chat/model";
@@ -65,16 +65,6 @@ import { NewCrewMember } from "./NewCrewMember";
 import "./team.css";
 
 // ---- Details -----------------------------------------------------------------------------
-
-/** The id of the newest roster event in the feed (`agent_*`, not `agent_message_*`), 0 when none. */
-function useRosterEventId(api: StudioBridge): number {
-  const { eventLog } = useLiveStore(api);
-  for (let i = eventLog.length - 1; i >= 0; i -= 1) {
-    const e = eventLog[i];
-    if (e !== undefined && e.kind.startsWith("agent_") && !e.kind.startsWith("agent_message_")) return e.id;
-  }
-  return 0;
-}
 
 /**
  * Each crew member's `GET /agents/:id`, fetched when the crew changes and

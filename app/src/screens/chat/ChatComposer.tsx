@@ -9,6 +9,10 @@
 // across leaving the thread or the Chat screen. With nothing chosen, a sole
 // listed workspace is preselected; a remembered one the list no longer has
 // becomes "No workspace" (and stays so) once the list has answered.
+// The list is read again, as Team reads it, on each roster event in the feed
+// (a charter change's `agent_settings_set`) and on each reconnect; a read that
+// did not reach the kernel says it is retrying, and retries, never a final
+// "not reachable".
 //
 // D115: beside the picker, a line says which projects the member serves now (its Manager slots, `GET /agents/:id`
 // `serves`), so the picker, which lists only the charter's workspaces, is never read as "what it's working on". A
@@ -28,11 +32,13 @@
 // It is built on the Composer's own markup and CSS (`.composer`, Input.css)
 // rather than the `Composer` component, so the send guard lives here, in the
 // one handler that calls the kernel.
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { KeyboardEvent, Ref } from "react";
 import type { AgentDetailResponse, AskReference, AskResponse, ServedProject, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
+import { REFETCH_THROTTLE_MS } from "../../store/store";
+import { useLive, useRosterEventId } from "../../store/react";
 import { askBodyOf, parseReference, refusalWords } from "./continuity";
 import type { ThreadRef } from "./continuity";
 import { WRIGHT, refusalOf, write } from "./model";
@@ -113,21 +119,53 @@ export function servesLine(agentName: string, serves: readonly ServedProject[]):
 interface WorkspacesState {
   readonly list: readonly string[];
   readonly serves: readonly ServedProject[];
+  /** A refusal's words; "" when the last read answered ok, or did not reach the kernel (`retrying` says so). */
   readonly error: string;
+  /** The last read did not reach the kernel: another is coming (a timer, the feed's reconnect), so this is not final. */
+  readonly retrying: boolean;
 }
 
-/** The workspaces `GET /agents/:id` lists for `agent` (none for Wright, none while it has not answered), and the projects it serves. */
+/** The hint while the member's workspaces could not be read for want of the kernel: a retry is coming, so it is never final. */
+export const WORKSPACES_RETRYING = "Can't reach the kernel yet, so its workspaces aren't known. Retrying…";
+/** The first retry after a read that did not reach the kernel, doubled each time up to `WORKSPACES_RETRY_CAP_MS`. */
+export const WORKSPACES_RETRY_MS = 1_000;
+export const WORKSPACES_RETRY_CAP_MS = 10_000;
+
+const NONE: WorkspacesState = { list: [], serves: [], error: "", retrying: false };
+
+/**
+ * The workspaces `GET /agents/:id` lists for `agent` (none for Wright, none while it has not answered), and the projects it serves.
+ * Read when the member is picked and again, as Team reads it, on each roster event in the feed (an `agent_settings_set`
+ * from a charter change among them; trailing, `REFETCH_THROTTLE_MS` after the last) and each time the feed goes live
+ * (a reconnect). A read that did not reach the kernel is `retrying`, and is read again after a backoff even while the
+ * feed stays live. A later failure keeps the last answer's list. An answer older than the latest read is dropped.
+ */
 function useWorkspaces(api: StudioBridge, agent: string): WorkspacesState {
-  const [state, setState] = useState<WorkspacesState & { readonly agent: string }>({ agent, list: [], serves: [], error: "" });
-  useEffect(() => {
+  const [state, setState] = useState<WorkspacesState & { readonly agent: string }>({ agent, ...NONE });
+  const rosterEventId = useRosterEventId(api);
+  const live = useLive(api);
+  const generation = useRef(0);
+  const retry = useRef<{ timer: number | undefined; delay: number }>({ timer: undefined, delay: WORKSPACES_RETRY_MS });
+
+  const fetchOnce = useCallback(() => {
     if (agent === WRIGHT) return;
-    let live = true;
+    generation.current += 1;
+    const mine = generation.current;
+    window.clearTimeout(retry.current.timer);
+    retry.current.timer = undefined;
+    const unreached = () => {
+      setState((prev) => (prev.agent === agent ? { ...prev, error: "", retrying: true } : { agent, ...NONE, retrying: true }));
+      const delay = retry.current.delay;
+      retry.current.delay = Math.min(delay * 2, WORKSPACES_RETRY_CAP_MS);
+      retry.current.timer = window.setTimeout(fetchOnce, delay);
+    };
     api
       .request<AgentDetailResponse>({ method: "GET", path: "/agents/:id", params: { id: agent } })
       .then(
         (result) => {
-          if (!live) return;
+          if (generation.current !== mine) return;
           if (result.ok) {
+            retry.current.delay = WORKSPACES_RETRY_MS;
             const list = Array.isArray(result.body.workspaces) ? result.body.workspaces.filter((w) => typeof w === "string") : [];
             // A remembered workspace the kernel no longer lists is dropped to an explicit "No workspace",
             // never deleted (a sole remaining one must not be preselected). A refusal leaves it: the list is unknown.
@@ -135,20 +173,47 @@ function useWorkspaces(api: StudioBridge, agent: string): WorkspacesState {
             const remembered = chosen.get(agent);
             if (remembered !== undefined && remembered !== "" && !list.includes(remembered)) chosen.set(agent, "");
             const serves = Array.isArray(result.body.serves) ? result.body.serves : [];
-            setState({ agent, list, serves, error: "" });
+            setState({ agent, list, serves, error: "", retrying: false });
+          } else if ("connection" in result) {
+            unreached();
           } else {
-            setState({ agent, list: [], serves: [], error: refusalOf(result).text });
+            retry.current.delay = WORKSPACES_RETRY_MS;
+            const error = refusalOf(result).text;
+            setState((prev) => (prev.agent === agent ? { ...prev, error, retrying: false } : { agent, ...NONE, error }));
           }
         },
         () => {
-          if (live) setState({ agent, list: [], serves: [], error: refusalOf(undefined).text });
+          if (generation.current === mine) unreached();
         },
       );
-    return () => {
-      live = false;
-    };
   }, [api, agent]);
-  return state.agent === agent ? state : { list: [], serves: [], error: "" };
+
+  useEffect(() => {
+    retry.current.delay = WORKSPACES_RETRY_MS;
+    fetchOnce();
+    return () => {
+      // The read in flight, and any retry, are dropped once the member changes or the composer unmounts.
+      generation.current += 1;
+      window.clearTimeout(retry.current.timer);
+      retry.current.timer = undefined;
+    };
+  }, [fetchOnce]);
+
+  useEffect(() => {
+    if (rosterEventId === 0) return;
+    const timer = window.setTimeout(fetchOnce, REFETCH_THROTTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [rosterEventId, fetchOnce]);
+
+  // A reconnect: the feed was not following, so the charter may have changed unseen (and a read that failed with it is owed).
+  const wasLive = useRef(live);
+  useEffect(() => {
+    const before = wasLive.current;
+    wasLive.current = live;
+    if (live && !before) fetchOnce();
+  }, [live, fetchOnce]);
+
+  return state.agent === agent ? state : NONE;
 }
 
 /** D115: which projects the member serves, and which of them its charter doesn't list (so the picker can't offer them). */
@@ -276,7 +341,7 @@ export function ChatComposer({
       )}
       {isWright ? null : (
         <div className="chat-workspace">
-          <SelectField label="Workspace" value={workspace} onChange={(event) => choose(event.target.value)} hint={workspaces.error === "" ? undefined : workspaces.error}>
+          <SelectField label="Workspace" value={workspace} onChange={(event) => choose(event.target.value)} hint={workspaces.retrying ? WORKSPACES_RETRYING : workspaces.error === "" ? undefined : workspaces.error}>
             <option value="">No workspace</option>
             {workspaces.list.map((w) => (
               <option key={w} value={w}>
