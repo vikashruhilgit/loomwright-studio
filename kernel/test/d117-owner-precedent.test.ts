@@ -17,6 +17,7 @@ import { AUTOMATE_RUN_KEY } from "../src/automate/run-sessions.js";
 import { appendEvent } from "../src/loop/internal.js";
 import { questionAction, questionPayload } from "../src/sessions/owner-question.js";
 import type { OwnerQuestion } from "../src/sessions/owner-question.js";
+import { resolvedPath } from "../src/protected-paths.js";
 import { Store } from "../src/store/index.js";
 import { LIVE_RUN_ID, installRunFiles, makeCheckout } from "./fixtures/loomwright-run-files/harness.js";
 import { writeManagerSettings } from "./fixtures/manager-settings.js";
@@ -32,6 +33,7 @@ let store: Store;
 let checkout: string;
 let ws: number;
 let coord: number;
+let laneRun: number;
 
 beforeEach(() => {
   resetRunFileSweep();
@@ -45,7 +47,14 @@ beforeEach(() => {
   writeManagerSettings(store.dataDir, MANAGER);
   expect(setQuestionSettings(store, ws, { allowed_kinds: [], auto_mode: true }, CATALOG, T0)).toEqual({ ok: true });
   coord = runSession();
+  laneRun = Number(
+    store
+      .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, ?, '/loomwright:automate --resume x', ?)")
+      .run(resolvedPath(checkout), RUN, coord, MANAGER, T0.toISOString()).lastInsertRowid,
+  );
 });
+
+const scope = () => ({ workspaceId: ws, checkout, runId: RUN });
 
 afterEach(() => {
   if (store.isOpen) store.close();
@@ -74,7 +83,7 @@ const runFileLine = (line: string): void => appendFileSync(join(checkout, ".supe
 function ownerScope(lane: string, at: string, via = "studio"): number {
   const id = card(scopeQ(lane), new Date(Date.parse(at) - 60_000));
   decideApproval(store, { id, decision: "once", by: "owner", answers: { [scopeQ(lane).question]: "Extend Touches" } }, new Date(at));
-  appendEvent(store, "lane_answered", { sessionId: coord, taskId: null }, { by: "owner", approval_id: id, parent_run_id: RUN, lane, tool_use_id: "scope_hold", label: "Extend Touches", gate: "LP-SCOPE", answered_by: { role: "owner", agent: null, mode: null } }, at);
+  appendEvent(store, "lane_answered", { sessionId: coord, taskId: null }, { by: "owner", approval_id: id, lane_run: laneRun, parent_run_id: RUN, lane, tool_use_id: "scope_hold", label: "Extend Touches", gate: "LP-SCOPE", answered_by: { role: "owner", agent: null, mode: null } }, at);
   runFileLine(`${new Date(Date.parse(at) - 14_000).toISOString().slice(0, 19)}Z scope re-gate: ${lane} owner answered LP-SCOPE: Extend Touches (via ${via})`);
   return id;
 }
@@ -89,7 +98,7 @@ function managerScope(lane: string, at: string, legacy = false): number {
     store,
     "lane_answered",
     { sessionId: coord, taskId: null },
-    { by: MANAGER, approval_id: id, parent_run_id: RUN, lane, tool_use_id: "scope_hold", label: "Extend Touches", gate: "LP-SCOPE", ...(legacy ? {} : { answered_by: { role: "manager", agent: MANAGER, mode: "auto" } }) },
+    { by: MANAGER, approval_id: id, lane_run: laneRun, parent_run_id: RUN, lane, tool_use_id: "scope_hold", label: "Extend Touches", gate: "LP-SCOPE", ...(legacy ? {} : { answered_by: { role: "manager", agent: MANAGER, mode: "auto" } }) },
     new Date(Date.parse(at) + 18_000).toISOString(),
   );
   runFileLine(`${new Date(Date.parse(at) + 4_000).toISOString().slice(0, 19)}Z scope re-gate: ${lane} owner answered LP-SCOPE: Extend Touches (via ${legacy ? "studio" : "studio-manager"})`);
@@ -124,7 +133,7 @@ describe("the run-file line", () => {
 describe("a mixed history", () => {
   it("yields only the owner's rulings as owner precedent", () => {
     liveHistory();
-    const rulings = runRulings(store, ws, RUN, readRunFileText(checkout, RUN));
+    const rulings = runRulings(store, scope(), readRunFileText(checkout, RUN));
     const precedent = ownerPrecedent(rulings, ["LP-SCOPE"]);
     expect(precedent.map((r) => [r.lanes.join(","), r.answerer, r.source])).toEqual([
       ["L13", "owner", "run_file"],
@@ -142,14 +151,14 @@ describe("a mixed history", () => {
 
   it("names each run-file line that says \"owner answered\" for the Manager's own answer, the old `via studio` one included", () => {
     const ids = liveHistory();
-    const own = runRulings(store, ws, RUN, readRunFileText(checkout, RUN)).filter((r) => r.gate === "LP-SCOPE" && r.answerer === "manager" && r.source === "studio");
+    const own = runRulings(store, scope(), readRunFileText(checkout, RUN)).filter((r) => r.gate === "LP-SCOPE" && r.answerer === "manager" && r.source === "studio");
     expect(own.map((r) => [r.approval, r.misread_line])).toEqual([
       [ids.mgr16, "2026-12-14T05:17:47Z scope re-gate: L16 owner answered LP-SCOPE: Extend Touches (via studio)"],
       [ids.mgr20, "2026-12-16T08:59:34Z scope re-gate: L20 owner answered LP-SCOPE: Extend Touches (via studio-manager)"],
       [ids.mgr22, "2026-12-16T19:48:46Z scope re-gate: L22 owner answered LP-SCOPE: Extend Touches (via studio-manager)"],
     ]);
     // Each line says who chose it: Studio's record wins over its words.
-    expect(attributeScopeLines(store, RUN, readRunFileText(checkout, RUN) ?? "").map((l) => [l.line.lane, l.by.role, l.source])).toEqual([
+    expect(attributeScopeLines(store, scope(), readRunFileText(checkout, RUN) ?? "").map((l) => [l.line.lane, l.by.role, l.source])).toEqual([
       ["L13", "owner", "run_file"],
       ["L16", "manager", "studio"],
       ["L19", "owner", "studio"],
@@ -178,14 +187,35 @@ describe("a mixed history", () => {
   it("the run detail's steps line up with who chose each answer line, and other steps get nothing (the Timeline's read)", () => {
     liveHistory();
     const steps = ["2026-12-16T19:48:46Z scope re-gate: L22 owner answered LP-SCOPE: Extend Touches (via studio-manager)", "2026-12-16T19:48:48Z scope re-gate: L22 clear; widening accepted (LP-SCOPE): a.ts", "2026-12-15T16:49:22Z scope re-gate: L19 owner answered LP-SCOPE: Extend Touches (via studio)"];
-    expect(attributeLines(store, RUN, steps).map((a) => a?.by.role ?? null)).toEqual(["manager", null, "owner"]);
+    expect(attributeLines(store, scope(), steps).map((a) => a?.by.role ?? null)).toEqual(["manager", null, "owner"]);
   });
 
   it("the owner's card answer Loomwright got through another client is listed once (live: L17, #188 then `via cli`)", () => {
     const id = card(scopeQ("L17"), new Date("2026-12-14T14:50:00.000Z"));
     decideApproval(store, { id, decision: "once", by: "owner", answers: { [scopeQ("L17").question]: "Extend Touches" } }, new Date("2026-12-14T14:52:40.316Z"));
     runFileLine("2026-12-14T14:53:03Z scope re-gate: L17 owner answered LP-SCOPE: Extend Touches (via cli)");
-    expect(ownerPrecedent(runRulings(store, ws, RUN, readRunFileText(checkout, RUN)), ["LP-SCOPE"]).map((r) => [r.lanes.join(","), r.approval])).toEqual([["L17", id]]);
+    expect(ownerPrecedent(runRulings(store, scope(), readRunFileText(checkout, RUN)), ["LP-SCOPE"]).map((r) => [r.lanes.join(","), r.approval])).toEqual([["L17", id]]);
+  });
+
+  it("another project's run of the same id lends this run nothing (run ids are unique per checkout only)", () => {
+    liveHistory();
+    const other = makeCheckout(tmp, "other");
+    const ws2 = Number(store.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, 'o/r2', ?, ?)").run(other, T0.toISOString(), T0.toISOString()).lastInsertRowid);
+    const coord2 = Number(store.prepare("INSERT INTO sessions (agent, status, cwd) VALUES (?, 'running', ?)").run(MANAGER, other).lastInsertRowid);
+    const q2 = Number(store.prepare("INSERT INTO event_queue (kind, payload_json, status) VALUES ('message', ?, 'done')").run(JSON.stringify({ agent: MANAGER, [AUTOMATE_RUN_KEY]: { kind: "resume", checkout: other, repo: "o/r2", workspace_id: ws2, run_id: RUN } })).lastInsertRowid);
+    store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run(`event:${q2}:automate-run`, JSON.stringify({ session_id: coord2 }));
+    const lr2 = Number(store.prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, ?, 'x', ?)").run(resolvedPath(other), RUN, coord2, MANAGER, T0.toISOString()).lastInsertRowid);
+    // In the other project: the owner answers L20's LP-SCOPE (card and lane record), and the Manager answers L30's.
+    const q = scopeQ("L20");
+    const id = requestApproval(store, { agent: MANAGER, sessionId: coord2, action: questionAction([q]), payload: questionPayload([q]), source: "rail" }, new Date("2026-12-16T08:58:00.000Z")).id;
+    decideApproval(store, { id, decision: "once", by: "owner", answers: { [q.question]: "Extend Touches" } }, new Date("2026-12-16T08:59:31.000Z"));
+    appendEvent(store, "lane_answered", { sessionId: coord2, taskId: null }, { by: "owner", lane_run: lr2, parent_run_id: RUN, lane: "L20", tool_use_id: "scope_hold", label: "Extend Touches", gate: "LP-SCOPE" }, "2026-12-16T08:59:40.000Z");
+    appendEvent(store, ANSWERED_EVENT, { sessionId: null, taskId: null }, { by: MANAGER, kind: "LP-SCOPE", workspace_id: ws2, run_id: RUN, lane: "L30", question: "q", answer: "Revise plan", mode: "auto" }, "2026-12-16T09:00:00.000Z");
+    const rulings = runRulings(store, scope(), readRunFileText(checkout, RUN));
+    expect(ownerPrecedent(rulings, ["LP-SCOPE"]).map((r) => r.lanes.join(","))).toEqual(["L13", "L19"]);
+    expect(rulings.some((r) => r.lanes.includes("L30"))).toBe(false);
+    // This run's L20 line is still the Manager's, never matched to the other project's owner record of L20.
+    expect(attributeScopeLines(store, scope(), readRunFileText(checkout, RUN) ?? "").find((l) => l.line.lane === "L20")?.by.role).toBe("manager");
   });
 
   it("a card the Manager decided before D90 recorded `answered_by` still shows the Manager as who chose", () => {

@@ -31,6 +31,7 @@ import { answeredByName, answeredByOf, type AnsweredBy, type ManagerMode, manage
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import type { Store } from "../store/index.js";
 import { ANSWERED_KIND, lanesNamed } from "./prior-answers.js";
+import { resolvedPath } from "../protected-paths.js";
 import { runLaunchOf } from "./run-sessions.js";
 
 /** Who chose a ruling. `agent`: a crew member that is no project's Manager. */
@@ -105,13 +106,36 @@ function events(store: Store, kind: string): { id: number; at: string; p: Record
     .map((r) => ({ id: r.id, at: r.at, p: JSON.parse(r.payload_json) as Record<string, unknown> }));
 }
 
-/** The run an approval belongs to: its payload's run, else its requesting session's launch. */
-function approvalRun(store: Store, payload: Record<string, unknown>, session: number | null): string | undefined {
-  const own = str(payload.parent_run_id) || str(payload.run_id);
-  if (own !== "") return own;
-  if (session === null) return undefined;
-  const id = runLaunchOf(store, session)?.run.run_id;
-  return typeof id === "string" ? id : undefined;
+/**
+ * One run of one project. A run id is not unique across projects (Loomwright names runs by the second, and `lane_runs`
+ * is `UNIQUE (checkout, parent_run_id)`), so every record read here is matched to the project as well as the run.
+ */
+export interface RunScope {
+  readonly workspaceId: number;
+  /** The project's checkout (resolved here, as `lane_runs` stores it). */
+  readonly checkout: string;
+  readonly runId: string;
+}
+
+/** The `lane_runs` rows of `scope`'s run in its checkout (the ids `lane_answered` and lane cards carry as `lane_run`). */
+function laneRunIds(store: Store, scope: RunScope): Set<number> {
+  const ids = store.prepare<[string, string], number>("SELECT id FROM lane_runs WHERE checkout = ? AND parent_run_id = ?").pluck().all(resolvedPath(scope.checkout), scope.runId);
+  return new Set(ids);
+}
+
+/**
+ * Whether an approval belongs to `scope`'s run: a lane card by its `lane_run`; any other card by its payload's run and
+ * its requesting session's launch, which must name this project (its workspace or checkout) and, when the payload
+ * names no run, this run.
+ */
+function approvalInRun(store: Store, scope: RunScope, lanes: ReadonlySet<number>, payload: Record<string, unknown>, session: number | null): boolean {
+  if (typeof payload.lane_run === "number") return lanes.has(payload.lane_run);
+  const launch = session === null ? undefined : runLaunchOf(store, session)?.run;
+  if (launch === undefined) return false;
+  const project = launch.workspace_id === scope.workspaceId || (typeof launch.checkout === "string" && resolvedPath(launch.checkout) === resolvedPath(scope.checkout));
+  if (!project) return false;
+  const own = str(payload.parent_run_id) || str(payload.run_id) || str(launch.run_id);
+  return own === scope.runId;
 }
 
 function roleOf(by: AnsweredBy | undefined): { answerer: RulingAnswerer; agent: string | null; mode: ManagerMode | null } | undefined {
@@ -119,10 +143,11 @@ function roleOf(by: AnsweredBy | undefined): { answerer: RulingAnswerer; agent: 
   return { answerer: by.role, agent: by.agent, mode: by.mode };
 }
 
-/** Studio's lane scope answers in run `runId` (the `lane_answered` events that carry a gate). */
-function laneScopeAnswers(store: Store, runId: string): LaneScopeAnswer[] {
+/** Studio's lane answers in `scope`'s run, matched by its `lane_runs` row (so another project's same-named run is never read). */
+function laneScopeAnswers(store: Store, scope: RunScope): LaneScopeAnswer[] {
+  const lanes = laneRunIds(store, scope);
   return events(store, "lane_answered")
-    .filter((e) => e.p.parent_run_id === runId && typeof e.p.lane === "string" && typeof e.p.label === "string")
+    .filter((e) => e.p.parent_run_id === scope.runId && typeof e.p.lane_run === "number" && lanes.has(e.p.lane_run) && typeof e.p.lane === "string" && typeof e.p.label === "string")
     .map((e) => ({
       at: e.at,
       lane: str(e.p.lane),
@@ -133,13 +158,14 @@ function laneScopeAnswers(store: Store, runId: string): LaneScopeAnswer[] {
     }));
 }
 
-/** The answers Studio recorded in run `runId` of project `workspaceId`, oldest first. */
-export function studioRulings(store: Store, workspaceId: number, runId: string): RunRuling[] {
+/** The answers Studio recorded in `scope`'s run, oldest first. */
+export function studioRulings(store: Store, scope: RunScope): RunRuling[] {
   const out: RunRuling[] = [];
   const carded = new Set<number>();
+  const laneRuns = laneRunIds(store, scope);
   // The Manager's (and any crew member's) own answers.
   for (const e of events(store, ANSWERED_KIND)) {
-    if (e.p.workspace_id !== workspaceId || e.p.run_id !== runId) continue;
+    if (e.p.workspace_id !== scope.workspaceId || e.p.run_id !== scope.runId) continue;
     const by = typeof e.p.by === "string" ? answeredByName(store, e.p.by, managerModeOf(e.p.mode)) : undefined;
     const role = roleOf(by);
     if (role === undefined) continue;
@@ -159,7 +185,7 @@ export function studioRulings(store: Store, workspaceId: number, runId: string):
     const row = store.prepare<[number], { payload_json: string; requesting_session: number | null }>("SELECT payload_json, requesting_session FROM approvals WHERE id = ?").get(e.p.id);
     if (row === undefined) continue;
     const payload = obj(JSON.parse(row.payload_json) as unknown);
-    if (approvalRun(store, payload, row.requesting_session) !== runId) continue;
+    if (!approvalInRun(store, scope, laneRuns, payload, row.requesting_session)) continue;
     carded.add(e.p.id);
     for (const q of ownerQuestionsOf(payload) ?? []) {
       const answer = answers[q.question];
@@ -169,7 +195,7 @@ export function studioRulings(store: Store, workspaceId: number, runId: string):
     }
   }
   // The owner's lane scope answers sent with no card.
-  for (const a of laneScopeAnswers(store, runId)) {
+  for (const a of laneScopeAnswers(store, scope)) {
     if (a.gate === null || a.by?.role !== "owner" || (a.approval !== undefined && carded.has(a.approval))) continue;
     out.push({ at: a.at, gate: a.gate, lanes: [a.lane], answer: a.label, answerer: "owner", agent: null, mode: null, source: "studio", ...(a.approval === undefined ? {} : { approval: a.approval }) });
   }
@@ -180,8 +206,8 @@ export function studioRulings(store: Store, workspaceId: number, runId: string):
  * Who chose each `scope re-gate` answer line of a run file's `text`, in file order: Studio's record of that lane,
  * label and gate when one is near, else the line's own words. `undefined` for a line that is no answer line.
  */
-export function attributeScopeLines(store: Store, runId: string, text: string): AttributedLine[] {
-  return attributeLines(store, runId, text.split(/\r?\n/)).filter((l): l is AttributedLine => l !== undefined);
+export function attributeScopeLines(store: Store, scope: RunScope, text: string): AttributedLine[] {
+  return attributeLines(store, scope, text.split(/\r?\n/)).filter((l): l is AttributedLine => l !== undefined);
 }
 
 /** A run-file scope answer line and who chose it. */
@@ -193,8 +219,8 @@ export interface AttributedLine {
 }
 
 /** `attributeScopeLines` for each of `raws` in order: `undefined` where a line is no scope answer line. */
-export function attributeLines(store: Store, runId: string, raws: readonly string[]): (AttributedLine | undefined)[] {
-  const records = laneScopeAnswers(store, runId);
+export function attributeLines(store: Store, scope: RunScope, raws: readonly string[]): (AttributedLine | undefined)[] {
+  const records = laneScopeAnswers(store, scope);
   const used = new Set<LaneScopeAnswer>();
   const out: (AttributedLine | undefined)[] = [];
   for (const raw of raws) {
@@ -252,9 +278,9 @@ export function readRunFileText(checkout: string, runId: string): string | undef
  * Every answered gate of run `runId`: Studio's records, then each run-file answer line Studio has no record of, read
  * from its own words. An answer the run file records as `owner answered` that was not the owner's carries that line.
  */
-export function runRulings(store: Store, workspaceId: number, runId: string, runFileText: string | undefined): RunRuling[] {
-  const studio = studioRulings(store, workspaceId, runId);
-  const lines = runFileText === undefined ? [] : attributeScopeLines(store, runId, runFileText);
+export function runRulings(store: Store, scope: RunScope, runFileText: string | undefined): RunRuling[] {
+  const studio = studioRulings(store, scope);
+  const lines = runFileText === undefined ? [] : attributeScopeLines(store, scope, runFileText);
   const out: RunRuling[] = studio.map((r) => {
     if (r.answerer === "owner") return r;
     const misread = lines.find((l) => l.source === "studio" && l.line.saysOwner && l.approval !== undefined && l.approval === r.approval);
@@ -332,5 +358,5 @@ export function rulingsLines(rulings: readonly RunRuling[], gates: readonly stri
 /** The wake lines for `gates` in run `runId` of the project at `checkout` (none when the run is unknown). */
 export function runRulingsLines(store: Store, workspaceId: number, checkout: string, runId: string | undefined, gates: readonly string[]): string[] {
   if (runId === undefined || gates.length === 0) return [];
-  return rulingsLines(runRulings(store, workspaceId, runId, readRunFileText(checkout, runId)), gates);
+  return rulingsLines(runRulings(store, { workspaceId, checkout, runId }, readRunFileText(checkout, runId)), gates);
 }

@@ -762,7 +762,7 @@ const runDetailRoute = withEngine((_engine, req) => {
   const read = readRunDetail(ws.path, req.params.run_id ?? "", metaReadOf(req.store.dataDir, ws).read);
   if (!read.ok) return refusal(read.error === "not_found" ? "not_found" : read.error === "invalid_input" ? "invalid_input" : "run_state_unreadable", read.message);
   // D117: each scope answer line says who chose it (Studio's record first): its text says "owner answered" for every answer.
-  const who = attributeLines(req.store, read.detail.run.run_id, read.detail.progress.map((s) => `${s.at ?? ""} ${s.text}`.trim()));
+  const who = attributeLines(req.store, { workspaceId: ws.id, checkout: ws.path, runId: read.detail.run.run_id }, read.detail.progress.map((s) => `${s.at ?? ""} ${s.text}`.trim()));
   const progress = read.detail.progress.map((s, i) => {
     const a = who[i];
     return a === undefined ? s : { ...s, answered_by: a.by, answered_by_source: a.source };
