@@ -664,18 +664,22 @@ function TellLane({ api, workspace, parentRunId, lane, tell, onSent, pollMs }: {
   // "Working" is the pre-check before Send. Once this box's note resumed the lane, it is what the note did.
   const resumedByNote = said?.tone === "sent" && tell === "working";
   const why = ready || busy || resumedByNote ? null : TELL_LANE_WHY[tell];
-  // D130: the box folds away while there is nothing to send to (the lane works, waits on its own question, or is
+  // D130: the box starts folded while there is nothing to send to (the lane works, waits on its own question, or is
   // closed) and no draft; the reason stays in view on the fold, quietly, since it is a state, not an error. It opens by
   // itself when the lane can be told, or with a draft, a send or its answer, and the owner can open it to draft early.
-  const [opened, setOpened] = useState(false);
-  const open = ready || opened || text !== "" || busy || said !== null;
+  // D116: a lane read only ever opens it. Once open it stays open, whatever the lane reads next, so a racy read never
+  // hides a box the owner has clicked into; only the owner's own click on the summary folds it again.
+  const wants = ready || text !== "" || busy || said !== null;
+  const [stays, setStays] = useState(wants);
+  if (wants && !stays) setStays(true);
+  const open = wants || stays;
   return (
     <details
       className="loomwright-tell"
       open={open}
       // The browser fires toggle for React's own opening too; only the owner's own open or close differs from `open`.
       onToggle={(e) => {
-        if (e.currentTarget.open !== open) setOpened(e.currentTarget.open);
+        if (e.currentTarget.open !== open) setStays(e.currentTarget.open);
       }}
       aria-label={`Tell ${safe(lane)}`}
       data-testid="lanes-tell"

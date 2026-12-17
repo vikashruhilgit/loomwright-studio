@@ -538,7 +538,7 @@ describe("Tell this lane", () => {
 
   // D130: the box folds to one line (its reason) while the lane can't be told and nothing is drafted; it opens by itself
   // when the lane can be told, and folds again when it can't, unless the owner has a draft.
-  it("folds while the lane can't be told and no draft waits, and opens by itself when it can", async () => {
+  it("starts folded while the lane can't be told and no draft waits, opens by itself when it can, and a lane read never folds it again", async () => {
     const fake = fakeBridge();
     let tell: LaneDetail["tell"] = "working";
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: parked(tell) }));
@@ -549,11 +549,39 @@ describe("Tell this lane", () => {
     expect(within(block).getByTestId("lanes-tell-status").className).not.toContain("loomwright-problem");
     tell = "ready";
     await waitFor(() => expect(box().open).toBe(true));
+    // D116: the lane reading away from ready with the box empty does not fold it; only the owner's click does.
     tell = "working";
     await waitFor(() => expect(box().getAttribute("data-tell")).toBe("working"));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(box().open).toBe(true);
+    box().open = false;
+    fireEvent(box(), new Event("toggle"));
     await waitFor(() => expect(box().open).toBe(false));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(box().open).toBe(false);
     fireEvent.change(within(block).getByLabelText("Tell this lane"), { target: { value: "draft" } });
     expect(box().open).toBe(true);
+  });
+
+  it("D116: an owner who clicked into the empty box keeps it, and its focus, when the lane read changes", async () => {
+    const fake = fakeBridge();
+    let tell: LaneDetail["tell"] = "ready";
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: parked(tell) }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} pollMs={10} />);
+    const block = (await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement;
+    const box = () => within(block).getByTestId("lanes-tell") as HTMLDetailsElement;
+    const area = within(block).getByLabelText("Tell this lane") as HTMLTextAreaElement;
+    expect(box().open).toBe(true);
+    fireEvent.click(area);
+    area.focus();
+    expect(document.activeElement).toBe(area);
+    for (const next of ["working", "closed", "working"] as const) {
+      tell = next;
+      await waitFor(() => expect(box().getAttribute("data-tell")).toBe(next));
+      expect(box().open).toBe(true);
+      expect(area.disabled).toBe(false);
+      expect(document.activeElement).toBe(area);
+    }
   });
 
   it("an install without the note path: Send off, saying it needs Loomwright 18.13.0 or later", async () => {

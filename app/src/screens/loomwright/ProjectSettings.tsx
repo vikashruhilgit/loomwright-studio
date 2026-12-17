@@ -333,7 +333,7 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
         <Button size="row" variant="primary" loading={busy} disabled={!dirty} onClick={() => void save()} data-testid="loomwright-settings-questions-save">
           Save question settings
         </Button>
-        <span className="loomwright-quiet">{`For this project only${autoKnown ? ": auto mode and the ticked questions" : ""}.`}</span>
+        <span className="loomwright-quiet">{`For this project only${autoKnown ? ": auto mode and the ticked questions" : ""}. Nothing changes until you save.`}</span>
       </div>
       {saved ? (
         <p className="loomwright-note" role="status">
@@ -493,7 +493,7 @@ function MergeOverlapSettings({ api, workspace, pollMs }: Pick<TabProps, "api" |
         <Button size="row" variant="primary" loading={busy} disabled={!valid || !dirty} onClick={() => void save()} data-testid="loomwright-settings-overlap-save">
           Save merge-overlap setting
         </Button>
-        <span className="loomwright-quiet">Saved by Loomwright for this repo, so every checkout of it reads the same setting.</span>
+        <span className="loomwright-quiet">Saved by Loomwright for this repo, so a merge from any checkout of it reads the same setting. Nothing changes until you save.</span>
       </div>
       {said !== null ? (
         <p className="loomwright-note" role="status" data-testid="loomwright-settings-overlap-saved">
