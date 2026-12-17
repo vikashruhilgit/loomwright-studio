@@ -13,7 +13,9 @@
   text-transform: uppercase;
   color: var(--ink-tertiary);
 }
-/* At rest the sunken fill is the edge: the border stays transparent until focus or error. */
+/* A resting field draws its own edge in `border` (at least 3:1 on `surface` in both themes, WCAG 1.4.11), so it
+   reads as a place to type without being focused first. The earlier "sunken fill is the edge" look measured about
+   1.05:1 against `ground` and the owner could not find the fields (2026-12-09). Focus swaps the edge for `accent`. */
 .field {
   position: relative;
   display: flex;
@@ -21,14 +23,32 @@
   gap: var(--space-2);
   height: var(--control-height);
   padding: 0 10px;
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
+  background: var(--surface);
   color: var(--ink);
   transition:
     background-color var(--duration-instant) var(--ease-standard),
     border-color var(--duration-instant) var(--ease-standard),
     box-shadow var(--duration-instant) var(--ease-standard);
+}
+.field:hover:not(:focus-within) {
+  border-color: var(--ink-tertiary);
+}
+/* A disabled field steps back to a hairline on the sunken fill, so it reads as present but not for typing. */
+.field:has(> .field-control:disabled) {
+  border-color: var(--hairline);
+  background: var(--surface-sunken);
+}
+/* A multi-line field: the same edge, grown to its text, resizable by its grip. */
+.field:has(> textarea) {
+  align-items: stretch;
+  height: auto;
+  padding: var(--space-2) 10px;
+}
+.field > textarea.field-control {
+  min-height: calc(2 * var(--type-body-line));
+  resize: vertical;
 }
 /* The focus ring is drawn on the field around the control. */
 .field:focus-within {
@@ -37,8 +57,20 @@
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
 .field[data-invalid="true"] {
-  background: var(--surface);
   border-color: var(--danger);
+}
+/* A control given `field-control` without its `.field` wrapper still draws as a field, so it can never render as
+   bare text again (the run reply box did, 2026-12-09). `affordances.test.ts` also refuses a new bare one. */
+:not(.field) > .field-control {
+  width: 100%;
+  padding: var(--space-2) 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+:not(.field) > .field-control:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 .field-control {
   flex: 1;
@@ -114,7 +146,7 @@ select.field-control {
   align-items: flex-end;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface);
   box-shadow: var(--shadow-1);

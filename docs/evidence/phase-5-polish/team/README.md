@@ -8,7 +8,7 @@ To regenerate the screenshots:
 cd app && npm run build && TEAM_EVIDENCE=1 npx playwright test e2e/team.spec.ts --workers=1
 ```
 
-Without `TEAM_EVIDENCE=1` the spec writes its screenshots to Playwright's per-test output directory, so CI never changes these files. The spec checks behaviour and never compares pixels, because fonts differ between macOS and the Ubuntu CI run. These files were captured on macOS on 2026-10-22, except `told-apart` (2026-10-24), `inspector-scrolled` (2026-10-25) and the two `connectors-*` pairs (2026-10-28).
+Without `TEAM_EVIDENCE=1` the spec writes its screenshots to Playwright's per-test output directory, so CI never changes these files. The spec checks behaviour and never compares pixels, because fonts differ between macOS and the Ubuntu CI run. These files were captured on macOS on 2026-10-22, except `told-apart` (2026-10-24), `inspector-scrolled` (2026-10-25) and the two `connectors-*` pairs (2026-10-28). PR #508 (every text field shows its edge at rest) gave the form's fields a `border` edge on `surface`, so `team-new-crew-member-light.png` and `team-new-crew-member-dark.png` were taken again on macOS on 2026-12-17; the other screenshots keep their dates.
 
 ## Screenshots
 

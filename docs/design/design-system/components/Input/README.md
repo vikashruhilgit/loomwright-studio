@@ -1,4 +1,4 @@
-Inputs sit on `surface-sunken` at rest and lift to `surface` with an `accent` edge on focus, so a focused field is the brightest thing in its row. Variants: text, search (leading icon, trailing kbd hint), select (trailing chevron), and the chat composer, which is a multi-line field on `surface` with the Send button inside it.
+Inputs sit on `surface` with a `border` edge at rest (at least 3:1 in both themes, WCAG 1.4.11), darken that edge on hover, and swap it for an `accent` edge and ring on focus. A multi-line field (a `textarea` inside `.field`) uses the same edge and grows to its text. Variants: text, search (leading icon, trailing kbd hint), select (trailing chevron), and the chat composer, which is a multi-line field on `surface` with the Send button inside it.
 
 **Use:** the `label` style above every field, in `ink-tertiary`; a `hint` line under it only when the field needs explaining. Error state: `danger` edge, the message in `danger` under the field, `aria-invalid` and `aria-describedby` wired.
 
@@ -6,4 +6,6 @@ Inputs sit on `surface-sunken` at rest and lift to `surface` with an `accent` ed
 
 **Composer rules:** `chat` size text; `⏎` sends, `⇧⏎` inserts a newline; the field grows to six lines then scrolls; while Wright is streaming, Send becomes Stop.
 
-**Don't:** use a placeholder as the only label; put a border on a resting field (the sunken fill is the edge); make the error message an apology.
+**Don't:** use a placeholder as the only label; leave a resting field without its `border` edge; use `field-control` outside a `.field` (it still draws an edge, but the guard test in `app/src/styles/affordances.test.ts` is the place to add a new text-entry class); make the error message an apology.
+
+**Why the edge changed (2026-12-09):** the approved "sunken fill is the edge" look measured about 1.05:1 against `ground`, and the owner could not find where to type (the run reply box, which also lacked its `.field` wrapper, showed only a resize grip). The `border` edge replaces it everywhere: `.field`, the composer and the memory editor.

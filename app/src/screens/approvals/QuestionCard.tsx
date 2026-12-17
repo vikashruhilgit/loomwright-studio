@@ -292,13 +292,16 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
                 {typing && offersOther ? (
                   <label className="approvals-merge-text" style={{ display: "grid", gap: "var(--space-1, 4px)" }}>
                     <span className="approvals-label">Your answer (goes to the run as the answer to this question)</span>
-                    <textarea
-                      data-testid="question-other-text"
-                      rows={2}
-                      maxLength={MAX_OTHER}
-                      value={draft.other?.[q.question] ?? ""}
-                      onChange={(e) => onChange({ ...draft, other: { ...(draft.other ?? {}), [q.question]: e.currentTarget.value } })}
-                    />
+                    <span className="field">
+                      <textarea
+                        className="field-control"
+                        data-testid="question-other-text"
+                        rows={2}
+                        maxLength={MAX_OTHER}
+                        value={draft.other?.[q.question] ?? ""}
+                        onChange={(e) => onChange({ ...draft, other: { ...(draft.other ?? {}), [q.question]: e.currentTarget.value } })}
+                      />
+                    </span>
                   </label>
                 ) : null}
               </div>
@@ -310,13 +313,16 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
             {pending && lane?.held === true ? null : pending ? (
               <label className="approvals-merge-text" style={{ display: "grid", gap: "var(--space-1, 4px)", marginTop: "var(--space-2, 8px)" }}>
                 <span className="approvals-label">Note (optional, goes to the run with your answer)</span>
-                <textarea
-                  data-testid="question-note"
-                  rows={2}
-                  maxLength={2000}
-                  value={note}
-                  onChange={(e) => onChange({ ...draft, notes: { ...draft.notes, [q.question]: e.currentTarget.value } })}
-                />
+                <span className="field">
+                  <textarea
+                    className="field-control"
+                    data-testid="question-note"
+                    rows={2}
+                    maxLength={2000}
+                    value={note}
+                    onChange={(e) => onChange({ ...draft, notes: { ...draft.notes, [q.question]: e.currentTarget.value } })}
+                  />
+                </span>
               </label>
             ) : note === "" ? null : (
               <p className="approvals-merge-text" data-testid="question-note-read">

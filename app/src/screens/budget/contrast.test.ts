@@ -42,7 +42,7 @@ function ratio(a: string, b: string): number {
 
 /** [foreground token, background token, where it is used]. */
 const TEXT: readonly (readonly [string, string, string])[] = [
-  ["ink", "surface", "table text, the inspector's figures, the event cards"],
+  ["ink", "surface", "table text, the inspector's figures, the event cards, the select fields"],
   ["ink", "ground", "the screen's titles and the figures on the page ground"],
   ["ink-secondary", "surface", "the event kind, the cache-read note, the empty-state copy"],
   ["ink-secondary", "ground", "the crumb and the empty-state copy on the page ground"],
@@ -56,7 +56,7 @@ const TEXT: readonly (readonly [string, string, string])[] = [
   ["danger", "surface", "the route-failure card's heading"],
   ["ink-secondary", "surface-sunken", "a cap status the screen has no label for (neutral badge)"],
   ["accent", "accent-soft", "the 'filtered' badge"],
-  ["ink", "surface-sunken", "the route-failure detail and the select fields"],
+  ["ink", "surface-sunken", "the route-failure detail"],
   ["on-accent", "accent", "the primary button's label (Ask Wright)"],
   ["accent", "surface", "the ghost buttons' hover and the focus-adjacent text"],
 ];
@@ -66,6 +66,7 @@ const NON_TEXT: readonly (readonly [string, string, string])[] = [
   ["accent", "surface-sunken", "a meter's bar against its track"],
   ["attention", "surface-sunken", "a full meter (at limit) against its track"],
   ["focus", "surface", "the focus ring"],
+  ["border", "surface", "a select field's resting edge"],
 ];
 
 describe("contrast (WCAG 2.1 AA)", () => {

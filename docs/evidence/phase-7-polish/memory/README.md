@@ -10,7 +10,7 @@ cd app && npm run build && MEMORY_EVIDENCE=1 npx playwright test e2e/memory.spec
 
 `MEMORY_EVIDENCE=1 npm run e2e` writes the same files, and also rewrites other screens' tracked screenshots, whose pixels change a little on every run; use the command above to regenerate these alone.
 
-Without `MEMORY_EVIDENCE=1` the spec writes its screenshots to Playwright's per-test output directory, so CI never changes these files, and one of its tests fails if any file in this directory is newer than the run's start. Another test fails unless this README links exactly the 16 files below and the folder holds nothing else. The spec checks behaviour and never compares pixels, because fonts differ between macOS and the Ubuntu CI run. All 16 files were regenerated on macOS on 2026-11-02 (item 26; the first set was 2026-11-01). The pixels of the states item 26 did not change differ only by the roster in the sidebar and the usual font rendering. Item 29 (the shared Back crumb) then changed the editor's and the conflict view's crumb, so `memory-edit-light.png`, `memory-edit-dark.png`, `memory-conflict-light.png` and `memory-conflict-dark.png` were taken again for it on macOS on 2026-11-02; the other twelve are item 26's.
+Without `MEMORY_EVIDENCE=1` the spec writes its screenshots to Playwright's per-test output directory, so CI never changes these files, and one of its tests fails if any file in this directory is newer than the run's start. Another test fails unless this README links exactly the 16 files below and the folder holds nothing else. The spec checks behaviour and never compares pixels, because fonts differ between macOS and the Ubuntu CI run. All 16 files were regenerated on macOS on 2026-11-02 (item 26; the first set was 2026-11-01). The pixels of the states item 26 did not change differ only by the roster in the sidebar and the usual font rendering. Item 29 (the shared Back crumb) then changed the editor's and the conflict view's crumb, so `memory-edit-light.png`, `memory-edit-dark.png`, `memory-conflict-light.png` and `memory-conflict-dark.png` were taken again for it on macOS on 2026-11-02; the other twelve are item 26's. PR #508 (every text field shows its edge at rest) moved the editor from `surface-sunken` to `surface` with a `border` edge, so those same four were taken again on macOS on 2026-12-17.
 
 ## Screenshots
 
@@ -34,8 +34,8 @@ The screen takes every colour from the design tokens. `app/src/screens/memory/co
 | Pair (text on background) | Light | Dark |
 |---|---|---|
 | `ink` on `ground` (titles, facts, the screen's text) | 15.89 | 15.31 |
-| `ink` on `surface` (a file's text, the overview rows, the inspector) | 17.29 | 14.08 |
-| `ink` on `surface-sunken` (the editor at rest, the failure detail) | 14.95 | 16.00 |
+| `ink` on `surface` (a file's text, the editor, the overview rows, the inspector) | 17.29 | 14.08 |
+| `ink` on `surface-sunken` (the failure detail) | 14.95 | 16.00 |
 | `ink-secondary` on `ground` (a file's name, the overview's paragraph) | 5.91 | 7.26 |
 | `ink-secondary` on `surface` (the failure card's note) | 6.43 | 6.68 |
 | `ink-secondary` on `surface-sunken` (the neutral badges) | 5.56 | 7.59 |

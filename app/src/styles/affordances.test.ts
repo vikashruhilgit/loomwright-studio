@@ -1,0 +1,60 @@
+// Affordance guard (2026-12-09): the owner could not tell where to type. (Text selection has its own guard,
+// `selection.test.ts`.) The run reply box was a bare `field-control`
+// with no edge, and every resting field drew its edge only as a sunken fill about 1.05:1 against the page. These
+// checks keep a text-entry control from shipping without a visible boundary again.
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const SRC = join(import.meta.dirname, "..");
+
+/** The classes that draw a text-entry control's edge (each sets a `border` in `var(--border)` or sits in a dialog). */
+const CHROMED = ["field-control", "composer-input", "cp-input", "charter-ask-field", "memory-textarea"] as const;
+
+const NOT_TEXT = new Set(["checkbox", "radio", "hidden", "file", "range", "color"]);
+
+function sources(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const path = join(dir, e.name);
+    if (e.isDirectory()) return sources(path);
+    return e.name.endsWith(".tsx") && !e.name.includes(".test.") ? [path] : [];
+  });
+}
+
+describe("text-entry controls are visibly controls", () => {
+  it("every textarea, text input and select carries a class that draws its edge", () => {
+    const bare: string[] = [];
+    for (const file of sources(SRC)) {
+      // Comment lines name tags in prose (`a \`<textarea>\``); blank them so the scan reads only markup.
+      const text = readFileSync(file, "utf8").replace(/^\s*(\/\/|\*|\/\*).*$/gm, "");
+      for (const m of text.matchAll(/<(textarea|input|select)\b([\s\S]*?)\/?>/g)) {
+        const attrs = m[2] ?? "";
+        const type = /\btype="([^"]+)"/.exec(attrs)?.[1];
+        if (type !== undefined && NOT_TEXT.has(type)) continue;
+        if (/\btype=\{/.test(attrs)) continue; // a checkbox-or-radio picked at runtime
+        if (CHROMED.some((c) => attrs.includes(c))) continue;
+        const line = text.slice(0, m.index).split("\n").length;
+        bare.push(`${file.slice(SRC.length + 1)}:${line} <${m[1]}>`);
+      }
+    }
+    expect(bare).toEqual([]);
+  });
+
+  it("a resting field draws its edge in the border token, not a transparent one", () => {
+    const css = readFileSync(join(SRC, "components/Input/Input.css"), "utf8");
+    const rest = /\n\.field \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rest).toMatch(/border:\s*1px solid var\(--border\)/);
+    expect(css).toMatch(/:not\(\.field\) > \.field-control \{[^}]*border:\s*1px solid var\(--border\)/);
+    // Hover darkens the edge (never while focused); a disabled field steps back to a hairline on the sunken fill.
+    expect(/\n\.field:hover:not\(:focus-within\) \{([^}]*)\}/.exec(css)?.[1] ?? "").toMatch(/border-color:\s*var\(--ink-tertiary\)/);
+    const disabled = /\n\.field:has\(> \.field-control:disabled\) \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(disabled).toMatch(/border-color:\s*var\(--hairline\)/);
+    expect(disabled).toMatch(/background:\s*var\(--surface-sunken\)/);
+    // The disabled rule comes after hover, so at equal specificity a disabled field never darkens on hover.
+    expect(css.indexOf(".field:has(> .field-control:disabled)")).toBeGreaterThan(css.indexOf(".field:hover:not(:focus-within)"));
+    const composer = /\n\.composer \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(composer).toMatch(/border:\s*1px solid var\(--border\)/);
+    const memory = readFileSync(join(SRC, "screens/memory/memory.css"), "utf8");
+    expect(/\n\.memory-field \{([^}]*)\}/.exec(memory)?.[1] ?? "").toMatch(/border:\s*1px solid var\(--border\)/);
+  });
+});

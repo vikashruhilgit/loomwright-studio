@@ -84,10 +84,9 @@ describe("TextField", () => {
     expect(input.getAttribute("placeholder")).toBe("Agent, task or PR…");
   });
 
-  it("rests on surface-sunken with no visible border and lifts to surface with an accent edge on focus", () => {
-    expect(rule(".field")).toMatch(/background:\s*var\(--surface-sunken\)/);
-    expect(rule(".field")).toMatch(/border:\s*1px solid transparent/);
-    expect(rule(".field:focus-within")).toMatch(/background:\s*var\(--surface\)/);
+  it("rests on surface with a visible border edge and swaps it for an accent edge on focus", () => {
+    expect(rule(".field")).toMatch(/background:\s*var\(--surface\)/);
+    expect(rule(".field")).toMatch(/border:\s*1px solid var\(--border\)/);
     expect(rule(".field:focus-within")).toMatch(/border-color:\s*var\(--accent\)/);
   });
 
