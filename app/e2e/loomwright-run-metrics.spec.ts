@@ -83,7 +83,7 @@ const WAVE: LoomwrightRunMetricsResponse = {
       "12 wave-build starts: 2 opened a PR, 6 failed (4 local CI, 2 merge conflict), 2 refused before building, 2 duplicate starts behind another build's lock (not counted).",
     ]),
     ok("first_pass_lanes", 0.32, "6 of 19 lane PRs ready after one review pass with no fixes", "2026-12-08T19:28:54Z", "2026-12-16T19:05:11Z"),
-    ok("owner_minutes_per_item", 166, "166 owner minutes per done item (19 done)", "2026-12-08T19:31:00Z", AT, ["41 questions the owner answered waited 52.4 h in all."]),
+    ok("owner_minutes_per_item", 166, "166 owner minutes per done item (19 done)", "2026-12-08T19:31:00Z", AT, ["45 questions the owner answered waited 52.5 h in all."]),
     ok("tokens_per_item", 7_757_640, "7.8M tokens per done item", "2026-12-08T19:30:45Z", "2026-12-17T02:18:52Z"),
     { key: "idle_slot_hours", state: "not_enough_data", reason: "Studio has not recorded this run's lane states (it records them on each change since D101, 2026-12-16)", source: "lane states", window: null },
   ],

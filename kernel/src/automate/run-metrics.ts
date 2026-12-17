@@ -124,7 +124,7 @@ export function ownerWaits(cards: readonly OwnerCard[]): { readonly asked_at: st
   const owner = cards.filter((c): c is OwnerCard & { answered_at: string } => c.by === "owner" && c.answered_at !== null);
   const lanes = owner.filter((c) => c.lane !== null);
   return owner
-    .filter((c) => c.lane !== null || !lanes.some((l) => ms(l.asked_at) <= ms(c.asked_at) && Math.abs(ms(l.answered_at) - ms(c.answered_at)) <= RELAY_TOLERANCE_MS))
+    .filter((c) => c.lane !== null || !lanes.some((l) => ms(l.asked_at) <= ms(c.asked_at) && ms(c.asked_at) <= ms(l.answered_at) && Math.abs(ms(l.answered_at) - ms(c.answered_at)) <= RELAY_TOLERANCE_MS))
     .map((c) => ({ asked_at: c.asked_at, answered_at: c.answered_at, carded: c.carded }));
 }
 

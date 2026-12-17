@@ -347,6 +347,13 @@ describe("owner minutes per item", () => {
     expect(ownerWaits(relay)).toEqual([{ asked_at: "2026-12-12T19:07:15Z", answered_at: "2026-12-13T02:15:27Z", carded: false }]);
     // A run card answered long after the lane question is its own wait.
     expect(ownerWaits([relay[0] as OwnerCard, card("2026-12-13T02:13:00Z", "2026-12-13T04:00:00Z", "owner", null)])).toHaveLength(2);
+    // A run card asked after the lane question was already answered is no relay of it, even when the two answers land
+    // within the tolerance: the lane's wait ended before the card's began.
+    const closed = [card("2026-12-13T01:00:00Z", "2026-12-13T02:10:00Z", "owner", "L12", false), card("2026-12-13T02:11:00Z", "2026-12-13T02:15:00Z", "owner", null)];
+    expect(ownerWaits(closed)).toEqual([
+      { asked_at: "2026-12-13T01:00:00Z", answered_at: "2026-12-13T02:10:00Z", carded: false },
+      { asked_at: "2026-12-13T02:11:00Z", answered_at: "2026-12-13T02:15:00Z", carded: true },
+    ]);
     // Two lanes answered in the same minute are two waits.
     expect(ownerWaits([card("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z", "owner", "L1"), card("2026-12-01T10:30:00Z", "2026-12-01T12:00:30Z", "owner", "L2")])).toHaveLength(2);
   });
