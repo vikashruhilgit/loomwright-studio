@@ -11,7 +11,7 @@ import { ok } from "../../store/fake-bridge";
 import { liveStoreFor } from "../../store/react";
 import { REFETCH_THROTTLE_MS, SETTLE_MS } from "../../store/store";
 import { WORKSPACES_RETRYING, WORKSPACES_RETRY_CAP_MS, WORKSPACES_RETRY_MS } from "./ChatComposer";
-import { agent, kit, renderChat, resetChat, thread } from "./testkit";
+import { agent, go, kit, renderChat, resetChat, thread } from "./testkit";
 import type { Kit } from "./testkit";
 
 const SANDBOX = "/Users/o/studio-work/studio-sandbox";
@@ -180,5 +180,23 @@ describe("composer: the Workspace picker follows the charter", () => {
     await advance(REFETCH_THROTTLE_MS + 10);
     expect(options()).toEqual(["No workspace", SANDBOX]);
     expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe("");
+  });
+
+  it("picking a member after a roster event reads its workspaces once, never again for that old event", async () => {
+    const { k, reads } = managerKit(undefined);
+    k.state.roster.push(agent("pim"));
+    k.state.threads.pim = thread([]);
+    k.state.workspaces.pim = ["~/work/a"];
+    await open(k);
+    act(() => k.fake.emit(feedEvent("agent_settings_set")));
+    await advance(REFETCH_THROTTLE_MS + 10);
+    const forPim = () => k.fake.requestsTo("GET /agents/:id").filter((r) => r.req.params?.id === "pim").length;
+    const before = reads();
+
+    await go("#/chat/pim");
+    await advance(REFETCH_THROTTLE_MS * 4);
+    expect(options()).toEqual(["No workspace", "~/work/a"]);
+    expect(forPim()).toBe(1);
+    expect(reads()).toBe(before + 1);
   });
 });

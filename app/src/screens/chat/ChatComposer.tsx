@@ -199,8 +199,12 @@ function useWorkspaces(api: StudioBridge, agent: string): WorkspacesState {
     };
   }, [fetchOnce]);
 
+  // Only a roster event newer than the last one seen reads again: picking a member (a new `fetchOnce`) reruns this
+  // effect too, and that pick's own read above is the only one it owes.
+  const seenRosterEvent = useRef(rosterEventId);
   useEffect(() => {
-    if (rosterEventId === 0) return;
+    if (rosterEventId === seenRosterEvent.current) return;
+    seenRosterEvent.current = rosterEventId;
     const timer = window.setTimeout(fetchOnce, REFETCH_THROTTLE_MS);
     return () => window.clearTimeout(timer);
   }, [rosterEventId, fetchOnce]);
