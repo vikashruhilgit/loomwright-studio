@@ -2,9 +2,12 @@
 // Resume. A run that parks before it picked an item (for example `pause_reason: trail_pr_open`) has no task and no PR,
 // so no other card shows it; this one is the owner's only way to continue it. A stranded run (23l: its session ended
 // mid-item, so its file still reads `running` with no live lock holder) is drawn the same way, badged `stranded`. A
-// parallel run whose coordinator ended while its lanes go on is drawn badged `lanes running`, naming its lanes; the
-// kernel blocks it `lanes_running`, so Resume, Retire and Discard are off until the lanes settle. Reply stays on (the
-// kernel's `reply_blocked`): it continues the run's own coordinator, never a second one. Its
+// parallel run whose coordinator ended while its lanes go on is going, not parked (D129): when the kernel's
+// `board_column` reads `working` (its lanes in flight, nothing waiting on the owner) it is a "Working run" card in the
+// Working column, badged `lanes running`, with no Resume, Retire or Discard at all (the kernel refuses each
+// `lanes_running` until the lanes settle, so a greyed button would only read as stuck). One that waits on the owner
+// (a lane's question, a held call, a paused file) stays a Parked run card with those controls off. Reply stays on in
+// both (the kernel's `reply_blocked`): it continues the run's own coordinator, never a second one. Its
 // reason line is one summary of every lane (`3 lanes: 2 running, 1 waiting on you, 0 done`), the waiting count
 // highlighted when it is not 0, and links to the run's lanes on the Loomwright page when the checkout is a saved
 // workspace there. Every lane is a row in the run's own card (`lane_runs`: lane, state, PR): a converted lane's run
@@ -50,7 +53,7 @@ import { printable } from "../approvals/printable";
 import { lanesLink } from "../loomwright/route";
 import { DiscardAttempt } from "./DiscardAttempt";
 import type { DiscardCalls } from "./DiscardAttempt";
-import { clockText, table } from "./model";
+import { clockText, pausedRunColumn, pausedRunLabel, table } from "./model";
 import "./ticket-pr.css";
 import { CopyButton } from "../../components/CopyValue/CopyValue";
 
@@ -378,7 +381,11 @@ export interface ParkedRunCardProps {
   readonly onFocusLost?: (key: string) => void;
 }
 
-/** The Parked run card: what the run is, whose and where, why it paused, and Resume (or why not). */
+/**
+ * The Parked run card: what the run is, whose and where, why it paused, and Resume (or why not). A run the kernel
+ * reads as going (`board_column: "working"`, D129) is drawn as a Working run: its lanes and its reply, and none of
+ * Resume, Retire or Discard.
+ */
 export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire, onDiscard, onFocusLost }: ParkedRunCardProps) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | undefined>();
@@ -420,6 +427,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
   const laned = framing !== null;
   const counts = run.lane_counts ?? null;
   const laneRuns = run.lane_runs ?? [];
+  const working = pausedRunColumn(run) === "work";
 
   const resume = async (): Promise<void> => {
     if (offline || blocked !== null || pending) return;
@@ -447,10 +455,10 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
         <span className="tasks-card-kind">
           <span className="tasks-card-label">
             <Icon name="run" className="tasks-glyph" />
-            Parked run
+            {pausedRunLabel(run)}
           </span>
           <span className="tasks-card-state">
-            <Badge tone="parked">{framing === "running" ? `lanes running (${lanes.length})` : framing === "parked" ? `lanes parked (${(run.parked_lanes ?? []).length})` : run.stranded ? "stranded" : "paused"}</Badge>
+            <Badge tone={working ? "accent" : "parked"}>{framing === "running" ? `lanes running (${lanes.length})` : framing === "parked" ? `lanes parked (${(run.parked_lanes ?? []).length})` : run.stranded ? "stranded" : "paused"}</Badge>
           </span>
         </span>
         <span className="tasks-card-title" data-testid="parked-run-title">
@@ -503,66 +511,70 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
           </span>
         )}
         <span className="tasks-card-meta">
-          <Avatar agent={agent} state="parked" size={20} />
+          <Avatar agent={agent} state={working ? "working" : "parked"} size={20} />
           <span className="parked-run-text" data-testid="parked-run-where">{`${agent.name} · ${where}`}</span>
         </span>
       </div>
       <div className="ticket-foot" ref={footRef} data-testid="parked-run-foot">
-        {blocked === null ? null : (
-          <span className="ticket-foot-note" data-testid="parked-run-blocked">
-            {blocked === "lock_settling" && clockText(run.resume_at) !== "" ? `Can resume at ${clockText(run.resume_at)}` : blockText(blocked)}
-          </span>
-        )}
-        <Button
-          variant={blocked === null ? "primary" : "secondary"}
-          size="row"
-          disabled={blocked !== null}
-          loading={pending}
-          aria-disabled={offline && blocked === null ? true : undefined}
-          data-testid="parked-run-resume"
-          onClick={() => void resume()}
-        >
-          Resume
-        </Button>
-        {onRetire === undefined || confirmRetire ? null : (
-          <Button
-            variant="ghost"
-            size="row"
-            disabled={retireOff}
-            ref={retireRef}
-            data-testid="parked-run-retire"
-            onClick={() => {
-              setRetireError(undefined);
-              setConfirmRetire(true);
-            }}
-          >
-            Retire
-          </Button>
-        )}
-        {error === undefined ? null : (
-          <span className="ticket-foot-note ticket-foot-full" role="status" data-testid="parked-run-error">
-            {error}
-          </span>
-        )}
-        {onRetire === undefined || !confirmRetire ? null : (
+        {working ? null : (
           <>
-            <span className="ticket-foot-note ticket-foot-full" data-testid="parked-run-retire-confirm">
-              Retire this run? Studio stops showing it, never hands its unfinished items to a later run, and asks Loomwright to close it, marking its unfinished items abandoned. This can take a minute.
-            </span>
-            <Button variant="danger" size="row" disabled={retireOff} loading={retiring} ref={confirmYesRef} data-testid="parked-run-retire-confirm-yes" onClick={() => void retire()}>
-              Retire run
+            {blocked === null ? null : (
+              <span className="ticket-foot-note" data-testid="parked-run-blocked">
+                {blocked === "lock_settling" && clockText(run.resume_at) !== "" ? `Can resume at ${clockText(run.resume_at)}` : blockText(blocked)}
+              </span>
+            )}
+            <Button
+              variant={blocked === null ? "primary" : "secondary"}
+              size="row"
+              disabled={blocked !== null}
+              loading={pending}
+              aria-disabled={offline && blocked === null ? true : undefined}
+              data-testid="parked-run-resume"
+              onClick={() => void resume()}
+            >
+              Resume
             </Button>
-            <Button variant="ghost" size="row" disabled={retiring} data-testid="parked-run-retire-cancel" onClick={() => setConfirmRetire(false)}>
-              Keep it
-            </Button>
+            {onRetire === undefined || confirmRetire ? null : (
+              <Button
+                variant="ghost"
+                size="row"
+                disabled={retireOff}
+                ref={retireRef}
+                data-testid="parked-run-retire"
+                onClick={() => {
+                  setRetireError(undefined);
+                  setConfirmRetire(true);
+                }}
+              >
+                Retire
+              </Button>
+            )}
+            {error === undefined ? null : (
+              <span className="ticket-foot-note ticket-foot-full" role="status" data-testid="parked-run-error">
+                {error}
+              </span>
+            )}
+            {onRetire === undefined || !confirmRetire ? null : (
+              <>
+                <span className="ticket-foot-note ticket-foot-full" data-testid="parked-run-retire-confirm">
+                  Retire this run? Studio stops showing it, never hands its unfinished items to a later run, and asks Loomwright to close it, marking its unfinished items abandoned. This can take a minute.
+                </span>
+                <Button variant="danger" size="row" disabled={retireOff} loading={retiring} ref={confirmYesRef} data-testid="parked-run-retire-confirm-yes" onClick={() => void retire()}>
+                  Retire run
+                </Button>
+                <Button variant="ghost" size="row" disabled={retiring} data-testid="parked-run-retire-cancel" onClick={() => setConfirmRetire(false)}>
+                  Keep it
+                </Button>
+              </>
+            )}
+            {retireError === undefined ? null : (
+              <span className="ticket-foot-note ticket-foot-full" role="status" data-tone="danger" data-testid="parked-run-retire-error">
+                {retireError}
+              </span>
+            )}
+            {onDiscard === undefined ? null : <DiscardAttempt run={run} calls={onDiscard} off={retireOff || blocked === "discard_running"} />}
           </>
         )}
-        {retireError === undefined ? null : (
-          <span className="ticket-foot-note ticket-foot-full" role="status" data-tone="danger" data-testid="parked-run-retire-error">
-            {retireError}
-          </span>
-        )}
-        {onDiscard === undefined ? null : <DiscardAttempt run={run} calls={onDiscard} off={retireOff || blocked === "discard_running"} />}
         {onReply === undefined ? null : <RunReply run={run} offline={offline} onReply={onReply} />}
       </div>
     </li>

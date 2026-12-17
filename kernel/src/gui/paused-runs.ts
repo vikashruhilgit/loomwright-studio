@@ -133,7 +133,7 @@ export interface PausedRunView {
    * D97): its session ended mid-item. A parallel run whose lanes are parked is not stranded (`parked_lanes`).
    */
   readonly stranded: boolean;
-  /** The run's own lanes in flight (`[]` when none): with any, the run is going and reads `blocked: "lanes_running"`. */
+  /** The run's own lanes in flight (`[]` when none): with any, the run is going, reads `blocked: "lanes_running"`, and is `board_column: "working"` unless it waits on the owner (D129). */
   readonly lanes: readonly LiveLane[];
   /** Every lane of a parallel run counted by where it stands (running, waiting on the owner, done, …), or `null` for a run with no lane. */
   readonly lane_counts: LaneCounts | null;
@@ -165,6 +165,29 @@ export interface PausedRunView {
    * run session in the checkout, another running run and another run's lanes still do (single drain, invariant 4).
    */
   readonly reply_blocked: ResumeBlock;
+  /**
+   * D129: where the Tasks board shows the run, decided here so the app never guesses (`boardColumnOf`). `working`: its
+   * file reads `running` and its own lanes are in flight, none waits on the owner's answer and no held call of its
+   * sessions waits for a decision; the coordinator ended and the lanes work on, so the run is going, not parked.
+   * `parked` for every other listed run: it waits on the owner, or every lane has settled and the run needs a Resume.
+   */
+  readonly board_column: BoardColumn;
+}
+
+/** D129: the Tasks board column a listed run belongs in (`PausedRunView.board_column`). */
+export type BoardColumn = "working" | "parked";
+
+/**
+ * D129: the board column of a listed run. `working` only when nothing waits on the owner and the run is still going
+ * without its coordinator: its file reads `running` (a `paused` file waits on the owner), its own lanes are in flight
+ * (`lanes`), none of them `awaiting_input` (a lane question waits on the owner's answer), and no held call of a run
+ * session in its checkout waits for a decision (`approvalPending`). Every other run is `parked`, including a parallel
+ * run whose every lane has settled. Pure: mechanism, read from the run file and the store, never a playbook's policy.
+ */
+export function boardColumnOf(run: { readonly status: string; readonly lanes: readonly LiveLane[] }, approvalPending: boolean): BoardColumn {
+  if (run.status !== "running" || approvalPending) return "parked";
+  if (run.lanes.length === 0 || run.lanes.some((l) => l.state === "awaiting_input")) return "parked";
+  return "working";
 }
 
 /**
@@ -363,8 +386,8 @@ function savedWorkspaceOf(store: Store, checkout: string): number | null {
   return rows.find((w) => resolve(w.path) === want)?.id ?? null;
 }
 
-/** The paused runs and the workspaces whose run state could not be read. */
-export function listPausedRuns(store: Store): { runs: PausedRunView[]; unreadable: { agent: string; checkout: string; reason: string }[]; unclosed: UnclosedRunView[] } {
+/** The paused runs and the workspaces whose run state could not be read. `opts` reaches `readRunState` (a test's `ps`). */
+export function listPausedRuns(store: Store, opts: Parameters<typeof readActiveRunState>[2] = {}): { runs: PausedRunView[]; unreadable: { agent: string; checkout: string; reason: string }[]; unclosed: UnclosedRunView[] } {
   const runs: PausedRunView[] = [];
   const unclosed: UnclosedRunView[] = [];
   const unreadable: { agent: string; checkout: string; reason: string }[] = [];
@@ -382,7 +405,7 @@ export function listPausedRuns(store: Store): { runs: PausedRunView[]; unreadabl
     const { agent, status } = owner.member;
     // 27b and 28c: a run the owner retired is set aside: never listed (so never resumed or replied to), and never a
     // second drain that blocks another run's Resume, whatever its file still reads.
-    const read = readActiveRunState(store, checkout);
+    const read = readActiveRunState(store, checkout, opts);
     if (!read.ok) {
       unreadable.push({ agent, checkout, reason: read.reason });
       continue;
@@ -402,7 +425,10 @@ export function listPausedRuns(store: Store): { runs: PausedRunView[]; unreadabl
       const live = ownSessionLive(store, checkout, run.run_id);
       const blocked = blockOf(store, agent, status, live, settling, laned, run.run_id, checkout, owner.source);
       const replyBlocked = replyBlockOf(store, read, agent, status, live, run.run_id, checkout, owner.source);
-      runs.push({ agent, checkout, repo: owner.source?.repo ?? null, ...run, workspace_id: workspaceId, blocked, resume_at: blocked === "lock_settling" ? resumeAt : null, last_session: lastSessionOf(store, checkout, run.run_id), reply_blocked: replyBlocked });
+      // D129: a run whose own lanes work on with nothing waiting on the owner is Working on the board, not Parked.
+      const fileStatus = read.runs.find((r) => r.run_id === run.run_id)?.status ?? "unknown";
+      const column = run.lanes.length === 0 ? "parked" : boardColumnOf({ status: fileStatus, lanes: run.lanes }, runApprovalPending(store, agent, checkout));
+      runs.push({ agent, checkout, repo: owner.source?.repo ?? null, ...run, workspace_id: workspaceId, blocked, resume_at: blocked === "lock_settling" ? resumeAt : null, last_session: lastSessionOf(store, checkout, run.run_id), reply_blocked: replyBlocked, board_column: column });
     }
   }
   return { runs, unreadable, unclosed };

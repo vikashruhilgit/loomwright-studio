@@ -89,6 +89,10 @@
   border-top: 1px solid var(--hairline);
   color: var(--ink-secondary);
 }
+/* D129: a Working run card has no Resume, Retire or Discard; with no reply to offer its foot holds nothing. */
+.ticket-foot:empty {
+  display: none;
+}
 .ticket-foot-note {
   flex: 1 1 auto;
   min-width: 0;
