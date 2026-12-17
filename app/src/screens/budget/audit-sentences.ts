@@ -976,6 +976,26 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (typeof f.after_minutes !== "number" || typeof f.action !== "string") return "You set the stuck-lane watchdog back to its default.";
     return `You set the stuck-lane watchdog to act after ${f.after_minutes} min: ${f.action === "off" ? "off" : f.action === "card" ? "ask in Approvals only" : "wake the coordinator, else ask"}.`;
   },
+  // D119: the owner's machine-wide lane limit (`kernel/src/automate/lane-slots.ts`): the limit `{lanes_at_once}` (null:
+  // unset), a lane held for a slot `{lane_run, parent_run_id, lane, in_flight, limit, reason}`, released
+  // `{lane_run, parent_run_id, lane, in_flight, limit}`, or a hold/release Loomwright refused `{lane, verb, line}`.
+  automate_lane_limit_set: (p) => {
+    const n = fields(p).lanes_at_once;
+    return typeof n === "number" ? `You set lanes at once to ${n} across all runs.` : "You cleared the lane limit: lanes across runs are not limited.";
+  },
+  lane_slot_held: (p) => {
+    const f = fields(p);
+    return `The kernel held lane ${plain(f.lane) ?? "?"} of ${plain(f.parent_run_id) ?? "a run"} through Loomwright: ${typeof f.in_flight === "number" ? f.in_flight : "?"} of ${typeof f.limit === "number" ? f.limit : "?"} lanes at once were running.`;
+  },
+  lane_slot_released: (p) => {
+    const f = fields(p);
+    return `A lane slot came free, so the kernel released lane ${plain(f.lane) ?? "?"} of ${plain(f.parent_run_id) ?? "a run"} through Loomwright.`;
+  },
+  lane_slot_failed: (p) => {
+    const f = fields(p);
+    const verb = f.verb === "release" ? "release" : "hold";
+    return `Loomwright didn't ${verb} lane ${plain(f.lane) ?? "?"} of ${plain(f.parent_run_id) ?? "a run"} for the lane limit${plain(f.line) === undefined ? "" : `: ${plain(f.line)}`}.`;
+  },
   // D91: the run stall net (`kernel/src/loomwright/run-stall.ts`): a linked run goes still with nothing working, coming
   // or pending (`{lane_run, parent_run_id, lanes}`), it moves again (`{stall, why}`), the owner is asked (`{stall,
   // approval_id, quiet_minutes, message_from}`), and a stall card's decision is acted on (`{approval_id, outcome}`).

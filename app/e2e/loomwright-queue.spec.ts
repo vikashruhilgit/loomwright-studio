@@ -1,7 +1,7 @@
 // lq5: the Loomwright page's Queue and Run settings tabs in the built app against the fixture kernel. It asserts what
 // the owner's clicks send (a Start is exactly `--backlog <a listed plan doc>`, a reorder is the owner's move route, a
 // question-settings save is the owner's PUT) and what the page says (the blocking parked run first, why a run waits,
-// "answers nothing" while unset, the merge placeholder). The run limit (D55) is one machine setting: its one control is
+// "answers nothing" while unset, the merge setting, D119). The run limit (D55) is one machine setting: its one control is
 // the overview's, beside "Watch this machine", and the Queue tab links to it read-only (2026-12-13). It also writes each tab's light and dark screenshot: to the
 // test's output dir, or to `LQ5_SHOTS=<dir>` for the owner's layout look (D54). Run `npm run build` first.
 //
@@ -265,11 +265,12 @@ test("Automate runs: Start lists plan docs with work by default; Show all names 
   expect(s.starts).toEqual([["automate", { args: ["--backlog", ".supervisor/requirements/docs/_BACKLOG-docs.md"] }]]);
 });
 
-test("Run settings: unset answers nothing, human-only codes can't be picked, no answer cap (D100), a save sends the owner's PUT, merging is a placeholder", async ({}, testInfo) => {
+test("Run settings: unset answers nothing, human-only codes can't be picked, no answer cap (D100), a save sends the owner's PUT, merging is D119's setting (no placeholder)", async ({}, testInfo) => {
   const s = state();
   const page = await open(s, "run-settings");
   await expect(page.getByTestId("loomwright-settings-questions-summary")).toContainText("answers nothing");
-  await expect(page.getByTestId("loomwright-settings-merge")).toHaveText("Merging: not set up in Studio yet; merge PRs by hand.");
+  // D119: Merging is the project's merge setting now (its own spec: merge-and-lane-limit.spec.ts), never the placeholder.
+  await expect(page.getByTestId("loomwright-run-settings")).not.toContainText("not set up in Studio yet");
   // The run limit is the overview's, not a project's (2026-12-13).
   await expect(page.getByTestId("loomwright-run-settings")).toBeVisible();
   await expect(page.getByTestId("loomwright-run-limit")).toHaveCount(0);

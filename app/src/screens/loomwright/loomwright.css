@@ -923,6 +923,10 @@ button.loomwright-link:focus-visible {
 .loomwright-settings .loomwright-queue-start-row > :not(button) {
   flex: 0 1 280px;
 }
+/* D119: the merge setting's choices are whole sentences ("Merge automatically when everything is green"): show them whole. */
+.loomwright-settings .loomwright-queue-start-row.loomwright-merge-row > :not(button) {
+  flex: 0 1 420px;
+}
 /* lq5: a plan row's head: the disclosure fills the first column; Start sits on that line; a reason spans the row. */
 .loomwright-plan-head {
   display: grid;

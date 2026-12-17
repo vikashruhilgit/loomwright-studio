@@ -59,7 +59,7 @@ It writes `set_by = 'owner'` and `set_at` = now, which is the record of who trus
 
 | Policy | Met when |
 |---|---|
-| none (no row, or `unset`) | never: `no_policy`, and GitHub is not called. A repo with no policy never merges; its PRs park until the owner sets one |
+| none (no row, or `unset`) | never: `no_policy`, and GitHub is not called. On this path (the merge playbook's check), a repo with no policy never merges; its PRs park until the owner sets one. This does not bind D119: with the project's Merging setting (Loomwright's automation-profile key `merge`) set to `auto`, Loomwright's own trusted-merge gate merges whether or not a policy exists. |
 | `solo` | CI is `green` (otherwise `ci_not_green`) |
 | `studio_approval` | an `approvals` row with `action = 'kernel_merge_approval_request'` (`MERGE_APPROVAL_ACTION`, which item 09 files), `status = 'approved'` and a payload filed by the rail as `{tool, input, cwd}`, whose `tool` is `mcp__kernel__kernel_merge_approval_request` and whose `input.repo`, `input.pr` and `input.head_sha` match; the payload's top level is never read (otherwise `awaiting_owner_approval`) |
 | `reviews` | approvals at the head are at least the repo's N and nothing requests changes (otherwise `changes_requested` or `reviews_short`) |

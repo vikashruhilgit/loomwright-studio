@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // lq5: the Run settings tab. The Manager picker (any crew member but Wright; the kernel's refusal in words), the
 // question kinds from the active catalog (human-only and policy-exempt codes listed but not selectable; unset answers
-// nothing), the answer cap, the merge placeholder, and the Manager's answers. The run limit is not here (it is the
+// nothing), the answer cap, the merge setting (D119), and the Manager's answers. The run limit is not here (it is the
 // overview's, `RunLimit.test.tsx`); this tab never shows or edits it.
 //
 // with their citations. Each write is exactly its owner route.
@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it } from "vitest";
 import type { ManagerAnswer, ProjectQuestionSettingsResponse, RosterEntry, RunQueueResponse } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
-import { MERGE_PLACEHOLDER, ProjectSettingsTab, kindRows, wholeOrEmpty } from "./ProjectSettings";
+import { ProjectSettingsTab, kindRows, wholeOrEmpty } from "./ProjectSettings";
 import { refused, workspace } from "./test-fixtures";
 
 afterEach(cleanup);
@@ -47,6 +47,7 @@ function kernel(): FakeBridge & { state: { manager: string | null; settings: Pro
   fake.route("GET /loomwright/workspaces/:id/manager/questions", () => ok(fake.state.settings));
   fake.route("GET /automate/run-queue", () => ok(limitQueue(fake.state.limit)));
   fake.route("GET /loomwright/workspaces/:id/manager/answers", () => ok({ workspace_id: 5, answers: fake.state.answers }));
+  fake.route("GET /loomwright/workspaces/:id/merge-mode", () => ok({ workspace_id: 5, merge: { state: "available", value: "ask", source: "default", repo: "acme/widgets", advisory: null, plugin_version: "18.24.2" } }));
   return fake;
 }
 
@@ -79,10 +80,11 @@ describe("words", () => {
 });
 
 describe("Run settings", () => {
-  it("shows the merge placeholder and, with nothing set, says the Manager answers nothing and runs start one at a time", async () => {
+  it("shows the merge setting (no placeholder) and, with nothing set, says the Manager answers nothing and runs start one at a time", async () => {
     const fake = kernel();
     mount(fake);
-    expect(screen.getByTestId("loomwright-settings-merge").textContent).toBe(MERGE_PLACEHOLDER);
+    expect((await screen.findByTestId("loomwright-settings-merge-now")).textContent).toBe("acme/widgets: Park each PR ready for me (Loomwright's default). Nothing is set, so this is Loomwright's default.");
+    expect(screen.queryByText(/not set up in Studio yet/)).toBeNull();
     expect((await screen.findByTestId("loomwright-settings-questions-summary")).textContent).toMatch(/answers nothing/);
     expect((await screen.findByTestId("loomwright-settings-answers-none")).textContent).toMatch(/answered no question/);
   });

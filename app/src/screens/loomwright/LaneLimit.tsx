@@ -1,0 +1,93 @@
+// D119: "Lanes at once, all runs", the owner's machine-wide lane limit, on the Loomwright overview beside "Runs at once"
+// (one machine setting, like D55's: no project has its own). `GET|PUT /automate/lane-limit`; the write is the owner's
+// (the kernel refuses a kernel-started session). Unset is no limit, and nothing ships set. The kernel keeps the limit
+// through Loomwright's own lane hold: a lane that would start past it is held, and released when a slot comes free.
+// This lists each held lane with its run and Loomwright's recorded reason. Every kernel string renders as React text.
+import { useState } from "react";
+import type { LaneLimitResponse, StudioBridge } from "../../api/contract";
+import { Button } from "../../components/Button/Button";
+import { TextField } from "../../components/Input/Input";
+import { safe } from "../settings/model";
+import { readLaneLimit, replyProblem, setLaneLimit, usePolledRead } from "./cockpit-api";
+import { Note } from "./parts";
+import { useOwnerDraft, wholeOrEmpty } from "./ProjectSettings";
+
+/** The limit as a line, with what the kernel last saw in flight. */
+export function laneLimitLine(view: LaneLimitResponse): string {
+  const seen = view.seen;
+  const flight = seen === null ? "" : seen.in_flight === null ? " The lanes running now can't be read." : ` ${seen.in_flight} ${seen.in_flight === 1 ? "lane is" : "lanes are"} running now.`;
+  if (view.limit.state === "invalid") return `The lane limit file can't be read, so no lane is held for it.${flight}`;
+  if (view.limit.state === "set") return `${view.limit.lanes_at_once} ${view.limit.lanes_at_once === 1 ? "lane" : "lanes"} at once, across all runs.${flight}`;
+  return `Not set: no limit on lanes across runs; each run keeps its own --parallel.${flight}`;
+}
+
+/** The control's help: what it is, how it is kept, and what it is not. */
+export const LANE_LIMIT_HELP =
+  "How many lanes of parallel runs may work at the same time on this machine, across all your runs and projects. A lane counts while it works or waits on an answer; a parked lane doesn't. When the lanes are full, a lane about to start is held by Loomwright and starts when a lane finishes. It is not --parallel (lanes inside one run), which each run still sets.";
+
+export function LaneLimit({ api, pollMs }: { readonly api: StudioBridge; readonly pollMs: number }) {
+  const polled = usePolledRead("machine-lane-limit", () => readLaneLimit(api), () => false, pollMs);
+  const { read, reload } = polled;
+  const view = read.lastOk;
+  const box = useOwnerDraft<string>(polled);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  let body;
+  if (view === undefined) {
+    const latest = read.latest;
+    body = <Note testId="loomwright-lane-limit-state">{latest === undefined || latest.kind === "ok" ? "Reading the lane limit…" : `The lane limit can't be read: ${replyProblem("GET /automate/lane-limit", latest)}.`}</Note>;
+  } else {
+    const max = view.max;
+    const text = box.draft ?? (view.limit.lanes_at_once === null ? "" : String(view.limit.lanes_at_once));
+    const value = wholeOrEmpty(text, 1, max);
+    const save = async (): Promise<void> => {
+      if (value === undefined) return;
+      setBusy(true);
+      setProblem(null);
+      const reply = await setLaneLimit(api, { lanes_at_once: value });
+      setBusy(false);
+      if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
+      else if (reply.kind !== "ok") setProblem(replyProblem("PUT /automate/lane-limit", reply));
+      else box.saved();
+      reload();
+    };
+    const held = view.seen?.held ?? [];
+    body = (
+      <>
+        <p data-testid="loomwright-lane-limit-now">{laneLimitLine(view)}</p>
+        <div className="loomwright-queue-start-row">
+          <TextField label="Lanes at once" hint={`1 to ${max}; empty is no limit.`} inputMode="numeric" value={text} error={value === undefined ? `A whole number from 1 to ${max}, or empty.` : undefined} onChange={(e) => box.edit(e.target.value)} data-testid="loomwright-lane-limit-input" />
+          <Button size="row" variant="secondary" loading={busy} disabled={value === undefined || value === view.limit.lanes_at_once || box.settling} onClick={() => void save()} data-testid="loomwright-lane-limit-save">
+            Save lane limit
+          </Button>
+        </div>
+        {held.length === 0 ? null : (
+          <ul className="loomwright-items" aria-label="Lanes waiting for a slot" data-testid="loomwright-lane-limit-held">
+            {held.map((h) => (
+              <li key={`${h.lane_run}:${h.lane}`} data-testid="loomwright-lane-limit-held-lane" data-lane={h.lane}>
+                {`${safe(h.lane)} of ${safe(h.parent_run_id)} waits for a lane slot: ${safe(h.reason)}${h.since === null ? "" : ` (since ${safe(h.since)})`}. It starts when a lane finishes.`}
+              </li>
+            ))}
+          </ul>
+        )}
+        {(view.seen?.unread ?? []).length === 0 ? null : (
+          <Note testId="loomwright-lane-limit-unread">{`Some runs' holds can't be read: ${(view.seen?.unread ?? []).map((u) => safe(u)).join("; ")}.`}</Note>
+        )}
+      </>
+    );
+  }
+  return (
+    <section id="lane-limit" className="loomwright-group" aria-label="Lanes at once" data-testid="loomwright-lane-limit" data-state={view?.limit.state}>
+      <h3 className="loomwright-label">Lanes at once, all runs</h3>
+      <p className="loomwright-quiet" data-testid="loomwright-lane-limit-help">
+        {LANE_LIMIT_HELP}
+      </p>
+      {body}
+      {problem === null ? null : (
+        <p className="loomwright-problem" role="alert" data-testid="loomwright-lane-limit-problem">
+          {problem}
+        </p>
+      )}
+    </section>
+  );
+}

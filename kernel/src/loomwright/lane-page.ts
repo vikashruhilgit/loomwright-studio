@@ -42,6 +42,7 @@ import type { ContinueOutcome } from "./coordinator-recovery.js";
 import { queuedLaunchOf } from "./coordinator-wake.js";
 import { requestWake } from "./wake-supervisor.js";
 import { liveRunSessions } from "../automate/run-queue.js";
+import { isSlotHold } from "../automate/lane-slots.js";
 import { openRunStepsOf } from "../sessions/run-steps.js";
 
 /** The event the owner's Stop on one lane records (never `lane_stop`: see the module comment). */
@@ -192,6 +193,8 @@ interface LoomwrightLane {
   readonly started_at: string | null;
   readonly ended_at: string | null;
   readonly steps: readonly LaneStep[];
+  /** D119: the lane's own `hold` on its row is the kernel's slot hold (`isSlotHold`), not Loomwright's load hold. */
+  readonly slot_held: boolean;
 }
 
 /** The parts of a `lane-status --json` document the page shows. Pure; `undefined` when it does not parse. */
@@ -227,6 +230,7 @@ export function parseLaneStatusDetail(out: string): { readonly generated_at: str
       started_at: text(r.started_at, 40),
       ended_at: text(r.ended_at, 40),
       steps: steps.filter((s) => s.name !== ""),
+      slot_held: isSlotHold(r.hold),
     };
   });
   const lanesOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => isLaneName(x)) : []);
@@ -286,8 +290,11 @@ export function laneFillOf(v: unknown): LaneFill | null {
 /**
  * D118: who acts next on a lane in Loomwright state `state`, in a run of `mode`. Mirrors D63's sets: the states
  * Loomwright's lane works through, the ones the kernel wakes the coordinator for, the owner's, and the finished. Pure.
+ * D119: `slotHeld` is whether the lane's own hold is the kernel's slot hold (the owner's lanes-at-once limit), which
+ * Loomwright also reads `held_for_load`; the actor stays `loomwright` (the lane starts by itself, nobody must act, and
+ * a new `who` would widen the app's contract) and only the words name the real reason.
  */
-export function laneNextOf(state: string | null, mode: "wave" | "per_pr" | null): LaneNext | null {
+export function laneNextOf(state: string | null, mode: "wave" | "per_pr" | null, slotHeld = false): LaneNext | null {
   switch (state) {
     case "created":
     case "running":
@@ -295,7 +302,9 @@ export function laneNextOf(state: string | null, mode: "wave" | "per_pr" | null)
     case "answer_pending":
       return { who: "loomwright", words: "Loomwright: it hands the lane your answer and the lane goes on" };
     case "held_for_load":
-      return { who: "loomwright", words: "Loomwright: it starts the lane when the machine has room" };
+      return slotHeld
+        ? { who: "loomwright", words: "Studio: it starts the lane when a lane slot frees (your lanes at once, all runs)" }
+        : { who: "loomwright", words: "Loomwright: it starts the lane when the machine has room" };
     case "awaiting_input":
       return { who: "owner", words: "You: answer its question" };
     case "awaiting_merge":
@@ -483,7 +492,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       ended_at: lw?.ended_at ?? null,
       steps: lw?.steps ?? [],
       wave,
-      next: laneNextOf(lw?.state ?? null, detail?.mode ?? null),
+      next: laneNextOf(lw?.state ?? null, detail?.mode ?? null, lw?.slot_held ?? false),
       holds: readHolds(r.checkout, r.parent_run_id, row),
       counted_tokens: u?.counted_tokens ?? 0,
       partial: u?.partial ?? false,
