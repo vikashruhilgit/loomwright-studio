@@ -467,14 +467,14 @@
 .memory-field {
   display: flex;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
+  background: var(--surface);
   transition: background var(--duration-instant) var(--ease-standard), border-color var(--duration-instant) var(--ease-standard);
 }
 .memory-field:focus-within {
   border-color: var(--accent);
-  background: var(--surface);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 .memory-textarea {
   flex: 1;

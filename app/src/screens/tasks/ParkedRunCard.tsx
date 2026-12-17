@@ -620,17 +620,19 @@ export function RunReply({ run, offline, onReply }: { readonly run: PausedRunVie
               Not delivered to lanes: this reply goes to the run&apos;s coordinator, not to a lane. To steer a lane, use Tell this lane on the Lanes tab, or answer its own question there.
             </span>
           ) : null}
-          <textarea
-            id={replyId}
-            className="field-control parked-run-reply-text"
-            rows={2}
-            maxLength={RUN_REPLY_MAX}
-            disabled={sending || offline}
-            placeholder="Answer its last message, for example: Redo it."
-            value={draft}
-            data-testid="parked-run-reply-text"
-            onChange={(event) => setDraft(event.currentTarget.value)}
-          />
+          <div className="field">
+            <textarea
+              id={replyId}
+              className="field-control parked-run-reply-text"
+              rows={2}
+              maxLength={RUN_REPLY_MAX}
+              disabled={sending || offline}
+              placeholder="Answer its last message, for example: Redo it."
+              value={draft}
+              data-testid="parked-run-reply-text"
+              onChange={(event) => setDraft(event.currentTarget.value)}
+            />
+          </div>
           <Button variant="secondary" size="row" type="submit" loading={sending} disabled={offline || draft.trim() === ""} data-testid="parked-run-reply-send">
             Send reply
           </Button>

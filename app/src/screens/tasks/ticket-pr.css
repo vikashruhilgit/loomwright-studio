@@ -166,20 +166,26 @@ p.parked-run-last {
 .parked-run-command {
   display: block;
 }
+/* The session's last message: a bounded, scrolling well, so its edge says there is more below, and its text can be
+   selected and copied. */
 .parked-run-last-text {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 12em;
   overflow-y: auto;
+  user-select: text;
 }
 .parked-run-reply {
   display: grid;
   gap: 6px;
 }
 .parked-run-reply-text {
-  resize: vertical;
   min-height: 3em;
-  width: 100%;
 }
 
 /* A parallel run's lanes, one row each (lane, state, PR), inside the run's own card. */
