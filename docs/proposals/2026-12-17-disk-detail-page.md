@@ -78,7 +78,7 @@ deleted, so they can be put back until the Trash is emptied.
 **Flow (invariant 3), the kill card's pattern (D70):**
 
 1. The page lists actions; **nothing is selected by default**, and a report-only action has no Clean… at all.
-2. The owner presses **Clean…** on one action. The app asks `POST /health/disk/clean {action, target?}`. The kernel
+2. The owner presses **Clean…** on one action. The app asks `POST /health/disk/clean {action}` (a Downloads item is named in the action id itself, `downloads.trash:<name>`). The kernel
    re-runs that section's scan fresh, refuses an action that is no longer offered (Docker gone, tool missing, item
    gone, target outside its allowed folder), and otherwise holds **one approval card** naming the command, what will
    be removed (the image list, the file path), its size, the cost, whether it can be undone, and its D71 check. The route refuses a
