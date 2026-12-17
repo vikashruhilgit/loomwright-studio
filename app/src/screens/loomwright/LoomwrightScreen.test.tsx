@@ -194,6 +194,19 @@ describe("LoomwrightScreen", () => {
     await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/refresh").map((r) => r.req.params)).toEqual([{ id: 5 }]));
   });
 
+  it("D131: the workspace page's head shares the card's catch-up: a secondary \"Refresh reports on <version>\" that says it installs nothing", async () => {
+    window.location.hash = "#/loomwright/5/backlog";
+    const fake = kernel();
+    const catchUp = { plugin_version: "18.11.0", from_version: "18.7.1", pending: [{ kind: "report" as const, name: "janitor", script: null, reason: "new" }], withheld: [], effects: "declared" as const };
+    fake.route("GET /loomwright/workspaces/:id", (req) => ok({ ...workspace(Number(req.params?.id)), loomwright: { plugin_version: "18.11.0" }, catch_up: catchUp }));
+    render(<LoomwrightScreen api={fake.bridge} registry={createCommandRegistry()} pollMs={10} />);
+    const head = await screen.findByTestId("loomwright-page-head");
+    const button = await within(head).findByTestId("loomwright-catch-up");
+    expect(button.textContent).toBe("Refresh reports on 18.11.0");
+    expect(button.getAttribute("data-variant")).toBe("secondary");
+    expect(button.getAttribute("title")).toMatch(/It installs nothing\.$/);
+  });
+
   it("registers the four palette commands while mounted, each reaching the screen's own handler, and drops them on unmount", async () => {
     window.location.hash = "#/loomwright/5/backlog";
     const fake = kernel();

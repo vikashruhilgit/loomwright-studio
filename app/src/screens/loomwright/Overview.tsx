@@ -7,7 +7,8 @@
 //
 // D131: on the overview, a row is a card that leads with what runs now (each run a link to its page, in words) and what
 // needs the owner (each signal with its link), keeps the version, refresh and readiness to one status line, and folds
-// the reports behind a disclosure that names each by its plain name. The project page's head keeps its own layout.
+// the reports behind a disclosure that names each by its plain name. The project page's head shares the header (its catch-up
+// included) and keeps its own status line and disclosure.
 //
 // Refresh (per row) and Refresh all send `POST /loomwright/workspaces/:id/refresh`; the screen reads the overview again
 // while a report runs. Every kernel and report string renders as a React text child.

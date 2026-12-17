@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { relayWithdrawText } from "../src/approvals/replace.js";
 import { approvalView, decideApproval, getApproval, requestApproval } from "../src/approvals/store.js";
 import type { ApprovalView } from "../src/approvals/store.js";
 import { cardDeliveryNote, deliverCardAnswer, laneCardsOf, settleLaneCards } from "../src/loomwright/lane-card.js";
@@ -231,22 +232,34 @@ describe("a coordinator card that is not this lane question's copy stays the own
     expect(view(twin)?.status).toBe("pending");
   });
 
-  it("the lane question left the inbox with no answer file (asked again, lane removed): the copy waits", async () => {
+  // D132 (item 6 of run automate-2026-12-17-202218): before, both of these left the copy pending for good, holding the
+  // coordinator's session on a question the lane no longer asks. Now the copy is withdrawn, and the held call is told why.
+  it("the lane question left the inbox with no answer file (lane removed): the copy is withdrawn as gone, never left waiting", async () => {
     await notifyLaneQuestions(store, deps());
     const twin = askTwin();
     inbox = [];
     await passAfterAnswer();
-    expect(view(twin)?.status).toBe("pending");
+    expect(view(twin)).toMatchObject({ status: "denied", decided_by: "kernel" });
+    expect(relayWithdrawText(store, twin)).toMatch(/^This question relayed lane L8's question toolu_018JRr2tnkE25BmhYHRny73o, which the lane no longer asks/);
     expect(view(laneCardId())).toMatchObject({ status: "denied", withdrawn_question: "lane_question_gone" });
   });
 
-  it("an answer that is not one of the copy's options closes nothing", async () => {
+  it("the lane question asked again (a new id, the same text): the copy stays, a copy of the question asked now", async () => {
+    await notifyLaneQuestions(store, deps());
+    const twin = askTwin();
+    inbox = [question("L8", "toolu_018JRr2tnkE25BmhYHRnyAGN")];
+    await passAfterAnswer();
+    expect(view(twin)?.status).toBe("pending");
+  });
+
+  it("an answer that is not one of the copy's options closes nothing as answered: the copy is withdrawn with the lane's answer", async () => {
     await notifyLaneQuestions(store, deps());
     const twin = askTwin();
     answerFile("Something Loomwright never offered");
     inbox = [];
     await passAfterAnswer();
-    expect(view(twin)?.status).toBe("pending");
+    expect(view(twin)).toMatchObject({ status: "denied", decided_by: "kernel" });
+    expect(relayWithdrawText(store, twin)).toContain('which was already answered with "Something Loomwright never offered"');
   });
 });
 

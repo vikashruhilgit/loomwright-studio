@@ -16,8 +16,9 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { holdForLaneSlot } from "../automate/lane-slots.js";
 import { KERNEL_APPLIED_ACTIONS, MAX_APPROVAL_SUBJECT, getApproval, holdOrUseGrant, ownerAnswersOf, requestApproval } from "../approvals/store.js";
-import { withdrawOwnerQuestions, withdrawnNote } from "../approvals/replace.js";
-import { laneCardOfTwin } from "../automate/lane-twin.js";
+import { relayWithdrawText, withdrawOwnerQuestions, withdrawnNote } from "../approvals/replace.js";
+import { OWNER_QUESTION_RELABELED_EVENT, laneCardOfTwin, relabelLaneCopies } from "../automate/lane-twin.js";
+import type { Relabeled } from "../automate/lane-twin.js";
 import {
   DECLINED_TEXT,
   OWNER_QUESTION_TOOL,
@@ -29,6 +30,7 @@ import {
   questionAction,
   questionPayload,
 } from "./owner-question.js";
+import type { OwnerQuestion } from "./owner-question.js";
 import { KeychainError } from "../auth/keychain.js";
 import { clearCredentialRejected, recordCredentialRejected } from "../auth/metadata.js";
 import { recordDraftOutput } from "../integrations/drafts.js";
@@ -3398,11 +3400,23 @@ export class SessionManager {
       if ("error" in read) return { behavior: "deny", message: `This question can't be shown to the owner: ${read.error}. Ask it again within those limits.` };
       let approvalId: number;
       try {
-        approvalId = requestApproval(
-          this.#store,
-          { agent: this.getSession(live.id)?.agent ?? null, sessionId: live.id, action: questionAction(read.questions), payload: questionPayload(read.questions), source: "rail", fold: (id) => laneCardOfTwin(this.#store, id) },
-          this.#now(),
-        ).id;
+        // D132: a question that relays a lane's question offers that lane question's labels, the ones Loomwright takes.
+        const at = this.#now();
+        let held: { readonly questions: readonly OwnerQuestion[]; readonly relabeled: readonly Relabeled[] } = { questions: read.questions, relabeled: [] };
+        try {
+          held = relabelLaneCopies(this.#store, live.id, read.questions, at);
+        } catch {
+          // A read that fails holds the question as asked, as before D132.
+        }
+        approvalId = this.#store.transaction(() => {
+          const id = requestApproval(
+            this.#store,
+            { agent: this.getSession(live.id)?.agent ?? null, sessionId: live.id, action: questionAction(held.questions), payload: questionPayload(held.questions), source: "rail", fold: (cardId) => laneCardOfTwin(this.#store, cardId) },
+            at,
+          ).id;
+          if (held.relabeled.length > 0) this.#appendEvent(OWNER_QUESTION_RELABELED_EVENT, live.id, { approval_id: id, relabeled: held.relabeled }, at.toISOString());
+          return id;
+        });
       } catch {
         return { behavior: "deny", message: "kernel_gate_error" };
       }
@@ -3450,7 +3464,17 @@ export class SessionManager {
           clearTimeout(timer);
           return { behavior: "allow", updatedInput: answeredInput(input, withKernelNote(read.questions, answers, kernelNote)) };
         }
-        if (row.status === "denied") return { behavior: "deny", message: row.decided_by === "owner" ? DECLINED_TEXT : WITHDRAWN_TEXT };
+        if (row.status === "denied") {
+          if (row.decided_by === "owner") return { behavior: "deny", message: DECLINED_TEXT };
+          // D132: a card withdrawn because the lane question it relays settled says so, with the lane's answer.
+          let relay: string | undefined;
+          try {
+            relay = relayWithdrawText(this.#store, approvalId);
+          } catch {
+            relay = undefined;
+          }
+          return { behavior: "deny", message: relay ?? WITHDRAWN_TEXT };
+        }
         await this.#sleep(this.#questionPollMs);
       }
     };
