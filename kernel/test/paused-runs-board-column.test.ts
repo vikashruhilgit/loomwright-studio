@@ -9,7 +9,9 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
 import { boardColumnOf, listPausedRuns } from "../src/gui/paused-runs.js";
+import { enqueueEvent } from "../src/loop/index.js";
 import { lanesRootOf } from "../src/loomwright/lanes.js";
 import type { PsRead } from "../src/loomwright/lanes.js";
 import { installRunFiles, toolEnv } from "./fixtures/loomwright-run-files/harness.js";
@@ -80,6 +82,18 @@ describe("the live case: a running parallel run whose 4 lanes work on (D129)", (
   it("is Parked when its file reads paused, though lanes still run: the run waits on the owner", () => {
     writeFileSync(join(dir(), `${RUN}.md`), `# Automate Run: x\n## Status: paused\n## Current\n- item: null\n- pause_reason: owner_hold\n`);
     expect(listPausedRuns(env.store, { ps: psAllRunning }).runs[0]).toMatchObject({ run_id: RUN, board_column: "parked", blocked: "lanes_running" });
+  });
+
+  it("moves to Parked while a held call of its run session waits for the owner's decision, and back once it is decided", () => {
+    // The run's coordinator session (a kernel `automate-run` step's session) ended its turn on a held call.
+    const session = Number(env.store.prepare("INSERT INTO sessions (agent, status, cwd) VALUES ('mason', 'completed', ?)").run(env.checkout).lastInsertRowid);
+    const launch = enqueueEvent(env.store, { kind: "message", payload: { agent: "mason", [AUTOMATE_RUN_KEY]: { kind: "resume", run_id: RUN, checkout: env.checkout } } }).id;
+    env.store.prepare("UPDATE event_queue SET status = 'done' WHERE id = ?").run(launch);
+    env.store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run(`event:${launch}:automate-run`, JSON.stringify({ session_id: session }));
+    const approval = Number(env.store.prepare("INSERT INTO approvals (requesting_agent, requesting_session, action, payload_json) VALUES ('mason', ?, 'Bash', '{}')").run(session).lastInsertRowid);
+    expect(listPausedRuns(env.store, { ps: psAllRunning }).runs[0]).toMatchObject({ run_id: RUN, board_column: "parked", lane_counts: { running: 4 } });
+    env.store.prepare("UPDATE approvals SET status = 'denied' WHERE id = ?").run(approval);
+    expect(listPausedRuns(env.store, { ps: psAllRunning }).runs[0]).toMatchObject({ run_id: RUN, board_column: "working" });
   });
 
   it("is Parked once every lane has settled and nothing moves it without a Resume", () => {
