@@ -144,6 +144,7 @@ describe("the console contribution", () => {
       "POST /loomwright/action-runs/:id/kill",
       "GET /loomwright/workspaces/:id/automate-runs",
       "GET /loomwright/workspaces/:id/automate-runs/:run_id",
+      "GET /loomwright/workspaces/:id/automate-runs/:run_id/metrics",
       "GET /loomwright/workspaces/:id/manager",
       "PUT /loomwright/workspaces/:id/manager",
       "POST /loomwright/workspaces/:id/manager/offer",
@@ -474,6 +475,7 @@ describe("the loomwright part's cockpit routes (lc-1 declared, lc-2 built)", () 
     expect(answers["POST /loomwright/action-runs/:id/kill"]).toMatchObject({ status: 404, body: { error: "not_found" } });
     expect(answers["GET /loomwright/workspaces/:id/automate-runs"]).toMatchObject({ status: 409, body: { error: "workspace_unavailable" } });
     expect(answers["GET /loomwright/workspaces/:id/automate-runs/:run_id"]).toMatchObject({ status: 409, body: { error: "workspace_unavailable" } });
+    expect(answers["GET /loomwright/workspaces/:id/automate-runs/:run_id/metrics"]).toMatchObject({ status: 409, body: { error: "workspace_unavailable" } });
     // The update started and its first command went to the stub runner, not to a real `claude`.
     expect(answers["POST /loomwright/plugin-update"]).toMatchObject({ status: 200 });
     await vi.waitFor(() => expect(updateCalls[0]).toMatch(/\/claude plugin marketplace update atelier$/));
