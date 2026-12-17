@@ -23,7 +23,9 @@
 //   Parked, merged / closed: Done today); it sits in "Waiting on you" only while a PENDING merge approval in the shared
 //   `approvals` resource names its PR. The resource is the store's (never a second fetch); with none loaded, nothing waits.
 // - A paused Loomwright run (`GET /automate/paused-runs`, phase 8 item 23j) is a Parked run card after the Parked
-//   column's cards (`./ParkedRunCard.tsx`), read with every read of the board. A read that fails keeps the runs on
+//   column's cards (`./ParkedRunCard.tsx`), read with every read of the board. A run whose lanes work on with nothing
+//   waiting on the owner is a Working run card after the Working column's cards instead (the kernel's `board_column`,
+//   D129), and the timer below keeps reading it, so it moves to Parked when a lane asks or every lane settles. A read that fails keeps the runs on
 //   screen (a run never vanishes on a hiccup); Resume, Reply and Retire (27b) read both again whenever the kernel
 //   answered them, so a retired run's card goes at once.
 // - Any task state the board does not read (`waiting on owner`) is in the Other
@@ -109,7 +111,7 @@ function sameJson(a: unknown, b: unknown): boolean {
   return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** How often the parked runs are read again while a Parked run card is shown. */
+/** How often the listed runs are read again while a Working or Parked run card is shown. */
 export const PAUSED_RUNS_POLL_MS = 10_000;
 
 function useNow(): [number, () => void] {
@@ -229,7 +231,7 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
 
   // A parked run leaves the list through a change on disk that no kernel event reports: Loomwright rewrites the run
   // file and takes the run lock minutes after its session started (the session's own status events came earlier), and a
-  // run started outside Studio sends none at all. So while a Parked run card is shown the runs are read again on a timer,
+  // run started outside Studio sends none at all. So while a Working or Parked run card is shown the runs are read again on a timer,
   // or the card keeps the word it had at the last event (seen live: a resumed run stayed "Another run is going in this workspace" for its
   // whole session). No card shown, no timer: a newly paused run arrives with the session-end events that pause it.
   const pausedShown = pausedRuns.length > 0;

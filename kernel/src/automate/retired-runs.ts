@@ -135,8 +135,8 @@ export function retiredRunIds(store: Store, checkout: string): Set<string> {
  * tracker's owner, the paused-runs list, the Retire/Resume block check) goes through this, so they cannot disagree about a retired run.
  * Discard reads one run's own file raw on purpose: it acts on that run's recorded branch. Reads only.
  */
-export function readActiveRunState(store: Store, checkout: string): RunStateRead {
-  const read = readRunState(checkout);
+export function readActiveRunState(store: Store, checkout: string, opts: Parameters<typeof readRunState>[1] = {}): RunStateRead {
+  const read = readRunState(checkout, opts);
   if (!read.ok) return read;
   const retired = retiredRunIds(store, checkout);
   if (retired.size === 0) return read;

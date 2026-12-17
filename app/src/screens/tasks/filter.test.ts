@@ -149,6 +149,17 @@ describe("the state chips", () => {
     }
   });
 
+  it("D129: a Working run card is Working, never Parked; an older kernel's run (no board_column) stays Parked", () => {
+    const going = paused({ run_id: "going", lanes: [{ lane: "L1", state: "running" }], blocked: "lanes_running", board_column: "working" });
+    const old = paused({ run_id: "old", lanes: [{ lane: "L1", state: "running" }], blocked: "lanes_running" });
+    const src = source(ITEMS, [going, old]);
+    expect(runIds(src, f({ state: "work" }))).toEqual(["going"]);
+    expect(runIds(src, f({ state: "park" }))).toEqual(["old"]);
+    expect(runIds(src, f({ state: "wait" }))).toEqual([]);
+    expect(stateCounts(src, NO_FILTER)).toMatchObject({ work: 4, park: 3 });
+    expect(filterBoard(src, f({ query: "working run" })).pausedRuns.map((r) => r.run_id)).toEqual(["going"]);
+  });
+
   it("the four columns stay, emptied; Other goes when nothing in it matches", () => {
     const out = filterBoard(source(), f({ state: "wait" }));
     expect(out.board.columns.map((c) => [c.column.id, c.cards.length])).toEqual([["wait", 1], ["work", 0], ["park", 0], ["done", 0]]);

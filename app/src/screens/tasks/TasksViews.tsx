@@ -14,7 +14,7 @@ import { Button } from "../../components/Button/Button";
 import { Icon } from "../../components/icons";
 import type { IconName } from "../../components/icons";
 import { printable } from "../approvals/printable";
-import { KIND_LABEL, NO_AGENT, cardAgent, cardLabel, cardOrder, cardTitle, metaText, reasonText, stateText, toneOf } from "./model";
+import { KIND_LABEL, NO_AGENT, cardAgent, cardLabel, cardOrder, cardTitle, metaText, pausedRunColumn, reasonText, stateText, toneOf } from "./model";
 import type { Board, BoardCard, ColumnId, SessionTitles } from "./model";
 import type { DiscardCalls } from "./DiscardAttempt";
 import { ParkedRunCard, UnclosedRunCard, parkedRunKey } from "./ParkedRunCard";
@@ -282,7 +282,10 @@ interface BoardViewProps {
   readonly approvals: readonly Approval[] | undefined;
   /** The kernel's session titles by id (`GET /sessions`, `sessionTitles`): a session card's title, else `Session #<id>`. */
   readonly titles: SessionTitles;
-  /** The kernel's paused Loomwright runs (`GET /automate/paused-runs`): each a Parked run card after the Parked column's cards. */
+  /**
+   * The kernel's listed Loomwright runs (`GET /automate/paused-runs`): each a run card after its column's cards, in the
+   * column the kernel put it in (`board_column`, D129): Working for a run whose lanes work on, else Parked.
+   */
   readonly pausedRuns?: readonly PausedRunView[];
   /** Retired runs Loomwright did not close (`GET /automate/paused-runs`'s `unclosed`): each a Retired run card in the Parked column. */
   readonly unclosedRuns?: readonly UnclosedRunView[];
@@ -318,7 +321,8 @@ export function BoardView({ board, day, roster, approvals, titles, pausedRuns = 
       <div className="tasks-board" data-testid="tasks-board">
         {board.columns.map(({ column, cards }) => {
           const labelId = `${idBase}-${column.id}`;
-          const runs = column.id === "park" ? pausedRuns : [];
+          // D129: each run in the column the kernel put it in: Working while its lanes work on, else Parked.
+          const runs = column.id === "work" || column.id === "park" ? pausedRuns.filter((r) => pausedRunColumn(r) === column.id) : [];
           const unclosed = column.id === "park" && onCloseAgain !== undefined ? unclosedRuns : [];
           return (
             <section
