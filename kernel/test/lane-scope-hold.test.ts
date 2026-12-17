@@ -427,6 +427,24 @@ describe("a coordinator's own card about a held lane (live card #138)", () => {
     expect(called("lane-answer")).toHaveLength(1);
   });
 
+  it("D117: on Loomwright 18.26.0+ a crew member's answer says who chose (--answered-by), so the run file never reads \"owner answered\" for it", async () => {
+    install = fakeInstall("18.26.0");
+    inbox = [drift()];
+    const id = coordinatorCard();
+    expect(await deliverCardAnswer(env.store, id, cardDeps())).toMatchObject({ kind: "delivered" });
+    const args = called("lane-answer")[0]?.args ?? [];
+    expect(args.slice(0, 7)).toEqual(["lane-answer", laneDir("L9"), "scope_hold", "--owner-command", OWNER_CMD, "--via", "studio-manager"]);
+    expect(args.slice(7)).toEqual(["--answered-by", "agent lw-manager"]);
+  });
+
+  it("D117: an install older than 18.26.0 gets no --answered-by (it refuses an unknown flag)", async () => {
+    install = fakeInstall("18.25.0");
+    inbox = [drift()];
+    const id = coordinatorCard();
+    expect(await deliverCardAnswer(env.store, id, cardDeps())).toMatchObject({ kind: "delivered" });
+    expect(called("lane-answer")[0]?.args).not.toContain("--answered-by");
+  });
+
   it("no mirror on an install older than 18.15.0, nor with other labels", async () => {
     install = oldInstall;
     inbox = [drift()];
@@ -436,4 +454,13 @@ describe("a coordinator's own card about a held lane (live card #138)", () => {
     expect(await deliverCardAnswer(env.store, coordinatorCard(), cardDeps())).toEqual({ kind: "not_mirrored" });
     expect(called("lane-answer")).toEqual([]);
   });
+});
+
+describe("D117: the owner's own scope answer", () => {
+  it("passes no --answered-by on 18.26.0+ (Loomwright's default is the owner), so its line keeps \"owner answered\"", async () => {
+    install = fakeInstall("18.26.0");
+    expect(await answer("Extend Touches")).toMatchObject({ ok: true });
+    expect(called("lane-answer").map((c) => c.args)).toEqual([["lane-answer", lane6(), "scope_hold", "--owner-command", OWNER_CMD, "--via", "studio"]]);
+  });
+
 });

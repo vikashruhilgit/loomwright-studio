@@ -87,6 +87,19 @@ export function managerModeOf(v: unknown): ManagerMode | null {
   return v === "auto" || v === "allowed_kinds" ? v : null;
 }
 
+/**
+ * D117: Loomwright's `--answered-by` words for an answer someone other than the owner chose (`manager, auto mode`), so
+ * its run-file line reads `<lane> answered <gate>: <label> (by <who>, via <client>)`, never `owner answered`; `undefined`
+ * for the owner's own answer (Loomwright's default). Only letters, digits, space and `_.,-`, at most 48 (Loomwright
+ * refuses anything else). Pure.
+ */
+export function answeredByWords(by: AnsweredBy | undefined): string | undefined {
+  if (by === undefined || by.role === "owner") return undefined;
+  if (by.role === "manager") return by.mode === "auto" ? "manager, auto mode" : by.mode === "allowed_kinds" ? "manager, allowed kinds" : "manager";
+  const name = (by.agent ?? "").replace(/[^A-Za-z0-9 _.,-]/g, "").slice(0, 40);
+  return name === "" ? by.role.replace(/_/g, " ") : `agent ${name}`;
+}
+
 /** Loomwright's `--via` word for an answer Studio sends: `studio` for the owner's, `studio-manager` for the Manager's. */
 export function viaFor(by: string | undefined): string {
   return by === undefined || by === "owner" ? "studio" : "studio-manager";
