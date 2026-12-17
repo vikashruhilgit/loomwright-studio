@@ -245,6 +245,19 @@ export function KernelSection({ view, home, offline, canReveal, onReveal, reveal
             </>
           )}
         </Row>
+        {/* D134: seen here before Connect, so a build without the Slack app is never a surprise on the Integrations page. */}
+        {view.slackApp === true || view.slackApp === false ? (
+          <Row term="Slack app" testId={IDS.slackApp}>
+            {view.slackApp ? (
+              <span>in this build</span>
+            ) : (
+              <>
+                <span data-tone="attention">not in this build</span>
+                <span className="settings-cap">Slack can't connect until the kernel is built with the Slack app</span>
+              </>
+            )}
+          </Row>
+        ) : null}
       </dl>
     </section>
   );

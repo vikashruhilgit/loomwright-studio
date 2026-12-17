@@ -25,7 +25,9 @@ export const EXIT_TEST_KEY = "exit-test-key";
 export function buildKernel(): { root: string; outDir: string } {
   const root = mkdtempSync(join(tmpdir(), "studio-exit-build-"));
   const outDir = join(root, "dist");
-  execFileSync(process.execPath, [join(kernelDir, "scripts", "build.mjs"), "--out-dir", outDir], { stdio: "pipe" });
+  // D134: never the owner's build values file (nor an inherited STUDIO_SLACK_CLIENT_ID): this build carries no Slack app.
+  const env = { ...process.env, STUDIO_SLACK_CLIENT_ID: "", STUDIO_BUILD_CONFIG: join(outDir, "no-build-values.json") };
+  execFileSync(process.execPath, [join(kernelDir, "scripts", "build.mjs"), "--out-dir", outDir], { stdio: "pipe", env });
   const { version } = JSON.parse(readFileSync(join(kernelDir, "package.json"), "utf8")) as { version: string };
   writeFileSync(join(root, "package.json"), `${JSON.stringify({ type: "module", version })}\n`);
   symlinkSync(join(kernelDir, "node_modules"), join(root, "node_modules"), "dir");
