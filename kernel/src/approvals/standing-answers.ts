@@ -332,7 +332,7 @@ export function isStandingAnswerWrite(method: string | undefined, path: string):
 const send = (r: StandingResult): ContributedRouteResponse => (r.ok ? { status: 200, body: { standing_answer: r.standing } } : { status: r.status, body: { error: r.error, message: r.message } });
 const positive = (v: string | undefined): number | undefined => (v !== undefined && /^[1-9]\d{0,15}$/.test(v) ? Number(v) : undefined);
 
-async function setRoute(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+const setRoute = (readCatalog: () => CatalogRead) => async (req: ContributedRouteRequest): Promise<ContributedRouteResponse> => {
   const id = positive(req.params.id);
   if (id === undefined) return { status: 400, body: { error: "invalid_id" } };
   const b = req.body as { answer?: unknown; question?: unknown; scope?: unknown } | undefined;
@@ -342,8 +342,8 @@ async function setRoute(req: ContributedRouteRequest): Promise<ContributedRouteR
   if (typeof b.answer !== "string" || b.answer.trim() === "" || b.answer.length > MAX_ANSWER) return { status: 400, body: { error: "invalid_body", message: "answer must be one of the card's option labels" } };
   if (b.question !== undefined && !(typeof b.question === "number" && Number.isInteger(b.question) && b.question >= 0 && b.question < 16)) return { status: 400, body: { error: "invalid_body", message: "question is the card question's 0-based index" } };
   if (b.scope !== undefined && b.scope !== "project" && b.scope !== "playbook") return { status: 400, body: { error: "invalid_body", message: 'scope is "project" or "playbook"' } };
-  return send(setStandingAnswer(req.store, { approvalId: id, answer: b.answer, ...(b.question === undefined ? {} : { question: b.question as number }), ...(b.scope === undefined ? {} : { scope: b.scope as "project" | "playbook" }) }, readGateCatalog(), req.now()));
-}
+  return send(setStandingAnswer(req.store, { approvalId: id, answer: b.answer, ...(b.question === undefined ? {} : { question: b.question as number }), ...(b.scope === undefined ? {} : { scope: b.scope as "project" | "playbook" }) }, readCatalog(), req.now()));
+};
 
 async function listRoute(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
   const ws = positive(req.query.workspace_id);
@@ -361,7 +361,7 @@ async function revokeRoute(req: ContributedRouteRequest): Promise<ContributedRou
 }
 
 /** Where a standing answer for a card stands: the live one that would answer each of its questions, and why not. */
-async function cardRoute(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+const cardRoute = (readCatalog: () => CatalogRead) => async (req: ContributedRouteRequest): Promise<ContributedRouteResponse> => {
   const id = positive(req.params.id);
   if (id === undefined) return { status: 400, body: { error: "invalid_id" } };
   const row = getApproval(req.store, id);
@@ -374,7 +374,7 @@ async function cardRoute(req: ContributedRouteRequest): Promise<ContributedRoute
   }
   if (questions === undefined) return { status: 409, body: { error: "not_a_question" } };
   const scope = cardScope(req.store, id);
-  const catalog = readGateCatalog();
+  const catalog = readCatalog();
   return {
     status: 200,
     body: {
@@ -392,11 +392,19 @@ async function cardRoute(req: ContributedRouteRequest): Promise<ContributedRoute
       })),
     },
   };
+};
+
+/**
+ * The owner's routes, reading the gate catalog through `readCatalog`: the active install's (`readGateCatalog`) in the
+ * kernel, a fixture in a test. An unreadable catalog refuses every option (`catalog_unreadable`, fail closed).
+ */
+export function standingAnswerRoutes(readCatalog: () => CatalogRead = readGateCatalog): readonly ContributedRoute[] {
+  return Object.freeze([
+    { method: "GET", path: "/standing-answers", handler: listRoute },
+    { method: "POST", path: "/standing-answers/:id/revoke", handler: revokeRoute },
+    { method: "GET", path: "/approvals/:id/standing-answer", handler: cardRoute(readCatalog) },
+    { method: "POST", path: "/approvals/:id/standing-answer", handler: setRoute(readCatalog) },
+  ]);
 }
 
-export const STANDING_ANSWER_ROUTES: readonly ContributedRoute[] = Object.freeze([
-  { method: "GET", path: "/standing-answers", handler: listRoute },
-  { method: "POST", path: "/standing-answers/:id/revoke", handler: revokeRoute },
-  { method: "GET", path: "/approvals/:id/standing-answer", handler: cardRoute },
-  { method: "POST", path: "/approvals/:id/standing-answer", handler: setRoute },
-]);
+export const STANDING_ANSWER_ROUTES: readonly ContributedRoute[] = standingAnswerRoutes();

@@ -19,6 +19,7 @@ import { runTiers } from "../src/automate/run-tiers.js";
 import {
   STANDING_ANSWER_APPLIED_EVENT,
   STANDING_ANSWER_ROUTES,
+  standingAnswerRoutes,
   STANDING_ANSWER_SKIPPED_EVENT,
   applyStandingAnswers,
   isStandingAnswerWrite,
@@ -301,7 +302,9 @@ describe("what a standing answer leaves alone", () => {
 });
 
 describe("the owner's routes", () => {
-  const route = (method: string, path: string) => STANDING_ANSWER_ROUTES.find((r) => r.method === method && r.path === path)!;
+  // The fixture catalog, not this machine's install: CI has no Loomwright, and an unreadable catalog refuses every option.
+  const routes = standingAnswerRoutes(() => CATALOG);
+  const route = (method: string, path: string) => routes.find((r) => r.method === method && r.path === path)!;
   const req = (params: Record<string, string>, body?: unknown, query: Record<string, string> = {}): ContributedRouteRequest => ({ params, query, body, store, now: () => T1, caller: { client: "app" } });
 
   it("are contributed by the automate feature and refused to a kernel-started session", () => {
@@ -320,6 +323,17 @@ describe("the owner's routes", () => {
       workspace_id: ws,
       questions: [{ kind: "LP-SCOPE", live: null, options: [{ label: "Extend Touches (Recommended)", allowed: true }, { label: "Revise plan", allowed: true }, { label: "Stop", allowed: false, error: "owner_only_option" }] }],
     });
+  });
+
+  it("with the catalog unreadable, the card read refuses every option and setting is 409 catalog_unreadable (fail closed)", async () => {
+    const closed = standingAnswerRoutes(() => ({ ok: false, reason: "no Loomwright install" }));
+    const id = saveNote();
+    const read = await closed.find((r) => r.method === "GET" && r.path === "/approvals/:id/standing-answer")!.handler(req({ id: String(id) }));
+    const options = (read.body as { questions: { options: { allowed: boolean; error?: string }[] }[] }).questions[0]?.options ?? [];
+    expect(options.length).toBeGreaterThan(0);
+    expect(options.every((o) => o.allowed === false && o.error === "catalog_unreadable")).toBe(true);
+    const set = await closed.find((r) => r.method === "POST" && r.path === "/approvals/:id/standing-answer")!.handler(req({ id: String(id) }, { answer: "Save and exit" }));
+    expect(set).toMatchObject({ status: 409, body: { error: "catalog_unreadable" } });
   });
 
   it("set, list and undo", async () => {
