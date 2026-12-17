@@ -13,7 +13,7 @@ Mechanism only (invariant 1): the kernel ships no refresh interval, no mode othe
 | `kernel/src/loomwright/action-policy.ts` | Holds the frozen per-effect-class session policy for a command run (`read`, `local-write`, `outward`). |
 | `kernel/src/loomwright/readiness.ts` | Runs the readiness checks (below). It keeps the latest result per workspace in memory and starts a re-run after a fix ends. |
 | `kernel/src/automate/run-history.ts` | lc-6 and lc-7, read only: every `/automate` run file in a checkout, newest first, one page at a time, with each run's Queue items, their PRs and the job brief each item's done stamp records. It fails closed per run file. Since lc-7 it also reads the checkout's Loomwright meta branch, through a source `run-state-checkout.ts` builds with git (`readMetaBranch`), and every `_BACKLOG*.md` plan doc. |
-| `kernel/src/console/loomwright.ts` | The console part: the thirteen owner routes, the one due work, and the engine registry. |
+| `kernel/src/console/loomwright.ts` | The console part: the fourteen owner routes, the one due work, and the engine registry. |
 
 ### How the CLI-safe console part reaches the engine (Design decision 2)
 

@@ -1,4 +1,4 @@
-// The console's Loomwright cockpit part (lc-1 seams, lc-2 engine): the cockpit's thirteen owner routes and one due work,
+// The console's Loomwright cockpit part (lc-1 seams, lc-2 engine): the cockpit's fourteen owner routes and one due work,
 // over the engine modules `../loomwright/reports.ts`, `../loomwright/actions.ts` and `../loomwright/readiness.ts`.
 //
 //   GET  /loomwright/overview                             every saved workspace: reports (status, age, scope), signal hits,
@@ -1444,5 +1444,5 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
 /** The loomwright part's one due work. */
 export const LOOMWRIGHT_DUE_WORK: DueWorkFn = cockpitDueWork;
 
-/** The `loomwright` console part: the thirteen cockpit routes and one due work; no tools, handlers or subcommands. */
+/** The `loomwright` console part: the fourteen cockpit routes and one due work; no tools, handlers or subcommands. */
 export const loomwrightPart: ConsolePart = Object.freeze({ ...emptyConsolePart("loomwright"), routes, dueWork: Object.freeze([LOOMWRIGHT_DUE_WORK]) });
