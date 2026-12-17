@@ -3573,11 +3573,6 @@ export class SessionManager {
             refusal = `owner_hold: ${ownerHoldText(relay.held)}. Leave lane ${relay.target.lane}'s question for the owner, and end your turn if it is all that is left.`;
             throw new OwnerHoldDeny();
           }
-          // D119: a coordinator's `lane-launch` while the owner's lanes at once are full holds that lane first, through
-          // Loomwright's own hold writer; the call then runs as it is (Loomwright reads HELD). Never changes the decision.
-          if (d.decision === "allow" && live.policy.loomwrightLaneCoordinator === true && command !== undefined && input.tool_name === "Bash") {
-            await holdForLaneSlot(this.#store, command, { now: () => new Date(this.#nowIso()) });
-          }
           // The rail applies only after the policy allowed: it never widens a policy. A Monitor's command is railed as Bash (25c).
           const railCall = command !== undefined && input.tool_name === "Monitor" ? { name: "Bash", input: { command } } : { name: input.tool_name, input: input.tool_input };
           const rail: ToolCallClass =
@@ -3726,6 +3721,13 @@ export class SessionManager {
       }
       // The would-do entry is kept only once its deny was recorded.
       if (wouldDo !== undefined) live.dryRun?.wouldDo.push(wouldDo);
+      // D119: a coordinator's `lane-launch` while the owner's lanes at once are full holds that lane first, through
+      // Loomwright's own hold writer; the call then runs as it is (Loomwright reads HELD). Never changes the decision.
+      // Only on the FINAL recorded allow of a real session: a dry run (which only narrows), a rail, boundary or GitHub
+      // CLI deny, or a gate error leaves no hold behind (the hold is an outside write; the call it guards never runs).
+      if (decision === "allow" && live.dryRun === undefined && live.policy.loomwrightLaneCoordinator === true && command !== undefined && tool === "Bash") {
+        await holdForLaneSlot(this.#store, command, { now: () => new Date(this.#nowIso()) });
+      }
       // 28o: only a recorded allow reaches `canUseTool` (a call it never saw here is denied there).
       if (decision === "allow" && toolUseId !== undefined && live.admitted !== undefined) {
         live.admitted.allowed.add(toolUseId);
