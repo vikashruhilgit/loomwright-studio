@@ -116,13 +116,13 @@ function liveHistory(): { owner19: number; mgr16: number; mgr20: number; mgr22: 
   const mgr22 = managerScope("L22", "2026-12-16T19:48:42.913Z");
   // Another gate's Manager answer is not LP-SCOPE precedent either way.
   appendEvent(store, ANSWERED_EVENT, { sessionId: null, taskId: null }, { by: MANAGER, kind: "AUT-WAIVE", workspace_id: ws, run_id: RUN, lane: "L20", question: "waive?", answer: "Waive this step", mode: "auto" }, "2026-12-16T11:34:56.048Z");
-  // A line from Loomwright 18.26.0+, which names who chose: the Manager's, whatever its `via`.
+  // A line from Loomwright 18.28.0+, which names who chose: the Manager's, whatever its `via`.
   runFileLine("2026-12-16T21:00:00Z scope re-gate: L23 answered LP-SCOPE: Extend Touches (by manager, auto mode, via studio-manager)");
   return { owner19, mgr16, mgr20, mgr22 };
 }
 
 describe("the run-file line", () => {
-  it("reads the lane, the gate, the label, who chose (18.26.0+) and the client", () => {
+  it("reads the lane, the gate, the label, who chose (18.28.0+) and the client", () => {
     expect(parseScopeAnswerLine("- 2026-12-16T19:48:47Z scope re-gate: L22 owner answered LP-SCOPE: Extend Touches (via studio-manager)")).toMatchObject({
       at: "2026-12-16T19:48:47Z", lane: "L22", saysOwner: true, gate: "LP-SCOPE", label: "Extend Touches", by: null, via: "studio-manager",
     });
