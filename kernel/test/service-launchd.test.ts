@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KeychainReader } from "../src/auth/keychain.js";
 import { authProviderFromEnv } from "../src/auth/provider-env.js";
 import {
+  BUILD_CONFIG_FILENAME,
   BOOTOUT_IN_PROGRESS_STATUS,
   BOOTOUT_POLL_MS,
   BOOTOUT_WAIT_MS,
@@ -43,6 +44,7 @@ import {
   runCheckToolWarning,
   serviceToolWarning,
   uninstallService,
+  carriedBuildValuesWarning,
   verifyServiceStart,
   versionManagerWarning,
 } from "../src/service/index.js";
@@ -706,6 +708,96 @@ describe("installService", () => {
     const dirs = plistDataDirs(readFileSync(plistPath(homeDir), "utf8"), homeDir);
     expect(dirs).toEqual({ logs: dataDir, daemon: dataDir });
     expect(existsSync(join(dataDir, "logs"))).toBe(true);
+  });
+});
+
+// D134, the live case of 2026-12-17: the installed kernel carried the Slack app (`dist/build-config.json`) and a routine
+// reinstall from a build made without it dropped it, so Connectors said "Slack isn't available in this build". The old
+// install copied `dist/` whole and so lost it; the new one keeps the installed value. Fake ids only.
+describe("installService keeps the installed build values (D134)", () => {
+  const INSTALLED_ID = "1111111111.2222222222";
+  const FRESH_ID = "3333333333.4444444444";
+  const config = (id: string) => `${JSON.stringify({ slack_client_id: id })}\n`;
+  const builtConfig = () => join(sourceRoot, "dist", BUILD_CONFIG_FILENAME);
+  const installedConfig = () => join(dataDir, "app", VERSION, "dist", BUILD_CONFIG_FILENAME);
+  const readId = (path: string): unknown => (JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>)["slack_client_id"];
+
+  /** The installed kernel as the owner had it: built with the Slack app, installed and verified. */
+  function installedWithSlack(): void {
+    writeFileSync(builtConfig(), config(INSTALLED_ID));
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    expect(readId(installedConfig())).toBe(INSTALLED_ID);
+  }
+
+  it("live case: an installed dist with build-config.json and a new dist without it: the reinstall keeps the Slack app and says so", () => {
+    installedWithSlack();
+    // The routine reinstall: a fresh build with no STUDIO_SLACK_CLIENT_ID, so no build-config.json.
+    rmSync(builtConfig());
+    writeFileSync(join(sourceRoot, "dist", "daemon.js"), "// rebuilt daemon\n");
+    const l = launchctl({ loaded: true });
+    const result = installService({ dataDir, sourceRoot, env: {} }, l.deps);
+
+    expect(readFileSync(installedDaemon, "utf8")).toBe("// rebuilt daemon\n");
+    expect(readId(installedConfig())).toBe(INSTALLED_ID);
+    expect(statSync(installedConfig()).mode & 0o777).toBe(0o644);
+    expect(result.carriedBuildValues).toEqual(["slack_client_id"]);
+    expect(l.warnings).toContain(carriedBuildValuesWarning(["slack_client_id"]));
+    // The value itself is never said.
+    expect(l.warnings.join("\n")).not.toContain(INSTALLED_ID);
+    // The checkout's build is left as it was: install writes only the copy.
+    expect(existsSync(builtConfig())).toBe(false);
+  });
+
+  it("a new build that carries its own Slack app wins, and nothing is carried or warned", () => {
+    installedWithSlack();
+    writeFileSync(builtConfig(), config(FRESH_ID));
+    const l = launchctl({ loaded: true });
+    const result = installService({ dataDir, sourceRoot, env: {} }, l.deps);
+    expect(readId(installedConfig())).toBe(FRESH_ID);
+    expect(result.carriedBuildValues).toBeUndefined();
+    expect(l.warnings.some((w) => w.includes("D134"))).toBe(false);
+  });
+
+  it("a new build's other keys are kept beside the carried value", () => {
+    installedWithSlack();
+    writeFileSync(builtConfig(), `${JSON.stringify({ slack_client_id: "not-an-id", other: "kept" })}\n`);
+    installService({ dataDir, sourceRoot, env: {} }, launchctl({ loaded: true }).deps);
+    expect(JSON.parse(readFileSync(installedConfig(), "utf8"))).toEqual({ slack_client_id: INSTALLED_ID, other: "kept" });
+  });
+
+  it("neither build carrying one: no file is made and nothing is warned", () => {
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    const l = launchctl({ loaded: true });
+    const result = installService({ dataDir, sourceRoot, env: {} }, l.deps);
+    expect(existsSync(installedConfig())).toBe(false);
+    expect(result.carriedBuildValues).toBeUndefined();
+    expect(l.warnings.some((w) => w.includes("D134"))).toBe(false);
+  });
+
+  it("an installed value that is not a Slack client ID is not carried", () => {
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    writeFileSync(installedConfig(), `${JSON.stringify({ slack_client_id: "xoxb-not-an-id" })}\n`);
+    installService({ dataDir, sourceRoot, env: {} }, launchctl({ loaded: true }).deps);
+    expect(existsSync(installedConfig())).toBe(false);
+  });
+
+  it("reads the copy the current plist runs, even under another version's dir", () => {
+    const old = join(tmp, "old-kernel");
+    makeSourceKernel(old, "1.0.0");
+    writeFileSync(join(old, "dist", BUILD_CONFIG_FILENAME), config(INSTALLED_ID));
+    verifiedInstall({ dataDir, sourceRoot: old, env: {} }, launchctl().deps);
+    // The new build is VERSION (1.2.3): <dataDir>/app/1.2.3 does not exist yet, so only the plist finds the old copy.
+    const result = installService({ dataDir, sourceRoot, env: {} }, launchctl({ loaded: true }).deps);
+    expect(result.appDir).toBe(join(dataDir, "app", VERSION));
+    expect(readId(installedConfig())).toBe(INSTALLED_ID);
+  });
+
+  it("a failed start restores the installed copy with its own build-config.json", () => {
+    installedWithSlack();
+    rmSync(builtConfig());
+    const l = launchctl({ loaded: true, bootstrap: [37], stderr: "boom" });
+    expect(thrown(() => installService({ dataDir, sourceRoot, env: {} }, l.deps))).toContain("restored the previous agent");
+    expect(readId(installedConfig())).toBe(INSTALLED_ID);
   });
 });
 

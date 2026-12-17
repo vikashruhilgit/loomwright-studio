@@ -46,6 +46,15 @@ export {
   verifyServiceStart,
   versionManagerWarning,
 } from "./launchd.js";
+export {
+  BUILD_CONFIG_FILENAME,
+  CARRIED_BUILD_VALUES,
+  carriedBuildValuesWarning,
+  carryBuildConfig,
+  plistDistDir,
+  readBuildConfigObject,
+} from "./build-config.js";
+export type { CarriedBuildConfig } from "./build-config.js";
 export type {
   InstallResult,
   LaunchctlPrintFacts,

@@ -54,6 +54,7 @@ export const SETTINGS_TEST_IDS = {
   revealNote: "settings-reveal-note",
   notifier: "settings-notifier",
   loomwright: "settings-loomwright",
+  slackApp: "settings-slack-app",
   app: "settings-app",
   prefsUnavailable: "settings-prefs-unavailable",
   prefsError: "settings-prefs-error",
@@ -137,6 +138,8 @@ export interface SettingsView {
   readonly notifier: string;
   readonly loomwright: { readonly ok: true; readonly installPath: string } | { readonly ok: false; readonly reason: string };
   readonly wrightTools?: WrightToolsView | null; // wa-c: `parseSettings` sets it, `null` for absent, null or malformed
+  /** D134: whether this build carries the Slack app; `null` from an older kernel (or a malformed `build`). */
+  readonly slackApp?: boolean | null;
 }
 
 /** Kernel text as inert, single-line text. */
@@ -226,6 +229,7 @@ export function parseSettings(body: unknown): SettingsView | undefined {
         ? { ok: true, installPath: safe(loomwright.install_path) }
         : { ok: false, reason: typeof loomwright.reason === "string" ? safe(loomwright.reason) : "unknown" },
     wrightTools: wrightToolsOf(body.wright_tools),
+    slackApp: isRecord(body.build) && typeof body.build.slack_app === "boolean" ? body.build.slack_app : null,
   };
 }
 
