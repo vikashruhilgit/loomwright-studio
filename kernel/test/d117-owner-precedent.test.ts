@@ -8,6 +8,7 @@ import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { answeredByWords } from "../src/approvals/provenance.js";
 import { approvalView, decideApproval, getApproval, requestApproval } from "../src/approvals/store.js";
 import { ANSWERED_EVENT, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
 import type { CatalogRead } from "../src/automate/question-routing.js";
@@ -127,6 +128,12 @@ describe("the run-file line", () => {
     });
     expect(parseScopeAnswerLine("2026-12-16T21:00:00Z scope re-gate: L23 answered LP-SCOPE: Extend Touches (by manager, auto mode, via studio-manager)")).toMatchObject({ saysOwner: false, by: "manager, auto mode", via: "studio-manager" });
     expect(parseScopeAnswerLine("- 2026-12-16T19:48:48Z scope re-gate: L22 clear; widening accepted (LP-SCOPE): a.ts")).toBeUndefined();
+  });
+
+  it("reads back the crew member answeredByWords wrote (`agent <name>`) by its name alone", () => {
+    expect(answeredByWords({ role: "agent", agent: "jr-dev", mode: null })).toBe("agent jr-dev");
+    const text = "- 2026-12-16T21:00:00Z scope re-gate: L9 answered LP-SCOPE: Extend Touches (by agent jr-dev, via studio-manager)\n";
+    expect(attributeScopeLines(store, scope(), text).map((l) => l.by)).toEqual([{ role: "agent", agent: "jr-dev", mode: null }]);
   });
 });
 

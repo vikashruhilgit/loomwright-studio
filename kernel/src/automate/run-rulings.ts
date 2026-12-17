@@ -271,7 +271,9 @@ function lineAnswerer(line: ScopeAnswerLine): AnsweredBy {
   if (line.by !== null) {
     const m = /^manager(?:,\s*(auto mode|allowed kinds))?/i.exec(line.by);
     if (m !== null) return { role: "manager", agent: null, mode: m[1] === undefined ? null : m[1].toLowerCase() === "auto mode" ? "auto" : "allowed_kinds" };
-    return { role: "agent", agent: line.by.slice(0, 48), mode: null };
+    // `answeredByWords` writes a crew member as `agent <name>`: the name is what follows that word.
+    const name = line.by.replace(/^agent\s+/i, "").trim().slice(0, 48);
+    return { role: "agent", agent: name === "" ? null : name, mode: null };
   }
   if (line.via === "studio-manager") return { role: "manager", agent: null, mode: null };
   return line.saysOwner ? { role: "owner", agent: null, mode: null } : { role: "outside", agent: null, mode: null };
