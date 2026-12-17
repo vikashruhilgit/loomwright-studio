@@ -608,9 +608,15 @@ function workFactLines(store: Store, id: number): string[] {
  */
 function stalledLine(coming: string | undefined): string {
   if (coming === undefined) {
-    return "Nothing is set to resume this run without the owner: no coordinator is running or queued, its run lock is free and no lane watcher is armed. If its last words ask nothing, you may tell the owner it is stalled.";
+    return (
+      "Nothing is set to resume this run without the owner: no coordinator is running or queued, its run lock is free and no lane watcher is armed. If its last words ask nothing, you may tell the owner it is stalled. " +
+      // D123: live 2026-12-17, Manager 715 told the owner to run `/loomwright:automate --resume …`.
+      "Never give the owner a command to run (a slash command, a script, a CLI; kernel_notify refuses one): the owner continues a run in Studio, with Continue on a stalled lane in the run's Lanes tab, or Resume on the run's card. Name the control, not a command."
+    );
   }
-  const why = coming.startsWith("coordinator_live")
+  const why = coming.startsWith("recovery_wake")
+    ? `its coordinator's CLI died mid-turn, and the kernel wakes the coordinator once on its next lane pass (${coming.slice(coming.indexOf(":") + 2)}; D123)`
+    : coming.startsWith("coordinator_live")
     ? `a run session is live in its checkout (${coming.slice(coming.indexOf(":") + 2)})`
     : coming.startsWith("kernel_step_live")
       ? `a kernel run step of it still runs (${coming.slice(coming.indexOf(":") + 2)}), and its end wakes the coordinator (D95)`

@@ -37,13 +37,18 @@ import { answersScopeQuestion, questionViews } from "./lane-view.js";
 import { laneTellState, supportsOwnerNote } from "./lane-note.js";
 import type { LaneTellState } from "./lane-note.js";
 import type { LaneQuestionView, LaneViewDeps } from "./lane-view.js";
+import { CONTINUABLE_LANE_STATES, continueLane } from "./coordinator-recovery.js";
+import type { ContinueOutcome } from "./coordinator-recovery.js";
+import { queueCoordinatorWake, queuedLaunchOf } from "./coordinator-wake.js";
+import { liveRunSessions } from "../automate/run-queue.js";
+import { openRunStepsOf } from "../sessions/run-steps.js";
 
 /** The event the owner's Stop on one lane records (never `lane_stop`: see the module comment). */
 export const LANE_STOP_OWNER_EVENT = "lane_stop_owner";
 
-/** Whether `method path` is the owner's Stop on one lane: refused to a marked session by the API server. */
+/** Whether `method path` is the owner's Stop or (D123) Continue on one lane: refused to a marked session by the API server. */
 export function isLaneStopWrite(method: string | undefined, path: string): boolean {
-  return method !== undefined && method !== "GET" && method !== "HEAD" && /^\/loomwright\/workspaces\/[^/]+\/lanes\/stop$/.test(path);
+  return method !== undefined && method !== "GET" && method !== "HEAD" && /^\/loomwright\/workspaces\/[^/]+\/lanes\/(?:stop|continue)$/.test(path);
 }
 
 /** One step of a lane's timeline, as Loomwright reports it. */
@@ -134,6 +139,8 @@ export interface LaneDetail {
   readonly questions: readonly LaneQuestionView[];
   /** Whether the owner can tell this lane something now ("Tell this lane", `./lane-note.ts`), or why not. */
   readonly tell: LaneTellState;
+  /** D123: set only for a lane Loomwright reads `stalled` or `died`: whether the owner's Continue acts now. */
+  readonly continue: LaneContinueView | null;
 }
 
 /** The Lanes page of one run. */
@@ -440,6 +447,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
   }
   const noteSupported = noteInstall !== undefined && supportsOwnerNote(noteInstall);
   const table = readLaneTable(r.checkout, r.parent_run_id) ?? [];
+  let resumeNow: LaneContinueView | undefined;
   const names = [...new Set([...table.map((t) => t.lane), ...(detail?.lanes ?? []).map((l) => l.lane), ...usage.keys()])].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
   const lanes: LaneDetail[] = names.map((name) => {
     const lw = detail?.lanes.find((l) => l.lane === name);
@@ -481,6 +489,8 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       progress,
       questions: questions.filter((q) => q.lane === name),
       tell: laneTellState(kernelStates.get(name) ?? null, r.settled_at !== null, noteSupported),
+      // D123: a lane Loomwright reads stalled (its process gone, its work kept) gets the owner's Continue.
+      continue: lw !== undefined && r.settled_at === null && lw.state !== null && CONTINUABLE_LANE_STATES.includes(lw.state) ? (resumeNow ??= continueStateOf(store, r)) : null,
     };
   });
   return {
@@ -498,6 +508,45 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
     read_error: readError,
     lane_states_read: kernel !== undefined,
   };
+}
+
+/** D123: whether the owner's Continue would act now on a stalled lane, and if not, what will move the run instead. */
+export interface LaneContinueView {
+  readonly state: "ready" | "coming";
+  readonly why: string | null;
+}
+
+/** D123: what `continueLane` would answer before Loomwright's read, from the kernel's own records only (no run-file scan). */
+function continueStateOf(store: Store, r: LaneRunRow): LaneContinueView {
+  const q = queuedLaunchOf(store, r.parent_run_id, r.checkout);
+  if (q !== undefined) return { state: "coming", why: "A resume of this run is queued; it picks this lane up." };
+  const live = liveRunSessions(store).find((s) => s.checkout === resolvedPath(r.checkout));
+  if (live !== undefined) return { state: "coming", why: `The run's coordinator (session ${live.id}) is working now and picks this lane up.` };
+  if (openRunStepsOf(store, r.checkout, r.parent_run_id, () => true).length > 0) return { state: "coming", why: "A kernel step of this run is still running; when it ends, the coordinator is woken and picks this lane up." };
+  return { state: "ready", why: null };
+}
+
+/**
+ * D123: the owner's Continue on one stalled lane of linked run `input.parent_run_id` in `checkout`: Loomwright's
+ * `lane-status --json` read for the lane's state and reason, then `continueLane`'s gates and one coordinator wake.
+ */
+export async function continueOneLane(store: Store, checkout: string, input: LaneStopInput, deps: LaneViewDeps & { readonly now: () => Date }): Promise<ContinueOutcome> {
+  const r = laneRunOf(store, checkout, input.parent_run_id);
+  if (r === undefined) return { ok: false, error: "lane_run_unknown", message: `no kernel-started parallel run ${input.parent_run_id} in this workspace` };
+  const run = deps.run ?? runScript;
+  return continueLane(store, r, input.lane, {
+    now: deps.now,
+    readLane: async (lr, lane) => {
+      const install = deps.installOf(lr.coordinator_session);
+      if (install === undefined) return { error: "the coordinator session's Loomwright install is not recorded" };
+      const res = await run(laneScriptOf(install), ["lane-status", parentRunFileOf(lr.parent_run_id), "--json"], { cwd: lr.checkout, timeoutMs: 30_000 });
+      const row = parseLaneStatus(res.stdout)?.find((l) => l.lane === lane);
+      if (row === undefined) return { error: firstLine(res.stderr) || `Loomwright lists no lane ${lane}` };
+      return { state: row.state, reason: row.reason };
+    },
+    queueWake: (lr, keys, now, extra, opts) => queueCoordinatorWake(store, lr, keys, now, extra, opts),
+    queuedLaunch: (runId, co) => queuedLaunchOf(store, runId, co),
+  });
 }
 
 /** The owner's Stop on one lane. */

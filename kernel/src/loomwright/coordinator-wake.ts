@@ -79,6 +79,7 @@ import { autoResumeLines, autoResumeScriptOf } from "./auto-resume.js";
 import { settleWatchdogCards, watchLanes, watchdogReleased } from "./lane-watchdog.js";
 import { stepLoopHold } from "../sessions/step-loop.js";
 import { settleStallCards, watchRunStall } from "./run-stall.js";
+import { recoveryKeyOf, recoveryOf } from "./coordinator-recovery.js";
 import { openRunStepsOf } from "../sessions/run-steps.js";
 import { RUN_LOGIN_BLOCK, runLoginHold } from "../sessions/run-login.js";
 import { recheckRunCards } from "../sessions/step-loop.js";
@@ -186,6 +187,9 @@ export function wakeReasonsOf(keys: readonly string[], doc: WakeDoc): string[] {
   return keys.map((k) => {
     const wave = /^wave (\S+) merged$/.exec(k);
     if (wave !== null) return `wave PR ${pullUrlOf(wave[1]) ?? "(unnamed)"} merged`;
+    // D123: `recoveryKeyOf`'s key, the kernel's own event: the run's coordinator died mid-turn.
+    const dead = /^coordinator (\d+) killed$/.exec(k);
+    if (dead !== null) return `coordinator session ${dead[1]} died mid-turn`;
     const st = /^state (L\d{1,2}) ([a-z_]{1,40})$/.exec(k);
     if (st === null) return "a lane event Loomwright reported";
     const [, lane, state] = st as unknown as [string, string, string];
@@ -393,8 +397,9 @@ export function wakeBlock(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
   // D102: the run login (`cli-login`) expired and its card is pending: a coordinator on it would only fail the same way.
   if (runLoginHold(store, run) !== undefined) return RUN_LOGIN_BLOCK;
   // D87: a coordinator a kernel restart interrupted ran nothing since; the kernel ended it, not the owner, so its run
-  // wakes as after a completed turn. A stopped, failed or abandoned one is the owner's to resume.
-  if (coord.status !== "completed" && coord.status !== "interrupted") return `coordinator_${coord.status}`;
+  // wakes as after a completed turn. A stopped, failed or abandoned one is the owner's to resume. D123: except a failed
+  // one whose CLI process died mid-turn, once (`recoveryOf`): no one decided that end either.
+  if (coord.status !== "completed" && coord.status !== "interrupted" && !(coord.status === "failed" && recoveryOf(store, run) !== undefined)) return `coordinator_${coord.status}`;
   const reason = endReason(store, run.coordinator_session);
   if (reason === "owner_stop" || reason === "owner_kill") return reason;
   const stopped = store
@@ -566,6 +571,9 @@ export function resumeComing(store: Store, checkout: string, runId: string, deps
   for (const run of openLaneRuns(store)) {
     if (run.parent_run_id !== runId || resolvedPath(run.checkout) !== want) continue;
     const block = wakeBlock(store, run, { run_status: "running", lanes: [], waves: [] }, { getSession, ...deps });
+    // D123: a coordinator killed mid-turn is woken once by the next lane pass (every `LANE_WATCH_MS`).
+    const recovery = block === undefined ? recoveryOf(store, run) : undefined;
+    if (recovery !== undefined && !seenKeys(store, run.id).has(recoveryKeyOf(recovery.session))) return `recovery_wake: the kernel wakes the coordinator once on its next lane pass, after session ${recovery.session} died mid-turn (${recovery.error})`;
     if (block === undefined || PASSING_BLOCKS.some((b) => block === b || block.startsWith(`${b}:`))) return `watcher_armed: linked run ${run.id}`;
   }
   return undefined;
@@ -595,7 +603,10 @@ export type WakeOutcome =
  * records nothing). Answers what it did. Exported for the tests; `wakeCoordinators` is the caller.
  */
 export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pick<CoordinatorWakeDeps, "getSession" | "killSwitchEngaged" | "now" | "holderAlive" | "kernelStartedAt">, merge?: MergeDecision): WakeOutcome {
-  const keys = wakeKeysOf(doc);
+  // D123: a coordinator whose CLI died mid-turn is an event of its own (`recoveryOf`), beside the lanes' states.
+  const recovery = recoveryOf(store, run);
+  const recoveryKey = recovery === undefined ? undefined : recoveryKeyOf(recovery.session);
+  const keys = recoveryKey === undefined ? wakeKeysOf(doc) : [...wakeKeysOf(doc), recoveryKey].sort();
   const at = deps.now().toISOString();
   return store.transaction((): WakeOutcome => {
     const ref = { sessionId: run.coordinator_session, taskId: null };
@@ -658,7 +669,9 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
     if (wakeKeys.length === 0) return { lane_run: run.id, ...(notWoken ?? { woke: false, why: "nothing_new", keys: [] }) };
     // D118: the wake carries its reason, the kernel's own words for each key (the woken session reads them too).
     const reasons = { reasons: wakeReasonsOf(wakeKeys, doc) };
-    const q = queueCoordinatorWake(store, run, wakeKeys, deps.now(), merge?.kind === "resumed" ? { via: "loomwright_auto_resume", lines: merge.lines, ...reasons } : reasons);
+    // D123: a wake that includes a dead coordinator's key names that session, so the launch can say how it died.
+    const recovering = recovery !== undefined && recoveryKey !== undefined && wakeKeys.includes(recoveryKey);
+    const q = queueCoordinatorWake(store, run, wakeKeys, deps.now(), merge?.kind === "resumed" ? { via: "loomwright_auto_resume", lines: merge.lines, ...reasons } : reasons, recovering ? { wakeRecovery: recovery.session } : {});
     if (q === undefined) return { lane_run: run.id, woke: false, why: "no_kernel_launch", keys: wakeKeys };
     return { lane_run: run.id, woke: true, queue_id: q, keys: wakeKeys };
   });
@@ -668,14 +681,29 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
  * Queue one resume of `run`'s coordinator carrying `keys` (the launch an owner's Resume makes, with `coordinator_wake`
  * set) and record its `coordinator_wake` event with `extra`; answers the queue id, or `undefined` when the coordinator
  * has no kernel launch to copy (nothing queued). With `opts.wakeStep` (D114: a kernel run step's end), the resume names
- * that step as `wake_step`. Writes only; every gate is the caller's, and the launch checks the run
+ * that step as `wake_step`; with `opts.wakeRecovery` (D123: a coordinator killed mid-turn) the dead session as
+ * `wake_recovery`, and with `opts.wakeContinue` (the owner's Continue) its `lane_continue_requested` event. Writes only; every gate is the caller's, and the launch checks the run
  * again before it starts (`staleCoordinatorWake`, single drain, admission). Call it inside a transaction.
  */
-export function queueCoordinatorWake(store: Store, run: LaneRunRow, keys: readonly string[], now: Date, extra: Readonly<Record<string, unknown>> = {}, opts: { readonly wakeStep?: string } = {}): number | undefined {
+export function queueCoordinatorWake(
+  store: Store,
+  run: LaneRunRow,
+  keys: readonly string[],
+  now: Date,
+  extra: Readonly<Record<string, unknown>> = {},
+  opts: { readonly wakeStep?: string; readonly wakeRecovery?: number; readonly wakeContinue?: number } = {},
+): number | undefined {
   const launch = runLaunchOf(store, run.coordinator_session);
   if (launch === undefined) return undefined;
   // D114: a step end's wake names the step (never its words); the launch re-reads its end from the ledger (`stepWakeNote`).
-  const resume: Record<string, unknown> = { ...resumeRunOf(launch, run.parent_run_id), coordinator_wake: run.id, ...(opts.wakeStep === undefined ? {} : { wake_step: opts.wakeStep }) };
+  // D123: likewise a recovery wake names the dead session, and the owner's Continue its recorded event.
+  const resume: Record<string, unknown> = {
+    ...resumeRunOf(launch, run.parent_run_id),
+    coordinator_wake: run.id,
+    ...(opts.wakeStep === undefined ? {} : { wake_step: opts.wakeStep }),
+    ...(opts.wakeRecovery === undefined ? {} : { wake_recovery: opts.wakeRecovery }),
+    ...(opts.wakeContinue === undefined ? {} : { wake_continue: opts.wakeContinue }),
+  };
   const n = (store.prepare<[string, number], number>("SELECT COUNT(*) FROM events WHERE kind = ? AND json_extract(payload_json, '$.lane_run') = ?").pluck().get(COORDINATOR_WAKE_EVENT, run.id) ?? 0) + 1;
   const q = enqueueEvent(store, { kind: "message", payload: { agent: launch.agent, [AUTOMATE_RUN_KEY]: resume }, sourceRef: `${COORDINATOR_WAKE_REF}:${run.id}:${n}` }, now);
   appendEvent(store, COORDINATOR_WAKE_EVENT, { sessionId: run.coordinator_session, taskId: null }, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: [...keys], queue_id: q.id, joined: false, ...extra }, now.toISOString());

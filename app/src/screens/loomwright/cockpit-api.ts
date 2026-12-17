@@ -26,6 +26,7 @@ import type {
   LanePageResponse,
   LaneStopBody,
   LaneStopResponse,
+  LaneContinueResponse,
   LaneTellBody,
   LaneTellResponse,
   LaneTellStatusResponse,
@@ -182,6 +183,10 @@ export const setWaveMode = (api: StudioBridge, id: number, body: WaveModeBody): 
 /** The owner's Stop on one lane (Loomwright's `lane-remove --stop` through the kernel's `stopLane`; never a kill). */
 export const stopOneLane = (api: StudioBridge, id: number, body: LaneStopBody): Promise<Reply<LaneStopResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/lanes/stop", params: { id }, body });
+
+/** D123: the owner's Continue on one stalled lane: one wake of the run's coordinator, through the kernel. */
+export const continueOneLane = (api: StudioBridge, id: number, body: LaneStopBody): Promise<Reply<LaneContinueResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/workspaces/:id/lanes/continue", params: { id }, body });
 
 /** The owner's note to one parked lane (Loomwright's `lane-launch --resume-run --owner-note-file`, through the kernel). */
 export const tellOneLane = (api: StudioBridge, id: number, body: LaneTellBody): Promise<Reply<LaneTellResponse>> =>
