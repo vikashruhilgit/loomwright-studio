@@ -64,19 +64,24 @@ export function laterRunSessionOf(store: Store, sessionId: number, launch: RunLa
   return laterRunSessionsOf(store, sessionId, launch)[0];
 }
 
+/**
+ * D122: the done `automate-run` steps after a session id, with their queue payloads. Driven from the `work_steps` key
+ * index (an `event:` prefix range), never a scan of every queue row building its step key: the Manager stop wake asks
+ * this for up to 20 stops twice on every 1 s tick, and the scan of the owner's 15k-row queue took about 10 ms each time
+ * (a profile of a replay on a copy: 20% of the main thread). The key equality is kept, so a key with more `:` parts that
+ * the cast reads as some queue id never matches.
+ */
+export const LATER_RUN_SESSIONS_SQL = `SELECT json_extract(w.result_json, '$.session_id') AS session_id, q.payload_json
+     FROM work_steps w JOIN event_queue q ON q.id = CAST(substr(w.key, 7, length(w.key) - 19) AS INTEGER) AND w.key = 'event:' || q.id || ':automate-run'
+    WHERE w.key GLOB 'event:*:automate-run' AND w.status = 'done' AND json_valid(w.result_json) AND json_valid(q.payload_json)
+      AND json_type(w.result_json, '$.session_id') = 'integer' AND json_extract(w.result_json, '$.session_id') > ?
+    ORDER BY session_id`;
+
 /** Every kernel run session started after `sessionId` for the same run (`runKeyOf`), oldest first. */
 export function laterRunSessionsOf(store: Store, sessionId: number, launch: RunLaunch): number[] {
   const key = runKeyOf(launch.run);
   if (key === undefined) return [];
-  const rows = store
-    .prepare<[number], { session_id: number; payload_json: string }>(
-      `SELECT json_extract(w.result_json, '$.session_id') AS session_id, q.payload_json
-         FROM work_steps w JOIN event_queue q ON w.key = 'event:' || q.id || ':automate-run'
-        WHERE w.status = 'done' AND json_valid(w.result_json) AND json_valid(q.payload_json)
-          AND json_type(w.result_json, '$.session_id') = 'integer' AND json_extract(w.result_json, '$.session_id') > ?
-        ORDER BY session_id`,
-    )
-    .all(sessionId);
+  const rows = store.prepare<[number], { session_id: number; payload_json: string }>(LATER_RUN_SESSIONS_SQL).all(sessionId);
   const out: number[] = [];
   for (const row of rows) {
     const run = (JSON.parse(row.payload_json) as Record<string, unknown>)[AUTOMATE_RUN_KEY];
