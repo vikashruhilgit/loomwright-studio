@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { resolveLoomwrightInstall } from "./active-install.js";
+import { looseLabel } from "./lane-mirror.js";
 
 /**
  * `auto` codes Loomwright never lets a policy answer: `_LP_POLICY_EXEMPT` (`scripts/lane-policy.sh:229`, 18.10.0,
@@ -90,6 +91,31 @@ export function policyAnswerable(row: CatalogRow): boolean {
 export const catalogLabel = (label: string): string => label.replace(/[!?]$/, "");
 /** An offered label without the ask's `(Recommended)` marker. */
 export const offeredLabel = (label: string): string => label.replace(/\s*\(Recommended\)\s*$/, "");
+
+
+/**
+ * D132: which of a question's `options` an answer `pick` names. Exactly one option's label, or that label without its
+ * trailing "(Recommended)", is taken as before; otherwise the pick is compared loosely (`looseLabel`: case, whitespace and
+ * a trailing "(Recommended)" ignored). A loose pick that fits two options (labels differing only in case, say) is refused
+ * as ambiguous, never guessed. Live, session 737 (2026-12-17): its first answer was the label followed by its reasons,
+ * which no rule here takes: the reasons go in `note`. Pure.
+ */
+export function pickOption(options: readonly string[], pick: string): { readonly label: string } | { readonly error: "not_an_option" | "ambiguous_option" } {
+  const exact = options.filter((o) => o === pick || offeredLabel(o) === pick);
+  if (exact.length === 1) return { label: exact[0] as string };
+  const want = looseLabel(pick);
+  const loose = want === "" ? [] : options.filter((o) => looseLabel(o) === want);
+  if (loose.length === 1) return { label: loose[0] as string };
+  return { error: exact.length + loose.length > 1 ? "ambiguous_option" : "not_an_option" };
+}
+
+/** D132: the refusal text for a pick `pickOption` refused: the exact labels to copy, and where the reasons go. Pure. */
+export function pickRefusal(error: "not_an_option" | "ambiguous_option", which: string, options: readonly string[]): string {
+  const labels = options.map((o) => JSON.stringify(o)).join(", ");
+  return error === "ambiguous_option"
+    ? `the answer fits more than one of ${which} options; give one of them exactly as written: ${labels}`
+    : `the answer must be one of ${which} options, exactly as written (case, spacing and a trailing "(Recommended)" are ignored): ${labels}. The answer is the label alone: put your reasons in note`;
+}
 
 /**
  * The catalog's mark for a gate whose answer is free-form (`lane-policy.sh`: "`(free text)` marks a gate whose answer is

@@ -6,12 +6,12 @@
 // install is shown read-only. Seen live 2026-12-10 13:23Z, lane L6 of run automate-2026-12-09-005520: an LP-SCOPE hold
 // sat 15 minutes with no way to decide it. Never a real Loomwright: the script runner is a fake that records every call,
 // and each install is a folder holding only its `.claude-plugin/plugin.json`.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { decideApproval, getApproval } from "../src/approvals/store.js";
-import { deliverCardAnswer, laneCardsOf, settleLaneCards } from "../src/loomwright/lane-card.js";
+import { cardDeliveryNote, deliverCardAnswer, laneCardsOf, settleLaneCards } from "../src/loomwright/lane-card.js";
 import {
   LANE_QUESTION_NOTIFIED_EVENT,
   answerLane,
@@ -464,4 +464,113 @@ describe("D117: the owner's own scope answer", () => {
     expect(called("lane-answer").map((c) => c.args)).toEqual([["lane-answer", lane6(), "scope_hold", "--owner-command", OWNER_CMD, "--via", "studio"]]);
   });
 
+});
+
+// D132, item 3 of run automate-2026-12-17-202218 (fixture scrubbed from the owner's studio.db): coordinator 740 asked
+// card #231 with three questions, each a different lane's: L2's LP-RULE-OVR, and the AUT-OVERLAP holds of L3 and L1.
+// The Manager answered it (15:17:37Z). The whole card mirrored no one lane question, so Studio sent nothing, and 740
+// relayed each answer with its own `lane-answer`, with no --answered-by: the run file read "L1 owner answered
+// AUT-OVERLAP: Continue in parallel (via cli)" for the Manager's choice. Studio now sends it question by question.
+describe("D132: a card whose questions relay different lanes' questions is delivered question by question", () => {
+  const LIVE = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "owner-questions", "2026-12-17-run-202218-relays.json"), "utf8")) as {
+    cards: Record<string, { payload: { questions: { question: string; header: string; options: { label: string }[] }[] } }>;
+    lane_notified: Record<string, { payload: { tool_use_id: string; question: string; header: string; options: string[] } }>;
+    session_740_relay_bash: string[];
+    run_file_line: string;
+  };
+  const Q231 = LIVE.cards["231"]?.payload.questions ?? [];
+  const L2 = LIVE.lane_notified["L2_LP-RULE-OVR"]?.payload as { tool_use_id: string; question: string; header: string; options: string[] };
+  const hold = (lane: string, q: { question: string; header: string; options: { label: string }[] }) => ({
+    lane, tool_use_id: "scope_hold", question: q.question, asked_at: "2026-12-17T15:14:47Z", header: q.header, options: q.options.map((o) => o.label),
+  });
+  let laneInboxNow: { lane: string; tool_use_id: string }[];
+  const splitRun: ScriptRun = async (_script, args, opts) => {
+    calls.push({ args, input: opts?.input });
+    if (args[0] === "lane-status") return { code: 0, stdout: `${JSON.stringify({ schema_version: 1, parent_run_id: RUN, questions: laneInboxNow })}\n`, stderr: "" };
+    if (args[0] === "lane-answer") {
+      const lane = (args[1] as string).split("/").pop() as string;
+      laneInboxNow = laneInboxNow.filter((q) => !(q.lane === lane && q.tool_use_id === args[2]));
+      return { code: 0, stdout: `lane-answer: ${lane} AUT-OVERLAP — ok\nlane-scope-decide: released ${lane}\n`, stderr: "" };
+    }
+    return { code: 1, stdout: "", stderr: "unexpected" };
+  };
+  const splitDeps = () => ({ run: splitRun, installOf: deps().installOf, envOf: deps().envOf, now: () => new Date("2026-12-17T15:17:37.376Z"), boot: "kernel-1" });
+  const laneRunId = (): number => env.store.prepare("SELECT id FROM lane_runs").pluck().get() as number;
+
+  beforeEach(() => {
+    install = fakeInstall("18.28.0");
+    laneInboxNow = [hold("L3", Q231[1] as (typeof Q231)[number]), hold("L1", Q231[2] as (typeof Q231)[number])];
+    // L2's question was notified, then answered by the Manager's lane wake (session 741) before the card was decided.
+    env.store
+      .prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES ('2026-12-17T15:14:51Z', ?, 'kernel', ?, ?)")
+      .run(LANE_QUESTION_NOTIFIED_EVENT, COORD, JSON.stringify({ lane_run: laneRunId(), parent_run_id: RUN, lane: "L2", tool_use_id: L2.tool_use_id, header: L2.header, question: L2.question, options: L2.options }));
+    env.store
+      .prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES ('2026-12-17T15:16:17Z', 'lane_answered', 'kernel', ?, ?)")
+      .run(COORD, JSON.stringify({ by: "lw-manager", answered_by: { role: "manager", agent: "lw-manager", mode: "auto" }, via: "studio-manager", lane_run: laneRunId(), parent_run_id: RUN, lane: "L2", tool_use_id: L2.tool_use_id, label: "honor-rule (Recommended)", ok: true }));
+  });
+
+  const card231 = (): number => {
+    const id = Number(
+      env.store.prepare("INSERT INTO approvals (requesting_agent, requesting_session, action, payload_json) VALUES ('mason', ?, 'Question: LP-RULE-OVR (+2 more)', ?)").run(COORD, JSON.stringify(LIVE.cards["231"]?.payload)).lastInsertRowid,
+    );
+    // The Manager's live answers (session 742), in card order.
+    const answers = Object.fromEntries(Q231.map((q, i) => [q.question, ["honor-rule (Recommended)", "Serialize", "Continue in parallel"][i] as string]));
+    decideApproval(env.store, { id, decision: "once", by: "lw-manager", answeredBy: { role: "manager", agent: "lw-manager", mode: "auto" }, answers }, new Date("2026-12-17T15:17:37.376Z"));
+    return id;
+  };
+
+  it("the live relay was the coordinator's own lane-answer, which names no chooser (the run file then reads it as the owner's)", () => {
+    expect(LIVE.session_740_relay_bash[0]).toContain("lane-answer <lanes>/automate-2026-12-17-202218/L1 scope_hold");
+    expect(LIVE.session_740_relay_bash.some((c) => c.includes("--answered-by") || c.includes("--via"))).toBe(false);
+    expect(LIVE.run_file_line).toContain("L1 owner answered AUT-OVERLAP: Continue in parallel (via cli)");
+  });
+
+  it("sends L3's and L1's answers with who chose them (--via studio-manager --answered-by), and reports L2's as already answered", async () => {
+    const id = card231();
+    const out = await deliverCardAnswer(env.store, id, splitDeps());
+    expect(out).toMatchObject({
+      kind: "split",
+      parent_run_id: RUN,
+      parts: [
+        { question: 1, header: "LP-RULE-OVR", kind: "already_answered", lane: "L2", tool_use_id: L2.tool_use_id, by: "lw-manager", label: "honor-rule (Recommended)" },
+        { question: 2, header: "AUT-OVERLAP", kind: "delivered", lane: "L3", tool_use_id: "scope_hold" },
+        { question: 3, header: "AUT-OVERLAP", kind: "delivered", lane: "L1", tool_use_id: "scope_hold" },
+      ],
+    });
+    const sent = called("lane-answer");
+    expect(sent.map((c) => c.args)).toEqual([
+      ["lane-answer", laneDir("L3"), "scope_hold", "--owner-command", OWNER_CMD, "--via", "studio-manager", "--answered-by", "manager, auto mode"],
+      ["lane-answer", laneDir("L1"), "scope_hold", "--owner-command", OWNER_CMD, "--via", "studio-manager", "--answered-by", "manager, auto mode"],
+    ]);
+    expect(sent.map((c) => JSON.parse(c.input ?? "null"))).toEqual([{ answers: { "0": "Serialize" } }, { answers: { "0": "Continue in parallel" } }]);
+    // The coordinator is told, per question, not to relay any of them itself.
+    const note = cardDeliveryNote(out) ?? "";
+    expect(note.match(/Don't run lane-answer for it\./g)).toHaveLength(3);
+    // Delivered once: a second delivery of the card sends nothing again.
+    expect(await deliverCardAnswer(env.store, id, splitDeps())).toMatchObject({ kind: "split" });
+    expect(called("lane-answer")).toHaveLength(2);
+  });
+
+  it("a split cut off by a stop is finished by another kernel: only the question still pending is sent", async () => {
+    const id = card231();
+    env.store
+      .prepare("INSERT INTO events (kind, actor, session_id, payload_json) VALUES ('lane_card_delivery', 'kernel', ?, ?)")
+      .run(COORD, JSON.stringify({ approval_id: id, kind: "claimed", boot: "kernel-0", split: true, parent_run_id: RUN, lane: "L3", tool_use_id: "scope_hold" }));
+    laneInboxNow = laneInboxNow.filter((q) => q.lane !== "L3");
+    const out = await deliverCardAnswer(env.store, id, splitDeps());
+    // L3's question, gone, restates L1's templated text; L1's own card question holds it whole, so only that one is sent.
+    expect(out).toMatchObject({ kind: "split", parts: [{ kind: "already_answered" }, { question: 2, kind: "ambiguous", lanes: ["L1"] }, { question: 3, kind: "delivered", lane: "L1" }] });
+    expect(called("lane-answer").map((c) => c.args[1])).toEqual([laneDir("L1")]);
+  });
+
+  it("a card none of whose questions is a lane's stays the coordinator's own (nothing sent)", async () => {
+    const own = [
+      { question: "Run the wave build now?", header: "AUT-WAVE", multiSelect: false, options: [{ label: "Build", description: "" }, { label: "Wait", description: "" }] },
+      { question: "Notify the owner on park?", header: "AUT-NOTIFY", multiSelect: false, options: [{ label: "Yes", description: "" }, { label: "No", description: "" }] },
+    ];
+    const id = Number(env.store.prepare("INSERT INTO approvals (requesting_agent, requesting_session, action, payload_json) VALUES ('mason', ?, 'Question: AUT-WAVE (+1 more)', ?)").run(COORD, JSON.stringify({ kind: "owner_question", tool: "AskUserQuestion", questions: own })).lastInsertRowid);
+    decideApproval(env.store, { id, decision: "once", by: "lw-manager", answers: { [own[0]?.question as string]: "Build", [own[1]?.question as string]: "No" } }, new Date("2026-12-17T15:17:37.376Z"));
+    expect(await deliverCardAnswer(env.store, id, splitDeps())).toEqual({ kind: "not_mirrored" });
+    expect(called("lane-answer")).toEqual([]);
+  });
 });

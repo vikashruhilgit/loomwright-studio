@@ -1,0 +1,380 @@
+{
+ "_about": "Scrubbed from the owner's studio.db (read only), run automate-2026-12-17-202218, 2026-12-17. Machine paths replaced by <checkout>/<lanes>. See docs/DECISIONS.md D132.",
+ "run_id": "automate-2026-12-17-202218",
+ "cards": {
+  "231": {
+   "requesting_agent": "lw-manager",
+   "requesting_session": 740,
+   "action": "Question: LP-RULE-OVR (+2 more)",
+   "payload": {
+    "kind": "owner_question",
+    "questions": [
+     {
+      "header": "LP-RULE-OVR",
+      "multiSelect": false,
+      "options": [
+       {
+        "description": "Follow the house rule: update the glossary comment in the same change.",
+        "label": "honor-rule (Recommended)"
+       },
+       {
+        "description": "Record an override of the house rule and leave the comment alone.",
+        "label": "record-override"
+       },
+       {
+        "description": "Discard this plan.",
+        "label": "discard"
+       }
+      ],
+      "question": "L2: The jargon-check plan needs one decision before it can be saved. Your house rule says a list written in two places must be updated in the same change. The glossary file (loomwright/skills/plain-language/glossary.json) has a comment listing everything that reads it: the plain-language skill and the eval scorer. The new CI check would be a third reader, so that comment would be out of date. The plan leaves the comment alone because the file is outside this item's agreed file list. Which option do you want?"
+     },
+     {
+      "header": "AUT-OVERLAP",
+      "multiSelect": false,
+      "options": [
+       {
+        "description": "Hold L3 until L1's PR is ready, then take L1's head first.",
+        "label": "Serialize"
+       },
+       {
+        "description": "Run both; a README conflict stops wave build until integrated.",
+        "label": "Continue in parallel"
+       },
+       {
+        "description": "Remove L3 from this wave; it is planned again next wave.",
+        "label": "Defer to next wave"
+       },
+       {
+        "description": "Re-run L3's Launch Pad, keeping off the shared files.",
+        "label": "Revise"
+       }
+      ],
+      "question": "L3 (selvedge-run-reads-selvedge-json-from-the-base…) shares selvedge/README.md with L1 in this wave. Continue in parallel means a conflict in selvedge/README.md (hand-written) stops the wave build until the coordinator integrates it (or asks you AUT-CONFLICT when it cannot). It also plans files outside its Touches: selvedge/docs/evidence/run-reads-frozen-base-config.md, selvedge/tests/test-env.sh (Continue in parallel or Serialize accepts them). Serialize after L1 (wait for its PR, then take its head first), continue in parallel, defer to the next wave, or revise the plan to keep off the shared files?"
+     },
+     {
+      "header": "AUT-OVERLAP",
+      "multiSelect": false,
+      "options": [
+       {
+        "description": "Hold L1 until L3's PR is ready, then take L3's head first.",
+        "label": "Serialize"
+       },
+       {
+        "description": "Run both; a README conflict stops wave build until integrated.",
+        "label": "Continue in parallel"
+       },
+       {
+        "description": "Remove L1 from this wave; it is planned again next wave.",
+        "label": "Defer to next wave"
+       },
+       {
+        "description": "Re-run L1's Launch Pad, keeping off the shared files.",
+        "label": "Revise"
+       }
+      ],
+      "question": "L1 (park-notices-say-why-in-plain-words) shares selvedge/README.md with L3 in this wave. Continue in parallel means a conflict in selvedge/README.md (hand-written) stops the wave build until the coordinator integrates it (or asks you AUT-CONFLICT when it cannot). It also plans files outside its Touches: loomwright/scripts/park-plain.sh, loomwright/scripts/test-park-plain.sh, loomwright/docs/result-schemas/automate-run.md, loomwright/scripts/test-automate-next-step.d/13-merge-parked-lib.sh, loomwright/scripts/test-automate-next-step.d/02-branches.sh, docs/evidence/park-notices-say-why-in-plain-words.md (Continue in parallel or Serialize accepts them). Serialize after L3 (wait for its PR, then take its head first), continue in parallel, defer to the next wave, or revise the plan to keep off the shared files?"
+     }
+    ],
+    "tool": "AskUserQuestion"
+   },
+   "requested_at": "2026-12-17T15:16:13.196Z",
+   "status": "approved",
+   "decided_by": "lw-manager",
+   "decided_at": "2026-12-17T15:17:37.376Z"
+  },
+  "232": {
+   "requesting_agent": "lw-manager",
+   "requesting_session": null,
+   "action": "Lane L4 asks: LP-SAVE-NOTE",
+   "payload": {
+    "kind": "owner_question",
+    "lane": "L4",
+    "lane_run": 3,
+    "parent_run_id": "automate-2026-12-17-202218",
+    "questions": [
+     {
+      "header": "LP-SAVE-NOTE",
+      "multiSelect": false,
+      "options": [
+       {
+        "description": "",
+        "label": "Save and exit"
+       },
+       {
+        "description": "",
+        "label": "Discard"
+       }
+      ],
+      "question": "PR scorecard brief (item 10) passed Plan Review on attempt 3/3, but one MEDIUM note is still open: the edge case where a PR is joined only through a `pr_created` event has no pin-mutation row. Its rubric row must read `unavailable (no session_end)`, not `no rubric`. The acceptance criterion (AC9) does test this case; only the matching mutation check is missing. All review attempts are used, so the brief can only be saved as it is (this note carried as deferred) or discarded. The brief: 2 subtasks (builder + contract, then suite), 8 files, and the /verify row always `unavailable` per your earlier answer. Save it?"
+     }
+    ],
+    "source": "lane-question",
+    "tool": "AskUserQuestion",
+    "tool_use_id": "toolu_01TSqHLoCn5h4ehT1YmTr42H"
+   },
+   "requested_at": "2026-12-17T15:18:52.137Z",
+   "status": "approved",
+   "decided_by": "lw-manager",
+   "decided_at": "2026-12-17T15:24:49.305Z"
+  },
+  "233": {
+   "requesting_agent": "lw-manager",
+   "requesting_session": 740,
+   "action": "Question: LP-SAVE-NOTE",
+   "payload": {
+    "kind": "owner_question",
+    "questions": [
+     {
+      "header": "LP-SAVE-NOTE",
+      "multiSelect": false,
+      "options": [
+       {
+        "description": "Save the brief with the open MEDIUM note carried as deferred.",
+        "label": "Save"
+       },
+       {
+        "description": "Discard the brief.",
+        "label": "Discard"
+       }
+      ],
+      "question": "L4: PR scorecard brief (item 10) passed Plan Review on attempt 3/3, but one MEDIUM note is still open: the edge case where a PR is joined only through a `pr_created` event has no pin-mutation row. Its rubric row must read `unavailable (no session_end)`, not `no rubric`. The acceptance criterion (AC9) does test this case; only the matching mutation check is missing. All review attempts are used, so the brief can only be saved as it is (this note carried as deferred) or discarded. The brief: 2 subtasks (builder + contract, then suite), 8 files, and the /verify row always `unavailable` per your earlier answer. Save it?"
+     }
+    ],
+    "tool": "AskUserQuestion"
+   },
+   "requested_at": "2026-12-17T15:19:11.123Z",
+   "status": "approved",
+   "decided_by": "owner",
+   "decided_at": "2026-12-17T15:30:20.148Z"
+  }
+ },
+ "lane_notified": {
+  "L4_LP-SAVE-NOTE": {
+   "id": 133335,
+   "at": "2026-12-17T15:18:52.137Z",
+   "kind": "lane_question_notified",
+   "session_id": 740,
+   "payload": {
+    "lane_run": 3,
+    "parent_run_id": "automate-2026-12-17-202218",
+    "lane": "L4",
+    "tool_use_id": "toolu_01TSqHLoCn5h4ehT1YmTr42H",
+    "header": "LP-SAVE-NOTE",
+    "notification_id": 495,
+    "approval_id": 232,
+    "question": "PR scorecard brief (item 10) passed Plan Review on attempt 3/3, but one MEDIUM note is still open: the edge case where a PR is joined only through a `pr_created` event has no pin-mutation row. Its rubric row must read `unavailable (no session_end)`, not `no rubric`. The acceptance criterion (AC9) does test this case; only the matching mutation check is missing. All review attempts are used, so the brief can only be saved as it is (this note carried as deferred) or discarded. The brief: 2 subtasks (builder + contract, then suite), 8 files, and the /verify row always `unavailable` per your earlier answer. Save it?",
+    "options": [
+     "Save and exit",
+     "Discard"
+    ]
+   }
+  },
+  "L2_LP-RULE-OVR": {
+   "id": 133140,
+   "at": "2026-12-17T15:14:51.276Z",
+   "kind": "lane_question_notified",
+   "session_id": 735,
+   "payload": {
+    "lane_run": 3,
+    "parent_run_id": "automate-2026-12-17-202218",
+    "lane": "L2",
+    "tool_use_id": "toolu_017CDNGKqiFTA4KkQPwrVdBj",
+    "header": "LP-RULE-OVR",
+    "notification_id": 489,
+    "approval_id": 230,
+    "question": "The jargon-check plan needs one decision before it can be saved. Your house rule says a list written in two places must be updated in the same change. The glossary file (loomwright/skills/plain-language/glossary.json) has a comment listing everything that reads it: the plain-language skill and the eval scorer. The new CI check would be a third reader, so that comment would be out of date. The plan leaves the comment alone because the file is outside this item's agreed file list. Which option do you want?",
+    "options": [
+     "honor-rule (Recommended)",
+     "record-override",
+     "discard"
+    ]
+   }
+  },
+  "L4_LP-CLARIFY": {
+   "payload": {
+    "lane_run": 3,
+    "parent_run_id": "automate-2026-12-17-202218",
+    "lane": "L4",
+    "tool_use_id": "toolu_01PafMHNHkoTHLwBPMjY569s",
+    "header": "LP-CLARIFY",
+    "notification_id": 482,
+    "approval_id": 227,
+    "question": "PR scorecard item 10: the requirement's /verify row reads `.supervisor/verify/<run>/evidence.jsonl` + `summary.md` (branch, head_sha, counts row). That format was removed on 2026-11-20 (qa-split 11b2/12, commit 5dcde30b), after the requirement was refreshed. /verify now lives in Selvedge, whose run folders (`.selvedge/runs/<id>/verdict.json`, `runs.jsonl`) record no branch and no head SHA, so no run can be tied to a PR. How should the /verify row be planned?",
+    "options": [
+     "Keep slot, always unavailable (Recommended)",
+     "Read retired format as written",
+     "Drop the /verify row",
+     "Stop: re-scope the requirement"
+    ]
+   }
+  }
+ },
+ "session_737_refused": {
+  "input": {
+   "lane": {
+    "parent_run_id": "automate-2026-12-17-202218",
+    "lane": "L4",
+    "tool_use_id": "toolu_01PafMHNHkoTHLwBPMjY569s"
+   },
+   "answer": "Keep slot, always unavailable. Keep the six rows and the header slot order. Build no reader. The /verify row reads `unavailable (no PR-attributable verify source)`. Collapse the three verify-specific ACs into one 'always unavailable' case. A later story can add a Selvedge reader once Selvedge records branch and head, additive within schema_version 1.",
+   "citations": [
+    {
+     "file": "<lanes>/automate-2026-12-17-202218/L4/.supervisor/inbox/questions/toolu_01PafMHNHkoTHLwBPMjY569s.json",
+     "quote": "Selvedge, whose run folders (`.selvedge/runs/<id>/verdict.json`, `runs.jsonl`) record no branch and no head SHA, so no run can be tied to a PR"
+    }
+   ]
+  },
+  "result": "not_an_option: the answer must be exactly one of the question's options: \"Keep slot, always unavailable (Recommended)\", \"Read retired format as written\", \"Drop the /verify row\", \"Stop: re-scope the requirement\"",
+  "accepted_input": {
+   "lane": {
+    "parent_run_id": "automate-2026-12-17-202218",
+    "lane": "L4",
+    "tool_use_id": "toolu_01PafMHNHkoTHLwBPMjY569s"
+   },
+   "answer": "Keep slot, always unavailable (Recommended)",
+   "citations": [
+    {
+     "file": "<lanes>/automate-2026-12-17-202218/L4/.supervisor/inbox/questions/toolu_01PafMHNHkoTHLwBPMjY569s.json",
+     "quote": "Selvedge, whose run folders (`.selvedge/runs/<id>/verdict.json`, `runs.jsonl`) record no branch and no head SHA, so no run can be tied to a PR"
+    }
+   ]
+  }
+ },
+ "session_744_refused": [
+  {
+   "input": {
+    "approval_id": 233,
+    "answer": "Save",
+    "citations": [
+     {
+      "file": "<checkout>/.supervisor/automate/automate-2026-11-30-145428.launch-pad-result.md",
+      "quote": "Plan Review PASS on attempt 3/3 (1 LOW deferred); LP-SCOPE Extend Touches (7 paths); LP-SAVE-NOTE owner Save and exit"
+     }
+    ],
+    "prior_answers": [
+     {
+      "id": 133365,
+      "stance": "same",
+      "why": "Same gate and lane (LP-SAVE-NOTE on L4). My earlier answer was Save and exit. This answer is Save, which repeats those words. Nothing has changed. The plan passed review on attempt 3/3, and the single open MEDIUM note is a missing pin-mutation check. AC9 already tests that case, so saving with the note deferred is safe."
+     }
+    ]
+   },
+   "result": "labels_mismatch: the card's options are not exactly LP-SAVE-NOTE's catalog labels"
+  },
+  {
+   "input": {
+    "approval_id": 233,
+    "answer": "Save and exit",
+    "citations": [
+     {
+      "file": "<checkout>/.supervisor/automate/automate-2026-11-30-145428.launch-pad-result.md",
+      "quote": "Plan Review PASS on attempt 3/3 (1 LOW deferred); LP-SCOPE Extend Touches (7 paths); LP-SAVE-NOTE owner Save and exit"
+     }
+    ],
+    "prior_answers": [
+     {
+      "id": 133365,
+      "stance": "same",
+      "why": "Same gate and lane (LP-SAVE-NOTE on L4). My answer repeats the earlier words, Save and exit. Nothing has changed. The plan passed review on attempt 3/3, and the one open note is a missing mutation check that AC9 already covers."
+     }
+    ]
+   },
+   "result": "labels_mismatch: the card's options are not exactly LP-SAVE-NOTE's catalog labels"
+  }
+ ],
+ "session_740_held": {
+  "card_231": {
+   "questions": [
+    {
+     "question": "L2: The jargon-check plan needs one decision before it can be saved. Your house rule says a list written in two places must be updated in the same change. The glossary file (loomwright/skills/plain-language/glossary.json) has a comment listing everything that reads it: the plain-language skill and the eval scorer. The new CI check would be a third reader, so that comment would be out of date. The plan leaves the comment alone because the file is outside this item's agreed file list. Which option do you want?",
+     "header": "LP-RULE-OVR",
+     "multiSelect": false,
+     "options": [
+      {
+       "label": "honor-rule (Recommended)",
+       "description": "Follow the house rule: update the glossary comment in the same change."
+      },
+      {
+       "label": "record-override",
+       "description": "Record an override of the house rule and leave the comment alone."
+      },
+      {
+       "label": "discard",
+       "description": "Discard this plan."
+      }
+     ]
+    },
+    {
+     "question": "L3 (selvedge-run-reads-selvedge-json-from-the-base…) shares selvedge/README.md with L1 in this wave. Continue in parallel means a conflict in selvedge/README.md (hand-written) stops the wave build until the coordinator integrates it (or asks you AUT-CONFLICT when it cannot). It also plans files outside its Touches: selvedge/docs/evidence/run-reads-frozen-base-config.md, selvedge/tests/test-env.sh (Continue in parallel or Serialize accepts them). Serialize after L1 (wait for its PR, then take its head first), continue in parallel, defer to the next wave, or revise the plan to keep off the shared files?",
+     "header": "AUT-OVERLAP",
+     "multiSelect": false,
+     "options": [
+      {
+       "label": "Serialize",
+       "description": "Hold L3 until L1's PR is ready, then take L1's head first."
+      },
+      {
+       "label": "Continue in parallel",
+       "description": "Run both; a README conflict stops wave build until integrated."
+      },
+      {
+       "label": "Defer to next wave",
+       "description": "Remove L3 from this wave; it is planned again next wave."
+      },
+      {
+       "label": "Revise",
+       "description": "Re-run L3's Launch Pad, keeping off the shared files."
+      }
+     ]
+    },
+    {
+     "question": "L1 (park-notices-say-why-in-plain-words) shares selvedge/README.md with L3 in this wave. Continue in parallel means a conflict in selvedge/README.md (hand-written) stops the wave build until the coordinator integrates it (or asks you AUT-CONFLICT when it cannot). It also plans files outside its Touches: loomwright/scripts/park-plain.sh, loomwright/scripts/test-park-plain.sh, loomwright/docs/result-schemas/automate-run.md, loomwright/scripts/test-automate-next-step.d/13-merge-parked-lib.sh, loomwright/scripts/test-automate-next-step.d/02-branches.sh, docs/evidence/park-notices-say-why-in-plain-words.md (Continue in parallel or Serialize accepts them). Serialize after L3 (wait for its PR, then take its head first), continue in parallel, defer to the next wave, or revise the plan to keep off the shared files?",
+     "header": "AUT-OVERLAP",
+     "multiSelect": false,
+     "options": [
+      {
+       "label": "Serialize",
+       "description": "Hold L1 until L3's PR is ready, then take L3's head first."
+      },
+      {
+       "label": "Continue in parallel",
+       "description": "Run both; a README conflict stops wave build until integrated."
+      },
+      {
+       "label": "Defer to next wave",
+       "description": "Remove L1 from this wave; it is planned again next wave."
+      },
+      {
+       "label": "Revise",
+       "description": "Re-run L1's Launch Pad, keeping off the shared files."
+      }
+     ]
+    }
+   ]
+  },
+  "card_233_tool_use": {
+   "questions": [
+    {
+     "question": "L4: PR scorecard brief (item 10) passed Plan Review on attempt 3/3, but one MEDIUM note is still open: the edge case where a PR is joined only through a `pr_created` event has no pin-mutation row. Its rubric row must read `unavailable (no session_end)`, not `no rubric`. The acceptance criterion (AC9) does test this case; only the matching mutation check is missing. All review attempts are used, so the brief can only be saved as it is (this note carried as deferred) or discarded. The brief: 2 subtasks (builder + contract, then suite), 8 files, and the /verify row always `unavailable` per your earlier answer. Save it?",
+     "header": "LP-SAVE-NOTE",
+     "multiSelect": false,
+     "options": [
+      {
+       "label": "Save",
+       "description": "Save the brief with the open MEDIUM note carried as deferred."
+      },
+      {
+       "label": "Discard",
+       "description": "Discard the brief."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "session_740_relay_bash": [
+  "bash <install>/scripts/automate-lanes.sh lane-answer <lanes>/automate-2026-12-17-202218/L1 scope_hold --owner-command '/loomwright:automate --resume automate-2026-12-17-202218' --answer 'Continue in parallel'",
+  "bash <install>/scripts/automate-lanes.sh lane-answer <lanes>/automate-2026-12-17-202218/L2 toolu_017CDNGKqiFTA4KkQPwrVdBj --owner-command '/loomwright:automate --resume automate-2026-12-17-202218' --answer 'honor-rule (Recommended)'"
+ ],
+ "run_file_line": "2026-12-17T15:18:05Z scope re-gate: L1 owner answered AUT-OVERLAP: Continue in parallel (via cli)"
+}

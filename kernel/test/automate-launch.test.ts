@@ -46,6 +46,9 @@ import { createRoutingTools } from "../src/automate/routing.js";
 import type { GitHubPrComment, GitHubPull } from "../src/integrations/types.js";
 import type { AutomateRunPayload } from "../src/automate/launch.js";
 import { decideApproval } from "../src/approvals/store.js";
+import { laneCardOfTwin } from "../src/automate/lane-twin.js";
+import { notifyLaneQuestions } from "../src/loomwright/lane-view.js";
+import { lanesRootOf } from "../src/loomwright/lanes.js";
 import { DECLINED_TEXT, WITHDRAWN_TEXT } from "../src/sessions/owner-question.js";
 import { brainContribution, brainMessageHandler, defaultWrightSettingsJson, wrightSettingsPath } from "../src/brain/index.js";
 import { KERNEL_TOOL_PREFIX, TOOL_JOB_DEFINITIONS, allowedToolsForJobs, buildToolCatalogue } from "../src/features/catalogue.js";
@@ -1601,6 +1604,70 @@ describe.skipIf(!notifierGuardInstalled())("the kernel starts the run (AC3, AC4,
     expect(events(r.store, "lane_answered")).toEqual([]);
     expect(events(r.store, "lane_card_delivery").map((e) => e.payload)).toEqual([expect.objectContaining({ approval_id: row.id, kind: "failed", lane: "L3", tool_use_id: "toolu_lane3" })]);
     expect(r.store.prepare("SELECT title FROM notifications WHERE source = 'kernel:lane-card'").pluck().all()).toEqual(["Your typed answer didn't reach lane L3"]);
+  });
+
+  // D132, live (run automate-2026-12-17-202218, card #233; fixture scrubbed from the owner's studio.db): coordinator 740
+  // relayed lane L4's LP-SAVE-NOTE ("Save and exit | Discard") as its own AskUserQuestion offering "Save | Discard".
+  // Before, the card kept those labels: it was no twin of L4's card #232, the Manager was woken for it and refused
+  // `labels_mismatch` twice, and when L4 was answered elsewhere nothing released it (11 minutes, until the owner clicked).
+  it("D132: a held relay of a lane question offers the lane's labels, folds into the lane's card, and is released with the lane's answer once the lane is answered elsewhere", async () => {
+    const live = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "owner-questions", "2026-12-17-run-202218-relays.json"), "utf8")) as {
+      run_id: string;
+      cards: Record<string, { payload: Record<string, unknown> }>;
+      lane_notified: Record<string, { payload: Record<string, unknown> }>;
+      session_740_held: { card_233_tool_use: { questions: { question: string; header: string; options: { label: string; description: string }[] }[] } };
+    };
+    const r = await rig();
+    const l = await launch(r, "mason");
+    const RUN_ID = live.run_id;
+    const checkout = sessionRow(r, l.runId)?.cwd as string;
+    const laneRun = Number(
+      r.store
+        .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, 'mason', '/loomwright:automate --parallel 5', ?)")
+        .run(realpathSync(checkout), RUN_ID, l.runId, START).lastInsertRowid,
+    );
+    const notified = live.lane_notified["L4_LP-SAVE-NOTE"]?.payload as { tool_use_id: string; question: string; header: string; options: string[] };
+    // The lane's own card (#232) and its notified record, as the lane-question pass wrote them.
+    const laneCard = r.store
+      .prepare("INSERT INTO approvals (requesting_agent, requesting_session, action, payload_json, requested_at) VALUES ('mason', NULL, 'Lane L4 asks: LP-SAVE-NOTE', ?, ?)")
+      .run(JSON.stringify({ ...live.cards["232"]?.payload, lane_run: laneRun }), START).lastInsertRowid;
+    r.store
+      .prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'lane_question_notified', 'kernel', ?, ?)")
+      .run(START, l.runId, JSON.stringify({ ...notified, lane_run: laneRun, parent_run_id: RUN_ID, approval_id: Number(laneCard) }));
+    const inbox = (questions: unknown[]): string => JSON.stringify({ schema_version: 1, parent_run_id: RUN_ID, questions });
+    const script = (questions: unknown[]): void =>
+      writeFileSync(join(r.pluginDir, "scripts", "automate-lanes.sh"), `#!/bin/bash\ncase "$1" in\n  lane-status) echo '${inbox(questions).replace(/'/g, "'\\''")}' ;;\n  *) exit 1 ;;\nesac\n`);
+    script([{ lane: "L4", tool_use_id: notified.tool_use_id, question: notified.question, header: notified.header, asked_at: START, options: notified.options }]);
+    const input = live.session_740_held.card_233_tool_use as unknown as Record<string, unknown>;
+    await gateOf(l.run)("AskUserQuestion", input);
+    const waiting = (canOf(l.run) as CanUseTool)("AskUserQuestion", input, SIGNAL());
+    let row: { id: number; payload_json: string; status: string } | undefined;
+    for (let i = 0; i < 200 && row === undefined; i += 1) {
+      row = r.store.prepare<[number], { id: number; payload_json: string; status: string }>("SELECT id, payload_json, status FROM approvals WHERE requesting_session = ?").get(l.runId);
+      if (row === undefined) await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(row).toBeDefined();
+    const held = row as { id: number; payload_json: string; status: string };
+    // The card offers exactly L4's labels; the coordinator's descriptions stay where they plainly name the same option.
+    expect(JSON.parse(held.payload_json).questions[0].options).toEqual([
+      { label: "Save and exit", description: "Save the brief with the open MEDIUM note carried as deferred." },
+      { label: "Discard", description: "Discard the brief." },
+    ]);
+    expect(events(r.store, "owner_question_relabeled").map((e) => e.payload)).toEqual([
+      { approval_id: held.id, relabeled: [{ question: 0, lane_run: laneRun, lane: "L4", tool_use_id: notified.tool_use_id, offered: ["Save", "Discard"], labels: ["Save and exit", "Discard"] }] },
+    ]);
+    // It is L4's twin now: folded into the lane's pending card, so no Manager wake of its own and no second owner card.
+    expect(laneCardOfTwin(r.store, held.id)).toBe(Number(laneCard));
+    // The Manager answers the lane on its own path (session 743); the inbox no longer lists it; the next pass releases 740.
+    const answers = join(lanesRootOf(realpathSync(checkout), RUN_ID), "L4", ".supervisor", "inbox", "answers");
+    mkdirSync(answers, { recursive: true });
+    writeFileSync(join(answers, `${notified.tool_use_id}.json`), JSON.stringify({ answers: { [notified.question]: "Save and exit" }, note: null, source: "human", via: "studio-manager", at: START }));
+    script([]);
+    await notifyLaneQuestions(r.store, { installOf: () => r.pluginDir, now: () => new Date(START) });
+    const got = (await waiting) as { behavior: string; updatedInput: { answers: Record<string, string> } };
+    expect(got.behavior).toBe("allow");
+    expect(got.updatedInput.answers).toEqual({ [(input.questions as { question: string }[])[0]?.question as string]: "Save and exit" });
+    expect(r.store.prepare("SELECT status FROM approvals WHERE id = ?").pluck().get(held.id)).toBe("approved");
   });
 
   it("S1: a card that mirrors a lane's question reaches that lane through lane-answer, with its note, before the session gets the answer, which tells it so", async () => {
