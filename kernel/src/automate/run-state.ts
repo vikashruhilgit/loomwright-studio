@@ -296,20 +296,21 @@ interface CacheEntry {
   readonly read: CachedRead;
 }
 
-/** At most this many run folders are kept (each checkout is one; a test suite makes thousands); the oldest goes first. */
+/** At most this many run folders are kept (each checkout is one; a test suite makes thousands); the least recently read goes first. */
 const MAX_CACHED_FOLDERS = 64;
 
 const runFileCache = new Map<string, Map<string, CacheEntry>>();
 
 function folderCache(dir: string): Map<string, CacheEntry> {
+  // Least recently used goes first: a hit moves the folder to the end of the Map's order, so a checkout read every
+  // tick is never evicted by a burst of folders read once (a test suite's temp checkouts, say).
   let cache = runFileCache.get(dir);
-  if (cache === undefined) {
-    cache = new Map();
-    runFileCache.set(dir, cache);
-    for (const old of runFileCache.keys()) {
-      if (runFileCache.size <= MAX_CACHED_FOLDERS) break;
-      runFileCache.delete(old);
-    }
+  if (cache !== undefined) runFileCache.delete(dir);
+  else cache = new Map();
+  runFileCache.set(dir, cache);
+  for (const old of runFileCache.keys()) {
+    if (runFileCache.size <= MAX_CACHED_FOLDERS) break;
+    runFileCache.delete(old);
   }
   return cache;
 }
@@ -319,7 +320,12 @@ export function cachedRunFileNames(checkout: string): string[] {
   return [...(runFileCache.get(join(checkout, ".supervisor", "automate"))?.keys() ?? [])].sort();
 }
 
-/** Device, inode, size, and modification and change times to the nanosecond: any write or rename moves one. */
+/**
+ * Device, inode, size, and modification and change times to the nanosecond: any write or rename moves one. This
+ * assumes the file system keeps nanosecond timestamps, as APFS (the owner's macOS) does. On one with coarser times
+ * (HFS+ keeps seconds), a same-size in-place rewrite within the same second would keep the key and read stale until
+ * the next change; a rename still moves the inode.
+ */
 function statKey(st: BigIntStats): string {
   return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
 }

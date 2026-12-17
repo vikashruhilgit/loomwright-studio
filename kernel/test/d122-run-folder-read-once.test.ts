@@ -4,7 +4,8 @@
 // `readRunState` calls in 120 s, about 4 per 1 s tick (the unattended update check, and the Manager stop wake's
 // `activeRunId` and `resumeComing`), each reading and parsing every run file again. These tests pin that several
 // consumers in one tick read each run file's text once, and that a changed file is still read on the next call.
-import { closeSync, mkdirSync, openSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -141,5 +142,30 @@ describe("D122: an unchanged run file is read once", () => {
     expect(readRunState(env.checkout)).toEqual({ ok: false, reason: "run_file_name_unusable" });
     expect(readRunState(env.checkout)).toEqual({ ok: false, reason: "run_file_name_unusable" });
     expect(cachedRunFileNames(env.checkout)).not.toContain(`${RUNS[1]}.md`);
+  });
+  it("a run folder read every tick outlives 64 newer folders read once: the least recently read goes first", () => {
+    const root = mkdtempSync(join(tmpdir(), "d122-lru-"));
+    try {
+      expect(readRunState(env.checkout).ok).toBe(true);
+      reset();
+      const others: string[] = [];
+      for (let i = 0; i < 64; i++) {
+        const other = join(root, `c${i}`);
+        mkdirSync(join(other, ".supervisor", "automate"), { recursive: true });
+        writeFileSync(join(other, ".supervisor", "automate", `${RUNS[0]}.md`), runText(`other ${i}`, "done"));
+        others.push(other);
+        // One tick: a folder never seen before, and the owner's checkout read again.
+        expect(readRunState(other).ok).toBe(true);
+        expect(readRunState(env.checkout).ok).toBe(true);
+      }
+      // 65 folders for 64 places: the oldest folder read once is dropped, never the one read every tick, so its run
+      // files were not read again on any tick (first-seen eviction dropped it and read all three again).
+      expect(textReads()).toEqual([]);
+      expect(cachedRunFileNames(env.checkout)).toContain(`${RUNS[2]}.md`);
+      expect(cachedRunFileNames(others[0] as string)).toEqual([]);
+      expect(cachedRunFileNames(others[63] as string)).toEqual([`${RUNS[0]}.md`]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
