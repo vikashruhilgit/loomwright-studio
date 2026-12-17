@@ -269,6 +269,7 @@ describe("on the tick: release the oldest slot hold while a slot is free", () =>
 });
 
 describe("a slot-held lane is the kernel's: no coordinator wake (D63), no stuck wait (D87)", () => {
+  // A lane row's own `hold` is Loomwright's (pinned against the real `lane-status --json` in the last block).
   const doc = (hold: unknown) =>
     JSON.stringify({ run_status: "running", lanes: [{ lane: "L1", state: "running" }, { lane: "L2", state: "held_for_load", hold }], waves: [] });
 
@@ -287,6 +288,7 @@ describe("a slot-held lane is the kernel's: no coordinator wake (D63), no stuck 
 
 const REAL_INSTALL = join(process.env.HOME ?? "/nonexistent", ".claude", "plugins", "cache", "atelier", "loomwright", "18.24.2");
 const realHold = join(REAL_INSTALL, "scripts", "automate-hold.sh");
+const realLanes = join(REAL_INSTALL, "scripts", "automate-lanes.sh");
 
 describe.skipIf(!existsSync(realHold))("the real automate-hold.sh (18.24.2) takes these exact arguments", () => {
   it("hold, check, hold-json and release, in a temp checkout with no notifier and no resumer", () => {
@@ -305,6 +307,20 @@ describe.skipIf(!existsSync(realHold))("the real automate-hold.sh (18.24.2) take
     const parsed = parseHoldJson(sh("hold-json", rf));
     expect(parsed?.run).toBeNull();
     expect(isSlotHold(parsed?.lanes.get("L5"))).toBe(true);
+    // The REAL `lane-status --json` (read-only) carries each lane's own hold on its row (18.24.2 `status-read.sh`:
+    // `. + {hold: ($hj.lanes[.lane] // null)}`), beside the run's top-level hold: the field `parseWakeDoc` reads.
+    const statusOut = execFileSync("/bin/bash", [realLanes, "lane-status", rf, "--json"], { cwd: co, env, encoding: "utf8" });
+    const status = JSON.parse(statusOut.trim().split("\n").filter((l) => l.startsWith("{")).pop() ?? "{}") as { lanes?: Record<string, unknown>[]; hold?: unknown };
+    expect(status.hold).toBeNull();
+    const row = status.lanes?.find((l) => l.lane === "L5");
+    expect(row?.hold).toEqual({ state: "held", by: "owner", since: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) as unknown, reason: slotHoldReason(3, 3), scope: "lane" });
+    expect(isSlotHold(row?.hold)).toBe(true);
+    // The table says `created` here (nothing was launched). A launch Loomwright refused for this hold reads
+    // `held_for_load` on the same row; with the real row's hold, that reads quiet. That both show together on a live
+    // lane is the one thing only a live held lane proves (docs/OPEN_QUESTIONS.md, D119).
+    const asLaunched = statusOut.replace(/"state":"created"/, '"state":"held_for_load"');
+    expect(parseWakeDoc(asLaunched)?.lanes.find((l) => l.lane === "L5")?.state).toBe("held_for_slot");
+    expect(parseWakeDoc(statusOut)?.lanes.find((l) => l.lane === "L5")?.state).toBe("created");
     const released = sh("release", rf, "--lane", "L5", "--owner-command", slotOwnerCommand(3));
     expect(released).toContain("automate-hold: released — L5");
     expect(parseHoldJson(sh("hold-json", rf))?.lanes.size).toBe(0);

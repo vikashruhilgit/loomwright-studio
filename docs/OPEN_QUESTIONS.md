@@ -415,3 +415,14 @@ Each of these needs a probe of the real SDK or CLI, with the finding recorded.
 - **Does `/loomwright:automate --resume <run_id> --inline-phases` continue a paused run in a kernel-started session?** Read from Loomwright 17.38.0's `commands/automate.md` only: `--resume [<run_id>]` reconciles and continues a prior incomplete run file and runs no intake. Not yet run in a kernel session, where the AUT-RESUME ask and the reconcile step may behave differently. Verify on the first live Resume (run `automate-2026-11-17-001`, paused `trail_pr_open`) and record the result here.
 - **Answered live, per the owner's record: the Resume continued a paused run in kernel sessions 214 and 226** (cited by item 25f's requirement, 2026-11-20; no evidence file in this repo holds those sessions' output). Not observed here: the AUT-RESUME ask inside a kernel session.
 - **What `--resume <run_id>` does after a merge, probed on Loomwright 18.1.2 (item 25f, 2026-11-21, not a kernel session).** On a scratch repo, the real driver closed PR A's item out at `--merge-parked`, stopped `awaiting_go`, and on `--resume <run_id> --inline-phases` picked the next ticket and printed its `/autonomous` spawn (`kernel/test/phase-8-walk-order-probe.test.ts`, R1). The phase 8 walk relies on this at step 5 ([the runbook](evidence/phase-8-exit-runbook.md#the-walk)).
+
+### D119: lane slots (NEEDS VERIFICATION on a live held lane)
+
+- **Proven against the real Loomwright 18.24.2 scripts in a temp checkout (`kernel/test/d119-lane-slots.test.ts`, 2026-12-17):**
+  - `automate-hold.sh` takes Studio's exact `hold … --lane L<n> --by owner --reason … --owner-command …` and `release` arguments.
+  - `hold-json` reports the lane hold.
+  - `lane-status --json` carries each lane's own `hold` on its row (`status-read.sh`: `. + {hold: ($hj.lanes[.lane] // null)}`), beside the run's top-level `hold`. That row field is what `parseWakeDoc` reads. A PR #502 review had doubted it from the run-level line in `status.sh`, and the real output settles it.
+- **Only a live held lane proves the rest:**
+  - **The launch that follows the hold.** That a coordinator's `lane-launch` admitted right after the gate's hold reads `HELD` (exit 4), and that the lane's table row then says `held_for_load` together with that row `hold`, so the wake reads it `held_for_slot`. The temp checkout never launched, so its row stayed `created`.
+  - **The way back.** That the tick's `release` lets lane-wait's `load_cleared` path plain-launch a lane that never started; `hold_released`'s `--continue` can't.
+- **How to verify:** set Lanes at once below a live parallel run's `--parallel`. Watch for a `lane_slot_held` event, then the lane's row in the Lanes tab, then `lane_slot_released` and the lane starting.
