@@ -314,6 +314,11 @@ function folderCache(dir: string): Map<string, CacheEntry> {
   return cache;
 }
 
+/** The names kept for `checkout`'s run folder, sorted. For the tests: the cache is otherwise invisible to a caller. */
+export function cachedRunFileNames(checkout: string): string[] {
+  return [...(runFileCache.get(join(checkout, ".supervisor", "automate"))?.keys() ?? [])].sort();
+}
+
 /** Device, inode, size, and modification and change times to the nanosecond: any write or rename moves one. */
 function statKey(st: BigIntStats): string {
   return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
@@ -382,6 +387,10 @@ export function readRunState(checkout: string, opts: { readonly ps?: PsRead; rea
     const kernelStates = new Map<string, ReadonlyMap<string, LaneKernelState>>();
     const laneFiles = new Map<string, ReadonlyMap<string, RunFile>>();
     const cache = folderCache(dir);
+    // A name no longer in the folder is dropped before any file is read, so an early return (a bad file the loop
+    // fails closed on) still leaves the cache no larger than the folder.
+    const present = new Set(names);
+    for (const name of cache.keys()) if (!present.has(name)) cache.delete(name);
     for (const name of names) {
       const read = cachedRunFile(cache, dir, name);
       if (read === "skip") continue;
@@ -405,9 +414,6 @@ export function readRunState(checkout: string, opts: { readonly ps?: PsRead; rea
       laneFiles.set(runId, laneFolderFiles(checkout, runId, table, lanes.states));
       runs.push({ ...run, ...(lanes.live.length === 0 ? {} : { lanes: lanes.live }), ...(lanes.counts === null ? {} : { lane_counts: lanes.counts }) });
     }
-    // A name no longer in the folder is dropped, so the cache never outgrows the folder.
-    const present = new Set(names);
-    for (const name of cache.keys()) if (!present.has(name)) cache.delete(name);
     return { ok: true, runs: withLanes(runs, tables, kernelStates, laneFiles), lock: readLock(checkout) };
   } catch {
     return { ok: false, reason: "run_state_unreadable" };

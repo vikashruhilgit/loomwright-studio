@@ -29,7 +29,7 @@ vi.mock("node:fs", async (importOriginal) => {
 const { readActiveRunState } = await import("../src/automate/retired-runs.js");
 const { activeRunId } = await import("../src/automate/question-routing.js");
 const { updateCheck } = await import("../src/loomwright/plugin-update.js");
-const { readRunState } = await import("../src/automate/run-state.js");
+const { cachedRunFileNames, readRunState } = await import("../src/automate/run-state.js");
 const { toolEnv } = await import("./fixtures/loomwright-run-files/harness.js");
 
 type Env = ReturnType<typeof toolEnv>;
@@ -131,5 +131,15 @@ describe("D122: an unchanged run file is read once", () => {
     }).toThrow(TypeError);
     const again = readRunState(env.checkout);
     expect(again.ok && again.runs.find((r) => r.run_id === RUNS[0])?.current?.item).toBe("a.md");
+  });
+  it("a removed file leaves the cache even while another file fails the read closed", () => {
+    expect(readRunState(env.checkout).ok).toBe(true);
+    expect(cachedRunFileNames(env.checkout)).toContain(`${RUNS[1]}.md`);
+    // A file the loop returns early on, kept in the folder, and a run file removed beside it.
+    writeFileSync(join(dir, "not a run id.md"), runText("bad", "running"));
+    rmSync(join(dir, `${RUNS[1]}.md`));
+    expect(readRunState(env.checkout)).toEqual({ ok: false, reason: "run_file_name_unusable" });
+    expect(readRunState(env.checkout)).toEqual({ ok: false, reason: "run_file_name_unusable" });
+    expect(cachedRunFileNames(env.checkout)).not.toContain(`${RUNS[1]}.md`);
   });
 });
