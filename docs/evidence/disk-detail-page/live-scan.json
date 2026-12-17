@@ -1,0 +1,2153 @@
+{
+  "sections": [
+    {
+      "id": "docker",
+      "title": "Docker",
+      "rows": [],
+      "actions": [],
+      "total_mb": 0,
+      "state": "unavailable",
+      "at": "2026-12-17T16:05:14.511Z",
+      "took_ms": 112,
+      "note": "Docker is installed, but its daemon didn't answer: failed to connect to the docker API at unix:///Users/owner/.docker/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /Users/owner/.docker/run/docker.sock: connect: no such file or directory. Start Docker Desktop to see its disk use."
+    },
+    {
+      "id": "leftovers",
+      "title": "Loomwright leftovers",
+      "state": "ok",
+      "at": "2026-12-17T16:05:14.404Z",
+      "took_ms": 2,
+      "note": null,
+      "rows": [
+        {
+          "id": "1:scratch-b13ea66c",
+          "what": "Claude scratch space /private/tmp/claude-501",
+          "path": null,
+          "size_mb": 9772,
+          "kind": "leftover",
+          "why": "Janitor leaves it: report only \u2014 the host's; it clears with a reboot or the host's own cleanup, or remove a session's folder by hand once that session ended",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: kept",
+            "evidence: /private/tmp/claude-501",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "3:lane-5bb6a7cb",
+          "what": "lane L10 of automate-2026-12-09-005520",
+          "path": null,
+          "size_mb": 107,
+          "kind": "leftover",
+          "why": "Janitor leaves it: scope_hold \u2014 the wave's coordinator owns it (`/automate --resume automate-2026-12-09-005520`; fleet-closeout removes it after merge)",
+          "facts": [
+            "loomwright \u00b7 Lanes \u00b7 janitor read it 5 days ago",
+            "state: scope_hold",
+            "evidence: path /Users/owner/studio-work/loomwright-lanes/automate-2026-12-09-005520/L10; item .supervisor/requirements/2026-12-05-093304-per-repo-automation-profile-set-via-setup.md; pr -"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "3:lane-75d887c5",
+          "what": "lane L11 of automate-2026-12-09-005520",
+          "path": null,
+          "size_mb": 106,
+          "kind": "leftover",
+          "why": "Janitor leaves it: scope_hold \u2014 the wave's coordinator owns it (`/automate --resume automate-2026-12-09-005520`; fleet-closeout removes it after merge)",
+          "facts": [
+            "loomwright \u00b7 Lanes \u00b7 janitor read it 5 days ago",
+            "state: scope_hold",
+            "evidence: path /Users/owner/studio-work/loomwright-lanes/automate-2026-12-09-005520/L11; item .supervisor/requirements/2026-12-03-190510-host-surfaces-registry-reports-actions-signals.md; pr -"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "3:lane-75bbe3d2",
+          "what": "lane L12 of automate-2026-12-09-005520",
+          "path": null,
+          "size_mb": 105,
+          "kind": "leftover",
+          "why": "Janitor leaves it: scope_hold \u2014 the wave's coordinator owns it (`/automate --resume automate-2026-12-09-005520`; fleet-closeout removes it after merge)",
+          "facts": [
+            "loomwright \u00b7 Lanes \u00b7 janitor read it 5 days ago",
+            "state: scope_hold",
+            "evidence: path /Users/owner/studio-work/loomwright-lanes/automate-2026-12-09-005520/L12; item .supervisor/requirements/2026-11-13-220041-start-of-session-messages-in-plain-words.md; pr -"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-7f1dbe58",
+          "what": "loomwright 18.17.0 in the plugin cache",
+          "path": null,
+          "size_mb": 29,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.17.0",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-9dc4aab2",
+          "what": "loomwright 18.18.0 in the plugin cache",
+          "path": null,
+          "size_mb": 29,
+          "kind": "leftover",
+          "why": "Janitor leaves it: report only \u2014 the active install (installed_plugins.json)",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: kept",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.18.0",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-03654ceb",
+          "what": "loomwright 18.11.10 in the plugin cache",
+          "path": null,
+          "size_mb": 28,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.11.10",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-085ec199",
+          "what": "loomwright 18.11.11 in the plugin cache",
+          "path": null,
+          "size_mb": 28,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.11.11",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-1cf2c1d6",
+          "what": "loomwright 18.11.9 in the plugin cache",
+          "path": null,
+          "size_mb": 28,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.11.9",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-1d57bb4d",
+          "what": "loomwright 18.16.0 in the plugin cache",
+          "path": null,
+          "size_mb": 28,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.16.0",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-3d8f87f6",
+          "what": "loomwright 18.14.0 in the plugin cache",
+          "path": null,
+          "size_mb": 28,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.14.0",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-556e564c",
+          "what": "loomwright 18.12.0 in the plugin cache",
+          "path": null,
+          "size_mb": 28,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.12.0",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-5573b9f8",
+          "what": "loomwright 18.13.1 in the plugin cache",
+          "path": null,
+          "size_mb": 28,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.13.1",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-6771c088",
+          "what": "loomwright 18.16.1 in the plugin cache",
+          "path": null,
+          "size_mb": 28,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.16.1",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-6fa509fb",
+          "what": "loomwright 18.14.1 in the plugin cache",
+          "path": null,
+          "size_mb": 28,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.14.1",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-76254fab",
+          "what": "loomwright 18.15.0 in the plugin cache",
+          "path": null,
+          "size_mb": 28,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.15.0",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-9cece182",
+          "what": "loomwright 18.11.7 in the plugin cache",
+          "path": null,
+          "size_mb": 28,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.11.7",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-ac867c82",
+          "what": "loomwright 18.11.8 in the plugin cache",
+          "path": null,
+          "size_mb": 28,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.11.8",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-eb4fface",
+          "what": "loomwright 18.13.0 in the plugin cache",
+          "path": null,
+          "size_mb": 28,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.13.0",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-ef4af2a0",
+          "what": "loomwright 18.12.1 in the plugin cache",
+          "path": null,
+          "size_mb": 28,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.12.1",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-009eb04d",
+          "what": "loomwright 18.11.5 in the plugin cache",
+          "path": null,
+          "size_mb": 27,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.11.5",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-02630c94",
+          "what": "loomwright 18.8.0 in the plugin cache",
+          "path": null,
+          "size_mb": 27,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.8.0",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-02e26676",
+          "what": "loomwright 18.2.0 in the plugin cache",
+          "path": null,
+          "size_mb": 27,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.2.0",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-0638672c",
+          "what": "loomwright 18.10.0 in the plugin cache",
+          "path": null,
+          "size_mb": 27,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.10.0",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-0834102a",
+          "what": "loomwright 18.7.1 in the plugin cache",
+          "path": null,
+          "size_mb": 27,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.7.1",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-09c85557",
+          "what": "loomwright 18.11.0 in the plugin cache",
+          "path": null,
+          "size_mb": 27,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.11.0",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-1ae65912",
+          "what": "loomwright 18.11.4 in the plugin cache",
+          "path": null,
+          "size_mb": 27,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.11.4",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-5ca09f25",
+          "what": "loomwright 18.9.1 in the plugin cache",
+          "path": null,
+          "size_mb": 27,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.9.1",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-ffb5aec5",
+          "what": "loomwright 18.3.0 in the plugin cache",
+          "path": null,
+          "size_mb": 27,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.3.0",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-879b11b5",
+          "what": "loomwright 18.1.2 in the plugin cache",
+          "path": null,
+          "size_mb": 26,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier-local/loomwright/18.1.2",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:plugv-66a46481",
+          "what": "loomwright 18.1.2 in the plugin cache",
+          "path": null,
+          "size_mb": 25,
+          "kind": "leftover",
+          "why": "Janitor can plugin-version-remove it: an older version nothing uses \u2014 plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder",
+          "facts": [
+            "studio-sandbox \u00b7 Storage \u00b7 janitor read it 5 days ago",
+            "state: not in use",
+            "evidence: /Users/owner/.claude/plugins/cache/atelier/loomwright/18.1.2",
+            "Also in loomwright-studio's report.",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "3:wave-8abe68cc",
+          "what": "wave folder automate-2026-12-08-223227",
+          "path": null,
+          "size_mb": 23,
+          "kind": "leftover",
+          "why": "Janitor can wave-prune it: every lane is removed and run automate-2026-12-08-223227 is done \u2014 wave-prune moves salvage/ to the janitor archive, deletes the stream logs and stdin files, then removes the empty folder",
+          "facts": [
+            "loomwright \u00b7 Lanes \u00b7 janitor read it 5 days ago",
+            "state: left on disk after its lanes were removed",
+            "evidence: /Users/owner/studio-work/loomwright-lanes/automate-2026-12-08-223227; 23596 KB; 1 stream log(s); salvage: yes"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:br-47440e1e",
+          "what": "branch chore/loomwright-branch-mode-loomwright-meta",
+          "path": null,
+          "size_mb": null,
+          "kind": "leftover",
+          "why": "Janitor can sweep-apply it: the sweep's squash-safe rule holds; sweep-apply runs the WHOLE sweep (1 would-remove row(s)) \u2014 sweep has no per-path filter",
+          "facts": [
+            "studio-sandbox \u00b7 Worktrees and branches \u00b7 janitor read it 5 days ago",
+            "state: removable",
+            "evidence: PR #53 MERGED, tip == merged head 7dd52350b052"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:brkept-b409c7dd",
+          "what": "7 local branch(es) kept",
+          "path": null,
+          "size_mb": null,
+          "kind": "leftover",
+          "why": "Janitor leaves it: report only \u2014 each fails the sweep's squash-safe rule (newest PR not merged at the tip, the current or base branch, or checked out); `automate-helpers.sh sweep` names each reason",
+          "facts": [
+            "studio-sandbox \u00b7 Worktrees and branches \u00b7 janitor read it 5 days ago",
+            "state: kept",
+            "evidence: evidence/kazoo-run-20261206-090446 feature/add-bell2-sh-that-prints-ring feature/add-drum-sh-that-prints-boom feature/add-horn-sh feature/add-kazoo-sh-that-prints-bzz-run2 +2 more",
+            "Also in loomwright's report."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "1:sib-a8542542",
+          "what": "studio-sandbox-v2 beside this checkout",
+          "path": null,
+          "size_mb": null,
+          "kind": "leftover",
+          "why": "Janitor leaves it: report only \u2014 no plugin reader made it or owns it; delete it by hand once nothing in it is needed",
+          "facts": [
+            "studio-sandbox \u00b7 Plugin-adjacent (report only) \u00b7 janitor read it 5 days ago",
+            "state: git checkout",
+            "evidence: /Users/owner/studio-work/studio-sandbox-v2; origin https://github.com/ownergit/studio-sandbox.git; branch feature/add-hum-sh; 0 uncommitted; unpushed: 0"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/1/cleanup",
+            "label": "Open studio-sandbox's Cleanup tab"
+          }
+        },
+        {
+          "id": "2:brkept-5d49bfd3",
+          "what": "1 local branch(es) kept",
+          "path": null,
+          "size_mb": null,
+          "kind": "leftover",
+          "why": "Janitor leaves it: report only \u2014 each fails the sweep's squash-safe rule (newest PR not merged at the tip, the current or base branch, or checked out); `automate-helpers.sh sweep` names each reason",
+          "facts": [
+            "loomwright-studio \u00b7 Worktrees and branches \u00b7 janitor read it 5 days ago",
+            "state: kept",
+            "evidence: main "
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/2/cleanup",
+            "label": "Open loomwright-studio's Cleanup tab"
+          }
+        },
+        {
+          "id": "3:br-64620509",
+          "what": "branch wave/automate-2026-12-09-005520-w2-r7",
+          "path": null,
+          "size_mb": null,
+          "kind": "leftover",
+          "why": "Janitor can sweep-apply it: the sweep's squash-safe rule holds; sweep-apply runs the WHOLE sweep (3 would-remove row(s)) \u2014 sweep has no per-path filter",
+          "facts": [
+            "loomwright \u00b7 Worktrees and branches \u00b7 janitor read it 5 days ago",
+            "state: removable",
+            "evidence: PR #1165 MERGED, tip == merged head 23f25fdbfd8e"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "3:br-75f289b1",
+          "what": "branch wave/automate-2026-12-09-005520-w1-r2",
+          "path": null,
+          "size_mb": null,
+          "kind": "leftover",
+          "why": "Janitor can sweep-apply it: the sweep's squash-safe rule holds; sweep-apply runs the WHOLE sweep (3 would-remove row(s)) \u2014 sweep has no per-path filter",
+          "facts": [
+            "loomwright \u00b7 Worktrees and branches \u00b7 janitor read it 5 days ago",
+            "state: removable",
+            "evidence: PR #1148 MERGED, tip == merged head e1a208f761fd"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "3:br-b1fd21d4",
+          "what": "branch wave/automate-2026-12-09-005520-w3",
+          "path": null,
+          "size_mb": null,
+          "kind": "leftover",
+          "why": "Janitor can sweep-apply it: the sweep's squash-safe rule holds; sweep-apply runs the WHOLE sweep (3 would-remove row(s)) \u2014 sweep has no per-path filter",
+          "facts": [
+            "loomwright \u00b7 Worktrees and branches \u00b7 janitor read it 5 days ago",
+            "state: removable",
+            "evidence: PR #1175 MERGED, tip == merged head cb9440f7785c"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "3:leaks-ca412963",
+          "what": "leak check of wave automate-2026-12-09-005520",
+          "path": null,
+          "size_mb": null,
+          "kind": "leftover",
+          "why": "Janitor leaves it: report only \u2014 `lane-status /Users/owner/studio-work/loomwright/.supervisor/automate/automate-2026-12-09-005520.md --leaks` prints each changed section",
+          "facts": [
+            "loomwright \u00b7 Lanes \u00b7 janitor read it 5 days ago",
+            "state: leaks: found \u2014 lanes-dir",
+            "evidence: lane-status /Users/owner/studio-work/loomwright/.supervisor/automate/automate-2026-12-09-005520.md --leaks (compare mode)"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "3:mpf-ed67484a",
+          "what": "metadata push failure of run automate-2026-10-15-163325-L5",
+          "path": null,
+          "size_mb": null,
+          "kind": "leftover",
+          "why": "Janitor leaves it: report only \u2014 the run's next trail push retries it (`/automate --resume automate-2026-10-15-163325-L5`), or publish by hand with meta-sync.sh push",
+          "facts": [
+            "loomwright \u00b7 Stale run state \u00b7 janitor read it 5 days ago",
+            "state: push failed",
+            "evidence: 2026-12-08T13:38:26Z conflict .supervisor/automate/automate-2026-10-15-163325-L5.md"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "3:sib-03a82f21",
+          "what": "loomwright-fix-settle beside this checkout",
+          "path": null,
+          "size_mb": null,
+          "kind": "leftover",
+          "why": "Janitor leaves it: report only \u2014 no plugin reader made it or owns it; delete it by hand once nothing in it is needed",
+          "facts": [
+            "loomwright \u00b7 Plugin-adjacent (report only) \u00b7 janitor read it 5 days ago",
+            "state: git checkout",
+            "evidence: /Users/owner/studio-work/loomwright-fix-settle; origin https://github.com/ownergit/loomwright.git; branch chore/release-18-15-x; 0 uncommitted; unpushed: 0"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "3:sib-da574920",
+          "what": "loomwright-studio beside this checkout",
+          "path": null,
+          "size_mb": null,
+          "kind": "leftover",
+          "why": "Janitor leaves it: report only \u2014 no plugin reader made it or owns it; delete it by hand once nothing in it is needed",
+          "facts": [
+            "loomwright \u00b7 Plugin-adjacent (report only) \u00b7 janitor read it 5 days ago",
+            "state: git checkout",
+            "evidence: /Users/owner/studio-work/loomwright-studio; origin https://github.com/ownergit/loomwright-studio.git; branch main; 0 uncommitted; unpushed: 0"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "3:wt-0626f78a",
+          "what": "other /private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w2.7tfjxn/wt",
+          "path": null,
+          "size_mb": null,
+          "kind": "leftover",
+          "why": "Janitor leaves it: report only \u2014 the sweep keeps it for the reason in its evidence; `sweep --apply` never removes it while that holds",
+          "facts": [
+            "loomwright \u00b7 Worktrees and branches \u00b7 janitor read it 5 days ago",
+            "state: kept",
+            "evidence: origin unknown"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "3:wt-284ed168",
+          "what": "other /private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w2.ydv5R4/wt",
+          "path": null,
+          "size_mb": null,
+          "kind": "leftover",
+          "why": "Janitor leaves it: report only \u2014 the sweep keeps it for the reason in its evidence; `sweep --apply` never removes it while that holds",
+          "facts": [
+            "loomwright \u00b7 Worktrees and branches \u00b7 janitor read it 5 days ago",
+            "state: kept",
+            "evidence: origin unknown"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "3:wt-888a1d26",
+          "what": "other /private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w2.L0d6H1/wt",
+          "path": null,
+          "size_mb": null,
+          "kind": "leftover",
+          "why": "Janitor leaves it: report only \u2014 the sweep keeps it for the reason in its evidence; `sweep --apply` never removes it while that holds",
+          "facts": [
+            "loomwright \u00b7 Worktrees and branches \u00b7 janitor read it 5 days ago",
+            "state: kept",
+            "evidence: origin unknown"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "3:wt-9656ca2c",
+          "what": "other /private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w2.0t6XjF/wt",
+          "path": null,
+          "size_mb": null,
+          "kind": "leftover",
+          "why": "Janitor leaves it: report only \u2014 the sweep keeps it for the reason in its evidence; `sweep --apply` never removes it while that holds",
+          "facts": [
+            "loomwright \u00b7 Worktrees and branches \u00b7 janitor read it 5 days ago",
+            "state: kept",
+            "evidence: origin unknown"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "3:wt-a187ca0d",
+          "what": "other /private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w2.iGdzua/wt",
+          "path": null,
+          "size_mb": null,
+          "kind": "leftover",
+          "why": "Janitor leaves it: report only \u2014 the sweep keeps it for the reason in its evidence; `sweep --apply` never removes it while that holds",
+          "facts": [
+            "loomwright \u00b7 Worktrees and branches \u00b7 janitor read it 5 days ago",
+            "state: kept",
+            "evidence: origin unknown"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "3:wt-ae1e902d",
+          "what": "other /private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w2.z5oblU/wt",
+          "path": null,
+          "size_mb": null,
+          "kind": "leftover",
+          "why": "Janitor leaves it: report only \u2014 the sweep keeps it for the reason in its evidence; `sweep --apply` never removes it while that holds",
+          "facts": [
+            "loomwright \u00b7 Worktrees and branches \u00b7 janitor read it 5 days ago",
+            "state: kept",
+            "evidence: origin unknown"
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        }
+      ],
+      "actions": [],
+      "total_mb": 10857
+    },
+    {
+      "id": "worktrees",
+      "title": "Worktrees and clones",
+      "state": "ok",
+      "at": "2026-12-17T16:05:14.789Z",
+      "took_ms": 379,
+      "note": null,
+      "rows": [
+        {
+          "id": "/private/tmp/claude-501/s/810935103695/scratchpad/lw-release",
+          "what": "lw-release (chore/release-after-1184)",
+          "path": "/private/tmp/claude-501/s/810935103695/scratchpad/lw-release",
+          "size_mb": 87,
+          "kind": "worktree",
+          "why": "Clean and pushed, with nothing running in it. Janitor's sweep removes it once its PR is merged (it checks that, D71); else remove it from its own session.",
+          "facts": [
+            "A worktree of loomwright."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "/private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w8.nmaYe9/wt",
+          "what": "automate-wave-automate-2026-12-09-005520-w8.nmaYe9/wt (wave/automate-2026-12-09-005520-w8)",
+          "path": "/private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w8.nmaYe9/wt",
+          "size_mb": 38,
+          "kind": "worktree",
+          "why": "Clean and pushed, with nothing running in it. Janitor's sweep removes it once its PR is merged (it checks that, D71); else remove it from its own session.",
+          "facts": [
+            "A worktree of loomwright."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "/private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w5.3Lzrq7/wt",
+          "what": "automate-wave-automate-2026-12-09-005520-w5.3Lzrq7/wt (wave/automate-2026-12-09-005520-w5)",
+          "path": "/private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w5.3Lzrq7/wt",
+          "size_mb": 37,
+          "kind": "worktree",
+          "why": "Clean and pushed, with nothing running in it. Janitor's sweep removes it once its PR is merged (it checks that, D71); else remove it from its own session.",
+          "facts": [
+            "A worktree of loomwright."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "/private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w5.VYC8Ru/wt",
+          "what": "automate-wave-automate-2026-12-09-005520-w5.VYC8Ru/wt (wave/automate-2026-12-09-005520-w5-r2)",
+          "path": "/private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w5.VYC8Ru/wt",
+          "size_mb": 37,
+          "kind": "worktree",
+          "why": "Not safe to remove: no upstream: its commits may exist only here.",
+          "facts": [
+            "A worktree of loomwright."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "/private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w2.0t6XjF/wt",
+          "what": "automate-wave-automate-2026-12-09-005520-w2.0t6XjF/wt (wave/automate-2026-12-09-005520-w2-r5)",
+          "path": "/private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w2.0t6XjF/wt",
+          "size_mb": null,
+          "kind": "worktree",
+          "why": "Nothing to lose: the folder is already gone.",
+          "facts": [
+            "A worktree of loomwright.",
+            "Its folder is gone: only git's record of it is left (janitor's worktree-prune clears it)."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "/private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w2.7tfjxn/wt",
+          "what": "automate-wave-automate-2026-12-09-005520-w2.7tfjxn/wt (wave/automate-2026-12-09-005520-w2-r4)",
+          "path": "/private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w2.7tfjxn/wt",
+          "size_mb": null,
+          "kind": "worktree",
+          "why": "Nothing to lose: the folder is already gone.",
+          "facts": [
+            "A worktree of loomwright.",
+            "Its folder is gone: only git's record of it is left (janitor's worktree-prune clears it)."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "/private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w2.iGdzua/wt",
+          "what": "automate-wave-automate-2026-12-09-005520-w2.iGdzua/wt (wave/automate-2026-12-09-005520-w2-r2)",
+          "path": "/private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w2.iGdzua/wt",
+          "size_mb": null,
+          "kind": "worktree",
+          "why": "Nothing to lose: the folder is already gone.",
+          "facts": [
+            "A worktree of loomwright.",
+            "Its folder is gone: only git's record of it is left (janitor's worktree-prune clears it)."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "/private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w2.L0d6H1/wt",
+          "what": "automate-wave-automate-2026-12-09-005520-w2.L0d6H1/wt (wave/automate-2026-12-09-005520-w2-r3)",
+          "path": "/private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w2.L0d6H1/wt",
+          "size_mb": null,
+          "kind": "worktree",
+          "why": "Nothing to lose: the folder is already gone.",
+          "facts": [
+            "A worktree of loomwright.",
+            "Its folder is gone: only git's record of it is left (janitor's worktree-prune clears it)."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "/private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w2.ydv5R4/wt",
+          "what": "automate-wave-automate-2026-12-09-005520-w2.ydv5R4/wt (wave/automate-2026-12-09-005520-w2-r6)",
+          "path": "/private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w2.ydv5R4/wt",
+          "size_mb": null,
+          "kind": "worktree",
+          "why": "Nothing to lose: the folder is already gone.",
+          "facts": [
+            "A worktree of loomwright.",
+            "Its folder is gone: only git's record of it is left (janitor's worktree-prune clears it)."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        },
+        {
+          "id": "/private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w2.z5oblU/wt",
+          "what": "automate-wave-automate-2026-12-09-005520-w2.z5oblU/wt (wave/automate-2026-12-09-005520-w2)",
+          "path": "/private/var/folders/xx/xxxx/T/automate-wave-automate-2026-12-09-005520-w2.z5oblU/wt",
+          "size_mb": null,
+          "kind": "worktree",
+          "why": "Nothing to lose: the folder is already gone.",
+          "facts": [
+            "A worktree of loomwright.",
+            "Its folder is gone: only git's record of it is left (janitor's worktree-prune clears it)."
+          ],
+          "action": null,
+          "link": {
+            "href": "#/loomwright/3/cleanup",
+            "label": "Open loomwright's Cleanup tab"
+          }
+        }
+      ],
+      "actions": [],
+      "total_mb": 199
+    },
+    {
+      "id": "caches",
+      "title": "Caches",
+      "state": "ok",
+      "at": "2026-12-17T16:05:37.278Z",
+      "took_ms": 22867,
+      "note": null,
+      "rows": [
+        {
+          "id": "gradle",
+          "what": "Gradle caches",
+          "path": "/Users/owner/.gradle/caches",
+          "size_mb": 6374,
+          "kind": "cache",
+          "why": "Regenerable, but report only: stop the Gradle daemons first, then clear it yourself.",
+          "facts": [],
+          "action": null,
+          "link": null
+        },
+        {
+          "id": "yarn",
+          "what": "Yarn cache",
+          "path": "/Users/owner/Library/Caches/Yarn",
+          "size_mb": 3494,
+          "kind": "cache",
+          "why": "Regenerable: Yarn downloads packages again as installs need them.",
+          "facts": [],
+          "action": "cache.yarn",
+          "link": null
+        },
+        {
+          "id": "pub-cache",
+          "what": "Flutter and Dart pub cache",
+          "path": "/Users/owner/.pub-cache",
+          "size_mb": 1985,
+          "kind": "cache",
+          "why": "Regenerable, but report only: there is no clean that is safe without your projects (run `flutter pub cache clean` yourself).",
+          "facts": [],
+          "action": null,
+          "link": null
+        },
+        {
+          "id": "npm",
+          "what": "npm cache",
+          "path": "/Users/owner/.npm/_cacache",
+          "size_mb": 512,
+          "kind": "cache",
+          "why": "Regenerable: npm downloads packages again as installs need them.",
+          "facts": [],
+          "action": "cache.npm",
+          "link": null
+        },
+        {
+          "id": "simulators",
+          "what": "iOS simulators",
+          "path": "/Users/owner/Library/Developer/CoreSimulator/Devices",
+          "size_mb": 192,
+          "kind": "cache",
+          "why": "Mixed: each simulator holds its installed apps and their data. Only simulators whose iOS runtime is gone are removed.",
+          "facts": [],
+          "action": "cache.simulators",
+          "link": null
+        },
+        {
+          "id": "homebrew",
+          "what": "Homebrew downloads",
+          "path": "/Users/owner/Library/Caches/Homebrew",
+          "size_mb": 76,
+          "kind": "cache",
+          "why": "Regenerable: downloaded bottles and source archives.",
+          "facts": [],
+          "action": "cache.homebrew",
+          "link": null
+        },
+        {
+          "id": "pip",
+          "what": "pip cache",
+          "path": "/Users/owner/Library/Caches/pip",
+          "size_mb": 5,
+          "kind": "cache",
+          "why": "Regenerable: pip downloads wheels again as installs need them.",
+          "facts": [],
+          "action": "cache.pip",
+          "link": null
+        },
+        {
+          "id": "derived-data",
+          "what": "Xcode DerivedData",
+          "path": "/Users/owner/Library/Developer/Xcode/DerivedData",
+          "size_mb": 3,
+          "kind": "cache",
+          "why": "Regenerable: Xcode's build products and indexes, rebuilt on the next build. Quit Xcode first.",
+          "facts": [],
+          "action": "cache.derived-data",
+          "link": null
+        },
+        {
+          "id": "pnpm",
+          "what": "pnpm store",
+          "path": "/Users/owner/Library/pnpm/store",
+          "size_mb": 0,
+          "kind": "cache",
+          "why": "Regenerable. Its packages are hard-linked into projects' node_modules, so the size here can overlap theirs.",
+          "facts": [],
+          "action": "cache.pnpm",
+          "link": null
+        },
+        {
+          "id": "tmpdir",
+          "what": "Temporary files",
+          "path": "/var/folders/xx/xxxx/T",
+          "size_mb": null,
+          "kind": "system_temp",
+          "why": "The OS's and every app's temp folder (/var/folders/\u2026/T/): macOS clears it itself. Report only.",
+          "facts": [],
+          "action": null,
+          "link": null
+        }
+      ],
+      "actions": [
+        {
+          "id": "cache.npm",
+          "section": "caches",
+          "title": "Clear the npm cache",
+          "command": "npm cache clean --force",
+          "frees_mb": 512,
+          "removes": [
+            "/Users/owner/.npm/_cacache"
+          ],
+          "costs": "Slower next installs: packages are downloaded again.",
+          "safety": "safe",
+          "undo": "Can't be undone, but nothing is lost: npm refills it."
+        },
+        {
+          "id": "cache.pnpm",
+          "section": "caches",
+          "title": "Prune the pnpm store",
+          "command": "pnpm store prune",
+          "frees_mb": 0,
+          "removes": [
+            "/Users/owner/Library/pnpm/store"
+          ],
+          "costs": "Removes only packages no project on this machine references; the rest stay.",
+          "safety": "safe",
+          "undo": "Can't be undone; pnpm downloads a pruned package again when a project needs it."
+        },
+        {
+          "id": "cache.yarn",
+          "section": "caches",
+          "title": "Clear the Yarn cache",
+          "command": "yarn cache clean",
+          "frees_mb": 3494,
+          "removes": [
+            "/Users/owner/Library/Caches/Yarn"
+          ],
+          "costs": "Slower next installs.",
+          "safety": "safe",
+          "undo": "Can't be undone, but nothing is lost."
+        },
+        {
+          "id": "cache.homebrew",
+          "section": "caches",
+          "title": "Run brew cleanup",
+          "command": "brew cleanup --prune=all",
+          "frees_mb": 76,
+          "removes": [
+            "/Users/owner/Library/Caches/Homebrew"
+          ],
+          "costs": "Also removes old installed versions of your formulae (Homebrew's own cleanup), not only this cache.",
+          "safety": "caution",
+          "undo": "Can't be undone: an old version would have to be installed again."
+        },
+        {
+          "id": "cache.pip",
+          "section": "caches",
+          "title": "Purge the pip cache",
+          "command": "pip3 cache purge",
+          "frees_mb": 5,
+          "removes": [
+            "/Users/owner/Library/Caches/pip"
+          ],
+          "costs": "Slower next installs.",
+          "safety": "safe",
+          "undo": "Can't be undone, but nothing is lost."
+        },
+        {
+          "id": "cache.derived-data",
+          "section": "caches",
+          "title": "Move DerivedData to the Trash",
+          "command": "move to Trash: /Users/owner/Library/Developer/Xcode/DerivedData",
+          "frees_mb": 3,
+          "removes": [
+            "/Users/owner/Library/Developer/Xcode/DerivedData"
+          ],
+          "costs": "The next Xcode build of each project is a full one, and indexing runs again.",
+          "safety": "safe",
+          "undo": "Reversible until you empty the Trash."
+        },
+        {
+          "id": "cache.simulators",
+          "section": "caches",
+          "title": "Delete unavailable simulators",
+          "command": "xcrun simctl delete unavailable",
+          "frees_mb": 192,
+          "removes": [
+            "/Users/owner/Library/Developer/CoreSimulator/Devices"
+          ],
+          "costs": "Simulators whose runtime is no longer installed, and the app data in them.",
+          "safety": "caution",
+          "undo": "Can't be undone."
+        }
+      ],
+      "total_mb": 12641
+    },
+    {
+      "id": "downloads",
+      "title": "Downloads",
+      "state": "ok",
+      "at": "2026-12-17T16:05:14.502Z",
+      "took_ms": 89,
+      "note": "720 smaller items (469 MB) are not listed.",
+      "rows": [
+        {
+          "id": "item-01.zip",
+          "what": "item-01.zip",
+          "path": "/Users/owner/Downloads/item-01.zip",
+          "size_mb": 1723,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 86 days ago."
+          ],
+          "action": "downloads.trash:item-01.zip",
+          "link": null
+        },
+        {
+          "id": "item-02.zip",
+          "what": "item-02.zip",
+          "path": "/Users/owner/Downloads/item-02.zip",
+          "size_mb": 354,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 95 days ago."
+          ],
+          "action": "downloads.trash:item-02.zip",
+          "link": null
+        },
+        {
+          "id": "item-03.dmg",
+          "what": "item-03.dmg",
+          "path": "/Users/owner/Downloads/item-03.dmg",
+          "size_mb": 213,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed yesterday."
+          ],
+          "action": "downloads.trash:item-03.dmg",
+          "link": null
+        },
+        {
+          "id": "item-04",
+          "what": "item-04",
+          "path": "/Users/owner/Downloads/item-04",
+          "size_mb": 184,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A folder, changed 97 days ago."
+          ],
+          "action": "downloads.trash:item-04",
+          "link": null
+        },
+        {
+          "id": "item-05.zip",
+          "what": "item-05.zip",
+          "path": "/Users/owner/Downloads/item-05.zip",
+          "size_mb": 184,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 97 days ago."
+          ],
+          "action": "downloads.trash:item-05.zip",
+          "link": null
+        },
+        {
+          "id": "item-06",
+          "what": "item-06",
+          "path": "/Users/owner/Downloads/item-06",
+          "size_mb": 152,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A folder, changed 527 days ago."
+          ],
+          "action": "downloads.trash:item-06",
+          "link": null
+        },
+        {
+          "id": "item-07",
+          "what": "item-07",
+          "path": "/Users/owner/Downloads/item-07",
+          "size_mb": 135,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A folder, changed 581 days ago."
+          ],
+          "action": "downloads.trash:item-07",
+          "link": null
+        },
+        {
+          "id": "item-08.zip",
+          "what": "item-08.zip",
+          "path": "/Users/owner/Downloads/item-08.zip",
+          "size_mb": 91,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 223 days ago."
+          ],
+          "action": "downloads.trash:item-08.zip",
+          "link": null
+        },
+        {
+          "id": "item-09",
+          "what": "item-09",
+          "path": "/Users/owner/Downloads/item-09",
+          "size_mb": 72,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A folder, changed 694 days ago."
+          ],
+          "action": "downloads.trash:item-09",
+          "link": null
+        },
+        {
+          "id": "item-10.aab",
+          "what": "item-10.aab",
+          "path": "/Users/owner/Downloads/item-10.aab",
+          "size_mb": 69,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 114 days ago."
+          ],
+          "action": "downloads.trash:item-10.aab",
+          "link": null
+        },
+        {
+          "id": "item-11",
+          "what": "item-11",
+          "path": "/Users/owner/Downloads/item-11",
+          "size_mb": 54,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A folder, changed 948 days ago."
+          ],
+          "action": "downloads.trash:item-11",
+          "link": null
+        },
+        {
+          "id": "item-12.pdf",
+          "what": "item-12.pdf",
+          "path": "/Users/owner/Downloads/item-12.pdf",
+          "size_mb": 35,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 934 days ago."
+          ],
+          "action": "downloads.trash:item-12.pdf",
+          "link": null
+        },
+        {
+          "id": "item-13.mp4",
+          "what": "item-13.mp4",
+          "path": "/Users/owner/Downloads/item-13.mp4",
+          "size_mb": 28,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 691 days ago."
+          ],
+          "action": "downloads.trash:item-13.mp4",
+          "link": null
+        },
+        {
+          "id": "item-14.pdf",
+          "what": "item-14.pdf",
+          "path": "/Users/owner/Downloads/item-14.pdf",
+          "size_mb": 26,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 951 days ago."
+          ],
+          "action": "downloads.trash:item-14.pdf",
+          "link": null
+        },
+        {
+          "id": "item-15.gif",
+          "what": "item-15.gif",
+          "path": "/Users/owner/Downloads/item-15.gif",
+          "size_mb": 24,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 937 days ago."
+          ],
+          "action": "downloads.trash:item-15.gif",
+          "link": null
+        },
+        {
+          "id": "item-16",
+          "what": "item-16",
+          "path": "/Users/owner/Downloads/item-16",
+          "size_mb": 22,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A folder, changed 144 days ago."
+          ],
+          "action": "downloads.trash:item-16",
+          "link": null
+        },
+        {
+          "id": "item-17.pdf",
+          "what": "item-17.pdf",
+          "path": "/Users/owner/Downloads/item-17.pdf",
+          "size_mb": 21,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 895 days ago."
+          ],
+          "action": "downloads.trash:item-17.pdf",
+          "link": null
+        },
+        {
+          "id": "item-18.png",
+          "what": "item-18.png",
+          "path": "/Users/owner/Downloads/item-18.png",
+          "size_mb": 21,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 412 days ago."
+          ],
+          "action": "downloads.trash:item-18.png",
+          "link": null
+        },
+        {
+          "id": "item-19.zip",
+          "what": "item-19.zip",
+          "path": "/Users/owner/Downloads/item-19.zip",
+          "size_mb": 20,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 871 days ago."
+          ],
+          "action": "downloads.trash:item-19.zip",
+          "link": null
+        },
+        {
+          "id": "item-20.zip",
+          "what": "item-20.zip",
+          "path": "/Users/owner/Downloads/item-20.zip",
+          "size_mb": 19,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 1091 days ago."
+          ],
+          "action": "downloads.trash:item-20.zip",
+          "link": null
+        },
+        {
+          "id": "item-21.dmg",
+          "what": "item-21.dmg",
+          "path": "/Users/owner/Downloads/item-21.dmg",
+          "size_mb": 18,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 891 days ago."
+          ],
+          "action": "downloads.trash:item-21.dmg",
+          "link": null
+        },
+        {
+          "id": "item-22.APK",
+          "what": "item-22.APK",
+          "path": "/Users/owner/Downloads/item-22.APK",
+          "size_mb": 16,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 913 days ago."
+          ],
+          "action": "downloads.trash:item-22.APK",
+          "link": null
+        },
+        {
+          "id": "item-23.pdf",
+          "what": "item-23.pdf",
+          "path": "/Users/owner/Downloads/item-23.pdf",
+          "size_mb": 16,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 938 days ago."
+          ],
+          "action": "downloads.trash:item-23.pdf",
+          "link": null
+        },
+        {
+          "id": "item-24",
+          "what": "item-24",
+          "path": "/Users/owner/Downloads/item-24",
+          "size_mb": 16,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A folder, changed 870 days ago."
+          ],
+          "action": "downloads.trash:item-24",
+          "link": null
+        },
+        {
+          "id": "item-25.pdf",
+          "what": "item-25.pdf",
+          "path": "/Users/owner/Downloads/item-25.pdf",
+          "size_mb": 15,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 1111 days ago."
+          ],
+          "action": "downloads.trash:item-25.pdf",
+          "link": null
+        },
+        {
+          "id": "item-26.pdf",
+          "what": "item-26.pdf",
+          "path": "/Users/owner/Downloads/item-26.pdf",
+          "size_mb": 13,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 1013 days ago."
+          ],
+          "action": "downloads.trash:item-26.pdf",
+          "link": null
+        },
+        {
+          "id": "item-27.1",
+          "what": "item-27.1",
+          "path": "/Users/owner/Downloads/item-27.1",
+          "size_mb": 13,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A folder, changed 743 days ago."
+          ],
+          "action": "downloads.trash:item-27.1",
+          "link": null
+        },
+        {
+          "id": "item-28.pdf",
+          "what": "item-28.pdf",
+          "path": "/Users/owner/Downloads/item-28.pdf",
+          "size_mb": 13,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 356 days ago."
+          ],
+          "action": "downloads.trash:item-28.pdf",
+          "link": null
+        },
+        {
+          "id": "item-29.pdf",
+          "what": "item-29.pdf",
+          "path": "/Users/owner/Downloads/item-29.pdf",
+          "size_mb": 13,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 1013 days ago."
+          ],
+          "action": "downloads.trash:item-29.pdf",
+          "link": null
+        },
+        {
+          "id": "item-30.gz",
+          "what": "item-30.gz",
+          "path": "/Users/owner/Downloads/item-30.gz",
+          "size_mb": 13,
+          "kind": "user_data",
+          "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
+          "facts": [
+            "A file, changed 502 days ago."
+          ],
+          "action": "downloads.trash:item-30.gz",
+          "link": null
+        }
+      ],
+      "actions": [
+        {
+          "id": "downloads.trash:item-01.zip",
+          "section": "downloads",
+          "title": "Move item-01.zip to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-01.zip",
+          "frees_mb": 1723,
+          "removes": [
+            "/Users/owner/Downloads/item-01.zip"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-02.zip",
+          "section": "downloads",
+          "title": "Move item-02.zip to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-02.zip",
+          "frees_mb": 354,
+          "removes": [
+            "/Users/owner/Downloads/item-02.zip"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-03.dmg",
+          "section": "downloads",
+          "title": "Move item-03.dmg to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-03.dmg",
+          "frees_mb": 213,
+          "removes": [
+            "/Users/owner/Downloads/item-03.dmg"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-04",
+          "section": "downloads",
+          "title": "Move item-04 to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-04",
+          "frees_mb": 184,
+          "removes": [
+            "/Users/owner/Downloads/item-04"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-05.zip",
+          "section": "downloads",
+          "title": "Move item-05.zip to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-05.zip",
+          "frees_mb": 184,
+          "removes": [
+            "/Users/owner/Downloads/item-05.zip"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-06",
+          "section": "downloads",
+          "title": "Move item-06 to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-06",
+          "frees_mb": 152,
+          "removes": [
+            "/Users/owner/Downloads/item-06"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-07",
+          "section": "downloads",
+          "title": "Move item-07 to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-07",
+          "frees_mb": 135,
+          "removes": [
+            "/Users/owner/Downloads/item-07"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-08.zip",
+          "section": "downloads",
+          "title": "Move item-08.zip to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-08.zip",
+          "frees_mb": 91,
+          "removes": [
+            "/Users/owner/Downloads/item-08.zip"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-09",
+          "section": "downloads",
+          "title": "Move item-09 to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-09",
+          "frees_mb": 72,
+          "removes": [
+            "/Users/owner/Downloads/item-09"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-10.aab",
+          "section": "downloads",
+          "title": "Move item-10.aab to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-10.aab",
+          "frees_mb": 69,
+          "removes": [
+            "/Users/owner/Downloads/item-10.aab"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-11",
+          "section": "downloads",
+          "title": "Move item-11 to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-11",
+          "frees_mb": 54,
+          "removes": [
+            "/Users/owner/Downloads/item-11"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-12.pdf",
+          "section": "downloads",
+          "title": "Move item-12.pdf to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-12.pdf",
+          "frees_mb": 35,
+          "removes": [
+            "/Users/owner/Downloads/item-12.pdf"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-13.mp4",
+          "section": "downloads",
+          "title": "Move item-13.mp4 to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-13.mp4",
+          "frees_mb": 28,
+          "removes": [
+            "/Users/owner/Downloads/item-13.mp4"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-14.pdf",
+          "section": "downloads",
+          "title": "Move item-14.pdf to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-14.pdf",
+          "frees_mb": 26,
+          "removes": [
+            "/Users/owner/Downloads/item-14.pdf"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-15.gif",
+          "section": "downloads",
+          "title": "Move item-15.gif to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-15.gif",
+          "frees_mb": 24,
+          "removes": [
+            "/Users/owner/Downloads/item-15.gif"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-16",
+          "section": "downloads",
+          "title": "Move item-16 to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-16",
+          "frees_mb": 22,
+          "removes": [
+            "/Users/owner/Downloads/item-16"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-17.pdf",
+          "section": "downloads",
+          "title": "Move item-17.pdf to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-17.pdf",
+          "frees_mb": 21,
+          "removes": [
+            "/Users/owner/Downloads/item-17.pdf"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-18.png",
+          "section": "downloads",
+          "title": "Move item-18.png to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-18.png",
+          "frees_mb": 21,
+          "removes": [
+            "/Users/owner/Downloads/item-18.png"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-19.zip",
+          "section": "downloads",
+          "title": "Move item-19.zip to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-19.zip",
+          "frees_mb": 20,
+          "removes": [
+            "/Users/owner/Downloads/item-19.zip"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-20.zip",
+          "section": "downloads",
+          "title": "Move item-20.zip to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-20.zip",
+          "frees_mb": 19,
+          "removes": [
+            "/Users/owner/Downloads/item-20.zip"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-21.dmg",
+          "section": "downloads",
+          "title": "Move item-21.dmg to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-21.dmg",
+          "frees_mb": 18,
+          "removes": [
+            "/Users/owner/Downloads/item-21.dmg"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-22.APK",
+          "section": "downloads",
+          "title": "Move item-22.APK to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-22.APK",
+          "frees_mb": 16,
+          "removes": [
+            "/Users/owner/Downloads/item-22.APK"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-23.pdf",
+          "section": "downloads",
+          "title": "Move item-23.pdf to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-23.pdf",
+          "frees_mb": 16,
+          "removes": [
+            "/Users/owner/Downloads/item-23.pdf"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-24",
+          "section": "downloads",
+          "title": "Move item-24 to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-24",
+          "frees_mb": 16,
+          "removes": [
+            "/Users/owner/Downloads/item-24"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-25.pdf",
+          "section": "downloads",
+          "title": "Move item-25.pdf to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-25.pdf",
+          "frees_mb": 15,
+          "removes": [
+            "/Users/owner/Downloads/item-25.pdf"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-26.pdf",
+          "section": "downloads",
+          "title": "Move item-26.pdf to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-26.pdf",
+          "frees_mb": 13,
+          "removes": [
+            "/Users/owner/Downloads/item-26.pdf"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-27.1",
+          "section": "downloads",
+          "title": "Move item-27.1 to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-27.1",
+          "frees_mb": 13,
+          "removes": [
+            "/Users/owner/Downloads/item-27.1"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-28.pdf",
+          "section": "downloads",
+          "title": "Move item-28.pdf to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-28.pdf",
+          "frees_mb": 13,
+          "removes": [
+            "/Users/owner/Downloads/item-28.pdf"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-29.pdf",
+          "section": "downloads",
+          "title": "Move item-29.pdf to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-29.pdf",
+          "frees_mb": 13,
+          "removes": [
+            "/Users/owner/Downloads/item-29.pdf"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        },
+        {
+          "id": "downloads.trash:item-30.gz",
+          "section": "downloads",
+          "title": "Move item-30.gz to the Trash",
+          "command": "move to Trash: /Users/owner/Downloads/item-30.gz",
+          "frees_mb": 13,
+          "removes": [
+            "/Users/owner/Downloads/item-30.gz"
+          ],
+          "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
+          "safety": "safe",
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+        }
+      ],
+      "total_mb": 4062
+    }
+  ],
+  "measuring": [],
+  "cleans": []
+}

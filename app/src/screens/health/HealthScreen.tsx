@@ -9,6 +9,7 @@
 // React text child, never markup.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiResult, HealthFreshness, HealthHoldRun, HealthKillRecord, HealthProcess, HealthReading, HealthResponse, StudioBridge } from "../../api/contract";
+import { DISK_HASH, DISK_TEST_IDS } from "./disk-model";
 import { HoldControls, KillControl, Optimise, RecentKills } from "./HealthActions";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
@@ -204,6 +205,9 @@ function Machine({ reading }: { readonly reading: HealthReading }) {
         <p className="health-detail" data-testid={IDS.diskWarning}>
           {diskWarningText(reading)}
         </p>
+        <a className="health-disk-link" href={DISK_HASH} data-testid={DISK_TEST_IDS.link}>
+          What is using the space, and what is safe to clean…
+        </a>
       </div>
     </section>
   );

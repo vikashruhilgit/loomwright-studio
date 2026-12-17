@@ -86,7 +86,8 @@ export type RouteOrigin =
   | "d119"
   | "d120"
   | "d121"
-  | "d123";
+  | "d123"
+  | "d133";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -305,6 +306,9 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/health/kill", origin: "d70" },
   { method: "GET", path: "/health/storage", origin: "d70" },
   { method: "POST", path: "/health/hold", origin: "d70" },
+  { method: "GET", path: "/health/disk", origin: "d133" },
+  { method: "POST", path: "/health/disk/measure", origin: "d133" },
+  { method: "POST", path: "/health/disk/clean", origin: "d133" },
   { method: "POST", path: "/app/heartbeat", origin: "d112" },
   { method: "GET", path: "/gateway", origin: "d77" },
   { method: "POST", path: "/gateway/remote", origin: "d77" },
@@ -2390,6 +2394,9 @@ export interface ContractRouteMap {
   "POST /health/kill": Route<NoQuery, HealthKillBody, HealthKillResponse>;
   "GET /health/storage": Route<{ readonly fresh?: "1" }, undefined, HealthStorageResponse>;
   "POST /health/hold": Route<NoQuery, HealthHoldBody, HealthHoldResponse>;
+  "GET /health/disk": Route<NoQuery, undefined, DiskResponse>;
+  "POST /health/disk/measure": Route<NoQuery, DiskMeasureBody, DiskMeasureResponse>;
+  "POST /health/disk/clean": Route<NoQuery, DiskCleanBody, DiskCleanResponse>;
   "POST /app/heartbeat": Route<NoQuery, AppHeartbeatBody, AppHeartbeatResponse>;
   "GET /standing-answers": Route<StandingAnswersQuery, undefined, StandingAnswersResponse>;
   "POST /standing-answers/:id/revoke": Route<NoQuery, undefined, StandingAnswerResponse>;
@@ -2970,6 +2977,83 @@ export interface HealthStorageRow {
 /** `GET /health/storage`: measured on demand (cached five minutes; `?fresh=1` re-measures). */
 export interface HealthStorageResponse {
   readonly storage: { readonly at: IsoTime; readonly rows: readonly HealthStorageRow[]; readonly total_mb: number };
+}
+
+// ---- The disk detail page (D133). Mirrors `kernel/src/health/disk/types.ts` and `kernel/src/health/disk/clean.ts`. ----
+
+export type DiskSectionId = "docker" | "leftovers" | "worktrees" | "caches" | "downloads";
+export type DiskKind = "cache" | "docker_image" | "docker_build_cache" | "docker_container" | "docker_volume" | "leftover" | "worktree" | "user_data" | "system_temp";
+export type DiskSafety = "safe" | "caution" | "risky";
+
+export interface DiskRow {
+  readonly id: string;
+  readonly what: string;
+  readonly path: string | null;
+  readonly size_mb: number | null;
+  readonly kind: DiskKind;
+  readonly why: string;
+  readonly facts: readonly string[];
+  /** The id of the action that cleans it, or null (report only). */
+  readonly action: string | null;
+  readonly link: { readonly href: string; readonly label: string } | null;
+}
+
+export interface DiskAction {
+  readonly id: string;
+  readonly section: DiskSectionId;
+  readonly title: string;
+  readonly command: string;
+  readonly frees_mb: number | null;
+  readonly removes: readonly string[];
+  readonly costs: string;
+  readonly safety: DiskSafety;
+  readonly undo: string;
+}
+
+export interface DiskSection {
+  readonly id: DiskSectionId;
+  readonly title: string;
+  readonly state: "ok" | "absent" | "unavailable" | "unmeasured";
+  readonly at: IsoTime | null;
+  readonly took_ms: number | null;
+  readonly note: string | null;
+  readonly rows: readonly DiskRow[];
+  readonly actions: readonly DiskAction[];
+  readonly total_mb: number;
+}
+
+export type DiskCleanOutcome = "done" | "failed" | "denied" | "refused" | "changed" | "interrupted";
+
+export interface DiskCleanRecord {
+  readonly approval_id: number;
+  readonly action_id: string;
+  readonly title: string;
+  readonly status: string;
+  readonly outcome: DiskCleanOutcome | null;
+  readonly text: string | null;
+}
+
+/** `GET /health/disk`: each section's last measurement, at once; only the cheap ones are measured by the first read. */
+export interface DiskResponse {
+  readonly sections: readonly DiskSection[];
+  readonly measuring: readonly DiskSectionId[];
+  readonly cleans: readonly DiskCleanRecord[];
+}
+
+export interface DiskMeasureBody {
+  readonly section: DiskSectionId;
+}
+export interface DiskMeasureResponse {
+  readonly measuring: true;
+}
+
+/** `POST /health/disk/clean`: the owner's ask for one cleanup; 403 from a session, 409 not_offered | refused. */
+export interface DiskCleanBody {
+  readonly action: string;
+}
+export interface DiskCleanResponse {
+  readonly approval_id: number;
+  readonly deduped: boolean;
 }
 
 /** `POST /health/hold`: the owner's Hold or Release of one linked run. 403 from a session, 409 without automate-hold.sh or on Loomwright's refusal. */

@@ -697,6 +697,7 @@ describe("every requestApproval call site maps to a known card kind (§4.6)", ()
   const SITES: Record<string, readonly string[]> = {
     "approvals/tool.ts": ["agent_request"],
     "health/kill.ts": ["health_kill"],
+    "health/disk/clean.ts": ["disk_clean"],
     "loomwright/actions.ts": ["cockpit_action"],
     "loomwright/lane-view.ts": ["lane_question", "scope_hold"],
     "loomwright/lane-watchdog.ts": ["lane_watchdog"],
@@ -735,6 +736,7 @@ describe("every requestApproval call site maps to a known card kind (§4.6)", ()
     const got: Record<string, string[]> = {
       "approvals/tool.ts": [cardKindOf(view({ any: "payload" }, s), "tool")],
       "health/kill.ts": [cardKindOf(view({ source: "health-kill", pid: 1 }, null), "tool")],
+      "health/disk/clean.ts": [cardKindOf(view({ source: "disk-clean", action_id: "docker.builder-prune" }, null), "tool")],
       "loomwright/actions.ts": [cardKindOf(view({ source: "cockpit", action: "automate" }, null), "tool")],
       "loomwright/lane-view.ts": [cardKindOf(view({ ...lane, tool_use_id: "toolu_1" }, null), "tool"), cardKindOf(view({ ...lane, tool_use_id: "scope_hold", hold_key: "k" }, null), "tool")],
       "loomwright/lane-watchdog.ts": [cardKindOf(view({ source: "lane-watchdog", lane_run: 1, lane: "L1", key: "state L1 stalled" }, null), "tool")],

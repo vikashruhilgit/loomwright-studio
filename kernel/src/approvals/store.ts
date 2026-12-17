@@ -874,6 +874,12 @@ export function otherRefusal(store: Store, row: Pick<ApprovalRow, "payload_json"
 export const HEALTH_KILL_CARD_SOURCE = "health-kill" as const;
 
 /**
+ * The payload `source` of a disk cleanup card the owner asked for from the disk page (D133, `../health/disk/clean.ts`):
+ * no session waits on it; on the owner's yes the kernel re-checks the cleanup and runs its one fixed command itself.
+ */
+export const DISK_CLEAN_CARD_SOURCE = "disk-clean" as const;
+
+/**
  * The payload `source` of the lane watchdog's card (D87, `../loomwright/lane-watchdog.ts`): no session waits on it; on
  * the owner's yes the kernel queues one wake of the stuck lane's coordinator itself.
  */
@@ -918,6 +924,8 @@ export interface HeldCardChoice {
  */
 export const KERNEL_HELD_CHOICES: Readonly<Record<string, readonly [HeldCardChoice, HeldCardChoice]>> = Object.freeze({
   [HEALTH_KILL_CARD_SOURCE]: [{ label: "Kill", decision: "once" }, { label: "Don't kill", decision: "deny" }],
+  // D133: Clean runs the card's one command after a re-check; Don't clean removes nothing.
+  [DISK_CLEAN_CARD_SOURCE]: [{ label: "Clean", decision: "once" }, { label: "Don't clean", decision: "deny" }],
   [KERNEL_HELD_CARD_SOURCE]: [{ label: "Run", decision: "once" }, { label: "Don't run", decision: "deny" }],
   [LANE_WATCHDOG_CARD_SOURCE]: [{ label: "Wake it", decision: "once" }, { label: "Leave it", decision: "deny" }],
   [RUN_STALL_CARD_SOURCE]: [{ label: "Resume it", decision: "once" }, { label: "Leave it", decision: "deny" }],
@@ -943,7 +951,7 @@ export function heldChoicesOf(row: Pick<ApprovalRow, "payload_json" | "requestin
 
 /**
  * Whether `row` is a card the kernel holds itself: no requesting session (only the kernel can request one) and the
- * payload marked `source: KERNEL_HELD_CARD_SOURCE`, `LANE_QUESTION_CARD_SOURCE`, `HEALTH_KILL_CARD_SOURCE`,
+ * payload marked `source: KERNEL_HELD_CARD_SOURCE`, `LANE_QUESTION_CARD_SOURCE`, `HEALTH_KILL_CARD_SOURCE`, `DISK_CLEAN_CARD_SOURCE`,
  * `LANE_WATCHDOG_CARD_SOURCE`, `RUN_STALL_CARD_SOURCE`, `MANAGER_ESCALATION_CARD_SOURCE`, `STEP_LOOP_CARD_SOURCE` or `RUN_LOGIN_CARD_SOURCE`. Its decision queues no message: the kernel acts on it, so no
  * agent turn follows (and none could read it as leave to act itself).
  */
@@ -951,7 +959,7 @@ function isKernelHeldCard(row: ApprovalRow): boolean {
   if (row.requesting_session !== null) return false;
   const payload = parsed(row.payload_json);
   const source = typeof payload === "object" && payload !== null ? (payload as { source?: unknown }).source : undefined;
-  return source === KERNEL_HELD_CARD_SOURCE || source === LANE_QUESTION_CARD_SOURCE || source === HEALTH_KILL_CARD_SOURCE || source === LANE_WATCHDOG_CARD_SOURCE || source === RUN_STALL_CARD_SOURCE || source === MANAGER_ESCALATION_CARD_SOURCE || source === STEP_LOOP_CARD_SOURCE || source === RUN_LOGIN_CARD_SOURCE;
+  return source === KERNEL_HELD_CARD_SOURCE || source === LANE_QUESTION_CARD_SOURCE || source === HEALTH_KILL_CARD_SOURCE || source === DISK_CLEAN_CARD_SOURCE || source === LANE_WATCHDOG_CARD_SOURCE || source === RUN_STALL_CARD_SOURCE || source === MANAGER_ESCALATION_CARD_SOURCE || source === STEP_LOOP_CARD_SOURCE || source === RUN_LOGIN_CARD_SOURCE;
 }
 
 /** The decision's message text (Design 2's table): what happened, and whether the agent repeats the call. */

@@ -1,0 +1,99 @@
+{
+  "asks": {
+    "docker.builder-prune": {
+      "status": 409,
+      "body": {
+        "error": "not_offered",
+        "message": "Docker is installed, but its daemon didn't answer: failed to connect to the docker API at unix:///Users/owner/.docker/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /Users/owner/.docker/run/docker.sock: connect: no such file or directory. Start Docker Desktop to see its disk use."
+      }
+    },
+    "cache.npm": {
+      "status": 200,
+      "body": {
+        "approval_id": 1,
+        "deduped": false
+      }
+    },
+    "cache.derived-data": {
+      "status": 200,
+      "body": {
+        "approval_id": 2,
+        "deduped": false
+      }
+    },
+    "downloads.trash:../.loomwright-studio": {
+      "status": 400,
+      "body": {
+        "error": "invalid_input",
+        "message": "body must be {action} as GET /health/disk gave it"
+      }
+    },
+    "downloads.trash:does-not-exist": {
+      "status": 409,
+      "body": {
+        "error": "refused",
+        "message": "/Users/owner/Downloads/does-not-exist is no longer there."
+      }
+    },
+    "rm.rf": {
+      "status": 409,
+      "body": {
+        "error": "not_offered",
+        "message": "Studio has no cleanup named rm.rf."
+      }
+    },
+    "from a kernel session": {
+      "error": "session_refused",
+      "message": "A cleanup is the owner's command from the disk page; a session can't ask for one."
+    },
+    "downloads.trash:item-01.zip (largest Downloads item)": {
+      "approval_id": 3,
+      "deduped": false
+    }
+  },
+  "cards": [
+    {
+      "id": 1,
+      "status": "pending",
+      "action": "Clear the npm cache",
+      "command": "npm cache clean --force"
+    },
+    {
+      "id": 2,
+      "status": "pending",
+      "action": "Move DerivedData to the Trash",
+      "command": "move to Trash: /Users/owner/Library/Developer/Xcode/DerivedData"
+    },
+    {
+      "id": 3,
+      "status": "pending",
+      "action": "Move item-01.zip to the Trash",
+      "command": "move to Trash: /Users/owner/Downloads/item-01.zip"
+    }
+  ],
+  "events": [
+    {
+      "kind": "disk_clean_requested",
+      "payload": {
+        "approval_id": 1,
+        "action_id": "cache.npm"
+      }
+    },
+    {
+      "kind": "disk_clean_requested",
+      "payload": {
+        "approval_id": 2,
+        "action_id": "cache.derived-data"
+      }
+    },
+    {
+      "kind": "disk_clean_requested",
+      "payload": {
+        "approval_id": 3,
+        "action_id": "downloads.trash:item-01.zip"
+      }
+    }
+  ],
+  "refused_cleanup_commands": [],
+  "read_calls": 65
+}

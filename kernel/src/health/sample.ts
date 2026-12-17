@@ -40,6 +40,8 @@ export interface ExecResult {
 export interface ExecOptions {
   /** The time limit; default `TOOL_TIMEOUT_MS`. */
   readonly timeoutMs?: number;
+  /** Variables added to the inherited environment (a cleanup's PATH, so `npm`'s `#!/usr/bin/env node` finds node). */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 /** Runs one program with arguments (never a shell). Resolves always; a failure is `ok: false`. */
@@ -66,7 +68,7 @@ export const realExec: ExecFn = (file, args, options) =>
     };
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(file, [...args], { detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LC_ALL: "C", TZ: "UTC" } });
+      child = spawn(file, [...args], { detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...options?.env, LC_ALL: "C", TZ: "UTC" } });
     } catch (e) {
       done({ ok: false, stdout: "", message: e instanceof Error ? e.message : String(e) });
       return;

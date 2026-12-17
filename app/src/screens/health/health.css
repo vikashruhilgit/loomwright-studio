@@ -234,3 +234,10 @@
 .health-storage th:nth-child(3) {
   width: auto;
 }
+/* D133: the Disk free block is the way in to the disk detail page. */
+.health-disk-link {
+  display: inline-block;
+  margin-top: var(--space-2);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+}
