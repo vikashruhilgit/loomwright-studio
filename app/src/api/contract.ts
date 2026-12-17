@@ -1584,7 +1584,8 @@ export interface TaskBoardItem {
    * For a `failed:auth` session card: the first session that started after it ended and ended `completed`, which proves the
    * auth then in use worked again. `null` while there is none, and for every other card. The card's `state` stays `failed:auth`.
    */
-  readonly auth_recovered_by: number | null;  /**
+  readonly auth_recovered_by: number | null;
+  /**
    * D128: for an `abandoned` session card, why it was settled, from its newest `session_status` event to `abandoned`.
    * `null` for every other card, and for an abandoned session with no such event.
    */
