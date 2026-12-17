@@ -740,7 +740,7 @@ function flaggedDismissRule(option: string, left: readonly FlaggedFinding[]): Ho
  * AUT-DISMISS; `introduced` is the kernel's recorded fact for the question. The first part that leaves any, or
  * `undefined`.
  */
-function dismissLeftUnfixed(
+export function dismissLeftUnfixed(
   parts: readonly { readonly kind: string; readonly question: string }[],
   labels: readonly string[],
   note: string | undefined,
@@ -756,7 +756,7 @@ function dismissLeftUnfixed(
 }
 
 /** D105: the "introduced by this PR" fact the kernel recorded on card `approvalId`'s payload, if any. */
-function cardIntroduced(store: Store, approvalId: number): IntroducedFacts | undefined {
+export function cardIntroduced(store: Store, approvalId: number): IntroducedFacts | undefined {
   const raw = store.prepare<[number], string>("SELECT payload_json FROM approvals WHERE id = ?").pluck().get(approvalId);
   if (raw === undefined) return undefined;
   try {

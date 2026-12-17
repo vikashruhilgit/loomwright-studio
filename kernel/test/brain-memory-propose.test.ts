@@ -494,7 +494,7 @@ describe("AC11: no agent session can decide a kernel_memory_propose approval", (
     expect([...info.matchAll(/readonly (\w+):/g)].map((m) => m[1])).toEqual(["port", "host", "pid", "started_at"]);
   });
 
-  it("source pin: decideApproval( is called only from the owner's bearer route (kernel/src/approvals/routes.ts), so no tool, delegation or other route decides; D57 (lq3, owner-approved 2026-12-06) adds exactly one: the project Manager's answer to a run's owner question (automate/question-routing.ts, which decides nothing else: its own scan test); D77 adds the messaging gateway's Send, the pinned owner's two-tap answer from a paired channel (gateway/gateway.ts, one call, always by owner with the channel as client)", () => {
+  it("source pin: decideApproval( is called only from the owner's bearer route (kernel/src/approvals/routes.ts), so no tool, delegation or other route decides; D57 (lq3, owner-approved 2026-12-06) adds exactly one: the project Manager's answer to a run's owner question (automate/question-routing.ts, which decides nothing else: its own scan test); D77 adds the messaging gateway's Send, the pinned owner's two-tap answer from a paired channel (gateway/gateway.ts, one call, always by owner with the channel as client); D120 adds the owner's standing answer to a question card (approvals/standing-answers.ts, one call, always by owner with client standing_answer, only on an owner_question card)", () => {
     const src = new URL("../src/", import.meta.url).pathname;
     const files = (readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts"));
     const hits: Record<string, string[]> = {};
@@ -502,11 +502,12 @@ describe("AC11: no agent session can decide a kernel_memory_propose approval", (
       const lines = readFileSync(join(src, f), "utf8").split("\n").filter((l) => l.includes("decideApproval("));
       if (lines.length > 0) hits[relative(src, join(src, f))] = lines.map((l) => l.trim());
     }
-    expect(Object.keys(hits).sort()).toEqual(["approvals/routes.ts", "approvals/store.ts", "automate/question-routing.ts", "gateway/gateway.ts"]);
+    expect(Object.keys(hits).sort()).toEqual(["approvals/routes.ts", "approvals/standing-answers.ts", "approvals/store.ts", "automate/question-routing.ts", "gateway/gateway.ts"]);
     expect(hits["approvals/store.ts"]).toEqual([expect.stringMatching(/^export function decideApproval\(/)]);
     expect(hits["approvals/routes.ts"]).toHaveLength(1);
     expect(hits["automate/question-routing.ts"]).toHaveLength(1);
     expect(hits["gateway/gateway.ts"]).toEqual([expect.stringMatching(/by: OWNER, client: e\.channel/)]);
+    expect(hits["approvals/standing-answers.ts"]).toEqual([expect.stringMatching(/decision: "once", by: "owner", client: "standing_answer", answeredBy: standingAnsweredBy\(/)]);
     // The route that calls it is the owner's: the approve and deny routes, behind the API token (none is unauthenticated).
     const deciding = approvalRoutes.filter((r) => r.path.endsWith("/approve") || r.path.endsWith("/deny"));
     expect(deciding.map((r) => `${r.method} ${r.path} ${r.unauthenticated === true}`)).toEqual(["POST /approvals/:id/approve false", "POST /approvals/:id/deny false"]);

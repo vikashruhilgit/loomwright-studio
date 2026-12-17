@@ -27,6 +27,8 @@ export interface AnsweredBy {
   readonly mode: ManagerMode | null;
   /** The kernel session that ran Loomwright's `lane-answer` itself (a run session relaying an answer), when one did. */
   readonly session?: number;
+  /** D120: for `owner`, the owner's standing answer (`standing_answers.id`) that chose it, not a click on the card. */
+  readonly standing?: number;
 }
 
 /** The Manager's own answer (D57, D64, D65). Pure. */
@@ -76,6 +78,7 @@ export function answeredByOf(v: unknown): AnsweredBy | undefined {
     agent: typeof o.agent === "string" ? o.agent : null,
     mode,
     ...(typeof o.session === "number" && Number.isSafeInteger(o.session) ? { session: o.session } : {}),
+    ...(o.role === "owner" && typeof o.standing === "number" && Number.isSafeInteger(o.standing) && o.standing > 0 ? { standing: o.standing } : {}),
   };
 }
 
