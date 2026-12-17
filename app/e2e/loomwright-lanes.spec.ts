@@ -12,7 +12,7 @@ import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
 import type { LaneDetail, LanePageView, LoomwrightWorkspaceResponse, PausedRunsResponse } from "../src/api/contract";
 import { launchApp } from "./electron-harness";
 import { cannedStatus, startFixtureKernel } from "./fixture-kernel";
-import type { FixtureKernel } from "./fixture-kernel";
+import type { FixtureKernel, FixtureRequest } from "./fixture-kernel";
 
 const CHECKOUT = "/Users/owner/code/studio-sandbox";
 const RUN = "automate-2026-12-10-091500";
@@ -237,4 +237,57 @@ test("Tell this lane: the note box keeps focus and keys across a lane read that 
   await expect(box).toHaveValue("Merge origin/main /and renumber");
   await expect(page.getByTestId("command-palette")).toBeHidden();
   await expect(l6.getByTestId("lanes-tell-send")).toBeDisabled();
+});
+
+// D123 (2026-12-17 live case): coordinator 714 was killed after delivering L21's answer, and the relaunched L21 died
+// with it. The Lanes tab read "L21 stopped · Step: Decide · result: success" with no control, and the Manager told the
+// owner to run a CLI command. A stalled lane now reads "stalled" with why, and Continue wakes the run's coordinator
+// once, through the kernel: the second read says a resume is coming and the button stays off.
+test("Continue on a stalled lane: says why it stalled, sends one wake, and is off while that wake is coming", async ({}, testInfo) => {
+  let woken = false;
+  const stalled = lane({
+    lane: "L21",
+    kernel_state: "stopped",
+    state: "stalled",
+    reason: "process gone after answer toolu_019a written 03:09:27Z, no resumed process",
+    item: ".supervisor/requirements/wave/settings-copy.md",
+    steps: steps(["done", "done", "done", "done", "done", "active"]),
+    progress: [{ kind: "text", at: "2026-12-10T10:02:00Z", tool: null, text: "result: success", session: "s-21" }],
+    tell: "ready",
+  });
+  const page_ = (): LanePageView => ({
+    ...run,
+    lanes: [{ ...stalled, continue: woken ? { state: "coming", why: "A resume of this run is queued; it picks this lane up." } : { state: "ready", why: null } }],
+  });
+  fixture = await startFixtureKernel({
+    routes: {
+      ...routes(),
+      "GET /loomwright/workspaces/:id/lanes/:run_id": () => ok({ workspace_id: 1, run: page_() }),
+      "POST /loomwright/workspaces/:id/lanes/continue": (req: FixtureRequest) => {
+        expect(req.body).toEqual({ parent_run_id: RUN, lane: "L21" });
+        woken = true;
+        return ok({ ok: true, outcome: "queued", queue_id: 15461, lane: "L21" });
+      },
+    } as never,
+  });
+  app = await launchApp(fixture.env);
+  const page = await app.firstWindow();
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 1400 });
+  await page.evaluate((hash) => {
+    window.location.hash = hash;
+  }, `#/loomwright/1/lanes?run=${RUN}`);
+  const l21 = page.locator('[data-testid="lanes-lane"][data-lane="L21"]');
+  await expect(l21.getByTestId("lanes-stalled")).toContainText("L21 stalled: its session ended without finishing, and nothing is running it now.");
+  await expect(l21.getByTestId("lanes-reason")).toHaveText("Loomwright: process gone after answer toolu_019a written 03:09:27Z, no resumed process");
+  await expect(l21).not.toContainText("stopped");
+  await expect(l21.getByTestId("lanes-continue")).toHaveAttribute("data-state", "ready");
+  await screenshots(page, "stalled", testInfo);
+
+  await l21.getByTestId("lanes-continue-button").click();
+  await expect(l21.getByTestId("lanes-continue-said")).toHaveText("Continuing L21: the run's coordinator was woken and picks it up.");
+  await expect(l21.getByTestId("lanes-continue")).toHaveAttribute("data-state", "coming", { timeout: 10_000 });
+  await expect(l21.getByTestId("lanes-continue-button")).toBeDisabled();
+  expect(fixture.requests.filter((r) => r.method === "POST" && r.path.endsWith("/lanes/continue"))).toHaveLength(1);
 });

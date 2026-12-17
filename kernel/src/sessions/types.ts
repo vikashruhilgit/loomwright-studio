@@ -706,6 +706,14 @@ export interface SessionManagerDeps {
   /** Defaults to `readGroupLeader`: throws when `ps` failed, never reports that as `absent`. */
   readonly readGroupLeader?: (pgid: number) => GroupLeader;
   /**
+   * D123: the parent pid of a group's leader, for the reaper's "a live kernel still runs it" check. Defaults to
+   * `readParentPid`, or, when `readGroupLeader` is injected without it, to nothing (no owner is read: a fake pgid
+   * never reaches the real `ps`). Throws when `ps` failed.
+   */
+  readonly readParentPid?: (pid: number) => number | undefined;
+  /** D123: whether a process runs. Defaults to `isProcessAlive`. */
+  readonly isProcessAlive?: (pid: number) => boolean;
+  /**
    * The leader probe at spawn, which must not block the event loop. Defaults
    * to `readGroupLeaderAsync`, or, when only `readGroupLeader` is injected, to
    * that function wrapped in a promise (so a fake never reaches the real `ps`).

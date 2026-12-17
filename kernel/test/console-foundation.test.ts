@@ -157,6 +157,7 @@ describe("the console contribution", () => {
       "POST /loomwright/workspaces/:id/lanes/answer",
       "GET /loomwright/workspaces/:id/lanes/:run_id",
       "POST /loomwright/workspaces/:id/lanes/stop",
+      "POST /loomwright/workspaces/:id/lanes/continue",
       "POST /loomwright/workspaces/:id/lanes/tell",
       "GET /loomwright/workspaces/:id/lanes/tell/:note",
       "GET /loomwright/lane-sessions",

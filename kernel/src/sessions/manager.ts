@@ -78,6 +78,8 @@ import {
   leaderBasename,
   pidsHoldingEnv,
   readGroupLeader,
+  readParentPid,
+  isProcessAlive,
   readGroupLeaderAsync,
   snapshotProcessTable,
   spawnInNewProcessGroup,
@@ -239,7 +241,7 @@ function isAllowedPermissionMode(mode: unknown): mode is AllowedPermissionMode {
 }
 
 /** What the identity check found for a recorded group (shared by the reaper and resume). */
-type GroupCheck = "no_pgid" | "group_gone" | "pgid_reused" | "leader_unverified" | "ours";
+type GroupCheck = "no_pgid" | "group_gone" | "pgid_reused" | "leader_unverified" | "owner_alive" | "ours";
 
 /**
  * One reaper decision: the row is now `status` for `reason`. The group is gone
@@ -255,6 +257,7 @@ export interface ReapResult {
     | "group_gone"
     | "pgid_reused"
     | "leader_unverified"
+    | "owner_alive"
     | "group_killed"
     | "kill_incomplete"
     | "reap_error";
@@ -343,7 +346,7 @@ interface RecordedGroup {
 }
 
 /** Reap reasons that leave a group that may still be the session's alive. */
-const LEFT_ALIVE: ReadonlySet<ReapResult["reason"]> = new Set(["leader_unverified", "kill_incomplete", "reap_error"]);
+const LEFT_ALIVE: ReadonlySet<ReapResult["reason"]> = new Set(["leader_unverified", "owner_alive", "kill_incomplete", "reap_error"]);
 
 /**
  * The prompt channel: a push-based async iterable the SDK reads as streaming
@@ -996,6 +999,9 @@ export class SessionManager {
   readonly #isGroupAlive: (pgid: number) => boolean;
   readonly #readLeader: (pgid: number) => GroupLeader;
   readonly #readLeaderAsync: (pgid: number) => Promise<GroupLeader>;
+  /** D123: a group leader's parent pid (`readParentPid`), or nothing when only a fake leader probe is injected. */
+  readonly #readParentPid: ((pid: number) => number | undefined) | undefined;
+  readonly #isProcessAlive: (pid: number) => boolean;
   readonly #sleep: (ms: number) => Promise<void>;
   /** 28o: how often a waiting owner question reads its approval (`#canUseTool`). */
   readonly #questionPollMs: number;
@@ -1045,6 +1051,9 @@ export class SessionManager {
     this.#isGroupAlive = deps.isGroupAlive ?? isProcessGroupAlive;
     this.#readLeader = deps.readGroupLeader ?? readGroupLeader;
     const injectedLeader = deps.readGroupLeader;
+    // D123: like the snapshot, a test that injects only the sync probe never reads a real parent pid.
+    this.#readParentPid = deps.readParentPid ?? (injectedLeader === undefined ? readParentPid : undefined);
+    this.#isProcessAlive = deps.isProcessAlive ?? isProcessAlive;
     // A test that injects only the sync probe never reaches the real `ps`.
     this.#readLeaderAsync =
       deps.readGroupLeaderAsync ?? (injectedLeader === undefined ? readGroupLeaderAsync : async (pgid) => injectedLeader(pgid));
@@ -1580,8 +1589,8 @@ export class SessionManager {
       check = "leader_unverified";
       probeError = errorMessage(err);
     }
-    if (check === "ours" || check === "leader_unverified") {
-      const reason = probeError !== undefined ? "reap_error" : check === "ours" ? "group_alive" : "leader_unverified";
+    if (check === "ours" || check === "leader_unverified" || check === "owner_alive") {
+      const reason = probeError !== undefined ? "reap_error" : check === "ours" ? "group_alive" : check;
       const details = { reason, pgid: row.pgid, ...(probeError === undefined ? {} : { error: probeError }) };
       if (row.status === "interrupted") this.#markRow(id, "interrupted", "orphaned", { ...details, by: "resume" });
       else this.#recordSafely("session_resume_refused", id, details);
@@ -1903,6 +1912,8 @@ export class SessionManager {
       await this.#killRecordedGroups(sessionId);
       throw err;
     }
+    // D123: a live kernel's session: its tool groups (a lane it launched among them) are that kernel's, never swept here.
+    if (check === "owner_alive") return check;
     if (check !== "ours") {
       await this.#killRecordedGroups(sessionId);
       return check;
@@ -1934,6 +1945,13 @@ export class SessionManager {
       const recordedMs = recordedStart === null ? Number.NaN : Date.parse(recordedStart);
       if (!Number.isFinite(recordedMs)) return "leader_unverified";
       if (Math.abs(leader.startedAtMs - recordedMs) > LEADER_START_TOLERANCE_MS) return "pgid_reused";
+      // D123: the session's own CLI, still the child of a live process that is not this kernel: another kernel runs it
+      // (live 2026-12-17: a kernel started over a copied data dir reaped the live kernel's coordinator 714 with SIGKILL).
+      // A dead kernel's CLI has been re-parented to launchd (pid 1). Never signalled; re-examined by the next reap.
+      if (this.#readParentPid !== undefined) {
+        const parent = this.#readParentPid(pgid);
+        if (parent !== undefined && parent > 1 && parent !== process.pid && this.#isProcessAlive(parent)) return "owner_alive";
+      }
     }
     return "ours";
   }
