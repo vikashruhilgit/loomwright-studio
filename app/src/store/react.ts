@@ -82,8 +82,8 @@ export function useRosterEventId(api: StudioBridge = getBridge()): number {
   return useSyncExternalStore(store.subscribe, () => rosterEventIdOf(store.getSnapshot()));
 }
 
-/** Whether `api`'s store is `live` (its feed open and following the kernel). */
-export function useLive(api: StudioBridge = getBridge()): boolean {
+/** `api`'s store's connection state (`live`, `reconnecting` once it was live and is not now, ...), as a string so other changes re-render nothing. */
+export function useConnectionState(api: StudioBridge = getBridge()): LiveSnapshot["connection"]["state"] {
   const store = useHeldStore(api);
-  return useSyncExternalStore(store.subscribe, () => store.getSnapshot().connection.state === "live");
+  return useSyncExternalStore(store.subscribe, () => store.getSnapshot().connection.state);
 }

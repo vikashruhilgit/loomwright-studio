@@ -93,6 +93,8 @@ describe("composer: the Workspace picker follows the charter", () => {
     await open(k);
     expect(options()).toEqual(["No workspace", SANDBOX]);
     await advance(WORKSPACES_RETRY_MS * 4);
+    // A cold start (the store's first connect) is the pick's one read.
+    expect(reads()).toBe(1);
     const before = reads();
 
     k.state.workspaces["lw-manager"] = [SANDBOX, LOOMWRIGHT];

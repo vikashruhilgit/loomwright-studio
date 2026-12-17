@@ -38,7 +38,7 @@ import type { AgentDetailResponse, AskReference, AskResponse, ServedProject, Stu
 import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { REFETCH_THROTTLE_MS } from "../../store/store";
-import { useLive, useRosterEventId } from "../../store/react";
+import { useConnectionState, useRosterEventId } from "../../store/react";
 import { askBodyOf, parseReference, refusalWords } from "./continuity";
 import type { ThreadRef } from "./continuity";
 import { WRIGHT, refusalOf, write } from "./model";
@@ -136,14 +136,14 @@ const NONE: WorkspacesState = { list: [], serves: [], error: "", retrying: false
 /**
  * The workspaces `GET /agents/:id` lists for `agent` (none for Wright, none while it has not answered), and the projects it serves.
  * Read when the member is picked and again, as Team reads it, on each roster event in the feed (an `agent_settings_set`
- * from a charter change among them; trailing, `REFETCH_THROTTLE_MS` after the last) and each time the feed goes live
- * (a reconnect). A read that did not reach the kernel is `retrying`, and is read again after a backoff even while the
+ * from a charter change among them; trailing, `REFETCH_THROTTLE_MS` after the last) and each time the feed comes back
+ * live after it was live (a reconnect; the first connect is the pick's own read). A read that did not reach the kernel is `retrying`, and is read again after a backoff even while the
  * feed stays live. A later failure keeps the last answer's list. An answer older than the latest read is dropped.
  */
 function useWorkspaces(api: StudioBridge, agent: string): WorkspacesState {
   const [state, setState] = useState<WorkspacesState & { readonly agent: string }>({ agent, ...NONE });
   const rosterEventId = useRosterEventId(api);
-  const live = useLive(api);
+  const connection = useConnectionState(api);
   const generation = useRef(0);
   const retry = useRef<{ timer: number | undefined; delay: number }>({ timer: undefined, delay: WORKSPACES_RETRY_MS });
 
@@ -210,12 +210,14 @@ function useWorkspaces(api: StudioBridge, agent: string): WorkspacesState {
   }, [rosterEventId, fetchOnce]);
 
   // A reconnect: the feed was not following, so the charter may have changed unseen (and a read that failed with it is owed).
-  const wasLive = useRef(live);
+  // `reconnecting` -> `live` only: the store's first `connecting` -> `live` owes nothing beyond the pick's own read
+  // (a read that did not reach the kernel before it has the retry timer).
+  const lastConnection = useRef(connection);
   useEffect(() => {
-    const before = wasLive.current;
-    wasLive.current = live;
-    if (live && !before) fetchOnce();
-  }, [live, fetchOnce]);
+    const before = lastConnection.current;
+    lastConnection.current = connection;
+    if (connection === "live" && before === "reconnecting") fetchOnce();
+  }, [connection, fetchOnce]);
 
   return state.agent === agent ? state : NONE;
 }
