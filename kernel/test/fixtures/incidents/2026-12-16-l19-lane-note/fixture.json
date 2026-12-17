@@ -1,0 +1,42 @@
+{
+ "incident": "2026-12-16-l19-lane-note",
+ "about": "The owner's Tell this lane note to L19 (event 129620): Loomwright queued it 16 s after Send while the app said the kernel took too long and then that the lane was working (D116).",
+ "source": {"db":"studio.db (backup copy, read-only)","run":"automate-2026-12-09-005520","window":{"from_id":129600,"to_id":129625},"history_from_id":129600,"extracted_by":"kernel/test/replay/extract-incident.mjs"},
+ "run": "automate-2026-12-09-005520",
+ "tables": {
+  "saved_workspaces": [
+   {"id":3,"path":"{{CHECKOUT}}","repo":"vikashruhilgit/loomwright","added_at":"2026-12-04T12:02:27.741Z","last_used_at":"2026-12-04T12:02:27.741Z"}
+  ],
+  "loomwright_action_modes": [
+   {"workspace_id":3,"action":"automate","mode":"ask","set_at":"2026-12-08T10:44:14.832Z","set_by":"owner"},
+   {"workspace_id":3,"action":"launch-pad","mode":"manual","set_at":"2026-12-08T12:32:36.459Z","set_by":"owner"}
+  ],
+  "lane_runs": [
+   {"id":2,"checkout":"{{CHECKOUT}}","parent_run_id":"automate-2026-12-09-005520","coordinator_session":710,"agent":"lw-manager","owner_command":"/loomwright:automate --resume automate-2026-12-09-005520","linked_at":"2026-12-16T19:59:49.797Z","settled_at":null}
+  ],
+  "sessions": [
+   {"id":694,"agent":"lw-manager","task_id":null,"status":"completed","model":"claude-sonnet-5-5","pgid":54831,"started_at":"2026-12-16T13:16:29.482Z","ended_at":"2026-12-16T13:18:18.516Z","created_at":"2026-12-16T13:16:29.483Z","updated_at":"2026-12-16T13:18:18.516Z","loomwright_path":"{{HOME}}/.claude/plugins/cache/atelier/loomwright/18.24.0","leader_started_at":"2026-12-16T13:16:29.000Z","kill_incomplete_at":null,"cwd":"{{CHECKOUT}}","auth_provider":"cli-login"},
+   {"id":696,"agent":"lw-manager","task_id":null,"status":"completed","model":"claude-sonnet-5-5","pgid":22073,"started_at":"2026-12-16T17:07:01.821Z","ended_at":"2026-12-16T17:08:14.488Z","created_at":"2026-12-16T17:07:01.821Z","updated_at":"2026-12-16T17:08:14.488Z","loomwright_path":"{{HOME}}/.claude/plugins/cache/atelier/loomwright/18.24.2","leader_started_at":"2026-12-16T17:07:01.000Z","kill_incomplete_at":null,"cwd":"{{CHECKOUT}}","auth_provider":"cli-login"},
+   {"id":710,"agent":"lw-manager","task_id":null,"status":"completed","model":"claude-sonnet-5-5","pgid":56387,"started_at":"2026-12-16T19:59:49.791Z","ended_at":"2026-12-16T20:01:45.249Z","created_at":"2026-12-16T19:59:49.791Z","updated_at":"2026-12-16T20:01:45.249Z","loomwright_path":"{{HOME}}/.claude/plugins/cache/atelier/loomwright/18.24.2","leader_started_at":"2026-12-16T19:59:49.000Z","kill_incomplete_at":null,"cwd":"{{CHECKOUT}}","auth_provider":"cli-login"}
+  ],
+  "events": [
+   {"id":129620,"at":"2026-12-16T17:06:58.514Z","kind":"lane_note_sent","actor":"kernel","task_id":null,"session_id":694,"payload_json":"{\"by\":\"owner\",\"client\":\"app\",\"lane_run\":2,\"parent_run_id\":\"automate-2026-12-09-005520\",\"lane\":\"L19\",\"note\":\"The wave 7 build failed on this lane: loop-inventory id AL-660 is used twice. main already has AL-660 (the lanes.md sampler row, commit 37526711), and this branch adds its own AL-660 for the per-item-loop.md tier-routing row. Merge origin/main into this branch, renumber this branch's tier-routing row in loomwright/docs/loop-inventory/automate-loop.md to the next free id on main, fix the ## Counts totals (rows and deterministic), update any reference to the old id, run loomwright/scripts/test-loop-inventory.sh on the merged tree until it passes, push, and park awaiting_merge again so the coordinator rebuilds wave 7 once.\",\"ok\":true,\"note_id\":\"note-20261216T170642Z-b707fb41\",\"line\":\"lane-launch: NOTE_QUEUED — L19 — note-20261216T170642Z-b707fb41 — the lane's driver records it and hands it to the lane on its --resume\"}"},
+   {"id":129621,"at":"2026-12-16T17:07:00.543Z","kind":"lane_states_seen","actor":"kernel","task_id":null,"session_id":null,"payload_json":"{\"lane_run\":2,\"parent_run_id\":\"automate-2026-12-09-005520\",\"run_status\":\"running\",\"lanes\":{\"L1\":\"removed\",\"L10\":\"removed\",\"L11\":\"removed\",\"L12\":\"removed\",\"L13\":\"removed\",\"L14\":\"removed\",\"L15\":\"removed\",\"L16\":\"removed\",\"L17\":\"removed\",\"L18\":\"abandoned\",\"L19\":\"running\",\"L2\":\"removed\",\"L20\":\"awaiting_merge\",\"L3\":\"removed\",\"L4\":\"removed\",\"L5\":\"removed\",\"L6\":\"removed\",\"L7\":\"removed\",\"L8\":\"removed\",\"L9\":\"removed\"},\"waves\":{\"https://github.com/vikashruhilgit/loomwright/pull/1148\":\"merged\",\"https://github.com/vikashruhilgit/loomwright/pull/1165\":\"merged\",\"https://github.com/vikashruhilgit/loomwright/pull/1175\":\"merged\",\"https://github.com/vikashruhilgit/loomwright/pull/1186\":\"merged\",\"https://github.com/vikashruhilgit/loomwright/pull/1192\":\"merged\",\"https://github.com/vikashruhilgit/loomwright/pull/1206\":\"merged\"}}"},
+   {"id":129622,"at":"2026-12-16T17:07:00.621Z","kind":"lane_wait_ended","actor":"kernel","task_id":null,"session_id":694,"payload_json":"{\"lane_run\":2,\"parent_run_id\":\"automate-2026-12-09-005520\",\"key\":\"state L19 awaiting_merge\",\"wait\":128591}"},
+   {"id":129623,"at":"2026-12-16T17:07:00.621Z","kind":"event_enqueued","actor":"kernel","task_id":null,"session_id":null,"payload_json":"{\"queue_id\":15320,\"kind\":\"message\",\"source_ref\":\"lw-coordinator-wake:2:106\"}"},
+   {"id":129624,"at":"2026-12-16T17:07:00.621Z","kind":"coordinator_wake","actor":"kernel","task_id":null,"session_id":694,"payload_json":"{\"lane_run\":2,\"parent_run_id\":\"automate-2026-12-09-005520\",\"checkout\":\"{{CHECKOUT}}\",\"keys\":[\"state L20 awaiting_merge\"],\"queue_id\":15320,\"joined\":false,\"by\":\"watchdog\",\"wait\":128911}"},
+   {"id":129625,"at":"2026-12-16T17:07:00.621Z","kind":"lane_watchdog","actor":"kernel","task_id":null,"session_id":694,"payload_json":"{\"lane_run\":2,\"parent_run_id\":\"automate-2026-12-09-005520\",\"lane\":\"L20\",\"key\":\"state L20 awaiting_merge\",\"wait\":128911,\"step\":\"wake\",\"why\":\"nothing acted on L20 (awaiting_merge) for 228 min\",\"quiet_minutes\":228,\"queue_id\":15320}"}
+  ],
+  "event_queue": [
+   {"id":15320,"kind":"message","payload_json":"{\"agent\":\"lw-manager\",\"automate_run\":{\"kind\":\"resume\",\"run_id\":\"automate-2026-12-09-005520\",\"repo\":\"vikashruhilgit/loomwright\",\"checkout\":\"{{CHECKOUT}}\",\"playbook\":null,\"playbook_version\":null,\"task\":null,\"source_session\":null,\"workspace_id\":3,\"started_by\":\"owner\",\"coordinator_wake\":2}}","source_ref":"lw-coordinator-wake:2:106","status":"done","not_before":null,"attempts":1,"last_error":null,"task_id":null,"session_id":null,"enqueued_at":"2026-12-16T17:07:00.621Z","done_at":"2026-12-16T17:07:01.837Z","priority":"normal"}
+  ],
+  "work_steps": [
+   {"id":60286,"key":"event:15320:automate-run","status":"done","result_json":"{\"session_id\":696}","created_at":"2026-12-16T17:07:01.594Z","updated_at":"2026-12-16T17:07:01.836Z","failure_reason":null,"rerunnable":0}
+  ],
+  "approvals": [],
+  "session_output": []
+ },
+ "files": [
+   {"path":"checkout/.supervisor/automate/automate-2026-12-09-005520.md","text":"# Automate Run: automate-2026-12-09-005520 — all open backlog items (parallel 3)\n## Status: running\n## Source\n- backlog .supervisor/requirements/_BACKLOG-2026-12-05-153000-all-open-items.md\n## Run Config\n- mode: safe | limit: 43 | trust_unprotected: false\n- auto_review_original: absent | config_backup: automate-2026-12-09-005520.config-backup.json\n- parallel: 3\n"}
+  ]
+}

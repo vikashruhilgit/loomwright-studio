@@ -1,0 +1,67 @@
+{
+ "run": "automate-2026-12-09-005520",
+ "history_kinds": [
+  "run_step_started",
+  "run_step_ended",
+  "run_step_settled",
+  "run_step_loop",
+  "run_step_loop_settled",
+  "run_step_kill_incomplete",
+  "lane_wait_started",
+  "lane_wait_ended",
+  "lane_watchdog",
+  "lane_watchdog_settled",
+  "coordinator_wake",
+  "coordinator_wake_cleared",
+  "coordinator_wake_rearmed",
+  "coordinator_wake_unlaunched",
+  "lane_answered",
+  "lane_note_sent",
+  "lane_stop",
+  "run_reply_sent",
+  "automate_run_retired",
+  "approval_requested",
+  "approval_decided",
+  "run_login_expired",
+  "run_login_settled",
+  "run_stall_started",
+  "run_stall_ended",
+  "event_enqueued",
+  "session_status"
+ ],
+ "window_kinds": [
+  "lane_states_seen",
+  "loomwright_auto_resume",
+  "lane_card_delivery",
+  "system_wake_detected",
+  "session_group_recorded",
+  "session_group_skipped"
+ ],
+ "run_file_head_lines": 8,
+ "incident": "2026-12-16-wave-7-al660",
+ "about": "Wave 7's wave-build of run automate-2026-12-09-005520: the AL-660 duplicate loop-inventory id stopped two ~70 min builds (\u202678f8ea, \u2026adcf58); a wake without the failure's reason (D114); the watchdog's wake during a not-yet-recorded step end that started the duplicate rebuild (D113); card #212 counting two lock refusals as failures (D114).",
+ "window": {
+  "from_id": 128900,
+  "to_id": 129460
+ },
+ "step_files": [
+  "20261216T120320933Z-e8a101",
+  "20261216T120545377Z-78f8ea",
+  "20261216T120859705Z-3deba8",
+  "20261216T131515065Z-adcf58",
+  "20261216T131813035Z-f50a3e"
+ ],
+ "session_output": [
+  {
+   "session": 692,
+   "from_seq": 1,
+   "to_seq": 2
+  },
+  {
+   "session": 694,
+   "from_seq": 1,
+   "to_seq": 2
+  }
+ ],
+ "history_from_id": 128580
+}
