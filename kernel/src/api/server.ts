@@ -34,6 +34,7 @@ import { isMergeOverlapPolicyWrite } from "../loomwright/merge-overlap.js";
 import { isWaveModeWrite } from "../loomwright/wave-mode.js";
 import { isMergeModeWrite } from "../loomwright/merge-mode.js";
 import { isLaneLimitWrite } from "../automate/lane-slots.js";
+import { isStandingAnswerWrite } from "../approvals/standing-answers.js";
 import { isApprovalDecideWrite } from "../approvals/routes.js";
 import { isGatewayWrite } from "../gateway/routes.js";
 import type { AwayState } from "../console/away.js";
@@ -821,6 +822,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D80: a project's merge-overlap policy is the owner's; a kernel-started session (Wright, the Manager) may only propose it.
       req.resume();
       send(res, 403, { error: "session_refused", message: "the merge-overlap policy is the owner's to save: a session can only propose a value" });
+      return;
+    }
+    if (isStandingAnswerWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D120: a standing answer is the owner's policy; a kernel-started session (the Manager included) never sets or undoes one.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "a standing answer is the owner's to set or undo: a session can't make its own answers standing" });
       return;
     }
     if (isWaveModeWrite(req.method, path) && seenClientOf(req.headers) === "session") {

@@ -27,6 +27,8 @@ import { QUESTION_TOOLS } from "./question-routing.js";
 import { routingPart } from "./routing.js";
 import { wakeManagersDueWork } from "./run-events.js";
 import { runnerPart } from "./runner.js";
+import { runTiersRoute } from "./run-tiers.js";
+import { STANDING_ANSWER_ROUTES, standingAnswersDueWork } from "../approvals/standing-answers.js";
 import { trackerPart } from "./tracker.js";
 
 /** The contribution's name. */
@@ -74,6 +76,20 @@ export const questionsPart: AutomatePart = Object.freeze({
 });
 
 /**
+ * The standing-answers part (D120, `./standing-answers.ts`): the owner's "always answer this kind this way", made from a
+ * question card, listed and undone in the project's settings, and the due work that answers a pending card with them
+ * before the Manager's wake (merged before `questionsPart`, so its due work runs first in a tick). Also the read-only
+ * tier figure (`./run-tiers.ts`): phases Loomwright's tier routing skipped per item of a run.
+ */
+export const standingAnswersPart: AutomatePart = Object.freeze({
+  name: "standing-answers",
+  tools: Object.freeze([]),
+  routes: Object.freeze([...STANDING_ANSWER_ROUTES, { method: "GET" as const, path: "/automate/tiers/:run_id", handler: runTiersRoute }]),
+  handlers: Object.freeze({}),
+  dueWork: Object.freeze([(ctx: Parameters<typeof wakeManagersDueWork>[0]) => standingAnswersDueWork(ctx)]),
+});
+
+/**
  * The machine-watch part (D70): the machine watcher's always-held `kernel_health_propose` (`./health-propose.ts`) and
  * the due work that wakes it once per crossing of the owner's hold rule (`./machine-watch.ts`). The owner's switch route
  * is the cockpit's (`../console/loomwright.ts`).
@@ -87,7 +103,7 @@ export const machineWatchPart: AutomatePart = Object.freeze({
 });
 
 /** Every part, in merge order: tools, routes, subcommands and due work keep this order. */
-export const AUTOMATE_PARTS: readonly AutomatePart[] = Object.freeze([runnerPart, trackerPart, routingPart, questionsPart, machineWatchPart]);
+export const AUTOMATE_PARTS: readonly AutomatePart[] = Object.freeze([runnerPart, trackerPart, routingPart, standingAnswersPart, questionsPart, machineWatchPart]);
 
 /**
  * The contribution `parts` make: `name` always, and only the non-empty keys

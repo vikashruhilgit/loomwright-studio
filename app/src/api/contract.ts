@@ -83,7 +83,8 @@ export type RouteOrigin =
   | "d112"
   | "d115"
   | "d116"
-  | "d119";
+  | "d119"
+  | "d120";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -309,6 +310,11 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/gateway/telegram/unpair", origin: "d77" },
   { method: "POST", path: "/gateway/telegram/disconnect", origin: "d77" },
   { method: "PUT", path: "/gateway/telegram/text-mode", origin: "d77" },
+  { method: "GET", path: "/standing-answers", origin: "d120" },
+  { method: "POST", path: "/standing-answers/:id/revoke", origin: "d120" },
+  { method: "GET", path: "/approvals/:id/standing-answer", origin: "d120" },
+  { method: "POST", path: "/approvals/:id/standing-answer", origin: "d120" },
+  { method: "GET", path: "/automate/tiers/:run_id", origin: "d120" },
 ]);
 
 // ---- D77: the messaging gateway (build 3: Telegram's setup on Integrations) ----------------------------
@@ -709,6 +715,8 @@ export interface AnsweredBy {
   readonly mode: "auto" | "allowed_kinds" | null;
   /** The kernel session that ran Loomwright's `lane-answer` itself (a run session relaying the answer), when one did. */
   readonly session?: number;
+  /** D120: for the owner, the standing answer (its id) that chose it, not a click on the card. */
+  readonly standing?: number;
 }
 
 export interface ApprovalsQuery {
@@ -2359,6 +2367,11 @@ export interface ContractRouteMap {
   "GET /health/storage": Route<{ readonly fresh?: "1" }, undefined, HealthStorageResponse>;
   "POST /health/hold": Route<NoQuery, HealthHoldBody, HealthHoldResponse>;
   "POST /app/heartbeat": Route<NoQuery, AppHeartbeatBody, AppHeartbeatResponse>;
+  "GET /standing-answers": Route<StandingAnswersQuery, undefined, StandingAnswersResponse>;
+  "POST /standing-answers/:id/revoke": Route<NoQuery, undefined, StandingAnswerResponse>;
+  "GET /approvals/:id/standing-answer": Route<NoQuery, undefined, CardStandingResponse>;
+  "POST /approvals/:id/standing-answer": Route<NoQuery, StandingAnswerBody, StandingAnswerResponse>;
+  "GET /automate/tiers/:run_id": Route<StandingAnswersQuery, undefined, RunTiersResponse>;
   "GET /gateway": Route<NoQuery, undefined, GatewayResponse>;
   "POST /gateway/remote": Route<NoQuery, { readonly on: boolean }, GatewayResponse>;
   "GET /gateway/telegram": Route<NoQuery, undefined, TelegramResponse>;
@@ -4568,4 +4581,75 @@ export interface AppHeartbeatBody {
 
 export interface AppHeartbeatResponse {
   readonly ok: true;
+}
+
+// ---- D120: the owner's standing answers, and the run's tier figure --------------------------------------------
+
+/** One standing answer: "always answer <kind> with <answer>" in a project (or only one playbook's runs). */
+export interface StandingAnswer {
+  readonly id: number;
+  readonly workspace_id: number;
+  /** One playbook's runs only; `null`: every run of the project. */
+  readonly playbook: number | null;
+  readonly kind: string;
+  readonly answer: string;
+  readonly from_approval: number | null;
+  readonly set_at: string;
+  readonly revoked_at: string | null;
+  /** `owner`: the owner's undo; `replaced`: a newer answer for the same kind took its place. */
+  readonly revoked_by: "owner" | "replaced" | null;
+  /** How many cards it has answered, and when it last did. */
+  readonly applied: number;
+  readonly last_applied_at: string | null;
+}
+
+export interface StandingAnswersQuery {
+  readonly workspace_id: string;
+}
+
+export interface StandingAnswersResponse {
+  readonly workspace_id: number;
+  readonly standing_answers: readonly StandingAnswer[];
+}
+
+export interface StandingAnswerResponse {
+  readonly standing_answer: StandingAnswer;
+}
+
+/** The owner's "always answer this kind this way", from a card: one of its question's own options. */
+export interface StandingAnswerBody {
+  readonly answer: string;
+  /** The card question's 0-based index; default 0. */
+  readonly question?: number;
+  /** `project` (default) or `playbook`: only the card's playbook's runs. */
+  readonly scope?: "project" | "playbook";
+}
+
+/** Per question of a card: its kind, the live standing answer for it, and per option whether it may be standing. */
+export interface CardStandingResponse {
+  readonly approval_id: number;
+  readonly workspace_id: number | null;
+  readonly playbook: number | null;
+  readonly questions: readonly {
+    readonly kind: string;
+    readonly live: { readonly id: number; readonly answer: string; readonly playbook: number | null } | null;
+    readonly options: readonly ({ readonly label: string; readonly allowed: true } | { readonly label: string; readonly allowed: false; readonly error: string; readonly message: string })[];
+  }[];
+}
+
+/** The phases Loomwright's tier routing (18.25.0) skipped per item of a run, read from its run file. */
+export interface RunTiersResponse {
+  readonly workspace_id: number;
+  readonly run_id: string;
+  readonly tiering: "on" | "off" | "absent";
+  readonly items: readonly {
+    readonly item: string;
+    readonly tier: "trivial" | "standard" | "risky" | null;
+    readonly reasons: string | null;
+    readonly rerouted: boolean;
+    readonly phases_skipped: readonly ("launch_pad" | "plan_review")[];
+  }[];
+  readonly items_skipping: number;
+  readonly phases_skipped: number;
+  readonly line: string;
 }

@@ -1172,6 +1172,25 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `The kernel did not restart for ${g("to") ?? "the new auth provider"}: a session started meanwhile, so the choice applies at the next start.`;
   },
+  // D120: the owner's standing answers to a routine question kind.
+  standing_answer_set: (p) => {
+    const g = reader(p);
+    return `You made a standing answer${withText(g("kind"), " for ")}: Studio answers it ${g("answer") === undefined ? "the same way" : `"${g("answer")}"`}${g("playbook") === undefined ? " in this project" : " for this playbook"} until you undo it${withText(g("replaced"), " (it replaces standing answer ")}${g("replaced") === undefined ? "" : ")"}.`;
+  },
+  standing_answer_revoked: (p) => {
+    const g = reader(p);
+    return g("by") === "replaced"
+      ? `${numbered("standing answer", g("id"))}${withText(g("kind"), " for ")} was replaced by a newer one.`
+      : `You undid ${numbered("standing answer", g("id")).toLowerCase()}${withText(g("kind"), " for ")}: those questions come to you again.`;
+  },
+  standing_answer_applied: (p) => {
+    const g = reader(p);
+    return `Your standing answer${withText(listed(fields(p).kinds), " for ")} answered ${g("approval_id") === undefined ? "a question card" : `question card ${g("approval_id")}`}${withText(listed(fields(p).answers), ": ")}.`;
+  },
+  standing_answer_skipped: (p) => {
+    const g = reader(p);
+    return `Studio left ${g("approval_id") === undefined ? "a question card" : `question card ${g("approval_id")}`} for you: your standing answer did not apply${withText(g("reason"), " (")}${g("reason") === undefined ? "" : ")"}.`;
+  },
   stop_all_completed: (p) => {
     const sessions = fields(p).sessions;
     return Array.isArray(sessions) ? `Stop all finished for ${sessions.length} ${sessions.length === 1 ? "session" : "sessions"}.` : "Stop all finished.";
