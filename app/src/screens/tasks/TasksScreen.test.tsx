@@ -1696,6 +1696,94 @@ describe("search and quick filters", () => {
     type("review");
     expect(screen.queryByTestId("parked-run-automate-2026-12-09-005520")).toBeNull();
   });
+
+  // D129, the live case: run `automate-2026-12-17-202218` at about 15:35Z on 2026-12-17 (scrubbed: the checkout and the
+  // item paths). Its file read `## Status: running` with `pause_reason: null`; its coordinator had ended after
+  // launching 4 lanes, which all ran. The card sat under Parked ("Parked run · lanes running (4)", "Its lanes are still
+  // working; wait for them to finish") with Resume, Retire and Discard greyed out, and the owner read it as stuck.
+  const LIVE_202218: PausedRunView = {
+    agent: "mason",
+    checkout: "/work/loomwright",
+    repo: "o/loomwright",
+    run_id: "automate-2026-12-17-202218",
+    title: "all open items backlog (2026-12-05)",
+    pause_reason: null,
+    item: null,
+    pr: null,
+    stranded: false,
+    lanes: ["L1", "L2", "L3", "L4"].map((lane) => ({ lane, state: "running" as const })),
+    lane_counts: { total: 4, running: 4, waiting: 0, done: 0, abandoned: 0, stopped: 0 },
+    lane_runs: ["L1", "L2", "L3", "L4"].map((lane) => ({ lane, run_id: `automate-2026-12-17-202218-${lane}`, item: `.supervisor/requirements/${lane}.md`, state: "running", pr: null })),
+    parked_lanes: [],
+    workspace_id: null,
+    blocked: "lanes_running",
+    resume_at: null,
+    last_session: null,
+    reply_blocked: null,
+    board_column: "working",
+  };
+
+  it("the live case (D129): a run whose 4 lanes work on is a Working run card under Working, with no dead Resume, Retire or Discard", async () => {
+    const fake = fakeBridge();
+    fake.route(TASKS, () => ok({ groups: groupsOf(board()), next_before: null }));
+    fake.route("GET /agents", () => ok({ agents: [roster("mason")] }));
+    fake.route("GET /status", () => ok({}));
+    fake.route("GET /sessions", () => ok({ sessions: [] }));
+    fake.route("GET /automate/paused-runs", () => ok({ runs: [LIVE_202218], unreadable: [] }));
+    setApi(fake.bridge);
+    render(<TasksScreen api={fake.bridge} registry={createCommandRegistry()} />);
+    const id = "parked-run-automate-2026-12-17-202218";
+    await waitFor(() => expect(screen.getByTestId(id)).toBeTruthy());
+    const card = within(column("work")).getByTestId(id);
+    expect(within(column("park")).queryByTestId(id)).toBeNull();
+    expect(card.textContent).toContain("Working run");
+    expect(card.textContent).not.toContain("Parked run");
+    expect(card.textContent).toContain("lanes running (4)");
+    expect(within(card).getByTestId("parked-run-lanes").textContent).toBe("4 lanes: 4 running, 0 waiting on you, 0 done");
+    for (const dead of ["parked-run-resume", "parked-run-retire", "discard-attempt-open", "parked-run-blocked"]) expect(within(card).queryByTestId(dead)).toBeNull();
+    expect(card.textContent).not.toContain("wait for them to finish");
+    // The quick filters agree with the columns: each chip counts what its column's badge counts, the run under Working.
+    const chipCount = (state: string): number => Number(/· (\d+)/.exec(chip(`state-${state}`).textContent ?? "")?.[1]);
+    const columnCount = (id: string): number => Number(column(id).querySelector(".tasks-col-head")?.textContent?.replace(/\D/g, ""));
+    const cardsIn = (id: string): number => column(id).querySelectorAll("[data-card-key]").length;
+    expect(columnCount("work")).toBe(cardsIn("work") + 1);
+    expect(columnCount("park")).toBe(cardsIn("park"));
+    expect(chipCount("work")).toBe(columnCount("work"));
+    expect(chipCount("park")).toBe(columnCount("park"));
+    act(() => fireEvent.click(chip("state-work")));
+    expect(screen.getByTestId(id)).toBeTruthy();
+    act(() => fireEvent.click(chip("state-park")));
+    expect(screen.queryByTestId(id)).toBeNull();
+    act(() => fireEvent.click(chip("state-all")));
+    type("Working run 202218");
+    expect(screen.getByTestId(id)).toBeTruthy();
+  });
+
+  it("D129: the same run with a lane waiting on the owner stays a Parked run card under Parked, and Needs you", async () => {
+    const waiting: PausedRunView = {
+      ...LIVE_202218,
+      lanes: [{ lane: "L1", state: "running" }, { lane: "L2", state: "awaiting_input" }],
+      lane_counts: { total: 4, running: 1, waiting: 1, done: 0, abandoned: 0, stopped: 2 },
+      board_column: "parked",
+    };
+    const fake = fakeBridge();
+    fake.route(TASKS, () => ok({ groups: groupsOf(board()), next_before: null }));
+    fake.route("GET /agents", () => ok({ agents: [roster("mason")] }));
+    fake.route("GET /status", () => ok({}));
+    fake.route("GET /sessions", () => ok({ sessions: [] }));
+    fake.route("GET /automate/paused-runs", () => ok({ runs: [waiting], unreadable: [] }));
+    setApi(fake.bridge);
+    render(<TasksScreen api={fake.bridge} registry={createCommandRegistry()} />);
+    const id = "parked-run-automate-2026-12-17-202218";
+    await waitFor(() => expect(screen.getByTestId(id)).toBeTruthy());
+    const card = within(column("park")).getByTestId(id);
+    expect(card.textContent).toContain("Parked run");
+    expect(within(card).getByTestId("parked-run-resume")).toBeTruthy();
+    act(() => fireEvent.click(chip("state-wait")));
+    expect(screen.getByTestId(id)).toBeTruthy();
+    act(() => fireEvent.click(chip("state-work")));
+    expect(screen.queryByTestId(id)).toBeNull();
+  });
 });
 
 // D128: the owner's Dismiss on an interrupted session card. It asks first, then sends `POST /sessions/:id/abandon`

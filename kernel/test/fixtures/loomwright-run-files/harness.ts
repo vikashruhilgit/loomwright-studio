@@ -24,7 +24,7 @@ export const PARKED_RUN_ID = "2026-11-08-072502-stories";
 export const LIVE_RUN_ID = "2026-11-09-100000-stories";
 
 /** One of this folder's scenario subfolders. */
-export type Scenario = "live" | "parked" | "done" | "escalated";
+export type Scenario = "live" | "parked" | "done" | "escalated" | "lanes-running";
 
 /** A fresh temp directory under the OS temp dir. */
 export function tempRoot(prefix: string): string {

@@ -9,16 +9,17 @@
 //   its agent (id and roster name), its creator agent, its session, its item ref, its PR (repo, `#n`, ticket, link);
 //   for a Loomwright run its run id, title, agent, workspace folder, repo, item, PR, pause reason and its lanes.
 // - The state chips, one at a time: Needs you (the "Waiting on you" column, and a parked run with a lane waiting on
-//   the owner), Working, Parked (the column, the Parked and Retired run cards), Done today, Failed (a card whose
-//   badge is red: the kernel wrote `failed` or an unrecovered `failed:auth`), Other (only while a card is in it).
+//   the owner), Working (the column, and a Working run card: a run whose lanes work on, D129), Parked (the column, the
+//   Parked and Retired run cards), Done today, Failed (a card whose badge is red: the kernel wrote `failed` or an
+//   unrecovered `failed:auth`), Other (only while a card is in it).
 // - The kind chips, one at a time: Tasks, Pull requests (a ticket's PR card), Playbook runs, Sessions, Loomwright runs
-//   (the Parked and Retired run cards).
+//   (the Working, Parked and Retired run cards).
 // - A chip's count is the cards it would show with the search and the other group's chip as they are now.
 //
 // Plain TypeScript: no React.
 import type { PausedRunView, RosterEntry, UnclosedRunView } from "../../api/contract";
 import { matchesSearch, searchTerms } from "../loomwright/model";
-import { KIND_LABEL, cardTitle, toneOf } from "./model";
+import { KIND_LABEL, cardTitle, pausedRunColumn, pausedRunLabel, toneOf } from "./model";
 import type { Board, BoardCard, ColumnId, SessionTitles } from "./model";
 
 export type StateFilter = "all" | "wait" | "work" | "park" | "done" | "failed" | "other";
@@ -92,10 +93,10 @@ export function cardTexts(card: BoardCard, titles: SessionTitles, roster?: reado
   ];
 }
 
-/** Every text a Parked run card is searched by. */
+/** Every text a Working or Parked run card is searched by. */
 export function pausedRunTexts(run: PausedRunView, roster?: readonly RosterEntry[]): readonly (string | null)[] {
   return [
-    "Parked run",
+    pausedRunLabel(run),
     run.run_id,
     run.title,
     run.agent,
@@ -132,9 +133,13 @@ export function cardOfKind(card: BoardCard, kind: KindFilter): boolean {
   return card.item.ticket_pr === null && card.item.kind === kind;
 }
 
-/** A Parked run card is Parked; it also Needs you while one of its lanes waits on the owner's answer. */
+/**
+ * A run card is in the column the kernel put it in (D129: Working while its lanes work on, else Parked); it also Needs
+ * you while one of its lanes waits on the owner's answer.
+ */
 export function pausedRunInState(run: PausedRunView, state: StateFilter): boolean {
-  if (state === "all" || state === "park") return true;
+  if (state === "all") return true;
+  if (state === "work" || state === "park") return pausedRunColumn(run) === state;
   if (state === "wait") return (run.lane_counts?.waiting ?? 0) > 0 || (run.lanes ?? []).some((l) => l.state === "awaiting_input");
   return false;
 }
