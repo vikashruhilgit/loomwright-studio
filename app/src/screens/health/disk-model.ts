@@ -86,4 +86,4 @@ export function cleanOutcomeText(c: DiskCleanRecord): string {
 
 /** The page's honest limits. */
 export const DISK_LIMITS =
-  "Folder sizes come from du, so space two folders share (APFS clones, pnpm's hard links) is counted in each, and the sections can add up to more than is used. Docker's sizes and reclaimable figures are Docker's own. Nothing on this page deletes anything: every cleanup is its own approval card, and the kernel checks it again before it runs.";
+  "Folder sizes come from du, so space two folders share (APFS clones, pnpm's hard links) is counted in each, and the sections can add up to more than is used. Docker's sizes and reclaimable figures are Docker's own. Measuring never deletes anything. A cleanup acts only after you approve its own card, and the kernel checks it again just before it runs. Once it runs, only a move to the Trash can be undone: each cleanup says whether it can.";

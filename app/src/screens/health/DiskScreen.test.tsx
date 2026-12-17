@@ -142,6 +142,16 @@ describe("the disk detail page (D133)", () => {
     expect(fake.requestsTo("POST /health/disk/clean")).toHaveLength(0);
   });
 
+  it("the page's limits never claim a cleanup can't delete: only a move to the Trash can be undone", async () => {
+    const fake = world();
+    render(<DiskScreen api={fake.bridge} now={() => NOW} />);
+    await settle();
+    const text = screen.getByTestId(IDS.screen).textContent ?? "";
+    expect(text).toContain("Measuring never deletes anything.");
+    expect(text).toContain("only a move to the Trash can be undone");
+    expect(text).not.toContain("Nothing on this page deletes anything");
+  });
+
   it("shows the kernel's refusal of an unsafe or no-longer-offered target in its words", async () => {
     const fake = world();
     fake.route("POST /health/disk/clean", () => ({ ok: false as const, status: 409, body: { error: "refused", message: "/Users/owner/Downloads/Xcode_16.dmg is a link: Studio never moves a link's target." } }));
