@@ -233,7 +233,7 @@ function scopeHoldWords(q: LaneQuestion, scope: ScopeHoldView): string {
   if (scope.waits_for !== null) return `${q.lane} waits for ${scope.waits_for} (you chose Serialize). Loomwright brings its work into ${q.lane} once ${scope.waits_for} is ready for release.`;
   if (scope.gate === "scope_clear") return `${q.lane} is held before it writes code, and its scope check is clear: the run's coordinator continues it. Nothing to decide.`;
   if (scope.gate === "LP-SCOPE") return `${q.lane} saved a plan that reaches files outside its item's Touches, and is held before it writes code.`;
-  if (scope.gate === "AUT-OVERLAP") return `${q.lane} saved its plan and is held before it writes code: its files may overlap another lane of this wave.`;
+  if (scope.gate === "AUT-OVERLAP") return `${q.lane} saved its plan and is held before it writes code: its files may overlap another lane of this run.`;
   return `${q.lane} saved its plan and is held before it writes code.`;
 }
 
