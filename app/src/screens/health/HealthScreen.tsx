@@ -7,18 +7,20 @@
 // process the kernel marks a leftover (a saved checkout's, worktree's or lane's, with no live session on its parent
 // chain) is labelled so with the kernel's reason; everything else is report-only. Every string from the kernel is a
 // React text child, never markup.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ApiResult, HealthFreshness, HealthHoldRun, HealthKillRecord, HealthProcess, HealthReading, HealthResponse, StudioBridge } from "../../api/contract";
 import { DISK_HASH, DISK_TEST_IDS } from "./disk-model";
 import { HoldControls, KillControl, Optimise, RecentKills } from "./HealthActions";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { ClippedValue } from "../../components/CopyValue/CopyValue";
+import { Icon } from "../../components/icons";
 import { formatHomePath } from "../../shell/home-path";
 import { useHomeDir } from "../../shell/useHomeDir";
 import {
   HEALTH_TEST_IDS as IDS,
   HONEST_LIMITS,
+  PROCESSES_ABOUT,
   PAGE_POLL_MS,
   PAUSE_ALL_TEXT,
   admissionText,
@@ -29,7 +31,9 @@ import {
   formatMb,
   holdText,
   memoryView,
+  ownerBadge,
   ownerText,
+  processName,
   sourceText,
 } from "./model";
 
@@ -162,6 +166,54 @@ function MemoryStat({ reading }: { readonly reading: HealthReading }) {
   );
 }
 
+/** Disk free: the first volume as the headline with a plain-ink bar, any other volume as a line, and the way in to the
+ *  disk detail page (D133). */
+function DiskStat({ reading }: { readonly reading: HealthReading }) {
+  const head = reading.disks[0];
+  return (
+    <div className="health-stat health-stat-disk" data-testid={IDS.disks}>
+      <div className="health-disk-head">
+        <p className="health-label">Disk free</p>
+        {head === undefined ? (
+          <p className="health-detail">Not reported.</p>
+        ) : (
+          <>
+            <p className="health-value">{`${formatMb(head.free_mb)} free`}</p>
+            {head.total_mb <= 0 ? null : (
+              <div className="health-bar" role="meter" aria-label={`Disk used on ${head.mount}`} aria-valuemin={0} aria-valuemax={head.total_mb} aria-valuenow={head.total_mb - head.free_mb} aria-valuetext={`${formatMb(head.free_mb)} free of ${formatMb(head.total_mb)}`}>
+                <span className="health-bar-fill" style={{ width: `${Math.round(((head.total_mb - head.free_mb) / head.total_mb) * 1000) / 10}%` }} />
+              </div>
+            )}
+          </>
+        )}
+      </div>
+      <div className="health-disk-volumes">
+        {reading.disks.length === 0 ? null : (
+          <ul className="health-list">
+            {reading.disks.map((d) => (
+              <li key={d.mount} className="health-disk">
+                <span className="health-num">{`${formatMb(d.free_mb)} free of ${formatMb(d.total_mb)}`}</span>
+                <span className="health-detail">
+                  {"on "}
+                  <span className="health-mono health-disk-mount">{d.mount}</span>
+                  {d.holds.length === 0 ? "" : ` · holds ${d.holds.join(", ")}`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="health-detail" data-testid={IDS.diskWarning}>
+          {diskWarningText(reading)}
+        </p>
+      </div>
+      <a className="health-disk-link" href={DISK_HASH} data-testid={DISK_TEST_IDS.link}>
+        What is using the space, and what is safe to clean
+        <Icon name="back" className="health-glyph health-disk-link-glyph" />
+      </a>
+    </div>
+  );
+}
+
 function Machine({ reading }: { readonly reading: HealthReading }) {
   const { load, cpus, memory } = reading;
   const warnings = reading.warnings;
@@ -186,28 +238,7 @@ function Machine({ reading }: { readonly reading: HealthReading }) {
         />
         <MemoryStat reading={reading} />
         <Stat testId={IDS.swap} label="Swap used" value={swap} />
-      </div>
-      <div className="health-disks" data-testid={IDS.disks}>
-        <p className="health-label">Disk free</p>
-        {reading.disks.length === 0 ? (
-          <p className="health-detail">Not reported.</p>
-        ) : (
-          <ul className="health-list">
-            {reading.disks.map((d) => (
-              <li key={d.mount} className="health-disk">
-                <span className="health-mono">{d.mount}</span>
-                <span className="health-num">{`${formatMb(d.free_mb)} free of ${formatMb(d.total_mb)}`}</span>
-                {d.holds.length === 0 ? null : <span className="health-detail">{`holds ${d.holds.join(", ")}`}</span>}
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="health-detail" data-testid={IDS.diskWarning}>
-          {diskWarningText(reading)}
-        </p>
-        <a className="health-disk-link" href={DISK_HASH} data-testid={DISK_TEST_IDS.link}>
-          What is using the space, and what is safe to clean…
-        </a>
+        <DiskStat reading={reading} />
       </div>
     </section>
   );
@@ -218,59 +249,117 @@ function PauseAndHold({ api, reading, holds, home, onDone }: { readonly api: Stu
   return (
     <section className="health-section" aria-label="Pausing and holding" data-testid={IDS.pause}>
       <h2 className="health-heading">Pausing and holding</h2>
-      <p className="health-text">{PAUSE_ALL_TEXT}</p>
-      <p className="health-text">{holdText(reading)}</p>
-      <HoldControls api={api} reading={reading} holds={holds} home={home} onDone={onDone} />
-      {admission === null ? null : (
-        <p className="health-text" data-testid={IDS.admission}>
-          {admission} <span className="health-detail">This is Loomwright's own behaviour, not a Studio setting.</span>
-        </p>
-      )}
+      <dl className="health-facts">
+        <dt>Pause all</dt>
+        <dd className="health-text">{PAUSE_ALL_TEXT}</dd>
+        <dt>Hold a run</dt>
+        <dd>
+          <p className="health-text">{holdText(reading)}</p>
+          <HoldControls api={api} reading={reading} holds={holds} home={home} onDone={onDone} />
+        </dd>
+        {admission === null ? null : (
+          <>
+            <dt>New lanes</dt>
+            <dd className="health-text" data-testid={IDS.admission}>
+              {admission} <span className="health-detail">This is Loomwright's own behaviour, not a Studio setting.</span>
+            </dd>
+          </>
+        )}
+      </dl>
     </section>
   );
 }
 
+/** One process: its short name and PID, one owner badge, and its numbers; the full command, folder, owner and the
+ *  kernel's reason sit behind the row's disclosure. Kill… stays on the row for a leftover. */
 function ProcessRow({ api, p, home, onAsked }: { readonly api: StudioBridge; readonly p: HealthProcess; readonly home: string | undefined; readonly onAsked: () => void }) {
+  const [open, setOpen] = useState(false);
+  const detailsId = useId();
+  const name = processName(p.command);
   return (
-    <tr className="health-row" data-testid={IDS.processRow} data-pid={p.pid} data-owner={p.owner.kind} data-leftover={p.kill.offered ? "yes" : "no"}>
-      <td className="health-num">
-        <ClippedValue value={String(p.pid)} what="PID" />
-      </td>
-      <td className="health-cmd">
-        <ClippedValue value={p.command} what="command" mono testId={IDS.processCommand} />
-        {p.cwd === null ? null : <ClippedValue value={p.cwd} display={formatHomePath(p.cwd, home)} what="folder" className="health-detail" />}
-      </td>
-      <td>
-        <span className="health-owner">{ownerText(p.owner)}</span>
-        {p.kill.offered ? <Badge tone="neutral">leftover</Badge> : null}
-        <span className="health-detail">{p.kill.why}</span>
-        {p.kill.offered ? <KillControl api={api} p={p} onAsked={onAsked} /> : null}
-      </td>
-      <td className="health-num">{formatAge(p.age_s)}</td>
-      <td className="health-num">{`${p.cpu_pct.toFixed(1)}%`}</td>
-      <td className="health-num">{formatMb(p.rss_mb)}</td>
-    </tr>
+    <>
+      <tr className="health-row" data-testid={IDS.processRow} data-pid={p.pid} data-owner={p.owner.kind} data-leftover={p.kill.offered ? "yes" : "no"} data-open={open ? "yes" : "no"}>
+        <td className="health-proc">
+          <button type="button" className="health-proc-toggle" aria-expanded={open} aria-controls={detailsId} title={p.command} onClick={() => setOpen((o) => !o)} data-testid={IDS.processToggle}>
+            <Icon name="back" className="health-glyph health-proc-chevron" />
+            <span className="health-proc-name">{name}</span>
+          </button>
+          <span className="health-proc-pid">{p.pid}</span>
+        </td>
+        <td className="health-owner-cell">
+          <span className="health-owner" title={ownerText(p.owner)}>
+            {ownerBadge(p.owner)}
+          </span>
+          {p.kill.offered ? <Badge tone="neutral">leftover</Badge> : null}
+        </td>
+        <td className="health-num">{`${p.cpu_pct.toFixed(1)}%`}</td>
+        <td className="health-num">{formatMb(p.rss_mb)}</td>
+        <td className="health-num health-age">{formatAge(p.age_s)}</td>
+        <td className="health-act">{p.kill.offered ? <KillControl api={api} p={p} onAsked={onAsked} /> : null}</td>
+      </tr>
+      <tr className="health-row-details" id={detailsId} hidden={!open}>
+        <td colSpan={6}>
+          <dl className="health-facts health-facts-compact">
+            <dt>Command</dt>
+            <dd>
+              <ClippedValue value={p.command} what="command" mono testId={IDS.processCommand} />
+            </dd>
+            <dt>PID</dt>
+            <dd>
+              <ClippedValue value={String(p.pid)} what="PID" mono />
+            </dd>
+            {p.cwd === null ? null : (
+              <>
+                <dt>Folder</dt>
+                <dd>
+                  <ClippedValue value={p.cwd} display={formatHomePath(p.cwd, home)} what="folder" mono />
+                </dd>
+              </>
+            )}
+            <dt>Owner</dt>
+            <dd className="health-text">{ownerText(p.owner)}</dd>
+            <dt>{p.kill.offered ? "Why Kill… is offered" : "What to do"}</dt>
+            <dd className="health-text" data-testid={IDS.processWhy}>
+              {p.kill.why}
+            </dd>
+          </dl>
+        </td>
+      </tr>
+    </>
+  );
+}
+
+function About({ label, children, testId }: { readonly label: string; readonly children: string; readonly testId?: string }) {
+  return (
+    <details className="health-about" data-testid={testId}>
+      <summary>{label}</summary>
+      <p className="health-text">{children}</p>
+    </details>
   );
 }
 
 function Processes({ api, reading, home, onAsked }: { readonly api: StudioBridge; readonly reading: HealthReading; readonly home: string | undefined; readonly onAsked: () => void }) {
   return (
     <section className="health-section" aria-label="Processes" data-testid={IDS.processes}>
-      <h2 className="health-heading">Heaviest processes</h2>
-      <p className="health-detail">
-        The top processes by CPU and by memory. A leftover is a process in one of your saved checkouts, their worktrees or lanes with no live session on its parent chain: Kill… asks for an approval card naming it. Everything else is report-only.
-      </p>
+      <div className="health-section-head">
+        <h2 className="health-heading">Heaviest processes</h2>
+        <About label="About this list" testId={IDS.processesAbout}>
+          {PROCESSES_ABOUT}
+        </About>
+      </div>
       {reading.processes_note === null ? null : <p className="health-detail">{reading.processes_note}</p>}
       {reading.processes.length === 0 ? null : (
         <table className="health-table">
           <thead>
             <tr>
-              <th scope="col">PID</th>
-              <th scope="col">Command</th>
+              <th scope="col">Process</th>
               <th scope="col">Owner</th>
-              <th scope="col">Age</th>
-              <th scope="col">CPU</th>
-              <th scope="col">Memory</th>
+              <th scope="col" className="health-th-num">CPU</th>
+              <th scope="col" className="health-th-num">Memory</th>
+              <th scope="col" className="health-th-num">Age</th>
+              <th scope="col">
+                <span className="health-sr-only">Action</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -313,7 +402,7 @@ export function HealthScreen({ api, pollMs }: HealthScreenProps) {
           <Processes api={api} reading={reading} home={home} onAsked={refetch} />
           <RecentKills kills={kills} />
           <Optimise api={api} reading={reading} home={home} />
-          <p className="health-detail health-limits">{HONEST_LIMITS}</p>
+          <About label="About these numbers">{HONEST_LIMITS}</About>
         </div>
       )}
     </div>

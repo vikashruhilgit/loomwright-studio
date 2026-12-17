@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HealthReading } from "../../api/contract";
-import { dockHealthTip, dockMachineText, formatAge, formatLoad, formatMb, memoryView, ownerText } from "./model";
+import { dockHealthTip, dockMachineText, formatAge, formatLoad, formatMb, memoryView, ownerBadge, ownerText, processName } from "./model";
 
 describe("the System health words", () => {
   it("says sizes, loads and ages as people do", () => {
@@ -47,5 +47,24 @@ describe("the System health words", () => {
     expect(memoryView(reading({ compressed_mb: null, pressure: null })).detail).toBe("Memory pressure: not reported on this OS · 8 GB available");
     // A reading that says more is available than installed never draws a negative bar.
     expect(memoryView(reading({ available_mb: 30000 })).used_mb).toBe(0);
+  });
+});
+
+describe("processName: what the process table leads with", () => {
+  it("names an app by its executable, an interpreter by its script, and anything else by its program", () => {
+    expect(processName("/Applications/Xcode.app/Contents/MacOS/Xcode")).toBe("Xcode");
+    expect(processName("/Applications/Loomwright Studio.app/Contents/Frameworks/Loomwright Studio Helper (Renderer).app/Contents/MacOS/Loomwright Studio Helper (Renderer) --type=renderer --user-data-dir=/Users/o/Library/Application Support/Loomwright Studio")).toBe("Loomwright Studio Helper (Renderer)");
+    expect(processName("/Users/o/.nvm/versions/node/v24.11.1/bin/node /Users/o/.loomwright-studio/app/0.0.0/dist/daemon.js --launchd")).toBe("node daemon.js");
+    expect(processName("/usr/local/bin/node --max-old-space-size=4096 node_modules/vitest/dist/workers/forks.js")).toBe("node forks.js");
+    expect(processName("claude -p --output-format stream-json")).toBe("claude");
+    expect(processName("/bin/zsh")).toBe("zsh");
+  });
+
+  it("gives Studio's own processes and every other owner one short badge", () => {
+    expect(ownerBadge({ kind: "studio", part: "kernel" })).toBe("Studio kernel");
+    expect(ownerBadge({ kind: "studio", part: "app" })).toBe("Studio app");
+    expect(ownerText({ kind: "studio", part: "kernel" })).toBe("Studio's own kernel");
+    expect(ownerBadge({ kind: "other" })).toBe("Other");
+    expect(ownerBadge({ kind: "checkout", checkout: "/x/studio", worktree: "/x/studio/.claude/worktrees/w1" })).toBe("Worktree w1");
   });
 });
