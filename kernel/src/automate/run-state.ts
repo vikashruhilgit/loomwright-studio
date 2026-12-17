@@ -34,6 +34,7 @@
 // only `node:` builtins and `../loomwright/lanes.ts` (itself only builtins): never
 // the Agent SDK, the session manager or `kernel.ts`.
 import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
+import type { BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { isLaneDirOf, psRead, readLaneTable, readLanesOf } from "../loomwright/lanes.js";
 import type { LaneCounts, LaneKernelState, LaneTableRow, LiveLane, PsRead } from "../loomwright/lanes.js";
@@ -278,6 +279,87 @@ function readLock(checkout: string): RunLock {
 }
 
 /**
+ * D122: what one run-folder `.md` file reads as, kept per folder and keyed on the file's `lstat`. Live, 2026-12-16
+ * (kernel pid 12570), the main thread stalled 5 to 10 s at a time in `readFileSync` and `lstatSync` (a macOS `sample`:
+ * 962 of 1,692 samples, mostly young-generation GC on the run files' text). A replay on a copy of the owner's data dir
+ * and checkouts measured why: `readRunState` ran about 4 times a second (the unattended update check per saved
+ * project, and the Manager stop wake's `activeRunId` and `resumeComing` per stop, on every 1 s tick), and each call
+ * opened all ~1,750 `.md` files of the two Loomwright checkouts and read and parsed every run file (16 MB) again,
+ * though almost none had changed: 503 reads in 120 s, 14.1 s of the main thread. Now an unchanged file is read once:
+ * every call still `lstat`s each name, so a file Loomwright rewrote (in place or by rename: either moves its ctime, and a
+ * rename its inode) is read again on that same call, and no caller ever sees older content than its own `lstat`. Reads only.
+ */
+type CachedRead = RunFile | "skip" | "run_file_name_unusable" | "run_file_too_large";
+
+interface CacheEntry {
+  readonly key: string;
+  readonly read: CachedRead;
+}
+
+/** At most this many run folders are kept (each checkout is one; a test suite makes thousands); the oldest goes first. */
+const MAX_CACHED_FOLDERS = 64;
+
+const runFileCache = new Map<string, Map<string, CacheEntry>>();
+
+function folderCache(dir: string): Map<string, CacheEntry> {
+  let cache = runFileCache.get(dir);
+  if (cache === undefined) {
+    cache = new Map();
+    runFileCache.set(dir, cache);
+    for (const old of runFileCache.keys()) {
+      if (runFileCache.size <= MAX_CACHED_FOLDERS) break;
+      runFileCache.delete(old);
+    }
+  }
+  return cache;
+}
+
+/** Device, inode, size, and modification and change times to the nanosecond: any write or rename moves one. */
+function statKey(st: BigIntStats): string {
+  return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+}
+
+/**
+ * Run-folder file `name` in `dir`, through `cache`: `skip` when it is not a run file (a symlink or anything but a
+ * regular file is not one Loomwright wrote; neither is a file without the run-file title, or one whose run file has no
+ * usable status), else the reason the read fails, else the run. Read again only when its `lstat` changed. Throws what
+ * `lstat` or a read throws, for the caller to fail closed on (an entry is kept only once its read succeeded).
+ */
+function cachedRunFile(cache: Map<string, CacheEntry>, dir: string, name: string): CachedRead {
+  const path = join(dir, name);
+  const st = lstatSync(path, { bigint: true });
+  if (!st.isFile()) {
+    cache.delete(name);
+    return "skip";
+  }
+  const key = statKey(st);
+  const kept = cache.get(name);
+  if (kept !== undefined && kept.key === key) return kept.read;
+  const read = readRunFileAt(path, name, st.size);
+  cache.set(name, { key, read });
+  return read;
+}
+
+/** One run-folder file read as `readRunState` always has: the title first, then the name, the size and the text. */
+function readRunFileAt(path: string, name: string, size: bigint): CachedRead {
+  if (!head(path, RUN_FILE_TITLE.length + 1).startsWith(RUN_FILE_TITLE)) return "skip";
+  const runId = name.slice(0, -".md".length);
+  if (!isRunId(runId)) return "run_file_name_unusable";
+  if (size > BigInt(MAX_RUN_FILE_BYTES)) return "run_file_too_large";
+  const run = parseRunFile(runId, readFileSync(path, "utf8"));
+  // Shared by every later call while the file is unchanged, so no caller may change it.
+  return run === undefined ? "skip" : deepFreeze(run);
+}
+
+function deepFreeze<T>(value: T): T {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const v of Object.values(value)) deepFreeze(v);
+  }
+  return value;
+}
+
+/**
  * Loomwright's run state in `checkout`: every run file found by its title, and the
  * run lock. A folder that does not exist is no runs; anything else that cannot be
  * read (the folder, a candidate file, an oversize run file, a run file whose name
@@ -299,16 +381,13 @@ export function readRunState(checkout: string, opts: { readonly ps?: PsRead; rea
     const tables = new Map<string, readonly LaneTableRow[]>();
     const kernelStates = new Map<string, ReadonlyMap<string, LaneKernelState>>();
     const laneFiles = new Map<string, ReadonlyMap<string, RunFile>>();
+    const cache = folderCache(dir);
     for (const name of names) {
-      const path = join(dir, name);
-      // A symlink or anything but a regular file is not a run file Loomwright wrote.
-      if (!lstatSync(path).isFile()) continue;
-      if (!head(path, RUN_FILE_TITLE.length + 1).startsWith(RUN_FILE_TITLE)) continue;
-      const runId = name.slice(0, -".md".length);
-      if (!isRunId(runId)) return { ok: false, reason: "run_file_name_unusable" };
-      if (lstatSync(path).size > MAX_RUN_FILE_BYTES) return { ok: false, reason: "run_file_too_large" };
-      const run = parseRunFile(runId, readFileSync(path, "utf8"));
-      if (run === undefined) continue;
+      const read = cachedRunFile(cache, dir, name);
+      if (read === "skip") continue;
+      if (read === "run_file_name_unusable" || read === "run_file_too_large") return { ok: false, reason: read };
+      const run = read;
+      const runId = run.run_id;
       if (run.status === "done") {
         // A done run's table only ties its lane files to it; one that can't be read ties none.
         const table = readLaneTable(checkout, runId);
@@ -326,6 +405,9 @@ export function readRunState(checkout: string, opts: { readonly ps?: PsRead; rea
       laneFiles.set(runId, laneFolderFiles(checkout, runId, table, lanes.states));
       runs.push({ ...run, ...(lanes.live.length === 0 ? {} : { lanes: lanes.live }), ...(lanes.counts === null ? {} : { lane_counts: lanes.counts }) });
     }
+    // A name no longer in the folder is dropped, so the cache never outgrows the folder.
+    const present = new Set(names);
+    for (const name of cache.keys()) if (!present.has(name)) cache.delete(name);
     return { ok: true, runs: withLanes(runs, tables, kernelStates, laneFiles), lock: readLock(checkout) };
   } catch {
     return { ok: false, reason: "run_state_unreadable" };

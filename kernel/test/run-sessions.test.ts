@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AUTOMATE_RUN_KEY, laterRunSessionOf, runLaunchOf } from "../src/automate/run-sessions.js";
+import { AUTOMATE_RUN_KEY, LATER_RUN_SESSIONS_SQL, laterRunSessionOf, laterRunSessionsOf, runLaunchOf } from "../src/automate/run-sessions.js";
 import { Store } from "../src/store/index.js";
 
 let tmp: string;
@@ -74,5 +74,41 @@ describe("laterRunSessionOf", () => {
     launched(243, { kind: "review_pr", repo: "o/r", pr: 18, checkout: "/w/sandbox" });
     expect(later(240)).toBe(242);
     expect(later(241)).toBe(243);
+  });
+});
+
+// D122: the Manager stop wake asks this for up to 20 stops twice on every 1 s tick. On the owner's 15k-row queue the old
+// join scanned every queue row, building its step key, about 10 ms a call (20% of the main thread in a replay's profile).
+describe("D122: later run sessions read through the step key index", () => {
+  const RUN = { kind: "resume", run_id: "automate-2026-12-16-001", repo: "o/r", checkout: "/w/sandbox" };
+
+  it("searches work_steps by its key index and the queue by id, never scanning the queue", () => {
+    const plan = store
+      .prepare<[number], { detail: string }>(`EXPLAIN QUERY PLAN ${LATER_RUN_SESSIONS_SQL}`)
+      .all(0)
+      .map((r) => r.detail);
+    expect(plan.some((d) => /SEARCH w USING INDEX .*\(key>\? AND key<\?\)/.test(d))).toBe(true);
+    expect(plan.some((d) => /SEARCH q USING INTEGER PRIMARY KEY/.test(d))).toBe(true);
+    expect(plan.some((d) => /^SCAN q\b/.test(d))).toBe(false);
+  });
+
+  it("reads the same sessions as before among steps of other shapes, a decoy key and other kinds of step", () => {
+    launched(300, RUN);
+    launched(301, RUN);
+    // A step key with an extra part reads as queue id 1 to the cast: the key equality still refuses it.
+    store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run("event:1:x:automate-run", JSON.stringify({ session_id: 999 }));
+    // Another step of the same queue row, a trigger step and a failed launch: none starts a run session.
+    store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run("event:2:automate-run-reply", JSON.stringify({ session_id: 998 }));
+    store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run("trigger:2:automate-run", JSON.stringify({ session_id: 997 }));
+    const id = nextEvent++;
+    store.prepare("INSERT INTO event_queue (id, kind, payload_json, status) VALUES (?, 'message', ?, 'done')").run(id, JSON.stringify({ agent: "mason", [AUTOMATE_RUN_KEY]: RUN }));
+    store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'failed', ?)").run(`event:${id}:automate-run`, JSON.stringify({ session_id: 996 }));
+    launched(302, RUN);
+
+    const launch = runLaunchOf(store, 300);
+    if (launch === undefined) throw new Error("expected a launch");
+    expect(laterRunSessionsOf(store, 300, launch)).toEqual([301, 302]);
+    expect(laterRunSessionsOf(store, 301, launch)).toEqual([302]);
+    expect(laterRunSessionsOf(store, 302, launch)).toEqual([]);
   });
 });
