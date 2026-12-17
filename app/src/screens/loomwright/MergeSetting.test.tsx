@@ -51,7 +51,7 @@ describe("the merge setting", () => {
     fireEvent.click(screen.getByTestId("loomwright-settings-merge-save"));
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-merge").getAttribute("data-value")).toBe("auto"));
     expect(fake.state.sent).toEqual([{ value: "auto" }]);
-    expect(screen.getByTestId("loomwright-settings-merge-saved").textContent).toMatch(/Saved by Loomwright/);
+    expect(screen.getByTestId("loomwright-settings-merge-saved").textContent).toMatch(/Saved by Loomwright\. A run reads it at its next item; a parallel run.s lanes started before now keep the value they started with\./);
   });
 
   it("shows Loomwright's refusal in words, and the value stays", async () => {

@@ -66,7 +66,7 @@ export function MergeSetting({ api, workspace, pollMs }: { readonly api: StudioB
     else if (reply.body.ok !== true) {
       setSaid(reply.body.awaiting_approval ? "Not saved yet: it waits for your approval in Approvals." : "Not saved: Loomwright didn't confirm it.");
     } else {
-      setSaid("Saved by Loomwright. Each run reads it before its next item.");
+      setSaid("Saved by Loomwright. A run reads it at its next item; a parallel run's lanes started before now keep the value they started with.");
       form.saved();
     }
     reload();
@@ -96,7 +96,7 @@ export function MergeSetting({ api, workspace, pollMs }: { readonly api: StudioB
         </SelectField>
       </div>
       <p className="loomwright-quiet" data-testid="loomwright-settings-merge-help">
-        {`${MERGE_HELP[shown]} One setting for this project, read by Loomwright at each run's next item. Studio itself never merges.`}
+        {`${MERGE_HELP[shown]} One setting for this project: a run reads it at its next item, and each lane of a parallel run when the lane is created. Studio itself never merges.`}
       </p>
       <div className="loomwright-queue-start-row">
         <Button size="row" variant="primary" loading={busy} disabled={!dirty} onClick={() => void save()} data-testid="loomwright-settings-merge-save">
