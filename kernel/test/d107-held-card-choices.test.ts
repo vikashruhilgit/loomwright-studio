@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   approvalView,
   decideApproval,
+  DISK_CLEAN_CARD_SOURCE,
   getApproval,
   HEALTH_KILL_CARD_SOURCE,
   heldChoicesOf,
@@ -41,7 +42,7 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-const SOURCES = [HEALTH_KILL_CARD_SOURCE, KERNEL_HELD_CARD_SOURCE, LANE_WATCHDOG_CARD_SOURCE, RUN_STALL_CARD_SOURCE, STEP_LOOP_CARD_SOURCE, RUN_LOGIN_CARD_SOURCE, MANAGER_ESCALATION_CARD_SOURCE] as const;
+const SOURCES = [HEALTH_KILL_CARD_SOURCE, DISK_CLEAN_CARD_SOURCE, KERNEL_HELD_CARD_SOURCE, LANE_WATCHDOG_CARD_SOURCE, RUN_STALL_CARD_SOURCE, STEP_LOOP_CARD_SOURCE, RUN_LOGIN_CARD_SOURCE, MANAGER_ESCALATION_CARD_SOURCE] as const;
 
 function held(source: string, payload: Record<string, unknown> = {}): number {
   return requestApproval(store, { agent: "lw-manager", sessionId: null, action: `a ${source} card`, payload: { source, ...payload }, source: "tool", notify: false }, NOW).id;

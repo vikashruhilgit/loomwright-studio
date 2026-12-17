@@ -218,7 +218,7 @@ async function screenshots(page: Page, testInfo: TestInfo): Promise<void> {
   }
 }
 
-test("right-click → Copy on a cut-off command copies it; right-click → Paste puts it in a field; the Copy control copies the full value", async ({}, testInfo) => {
+test("right-click → Copy on a process's full command copies it; right-click → Paste puts it in a field; the Copy control copies the full value", async ({}, testInfo) => {
   const page = await open();
   await captureMenus(app as ElectronApplication);
   const electronApp = app as ElectronApplication;
@@ -231,11 +231,13 @@ test("right-click → Copy on a cut-off command copies it; right-click → Paste
   expect(editRoles).toEqual(expect.arrayContaining(["undo", "redo", "cut", "copy", "paste", "selectall"]));
 
   await page.getByRole("button", { name: "System health" }).click();
+  // A process row leads with its short name, the full command on hover; its details show the whole command.
   const row = page.getByTestId("health-process").first();
-  const command = row.getByTestId("health-process-command-text");
+  await expect(row.getByTestId("health-process-toggle")).toHaveAttribute("title", COMMAND);
+  await row.getByTestId("health-process-toggle").click();
+  const command = page.getByTestId("health-process-command-text").first();
+  await expect(command).toBeVisible();
   await expect(command).toHaveAttribute("title", COMMAND);
-  // The cell is cut off with an ellipsis: the visible part is shorter than the command.
-  expect(await command.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
 
   // Select the whole command as the owner would (a triple-click), then right-click it.
   await command.click({ clickCount: 3 });
@@ -262,11 +264,12 @@ test("right-click → Copy on a cut-off command copies it; right-click → Paste
 
   // The Copy control beside the command copies the full command, not its visible part.
   await electronApp.evaluate(({ clipboard }) => clipboard.writeText(""));
-  await row.hover();
-  const copy = row.getByRole("button", { name: "Copy command" });
+  const commandFact = page.getByTestId("health-process-command").first();
+  await commandFact.hover();
+  const copy = commandFact.getByRole("button", { name: "Copy command" });
   await expect(copy).toBeVisible();
   await copy.click();
-  await expect(row.getByRole("button", { name: "Copied" })).toBeVisible();
+  await expect(commandFact.getByRole("button", { name: "Copied" })).toBeVisible();
   await expect.poll(() => electronApp.evaluate(async ({ clipboard }) => clipboard.readText())).toBe(COMMAND);
 
   // Right-click a web link → Copy Link Address: the item runs main.ts's own `copyLink`, which awaits the clipboard.
