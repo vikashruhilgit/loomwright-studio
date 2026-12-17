@@ -52,7 +52,7 @@ import { appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
-import { COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_REARMED_EVENT, COORDINATOR_WAKE_REF, LANE_STATES_EVENT, isRepeatWake, queuedLaunchOf } from "../loomwright/coordinator-wake.js";
+import { COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_REARMED_EVENT, COORDINATOR_WAKE_REF, LANE_STATES_EVENT, isRepeatWake } from "../loomwright/coordinator-wake.js";
 import { requestWake } from "../loomwright/wake-supervisor.js";
 import { lastCoordinatorMessage } from "../loomwright/run-stall.js";
 import { KERNEL_CARD_WAKE_BYS, ownerDecisionProgress, recheckKernelCards } from "./kernel-cards.js";

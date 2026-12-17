@@ -125,7 +125,7 @@ import type { Store } from "../store/index.js";
 import { appendEvent, isPositiveId, messageOf } from "../loop/internal.js";
 import type { EventContext, EventSessions } from "../loop/types.js";
 import { resolvedPath } from "../protected-paths.js";
-import { AdmissionRefusedError, ENDED_STATUSES, SessionError, hasEnded, isContinuableStatus } from "../sessions/types.js";
+import { AdmissionRefusedError, ENDED_STATUSES, RUN_WAKE_NOTE_MAX, SessionError, hasEnded, isContinuableStatus } from "../sessions/types.js";
 import type { SessionHandle, ToolPolicy } from "../sessions/types.js";
 import { CLAIM_OFF_OWNERS, studioClaimHolder } from "../sessions/kernel-env.js";
 import { prClaimOf } from "../playbooks/types.js";
@@ -657,11 +657,8 @@ function staleCoordinatorWake(store: Store, read: Extract<ReturnType<typeof read
 function joinNotes(step: string | undefined, others: string | undefined): string | undefined {
   if (step === undefined) return others;
   if (others === undefined) return step;
-  return `${step}\n\nAlso joined to this session: ${others}`.slice(0, RUN_WAKE_NOTE_CEILING);
+  return `${step}\n\nAlso joined to this session: ${others}`.slice(0, RUN_WAKE_NOTE_MAX);
 }
-
-/** The longest run note a run policy takes (the session layer's `RUN_WAKE_NOTE_MAX`). */
-const RUN_WAKE_NOTE_CEILING = 4_000;
 
 /** A resume payload's `coordinator_wake`, checked: absent, or a positive integer (a `lane_runs` id). */
 function coordinatorWakeOf(r: Readonly<Record<string, unknown>>, bad: (what: string) => TypeError): { readonly coordinator_wake?: number } {

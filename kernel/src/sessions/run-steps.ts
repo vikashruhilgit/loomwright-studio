@@ -27,7 +27,7 @@
 // (`exited`, with its code); a process group that is gone (or a pgid whose leader is another process now) with no `exit`
 // means it died (`died`). The owner's Stop or Kill of the session that started it, and the kill switch, kill its group
 // (`killed`): those were the owner's intent before the step left the session. Then the step is settled once: its run's
-// coordinator is woken (`queueCoordinatorWake`, D63's own gates first, `wakeBlock`), and the resumed coordinator
+// coordinator is woken (`requestWake`, D124; D63's own gates first, `wakeBlock`), and the resumed coordinator
 // reconciles the run (a wave with no wave PR is built again, Loomwright's step 9); when a block that clears by itself
 // stands (a live coordinator, the run lock) it waits for the next pass; when nothing will wake it (Manual mode, the
 // owner's Stop, the kill switch, a run with no linked lanes), the owner gets a notification naming the step and why.
