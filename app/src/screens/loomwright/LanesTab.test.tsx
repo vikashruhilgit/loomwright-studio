@@ -2,7 +2,7 @@
 // The Lanes page: one block per lane of a parallel run (state, step strip, times, tokens, wave, branch, PR, CI, recent
 // progress), its question answered through the Queue tab's own answer route, Stop asked first and sent through the
 // owner's one-lane stop route, and with no run picked the runs to pick from.
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LaneDetail, LanePageView, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
@@ -561,6 +561,44 @@ describe("Tell this lane", () => {
     expect(box().open).toBe(false);
     fireEvent.change(within(block).getByLabelText("Tell this lane"), { target: { value: "draft" } });
     expect(box().open).toBe(true);
+  });
+
+  it("the owner's fold holds while the lane stays ready, and a send's answer opens it again", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: parked("ready") }));
+    let answer: (() => void) | null = null;
+    fake.route(
+      "POST /loomwright/workspaces/:id/lanes/tell",
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve(ok({ ok: true, note_id: "note-1", line: "lane-launch: NOTE_QUEUED — L4 — note-1 — queued" }));
+        }),
+    );
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} pollMs={10} />);
+    const block = (await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement;
+    const box = () => within(block).getByTestId("lanes-tell") as HTMLDetailsElement;
+    const fold = (to: boolean) => {
+      box().open = to;
+      fireEvent(box(), new Event("toggle"));
+    };
+    expect(box().open).toBe(true);
+    // Folded while ready, with nothing new: it stays folded across lane reads, and the DOM agrees.
+    fold(false);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(box().open).toBe(false);
+    // Open, write, send, and fold while the send runs: its answer is a new reason, so the box opens to show it.
+    fold(true);
+    fireEvent.change(within(block).getByLabelText("Tell this lane"), { target: { value: "carry on" } });
+    fireEvent.click(within(block).getByTestId("lanes-tell-send"));
+    await waitFor(() => expect(answer).not.toBeNull());
+    fold(false);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(box().open).toBe(false);
+    await act(async () => {
+      answer?.();
+    });
+    await waitFor(() => expect(box().open).toBe(true));
+    expect(within(block).getByTestId("lanes-tell-said").getAttribute("data-said")).toBe("sent");
   });
 
   it("D116: an owner who clicked into the empty box keeps it, and its focus, when the lane read changes", async () => {

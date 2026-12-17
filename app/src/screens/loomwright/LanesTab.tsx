@@ -668,18 +668,30 @@ function TellLane({ api, workspace, parentRunId, lane, tell, onSent, pollMs }: {
   // closed) and no draft; the reason stays in view on the fold, quietly, since it is a state, not an error. It opens by
   // itself when the lane can be told, or with a draft, a send or its answer, and the owner can open it to draft early.
   // D116: a lane read only ever opens it. Once open it stays open, whatever the lane reads next, so a racy read never
-  // hides a box the owner has clicked into; only the owner's own click on the summary folds it again.
+  // hides a box the owner has clicked into; only the owner's own click on the summary folds it again. The owner's fold
+  // holds until a new reason to open arrives (the lane becomes tellable again, a send starts, or its answer comes), so
+  // state and the native <details> never disagree and a send's answer is never left inside a folded box.
   const wants = ready || text !== "" || busy || said !== null;
+  const reason = wants ? `${ready}|${text !== ""}|${busy}|${said === null ? "" : `${said.tone}:${said.text}`}` : "";
   const [stays, setStays] = useState(wants);
+  const [folded, setFolded] = useState(false);
+  const [seen, setSeen] = useState(reason);
+  if (reason !== seen) {
+    setSeen(reason);
+    if (wants) setFolded(false);
+  }
   if (wants && !stays) setStays(true);
-  const open = wants || stays;
+  const open = !folded && (wants || stays);
   return (
     <details
       className="loomwright-tell"
       open={open}
       // The browser fires toggle for React's own opening too; only the owner's own open or close differs from `open`.
       onToggle={(e) => {
-        if (e.currentTarget.open !== open) setStays(e.currentTarget.open);
+        const now = e.currentTarget.open;
+        if (now === open) return;
+        setFolded(!now);
+        if (now) setStays(true);
       }}
       aria-label={`Tell ${safe(lane)}`}
       data-testid="lanes-tell"
