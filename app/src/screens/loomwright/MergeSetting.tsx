@@ -10,7 +10,7 @@ import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readMergeMode, replyProblem, setMergeMode, usePolledRead } from "./cockpit-api";
-import { Note } from "./parts";
+import { About, Note } from "./parts";
 import { useOwnerDraft } from "./ProjectSettings";
 
 /** Each value in the owner's words: who merges the project's PRs. */
@@ -96,13 +96,16 @@ export function MergeSetting({ api, workspace, pollMs }: { readonly api: StudioB
         </SelectField>
       </div>
       <p className="loomwright-quiet" data-testid="loomwright-settings-merge-help">
-        {`${MERGE_HELP[shown]} One setting for this project: a run reads it at its next item, and each lane of a parallel run when the lane is created. Studio itself never merges.`}
+        {`${MERGE_HELP[shown]} Studio itself never merges.`}
       </p>
       <div className="loomwright-queue-start-row">
         <Button size="row" variant="primary" loading={busy} disabled={!dirty} onClick={() => void save()} data-testid="loomwright-settings-merge-save">
           Save merge setting
         </Button>
       </div>
+      <About>
+        <p>One setting for this project: a run reads it at its next item, and each lane of a parallel run when the lane is created.</p>
+      </About>
       {said !== null ? (
         <p className="loomwright-note" role="status" data-testid="loomwright-settings-merge-saved">
           {said}

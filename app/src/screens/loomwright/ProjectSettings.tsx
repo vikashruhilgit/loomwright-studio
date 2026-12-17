@@ -44,7 +44,7 @@ import { safe } from "../settings/model";
 import { type Reply } from "../schedules/model";
 import { readManager, readManagerAnswers, readOverlapPolicy, readQuestionSettings, replyProblem, saveOverlapPolicy, saveQuestionSettings, send, setManager, usePolledRead, type PolledRead } from "./cockpit-api";
 import { timeText } from "./model";
-import { Note } from "./parts";
+import { About, Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 import { MergeSetting } from "./MergeSetting";
 import { StandingAnswers } from "./StandingAnswers";
@@ -280,11 +280,13 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
               onChange={() => edit({ auto: !auto })}
               data-testid="loomwright-settings-auto-toggle"
             />
-            <span>Let the Manager answer every run question for this project</span>
+            <span>Let the Manager answer every run question for this project, human-only ones included; approval cards stay yours</span>
           </label>
-          <p className="loomwright-quiet" data-testid="loomwright-settings-auto-words">
+          <About label="What auto mode answers">
+          <p data-testid="loomwright-settings-auto-words">
             This includes the questions Loomwright marks human-only, which only you answer otherwise (for example LP-CLARIFY, LP-APPROACH, SUP-OVERLAP, AUT-WAIVE and AUT-DISMISS), and the coordinator's own questions. The Manager hands you only the ones it judges risky or a diversion from the plan. Every answer quotes the run, its lanes, Loomwright's state or the PR's facts. Abandoning, deleting, dismissing or waiving needs a stated reason, and a waived step gets a check to run after the merge. Approval cards (push, pull request, merge, settings, charter changes) always stay yours. Off unless you switch it on.
           </p>
+          </About>
         </fieldset>
       ) : null}
       <p data-testid="loomwright-settings-questions-summary" data-auto={settings.auto_mode === true ? "true" : undefined}>
@@ -331,8 +333,8 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
         <Button size="row" variant="primary" loading={busy} disabled={!dirty} onClick={() => void save()} data-testid="loomwright-settings-questions-save">
           Save question settings
         </Button>
+        <span className="loomwright-quiet">{`For this project only${autoKnown ? ": auto mode and the ticked questions" : ""}.`}</span>
       </div>
-      <p className="loomwright-quiet">{`Saves ${autoKnown ? "auto mode, " : ""}the ticked questions for this project only. Nothing changes until you save.`}</p>
       {saved ? (
         <p className="loomwright-note" role="status">
           Saved.
@@ -479,7 +481,9 @@ function MergeOverlapSettings({ api, workspace, pollMs }: Pick<TabProps, "api" |
           </label>
         ))}
       </fieldset>
-      <p className="loomwright-quiet">A conflict is simple when it stays within all three limits; anything larger, or a binary or delete conflict, is complex. Refuse holds only a complex one. One small hunk can still clash in meaning, so every overlap lists its files.</p>
+      <About label="What counts as a simple conflict">
+        <p>A conflict is simple when it stays within all three limits; anything larger, or a binary or delete conflict, is complex. Refuse holds only a complex one. One small hunk can still clash in meaning, so every overlap lists its files.</p>
+      </About>
       <div className="loomwright-queue-start-row">
         <TextField label="Most files" hint="Conflicted files in a simple conflict." inputMode="numeric" value={shown.files} error={err(files)} disabled={busy} onChange={(e) => edit({ files: e.target.value })} data-testid="loomwright-settings-overlap-files" />
         <TextField label="Most hunks" hint="Conflict hunks in all." inputMode="numeric" value={shown.hunks} error={err(hunks)} disabled={busy} onChange={(e) => edit({ hunks: e.target.value })} data-testid="loomwright-settings-overlap-hunks" />
@@ -489,8 +493,8 @@ function MergeOverlapSettings({ api, workspace, pollMs }: Pick<TabProps, "api" |
         <Button size="row" variant="primary" loading={busy} disabled={!valid || !dirty} onClick={() => void save()} data-testid="loomwright-settings-overlap-save">
           Save merge-overlap setting
         </Button>
+        <span className="loomwright-quiet">Saved by Loomwright for this repo, so every checkout of it reads the same setting.</span>
       </div>
-      <p className="loomwright-quiet">{`Saved by Loomwright for this repo, so a merge from any checkout of it reads the same setting. Nothing changes until you save.`}</p>
       {said !== null ? (
         <p className="loomwright-note" role="status" data-testid="loomwright-settings-overlap-saved">
           {said}

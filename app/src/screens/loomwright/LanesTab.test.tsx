@@ -536,6 +536,26 @@ describe("Tell this lane", () => {
     expect(within(blocks[2] as HTMLElement).queryByTestId("lanes-tell")).toBeNull();
   });
 
+  // D130: the box folds to one line (its reason) while the lane can't be told and nothing is drafted; it opens by itself
+  // when the lane can be told, and folds again when it can't, unless the owner has a draft.
+  it("folds while the lane can't be told and no draft waits, and opens by itself when it can", async () => {
+    const fake = fakeBridge();
+    let tell: LaneDetail["tell"] = "working";
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: parked(tell) }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} pollMs={10} />);
+    const block = (await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement;
+    const box = () => within(block).getByTestId("lanes-tell") as HTMLDetailsElement;
+    expect(box().open).toBe(false);
+    expect(within(block).getByTestId("lanes-tell-status").className).not.toContain("loomwright-problem");
+    tell = "ready";
+    await waitFor(() => expect(box().open).toBe(true));
+    tell = "working";
+    await waitFor(() => expect(box().getAttribute("data-tell")).toBe("working"));
+    await waitFor(() => expect(box().open).toBe(false));
+    fireEvent.change(within(block).getByLabelText("Tell this lane"), { target: { value: "draft" } });
+    expect(box().open).toBe(true);
+  });
+
   it("an install without the note path: Send off, saying it needs Loomwright 18.13.0 or later", async () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: parked("needs_loomwright") }));

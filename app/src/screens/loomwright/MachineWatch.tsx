@@ -14,7 +14,7 @@ import { SelectField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readMachineWatch, replyProblem, send, setMachineWatch, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
-import { Note } from "./parts";
+import { About, Note } from "./parts";
 
 /** The tool as the owner reads it: its short name. */
 export const toolName = (tool: string): string => tool.replace(/^mcp__kernel__/, "");
@@ -67,9 +67,9 @@ export function ruleLine(v: MachineWatchResponse): string {
   return `Your hold rule: ${safe(v.rule)}.${crossing}`;
 }
 
-function LineWithLink({ line, testId }: { readonly line: { readonly text: string; readonly link?: Link }; readonly testId: string }) {
+function LineWithLink({ line, testId, className }: { readonly line: { readonly text: string; readonly link?: Link }; readonly testId: string; readonly className?: string }) {
   return (
-    <p data-testid={testId}>
+    <p className={className} data-testid={testId}>
       {line.text}
       {line.link === undefined ? null : (
         <>
@@ -113,12 +113,15 @@ export function MachineWatch({ api, pollMs }: { readonly api: StudioBridge; read
     reload();
   };
   return (
-    <section className="loomwright-group" aria-label="Watch this machine" data-testid="loomwright-watch" data-state={view.state}>
-      <h3 className="loomwright-label">Watch this machine</h3>
-      <p className="loomwright-quiet" data-testid="loomwright-watch-help">
-        {WATCH_HELP}
-      </p>
-      <div className="loomwright-queue-start-row">
+    <section className="loomwright-setting" aria-label="Watch this machine" data-testid="loomwright-watch" data-state={view.state}>
+      <div className="loomwright-setting-text">
+        <h3 className="loomwright-setting-title">Watch this machine</h3>
+        <LineWithLink line={watchLine(view, nameOf)} testId="loomwright-watch-line" className="loomwright-setting-now" />
+        <p className="loomwright-quiet" data-testid="loomwright-watch-rule">
+          {ruleLine(view)}
+        </p>
+      </div>
+      <div className="loomwright-setting-control">
         {others.length === 0 ? null : (
           <>
             <SelectField label={view.watcher === null ? "Watcher" : "Change to"} value={choice} disabled={busy} onChange={(e) => setPicked(e.target.value)} data-testid="loomwright-watch-pick">
@@ -139,34 +142,35 @@ export function MachineWatch({ api, pollMs }: { readonly api: StudioBridge; read
           </Button>
         )}
       </div>
+      {holderLines(view, nameOf).map((line, i) => (
+        <LineWithLink key={view.holders[i]?.agent ?? i} line={line} testId="loomwright-watch-holder" />
+      ))}
       {others.length === 0 && roster.read.lastOk !== undefined && view.watcher === null ? <Note testId="loomwright-watch-none">No crew member to name yet. Ask Wright to draft one.</Note> : null}
       {confirming === undefined ? null : (
-        <div className="loomwright-note" role="group" aria-label="Charter change" data-testid="loomwright-watch-confirm">
+        <div className="loomwright-setting-confirm" role="group" aria-label="Charter change" data-testid="loomwright-watch-confirm">
           <p data-testid="loomwright-watch-change">
             {confirming === null
               ? `Turning this off stops the wakes now, and Studio asks Wright to draft the change that removes ${tool} from ${nameOf(view.watcher ?? "")}'s charter, which you approve in Approvals.`
               : `Naming ${nameOf(confirming)} the watcher changes its charter: it adds the tool ${tool} (the job "Watch this machine") and nothing else. Studio asks Wright to draft that change, and it is granted only when you approve it in Approvals. Until then ${nameOf(confirming)} is not woken for the machine.${view.watcher === null ? "" : ` ${nameOf(view.watcher)} stops being woken now, and Wright drafts the change that removes its tool.`}`}
           </p>
-          <Button size="row" variant="primary" loading={busy} onClick={() => void save(confirming)} data-testid="loomwright-watch-confirm-go">
-            {confirming === null ? "Turn off" : "Name the watcher and ask for the charter change"}
-          </Button>
-          <Button size="row" variant="ghost" disabled={busy} onClick={() => setConfirming(undefined)} data-testid="loomwright-watch-confirm-cancel">
-            Cancel
-          </Button>
+          <div className="loomwright-ready-foot">
+            <Button size="row" variant="primary" loading={busy} onClick={() => void save(confirming)} data-testid="loomwright-watch-confirm-go">
+              {confirming === null ? "Turn off" : "Name the watcher and ask for the charter change"}
+            </Button>
+            <Button size="row" variant="ghost" disabled={busy} onClick={() => setConfirming(undefined)} data-testid="loomwright-watch-confirm-cancel">
+              Cancel
+            </Button>
+          </div>
         </div>
       )}
-      <LineWithLink line={watchLine(view, nameOf)} testId="loomwright-watch-line" />
-      {holderLines(view, nameOf).map((line, i) => (
-        <LineWithLink key={view.holders[i]?.agent ?? i} line={line} testId="loomwright-watch-holder" />
-      ))}
-      <p className="loomwright-quiet" data-testid="loomwright-watch-rule">
-        {ruleLine(view)}
-      </p>
       {problem === null ? null : (
         <p className="loomwright-problem" role="alert" data-testid="loomwright-watch-problem">
           {problem}
         </p>
       )}
+      <About>
+        <p data-testid="loomwright-watch-help">{WATCH_HELP}</p>
+      </About>
     </section>
   );
 }

@@ -1320,3 +1320,227 @@ button.loomwright-link:focus-visible {
   flex: 1 0 100%;
   min-width: 0;
 }
+
+/* D130: the design pass. A setting is one row: its title and current state on the left, its control on the right,
+   and what it is behind About. Explanations never sit open in the page; state and decisions do. */
+.loomwright-machine {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.loomwright-machine-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.loomwright-machine-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.loomwright-machine-list > .loomwright-note {
+  padding: var(--space-3) 0;
+}
+.loomwright-machine-list > * + * {
+  border-top: 1px solid var(--hairline);
+}
+.loomwright-setting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-5);
+  row-gap: var(--space-1);
+  align-items: start;
+  min-width: 0;
+  padding: var(--space-4) 0;
+}
+.loomwright-setting > *,
+.loomwright-setting-body > * {
+  grid-column: 1 / -1;
+  margin: 0;
+  min-width: 0;
+}
+.loomwright-setting-body {
+  display: contents;
+}
+.loomwright-setting > .loomwright-setting-text {
+  grid-column: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.loomwright-setting-text > * {
+  margin: 0;
+}
+.loomwright-setting-title {
+  font-family: var(--type-body-strong-family);
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-line);
+  font-weight: var(--type-body-strong-weight);
+  color: var(--ink);
+}
+.loomwright-setting-now {
+  color: var(--ink-secondary);
+}
+.loomwright-setting-now a {
+  margin-left: var(--space-1);
+}
+/* The control sits to the right of the title and state; its field label is for assistive tech only (the row's title
+   is the visible name), and its hint stays under it. */
+.loomwright-setting > .loomwright-setting-control {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  max-width: 420px;
+}
+.loomwright-setting-control .field-group {
+  width: 132px;
+}
+.loomwright-setting-control .field-group:has(select) {
+  width: 200px;
+}
+.loomwright-setting-control .field-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* A setting with more than one field (Stuck lanes) keeps its labels and lays the fields out under the state. */
+.loomwright-setting-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.loomwright-setting-fields > .field-group:first-child {
+  width: 120px;
+}
+.loomwright-setting-fields > .field-group:nth-child(2) {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+.loomwright-setting-fields > button {
+  margin-bottom: var(--space-5);
+}
+.loomwright-setting-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+}
+.loomwright-setting-confirm > p {
+  margin: 0;
+}
+.loomwright-about {
+  color: var(--ink-secondary);
+}
+.loomwright-about > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  cursor: pointer;
+  list-style: none;
+  border-radius: var(--radius-xs);
+  font-family: var(--type-caption-family);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  color: var(--ink-tertiary);
+}
+.loomwright-about > summary::-webkit-details-marker {
+  display: none;
+}
+.loomwright-about > summary:hover {
+  color: var(--ink);
+}
+.loomwright-about-glyph {
+  flex: none;
+}
+.loomwright-about[open] > summary {
+  color: var(--ink-secondary);
+}
+.loomwright-about-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 72ch;
+  margin-top: var(--space-2);
+}
+.loomwright-about-body > p {
+  margin: 0;
+}
+.loomwright-update-unattended {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
+  margin: var(--space-2) 0;
+}
+@media (max-width: 720px) {
+  .loomwright-setting {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .loomwright-setting > .loomwright-setting-control {
+    grid-column: 1;
+    grid-row: auto;
+    justify-content: flex-start;
+  }
+}
+/* D130: "Tell this lane" folds to one line while the lane can't be told and no draft waits. */
+.loomwright-tell > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+.loomwright-tell-title {
+  font-family: var(--type-label-family);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  font-weight: var(--type-label-weight);
+  letter-spacing: var(--type-label-tracking);
+  color: var(--ink-secondary);
+}
+.loomwright-tell-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.loomwright-tell-body > p {
+  margin: 0;
+}
+.loomwright-tell > summary {
+  list-style: none;
+}
+.loomwright-tell > summary::-webkit-details-marker {
+  display: none;
+}
+.loomwright-tell[open] > summary .loomwright-chevron {
+  transform: rotate(90deg);
+}
+.loomwright-tell > summary .loomwright-chevron {
+  align-self: center;
+}
+.loomwright-about {
+  margin-top: var(--space-1);
+}
+.loomwright-setting > .loomwright-about {
+  margin-top: var(--space-1);
+}

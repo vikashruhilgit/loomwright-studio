@@ -157,7 +157,12 @@ describe("the overview", () => {
       }),
     );
     const rows = await open(fake);
-    expect(within(rows[0] as HTMLElement).getByTestId("loomwright-catch-up").textContent).toBe("Catch up Loomwright 18.11.0");
+    // D130: it re-runs reports on the installed version and installs nothing, so it never reads like an update, and it
+    // is not the row's primary action.
+    const button = within(rows[0] as HTMLElement).getByTestId("loomwright-catch-up");
+    expect(button.textContent).toBe("Refresh reports on 18.11.0");
+    expect(button.getAttribute("data-variant")).toBe("secondary");
+    expect(button.getAttribute("title")).toContain("It installs nothing.");
     expect(screen.getAllByTestId("loomwright-catch-up-note")).toHaveLength(1);
     expect(within(rows[1] as HTMLElement).queryByTestId("loomwright-catch-up-note")).toBeNull();
     expect(within(rows[2] as HTMLElement).queryByTestId("loomwright-catch-up")).toBeNull();

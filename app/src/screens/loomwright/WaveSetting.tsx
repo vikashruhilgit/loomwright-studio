@@ -10,7 +10,7 @@ import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readWaveMode, replyProblem, setWaveMode, usePolledRead } from "./cockpit-api";
-import { Note } from "./parts";
+import { About, Note } from "./parts";
 import { useOwnerDraft } from "./ProjectSettings";
 
 /** Each value in the owner's words: what it does to a parallel run. */
@@ -72,14 +72,16 @@ export function WaveSetting({ api, workspace, pollMs }: { readonly api: StudioBr
           <option value="off">{WAVE_WORDS.off}</option>
         </SelectField>
       </div>
-      <p className="loomwright-quiet">
-        {"For parallel runs only (more than one lane at once). Loomwright reads it when a run creates its first lane, so a run already going keeps its mode. With it off, merge each lane's PR on its own; the lanes still behind the base pass CI and review again before they can merge. A repo that bumps its version in every PR should keep it on."}
-      </p>
       <div className="loomwright-queue-start-row">
         <Button size="row" variant="primary" loading={busy} disabled={!dirty} onClick={() => void save()} data-testid="loomwright-settings-wave-save">
           Save wave PR setting
         </Button>
       </div>
+      <About>
+        <p>
+          {"For parallel runs only (more than one lane at once). Loomwright reads it when a run creates its first lane, so a run already going keeps its mode. With it off, merge each lane's PR on its own; the lanes still behind the base pass CI and review again before they can merge. A repo that bumps its version in every PR should keep it on."}
+        </p>
+      </About>
       {said !== null ? (
         <p className="loomwright-note" role="status" data-testid="loomwright-settings-wave-saved">
           {said}
