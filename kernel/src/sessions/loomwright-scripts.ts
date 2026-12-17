@@ -230,6 +230,10 @@ const COORDINATOR_LANE_SUBCOMMANDS: readonly string[] = Object.freeze([
   "lane-create", "lane-launch", "lane-answer", "lane-remove", "lane-convert-ready", "lane-park", "lane-info", "init-check",
   "pick-guard", "branch-check", "lane-status", "lane-feed", "lane-readiness", "lane-drain-check", "validation-gate",
   "lane-park-notify", "lane-wait", "fleet-closeout", "wave-plan", "scope-outside", "lane-scope-check", "lane-scope-decide",
+  // D118: per-PR mode's merge queue (`lane-base-check`, read-only: which parked lane PRs fell behind the base; lanes.md
+  // "Per-PR mode") and the fill record (`lane-fill --write`, Loomwright's rolling-pool item 3: one `## Progress` line and
+  // the run's own `<run_id>.fill.json`, what the Lanes tab shows as running K of N). Neither merges, pushes or starts.
+  "lane-base-check", "lane-fill",
 ]);
 const COORDINATOR_REFUSED_PHASE = Object.freeze(["phase-launch", "phase-answer", "phase-wait", "phase-check", "relay-hook"]);
 
