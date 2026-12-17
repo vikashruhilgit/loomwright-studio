@@ -116,6 +116,7 @@ import { detectSystemWake, recentSystemWake } from "../loop/system-wake.js";
 import { laneCardsDue } from "../loomwright/lane-card.js";
 import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
 import { readRunMetrics } from "../automate/run-metrics.js";
+import { attributeLines } from "../automate/run-rulings.js";
 import { fetchMetaMirror, metaReadOf } from "../loomwright/meta-mirror.js";
 import { readyCheck } from "../loomwright/ready-check.js";
 import { guardedPull, withPullGuard } from "../loomwright/ready-pull.js";
@@ -773,7 +774,13 @@ const runDetailRoute = withEngine((_engine, req) => {
   if (ws.state !== "ready") return refusal("workspace_unavailable", `${ws.path} reads ${ws.state}`);
   const read = readRunDetail(ws.path, req.params.run_id ?? "", metaReadOf(req.store.dataDir, ws).read);
   if (!read.ok) return refusal(read.error === "not_found" ? "not_found" : read.error === "invalid_input" ? "invalid_input" : "run_state_unreadable", read.message);
-  return { status: 200, body: { workspace_id: ws.id, ...read.detail } };
+  // D117: each scope answer line says who chose it (Studio's record first): its text says "owner answered" for every answer.
+  const who = attributeLines(req.store, { workspaceId: ws.id, checkout: ws.path, runId: read.detail.run.run_id }, read.detail.progress.map((s) => `${s.at ?? ""} ${s.text}`.trim()));
+  const progress = read.detail.progress.map((s, i) => {
+    const a = who[i];
+    return a === undefined ? s : { ...s, answered_by: a.by, answered_by_source: a.source };
+  });
+  return { status: 200, body: { workspace_id: ws.id, ...read.detail, progress } };
 });
 
 /** D121, read only: one run's speed figures (`../automate/run-metrics.ts`), from its files and what Studio recorded. */

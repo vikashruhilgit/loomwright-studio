@@ -3971,7 +3971,12 @@ export interface LoomwrightRunDetailResponse {
   readonly meta: { readonly branch: string; readonly commit: string } | null;
   readonly config: readonly string[];
   readonly current: readonly string[];
-  readonly progress: readonly { readonly at: string | null; readonly text: string }[];
+  /**
+   * D117: a scope answer step (`scope re-gate: <lane> … answered <gate>: <label> (…)`) also says who chose it:
+   * `answered_by` from Studio's own record of that answer (`answered_by_source: "studio"`), else from the line's own
+   * words (`"run_file"`). Loomwright 18.25 and older write "owner answered" for every answer, the Manager's too.
+   */
+  readonly progress: readonly { readonly at: string | null; readonly text: string; readonly answered_by?: AnsweredBy; readonly answered_by_source?: "studio" | "run_file" }[];
   /** How many older Progress lines were left out (the newest 1000 are kept). */
   readonly progress_cut: number;
 }
