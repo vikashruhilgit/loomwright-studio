@@ -125,7 +125,10 @@ export const LANE_QUESTION_STATE = "awaiting_input";
 /** What the wake reads from `lane-status --json`. */
 export interface WakeDoc {
   readonly run_status: string | null;
-  readonly lanes: readonly { readonly lane: string; readonly state: string }[];
+  /** D118: each lane's PR (`pr`, a github.com pull URL, else null); absent in fixtures that predate it. */
+  readonly lanes: readonly { readonly lane: string; readonly state: string; readonly pr?: string | null }[];
+  /** D118: Loomwright's `wave_mode` (`off` is per-PR mode, loomwright#1200); null or absent reads wave mode. */
+  readonly wave_mode?: string | null;
   /** `lanes`: the wave's own lanes (`status-read.sh` `waves[].lanes`); empty when Loomwright did not list them. */
   readonly waves: readonly { readonly pr: string; readonly state: string | null; readonly lanes: readonly string[] }[];
 }
@@ -145,15 +148,15 @@ export function parseWakeDoc(out: string): WakeDoc | undefined {
     return undefined;
   }
   if (typeof doc !== "object" || doc === null) return undefined;
-  const d = doc as { run_status?: unknown; lanes?: unknown; waves?: unknown };
+  const d = doc as { run_status?: unknown; lanes?: unknown; waves?: unknown; wave_mode?: unknown };
   if (!Array.isArray(d.lanes)) return undefined;
-  const lanes: { lane: string; state: string }[] = [];
+  const lanes: { lane: string; state: string; pr: string | null }[] = [];
   for (const raw of d.lanes) {
     if (typeof raw !== "object" || raw === null) continue;
     const r = raw as Record<string, unknown>;
     if (!isLaneName(r.lane)) continue;
     // Loomwright's fail-safe read is `unknown`; an unreadable state is one too, and wakes (toward a wake, as lane-wait).
-    lanes.push({ lane: r.lane, state: oneLine(r.state, 60) ?? "unknown" });
+    lanes.push({ lane: r.lane, state: oneLine(r.state, 60) ?? "unknown", pr: pullUrlOf(r.pr) });
   }
   const waves: { pr: string; state: string | null; lanes: string[] }[] = [];
   for (const raw of Array.isArray(d.waves) ? d.waves : []) {
@@ -163,7 +166,35 @@ export function parseWakeDoc(out: string): WakeDoc | undefined {
     const own = Array.isArray(r.lanes) ? r.lanes.filter((l): l is string => typeof l === "string" && isLaneName(l)) : [];
     if (pr !== null) waves.push({ pr, state: oneLine(r.state, 20), lanes: own });
   }
-  return { run_status: oneLine(d.run_status, 20), lanes, waves };
+  return { run_status: oneLine(d.run_status, 20), lanes, waves, wave_mode: oneLine(d.wave_mode, 10) };
+}
+
+/** A github.com pull request URL as Loomwright reports it, else null (lane-status text is data, invariant 3). Pure. */
+export function pullUrlOf(v: unknown): string | null {
+  return typeof v === "string" && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(v) ? v : null;
+}
+
+/** D118: whether `doc` is a per-PR run (`wave_mode: off`): each lane's PR merges on its own, and no wave PR is built. */
+export const isPerPrDoc = (doc: Pick<WakeDoc, "wave_mode">): boolean => doc.wave_mode === "off";
+
+/**
+ * D118: the plain reason of each key a wake carries, in the order given: the kernel's own record of why it woke the
+ * coordinator (the wake event's `reasons`, and the woken session's note). Lane names are checked; a PR is named only as
+ * a github.com pull URL. Pure.
+ */
+export function wakeReasonsOf(keys: readonly string[], doc: WakeDoc): string[] {
+  return keys.map((k) => {
+    const wave = /^wave (\S+) merged$/.exec(k);
+    if (wave !== null) return `wave PR ${pullUrlOf(wave[1]) ?? "(unnamed)"} merged`;
+    const st = /^state (L\d{1,2}) ([a-z_]{1,40})$/.exec(k);
+    if (st === null) return "a lane event Loomwright reported";
+    const [, lane, state] = st as unknown as [string, string, string];
+    if (state === "merged") {
+      const pr = doc.lanes.find((l) => l.lane === lane)?.pr ?? null;
+      return `${lane}'s PR ${pr ?? "(unnamed)"} merged`;
+    }
+    return `${lane} reads ${state}`;
+  });
 }
 
 /** The keys of every event in `doc` that is the coordinator's to handle, sorted. Pure. */
@@ -202,6 +233,24 @@ export interface CoordinatorWakeDeps {
  * return, and the kernel queues its resume once the script says it resumed. `/usr/bin/true` ignores its arguments.
  */
 export const HOST_LAUNCHER = "/usr/bin/true";
+/**
+ * D118: the note a coordinator woken for queue event `queueId` reads: the `reasons` its wake recorded (`applyWake`),
+ * every one the kernel's own words (`wakeReasonsOf`), or `undefined` when its wake recorded none. Reads only.
+ */
+export function wakeReasonNote(store: Store, queueId: number): string | undefined {
+  const rows = store
+    .prepare<[string, number], string>("SELECT payload_json FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.queue_id') = ? ORDER BY id")
+    .pluck()
+    .all(COORDINATOR_WAKE_EVENT, queueId);
+  const reasons: string[] = [];
+  for (const raw of rows) {
+    const r = (JSON.parse(raw) as { reasons?: unknown }).reasons;
+    if (Array.isArray(r)) for (const x of r) if (typeof x === "string" && !reasons.includes(x)) reasons.push(x);
+  }
+  if (reasons.length === 0) return undefined;
+  return `Why this session was started (the kernel's record): ${reasons.slice(0, 20).join("; ")}. Reconcile the run as Loomwright's protocol says for these events.`.slice(0, 2_000);
+}
+
 /** One `fire --trigger wave_closed` call's ceiling (it reads the PR, `lane-status` and the run lock). */
 const FIRE_TIMEOUT_MS = 60_000;
 /**
@@ -607,7 +656,9 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
       }
     }
     if (wakeKeys.length === 0) return { lane_run: run.id, ...(notWoken ?? { woke: false, why: "nothing_new", keys: [] }) };
-    const q = queueCoordinatorWake(store, run, wakeKeys, deps.now(), merge?.kind === "resumed" ? { via: "loomwright_auto_resume", lines: merge.lines } : {});
+    // D118: the wake carries its reason, the kernel's own words for each key (the woken session reads them too).
+    const reasons = { reasons: wakeReasonsOf(wakeKeys, doc) };
+    const q = queueCoordinatorWake(store, run, wakeKeys, deps.now(), merge?.kind === "resumed" ? { via: "loomwright_auto_resume", lines: merge.lines, ...reasons } : reasons);
     if (q === undefined) return { lane_run: run.id, woke: false, why: "no_kernel_launch", keys: wakeKeys };
     return { lane_run: run.id, woke: true, queue_id: q, keys: wakeKeys };
   });
@@ -704,17 +755,17 @@ const retryAfter = new WeakMap<Store, Map<string, number>>();
 async function mergeDecision(store: Store, r: LaneRunRow, doc: WakeDoc, install: string, deps: CoordinatorWakeDeps, run: ScriptRun): Promise<MergeDecision | undefined> {
   const seen = seenKeys(store, r.id);
   const ever = everWokenKeys(store, r.id);
-  const wave = doc.waves.find((w) => w.state === "merged" && isFreshKey(`wave ${w.pr} merged`, seen, ever));
-  if (wave === undefined || deps.envOf === undefined) return undefined;
+  const target = mergeTargetOf(doc, seen, ever);
+  if (target === undefined || deps.envOf === undefined) return undefined;
   if (queuedLaunchOf(store, r.parent_run_id, r.checkout) !== undefined || wakeBlock(store, r, doc, deps) !== undefined) return undefined;
   const script = autoResumeScriptOf(install);
   if (!existsSync(script)) return undefined;
   const ledger = retryAfter.get(store) ?? new Map<string, number>();
   retryAfter.set(store, ledger);
-  const slot = `${r.id} ${wave.pr}`;
+  const slot = `${r.id} ${target.pr}`;
   const nowMs = deps.now().getTime();
   const wait = ledger.get(slot);
-  if (wait !== undefined && nowMs < wait) return { kind: "failed", why: `retry_wait: the last answer for ${wave.pr} is retried after ${new Date(wait).toISOString()}` };
+  if (wait !== undefined && nowMs < wait) return { kind: "failed", why: `retry_wait: the last answer for ${target.pr} is retried after ${new Date(wait).toISOString()}` };
   const retry = (why: string): MergeDecision => {
     ledger.set(slot, nowMs + FIRE_RETRY_MS);
     return { kind: "failed", why };
@@ -725,14 +776,28 @@ async function mergeDecision(store: Store, r: LaneRunRow, doc: WakeDoc, install:
   } catch (err) {
     return retry(`no lane command env: ${firstLine(err instanceof Error ? err.message : String(err))}`);
   }
-  const res = await run(script, ["fire", parentRunFileOf(r.parent_run_id), "--trigger", "wave_closed", "--pr", wave.pr], { cwd: r.checkout, env, timeoutMs: FIRE_TIMEOUT_MS });
+  const res = await run(script, ["fire", parentRunFileOf(r.parent_run_id), "--trigger", "wave_closed", "--pr", target.pr], { cwd: r.checkout, env, timeoutMs: FIRE_TIMEOUT_MS });
   const lines = autoResumeLines(res.stdout);
   if (res.code !== 0 || lines.length === 0) return retry(firstLine(res.stderr) || firstLine(res.stdout) || `exit ${String(res.code)}`);
   const answer = fireAnswer(lines);
   // Not merged per the script's own PR read, lane status unreadable, an unknown line: retried, nothing recorded.
   if (answer === undefined) return retry(lines[0] ?? "no answer");
   ledger.delete(slot);
-  return answer === "resumed" ? { kind: "resumed", lines } : { kind: "held", wave: `wave ${wave.pr} merged`, lanes: wave.lanes, lines };
+  return answer === "resumed" ? { kind: "resumed", lines } : { kind: "held", wave: target.key, lanes: target.lanes, lines };
+}
+
+/**
+ * What a merge fire names: a merged wave not yet handled (D69), else, in per-PR mode (D118), a merged lane not yet
+ * handled whose PR Loomwright names. A per-PR lane's merge is the same `wave_closed` trigger its own merge watcher fires
+ * (`automate-merge-watch.sh` "AUTO-RESUME (single-lane and per-PR mode only)"), so it goes under the same claim. A wave
+ * run's lane reading `merged` belongs to its wave, and a lane with no named PR keeps D63's direct wake. Pure.
+ */
+function mergeTargetOf(doc: WakeDoc, seen: ReadonlySet<string>, ever: ReadonlySet<string>): { readonly pr: string; readonly key: string; readonly lanes: readonly string[] } | undefined {
+  const wave = doc.waves.find((w) => w.state === "merged" && isFreshKey(`wave ${w.pr} merged`, seen, ever));
+  if (wave !== undefined) return { pr: wave.pr, key: `wave ${wave.pr} merged`, lanes: wave.lanes };
+  if (!isPerPrDoc(doc)) return undefined;
+  const lane = doc.lanes.find((l) => l.state === "merged" && l.pr !== null && l.pr !== undefined && isFreshKey(`state ${l.lane} merged`, seen, ever));
+  return lane?.pr == null ? undefined : { pr: lane.pr, key: `state ${lane.lane} merged`, lanes: [lane.lane] };
 }
 
 /** One pass: read every open linked run's `lane-status --json` and wake its coordinator where an event needs it. Never throws. */

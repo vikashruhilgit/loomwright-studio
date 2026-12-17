@@ -146,7 +146,7 @@ export function RunLanes({ api, workspace, runId, pollMs }: { readonly api: TabP
       <a className="loomwright-link" href={lanesLink(workspace, runId)} data-testid="loomwright-automate-lanes-open">
         Open the Lanes page
       </a>
-      <span className="loomwright-quiet"> for each lane's steps, progress, tokens, wave, PR and CI.</span>
+      <span className="loomwright-quiet"> for each lane's steps, progress, tokens, PR, CI and who acts next.</span>
     </p>
     <ul className="loomwright-items" aria-label={`Lanes of ${safe(runId)}`} data-testid="loomwright-automate-lanes">
       {lanes.map((l) => (
@@ -339,7 +339,7 @@ function NestedLanes({ api, workspace, run }: { readonly api: TabProps["api"]; r
             <a className="loomwright-link" href={lanesLink(workspace, run.run_id)}>
               Open the Lanes page
             </a>
-            <span className="loomwright-quiet"> for each lane's steps, tokens, wave and CI.</span>
+            <span className="loomwright-quiet"> for each lane's steps, tokens, CI and who acts next.</span>
           </li>
         </ul>
       ) : null}

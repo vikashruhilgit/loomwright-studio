@@ -2509,6 +2509,11 @@ export interface LaneDetail {
   readonly steps: readonly LaneStep[];
   readonly wave: { readonly wave: number | null; readonly state: string | null; readonly pr: string | null; readonly branch: string | null } | null;
   /**
+   * D118: who acts next on the lane, from Loomwright's state word (`laneNextOf` in `kernel/src/loomwright/lane-page.ts`):
+   * the lane or Loomwright, the run's coordinator, the owner, or nobody. Null for an unread or unknown state.
+   */
+  readonly next?: LaneNext | null;
+  /**
    * The spans the lane was held before its Supervisor phase (`scope_hold` to its release, a Serialize behind another
    * lane included), read from its own run file (`laneHoldsOf` in `kernel/src/loomwright/lane-page.ts`); `to` is null
    * while still held. `null` when the run file can't be read: the elapsed time is then shown whole.
@@ -2525,6 +2530,31 @@ export interface LaneDetail {
   readonly tell: LaneTellState;
 }
 
+/** D118: who acts next on a lane. */
+export interface LaneNext {
+  readonly who: "loomwright" | "coordinator" | "owner" | "none";
+  readonly words: string;
+}
+
+/** D118: one slot of Loomwright's last lane fill that runs no lane (`lane-status --json` `fill.slots[]`). */
+export interface LaneFillSlot {
+  readonly slot: number;
+  readonly kind: string;
+  readonly text: string;
+  readonly fixable: boolean;
+  readonly fix: string | null;
+  readonly item: string | null;
+  readonly lane: string | null;
+}
+
+/** D118: Loomwright's last lane fill: running K of N lanes, and why each other slot runs none. */
+export interface LaneFill {
+  readonly at: string | null;
+  readonly running: number;
+  readonly max: number;
+  readonly slots: readonly LaneFillSlot[];
+}
+
 /** Why "Tell this lane" is on or off for one lane. */
 export type LaneTellState = "ready" | "needs_loomwright" | "working" | "waiting_question" | "closed";
 
@@ -2538,6 +2568,10 @@ export interface LanePageView {
   readonly generated_at: string | null;
   readonly run_started_at: string | null;
   readonly lanes: readonly LaneDetail[];
+  /** D118: `per_pr` (Loomwright's `wave_mode: off`: each lane's PR merges on its own), `wave`, or null when unread. */
+  readonly mode?: "wave" | "per_pr" | null;
+  /** D118: Loomwright's last lane fill, or null when Loomwright reports none (an older install, or no fill recorded yet). */
+  readonly fill?: LaneFill | null;
   readonly read_error: string | null;
   /**
    * Whether the kernel read where each lane stands now (its lane table, each lane's process and inbox). False when that

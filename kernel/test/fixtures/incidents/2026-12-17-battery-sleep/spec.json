@@ -1,0 +1,51 @@
+{
+ "run": "automate-2026-12-09-005520",
+ "history_kinds": [
+  "run_step_started",
+  "run_step_ended",
+  "run_step_settled",
+  "run_step_loop",
+  "run_step_loop_settled",
+  "run_step_kill_incomplete",
+  "lane_wait_started",
+  "lane_wait_ended",
+  "lane_watchdog",
+  "lane_watchdog_settled",
+  "coordinator_wake",
+  "coordinator_wake_cleared",
+  "coordinator_wake_rearmed",
+  "coordinator_wake_unlaunched",
+  "lane_answered",
+  "lane_note_sent",
+  "lane_stop",
+  "run_reply_sent",
+  "automate_run_retired",
+  "approval_requested",
+  "approval_decided",
+  "run_login_expired",
+  "run_login_settled",
+  "run_stall_started",
+  "run_stall_ended",
+  "event_enqueued",
+  "session_status"
+ ],
+ "window_kinds": [
+  "lane_states_seen",
+  "loomwright_auto_resume",
+  "lane_card_delivery",
+  "system_wake_detected",
+  "session_group_recorded",
+  "session_group_skipped"
+ ],
+ "run_file_head_lines": 8,
+ "incident": "2026-12-17-battery-sleep",
+ "about": "The Mac slept 20:43:11Z-01:40:06Z (4.9 h, battery at 1%) with L21 and L22 of run automate-2026-12-09-005520 running and the kernel's lane-wait step \u2026c685e8 open; the lanes survived.",
+ "window": {
+  "from_id": 130540,
+  "to_id": 130801
+ },
+ "step_files": [
+  "20261216T200139126Z-c685e8"
+ ],
+ "history_from_id": 130540
+}

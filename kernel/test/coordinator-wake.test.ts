@@ -136,7 +136,8 @@ describe("which lane events are the coordinator's (wakeKeysOf, mirroring Loomwri
 
   it("reads lane-status --json's run status, lanes and waves, and nothing from a document that does not parse", () => {
     const out = `${JSON.stringify({ schema_version: 1, parent_run_id: RUN, lanes: [{ lane: "L1", state: "scope_hold", reason: "held" }, { lane: "x", state: "running" }], waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged", lanes: ["L1", "not a lane", 7] }], run_status: "running" })}\n`;
-    expect(parseWakeDoc(out)).toEqual({ run_status: "running", lanes: [{ lane: "L1", state: "scope_hold" }], waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged", lanes: ["L1"] }] });
+    // D118: each lane's PR (null when Loomwright names none) and the run's wave_mode (null: wave mode) are read too.
+    expect(parseWakeDoc(out)).toEqual({ run_status: "running", lanes: [{ lane: "L1", state: "scope_hold", pr: null }], waves: [{ pr: "https://github.com/o/r/pull/9", state: "merged", lanes: ["L1"] }], wave_mode: null });
     expect(parseWakeDoc("lane-status: no lane table")).toBeUndefined();
   });
 });
