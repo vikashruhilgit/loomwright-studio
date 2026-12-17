@@ -427,8 +427,8 @@ describe("a coordinator's own card about a held lane (live card #138)", () => {
     expect(called("lane-answer")).toHaveLength(1);
   });
 
-  it("D117: on Loomwright 18.26.0+ a crew member's answer says who chose (--answered-by), so the run file never reads \"owner answered\" for it", async () => {
-    install = fakeInstall("18.26.0");
+  it("D117: on Loomwright 18.28.0+ a crew member's answer says who chose (--answered-by), so the run file never reads \"owner answered\" for it", async () => {
+    install = fakeInstall("18.28.0");
     inbox = [drift()];
     const id = coordinatorCard();
     expect(await deliverCardAnswer(env.store, id, cardDeps())).toMatchObject({ kind: "delivered" });
@@ -437,8 +437,9 @@ describe("a coordinator's own card about a held lane (live card #138)", () => {
     expect(args.slice(7)).toEqual(["--answered-by", "agent lw-manager"]);
   });
 
-  it("D117: an install older than 18.26.0 gets no --answered-by (it refuses an unknown flag)", async () => {
-    install = fakeInstall("18.25.0");
+  // 18.26.0 and 18.27.0 shipped without the flag (loomwright#1223 first ships in 18.28.0): both refuse it.
+  it.each(["18.25.0", "18.26.0", "18.27.0"])("D117: an install older than 18.28.0 (%s) gets no --answered-by (it refuses an unknown flag)", async (version) => {
+    install = fakeInstall(version);
     inbox = [drift()];
     const id = coordinatorCard();
     expect(await deliverCardAnswer(env.store, id, cardDeps())).toMatchObject({ kind: "delivered" });
@@ -457,8 +458,8 @@ describe("a coordinator's own card about a held lane (live card #138)", () => {
 });
 
 describe("D117: the owner's own scope answer", () => {
-  it("passes no --answered-by on 18.26.0+ (Loomwright's default is the owner), so its line keeps \"owner answered\"", async () => {
-    install = fakeInstall("18.26.0");
+  it("passes no --answered-by on 18.28.0+ (Loomwright's default is the owner), so its line keeps \"owner answered\"", async () => {
+    install = fakeInstall("18.28.0");
     expect(await answer("Extend Touches")).toMatchObject({ ok: true });
     expect(called("lane-answer").map((c) => c.args)).toEqual([["lane-answer", lane6(), "scope_hold", "--owner-command", OWNER_CMD, "--via", "studio"]]);
   });

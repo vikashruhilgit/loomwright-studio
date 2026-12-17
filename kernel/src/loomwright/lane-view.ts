@@ -77,7 +77,7 @@ export interface ScopeHoldView {
 export const SCOPE_QUESTION_MIN_VERSION = "18.15.0";
 
 /** D117: the first Loomwright whose scope `lane-answer` takes `--answered-by` (an older one refuses the flag). */
-export const ANSWERED_BY_MIN_VERSION = "18.26.0";
+export const ANSWERED_BY_MIN_VERSION = "18.28.0";
 
 /** Whether `X.Y.Z` version `v` is `min` or later. Pure; an unreadable version is not. */
 export function versionAtLeast(v: string | undefined, min: string): boolean {
