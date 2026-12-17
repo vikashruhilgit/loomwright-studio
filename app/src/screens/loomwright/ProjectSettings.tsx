@@ -509,8 +509,6 @@ function MergeOverlapSettings({ api, workspace, pollMs }: Pick<TabProps, "api" |
 
 // ---- The tab ---------------------------------------------------------------------------------------------------------
 
-/** The placeholder where the merge setting will go (lq4/lq7 parked by the owner, 2026-12-06). */
-
 export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
   // Switching the project keeps this tab mounted with a new `workspace` (review r4-4). A project's unsaved form state
   // (the Manager pick, the question settings draft) belongs to that project, so those two are keyed by it and each

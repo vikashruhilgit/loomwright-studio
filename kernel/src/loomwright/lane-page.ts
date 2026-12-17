@@ -65,6 +65,36 @@ export interface LaneWave {
   readonly branch: string | null;
 }
 
+/**
+ * D118: who acts next on a lane, from Loomwright's state word alone (its `lane-wait` quiet and wake sets, D63): the lane
+ * itself or Loomwright (`loomwright`), the run's coordinator, which the kernel wakes for it (`coordinator`), the owner
+ * (`owner`), or nobody (`none`, finished). `null` for a state Studio does not know: nothing is guessed.
+ */
+export interface LaneNext {
+  readonly who: "loomwright" | "coordinator" | "owner" | "none";
+  readonly words: string;
+}
+
+/** D118: one slot of Loomwright's last lane fill (`lane-status --json` `fill.slots[]`) that runs no lane. */
+export interface LaneFillSlot {
+  readonly slot: number;
+  /** Loomwright's kind (`hold`, `owner_card`, `closing`, `same_files`, …), shown only as Loomwright words it. */
+  readonly kind: string;
+  readonly text: string;
+  readonly fixable: boolean;
+  readonly fix: string | null;
+  readonly item: string | null;
+  readonly lane: string | null;
+}
+
+/** D118: Loomwright's last lane fill: running K of N lanes, and why each other slot runs none. */
+export interface LaneFill {
+  readonly at: string | null;
+  readonly running: number;
+  readonly max: number;
+  readonly slots: readonly LaneFillSlot[];
+}
+
 /** One span a lane was held before its Supervisor phase (`scope_hold`), to its release; `to` is null while it is still held. */
 export interface LaneHold {
   readonly from: string;
@@ -91,6 +121,8 @@ export interface LaneDetail {
   readonly ended_at: string | null;
   readonly steps: readonly LaneStep[];
   readonly wave: LaneWave | null;
+  /** D118: who acts next on this lane, or null when Loomwright's state is unread or one Studio does not know. */
+  readonly next: LaneNext | null;
   /**
    * The spans the lane was held (`laneHoldsOf`), oldest first, read from its own run file; `null` when that file can't
    * be read, so its elapsed time is shown whole, never split on a guess.
@@ -116,6 +148,10 @@ export interface LanePageView {
   readonly generated_at: string | null;
   readonly run_started_at: string | null;
   readonly lanes: readonly LaneDetail[];
+  /** D118: `per_pr` when Loomwright reads `wave_mode: off` (each lane's PR merges on its own), `wave` otherwise; null unread. */
+  readonly mode: "wave" | "per_pr" | null;
+  /** D118: Loomwright's last lane fill (`lane-status --json` `fill`), or null when it reports none (an older install, no fill yet). */
+  readonly fill: LaneFill | null;
   /** Why Loomwright's lane state or inbox could not be read now (the kernel's own reads still show). */
   readonly read_error: string | null;
   /**
@@ -151,7 +187,7 @@ interface LoomwrightLane {
 }
 
 /** The parts of a `lane-status --json` document the page shows. Pure; `undefined` when it does not parse. */
-export function parseLaneStatusDetail(out: string): { readonly generated_at: string | null; readonly run_started_at: string | null; readonly lanes: LoomwrightLane[]; readonly waves: { readonly wave: number | null; readonly state: string | null; readonly pr: string | null; readonly branch: string | null; readonly lanes: readonly string[] }[]; readonly next_wave: { readonly wave: number | null; readonly lanes: readonly string[] } | null } | undefined {
+export function parseLaneStatusDetail(out: string): { readonly generated_at: string | null; readonly run_started_at: string | null; readonly mode: "wave" | "per_pr"; readonly fill: LaneFill | null; readonly lanes: LoomwrightLane[]; readonly waves: { readonly wave: number | null; readonly state: string | null; readonly pr: string | null; readonly branch: string | null; readonly lanes: readonly string[] }[]; readonly next_wave: { readonly wave: number | null; readonly lanes: readonly string[] } | null } | undefined {
   const rows = parseLaneStatus(out);
   if (rows === undefined) return undefined;
   let doc: Record<string, unknown>;
@@ -208,10 +244,80 @@ export function parseLaneStatusDetail(out: string): { readonly generated_at: str
   return {
     generated_at: text(doc.generated_at, 40),
     run_started_at: text(doc.run_started_at, 40),
+    // Loomwright's own rule (`_lanes_wave_mode`): only `off` is per-PR; absent or anything else is wave mode.
+    mode: doc.wave_mode === "off" ? "per_pr" : "wave",
+    fill: laneFillOf(doc.fill),
     lanes,
     waves: numbered,
     next_wave: next,
   };
+}
+
+/**
+ * D118: `lane-status --json`'s `fill` (Loomwright's `lane-fill --write` record, schema_version 1), checked; `null` for
+ * anything else, so the page shows no K of N and no reason Loomwright did not give. Its words are data. Pure.
+ */
+export function laneFillOf(v: unknown): LaneFill | null {
+  const f = rec(v);
+  if (f.schema_version !== 1 || !Array.isArray(f.slots)) return null;
+  const running = intOrNull(f.running);
+  const max = intOrNull(f.max);
+  if (running === null || max === null || max === 0) return null;
+  const slots: LaneFillSlot[] = [];
+  for (const raw of (f.slots as unknown[]).slice(0, 20)) {
+    const o = rec(raw);
+    const slot = intOrNull(o.slot);
+    const kind = text(o.kind, 40);
+    const said = text(o.text, 300);
+    if (slot === null || kind === null || said === null) continue;
+    slots.push({ slot, kind, text: said, fixable: o.fixable === true, fix: text(o.fix, 300), item: text(o.item, 200), lane: isLaneName(o.lane) ? o.lane : null });
+  }
+  return { at: text(f.at, 40), running, max, slots };
+}
+
+/**
+ * D118: who acts next on a lane in Loomwright state `state`, in a run of `mode`. Mirrors D63's sets: the states
+ * Loomwright's lane works through, the ones the kernel wakes the coordinator for, the owner's, and the finished. Pure.
+ */
+export function laneNextOf(state: string | null, mode: "wave" | "per_pr" | null): LaneNext | null {
+  switch (state) {
+    case "created":
+    case "running":
+      return { who: "loomwright", words: "The lane: it is working" };
+    case "answer_pending":
+      return { who: "loomwright", words: "Loomwright: it hands the lane your answer and the lane goes on" };
+    case "held_for_load":
+      return { who: "loomwright", words: "Loomwright: it starts the lane when the machine has room" };
+    case "awaiting_input":
+      return { who: "owner", words: "You: answer its question" };
+    case "awaiting_merge":
+      return { who: "owner", words: "You: review and merge its PR" };
+    case "awaiting_go":
+      return { who: "owner", words: "You: say go" };
+    case "scope_hold":
+      return { who: "coordinator", words: "Loomwright's coordinator: it decides whether the lane may go on" };
+    case "ready_for_release":
+      return { who: "coordinator", words: "Loomwright's coordinator: it builds the wave PR once the wave's lanes are ready" };
+    case "merged":
+      return mode === "per_pr"
+        ? { who: "coordinator", words: "Loomwright's coordinator: it closes the lane out and fills the free slot" }
+        : { who: "coordinator", words: "Loomwright's coordinator: it closes the lane out" };
+    case "stalled":
+    case "died":
+    case "drain_died":
+    case "failed":
+    case "escalated":
+    case "rate_limit":
+    case "lost_to_reset":
+    case "gone":
+      return { who: "coordinator", words: "Loomwright's coordinator: it looks at the lane on its next turn, and asks you if it needs you" };
+    case "done":
+    case "removed":
+    case "abandoned":
+      return { who: "none", words: "Nobody: the lane is finished" };
+    default:
+      return null;
+  }
 }
 
 /** A wave branch's number: `…-w2` or `…-w2-r7` (a rebuild) read 2; anything else `null`. Pure. */
@@ -368,6 +474,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       ended_at: lw?.ended_at ?? null,
       steps: lw?.steps ?? [],
       wave,
+      next: laneNextOf(lw?.state ?? null, detail?.mode ?? null),
       holds: readHolds(r.checkout, r.parent_run_id, row),
       counted_tokens: u?.counted_tokens ?? 0,
       partial: u?.partial ?? false,
@@ -386,6 +493,8 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
     generated_at: detail?.generated_at ?? null,
     run_started_at: detail?.run_started_at ?? null,
     lanes,
+    mode: detail?.mode ?? null,
+    fill: detail?.fill ?? null,
     read_error: readError,
     lane_states_read: kernel !== undefined,
   };
