@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { decideApproval, getApproval, heldChoicesOf } from "../src/approvals/store.js";
 import { STALE_NOTE, isDiskActionWrite, makeDiskPart, sectionOfAction } from "../src/console/disk.js";
+import type { DiskAction } from "../src/health/disk/types.js";
 import type { ContributedRouteRequest } from "../src/features/contribution.js";
 import type { ExecFn, ExecResult } from "../src/health/index.js";
 import { CACHE_DEFS, guardTrashTarget, scanCaches, scanDownloads, trashName } from "../src/health/disk/caches.js";
@@ -390,42 +391,55 @@ describe("a cleanup is the owner's card, re-checked before it runs (D133, invari
 
   it("holds one card with the command, what it removes, its size, cost and undo; dedupes; runs nothing until the yes", async () => {
     const w = world();
-    const first = await requestClean(store, "docker.volume-prune", w.ctx);
+    const first = await requestClean(store, "docker.image-prune-dangling", w.ctx);
     expect(first).toMatchObject({ ok: true, deduped: false });
     const id = first.ok ? first.approval_id : 0;
     const card = getApproval(store, id);
-    expect(card).toMatchObject({ status: "pending", requesting_session: null, action: "Remove unused volumes" });
-    expect(JSON.parse(card?.payload_json ?? "{}")).toMatchObject({ source: "disk-clean", action_id: "docker.volume-prune", command: "docker volume prune -f", removes: ["8f3e2a1b"], safety: "risky" });
+    expect(card).toMatchObject({ status: "pending", requesting_session: null, action: "Remove dangling images" });
+    expect(JSON.parse(card?.payload_json ?? "{}")).toMatchObject({ source: "disk-clean", action_id: "docker.image-prune-dangling", command: "docker image prune -f", removes: ["<none> aaaaaaaaaaaa"], safety: "safe" });
     expect(heldChoicesOf(card!)).toEqual([
       { label: "Clean", decision: "once" },
       { label: "Don't clean", decision: "deny" },
     ]);
-    expect(await requestClean(store, "docker.volume-prune", w.ctx)).toEqual({ ok: true, approval_id: id, deduped: true });
+    expect(await requestClean(store, "docker.image-prune-dangling", w.ctx)).toEqual({ ok: true, approval_id: id, deduped: true });
     const cleaner = new DiskCleaner();
     expect(await cleaner.settle(store, w.ctx)).toEqual([]);
     expect(pruned(w.calls)).toEqual([]);
-    expect(recentCleans(store)).toEqual([{ approval_id: id, action_id: "docker.volume-prune", title: "Remove unused volumes", status: "pending", outcome: null, text: null }]);
+    expect(recentCleans(store)).toEqual([{ approval_id: id, action_id: "docker.image-prune-dangling", title: "Remove dangling images", status: "pending", outcome: null, text: null }]);
   });
 
-  it("the card's text names the command, every volume it removes, the size, the cost and whether it can be undone", async () => {
+  it("the card's text names the command, every item it removes, the size, the cost, the undo and its D71 no-loss check", async () => {
     const w = world();
-    const r = await resolveAction("docker.volume-prune", w.ctx);
+    const r = await resolveAction("docker.image-prune-dangling", w.ctx);
     const text = cleanCardDisplay(r.ok ? r.action : (undefined as never));
-    expect(text).toContain("Command: docker volume prune -f");
-    expect(text).toContain("  - 8f3e2a1b");
-    expect(text).toContain("Frees: about 286 MB");
-    expect(text).toContain("Costs: The data in them");
+    expect(text).toContain("Command: docker image prune -f");
+    expect(text).toContain("  - <none> aaaaaaaaaaaa");
+    expect(text).toContain("Frees: about 1.4 GB");
+    expect(text).toContain("Costs: Nothing: no tag points at them.");
     expect(text).toContain("Undo: Can't be undone");
+    expect(text).toContain("No-loss check (D71): Nothing unsaved: layers no tag or container points at.");
+  });
+
+  it("D71: a Docker prune that can lose work is report only, shown with its command, and refused if asked for", async () => {
+    const w = world();
+    const section = await scanDocker({ exec: w.ctx.exec, docker: DOCKER, now: () => new Date(NOW) });
+    const offered = Object.fromEntries(section.actions.map((a) => [a.id, a.offered]));
+    expect(offered).toEqual({ "docker.builder-prune": true, "docker.image-prune-dangling": true, "docker.image-prune-unused": false, "docker.container-prune": false, "docker.volume-prune": false, "docker.system-prune": false });
+    for (const id of ["docker.volume-prune", "docker.container-prune", "docker.image-prune-unused", "docker.system-prune"]) {
+      const answer = await requestClean(store, id, w.ctx);
+      expect(answer).toMatchObject({ ok: false, error: "not_offered", message: expect.stringContaining("Report only (D71)") });
+    }
+    expect(store.prepare("SELECT COUNT(*) AS n FROM approvals").get()).toEqual({ n: 0 });
   });
 
   it("on a one-time yes, re-checks and runs exactly the card's command; a deny runs nothing, and Always is refused", async () => {
-    const w = world({ ...DOCKER_UP, [`${DOCKER} builder prune -a -f`]: okR("Total reclaimed space: 21.5GB\n") });
+    const w = world({ ...DOCKER_UP, [`${DOCKER} builder prune -a -f`]: okR("Total reclaimed space: 21.5GB\n") }, { [`${HOME}/Downloads/old.iso`]: { size: 4 * 1024 ** 3 } });
     const yes = await requestClean(store, "docker.builder-prune", w.ctx);
     const no = await requestClean(store, "docker.image-prune-dangling", w.ctx);
     decide(yes.ok ? yes.approval_id : 0, "once");
     decide(no.ok ? no.approval_id : 0, "deny");
     // A kernel-held card never takes Always: the store refuses it (D107), so only once or deny reach the settle.
-    const always = await requestClean(store, "docker.container-prune", w.ctx);
+    const always = await requestClean(store, "downloads.trash:old.iso", w.ctx);
     expect(() => decide(always.ok ? always.approval_id : 0, "always")).toThrow();
     decide(always.ok ? always.approval_id : 0, "deny");
     const cleaner = new DiskCleaner();
@@ -437,19 +451,20 @@ describe("a cleanup is the owner's card, re-checked before it runs (D133, invari
     const records = Object.fromEntries(recentCleans(store).map((r) => [r.action_id, r]));
     expect(records["docker.builder-prune"]).toMatchObject({ outcome: "done", text: "Total reclaimed space: 21.5GB" });
     expect(records["docker.image-prune-dangling"]).toMatchObject({ outcome: "denied" });
-    expect(records["docker.container-prune"]?.text).toContain("You did not approve it");
+    expect(records["downloads.trash:old.iso"]?.text).toContain("You did not approve it");
     expect(await cleaner.settle(store, w.ctx)).toEqual([]);
   });
 
   it("refuses at run time when the set it would remove grew since the card, or Docker went away", async () => {
     const w = world();
-    const r = await requestClean(store, "docker.volume-prune", w.ctx);
+    const r = await requestClean(store, "docker.image-prune-dangling", w.ctx);
     decide(r.ok ? r.approval_id : 0, "once");
-    const grown = JSON.stringify({ ...JSON.parse(VERBOSE), Volumes: [{ Name: "8f3e2a1b", Links: "0", Size: "300MB" }, { Name: "mydb", Links: "0", Size: "2GB" }] });
+    const base = JSON.parse(VERBOSE) as { Images: unknown[] };
+    const grown = JSON.stringify({ ...base, Images: [...base.Images, { ID: "sha256:bbbbbbbbbbbbbbbb", Repository: "<none>", Tag: "<none>", Containers: "0", Size: "2GB", UniqueSize: "2GB" }] });
     const later = world({ ...DOCKER_UP, [`${DOCKER} system df -v --format json`]: okR(grown) });
     const cleaner = new DiskCleaner();
     expect((await cleaner.settle(store, later.ctx)).map((s) => s.outcome)).toEqual(["changed"]);
-    expect(recentCleans(store)[0]?.text).toContain("would also remove mydb");
+    expect(recentCleans(store)[0]?.text).toContain("would also remove <none> bbbbbbbbbbbb");
     expect(pruned(later.calls)).toEqual([]);
 
     const r2 = await requestClean(store, "docker.builder-prune", w.ctx);
@@ -465,6 +480,29 @@ describe("a cleanup is the owner's card, re-checked before it runs (D133, invari
     expect(await requestClean(store, "rm.rf", w.ctx)).toMatchObject({ ok: false, error: "not_offered" });
     const absent = world();
     expect(await requestClean(store, "docker.builder-prune", { ...absent.ctx, docker: null })).toMatchObject({ ok: false, error: "not_offered" });
+  });
+
+  it("D71: a cache clean is refused while its tool runs, checked at the ask and again before it runs, and fails closed", async () => {
+    const npmFs = { [`${HOME}/.npm/_cacache`]: { isDir: true }, "/opt/homebrew/bin/npm": { size: 10 } };
+    let ps = "  101 /sbin/launchd\n";
+    const w = world({ "/usr/bin/du -sk": (a) => okR(`1024\t${a[1]}\n`), "/bin/ps": () => okR(ps), "/opt/homebrew/bin/npm cache clean --force": okR("") }, npmFs);
+    ps = "  101 /sbin/launchd\n  202 node /opt/homebrew/lib/node_modules/npm/bin/npm-cli.js install\n";
+    expect(await requestClean(store, "cache.npm", w.ctx)).toMatchObject({ ok: false, error: "refused", message: "npm cache is in use: npm is running. Close it, then ask again." });
+    ps = "  101 /sbin/launchd\n";
+    const asked = await requestClean(store, "cache.npm", w.ctx);
+    expect(asked).toMatchObject({ ok: true });
+    const card = getApproval(store, asked.ok ? asked.approval_id : 0);
+    expect(JSON.parse(card?.payload_json ?? "{}").check).toContain("Nothing unsaved: a cache its tool refills.");
+    expect(cleanCardDisplay((await resolveAction("cache.npm", w.ctx) as { action: DiskAction }).action)).toContain("No-loss check (D71): Nothing unsaved");
+    decide(asked.ok ? asked.approval_id : 0, "once");
+    // npm started between the card and the yes: the second check refuses, and nothing runs.
+    ps = "  303 npx vitest\n";
+    const cleaner = new DiskCleaner();
+    expect((await cleaner.settle(store, w.ctx)).map((x) => x.outcome)).toEqual(["refused"]);
+    expect(w.calls.some((c) => c.includes("cache clean"))).toBe(false);
+    // A process table that can't be read refuses (fails closed).
+    ps = "";
+    expect(await requestClean(store, "cache.npm", w.ctx)).toMatchObject({ ok: false, error: "refused", message: expect.stringContaining("could not read the process table") });
   });
 
   it("moves a Downloads item to the Trash only on a yes, and refuses unsafe targets outright", async () => {

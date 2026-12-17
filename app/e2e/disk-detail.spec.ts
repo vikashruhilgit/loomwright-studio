@@ -1,6 +1,6 @@
 // The disk detail page (D133) in the built app against the fixture kernel: System health's Disk free block links to
 // it; it shows free of total, each section with its stamp, the rows with their kind and why each is or isn't safe,
-// and the named cleanups. Clean… opens the confirmation in place; a risky one needs its box ticked; Ask for approval
+// and the named cleanups. Clean… opens the confirmation in place with its D71 check; one D71 can't cover is report only; Ask for approval
 // asks the kernel for one card and nothing more. It writes the page's light and dark screenshots: to the test's
 // output dir, or to `DISK_SHOTS=<dir>`. Run `npm run build` first.
 //
@@ -107,38 +107,44 @@ test("Disk: System health's Disk free block opens the page, which shows what tak
   await screenshots(page, "page", testInfo);
 });
 
-test("Disk: a cleanup is confirmed in place, a risky one needs its box ticked, and the ask only raises an approval card", async ({}, testInfo) => {
+test("Disk: a cleanup is confirmed in place with its no-loss check, one D71 can't cover is report only, and the ask only raises an approval card", async ({}, testInfo) => {
   const page = await open(DISK_READING);
   await page.setViewportSize({ width: 1280, height: 1400 });
   await page.evaluate(() => {
     window.location.hash = "#/health/disk";
   });
+  // D71: a volume prune can lose data no check here can see, so it is shown, command and all, but not offered.
   const volume = page.locator('[data-testid="disk-action"][data-action="docker.volume-prune"]');
-  await volume.getByTestId("disk-clean").click();
-  const confirm = volume.getByTestId("disk-confirm");
+  await expect(volume).toHaveAttribute("data-offered", "no");
+  await expect(volume.getByTestId("disk-report-only")).toHaveText("Report only");
+  await expect(volume.getByTestId("disk-clean")).toHaveCount(0);
+  await expect(volume.getByTestId("disk-check")).toContainText("Report only (D71)");
+  const build = page.locator('[data-testid="disk-action"][data-action="docker.builder-prune"]');
+  await build.getByTestId("disk-clean").click();
+  const confirm = build.getByTestId("disk-confirm");
   await expect(confirm).toContainText("Nothing is removed until you approve it");
-  await expect(confirm).toContainText("docker volume prune -f");
-  await expect(confirm).toContainText("studio_pgdata_old");
-  const askButton = volume.getByTestId("disk-confirm-ask");
-  await expect(askButton).toBeDisabled();
-  await volume.scrollIntoViewIfNeeded();
+  await expect(confirm).toContainText("docker builder prune -a -f");
+  await expect(build.getByTestId("disk-check")).toContainText("Nothing unsaved: a cache Docker rebuilds");
+  const askButton = build.getByTestId("disk-confirm-ask");
+  await build.scrollIntoViewIfNeeded();
   await page.emulateMedia({ reducedMotion: "reduce" });
+  const dir = process.env.DISK_SHOTS;
+  if (dir !== undefined) mkdirSync(dir, { recursive: true });
   for (const theme of THEMES) {
     await page.evaluate((value) => {
       document.documentElement.dataset.theme = value;
     }, theme);
     await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(theme);
-    const dir = process.env.DISK_SHOTS;
-    const file = `disk-confirm-risky-${theme}.png`;
-    const path = dir === undefined ? testInfo.outputPath(file) : join(dir, file);
-    if (dir !== undefined) mkdirSync(dir, { recursive: true });
-    await volume.screenshot({ path, animations: "disabled" });
-    expect(statSync(path).size).toBeGreaterThan(1000);
+    for (const [el, name] of [[build, "disk-confirm"], [volume, "disk-report-only"]] as const) {
+      const file = `${name}-${theme}.png`;
+      const path = dir === undefined ? testInfo.outputPath(file) : join(dir, file);
+      await el.screenshot({ path, animations: "disabled" });
+      expect(statSync(path).size).toBeGreaterThan(1000);
+    }
   }
-  await volume.getByTestId("disk-confirm-check").check();
   await askButton.click();
-  await expect(volume.getByTestId("disk-asked")).toHaveText("Card #57 is waiting in Approvals. Nothing is removed until you approve it.");
-  await expect(volume.getByRole("link", { name: "#57" })).toHaveAttribute("href", "#/approvals/57");
+  await expect(build.getByTestId("disk-asked")).toHaveText("Card #57 is waiting in Approvals. Nothing is removed until you approve it.");
+  await expect(build.getByRole("link", { name: "#57" })).toHaveAttribute("href", "#/approvals/57");
 });
 
 test("Disk: Docker's daemon down is said so; the du-heavy sections wait for Measure", async ({}, testInfo) => {

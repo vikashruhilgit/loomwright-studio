@@ -4,8 +4,8 @@
 // being measured or a clean runs. Measure asks for a fresh scan of one section.
 //
 // A cleanup is never one click. "Clean…" opens an inline confirmation in place (no modal: nothing else on the page is
-// locked) that shows the exact command, everything it removes, its size, its cost and whether it can be undone; a
-// risky one also needs its box ticked. Its "Ask for approval" only asks the kernel for an approval card (`POST
+// locked) that shows the exact command, everything it removes, its size, its cost, whether it can be undone, and its
+// D71 no-loss check. A clean no check can prove loses nothing is shown report only, with no Clean…. "Ask for approval" only asks the kernel for an approval card (`POST
 // /health/disk/clean`); nothing is removed until the owner approves that card, and the kernel checks again before it
 // runs. Nothing is ever selected for the owner. Every string from the kernel is a React text child, never markup.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -83,8 +83,6 @@ type ConfirmState = { readonly kind: "closed" } | { readonly kind: "open" } | { 
 /** One cleanup: its facts, and "Clean…" that opens the confirmation in place. */
 function ActionItem({ api, action, home, onAsked }: { readonly api: StudioBridge; readonly action: DiskAction; readonly home: string | undefined; readonly onAsked: () => void }) {
   const [state, setState] = useState<ConfirmState>({ kind: "closed" });
-  const [checked, setChecked] = useState(false);
-  const risky = action.safety === "risky";
   const send = (): void => {
     setState({ kind: "asking" });
     void (async () => {
@@ -97,18 +95,21 @@ function ActionItem({ api, action, home, onAsked }: { readonly api: StudioBridge
   const open = state.kind === "open" || state.kind === "asking";
   const confirmId = `disk-confirm-${action.id.replace(/[^a-z0-9-]/gi, "-")}`;
   return (
-    <li className="disk-action" data-testid={IDS.action} data-action={action.id} data-safety={action.safety}>
+    <li className="disk-action" data-testid={IDS.action} data-action={action.id} data-safety={action.safety} data-offered={action.offered ? "yes" : "no"}>
       <div className="disk-action-head">
         <span className="disk-action-title">{action.title}</span>
         <Badge tone={safetyTone(action.safety)}>{SAFETY_WORDS[action.safety]}</Badge>
         <span className="disk-size">{action.frees_mb === null ? "size unknown" : `frees about ${formatMb(action.frees_mb)}`}</span>
         <span className="health-spacer" />
-        {state.kind === "card" ? null : (
+        {!action.offered ? (
+          <span className="disk-report-only" data-testid={IDS.reportOnly}>
+            Report only
+          </span>
+        ) : state.kind === "card" ? null : (
           <Button
             size="row"
             variant="secondary"
             onClick={() => {
-              setChecked(false);
               setState(open ? { kind: "closed" } : { kind: "open" });
             }}
             aria-expanded={open}
@@ -121,6 +122,11 @@ function ActionItem({ api, action, home, onAsked }: { readonly api: StudioBridge
       </div>
       <code className="disk-command">{action.command}</code>
       <p className="health-detail">{`${action.costs} ${action.undo}`}</p>
+      {action.offered ? null : (
+        <p className="health-detail" data-testid={IDS.check}>
+          {action.check}
+        </p>
+      )}
       {open ? (
         <div className="disk-confirm" id={confirmId} role="group" aria-label={`Confirm: ${action.title}`} data-testid={IDS.confirm}>
           <p className="disk-confirm-lead">Studio will ask for an approval card. Nothing is removed until you approve it, and the kernel checks again first.</p>
@@ -150,15 +156,11 @@ function ActionItem({ api, action, home, onAsked }: { readonly api: StudioBridge
             <dd>{action.costs}</dd>
             <dt>Undo</dt>
             <dd>{action.undo}</dd>
+            <dt>Check</dt>
+            <dd data-testid={IDS.check}>{action.check}</dd>
           </dl>
-          {risky ? (
-            <label className="disk-check">
-              <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} data-testid={IDS.confirmCheck} />
-              <span>I've checked each item above and nothing in it needs keeping.</span>
-            </label>
-          ) : null}
           <div className="disk-confirm-buttons">
-            <Button size="row" variant={risky ? "danger" : "primary"} disabled={risky && !checked} loading={state.kind === "asking"} onClick={send} data-testid={IDS.confirmAsk}>
+            <Button size="row" variant="primary" loading={state.kind === "asking"} onClick={send} data-testid={IDS.confirmAsk}>
               Ask for approval
             </Button>
             <Button size="row" variant="ghost" onClick={() => setState({ kind: "closed" })} data-testid={IDS.confirmCancel}>

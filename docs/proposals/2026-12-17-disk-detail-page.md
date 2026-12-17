@@ -54,26 +54,36 @@ The fixed cache list (each shown only when its folder exists; integrations are o
 
 An **action** is a named, fixed cleanup the kernel can run: an id, a title, the exact command (an argument vector,
 never a shell string), what it frees (the scan's figure), what it costs, a safety word (`safe`, `caution`, `risky`),
-whether it can be undone, and a re-check. The Docker set:
+whether it can be undone, and its **D71 no-loss check**: `offered` and `check`. D71 (accepted 2026-12-11) says
+nothing is deleted without a check that proves nothing is lost, run on the card and again right before the delete,
+failing closed; a kind with no check is report only. So every action declares its check, and one whose loss no check
+here can rule out is **shown with its command but not offered** (no Clean…; the kernel refuses an ask for it). The
+Docker set:
 
-| Action | Command | Frees | Costs | Safety |
+| Action | Command | Frees | Costs | D71 |
 |---|---|---|---|---|
-| Build cache | `docker builder prune -a -f` | the build cache's reclaimable size | slower next builds | safe |
-| Dangling images | `docker image prune -f` | untagged images' size | nothing (no tag points at them) | safe |
-| Unused images | `docker image prune -a -f` | images no container uses | a re-pull or rebuild | caution |
-| Stopped containers | `docker container prune -f` | stopped containers' writable layers | anything a stopped container wrote and nothing else keeps | caution |
-| Unused volumes | `docker volume prune -f` | unused volumes' size | **the data in them** | risky; the card lists each volume |
-| Everything unused | `docker system prune -a -f` | containers, networks, images and build cache that nothing uses (never volumes) | all of the above but volumes | caution |
+| Build cache | `docker builder prune -a -f` | the build cache's reclaimable size | slower next builds | offered: a cache Docker rebuilds; Docker keeps what a build uses |
+| Dangling images | `docker image prune -f` | untagged images' size | nothing (no tag points at them) | offered: no tag or container points at them |
+| Unused images | `docker image prune -a -f` | images no container uses | a re-pull or rebuild | **report only**: can remove an image built here and never pushed |
+| Stopped containers | `docker container prune -f` | stopped containers' writable layers | anything a stopped container wrote | **report only**: that writable layer can hold work |
+| Unused volumes | `docker volume prune -f` | unused volumes' size | **the data in them** | **report only**: a volume's data |
+| Everything unused | `docker system prune -a -f` | containers, networks, images and build cache that nothing uses (never volumes) | all of the above but volumes | **report only**: as stopped containers and unused images |
+
+The caches' tool cleans are offered with a "nothing live" check: each names the programs that use it (npm or npx,
+pnpm, yarn, brew, pip, Xcode or xcodebuild), and the kernel reads the process table at the ask and again right
+before the clean, refusing while one runs and refusing when the table can't be read. Deleting unavailable simulators
+is report only (a simulator holds its apps' data). DerivedData and Downloads items are moved to the Trash, not
+deleted, so they can be put back until the Trash is emptied.
 
 **Flow (invariant 3), the kill card's pattern (D70):**
 
-1. The page lists actions; **nothing is selected by default**, and a `risky` action has no shortcut.
+1. The page lists actions; **nothing is selected by default**, and a report-only action has no Clean… at all.
 2. The owner presses **Clean…** on one action. The app asks `POST /health/disk/clean {action, target?}`. The kernel
    re-runs that section's scan fresh, refuses an action that is no longer offered (Docker gone, tool missing, item
    gone, target outside its allowed folder), and otherwise holds **one approval card** naming the command, what will
-   be removed (the volume list, the file path), its size, the cost, and whether it can be undone. The route refuses a
+   be removed (the image list, the file path), its size, the cost, whether it can be undone, and its D71 check. The route refuses a
    kernel-started session (as `/health/kill`).
-3. Only on the owner's one-time yes does the kernel's due work act: it re-checks again, runs the one command with a
+3. Only on the owner's one-time yes does the kernel's due work act: it re-checks again (D71's second run), runs the one command with a
    time limit (`DISK_CLEAN_TIMEOUT_MS`), and records `disk_clean_settled` with the command's own output. A deny, an
    "always", or a failed re-check settles with nothing done. State is in the events log
    (`disk_clean_requested`, `disk_clean_started`, `disk_clean_settled`), so a kernel restart loses at most one step:
@@ -107,8 +117,8 @@ is the owner's to set per machine; Wright may only propose one in a visible draf
   its projects' `node_modules`, for example) and the total over-counts.
 - Docker's sizes are its own (`docker system df`), and its reclaimable figure is Docker's estimate; a prune can free
   less when layers are shared.
-- `docker volume prune` removes only anonymous unused volumes on Docker 23 and later; the card lists every unused
-  volume and says the named ones stay.
+- The "nothing live" check matches program names in the process table's command lines: a tool started under another
+  name is missed, and a program that only mentions the name as a word can block a clean (the safe side).
 - The kernel runs as a background service: macOS privacy (TCC) may refuse it `~/Downloads`. The section then says so
   rather than reading as empty.
 - The Docker verbose JSON shape was checked against Docker CLI 29.4.2's documented output; the daemon was down on the

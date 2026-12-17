@@ -7,16 +7,16 @@
       "actions": [],
       "total_mb": 0,
       "state": "unavailable",
-      "at": "2026-12-17T16:05:14.511Z",
-      "took_ms": 112,
+      "at": "2026-12-17T16:22:24.683Z",
+      "took_ms": 167,
       "note": "Docker is installed, but its daemon didn't answer: failed to connect to the docker API at unix:///Users/owner/.docker/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /Users/owner/.docker/run/docker.sock: connect: no such file or directory. Start Docker Desktop to see its disk use."
     },
     {
       "id": "leftovers",
       "title": "Loomwright leftovers",
       "state": "ok",
-      "at": "2026-12-17T16:05:14.404Z",
-      "took_ms": 2,
+      "at": "2026-12-17T16:22:24.522Z",
+      "took_ms": 3,
       "note": null,
       "rows": [
         {
@@ -966,8 +966,8 @@
       "id": "worktrees",
       "title": "Worktrees and clones",
       "state": "ok",
-      "at": "2026-12-17T16:05:14.789Z",
-      "took_ms": 379,
+      "at": "2026-12-17T16:22:24.858Z",
+      "took_ms": 329,
       "note": null,
       "rows": [
         {
@@ -1144,8 +1144,8 @@
       "id": "caches",
       "title": "Caches",
       "state": "ok",
-      "at": "2026-12-17T16:05:37.278Z",
-      "took_ms": 22867,
+      "at": "2026-12-17T16:22:47.185Z",
+      "took_ms": 22655,
       "note": null,
       "rows": [
         {
@@ -1271,7 +1271,9 @@
           ],
           "costs": "Slower next installs: packages are downloaded again.",
           "safety": "safe",
-          "undo": "Can't be undone, but nothing is lost: npm refills it."
+          "undo": "Can't be undone, but nothing is lost: npm refills it.",
+          "offered": true,
+          "check": "Nothing unsaved: a cache its tool refills. Nothing live: refused while npm or npx is running, checked when you ask and again right before it runs."
         },
         {
           "id": "cache.pnpm",
@@ -1284,7 +1286,9 @@
           ],
           "costs": "Removes only packages no project on this machine references; the rest stay.",
           "safety": "safe",
-          "undo": "Can't be undone; pnpm downloads a pruned package again when a project needs it."
+          "undo": "Can't be undone; pnpm downloads a pruned package again when a project needs it.",
+          "offered": true,
+          "check": "Nothing unsaved: a cache its tool refills. Nothing live: refused while pnpm is running, checked when you ask and again right before it runs."
         },
         {
           "id": "cache.yarn",
@@ -1297,7 +1301,9 @@
           ],
           "costs": "Slower next installs.",
           "safety": "safe",
-          "undo": "Can't be undone, but nothing is lost."
+          "undo": "Can't be undone, but nothing is lost.",
+          "offered": true,
+          "check": "Nothing unsaved: a cache its tool refills. Nothing live: refused while yarn is running, checked when you ask and again right before it runs."
         },
         {
           "id": "cache.homebrew",
@@ -1310,7 +1316,9 @@
           ],
           "costs": "Also removes old installed versions of your formulae (Homebrew's own cleanup), not only this cache.",
           "safety": "caution",
-          "undo": "Can't be undone: an old version would have to be installed again."
+          "undo": "Can't be undone: an old version would have to be installed again.",
+          "offered": true,
+          "check": "Nothing unsaved: a cache its tool refills. Nothing live: refused while brew is running, checked when you ask and again right before it runs."
         },
         {
           "id": "cache.pip",
@@ -1323,7 +1331,9 @@
           ],
           "costs": "Slower next installs.",
           "safety": "safe",
-          "undo": "Can't be undone, but nothing is lost."
+          "undo": "Can't be undone, but nothing is lost.",
+          "offered": true,
+          "check": "Nothing unsaved: a cache its tool refills. Nothing live: refused while pip or pip3 is running, checked when you ask and again right before it runs."
         },
         {
           "id": "cache.derived-data",
@@ -1336,7 +1346,9 @@
           ],
           "costs": "The next Xcode build of each project is a full one, and indexing runs again.",
           "safety": "safe",
-          "undo": "Reversible until you empty the Trash."
+          "undo": "Reversible until you empty the Trash.",
+          "offered": true,
+          "check": "Nothing unsaved: it is moved to the Trash, and what it holds is rebuilt. Nothing live: refused while Xcode or xcodebuild is running, checked when you ask and again right before it runs."
         },
         {
           "id": "cache.simulators",
@@ -1349,7 +1361,9 @@
           ],
           "costs": "Simulators whose runtime is no longer installed, and the app data in them.",
           "safety": "caution",
-          "undo": "Can't be undone."
+          "undo": "Can't be undone.",
+          "offered": false,
+          "check": "Report only (D71): a simulator holds its apps' data, and no check here can prove that is saved. Run it yourself once you have checked."
         }
       ],
       "total_mb": 12641
@@ -1358,8 +1372,8 @@
       "id": "downloads",
       "title": "Downloads",
       "state": "ok",
-      "at": "2026-12-17T16:05:14.502Z",
-      "took_ms": 89,
+      "at": "2026-12-17T16:22:24.612Z",
+      "took_ms": 80,
       "note": "720 smaller items (469 MB) are not listed.",
       "rows": [
         {
@@ -1526,7 +1540,7 @@
           "kind": "user_data",
           "why": "Your file: only you decide. Move to Trash puts it in the Trash, where it stays until you empty it.",
           "facts": [
-            "A file, changed 691 days ago."
+            "A file, changed 692 days ago."
           ],
           "action": "downloads.trash:item-13.mp4",
           "link": null
@@ -1765,7 +1779,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-02.zip",
@@ -1778,7 +1794,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-03.dmg",
@@ -1791,7 +1809,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-04",
@@ -1804,7 +1824,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-05.zip",
@@ -1817,7 +1839,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-06",
@@ -1830,7 +1854,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-07",
@@ -1843,7 +1869,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-08.zip",
@@ -1856,7 +1884,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-09",
@@ -1869,7 +1899,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-10.aab",
@@ -1882,7 +1914,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-11",
@@ -1895,7 +1929,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-12.pdf",
@@ -1908,7 +1944,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-13.mp4",
@@ -1921,7 +1959,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-14.pdf",
@@ -1934,7 +1974,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-15.gif",
@@ -1947,7 +1989,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-16",
@@ -1960,7 +2004,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-17.pdf",
@@ -1973,7 +2019,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-18.png",
@@ -1986,7 +2034,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-19.zip",
@@ -1999,7 +2049,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-20.zip",
@@ -2012,7 +2064,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-21.dmg",
@@ -2025,7 +2079,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-22.APK",
@@ -2038,7 +2094,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-23.pdf",
@@ -2051,7 +2109,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-24",
@@ -2064,7 +2124,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-25.pdf",
@@ -2077,7 +2139,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-26.pdf",
@@ -2090,7 +2154,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-27.1",
@@ -2103,7 +2169,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-28.pdf",
@@ -2116,7 +2184,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-29.pdf",
@@ -2129,7 +2199,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         },
         {
           "id": "downloads.trash:item-30.gz",
@@ -2142,7 +2214,9 @@
           ],
           "costs": "Nothing until you empty the Trash: the item is moved, not deleted.",
           "safety": "safe",
-          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)"
+          "undo": "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+          "offered": true,
+          "check": "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash."
         }
       ],
       "total_mb": 4062

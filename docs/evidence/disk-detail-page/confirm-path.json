@@ -15,10 +15,10 @@
       }
     },
     "cache.derived-data": {
-      "status": 200,
+      "status": 409,
       "body": {
-        "approval_id": 2,
-        "deduped": false
+        "error": "refused",
+        "message": "Xcode DerivedData is in use: xcodebuild is running. Close it, then ask again."
       }
     },
     "downloads.trash:../.loomwright-studio": {
@@ -47,7 +47,7 @@
       "message": "A cleanup is the owner's command from the disk page; a session can't ask for one."
     },
     "downloads.trash:item-01.zip (largest Downloads item)": {
-      "approval_id": 3,
+      "approval_id": 2,
       "deduped": false
     }
   },
@@ -60,12 +60,6 @@
     },
     {
       "id": 2,
-      "status": "pending",
-      "action": "Move DerivedData to the Trash",
-      "command": "move to Trash: /Users/owner/Library/Developer/Xcode/DerivedData"
-    },
-    {
-      "id": 3,
       "status": "pending",
       "action": "Move item-01.zip to the Trash",
       "command": "move to Trash: /Users/owner/Downloads/item-01.zip"
@@ -83,17 +77,10 @@
       "kind": "disk_clean_requested",
       "payload": {
         "approval_id": 2,
-        "action_id": "cache.derived-data"
-      }
-    },
-    {
-      "kind": "disk_clean_requested",
-      "payload": {
-        "approval_id": 3,
         "action_id": "downloads.trash:item-01.zip"
       }
     }
   ],
   "refused_cleanup_commands": [],
-  "read_calls": 65
+  "read_calls": 67
 }

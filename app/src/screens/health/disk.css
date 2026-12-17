@@ -285,18 +285,6 @@
   max-height: 180px;
   overflow: auto;
 }
-.disk-check {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  font-size: var(--type-body-size);
-  line-height: var(--type-body-line);
-  color: var(--ink);
-}
-.disk-check input {
-  margin-top: 3px;
-  accent-color: var(--danger);
-}
 .disk-confirm-buttons {
   display: flex;
   gap: var(--space-2);
@@ -325,4 +313,15 @@
       transform: translateY(-2px);
     }
   }
+}
+
+/* D71: a clean no check can prove loses nothing is shown, command and all, but not offered. */
+.disk-report-only {
+  flex: none;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  color: var(--ink-tertiary);
+}
+.disk-action[data-offered="no"] .disk-action-title {
+  color: var(--ink-secondary);
 }

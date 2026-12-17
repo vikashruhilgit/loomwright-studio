@@ -17,7 +17,6 @@ export const DISK_TEST_IDS = {
   action: "disk-action",
   clean: "disk-clean",
   confirm: "disk-confirm",
-  confirmCheck: "disk-confirm-check",
   confirmAsk: "disk-confirm-ask",
   confirmCancel: "disk-confirm-cancel",
   asked: "disk-asked",
@@ -25,6 +24,8 @@ export const DISK_TEST_IDS = {
   cleans: "disk-cleans",
   cleanRow: "disk-clean-row",
   composition: "disk-composition",
+  reportOnly: "disk-report-only",
+  check: "disk-check",
   problem: "disk-problem",
 } as const;
 

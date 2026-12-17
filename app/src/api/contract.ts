@@ -2859,6 +2859,8 @@ export type HealthProcessOwner =
   | { readonly kind: "checkout"; readonly checkout: string; readonly worktree: string | null }
   | { readonly kind: "loomwright"; readonly detail: string }
   | { readonly kind: "host_session" }
+  /** Studio itself: its kernel daemon, or the app and its Electron helpers (never offered a kill). */
+  | { readonly kind: "studio"; readonly part: "kernel" | "app" }
   | { readonly kind: "other" };
 
 export interface HealthProcess {
@@ -3008,6 +3010,10 @@ export interface DiskAction {
   readonly costs: string;
   readonly safety: DiskSafety;
   readonly undo: string;
+  /** D71: false when no check can prove the clean loses nothing; shown with its command, report only. */
+  readonly offered: boolean;
+  /** D71: the no-loss check it passes (and re-runs before it runs), or why it is report only. */
+  readonly check: string;
 }
 
 export interface DiskSection {

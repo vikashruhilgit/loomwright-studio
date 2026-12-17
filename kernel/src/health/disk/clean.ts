@@ -57,8 +57,36 @@ export function isCleanRequest(v: unknown): v is { readonly action: string } {
   return typeof v === "object" && v !== null && typeof (v as { action?: unknown }).action === "string" && ID.test((v as { action: string }).action);
 }
 
-/** The action `id` names, read fresh now, with how to run it; or why it can't be. Never throws. */
+/** The pids running each named program (matched as a word in the command line, `/npm` or `npm-cli.js` too), or null when the table can't be read. */
+export async function runningUsers(exec: ExecFn, names: readonly string[]): Promise<string[] | null> {
+  if (names.length === 0) return [];
+  const ps = await exec("/bin/ps", ["-axo", "pid=,args="]);
+  const lines = ps.stdout.split("\n").filter((l) => l.trim() !== "");
+  if (lines.length === 0) return null;
+  const found = new Set<string>();
+  for (const line of lines) {
+    const args = line.trim().replace(/^\d+\s+/, "");
+    if (/^\/bin\/ps(\s|$)/.test(args)) continue;
+    for (const n of names) if (new RegExp(`(^|[\\s/])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(-cli\\.js|\\.js)?(\\s|$)`).test(args)) found.add(n);
+  }
+  return [...found];
+}
+
+/** The action `id` names, read fresh now, with how to run it; or why it can't be. D71's checks run here, so they run at the ask and again before the clean. Never throws. */
 export async function resolveAction(id: string, ctx: CleanContext): Promise<Resolved> {
+  const resolved = await resolveFresh(id, ctx);
+  if (!resolved.ok) return resolved;
+  if (!resolved.action.offered) return { ok: false, error: "not_offered", message: resolved.action.check };
+  const def = CACHE_DEFS.find((d) => `cache.${d.id}` === id);
+  if (def?.users !== undefined) {
+    const running = await runningUsers(ctx.exec, def.users);
+    if (running === null) return { ok: false, error: "refused", message: "The kernel could not read the process table to check nothing is using it, so it did nothing." };
+    if (running.length > 0) return { ok: false, error: "refused", message: `${def.what} is in use: ${running.join(", ")} is running. Close it, then ask again.` };
+  }
+  return resolved;
+}
+
+async function resolveFresh(id: string, ctx: CleanContext): Promise<Resolved> {
   if (Object.hasOwn(DOCKER_COMMANDS, id)) {
     const section = await scanDocker({ exec: ctx.exec, docker: ctx.docker, now: ctx.now });
     if (section.state !== "ok" || ctx.docker === null) return { ok: false, error: "not_offered", message: section.note ?? "Docker isn't answering, so nothing was asked." };
@@ -107,6 +135,7 @@ export function cleanCardDisplay(a: DiskAction): string {
     `Costs: ${a.costs}`,
     `Safety: ${a.safety}`,
     `Undo: ${a.undo}`,
+    `No-loss check (D71): ${a.check}`,
     "How: on your yes the kernel checks the cleanup again, refuses it if anything new would be removed, then runs this one command.",
   ].join("\n");
 }
@@ -145,7 +174,7 @@ export async function requestClean(store: Store, actionId: string, ctx: CleanCon
         agent: "wright",
         sessionId: null,
         action: a.title.slice(0, 200),
-        payload: { source: DISK_CLEAN_CARD_SOURCE, action_id: a.id, title: a.title, command: a.command, frees_mb: a.frees_mb, removes: a.removes, costs: a.costs, safety: a.safety, undo: a.undo },
+        payload: { source: DISK_CLEAN_CARD_SOURCE, action_id: a.id, title: a.title, command: a.command, frees_mb: a.frees_mb, removes: a.removes, costs: a.costs, safety: a.safety, undo: a.undo, check: a.check },
         source: "tool",
         display: cleanCardDisplay(a),
       },

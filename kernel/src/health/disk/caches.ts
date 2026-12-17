@@ -41,17 +41,21 @@ export interface CacheDef {
   readonly costs?: string;
   readonly safety?: DiskSafety;
   readonly undo?: string;
+  /** D71's "nothing live": programs that use the cache (matched in a process's command line); while one runs, the clean is refused. */
+  readonly users?: readonly string[];
+  /** D71: why the clean is report only when no check can prove it loses nothing. */
+  readonly reportOnly?: string;
 }
 
 /** The fixed list (`docs/proposals/2026-12-17-disk-detail-page.md` §2). Commands are fixed here; nothing from a scan goes in one. */
 export const CACHE_DEFS: readonly CacheDef[] = Object.freeze([
-  { id: "npm", what: "npm cache", folder: ".npm/_cacache", kind: "cache", why: "Regenerable: npm downloads packages again as installs need them.", clean: { kind: "exec", tool: "npm", args: ["cache", "clean", "--force"] }, title: "Clear the npm cache", costs: "Slower next installs: packages are downloaded again.", safety: "safe", undo: "Can't be undone, but nothing is lost: npm refills it." },
-  { id: "pnpm", what: "pnpm store", folder: "Library/pnpm/store", kind: "cache", why: "Regenerable. Its packages are hard-linked into projects' node_modules, so the size here can overlap theirs.", clean: { kind: "exec", tool: "pnpm", args: ["store", "prune"] }, title: "Prune the pnpm store", costs: "Removes only packages no project on this machine references; the rest stay.", safety: "safe", undo: "Can't be undone; pnpm downloads a pruned package again when a project needs it." },
-  { id: "yarn", what: "Yarn cache", folder: "Library/Caches/Yarn", kind: "cache", why: "Regenerable: Yarn downloads packages again as installs need them.", clean: { kind: "exec", tool: "yarn", args: ["cache", "clean"] }, title: "Clear the Yarn cache", costs: "Slower next installs.", safety: "safe", undo: "Can't be undone, but nothing is lost." },
-  { id: "homebrew", what: "Homebrew downloads", folder: "Library/Caches/Homebrew", kind: "cache", why: "Regenerable: downloaded bottles and source archives.", clean: { kind: "exec", tool: "brew", args: ["cleanup", "--prune=all"] }, title: "Run brew cleanup", costs: "Also removes old installed versions of your formulae (Homebrew's own cleanup), not only this cache.", safety: "caution", undo: "Can't be undone: an old version would have to be installed again." },
-  { id: "pip", what: "pip cache", folder: "Library/Caches/pip", kind: "cache", why: "Regenerable: pip downloads wheels again as installs need them.", clean: { kind: "exec", tool: "pip3", args: ["cache", "purge"] }, title: "Purge the pip cache", costs: "Slower next installs.", safety: "safe", undo: "Can't be undone, but nothing is lost." },
-  { id: "derived-data", what: "Xcode DerivedData", folder: "Library/Developer/Xcode/DerivedData", kind: "cache", why: "Regenerable: Xcode's build products and indexes, rebuilt on the next build. Quit Xcode first.", clean: { kind: "trash" }, title: "Move DerivedData to the Trash", costs: "The next Xcode build of each project is a full one, and indexing runs again.", safety: "safe", undo: "Reversible until you empty the Trash." },
-  { id: "simulators", what: "iOS simulators", folder: "Library/Developer/CoreSimulator/Devices", kind: "cache", why: "Mixed: each simulator holds its installed apps and their data. Only simulators whose iOS runtime is gone are removed.", clean: { kind: "exec", tool: "xcrun", args: ["simctl", "delete", "unavailable"] }, title: "Delete unavailable simulators", costs: "Simulators whose runtime is no longer installed, and the app data in them.", safety: "caution", undo: "Can't be undone." },
+  { id: "npm", what: "npm cache", folder: ".npm/_cacache", kind: "cache", why: "Regenerable: npm downloads packages again as installs need them.", clean: { kind: "exec", tool: "npm", args: ["cache", "clean", "--force"] }, title: "Clear the npm cache", costs: "Slower next installs: packages are downloaded again.", safety: "safe", undo: "Can't be undone, but nothing is lost: npm refills it.", users: ["npm", "npx"] },
+  { id: "pnpm", what: "pnpm store", folder: "Library/pnpm/store", kind: "cache", why: "Regenerable. Its packages are hard-linked into projects' node_modules, so the size here can overlap theirs.", clean: { kind: "exec", tool: "pnpm", args: ["store", "prune"] }, title: "Prune the pnpm store", costs: "Removes only packages no project on this machine references; the rest stay.", safety: "safe", undo: "Can't be undone; pnpm downloads a pruned package again when a project needs it.", users: ["pnpm"] },
+  { id: "yarn", what: "Yarn cache", folder: "Library/Caches/Yarn", kind: "cache", why: "Regenerable: Yarn downloads packages again as installs need them.", clean: { kind: "exec", tool: "yarn", args: ["cache", "clean"] }, title: "Clear the Yarn cache", costs: "Slower next installs.", safety: "safe", undo: "Can't be undone, but nothing is lost.", users: ["yarn"] },
+  { id: "homebrew", what: "Homebrew downloads", folder: "Library/Caches/Homebrew", kind: "cache", why: "Regenerable: downloaded bottles and source archives.", clean: { kind: "exec", tool: "brew", args: ["cleanup", "--prune=all"] }, title: "Run brew cleanup", costs: "Also removes old installed versions of your formulae (Homebrew's own cleanup), not only this cache.", safety: "caution", undo: "Can't be undone: an old version would have to be installed again.", users: ["brew"] },
+  { id: "pip", what: "pip cache", folder: "Library/Caches/pip", kind: "cache", why: "Regenerable: pip downloads wheels again as installs need them.", clean: { kind: "exec", tool: "pip3", args: ["cache", "purge"] }, title: "Purge the pip cache", costs: "Slower next installs.", safety: "safe", undo: "Can't be undone, but nothing is lost.", users: ["pip", "pip3"] },
+  { id: "derived-data", what: "Xcode DerivedData", folder: "Library/Developer/Xcode/DerivedData", kind: "cache", why: "Regenerable: Xcode's build products and indexes, rebuilt on the next build. Quit Xcode first.", clean: { kind: "trash" }, title: "Move DerivedData to the Trash", costs: "The next Xcode build of each project is a full one, and indexing runs again.", safety: "safe", undo: "Reversible until you empty the Trash.", users: ["Xcode", "xcodebuild"] },
+  { id: "simulators", what: "iOS simulators", folder: "Library/Developer/CoreSimulator/Devices", kind: "cache", why: "Mixed: each simulator holds its installed apps and their data. Only simulators whose iOS runtime is gone are removed.", clean: { kind: "exec", tool: "xcrun", args: ["simctl", "delete", "unavailable"] }, title: "Delete unavailable simulators", costs: "Simulators whose runtime is no longer installed, and the app data in them.", safety: "caution", undo: "Can't be undone.", reportOnly: "Report only (D71): a simulator holds its apps' data, and no check here can prove that is saved. Run it yourself once you have checked." },
   { id: "pub-cache", what: "Flutter and Dart pub cache", folder: ".pub-cache", kind: "cache", why: "Regenerable, but report only: there is no clean that is safe without your projects (run `flutter pub cache clean` yourself).", clean: null },
   { id: "gradle", what: "Gradle caches", folder: ".gradle/caches", kind: "cache", why: "Regenerable, but report only: stop the Gradle daemons first, then clear it yourself.", clean: null },
   { id: "tmpdir", what: "Temporary files", folder: "$TMPDIR", kind: "system_temp", why: "The OS's and every app's temp folder (/var/folders/…/T/): macOS clears it itself. Report only.", clean: null },
@@ -76,12 +80,17 @@ export function cacheAction(def: CacheDef, size_mb: number | null, deps: Pick<Ca
   const folder = cacheFolder(def, deps.home, deps.tmpdir);
   const entry = deps.fs.lstat(folder);
   if (entry === null || entry.isSymlink || !entry.isDir) return null;
+  const users = def.users ?? [];
+  const check =
+    def.reportOnly ??
+    `Nothing unsaved: ${def.clean.kind === "trash" ? "it is moved to the Trash, and what it holds is rebuilt" : "a cache its tool refills"}. Nothing live: refused while ${users.length === 0 ? "its tool" : users.join(" or ")} is running, checked when you ask and again right before it runs.`;
+  const d71 = { offered: def.reportOnly === undefined, check };
   if (def.clean.kind === "exec") {
     const tool = findTool(def.clean.tool, deps.toolDirs, deps.fs);
     if (tool === null) return null;
-    return { id: `cache.${def.id}`, section: "caches", title: def.title, command: [def.clean.tool, ...def.clean.args].join(" "), frees_mb: size_mb, removes: [folder], costs: def.costs, safety: def.safety, undo: def.undo };
+    return { id: `cache.${def.id}`, section: "caches", title: def.title, command: [def.clean.tool, ...def.clean.args].join(" "), frees_mb: size_mb, removes: [folder], costs: def.costs, safety: def.safety, undo: def.undo, ...d71 };
   }
-  return { id: `cache.${def.id}`, section: "caches", title: def.title, command: `move to Trash: ${folder}`, frees_mb: size_mb, removes: [folder], costs: def.costs, safety: def.safety, undo: def.undo };
+  return { id: `cache.${def.id}`, section: "caches", title: def.title, command: `move to Trash: ${folder}`, frees_mb: size_mb, removes: [folder], costs: def.costs, safety: def.safety, undo: def.undo, ...d71 };
 }
 
 export async function scanCaches(deps: CacheScanDeps): Promise<DiskSection> {
@@ -124,6 +133,8 @@ export function downloadsAction(path: string, size_mb: number | null): DiskActio
     costs: "Nothing until you empty the Trash: the item is moved, not deleted.",
     safety: "safe",
     undo: "Reversible: drag it back out of the Trash. (Finder's Put Back doesn't know where it came from.)",
+    offered: true,
+    check: "Moved to the Trash, not deleted, and only the item you chose: you can drag it back until you empty the Trash.",
   };
 }
 

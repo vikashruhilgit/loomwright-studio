@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The disk detail page (D133) over a fake bridge: what takes space, each row's kind and why it is or isn't safe, and
 // the confirm flow. A cleanup is never one click: Clean… opens a confirmation in place naming the command, what it
-// removes, its size, cost and undo; a risky one needs its box ticked; Ask for approval only asks for a card, and the
+// removes, its size, cost, undo and D71 check; a clean no check covers is report only; Ask for approval only asks for a card, and the
 // page says nothing is removed until the owner approves it. Nothing is selected by default.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -125,24 +125,21 @@ describe("the disk detail page (D133)", () => {
     expect(fake.requestsTo("POST /health/disk/clean")).toHaveLength(0);
   });
 
-  it("a risky cleanup needs its box ticked before it can be asked for, and lists every volume it would remove", async () => {
+  it("D71: a cleanup no check can prove loses nothing is shown report only, with its command and why, and no Clean…", async () => {
     const fake = world();
-    fake.route("POST /health/disk/clean", () => ok({ approval_id: 7, deduped: false }));
     render(<DiskScreen api={fake.bridge} now={() => NOW} />);
     await settle();
     const item = action("docker.volume-prune");
-    fireEvent.click(within(item).getByTestId(IDS.clean));
-    expect(within(item).getByTestId(IDS.confirm).textContent).toContain("studio_pgdata_old");
-    const askButton = within(item).getByTestId(IDS.confirmAsk) as HTMLButtonElement;
-    expect(askButton.disabled).toBe(true);
-    fireEvent.click(askButton);
-    await settle();
+    expect(item.getAttribute("data-offered")).toBe("no");
+    expect(within(item).getByTestId(IDS.reportOnly).textContent).toBe("Report only");
+    expect(within(item).queryByTestId(IDS.clean)).toBeNull();
+    expect(item.textContent).toContain("docker volume prune -f");
+    expect(within(item).getByTestId(IDS.check).textContent).toContain("Report only (D71): it can remove the data in a volume");
+    // An offered clean shows its check inside the confirmation.
+    const npm = action("cache.npm");
+    fireEvent.click(within(npm).getByTestId(IDS.clean));
+    expect(within(npm).getByTestId(IDS.check).textContent).toContain("refused while npm or npx is running");
     expect(fake.requestsTo("POST /health/disk/clean")).toHaveLength(0);
-    fireEvent.click(within(item).getByTestId(IDS.confirmCheck));
-    expect(askButton.disabled).toBe(false);
-    fireEvent.click(askButton);
-    await settle();
-    expect(fake.requestsTo("POST /health/disk/clean")).toHaveLength(1);
   });
 
   it("shows the kernel's refusal of an unsafe or no-longer-offered target in its words", async () => {

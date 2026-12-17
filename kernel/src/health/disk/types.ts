@@ -50,6 +50,10 @@ export interface DiskAction {
   readonly safety: DiskSafety;
   /** Whether and how it can be undone. */
   readonly undo: string;
+  /** D71: false when no check here can prove the clean loses nothing; the page then shows the command, report only. */
+  readonly offered: boolean;
+  /** D71: the no-loss check this clean passes (and re-runs before it runs), or why it is report only. */
+  readonly check: string;
 }
 
 export type DiskSectionState = "ok" | "absent" | "unavailable" | "unmeasured";
