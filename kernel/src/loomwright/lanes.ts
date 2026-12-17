@@ -729,8 +729,11 @@ export async function laneScopeAnswer(
   ownerCommand: string,
   env: NodeJS.ProcessEnv,
   via = "studio",
+  answeredBy?: string,
 ): Promise<{ readonly code: number | null; readonly lines: readonly string[] }> {
-  const r = await run(laneScriptOf(installPath), ["lane-answer", laneDir, SCOPE_HOLD_ID, "--owner-command", ownerCommand, "--via", via], {
+  // D117: `--answered-by` (Loomwright 18.26.0+) names who chose when it was not the owner; `--via` names only the client.
+  const by = answeredBy === undefined ? [] : ["--answered-by", answeredBy];
+  const r = await run(laneScriptOf(installPath), ["lane-answer", laneDir, SCOPE_HOLD_ID, "--owner-command", ownerCommand, "--via", via, ...by], {
     cwd: checkout,
     env,
     input: JSON.stringify({ answers: { "0": label } }),
