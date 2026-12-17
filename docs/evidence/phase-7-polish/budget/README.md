@@ -10,7 +10,7 @@ cd app && npm run build && BUDGET_EVIDENCE=1 npx playwright test e2e/budget.spec
 
 `BUDGET_EVIDENCE=1 npm run e2e` writes the same files, and also rewrites other screens' tracked screenshots, whose pixels change a little on every run; use the command above to regenerate these alone.
 
-Without `BUDGET_EVIDENCE=1` the spec writes its screenshots to Playwright's per-test output directory, so CI never changes these files, and one of its tests fails if any file in this directory is newer than the run's start. Another test fails if this README stops naming a light and a dark file for a state, or if a file here is not named. The spec checks behaviour and never compares pixels, because fonts differ between macOS and the Ubuntu CI run. All 18 files were captured on macOS on 2026-11-01.
+Without `BUDGET_EVIDENCE=1` the spec writes its screenshots to Playwright's per-test output directory, so CI never changes these files, and one of its tests fails if any file in this directory is newer than the run's start. Another test fails if this README stops naming a light and a dark file for a state, or if a file here is not named. The spec checks behaviour and never compares pixels, because fonts differ between macOS and the Ubuntu CI run. All 18 files were captured on macOS on 2026-11-01. PR #508 (every text field shows its edge at rest) gave the audit log's select fields a `border` edge on `surface`, so `budget-audit` and `budget-audit-filtered` (four files) were taken again on macOS on 2026-12-17; the other fourteen are unchanged.
 
 ## Screenshots
 
