@@ -227,6 +227,7 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "POST", path: "/loomwright/action-runs/:id/kill", origin: "lc-2" },
   { method: "GET", path: "/loomwright/workspaces/:id/automate-runs", origin: "lc-6" },
   { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id", origin: "lc-9" },
+  { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id/metrics", origin: "d121" },
   { method: "GET", path: "/loomwright/workspaces/:id/manager", origin: "lq2" },
   { method: "PUT", path: "/loomwright/workspaces/:id/manager", origin: "lq2" },
   { method: "POST", path: "/loomwright/workspaces/:id/manager/offer", origin: "lq2" },
@@ -305,8 +306,8 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     const served = new Set([...PHASE1_ROUTES.map(key), ...merged.routes.map(key)]);
     const existing = routes.filter(isExisting);
-    // 87 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes, D52's skill file delete, lc-1's seven Loomwright cockpit routes, lc-2's four, the Catch up route, lc-6's run list, lc-9's run details, hk-1's four archive and restore routes and lq1's four run queue routes and lq2's Manager slot read and write, and lq3's question settings read and write and the Manager's answers list, and lq8's lanes read and lane answer and the run-provider write, the Lanes page's run read, one-lane stop and Tell this lane, and the Sessions page's lane sessions and lane log reads, and D61's Ready check read and Check again, and D62's Update Loomwright read and start, and D66's unattended-update switch, and D70's machine-watch switch read and write, its System health reads, its guarded kill, its storage read and its Hold/Release, and D80's merge-overlap reads for the Lanes page and the merge card and the project's policy read and owner Save, D87's lane watchdog read and owner write, and D77's gateway read, Remote mode switch and Telegram's six setup routes (build 3), and D93's update hold start, cancel and stop, and D112's app heartbeat, and D115's charter workspace add, and D116's Tell this lane outcome read, and D120's standing-answer list, undo, card read and set, and the run's tier figure, and D119's lane limit read and owner write and a project's merge setting read and owner write.
-    expect(existing).toHaveLength(121);
+    // 87 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes, D52's skill file delete, lc-1's seven Loomwright cockpit routes, lc-2's four, the Catch up route, lc-6's run list, lc-9's run details, hk-1's four archive and restore routes and lq1's four run queue routes and lq2's Manager slot read and write, and lq3's question settings read and write and the Manager's answers list, and lq8's lanes read and lane answer and the run-provider write, the Lanes page's run read, one-lane stop and Tell this lane, and the Sessions page's lane sessions and lane log reads, and D61's Ready check read and Check again, and D62's Update Loomwright read and start, and D66's unattended-update switch, and D70's machine-watch switch read and write, its System health reads, its guarded kill, its storage read and its Hold/Release, and D80's merge-overlap reads for the Lanes page and the merge card and the project's policy read and owner Save, D87's lane watchdog read and owner write, and D77's gateway read, Remote mode switch and Telegram's six setup routes (build 3), and D93's update hold start, cancel and stop, and D112's app heartbeat, and D115's charter workspace add, and D116's Tell this lane outcome read, and D120's standing-answer list, undo, card read and set, and the run's tier figure, and D121's run metrics read, and D119's lane limit read and owner write and a project's merge setting read and owner write.
+    expect(existing).toHaveLength(122);
     expect(existing.filter((r) => r.origin === "d112").map(key)).toEqual(["POST /app/heartbeat"]);
     expect(existing.filter((r) => r.origin === "d115").map(key)).toEqual(["POST /agents/:id/workspaces/add"]);
     expect(existing.filter((r) => r.origin === "d116").map(key)).toEqual(["GET /loomwright/workspaces/:id/lanes/tell/:note"]);
@@ -318,6 +319,7 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
       "POST /approvals/:id/standing-answer",
       "GET /automate/tiers/:run_id",
     ]);
+    expect(existing.filter((r) => r.origin === "d121").map(key)).toEqual(["GET /loomwright/workspaces/:id/automate-runs/:run_id/metrics"]);
     expect(existing.filter((r) => r.origin === "d93").map(key)).toEqual(["POST /loomwright/plugin-update/hold", "POST /loomwright/plugin-update/hold/cancel", "POST /loomwright/plugin-update/hold/stop"]);
     expect(existing.filter((r) => r.origin === "d87").map(key)).toEqual(["GET /automate/lane-watchdog", "PUT /automate/lane-watchdog"]);
     expect(existing.filter((r) => r.origin === "d77").map(key)).toEqual([
@@ -439,8 +441,8 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     expect(lc2.filter((k) => servedByLoomwright.has(k))).toEqual(lc2);
     expect(routes.filter((r) => r.origin === "lc-6").map(key)).toEqual(["GET /loomwright/workspaces/:id/automate-runs"]);
     expect(routes.filter((r) => r.origin === "lc-9").map(key)).toEqual(["GET /loomwright/workspaces/:id/automate-runs/:run_id"]);
-    const cockpit = routes.filter((r) => r.origin === "lc-1" || r.origin === "lc-2" || r.origin === "lw-catchup" || r.origin === "lc-6" || r.origin === "lc-9" || r.origin === "lq2" || r.origin === "lq3" || (r.origin === "lq8" && r.path.startsWith("/loomwright/")) || r.origin === "d61" || r.origin === "d72" || r.origin === "d62" || r.origin === "d66" || r.origin === "d93" || (r.origin === "d70" && r.path.startsWith("/loomwright/")) || r.origin === "d80" || r.origin === "d99" || r.origin === "d116" || (r.origin === "d119" && r.path.startsWith("/loomwright/"))).map(key);
-    expect(cockpit).toHaveLength(47);
+    const cockpit = routes.filter((r) => r.origin === "lc-1" || r.origin === "lc-2" || r.origin === "lw-catchup" || r.origin === "lc-6" || r.origin === "lc-9" || r.origin === "lq2" || r.origin === "lq3" || (r.origin === "lq8" && r.path.startsWith("/loomwright/")) || r.origin === "d61" || r.origin === "d72" || r.origin === "d62" || r.origin === "d66" || r.origin === "d93" || (r.origin === "d70" && r.path.startsWith("/loomwright/")) || r.origin === "d80" || r.origin === "d99" || r.origin === "d116" || r.origin === "d121" || (r.origin === "d119" && r.path.startsWith("/loomwright/"))).map(key);
+    expect(cockpit).toHaveLength(48);
     expect(LOOMWRIGHT_COCKPIT_ROUTES.map(key)).toEqual(cockpit);
     expect(merged.routes.filter((r) => r.owner === "console" && servedByLoomwright.has(key(r))).map(key)).toEqual(cockpit);
   });

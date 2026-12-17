@@ -14,6 +14,7 @@ import type {
   LoomwrightActionStartResponse,
   LoomwrightAutomateRunsResponse,
   LoomwrightRunDetailResponse,
+  LoomwrightRunMetricsResponse,
   LoomwrightModesResponse,
   LoomwrightOverviewResponse,
   LoomwrightCatchUpResponse,
@@ -114,6 +115,10 @@ export const readAutomateRuns = (api: StudioBridge, id: number, offset: number, 
 /** lc-9: one run's details: its config, `## Current` block and Progress timeline. */
 export const readRunDetail = (api: StudioBridge, id: number, runId: string): Promise<Reply<LoomwrightRunDetailResponse>> =>
   send(api, { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id", params: { id, run_id: runId } });
+
+/** D121: one run's speed figures, each with its source and window, or why there is none. */
+export const readRunMetrics = (api: StudioBridge, id: number, runId: string): Promise<Reply<LoomwrightRunMetricsResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id/metrics", params: { id, run_id: runId } });
 
 /** lq2: the project's Manager slot and where it stands. */
 export const readManager = (api: StudioBridge, id: number): Promise<Reply<ProjectManagerResponse>> =>
