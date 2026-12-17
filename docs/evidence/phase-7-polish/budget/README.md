@@ -34,7 +34,7 @@ The screen takes every colour from the design tokens: `app/e2e/budget.spec.ts` f
 
 | Pair (text on background) | Used for | Light | Dark |
 |---|---|---|---|
-| `ink` on `surface` | table text, the inspector's figures, the event cards | 17.29 | 14.08 |
+| `ink` on `surface` | table text, the inspector's figures, the event cards, the select fields | 17.29 | 14.08 |
 | `ink` on `ground` | the screen's titles and the figures on the page ground | 15.89 | 15.31 |
 | `ink-secondary` on `surface` | the event kind, the cache-read note, the empty-state copy | 6.43 | 6.68 |
 | `ink-secondary` on `ground` | the crumb and the empty-state copy on the page ground | 5.91 | 7.26 |
@@ -48,12 +48,13 @@ The screen takes every colour from the design tokens: `app/e2e/budget.spec.ts` f
 | `danger` on `surface` | the route-failure card's heading | 5.95 | 6.52 |
 | `ink-secondary` on `surface-sunken` | a cap status the screen has no label for (neutral badge) | 5.56 | 7.59 |
 | `accent` on `accent-soft` | the "filtered" badge | 5.43 | 5.22 |
-| `ink` on `surface-sunken` | the route-failure detail and the select fields | 14.95 | 16.00 |
+| `ink` on `surface-sunken` | the route-failure detail | 14.95 | 16.00 |
 | `on-accent` on `accent` | the primary button's label (Ask Wright) | 6.48 | 7.02 |
 | `accent` on `surface` | ghost buttons' hover text | 6.48 | 6.34 |
 | `accent` on `surface-sunken` (non-text, 3:1) | a meter's bar against its track | 5.60 | 7.21 |
 | `attention` on `surface-sunken` (non-text, 3:1) | a full meter (at limit) against its track | 4.88 | 10.10 |
 | `focus` on `surface` (non-text, 3:1) | the focus ring | 6.48 | 6.34 |
+| `border` on `surface` (non-text, 3:1) | a select field's resting edge (PR #508) | 3.38 | 3.33 |
 
 Every status carries text as well as colour: a badge has its word ("at limit", "allowed", "warning", "rejected", "filtered"), a row at its limit also reads "N of N", and the band has its sentence. Every meter is a `role="img"` with an `aria-label` that says what it measures ("62 percent of the daily token limit", "45 percent of the busiest day", "41 percent of the five_hour window used"). Each table has a caption, each select a `<label>`, and the filters are a group named "Filter the audit log"; the e2e checks each of these with `getByRole`.
 
