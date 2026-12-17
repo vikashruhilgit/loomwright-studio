@@ -1,0 +1,50 @@
+{
+ "run": "automate-2026-12-09-005520",
+ "history_kinds": [
+  "run_step_started",
+  "run_step_ended",
+  "run_step_settled",
+  "run_step_loop",
+  "run_step_loop_settled",
+  "run_step_kill_incomplete",
+  "lane_wait_started",
+  "lane_wait_ended",
+  "lane_watchdog",
+  "lane_watchdog_settled",
+  "coordinator_wake",
+  "coordinator_wake_cleared",
+  "coordinator_wake_rearmed",
+  "coordinator_wake_unlaunched",
+  "lane_answered",
+  "lane_note_sent",
+  "lane_stop",
+  "run_reply_sent",
+  "automate_run_retired",
+  "approval_requested",
+  "approval_decided",
+  "run_login_expired",
+  "run_login_settled",
+  "run_stall_started",
+  "run_stall_ended",
+  "event_enqueued",
+  "session_status"
+ ],
+ "window_kinds": [
+  "lane_card_delivery",
+  "lane_states_seen",
+  "loomwright_auto_resume",
+  "session_group_recorded",
+  "session_group_skipped",
+  "system_wake_detected",
+  "tool_decision"
+ ],
+ "run_file_head_lines": 8,
+ "incident": "2026-12-17-coordinator-714-killed",
+ "about": "Coordinator 714 of run automate-2026-12-09-005520 delivered L21's AUT-DISMISS answer, then its CLI was SIGKILLed at 03:09:33.152Z by another session's kernel copy (its orphan reap took the live group). D63's wake refused a failed coordinator, so nothing was armed; L21 read stalled from 03:11:58Z and the Manager (715) told the owner to run a CLI command.",
+ "window": {
+  "from_id": 131000,
+  "to_id": 131130
+ },
+ "step_files": [],
+ "history_from_id": 130900
+}

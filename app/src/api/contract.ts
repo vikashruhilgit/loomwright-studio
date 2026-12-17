@@ -84,7 +84,8 @@ export type RouteOrigin =
   | "d115"
   | "d116"
   | "d120"
-  | "d121";
+  | "d121"
+  | "d123";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -274,6 +275,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer", origin: "lq8" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes/:run_id", origin: "lq8" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/stop", origin: "lq8" },
+  { method: "POST", path: "/loomwright/workspaces/:id/lanes/continue", origin: "d123" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/tell", origin: "lq8" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes/tell/:note", origin: "d116" },
   { method: "GET", path: "/loomwright/lane-sessions", origin: "lq8" },
@@ -2345,6 +2347,7 @@ export interface ContractRouteMap {
   "POST /loomwright/workspaces/:id/lanes/answer": Route<NoQuery, LaneAnswerBody, LaneAnswerResponse>;
   "GET /loomwright/workspaces/:id/lanes/:run_id": Route<NoQuery, undefined, LanePageResponse>;
   "POST /loomwright/workspaces/:id/lanes/stop": Route<NoQuery, LaneStopBody, LaneStopResponse>;
+  "POST /loomwright/workspaces/:id/lanes/continue": Route<NoQuery, LaneStopBody, LaneContinueResponse>;
   "POST /loomwright/workspaces/:id/lanes/tell": Route<NoQuery, LaneTellBody, LaneTellResponse>;
   "GET /loomwright/workspaces/:id/lanes/tell/:note": Route<LaneTellStatusQuery, undefined, LaneTellStatusResponse>;
   "GET /loomwright/lane-sessions": Route<NoQuery, undefined, LaneSessionsResponse>;
@@ -2544,6 +2547,8 @@ export interface LaneDetail {
    * on an active Loomwright with `--owner-note-file`, 18.13.0 on), or why not.
    */
   readonly tell: LaneTellState;
+  /** D123: set only for a lane Loomwright reads `stalled` or `died`; null otherwise. */
+  readonly continue?: LaneContinueState | null;
 }
 
 /** D118: who acts next on a lane. */
@@ -2643,6 +2648,23 @@ export interface LaneTellResponse {
   readonly note_id: string;
   /** Loomwright's `lane-launch: NOTE_QUEUED — …` line. */
   readonly line: string;
+}
+
+/**
+ * D123: the owner's Continue on one stalled lane: one wake of the run's coordinator, which continues the lane as
+ * Loomwright's protocol says. `already_queued`: a resume of the run was already waiting, so nothing new was queued.
+ */
+export interface LaneContinueResponse {
+  readonly ok: true;
+  readonly outcome: "queued" | "already_queued";
+  readonly queue_id: number;
+  readonly lane: string;
+}
+
+/** D123: for a lane Loomwright reads `stalled` or `died`: whether Continue acts now (`ready`), or what will move it instead. */
+export interface LaneContinueState {
+  readonly state: "ready" | "coming";
+  readonly why: string | null;
 }
 
 export interface LaneStopResponse {
