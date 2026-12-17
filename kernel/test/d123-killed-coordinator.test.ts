@@ -13,7 +13,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath } from "../src/agents/index.js";
 import { AUTOMATE_RUN_KEY, handleAutomateRun } from "../src/automate/launch.js";
 import { queuedRuns } from "../src/automate/run-queue.js";
-import { applyWake, queueCoordinatorWake, queuedLaunchOf, resumeComing } from "../src/loomwright/coordinator-wake.js";
+import { applyWake, queuedLaunchOf, resumeComing } from "../src/loomwright/coordinator-wake.js";
+import { requestWake } from "../src/loomwright/wake-supervisor.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "../src/loomwright/coordinator-wake.js";
 import { LANE_CONTINUE_EVENT, cliDeathOf, continueLane, continueWakeNote, recoveryKeyOf, recoveryOf, recoveryWakeNote } from "../src/loomwright/coordinator-recovery.js";
 import type { ContinueDeps } from "../src/loomwright/coordinator-recovery.js";
@@ -192,7 +193,7 @@ describe("the owner's Continue on a stalled lane", () => {
   const cdeps = (state: string, over: Partial<ContinueDeps> = {}): ContinueDeps => ({
     now: () => NOW,
     readLane: async () => ({ state, reason: "process gone after answer toolu_019aYaSkQVbvBNHv5whEip1U written 03:09:27Z, no resumed process — resume once with lane-launch --continue" }),
-    queueWake: (r, keys, now, extra, opts) => queueCoordinatorWake(store, r, keys, now, extra, opts),
+    requestWake: (r, req) => requestWake(store, r, req),
     queuedLaunch: (runId, co) => queuedLaunchOf(store, runId, co),
     killSwitchEngaged: () => false,
     ...over,

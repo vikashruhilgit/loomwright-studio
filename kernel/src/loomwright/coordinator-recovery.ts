@@ -24,6 +24,7 @@
 // coordinator or run session, the run lock, a kernel run step, the lane's own process), and idempotent: a resume already
 // queued for the run is the answer, never a second one.
 
+import type { WakeAnswer, WakeRequest } from "./wake-supervisor.js";
 import { resolve } from "node:path";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { readActiveRunState } from "../automate/retired-runs.js";
@@ -160,8 +161,8 @@ export interface ContinueDeps {
   readonly now: () => Date;
   /** Loomwright's `lane-status --json` row for the lane: its state and reason, or why it can't be read. */
   readonly readLane: (run: LaneRunRow, lane: string) => Promise<{ readonly state: string; readonly reason: string | null } | { readonly error: string }>;
-  /** `queueCoordinatorWake`, injected so this module does not import the wake (which imports it). */
-  readonly queueWake: (run: LaneRunRow, keys: readonly string[], now: Date, extra: Readonly<Record<string, unknown>>, opts: { readonly wakeContinue: number }) => number | undefined;
+  /** D124's `requestWake`, injected so this module does not import the wake (which imports it). */
+  readonly requestWake: (run: LaneRunRow, req: WakeRequest) => WakeAnswer;
   /** The pending launch of the run (`queuedLaunchOf`), injected likewise. */
   readonly queuedLaunch: (runId: string, checkout: string) => number | undefined;
   readonly killSwitchEngaged?: () => boolean;
@@ -203,8 +204,11 @@ export async function continueLane(store: Store, run: LaneRunRow, lane: string, 
     const at = deps.now();
     appendEvent(store, LANE_CONTINUE_EVENT, { sessionId: null, taskId: null }, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: resolve(run.checkout), lane, state: read.state, reason: read.reason, by: "owner" }, at.toISOString());
     const ev = store.prepare<[], number>("SELECT last_insert_rowid()").pluck().get() as number;
-    const q = deps.queueWake(run, [`state ${lane} ${read.state}`], at, { by: "owner_continue", continue_event: ev }, { wakeContinue: ev });
-    if (q === undefined) throw new Error(`run ${run.parent_run_id}: no kernel launch to copy`);
-    return { ok: true, outcome: "queued", queue_id: q, lane };
+    // D124: one wake per click (`continue <event>`), so the dedupe never refuses an explicit Continue even when the
+    // lane's state key was seen before; a launch queued meanwhile carries it (`joined`).
+    const w = deps.requestWake(run, { owner: "owner_continue", transition: `continue ${ev}`, reasons: [`the owner chose Continue on lane ${lane}`], now: at, extra: { continue_event: ev, lane }, opts: { wakeContinue: ev } });
+    if (w.woke) return { ok: true, outcome: "queued", queue_id: w.queue_id, lane };
+    if (w.why === "joined") return { ok: true, outcome: "already_queued", queue_id: w.queue_id, lane };
+    throw new Error(`run ${run.parent_run_id}: Continue's wake was not queued (${w.why})`);
   });
 }

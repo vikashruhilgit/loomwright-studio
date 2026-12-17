@@ -27,7 +27,7 @@
 // (`exited`, with its code); a process group that is gone (or a pgid whose leader is another process now) with no `exit`
 // means it died (`died`). The owner's Stop or Kill of the session that started it, and the kill switch, kill its group
 // (`killed`): those were the owner's intent before the step left the session. Then the step is settled once: its run's
-// coordinator is woken (`queueCoordinatorWake`, D63's own gates first, `wakeBlock`), and the resumed coordinator
+// coordinator is woken (`requestWake`, D124; D63's own gates first, `wakeBlock`), and the resumed coordinator
 // reconciles the run (a wave with no wave PR is built again, Loomwright's step 9); when a block that clears by itself
 // stands (a live coordinator, the run lock) it waits for the next pass; when nothing will wake it (Manual mode, the
 // owner's Stop, the kill switch, a run with no linked lanes), the owner gets a notification naming the step and why.
@@ -53,7 +53,8 @@ import { isProcessGroupAlive, killGroupUntilGone, readGroupLeaderAsync, spawnDet
 import type { GroupLeader } from "./types.js";
 import type { Store } from "../store/store.js";
 import { writeFileAtomic } from "../tools/handoff.js";
-import { endReason, queueCoordinatorWake, queuedLaunchOf, wakeBlock } from "../loomwright/coordinator-wake.js";
+import { endReason, queuedLaunchOf, wakeBlock } from "../loomwright/coordinator-wake.js";
+import { LANE_EVENT_SETTLED, LANE_EVENT_STEP_KINDS, requestWake } from "../loomwright/wake-supervisor.js";
 import type { CoordinatorWakeDeps } from "../loomwright/coordinator-wake.js";
 import { openLaneRuns } from "../loomwright/lane-watch.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
@@ -299,7 +300,7 @@ export interface RunStepCheckDeps extends Pick<CoordinatorWakeDeps, "getSession"
 export interface RunStepOutcome {
   readonly step: string;
   readonly ended?: string;
-  readonly settled?: "woke" | "joined" | "told_owner" | "waiting" | "looped" | "held" | "duplicate" | typeof RELAY_CARDED;
+  readonly settled?: "woke" | "joined" | "told_owner" | "waiting" | "looped" | "held" | "duplicate" | typeof RELAY_CARDED | typeof LANE_EVENT_SETTLED;
   readonly queue_id?: number;
   readonly why?: string;
 }
@@ -409,8 +410,18 @@ function settle(store: Store, m: RunStepMarker, outcome: string, deps: RunStepCh
       appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "duplicate", why: `lock_refused: held by step ${holder}`, run_id: m.run_id, holder }, at);
       return { settled: "duplicate" as const, why: `lock_refused: held by step ${holder}` };
     }
+    // D124: a lane-wait that ended well only reports lane events, and the lane watch owns every lane event: it reads the
+    // same lane-status every `LANE_WATCH_MS` and wakes once per event (D63). The step's own wake would be a second owner
+    // of the same transition (a second coordinator once the first ended). Only a report of nothing but lane states, idle
+    // or timeout (`onlyLaneEvents`); a question, a deliver or relaunch row, or an unknown line settles as before.
+    if (outcome === "exited" && exitCodeOf(store, m.step) === 0 && LANE_EVENT_STEP_KINDS.includes(stepKind(m.command)) && onlyLaneEvents(m.output)) {
+      appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: LANE_EVENT_SETTLED, run_id: m.run_id, why: "lane_watch_owns_lane_events" }, at);
+      return { settled: LANE_EVENT_SETTLED, why: "lane_watch_owns_lane_events" };
+    }
     const queued = queuedLaunchOf(store, run.parent_run_id, run.checkout);
     if (queued !== undefined) {
+      // D124: joined through the supervisor, so the queued launch's note carries this step's end too.
+      requestWake(store, run, { owner: "run_step", transition: `step ${m.step}`, reasons: [stepReason(store, m, outcome)], now, extra: { step: m.step, outcome } });
       appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "joined", queue_id: queued }, at);
       return { settled: "joined" as const, queue_id: queued };
     }
@@ -447,11 +458,54 @@ function settle(store: Store, m: RunStepMarker, outcome: string, deps: RunStepCh
       appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: RELAY_CARDED, run_id: m.run_id, questions }, at);
       return { settled: RELAY_CARDED, why: `lane_questions_carded: ${questions.map((r) => `${r.lane} ${r.tool_use_id}`).join(", ")}` };
     }
-    const q = queueCoordinatorWake(store, run, [], now, { by: "run_step", step: m.step, outcome }, { wakeStep: m.step });
-    if (q === undefined) return tell("no_kernel_launch");
-    appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "woke", queue_id: q }, at);
-    return { settled: "woke" as const, queue_id: q };
+    const w = requestWake(store, run, { owner: "run_step", transition: `step ${m.step}`, reasons: [stepReason(store, m, outcome)], now, extra: { step: m.step, outcome }, wakeStep: m.step });
+    if (w.woke) {
+      appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "woke", queue_id: w.queue_id }, at);
+      return { settled: "woke" as const, queue_id: w.queue_id };
+    }
+    if (w.why === "duplicate") {
+      appendEvent(store, RUN_STEP_SETTLED_EVENT, ref, { step: m.step, settled: "duplicate", why: `already_woken: event ${w.event}`, run_id: m.run_id }, at);
+      return { settled: "duplicate" as const, why: `already_woken: event ${w.event}` };
+    }
+    return tell(w.why === "no_kernel_launch" ? "no_kernel_launch" : w.why);
   });
+}
+
+/** D124: the exit code a step's recorded end names, or `undefined`. Reads only. */
+function exitCodeOf(store: Store, step: string): number | undefined {
+  const code = endedPayloadOf(store, step)?.payload.code;
+  return typeof code === "number" ? code : undefined;
+}
+
+/**
+ * D124: the lines of a lane-wait report the lane watch reads for itself from `lane-status --json`: a lane state, the
+ * hint that follows state lines, and an idle or timeout end. A question, a relay, a `deliver` or `relaunch` row (news of
+ * admission or a held answer, which lane-status does not show), or any line Loomwright adds later is not one.
+ */
+const LANE_EVENT_LINES: readonly RegExp[] = Object.freeze([/^lane-wait: state L\d{1,2} [a-z_]{1,40}( |$)/, /^lane-wait: act — /, /^lane-wait: idle — /, /^lane-wait: timeout after /]);
+
+/**
+ * D124: whether a step's output (its last 64 KiB) is only lane events, every line one of `LANE_EVENT_LINES`, and at
+ * least one. Anything else, an unreadable output included, fails toward the step's own wake, as before D124. Reads only.
+ */
+function onlyLaneEvents(output: string): boolean {
+  let text: string;
+  try {
+    text = readFileSync(output, "utf8").slice(-65_536);
+  } catch {
+    return false;
+  }
+  const lines = text.split("\n").map((l) => l.trim()).filter((l) => l !== "");
+  // A cut first line (the window started mid-line) is dropped only when the output was longer than the window.
+  if (text.length === 65_536) lines.shift();
+  return lines.length > 0 && lines.every((l) => LANE_EVENT_LINES.some((re) => re.test(l)));
+}
+
+/** D124: the kernel's own words for a step end's wake: the step, its kind, and how it ended. Reads only. */
+function stepReason(store: Store, m: RunStepMarker, outcome: string): string {
+  const code = exitCodeOf(store, m.step);
+  const how = outcome === "exited" ? `exited ${code === undefined ? "with no code read" : String(code)}` : outcome;
+  return `kernel run step ${m.step} (${stepKind(m.command)}, started by session ${m.session}) ${how}`;
 }
 
 /** A step's recorded `run_step_ended` payload, or undefined. */

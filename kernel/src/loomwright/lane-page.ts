@@ -39,7 +39,8 @@ import type { LaneTellState } from "./lane-note.js";
 import type { LaneQuestionView, LaneViewDeps } from "./lane-view.js";
 import { CONTINUABLE_LANE_STATES, continueLane } from "./coordinator-recovery.js";
 import type { ContinueOutcome } from "./coordinator-recovery.js";
-import { queueCoordinatorWake, queuedLaunchOf } from "./coordinator-wake.js";
+import { queuedLaunchOf } from "./coordinator-wake.js";
+import { requestWake } from "./wake-supervisor.js";
 import { liveRunSessions } from "../automate/run-queue.js";
 import { openRunStepsOf } from "../sessions/run-steps.js";
 
@@ -544,7 +545,7 @@ export async function continueOneLane(store: Store, checkout: string, input: Lan
       if (row === undefined) return { error: firstLine(res.stderr) || `Loomwright lists no lane ${lane}` };
       return { state: row.state, reason: row.reason };
     },
-    queueWake: (lr, keys, now, extra, opts) => queueCoordinatorWake(store, lr, keys, now, extra, opts),
+    requestWake: (lr, req) => requestWake(store, lr, req),
     queuedLaunch: (runId, co) => queuedLaunchOf(store, runId, co),
   });
 }
