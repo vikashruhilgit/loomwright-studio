@@ -204,6 +204,8 @@ const DRY_RUN_EVENT = "session_dry_run";
  * to a session's `allowedTools` (`#grantedProxyTools`).
  */
 const MCP_PROXY_SESSION_PREFIX = "mcp__kernel__kernel_mcp_";
+/** D128: the `session_status` reason of an `interrupted` session the owner dismissed (`abandonSession`). */
+export const DISMISSED_REASON = "dismissed_by_owner";
 /** The bundled CLI's executable name; the reaper kills only groups led by it (or leaderless). */
 const CLI_BASENAME = "claude";
 /**
@@ -1659,9 +1661,14 @@ export class SessionManager {
    * later reap or kill retry ever signals that group. The kernel never
    * signals or probes the group here: it may not be the session's.
    *
+   * D128: an `interrupted` row (its group gone or proven foreign) is abandoned
+   * too, the owner's Dismiss, with reason `dismissed_by_owner`: it stops
+   * being resumable and leaves the Tasks board's Parked column. No group is
+   * signalled or probed.
+   *
    * Refuses with `SessionError`, writing nothing: `invalid_params` (a bad id
    * or `via`), `not_found`, and `not_abandonable` for a row this manager is
-   * running, a row that is not `orphaned`, or an `orphaned` row whose latest
+   * running, a row that is neither `interrupted` nor `orphaned`, or an `orphaned` row whose latest
    * orphaning reason is anything else (`reap_error`, `kill_incomplete`, ...),
    * and for a row a reap is examining at that moment (its kill may be in
    * flight and would keep signalling the group after the abandon): retry once
@@ -1674,8 +1681,16 @@ export class SessionManager {
     if (this.#reapingRow === id) throw new SessionError("not_abandonable", `session ${id} is being reaped; retry once the reap is done`);
     const row = this.getSession(id);
     if (row === undefined) throw new SessionError("not_found", `no session ${id}`);
+    if (row.status === "interrupted") {
+      // D128: the owner's Dismiss of an interrupted session (the Tasks board's Parked card). Its group is gone or proven
+      // foreign (the reaper's verdict), so nothing runs and nothing is signalled: it only stops being resumable.
+      const dismissed = this.#markRow(id, "interrupted", "abandoned", { reason: DISMISSED_REASON, by: "owner", via: options.via });
+      if (!dismissed) throw new SessionError("not_abandonable", `session ${id} changed status while being dismissed`);
+      this.#github.releaseSession(id);
+      return "abandoned";
+    }
     if (row.status !== "orphaned") {
-      throw new SessionError("not_abandonable", `session ${id} is ${row.status}; only an orphaned row can be abandoned`);
+      throw new SessionError("not_abandonable", `session ${id} is ${row.status}; only an interrupted or orphaned row can be abandoned`);
     }
     const reason = latestOrphanReason(this.#store, id);
     if (reason !== "leader_unverified") {

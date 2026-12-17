@@ -44,6 +44,7 @@ import type { FakeBridge } from "../../store/fake-bridge";
 import { screen as tasksScreen } from "./index";
 import { resetLastBoards } from "./lastKnown";
 import { EMPTY_TITLE } from "./TasksViews";
+import { dismissErrorText } from "./DismissSession";
 import { PAUSED_RUNS_POLL_MS, TASKS_COMMANDS, TASKS_OWNER, TasksScreen } from "./TasksScreen";
 
 const ESC = "\u001b";
@@ -60,7 +61,7 @@ function stamp(minutes: number): string {
 }
 
 function card(kind: TaskBoardItem["kind"], id: number, state: string, overrides: Partial<TaskBoardItem> = {}): TaskBoardItem {
-  return { kind, id, title: kind === "session" ? null : `Title ${id}`, state, agent: "mason", playbook: null, item_ref: null, session: null, tokens: null, started: stamp(30), ended: null, updated: stamp(5), creator_agent: null, creator_session: null, ticket_pr: null, auth_recovered_by: null, ...overrides };
+  return { kind, id, title: kind === "session" ? null : `Title ${id}`, state, agent: "mason", playbook: null, item_ref: null, session: null, tokens: null, started: stamp(30), ended: null, updated: stamp(5), creator_agent: null, creator_session: null, ticket_pr: null, auth_recovered_by: null, settled: null, ...overrides };
 }
 
 function summary(id: number, overrides: Partial<SessionSummary> = {}): SessionSummary {
@@ -205,6 +206,7 @@ function column(id: string): HTMLElement {
 function keysIn(id: string): string[] {
   return within(column(id))
     .queryAllByRole("button")
+    .filter((b) => b.closest(".tasks-card-dismiss") === null) // D128: an interrupted card's Dismiss row is not a card
     .map((b) => b.getAttribute("data-card-key") ?? "");
 }
 
@@ -1781,5 +1783,64 @@ describe("search and quick filters", () => {
     expect(screen.getByTestId(id)).toBeTruthy();
     act(() => fireEvent.click(chip("state-work")));
     expect(screen.queryByTestId(id)).toBeNull();
+  });
+});
+
+// D128: the owner's Dismiss on an interrupted session card. It asks first, then sends `POST /sessions/:id/abandon`
+// (the kernel's Dismiss for an interrupted row) and reads the board again, so the card leaves Parked.
+describe("Dismiss on an interrupted session card (D128)", () => {
+  const ABANDON = "POST /sessions/:id/abandon";
+
+  it("is drawn only under an interrupted session card", async () => {
+    await mount();
+    await waitFor(() => expect(cardEl("session:38")).toBeTruthy());
+    expect(screen.getAllByTestId(/^session-dismiss-\d+$/).map((el) => el.dataset.testid)).toEqual(["session-dismiss-38"]);
+    expect(within(column("park")).getByTestId("session-dismiss-38")).toBeTruthy();
+  });
+
+  it("asks first, sends nothing on Keep it, then dismisses on yes and the card leaves Parked with why", async () => {
+    const { fake, kernel } = await mount();
+    fake.route(ABANDON, (req) => {
+      const id = Number(req.params?.id);
+      kernel.items = kernel.items.map((i) => (i.kind === "session" && i.id === id ? { ...i, state: "abandoned", ended: stamp(0), updated: stamp(0), settled: { reason: "dismissed_by_owner", by: "owner", run_id: null, run: null } } : i));
+      return ok({ id, status: "abandoned" });
+    });
+    await waitFor(() => expect(screen.getByTestId("session-dismiss-38")).toBeTruthy());
+    const row = screen.getByTestId("session-dismiss-38");
+    fireEvent.click(within(row).getByTestId("session-dismiss"));
+    expect(within(row).getByTestId("session-dismiss-confirm").textContent).toContain("Dismiss session #38?");
+    fireEvent.click(within(row).getByTestId("session-dismiss-cancel"));
+    expect(within(row).queryByTestId("session-dismiss-confirm")).toBeNull();
+    expect(reads(fake, ABANDON)).toEqual([]);
+
+    fireEvent.click(within(row).getByTestId("session-dismiss"));
+    await act(async () => {
+      fireEvent.click(within(row).getByTestId("session-dismiss-confirm-yes"));
+    });
+    expect(reads(fake, ABANDON)).toEqual([{ method: "POST", path: "/sessions/:id/abandon", params: { id: 38 } }]);
+    await waitFor(() => expect(within(column("done")).getByTestId("task-card-session:38")).toBeTruthy());
+    expect(within(column("park")).queryByTestId("task-card-session:38")).toBeNull();
+    expect(screen.queryByTestId("session-dismiss-38")).toBeNull();
+    expect(cardEl("session:38").textContent).toContain("Dismissed by you.");
+  });
+
+  it("words an unknown refusal code by its own word, escaped, and a bridge that did not answer", async () => {
+    const odd = dismissErrorText({ ok: false, status: 409, body: { error: `odd${ESC}` } });
+    expect(odd).toBe(`Not dismissed: the kernel refused it (odd${String.raw`\x1b`}).`);
+    expect(odd).not.toContain(ESC);
+    expect(dismissErrorText({ ok: false, status: 0, connection: { state: "unreachable", reason: "connection_failed" } })).toBe("The kernel did not answer. Nothing changed; try again.");
+  });
+
+  it("shows a refusal in words and keeps the card", async () => {
+    const { fake } = await mount();
+    fake.route(ABANDON, () => ({ ok: false, status: 409, body: { error: "not_abandonable" } }));
+    await waitFor(() => expect(screen.getByTestId("session-dismiss-38")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("session-dismiss"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("session-dismiss-confirm-yes"));
+    });
+    const error = await waitFor(() => screen.getByTestId("session-dismiss-error"));
+    expect(error.textContent).toBe("Not dismissed: it is no longer interrupted (it may have been resumed). The board shows where it stands now.");
+    expect(within(column("park")).getByTestId("task-card-session:38")).toBeTruthy();
   });
 });

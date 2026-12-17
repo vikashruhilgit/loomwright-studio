@@ -108,18 +108,24 @@ export function AuditLog({ api, filter, onFilter, onClear, roster, playbooks, of
   }, []);
 
   // A page change can leave focus on a button that is now disabled (the last Older): it moves to the other direction, else the first row.
+  // Re-checked whenever either button's disabled state changes, not only the page number: a button can turn disabled in a
+  // later render than the one that shows the new page (`view.next` or `matching` arrive after it), and focus then stayed on
+  // a disabled Older (CI, PR #513). Not while a page is loading: both buttons are disabled then, and focus waits for it.
   const olderRef = useRef<HTMLButtonElement>(null);
   const newerRef = useRef<HTMLButtonElement>(null);
   const tableRef = useRef<HTMLDivElement>(null);
   const pageShown = shown?.number;
+  const newerOff = down || view.moving || view.firstPage;
+  const olderOff = down || view.moving || view.next === null || lastPage;
+  const moving = view.moving;
   useEffect(() => {
-    if (pageShown === undefined) return;
+    if (pageShown === undefined || moving) return;
     const focused = document.activeElement;
     const lost = focused === null || focused === document.body || (focused instanceof HTMLButtonElement && focused.disabled);
     if (!lost) return;
     const target = [olderRef.current, newerRef.current].find((b) => b !== null && !b.disabled) ?? tableRef.current?.querySelector<HTMLElement>("[data-nav-row]");
     target?.focus({ preventScroll: true });
-  }, [pageShown]);
+  }, [pageShown, moving, newerOff, olderOff]);
 
   const failed = latest !== undefined && (latest.kind === "refused" || latest.kind === "failed") ? latest : undefined;
   const set = (patch: Partial<AuditFilter>): void => onFilter({ ...filter, ...patch });
@@ -297,10 +303,10 @@ export function AuditLog({ api, filter, onFilter, onClear, roster, playbooks, of
             {`${footerText(shown?.number ?? view.paging.cursors.length, rows.length, shown?.page.matching)}${down ? " · last known" : ""}`}
           </span>
           <span className="budget-spacer" />
-          <Button ref={newerRef} size="row" variant="secondary" disabled={down || view.moving || view.firstPage} onClick={view.newer} data-testid={IDS.newer}>
+          <Button ref={newerRef} size="row" variant="secondary" disabled={newerOff} onClick={view.newer} data-testid={IDS.newer}>
             Newer
           </Button>
-          <Button ref={olderRef} size="row" variant="secondary" disabled={down || view.moving || view.next === null || lastPage} onClick={view.older} data-testid={IDS.older}>
+          <Button ref={olderRef} size="row" variant="secondary" disabled={olderOff} onClick={view.older} data-testid={IDS.older}>
             Older
           </Button>
         </div>

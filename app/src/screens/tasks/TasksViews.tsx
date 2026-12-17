@@ -19,6 +19,7 @@ import type { Board, BoardCard, ColumnId, SessionTitles } from "./model";
 import type { DiscardCalls } from "./DiscardAttempt";
 import { ParkedRunCard, UnclosedRunCard, parkedRunKey } from "./ParkedRunCard";
 import { TicketPrCard, ticketAvatarState, waitingApprovalOf } from "./TicketPrCard";
+import { DismissSession } from "./DismissSession";
 import "./tasks.css";
 
 export const EMPTY_TITLE = "No tasks yet.";
@@ -172,6 +173,8 @@ interface CardViewProps {
   readonly onOpen: (card: BoardCard) => void;
   readonly onFocused: (key: string) => void;
   readonly onFocusLost: (key: string) => void;
+  /** D128: an interrupted session card's Dismiss (`./DismissSession.tsx`). Absent: no Dismiss is drawn. */
+  readonly onDismissSession?: ((id: number) => Promise<ApiResult<unknown>>) | undefined;
 }
 
 /**
@@ -197,13 +200,14 @@ function sameCard(a: CardViewProps, b: CardViewProps): boolean {
     a.tabbable === b.tabbable &&
     a.onOpen === b.onOpen &&
     a.onFocused === b.onFocused &&
-    a.onFocusLost === b.onFocusLost
+    a.onFocusLost === b.onFocusLost &&
+    a.onDismissSession === b.onDismissSession
   );
 }
 
 const CardView = memo(CardViewInner, sameCard);
 
-function CardViewInner({ card, day, agent, approvals, titles, offline, tabbable, onOpen, onFocused, onFocusLost }: CardViewProps) {
+function CardViewInner({ card, day, agent, approvals, titles, offline, tabbable, onOpen, onFocused, onFocusLost, onDismissSession }: CardViewProps) {
   const { item, key, column } = card;
   const why = reasonText(item);
   // Reports the card leaving the DOM while it holds focus (a card that moves column is a new element), so the screen hands focus to its new one.
@@ -269,6 +273,7 @@ function CardViewInner({ card, day, agent, approvals, titles, offline, tabbable,
           </span>
         </span>
       </button>
+      {onDismissSession !== undefined && item.kind === "session" && item.state === "interrupted" ? <DismissSession id={item.id} offline={offline} onDismiss={onDismissSession} /> : null}
     </li>
   );
 }
@@ -291,6 +296,8 @@ interface BoardViewProps {
   readonly unclosedRuns?: readonly UnclosedRunView[];
   /** A Retired run card's "Try closing again" (`TasksScreen.tsx` sends it and reads the board again). Absent: no such card. */
   readonly onCloseAgain?: (run: UnclosedRunView) => Promise<ApiResult<PausedRunRetireResponse>>;
+  /** D128: an interrupted session card's Dismiss (`TasksScreen.tsx` sends it and reads the board again). Absent: none drawn. */
+  readonly onDismissSession?: (id: number) => Promise<ApiResult<unknown>>;
   /** A Parked run card's Resume (`TasksScreen.tsx` sends it and reads the board again). */
   readonly onResume?: (run: PausedRunView) => Promise<ApiResult<unknown>>;
   /** A Parked run card's reply to the run's last message (`TasksScreen.tsx` sends it and reads the board again). */
@@ -312,7 +319,7 @@ interface BoardViewProps {
 
 const NO_RESUME = async (): Promise<ApiResult<unknown>> => ({ ok: false, status: 0, connection: { state: "unreachable", reason: "connection_failed" } });
 
-export function BoardView({ board, day, roster, approvals, titles, pausedRuns = [], unclosedRuns = [], onCloseAgain, onResume = NO_RESUME, onReply, onRetire, onDiscard, parkNote, onDismissParkNote, offline, activeKey, onOpen, onFocused, onFocusLost }: BoardViewProps) {
+export function BoardView({ board, day, roster, approvals, titles, pausedRuns = [], unclosedRuns = [], onCloseAgain, onDismissSession, onResume = NO_RESUME, onReply, onRetire, onDiscard, parkNote, onDismissParkNote, offline, activeKey, onOpen, onFocused, onFocusLost }: BoardViewProps) {
   const idBase = useId();
   const order = cardOrder(board);
   const tabKey = order.some((c) => c.key === activeKey) ? activeKey : (order[0]?.key ?? null);
@@ -366,6 +373,7 @@ export function BoardView({ board, day, roster, approvals, titles, pausedRuns = 
                       onOpen={onOpen}
                       onFocused={onFocused}
                       onFocusLost={onFocusLost}
+                      onDismissSession={onDismissSession}
                     />
                   ))}
                   {runs.map((run) => (
