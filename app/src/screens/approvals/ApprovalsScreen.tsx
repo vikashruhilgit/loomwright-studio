@@ -85,6 +85,7 @@ import { nextOwnerGrant, trackerLine } from "./charterBlocks";
 import { MergeApprovalCard } from "./MergeApprovalCard";
 import { OwnerHold } from "./OwnerHold";
 import { MEMORY_ALWAYS_REFUSED, MemoryProposalCard, isMemoryProposal, memoryProposalOf } from "./MemoryProposalCard";
+import { StandingAnswerPanel } from "./StandingAnswer";
 import { EMPTY_DRAFT, QUESTION_ALWAYS_REFUSED, QUESTION_INCOMPLETE, QuestionCard, answeredBySentence, answeredElsewhereSentence, isOwnerQuestion, ownerQuestionsOf, questionBody, questionComplete } from "./QuestionCard";
 import type { QuestionDraft } from "./QuestionCard";
 import { SKILL_ALWAYS_REFUSED, SkillProposalCard, isSkillProposal, skillProposalOf } from "./SkillProposalCard";
@@ -1009,6 +1010,8 @@ function ApprovalDetail({
       {memory === undefined ? null : <MemoryProposalCard proposal={memory} />}
       {skill === undefined ? null : <SkillProposalCard key={a.id} api={api} proposal={skill} live={pending} />}
       {questions === undefined ? null : <QuestionCard approval={a} questions={questions} draft={questionDraft} onChange={onQuestionDraft} disabled={disabled} />}
+      {/* D120: make this kind's answer standing, or let the Manager answer it; each undoable here or in Run settings. */}
+      {questions === undefined ? null : <StandingAnswerPanel key={`standing-${a.id}`} api={api} approval={a} questions={questions} draft={questionDraft} />}
 
       {a.display === undefined ? null : charter !== undefined ? (
         // Keyed by approval, so the details' open state never carries over to another approval. A pending one carries

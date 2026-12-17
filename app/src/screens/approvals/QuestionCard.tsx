@@ -23,7 +23,7 @@ import { printable } from "./printable";
 import "./approvals.css";
 
 /** Why `always` is never sent for a question. */
-export const QUESTION_ALWAYS_REFUSED = "A question is answered once, so there is no standing answer for it. Nothing was sent; pick an answer and press Answer.";
+export const QUESTION_ALWAYS_REFUSED = "A question is answered once, so Always doesn't apply to it. To answer this kind the same way every time, use \"Always answer … this way\" under the card. Nothing was sent; pick an answer and press Answer.";
 
 /** Said when Answer is pressed before every question has a pick. */
 export const QUESTION_INCOMPLETE = "Pick or type an answer for every question first. Nothing was sent.";
@@ -131,7 +131,8 @@ export function answeredElsewhereSentence(e: NonNullable<Approval["answered_else
 export function answeredByWords(by: AnsweredBy): string {
   switch (by.role) {
     case "owner":
-      return "you";
+      // D120: the owner's standing answer chose it, not a click on this card.
+      return by.standing === undefined ? "you" : `your standing answer (#${by.standing}; undo it in the project's Run settings)`;
     case "manager":
       return `Manager${by.mode === "auto" ? " (auto mode)" : by.mode === "allowed_kinds" ? " (allowed kinds)" : ""}${by.agent === null ? "" : `, ${printable(by.agent)}`}`;
     case "agent":
