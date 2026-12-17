@@ -1,0 +1,109 @@
+// The Tasks board's search box and quick filter chips (D126). The filter itself is `./filter.ts`; the screen owns the
+// one `TaskFilter` and hands it in, so it stays while the owner is on the screen (opening a card and coming back
+// included).
+//
+// - The search box is the design system's `TextField` search variant: a visible label, a field that shows its edge at
+//   rest, ⌘F focuses it (`./TasksScreen.tsx`), Esc clears it, and a second Esc on an empty box hands focus to the board.
+// - Each chip group is a `role="group"` of toggle buttons (`aria-pressed`), one pressed at a time; a chip's text names
+//   how many cards it would show. Tab reaches each chip; Enter or Space presses it.
+// - While anything narrows the board, a polite status says how many cards show, and "Clear filters" puts it back (the
+//   no-match state carries its own, so the bar's goes while nothing shows).
+import type { Ref } from "react";
+import { TextField } from "../../components/Input/Input";
+import { Button } from "../../components/Button/Button";
+import { printable } from "../approvals/printable";
+import { KIND_CHIPS, NO_FILTER, STATE_CHIPS, isFiltering } from "./filter";
+import type { KindFilter, StateFilter, TaskFilter } from "./filter";
+
+export interface TasksFilterBarProps {
+  readonly filter: TaskFilter;
+  readonly onFilter: (filter: TaskFilter) => void;
+  readonly stateCounts: Readonly<Record<StateFilter, number>>;
+  readonly kindCounts: Readonly<Record<KindFilter, number>>;
+  /** The board holds a card in Other: its chip is drawn. */
+  readonly showOther: boolean;
+  readonly shown: number;
+  readonly total: number;
+  readonly searchRef?: Ref<HTMLInputElement>;
+  /** Esc on an empty search box: focus goes back to the board. */
+  readonly onLeave: () => void;
+}
+
+function Chip({ pressed, label, count, testId, onPress }: { readonly pressed: boolean; readonly label: string; readonly count: number; readonly testId: string; readonly onPress: () => void }) {
+  return (
+    <button type="button" className="tasks-chip" aria-pressed={pressed} onClick={onPress} data-testid={testId}>
+      {label}
+      <span className="tasks-chip-count">{` · ${count}`}</span>
+    </button>
+  );
+}
+
+export function TasksFilterBar({ filter, onFilter, stateCounts, kindCounts, showOther, shown, total, searchRef, onLeave }: TasksFilterBarProps) {
+  const filtering = isFiltering(filter);
+  return (
+    <div className="tasks-filter" data-testid="tasks-filter">
+      <div className="tasks-search">
+        <TextField
+          ref={searchRef}
+          variant="search"
+          label="Search tasks"
+          placeholder="Title, run id, project, agent or PR"
+          kbd="⌘F"
+          value={filter.query}
+          maxLength={200}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(e) => onFilter({ ...filter, query: e.target.value })}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            e.preventDefault();
+            if (filter.query === "") onLeave();
+            else onFilter({ ...filter, query: "" });
+          }}
+          data-testid="tasks-search-input"
+        />
+      </div>
+      <div className="tasks-chips-row">
+        <div className="tasks-chips" role="group" aria-label="Filter by state" data-testid="tasks-state-chips">
+          {STATE_CHIPS.filter((c) => c.id !== "other" || showOther || filter.state === "other").map((c) => (
+            <Chip key={c.id} pressed={filter.state === c.id} label={c.label} count={stateCounts[c.id]} testId={`tasks-chip-state-${c.id}`} onPress={() => onFilter({ ...filter, state: c.id })} />
+          ))}
+        </div>
+        <div className="tasks-chips" role="group" aria-label="Filter by kind" data-testid="tasks-kind-chips">
+          {KIND_CHIPS.map((c) => (
+            <Chip key={c.id} pressed={filter.kind === c.id} label={c.label} count={kindCounts[c.id]} testId={`tasks-chip-kind-${c.id}`} onPress={() => onFilter({ ...filter, kind: c.id })} />
+          ))}
+        </div>
+      </div>
+      <div className="tasks-filter-status">
+        <span role="status" data-testid="tasks-filter-status">
+          {filtering ? `Showing ${shown} of ${total} ${total === 1 ? "card" : "cards"}.` : ""}
+        </span>
+        {filtering && shown > 0 ? (
+          <Button size="row" variant="ghost" onClick={() => onFilter(NO_FILTER)} data-testid="tasks-filter-clear">
+            Clear filters
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** The board's no-match state: what narrowed it, and the way back. */
+export function TasksNoMatch({ filter, capped, onClear }: { readonly filter: TaskFilter; readonly capped: boolean; readonly onClear: () => void }) {
+  const query = printable(filter.query.trim());
+  const chips = [STATE_CHIPS.find((c) => c.id === filter.state && c.id !== "all")?.label, KIND_CHIPS.find((c) => c.id === filter.kind && c.id !== "all")?.label].filter((x): x is string => x !== undefined);
+  const what = [query === "" ? null : `"${query}"`, chips.length === 0 ? null : chips.join(" and ")].filter((x): x is string => x !== null).join(" in ");
+  return (
+    <div className="tasks-empty" data-testid="tasks-no-match">
+      <h2 className="tasks-empty-title">No card matches.</h2>
+      <p className="tasks-empty-note">
+        {`Nothing on the board matches ${what}.`}
+        {capped ? " Only the newest cards the board holds are searched; older ones are not shown." : ""}
+      </p>
+      <Button size="row" onClick={onClear} data-testid="tasks-no-match-clear">
+        Clear filters
+      </Button>
+    </div>
+  );
+}

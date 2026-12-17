@@ -1545,3 +1545,153 @@ describe("a board re-read redraws only changed cards", () => {
     expect(renders.mock.calls.map(([c]) => (c as { key: string }).key)).toEqual(["playbook_run:705"]);
   });
 });
+
+// ---- D126: search and quick filters -------------------------------------------------------------------------------
+
+describe("search and quick filters", () => {
+  function search(): HTMLInputElement {
+    return screen.getByTestId("tasks-search-input") as HTMLInputElement;
+  }
+  function type(text: string): void {
+    fireEvent.change(search(), { target: { value: text } });
+  }
+  function shownKeys(): string[] {
+    return [...document.querySelectorAll<HTMLElement>("[data-card-key]")].map((el) => el.dataset.cardKey ?? "").sort();
+  }
+  function chip(id: string): HTMLElement {
+    return screen.getByTestId(`tasks-chip-${id}`);
+  }
+
+  it("draws a labelled search box that shows its edge at rest, and two labelled chip groups, All and Any kind pressed", async () => {
+    await mount();
+    expect(screen.getByRole("searchbox", { name: "Search tasks" })).toBe(search());
+    expect(search().closest(".field")).not.toBeNull();
+    expect(search().classList.contains("field-control")).toBe(true);
+    const states = screen.getByRole("group", { name: "Filter by state" });
+    expect(within(states).getAllByRole("button").map((b) => b.textContent)).toEqual(["All · 10", "Needs you · 2", "Working · 3", "Parked · 2", "Done today · 3", "Failed · 2"]);
+    expect(within(screen.getByRole("group", { name: "Filter by kind" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["Any kind · 10", "Tasks · 4", "Pull requests · 0", "Playbook runs · 2", "Sessions · 4", "Loomwright runs · 0"]);
+    expect(chip("state-all").getAttribute("aria-pressed")).toBe("true");
+    expect(chip("kind-all").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("tasks-filter-status").textContent).toBe("");
+    expect(screen.queryByTestId("tasks-filter-clear")).toBeNull();
+  });
+
+  it("the search narrows the board as the owner types, by title, agent or number, and says how many show", async () => {
+    await mount();
+    type("review pr");
+    expect(shownKeys()).toEqual(["playbook_run:16", "task:5", "task:9"]);
+    expect(screen.getByTestId("tasks-filter-status").textContent).toBe("Showing 3 of 10 cards.");
+    type("review pr #2");
+    expect(shownKeys()).toEqual(["task:5"]);
+    expect(screen.getByTestId("tasks-filter-status").textContent).toBe("Showing 1 of 10 cards.");
+    // The four columns stay, an emptied one saying so in its own words.
+    expect(screen.getAllByRole("region")).toHaveLength(4);
+    expect(within(column("wait")).getByText("Nothing waits on you.")).toBeTruthy();
+    type("ada");
+    expect(shownKeys()).toEqual(["playbook_run:18", "session:38", "session:39"]);
+    type("session #44");
+    expect(shownKeys()).toEqual(["session:44"]);
+  });
+
+  it("a chip narrows the board to its state, a kind chip to its kind, and both hold with the search", async () => {
+    await mount();
+    act(() => fireEvent.click(chip("state-work")));
+    expect(chip("state-work").getAttribute("aria-pressed")).toBe("true");
+    expect(chip("state-all").getAttribute("aria-pressed")).toBe("false");
+    expect(shownKeys()).toEqual(["playbook_run:18", "session:44", "task:9"]);
+    act(() => fireEvent.click(chip("kind-session")));
+    expect(shownKeys()).toEqual(["session:44"]);
+    act(() => fireEvent.click(chip("state-failed")));
+    expect(shownKeys()).toEqual(["session:39"]);
+    act(() => fireEvent.click(chip("kind-all")));
+    expect(shownKeys()).toEqual(["playbook_run:16", "session:39"]);
+    // The attention band and the count line still speak for the whole board.
+    expect(screen.getByTestId("tasks-attention-band").textContent).toBe("2 things wait on you.");
+    expect(screen.getByTestId("tasks-subtitle").textContent).toBe("10 cards · 3 working");
+  });
+
+  it("nothing matching shows the no-match state with what narrowed it, and Clear filters brings the board back", async () => {
+    await mount();
+    act(() => fireEvent.click(chip("state-done")));
+    type("changelog");
+    expect(screen.queryByTestId("tasks-board")).toBeNull();
+    const none = screen.getByTestId("tasks-no-match");
+    expect(within(none).getByRole("heading", { level: 2 }).textContent).toBe("No card matches.");
+    expect(none.textContent).toContain('Nothing on the board matches "changelog" in Done today.');
+    expect(none.textContent).not.toContain("older ones");
+    expect(screen.getByTestId("tasks-filter-status").textContent).toBe("Showing 0 of 10 cards.");
+    expect(screen.queryByTestId("tasks-filter-clear")).toBeNull();
+    act(() => fireEvent.click(screen.getByTestId("tasks-no-match-clear")));
+    expect(search().value).toBe("");
+    expect(chip("state-all").getAttribute("aria-pressed")).toBe("true");
+    expect(shownKeys()).toHaveLength(10);
+  });
+
+  it("the no-match state says older cards are not searched when the board holds only the newest page", async () => {
+    const items = Array.from({ length: 200 }, (_, i) => card("session", 1000 + i, "stopped", { ended: stamp(1), updated: stamp(1) }));
+    await mount({ items, next_before: "cursor" });
+    type("nothing-like-this");
+    expect(screen.getByTestId("tasks-no-match").textContent).toContain("Only the newest cards the board holds are searched; older ones are not shown.");
+  });
+
+  it("Esc clears the search; a second Esc hands focus to the board; ⌘F comes back to the search box", async () => {
+    await mount();
+    search().focus();
+    type("review");
+    fireEvent.keyDown(search(), { key: "Escape" });
+    expect(search().value).toBe("");
+    expect(shownKeys()).toHaveLength(10);
+    fireEvent.keyDown(search(), { key: "Escape" });
+    expect((document.activeElement as HTMLElement).dataset.cardKey).toBeDefined();
+    fireEvent.keyDown(window, { key: "f", metaKey: true });
+    expect(document.activeElement).toBe(search());
+  });
+
+  it("typing j or k in the search box types, it never moves between cards", async () => {
+    await mount();
+    search().focus();
+    fireEvent.keyDown(search(), { key: "j" });
+    expect(document.activeElement).toBe(search());
+  });
+
+  it("the filter stays while a card is open and after Back", async () => {
+    await mount();
+    act(() => fireEvent.click(chip("state-work")));
+    type("review");
+    await openCard("task:9");
+    expect(screen.queryByTestId("tasks-filter")).toBeNull();
+    act(() => fireEvent.click(screen.getByTestId("task-back")));
+    await waitFor(() => expect(screen.getByTestId("tasks-filter")).toBeTruthy());
+    expect(search().value).toBe("review");
+    expect(chip("state-work").getAttribute("aria-pressed")).toBe("true");
+    expect(shownKeys()).toEqual(["task:9"]);
+  });
+
+  it("Parked run cards are searched and filtered with the board: Loomwright runs, Parked, and their run id", async () => {
+    const fake = fakeBridge();
+    fake.route(TASKS, () => ok({ groups: groupsOf(board()), next_before: null }));
+    fake.route("GET /agents", () => ok({ agents: [roster("mason")] }));
+    fake.route("GET /status", () => ok({}));
+    fake.route("GET /sessions", () => ok({ sessions: [] }));
+    const runs: PausedRunView[] = [
+      { agent: "mason", checkout: "/work/sandbox", repo: null, run_id: "automate-2026-12-09-005520", title: "Tickets to PRs", pause_reason: "trail_pr_open", item: null, pr: "https://github.com/o/r/pull/77", stranded: false, blocked: null, resume_at: null },
+    ];
+    fake.route("GET /automate/paused-runs", () => ok({ runs, unreadable: [] }));
+    setApi(fake.bridge);
+    render(<TasksScreen api={fake.bridge} registry={createCommandRegistry()} />);
+    await waitFor(() => expect(screen.getByTestId("parked-run-automate-2026-12-09-005520")).toBeTruthy());
+    expect(chip("kind-loomwright_run").textContent).toBe("Loomwright runs · 1");
+    act(() => fireEvent.click(chip("kind-loomwright_run")));
+    expect(shownKeys()).toEqual([]);
+    expect(screen.getByTestId("parked-run-automate-2026-12-09-005520")).toBeTruthy();
+    expect(within(column("park")).getByText("1")).toBeTruthy();
+    act(() => fireEvent.click(chip("kind-all")));
+    type("#77");
+    expect(shownKeys()).toEqual([]);
+    expect(screen.getByTestId("parked-run-automate-2026-12-09-005520")).toBeTruthy();
+    type("005520 sandbox");
+    expect(screen.getByTestId("parked-run-automate-2026-12-09-005520")).toBeTruthy();
+    type("review");
+    expect(screen.queryByTestId("parked-run-automate-2026-12-09-005520")).toBeNull();
+  });
+});

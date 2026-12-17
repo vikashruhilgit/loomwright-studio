@@ -30,6 +30,9 @@
 //   group with its own word; it is never guessed into a column.
 // - The keys: J / K and the arrows move between cards across the columns, Enter
 //   opens one, Esc (or Back) returns with focus on the card that opened it.
+// - Search and quick filters (D126, `./filter.ts`, `./TasksFilterBar.tsx`): one `TaskFilter` the screen keeps while
+//   it is mounted, so opening a card and coming back keeps it. ⌘F focuses the search box. Client-side over the cards
+//   already read; the attention band and the count line still count the whole board.
 // - ⌘K: `tasks.stop` and `tasks.kill`, registered only while a card with a live
 //   session is open (the Open Tasks command is the shell's `screens.tasks`).
 //
@@ -55,6 +58,9 @@ import type { Board, BoardCard } from "./model";
 import { getLastBoard, setLastBoard } from "./lastKnown";
 import { setSubtitleLine } from "./subtitle";
 import { useOpenCard } from "./useOpenCard";
+import { NO_FILTER, filterBoard, hasOther, kindCounts, stateCounts } from "./filter";
+import type { FilterSource, TaskFilter } from "./filter";
+import { TasksFilterBar, TasksNoMatch } from "./TasksFilterBar";
 import type { OpenTarget } from "./useOpenCard";
 import { BoardView, TasksEmpty, TasksFailure, TasksFrame, TasksLoading, avatarAgent, avatarState } from "./TasksViews";
 import type { ReadError } from "./TasksViews";
@@ -171,6 +177,8 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
   const [open, setOpen] = useState<OpenTarget | null>(null);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [confirmKill, setConfirmKill] = useState(false);
+  const [filter, setFilter] = useState<TaskFilter>(NO_FILTER);
+  const searchRef = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
   const seq = useRef(0);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -212,6 +220,9 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
   // The shell's contract for a kernel that does not answer (`shell/last-known.ts`): keep the last data, writes off.
   const reach = useKernelReach(api);
   const offline = reach.offline || readError?.kind === "connection";
+  const filterSource = useMemo((): FilterSource | undefined => (board === undefined ? undefined : { board, pausedRuns, unclosedRuns, titles, roster }), [board, pausedRuns, unclosedRuns, titles, roster]);
+  const filtered = useMemo(() => (filterSource === undefined ? undefined : filterBoard(filterSource, filter)), [filterSource, filter]);
+  const chipCounts = useMemo(() => (filterSource === undefined ? undefined : { state: stateCounts(filterSource, filter), kind: kindCounts(filterSource, filter) }), [filterSource, filter]);
   const boardItem = open === null ? undefined : board === undefined ? undefined : cardOrder(board).find((c) => c.item.kind === open.kind && c.item.id === open.id)?.item;
   const card = useOpenCard(api, open, boardItem, eventLog, feedMark, refetch);
   const openItem = card.history?.item ?? boardItem;
@@ -370,10 +381,21 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
   });
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-      if (isComposingKey(event) || isEditableTarget(event.target)) return;
+      if (event.defaultPrevented || isComposingKey(event)) return;
       // Nothing runs behind an open dialog (the kill confirm, the kill switch: both `aria-modal`) or the ⌘K palette.
-      if (document.querySelector('[aria-modal="true"], [data-testid="command-palette"]') !== null) return;
+      const blocked = (): boolean => document.querySelector('[aria-modal="true"], [data-testid="command-palette"]') !== null;
+      // ⌘F: the board's search box, from anywhere on the board (never from an open card, which has none).
+      if (event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
+        const search = searchRef.current;
+        if (open$.current !== null || search === null || blocked()) return;
+        event.preventDefault();
+        search.focus();
+        search.select();
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (isEditableTarget(event.target)) return;
+      if (blocked()) return;
       if (open$.current !== null) {
         if (event.key === "Escape") {
           event.preventDefault();
@@ -497,6 +519,9 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
 
   const skipped = skippedText(data.skipped);
   if (board.total === 0 && pausedRuns.length === 0 && unclosedRuns.length === 0) return <TasksEmpty />;
+  const capped = data.next_before !== null && board.total >= Number(TASKS_LIMIT);
+  // `filtered` is set whenever `board` is; the fallback (the whole board) only satisfies the type.
+  const view = filtered ?? filterBoard({ board, pausedRuns, unclosedRuns, titles, roster }, NO_FILTER);
 
   return (
     <TasksFrame state="populated" rootRef={rootRef}>
@@ -508,7 +533,7 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
         </div>
       ) : null}
       {stale}
-      {data.next_before === null || board.total < Number(TASKS_LIMIT) ? null : (
+      {!capped ? null : (
         <p className="tasks-stale" data-testid="tasks-more">
           Showing the newest {TASKS_LIMIT} cards; older ones are not shown.
         </p>
@@ -518,7 +543,24 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
           {skipped}
         </p>
       )}
-      <BoardView board={board} day={startOfDay(now)} roster={roster} approvals={approvals} titles={titles} pausedRuns={pausedRuns} unclosedRuns={unclosedRuns} onCloseAgain={closeAgain} onResume={resumeRun} onReply={replyRun} onRetire={retireRun} onDiscard={discardRun} {...(retireNote === undefined ? {} : { parkNote: retireNote, onDismissParkNote: dismissRetireNote })} offline={offline} activeKey={activeKey} onOpen={openCard} onFocused={setActiveKey} onFocusLost={onFocusLost} />
+      {chipCounts === undefined ? null : (
+        <TasksFilterBar
+          filter={filter}
+          onFilter={setFilter}
+          stateCounts={chipCounts.state}
+          kindCounts={chipCounts.kind}
+          showOther={hasOther(board)}
+          shown={view.shown}
+          total={view.total}
+          searchRef={searchRef}
+          onLeave={() => rootRef.current?.querySelector<HTMLElement>("[data-card-key]")?.focus()}
+        />
+      )}
+      {view.shown === 0 ? (
+        <TasksNoMatch filter={filter} capped={capped} onClear={() => setFilter(NO_FILTER)} />
+      ) : (
+        <BoardView board={view.board} day={startOfDay(now)} roster={roster} approvals={approvals} titles={titles} pausedRuns={view.pausedRuns} unclosedRuns={view.unclosedRuns} onCloseAgain={closeAgain} onResume={resumeRun} onReply={replyRun} onRetire={retireRun} onDiscard={discardRun} {...(retireNote === undefined ? {} : { parkNote: retireNote, onDismissParkNote: dismissRetireNote })} offline={offline} activeKey={activeKey} onOpen={openCard} onFocused={setActiveKey} onFocusLost={onFocusLost} />
+      )}
     </TasksFrame>
   );
 }
