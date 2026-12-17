@@ -271,6 +271,11 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "POST", path: "/gateway/telegram/unpair", origin: "d77" },
   { method: "POST", path: "/gateway/telegram/disconnect", origin: "d77" },
   { method: "PUT", path: "/gateway/telegram/text-mode", origin: "d77" },
+  { method: "GET", path: "/standing-answers", origin: "d120" },
+  { method: "POST", path: "/standing-answers/:id/revoke", origin: "d120" },
+  { method: "GET", path: "/approvals/:id/standing-answer", origin: "d120" },
+  { method: "POST", path: "/approvals/:id/standing-answer", origin: "d120" },
+  { method: "GET", path: "/automate/tiers/:run_id", origin: "d120" },
 ];
 
 /** A route the contract says the kernel already serves: any origin but a phase 5 item's (`item-NN`), a phase 6 item's (`p6-item-NN`), a phase 7 item's (`p7-item-NN`) or a phase 8 item's (`p8-item-NN`). */
@@ -297,11 +302,18 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     const served = new Set([...PHASE1_ROUTES.map(key), ...merged.routes.map(key)]);
     const existing = routes.filter(isExisting);
-    // 87 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes, D52's skill file delete, lc-1's seven Loomwright cockpit routes, lc-2's four, the Catch up route, lc-6's run list, lc-9's run details, hk-1's four archive and restore routes and lq1's four run queue routes and lq2's Manager slot read and write, and lq3's question settings read and write and the Manager's answers list, and lq8's lanes read and lane answer and the run-provider write, the Lanes page's run read, one-lane stop and Tell this lane, and the Sessions page's lane sessions and lane log reads, and D61's Ready check read and Check again, and D62's Update Loomwright read and start, and D66's unattended-update switch, and D70's machine-watch switch read and write, its System health reads, its guarded kill, its storage read and its Hold/Release, and D80's merge-overlap reads for the Lanes page and the merge card and the project's policy read and owner Save, D87's lane watchdog read and owner write, and D77's gateway read, Remote mode switch and Telegram's six setup routes (build 3), and D93's update hold start, cancel and stop, and D112's app heartbeat, and D115's charter workspace add, and D116's Tell this lane outcome read, and D121's run metrics read.
-    expect(existing).toHaveLength(113);
+    // 87 existing routes: 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes, D52's skill file delete, lc-1's seven Loomwright cockpit routes, lc-2's four, the Catch up route, lc-6's run list, lc-9's run details, hk-1's four archive and restore routes and lq1's four run queue routes and lq2's Manager slot read and write, and lq3's question settings read and write and the Manager's answers list, and lq8's lanes read and lane answer and the run-provider write, the Lanes page's run read, one-lane stop and Tell this lane, and the Sessions page's lane sessions and lane log reads, and D61's Ready check read and Check again, and D62's Update Loomwright read and start, and D66's unattended-update switch, and D70's machine-watch switch read and write, its System health reads, its guarded kill, its storage read and its Hold/Release, and D80's merge-overlap reads for the Lanes page and the merge card and the project's policy read and owner Save, D87's lane watchdog read and owner write, and D77's gateway read, Remote mode switch and Telegram's six setup routes (build 3), and D93's update hold start, cancel and stop, and D112's app heartbeat, and D115's charter workspace add, and D116's Tell this lane outcome read, and D120's standing-answer list, undo, card read and set, and the run's tier figure, and D121's run metrics read.
+    expect(existing).toHaveLength(118);
     expect(existing.filter((r) => r.origin === "d112").map(key)).toEqual(["POST /app/heartbeat"]);
     expect(existing.filter((r) => r.origin === "d115").map(key)).toEqual(["POST /agents/:id/workspaces/add"]);
     expect(existing.filter((r) => r.origin === "d116").map(key)).toEqual(["GET /loomwright/workspaces/:id/lanes/tell/:note"]);
+    expect(existing.filter((r) => r.origin === "d120").map(key)).toEqual([
+      "GET /standing-answers",
+      "POST /standing-answers/:id/revoke",
+      "GET /approvals/:id/standing-answer",
+      "POST /approvals/:id/standing-answer",
+      "GET /automate/tiers/:run_id",
+    ]);
     expect(existing.filter((r) => r.origin === "d121").map(key)).toEqual(["GET /loomwright/workspaces/:id/automate-runs/:run_id/metrics"]);
     expect(existing.filter((r) => r.origin === "d93").map(key)).toEqual(["POST /loomwright/plugin-update/hold", "POST /loomwright/plugin-update/hold/cancel", "POST /loomwright/plugin-update/hold/stop"]);
     expect(existing.filter((r) => r.origin === "d87").map(key)).toEqual(["GET /automate/lane-watchdog", "PUT /automate/lane-watchdog"]);

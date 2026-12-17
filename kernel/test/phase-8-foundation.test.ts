@@ -14,7 +14,7 @@ import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath, readAgentSettings, validateCharter } from "../src/agents/index.js";
 import { mergeConnectorsGrant, parseConnectorsGrant, parseMcpGrantValue } from "../src/agents/settings.js";
-import { AUTOMATE_NAME, AUTOMATE_PARTS, automateContribution, automateContributionOf, machineWatchPart, questionsPart, routingPart, runnerPart, trackerPart } from "../src/automate/index.js";
+import { AUTOMATE_NAME, AUTOMATE_PARTS, automateContribution, automateContributionOf, machineWatchPart, questionsPart, routingPart, runnerPart, standingAnswersPart, trackerPart } from "../src/automate/index.js";
 import { PHASE1_RESERVED, SHIPPED_CONTRIBUTIONS, mergeContributions } from "../src/features/index.js";
 import { INTEGRATIONS_PARTS, githubAppRoutesPart, integrationsContribution, mcpPart, repoPolicyPart } from "../src/integrations/index.js";
 import { CONNECTOR_KINDS } from "../src/integrations/types.js";
@@ -522,7 +522,7 @@ describe("the automate feature (phase_8_foundation)", () => {
     expect(SHIPPED_CONTRIBUTIONS.map((c) => c.name).slice(-3)).toEqual(["gui", "gateway", AUTOMATE_NAME]);
     expect(SHIPPED_CONTRIBUTIONS.at(-1)).toBe(automateContribution);
     expect(AUTOMATE_NAME).toBe("automate");
-    expect(AUTOMATE_PARTS.map((p) => p.name)).toEqual(["runner", "tracker", "routing", "questions", "machine-watch"]);
+    expect(AUTOMATE_PARTS.map((p) => p.name)).toEqual(["runner", "tracker", "routing", "standing-answers", "questions", "machine-watch"]);
     expect(Object.isFrozen(AUTOMATE_PARTS)).toBe(true);
     expect(AUTOMATE_PARTS[0]).toBe(runnerPart);
     // The runner part: exactly its four tools, in this order, each listed only to a write-granted agent, then 28d's
@@ -553,11 +553,12 @@ describe("the automate feature (phase_8_foundation)", () => {
     expect(routingPart.handlers).toEqual({});
     expect(routingPart.dueWork ?? []).toEqual([]);
     expect(routingPart.subcommands ?? []).toEqual([]);
-    expect(Object.keys(automateContribution).sort()).toEqual(["dueWork", "name", "tools"]);
+    // D120: the standing-answers part adds the automate feature's first routes (the owner's standing answers and the tier figure).
+    expect(Object.keys(automateContribution).sort()).toEqual(["dueWork", "name", "routes", "tools"]);
     expect(Object.isFrozen(automateContribution)).toBe(true);
   });
 
-  it("merges with the shipped features and adds the runner's four tools, the routing tool and the tracker's one due work, and no route, subcommand or handler", () => {
+  it("merges with the shipped features and adds the runner's four tools, the routing tool and the tracker's one due work, D120's five routes, and no subcommand or handler", () => {
     const withIt = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     const without = mergeContributions(SHIPPED_CONTRIBUTIONS.slice(0, -1), PHASE1_RESERVED);
     expect(withIt.contributors).toEqual([...without.contributors, "automate"]);
@@ -577,9 +578,17 @@ describe("the automate feature (phase_8_foundation)", () => {
       "kernel_health_propose",
     ]);
     const routeKeys = (m: typeof withIt): string[] => m.routes.map((r) => `${r.owner} ${r.method} ${r.path}`);
-    expect(routeKeys(withIt)).toEqual(routeKeys(without));
+    // D120: the standing-answers part's five routes, the automate feature's only ones.
+    expect(routeKeys(withIt)).toEqual([
+      ...routeKeys(without),
+      "automate GET /standing-answers",
+      "automate POST /standing-answers/:id/revoke",
+      "automate GET /approvals/:id/standing-answer",
+      "automate POST /approvals/:id/standing-answer",
+      "automate GET /automate/tiers/:run_id",
+    ]);
     expect(withIt.subcommands.map((c) => c.name)).toEqual(without.subcommands.map((c) => c.name));
-    expect(withIt.dueWork.map((d) => d.run)).toEqual([...without.dueWork.map((d) => d.run), trackerPart.dueWork?.[0], questionsPart.dueWork?.[0], machineWatchPart.dueWork?.[0]]);
+    expect(withIt.dueWork.map((d) => d.run)).toEqual([...without.dueWork.map((d) => d.run), trackerPart.dueWork?.[0], standingAnswersPart.dueWork?.[0], questionsPart.dueWork?.[0], machineWatchPart.dueWork?.[0]]);
     expect(withIt.dueWork.at(-1)?.owner).toBe("automate");
   });
 
@@ -646,21 +655,21 @@ describe("migration 20: phase_8_foundation", () => {
 
   it("is version 20, named phase_8_foundation, directly below 21 (playbook_merge_requirement), 22 (thread_continuity), 23 (playbook_jobs), 24 (saved_workspaces), 25 (playbook_target_repo), 26 (auth_provider_rejection) and 27 (loomwright_cockpit, last), and the list is contiguous from 1", () => {
     expect([phase8Foundation.version, phase8Foundation.name]).toEqual([20, "phase_8_foundation"]);
-    expect(migrations.at(-21)).toBe(phase8Foundation);
-    expect(migrations.at(-20)).toBe(playbookMergeRequirement);
-    expect(migrations.at(-19)).toBe(threadContinuity);
-    expect(migrations.at(-18)).toBe(playbookJobs);
-    expect(migrations.at(-17)).toBe(savedWorkspaces);
-    expect(migrations.at(-16)).toBe(playbookTargetRepo);
-    expect(migrations.at(-15)).toBe(authProviderRejection);
-    expect(migrations.at(-14)).toBe(loomwrightCockpit);
-    expect(migrations.at(-13)).toBe(loomwrightModeReset);
-    expect(migrations.map((m) => m.version)).toEqual(Array.from({ length: 40 }, (_, i) => i + 1));
+    expect(migrations.at(-22)).toBe(phase8Foundation);
+    expect(migrations.at(-21)).toBe(playbookMergeRequirement);
+    expect(migrations.at(-20)).toBe(threadContinuity);
+    expect(migrations.at(-19)).toBe(playbookJobs);
+    expect(migrations.at(-18)).toBe(savedWorkspaces);
+    expect(migrations.at(-17)).toBe(playbookTargetRepo);
+    expect(migrations.at(-16)).toBe(authProviderRejection);
+    expect(migrations.at(-15)).toBe(loomwrightCockpit);
+    expect(migrations.at(-14)).toBe(loomwrightModeReset);
+    expect(migrations.map((m) => m.version)).toEqual(Array.from({ length: 41 }, (_, i) => i + 1));
   });
 
   it("creates repo_policies, pr_tracks and mcp_connections with exactly the requirement's columns", () => {
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([40, "question_cap_removed"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([41, "standing_answers"]);
     expect(columnsOf(store, "repo_policies")).toEqual(["id", "repo", "policy_kind", "required_reviews", "trust_unprotected", "detected_json", "set_by", "set_at"]);
     expect(columnsOf(store, "pr_tracks")).toEqual([
       "id",
@@ -703,7 +712,7 @@ describe("migration 20: phase_8_foundation", () => {
     db.close();
 
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([40, "question_cap_removed"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([41, "standing_answers"]);
     expect(rerun.prepare("SELECT repo, policy_kind, required_reviews, trust_unprotected FROM repo_policies").all()).toEqual([{ repo: "acme/widgets", policy_kind: "reviews", required_reviews: 2, trust_unprotected: 0 }]);
     expect(rerun.prepare("SELECT repo, number, approvals, merged_by_gate FROM pr_tracks").all()).toEqual([{ repo: "acme/widgets", number: 7, approvals: 0, merged_by_gate: 0 }]);
     expect(rerun.prepare("SELECT kind, status FROM mcp_connections").all()).toEqual([{ kind: "jira", status: "connected" }]);
