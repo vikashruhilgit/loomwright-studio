@@ -184,9 +184,6 @@ p.parked-run-last {
   display: grid;
   gap: 6px;
 }
-.parked-run-reply-text {
-  min-height: 3em;
-}
 
 /* A parallel run's lanes, one row each (lane, state, PR), inside the run's own card. */
 .tasks-card-meta.parked-run-lane-rows {
