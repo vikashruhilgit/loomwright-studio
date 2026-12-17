@@ -19,7 +19,7 @@
 // `./history.ts`'s.
 //
 // Plain TypeScript: no React.
-import type { EventFrame, PlaybookRun, SessionSummary, TaskBoardGroup, TaskBoardItem, TaskBoardKind, TruncatedEventFrame } from "../../api/contract";
+import type { EventFrame, PausedRunView, PlaybookRun, SessionSummary, TaskBoardGroup, TaskBoardItem, TaskBoardKind, TruncatedEventFrame } from "../../api/contract";
 import type { BadgeTone } from "../../components/Badge/Badge";
 import { printable } from "../approvals/printable";
 import { sessionTitle } from "../sessions/model";
@@ -54,6 +54,16 @@ export const OTHER_COLUMN: BoardColumn = { id: "other", label: "Other", none: ""
 /** A table with no prototype: a state word like `constructor` or `__proto__` is just an unknown word. Every word table here and in `./TicketPrCard.tsx` is one. */
 export function table<V>(entries: Readonly<Record<string, V>>): Readonly<Record<string, V>> {
   return Object.freeze(Object.assign(Object.create(null) as Record<string, V>, entries));
+}
+
+/** D129: the board column the kernel put the run in (`board_column`); an older kernel that sends none reads Parked. */
+export function pausedRunColumn(run: Pick<PausedRunView, "board_column">): "work" | "park" {
+  return run.board_column === "working" ? "work" : "park";
+}
+
+/** The card's label: a run the kernel reads as going is a Working run, every other a Parked run (D129). */
+export function pausedRunLabel(run: Pick<PausedRunView, "board_column">): string {
+  return pausedRunColumn(run) === "work" ? "Working run" : "Parked run";
 }
 
 /** `tasks.state` (free text). Anything not listed goes to Other, never guessed into a column. */

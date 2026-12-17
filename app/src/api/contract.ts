@@ -3186,6 +3186,12 @@ export interface PausedRunView {
    * session reads `run_live`. Absent from an older kernel (the card then reads `blocked`).
    */
   readonly reply_blocked?: PausedRunBlock | null;
+  /**
+   * D129: where the Tasks board shows the run, as the kernel decided it. `working`: its file reads `running` and its own
+   * lanes are in flight with nothing waiting on the owner, so it is a Working card with no Resume, Retire or Discard.
+   * `parked`: it waits on the owner, or every lane has settled. Absent from an older kernel: read as `parked`.
+   */
+  readonly board_column?: "working" | "parked";
 }
 
 /** A workspace whose run state could not be read. */

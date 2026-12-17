@@ -9,6 +9,7 @@ Every pull request is `https://github.com/o/r/pull/7` (a fictitious repo), and e
 | `live/` | one run, `## Status: running`, its item `running` with no PR yet | `live` (run id `2026-11-09-100000-stories`) |
 | `parked/` | one run, `## Status: paused`, its item `awaiting_merge` at PR 7, with a `ready_sha`, `ready_at` and `termination_reason` line; plus the run's `.supervisor-result.md` sidecar, which sorts after the run file and has no title | `parked` (run id `2026-11-08-072502-stories`) |
 | `done/` | one run, `## Status: done`, its item `done` | `idle` |
+| `lanes-running/` | one `--parallel 5` run, `## Status: running` with `pause_reason: null` and no current item, as its coordinator left it after launching 4 lanes (scrubbed from the live run `automate-2026-12-17-202218` of 2026-12-17: item names cut to placeholders). Its `.lanes` table names temp-dir paths, so the test writes it | listed by `GET /automate/paused-runs` with 4 lanes running, `board_column: working` (D129) |
 | `escalated/` | one run, `## Status: paused`, its item `escalated` at PR 7 | `parked`, but not `awaiting_merge` |
 
 The sidecar in `parked/` is the trap probe p15 hit: its probe took "the last `.md` in the folder", which was the sidecar. A run file is found by its `# Automate Run:` title line, never by name or position.
