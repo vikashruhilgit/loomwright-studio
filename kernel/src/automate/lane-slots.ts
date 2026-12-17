@@ -231,7 +231,9 @@ function laneRunAt(store: Store, dir: string): { readonly run: LaneRunRow; reado
     }
   };
   const wanted = real(resolve(dir));
-  for (const run of openLaneRuns(store).reverse()) {
+  // The same row the count keeps for a run (`countedRuns`: one per checkout and run, the lowest id), so the gate's
+  // "in flight" lookup and the count agree on a run linked twice under two spellings of its checkout.
+  for (const run of countedRuns(store)) {
     const root = lanesRootOf(run.checkout, run.parent_run_id);
     if (`${root}/${lane}` === resolve(dir) || `${real(root)}/${lane}` === wanted) return { run, lane };
   }

@@ -198,6 +198,21 @@ describe("at the start: the coordinator's lane-launch while the slots are full",
     expect(hold.calls).toEqual([]);
   });
 
+  it("a run linked twice (the same checkout spelled two ways) is one run: its live lane reads in flight, never held", async () => {
+    // `lane_runs` is UNIQUE on the checkout as written, so `/w/a` and `/w/a/` can both be open for one run; both resolve
+    // to the same checkout and lanes root. The count keeps the run once; the gate must read the lane under that same row
+    // (PR #502's review: the count kept the lowest id while the gate's lookup took the highest, so a live lane read
+    // "not in flight" and was held).
+    const a = runWith("a", "automate-a", 100, [{ name: "L1", state: "running", live: true }]);
+    store
+      .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, 101, 'lw-manager', 'x', ?)")
+      .run(`${a}/`, "automate-a", T0.toISOString());
+    writeLaneLimit(store, 1, T0);
+    const hold = stubHold();
+    expect(await holdForLaneSlot(store, launch(a, "automate-a", "L1", "--continue"), { run: hold.run, ps, now: () => T0 })).toMatchObject({ kind: "none", why: "the lane is in flight" });
+    expect(hold.calls).toEqual([]);
+  });
+
   it("an unreadable ps holds nothing (fails toward the lane starting, as Loomwright's own reader does)", async () => {
     const a = runWith("a", "automate-a", 100, [{ name: "L1", state: "running", live: true }, { name: "L2", state: "created" }]);
     writeLaneLimit(store, 1, T0);
