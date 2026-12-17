@@ -9,7 +9,7 @@ import type { Migration } from "./types.js";
  * the card it was made from. A standing answer is never deleted: the owner's undo sets `revoked_at` (and `revoked_by`:
  * `owner`, or `replaced` when the owner set a new answer for the same kind and scope), so the audit stays readable.
  * At most one row per project, playbook and kind is live (the partial unique index). Only the owner's routes write it
- * (`../../approvals/standing-routes.ts`, refused to a kernel-started session). Nothing ships in it (invariant 1).
+ * (`../../approvals/standing-answers.ts`, refused to a kernel-started session). Nothing ships in it (invariant 1).
  * Creates no SQL trigger. Safe to re-run: `IF NOT EXISTS` throughout.
  */
 export const standingAnswers: Migration = {

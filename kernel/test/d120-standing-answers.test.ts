@@ -146,6 +146,17 @@ describe("making an answer standing from a card", () => {
     expect(events("standing_answer_set")).toEqual([expect.objectContaining({ workspace_id: ws, kind: "LP-SAVE-NOTE", answer: "Save and exit", by: "owner" })]);
   });
 
+  it("never while Loomwright's gate catalog can't be read: it can't tell an owner-only option, so it fails closed", () => {
+    const unreadable: CatalogRead = { ok: false, reason: "lane-policy.sh exited 1" };
+    // LP-APPROACH's Keep/Switch is D92's case: owner-only, and it overwrites work. With no catalog it reads like any label.
+    expect(standingRefusal("LP-APPROACH", "Keep", unreadable)).toMatchObject({ error: "catalog_unreadable" });
+    expect(standingRefusal("LP-SAVE-NOTE", "Save and exit", unreadable)).toMatchObject({ error: "catalog_unreadable" });
+    const id = saveNote();
+    expect(setStandingAnswer(store, { approvalId: id, answer: "Save and exit" }, unreadable, T0)).toMatchObject({ ok: false, error: "catalog_unreadable" });
+    expect(store.prepare("SELECT count(*) FROM standing_answers").pluck().get()).toBe(0);
+    expect(events("standing_answer_set")).toEqual([]);
+  });
+
   it("an approval card (push, PR, merge) is never a question, so it can't be standing (invariant 3)", () => {
     const push = requestApproval(store, { agent: MANAGER, sessionId: run, action: "git push", payload: { tool: "Bash", command: "git push" }, source: "rail" }, T0).id;
     expect(setStandingAnswer(store, { approvalId: push, answer: "once" }, CATALOG, T0)).toMatchObject({ ok: false, error: "not_a_question" });
@@ -261,6 +272,22 @@ describe("what a standing answer leaves alone", () => {
     expect(skipped).toHaveLength(2);
     expect(skipped.find((e) => e.approval_id === renamed)?.reason).toMatch(/^not_an_option/);
     expect(skipped.find((e) => e.approval_id === nowMarked)?.reason).toMatch(/^owner_only_option/);
+  });
+
+  it("every card while the catalog can't be read: skipped once, saying why, and answered once it reads again", () => {
+    standing("LP-SAVE-NOTE", ["Save and exit", "Discard"], "Save and exit");
+    const id = saveNote();
+    const unreadable: CatalogRead = { ok: false, reason: "lane-policy.sh exited 1" };
+    expect(applyStandingAnswers(store, T1, unreadable)).toEqual([]);
+    expect(applyStandingAnswers(store, T1, unreadable)).toEqual([]);
+    expect(getApproval(store, id)).toMatchObject({ status: "pending", decided_by: null });
+    const skipped = events(STANDING_ANSWER_SKIPPED_EVENT);
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0]).toMatchObject({ approval_id: id });
+    expect(skipped[0]?.reason).toMatch(/^catalog_unreadable: Loomwright's gate catalog can't be read \(lane-policy\.sh exited 1\)/);
+    // The check runs on every tick: once the catalog reads, the standing answer applies.
+    expect(applyStandingAnswers(store, T1, CATALOG)).toEqual([id]);
+    expect(getApproval(store, id)).toMatchObject({ status: "approved", decided_by: "owner" });
   });
 
   it("an AUT-DISMISS card listing a finding Loomwright flags for the owner's ruling (D105)", () => {

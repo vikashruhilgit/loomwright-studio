@@ -82,8 +82,12 @@ export function standingRefusal(kind: string, answer: string, catalog: CatalogRe
   if (k === "" || k === RUN_STOP_QUESTION || k === LANE_NO_HEADER) {
     return { error: "no_gate_code", message: "a question with no gate code is free text, not a kind: you answer it on each card" };
   }
+  // Fail closed: with no catalog the kernel can't tell an owner-only option (D92) from a routine one, so nothing is
+  // made standing and nothing standing is applied (the card stays the owner's) until it reads again. As question-routing's
+  // `catalog_unreadable`.
+  if (!catalog.ok) return { error: "catalog_unreadable", message: `Loomwright's gate catalog can't be read (${catalog.reason}), so Studio can't tell whether an option is yours alone: you answer it on each card` };
   const label = offeredLabel(answer);
-  const row = catalog.ok ? catalog.rows.find((r) => r.code === k) : undefined;
+  const row = catalog.rows.find((r) => r.code === k);
   if (ownerOnlyOption(row, label)) return { error: "owner_only_option", message: `Loomwright marks "${label}" as yours alone (it throws away or overwrites work): you choose it on each card` };
   if (STOPS_WORK.test(label)) return { error: "owner_only_option", message: `"${label}" stops, drops or discards work: you choose it on each card` };
   const needs = answerNeeds(label);
