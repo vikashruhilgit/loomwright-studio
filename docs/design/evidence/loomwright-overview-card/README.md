@@ -25,8 +25,7 @@ on the installed 18.28.0), a quiet workspace, and one whose Loomwright does not 
   nothing"). Inside, signals, failures, stale bodies and running reports get a line; never-run ones follow; the ones
   that found nothing fold into one line per age as plain names. The kernel name and the full line are each name's
   tooltip. It opens by itself when a report failed or is stale.
-- **Catch-up** is the secondary "Refresh reports on 18.28.0" with a tooltip that says it installs nothing (D130's
-  wording).
+- **Catch-up** is the secondary "Refresh reports on 18.28.0" with a tooltip that says it installs nothing.
 - **The folder** is the path alone: the repo is already the heading.
 
 ## Regenerate

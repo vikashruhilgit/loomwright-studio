@@ -169,7 +169,7 @@ describe("the overview", () => {
       }),
     );
     const rows = await open(fake);
-    // D130/D131: it re-runs reports on the installed version, as a secondary button whose tooltip says it installs nothing.
+    // D131: it re-runs reports on the installed version, as a secondary button whose tooltip says it installs nothing.
     expect(within(rows[0] as HTMLElement).getByTestId("loomwright-catch-up").textContent).toBe("Refresh reports on 18.11.0");
     expect(within(rows[0] as HTMLElement).getByTestId("loomwright-catch-up").getAttribute("data-variant")).toBe("secondary");
     expect(within(rows[0] as HTMLElement).getByTestId("loomwright-catch-up").getAttribute("title")).toMatch(/It installs nothing\.$/);

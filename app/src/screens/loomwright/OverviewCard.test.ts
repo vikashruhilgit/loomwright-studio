@@ -27,6 +27,7 @@ describe("runTitle", () => {
   it("keeps any other id as its own title, with no start", () => {
     expect(runTitle("automate-9")).toEqual({ title: "automate-9", started: null });
     expect(runTitle("automate-2026-13-40-990000")).toEqual({ title: "Automate run", started: null });
+    expect(runTitle("automate-2026-12-17-202299")).toEqual({ title: "Automate run", started: null });
   });
 });
 

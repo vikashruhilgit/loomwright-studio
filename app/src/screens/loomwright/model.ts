@@ -398,7 +398,7 @@ export function runTitle(id: string): { readonly title: string; readonly started
   if (m === null) return { title: safe(id), started: null };
   const [, kind, y, mo, d, h, mi, se] = m as unknown as [string, string, string, string, string, string, string, string];
   const at = new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(se));
-  const valid = !Number.isNaN(at.getTime()) && at.getMonth() === Number(mo) - 1 && at.getDate() === Number(d) && Number(h) < 24 && Number(mi) < 60;
+  const valid = !Number.isNaN(at.getTime()) && at.getMonth() === Number(mo) - 1 && at.getDate() === Number(d) && Number(h) < 24 && Number(mi) < 60 && Number(se) < 60;
   const name = kind.replace(/-/g, " ");
   return { title: `${name.charAt(0).toUpperCase()}${name.slice(1)} run`, started: valid ? timeText(at.toISOString()) : null };
 }

@@ -68,7 +68,7 @@ export function attentionText(row: Pick<LoomwrightWorkspaceOverview, "signals">)
 }
 
 /**
- * D130: the catch-up button's words. It re-runs the reports on the Loomwright already installed and picks up what that
+ * D131: the catch-up button's words. It re-runs the reports on the Loomwright already installed and picks up what that
  * version adds; it installs nothing, so it never reads "Catch up Loomwright <version>" (the owner took that for an
  * update). Pure.
  */
@@ -76,7 +76,7 @@ export function catchUpLabel(version: string): string {
   return `Refresh reports on ${version}`;
 }
 
-/** D130: what the catch-up does, in full, as the button's tooltip. Pure. */
+/** D131: what the catch-up does, in full, as the button's tooltip. Pure. */
 export function catchUpTitle(version: string, pending: readonly { readonly name: string }[]): string {
   const names = pending.map((p) => safe(p.name)).join(", ");
   return `Loomwright ${version} is already installed. This picks up what it adds that Studio has not read yet (${names}) and re-runs the reports of every project on it. It installs nothing.`;
