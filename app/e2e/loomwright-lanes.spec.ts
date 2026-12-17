@@ -12,7 +12,7 @@ import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
 import type { LaneDetail, LanePageView, LoomwrightWorkspaceResponse, PausedRunsResponse } from "../src/api/contract";
 import { launchApp } from "./electron-harness";
 import { cannedStatus, startFixtureKernel } from "./fixture-kernel";
-import type { FixtureKernel } from "./fixture-kernel";
+import type { FixtureKernel, FixtureRequest } from "./fixture-kernel";
 
 const CHECKOUT = "/Users/owner/code/studio-sandbox";
 const RUN = "automate-2026-12-10-091500";
@@ -263,7 +263,7 @@ test("Continue on a stalled lane: says why it stalled, sends one wake, and is of
     routes: {
       ...routes(),
       "GET /loomwright/workspaces/:id/lanes/:run_id": () => ok({ workspace_id: 1, run: page_() }),
-      "POST /loomwright/workspaces/:id/lanes/continue": (req) => {
+      "POST /loomwright/workspaces/:id/lanes/continue": (req: FixtureRequest) => {
         expect(req.body).toEqual({ parent_run_id: RUN, lane: "L21" });
         woken = true;
         return ok({ ok: true, outcome: "queued", queue_id: 15461, lane: "L21" });
