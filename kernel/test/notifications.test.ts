@@ -551,6 +551,24 @@ describe("kernel_notify", () => {
     return { isError: result.isError === true, value: result.isError === true ? text : (JSON.parse(text) as unknown) };
   };
 
+  // D123, live 2026-12-17: Manager 715's notification ended "To continue, run: /loomwright:automate --resume …".
+  it("refuses a notification that gives the owner a command to run, and records nothing; the reworded call goes through", async () => {
+    const c = ctx("wright");
+    for (const body of [
+      "Nothing is running. To continue, run: /loomwright:automate --resume automate-2026-12-09-005520",
+      "Run `bash ~/.claude/plugins/cache/atelier/loomwright/18.24.2/scripts/automate-lanes.sh lane-launch L21 --continue`.",
+      "Start it with claude -p in the checkout.",
+    ]) {
+      const r = await call(c, { title: "Run stalled", body, idempotency_key: "k-cmd" });
+      expect(r.isError, body).toBe(true);
+      expect(String(r.value)).toMatch(/^owner_command: .*Continue on a stalled lane/);
+    }
+    expect(count(env.store, "SELECT count(*) FROM notifications")).toBe(0);
+    const ok = await call(c, { title: "Run stalled", body: "L21 is stalled. Press Continue on L21 in the run's Lanes tab. CI check check-command-sync.sh failed earlier.", idempotency_key: "k-cmd" });
+    expect(ok.isError).toBe(false);
+    expect(count(env.store, "SELECT count(*) FROM notifications")).toBe(1);
+  });
+
   it("twice with the same key in one session: one notification, the same result; source agent:<agent>; the event carries the session id", async () => {
     const c = ctx("wright");
     const first = await call(c, { title: TITLE, body: BODY, idempotency_key: "k1" });

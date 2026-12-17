@@ -148,6 +148,7 @@ import type { FixCommentOutcome, FixCommentRef } from "./owner-comment.js";
 import { AUTOMATE_RUN_KEY, isStopAnswerPayload, lastSessionMessage, laterRunSessionOf, laterRunSessionsOf, queuedStopAnswerOf, retargetedAnswerPrompt, runLaunchOf } from "./run-sessions.js";
 import type { RunLaunch } from "./run-sessions.js";
 import { stepWakeNote } from "../sessions/run-steps.js";
+import { continueWakeNote, recoveryWakeNote } from "../loomwright/coordinator-recovery.js";
 import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
 export { AUTOMATE_RUN_KEY };
 
@@ -228,6 +229,13 @@ export interface ResumeRunPayload extends RunAttribution {
    * failed or reported STOPPED, gives the session the reason in its system prompt.
    */
   readonly wake_step?: string;
+  /**
+   * D123: set only with `coordinator_wake`, by a recovery wake (`../loomwright/coordinator-recovery.ts`): the coordinator
+   * session whose CLI died mid-turn, never its words. The launch re-reads that death from the ledger (`recoveryWakeNote`).
+   */
+  readonly wake_recovery?: number;
+  /** D123: set only with `coordinator_wake`, by the owner's Continue: its `lane_continue_requested` event (`continueWakeNote`). */
+  readonly wake_continue?: number;
 }
 
 /** Any `automate_run` payload. */
@@ -598,7 +606,7 @@ function automateRunOf(eventId: number, payload: Readonly<Record<string, unknown
       return { kind, ...page, backlog: r.backlog, ...(Object.keys(flags).length === 0 ? {} : { flags }) };
     }
     if (!isRunId(r.run_id)) throw bad("run_id, a Loomwright run id");
-    return { kind: "resume", ...page, run_id: r.run_id, ...coordinatorWakeOf(r, bad), ...wakeStepOf(r, bad) };
+    return { kind: "resume", ...page, run_id: r.run_id, ...coordinatorWakeOf(r, bad), ...wakeStepOf(r, bad), ...wakeReasonOf(r, bad) };
   }
   if (!isPositiveId(r.playbook)) throw bad("playbook, a positive integer");
   if (r.playbook_version !== null && r.playbook_version !== undefined && !isPositiveId(r.playbook_version)) throw bad("playbook_version, absent, null or a positive integer");
@@ -623,7 +631,7 @@ function automateRunOf(eventId: number, payload: Readonly<Record<string, unknown
   // A resume names the run, never a PR.
   if (kind === "resume") {
     if (!isRunId(r.run_id)) throw bad("run_id, a Loomwright run id");
-    return { kind, ...common, run_id: r.run_id, ...coordinatorWakeOf(r, bad), ...wakeStepOf(r, bad) };
+    return { kind, ...common, run_id: r.run_id, ...coordinatorWakeOf(r, bad), ...wakeStepOf(r, bad), ...wakeReasonOf(r, bad) };
   }
   if (!isPositiveId(r.pr)) throw bad("pr, a positive integer");
   if (kind === "review_pr") {
@@ -672,6 +680,18 @@ function wakeStepOf(r: Readonly<Record<string, unknown>>, bad: (what: string) =>
   if (r.wake_step === undefined) return {};
   if (r.coordinator_wake === undefined || typeof r.wake_step !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(r.wake_step)) throw bad("wake_step, absent or a run step id beside coordinator_wake");
   return { wake_step: r.wake_step };
+}
+
+/** D123: a resume payload's `wake_recovery` and `wake_continue`, checked: each absent, or a positive id beside a `coordinator_wake`. */
+function wakeReasonOf(r: Readonly<Record<string, unknown>>, bad: (what: string) => TypeError): { readonly wake_recovery?: number; readonly wake_continue?: number } {
+  const out: { wake_recovery?: number; wake_continue?: number } = {};
+  for (const k of ["wake_recovery", "wake_continue"] as const) {
+    if (r[k] === undefined) continue;
+    const v = r[k];
+    if (r.coordinator_wake === undefined || !isPositiveId(v)) throw bad(`${k}, absent or a positive integer beside coordinator_wake`);
+    out[k] = v;
+  }
+  return out;
 }
 
 /**
@@ -1138,12 +1158,17 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
   let handle: SessionHandle;
   // D114: a coordinator woken by a kernel step that failed or reported STOPPED is told why, read now from the ledger.
   // D118: any other coordinator wake is told which lane events it was woken for (the kernel's words, never Loomwright's).
+  // D123: a coordinator woken after its predecessor's CLI died mid-turn, or by the owner's Continue on a lane, is told so.
   const wakeNote =
     run.kind !== "resume" || continuation !== undefined || run.coordinator_wake === undefined
       ? undefined
       : run.wake_step !== undefined
         ? joinNotes(stepWakeNote(store, run.wake_step, run.run_id), wakeReasonNote(store, ctx.event.id, { exceptStep: run.wake_step }))
-        : wakeReasonNote(store, ctx.event.id);
+        : run.wake_recovery !== undefined
+          ? recoveryWakeNote(store, run.wake_recovery, run.run_id)
+          : run.wake_continue !== undefined
+            ? continueWakeNote(store, run.wake_continue, run.run_id)
+            : wakeReasonNote(store, ctx.event.id);
   const policy = {
     ...runPolicy,
     ...(settings.never !== undefined ? { never: settings.never } : {}),

@@ -97,7 +97,7 @@ import type { ReportInstall, ReportRunner, ReportsDeps, ServedReportBody } from 
 import { isRunId } from "../automate/run-state.js";
 import type { RunStateRead } from "../automate/run-state.js";
 import { answerLane, installOfSession, laneAnswerInputOf, laneQuestionsDue, laneReadInstallOf, workspaceLanes } from "../loomwright/lane-view.js";
-import { lanePage, laneStopInputOf, stopOneLane } from "../loomwright/lane-page.js";
+import { continueOneLane, lanePage, laneStopInputOf, stopOneLane } from "../loomwright/lane-page.js";
 import { isClientNoteId, laneNoteInputOf, laneNoteStatus, tellLane } from "../loomwright/lane-note.js";
 import { isClaudeSessionId, laneSessionLog, laneSessionRows } from "../loomwright/lane-log.js";
 import type { LaneSessionRow } from "../loomwright/lane-log.js";
@@ -164,6 +164,7 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes/:run_id" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/stop" },
+  { method: "POST", path: "/loomwright/workspaces/:id/lanes/continue" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/tell" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes/tell/:note" },
   { method: "GET", path: "/loomwright/lane-sessions" },
@@ -919,6 +920,19 @@ const laneStopRoute = withEngine(async (engine, req) => {
   return stopped.ok ? { status: 200, body: { ok: true, outcome: stopped.outcome } } : refusal(stopped.error, stopped.message);
 });
 
+/**
+ * D123: the owner's Continue on one stalled lane: one coordinator wake through `continueOneLane`, refused while anything
+ * is live or coming, and idempotent. The API server refuses it to a session (owner-only, as Stop).
+ */
+const laneContinueRoute = withEngine(async (engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const input = laneStopInputOf(req.body);
+  if ("error" in input) return refusal("invalid_input", `the body needs ${input.error}`);
+  const out = await continueOneLane(req.store, ws.path, input, { installOf: (id) => installOfSession(req.store, id), now: engine.deps.now });
+  return out.ok ? { status: 200, body: out } : refusal(out.error, out.message);
+});
+
 /** The active Loomwright install's path for `workspacePath`, `undefined` when it can't be resolved. */
 function activeInstallOf(engine: Engine, workspacePath: string): string | undefined {
   try {
@@ -1275,6 +1289,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "POST /loomwright/workspaces/:id/lanes/answer": laneAnswerRoute,
   "GET /loomwright/workspaces/:id/lanes/:run_id": lanePageRoute,
   "POST /loomwright/workspaces/:id/lanes/stop": laneStopRoute,
+  "POST /loomwright/workspaces/:id/lanes/continue": laneContinueRoute,
   "POST /loomwright/workspaces/:id/lanes/tell": laneTellRoute,
   "GET /loomwright/workspaces/:id/lanes/tell/:note": laneTellStatusRoute,
   "GET /loomwright/lane-sessions": laneSessionsRoute,

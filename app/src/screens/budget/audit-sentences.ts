@@ -909,6 +909,12 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `You stopped ${g("lane") ?? "a lane"} of run ${g("parent_run_id") ?? ""}: ${g("outcome") ?? "unknown"}${withText(g("detail"), "; Loomwright said: ")}.`;
   },
+  // D123: the owner's Continue on a stalled lane from the Lanes page (`kernel/src/loomwright/coordinator-recovery.ts`):
+  // one wake of the run's coordinator, queued beside this record.
+  lane_continue_requested: (p) => {
+    const g = reader(p);
+    return `You asked the kernel to continue ${g("lane") ?? "a lane"} of run ${g("parent_run_id") ?? ""}, which Loomwright read ${g("state") ?? "stalled"}; it woke the run's coordinator to pick the lane up.`;
+  },
   // The owner's note to a parked lane ("Tell this lane", `kernel/src/loomwright/lane-note.ts`). The note itself is in the
   // record; the sentence says only where it went and what Loomwright answered.
   lane_note_sent: (p) => {

@@ -332,6 +332,37 @@ export async function readGroupLeaderAsync(pgid: number): Promise<GroupLeader> {
   });
 }
 
+/**
+ * D123: the parent pid of process `pid`, read with `ps -o ppid= -p <pid>`, or `undefined` ONLY when `ps` positively
+ * reports no such process (exit status 1 with nothing printed). Throws `LeaderProbeError` for anything else, as
+ * `readGroupLeader` does. A dead kernel's orphaned CLI has been re-parented to launchd (pid 1); a CLI whose parent still
+ * runs belongs to a live kernel, perhaps another one over a copied data dir, and is never this kernel's to reap.
+ */
+export function readParentPid(pid: number): number | undefined {
+  assertValidPgid(pid);
+  let out: string;
+  try {
+    out = execFileSync("/bin/ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8", env: PS_ENV, stdio: ["ignore", "pipe", "pipe"], timeout: PS_TIMEOUT_MS });
+  } catch (err) {
+    const e = err as { status?: number | null; stdout?: unknown; stderr?: unknown; message?: string };
+    if (e.status === 1 && String(e.stdout ?? "").trim() === "" && String(e.stderr ?? "").trim() === "") return undefined;
+    throw new LeaderProbeError(`ps failed for pid ${pid}: ${String(e.stderr ?? "").trim() || (e.message ?? "unknown error")}`);
+  }
+  const t = out.trim();
+  if (!/^\d+$/.test(t)) throw new LeaderProbeError(`unparseable ps ppid for pid ${pid}: ${JSON.stringify(t.slice(0, 80))}`);
+  return Number(t);
+}
+
+/** D123: whether process `pid` runs (`kill(pid, 0)`; `EPERM` is a process of another user, so it runs). */
+export function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return errnoCode(err) === "EPERM";
+  }
+}
+
 /** The basename of a `readGroupLeader` command. */
 export function leaderBasename(command: string): string {
   return basename(command.trim());
