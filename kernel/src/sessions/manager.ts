@@ -14,6 +14,7 @@ import type {
   SpawnOptions,
   SpawnedProcess,
 } from "@anthropic-ai/claude-agent-sdk";
+import { holdForLaneSlot } from "../automate/lane-slots.js";
 import { KERNEL_APPLIED_ACTIONS, MAX_APPROVAL_SUBJECT, getApproval, holdOrUseGrant, ownerAnswersOf, requestApproval } from "../approvals/store.js";
 import { withdrawOwnerQuestions, withdrawnNote } from "../approvals/replace.js";
 import { laneCardOfTwin } from "../automate/lane-twin.js";
@@ -3571,6 +3572,11 @@ export class SessionManager {
             reason = "owner_hold";
             refusal = `owner_hold: ${ownerHoldText(relay.held)}. Leave lane ${relay.target.lane}'s question for the owner, and end your turn if it is all that is left.`;
             throw new OwnerHoldDeny();
+          }
+          // D119: a coordinator's `lane-launch` while the owner's lanes at once are full holds that lane first, through
+          // Loomwright's own hold writer; the call then runs as it is (Loomwright reads HELD). Never changes the decision.
+          if (d.decision === "allow" && live.policy.loomwrightLaneCoordinator === true && command !== undefined && input.tool_name === "Bash") {
+            await holdForLaneSlot(this.#store, command, { now: () => new Date(this.#nowIso()) });
           }
           // The rail applies only after the policy allowed: it never widens a policy. A Monitor's command is railed as Bash (25c).
           const railCall = command !== undefined && input.tool_name === "Monitor" ? { name: "Bash", input: { command } } : { name: input.tool_name, input: input.tool_input };

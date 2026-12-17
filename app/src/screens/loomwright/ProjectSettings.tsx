@@ -19,7 +19,10 @@
 //               report `automation-profile.get` and saved through the cockpit action `automation-profile.set` on the
 //               owner's Save (`PUT …/wave-mode`; the kernel refuses a kernel-started session). An install that doesn't
 //               answer the key shows why, and no control.
-//   Merging     not set up in Studio (the owner parked lq4/lq7 on 2026-12-06): a placeholder that says to merge by hand.
+//   Merging     D119: the project's one merge setting, Loomwright's automation-profile key `merge` (`./MergeSetting.tsx`):
+//               "Merge automatically when everything is green" (auto), "I merge by hand" (never), or Loomwright's default
+//               (ask, the PR parked ready), read and saved as the wave switch is. Every run of the project reads it in
+//               Loomwright; Studio never merges.
 //               D80: "When a merge overlaps a live lane": Warn (Loomwright's default), Refuse or Off, and the three
 //               limits of a simple conflict, read with Loomwright's `merge-overlap-policy get` for the project's repo and
 //               saved on the owner's Save through Loomwright's one writer (`merge-overlap-policy set … --owner-command`,
@@ -42,6 +45,7 @@ import { readManager, readManagerAnswers, readOverlapPolicy, readQuestionSetting
 import { timeText } from "./model";
 import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
+import { MergeSetting } from "./MergeSetting";
 import { WaveSetting } from "./WaveSetting";
 
 /** Studio's own kind: a run session ended its turn on a question (lq3). */
@@ -506,7 +510,6 @@ function MergeOverlapSettings({ api, workspace, pollMs }: Pick<TabProps, "api" |
 // ---- The tab ---------------------------------------------------------------------------------------------------------
 
 /** The placeholder where the merge setting will go (lq4/lq7 parked by the owner, 2026-12-06). */
-export const MERGE_PLACEHOLDER = "Merging: not set up in Studio yet; merge PRs by hand.";
 
 export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
   // Switching the project keeps this tab mounted with a new `workspace` (review r4-4). A project's unsaved form state
@@ -528,7 +531,7 @@ export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
       </section>
       <section className="loomwright-group" aria-label="Merging">
         <h3 className="loomwright-label">Merging</h3>
-        <Note testId="loomwright-settings-merge">{MERGE_PLACEHOLDER}</Note>
+        <MergeSetting key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
         <MergeOverlapSettings key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
       </section>
       <section className="loomwright-group" aria-label="The Manager's answers">

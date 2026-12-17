@@ -82,7 +82,8 @@ export type RouteOrigin =
   | "d99"
   | "d112"
   | "d115"
-  | "d116";
+  | "d116"
+  | "d119";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -241,6 +242,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/automate/run-queue/:queue_id/remove", origin: "lq1" },
   { method: "GET", path: "/automate/lane-watchdog", origin: "d87" },
   { method: "PUT", path: "/automate/lane-watchdog", origin: "d87" },
+  { method: "GET", path: "/automate/lane-limit", origin: "d119" },
+  { method: "PUT", path: "/automate/lane-limit", origin: "d119" },
   { method: "GET", path: "/away", origin: "d51" },
   { method: "PUT", path: "/away", origin: "d51" },
   { method: "POST", path: "/away/off", origin: "d51" },
@@ -290,6 +293,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/merge-overlap/pr", origin: "d80" },
   { method: "GET", path: "/loomwright/workspaces/:id/wave-mode", origin: "d99" },
   { method: "PUT", path: "/loomwright/workspaces/:id/wave-mode", origin: "d99" },
+  { method: "GET", path: "/loomwright/workspaces/:id/merge-mode", origin: "d119" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/merge-mode", origin: "d119" },
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
   { method: "POST", path: "/health/kill", origin: "d70" },
@@ -2303,6 +2308,8 @@ export interface ContractRouteMap {
   "POST /automate/run-queue/:queue_id/move": Route<NoQuery, RunQueueMoveBody, RunQueueWriteResponse>;
   "GET /automate/lane-watchdog": Route<NoQuery, undefined, LaneWatchdogResponse>;
   "PUT /automate/lane-watchdog": Route<NoQuery, LaneWatchdogBody, LaneWatchdogWriteResponse>;
+  "GET /automate/lane-limit": Route<NoQuery, undefined, LaneLimitResponse>;
+  "PUT /automate/lane-limit": Route<NoQuery, LaneLimitBody, LaneLimitResponse>;
   "POST /automate/run-queue/:queue_id/remove": Route<NoQuery, Record<string, never>, RunQueueWriteResponse>;
   "GET /away": Route<NoQuery, undefined, AwayResponse>;
   "PUT /away": Route<NoQuery, AwaySetting, AwayResponse>;
@@ -2366,6 +2373,8 @@ export interface ContractRouteMap {
   "GET /loomwright/merge-overlap/pr": Route<{ readonly repo: string; readonly pr: string; readonly fresh?: "1" }, undefined, PrOverlapResponse>;
   "GET /loomwright/workspaces/:id/wave-mode": Route<{ readonly fresh?: "1" }, undefined, WaveModeResponse>;
   "PUT /loomwright/workspaces/:id/wave-mode": Route<NoQuery, WaveModeBody, WaveModeSaveResponse>;
+  "GET /loomwright/workspaces/:id/merge-mode": Route<{ readonly fresh?: "1" }, undefined, MergeModeResponse>;
+  "PUT /loomwright/workspaces/:id/merge-mode": Route<NoQuery, MergeModeBody, MergeModeSaveResponse>;
 }
 
 /** lq8 (D60): one lane of a kernel-started parallel run, as Loomwright's `lane-status` and the kernel's usage count report it. */
@@ -3192,6 +3201,40 @@ export interface RunLimitBody {
 
 export interface RunLimitResponse {
   readonly limit: RunQueueLimit;
+}
+
+/** D119: the owner's lanes at once across all runs (`config/lane-limit.json`). `unset` and `invalid` are no limit. */
+export type LaneLimit =
+  | { readonly state: "set"; readonly lanes_at_once: number }
+  | { readonly state: "unset"; readonly lanes_at_once: null }
+  | { readonly state: "invalid"; readonly lanes_at_once: null; readonly reason: string };
+
+/** D119: one lane the kernel holds for a slot, through Loomwright's hold (its reason is Loomwright's record). */
+export interface SlotHeldLane {
+  readonly lane_run: number;
+  readonly parent_run_id: string;
+  readonly checkout: string;
+  readonly lane: string;
+  readonly since: string | null;
+  readonly reason: string;
+}
+
+/** `GET|PUT /automate/lane-limit`: the limit, and what the kernel's last slot pass saw (`null` before its first). */
+export interface LaneLimitResponse {
+  readonly limit: LaneLimit;
+  readonly max: number;
+  readonly seen: {
+    readonly at: string;
+    /** Lanes in flight across all runs; `null` when they could not be read. */
+    readonly in_flight: number | null;
+    readonly held: readonly SlotHeldLane[];
+    readonly unread: readonly string[];
+  } | null;
+}
+
+/** `PUT /automate/lane-limit`: a whole number from 1 to `max`, or null for no limit. Owner only (403 from a session). */
+export interface LaneLimitBody {
+  readonly lanes_at_once: number | null;
 }
 
 /** D87: what the lane watchdog may do when a lane waits with no card and nothing coming. */
@@ -4434,6 +4477,38 @@ export interface WaveModeBody {
 export type WaveModeSaveResponse =
   | { readonly ok: true; readonly wave: WaveModeView }
   | { readonly ok: false; readonly awaiting_approval: true; readonly wave: WaveModeView };
+
+/** D119: Loomwright's `merge` key, the project's one merge setting. */
+export type MergeModeValue = "auto" | "ask" | "never";
+
+/** D119: the project's merge switch, read as D99 reads `wave` (`kernel/src/loomwright/merge-mode.ts`). */
+export type MergeModeView =
+  | {
+      readonly state: "available";
+      readonly value: MergeModeValue;
+      readonly source: "profile" | "default";
+      readonly repo: string | null;
+      readonly advisory: string | null;
+      readonly plugin_version: string;
+    }
+  | { readonly state: "reading"; readonly plugin_version: string | null }
+  | { readonly state: "absent"; readonly why: string; readonly plugin_version: string | null };
+
+/** `GET /loomwright/workspaces/:id/merge-mode` (`?fresh=1`: read it again now). */
+export interface MergeModeResponse {
+  readonly workspace_id: number;
+  readonly merge: MergeModeView;
+}
+
+/** `PUT …/merge-mode`: the owner's switch, through the cockpit action `automation-profile.set`. 403 from a session. */
+export interface MergeModeBody {
+  readonly value: MergeModeValue;
+}
+
+/** 200 saved; 202 held on an Approvals card (nothing saved yet), as for the wave switch. */
+export type MergeModeSaveResponse =
+  | { readonly ok: true; readonly merge: MergeModeView }
+  | { readonly ok: false; readonly awaiting_approval: true; readonly merge: MergeModeView };
 
 /** `PUT …/merge-overlap/policy`: the owner's Save, through Loomwright's one writer. 403 from a session. */
 export interface MergeOverlapPolicyBody {
