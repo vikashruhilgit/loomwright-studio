@@ -48,9 +48,10 @@ import { resolvedPath } from "../protected-paths.js";
 import { RUN_LOGIN_BLOCK, runLoginHold } from "../sessions/run-login.js";
 import { STEP_LOOP_BLOCK, stepLoopHold } from "../sessions/step-loop.js";
 import { hasEnded } from "../sessions/types.js";
-import { withdrawKernelCard } from "../sessions/kernel-cards.js";
+import { WAKE_CAME_OUTCOME, withdrawKernelCard } from "../sessions/kernel-cards.js";
 import type { Store } from "../store/store.js";
-import { LANE_WORKING_STATES, endReason, queueCoordinatorWake, queuedLaunchOf } from "./coordinator-wake.js";
+import { LANE_WORKING_STATES, endReason, queuedLaunchOf } from "./coordinator-wake.js";
+import { requestWake } from "./wake-supervisor.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "./coordinator-wake.js";
 import { readLaneWatchdog, waitKeysOf } from "./lane-watchdog.js";
 import { LANE_STOP_EVENT, openLaneRuns } from "./lane-watch.js";
@@ -411,8 +412,8 @@ export function watchRunStall(store: Store, run: LaneRunRow, doc: WakeDoc, deps:
  */
 export function settleStallCards(store: Store, now: Date): { readonly approval_id: number; readonly outcome: string }[] {
   const rows = store
-    .prepare<[string, string], { id: number; status: string; decided_by: string | null; payload_json: string }>(
-      `SELECT a.id, a.status, a.decided_by, a.payload_json FROM approvals a WHERE a.status != 'pending' AND a.requesting_session IS NULL AND json_valid(a.payload_json)
+    .prepare<[string, string], { id: number; status: string; action: string; requested_at: string; decided_by: string | null; payload_json: string }>(
+      `SELECT a.id, a.status, a.action, a.requested_at, a.decided_by, a.payload_json FROM approvals a WHERE a.status != 'pending' AND a.requesting_session IS NULL AND json_valid(a.payload_json)
          AND json_extract(a.payload_json, '$.source') = ?
          AND NOT EXISTS (SELECT 1 FROM events e WHERE e.kind = ? AND json_extract(e.payload_json, '$.approval_id') = a.id) ORDER BY a.id`,
     )
@@ -425,10 +426,19 @@ export function settleStallCards(store: Store, now: Date): { readonly approval_i
       let outcome: string;
       let queueId: number | undefined;
       if (row.status !== "approved") outcome = "left";
-      else if (run === undefined || queuedLaunchOf(store, run.parent_run_id, run.checkout) !== undefined) outcome = "not_woken";
+      else if (run === undefined) outcome = "not_woken";
       else {
-        queueId = queueCoordinatorWake(store, run, [], now, { by: "run_stall_card", approval_id: row.id, ...(typeof p.stall === "number" ? { stall: p.stall } : {}) });
-        outcome = queueId === undefined ? "not_woken" : "woke";
+        // D124: through the supervisor, as a watchdog card's yes (`settleWatchdogCards`).
+        const w = requestWake(store, run, {
+          owner: "run_stall_card",
+          transition: `card ${row.id}`,
+          reasons: [`the owner approved card #${row.id} (${row.action})`],
+          now,
+          extra: { approval_id: row.id, ...(typeof p.stall === "number" ? { stall: p.stall } : {}) },
+          card: { id: row.id, requested_at: row.requested_at },
+        });
+        if (w.woke) queueId = w.queue_id;
+        outcome = w.woke ? "woke" : w.why === "covered" ? WAKE_CAME_OUTCOME : "not_woken";
       }
       appendEvent(store, RUN_STALL_SETTLED_EVENT, { sessionId: null, taskId: null }, { approval_id: row.id, lane_run: p.lane_run, outcome, decided_by: row.decided_by, ...(queueId === undefined ? {} : { queue_id: queueId }) }, now.toISOString());
       out.push({ approval_id: row.id, outcome });

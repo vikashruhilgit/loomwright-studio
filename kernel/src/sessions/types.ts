@@ -922,3 +922,6 @@ export function admissionRefusalMessage(kind: string, agent: string, account: st
 export function admissionRefusalPatterns(reason: string): readonly [string, string] {
   return [`%: ${reason} until %`, `%: ${reason} (retry time unknown)`];
 }
+
+/** D114: the longest coordinator wake note a run policy carries (`ToolPolicy.runWakeNote`); D124: the launch joins notes within it. */
+export const RUN_WAKE_NOTE_MAX = 4_000;

@@ -88,6 +88,7 @@ import {
   DEFAULT_RESUME_PROMPT,
   DEFAULT_STOP_GRACE_MS,
   MAX_RESUME_ATTEMPTS,
+  RUN_WAKE_NOTE_MAX,
   SessionError,
   TERMINAL_STATUSES,
   isContinuableStatus,
@@ -122,8 +123,6 @@ import type {
 const MAX_RECORDED_TEXT = 64 * 1024;
 /** A Bash command in a `tool_decision` event is truncated to this many characters. */
 const MAX_EVENT_COMMAND_CHARS = 500;
-/** D114: the longest coordinator wake note a run policy carries (`ToolPolicy.runWakeNote`). */
-const RUN_WAKE_NOTE_MAX = 4_000;
 
 /**
  * One `tool_decision` event's payload: the Bash command (truncated), the approval id and the SDK's
