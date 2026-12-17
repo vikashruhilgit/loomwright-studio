@@ -747,6 +747,14 @@ test("AC9: an event refetches the board and moves the card without a reload; unc
   const { kernel, fixture: started, push } = await startKernel(reviewInit());
   const page = await openWith(started);
   const base = await settled(started);
+  // Classic scrollbars, as Linux draws them (macOS overlays them, taking no width): a scrollbar that appears when the
+  // board grows taller than its pane must not narrow the columns (seen on CI for #510, D126's filter row above the board).
+  // (Through the CSSOM: the window's CSP refuses an inline <style>.)
+  await page.evaluate(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync("::-webkit-scrollbar { width: 12px; height: 12px; } ::-webkit-scrollbar-thumb { background: #888; }");
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  });
 
   const heads = page.getByTestId("tasks-board").getByRole("heading", { level: 2 });
   const parked = card(page, "task:7");

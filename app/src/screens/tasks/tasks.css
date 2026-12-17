@@ -60,6 +60,9 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* The vertical scrollbar's room is always kept, so a refetch that makes the board taller than its pane (a card moving
+     into a longer column) never narrows the columns where scrollbars take width (Linux; seen on CI for the D126 filter row). */
+  scrollbar-gutter: stable;
 }
 .tasks-board {
   display: grid;
