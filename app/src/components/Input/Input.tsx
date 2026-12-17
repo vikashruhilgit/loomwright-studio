@@ -1,6 +1,6 @@
 // Input (docs/design/design-system/components/Input). Fields rest on
-// `surface-sunken` with no border and lift to `surface` with an `accent` edge
-// on focus, so a focused field is the brightest thing in its row.
+// `surface` with a `border` edge (at least 3:1, WCAG 1.4.11), darken it on
+// hover, and swap it for an `accent` edge and ring on focus.
 //
 // - `TextField`: `variant="text"` or `"search"` (leading search icon, trailing
 //   kbd hint). `SelectField`: a native select with a trailing chevron.
