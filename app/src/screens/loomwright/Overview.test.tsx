@@ -163,6 +163,9 @@ describe("the overview", () => {
     expect(button.textContent).toBe("Refresh reports on 18.11.0");
     expect(button.getAttribute("data-variant")).toBe("secondary");
     expect(button.getAttribute("title")).toContain("It installs nothing.");
+    // The explanation is not hover-only: the button is described by it, so a screen reader reads it on focus.
+    const why = document.getElementById(button.getAttribute("aria-describedby") ?? "");
+    expect(why?.textContent).toContain("It installs nothing.");
     expect(screen.getAllByTestId("loomwright-catch-up-note")).toHaveLength(1);
     expect(within(rows[1] as HTMLElement).queryByTestId("loomwright-catch-up-note")).toBeNull();
     expect(within(rows[2] as HTMLElement).queryByTestId("loomwright-catch-up")).toBeNull();

@@ -260,6 +260,7 @@ test("Overview: the machine settings and each workspace", async ({}, testInfo) =
   const catchUp = page.getByTestId("loomwright-row").first().getByTestId("loomwright-catch-up");
   await expect(catchUp).toHaveText(`Refresh reports on ${VERSION}`);
   await expect(catchUp).toHaveAttribute("data-variant", "secondary");
+  await expect(catchUp).toHaveAccessibleDescription(/It installs nothing\./);
   await expect(page.getByTestId("loomwright-row").nth(1).getByTestId("loomwright-catch-up")).toHaveCount(0);
   // The machine settings: one section, each row's state in view and its explanation folded behind About.
   const machine = page.getByTestId("loomwright-machine");

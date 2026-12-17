@@ -1447,6 +1447,7 @@ button.loomwright-link:focus-visible {
   margin: 0;
 }
 .loomwright-about {
+  margin-top: var(--space-1);
   color: var(--ink-secondary);
 }
 .loomwright-about > summary {
@@ -1503,6 +1504,7 @@ button.loomwright-link:focus-visible {
 }
 /* D130: "Tell this lane" folds to one line while the lane can't be told and no draft waits. */
 .loomwright-tell > summary {
+  list-style: none;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -1526,9 +1528,6 @@ button.loomwright-link:focus-visible {
 .loomwright-tell-body > p {
   margin: 0;
 }
-.loomwright-tell > summary {
-  list-style: none;
-}
 .loomwright-tell > summary::-webkit-details-marker {
   display: none;
 }
@@ -1537,10 +1536,4 @@ button.loomwright-link:focus-visible {
 }
 .loomwright-tell > summary .loomwright-chevron {
   align-self: center;
-}
-.loomwright-about {
-  margin-top: var(--space-1);
-}
-.loomwright-setting > .loomwright-about {
-  margin-top: var(--space-1);
 }

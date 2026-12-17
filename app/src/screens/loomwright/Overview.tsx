@@ -7,7 +7,7 @@
 //
 // Refresh (per row) and Refresh all send `POST /loomwright/workspaces/:id/refresh`; the screen reads the overview again
 // while a report runs. Every kernel and report string renders as a React text child.
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { LoomwrightOverviewResponse, LoomwrightWorkspaceOverview } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
@@ -75,6 +75,7 @@ export interface WorkspaceSummaryProps {
 
 /** One workspace's facts: the overview row, and the head of its own page. */
 export function WorkspaceSummary({ row, refreshing, catching, offline, onRefresh, onCatchUp, linked, showCatchUpNote }: WorkspaceSummaryProps) {
+  const catchUpWhyId = useId();
   const name = workspaceName(row);
   const problem = loomwrightProblem(row);
   const version = pluginVersion(row);
@@ -142,10 +143,16 @@ export function WorkspaceSummary({ row, refreshing, catching, offline, onRefresh
               disabled={offline || refreshing}
               onClick={onCatchUp}
               title={catchUpTitle(catchUpVersion, pending)}
+              aria-describedby={catchUpWhyId}
               data-testid="loomwright-catch-up"
             >
               {catchUpLabel(catchUpVersion)}
             </Button>
+          )}
+          {pending.length === 0 || catchUpVersion === null || catchUpVersion === undefined ? null : (
+            <span id={catchUpWhyId} className="loomwright-sr-only" data-testid="loomwright-catch-up-why">
+              {catchUpTitle(catchUpVersion, pending)}
+            </span>
           )}
           <Button size="row" variant="secondary" loading={refreshing} disabled={offline || catching} onClick={onRefresh} data-testid="loomwright-refresh" aria-label={`Refresh ${name}`}>
             Refresh
