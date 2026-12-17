@@ -125,8 +125,9 @@ describe("LoomwrightScreen", () => {
     window.location.hash = "#/loomwright";
     const { unmount } = render(<LoomwrightScreen api={fake.bridge} registry={createCommandRegistry()} pollMs={10} />);
     const limit = screen.getByTestId("loomwright-run-limit");
-    // Adjacent: the run limit is the overview's section just before the machine watch (still reading here).
-    expect(limit.nextElementSibling?.getAttribute("data-testid")).toBe("loomwright-watch-state");
+    // Adjacent: the run limit, then D119's lane limit (the other machine-wide limit), then the machine watch.
+    expect(limit.nextElementSibling?.getAttribute("data-testid")).toBe("loomwright-lane-limit");
+    expect(limit.nextElementSibling?.nextElementSibling?.getAttribute("data-testid")).toBe("loomwright-watch-state");
     await waitFor(() => expect(screen.getByTestId("loomwright-run-limit-now").textContent).toBe("2 runs at once, across every project."));
     unmount();
     window.location.hash = "#/loomwright/5/run-settings";

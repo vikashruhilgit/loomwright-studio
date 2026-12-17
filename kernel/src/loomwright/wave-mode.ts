@@ -66,16 +66,39 @@ const LATER = "Loomwright's wave PR setting comes in a release after 18.22.0; up
 
 const clip = (v: unknown, max: number): string | null => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, max) : null);
 
+/** One automation-profile key as a switch reads it: its name, its values, and how the absent case says "a later release". */
+export interface ProfileKeySpec<V extends string> {
+  readonly key: string;
+  readonly isValue: (v: unknown) => v is V;
+  /** The setting in the owner's words, for the absent reasons ("wave PR setting", "merge setting"). */
+  readonly noun: string;
+  /** Said when the install has no such key, or no profile Studio can read and set. */
+  readonly later: string;
+}
+
+/** A profile key's switch state (D99's shape for any key), for value type `V`. */
+export type ProfileKeyView<V extends string> =
+  | {
+      readonly state: "available";
+      readonly value: V;
+      readonly source: "profile" | "default";
+      readonly repo: string | null;
+      readonly advisory: string | null;
+      readonly plugin_version: string;
+    }
+  | { readonly state: "reading"; readonly plugin_version: string | null }
+  | { readonly state: "absent"; readonly why: string; readonly plugin_version: string | null };
+
 /**
- * The switch's state from the resolved cockpit, its action list and the report's last read. `null` contract: no
- * install resolves. Pure.
+ * A profile key's switch state from the resolved cockpit, its action list and the report's last read (D99, D119). `null`
+ * contract: no install resolves. Pure.
  */
-export function waveModeView(contract: ResolvedCockpitContract | null, actions: readonly CockpitActionDef[], read: WaveReportRead): WaveModeView {
+export function profileKeyView<V extends string>(spec: ProfileKeySpec<V>, contract: ResolvedCockpitContract | null, actions: readonly CockpitActionDef[], read: WaveReportRead): ProfileKeyView<V> {
   if (contract === null) return { state: "absent", why: "No active Loomwright install resolves for this project.", plugin_version: null };
   const version = contract.plugin_version;
   const named = `This Loomwright (${clip(version, 40) ?? "unknown version"})`;
   const report = contract.reports.find((r) => r.name === WAVE_PROFILE_REPORT);
-  if (report === undefined || waveSetActionOf(actions) === undefined) return { state: "absent", why: `${named} has no automation profile Studio can read and set. ${LATER}`, plugin_version: version };
+  if (report === undefined || waveSetActionOf(actions) === undefined) return { state: "absent", why: `${named} has no automation profile Studio can read and set. ${spec.later}`, plugin_version: version };
   const current = read.body !== undefined && read.plugin_version === version;
   if (!current) {
     if (read.running) return { state: "reading", plugin_version: version };
@@ -85,10 +108,10 @@ export function waveModeView(contract: ResolvedCockpitContract | null, actions: 
   if (typeof body !== "object" || body === null || Array.isArray(body)) return { state: "absent", why: `${named} answered its automation profile in a form Studio can't read.`, plugin_version: version };
   if (typeof body.error === "string") return { state: "absent", why: `${named} can't read its automation profile: ${clip(body.error, 200) ?? "error"}.`, plugin_version: version };
   const keys = body.keys;
-  const entry = typeof keys === "object" && keys !== null && !Array.isArray(keys) && Object.hasOwn(keys, WAVE_KEY) ? (keys as Record<string, unknown>)[WAVE_KEY] : undefined;
-  if (entry === undefined) return { state: "absent", why: `${named} has no wave PR setting. ${LATER}`, plugin_version: version };
+  const entry = typeof keys === "object" && keys !== null && !Array.isArray(keys) && Object.hasOwn(keys, spec.key) ? (keys as Record<string, unknown>)[spec.key] : undefined;
+  if (entry === undefined) return { state: "absent", why: `${named} has no ${spec.noun}. ${spec.later}`, plugin_version: version };
   const e = entry as { value?: unknown; source?: unknown } | null;
-  if (typeof e !== "object" || e === null || !isWaveValue(e.value)) return { state: "absent", why: `${named} answered a wave value Studio doesn't know, so it shows no switch.`, plugin_version: version };
+  if (typeof e !== "object" || e === null || !spec.isValue(e.value)) return { state: "absent", why: `${named} answered a ${spec.key} value Studio doesn't know, so it shows no switch.`, plugin_version: version };
   return {
     state: "available",
     value: e.value,
@@ -97,6 +120,17 @@ export function waveModeView(contract: ResolvedCockpitContract | null, actions: 
     advisory: clip(body.advisory, 300),
     plugin_version: version,
   };
+}
+
+/** The wave key as `profileKeyView` reads it. */
+export const WAVE_SPEC: ProfileKeySpec<WaveValue> = Object.freeze({ key: WAVE_KEY, isValue: isWaveValue, noun: "wave PR setting", later: LATER });
+
+/**
+ * The switch's state from the resolved cockpit, its action list and the report's last read. `null` contract: no
+ * install resolves. Pure.
+ */
+export function waveModeView(contract: ResolvedCockpitContract | null, actions: readonly CockpitActionDef[], read: WaveReportRead): WaveModeView {
+  return profileKeyView(WAVE_SPEC, contract, actions, read);
 }
 
 /** The owner's PUT body `{value}`, or why it is invalid. Pure. */

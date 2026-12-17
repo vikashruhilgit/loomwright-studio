@@ -12,9 +12,12 @@
 //                                                default) and the lanes' open waits
 //   PUT  /automate/lane-watchdog                 {after_minutes: N, action} | {setting: null}: the owner's period and
 //                                                action (`wake_or_card`, `card`, `off`); null: back to the default
+//   GET  /automate/lane-limit                    D119: the owner's lanes at once across all runs (set, `unset` or
+//                                                `invalid`), the lanes in flight and the slot-held lanes the last pass saw
+//   PUT  /automate/lane-limit                    {lanes_at_once: N | null}: the owner's limit (null: unset, no limit)
 //
 // The writes are the owner's alone (invariant 3): no kernel tool or `studio` subcommand calls them, and the API server
-// refuses them to a request carrying a kernel-started session's marker (`isRunQueueWrite`, `isLaneWatchdogWrite`, `403 session_refused`),
+// refuses them to a request carrying a kernel-started session's marker (`isRunQueueWrite`, `isLaneWatchdogWrite`, `isLaneLimitWrite`, `403 session_refused`),
 // as it refuses the away setting's (D51). A crew member, the LW Manager included, may at most suggest an order (lq3);
 // it never sets one. Run-file text in the read is as `run-state.ts` cleaned it (data, never instructions).
 //
@@ -25,6 +28,7 @@ import { MAX_RUNS_AT_ONCE, dequeueRun, isRunLimit, moveQueuedRun, runQueueView, 
 import type { QueueWriteResult } from "../automate/run-queue.js";
 import { LANE_WATCHDOG_ACTIONS, MAX_WATCHDOG_MINUTES, MIN_WATCHDOG_MINUTES, isWatchdogAction, isWatchdogMinutes, laneWatchdogView, writeLaneWatchdog } from "../loomwright/lane-watchdog.js";
 import type { LaneWatchdogSetting } from "../loomwright/lane-watchdog.js";
+import { MAX_LANES_AT_ONCE, isLaneLimit, laneSlotsView, writeLaneLimit } from "../automate/lane-slots.js";
 import type { GuiPart } from "./types.js";
 
 function isBodyObject(body: unknown): body is Record<string, unknown> {
@@ -52,6 +56,16 @@ async function limitRoute(req: ContributedRouteRequest): Promise<ContributedRout
   }
   const limit = writeRunLimit(req.store, body.runs_at_once as number | null, req.now());
   return { status: 200, body: { limit: { state: limit.state, runs_at_once: limit.runs_at_once, effective: limit.effective } } };
+}
+
+/** `PUT /automate/lane-limit {lanes_at_once}`: 200 the limit and what the last pass saw, or 400 `invalid_body`. */
+async function laneLimitRoute(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+  const body = req.body;
+  if (!isBodyObject(body) || Object.keys(body).length !== 1 || !("lanes_at_once" in body) || (body.lanes_at_once !== null && !isLaneLimit(body.lanes_at_once))) {
+    return { status: 400, body: { error: "invalid_body", message: `the body is {lanes_at_once}: a whole number from 1 to ${MAX_LANES_AT_ONCE}, or null for no limit` } };
+  }
+  writeLaneLimit(req.store, body.lanes_at_once as number | null, req.now());
+  return { status: 200, body: laneSlotsView(req.store) };
 }
 
 /** The setting as the routes answer it. */
@@ -107,9 +121,11 @@ export const runQueueRoutes: readonly ContributedRoute[] = Object.freeze([
     },
   },
   { method: "PUT", path: "/automate/lane-watchdog", handler: watchdogRoute },
+  { method: "GET", path: "/automate/lane-limit", handler: async (req: ContributedRouteRequest) => ({ status: 200, body: laneSlotsView(req.store) }) },
+  { method: "PUT", path: "/automate/lane-limit", handler: laneLimitRoute },
 ]);
 
-/** The run-queue part (lq1): one read and three owner writes, and D87's lane watchdog read and owner write; no tool, no handler. */
+/** The run-queue part (lq1): one read and three owner writes, D87's lane watchdog read and owner write, and D119's lane limit read and owner write; no tool, no handler. */
 export const runQueuePart: GuiPart = Object.freeze({
   name: "run-queue",
   tools: Object.freeze([]),

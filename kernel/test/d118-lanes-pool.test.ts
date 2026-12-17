@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { laneFillOf, laneNextOf, lanePage, parseLaneStatusDetail } from "../src/loomwright/lane-page.js";
 import { lanesRootOf } from "../src/loomwright/lanes.js";
+import { slotHoldReason } from "../src/automate/lane-slots.js";
 import type { PsRead, ScriptRun } from "../src/loomwright/lanes.js";
 import { resolvedPath } from "../src/protected-paths.js";
 import { toolEnv } from "./fixtures/loomwright-run-files/harness.js";
@@ -189,5 +190,21 @@ describe("who acts next on a lane (laneNextOf)", () => {
     expect(laneNextOf("removed", "per_pr")).toEqual({ who: "none", words: "Nobody: the lane is finished" });
     expect(laneNextOf("something_new", "per_pr")).toBeNull();
     expect(laneNextOf(null, null)).toBeNull();
+  });
+
+  it("D119: a lane the kernel holds for the owner's lanes-at-once limit names that limit; a plain load hold keeps Loomwright's words", () => {
+    const doc = {
+      lanes: [
+        { lane: "L1", path: "/w/L1", state: "held_for_load", hold: { state: "held", by: "owner", since: "2026-12-17T08:10:00Z", reason: slotHoldReason(2, 2) } },
+        { lane: "L2", path: "/w/L2", state: "held_for_load" },
+        { lane: "L3", path: "/w/L3", state: "held_for_load", hold: { state: "held", by: "owner", since: "2026-12-17T08:10:00Z", reason: "owner paused it" } },
+      ],
+    };
+    const lanes = parseLaneStatusDetail(JSON.stringify(doc))?.lanes ?? [];
+    const next = lanes.map((l) => laneNextOf(l.state, "wave", l.slot_held));
+    expect(next[0]).toEqual({ who: "loomwright", words: "Studio: it starts the lane when a lane slot frees (your lanes at once, all runs)" });
+    expect(next[1]).toEqual({ who: "loomwright", words: "Loomwright: it starts the lane when the machine has room" });
+    expect(next[2]).toEqual({ who: "loomwright", words: "Loomwright: it starts the lane when the machine has room" });
+    expect(laneNextOf("held_for_load", "wave")?.words).toBe("Loomwright: it starts the lane when the machine has room");
   });
 });

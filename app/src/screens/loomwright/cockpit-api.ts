@@ -57,6 +57,11 @@ import type {
   WaveModeBody,
   WaveModeResponse,
   WaveModeSaveResponse,
+  MergeModeBody,
+  MergeModeResponse,
+  MergeModeSaveResponse,
+  LaneLimitBody,
+  LaneLimitResponse,
 } from "../../api/contract";
 import { type Read, type Reply, NOT_READ, failureDetail, nextRead, replyOf } from "../schedules/model";
 
@@ -184,6 +189,18 @@ export const readWaveMode = (api: StudioBridge, id: number, fresh = false): Prom
 /** D99: the owner's switch, through Loomwright's cockpit action `automation-profile.set`. */
 export const setWaveMode = (api: StudioBridge, id: number, body: WaveModeBody): Promise<Reply<WaveModeSaveResponse>> =>
   send(api, { method: "PUT", path: "/loomwright/workspaces/:id/wave-mode", params: { id }, body });
+
+/** D119: the project's merge setting, Loomwright's `merge` key. */
+export const readMergeMode = (api: StudioBridge, id: number, fresh = false): Promise<Reply<MergeModeResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/merge-mode", params: { id }, query: fresh ? { fresh: "1" } : {} });
+
+export const setMergeMode = (api: StudioBridge, id: number, body: MergeModeBody): Promise<Reply<MergeModeSaveResponse>> =>
+  send(api, { method: "PUT", path: "/loomwright/workspaces/:id/merge-mode", params: { id }, body });
+
+/** D119: the machine's lanes at once across all runs. */
+export const readLaneLimit = (api: StudioBridge): Promise<Reply<LaneLimitResponse>> => send(api, { method: "GET", path: "/automate/lane-limit" });
+
+export const setLaneLimit = (api: StudioBridge, body: LaneLimitBody): Promise<Reply<LaneLimitResponse>> => send(api, { method: "PUT", path: "/automate/lane-limit", body });
 
 /** The owner's Stop on one lane (Loomwright's `lane-remove --stop` through the kernel's `stopLane`; never a kill). */
 export const stopOneLane = (api: StudioBridge, id: number, body: LaneStopBody): Promise<Reply<LaneStopResponse>> =>

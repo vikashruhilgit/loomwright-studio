@@ -14,6 +14,7 @@ import type {
   SpawnOptions,
   SpawnedProcess,
 } from "@anthropic-ai/claude-agent-sdk";
+import { holdForLaneSlot } from "../automate/lane-slots.js";
 import { KERNEL_APPLIED_ACTIONS, MAX_APPROVAL_SUBJECT, getApproval, holdOrUseGrant, ownerAnswersOf, requestApproval } from "../approvals/store.js";
 import { withdrawOwnerQuestions, withdrawnNote } from "../approvals/replace.js";
 import { laneCardOfTwin } from "../automate/lane-twin.js";
@@ -3737,6 +3738,14 @@ export class SessionManager {
       }
       // The would-do entry is kept only once its deny was recorded.
       if (wouldDo !== undefined) live.dryRun?.wouldDo.push(wouldDo);
+      // D119: a coordinator's `lane-launch` while the owner's lanes at once are full holds that lane first, through
+      // Loomwright's own hold writer; the call then runs as it is (Loomwright reads HELD). Never changes the decision.
+      // Only on the FINAL recorded allow of a real session: a dry run (which only narrows), a rail, boundary or GitHub
+      // CLI deny, or a gate error leaves no hold behind (the hold is an outside write; the call it guards never runs).
+      // Keyed on the shell command, not the tool: a Monitor's `command` runs the same script (`shellCommandOf`).
+      if (decision === "allow" && live.dryRun === undefined && live.policy.loomwrightLaneCoordinator === true && command !== undefined) {
+        await holdForLaneSlot(this.#store, command, { now: () => new Date(this.#nowIso()) });
+      }
       // 28o: only a recorded allow reaches `canUseTool` (a call it never saw here is denied there).
       if (decision === "allow" && toolUseId !== undefined && live.admitted !== undefined) {
         live.admitted.allowed.add(toolUseId);
