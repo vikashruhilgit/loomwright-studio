@@ -26,6 +26,7 @@
 //               `PUT …/merge-overlap/policy`; the kernel refuses a kernel-started session). Nothing is written unasked:
 //               the form shows Loomwright's own values (its defaults 2 files / 3 hunks / 20 lines when nothing is set).
 //               An install without MERGE_OVERLAP_JSON v1 shows that it doesn't check, and no form.
+//   Standing    D120: the owner's standing answers (`./StandingAnswers.tsx`), each with Undo; made from a card.
 //   Answers     every answer the Manager gave, with its question, citations, run and time (lq3), read only.
 //
 // Catalog, crew and model text renders as React text only. Nothing here decides a default.
@@ -42,6 +43,7 @@ import { readManager, readManagerAnswers, readOverlapPolicy, readQuestionSetting
 import { timeText } from "./model";
 import { Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
+import { StandingAnswers } from "./StandingAnswers";
 import { WaveSetting } from "./WaveSetting";
 
 /** Studio's own kind: a run session ended its turn on a question (lq3). */
@@ -521,6 +523,10 @@ export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
       <section className="loomwright-group" aria-label="Questions">
         <h3 className="loomwright-label">Questions the Manager answers</h3>
         <QuestionSettings key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
+      </section>
+      <section className="loomwright-group" aria-label="Standing answers">
+        <h3 className="loomwright-label">Standing answers</h3>
+        <StandingAnswers key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
       </section>
       <section className="loomwright-group" aria-label="Parallel runs">
         <h3 className="loomwright-label">Parallel runs</h3>
