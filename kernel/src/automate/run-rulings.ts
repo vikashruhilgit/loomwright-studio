@@ -99,11 +99,26 @@ export function parseScopeAnswerLine(line: string): ScopeAnswerLine | undefined 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const obj = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
-function events(store: Store, kind: string): { id: number; at: string; p: Record<string, unknown> }[] {
+/**
+ * The events of `kind` that match `where` (SQL over `payload_json` and `at`, with `params`), oldest first. The run's
+ * own predicates are in the SQL, as `priorAnswers` does, so a wake parses only this run's rows, never the install's.
+ */
+function events(store: Store, kind: string, where: string, params: readonly (string | number)[]): { id: number; at: string; p: Record<string, unknown> }[] {
   return store
-    .prepare<[string], { id: number; at: string; payload_json: string }>("SELECT id, at, payload_json FROM events WHERE kind = ? AND json_valid(payload_json) ORDER BY id")
-    .all(kind)
+    .prepare<(string | number)[], { id: number; at: string; payload_json: string }>(`SELECT id, at, payload_json FROM events WHERE kind = ? AND json_valid(payload_json) AND ${where} ORDER BY id`)
+    .all(kind, ...params)
     .map((r) => ({ id: r.id, at: r.at, p: JSON.parse(r.payload_json) as Record<string, unknown> }));
+}
+
+/**
+ * The earliest time an answer of run `runId` can carry: the day before the time its id names (`automate-YYYY-MM-DD-
+ * HHMMSS`, Loomwright's clock, which may be local time, hence the day's margin), or the epoch when the id names none.
+ */
+export function runAnswersSince(runId: string): string {
+  const m = /(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})/.exec(runId);
+  if (m === null) return "";
+  const t = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`);
+  return Number.isFinite(t) ? new Date(t - 86_400_000).toISOString() : "";
 }
 
 /**
@@ -146,7 +161,7 @@ function roleOf(by: AnsweredBy | undefined): { answerer: RulingAnswerer; agent: 
 /** Studio's lane answers in `scope`'s run, matched by its `lane_runs` row (so another project's same-named run is never read). */
 function laneScopeAnswers(store: Store, scope: RunScope): LaneScopeAnswer[] {
   const lanes = laneRunIds(store, scope);
-  return events(store, "lane_answered")
+  return events(store, "lane_answered", "json_extract(payload_json, '$.parent_run_id') = ?", [scope.runId])
     .filter((e) => e.p.parent_run_id === scope.runId && typeof e.p.lane_run === "number" && lanes.has(e.p.lane_run) && typeof e.p.lane === "string" && typeof e.p.label === "string")
     .map((e) => ({
       at: e.at,
@@ -164,7 +179,7 @@ export function studioRulings(store: Store, scope: RunScope): RunRuling[] {
   const carded = new Set<number>();
   const laneRuns = laneRunIds(store, scope);
   // The Manager's (and any crew member's) own answers.
-  for (const e of events(store, ANSWERED_KIND)) {
+  for (const e of events(store, ANSWERED_KIND, "json_extract(payload_json, '$.workspace_id') = ? AND json_extract(payload_json, '$.run_id') = ?", [scope.workspaceId, scope.runId])) {
     if (e.p.workspace_id !== scope.workspaceId || e.p.run_id !== scope.runId) continue;
     const by = typeof e.p.by === "string" ? answeredByName(store, e.p.by, managerModeOf(e.p.mode)) : undefined;
     const role = roleOf(by);
@@ -178,7 +193,8 @@ export function studioRulings(store: Store, scope: RunScope): RunRuling[] {
     }
   }
   // The owner's answers on owner question cards.
-  for (const e of events(store, "approval_decided")) {
+  // Only the owner's decisions with answers, from the run's start on (a card's run is checked per row below).
+  for (const e of events(store, "approval_decided", "json_extract(payload_json, '$.by') = 'owner' AND json_type(payload_json, '$.answers') = 'object' AND at >= ?", [runAnswersSince(scope.runId)])) {
     if (e.p.by !== "owner" || typeof e.p.id !== "number" || carded.has(e.p.id)) continue;
     const answers = obj(e.p.answers);
     if (Object.keys(answers).length === 0) continue;

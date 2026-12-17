@@ -12,7 +12,7 @@ import { approvalView, decideApproval, getApproval, requestApproval } from "../s
 import { ANSWERED_EVENT, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
 import type { CatalogRead } from "../src/automate/question-routing.js";
 import { resetRunFileSweep, wakeManagersOnRunEvents } from "../src/automate/run-events.js";
-import { attributeLines, attributeScopeLines, ownerPrecedent, parseScopeAnswerLine, readRunFileText, runRulings } from "../src/automate/run-rulings.js";
+import { attributeLines, attributeScopeLines, ownerPrecedent, parseScopeAnswerLine, readRunFileText, runAnswersSince, runRulings } from "../src/automate/run-rulings.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/run-sessions.js";
 import { appendEvent } from "../src/loop/internal.js";
 import { questionAction, questionPayload } from "../src/sessions/owner-question.js";
@@ -127,6 +127,14 @@ describe("the run-file line", () => {
     });
     expect(parseScopeAnswerLine("2026-12-16T21:00:00Z scope re-gate: L23 answered LP-SCOPE: Extend Touches (by manager, auto mode, via studio-manager)")).toMatchObject({ saysOwner: false, by: "manager, auto mode", via: "studio-manager" });
     expect(parseScopeAnswerLine("- 2026-12-16T19:48:48Z scope re-gate: L22 clear; widening accepted (LP-SCOPE): a.ts")).toBeUndefined();
+  });
+});
+
+describe("the run's earliest answer time", () => {
+  it("is the day before the time its id names, or no bound when it names none", () => {
+    expect(runAnswersSince("automate-2026-12-09-005520")).toBe("2026-12-08T00:55:20.000Z");
+    expect(runAnswersSince("2026-11-09-100000-stories")).toBe("2026-11-08T10:00:00.000Z");
+    expect(runAnswersSince("no-time-here")).toBe("");
   });
 });
 
