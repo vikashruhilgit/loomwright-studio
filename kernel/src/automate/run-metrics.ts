@@ -28,6 +28,7 @@ import { answeredByOf } from "../approvals/provenance.js";
 import { resolvedPath } from "../protected-paths.js";
 import { isLockRefusal, stepKind } from "../sessions/step-loop.js";
 import type { Store } from "../store/index.js";
+import { namesPath } from "./run-history.js";
 import type { MetaRunRead } from "./run-history.js";
 import { MAX_RUN_FILE_BYTES, RUN_FILE_TITLE, isRunId } from "./run-state.js";
 
@@ -181,19 +182,6 @@ function ms(at: string): number {
   return Number.isFinite(t) ? t : Number.NaN;
 }
 
-/** Whether `line` names `path` as a whole path. */
-function names(line: string, path: string): boolean {
-  let from = 0;
-  for (;;) {
-    const at = line.indexOf(path, from);
-    if (at < 0) return false;
-    const before = at === 0 ? "" : line.charAt(at - 1);
-    const after = line.charAt(at + path.length);
-    if (!/[A-Za-z0-9_./-]/.test(before) && !/[A-Za-z0-9_/-]/.test(after)) return true;
-    from = at + 1;
-  }
-}
-
 /** `## Progress` lines with their time (`null` when a line carries none), in file order. */
 function progressOf(lines: readonly string[]): { readonly at: string | null; readonly line: string }[] {
   return section(lines, "Progress")
@@ -230,7 +218,7 @@ function span(entries: readonly { readonly at: string | null }[]): { first: stri
 
 /** The first `closeout: checked` line naming `item`, else `undefined`. */
 function closedAt(progress: readonly { readonly at: string | null; readonly line: string }[], item: string): string | undefined {
-  return progress.find((p) => p.at !== null && p.line.includes("closeout: checked") && names(p.line, item))?.at ?? undefined;
+  return progress.find((p) => p.at !== null && p.line.includes("closeout: checked") && namesPath(p.line, item))?.at ?? undefined;
 }
 
 /** What the run file and its lane files say. Pure. */
@@ -272,7 +260,7 @@ export function runFileFacts(runText: string, laneTexts: ReadonlyMap<string, str
       const c = closedAt(laneProgress.get(lane) ?? [], item);
       if (c !== undefined && (closed === null || ms(c) > ms(closed))) closed = c;
     }
-    if (parallel === null) started = progress.find((e) => e.at !== null && /^- \S+ picked\b/.test(e.line) && names(e.line, item))?.at ?? null;
+    if (parallel === null) started = progress.find((e) => e.at !== null && /^- \S+ picked\b/.test(e.line) && namesPath(e.line, item))?.at ?? null;
     if (closed === null) closed = closedAt(progress, item) ?? null;
     items.set(item, { started_at: started, done_at: closed });
   }

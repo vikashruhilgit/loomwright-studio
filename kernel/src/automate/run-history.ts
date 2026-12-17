@@ -276,8 +276,11 @@ const PULL_URL = /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\
 const LANE_OF = /\b(L[1-9]\d{0,2})\b/g;
 const WAVE_LANE_PR = /\b(L[1-9]\d{0,2}) PR #([1-9]\d{0,9})\b/g;
 
-/** Whether `line` names `path` as a whole path (not a longer one it is the start of). */
-function names(line: string, path: string): boolean {
+/**
+ * Whether `line` names `path` as a whole path (not a longer one it is the start of, such as `…/01-a.md5` or
+ * `…/01-a.md.orig`). Shared with the run metrics (D121), so both read a run's lines alike.
+ */
+export function namesPath(line: string, path: string): boolean {
   let from = 0;
   for (;;) {
     const at = line.indexOf(path, from);
@@ -428,7 +431,7 @@ export function parseRunHistory(
   for (const line of progress) {
     const lanes = [...line.matchAll(LANE_OF)].map((m) => m[1] as string);
     if (lanes.length !== 1) continue;
-    const item = queued.find((q) => names(line, q.path));
+    const item = queued.find((q) => namesPath(line, q.path));
     if (item !== undefined && !laneItem.has(lanes[0] as string)) laneItem.set(lanes[0] as string, item.path);
   }
   const prs = new Map<string, Map<string, RunHistoryPr>>();
@@ -453,7 +456,7 @@ export function parseRunHistory(
       }
       continue;
     }
-    for (const q of queued) if (names(line, q.path)) for (const u of urls) add(q.path, u, "item");
+    for (const q of queued) if (namesPath(line, q.path)) for (const u of urls) add(q.path, u, "item");
   }
   const cur = run.current;
   if (cur !== null && cur.pr !== null) add(cur.item, cur.pr, "item");

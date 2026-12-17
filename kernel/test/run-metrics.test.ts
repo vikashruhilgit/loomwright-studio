@@ -206,6 +206,28 @@ describe("hours per item", () => {
     expect(m).toMatchObject({ state: "ok", value: 4, notes: ["Fastest 4.0 h, slowest 4.0 h.", "1 done item has no start or close-out time and is left out."] });
   });
 
+  it("never reads a longer path an item's path starts, such as …/01-a.md5 or …/01-a.md.orig, as the item", () => {
+    const seq = [
+      "# Automate Run: folder work",
+      "## Status: running",
+      "## Run Config",
+      "- mode: safe",
+      "## Queue",
+      `- [x] ${A}`,
+      "## Progress",
+      `- 2026-12-01T06:00:00Z picked ${A}5`,
+      `- 2026-12-01T07:00:00Z closeout ${PR(4)}: closeout: checked — - [x] ${A}.orig`,
+      `- 2026-12-01T08:00:00Z picked ${A}`,
+      `- 2026-12-01T09:00:00Z closeout ${PR(5)}: closeout: checked — - [x] ${A}5`,
+      `- 2026-12-01T10:00:00Z closeout ${PR(6)}: closeout: checked — - [x] ${A}.orig`,
+      `- 2026-12-01T12:00:00Z closeout ${PR(7)}: closeout: checked — - [x] ${A}.`,
+    ].join("\n");
+    // Started at 08:00 (not 06:00's …md5), done at 12:00 (a sentence's full stop, not 07:00's or 10:00's …md.orig).
+    expect(metric(input({ run_text: seq, lane_texts: new Map() }), "hours_per_item")).toMatchObject({ state: "ok", value: 4 });
+    const longerOnly = seq.split("\n").filter((l) => !l.endsWith(`${A}`) && !l.endsWith(`${A}.`)).join("\n").replace(`## Queue\n`, `## Queue\n- [x] ${A}\n`);
+    expect(metric(input({ run_text: longerOnly, lane_texts: new Map() }), "hours_per_item")).toMatchObject({ state: "not_enough_data", reason: expect.stringContaining("no done item has both") });
+  });
+
   it("is not enough data with nothing done, or no done item with both times", () => {
     const none = waveRun().replace(`- [x] ${A}`, `- [ ] ${A}`).replace(`- [x] ${B}`, `- [ ] ${B}`);
     expect(metric(input({ run_text: none }), "hours_per_item")).toMatchObject({ state: "not_enough_data", reason: "no item is done yet" });
