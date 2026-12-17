@@ -430,7 +430,8 @@ function Refused({ kind, refusal, message, controller, offline }: { readonly kin
           <b>{copy.title}</b>
         </p>
         <p>{copy.text}</p>
-        {message === undefined ? null : <p data-testid={IDS.mcpRefusedMessage}>{message}</p>}
+        {/* client_unavailable's own words already say it; the kernel's message would say it again. */}
+        {message === undefined || unavailable ? null : <p data-testid={IDS.mcpRefusedMessage}>{message}</p>}
       </div>
       {/* A build without the service's app (D76) can never connect, so it offers no retry. */}
       {unavailable ? (
