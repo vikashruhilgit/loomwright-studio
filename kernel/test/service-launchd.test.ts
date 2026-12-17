@@ -28,6 +28,7 @@ import {
   STDERR_LINE_MAX,
   ServiceError,
   THROTTLE_INTERVAL_SECONDS,
+  UNREAD_PLIST_BUILD_VALUES_WARNING,
   VERSION_MANAGER_DIRS,
   copyKernelApp,
   defaultExec,
@@ -790,6 +791,23 @@ describe("installService keeps the installed build values (D134)", () => {
     const result = installService({ dataDir, sourceRoot, env: {} }, launchctl({ loaded: true }).deps);
     expect(result.appDir).toBe(join(dataDir, "app", VERSION));
     expect(readId(installedConfig())).toBe(INSTALLED_ID);
+  });
+
+  it("a previous plist install can't read is warned about, and the carry falls back to this version's copy", () => {
+    installedWithSlack();
+    rmSync(builtConfig());
+    writeFileSync(plistPath(homeDir), "<plist>an older shape</plist>\n");
+    const l = launchctl({ loaded: true });
+    installService({ dataDir, sourceRoot, env: {} }, l.deps);
+    expect(l.warnings).toContain(UNREAD_PLIST_BUILD_VALUES_WARNING);
+    expect(readId(installedConfig())).toBe(INSTALLED_ID);
+  });
+
+  it("a readable plist gives no such warning", () => {
+    installedWithSlack();
+    const l = launchctl({ loaded: true });
+    installService({ dataDir, sourceRoot, env: {} }, l.deps);
+    expect(l.warnings).not.toContain(UNREAD_PLIST_BUILD_VALUES_WARNING);
   });
 
   it("a failed start restores the installed copy with its own build-config.json", () => {

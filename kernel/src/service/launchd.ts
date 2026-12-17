@@ -686,6 +686,13 @@ export const PREVIOUS_PLIST_FILENAME = ".previous.plist";
 export const NO_PREVIOUS_FILENAME = ".previous.none";
 
 /**
+ * D134: install's warning when the current plist does not name a `…/dist/daemon.js` it can read, so the build values
+ * it carries are looked for only in this version's installed copy.
+ */
+export const UNREAD_PLIST_BUILD_VALUES_WARNING =
+  "studio service: warning: the current plist names no kernel install can read, so build values (the Slack app) are carried only from this version's installed copy (D134)";
+
+/**
  * Install's warning when it finds a rollback point (a kept copy or a saved plist) an earlier install left: that install
  * was interrupted before its start check ended, so its kernel was never verified and the rollback point stays.
  */
@@ -858,7 +865,11 @@ export function installService(options: ServiceOptions = {}, deps: ServiceDeps =
     writeFileAtomic(creating, previousPlist ?? "");
   }
   // D134: read before the copy replaces the installed one. The installed copy is the one the current plist runs.
-  const installedDist = plistDistDir(previousPlist) ?? join(appDir, "dist");
+  const plistDist = plistDistDir(previousPlist);
+  // A previous plist install can't read (not renderPlist's shape) falls back to this version's copy, said aloud: a
+  // carry skipped there must never be silent.
+  if (previousPlist !== undefined && plistDist === undefined) r.warn(UNREAD_PLIST_BUILD_VALUES_WARNING);
+  const installedDist = plistDist ?? join(appDir, "dist");
   const carry = carryBuildConfig(
     readBuildConfigObject(join(installedDist, BUILD_CONFIG_FILENAME)),
     readBuildConfigObject(join(sourceRoot, "dist", BUILD_CONFIG_FILENAME)),

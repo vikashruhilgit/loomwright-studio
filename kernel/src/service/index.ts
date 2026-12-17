@@ -28,6 +28,7 @@ export {
   STDOUT_LOG_FILENAME,
   ServiceError,
   THROTTLE_INTERVAL_SECONDS,
+  UNREAD_PLIST_BUILD_VALUES_WARNING,
   VERSION_MANAGER_DIRS,
   claudeCliToolWarning,
   copyKernelApp,
