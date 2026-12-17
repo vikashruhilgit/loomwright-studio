@@ -345,14 +345,23 @@ export function ownerPrecedent(rulings: readonly RunRuling[], gates: readonly st
 const when = (r: RunRuling): string => (r.at === "" ? "" : `${r.at.slice(0, 19)}Z, `);
 const where = (r: RunRuling): string => (r.approval !== undefined ? `approval ${r.approval}` : r.source === "studio" ? "Studio's record" : "the run file's line only, not seen by Studio");
 
+/**
+ * Run text shown inside the `RUN_RULINGS` fence, on one line, with no fence marker in it: answers and run-file lines are
+ * untrusted (invariant 3), so none may close the fence early or open another (`<<<` and `>>>` become `‹‹‹` and `›››`).
+ */
+export function fenceSafe(text: string, max: number = MAX_SHOWN): string {
+  return text.replace(/[\r\n]+/g, " ").replace(/<{3,}/g, (m) => "‹".repeat(m.length)).replace(/>{3,}/g, (m) => "›".repeat(m.length)).slice(0, max);
+}
+
 function ownerLine(r: RunRuling): string {
-  return `owner: ${r.gate} on ${r.lanes.join(", ") || "the run"}: ${r.answer.slice(0, MAX_SHOWN)} (${when(r)}${where(r)})`;
+  return `owner: ${fenceSafe(r.gate)} on ${fenceSafe(r.lanes.join(", ")) || "the run"}: ${fenceSafe(r.answer)} (${when(r)}${where(r)})`;
 }
 
 function ownLine(r: RunRuling): string {
-  const who = r.answerer === "manager" ? `yours, the Manager's${r.agent === null ? "" : ` (${r.agent}${r.mode === "auto" ? ", auto mode" : ""})`}` : `crew member ${r.agent ?? "unnamed"}, not the owner`;
-  const misread = r.misread_line === undefined ? "" : `; the run file's line reads "owner answered" for it, but it was not the owner's: "${r.misread_line.slice(0, MAX_SHOWN)}"`;
-  return `${who}: ${r.gate} on ${r.lanes.join(", ") || "the run"}: ${r.answer.slice(0, MAX_SHOWN)} (${when(r)}${where(r)}${misread})`;
+  const agent = r.agent === null ? null : fenceSafe(r.agent, 48);
+  const who = r.answerer === "manager" ? `yours, the Manager's${agent === null ? "" : ` (${agent}${r.mode === "auto" ? ", auto mode" : ""})`}` : `crew member ${agent ?? "unnamed"}, not the owner`;
+  const misread = r.misread_line === undefined ? "" : `; the run file's line reads "owner answered" for it, but it was not the owner's: "${fenceSafe(r.misread_line)}"`;
+  return `${who}: ${fenceSafe(r.gate)} on ${fenceSafe(r.lanes.join(", ")) || "the run"}: ${fenceSafe(r.answer)} (${when(r)}${where(r)}${misread})`;
 }
 
 /** The wake's lines naming who answered `gates` earlier in the run (none when no one did). Pure. */
