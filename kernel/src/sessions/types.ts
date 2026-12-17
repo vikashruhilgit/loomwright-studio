@@ -28,7 +28,9 @@ import type { ReadScope } from "./read-scope.js";
  *   Never resumed while that holds: every `reapOrphans` re-examines it, and a
  *   resume re-checks the group first. Non-terminal.
  * - `abandoned`: an `orphaned` row whose latest orphaning reason was
- *   `leader_unverified`, released by the owner (`abandonSession`). Terminal:
+ *   `leader_unverified`, released by the owner (`abandonSession`); or (D128)
+ *   an `interrupted` row the owner dismissed (`dismissed_by_owner`) or whose
+ *   Loomwright run is over (`run_finished`, `automate/finished-run-sessions.ts`). Terminal:
  *   the kernel never resumes it, re-examines it or signals its group (it
  *   cannot tell that group from a foreign one).
  */
@@ -43,7 +45,7 @@ export type SessionStatus =
   | "orphaned"
   | "abandoned";
 
-/** The statuses a session never leaves (`interrupted` and `orphaned` are left only by a reap, an explicit resume or, for `orphaned`, an abandon). */
+/** The statuses a session never leaves (`interrupted` and `orphaned` are left only by a reap, an explicit resume or an abandon). */
 export const TERMINAL_STATUSES: readonly SessionStatus[] = ["completed", "failed", "failed:auth", "stopped", "abandoned"];
 
 export function isTerminalStatus(status: string): boolean {

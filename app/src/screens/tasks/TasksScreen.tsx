@@ -50,6 +50,7 @@ import { useLiveStore, useResource } from "../../store/react";
 import { printable } from "../approvals/printable";
 import { TaskDetail } from "./TaskDetail";
 import { discardAttempt, readDiscardPlan } from "./DiscardAttempt";
+import { dismissSession } from "./DismissSession";
 import type { DiscardCalls } from "./DiscardAttempt";
 import { closeRetiredRun, readPausedRuns, replyToRun, resumePausedRun, retirePausedRun } from "./ParkedRunCard";
 import { ticketColumnOf, waitingApprovalOf } from "./TicketPrCard";
@@ -278,6 +279,16 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
     [api, refetch],
   );
   const dismissRetireNote = useCallback((): void => setRetireNote(undefined), []);
+
+  // D128: an interrupted session card's Dismiss, then the board read again so the dismissed card leaves Parked.
+  const dismissInterrupted = useCallback(
+    async (id: number): Promise<ApiResult<unknown>> => {
+      const result = await dismissSession(api, id);
+      if (result.status !== 0 && mounted.current) void refetch();
+      return result;
+    },
+    [api, refetch],
+  );
 
   // A Retired run card's "Try closing again": the close runs again, then the board is read again so a run Loomwright
   // has now closed leaves; the card itself shows the kernel's words when it still did not.
@@ -559,7 +570,7 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
       {view.shown === 0 ? (
         <TasksNoMatch filter={filter} capped={capped} onClear={() => setFilter(NO_FILTER)} />
       ) : (
-        <BoardView board={view.board} day={startOfDay(now)} roster={roster} approvals={approvals} titles={titles} pausedRuns={view.pausedRuns} unclosedRuns={view.unclosedRuns} onCloseAgain={closeAgain} onResume={resumeRun} onReply={replyRun} onRetire={retireRun} onDiscard={discardRun} {...(retireNote === undefined ? {} : { parkNote: retireNote, onDismissParkNote: dismissRetireNote })} offline={offline} activeKey={activeKey} onOpen={openCard} onFocused={setActiveKey} onFocusLost={onFocusLost} />
+        <BoardView board={view.board} day={startOfDay(now)} roster={roster} approvals={approvals} titles={titles} pausedRuns={view.pausedRuns} unclosedRuns={view.unclosedRuns} onCloseAgain={closeAgain} onDismissSession={dismissInterrupted} onResume={resumeRun} onReply={replyRun} onRetire={retireRun} onDiscard={discardRun} {...(retireNote === undefined ? {} : { parkNote: retireNote, onDismissParkNote: dismissRetireNote })} offline={offline} activeKey={activeKey} onOpen={openCard} onFocused={setActiveKey} onFocusLost={onFocusLost} />
       )}
     </TasksFrame>
   );

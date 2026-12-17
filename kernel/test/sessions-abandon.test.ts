@@ -169,9 +169,28 @@ describe("abandonSession (H04, AC4)", () => {
     expect(probes).toEqual([]);
   });
 
-  it("refuses a row that is not orphaned, a live session, an unknown id and a bad id or via", async () => {
+  // D128: the owner's Dismiss on the Tasks board's Parked card. An interrupted row's group is gone or proven foreign.
+  it("dismisses an interrupted row: abandoned with reason dismissed_by_owner, never probing or signalling a group", async () => {
+    const { manager, probes } = setup();
+    const id = insertRow("interrupted");
+    expect(manager.abandonSession(id, { via: "api" })).toBe("abandoned");
+    expect(probes).toEqual([]);
+    const r = row(id);
+    expect(r.status).toBe("abandoned");
+    expect(r.ended_at).not.toBeNull();
+    const last = store
+      .prepare<[number], { payload_json: string }>("SELECT payload_json FROM events WHERE kind = 'session_status' AND session_id = ? ORDER BY id DESC LIMIT 1")
+      .get(id);
+    expect(JSON.parse(last?.payload_json ?? "{}")).toEqual({ from: "interrupted", to: "abandoned", reason: "dismissed_by_owner", by: "owner", via: "api" });
+    const resume = await manager.resumeSession(id, resumeParams).catch((e: unknown) => e);
+    expect((resume as SessionError).code).toBe("not_resumable");
+    expect(await manager.reapOrphans()).toEqual([]);
+    expect(probes).toEqual([]);
+  });
+
+  it("refuses a row that is neither interrupted nor orphaned, a live session, an unknown id and a bad id or via", async () => {
     const { manager } = setup();
-    for (const status of ["interrupted", "failed", "completed", "running", "abandoned"]) {
+    for (const status of ["failed", "completed", "running", "abandoned"]) {
       const id = insertRow(status);
       expect(refusal(() => manager.abandonSession(id, { via: "cli" })).code, status).toBe("not_abandonable");
       expect(row(id).status, status).toBe(status);

@@ -22,6 +22,7 @@ import {
   outputAnnounced,
   reasonText,
   refetchMark,
+  settledText,
   refetchWanted,
   cardTimeText,
   sessionTitles,
@@ -40,7 +41,7 @@ const NOW = new Date(2026, 9, 30, 14, 22, 0).getTime();
 const at = (h: number, m: number, day = 30): string => new Date(2026, 9, day, h, m, 0).toISOString();
 
 function item(kind: TaskBoardKind, id: number, state: string, overrides: Partial<TaskBoardItem> = {}): TaskBoardItem {
-  return { kind, id, title: kind === "session" ? null : `Title ${id}`, state, agent: "mason", playbook: null, item_ref: null, session: null, tokens: null, started: at(13, 0), ended: null, updated: at(14, 0), creator_agent: null, creator_session: null, ticket_pr: null, auth_recovered_by: null, ...overrides };
+  return { kind, id, title: kind === "session" ? null : `Title ${id}`, state, agent: "mason", playbook: null, item_ref: null, session: null, tokens: null, started: at(13, 0), ended: null, updated: at(14, 0), creator_agent: null, creator_session: null, ticket_pr: null, auth_recovered_by: null, settled: null, ...overrides };
 }
 
 describe("the columns", () => {
@@ -72,6 +73,38 @@ describe("a failed auth that a later session got past", () => {
     expect(buildBoard([{ state: "failed:auth", items: [yesterday] }], NOW).total).toBe(0);
     const unresolved = item("session", 228, "failed:auth", { ended: at(9, 0, 29), updated: at(9, 0, 29) });
     expect(buildBoard([{ state: "failed:auth", items: [unresolved] }], NOW).waiting).toBe(1);
+  });
+});
+
+// D128, the live case (2026-12-17): sessions 543 and 546, coordinators of the retired run automate-2026-12-09-005520,
+// sat in Parked as `interrupted`. The kernel now settles them to `abandoned` with why (`settled`); the board puts them in
+// Done (kept to the day they were settled) and says why on the card.
+describe("D128: interrupted sessions of a finished run leave Parked", () => {
+  const RUN = "automate-2026-12-09-005520";
+  const before = [item("session", 546, "interrupted", { agent: "lw-manager", ended: null, updated: at(14, 15, 13) }), item("session", 543, "interrupted", { agent: "lw-manager", ended: null, updated: at(9, 22, 13) })];
+  const settled = { reason: "run_finished", by: "kernel", run_id: RUN, run: "retired" };
+  const after = before.map((c) => ({ ...c, state: "abandoned", ended: at(12, 0), updated: at(12, 0), settled }));
+  const parked = (b: ReturnType<typeof buildBoard>) => b.columns.find((c) => c.column.id === "park")?.cards.map((c) => c.item.id);
+  const done = (b: ReturnType<typeof buildBoard>) => b.columns.find((c) => c.column.id === "done")?.cards.map((c) => c.item.id);
+
+  it("as the kernel served them before, both sit in Parked; once settled, both are Done today with the reason", () => {
+    expect(parked(buildBoard([{ state: "interrupted", items: before }], NOW))).toEqual([546, 543]);
+    const board = buildBoard([{ state: "abandoned", items: after }], NOW);
+    expect(parked(board)).toEqual([]);
+    expect(done(board)).toEqual([546, 543]);
+    for (const c of after) expect(reasonText(c)).toBe(`Its run ${RUN} was retired, so Studio closed this session.`);
+  });
+
+  it("says each way the kernel knew the run was over, the owner's Dismiss, and an unknown word as itself", () => {
+    expect(settledText({ ...settled, run: "done" })).toBe(`Its run ${RUN} is done, so Studio closed this session.`);
+    expect(settledText({ ...settled, run: "no_run" })).toBe(`Its run ${RUN} is no longer in its workspace, so Studio closed this session.`);
+    expect(settledText({ ...settled, run: null, run_id: null })).toBe("Its run is over, so Studio closed this session.");
+    expect(settledText({ reason: "dismissed_by_owner", by: "owner", run_id: null, run: null })).toBe("Dismissed by you.");
+    expect(settledText({ reason: "abandoned_by_owner", by: "owner", run_id: null, run: null })).toBe("Released by you.");
+    expect(settledText({ reason: `new${ESC}word`, by: "kernel", run_id: null, run: null })).not.toContain(ESC);
+    expect(settledText(null)).toBeNull();
+    expect(reasonText(item("session", 9, "abandoned"))).toBeNull();
+    expect(reasonText(item("session", 9, "interrupted", { settled }))).toBeNull();
   });
 });
 
