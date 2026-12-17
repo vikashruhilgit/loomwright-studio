@@ -331,6 +331,23 @@ describe("kernel_approval_list (AC4)", () => {
     expect(APPROVAL_STATUS_FILTERS).toEqual(["pending", "recent"]);
   });
 
+  // D123, live 2026-12-17: Manager 715 started at 03:09:35.930Z; #218 (its own lane card) was decided at 03:09:36.133Z.
+  // Its start summary listed #218 as waiting, its pending list was empty, and it told the owner it "couldn't see" #218.
+  it("with status pending, names the caller's approvals decided since its session started (decided_since_you_started)", async () => {
+    member("mason");
+    member("rhea");
+    const caller = session("mason", "running", ago(HOUR));
+    const before = approval("mason", "Lane L21 asks: AUT-DISMISS", {}, { decision: "once", at: ago(2 * HOUR) });
+    const since = approval("mason", "Lane L21 asks: AUT-DISMISS", {}, { decision: "once", at: ago(HOUR - 200) });
+    approval("rhea", "Bash", {}, { decision: "deny", at: ago(HOUR - 100) });
+    const pending = await ok("kernel_approval_list", { status: "pending" }, caller);
+    expect(rowsOf(pending, "approvals")).toEqual([]);
+    expect(dataOf(pending).decided_since_you_started).toEqual([{ id: since, action: "Lane L21 asks: AUT-DISMISS", status: "approved", decided_by: "owner", decided_at: ago(HOUR - 200) }]);
+    expect(JSON.stringify(dataOf(pending))).not.toContain(`"id":${before},`);
+    // The recent list is unchanged by it.
+    expect(dataOf(await ok("kernel_approval_list", { status: "recent" }, caller)).decided_since_you_started).toBeUndefined();
+  });
+
   it("cannot decide an approval: a call leaves every approval as it was", async () => {
     const { wright, mason } = crew();
     approval("mason", "Bash", { command: "ls" });

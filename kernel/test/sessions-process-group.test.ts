@@ -7,7 +7,7 @@
 // one racing a fork, answers kill(-pgid, …) with EPERM (probed 2026-10-02),
 // so EPERM here means "not gone yet", never "gone". One SIGKILL can miss a
 // child forked during it, so cleanup re-sends SIGKILL until ESRCH.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { getEventListeners } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,6 +26,7 @@ import {
   parseLeaderLine,
   readGroupLeader,
   readGroupLeaderAsync,
+  readParentPid,
   spawnInNewProcessGroup,
 } from "../src/sessions/index.js";
 import type { GroupLeader, QueryFn } from "../src/sessions/index.js";
@@ -441,6 +442,32 @@ describe("reapOrphans on a real process group (AC5)", () => {
     expect(isProcessGroupAlive(pgid)).toBe(true);
     expect(manager.getSession(id)?.status).toBe("interrupted");
   });
+
+  // D123 (live 2026-12-17): a kernel started over a copied data dir read the live kernel's coordinator 714 as an orphan
+  // (claude, the recorded start time) and SIGKILLed it, with the lane it had just relaunched. A dead kernel's CLI is
+  // re-parented to launchd; one whose parent still runs belongs to a live kernel and is never reaped.
+  it("leaves a claude-led group alone while its parent, another live kernel, runs it (owner_alive); reaps it once that parent is gone", async () => {
+    const store = openStore();
+    // The "other kernel": a process that starts the group's leader in a new group and stays alive as its parent.
+    const owner = spawn(process.execPath, ["-e", "const c=require('node:child_process').spawn('sleep',['60'],{detached:true,stdio:'ignore'});console.log(c.pid);setInterval(()=>{},1000)"], { stdio: ["ignore", "pipe", "ignore"] });
+    const pgid = await new Promise<number>((done) => owner.stdout.once("data", (d: Buffer) => done(Number(String(d).trim()))));
+    groups.push(pgid);
+    try {
+      const id = insertRunning(store, pgid, realStartIso(pgid));
+      const manager = new SessionManager({ store, authProvider: provider, loomwrightPath: pluginDir }, { readGroupLeader: asClaude, readParentPid });
+      expect(await manager.reapOrphans()).toEqual([{ sessionId: id, pgid, status: "orphaned", reason: "owner_alive" }]);
+      expect(isProcessGroupAlive(pgid)).toBe(true);
+      owner.kill("SIGKILL");
+      await new Promise((done) => owner.once("exit", done));
+      // The parent is gone: the leader is now launchd's orphan, and the next reap kills it as before.
+      const until = Date.now() + GONE_DEADLINE_MS;
+      while (readParentPid(pgid) !== 1 && Date.now() < until) await new Promise((r) => setTimeout(r, 25));
+      expect(await manager.reapOrphans()).toEqual([{ sessionId: id, pgid, status: "interrupted", reason: "group_killed" }]);
+      expect(await waitGone(pgid)).toBe(true);
+    } finally {
+      owner.kill("SIGKILL");
+    }
+  }, 10_000);
 
   it("leaves a live group whose leader is not claude alone (pgid_reused)", async () => {
     const store = openStore();

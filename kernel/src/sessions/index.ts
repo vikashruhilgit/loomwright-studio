@@ -24,6 +24,8 @@ export {
   parseLeaderLine,
   parseProcessTable,
   readGroupLeader,
+  readParentPid,
+  isProcessAlive,
   readGroupLeaderAsync,
   snapshotProcessTable,
   spawnInNewProcessGroup,

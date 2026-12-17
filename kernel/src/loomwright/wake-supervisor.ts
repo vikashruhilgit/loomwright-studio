@@ -41,6 +41,9 @@
 // - **"Nothing acted for N minutes"** belongs to the lane watchdog, and only as the backstop: it yields to anything
 //   else that acts or is coming (`backstopYield`: a queued launch, a live run session, a held run lock, a kernel step
 //   not yet seen to end, D113).
+// - **The owner's Continue on a stalled lane** (D123) belongs to the Lanes page's route. Each click is its own
+//   transition (`continue <event>`), so it is never a duplicate of a lane state the lane watch already saw. A coordinator
+//   whose process died mid-turn is a lane-watch key (`coordinator <id> killed`), so the lane watch owns that wake.
 //
 // `requestWake` is the one door. In order: the owner check (a part asking for a transition it does not own is a
 // programming error and throws); the dedupe (`transition` already woken for, `duplicate`); the join (a launch of the
@@ -64,7 +67,7 @@ import { COORDINATOR_WAKE_EVENT, queueCoordinatorWake, queuedLaunchOf } from "./
 import type { LaneRunRow } from "./lane-watch.js";
 
 /** Who may wake a run's coordinator, each for its own transition. */
-export type WakeOwner = "lane_watch" | "run_step" | "watchdog" | "watchdog_card" | "run_stall_card" | "step_loop_card" | "run_login_card";
+export type WakeOwner = "lane_watch" | "run_step" | "watchdog" | "watchdog_card" | "run_stall_card" | "step_loop_card" | "run_login_card" | "owner_continue";
 
 /** The transitions, each with its one owner, what it is, and whether a wake that came after it covers it. */
 export const WAKE_OWNERS: Readonly<Record<WakeOwner, { readonly transition: string; readonly covered_by_later_wake: boolean }>> = Object.freeze({
@@ -75,6 +78,7 @@ export const WAKE_OWNERS: Readonly<Record<WakeOwner, { readonly transition: stri
   run_stall_card: { transition: "the owner's yes on a stall card (D91)", covered_by_later_wake: true },
   step_loop_card: { transition: "the owner's yes on a step-loop card (D98)", covered_by_later_wake: false },
   run_login_card: { transition: "the owner's Retry on a run-login card (D102)", covered_by_later_wake: false },
+  owner_continue: { transition: "the owner's Continue on a stalled lane (D123), one per click", covered_by_later_wake: false },
 });
 
 /** The `by` each owner's wake records (unchanged by D124); the lane watch's wakes have none. */
@@ -86,6 +90,7 @@ const BY: Readonly<Record<WakeOwner, string | undefined>> = Object.freeze({
   run_stall_card: "run_stall_card",
   step_loop_card: "step_loop_card",
   run_login_card: "run_login_card",
+  owner_continue: "owner_continue",
 });
 
 /** A step kind whose well end only reports lane events, which the lane watch owns. */
@@ -111,6 +116,8 @@ export interface WakeRequest {
   readonly extra?: Readonly<Record<string, unknown>>;
   /** D114: the step whose end this is. */
   readonly wakeStep?: string;
+  /** D123: carried to the resume as is: the dead coordinator's session, or the owner's Continue event. */
+  readonly opts?: { readonly wakeRecovery?: number; readonly wakeContinue?: number };
   /** For a card's yes: the card, so a wake after it was asked covers it. */
   readonly card?: { readonly id: number; readonly requested_at: string };
 }
@@ -177,7 +184,7 @@ export function requestWake(store: Store, run: LaneRunRow, req: WakeRequest): Wa
       return { woke: false, why: "covered", by: came };
     }
   }
-  const q = queueCoordinatorWake(store, run, keys, req.now, Object.fromEntries(Object.entries(record).filter(([k]) => !["lane_run", "parent_run_id", "checkout", "keys"].includes(k))), req.wakeStep === undefined ? {} : { wakeStep: req.wakeStep });
+  const q = queueCoordinatorWake(store, run, keys, req.now, Object.fromEntries(Object.entries(record).filter(([k]) => !["lane_run", "parent_run_id", "checkout", "keys"].includes(k))), { ...req.opts, ...(req.wakeStep === undefined ? {} : { wakeStep: req.wakeStep }) });
   return q === undefined ? { woke: false, why: "no_kernel_launch" } : { woke: true, queue_id: q };
 }
 

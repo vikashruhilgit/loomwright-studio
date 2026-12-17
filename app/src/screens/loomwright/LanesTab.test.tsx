@@ -776,3 +776,71 @@ describe("Running now and History (2026-12-11)", () => {
     expect(screen.getAllByTestId("lanes-lane").filter((l) => l.getAttribute("data-focused") === "true")).toHaveLength(1);
   });
 });
+
+// D123, live 2026-12-17: coordinator 714 was killed after delivering L21's answer; the relaunched L21 died too. The
+// Lanes tab showed "L21 stopped · Step: Decide · result: success" with no control, and the Manager told the owner to
+// run a CLI command. A stalled lane now says so, says why, and has Continue.
+describe("a stalled lane (D123)", () => {
+  const REASON = "process gone after answer toolu_019aYaSkQVbvBNHv5whEip1U written 03:09:27Z, no resumed process — resume once with lane-launch --continue";
+  const stalled = (over: Partial<LaneDetail> = {}): LaneDetail =>
+    lane({
+      lane: "L21",
+      kernel_state: "stopped",
+      state: "stalled",
+      reason: REASON,
+      steps: [{ id: "decide", name: "Decide", state: "active", started_at: null, ended_at: null }],
+      progress: [{ kind: "text", at: "2026-12-17T02:52:40Z", tool: null, text: "result: success", session: "s-21" }],
+      tell: "ready",
+      continue: { state: "ready", why: null },
+      ...over,
+    });
+
+  it("is never 'stopped': a stalled badge, why in plain words with Loomwright's reason, and Continue sends one wake", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [stalled()] }) }));
+    fake.route("POST /loomwright/workspaces/:id/lanes/continue", (req) => {
+      expect(req.body).toEqual({ parent_run_id: RUN, lane: "L21" });
+      return ok({ ok: true, outcome: "queued", queue_id: 15461, lane: "L21" });
+    });
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const block = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    expect(block.queryByText("stopped")).toBeNull();
+    expect(block.getByText("stalled")).toBeTruthy();
+    expect(block.getByTestId("lanes-stalled").textContent).toContain("nothing is running it now");
+    expect(block.getByTestId("lanes-reason").textContent).toBe(`Loomwright: ${REASON}`);
+    fireEvent.click(block.getByTestId("lanes-continue-button"));
+    await waitFor(() => expect(block.getByTestId("lanes-continue-said").textContent).toBe("Continuing L21: the run's coordinator was woken and picks it up."));
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/continue")).toHaveLength(1);
+    // Off once it worked: a second click sends nothing.
+    expect((block.getByTestId("lanes-continue-button") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("is off with the kernel's reason while something will move the run anyway, and shows a refusal in the kernel's words", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () =>
+      ok({ workspace_id: 5, run: page({ lanes: [stalled({ continue: { state: "coming", why: "A resume of this run is queued; it picks this lane up." } }), stalled({ lane: "L22" })] }) }),
+    );
+    fake.route("POST /loomwright/workspaces/:id/lanes/continue", () => refused(409, "coordinator_live", "the run's coordinator (session 716) is working now; it reconciles L22 itself"));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const [l21, l22] = (await screen.findAllByTestId("lanes-lane")).map((e) => within(e));
+    expect((l21?.getByTestId("lanes-continue-button") as HTMLButtonElement).disabled).toBe(true);
+    expect(l21?.getByTestId("lanes-continue-why").textContent).toBe("A resume of this run is queued; it picks this lane up.");
+    fireEvent.click(l22?.getByTestId("lanes-continue-button") as HTMLElement);
+    await waitFor(() => expect(l22?.getByRole("alert").textContent).toBe("the run's coordinator (session 716) is working now; it reconciles L22 itself"));
+  });
+
+  it("on Running now: stalled at its step with Continue, never the dead session's last log line", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes", () =>
+      ok({ workspace_id: 5, runs: [{ lane_run: 1, parent_run_id: RUN, coordinator_session: 714, agent: "lw-manager", settled: false, coordinator_tokens: 0, lane_tokens: 0, lanes: [], questions: [], read_error: null, not_cli_login: [], last_stop: null }] }),
+    );
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [stalled()] }) }));
+    render(<LanesTab {...props(fake.bridge, {})} />);
+    const row = within(await screen.findByTestId("lanes-now-lane"));
+    expect(row.getByText("stalled")).toBeTruthy();
+    expect(row.getByTestId("lanes-now-stalled").textContent).toBe("Stalled at Decide: its session ended without finishing, and nothing is running it.");
+    expect(row.queryByTestId("lanes-now-log")).toBeNull();
+    expect(row.queryByTestId("lanes-now-step")).toBeNull();
+    expect(row.getByTestId("lanes-continue-button")).toBeTruthy();
+  });
+});
