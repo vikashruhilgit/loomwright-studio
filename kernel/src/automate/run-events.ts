@@ -50,6 +50,7 @@ import { join, resolve } from "node:path";
 import type { DueWorkFn } from "../features/contribution.js";
 import { WRIGHT_ID, readAgentSettings } from "../agents/settings.js";
 import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
+import { labelsMatch } from "../loomwright/gate-catalog.js";
 import { SCOPE_HOLD_ID, lanesRootOf } from "../loomwright/lanes.js";
 import type { LaneQuestionPart } from "../loomwright/lanes.js";
 import { enqueueEvent } from "../loop/queue.js";
@@ -269,6 +270,32 @@ function wake(store: Store, p: Project, sourceRef: string, lines: readonly strin
   return enqueueEvent(store, { kind: "message", payload: { text: lines.join("\n"), agent: p.manager }, sourceRef }, now).created;
 }
 
+/**
+ * D132: the line that names a question's option labels exactly as the kernel takes them, outside the data fence, so the
+ * Manager copies one rather than retyping it (live, session 737: its first answer was the label with its reasons
+ * appended, refused `not_an_option`, and it sent the label alone a round trip later). The labels are untrusted text, each
+ * JSON-quoted. Pure.
+ */
+export function exactLabelsLine(which: string, labels: readonly string[]): string {
+  return `${which} options, to copy exactly as the answer (the label alone; reasons go in note): ${labels.map((l) => JSON.stringify(l)).join(", ")}.`;
+}
+
+/**
+ * D132: the line telling the Manager, before it tries, that the kernel will refuse every answer to a card because a
+ * question's options are not its catalog code's labels (`labelsMatch`, the same check `kernel_run_question_answer`
+ * makes), so it escalates on its first wake instead of a round trip of refusals (live, session 744 on card #233).
+ * `undefined` when every question's labels fit, or the catalog can't be read. Pure.
+ */
+export function labelsRefusedLine(catalog: CatalogRead, approvalId: number, questions: readonly { readonly header: string; readonly options: readonly { readonly label: string }[] }[]): string | undefined {
+  if (!catalog.ok) return undefined;
+  const bad = questions.flatMap((q, i) => {
+    const row = catalog.rows.find((r) => r.code === q.header);
+    return row !== undefined && !labelsMatch(q.options.map((o) => o.label), row) ? [questions.length === 1 ? q.header : `question ${i + 1} (${q.header})`] : [];
+  });
+  if (bad.length === 0) return undefined;
+  return `The kernel won't take an answer to this card: the options of ${bad.join(", ")} are not the catalog's labels for that code, so every answer is refused labels_mismatch. Don't try one: call kernel_run_question_escalate with approval_id ${approvalId} and ground "cannot_answer", with your recommendation.`;
+}
+
 /** The first refusal the project's settings give any of `kinds` now (`kindRefusal`), or `undefined` when all may be answered. */
 function kindsBlock(p: Project, kinds: readonly string[], catalog: CatalogRead): Extract<ManagerResult, { ok: false }> | undefined {
   for (const kind of kinds) {
@@ -348,6 +375,8 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
         ...offer.lead,
         `A run in project ${p.path} asks a question (approval ${row.id}, session ${row.requesting_session}).`,
         fence(`${kind}: ${questions[0]?.question ?? ""}\nOptions: ${questions[0]?.options.map((o) => o.label).join(" | ") ?? ""}`),
+        exactLabelsLine("The question's", questions[0]?.options.map((o) => o.label) ?? []),
+        ...[labelsRefusedLine(catalog, row.id, questions)].filter((l): l is string => l !== undefined),
         standing(store, p, kind, catalog, `and approval_id ${row.id}`),
         // D92: the options the catalog marks owner-only, named before the Manager picks.
         ...[ownerOnlyWakeLine(catalog, kind, questions[0]?.options.map((o) => o.label) ?? [])].filter((l): l is string => l !== undefined),
@@ -369,6 +398,8 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
       `A run in project ${p.path} asks ${questions.length} questions on one card (approval ${row.id}, session ${row.requesting_session}: ${kinds.join(", ")}), answered together.`,
       // One fence per question, so a long question can't push a later one's text or options out of the wake.
       ...questions.map((q, i) => fence(`Question ${i + 1}, ${q.header}: ${q.question}\nOptions: ${q.options.map((o) => o.label).join(" | ")}`)),
+      ...questions.map((q, i) => exactLabelsLine(`Question ${i + 1}'s`, q.options.map((o) => o.label))),
+      ...[labelsRefusedLine(catalog, row.id, questions)].filter((l): l is string => l !== undefined),
       ...(multi
         ? [p.settings.auto_mode ? `It has a multi-select question, which stays the owner's: call kernel_run_question_escalate with approval_id ${row.id} and ground "cannot_answer".` : "It has a multi-select question: only the owner answers it."]
         : [
@@ -542,6 +573,7 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
         : `Lane ${e.lane} of parallel run ${row.parent_run_id} in project ${p.path} asks one question in ${parts.length} parts (${parts.map((part) => part.kind).join(", ")}), answered together.`,
       // One fence per part (D86), so a long part can't push a later part's question or options out of the wake.
       ...parts.map((part, i) => fence(`${parts.length === 1 ? "" : `Part ${i + 1}, `}${part.kind}: ${part.question ?? "(Loomwright recorded no question text)"}\nOptions: ${part.options.join(" | ")}`)),
+      ...parts.map((part, i) => exactLabelsLine(parts.length === 1 ? "The question's" : `Part ${i + 1}'s`, part.options)),
       ...(parts.length === 1 ? [] : [`To answer, pass answers (not answer): ${parts.length} options in part order, each one of its own part's options, for example answers: ${JSON.stringify(parts.map((part) => part.options[0] ?? ""))}. Each part is checked against its own options; a citation may back any part.`]),
       ...introducedWake(e[INTRODUCED_FIELD]),
       // D105: the AUT-DISMISS findings no automatic answer may leave unfixed.

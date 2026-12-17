@@ -16,8 +16,9 @@
 import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
 import { MAX_NOTE, MAX_QUESTIONS, MAX_QUESTION_TEXT, OWNER_QUESTION_KIND, ownerQuestionsOf, parseOwnerQuestions, questionPayload } from "../sessions/owner-question.js";
-import { mirroredPartsOf, partsOf } from "./lane-mirror.js";
-import { closeAnsweredLaneCard, withdrawLaneCards } from "../approvals/replace.js";
+import type { OwnerQuestion } from "../sessions/owner-question.js";
+import { mirroredPartsOf, partsOf, relayedOf } from "./lane-mirror.js";
+import { closeAnsweredLaneCard, withdrawLaneCards, withdrawRelayCard } from "../approvals/replace.js";
 import { LANE_QUESTION_CARD_SOURCE, requestApproval } from "../approvals/store.js";
 import { OWNER_ANSWERED_BY, answeredByName, answeredByOf, answeredByWords, managerModeOf, viaFor } from "../approvals/provenance.js";
 import type { AnsweredBy } from "../approvals/provenance.js";
@@ -790,8 +791,10 @@ export function askedWhilePending(requestedAt: string, notifiedAt: string, answe
  * Which lane question a card restates is the S1 mirror rule (`./lane-mirror.ts`), over the questions this run notified:
  * the card must mirror exactly one of them, and none still pending in the inbox (one asked again, or another lane asking
  * the same, leaves the card to the owner), and it must have been asked while that question was pending
- * (`askedWhilePending`). Its answer is read from the lane's answer file; a question gone with no answer file leaves the
- * card pending. Answers how many it closed; throws only on a store error.
+ * (`askedWhilePending`). Its answer is read from the lane's answer file. D132: a copy the lane's answer can't close (the
+ * label is not one of its options, or the copy relays the question with labels of its own) and a copy whose question
+ * left with no answer file wait on nothing, so they are withdrawn (`withdrawRelayCard`), and the held call is told why.
+ * Answers how many it closed or withdrew; throws only on a store error.
  */
 function closeAnsweredTwins(store: Store, r: LaneRunRow, inbox: readonly LaneQuestion[], at: string): number {
   const rows = store
@@ -810,10 +813,21 @@ function closeAnsweredTwins(store: Store, r: LaneRunRow, inbox: readonly LaneQue
     if (mirroredPartsOf(cards, asked).length > 0) continue;
     const found = mirroredPartsOf(cards, notified);
     const q = found[0];
-    if (found.length !== 1 || q === undefined) continue;
+    if (found.length !== 1 || q === undefined) {
+      // D132: a one-question card that relays a lane question with labels of its own (held before D132 relabelled such
+      // cards, or a read that failed then) is withdrawn once that question has its answer or is gone.
+      if (withdrawSettledRelay(store, r, row, cards, asked, notified, at)) closed += 1;
+      continue;
+    }
     if (answerInFlight(store, r.id, q.lane, q.tool_use_id)) continue;
     const answer = readLaneAnswer(`${lanesRootOf(r.checkout, r.parent_run_id)}/${q.lane}`, q.tool_use_id);
-    if (answer === undefined) continue;
+    if (answer === undefined) {
+      // D132: the lane no longer asks it and no answer was recorded: the copy waits on nothing, so it is withdrawn.
+      if (cards.length === 1 && askedWhilePending(row.requested_at, q.notified_at, row.requested_at)) {
+        if (withdrawRelayCard(store, row.id, "relayed_lane_question_gone", { parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: null, by: null }, at)) closed += 1;
+      }
+      continue;
+    }
     // A copy is asked while the lane waits: at or after the question was notified, before it was answered. A question of
     // the coordinator's own that happens to match a lane's templated text (the same gate, options and boilerplate) but
     // was asked before that lane asked, or after it was answered, is not its copy and stays the owner's.
@@ -829,11 +843,48 @@ function closeAnsweredTwins(store: Store, r: LaneRunRow, inbox: readonly LaneQue
       if (label === undefined || !card.options.some((o) => o.label === label)) ok = false;
       else answers[card.question] = label;
     });
-    if (!ok) continue;
     const before = answeredBefore(store, r.id, q.lane, q.tool_use_id, { kept: true, relayed: true });
+    if (!ok) {
+      // D132: the lane has an answer this copy doesn't offer: it waits on nothing, so it is withdrawn with that answer.
+      if (withdrawRelayCard(store, row.id, "relayed_lane_question_answered", { parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: answer.label, by: before?.by ?? null }, at)) closed += 1;
+      continue;
+    }
     if (closeAnsweredLaneCard(store, row.id, { ...answer, answers, studio_by: before?.by ?? null, ...(before?.answeredBy === undefined ? {} : { answered_by: before.answeredBy }) }, at, { parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id })) closed += 1;
   }
   return closed;
+}
+
+/**
+ * D132: withdraw the run session's pending one-question card `row` when it relays (`relayedOf`: the lane question's header
+ * and text, with labels of its own) exactly one lane question this run notified, that question no longer waits in the
+ * inbox, Studio is not answering it now, and the card was asked while it waited: with the lane's answer when its answer
+ * file has one (`relayed_lane_question_answered`), else as gone (`relayed_lane_question_gone`). Live, card #233. The card
+ * can't close as answered, since the lane's label is not one of its options; the held call is told the lane's answer
+ * instead (`relayWithdrawText`). Returns whether it withdrew the card.
+ */
+function withdrawSettledRelay(
+  store: Store,
+  r: LaneRunRow,
+  row: { readonly id: number; readonly requested_at: string },
+  cards: readonly OwnerQuestion[],
+  asked: readonly LaneQuestion[],
+  notified: ReturnType<typeof notifiedQuestions>,
+  at: string,
+): boolean {
+  const [card] = cards;
+  if (cards.length !== 1 || card === undefined) return false;
+  if (relayedOf(card, asked).length > 0) return false;
+  const found = relayedOf(card, notified.filter((q) => q.parts === undefined || q.parts.length <= 1));
+  const [q] = found;
+  if (found.length !== 1 || q === undefined) return false;
+  if (answerInFlight(store, r.id, q.lane, q.tool_use_id)) return false;
+  const answer = readLaneAnswer(`${lanesRootOf(r.checkout, r.parent_run_id)}/${q.lane}`, q.tool_use_id);
+  const answeredAt = answer === undefined ? row.requested_at : answeredAtOf(store, r.id, q.lane, q.tool_use_id, answer.at);
+  if (!askedWhilePending(row.requested_at, q.notified_at, answeredAt)) return false;
+  const target = { parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id };
+  if (answer === undefined) return withdrawRelayCard(store, row.id, "relayed_lane_question_gone", { ...target, label: null, by: null }, at);
+  const before = answeredBefore(store, r.id, q.lane, q.tool_use_id, { kept: true, relayed: true });
+  return withdrawRelayCard(store, row.id, "relayed_lane_question_answered", { ...target, label: answer.label, by: before?.by ?? null }, at);
 }
 
 /**

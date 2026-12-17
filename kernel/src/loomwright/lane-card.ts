@@ -69,7 +69,21 @@ export type CardDelivery =
   | { readonly kind: "ambiguous"; readonly lanes: readonly string[] }
   | { readonly kind: "failed"; readonly parent_run_id: string; readonly lane: string; readonly tool_use_id: string; readonly message: string }
   | { readonly kind: "unreadable"; readonly message: string }
-  | { readonly kind: "interrupted"; readonly parent_run_id: string; readonly lane: string; readonly tool_use_id: string; readonly message: string };
+  | { readonly kind: "interrupted"; readonly parent_run_id: string; readonly lane: string; readonly tool_use_id: string; readonly message: string }
+  | { readonly kind: "split"; readonly parent_run_id: string; readonly parts: readonly SplitPart[] };
+
+/**
+ * D132: what one question of a several-question card came to when its questions relay different lane questions (`split`):
+ * sent to its lane, already answered there, refused by Loomwright, asked by two lanes (sent to none), or none of a lane's
+ * (`own`: the coordinator's own question, which it records itself).
+ */
+export type SplitPart = { readonly question: number; readonly header: string } & (
+  | { readonly kind: "delivered"; readonly lane: string; readonly tool_use_id: string; readonly line: string }
+  | { readonly kind: "already_answered"; readonly lane: string; readonly tool_use_id: string; readonly by: string | null; readonly label: string | null }
+  | { readonly kind: "failed"; readonly lane: string; readonly tool_use_id: string; readonly message: string }
+  | { readonly kind: "ambiguous"; readonly lanes: readonly string[] }
+  | { readonly kind: "own" }
+);
 
 /** The deps of a delivery: the lane path's, without who answered (read from the approval itself). */
 export type CardDeliveryDeps = Omit<LaneAnswerDeps, "by" | "client" | "approvalId"> & {
@@ -185,6 +199,9 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
       const claim: Claim = { id: prior.id, boot: typeof p.boot === "string" ? p.boot : null, parent_run_id: String(p.parent_run_id), lane: String(p.lane), tool_use_id: String(p.tool_use_id) };
       // This kernel's own claim is a delivery still running: never a second send.
       if (claim.boot === boot) return { kind: "already_answered", parent_run_id: claim.parent_run_id, lane: claim.lane, tool_use_id: claim.tool_use_id, by: row.decided_by, label };
+      // D132: a split delivery cut off by a stop is finished by running it again: `answerLane` sends only to a question
+      // Loomwright still lists as pending, so a part already sent reads as answered.
+      if (p.split === true) return deliverSplit(store, { approvalId, sessionId, row, cards, labels: answerLabels, owner, closed, prior, boot, deps, runId: claim.parent_run_id });
       stale = claim;
     } else {
       const { approval_id: _id, boot: _boot, ...rest } = p;
@@ -299,6 +316,13 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
     });
   }
 
+  if (pending.length === 0 && stale === undefined && held === undefined && cards.length > 1) {
+    // D132: a card whose questions relay different lane questions (live, card #231: L2's LP-RULE-OVR and the AUT-OVERLAP
+    // holds of L3 and L1, on one card) is sent question by question, each to its own lane.
+    const split = await deliverSplit(store, { approvalId, sessionId, row, cards, labels: answerLabels, owner, closed, prior, boot, deps });
+    if (split.kind !== "not_mirrored") return split;
+  }
+
   if (pending.length === 0) {
     // Answered already (the Lanes tab or the Manager's lane path)? The notified record ties the card to the question.
     for (const r of runs) {
@@ -356,6 +380,130 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
     title: `Your answer didn't reach lane ${q.lane}`,
     body: `Studio sent your "${label}" answer on the "${card.header}" card to lane ${q.lane} of run ${r.parent_run_id}, and Loomwright refused it: ${answered.message.slice(0, 400)}. Answer it again on the Loomwright page, Lanes tab, if the lane still asks.`,
   });
+}
+
+/** What `deliverSplit` needs of the card it sends. */
+interface SplitInput {
+  readonly approvalId: number;
+  readonly sessionId: number;
+  readonly row: { readonly decided_by: string | null };
+  readonly cards: readonly OwnerQuestion[];
+  readonly labels: readonly string[];
+  readonly owner: ReturnType<typeof ownerAnswersOf>;
+  readonly closed: ReturnType<typeof approvalView>;
+  readonly prior: { readonly id: number } | undefined;
+  readonly boot: string;
+  readonly deps: CardDeliveryDeps;
+  /** A stale split claim's run; else the run the card's session coordinates. */
+  readonly runId?: string;
+}
+
+/**
+ * D132 (item 3 of run automate-2026-12-17-202218): send a several-question card question by question when its questions
+ * relay different lane questions. Live, card #231 asked L2's LP-RULE-OVR and the AUT-OVERLAP scope holds of L3 and L1;
+ * the Manager answered it, the whole card mirrored no one lane question, so the kernel sent nothing and coordinator 740
+ * relayed each answer with its own `lane-answer`, with no `--answered-by`, and Loomwright 18.28.0 wrote "L1 owner
+ * answered AUT-OVERLAP: Continue in parallel (via cli)" for the Manager's choice. Each question that mirrors exactly one
+ * pending lane question of the card's run (`mirroredPartsOf`, S1's rule) is sent through `answerLane` with who chose it
+ * (`--via studio-manager`, and `--answered-by` for a scope answer on 18.28.0+), as a whole-card delivery is. A question
+ * already answered there is reported with who answered it, one two lanes ask is sent to none, and one that mirrors no
+ * lane question is the coordinator's own. One claim (`split: true`) covers the card; one outcome lists every question.
+ * `not_mirrored` when no question mirrors a lane question at all. Never throws for Loomwright's sake.
+ */
+async function deliverSplit(store: Store, x: SplitInput): Promise<CardDelivery> {
+  const { approvalId, sessionId, row, cards, labels, owner, closed, deps } = x;
+  const cwd = store.prepare<[number], string | null>("SELECT cwd FROM sessions WHERE id = ?").pluck().get(sessionId);
+  if (typeof cwd !== "string") return { kind: "not_mirrored" };
+  let checkout: string;
+  try {
+    checkout = resolvedPath(cwd);
+  } catch {
+    return { kind: "not_mirrored" };
+  }
+  const runs = openLaneRuns(store).filter((r) => r.checkout === checkout && (x.runId === undefined ? r.coordinator_session === sessionId : r.parent_run_id === x.runId));
+  const r = runs[0];
+  if (runs.length !== 1 || r === undefined) return { kind: "not_mirrored" };
+  const install = deps.installOf(r.coordinator_session);
+  if (install === undefined) return { kind: "not_mirrored" };
+  const inbox = await laneInbox(deps.run ?? runScript, install, r.checkout, r.parent_run_id);
+  if (!inbox.ok) return { kind: "not_mirrored" };
+  const scopeAnswers = answersScopeQuestion(install);
+  const asked = inbox.questions.filter((q) => q.tool_use_id !== SCOPE_HOLD_ID || (scopeAnswers && scopeGateOf(q) !== null && scopeWaitOf(q) === null));
+  const notified = notifiedQuestions(store, r);
+  type Plan = { readonly i: number; readonly card: OwnerQuestion } & ({ readonly send: LaneQuestion } | { readonly part: SplitPart });
+  const plans: Plan[] = cards.map((card, i) => {
+    const base = { question: i + 1, header: card.header };
+    const mirrored = mirroredPartsOf([card], asked);
+    if (mirrored.length > 1) return { i, card, part: { ...base, kind: "ambiguous", lanes: mirrored.map((q) => q.lane) } };
+    const [q] = mirrored;
+    if (q !== undefined) return { i, card, send: q };
+    for (const n of mirroredPartsOf([card], notified)) {
+      const before = answeredBefore(store, r.id, n.lane, n.tool_use_id);
+      if (before !== undefined) return { i, card, part: { ...base, kind: "already_answered", lane: n.lane, tool_use_id: n.tool_use_id, by: before.by, label: before.label } };
+    }
+    return { i, card, part: { ...base, kind: "own" } };
+  });
+  if (plans.every((p) => "part" in p && p.part.kind === "own")) return { kind: "not_mirrored" };
+  // Two questions of one card never answer one lane question twice. A run's lanes ask templated text, so once one lane's
+  // question has left the inbox, its card question can restate another's: the question that holds the lane's text
+  // whole keeps the send, and any other claimant is sent nowhere (ambiguous); with no such question, none is sent.
+  const key = (q: LaneQuestion): string => `${q.lane}\u0000${q.tool_use_id}`;
+  const whole = (p: Plan & { readonly send: LaneQuestion }): boolean => p.card.question.includes((p.send.question ?? "\u0000").trim());
+  const claims = new Map<string, (Plan & { readonly send: LaneQuestion })[]>();
+  for (const p of plans) if ("send" in p) claims.set(key(p.send), [...(claims.get(key(p.send)) ?? []), p]);
+  for (const [i, p] of plans.entries()) {
+    if (!("send" in p)) continue;
+    const rivals = claims.get(key(p.send)) ?? [];
+    const keeper = rivals.length === 1 ? p : rivals.filter(whole).length === 1 ? rivals.find(whole) : undefined;
+    if (keeper !== p) plans[i] = { i: p.i, card: p.card, part: { question: p.i + 1, header: p.card.header, kind: "ambiguous", lanes: [p.send.lane] } };
+  }
+  const sends = plans.filter((p): p is Plan & { readonly send: LaneQuestion } => "send" in p);
+  const at = deps.now();
+  const first = sends[0]?.send;
+  if (first !== undefined) {
+    const claimed = store.transaction(() => {
+      if (priorDelivery(store, approvalId)?.id !== x.prior?.id) return false;
+      appendEvent(store, LANE_CARD_DELIVERY_EVENT, { sessionId, taskId: null }, { approval_id: approvalId, kind: "claimed", boot: x.boot, split: true, parent_run_id: r.parent_run_id, lane: first.lane, tool_use_id: first.tool_use_id }, at.toISOString());
+      return true;
+    });
+    if (!claimed) return { kind: "already_answered", parent_run_id: r.parent_run_id, lane: first.lane, tool_use_id: first.tool_use_id, by: row.decided_by, label: labels.join(" / ") };
+  }
+  const client = clientOf(store, approvalId);
+  const parts: SplitPart[] = [];
+  for (const p of plans) {
+    if ("part" in p) {
+      parts.push(p.part);
+      continue;
+    }
+    const q = p.send;
+    const base = { question: p.i + 1, header: p.card.header, lane: q.lane, tool_use_id: q.tool_use_id };
+    // C5 (D85): a typed answer is never sent to a lane, which takes only its own labels.
+    if (owner?.other?.[p.card.question] !== undefined) {
+      parts.push({ ...base, kind: "failed", message: "a typed answer can't be sent to a lane: Loomwright's lane-answer takes only the question's own options" });
+      continue;
+    }
+    const note = owner?.notes?.[p.card.question];
+    const answered = await answerLane(
+      store,
+      r.checkout,
+      { parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: labels[p.i] as string, ...(note === undefined || note.trim() === "" || q.tool_use_id === SCOPE_HOLD_ID ? {} : { note }) },
+      { ...deps, by: row.decided_by ?? "owner", approvalId, ...(client === undefined ? {} : { client }), ...(closed.answered_by === undefined ? {} : { answeredBy: closed.answered_by }) },
+    );
+    if (answered.ok) parts.push({ ...base, kind: "delivered", line: answered.line });
+    else if (answered.error === "question_not_pending") {
+      const before = answeredBefore(store, r.id, q.lane, q.tool_use_id);
+      parts.push({ ...base, kind: "already_answered", by: before?.by ?? null, label: before?.label ?? null });
+    } else parts.push({ ...base, kind: "failed", message: answered.message.slice(0, 600) });
+  }
+  const failed = parts.filter((p): p is SplitPart & { readonly kind: "failed" } => p.kind === "failed");
+  const notice =
+    failed.length === 0
+      ? undefined
+      : {
+          title: `Some answers on card #${approvalId} didn't reach their lanes`,
+          body: failed.map((f) => `Question ${f.question} (${f.header}) for lane ${f.lane}: ${f.message.slice(0, 300)}`).join("\n") + "\nAnswer them again on the Loomwright page, Lanes tab, if the lanes still ask.",
+        };
+  return record(store, approvalId, sessionId, { kind: "split", parent_run_id: r.parent_run_id, parts }, deps.now(), notice);
 }
 
 /** Linked run `id`, settled or not. */
@@ -466,5 +614,24 @@ export function cardDeliveryNote(d: CardDelivery): string | undefined {
       return `Studio couldn't read the lane inbox to deliver this answer (${d.message}). The owner was told.`;
     case "interrupted":
       return `Studio's delivery of this answer to lane ${d.lane}'s question ${d.tool_use_id} was cut off: ${d.message}. Don't run lane-answer for it.`;
+    case "split":
+      return [
+        "Studio sent this card's answers to their lanes itself, question by question:",
+        ...d.parts.map((p) => {
+          const head = `question ${p.question} (${p.header}):`;
+          switch (p.kind) {
+            case "delivered":
+              return `${head} delivered to lane ${p.lane}'s question ${p.tool_use_id} (${p.line}). Don't run lane-answer for it.`;
+            case "already_answered":
+              return `${head} lane ${p.lane}'s question ${p.tool_use_id} was already answered${p.label === null ? "" : ` ("${p.label}"${p.by === null ? "" : `, by ${p.by}`})`}, so nothing was sent. Don't run lane-answer for it.`;
+            case "failed":
+              return `${head} Loomwright refused it for lane ${p.lane}: ${p.message}. The owner was told. Don't run lane-answer for it.`;
+            case "ambiguous":
+              return `${head} lanes ${p.lanes.join(", ")} ask it, so it was sent to none. Don't run lane-answer for it.`;
+            case "own":
+              return `${head} no lane asks it: it is your own question, so act on the answer yourself.`;
+          }
+        }),
+      ].join("\n");
   }
 }
