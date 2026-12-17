@@ -78,12 +78,12 @@ const VIEW_TONE: Readonly<Record<ReportView["kind"], string>> = { failed: "dange
 
 /**
  * One report's state in a line: its count of signals and age, "running", or its failure reason (never a 0). `label`
- * (D131, the overview card) opens the line with the report's plain name; the kernel name is then its tooltip.
+ * (D131, the overview card) opens the line with the report's plain name; the line under the kernel name is then its tooltip.
  */
 export function ReportLine({ report, signals, label }: { readonly report: LoomwrightReportState; readonly signals: readonly LoomwrightSignalHit[]; readonly label?: string }) {
   const view = reportView(report, signals, label);
   return (
-    <li className="loomwright-report" data-tone={VIEW_TONE[view.kind]} data-testid="loomwright-report" data-report={report.report} data-kind={view.kind} title={label === undefined ? undefined : safe(report.report)}>
+    <li className="loomwright-report" data-tone={VIEW_TONE[view.kind]} data-testid="loomwright-report" data-report={report.report} data-kind={view.kind} title={label === undefined ? undefined : reportView(report, signals).text}>
       {view.text}
     </li>
   );

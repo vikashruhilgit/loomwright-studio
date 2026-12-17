@@ -254,7 +254,7 @@ function ReportsFold({ row }: { readonly row: LoomwrightWorkspaceOverview }) {
             <span className="loomwright-quiet">{g.age === "" ? "Found nothing" : `Found nothing, ${g.age}`}</span>
             <ul className="loomwright-ws-quiet-names" aria-label={g.age === "" ? "Found nothing" : `Found nothing, ${g.age}`}>
               {g.reports.map((r) => (
-                <li key={r.report} data-testid="loomwright-report" data-report={r.report} data-kind="ok" title={`${safe(r.report)}: ${reportView(r, row.signals).text.replace(/^[^:]*: /, "")}`}>
+                <li key={r.report} data-testid="loomwright-report" data-report={r.report} data-kind="ok" title={reportView(r, row.signals).text}>
                   {plainReportName(r.report)}
                 </li>
               ))}
@@ -309,7 +309,8 @@ export function WorkspaceSummary({ row, refreshing, catching, offline, onRefresh
   const note = showCatchUpNote ? catchUpNote(row.catch_up) : null;
   const catchUpVersion = row.catch_up?.plugin_version;
   const view = runningView(row.running);
-  const sessionLive = row.running.sessions.some((s) => s.status === "running");
+  // A `starting` session is as live as a `running` one: the kernel lists both as what runs in the workspace.
+  const sessionLive = row.running.sessions.some((s) => s.status === "running" || s.status === "starting");
   const live = running || view.state === "live" || view.runs.length > 0 || view.lanes.length > 0 || sessionLive;
   const counts = attentionCounts(row.signals);
   const head = (

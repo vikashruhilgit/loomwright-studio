@@ -86,6 +86,9 @@ describe("the overview", () => {
       .getAllByTestId("loomwright-report")
       .find((el) => el.getAttribute("data-report") === "janitor") as HTMLElement;
     expect(janitor.textContent).toBe("Janitor: no result yet");
+    // The tooltip is the kernel name and the full line.
+    expect(janitor.getAttribute("title")).toBe("janitor: no result yet");
+    expect(backlog.getAttribute("title")).toBe("backlog failed: exit 1: backlog: no .supervisor/requirements/ under the root");
     // A failed report opens the fold by itself.
     expect(within(only as HTMLElement).getByTestId("loomwright-reports").hasAttribute("open")).toBe(true);
   });
@@ -212,6 +215,14 @@ describe("the overview", () => {
     expect(parked.getByRole("link", { name: "A run is parked" }).getAttribute("href")).toBe("#/loomwright/2/queue");
     expect(parked.getByTestId("loomwright-attention").textContent).toBe("No signals");
     expect(parked.queryByRole("heading", { level: 3 })).toBeNull();
+  });
+
+  it("D131: a session still starting counts as running: the card shows it, never \"Nothing running\"", async () => {
+    const fake = kernel(() => [row(1, { running: { loomwright: { state: "idle", run_ids: [] }, sessions: [{ id: 7, agent: "wright", status: "starting" }] } })]);
+    const [only] = await open(fake);
+    const card = within(only as HTMLElement);
+    expect(card.getByTestId("loomwright-running-session").textContent).toBe("Session 7 (wright, starting)");
+    expect(card.queryByText("Nothing running")).toBeNull();
   });
 
   it("says the kernel runs no cockpit when the overview answers 503 cockpit_unavailable", async () => {
