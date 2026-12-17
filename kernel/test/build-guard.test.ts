@@ -82,6 +82,9 @@ function fakeKernel(parent: string): string {
 function runBuild(kernel: string, args: string[]): { status: number | null; stderr: string } {
   const r = spawnSync(process.execPath, [join(kernel, "scripts", "build.mjs"), ...args], {
     cwd: kernel,
+    // D134: the build reads the owner's build values file when no variable is set; point it at nothing in the temp
+    // tree, so a test never reads the owner's own.
+    env: { ...process.env, STUDIO_SLACK_CLIENT_ID: "", STUDIO_BUILD_CONFIG: join(kernel, "no-build-values.json") },
     encoding: "utf8",
     timeout: 20_000,
   });
