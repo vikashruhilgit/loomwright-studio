@@ -11,6 +11,8 @@
 //   - 28c: Retire also closes the run for Loomwright through its own abandon path
 //     (queue-checkoff … abandoned per unchecked queue item, then the driver once),
 //     recording the outcome on the event; refusals run nothing.
+//   - D125: on a --parallel run, fleet-closeout runs before the checkoffs, so an item
+//     whose lane PR merged is checked off done by Loomwright and never abandoned.
 //
 // A temp store and checkout, a stand-in Loomwright install (bash scripts that log
 // their argv and cwd and answer canned output), no network, never the SDK or a model.
@@ -288,8 +290,10 @@ describe("Retire closes the run for Loomwright through its abandon path (28c)", 
         "",
       ].join("\n"),
     );
-    // `automate-lanes.sh` (a parallel run's close): logs, prints `lanes.out`, writes `## Status: done` into the run
-    // file it is given with `lanes.done`, and exits `lanes.exit`.
+    // `automate-lanes.sh` (a parallel run's close), as `fleet-closeout` behaves (wave.sh, Loomwright 18.25.0): logs;
+    // checks each item in `lanes.merged` (a merged lane's, one per line) off as `- [x] <item>`, its step 3; with
+    // `lanes.done`, writes `## Status: done` only once the Queue reads no `- [ ]` line (its finalize skips otherwise);
+    // prints `lanes.out.<n>` on its n-th call when that file exists, else `lanes.out`; exits `lanes.exit`.
     writeFileSync(
       join(lw, "scripts", "automate-lanes.sh"),
       [
@@ -297,8 +301,10 @@ describe("Retire closes the run for Loomwright through its abandon path (28c)", 
         `LW=${JSON.stringify(lw)}`,
         log("automate-lanes.sh"),
         'printf \'%s\\n\' "${LOOMWRIGHT_CLAIM_HOLDER:-unset}" >> "$LW/holder.log"',
-        'if [ -f "$LW/lanes.done" ]; then f="$2"; awk \'/^## Status:/{print "## Status: done"; next} {print}\' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; fi',
-        'cat "$LW/lanes.out" 2>/dev/null',
+        'f="$2"; n="$(grep -c \'^automate-lanes.sh\' "$LW/calls.log")"',
+        'if [ -f "$LW/lanes.merged" ]; then while IFS= read -r it; do [ -n "$it" ] || continue; AH_ITEM="$it" awk \'BEGIN{i=ENVIRON["AH_ITEM"]} { if ($0 ~ /^- \\[ \\] / && substr($0,7)==i) { print "- [x] " i; next } print }\' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; done < "$LW/lanes.merged"; fi',
+        'if [ -f "$LW/lanes.done" ] && ! grep -q \'^- \\[ \\] \' "$f"; then awk \'/^## Status:/{print "## Status: done"; next} {print}\' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; fi',
+        'if [ -f "$LW/lanes.out.$n" ]; then cat "$LW/lanes.out.$n"; else cat "$LW/lanes.out" 2>/dev/null; fi',
         'exit "$(cat "$LW/lanes.exit" 2>/dev/null || echo 0)"',
         "",
       ].join("\n"),
@@ -397,14 +403,77 @@ describe("Retire closes the run for Loomwright through its abandon path (28c)", 
       set("next.out", `${COORDINATOR_RUN_LINE}\n`);
     });
 
-    it("checks each item off, then runs fleet-closeout once and never the driver; its wave closed line is done", async () => {
+    it("no lane closed out: fleet-closeout runs, each item is checked off, then fleet-closeout again and never the driver; its wave closed line is done", async () => {
       set("lanes.out", CLOSED_OUT);
       set("lanes.done", "");
       const res = await retire();
-      expect(calls()).toEqual([checkoff(Q21), checkoff(Q12), fleet()]);
-      expect(holders()).toEqual([studioClaimHolder("o/r", hostname())]);
+      expect(calls()).toEqual([fleet(), checkoff(Q21), checkoff(Q12), fleet()]);
+      expect(holders()).toEqual([studioClaimHolder("o/r", hostname()), studioClaimHolder("o/r", hostname())]);
       expect(res).toMatchObject({ status: 200, body: { loomwright_closed: true, note: null, loomwright: { abandoned: [Q21, Q12], close: { outcome: "done" } } } });
       expect(readFileSync(runPath(), "utf8")).toContain("## Status: done");
+    });
+
+    // Seen live 2026-12-17, run automate-2026-12-09-005520: wave PR loomwright#1230 merged at 10:05Z with lane PRs
+    // #1221 (L21) and #1222 (L22), both MERGED, their lanes parked awaiting_merge under pause_after_wave. The owner's
+    // Retire at 10:15Z checked every unchecked item off first, so L21's and L22's read `# abandoned: retired by the
+    // owner…` and were listed among the event's 23 abandoned; fleet-closeout then closed both lanes out, but its
+    // check-off found their items already checked and wrote no `fleet closeout: L21 … done` line.
+    it("a lane whose PR merged through the wave PR is closed out as done by fleet-closeout first, and never abandoned", async () => {
+      // Pass 1, as wave.sh prints it with a Queue item left: L21's backstop closes it out and step 3 checks its item off.
+      set(
+        "lanes.out.1",
+        [
+          "fleet-closeout: pull — pulled loomwright-meta",
+          "fleet-closeout: backstop — L21 lane-convert-ready (exit 0) — lane-convert-ready: finalize — finalized; now ## Status: done",
+          `fleet-closeout: check-off — L21 ${Q21}`,
+          "fleet-closeout: sync — pulled main",
+          "fleet-closeout: remove — L21 removed (salvage kept under <primary>-lanes/automate-2026-11-20-001/salvage/)",
+          "fleet-closeout: leaks — leaks: none",
+          "fleet-closeout: main health — ci success on origin/main 1166b0773a4d",
+          "fleet-closeout: lock kept — 1 Queue item(s) remain unchecked (the next wave runs under it)",
+          "",
+        ].join("\n"),
+      );
+      set("lanes.out", CLOSED_OUT);
+      set("lanes.merged", `${Q21}\n`);
+      set("lanes.done", "");
+      const res = await retire();
+      // fleet-closeout first, then only the item no lane closed out is abandoned, then fleet-closeout finalizes.
+      expect(calls()).toEqual([fleet(), checkoff(Q12), fleet()]);
+      expect(res).toMatchObject({ status: 200, body: { loomwright_closed: true, note: null, loomwright: { abandoned: [Q12], close: { outcome: "done" } } } });
+      expect(lastPayload()).toMatchObject({ loomwright: { abandoned: [Q12] } });
+      const text = readFileSync(runPath(), "utf8");
+      expect(text).toContain(`- [x] ${Q21}\n`);
+      expect(text).not.toContain(`${Q21}  # abandoned`);
+      expect(text).toContain(`- [x] ${Q12}  # abandoned: ${RETIRE_REASON}`);
+      expect(text).toContain("## Status: done");
+    });
+
+    it("every item closed out by fleet-closeout's first pass: nothing is abandoned and it is not run again", async () => {
+      set("lanes.out", CLOSED_OUT);
+      set("lanes.merged", `${Q21}\n${Q12}\n`);
+      set("lanes.done", "");
+      const res = await retire();
+      expect(calls()).toEqual([fleet()]);
+      expect(res).toMatchObject({ status: 200, body: { loomwright_closed: true, loomwright: { abandoned: [], close: { outcome: "done" } } } });
+    });
+
+    it("a first pass that finalized and moved the run file away is closed, with nothing abandoned and no second pass", async () => {
+      set("lanes.out", CLOSED_OUT);
+      // The stand-in moves the run file away as its last step, as a Loomwright that archives a closed run would.
+      const script = join(lw, "scripts", "automate-lanes.sh");
+      writeFileSync(script, readFileSync(script, "utf8").replace(/^exit .*$/m, 'mv "$2" "$2.closed"\n$&'));
+      const res = await retire();
+      expect(calls()).toEqual([fleet()]);
+      expect(res).toMatchObject({ status: 200, body: { loomwright_closed: true, loomwright: { abandoned: [], close: { outcome: "done" } } } });
+    });
+
+    it("a first fleet-closeout pass that fails checks nothing off: a merged lane's item is never abandoned on a guess", async () => {
+      set("lanes.out", `fleet-closeout: check-off FAILED — L21 ${Q21}: queue-checkoff: rewrite failed\n`);
+      const res = await retire();
+      expect(calls()).toEqual([fleet()]);
+      expect(res).toMatchObject({ status: 200, body: { loomwright_closed: false, loomwright: { abandoned: [], close: { outcome: "failed", reason: expect.stringContaining("fleet_closeout_failed") } } } });
+      expect(readFileSync(runPath(), "utf8")).toBe(PARALLEL_RUN);
     });
 
     it("a wave closed line while the run file still reads running is not believed: failed run_file_not_done", async () => {
@@ -433,10 +502,10 @@ describe("Retire closes the run for Loomwright through its abandon path (28c)", 
       expect(listPausedRuns(env.store).unclosed).toEqual([
         { agent: "mason", checkout: env.checkout, run_id: RUN_ID, title: "Studio tickets — o/r", outcome: "failed", reason: expect.stringContaining("run_file_not_done"), pause_reason: null },
       ]);
-      // Try closing again: the queue is already checked off, so only fleet-closeout runs, and now it finalizes.
+      // Try closing again: the queue is already checked off, so fleet-closeout runs once, and now it finalizes.
       set("lanes.done", "");
       const again = await post("close", { agent: "mason", checkout: env.checkout });
-      expect(calls()).toEqual([checkoff(Q21), checkoff(Q12), fleet(), fleet()]);
+      expect(calls()).toEqual([fleet(), checkoff(Q21), checkoff(Q12), fleet(), fleet()]);
       expect(again).toMatchObject({ status: 200, body: { run_id: RUN_ID, loomwright_closed: true, note: null, items: [itemFileName("o/r#7"), NAME_21, NAME_12] } });
       // One newer record holds the new outcome; the run is no longer unclosed, and a second close is 404.
       expect(retiredRows().map((r) => (r.payload as { loomwright: { close: { outcome: string } } }).loomwright.close.outcome)).toEqual(["failed", "done"]);
@@ -444,11 +513,12 @@ describe("Retire closes the run for Loomwright through its abandon path (28c)", 
       expect(await post("close", { agent: "mason", checkout: env.checkout })).toMatchObject({ status: 404, body: { error: "not_found" } });
     });
 
-    it("an install without automate-lanes.sh is unsupported for a parallel run, and the driver is not run in its place", async () => {
+    it("an install without automate-lanes.sh is unsupported for a parallel run: nothing is checked off, and the driver is not run in its place", async () => {
       rmSync(join(lw, "scripts", "automate-lanes.sh"));
       const res = await retire();
-      expect(calls()).toEqual([checkoff(Q21), checkoff(Q12)]);
-      expect(res).toMatchObject({ body: { loomwright_closed: false, loomwright: { close: { outcome: "unsupported", reason: expect.stringContaining("automate-lanes.sh") } } } });
+      expect(calls()).toEqual([]);
+      expect(res).toMatchObject({ body: { loomwright_closed: false, loomwright: { abandoned: [], close: { outcome: "unsupported", reason: expect.stringContaining("automate-lanes.sh") } } } });
+      expect(readFileSync(runPath(), "utf8")).toBe(PARALLEL_RUN);
     });
   });
 

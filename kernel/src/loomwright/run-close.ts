@@ -20,6 +20,9 @@
 //    `automate-lanes.sh fleet-closeout <runfile>` (same cwd and holder): the per-item driver never picks such a run (it
 //    answers `do: done` with `stop: coordinator_run` and writes nothing), while `fleet-closeout` closes out the lanes
 //    and, the Queue empty, finalizes the parent and releases the run lock, printing `fleet-closeout: wave closed — …`.
+//    D125: on such a run `fleet-closeout` also runs once BEFORE step 1, so each lane whose PR merged (through the wave
+//    PR, or by hand) is closed out and its item checked off as done; step 1 then abandons only what it left unchecked.
+//    A first pass that fails stops everything before any checkoff; one that already finalized is not run again.
 // 3. `done` is believed only when the run file then reads `## Status: done` (read again here), or is gone.
 //
 // The outcome is one of `done`, `parked`, `failed` or `unsupported` (no install recorded, or its scripts missing).
@@ -159,6 +162,22 @@ const FLEET_WAITING = /^fleet-closeout: .*\bwaiting\b/;
 /** `fleet-closeout: finalize — finalize FAILED — <reason>` (and any other `FAILED` step line). */
 const FLEET_FAILED = /^fleet-closeout: .*\bFAILED\b/;
 
+/** `fleet-closeout`'s own `fleet-closeout: ` lines, trimmed. Pure. */
+function fleetLines(res: ScriptResult): string[] {
+  return res.stdout.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("fleet-closeout: "));
+}
+
+/**
+ * Why a `fleet-closeout` call failed, or `undefined` when it did not (pure): a timeout, an overflow, a `FAILED` step
+ * line (even on exit 0) or a non-zero exit. `waiting`, `lock kept` and `wave closed` are not failures.
+ */
+export function fleetCloseoutFailure(res: ScriptResult): string | undefined {
+  if (res.timedOut || res.tooLarge) return scriptFailure(res);
+  const failed = fleetLines(res).find((l) => FLEET_FAILED.test(l));
+  if (failed !== undefined) return `fleet_closeout_failed: ${oneReason(failed.slice("fleet-closeout: ".length))}`;
+  return res.code !== 0 ? scriptFailure(res) : undefined;
+}
+
 /**
  * `fleet-closeout`'s outcome from its result (pure). It prints one `fleet-closeout: <step> — <detail>` line per step
  * and stops at the first that must wait. `done` only on its `wave closed` line; a `waiting` line is `parked`
@@ -166,11 +185,9 @@ const FLEET_FAILED = /^fleet-closeout: .*\bFAILED\b/;
  * reason is kept, never the raw output.
  */
 export function parseFleetCloseout(res: ScriptResult): RunClose {
-  if (res.timedOut || res.tooLarge) return { outcome: "failed", reason: scriptFailure(res) };
-  const lines = res.stdout.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("fleet-closeout: "));
-  const failed = lines.find((l) => FLEET_FAILED.test(l));
-  if (failed !== undefined) return { outcome: "failed", reason: `fleet_closeout_failed: ${oneReason(failed.slice("fleet-closeout: ".length))}` };
-  if (res.code !== 0) return { outcome: "failed", reason: scriptFailure(res) };
+  const failure = fleetCloseoutFailure(res);
+  if (failure !== undefined) return { outcome: "failed", reason: failure };
+  const lines = fleetLines(res);
   if (lines.some((l) => FLEET_CLOSED.test(l))) return { outcome: "done", do: "done", status: "done" };
   const waiting = lines.find((l) => FLEET_WAITING.test(l));
   if (waiting !== undefined) return { outcome: "parked", pause_reason: "lanes_waiting", reason: oneReason(waiting.slice("fleet-closeout: ".length)) };
@@ -296,8 +313,40 @@ export async function closeRunForLoomwright(
   const runFile = join(automateDir, `${runId}.md`);
   const before = readRunFile(runFile);
   if (before === undefined) return { abandoned: [], close: { outcome: "failed", reason: "run_file_unreadable" } };
-  const queue = uncheckedQueueItems(before);
+  let queue = uncheckedQueueItems(before);
   if (queue.unusable > 0) return { abandoned: [], close: { outcome: "failed", reason: `queue_unusable: ${queue.unusable} queue line(s) can't be passed on exactly; nothing was run` } };
+
+  // 28h: the run's own holder, else the repo's (what a run without one records at PICK); with neither, none is set.
+  // A queue-checkoff never touches `## Run Config`, so the holder read before the checkoffs is the one after them.
+  const holder = recordedClaimHolder(before) ?? (repo === null ? undefined : studioClaimHolder(repo, hostname()));
+  const holderEnv: Readonly<Record<string, string>> = {
+    ...(holder === undefined ? {} : { [CLAIM_HOLDER_ENV]: holder }),
+    ...(claimOff ? { [CLAIM_OWNERS_ENV]: CLAIM_OFF_OWNERS } : {}),
+  };
+  // `lanes` is the script that closes a `--parallel` run (`null` on a sequential one, which the driver closes).
+  const parallel = runParallelOf(before) !== null;
+  if (parallel && scripts.lanes === null) return { abandoned: [], close: { outcome: "unsupported", reason: "scripts_missing: the recorded Loomwright install has no automate-lanes.sh to close a parallel run" } };
+  const lanes = parallel ? scripts.lanes : null;
+
+  // D125: on a `--parallel` run, fleet-closeout runs BEFORE any abandon checkoff. Its per-lane backstop closes out
+  // each lane whose PR merged (through the wave PR, or by hand) and its step 3 checks that lane's item off as done;
+  // with items left it finalizes nothing (`lock kept — …`). Only what it leaves unchecked is abandoned. Before D125
+  // the checkoffs ran first, so on 2026-12-17 (run automate-2026-12-09-005520) the items of L21 and L22, whose PRs
+  // had merged through wave PR loomwright#1230, were recorded `# abandoned` and fleet-closeout found them checked.
+  // A first pass that fails stops here, nothing checked off: an item must never read abandoned on a guess.
+  let firstPass: RunClose | undefined;
+  if (lanes !== null && queue.items.length > 0) {
+    const res = await run(lanes, ["fleet-closeout", runFile], checkout, holderEnv);
+    const failure = fleetCloseoutFailure(res);
+    if (failure !== undefined) return { abandoned: [], close: { outcome: "failed", reason: failure } };
+    firstPass = parseFleetCloseout(res);
+    // A run file Loomwright moved away after finalizing it no longer lists the run: closed, nothing left to abandon.
+    if (firstPass.outcome === "done" && !existsSync(runFile)) return { abandoned: [], close: firstPass };
+    const now = readRunFile(runFile);
+    if (now === undefined) return { abandoned: [], close: { outcome: "failed", reason: "run_file_unreadable" } };
+    queue = uncheckedQueueItems(now);
+    if (queue.unusable > 0) return { abandoned: [], close: { outcome: "failed", reason: `queue_unusable: ${queue.unusable} queue line(s) can't be passed on exactly; nothing was checked off` } };
+  }
 
   const abandoned: string[] = [];
   for (const item of queue.items) {
@@ -310,21 +359,16 @@ export async function closeRunForLoomwright(
   const left = uncheckedQueueItems(after);
   if (left.items.length + left.unusable > 0) return { abandoned, close: { outcome: "failed", reason: `queue_items_left: ${left.items.length + left.unusable} unchecked after the checkoffs; the driver was not run` } };
 
-  // 28h: the run's own holder, else the repo's (what a run without one records at PICK); with neither, none is set.
-  const holder = recordedClaimHolder(after) ?? (repo === null ? undefined : studioClaimHolder(repo, hostname()));
-  const holderEnv: Readonly<Record<string, string>> = {
-    ...(holder === undefined ? {} : { [CLAIM_HOLDER_ENV]: holder }),
-    ...(claimOff ? { [CLAIM_OWNERS_ENV]: CLAIM_OFF_OWNERS } : {}),
-  };
   // A `--parallel` parent run is closed by `fleet-closeout`, never the per-item driver: on such a run the driver
   // answers `{"do":"done",…,"stop":"coordinator_run"}` and writes nothing (18.11.4, seen live 2026-12-08 on run
   // automate-2026-12-08-223227, whose retire was then recorded `run_file_not_done`). `fleet-closeout` closes out
-  // every lane it can and, the Queue empty, finalizes the parent (`## Status: done`) and releases the run lock.
+  // every lane it can and, the Queue empty, finalizes the parent (`## Status: done`) and releases the run lock. A first
+  // pass that already finalized (every item closed out as done, none abandoned) is not run again.
   const close =
-    runParallelOf(after) !== null
-      ? scripts.lanes === null
-        ? ({ outcome: "unsupported", reason: "scripts_missing: the recorded Loomwright install has no automate-lanes.sh to close a parallel run" } as const)
-        : parseFleetCloseout(await run(scripts.lanes, ["fleet-closeout", runFile], checkout, holderEnv))
+    lanes !== null
+      ? firstPass?.outcome === "done" && abandoned.length === 0
+        ? firstPass
+        : parseFleetCloseout(await run(lanes, ["fleet-closeout", runFile], checkout, holderEnv))
       : parseNextStep(await run(scripts.nextStep, ["--resume", automateDir, "--run", runId, "--session-id", `studio-retire-${runId}`, "--inline-phases"], checkout, holderEnv));
   if (close.outcome !== "done") return { abandoned, close };
   // A run file Loomwright moved away after closing it no longer lists the run either, so only a file still there must read done.
