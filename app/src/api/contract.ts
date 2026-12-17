@@ -83,7 +83,8 @@ export type RouteOrigin =
   | "d112"
   | "d115"
   | "d116"
-  | "d120";
+  | "d120"
+  | "d121";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -260,6 +261,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/loomwright/action-runs/:id/kill", origin: "lc-2" },
   { method: "GET", path: "/loomwright/workspaces/:id/automate-runs", origin: "lc-6" },
   { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id", origin: "lc-9" },
+  { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id/metrics", origin: "d121" },
   { method: "GET", path: "/loomwright/workspaces/:id/manager", origin: "lq2" },
   { method: "PUT", path: "/loomwright/workspaces/:id/manager", origin: "lq2" },
   { method: "POST", path: "/loomwright/workspaces/:id/manager/offer", origin: "lq2" },
@@ -2330,6 +2332,7 @@ export interface ContractRouteMap {
   "POST /loomwright/action-runs/:id/kill": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
   "GET /loomwright/workspaces/:id/automate-runs": Route<LoomwrightAutomateRunsQuery, undefined, LoomwrightAutomateRunsResponse>;
   "GET /loomwright/workspaces/:id/automate-runs/:run_id": Route<NoQuery, undefined, LoomwrightRunDetailResponse>;
+  "GET /loomwright/workspaces/:id/automate-runs/:run_id/metrics": Route<NoQuery, undefined, LoomwrightRunMetricsResponse>;
   "GET /loomwright/workspaces/:id/manager": Route<NoQuery, undefined, ProjectManagerResponse>;
   "PUT /loomwright/workspaces/:id/manager": Route<NoQuery, ProjectManagerBody, ProjectManagerResponse>;
   "POST /loomwright/workspaces/:id/manager/offer": Route<NoQuery, Record<string, never>, ProjectManagerResponse>;
@@ -3906,6 +3909,38 @@ export interface LoomwrightRunDetailResponse {
   readonly progress: readonly { readonly at: string | null; readonly text: string }[];
   /** How many older Progress lines were left out (the newest 1000 are kept). */
   readonly progress_cut: number;
+}
+
+/** D121: which figure (`kernel/src/automate/run-metrics.ts`). */
+export type LoomwrightRunMetricKey = "items_per_day" | "hours_per_item" | "first_pass_waves" | "first_pass_lanes" | "owner_minutes_per_item" | "tokens_per_item" | "idle_slot_hours";
+
+/** D121: one speed figure of a run, with its source and window, or why the records can't carry it. Text is the kernel's. */
+export type LoomwrightRunMetric =
+  | {
+      readonly key: LoomwrightRunMetricKey;
+      readonly state: "ok";
+      readonly value: number;
+      readonly text: string;
+      readonly notes: readonly string[];
+      readonly source: string;
+      readonly window: { readonly from: string; readonly to: string };
+    }
+  | {
+      readonly key: LoomwrightRunMetricKey;
+      readonly state: "not_enough_data" | "not_applicable";
+      readonly reason: string;
+      readonly source: string;
+      readonly window: { readonly from: string; readonly to: string } | null;
+    };
+
+/** D121: one run's speed figures. `shape`: one wave PR, each lane's own PR, or one item at a time. */
+export interface LoomwrightRunMetricsResponse {
+  readonly workspace_id: number;
+  readonly run_id: string;
+  readonly shape: "wave" | "per_pr" | "sequential";
+  readonly parallel: number | null;
+  readonly computed_at: string;
+  readonly metrics: readonly LoomwrightRunMetric[];
 }
 
 /** lc-7: one `_BACKLOG*.md` plan doc, or (lc-9) a requirement folder with none: its items and the runs on it. */
