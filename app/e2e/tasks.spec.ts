@@ -1394,3 +1394,147 @@ test("a card from an earlier day shows its date with the time, so it never reads
   // A card from today keeps the bare time.
   await expect(card(page, "task:7").locator(".tasks-card-meta")).toHaveText(/ · \d\d:\d\d$/);
 });
+
+// ---- D125: search and quick filters ---------------------------------------------------------------------------------
+//
+// The search box and the chips in the built app: typing narrows the board, a chip narrows it to a state or a kind,
+// Esc clears, ⌘F comes back to the box, nothing matching shows the no-match state, and every control shows its edge at
+// rest (3:1 against the page, WCAG 1.4.11) with its text at 4.5:1, in both themes. Screenshots go to the committed
+// `docs/evidence/tasks-search/` with `TASKS_SEARCH_EVIDENCE=1`, else to the per-test output dir.
+
+const SEARCH_EVIDENCE = process.env.TASKS_SEARCH_EVIDENCE === "1";
+const SEARCH_DIR = fileURLToPath(new URL("../../docs/evidence/tasks-search/", import.meta.url));
+const SEARCH_SHOTS = ["search", "chips", "no-match"] as const;
+
+/** The WCAG contrast of each matched element's resting edge (its top border) against what it sits on. */
+async function edgeRows(page: Page, selector: string): Promise<{ readonly what: string; readonly ratio: number }[]> {
+  return page.evaluate((selector) => {
+    const parse = (css: string): number[] => {
+      const n = (css.match(/[-\d.]+(?:e-?\d+)?/g) ?? []).map(Number);
+      return css.startsWith("color(") ? [(n[0] ?? 0) * 255, (n[1] ?? 0) * 255, (n[2] ?? 0) * 255, n[3] ?? 1] : [n[0] ?? 0, n[1] ?? 0, n[2] ?? 0, n[3] ?? 1];
+    };
+    const channel = (v: number): number => {
+      const c = v / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    };
+    const lum = (c: number[]): number => 0.2126 * channel(c[0] ?? 0) + 0.7152 * channel(c[1] ?? 0) + 0.0722 * channel(c[2] ?? 0);
+    const ground = (el: Element | null): number[] => {
+      for (let e = el; e !== null; e = e.parentElement) {
+        const bg = parse(getComputedStyle(e).backgroundColor);
+        if ((bg[3] ?? 0) >= 1) return bg;
+      }
+      return [255, 255, 255, 1];
+    };
+    return [...document.querySelectorAll(selector)].map((el) => {
+      const edge = parse(getComputedStyle(el).borderTopColor);
+      const under = ground(el.parentElement);
+      const a = edge[3] ?? 1;
+      const seen = [0, 1, 2].map((i) => (edge[i] ?? 0) * a + (under[i] ?? 0) * (1 - a));
+      const [hi, lo] = [lum(seen), lum(under)].sort((x, y) => y - x) as [number, number];
+      return { what: `${el.className} ${(el.textContent ?? "").slice(0, 24)}`, ratio: (hi + 0.05) / (lo + 0.05) };
+    });
+  }, selector);
+}
+
+test("D125: the search box and chips narrow the board, Esc clears, ⌘F returns to the box, and nothing matching says so", async () => {
+  const { fixture: started } = await startKernel(reviewInit(waitingItems()));
+  const page = await openWith(started);
+  const search = page.getByRole("searchbox", { name: "Search tasks" });
+  await expect(search).toBeVisible();
+  await expect(page.getByTestId("tasks-filter-status")).toHaveText("");
+
+  await search.fill("studio-sandbox");
+  await expect(page.locator("[data-card-key]")).toHaveCount(5);
+  await expect(page.getByTestId("tasks-filter-status")).toHaveText("Showing 5 of 10 cards.");
+  await expect(page.getByTestId("tasks-board").getByRole("region")).toHaveCount(4);
+
+  await page.getByRole("group", { name: "Filter by state" }).getByRole("button", { name: /^Done today/ }).click();
+  expect((await keysIn(page, "done")).sort()).toEqual(["playbook_run:16", "task:5"]);
+  await expect(page.locator("[data-card-key]")).toHaveCount(2);
+  await page.getByRole("group", { name: "Filter by kind" }).getByRole("button", { name: /^Tasks/ }).click();
+  expect(await keysIn(page, "done")).toEqual(["task:5"]);
+
+  // Nothing matching: the no-match state, and Clear filters brings the whole board back.
+  await search.fill("nothing-like-this");
+  await expect(page.getByTestId("tasks-no-match")).toContainText('Nothing on the board matches "nothing-like-this" in Done today and Tasks.');
+  await page.getByTestId("tasks-no-match-clear").click();
+  await expect(page.locator("[data-card-key]")).toHaveCount(10);
+  await expect(search).toHaveValue("");
+
+  // Esc clears the box; a second Esc hands focus to the board, where J moves between cards; ⌘F comes back.
+  await search.fill("review");
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await search.press("Escape");
+  expect(await focusedKey(page)).not.toBeNull();
+  await page.keyboard.press("Meta+f");
+  await expect(search).toBeFocused();
+  // Typing j in the box types it; it never moves between cards.
+  await page.keyboard.type("j");
+  await expect(search).toHaveValue("j");
+});
+
+test("D125: every chip and the search box show their edge at rest (3:1) and their text at 4.5:1, in both themes", async () => {
+  const { fixture: started } = await startKernel(reviewInit(waitingItems()));
+  const page = await openWith(started);
+  await page.getByRole("group", { name: "Filter by state" }).getByRole("button", { name: /^Working/ }).click();
+  await blur(page);
+  await page.mouse.move(0, 0);
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    const edges = await edgeRows(page, ".tasks-chip, .tasks-filter .field");
+    expect(edges.length, `${theme}: controls checked`).toBe(13);
+    expect(edges.filter((r) => r.ratio < 3), `${theme}: an edge under 3:1`).toEqual([]);
+    const text = await contrastRows(page, ".tasks-chip, .tasks-filter .field-label, .tasks-filter-status");
+    expect(text.filter((r) => r.ratio < 4.5), `${theme}: text under 4.5:1`).toEqual([]);
+  }
+  await page.evaluate(() => {
+    delete document.documentElement.dataset.theme;
+  });
+});
+
+test("D125: the search and filter states, in light and dark", async ({}, testInfo) => {
+  test.setTimeout(120_000);
+  if (SEARCH_EVIDENCE) {
+    mkdirSync(SEARCH_DIR, { recursive: true });
+    for (const file of readdirSync(SEARCH_DIR)) if (file.endsWith(".png")) rmSync(join(SEARCH_DIR, file));
+  }
+  const shots: string[] = [];
+  const shootSearch = async (page: Page, state: (typeof SEARCH_SHOTS)[number]): Promise<void> => {
+    for (const theme of THEMES) {
+      await setTheme(page, theme);
+      const file = `tasks-${state}-${theme}.png`;
+      const path = SEARCH_EVIDENCE ? join(SEARCH_DIR, file) : testInfo.outputPath(file);
+      await page.screenshot({ path, animations: "disabled" });
+      expect(statSync(path).size, `${file} was written`).toBeGreaterThan(1000);
+      shots.push(file);
+    }
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.theme;
+    });
+  };
+  const { fixture: started } = await startKernel(reviewInit(waitingItems()));
+  const page = await openWith(started);
+  const search = page.getByRole("searchbox", { name: "Search tasks" });
+  await search.fill("review");
+  await expect(page.getByTestId("tasks-filter-status")).toHaveText("Showing 4 of 10 cards.");
+  await shootSearch(page, "search");
+  await search.fill("");
+  await page.getByRole("group", { name: "Filter by state" }).getByRole("button", { name: /^Needs you/ }).click();
+  await expect(page.locator("[data-card-key]")).toHaveCount(2);
+  await blur(page);
+  await shootSearch(page, "chips");
+  await search.fill("deploy");
+  await expect(page.getByTestId("tasks-no-match")).toBeVisible();
+  await blur(page);
+  await shootSearch(page, "no-match");
+  expect(shots.sort()).toEqual(SEARCH_SHOTS.flatMap((s) => THEMES.map((t) => `tasks-${s}-${t}.png`)).sort());
+});
+
+test("D125: the evidence README lists every search screenshot in both themes, and the folder holds nothing else", () => {
+  const readme = readFileSync(join(SEARCH_DIR, "README.md"), "utf8");
+  const expected = SEARCH_SHOTS.flatMap((s) => THEMES.map((t) => `tasks-${s}-${t}.png`)).sort();
+  expect([...new Set(readme.match(/\btasks-[a-z-]+-(?:light|dark)\.png/g) ?? [])].sort()).toEqual(expected);
+  expect(readme).toContain("TASKS_SEARCH_EVIDENCE=1");
+  expect(readdirSync(SEARCH_DIR).sort()).toEqual([...expected, "README.md"].sort());
+});

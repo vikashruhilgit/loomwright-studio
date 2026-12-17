@@ -515,3 +515,63 @@
   color: var(--ink-secondary);
   text-align: center;
 }
+
+/* D125: the search box and the quick filter chips, above the board. Every chip shows its edge at rest (the border
+   token, at least 3:1), darkens it on hover, and a pressed chip fills with the accent's soft tone. */
+.tasks-filter {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5) 0;
+}
+.tasks-search {
+  max-width: 28rem;
+}
+.tasks-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-5);
+}
+.tasks-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.tasks-chip {
+  height: var(--row-height);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.tasks-chip:hover {
+  border-color: var(--ink-tertiary);
+  color: var(--ink);
+}
+.tasks-chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 500;
+}
+.tasks-chip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.tasks-chip-count {
+  font-variant-numeric: tabular-nums;
+}
+.tasks-filter-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--row-height);
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
