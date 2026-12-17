@@ -17,9 +17,10 @@
 // handler may import it.
 
 import { askedWhilePending, notifiedQuestions } from "../loomwright/lane-view.js";
-import { mirroredPartsOf } from "../loomwright/lane-mirror.js";
+import { looseLabel, mirroredPartsOf, offersLabelsOf, relayedOf } from "../loomwright/lane-mirror.js";
 import { resolvedPath } from "../protected-paths.js";
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
+import type { OwnerQuestion, OwnerQuestionOption } from "../sessions/owner-question.js";
 import type { Store } from "../store/store.js";
 import { runLaunchOf } from "./run-sessions.js";
 
@@ -48,6 +49,18 @@ function firstAnswerAt(store: Store, laneRun: number, lane: string, toolUseId: s
   return at ?? undefined;
 }
 
+/** The open linked runs a card of session `sessionId` can re-ask a lane question of: its run's, in its checkout. Reads only. */
+function linkedRunsOf(store: Store, sessionId: number): { id: number; checkout: string; parent_run_id: string; coordinator_session: number }[] {
+  const launch = runLaunchOf(store, sessionId);
+  if (launch === undefined || typeof launch.run.checkout !== "string") return [];
+  const checkout = resolvedPath(launch.run.checkout);
+  const runId = typeof launch.run.run_id === "string" ? launch.run.run_id : null;
+  return store
+    .prepare<[], { id: number; checkout: string; parent_run_id: string; coordinator_session: number }>("SELECT id, checkout, parent_run_id, coordinator_session FROM lane_runs WHERE settled_at IS NULL ORDER BY id")
+    .all()
+    .filter((r) => resolvedPath(r.checkout) === checkout && (r.parent_run_id === runId || r.coordinator_session === sessionId));
+}
+
 /** The lane question approval `approvalId` re-asks, or `undefined` when it is not a twin (see the module comment). Reads only. */
 export function laneTwinOf(store: Store, approvalId: number): LaneTwin | undefined {
   const row = store
@@ -62,14 +75,7 @@ export function laneTwinOf(store: Store, approvalId: number): LaneTwin | undefin
   }
   const cards = ownerQuestionsOf(payload);
   if (cards === undefined || cards.length === 0 || cards.some((c) => c.multiSelect)) return undefined;
-  const launch = runLaunchOf(store, row.requesting_session);
-  if (launch === undefined || typeof launch.run.checkout !== "string") return undefined;
-  const checkout = resolvedPath(launch.run.checkout);
-  const runId = typeof launch.run.run_id === "string" ? launch.run.run_id : null;
-  const runs = store
-    .prepare<[], { id: number; checkout: string; parent_run_id: string; coordinator_session: number }>("SELECT id, checkout, parent_run_id, coordinator_session FROM lane_runs WHERE settled_at IS NULL ORDER BY id")
-    .all()
-    .filter((r) => resolvedPath(r.checkout) === checkout && (r.parent_run_id === runId || r.coordinator_session === row.requesting_session));
+  const runs = linkedRunsOf(store, row.requesting_session);
   const found = runs.flatMap((r) => mirroredPartsOf(cards, notifiedQuestions(store, r)).map((q) => ({ r, q })));
   // Two lane questions it could be (the same gate in L7 and L8, both named): not a twin; the owner's card stays.
   const [only] = found;
@@ -120,3 +126,67 @@ export function foldedLaneTwins(store: Store): Map<number, number> {
   }
   return out;
 }
+
+/** D132: one card question the kernel gave its lane question's labels when it held the card (`relabelLaneCopies`). */
+export interface Relabeled {
+  readonly question: number;
+  readonly lane_run: number;
+  readonly lane: string;
+  readonly tool_use_id: string;
+  readonly offered: readonly string[];
+  readonly labels: readonly string[];
+}
+
+/** The description to keep for lane label `label`: the card option it loosely names, one-to-one (the same words, or one's words leading the other's), else none. Pure. */
+function descriptionFor(label: string, options: readonly OwnerQuestionOption[], labels: readonly string[]): string {
+  const w = (t: string): string[] => looseLabel(t).split(/[^\p{L}\p{N}]+/u).filter((x) => x !== "");
+  const leads = (a: string[], b: string[]): boolean => a.length > 0 && a.length <= b.length && a.every((x, i) => x === b[i]);
+  const fit = (a: string, b: string): boolean => leads(w(a), w(b)) || leads(w(b), w(a));
+  const mine = options.filter((o) => fit(o.label, label));
+  const [only] = mine;
+  if (mine.length !== 1 || only === undefined || labels.filter((l) => fit(only.label, l)).length !== 1) return "";
+  return only.description;
+}
+
+/**
+ * D132: a run session's `AskUserQuestion` held as a card (28o) offers, for each question that relays one lane question
+ * the kernel notified for the session's run (`relayedOf`: its header and its text, whatever labels it offers), exactly that
+ * lane question's labels, the ones Loomwright's `lane-answer` takes and Loomwright's catalog lists. Live, card #233 (run
+ * automate-2026-12-17-202218): coordinator 740 relayed lane L4's LP-SAVE-NOTE ("Save and exit | Discard") offering "Save
+ * | Discard", so the twin matcher saw no copy (card #232 and #233 were both pending), the Manager was woken for #233 and
+ * the kernel refused its answers `labels_mismatch`, and nothing withdrew #233 when L4 was answered. With the lane's labels
+ * the card is the lane question's twin (`laneTwinOf`), so it folds into the lane's card, wakes no Manager of its own and
+ * closes with the lane's answer. The lane question is the one source of the labels: the coordinator's wording of a label
+ * is dropped, its description kept where it plainly names the same option (`descriptionFor`). A question that relays two
+ * lane questions, one asked before the lane asked it or after its first answer (`askedWhilePending`), or a multi-select
+ * question keeps its own labels. Reads only; the caller records `owner_question_relabeled`.
+ */
+export function relabelLaneCopies(store: Store, sessionId: number, questions: readonly OwnerQuestion[], at: Date): { readonly questions: OwnerQuestion[]; readonly relabeled: Relabeled[] } {
+  const runs = linkedRunsOf(store, sessionId);
+  const out: OwnerQuestion[] = [];
+  const relabeled: Relabeled[] = [];
+  const asked = at.toISOString();
+  for (const [i, card] of questions.entries()) {
+    if (card.multiSelect || runs.length === 0) {
+      out.push(card);
+      continue;
+    }
+    const found = runs.flatMap((r) => relayedOf(card, notifiedQuestions(store, r).filter((q) => q.parts === undefined || q.parts.length <= 1)).map((q) => ({ r, q })));
+    const only = found.length === 1 ? found[0] : undefined;
+    if (only === undefined || offersLabelsOf(card, only.q) || new Set(only.q.options).size !== only.q.options.length) {
+      out.push(card);
+      continue;
+    }
+    const { r, q } = only;
+    if (!askedWhilePending(asked, q.notified_at, firstAnswerAt(store, r.id, q.lane, q.tool_use_id) ?? asked)) {
+      out.push(card);
+      continue;
+    }
+    out.push({ ...card, options: q.options.map((label) => ({ label, description: descriptionFor(label, card.options, q.options) })) });
+    relabeled.push({ question: i, lane_run: r.id, lane: q.lane, tool_use_id: q.tool_use_id, offered: card.options.map((o) => o.label), labels: q.options });
+  }
+  return { questions: out, relabeled };
+}
+
+/** D132: the event the kernel records when a held card's labels were the lane question's (`relabelLaneCopies`). */
+export const OWNER_QUESTION_RELABELED_EVENT = "owner_question_relabeled";

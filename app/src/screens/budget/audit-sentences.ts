@@ -208,6 +208,16 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       const where = chose ?? (by !== undefined ? `in Studio by ${by}` : e("source") === "policy" ? "by Loomwright's policy" : "outside Studio");
       return `${numbered("approval", g("id"))} was answered ${where}: ${label}${withText(g("action"), " · ")}.`;
     }
+    // D132: a run session's card withdrawn because the lane question it relayed was answered elsewhere, or is gone.
+    const relayed = reader(fields(p).relayed_lane);
+    if (g("withdrawn_question") === "relayed_lane_question_answered" || g("withdrawn_question") === "relayed_lane_question_gone") {
+      const lane = relayed("lane") ?? "a lane";
+      const why =
+        g("withdrawn_question") === "relayed_lane_question_answered"
+          ? `${lane}'s question it relayed was already answered${withText(relayed("label"), ": ")}${withText(relayed("by"), " by ")}`
+          : `${lane} no longer asks the question it relayed`;
+      return `The kernel withdrew ${g("id") === undefined ? "a question card" : `approval ${g("id")}`}: ${why}${withText(g("action"), " · ")}.`;
+    }
     const chose = answeredByClause(fields(p).answered_by);
     const by = chose !== undefined && !chose.startsWith("by you") ? ` ${chose}` : withText(g("by"), " by ");
     return `${numbered("approval", g("id"))} was ${g("decision") ?? "decided"}${by}${withText(g("client"), " in ")}${withText(g("action"), " · ")}.`;
@@ -354,6 +364,12 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   notify: (p) => `A notice was raised${withText(words(reader(p)("reason")), ": ")}.`,
   observer_error: (p) => `An observer failed${withText(reader(p)("error"), ": ")}.`,
+  // D132: a run session's question card that relays a lane's question was given that lane question's labels.
+  owner_question_relabeled: (p) => {
+    const g = reader(p);
+    const lanes = Array.isArray(fields(p).relabeled) ? (fields(p).relabeled as unknown[]).map((x) => reader(x)("lane")) : [];
+    return `${numbered("approval", g("id") ?? g("approval_id"))} offers the labels of ${listed(lanes) ?? "a lane"}'s own question, which it relays, so Loomwright takes its answer.`;
+  },
   pause_engaged: (p, r) => {
     const g = reader(p);
     // D51: the away setting's pause (`by: "away"`) says whose it is and what releases it; the owner's reads as before.
@@ -900,6 +916,12 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
         return `The kernel sent the answer on ${card} to ${lane}, and Loomwright refused it${withText(g("message"), ": ")}.`;
       case "interrupted":
         return `Studio stopped while it sent the answer on ${card} to ${lane}, and couldn't finish it${withText(g("message"), ": ")}.`;
+      case "split": {
+        // D132: a card whose questions relay different lane questions, sent question by question.
+        const parts = Array.isArray(f.parts) ? (f.parts as unknown[]) : [];
+        const sent = parts.filter((x) => reader(x)("kind") === "delivered").map((x) => reader(x)("lane") ?? "a lane");
+        return `The kernel sent the answers on ${card} question by question${sent.length === 0 ? ", to no lane" : `, to ${listed(sent) ?? "its lanes"}`}.`;
+      }
       default:
         return `The kernel couldn't check whether ${card} answers a lane's question${withText(g("message"), ": ")}.`;
     }
