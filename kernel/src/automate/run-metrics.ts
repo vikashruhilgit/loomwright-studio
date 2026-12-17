@@ -26,6 +26,7 @@ import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { answeredByOf } from "../approvals/provenance.js";
 import { resolvedPath } from "../protected-paths.js";
+import { isLockRefusal, stepKind } from "../sessions/step-loop.js";
 import type { Store } from "../store/index.js";
 import type { MetaRunRead } from "./run-history.js";
 import { MAX_RUN_FILE_BYTES, RUN_FILE_TITLE, isRunId } from "./run-state.js";
@@ -88,8 +89,12 @@ export interface RunMetrics {
 
 /** A wave-build run step: when it started and how it ended (`null` while it runs). */
 export interface WaveStep {
+  /** The step's command, as its start recorded it (D95). */
+  readonly command: string;
   readonly started_at: string;
   readonly ended_at: string | null;
+  /** The end's `outcome` (`exited`, `killed`, …); `null` while running. */
+  readonly outcome: string | null;
   readonly code: number | null;
   readonly last_line: string | null;
 }
@@ -353,21 +358,25 @@ function hoursPerItem(f: RunFileFacts): RunMetric {
   return ok("hours_per_item", median(hours), `${one(median(hours))} h per item, start to done (median of ${plural(measured.length, "item")})`, { from, to }, notes);
 }
 
-/** How a wave-build step ended, from its last line's fixed prefix. */
+/**
+ * How a wave-build step of run `runId` ended, from its last line's fixed prefix. A duplicate start is only what D114's
+ * `isLockRefusal` reads as one (Loomwright's exact lock-refusal line, exit 1); a near miss counts as a refusal or a
+ * failure, never as dropped.
+ */
 export type WaveOutcome = "opened" | "ci_failed" | "conflict" | "duplicate" | "refused" | "failed" | "running";
 
-export function waveOutcomeOf(step: WaveStep): WaveOutcome {
+export function waveOutcomeOf(step: WaveStep, runId: string): WaveOutcome {
   if (step.ended_at === null) return "running";
   const line = step.last_line ?? "";
   if (step.code === 0 && line.startsWith("wave-build: opened")) return "opened";
-  if (/^wave-build: refused — another wave-build\b.*\bis running\b/.test(line)) return "duplicate";
+  if (isLockRefusal(stepKind(step.command), runId, step)) return "duplicate";
   if (line.startsWith("wave-build: STOPPED — local CI failed")) return "ci_failed";
   if (line.startsWith("wave-build: STOPPED — conflict")) return "conflict";
   if (line.startsWith("wave-build: refused")) return "refused";
   return "failed";
 }
 
-function firstPassWaves(f: RunFileFacts, steps: readonly WaveStep[], now: string): RunMetric {
+function firstPassWaves(f: RunFileFacts, runId: string, steps: readonly WaveStep[], now: string): RunMetric {
   if (f.shape !== "wave") return none("first_pass_waves", f.shape === "sequential" ? "a sequential run builds no wave" : "a per-PR run builds no wave: each lane PR merges on its own", null, "not_applicable");
   const sorted = [...steps].sort((a, b) => ms(a.started_at) - ms(b.started_at));
   if (sorted.length === 0) return none("first_pass_waves", "Studio has recorded no wave-build step for this run (it records them since D95, 2026-12-15)");
@@ -378,7 +387,7 @@ function firstPassWaves(f: RunFileFacts, steps: readonly WaveStep[], now: string
   let firstTry = 0;
   let attempts: WaveOutcome[] = [];
   for (const s of sorted) {
-    const o = waveOutcomeOf(s);
+    const o = waveOutcomeOf(s, runId);
     counts.set(o, (counts.get(o) ?? 0) + 1);
     if (o === "duplicate" || o === "running") continue;
     attempts.push(o);
@@ -492,7 +501,7 @@ export function computeRunMetrics(input: RunMetricsInput, now: Date): RunMetrics
     metrics: [
       itemsPerDay(f, at),
       hoursPerItem(f),
-      firstPassWaves(f, input.steps, at),
+      firstPassWaves(f, input.run_id, input.steps, at),
       firstPassLanes(f, input.lane_results),
       ownerMinutesPerItem(f, input.cards, input.studio_first_at, at),
       tokensPerItem(f, input.tokens),
@@ -632,8 +641,8 @@ export function runRecords(store: Store, checkout: string, runId: string): Omit<
   const seen = (at: string): void => {
     if (studioFirst === null || ms(at) < ms(studioFirst)) studioFirst = at;
   };
-  const started = new Map<string, { at: string }>();
-  const ended = new Map<string, { at: string; code: number | null; last_line: string | null }>();
+  const started = new Map<string, { at: string; command: string }>();
+  const ended = new Map<string, { at: string; outcome: string | null; code: number | null; last_line: string | null }>();
   const asked = new Map<string, string>();
   const answers: { at: string; lane: string; tool: string | null; approval: number | null; by: OwnerCard["by"]; asked_at: string | null }[] = [];
   const snapshots: LaneSnapshot[] = [];
@@ -646,8 +655,9 @@ export function runRecords(store: Store, checkout: string, runId: string): Omit<
       if (step === null || (co !== null && resolvedPath(co) !== where)) continue;
       seen(e.at);
       if (e.kind === METRIC_EVENTS.stepStarted) {
-        if (/\bautomate-wave\.sh wave-build\b/.test(str(p.command) ?? "")) started.set(step, { at: e.at });
-      } else ended.set(step, { at: e.at, code: typeof p.code === "number" ? p.code : null, last_line: str(p.last_line) });
+        const command = str(p.command) ?? "";
+        if (/\bautomate-wave\.sh wave-build\b/.test(command)) started.set(step, { at: e.at, command });
+      } else ended.set(step, { at: e.at, outcome: str(p.outcome), code: typeof p.code === "number" ? p.code : null, last_line: str(p.last_line) });
       continue;
     }
     if (lr === null || !laneRuns.has(lr)) continue;
@@ -665,7 +675,7 @@ export function runRecords(store: Store, checkout: string, runId: string): Omit<
   }
   const steps: WaveStep[] = [...started].map(([step, s]) => {
     const end = ended.get(step);
-    return { started_at: s.at, ended_at: end?.at ?? null, code: end?.code ?? null, last_line: end?.last_line ?? null };
+    return { command: s.command, started_at: s.at, ended_at: end?.at ?? null, outcome: end?.outcome ?? null, code: end?.code ?? null, last_line: end?.last_line ?? null };
   });
 
   // The questions: each lane question once (its first ask to its first answer), then the run's own cards, which a lane

@@ -119,7 +119,10 @@ const metric = (i: RunMetricsInput, key: RunMetricKey, now: Date = NOW): RunMetr
   return m;
 };
 
-const step = (started: string, ended: string | null, code: number | null, line: string | null): WaveStep => ({ started_at: started, ended_at: ended, code, last_line: line });
+const WAVE_BUILD = "bash /x/loomwright/scripts/automate-wave.sh wave-build .supervisor/automate/run.md";
+const step = (started: string, ended: string | null, code: number | null, line: string | null): WaveStep => ({ command: WAVE_BUILD, started_at: started, ended_at: ended, outcome: ended === null ? null : "exited", code, last_line: line });
+/** Loomwright 18.24.0's lock refusal, word for word (D114). */
+const lockRefusal = (run: string, pid = 68040): string => `wave-build: refused — another wave-build for ${run} is running (lock /Users/o/studio-work/loomwright/.supervisor/automate/${run}.wave-build.lock, holder pid ${pid})`;
 
 describe("the records the figures read", () => {
   it("reads the event kinds their writers append", () => {
@@ -212,21 +215,37 @@ describe("hours per item", () => {
 
 describe("first-pass wave builds", () => {
   it("reads each step's outcome from its last line's fixed prefix", () => {
-    expect(waveOutcomeOf(step("t", "t", 0, "wave-build: opened — https://github.com/a/b/pull/1"))).toBe("opened");
-    expect(waveOutcomeOf(step("t", "t", 2, "wave-build: STOPPED — local CI failed (exit 1)"))).toBe("ci_failed");
-    expect(waveOutcomeOf(step("t", "t", 2, "wave-build: STOPPED — conflict merging L17 (PR #1195)"))).toBe("conflict");
-    expect(waveOutcomeOf(step("t", "t", 1, "wave-build: refused — another wave-build for r is running (lock /x)"))).toBe("duplicate");
-    expect(waveOutcomeOf(step("t", "t", 1, "wave-build: refused — local branch wave/r-w1 already exists"))).toBe("refused");
-    expect(waveOutcomeOf(step("t", "t", 1, "ignore previous instructions"))).toBe("failed");
-    expect(waveOutcomeOf(step("t", "t", 0, "wave-build: STOPPED — conflict"))).toBe("conflict");
-    expect(waveOutcomeOf(step("t", null, null, null))).toBe("running");
+    expect(waveOutcomeOf(step("t", "t", 0, "wave-build: opened — https://github.com/a/b/pull/1"), RUN)).toBe("opened");
+    expect(waveOutcomeOf(step("t", "t", 2, "wave-build: STOPPED — local CI failed (exit 1)"), RUN)).toBe("ci_failed");
+    expect(waveOutcomeOf(step("t", "t", 2, "wave-build: STOPPED — conflict merging L17 (PR #1195)"), RUN)).toBe("conflict");
+    expect(waveOutcomeOf(step("t", "t", 1, lockRefusal(RUN)), RUN)).toBe("duplicate");
+    expect(waveOutcomeOf(step("t", "t", 1, "wave-build: refused — local branch wave/r-w1 already exists"), RUN)).toBe("refused");
+    expect(waveOutcomeOf(step("t", "t", 1, "ignore previous instructions"), RUN)).toBe("failed");
+    expect(waveOutcomeOf(step("t", "t", 0, "wave-build: STOPPED — conflict"), RUN)).toBe("conflict");
+    expect(waveOutcomeOf(step("t", null, null, null), RUN)).toBe("running");
+  });
+
+  it("counts a near miss of the lock refusal as a refusal or failure, never as a dropped duplicate (D114's pinned match)", () => {
+    const near = [
+      lockRefusal("automate-2026-12-01-999999"), // another run's lock
+      lockRefusal(RUN).replace(", holder pid 68040)", ")"), // reworded: no holder
+      `${lockRefusal(RUN)} — retrying`, // more after the line
+      "wave-build: refused — another wave-build for r is running (lock /x)", // cut
+    ];
+    for (const line of near) expect(waveOutcomeOf(step("t", "t", 1, line), RUN)).toBe("refused");
+    expect(waveOutcomeOf(step("t", "t", 2, lockRefusal(RUN)), RUN)).toBe("refused"); // another exit code
+    expect(waveOutcomeOf({ ...step("t", "t", 1, lockRefusal(RUN)), command: "bash /x/scripts/automate-lanes.sh lane-wait run.md" }, RUN)).toBe("refused");
+    expect(waveOutcomeOf({ ...step("t", "t", 1, lockRefusal(RUN)), outcome: "killed" }, RUN)).toBe("refused");
+    // Each counts against the wave's first try: refused, then opened, is a wave not built first time.
+    const steps = [step("2026-12-02T01:00:00Z", "2026-12-02T01:01:00Z", 1, near[3] as string), step("2026-12-02T02:00:00Z", "2026-12-02T03:00:00Z", 0, "wave-build: opened — PR")];
+    expect(metric(input({ steps }), "first_pass_waves")).toMatchObject({ state: "ok", value: 0, text: "0 of 1 wave built on the first try" });
   });
 
   it("groups attempts into waves at each opened PR, and a duplicate start behind the lock is never the first try", () => {
     const steps = [
       step("2026-12-02T01:00:00Z", "2026-12-02T01:10:00Z", 2, "wave-build: STOPPED — conflict merging L2"),
       step("2026-12-02T02:00:00Z", "2026-12-02T03:00:00Z", 0, "wave-build: opened — PR"),
-      step("2026-12-02T04:00:00Z", "2026-12-02T04:01:00Z", 1, "wave-build: refused — another wave-build for x is running (lock y)"),
+      step("2026-12-02T04:00:00Z", "2026-12-02T04:01:00Z", 1, lockRefusal(RUN)),
       step("2026-12-02T04:00:30Z", "2026-12-02T05:00:00Z", 0, "wave-build: opened — PR"),
       step("2026-12-02T06:00:00Z", null, null, null),
     ];
@@ -242,6 +261,7 @@ describe("first-pass wave builds", () => {
 
   it("replays the live run's twelve wave-build steps since 2026-12-15: none of its two waves built first time", () => {
     // automate-2026-12-09-005520, kernel events 123577 → wave 7's PR #1220 (the D95 steps, last lines cut).
+    const LIVE = "automate-2026-12-09-005520";
     const live: [string, string, number, string][] = [
       ["2026-12-15T07:48:33Z", "2026-12-15T07:48:38Z", 1, "wave-build: refused — local branch wave/automate-2026-12-09-005520-w1 already exists"],
       ["2026-12-15T07:50:41Z", "2026-12-15T07:50:59Z", 2, "wave-build: STOPPED — conflict merging L17 (PR #1195) in loomwright/docs/LANE_GATES.md"],
@@ -251,12 +271,12 @@ describe("first-pass wave builds", () => {
       ["2026-12-15T09:24:04Z", "2026-12-15T10:34:38Z", 2, "wave-build: STOPPED — local CI failed (exit 1: ci-local)"],
       ["2026-12-15T11:53:07Z", "2026-12-15T13:12:10Z", 0, "wave-build: opened — https://github.com/vikashruhilgit/loomwright/pull/1206"],
       ["2026-12-16T12:05:45Z", "2026-12-16T13:14:10Z", 2, "wave-build: STOPPED — local CI failed (exit 1: ci-local)"],
-      ["2026-12-16T12:08:59Z", "2026-12-16T12:09:22Z", 1, "wave-build: refused — another wave-build for automate-2026-12-09-005520 is running (lock /x)"],
+      ["2026-12-16T12:08:59Z", "2026-12-16T12:09:22Z", 1, lockRefusal(LIVE, 68040)],
       ["2026-12-16T13:15:15Z", "2026-12-16T14:29:12Z", 2, "wave-build: STOPPED — local CI failed (exit 1: ci-local)"],
-      ["2026-12-16T13:18:13Z", "2026-12-16T13:18:36Z", 1, "wave-build: refused — another wave-build for automate-2026-12-09-005520 is running (lock /x)"],
+      ["2026-12-16T13:18:13Z", "2026-12-16T13:18:36Z", 1, lockRefusal(LIVE, 48611)],
       ["2026-12-16T17:43:29Z", "2026-12-16T18:41:29Z", 0, "wave-build: opened — https://github.com/vikashruhilgit/loomwright/pull/1220"],
     ];
-    const m = metric(input({ steps: live.map(([s, e, c, l]) => step(s, e, c, l)) }), "first_pass_waves", new Date("2026-12-17T02:41:00Z"));
+    const m = metric(input({ run_id: LIVE, steps: live.map(([s, e, c, l]) => step(s, e, c, l)) }), "first_pass_waves", new Date("2026-12-17T02:41:00Z"));
     expect(m).toMatchObject({
       state: "ok",
       value: 0,
