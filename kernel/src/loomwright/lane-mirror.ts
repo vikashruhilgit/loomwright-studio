@@ -14,6 +14,15 @@ export interface LaneQuestionPart {
   readonly options: readonly string[];
 }
 
+/** D132: a label compared loosely: no trailing "(Recommended)" (any case), whitespace runs as one space, lower case. Pure. */
+export function looseLabel(label: string): string {
+  return label
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/\s*\(recommended\)$/iu, "")
+    .toLowerCase();
+}
+
 /** Whether two label lists hold the same labels. Pure. */
 function sameLabels(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
@@ -108,4 +117,28 @@ export function mirroredPartsOf<T extends LaneQuestionPart & { readonly parts?: 
     const parts = partsOf(q);
     return parts.length === cards.length && cards.every((c, i) => mirroredOf(c, [parts[i] as LaneQuestionPart]).length === 1);
   });
+}
+
+/**
+ * D132: the candidates among `qs` that `card` relays with labels of its own: the same header and the lane's question text
+ * (the whole of it, quoted in it, or restated by it, as `mirroredOf` reads text), whatever labels the card offers. Live,
+ * card #233 (run automate-2026-12-17-202218): coordinator session 740 relayed lane L4's LP-SAVE-NOTE as "L4: " and the
+ * lane's whole text, but offered "Save | Discard" for the lane's "Save and exit | Discard", so `mirroredOf`'s label
+ * guard saw no copy. Text alone decides here, and only the strong tiers: a card that only names the lane is not enough
+ * without the labels. A restatement that runs through two lanes' questions returns both (ambiguous). Pure.
+ */
+export function relayedOf<T extends LaneQuestionPart>(card: OwnerQuestion, qs: readonly T[]): T[] {
+  const same = qs.filter((q) => q.header === card.header && q.question !== null && q.question.trim() !== "" && q.options.length > 0);
+  const exact = same.filter((q) => q.question === card.question);
+  if (exact.length > 0) return exact;
+  const quoted = same.filter((q) => card.question.includes((q.question as string).trim()));
+  if (quoted.length > 0) return quoted;
+  if (!same.some((q) => restates(card.question, q.question as string))) return [];
+  const c = words(card.question);
+  return same.filter((q) => inOrder(c, words(q.question as string)));
+}
+
+/** D132: whether `card` offers exactly the labels of lane question part `q` (any order). Pure. */
+export function offersLabelsOf(card: OwnerQuestion, q: LaneQuestionPart): boolean {
+  return sameLabels(card.options.map((o) => o.label), q.options);
 }

@@ -58,7 +58,7 @@ import { ApprovalError, decideApproval, getApproval } from "../approvals/store.j
 import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
 import { defineTool } from "../features/contribution.js";
 import type { ContributedTool } from "../features/contribution.js";
-import { catalogLabel, labelsMatch, offeredLabel, ownerOnlyOption, policyAnswerable, readGateCatalog } from "../loomwright/gate-catalog.js";
+import { catalogLabel, labelsMatch, offeredLabel, ownerOnlyOption, pickOption, pickRefusal, policyAnswerable, readGateCatalog } from "../loomwright/gate-catalog.js";
 import type { CatalogRead } from "../loomwright/gate-catalog.js";
 import { requestEscalationCard } from "./escalation-card.js";
 import { DISMISS_FLAGGED, DISMISS_HEADER, flaggedFindings, flaggedText, leftUnfixed } from "../loomwright/dismiss-guard.js";
@@ -848,10 +848,9 @@ function answerCard(store: Store, callerSession: number, agent: string, approval
     const which = one ? "the card's" : `question ${i + 1}'s`;
     const row = rows[i];
     if (row !== undefined && !labelsMatch(q.options.map((o) => o.label), row)) return no("labels_mismatch", `${which} options are not exactly ${kinds[i] as string}'s catalog labels`);
-    const picked = q.options.find((o) => o.label === picks[i] || offeredLabel(o.label) === picks[i]);
-    if (picked === undefined) {
-      return no("not_an_option", one ? "the answer must be exactly one of the card's options" : `answers[${i}] must be exactly one of ${which} options: ${q.options.map((o) => JSON.stringify(o.label)).join(", ")}`);
-    }
+    // D132: the label as given, or loosely (case, spacing, a trailing "(Recommended)"), and never one that fits two.
+    const picked = pickOption(q.options.map((o) => o.label), picks[i] as string);
+    if ("error" in picked) return no(picked.error, `${one ? "" : `answers[${i}]: `}${pickRefusal(picked.error, which, q.options.map((o) => o.label))}`);
     labels.push(picked.label);
   }
   // D92: an option the catalog marks owner-only, on any question, is never applied: the whole card is held for the owner.
@@ -1128,9 +1127,9 @@ async function answerClaimedLaneQuestion(
     const which = parts.length === 1 ? "the question's" : `part ${i + 1}'s`;
     const row = rows[i];
     if (row !== undefined && !labelsMatch(p.options, row)) return no("labels_mismatch", `${which} options are not exactly ${p.kind}'s catalog labels`);
-    const picked = p.options.find((o) => o === picks[i] || offeredLabel(o) === picks[i]);
-    if (picked === undefined) return no("not_an_option", `${parts.length === 1 ? "the answer" : `answers[${i}]`} must be exactly one of ${which} options: ${p.options.map((o) => JSON.stringify(o)).join(", ")}`);
-    labels.push(picked);
+    const picked = pickOption(p.options, picks[i] as string);
+    if ("error" in picked) return no(picked.error, `${parts.length === 1 ? "" : `answers[${i}]: `}${pickRefusal(picked.error, which, p.options)}`);
+    labels.push(picked.label);
   }
   const marked = parts.findIndex((p, i) => ownerOnlyOption(rows[i], labels[i] as string));
   if (marked >= 0) {
