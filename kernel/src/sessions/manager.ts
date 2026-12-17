@@ -3742,7 +3742,8 @@ export class SessionManager {
       // Loomwright's own hold writer; the call then runs as it is (Loomwright reads HELD). Never changes the decision.
       // Only on the FINAL recorded allow of a real session: a dry run (which only narrows), a rail, boundary or GitHub
       // CLI deny, or a gate error leaves no hold behind (the hold is an outside write; the call it guards never runs).
-      if (decision === "allow" && live.dryRun === undefined && live.policy.loomwrightLaneCoordinator === true && command !== undefined && tool === "Bash") {
+      // Keyed on the shell command, not the tool: a Monitor's `command` runs the same script (`shellCommandOf`).
+      if (decision === "allow" && live.dryRun === undefined && live.policy.loomwrightLaneCoordinator === true && command !== undefined) {
         await holdForLaneSlot(this.#store, command, { now: () => new Date(this.#nowIso()) });
       }
       // 28o: only a recorded allow reaches `canUseTool` (a call it never saw here is denied there).

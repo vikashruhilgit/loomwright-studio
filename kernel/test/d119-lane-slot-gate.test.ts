@@ -47,7 +47,7 @@ afterEach(() => {
 const LAUNCH = "bash /opt/loomwright/scripts/automate-lanes.sh lane-launch /w/acme-lanes/automate-2026-12-17-000000/L3";
 const COORDINATOR: ToolPolicy = { allowedTools: [], allowedBashPrefixes: ["bash /opt/loomwright/scripts/automate-lanes.sh"], loomwrightLaneCoordinator: true };
 
-async function gateOf(policy: ToolPolicy, dryRun: boolean): Promise<(command: string) => Promise<Decision>> {
+async function gateOf(policy: ToolPolicy, dryRun: boolean, toolName = "Bash"): Promise<(command: string) => Promise<Decision>> {
   const fakes = fakeSessions();
   const manager = new SessionManager(
     { store, authProvider: stubProvider(), loomwrightPath: makePluginDir(tmp), stopGraceMs: 10, baseEnv: { PATH: "/usr/bin" } },
@@ -56,7 +56,7 @@ async function gateOf(policy: ToolPolicy, dryRun: boolean): Promise<(command: st
   await manager.startSession(startParams(tmp, { policy, dryRun }));
   const hook = fakes.calls[fakes.calls.length - 1]?.options.hooks?.PreToolUse?.[0]?.hooks[0] as HookCallback;
   return async (command) => {
-    const input = { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, tool_use_id: "toolu_1", session_id: "s", transcript_path: "/dev/null", cwd: tmp } as unknown as HookInput;
+    const input = { hook_event_name: "PreToolUse", tool_name: toolName, tool_input: { command }, tool_use_id: "toolu_1", session_id: "s", transcript_path: "/dev/null", cwd: tmp } as unknown as HookInput;
     return ((await hook(input, "toolu_1", { signal: new AbortController().signal })) as { hookSpecificOutput: Decision }).hookSpecificOutput;
   };
 }
@@ -65,6 +65,14 @@ describe("the slot hold runs only on a real session's final allow", () => {
   it("a real coordinator session's allowed lane-launch reaches the slot hold", async () => {
     const bash = await gateOf(COORDINATOR, false);
     expect((await bash(LAUNCH)).permissionDecision).toBe("allow");
+    expect(holds).toEqual([LAUNCH]);
+  });
+
+  it("a lane-launch run through Monitor (a shell watch the coordinator policy admits) reaches the slot hold too", async () => {
+    // The gate reads a Monitor's `command` as a Bash call (`shellCommandOf`), so the limit must hold for it as well
+    // (PR #502's review: the hold had been keyed on the tool name, so a Monitor-run launch skipped the limit).
+    const monitor = await gateOf({ ...COORDINATOR, allowedTools: ["Monitor"] }, false, "Monitor");
+    expect((await monitor(LAUNCH)).permissionDecision).toBe("allow");
     expect(holds).toEqual([LAUNCH]);
   });
 
