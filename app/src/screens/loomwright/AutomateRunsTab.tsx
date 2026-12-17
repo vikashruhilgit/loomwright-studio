@@ -35,6 +35,7 @@ import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
 import { readAutomateRuns, readLanes, readManagerAnswers, readRunDetail, readRunQueue, replyProblem, usePolledRead } from "./cockpit-api";
 import { readPausedRuns } from "../tasks/ParkedRunCard";
+import { RunMetrics } from "./RunMetrics";
 import type { Reply } from "../schedules/model";
 import { agoText, boardStates, matchesSearch, planView, searchTerms, stateWords, timeText } from "./model";
 import type { PlanView } from "./model";
@@ -238,6 +239,7 @@ function RunDetails({ api, workspace, run, pollMs }: { readonly api: TabProps["a
           </div>
         )}
       </dl>
+      <RunMetrics api={api} workspace={workspace} runId={run.run_id} />
       <RunAnswers api={api} workspace={workspace} runId={run.run_id} live={runUnfinished(detail.run)} pollMs={pollMs} />
       <h4 className="loomwright-label">{`Timeline (${detail.progress.length + detail.progress_cut} ${detail.progress.length + detail.progress_cut === 1 ? "step" : "steps"})`}</h4>
       {detail.progress_cut === 0 ? null : <Note testId="loomwright-run-progress-cut">{`The ${detail.progress_cut} oldest steps are not shown; the newest ${detail.progress.length} are.`}</Note>}

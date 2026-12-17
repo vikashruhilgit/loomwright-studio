@@ -1,4 +1,4 @@
-// The console's Loomwright cockpit part (lc-1 seams, lc-2 engine): the cockpit's thirteen owner routes and one due work,
+// The console's Loomwright cockpit part (lc-1 seams, lc-2 engine): the cockpit's fourteen owner routes and one due work,
 // over the engine modules `../loomwright/reports.ts`, `../loomwright/actions.ts` and `../loomwright/readiness.ts`.
 //
 //   GET  /loomwright/overview                             every saved workspace: reports (status, age, scope), signal hits,
@@ -44,6 +44,8 @@
 //                                                         action `automation-profile.set`, refused to a session
 //   GET  /loomwright/workspaces/:id/automate-runs/:run_id  lc-9, read only: one run's details (config, current block, its
 //                                                         whole Progress timeline), checkout first, else the meta branch
+//   GET  /loomwright/workspaces/:id/automate-runs/:run_id/metrics  D121, read only: the run's speed figures, each with
+//                                                         its source and window, or "not enough data" and why
 //
 // The engine (Design decision 2). The routes and the due work need the kernel's one session manager and its
 // Loomwright install settings, which a route request and the due-work context do not carry, and this part must stay
@@ -107,6 +109,7 @@ import { runStepsDue } from "../sessions/run-steps.js";
 import { detectSystemWake, recentSystemWake } from "../loop/system-wake.js";
 import { laneCardsDue } from "../loomwright/lane-card.js";
 import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
+import { readRunMetrics } from "../automate/run-metrics.js";
 import { attributeLines } from "../automate/run-rulings.js";
 import { fetchMetaMirror, metaReadOf } from "../loomwright/meta-mirror.js";
 import { readyCheck } from "../loomwright/ready-check.js";
@@ -149,6 +152,7 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "POST", path: "/loomwright/action-runs/:id/kill" },
   { method: "GET", path: "/loomwright/workspaces/:id/automate-runs" },
   { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id" },
+  { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id/metrics" },
   { method: "GET", path: "/loomwright/workspaces/:id/manager" },
   { method: "PUT", path: "/loomwright/workspaces/:id/manager" },
   { method: "POST", path: "/loomwright/workspaces/:id/manager/offer" },
@@ -770,6 +774,16 @@ const runDetailRoute = withEngine((_engine, req) => {
   return { status: 200, body: { workspace_id: ws.id, ...read.detail, progress } };
 });
 
+/** D121, read only: one run's speed figures (`../automate/run-metrics.ts`), from its files and what Studio recorded. */
+const runMetricsRoute = withEngine((_engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  if (ws.state !== "ready") return refusal("workspace_unavailable", `${ws.path} reads ${ws.state}`);
+  const read = readRunMetrics(req.store, ws.path, req.params.run_id ?? "", req.now(), metaReadOf(req.store.dataDir, ws).read);
+  if (!read.ok) return refusal(read.error === "not_found" ? "not_found" : read.error === "invalid_input" ? "invalid_input" : "run_state_unreadable", read.message);
+  return { status: 200, body: { workspace_id: ws.id, ...read.metrics } };
+});
+
 /** The slot route's answer: the slot and where the Manager stands (`managerStatus`), which the page shows. */
 function managerBody(store: Store, workspaceId: number): Record<string, unknown> {
   const slot = projectManager(store, workspaceId);
@@ -1286,6 +1300,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "POST /loomwright/action-runs/:id/kill": stopRunRoute("kill"),
   "GET /loomwright/workspaces/:id/automate-runs": automateRunsRoute,
   "GET /loomwright/workspaces/:id/automate-runs/:run_id": runDetailRoute,
+  "GET /loomwright/workspaces/:id/automate-runs/:run_id/metrics": runMetricsRoute,
   "GET /loomwright/workspaces/:id/manager": managerRoute,
   "PUT /loomwright/workspaces/:id/manager": setManagerRoute,
   "POST /loomwright/workspaces/:id/manager/offer": offerManagerRoute,
@@ -1436,5 +1451,5 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
 /** The loomwright part's one due work. */
 export const LOOMWRIGHT_DUE_WORK: DueWorkFn = cockpitDueWork;
 
-/** The `loomwright` console part: the thirteen cockpit routes and one due work; no tools, handlers or subcommands. */
+/** The `loomwright` console part: the fourteen cockpit routes and one due work; no tools, handlers or subcommands. */
 export const loomwrightPart: ConsolePart = Object.freeze({ ...emptyConsolePart("loomwright"), routes, dueWork: Object.freeze([LOOMWRIGHT_DUE_WORK]) });
