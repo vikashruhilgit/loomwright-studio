@@ -338,12 +338,32 @@ export function metaText(card: BoardCard, now: number): string {
  * A one-line note for the states whose word alone is not enough. Only what the
  * mapping above states: `failed:auth` is a session paused on the token.
  */
-export function reasonText(item: Pick<TaskBoardItem, "kind" | "state"> & Partial<Pick<TaskBoardItem, "auth_recovered_by">>): string | null {
+export function reasonText(item: Pick<TaskBoardItem, "kind" | "state"> & Partial<Pick<TaskBoardItem, "auth_recovered_by" | "settled">>): string | null {
   if (item.kind === "session" && item.state === "failed:auth") {
     if (typeof item.auth_recovered_by === "number") return `The token was refused; session #${item.auth_recovered_by} later ran fine.`;
     return "Paused: the subscription token was refused.";
   }
+  if (item.kind === "session" && item.state === "abandoned") return settledText(item.settled ?? null);
   return null;
+}
+
+/** How the kernel knew a settled session's run was over (`TaskSessionSettled.run`), in words. */
+const RUN_OVER_WORDS = table<string>({ done: "is done", retired: "was retired", no_run: "is no longer in its workspace" });
+
+/**
+ * D128: why an abandoned session was settled, from the kernel's `settled` (its newest `session_status` event to
+ * `abandoned`). A reason this app does not know is named by its own word; no record says nothing.
+ */
+export function settledText(settled: TaskBoardItem["settled"]): string | null {
+  if (settled === null || settled.reason === null) return null;
+  if (settled.reason === "run_finished") {
+    const run = settled.run_id === null ? "Its run" : `Its run ${printable(settled.run_id)}`;
+    const how = settled.run === null ? "is over" : (RUN_OVER_WORDS[settled.run] ?? `is over (${printable(settled.run)})`);
+    return `${run} ${how}, so Studio closed this session.`;
+  }
+  if (settled.reason === "dismissed_by_owner") return "Dismissed by you.";
+  if (settled.reason === "abandoned_by_owner") return "Released by you.";
+  return `Closed: ${printable(settled.reason)}.`;
 }
 
 /** `14,208 tokens`, or `-` when the kernel has no count. */

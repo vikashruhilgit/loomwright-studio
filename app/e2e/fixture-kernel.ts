@@ -185,6 +185,7 @@ const DEFAULT_ROUTES: Partial<Record<RouteKey, FixtureRoute>> = {
         creator_session: null,
         ticket_pr: null,
         auth_recovered_by: null,
+        settled: null,
       },
       events: [],
       runs: [],

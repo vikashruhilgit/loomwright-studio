@@ -71,6 +71,7 @@ export function item(kind: TaskBoardKind, id: number, state: string, overrides: 
     creator_session: null,
     ticket_pr: null,
     auth_recovered_by: null,
+    settled: null,
     ...overrides,
   };
 }

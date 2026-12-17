@@ -1584,7 +1584,24 @@ export interface TaskBoardItem {
    * For a `failed:auth` session card: the first session that started after it ended and ended `completed`, which proves the
    * auth then in use worked again. `null` while there is none, and for every other card. The card's `state` stays `failed:auth`.
    */
-  readonly auth_recovered_by: number | null;
+  readonly auth_recovered_by: number | null;  /**
+   * D128: for an `abandoned` session card, why it was settled, from its newest `session_status` event to `abandoned`.
+   * `null` for every other card, and for an abandoned session with no such event.
+   */
+  readonly settled: TaskSessionSettled | null;
+}
+
+/**
+ * Why an abandoned session was settled. `reason`: `run_finished` (the kernel: its Loomwright run is over),
+ * `dismissed_by_owner` (the owner's Dismiss of an interrupted session), `abandoned_by_owner` (an unverifiable orphan
+ * released), or a word a newer kernel writes. `by`: `kernel` or `owner`. For `run_finished`, `run_id` names the run and
+ * `run` says how the kernel knew it was over: `done`, `retired` or `no_run`. Untrusted text: shown through `printable`.
+ */
+export interface TaskSessionSettled {
+  readonly reason: string | null;
+  readonly by: string | null;
+  readonly run_id: string | null;
+  readonly run: string | null;
 }
 
 /** One state's cards: the board groups by the source's `state`, in the page's order. */

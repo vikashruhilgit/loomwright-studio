@@ -627,13 +627,19 @@ describe("POST /sessions/<id>/abandon and /status orphaned (H04, AC4)", () => {
 
   it("answers 409 with the stable code for a refusal, 404 for no such row, 400 for an id that is not a safe positive integer", async () => {
     orphan(9, "reap_error");
-    store.prepare("INSERT INTO sessions (id, agent, status) VALUES (10, 'wright', 'interrupted')").run();
+    store.prepare("INSERT INTO sessions (id, agent, status) VALUES (10, 'wright', 'completed')").run();
+    // D128: an interrupted row is the owner's Dismiss, not a refusal.
+    store.prepare("INSERT INTO sessions (id, agent, status) VALUES (11, 'lw-manager', 'interrupted')").run();
     const server = await serve({ sessions: realManager().manager });
     for (const id of [9, 10]) {
       const res = await call(server, `/sessions/${id}/abandon`, { method: "POST" });
       expect(res.status).toBe(409);
       expect(res.json()).toEqual({ error: "not_abandonable" });
     }
+    const dismissed = await call(server, "/sessions/11/abandon", { method: "POST" });
+    expect(dismissed.status).toBe(200);
+    expect(dismissed.json()).toEqual({ id: 11, status: "abandoned" });
+    expect(lastStatusPayload(11)).toEqual({ from: "interrupted", to: "abandoned", reason: "dismissed_by_owner", by: "owner", via: "api" });
     const missing = await call(server, "/sessions/77/abandon", { method: "POST" });
     expect(missing.status).toBe(404);
     expect(missing.json()).toEqual({ error: "not_found" });

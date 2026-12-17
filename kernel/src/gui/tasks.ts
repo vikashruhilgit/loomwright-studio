@@ -113,6 +113,20 @@ interface TicketedRow extends CreatedRow {
  */
 interface BoardRow extends TicketedRow {
   readonly auth_recovered_by: number | null;
+  /**
+   * D128: for an `abandoned` session card, why it was settled, from its newest `session_status` event to `abandoned`:
+   * the reason (`run_finished`, `dismissed_by_owner`, `abandoned_by_owner`, or whatever a newer kernel writes), who
+   * (`kernel` / `owner`) and, for `run_finished`, the run and how the kernel knew it was over. `null` for every other card.
+   */
+  readonly settled: SessionSettled | null;
+}
+
+/** Why an `abandoned` session was settled (`BoardRow.settled`). Every field is the event's own text, or `null`. */
+export interface SessionSettled {
+  readonly reason: string | null;
+  readonly by: string | null;
+  readonly run_id: string | null;
+  readonly run: string | null;
 }
 
 /** The columns every source SELECT answers, in `BoardRow`'s order. */
@@ -335,11 +349,35 @@ function withAuthRecovery(store: Store, rows: readonly TicketedRow[]): BoardRow[
       .all(JSON.stringify(failed));
     for (const { id, by } of found) if (by !== null) recovered.set(id, by);
   }
-  return rows.map((row) => ({ ...row, auth_recovered_by: row.kind === "session" ? (recovered.get(row.id) ?? null) : null }));
+  return rows.map((row) => ({ ...row, auth_recovered_by: row.kind === "session" ? (recovered.get(row.id) ?? null) : null, settled: null }));
 }
 
-/** The cards `rows` are, as served: each with its creator, its ticket's pull request and, for a failed auth, the session that worked after it. */
-const boardRows = (store: Store, rows: readonly SelectedRow[]): BoardRow[] => withAuthRecovery(store, withTicketPrs(store, withCreators(store, rows)));
+// ---- A settled session ----------------------------------------------------------------
+
+/** Merges in `settled` (see `BoardRow`). One query per request for the page's `abandoned` session cards. */
+function withSettled(store: Store, rows: readonly BoardRow[]): BoardRow[] {
+  const ids = rows.filter((row) => row.kind === "session" && row.state === "abandoned").map((row) => row.id);
+  if (ids.length === 0) return [...rows];
+  const found = store
+    .prepare<[string], { session_id: number; payload_json: string | null }>(
+      `SELECT e.session_id AS session_id, e.payload_json AS payload_json FROM events e
+        WHERE e.id IN (SELECT max(x.id) FROM events x
+                        WHERE x.kind = 'session_status' AND x.session_id IN (SELECT value FROM json_each(?))
+                          AND json_valid(x.payload_json) AND json_extract(x.payload_json, '$.to') = 'abandoned'
+                        GROUP BY x.session_id)`,
+    )
+    .all(JSON.stringify(ids));
+  const text = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+  const settled = new Map<number, SessionSettled>();
+  for (const row of found) {
+    const p = JSON.parse(row.payload_json ?? "{}") as Record<string, unknown>;
+    settled.set(row.session_id, { reason: text(p.reason), by: text(p.by), run_id: text(p.run_id), run: text(p.run) });
+  }
+  return rows.map((row) => (row.kind === "session" && row.state === "abandoned" ? { ...row, settled: settled.get(row.id) ?? null } : row));
+}
+
+/** The cards `rows` are, as served: each with its creator, its ticket's pull request, for a failed auth the session that worked after it, and for an abandoned session why. */
+const boardRows = (store: Store, rows: readonly SelectedRow[]): BoardRow[] => withSettled(store, withAuthRecovery(store, withTicketPrs(store, withCreators(store, rows))));
 
 // ---- Skipped runs ------------------------------------------------------------------------
 

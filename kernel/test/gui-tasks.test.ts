@@ -76,6 +76,7 @@ interface Card {
   creator_session: number | null;
   ticket_pr: TicketPrCard | null;
   auth_recovered_by: number | null;
+  settled: { reason: string | null; by: string | null; run_id: string | null; run: string | null } | null;
 }
 interface Board {
   groups: { state: string; items: Card[] }[];
@@ -185,18 +186,18 @@ describe("GET /tasks: the union (AC1)", () => {
     const byKey = new Map(b.groups.flatMap((g) => g.items).map((c) => [`${c.kind}:${c.id}`, c]));
     expect(byKey.get(`task:${task}`)).toEqual({
       kind: "task", id: task, title: "Ship it", state: "waiting", agent: "wright", playbook: null, item_ref: null, session: null, tokens: null,
-      started: at(2), ended: null, updated: at(7), creator_agent: null, creator_session: null, ticket_pr: null, auth_recovered_by: null,
+      started: at(2), ended: null, updated: at(7), creator_agent: null, creator_session: null, ticket_pr: null, auth_recovered_by: null, settled: null,
     });
     expect(byKey.get(`playbook_run:${run}`)).toEqual({
       kind: "playbook_run", id: run, title: "Review PRs", state: "done", agent: "ada", playbook, item_ref: "github:o/r#4", session: null, tokens: 120,
-      started: at(3), ended: at(9), updated: at(9), creator_agent: null, creator_session: null, ticket_pr: null, auth_recovered_by: null,
+      started: at(3), ended: at(9), updated: at(9), creator_agent: null, creator_session: null, ticket_pr: null, auth_recovered_by: null, settled: null,
     });
     expect(byKey.get(`session:${session}`)).toEqual({
       kind: "session", id: session, title: null, state: "completed", agent: "bo", playbook, item_ref: null, session: null, tokens: 17,
-      started: at(4), ended: at(6), updated: at(6), creator_agent: null, creator_session: null, ticket_pr: null, auth_recovered_by: null,
+      started: at(4), ended: at(6), updated: at(6), creator_agent: null, creator_session: null, ticket_pr: null, auth_recovered_by: null, settled: null,
     });
     expect(Object.keys(byKey.get(`task:${task}`) ?? {})).toEqual(
-      ["kind", "id", "title", "state", "agent", "playbook", "item_ref", "session", "tokens", "started", "ended", "updated", "creator_agent", "creator_session", "ticket_pr", "auth_recovered_by"],
+      ["kind", "id", "title", "state", "agent", "playbook", "item_ref", "session", "tokens", "started", "ended", "updated", "creator_agent", "creator_session", "ticket_pr", "auth_recovered_by", "settled"],
     );
   });
 
@@ -237,7 +238,7 @@ describe("GET /tasks: the creator of a task (AC7)", () => {
     addEvent("task_created", { session: wright, task });
     const card = await cardOf("task", task);
     expect(card).toMatchObject({ agent: null, session: null, creator_agent: "wright", creator_session: wright });
-    expect(Object.keys(card ?? {}).slice(-3)).toEqual(["creator_session", "ticket_pr", "auth_recovered_by"]);
+    expect(Object.keys(card ?? {}).slice(-3)).toEqual(["ticket_pr", "auth_recovered_by", "settled"]);
   });
 
   it("the creator is the FIRST task_created event, and the assignee stays the assignee", async () => {
@@ -330,7 +331,7 @@ describe("GET /tasks: a ticket's pull request (AC5)", () => {
       updated: at(8),
     });
     expect(Object.keys(card?.ticket_pr ?? {})).toEqual(["ticket", "repo", "number", "url", "state", "head_sha", "approvals", "ci", "owner_kind", "merged_by_gate", "updated"]);
-    expect(Object.keys(card ?? {}).slice(-3)).toEqual(["creator_session", "ticket_pr", "auth_recovered_by"]);
+    expect(Object.keys(card ?? {}).slice(-3)).toEqual(["ticket_pr", "auth_recovered_by", "settled"]);
   });
 
   it("reads approvals as the repo policy words them: solo, studio_approval, no_policy, and merged_by_gate as a boolean", async () => {
@@ -357,7 +358,7 @@ describe("GET /tasks: a ticket's pull request (AC5)", () => {
     expect((await cardOf("task", plain))?.ticket_pr).toBeNull();
     expect((await cardOf("playbook_run", run))?.ticket_pr).toBeNull();
     expect((await cardOf("session", session))?.ticket_pr).toBeNull();
-    for (const c of (await board()).groups.flatMap((g) => g.items)) expect(Object.keys(c).slice(-2)).toEqual(["ticket_pr", "auth_recovered_by"]);
+    for (const c of (await board()).groups.flatMap((g) => g.items)) expect(Object.keys(c).slice(-2)).toEqual(["auth_recovered_by", "settled"]);
   });
 
   it("a task whose agent-written links name an untracked PR carries null, whatever the links claim", async () => {
@@ -775,7 +776,7 @@ describe("GET /tasks/:kind/:id: the history (AC2)", () => {
     addEvent("session_started", { session: wright }, {}, at(2));
     const h = await historyOf("task", task);
     expect(h.item).toMatchObject({ kind: "task", id: task, agent: null, session: null, creator_agent: "wright", creator_session: wright });
-    expect(Object.keys(h.item).slice(-3)).toEqual(["creator_session", "ticket_pr", "auth_recovered_by"]);
+    expect(Object.keys(h.item).slice(-3)).toEqual(["ticket_pr", "auth_recovered_by", "settled"]);
     expect(h.sessions).toEqual([]);
     expect(h.events.map((e) => e.id)).toEqual([created]);
     expect((await historyOf("session", wright)).item).toMatchObject({ creator_agent: null, creator_session: null });

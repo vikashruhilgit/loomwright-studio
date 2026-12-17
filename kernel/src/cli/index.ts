@@ -7,7 +7,8 @@
 //                            owner pause (phase 5 item 05), saying which
 //   studio session abandon <id> [--yes]
 //                            POST /sessions/<id>/abandon: release an orphaned
-//                            leader_unverified row (asks first unless --yes)
+//                            leader_unverified row, or dismiss an interrupted
+//                            one (D128) (asks first unless --yes)
 //   studio session stop <id> POST /sessions/<id>/stop: stop one session
 //                            gracefully (phase 5 item 04)
 //   studio session kill <id> [--yes]

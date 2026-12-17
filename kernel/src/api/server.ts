@@ -2,7 +2,7 @@
 // authenticated with the Keychain bearer token before any routing (bar the
 // three GET browser routes of the GitHub App connect flow). Mechanism
 // only (invariant 1): it reports state, pulls the kill switch and carries the
-// owner's abandon of an unverifiable orphan, nothing more. Later features add
+// owner's abandon of an unverifiable orphan or (D128) dismiss of an interrupted session, nothing more. Later features add
 // routes through their contributions (`FeatureContribution.routes`).
 import { timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
@@ -608,7 +608,8 @@ export function readStatus(
  *   release (`pause_released`, with `via` `cli` when the `CLIENT_HEADER` says
  *   so, else `api`, and the wake of the work it parked); otherwise nothing is
  *   appended. Answers `{engaged: false}`.
- * - `POST /sessions/<id>/abandon` ⇒ `sessions.abandonSession(id, {via})`, with
+ * - `POST /sessions/<id>/abandon` ⇒ `sessions.abandonSession(id, {via})` (an
+ *   unverifiable orphan's release, or D128 an interrupted session's Dismiss), with
  *   `via` `cli` when the `CLIENT_HEADER` says so, else `api`. A path that is
  *   not exactly that shape is an unknown path (404); an id that is not a safe
  *   positive integer ⇒ `400 {"error":"invalid_id"}`; no such row ⇒

@@ -30,6 +30,7 @@ import { runnerPart } from "./runner.js";
 import { runTiersRoute } from "./run-tiers.js";
 import { STANDING_ANSWER_ROUTES, standingAnswersDueWork } from "../approvals/standing-answers.js";
 import { trackerPart } from "./tracker.js";
+import { finishedRunSessionsDueWork } from "./finished-run-sessions.js";
 
 /** The contribution's name. */
 export const AUTOMATE_NAME = "automate";
@@ -102,8 +103,20 @@ export const machineWatchPart: AutomatePart = Object.freeze({
   dueWork: Object.freeze([(ctx: Parameters<typeof wakeManagersDueWork>[0]) => machineWatchDue(ctx.store, ctx.now)]),
 });
 
+/**
+ * The finished-run sessions part (D128, `./finished-run-sessions.ts`): the due work that settles an `interrupted` run
+ * session whose run is done, retired or gone to `abandoned`, so the Tasks board stops parking it.
+ */
+export const finishedRunSessionsPart: AutomatePart = Object.freeze({
+  name: "finished-run-sessions",
+  tools: Object.freeze([]),
+  routes: Object.freeze([]),
+  handlers: Object.freeze({}),
+  dueWork: Object.freeze([finishedRunSessionsDueWork]),
+});
+
 /** Every part, in merge order: tools, routes, subcommands and due work keep this order. */
-export const AUTOMATE_PARTS: readonly AutomatePart[] = Object.freeze([runnerPart, trackerPart, routingPart, standingAnswersPart, questionsPart, machineWatchPart]);
+export const AUTOMATE_PARTS: readonly AutomatePart[] = Object.freeze([runnerPart, trackerPart, routingPart, standingAnswersPart, questionsPart, machineWatchPart, finishedRunSessionsPart]);
 
 /**
  * The contribution `parts` make: `name` always, and only the non-empty keys
