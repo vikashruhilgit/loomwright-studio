@@ -43,7 +43,7 @@ import { ALWAYS_HELD_TOOLS } from "../sessions/policy.js";
 import type { Store } from "../store/store.js";
 import { laneAnsweredElsewhereOf, laneTwinOfOf, withdrawReplaced } from "./replace.js";
 import type { LaneAnsweredElsewhere, LaneTwinOf } from "./replace.js";
-import { answeredByOf } from "./provenance.js";
+import { answeredByName, answeredByOf } from "./provenance.js";
 import type { AnsweredBy } from "./provenance.js";
 import { checkOwnerAnswers, ownerQuestionsOf } from "../sessions/owner-question.js";
 import { mirroredPartsOf } from "../loomwright/lane-mirror.js";
@@ -517,6 +517,18 @@ function approvalDisplay(store: Store, id: number): string | null {
 }
 
 /**
+ * D90/D117: who chose a decided card's answer: the `answered_by` its `approval_decided` event recorded, else, for a
+ * question card a crew member decided before D90 recorded one (live: #155, #183 by `lw-manager`), who its `by` names
+ * (a project's Manager reads as the Manager, mode unknown). The owner's and the kernel's own decisions add nothing.
+ */
+function answeredOf(store: Store, decided: { readonly answered_by?: unknown; readonly answers?: unknown; readonly by?: unknown } | null): AnsweredBy | undefined {
+  const recorded = answeredByOf(decided?.answered_by);
+  if (recorded !== undefined) return recorded;
+  if (stringRecord(decided?.answers) === undefined || typeof decided?.by !== "string" || decided.by === "owner") return undefined;
+  return answeredByName(store, decided.by);
+}
+
+/**
  * What the kernel did with decided approval `id`, from its `approval_decided`
  * event: only the fields that event has (`applied`, or `apply_refused` /
  * `apply_detail`; and `replaced_by` or `withdrawn_for_discard` for one the kernel withdrew).
@@ -544,6 +556,7 @@ function approvalApply(
           answered_elsewhere?: unknown;
           lane_twin_of?: unknown;
           answered_by?: unknown;
+          by?: unknown;
         } | null)
       : null;
   const replaced = typeof decided?.replaced_by === "number" ? { replaced_by: decided.replaced_by } : {};
@@ -556,7 +569,7 @@ function approvalApply(
     ...(typeof decided?.withdrawn_question === "string" ? { withdrawn_question: decided.withdrawn_question } : {}),
     ...(laneAnsweredElsewhereOf(decided?.answered_elsewhere) === undefined ? {} : { answered_elsewhere: laneAnsweredElsewhereOf(decided?.answered_elsewhere) as LaneAnsweredElsewhere }),
     ...(laneTwinOfOf(decided?.lane_twin_of) === undefined ? {} : { lane_twin_of: laneTwinOfOf(decided?.lane_twin_of) as LaneTwinOf }),
-    ...(answeredByOf(decided?.answered_by) === undefined ? {} : { answered_by: answeredByOf(decided?.answered_by) as AnsweredBy }),
+    ...(answeredOf(store, decided) === undefined ? {} : { answered_by: answeredOf(store, decided) as AnsweredBy }),
   };
   if (typeof decided?.applied === "string") return { applied: decided.applied, ...replaced, ...discarded, ...answered };
   if (typeof decided?.apply_refused === "string") {

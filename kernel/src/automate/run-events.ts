@@ -86,6 +86,7 @@ import { laneTwinOf } from "./lane-twin.js";
 import { cardHold, heldLanesOf, laneQuestionHold } from "../approvals/hold.js";
 import { lanesNamed, priorAnswers, priorAnswersLines } from "./prior-answers.js";
 import type { QuestionScope } from "./prior-answers.js";
+import { runRulingsLines } from "./run-rulings.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { blockedStops, latestBlocks, recordBlock, reofferLine, reofferRef, targetKey } from "./question-blocks.js";
 import type { Block, BlockTarget } from "./question-blocks.js";
@@ -353,6 +354,8 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
         // D105: the AUT-DISMISS findings no automatic answer may leave unfixed.
         ...dismissFlagWake([{ kind, question: questions[0]?.question ?? "" }], (JSON.parse(row.payload_json) as Record<string, unknown>)[INTRODUCED_FIELD], "Question"),
         ...priorLines(store, p, activeRunId(store, p.path), { kind, lanes: lanesNamed(kind, questions[0]?.question) }),
+        // D117: who answered this gate earlier in the run: only the owner's rulings are the owner's precedent.
+        ...runRulingsLines(store, p.workspaceId, p.path, activeRunId(store, p.path), [kind]),
         lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
       ];
       if (wake(store, p, offer.ref, lines, now)) n++;
@@ -378,6 +381,7 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
             }),
             ...dismissFlagWake(questions.map((q) => ({ kind: q.header, question: q.question })), (JSON.parse(row.payload_json) as Record<string, unknown>)[INTRODUCED_FIELD], "Question"),
             ...priorLinesOfCard(store, p, activeRunId(store, p.path), questions),
+            ...runRulingsLines(store, p.workspaceId, p.path, activeRunId(store, p.path), kinds),
           ]),
       lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
     ];
@@ -548,6 +552,7 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
         ? autoStanding(p, row.parent_run_id, `and lane ${JSON.stringify(lane)}, or escalate with the same lane`)
         : `The owner allows you to answer ${kind}. Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/, or the lane's own under the lane directory) or your memory, with kernel_run_question_answer and lane ${JSON.stringify(lane)}; otherwise call kernel_run_question_escalate with the same lane. Never guess.`,
       ...priorLinesOfParts(store, p, row.parent_run_id, parts.map((part) => part.kind), e.lane),
+      ...runRulingsLines(store, p.workspaceId, row.checkout, row.parent_run_id, parts.map((part) => part.kind)),
       lookupGuide(store, p.manager, laneEvidence(store, row.checkout, row.parent_run_id, e.lane, toolUseId)),
     ];
     if (wake(store, p, offer.ref, lines, now)) n++;

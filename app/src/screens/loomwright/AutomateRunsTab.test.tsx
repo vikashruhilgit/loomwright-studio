@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LaneRunView, LoomwrightAutomateRun, LoomwrightAutomateRunsResponse, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { AUTOMATE_RUNS_PAGE, AutomateRunsTab, hiddenWords, laneNames, laneSummaryText, metaWords, splitBacklogs } from "./AutomateRunsTab";
+import { AUTOMATE_RUNS_PAGE, AutomateRunsTab, hiddenWords, laneNames, laneSummaryText, metaWords, splitBacklogs, stepAnswerer } from "./AutomateRunsTab";
 import { IDLE_POLL_MS } from "./cockpit-api";
 import { boardStates, planView } from "./model";
 import { entry, workspace } from "./test-fixtures";
@@ -416,6 +416,51 @@ describe("AutomateRunsTab, lc-9", () => {
 });
 
 // ---- lq5: Start from a plan, and the Manager's answers on a run -----------------------------------------------------
+
+describe("D117: who answered a Timeline step", () => {
+  // The live run file's lines (automate-2026-12-09-005520, lines 135 and 146): both read "owner answered".
+  const L19 = "scope re-gate: L19 owner answered LP-SCOPE: Extend Touches (via studio)";
+  const L22 = "scope re-gate: L22 owner answered LP-SCOPE: Extend Touches (via studio-manager)";
+
+  it("the owner's own answer reads as yours", () => {
+    expect(stepAnswerer({ at: null, text: L19, answered_by: { role: "owner", agent: null, mode: null }, answered_by_source: "studio" })).toBe("Answered by you.");
+  });
+
+  it("the Manager's answer says so, and that the line's \"owner answered\" is not you", () => {
+    expect(stepAnswerer({ at: null, text: L22, answered_by: { role: "manager", agent: "lw-manager", mode: "auto" }, answered_by_source: "studio" })).toBe(
+      'Answered by Manager (auto mode), lw-manager. Not you: the run file says "owner answered" for every answer.',
+    );
+  });
+
+  it("a line Studio never saw says it is the run file's word, and a step that is no answer has none", () => {
+    expect(stepAnswerer({ at: null, text: "scope re-gate: L13 owner answered LP-SCOPE: Extend Touches (via claude-code)", answered_by: { role: "owner", agent: null, mode: null }, answered_by_source: "run_file" })).toBe(
+      "Answered by you (as the run file records it).",
+    );
+    expect(stepAnswerer({ at: null, text: "picked x.md" })).toBeNull();
+  });
+
+  it("the Timeline shows it beside the step", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok(page([DONE])));
+    fake.route("GET /loomwright/workspaces/:id/automate-runs/:run_id", () =>
+      ok({
+        workspace_id: 5, run: DONE, meta: null, config: [], current: [], progress_cut: 0,
+        progress: [
+          { at: "2026-12-15T16:49:22Z", text: L19, answered_by: { role: "owner", agent: null, mode: null }, answered_by_source: "studio" },
+          { at: "2026-12-16T19:48:47Z", text: L22, answered_by: { role: "manager", agent: "lw-manager", mode: "auto" }, answered_by_source: "studio" },
+        ],
+      }),
+    );
+    render(<AutomateRunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10} />);
+    const row = await screen.findByTestId("loomwright-automate-run");
+    fireEvent.click(within(row).getByRole("button", { expanded: false }));
+    const details = await within(row).findByTestId("loomwright-run-details");
+    expect(within(details).getAllByTestId("loomwright-run-step-answerer").map((s) => s.textContent?.trim())).toEqual([
+      "Answered by you.",
+      'Answered by Manager (auto mode), lw-manager. Not you: the run file says "owner answered" for every answer.',
+    ]);
+  });
+});
 
 describe("AutomateRunsTab, lq5", () => {
   const CHECKOUT_PLAN: LoomwrightBacklogPlan = {

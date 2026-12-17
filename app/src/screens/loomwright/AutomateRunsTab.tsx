@@ -29,7 +29,7 @@
 //
 // Words: a run is a run, an item is an item. "Job" means only the Launch Pad brief an item's stamp names.
 import { useEffect, useRef, useState } from "react";
-import type { LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightLaneRunRow, LoomwrightMetaFreshness, LoomwrightMetaState, LoomwrightRunItem, RunQueueResponse } from "../../api/contract";
+import type { LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightLaneRunRow, LoomwrightMetaFreshness, LoomwrightMetaState, LoomwrightRunDetailResponse, LoomwrightRunItem, RunQueueResponse } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
@@ -40,6 +40,7 @@ import { agoText, boardStates, matchesSearch, planView, searchTerms, stateWords,
 import type { PlanView } from "./model";
 import { Chevron, Note } from "./parts";
 import { AnswerItem } from "./ProjectSettings";
+import { answeredByWords } from "../approvals/QuestionCard";
 import { StartButton, StartNote, useStartContext } from "./PageStart";
 import { planRunState, sharedRunWords, sharedUnfinishedRuns, waveProgressText } from "./planRun";
 import type { PlanRunReads, PlanRunState } from "./planRun";
@@ -248,12 +249,27 @@ function RunDetails({ api, workspace, run, pollMs }: { readonly api: TabProps["a
             <li key={index} className="loomwright-item" data-testid="loomwright-run-step">
               {step.at === null ? null : <span className="loomwright-quiet loomwright-mono">{timeText(step.at)}</span>}
               <span>{` ${safe(step.text)}`}</span>
+              {stepAnswerer(step) === null ? null : (
+                <span className="loomwright-quiet" data-testid="loomwright-run-step-answerer">{` ${stepAnswerer(step)}`}</span>
+              )}
             </li>
           ))}
         </ol>
       )}
     </div>
   );
+}
+
+/**
+ * D117: who chose a Timeline step's answer, when it is one: "Answered by you." or "Answered by Manager (auto mode)…",
+ * naming a step whose own text says "owner answered" for an answer the owner did not choose. `null` otherwise.
+ */
+export function stepAnswerer(step: LoomwrightRunDetailResponse["progress"][number]): string | null {
+  const by = step.answered_by;
+  if (by === undefined) return null;
+  const seen = step.answered_by_source === "studio" ? "" : " (as the run file records it)";
+  const misread = by.role !== "owner" && /\bowner answered\b/.test(step.text) ? ` Not you: the run file says "owner answered" for every answer.` : "";
+  return `Answered by ${answeredByWords(by)}${seen}.${misread}`;
 }
 
 /** A lane run file's state in words: `done`, `waiting for merge`, `paused (<reason>)`, `running`. */

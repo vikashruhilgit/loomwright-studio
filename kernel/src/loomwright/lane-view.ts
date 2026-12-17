@@ -19,7 +19,7 @@ import { MAX_NOTE, MAX_QUESTIONS, MAX_QUESTION_TEXT, OWNER_QUESTION_KIND, ownerQ
 import { mirroredPartsOf, partsOf } from "./lane-mirror.js";
 import { closeAnsweredLaneCard, withdrawLaneCards } from "../approvals/replace.js";
 import { LANE_QUESTION_CARD_SOURCE, requestApproval } from "../approvals/store.js";
-import { OWNER_ANSWERED_BY, answeredByName, answeredByOf, managerModeOf, viaFor } from "../approvals/provenance.js";
+import { OWNER_ANSWERED_BY, answeredByName, answeredByOf, answeredByWords, managerModeOf, viaFor } from "../approvals/provenance.js";
 import type { AnsweredBy } from "../approvals/provenance.js";
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
@@ -75,6 +75,9 @@ export interface ScopeHoldView {
 
 /** The first Loomwright whose `lane-answer` answers a held lane's own scope question (vikashruhilgit/loomwright#1150). */
 export const SCOPE_QUESTION_MIN_VERSION = "18.15.0";
+
+/** D117: the first Loomwright whose scope `lane-answer` takes `--answered-by` (an older one refuses the flag). */
+export const ANSWERED_BY_MIN_VERSION = "18.26.0";
 
 /** Whether `X.Y.Z` version `v` is `min` or later. Pure; an unreadable version is not. */
 export function versionAtLeast(v: string | undefined, min: string): boolean {
@@ -470,7 +473,10 @@ async function answerScopeHold(store: Store, r: LaneRunRow, install: string, q: 
   }
   const run = deps.run ?? runScript;
   const laneDir = `${lanesRootOf(r.checkout, r.parent_run_id)}/${q.lane}`;
-  const answered = await laneScopeAnswer(run, install, r.checkout, laneDir, input.label, r.owner_command, env, viaFor(deps.by));
+  // D117: who chose goes to Loomwright too, so its run-file line never reads "owner answered" for the Manager's answer.
+  const chooser = deps.answeredBy ?? (deps.by === undefined || deps.by === "owner" ? undefined : answeredByName(store, deps.by));
+  const who = versionAtLeast(installedVersionAt(install), ANSWERED_BY_MIN_VERSION) ? answeredByWords(chooser) : undefined;
+  const answered = await laneScopeAnswer(run, install, r.checkout, laneDir, input.label, r.owner_command, env, viaFor(deps.by), who);
   const ran = scopeDecisionOf(answered.lines);
   const outcome = scopeOutcome(q.lane, ran?.decision, ran?.after, answered.code, answered.lines);
   appendEvent(
