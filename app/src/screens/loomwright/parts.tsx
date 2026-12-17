@@ -76,11 +76,14 @@ export function SignalList({ workspace, signals }: { readonly workspace: number;
 
 const VIEW_TONE: Readonly<Record<ReportView["kind"], string>> = { failed: "danger", running: "working", never: "quiet", ok: "plain" };
 
-/** One report's state in a line: its count of signals and age, "running", or its failure reason (never a 0). */
-export function ReportLine({ report, signals }: { readonly report: LoomwrightReportState; readonly signals: readonly LoomwrightSignalHit[] }) {
-  const view = reportView(report, signals);
+/**
+ * One report's state in a line: its count of signals and age, "running", or its failure reason (never a 0). `label`
+ * (D131, the overview card) opens the line with the report's plain name; the kernel name is then its tooltip.
+ */
+export function ReportLine({ report, signals, label }: { readonly report: LoomwrightReportState; readonly signals: readonly LoomwrightSignalHit[]; readonly label?: string }) {
+  const view = reportView(report, signals, label);
   return (
-    <li className="loomwright-report" data-tone={VIEW_TONE[view.kind]} data-testid="loomwright-report" data-report={report.report} data-kind={view.kind}>
+    <li className="loomwright-report" data-tone={VIEW_TONE[view.kind]} data-testid="loomwright-report" data-report={report.report} data-kind={view.kind} title={label === undefined ? undefined : safe(report.report)}>
       {view.text}
     </li>
   );

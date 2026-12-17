@@ -5,19 +5,46 @@
 // line, and each hit's explain line and link. Rows sort `blocked` first, then `attention`, then the rest (`model.ts`).
 // A failed report, or a workspace whose Loomwright does not resolve, shows its reason, never a zero count.
 //
+// D131: on the overview, a row is a card that leads with what runs now (each run a link to its page, in words) and what
+// needs the owner (each signal with its link), keeps the version, refresh and readiness to one status line, and folds
+// the reports behind a disclosure that names each by its plain name. The project page's head keeps its own layout.
+//
 // Refresh (per row) and Refresh all send `POST /loomwright/workspaces/:id/refresh`; the screen reads the overview again
 // while a report runs. Every kernel and report string renders as a React text child.
 import { useState } from "react";
-import type { LoomwrightOverviewResponse, LoomwrightWorkspaceOverview } from "../../api/contract";
+import type { LoomwrightOverviewResponse, LoomwrightSignalHit, LoomwrightWorkspaceOverview } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
+import { StatusDot } from "../../components/StatusDot/StatusDot";
 import { type Read, failureDetail } from "../schedules/model";
 import { safe } from "../settings/model";
 import { anyRunning } from "./cockpit-api";
-import { agoText, attentionCounts, catchUpNote, lastRefresh, loomwrightProblem, matchesSearch, pluginVersion, readinessText, runningText, runningView, searchTerms, sortOverview, timeText } from "./model";
-import { NoMatch, Note, ReportLine, SignalList } from "./parts";
-import { workspaceLink } from "./route";
+import {
+  type RunningView,
+  agoText,
+  attentionCounts,
+  catchUpNote,
+  laneOf,
+  lastRefresh,
+  linkArgs,
+  loomwrightProblem,
+  matchesSearch,
+  plainReportName,
+  pluginVersion,
+  readinessText,
+  reportFailed,
+  reportGroups,
+  reportView,
+  runTitle,
+  runningText,
+  runningView,
+  searchTerms,
+  sortOverview,
+  timeText,
+} from "./model";
+import { Chevron, NoMatch, Note, ReportLine, SignalList } from "./parts";
+import { actionLink, laneLink, workspaceLink } from "./route";
 
 /** A workspace's name: its repo, else the last folder of its path. */
 export function workspaceName(row: Pick<LoomwrightWorkspaceOverview, "repo" | "path">): string {
@@ -40,6 +67,21 @@ export function attentionText(row: Pick<LoomwrightWorkspaceOverview, "signals">)
   return parts.length === 0 ? "No signals" : parts.join(" · ");
 }
 
+/**
+ * D130: the catch-up button's words. It re-runs the reports on the Loomwright already installed and picks up what that
+ * version adds; it installs nothing, so it never reads "Catch up Loomwright <version>" (the owner took that for an
+ * update). Pure.
+ */
+export function catchUpLabel(version: string): string {
+  return `Refresh reports on ${version}`;
+}
+
+/** D130: what the catch-up does, in full, as the button's tooltip. Pure. */
+export function catchUpTitle(version: string, pending: readonly { readonly name: string }[]): string {
+  const names = pending.map((p) => safe(p.name)).join(", ");
+  return `Loomwright ${version} is already installed. This picks up what it adds that Studio has not read yet (${names}) and re-runs the reports of every project on it. It installs nothing.`;
+}
+
 /** The cockpit's own "not here" answer (the `studio` CLI kernel runs no engine). */
 function isUnavailable(read: Read<LoomwrightOverviewResponse>): boolean {
   return read.latest?.kind === "refused" && read.latest.error === "cockpit_unavailable";
@@ -58,6 +100,204 @@ export interface WorkspaceSummaryProps {
   readonly showCatchUpNote: boolean;
 }
 
+const SEVERITY_WORD: Readonly<Record<string, string>> = { blocked: "blocked", attention: "attention", info: "info" };
+
+/** D131: the arrow a card's "open" link ends with. */
+function Arrow() {
+  return (
+    <svg className="loomwright-ws-arrow" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+      <path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/**
+ * D131: what runs in the workspace now, first on the card. Each run is a link to its page (the Automate runs tab,
+ * opened on it) titled in words, with its start and its id; each lane links to its block on the Lanes page; each
+ * kernel session is a line. A parked run links to the Queue tab. Nothing renders when nothing runs: the status
+ * line says so instead.
+ */
+function RunningNow({ workspace, view, live }: { readonly workspace: number; readonly view: RunningView; readonly live: boolean }) {
+  if (view.problem !== null) {
+    return (
+      <section className="loomwright-ws-now" data-state="problem" aria-label="Running now" data-testid="loomwright-running">
+        <p className="loomwright-problem">{runningText(view)}</p>
+      </section>
+    );
+  }
+  if (!live) return null;
+  const lanes = view.lanes.map((id) => ({ id, at: laneOf(id) }));
+  return (
+    <section className="loomwright-ws-now" aria-label="Running now" data-testid="loomwright-running">
+      <StatusDot state="working" label="Running now" />
+      <ul className="loomwright-ws-now-list">
+        {view.runs.map((id) => {
+          const run = runTitle(id);
+          return (
+            <li key={id} className="loomwright-ws-run" data-testid="loomwright-running-run">
+              <a className="loomwright-link loomwright-ws-run-title" href={`${workspaceLink(workspace, "automate-runs")}?run=${encodeURIComponent(id)}`}>
+                {run.title}
+              </a>
+              {run.started === null ? null : <span className="loomwright-quiet">{`started ${run.started}`}</span>}
+              <span className="loomwright-quiet loomwright-mono loomwright-ws-run-id">{safe(id)}</span>
+            </li>
+          );
+        })}
+        {lanes.length === 0 ? null : (
+          <li className="loomwright-ws-lanes" data-testid="loomwright-running-lanes">
+            <span className="loomwright-quiet">{lanes.length === 1 ? "Lane" : "Lanes"}</span>
+            {lanes.map(({ id, at }) =>
+              at === null ? (
+                <span key={id} className="loomwright-mono">
+                  {safe(id)}
+                </span>
+              ) : (
+                <a key={id} className="loomwright-link loomwright-mono" href={laneLink(workspace, at.run, at.lane)} title={safe(id)}>
+                  {at.lane}
+                </a>
+              ),
+            )}
+          </li>
+        )}
+        {view.sessions.map((text) => (
+          <li key={text} className="loomwright-quiet" data-testid="loomwright-running-session">
+            {text.charAt(0).toUpperCase() + text.slice(1)}
+          </li>
+        ))}
+        {view.runs.length === 0 && view.lanes.length === 0 && view.sessions.length === 0 ? <li className="loomwright-quiet">Reports are running</li> : null}
+      </ul>
+    </section>
+  );
+}
+
+/** D131: the signals as rows the owner acts on: a severity mark, the explain line and its link, right-aligned. */
+function NeedsYou({ workspace, signals }: { readonly workspace: number; readonly signals: readonly LoomwrightSignalHit[] }) {
+  if (signals.length === 0) return null;
+  const counts = attentionCounts(signals);
+  return (
+    <section className="loomwright-ws-needs" aria-labelledby={`loomwright-ws-needs-${workspace}`}>
+      <div className="loomwright-ws-section-head">
+        <h3 className="loomwright-ws-section-title" id={`loomwright-ws-needs-${workspace}`}>
+          {counts.blocked + counts.attention > 0 ? "Needs you" : "Signals"}
+        </h3>
+        <span className="loomwright-quiet" data-testid="loomwright-attention">
+          {attentionText({ signals })}
+        </span>
+      </div>
+      <ul className="loomwright-ws-signals" aria-label="Signals">
+        {signals.map((s) => {
+          const target = s.resolve.action ?? s.resolve.command;
+          const word = SEVERITY_WORD[s.severity] ?? "info";
+          return (
+            <li key={s.id} className="loomwright-ws-signal" data-testid="loomwright-signal" data-signal={s.id} data-severity={word}>
+              <span className="loomwright-ws-sev" data-severity={word} role="img" aria-label={word} title={word} />
+              <span className="loomwright-ws-signal-text">
+                {s.explain === null ? (
+                  <span className="loomwright-quiet">{`${plainReportName(s.report)}: ${safe(s.id)}`}</span>
+                ) : (
+                  <span data-testid="loomwright-explain">{safe(s.explain)}</span>
+                )}
+                {s.stale ? <span className="loomwright-quiet"> (on an earlier good result)</span> : null}
+              </span>
+              {target === undefined ? null : (
+                <a className="loomwright-link loomwright-ws-open" href={actionLink(workspace, target, linkArgs(s.resolve.args))} data-testid="loomwright-signal-link">
+                  {`Open ${safe(target)}`}
+                  <Arrow />
+                </a>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * D131: every report, folded. The summary counts what is worth a look; inside, the reports with signals, a failure,
+ * a stale body or a run going get a line each, those with no result yet follow, and the ones that ran fine and found
+ * nothing fold into one line per age. Each name is its plain name; the kernel's name and the full line are its
+ * tooltip. It opens by itself when a report failed or is stale.
+ */
+function ReportsFold({ row }: { readonly row: LoomwrightWorkspaceOverview }) {
+  if (row.reports.length === 0) return null;
+  const groups = reportGroups(row.reports, row.signals);
+  const failed = groups.surfaced.filter((r) => !r.running && (reportFailed(r) || r.stale)).length;
+  const going = groups.surfaced.filter((r) => r.running).length;
+  const found = groups.surfaced.length - failed - going;
+  const parts = [
+    going > 0 ? `${going} running` : null,
+    found > 0 ? `${found} with signals` : null,
+    failed > 0 ? `${failed} failed or stale` : null,
+    groups.never.length > 0 ? `${groups.never.length} with no result yet` : null,
+    groups.quiet.length > 0 ? `${groups.quiet.reduce((n, g) => n + g.reports.length, 0)} found nothing` : null,
+  ].filter((p): p is string => p !== null);
+  return (
+    <details className="loomwright-ws-reports" open={failed > 0 ? true : undefined} data-testid="loomwright-reports">
+      <summary>
+        <Chevron />
+        <span className="loomwright-ws-section-title">Reports</span>
+        <span className="loomwright-quiet" data-testid="loomwright-reports-summary">
+          {`${row.reports.length} · ${parts.join(" · ")}`}
+        </span>
+      </summary>
+      <div className="loomwright-ws-reports-body">
+        {groups.surfaced.length + groups.never.length === 0 ? null : (
+          <ul className="loomwright-ws-report-lines" aria-label="Reports">
+            {[...groups.surfaced, ...groups.never].map((r) => (
+              <ReportLine key={r.report} report={r} signals={row.signals} label={plainReportName(r.report)} />
+            ))}
+          </ul>
+        )}
+        {groups.quiet.map((g) => (
+          <div key={g.age} className="loomwright-ws-quiet-group">
+            <span className="loomwright-quiet">{g.age === "" ? "Found nothing" : `Found nothing, ${g.age}`}</span>
+            <ul className="loomwright-ws-quiet-names" aria-label={g.age === "" ? "Found nothing" : `Found nothing, ${g.age}`}>
+              {g.reports.map((r) => (
+                <li key={r.report} data-testid="loomwright-report" data-report={r.report} data-kind="ok" title={`${safe(r.report)}: ${reportView(r, row.signals).text.replace(/^[^:]*: /, "")}`}>
+                  {plainReportName(r.report)}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+/** D131: the overview card's status line: the version, the last refresh, readiness, and the quiet states. */
+function StatusLine({ row, problem, version, reportsRunning, live, view }: { readonly row: LoomwrightWorkspaceOverview; readonly problem: string | null; readonly version: string | null; readonly reportsRunning: boolean; readonly live: boolean; readonly view: RunningView }) {
+  const readiness = readinessText(row.readiness);
+  return (
+    <ul className="loomwright-ws-status" aria-label="Status">
+      <li data-testid="loomwright-version" data-tone={problem === null ? undefined : "danger"}>
+        {problem === null ? `Loomwright ${version ?? "unknown"}` : problem}
+      </li>
+      <li data-testid="loomwright-refreshed" title="When a report last finished">
+        {reportsRunning ? `${refreshedText(row)} · reports running` : refreshedText(row)}
+      </li>
+      <li data-testid="loomwright-readiness">{readiness ?? (row.readiness.running ? "Checking readiness…" : "Readiness not checked yet")}</li>
+      {live || view.problem !== null ? null : (
+        <li data-testid="loomwright-running">
+          {view.state === "parked" ? (
+            <a className="loomwright-link" href={workspaceLink(row.workspace_id, "queue")}>
+              A run is parked
+            </a>
+          ) : (
+            "Nothing running"
+          )}
+        </li>
+      )}
+      {problem === null && row.signals.length === 0 ? (
+        <li data-testid="loomwright-attention" data-tone="ok">
+          No signals
+        </li>
+      ) : null}
+    </ul>
+  );
+}
+
 /** One workspace's facts: the overview row, and the head of its own page. */
 export function WorkspaceSummary({ row, refreshing, catching, offline, onRefresh, onCatchUp, linked, showCatchUpNote }: WorkspaceSummaryProps) {
   const name = workspaceName(row);
@@ -72,6 +312,59 @@ export function WorkspaceSummary({ row, refreshing, catching, offline, onRefresh
   const sessionLive = row.running.sessions.some((s) => s.status === "running");
   const live = running || view.state === "live" || view.runs.length > 0 || view.lanes.length > 0 || sessionLive;
   const counts = attentionCounts(row.signals);
+  const head = (
+    <header className="loomwright-row-head">
+      <h2 className="loomwright-row-name">
+        {linked ? (
+          <a className="loomwright-link" href={workspaceLink(row.workspace_id)}>
+            {name}
+          </a>
+        ) : (
+          name
+        )}
+      </h2>
+      <div className="loomwright-row-actions">
+        {pending.length === 0 || catchUpVersion === null || catchUpVersion === undefined ? null : (
+          <Button
+            size="row"
+            variant="secondary"
+            loading={catching}
+            disabled={offline || refreshing}
+            onClick={onCatchUp}
+            title={catchUpTitle(catchUpVersion, pending)}
+            data-testid="loomwright-catch-up"
+          >
+            {catchUpLabel(catchUpVersion)}
+          </Button>
+        )}
+        <Button size="row" variant="secondary" loading={refreshing} disabled={offline || catching} onClick={onRefresh} data-testid="loomwright-refresh" aria-label={`Refresh ${name}`}>
+          Refresh
+        </Button>
+      </div>
+    </header>
+  );
+  const noteLine =
+    note === null ? null : (
+      <p className="loomwright-note" data-testid="loomwright-catch-up-note">
+        {note}
+      </p>
+    );
+  if (linked) {
+    // D131: the overview card. What runs and what needs the owner lead; the state is one line; the reports fold.
+    return (
+      <>
+        {head}
+        <p className="loomwright-quiet loomwright-mono loomwright-ws-path" data-testid="loomwright-path">
+          {row.repo === null ? `${safe(row.path)} · no GitHub remote` : safe(row.path)}
+        </p>
+        <StatusLine row={row} problem={problem} version={version} reportsRunning={running} live={live} view={view} />
+        {noteLine}
+        <RunningNow workspace={row.workspace_id} view={view} live={live} />
+        <NeedsYou workspace={row.workspace_id} signals={row.signals} />
+        <ReportsFold row={row} />
+      </>
+    );
+  }
   const detail = (
     <>
       <dl className="loomwright-facts">
@@ -108,58 +401,28 @@ export function WorkspaceSummary({ row, refreshing, catching, offline, onRefresh
   );
   return (
     <>
-      <header className="loomwright-row-head">
-        <h2 className="loomwright-row-name">
-          {linked ? (
-            <a className="loomwright-link" href={workspaceLink(row.workspace_id)}>
-              {name}
-            </a>
-          ) : (
-            name
-          )}
-        </h2>
-        <div className="loomwright-row-actions">
-          {pending.length === 0 || catchUpVersion === null || catchUpVersion === undefined ? null : (
-            <Button size="row" variant="primary" loading={catching} disabled={offline || refreshing} onClick={onCatchUp} data-testid="loomwright-catch-up" aria-label={`Catch up Loomwright ${catchUpVersion}`}>
-              {`Catch up Loomwright ${catchUpVersion}`}
-            </Button>
-          )}
-          <Button size="row" variant="secondary" loading={refreshing} disabled={offline || catching} onClick={onRefresh} data-testid="loomwright-refresh" aria-label={`Refresh ${name}`}>
-            Refresh
-          </Button>
-        </div>
-      </header>
-      {note === null ? null : (
-        <p className="loomwright-note" data-testid="loomwright-catch-up-note">
-          {note}
-        </p>
-      )}
+      {head}
+      {noteLine}
       <p className="loomwright-quiet loomwright-mono" data-testid="loomwright-path">
         {row.repo === null ? `${safe(row.path)} · no GitHub remote` : `${safe(row.repo)} · ${safe(row.path)}`}
       </p>
-      {linked ? (
-        detail
-      ) : (
-        <>
-          <div className="loomwright-status-line" data-testid="loomwright-page-status">
-            {problem !== null ? (
-              <span className="loomwright-problem">{problem}</span>
-            ) : live ? (
-              <Badge tone="accent">Working</Badge>
-            ) : view.state === "parked" ? (
-              <Badge tone="parked">A run is parked</Badge>
-            ) : (
-              <span className="loomwright-quiet">Nothing running</span>
-            )}
-            {problem === null && counts.blocked > 0 ? <Badge tone="danger">{`${counts.blocked} blocked`}</Badge> : null}
-            {problem === null && counts.attention > 0 ? <Badge tone="attention">{`${counts.attention} attention`}</Badge> : null}
-          </div>
-          <details className="loomwright-more">
-            <summary>Reports and signals</summary>
-            {detail}
-          </details>
-        </>
-      )}
+      <div className="loomwright-status-line" data-testid="loomwright-page-status">
+        {problem !== null ? (
+          <span className="loomwright-problem">{problem}</span>
+        ) : live ? (
+          <Badge tone="accent">Working</Badge>
+        ) : view.state === "parked" ? (
+          <Badge tone="parked">A run is parked</Badge>
+        ) : (
+          <span className="loomwright-quiet">Nothing running</span>
+        )}
+        {problem === null && counts.blocked > 0 ? <Badge tone="danger">{`${counts.blocked} blocked`}</Badge> : null}
+        {problem === null && counts.attention > 0 ? <Badge tone="attention">{`${counts.attention} attention`}</Badge> : null}
+      </div>
+      <details className="loomwright-more">
+        <summary>Reports and signals</summary>
+        {detail}
+      </details>
     </>
   );
 }

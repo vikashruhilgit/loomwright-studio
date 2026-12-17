@@ -44,10 +44,15 @@ describe("the overview", () => {
     const first = within(rows[0] as HTMLElement);
     expect(first.getByRole("heading", { level: 2 }).textContent).toBe("owner/repo-1");
     expect(first.getByRole("link", { name: "owner/repo-1" }).getAttribute("href")).toBe("#/loomwright/1/backlog");
-    expect(first.getByTestId("loomwright-path").textContent).toBe("owner/repo-1 · /Users/owner/code/repo-1");
-    expect(first.getByTestId("loomwright-version").textContent).toBe("Reports from Loomwright 18.3.0");
+    // D131: the repo is the heading, so the path line is the folder alone.
+    expect(first.getByTestId("loomwright-path").textContent).toBe("/Users/owner/code/repo-1");
+    expect(first.getByTestId("loomwright-version").textContent).toBe("Loomwright 18.3.0");
     expect(first.getByTestId("loomwright-refreshed").textContent).toMatch(/^Refreshed \d\d:\d\d, 3 Dec \(5 min ago\)$/);
-    expect(first.getByTestId("loomwright-running").textContent).toBe("run automate-9; lane automate-9-L2; session 4 (wright, running)");
+    // D131: what runs leads the card: the run links to its page, the lane to its block, the session is a line.
+    const now = within(first.getByTestId("loomwright-running"));
+    expect(now.getByRole("link", { name: "automate-9" }).getAttribute("href")).toBe("#/loomwright/1/automate-runs?run=automate-9");
+    expect(now.getByRole("link", { name: "L2" }).getAttribute("href")).toBe("#/loomwright/1/lanes?run=automate-9&lane=L2");
+    expect(now.getByTestId("loomwright-running-session").textContent).toBe("Session 4 (wright, running)");
     expect(first.getByTestId("loomwright-readiness").textContent).toBe("5 of 8 ready");
     expect(first.getByTestId("loomwright-attention").textContent).toBe("No signals");
     const second = within(rows[1] as HTMLElement);
@@ -73,13 +78,16 @@ describe("the overview", () => {
     const backlog = within(only as HTMLElement)
       .getAllByTestId("loomwright-report")
       .find((el) => el.getAttribute("data-report") === "backlog") as HTMLElement;
-    expect(backlog.textContent).toBe("backlog failed: exit 1: backlog: no .supervisor/requirements/ under the root");
+    // D131: the line opens with the report's plain name.
+    expect(backlog.textContent).toBe("Backlog failed: exit 1: backlog: no .supervisor/requirements/ under the root");
     expect(backlog.getAttribute("data-kind")).toBe("failed");
     expect(backlog.textContent).not.toMatch(/\b0\b/);
     const janitor = within(only as HTMLElement)
       .getAllByTestId("loomwright-report")
       .find((el) => el.getAttribute("data-report") === "janitor") as HTMLElement;
-    expect(janitor.textContent).toBe("janitor: no result yet");
+    expect(janitor.textContent).toBe("Janitor: no result yet");
+    // A failed report opens the fold by itself.
+    expect(within(only as HTMLElement).getByTestId("loomwright-reports").hasAttribute("open")).toBe(true);
   });
 
   it("a failed report that keeps an earlier good result is labelled stale with the failed refresh's age", async () => {
@@ -88,7 +96,7 @@ describe("the overview", () => {
     const backlog = within(only as HTMLElement)
       .getAllByTestId("loomwright-report")
       .find((el) => el.getAttribute("data-report") === "backlog") as HTMLElement;
-    expect(backlog.textContent).toBe("backlog failed: exit 1 (stale: the last refresh failed 2 h ago; an earlier good result is kept)");
+    expect(backlog.textContent).toBe("Backlog failed: exit 1 (stale: the last refresh failed 2 h ago; an earlier good result is kept)");
     expect(backlog.getAttribute("data-kind")).toBe("failed");
   });
 
@@ -97,8 +105,9 @@ describe("the overview", () => {
     const [only] = await open(fake);
     const r = within(only as HTMLElement);
     expect(r.getByTestId("loomwright-version").textContent).toBe("no Loomwright install resolves for this folder");
-    expect(r.getByTestId("loomwright-attention").textContent).toBe("no Loomwright install resolves for this folder");
-    expect(r.getByTestId("loomwright-attention").textContent).not.toMatch(/\b0\b/);
+    // D131: the reason shows once, in the status line; no signal count stands beside it, and nothing reads 0.
+    expect(r.queryByTestId("loomwright-attention")).toBeNull();
+    expect((only as HTMLElement).textContent).not.toMatch(/\b0\b/);
   });
 
   it("each signal carries its explain line (none when null) and a link to the action in resolve, built by actionLink", async () => {
@@ -157,7 +166,10 @@ describe("the overview", () => {
       }),
     );
     const rows = await open(fake);
-    expect(within(rows[0] as HTMLElement).getByTestId("loomwright-catch-up").textContent).toBe("Catch up Loomwright 18.11.0");
+    // D130/D131: it re-runs reports on the installed version, as a secondary button whose tooltip says it installs nothing.
+    expect(within(rows[0] as HTMLElement).getByTestId("loomwright-catch-up").textContent).toBe("Refresh reports on 18.11.0");
+    expect(within(rows[0] as HTMLElement).getByTestId("loomwright-catch-up").getAttribute("data-variant")).toBe("secondary");
+    expect(within(rows[0] as HTMLElement).getByTestId("loomwright-catch-up").getAttribute("title")).toMatch(/It installs nothing\.$/);
     expect(screen.getAllByTestId("loomwright-catch-up-note")).toHaveLength(1);
     expect(within(rows[1] as HTMLElement).queryByTestId("loomwright-catch-up-note")).toBeNull();
     expect(within(rows[2] as HTMLElement).queryByTestId("loomwright-catch-up")).toBeNull();
@@ -168,6 +180,38 @@ describe("the overview", () => {
     expect(screen.getByTestId("loomwright-notice").className).toContain("loomwright-note");
     expect(screen.getByTestId("loomwright-notice").textContent).toContain("Caught up janitor.");
     expect(screen.getByTestId("loomwright-notice").textContent).toContain("Left out: backlog (scripts/automate-helpers.sh).");
+  });
+
+  it("D131: the card leads with what needs the owner, says a quiet workspace is quiet, and folds every report", async () => {
+    const fake = kernel(() => [
+      row(1, {
+        reports: [report("backlog"), report("janitor"), report("automation-profile.get")],
+        signals: [signal("b1", { report: "backlog", severity: "blocked", explain: "A lane is stuck." }), signal("b2", { report: "backlog" })],
+      }),
+      row(2, { running: { loomwright: { state: "parked", run_ids: [] }, sessions: [] } }),
+    ]);
+    const rows = await open(fake);
+    const busy = within(rows[0] as HTMLElement);
+    expect(busy.getByRole("heading", { level: 3 }).textContent).toBe("Needs you");
+    expect(busy.getByTestId("loomwright-attention").textContent).toBe("1 blocked · 1 attention");
+    const marks = busy.getAllByRole("img", { name: /blocked|attention/ });
+    expect(marks.map((m) => m.getAttribute("aria-label"))).toEqual(["blocked", "attention"]);
+    // Nothing runs on it: the status line says so, and no Running now panel shows.
+    expect(busy.getByTestId("loomwright-running").textContent).toBe("Nothing running");
+    // The fold is closed, counts what it holds, and keeps each report findable under its plain name.
+    const fold = busy.getByTestId("loomwright-reports");
+    expect(fold.hasAttribute("open")).toBe(false);
+    expect(busy.getByTestId("loomwright-reports-summary").textContent).toBe("3 · 1 with signals · 2 found nothing");
+    const quiet = within(fold)
+      .getAllByTestId("loomwright-report")
+      .find((el) => el.getAttribute("data-report") === "automation-profile.get") as HTMLElement;
+    expect(quiet.textContent).toBe("Automation profile");
+    expect(quiet.getAttribute("title")).toBe("automation-profile.get: 0 signals, 5 min ago");
+    // The parked workspace links to its Queue, and has no signals to show.
+    const parked = within(rows[1] as HTMLElement);
+    expect(parked.getByRole("link", { name: "A run is parked" }).getAttribute("href")).toBe("#/loomwright/2/queue");
+    expect(parked.getByTestId("loomwright-attention").textContent).toBe("No signals");
+    expect(parked.queryByRole("heading", { level: 3 })).toBeNull();
   });
 
   it("says the kernel runs no cockpit when the overview answers 503 cockpit_unavailable", async () => {
