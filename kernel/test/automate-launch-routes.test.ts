@@ -19,9 +19,9 @@
 // The unit half drives `handleAutomateRun` through the real `EventLoop` with a recording `EventSessions`; the
 // tool half calls the real tools through the tool server's handler over `FakeGitHubClient`; the manager half
 // is a real `SessionManager` over the fake spawner. Never the real SDK, a model, a network or a real Loomwright.
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { studioClaimHolder } from "../src/sessions/kernel-env.js";
 import { agentSettingsPath } from "../src/agents/index.js";
@@ -760,6 +760,36 @@ describe("through a real session manager", () => {
       // 2026-12-11: after the note, the one form its admitted scripts run in, with the session's own install path.
       expect(String(fakes.calls[fakes.calls.length - 1]?.options.systemPrompt).startsWith(`${TICKET_RUN_SYSTEM_NOTE}\n\nLoomwright's scripts in this session are under /`)).toBe(true);
       expect(await ticket("automate-2099-01-01-000000.md")).toMatchObject({ permissionDecision: "allow", permissionDecisionReason: "loomwright_run_file_created" });
+    } finally {
+      await stopAll(manager);
+    }
+  });
+
+  it("D127 live case: session 734's denied first run-file Write on Loomwright 18.28.0 (source markers on mode and trust) is allowed through the real gate, once", async () => {
+    // Recorded live: deny / loomwright_run_state (fixtures/loomwright/run-file-write-session-734.json, read-only from studio.db).
+    const live = JSON.parse(readFileSync(join(dirname(new URL(import.meta.url).pathname), "fixtures", "loomwright", "run-file-write-session-734.json"), "utf8")) as {
+      tool_use_id: string;
+      recorded_decision: { decision: string; reason: string };
+      tool_name: string;
+      tool_input: { file_path: string; content: string };
+    };
+    expect(live.recorded_decision).toEqual({ decision: "deny", reason: "loomwright_run_state" });
+    expect(live.tool_input.content).toContain("- mode: safe (source: default) | limit: 43 | trust_unprotected: false (source: default)");
+    const { manager, fakes } = await rig();
+    try {
+      mkdirSync(join(env.checkout, ".supervisor", "automate"), { recursive: true });
+      const before = fakes.calls.length;
+      await manager.startSession(startParams(env.checkout, { agent: "mason", model: PLAYBOOK_MODEL, policy: AUTOMATE_RUN_POLICY }));
+      const hook = fakes.calls[before]?.options.hooks?.PreToolUse?.[0]?.hooks[0] as (i: unknown, id: string, o: { signal: AbortSignal }) => Promise<unknown>;
+      const filePath = live.tool_input.file_path.replace("{{CHECKOUT}}", env.checkout);
+      const gate = async () =>
+        ((await hook({ hook_event_name: "PreToolUse", tool_name: live.tool_name, tool_input: { ...live.tool_input, file_path: filePath }, tool_use_id: live.tool_use_id, session_id: "s", transcript_path: "/dev/null", cwd: env.checkout }, live.tool_use_id, { signal: new AbortController().signal })) as {
+          hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string };
+        }).hookSpecificOutput;
+      expect(await gate()).toMatchObject({ permissionDecision: "allow", permissionDecisionReason: "loomwright_run_file_created" });
+      // Once: with the file there, the same Write is run state again.
+      writeFileSync(filePath, live.tool_input.content);
+      expect(await gate()).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "loomwright_run_state" });
     } finally {
       await stopAll(manager);
     }

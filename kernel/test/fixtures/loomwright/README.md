@@ -16,3 +16,7 @@ Modelled on the real Loomwright 17.2.0 `capabilities.json` (`contract_schema_ver
 The cockpit fixtures are hand-written: no real Loomwright contract declares cockpit fields yet (18.3.0 has only `name` and `description` per command).
 
 A 17.0.0-style install (no `capabilities.json` at all) is `writeLoomwrightInstall(dir, null)` in `helpers.ts`, which also writes fake installs and a fake `installed_plugins.json` under a temp dir. No test reads the real `~/.claude/plugins/installed_plugins.json`.
+
+| File | What it is |
+|---|---|
+| `run-file-write-session-734.json` | The live case for D127: Studio session 734's one Write of a new run's first run file on Loomwright 18.28.0 (2026-12-17, tool_use_id `toolu_01G5X2EVGJXjyE6mVNBi2MVb`), read with `sqlite3 -readonly` from `session_output` (seq 68), recorded `deny` / `loomwright_run_state`. Its Run Config line carries 18.28.0's `(source: …)` markers. `file_path` is scrubbed to `{{CHECKOUT}}`; the content is verbatim. |

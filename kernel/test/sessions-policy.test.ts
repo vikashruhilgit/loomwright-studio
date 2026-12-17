@@ -1155,6 +1155,38 @@ describe("safeRunFileCreation: a new run's first run file, safe mode only (revie
     expect(safeRunFileCreation("Write", { file_path: RF, content: "# Automate Run: x\n## Status: running\n## Queue" }, undefined)).toBeUndefined();
   });
 
+  it("D127: reads Loomwright 18.28.0's `(source: flag|profile|default)` markers on mode and trust, and the legacy line", () => {
+    for (const config of [
+      "- mode: safe (source: default) | limit: 43 | trust_unprotected: false (source: default)",
+      "- mode: safe (source: flag) | limit: 5 | trust_unprotected: false (source: flag)",
+      "- mode: safe (source: profile) | limit: 5 | trust_unprotected: false (source: profile)",
+      "- mode: safe (source: default) | limit: 5",
+      "- mode: safe | limit: 5 | trust_unprotected: false (source: default)",
+      SAFE,
+    ]) {
+      expect(safeRunFileCreation("Write", { file_path: RF, content: runFile(config) }, undefined), config).toBe(RF);
+    }
+  });
+
+  it("D127: refuses a marked auto-merge or trusted line, an unknown source word, and anything after the marker (fail closed)", () => {
+    for (const config of [
+      "- mode: auto-merge (source: profile) | limit: 5 | trust_unprotected: false (source: default)",
+      "- mode: auto-merge (source: flag) | limit: 5 | trust_unprotected: false (source: default)",
+      "- mode: safe (source: default) | limit: 5 | trust_unprotected: true (source: flag)",
+      "- mode: safe (source: default) | limit: 5 | trust_unprotected: true (source: profile)",
+      "- mode: safe (source: bogus) | limit: 5 | trust_unprotected: false (source: default)",
+      "- mode: safe (source: default) | limit: 5 | trust_unprotected: false (source: bogus)",
+      "- mode: safe (source: default) junk | limit: 5",
+      "- mode: safe (source: default) (source: default) | limit: 5",
+      "- mode: safe(source: default) | limit: 5",
+      "- mode: safe (source: DEFAULT) | limit: 5",
+      "- mode: (source: default) | limit: 5",
+      "- mode: safe | limit: 5 | trust_unprotected: (source: default)",
+    ]) {
+      expect(safeRunFileCreation("Write", { file_path: RF, content: runFile(config) }, undefined), config).toBeUndefined();
+    }
+  });
+
   it("is a Write of a run file only: never Edit or NotebookEdit, a sidecar, a result file, a relative path without a cwd, or another path", () => {
     expect(safeRunFileCreation("Edit", { file_path: RF, old_string: "a", new_string: runFile(SAFE) }, undefined)).toBeUndefined();
     expect(safeRunFileCreation("Write", { file_path: "/w/.supervisor/automate/r1.next-step.json", content: runFile(SAFE) }, undefined)).toBeUndefined();
