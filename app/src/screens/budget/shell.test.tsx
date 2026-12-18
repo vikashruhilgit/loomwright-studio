@@ -344,7 +344,7 @@ describe("the subscription cap card", () => {
     const seven = windows[1] as HTMLElement;
     expect(within(seven).getByTestId(IDS.capStatus).textContent).toBe("warning");
     expect(within(seven).getByTestId(IDS.capStatus).querySelector(".badge")?.getAttribute("data-tone")).toBe("neutral");
-    expect(within(seven).getByTestId(IDS.capStale).textContent).toBe("stale");
+    expect(within(seven).getByTestId(IDS.capStale).textContent).toBe("ended");
     expect(within(seven).getByTestId(IDS.capText).textContent).toBe("last read Mon 19 Oct 21:05 · window ended Tue 20 Oct 00:30");
     expect(within(seven).queryByRole("img")).toBeNull();
     expect(within(seven).getByTestId(IDS.capText).textContent).not.toContain("resets");
@@ -373,11 +373,11 @@ describe("the subscription cap card", () => {
     expect(screen.getByTestId(IDS.cap).textContent).toContain("A rejected window has ended, so nothing is parked on the cap.");
   });
 
-  it("the subscription provider with no account label reads 'personal subscription', not its id; a provider with a label reads the label", async () => {
+  it("the subscription provider with no account label reads 'Subscription token', not its id; a provider with a label reads the label", async () => {
     const kernel = createKernel({ cap_state: [{ account: "subscription-token", provider: "subscription-token", limits: [] }] });
     kernel.status = { ...STATUS, cap_state: [{ account: "subscription-token", provider: "subscription-token", limits: [] }] };
     await openBudget(kernel);
-    expect(screen.getByTestId(IDS.cap).textContent).toContain("personal subscription");
+    expect(screen.getByTestId(IDS.cap).textContent).toContain("Subscription token");
     expect(screen.getByTestId(IDS.cap).textContent).not.toContain("subscription-token");
     cleanup();
 
@@ -385,6 +385,81 @@ describe("the subscription cap card", () => {
     labelled.status = { ...STATUS, cap_state: [{ account: "work seat", provider: "subscription-token", limits: [] }] };
     await openBudget(labelled);
     expect(screen.getByTestId(IDS.cap).textContent).toContain("work seat");
-    expect(screen.getByTestId(IDS.cap).textContent).not.toContain("personal subscription");
+    expect(screen.getByTestId(IDS.cap).textContent).not.toContain("Subscription token");
+  });
+});
+
+// ---- D143: accounts in use, extra windows, section anchors --------------------------------------------------------------------
+
+describe("D143's usage limits card", () => {
+  const inHours = (h: number): string => new Date(Date.now() + h * 3_600_000).toISOString();
+
+  it("shows the accounts in use with plain window names; an account not in use folds into one closed 'Older readings' line", async () => {
+    const kernel = createKernel({
+      cap_state: [
+        {
+          account: "cli-login",
+          provider: "cli-login",
+          in_use: true,
+          limits: [{ rate_limit_type: "seven_day", status: "allowed", resets_at: inHours(60), utilization: 0.54, reset_source: null, updated_at: inHours(-1) }],
+          windows: {
+            read_at: inHours(-1),
+            list: [
+              { rate_limit_type: "seven_day", utilization: 0.54, resets_at: inHours(60), status: "allowed" },
+              { rate_limit_type: "seven_day_overage_included", utilization: 0.12, resets_at: inHours(60), status: "allowed" },
+            ],
+          },
+        },
+        {
+          account: "subscription-token",
+          provider: "subscription-token",
+          in_use: false,
+          limits: [{ rate_limit_type: "five_hour", status: "allowed", resets_at: inHours(-900), utilization: null, reset_source: null, updated_at: inHours(-905) }],
+          windows: null,
+        },
+      ],
+    });
+    // The live status names no account, so each reads by its provider's display name.
+    kernel.status = { ...STATUS, cap_state: [] };
+    await openBudget(kernel);
+    const accounts = screen.getAllByTestId(IDS.capAccount);
+    expect(accounts.map((a) => a.getAttribute("data-provider"))).toEqual(["cli-login", "subscription-token"]);
+    const live = accounts[0] as HTMLElement;
+    expect(live.textContent).toContain("This Mac's Claude login");
+    expect(live.textContent).toContain("This week");
+    expect(live.textContent).toContain("54% used");
+    expect(live.textContent).toContain("This week, extra usage included");
+    expect(live.textContent).toContain("12% used");
+    expect(live.textContent).not.toContain("seven_day");
+    const older = screen.getByTestId(IDS.capOlder) as HTMLDetailsElement;
+    expect(older.open).toBe(false);
+    expect(older.querySelector("summary")?.textContent).toBe("Older readings (1) · Subscription token, not in use");
+    expect(older.contains(accounts[1] as HTMLElement)).toBe(true);
+    expect(older.contains(live)).toBe(false);
+  });
+
+  it("an older kernel without in_use shows every account as in use, with no Older readings line", async () => {
+    const kernel = createKernel({
+      cap_state: [{ account: "api-key", provider: "api-key", limits: [{ rate_limit_type: "five_hour", status: "allowed", resets_at: inHours(2), utilization: 0.3, reset_source: null }] }],
+    });
+    await openBudget(kernel);
+    expect(screen.getAllByTestId(IDS.capAccount)).toHaveLength(1);
+    expect(screen.queryByTestId(IDS.capOlder)).toBeNull();
+    expect(screen.getByTestId(IDS.cap).textContent).toContain("5-hour session");
+  });
+
+  it("#/budget/limits focuses the Usage limits heading; #/budget/spend and #/budget/tokens focus theirs", async () => {
+    const kernel = createKernel({
+      cap_state: [{ account: "api-key", provider: "api-key", limits: [{ rate_limit_type: "five_hour", status: "allowed", resets_at: inHours(2), utilization: 0.3, reset_source: null }] }],
+    });
+    await openBudget(kernel);
+    for (const [section, heading] of [["limits", "budget-cap-h"], ["spend", "budget-now-h"], ["tokens", "budget-day-h"]] as const) {
+      act(() => {
+        window.location.hash = `#/budget/${section}`;
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+      await act(async () => undefined);
+      expect(document.activeElement?.id).toBe(heading);
+    }
   });
 });

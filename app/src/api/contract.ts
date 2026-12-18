@@ -1942,7 +1942,22 @@ export type BudgetUsageCapState = readonly (Omit<BudgetCapState[number], "limits
     /** When the kernel last recorded this window (`cap_state.updated_at`): its status is what was last read then. */
     readonly updated_at?: IsoTime;
   })[];
+  /**
+   * D143: whether this kernel's sessions or Loomwright's runs use this account now. `false`: an old account whose
+   * readings the screen folds away; `null` or absent (an older kernel): unknown, shown as in use.
+   */
+  readonly in_use?: boolean | null;
+  /** D143: every window the account's newest event named (`unifiedWindows`), with when that event was recorded. */
+  readonly windows?: { readonly read_at: IsoTime; readonly list: readonly BudgetCapWindowReading[] } | null;
 })[];
+
+/** D143: one window an event's `unifiedWindows` named: its used fraction (0 to 1), reset and status, each null when not sent. */
+export interface BudgetCapWindowReading {
+  readonly rate_limit_type: string;
+  readonly utilization: number | null;
+  readonly resets_at: IsoTime | null;
+  readonly status: string | null;
+}
 
 export interface BudgetUsageResponse {
   readonly rows: readonly BudgetUsageRow[];

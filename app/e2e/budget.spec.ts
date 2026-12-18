@@ -37,7 +37,7 @@ const EVIDENCE_DIR = fileURLToPath(new URL("../../docs/evidence/phase-7-polish/b
 const README = join(EVIDENCE_DIR, "README.md");
 const THEMES = ["light", "dark"] as const;
 /** The mockup's states (`budget-<state>`), as the file names have them; `populated-stale` is item 17's, with no mockup view of its own. */
-const STATES = ["empty", "loading", "populated", "populated-stale", "waiting", "error", "unreachable", "audit", "audit-filtered"] as const;
+const STATES = ["empty", "loading", "populated", "populated-stale", "limits", "waiting", "error", "unreachable", "audit", "audit-filtered"] as const;
 
 /** When this run began, for the guard that the tracked evidence dir is untouched without `BUDGET_EVIDENCE`. */
 const RUN_START = Date.now();
@@ -173,8 +173,8 @@ test("populated: seven days today first with zero days, the agents and playbooks
   await expect(byId(page, IDS.capWindow)).toHaveCount(2);
   expect(await texts(page, IDS.capStatus)).toEqual(["allowed", "warning"]);
   const caps = await texts(page, IDS.capText);
-  expect(caps[0]).toMatch(/^41% used · resets (today 17:00|[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} 17:00)$/);
-  expect(caps[1]).toMatch(/^83% used · resets [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} 09:00$/);
+  expect(caps[0]).toMatch(/^41% used · resets (today 17:00|[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} 17:00)( · hour [1-5] of 5)?$/);
+  expect(caps[1]).toMatch(/^83% used · resets [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} 09:00 · day [1-7] of 7$/);
   await expect(byId(page, IDS.cap)).toContainText("personal subscription");
   await expect(byId(page, IDS.cap)).toContainText("No window is rejected");
   await expect(byId(page, IDS.capStale)).toHaveCount(0);
@@ -515,11 +515,11 @@ test("AC6: a cap window whose reset has passed reads stale with its last-read ti
   // The live window is as before.
   await expect(five).not.toHaveAttribute("data-stale", "true");
   await expect(five.getByTestId(IDS.capStale)).toHaveCount(0);
-  await expect(five.getByTestId(IDS.capText)).toHaveText(/^41% used · resets (today 17:00|[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} 17:00)$/);
-  // The ended window keeps its last-read word in a neutral tone with a "stale" mark, and says when it was read.
+  await expect(five.getByTestId(IDS.capText)).toHaveText(/^41% used · resets (today 17:00|[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} 17:00)( · hour [1-5] of 5)?$/);
+  // The ended window keeps its last-read word in a neutral tone with an "ended" mark, and says when it was read.
   await expect(seven).toHaveAttribute("data-stale", "true");
   await expect(seven.getByTestId(IDS.capStatus)).toHaveText("warning");
-  await expect(seven.getByTestId(IDS.capStale)).toHaveText("stale");
+  await expect(seven.getByTestId(IDS.capStale)).toHaveText("ended");
   const text = (await seven.getByTestId(IDS.capText).textContent()) ?? "";
   expect(text).toMatch(/^last read [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} \d{2}:\d{2} · window ended [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} 00:30$/);
   expect(text, "a past reset is never shown as current").not.toContain("resets");
@@ -530,16 +530,16 @@ test("AC6: a cap window whose reset has passed reads stale with its last-read ti
   await screenshots(page, "populated-stale", testInfo);
 });
 
-test("AC7: the cap card labels the subscription by the status label when there is one, else 'personal subscription', never the provider id", async () => {
+test("AC7: the cap card labels the subscription by the status label when there is one, else 'Subscription token', never the provider id", async () => {
   // No label on GET /status: the provider's display name.
   const bare = await openPopulated({ statusAccount: "" });
-  await expect(byId(bare.page, IDS.cap)).toContainText("personal subscription");
+  await expect(byId(bare.page, IDS.cap)).toContainText("Subscription token");
   await expect(byId(bare.page, IDS.cap)).not.toContainText("subscription-token");
   await shutdown();
 
   // The label equal to the provider id is no label either.
   const same = await openPopulated({ statusAccount: "subscription-token" });
-  await expect(byId(same.page, IDS.cap)).toContainText("personal subscription");
+  await expect(byId(same.page, IDS.cap)).toContainText("Subscription token");
   await expect(byId(same.page, IDS.cap)).not.toContainText("subscription-token");
   await shutdown();
 
@@ -547,6 +547,34 @@ test("AC7: the cap card labels the subscription by the status label when there i
   const named = await openPopulated({ statusAccount: "Studio sandbox plan" });
   await expect(byId(named.page, IDS.cap)).toContainText("Studio sandbox plan");
   await expect(byId(named.page, IDS.cap)).not.toContainText("subscription-token");
+});
+
+// ---- D143: the account in use, its windows in words, the old account folded, the Dock's section anchors ----------------
+
+test("D143: Usage limits shows the account in use with plain window names and pace; the old account folds into one closed line; the Dock's Weekly limit opens the section", async ({}, testInfo) => {
+  const { page } = await openPopulated({ inUseCap: true, statusAccount: "" });
+  const accounts = byId(page, IDS.capAccount);
+  await expect(accounts).toHaveCount(2);
+  const live = accounts.first();
+  await expect(live).toHaveAttribute("data-provider", "cli-login");
+  await expect(live).toContainText("This Mac's Claude login");
+  await expect(live.locator('[data-window="seven_day"]').getByTestId(IDS.capText)).toHaveText(/^54% used · resets [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} 22:30 · day [1-7] of 7$/);
+  await expect(live.locator('[data-window="seven_day_overage_included"]')).toContainText("This week, extra usage included");
+  await expect(byId(page, IDS.cap)).not.toContainText("seven_day");
+  await expect(byId(page, IDS.cap)).not.toContainText("usage not reported");
+  const older = byId(page, IDS.capOlder);
+  await expect(older.locator("summary")).toHaveText("Older readings (2) · Subscription token, not in use");
+  await expect(older).not.toHaveAttribute("open", "");
+  await expect(older.getByTestId(IDS.capWindow).first()).toBeHidden();
+
+  // The Dock's weekly tip is the account in use, and its icon opens the section with its heading focused.
+  const weekly = page.getByRole("button", { name: "Weekly limit" });
+  await expect(weekly).toHaveAttribute("data-tip", /^Weekly limit · 54% · resets (today|[A-Z][a-z]{2})$/);
+  await expect(page.getByRole("button", { name: "Spend at API rates" })).toHaveAttribute("data-tip", /^Spend · ≈\$[\d,.]+ today at API rates · ≈\$[\d,.]+ this month at API rates$/);
+  await weekly.click();
+  await expect(page.locator("#budget-cap-h")).toBeFocused();
+  expect(await page.evaluate(() => window.location.hash)).toBe("#/budget/limits");
+  await screenshots(page, "limits", testInfo);
 });
 
 // ---- The keyboard ------------------------------------------------------------------------------------------------------
@@ -707,7 +735,7 @@ test("names: every select, button, meter, badge, table and group has an accessib
   expect(meters.length, "every meter and avatar is an image with a name").toBeGreaterThan(10);
   for (const meter of meters) await expect(meter).toHaveAccessibleName(/\S/);
   await expect(root.getByRole("img", { name: /percent of the busiest day$/ })).toHaveCount(7);
-  await expect(root.getByRole("img", { name: /percent of the (five_hour|seven_day) window used$/ })).toHaveCount(2);
+  await expect(root.getByRole("img", { name: /^(5-hour session|This week): \d+ percent used$/ })).toHaveCount(2);
   for (const time of await root.locator("time").all()) await expect(time).toHaveAttribute("datetime", /^\d{4}-\d\d-\d\dT/);
 
   await openLog(page);
