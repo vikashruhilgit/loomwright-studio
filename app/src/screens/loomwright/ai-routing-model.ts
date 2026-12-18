@@ -145,8 +145,11 @@ export function routingSummary(status: RoutingStatus): string {
   const total = status.seats.length;
   const off = status.seats.filter((s) => s.provider !== "claude");
   if (off.length === 0) return `All ${total} steps on Claude`;
-  const others = [...new Set(off.map(onWord))];
-  return `${total - off.length} of ${total} steps on Claude · ${off.length} on ${others.join(", ")}`;
+  // Each outcome off Claude is counted on its own, as stageSummary does: "1 on Grok · 1 stopped".
+  const counts = new Map<string, number>();
+  for (const s of off) counts.set(onWord(s), (counts.get(onWord(s)) ?? 0) + 1);
+  const parts = [...counts.entries()].map(([p, n]) => (p === "Stopped" ? `${n} stopped` : `${n} on ${p}`));
+  return [`${total - off.length} of ${total} steps on Claude`, ...parts].join(" · ");
 }
 
 /** One provider as the tab lists it: on this Mac (from `/detect`) and allowed for this repo (Loomwright's grants). */

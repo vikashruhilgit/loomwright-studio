@@ -341,5 +341,8 @@ describe("the words (pure)", () => {
     expect(stageSummary([seat("worker")])).toBe("On Claude");
     expect(stageSummary([seat("a", { provider: null }), seat("b")])).toBe("1 stopped · 1 on Claude");
     expect(routingSummary(status())).toBe("All 17 steps on Claude");
+    // Each outcome off Claude gets its own count (review of #534): never one total over a joined list.
+    expect(routingSummary(status({ refute: { provider: "grok" }, red_team: { provider: null } }))).toBe("15 of 17 steps on Claude · 1 on Grok · 1 stopped");
+    expect(routingSummary(status({ refute: { provider: "grok" }, heal_voter: { provider: "grok" }, worker: { provider: "cursor" } }))).toBe("14 of 17 steps on Claude · 2 on Grok · 1 on Cursor");
   });
 });
