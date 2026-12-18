@@ -35,7 +35,7 @@ import { LOOMWRIGHT_STATE_DIR } from "../src/sessions/manager.js";
 import { questionAction, questionPayload } from "../src/sessions/owner-question.js";
 import type { OwnerQuestion } from "../src/sessions/owner-question.js";
 import { Store } from "../src/store/index.js";
-import { LIVE_RUN_ID, installRunFiles, makeCheckout } from "./fixtures/loomwright-run-files/harness.js";
+import { LIVE_RUN_ID, installRunFiles, installRunFilesOpen, makeCheckout } from "./fixtures/loomwright-run-files/harness.js";
 import { writeManagerSettings } from "./fixtures/manager-settings.js";
 
 const T0 = new Date("2026-12-09T10:00:00.000Z");
@@ -227,7 +227,11 @@ describe("abandon, delete, dismiss and waive need a reason; a waive needs a trac
     expect(ev).toMatchObject({ follow_up_task: task, post_merge_validation: "Run the app e2e against main after the merge", reason: "The e2e needs the deployed app." });
     expect(store.prepare("SELECT body FROM notifications WHERE source = 'kernel:lw-manager'").pluck().get()).toContain(`Validate after the merge: Run the app e2e against main after the merge (follow-up task ${task})`);
     expect(openPostMergeFollowUps(store, ws, LIVE_RUN_ID)).toEqual([{ id: task, validation: "Run the app e2e against main after the merge" }]);
-    // The run finishes: its wake asks the Manager to run the check, and to draft a fix item if it fails.
+    // The run finishes: its wake asks the Manager to run the check, and to draft a fix item if it fails. D144: the
+    // sweep saw it running first.
+    installRunFilesOpen(checkout, "done");
+    wakeManagersOnRunEvents(store, new Date(), CATALOG);
+    resetRunFileSweep();
     installRunFiles(checkout, "done");
     store.prepare("UPDATE tasks SET links_json = json_set(links_json, '$.run_id', ?) WHERE id = ?").run(doneRunId(), task);
     wakeManagersOnRunEvents(store, new Date(), CATALOG);
