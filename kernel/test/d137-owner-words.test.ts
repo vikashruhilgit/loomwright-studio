@@ -112,6 +112,13 @@ describe("D137: ownerWords", () => {
     expect(ownerWords("Two requirement files conflict:\n- item-10.md")).toEqual({ text: "Two requirement files conflict:\n- item-10.md", dropped: 0 });
   });
 
+  it("cuts a bare relative path in prose to its file name, as in a code span; a URL stays whole (review of #522)", () => {
+    expect(ownerWords("Two edits wait in kernel/src/config.yaml and docs/plan.md.")).toEqual({ text: "Two edits wait in config.yaml and plan.md.", dropped: 0 });
+    expect(ownerWords("Two edits wait in `kernel/src/config.yaml`.")).toEqual({ text: "Two edits wait in config.yaml.", dropped: 0 });
+    expect(ownerWords("See https://github.com/o/r/blob/main/docs/plan.md for the plan.")).toEqual({ text: "See https://github.com/o/r/blob/main/docs/plan.md for the plan.", dropped: 0 });
+    expect(ownerWords("It is 1/2.5 done and/or close.")).toEqual({ text: "It is 1/2.5 done and/or close.", dropped: 0 });
+  });
+
   it("keeps ordinary prose that only resembles an internal", () => {
     for (const text of [
       "The git history shows two merges.",

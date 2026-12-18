@@ -210,6 +210,15 @@ describe("D136: review of #522", () => {
     expect(settlePageStarts(store, new Date("2026-12-17T17:04:00.000Z"))).toEqual([{ run: 40, outcome: "failed", why: "session_ended", session: 840, notified: true }]);
   });
 
+  it("a session interrupted by a kernel restart has ended (D87): the start fails, it does not wait forever", () => {
+    startRow(43, 18003, "2026-12-17T17:00:00.000Z");
+    launched(18003, { session_id: 843 });
+    session(843, "interrupted", "2026-12-17T17:00:01.000Z", "2026-12-17T17:02:00.000Z");
+    expect(settlePageStarts(store, new Date("2026-12-17T17:03:00.000Z"))).toEqual([{ run: 43, outcome: "failed", why: "session_ended", session: 843, notified: true }]);
+    expect(row(43)?.status).toBe("failed");
+    expect(notes()[0]?.body).toContain("was cut off when Studio restarted");
+  });
+
   it("a refused write of other run state is not a refused start: only a run-file Write is", () => {
     startRow(41, 18001, "2026-12-17T17:00:00.000Z");
     launched(18001, { session_id: 841 });

@@ -101,13 +101,26 @@ function sentences(line: string): string[] {
   return line.split(/(?<=[.!?:])\s+(?=[A-Z*(\d"'])/);
 }
 
+/** A relative path with a folder and a file extension in bare prose; the group is its file name. Not inside a URL. */
+const PROSE_RELATIVE_PATH = /(?<![\w/:.~-])(?:[\w.-]+\/)+([\w-][\w.-]*\.[a-z][a-z0-9]{0,4})(?![\w/])/g;
+
+/** A code span's inside, a relative path cut to its file name. */
+function baseOf(inner: string): string {
+  return inner.indexOf("/", 1) > 0 ? (inner.split("/").pop() as string) : inner;
+}
+
 /** One sentence in owner words, or `null` when it names an internal. */
 function ownerSentence(sentence: string): string | null {
   const spans = [...sentence.matchAll(/`([^`\n]+)`/g)].map((m) => m[1] as string);
   if (spans.some(isInternal) || COMMAND_INSTRUCTION.test(sentence) || SPAN_INSTRUCTION.test(sentence)) return null;
   const prose = sentence.replace(/`[^`\n]*`/g, " ");
   if (PROSE_COMMAND.test(prose) || PROSE_INSTRUCTION.test(prose) || PROSE_FLAGGED.test(prose) || HOOK_NAMES.test(prose) || prose.split(/\s+/).some(proseInternal)) return null;
-  return sentence.replace(/`([^`\n]+)`/g, (_m, inner: string) => (inner.indexOf("/", 1) > 0 ? (inner.split("/").pop() as string) : inner));
+  // A relative path in a code span or in bare prose ("edit kernel/src/config.yaml") is cut to its file name, so the
+  // owner reads which file without a path to open (review of #522); a URL is left whole.
+  return sentence
+    .split(/(`[^`\n]+`)/)
+    .map((part) => (part.startsWith("`") && part.endsWith("`") && part.length > 1 ? baseOf(part.slice(1, -1)) : part.replace(PROSE_RELATIVE_PATH, (_m, file: string) => file)))
+    .join("");
 }
 
 /** `text` in owner words, and how many lines or sentences were left out. Pure. */

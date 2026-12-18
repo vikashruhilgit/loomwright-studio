@@ -29,7 +29,7 @@
 import type { DueWorkFn } from "../features/contribution.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import { MAX_NOTIFICATION_BODY, recordNotification } from "../notifications/record.js";
-import { isTerminalStatus } from "../sessions/types.js";
+import { ENDED_STATUSES } from "../sessions/types.js";
 import type { Store } from "../store/index.js";
 import { ownerMessage } from "./owner-words.js";
 import { AUTOMATE_RUN_KEY, lastSessionMessage } from "./run-sessions.js";
@@ -89,6 +89,7 @@ const ENDED_WORDS: Readonly<Record<string, string>> = Object.freeze({
   "failed:auth": "couldn't sign in",
   stopped: "was stopped",
   abandoned: "was abandoned",
+  interrupted: "was cut off when Studio restarted",
 });
 
 interface Candidate {
@@ -116,7 +117,11 @@ function chainOf(store: Store, first: number): number[] {
 /** Whether the start still has something coming: a live session, a queued continuation, or a pending card of one of its sessions. */
 function pending(store: Store, chain: readonly number[]): boolean {
   const ids = JSON.stringify(chain);
-  const live = store.prepare<[string], number>("SELECT COUNT(*) FROM sessions WHERE id IN (SELECT value FROM json_each(?)) AND status NOT IN ('completed', 'failed', 'failed:auth', 'stopped', 'abandoned')").pluck().get(ids) as number;
+  // An interrupted session (a kernel restart cut it off) has ended too: nothing reads it as live (D87, `ENDED_STATUSES`).
+  const live = store
+    .prepare<[string, string], number>("SELECT COUNT(*) FROM sessions WHERE id IN (SELECT value FROM json_each(?)) AND status NOT IN (SELECT value FROM json_each(?))")
+    .pluck()
+    .get(ids, JSON.stringify(ENDED_STATUSES)) as number;
   if (live > 0) return true;
   const queued = store
     .prepare<[string], number>(
@@ -231,8 +236,8 @@ export function settlePageStarts(store: Store, now: Date): SettledStart[] {
     }
     if (pending(store, chain)) continue;
     const last = chain[chain.length - 1] as number;
-    const ended = store.prepare<[number], { status: string; ended_at: string | null }>("SELECT status, ended_at FROM sessions WHERE id = ?").get(last);
-    if (ended === undefined || !isTerminalStatus(ended.status)) continue;
+    const ended = store.prepare<[number], { status: string; ended_at: string | null }>("SELECT status, COALESCE(ended_at, updated_at) AS ended_at FROM sessions WHERE id = ?").get(last);
+    if (ended === undefined || !(ENDED_STATUSES as readonly string[]).includes(ended.status)) continue;
     const why: StartFailure = ended.status !== "completed" ? "session_ended" : decided(store, chain, RUN_STATE_REFUSED_REASON, "deny") ? "run_file_refused" : "no_run_file";
     const notice = failureNotice(why, { ended: ENDED_WORDS[ended.status], said: lastSessionMessage(store, last) });
     const endedMs = ended.ended_at === null ? Number.NaN : Date.parse(ended.ended_at);
