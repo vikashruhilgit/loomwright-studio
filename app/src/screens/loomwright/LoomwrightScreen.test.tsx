@@ -53,13 +53,14 @@ describe("the Loomwright screen definition", () => {
 
 describe("ProjectTabs", () => {
   it("shows the project tabs and the Actions area, in order, each a link to its route", () => {
-    expect(PROJECT_TABS.map((t) => t.label)).toEqual(["Backlog", "Runs", "Automate runs", "Queue", "Lanes", "Run settings", "AI routing", "Cleanup", "Setup", "Insights", "Actions"]);
+    expect(PROJECT_TABS.map((t) => t.label)).toEqual(["Backlog", "Requirements", "Runs", "Automate runs", "Queue", "Lanes", "Run settings", "AI routing", "Cleanup", "Setup", "Insights", "Actions"]);
     render(<ProjectTabs api={fakeBridge().bridge} workspace={5} tab="backlog" data={undefined} state="" reload={() => undefined} action={null} args={{}} pollMs={10} />);
     const strip = screen.getByRole("navigation", { name: "Project" });
     const links = within(strip).getAllByRole("link");
-    expect(links.map((a) => a.textContent)).toEqual(["Backlog", "Runs", "Automate runs", "Queue", "Lanes", "Run settings", "AI routing", "Cleanup", "Setup", "Insights", "Actions"]);
+    expect(links.map((a) => a.textContent)).toEqual(["Backlog", "Requirements", "Runs", "Automate runs", "Queue", "Lanes", "Run settings", "AI routing", "Cleanup", "Setup", "Insights", "Actions"]);
     expect(links.map((a) => a.getAttribute("href"))).toEqual([
       "#/loomwright/5/backlog",
+      "#/loomwright/5/requirements",
       "#/loomwright/5/runs",
       "#/loomwright/5/automate-runs",
       "#/loomwright/5/queue",
@@ -86,6 +87,7 @@ describe("ProjectTabs", () => {
   it("each entry, on show, marks its link and shows its own component in the panel", () => {
     const expected: Record<string, string> = {
       backlog: "loomwright-backlog",
+      requirements: "lw-req-state",
       runs: "loomwright-runs",
       "automate-runs": "loomwright-automate-runs-state",
       queue: "loomwright-queue",

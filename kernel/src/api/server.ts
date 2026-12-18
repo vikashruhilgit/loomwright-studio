@@ -31,6 +31,7 @@ import { isManagerSlotWrite } from "../loomwright/project-crew.js";
 import { isAgentWorkspaceAdd } from "../agents/charter-reach.js";
 import { isMachineWatchWrite } from "../automate/machine-watch.js";
 import { isDiskActionWrite } from "../console/disk.js";
+import { isRequirementWrite } from "../console/requirements.js";
 import { isHealthActionWrite } from "../console/health.js";
 import { isMergeOverlapPolicyWrite } from "../loomwright/merge-overlap.js";
 import { isWaveModeWrite } from "../loomwright/wave-mode.js";
@@ -865,6 +866,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D133: a disk cleanup is the owner's command from the disk page; a kernel-started session never asks for one.
       req.resume();
       send(res, 403, { error: "session_refused", message: "a disk cleanup is the owner's command from the disk page: a session can't ask for one" });
+      return;
+    }
+    if (isRequirementWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D135: a requirements conversation is the owner's, from the Requirements tab; a kernel-started session never starts or answers one.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "a requirements conversation is the owner's, from the Requirements tab: a session can't start or answer one" });
       return;
     }
     if (isLaneAnswerWrite(req.method, path) && seenClientOf(req.headers) === "session") {
