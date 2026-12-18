@@ -690,6 +690,25 @@ function checkPolicy(policy: unknown): ToolPolicy {
   ) {
     throw new SessionError("invalid_params", "policy heldLoomwrightSteps must be an array of {script, except, why}");
   }
+  if (p.releasedLoomwrightSubcommands !== undefined) {
+    const released: unknown = p.releasedLoomwrightSubcommands;
+    const held = (p.heldLoomwrightSteps ?? []) as readonly { script: string; except: readonly string[] }[];
+    // D135: a refused subcommand is released only as a held step: the same policy must hold that script for it.
+    const heldFor = (script: string, subcommand: string): boolean => held.some((h) => (h.script === script || h.script.endsWith(`/${script}`)) && !h.except.includes(subcommand));
+    if (
+      !Array.isArray(released) ||
+      !released.every(
+        (r: unknown) =>
+          typeof r === "object" &&
+          r !== null &&
+          typeof (r as { script?: unknown }).script === "string" &&
+          typeof (r as { subcommand?: unknown }).subcommand === "string" &&
+          heldFor((r as { script: string }).script, (r as { subcommand: string }).subcommand),
+      )
+    ) {
+      throw new SessionError("invalid_params", "policy releasedLoomwrightSubcommands must be an array of {script, subcommand}, each held by the policy's heldLoomwrightSteps");
+    }
+  }
   if (p.loomwrightDriverProfile !== undefined && !(LOOMWRIGHT_DRIVER_PROFILES as readonly unknown[]).includes(p.loomwrightDriverProfile)) {
     throw new SessionError("invalid_params", `policy loomwrightDriverProfile must be one of ${LOOMWRIGHT_DRIVER_PROFILES.join(", ")}`);
   }

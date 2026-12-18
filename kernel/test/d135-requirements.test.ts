@@ -22,7 +22,10 @@ import {
   MAX_TURN_TEXT,
   STARTING_GRACE_MS,
   closeRequirementThread,
+  drainRequirementRelays,
   firstPrompt,
+  publishHeld,
+  relayRequirementDecision,
   listRequirementThreads,
   replyRequirementThread,
   requirementThreadView,
@@ -31,7 +34,9 @@ import {
 } from "../src/loomwright/requirement-threads.js";
 import type { RequirementThreadDeps } from "../src/loomwright/requirement-threads.js";
 import { blobIdOf, isRequirementPath, readRequirementFile, requirementsView, walkCheckoutRequirements } from "../src/loomwright/requirements.js";
-import type { SessionRow } from "../src/sessions/types.js";
+import { matchLoomwrightScript } from "../src/sessions/loomwright-scripts.js";
+import { classifyToolCall, decideToolUse } from "../src/sessions/policy.js";
+import type { SessionRow, ToolPolicy } from "../src/sessions/types.js";
 import { Store } from "../src/store/store.js";
 import { fakeEventSessions } from "./session-fakes.js";
 
@@ -242,7 +247,7 @@ describe("starting a conversation", () => {
     const params = fake.started[0]!;
     expect(params.prompt).toBe('/loomwright:product-owner feature: "Let staff \\"swap\\" shifts" --brainstorm');
     const decl = cockpitActionsOf(contract()).find((a) => a.name === "product-owner")!.declaration!;
-    expect(params.policy).toEqual(cockpitStartPolicy(decl, [BRAINSTORM_FLAG]).policy);
+    expect(params.policy).toEqual(publishHeld(cockpitStartPolicy(decl, [BRAINSTORM_FLAG]).policy));
     expect(params).toMatchObject({ agent: "wright", model: "claude-test-model", permissionMode: "default", cwd: checkout, authUse: "run" });
     expect(params.claimHolder).toMatch(/^loomwright@/);
     expect(params.continueFrom).toBeUndefined();
@@ -439,5 +444,110 @@ describe("the routes", () => {
     await flush();
     expect(await handler("POST", "/loomwright/requirement-threads/:id/close")(req("POST", "", { id: String(threadId) }))).toMatchObject({ status: 200, body: { status: "closed" } });
     expect((await handler("GET", "/loomwright/requirement-threads/:id")(req("GET", "", { id: "9999" }))).status).toBe(404);
+  });
+});
+
+// ---- The publish, held for the owner, and the owner's decisions ---------------------------------------------------
+
+describe("the publish is one held step, never refused and never run unasked", () => {
+  const SCRIPTS = "/opt/lw/scripts";
+  const HELPERS = `${SCRIPTS}/automate-helpers.sh`;
+  const base = (over: Partial<ToolPolicy> = {}): ToolPolicy => ({ allowedTools: ["Bash"], allowedBashPrefixes: [], loomwrightScripts: ["automate-helpers.sh"], ...over });
+
+  it("publishHeld releases meta-publish and holds it: a hold that exempted it is tightened, a missing one added", () => {
+    const exempt = publishHeld(base({ heldLoomwrightSteps: [{ script: "automate-helpers.sh", except: ["backlog", "meta-publish"], why: "declared" }] }));
+    expect(exempt.heldLoomwrightSteps).toEqual([{ script: "automate-helpers.sh", except: ["backlog"], why: "declared" }]);
+    expect(exempt.releasedLoomwrightSubcommands).toEqual([{ script: "automate-helpers.sh", subcommand: "meta-publish" }]);
+    expect(publishHeld(base()).heldLoomwrightSteps).toEqual([{ script: "automate-helpers.sh", except: [], why: "publishes requirement files to the project's metadata branch" }]);
+    // A policy that never admits the helper is left as it is.
+    const none = base({ loomwrightScripts: [] });
+    expect(publishHeld(none)).toBe(none);
+  });
+
+  it("the rail admits a released subcommand only at the first position, and no other refused one", () => {
+    const released = [{ script: "automate-helpers.sh", subcommand: "meta-publish" }];
+    const call = `bash ${HELPERS} meta-publish --paths-from /tmp/p.txt --root /repo`;
+    expect(matchLoomwrightScript(call, [HELPERS])).toBeUndefined();
+    expect(matchLoomwrightScript(call, [HELPERS], undefined, undefined, false, released)).toBe(HELPERS);
+    for (const other of ["trail-pr", "closeout", "wave-build", "lane-launch", "meta-publish=x"]) {
+      expect(matchLoomwrightScript(`bash ${HELPERS} ${other}`, [HELPERS], undefined, undefined, false, released), other).toBeUndefined();
+    }
+    // meta-sync.sh reads its refused words at any position: a release never reaches it.
+    expect(matchLoomwrightScript(`bash ${SCRIPTS}/meta-sync.sh push`, [`${SCRIPTS}/meta-sync.sh`], undefined, undefined, false, [{ script: "meta-sync.sh", subcommand: "push" }])).toBeUndefined();
+  });
+
+  it("the gate lets the released call reach the rail, which holds it as a loomwright step", () => {
+    const policy = { ...publishHeld(base({ heldLoomwrightSteps: [{ script: "automate-helpers.sh", except: ["backlog", "item-state"], why: "egress" }] })), admittedScriptPaths: [HELPERS] };
+    const call = `bash ${HELPERS} meta-publish --paths-from /tmp/p.txt --root /repo`;
+    expect(decideToolUse(policy, "Bash", { command: call })).toMatchObject({ decision: "allow" });
+    expect(decideToolUse({ ...policy, releasedLoomwrightSubcommands: undefined }, "Bash", { command: call })).toMatchObject({ decision: "deny", reason: "bash_prefix_not_allowed" });
+    const classed = classifyToolCall("Bash", { command: call }, { dataDir: join(tmp, "data"), homeDir: tmp, cwd: checkout, admittedScriptPaths: [HELPERS], heldLoomwrightSteps: policy.heldLoomwrightSteps });
+    expect(classed).toMatchObject({ kind: "outward", action: "loomwright_step automate-helpers.sh meta-publish: egress" });
+  });
+});
+
+describe("an owner decision on a conversation's card", () => {
+  function approval(id: number, session: number, status: "approved" | "denied" | "pending", command = "bash /opt/lw/scripts/automate-helpers.sh meta-publish --paths-from /tmp/p.txt --root /repo"): void {
+    store
+      .prepare("INSERT INTO approvals (id, requesting_agent, requesting_session, action, payload_json, status, decision) VALUES (?, 'wright', ?, ?, ?, ?, ?)")
+      .run(id, session, "loomwright_step automate-helpers.sh meta-publish: publishes", JSON.stringify({ tool: "Bash", input: { command } }), status, status === "approved" ? "once" : status === "denied" ? "deny" : null);
+  }
+
+  async function threadWithEndedTurn(): Promise<Env & { thread: number }> {
+    const e = env();
+    const started = await startRequirementThread(e.deps, { workspaceId: e.ws, text: "first" });
+    if (!started.ok) throw new Error("not started");
+    return { ...e, thread: started.thread.id };
+  }
+
+  it("is the conversation's: an approval becomes its next turn, which runs the approved command again under its own policy", async () => {
+    const { deps, fake, thread } = await threadWithEndedTurn();
+    store.pragma("foreign_keys = OFF");
+    approval(71, 300, "approved");
+    // The card was decided while the turn still ran: recorded, and told once the turn ends.
+    expect(relayRequirementDecision(store, "approval:71", T0)).toBe(true);
+    expect(fake.started).toHaveLength(1);
+    fake.end(300, "completed");
+    await flush();
+    await flush();
+    expect(fake.started).toHaveLength(2);
+    expect(fake.started[1]).toMatchObject({ continueFrom: 300, agent: "wright" });
+    expect(fake.started[1]!.prompt).toContain("The owner approved this held step in Studio: loomwright_step automate-helpers.sh meta-publish");
+    expect(fake.started[1]!.prompt).toContain("bash /opt/lw/scripts/automate-helpers.sh meta-publish --paths-from /tmp/p.txt --root /repo");
+    expect(fake.started[1]!.policy).toEqual(fake.started[0]!.policy);
+    const turns = threadTurns(store, thread);
+    expect(turns.map((t) => [t.status, t.text])).toEqual([
+      ["done", "first"],
+      ["running", "Approved in Studio: loomwright_step automate-helpers.sh meta-publish: publishes"],
+    ]);
+    // Recorded once: a redelivery relays nothing more.
+    expect(relayRequirementDecision(store, "approval:71", T0)).toBe(true);
+    await drainRequirementRelays(deps, thread);
+    expect(fake.started).toHaveLength(2);
+  });
+
+  it("a denial starts nothing and is told in the owner's next message", async () => {
+    const { deps, fake, thread } = await threadWithEndedTurn();
+    fake.end(300, "completed");
+    await flush();
+    store.pragma("foreign_keys = OFF");
+    approval(72, 300, "denied");
+    expect(relayRequirementDecision(store, "approval:72", T0)).toBe(true);
+    await flush();
+    expect(fake.started).toHaveLength(1);
+    expect((await replyRequirementThread(deps, { threadId: thread, text: "Keep it local for now" })).ok).toBe(true);
+    expect(fake.started[1]!.prompt).toBe("The owner declined this held step in Studio: loomwright_step automate-helpers.sh meta-publish: publishes. Don't run it; say what that leaves undone.\n\nThe owner's message:\nKeep it local for now");
+    expect(threadTurns(store, thread)[1]?.text).toBe("Keep it local for now");
+  });
+
+  it("is not the conversation's for another session, a pending card, or another source", async () => {
+    await threadWithEndedTurn();
+    store.pragma("foreign_keys = OFF");
+    approval(73, 999, "approved");
+    approval(74, 300, "pending");
+    expect(relayRequirementDecision(store, "approval:73", T0)).toBe(false);
+    expect(relayRequirementDecision(store, "approval:74", T0)).toBe(false);
+    expect(relayRequirementDecision(store, "telegram:1", T0)).toBe(false);
+    expect(relayRequirementDecision(store, null, T0)).toBe(false);
   });
 });

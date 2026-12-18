@@ -316,6 +316,7 @@ describe("migrations", () => {
         "standing_answers",
         "requirement_threads",
         "requirement_turns",
+        "requirement_relays",
       ].sort(),
     );
     for (const later of ["hooks_installed"]) {
@@ -2036,7 +2037,7 @@ describe("migration 27: loomwright_cockpit", () => {
 
     const store = open();
     expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([42, "requirement_threads"]);
-    expect(tableNames(store)).toEqual([...beforeTables, ...COCKPIT_TABLES, "automate_run_order", "loomwright_project_crew", "project_question_settings", "lane_runs", "lane_usage", "lane_log_reads", "lane_sessions", "gateway_channels", "gateway_messages", "gateway_nonces", "gateway_drafts", "gateway_inbound", "standing_answers", "requirement_threads", "requirement_turns"].sort());
+    expect(tableNames(store)).toEqual([...beforeTables, ...COCKPIT_TABLES, "automate_run_order", "loomwright_project_crew", "project_question_settings", "lane_runs", "lane_usage", "lane_log_reads", "lane_sessions", "gateway_channels", "gateway_messages", "gateway_nonces", "gateway_drafts", "gateway_inbound", "standing_answers", "requirement_threads", "requirement_turns", "requirement_relays"].sort());
     expect(store.prepare("SELECT path, repo FROM saved_workspaces").all()).toEqual([{ path: "/w/a", repo: "o/r" }]);
     for (const table of COCKPIT_TABLES) expect(store.prepare(`SELECT count(*) FROM ${table}`).pluck().get(), table).toBe(0);
     store.close();
@@ -2119,7 +2120,7 @@ describe("migration 28: loomwright_mode_reset", () => {
     const store = open();
     expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([42, "requirement_threads"]);
     expect(modes(store)).toEqual(before);
-    expect(tableNames(store)).toEqual([...beforeTables, "automate_run_order", "loomwright_project_crew", "project_question_settings", "lane_runs", "lane_usage", "lane_log_reads", "lane_sessions", "gateway_channels", "gateway_messages", "gateway_nonces", "gateway_drafts", "gateway_inbound", "standing_answers", "requirement_threads", "requirement_turns"].sort());
+    expect(tableNames(store)).toEqual([...beforeTables, "automate_run_order", "loomwright_project_crew", "project_question_settings", "lane_runs", "lane_usage", "lane_log_reads", "lane_sessions", "gateway_channels", "gateway_messages", "gateway_nonces", "gateway_drafts", "gateway_inbound", "standing_answers", "requirement_threads", "requirement_turns", "requirement_relays"].sort());
     expect(store.prepare("SELECT path, repo FROM saved_workspaces").all()).toEqual([{ path: "/w/a", repo: "o/r" }]);
     expect(store.prepare<[string], string>("SELECT sql FROM sqlite_master WHERE name = ?").pluck().get("loomwright_action_modes")).toMatch(/CHECK \(set_by IN \('owner', 'kernel'\)\)/);
     store.close();

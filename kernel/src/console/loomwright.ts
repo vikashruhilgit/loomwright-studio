@@ -77,6 +77,7 @@
 // (`kernel/test/feature-seams.test.ts` pins the module graph).
 import type { BaseEnv } from "../auth/types.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse, DueWorkFn } from "../features/contribution.js";
+import { registerRequirementRelay } from "../loomwright/requirement-threads.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import type { DueWorkContext, EventSessions, LoomwrightInstallSettings } from "../loop/types.js";
 import { resolveLoomwrightInstall } from "../loomwright/active-install.js";
@@ -332,6 +333,8 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
   });
   const engine: Engine = { store, deps, reports, actions, resolveInstall, signalsSeen: new Map(), overlapReads: { lanes: new SlowReads(), pr: new SlowReads() } };
   ENGINES.set(store, engine);
+  // D135: an owner decision on a Requirements conversation's card continues that conversation on this engine.
+  const unregisterRelay = registerRequirementRelay(store, () => cockpitEngineFor(store));
   const unregisterTools = registerCockpitToolEngine(store, {
     overview: () => listSavedWorkspaces(store).map((ws) => overviewRow(engine, ws, undefined, { bodies: cachedReportBodies(store, ws) })),
     workspace: (id) => {
@@ -388,6 +391,7 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
     }
     unregisterTools();
     unregisterReadiness();
+    unregisterRelay();
   };
 }
 

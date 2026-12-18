@@ -26,7 +26,7 @@ import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { errorMessage } from "../loop/internal.js";
 import { studioClaimHolder } from "../sessions/kernel-env.js";
 import { hasEnded } from "../sessions/types.js";
-import type { SessionHandle, SessionStatus } from "../sessions/types.js";
+import type { HeldLoomwrightStep, SessionHandle, SessionStatus, ToolPolicy } from "../sessions/types.js";
 import type { Store } from "../store/store.js";
 import { cockpitStartPolicy, startEffect } from "./action-policy.js";
 import { COCKPIT_RUN_AGENT, cockpitActionsOf } from "./actions.js";
@@ -165,11 +165,39 @@ function startShape(deps: RequirementThreadDeps, workspaceId: number, brainstorm
       model: settings.model,
       permissionMode: settings.permissionMode,
       cwd: target.workspace.path,
-      policy: cockpitStartPolicy(action.declaration, args).policy,
+      policy: publishHeld(cockpitStartPolicy(action.declaration, args).policy),
       authUse: "run" as const,
       ...(outward && typeof target.workspace.repo === "string" ? { claimHolder: studioClaimHolder(target.workspace.repo, hostname()) } : {}),
     },
   };
+}
+
+/** The Loomwright helper whose subcommand publishes requirement files to the meta branch. */
+export const PUBLISH_SCRIPT = "automate-helpers.sh";
+export const PUBLISH_SUBCOMMAND = "meta-publish";
+const PUBLISH_WHY = "publishes requirement files to the project's metadata branch";
+
+/**
+ * D135: the conversation's policy with the product-owner's publish released as one held step. `meta-publish` is on the
+ * fixed refused list (28j: it pushes the metadata branch past `meta-sync.sh push`'s refusal), so without this the
+ * product-owner's publish is refused and never reaches the owner. Here it is asked for only as a held step: the
+ * helper is held for it (a declared hold that exempts it is tightened, a missing one added), so every publish is one
+ * approval card and runs only on the owner's Allow once. No other refused subcommand is released. Pure.
+ */
+export function publishHeld(policy: ToolPolicy): ToolPolicy {
+  if (!(policy.loomwrightScripts ?? []).includes(PUBLISH_SCRIPT)) return policy;
+  const held = [...(policy.heldLoomwrightSteps ?? [])];
+  const at = held.findIndex((h) => h.script === PUBLISH_SCRIPT);
+  if (at === -1) held.push(Object.freeze({ script: PUBLISH_SCRIPT, except: Object.freeze([]), why: PUBLISH_WHY }));
+  else {
+    const prior = held[at] as HeldLoomwrightStep;
+    if (prior.except.includes(PUBLISH_SUBCOMMAND)) held[at] = Object.freeze({ ...prior, except: Object.freeze(prior.except.filter((w) => w !== PUBLISH_SUBCOMMAND)) });
+  }
+  return Object.freeze({
+    ...policy,
+    heldLoomwrightSteps: Object.freeze(held),
+    releasedLoomwrightSubcommands: Object.freeze([Object.freeze({ script: PUBLISH_SCRIPT, subcommand: PUBLISH_SUBCOMMAND })]),
+  });
 }
 
 /** Record turn `turnId`'s end from its session, unless the turn was already closed. */
@@ -213,6 +241,8 @@ async function runTurn(deps: RequirementThreadDeps, thread: RequirementThreadRow
     .finally(() => {
       liveHandles(store).delete(turnId);
       deps.metaFetch?.(thread.workspace_id);
+      // D135: a decision that came in while this turn ran is the conversation's next turn.
+      void drainRequirementRelays(deps, thread.id).catch(() => undefined);
     });
   return { ok: true, thread: getThread(store, thread.id) as RequirementThreadRow, turn: getTurn(store, turnId) };
 }
@@ -266,8 +296,144 @@ export async function replyRequirementThread(deps: RequirementThreadDeps, input:
   const shape = startShape(deps, thread.workspace_id, thread.brainstorm === 1);
   if (!shape.ok) return shape;
   const now = deps.actions.now().toISOString();
-  const turnId = Number(store.prepare<[number, string, string]>("INSERT INTO requirement_turns (thread_id, text, status, started_at) VALUES (?, ?, 'running', ?)").run(thread.id, text, now).lastInsertRowid);
-  return runTurn(deps, thread, turnId, text, last.session_id);
+  const pending = pendingRelays(store, thread.id);
+  const turnId = store.transaction(() => {
+    const id = Number(store.prepare<[number, string, string]>("INSERT INTO requirement_turns (thread_id, text, status, started_at) VALUES (?, ?, 'running', ?)").run(thread.id, text, now).lastInsertRowid);
+    markRelayed(store, pending, id);
+    return id;
+  });
+  const prompt = pending.length === 0 ? text : `${relayNote(pending)}\n\nThe owner's message:\n${text}`;
+  return runTurn(deps, thread, turnId, prompt, last.session_id);
+}
+
+// ---- D135: the owner's decisions on a conversation's cards ---------------------------------------------------------
+
+/** One `requirement_relays` row. */
+export interface RequirementRelayRow {
+  readonly approval_id: number;
+  readonly thread_id: number;
+  readonly decision: "approved" | "denied";
+  readonly action: string;
+  readonly command: string | null;
+  readonly decided_at: string;
+  readonly turn_id: number | null;
+}
+
+/** How each store's conversations reach the cockpit engine (`registerRequirementRelay`, set with the engine). */
+const RELAY_DEPS = new WeakMap<Store, () => RequirementThreadDeps | undefined>();
+
+/** Let `relayRequirementDecision` start turns on `store` through `depsOf`; the return unregisters it. */
+export function registerRequirementRelay(store: Store, depsOf: () => RequirementThreadDeps | undefined): () => void {
+  RELAY_DEPS.set(store, depsOf);
+  return () => {
+    if (RELAY_DEPS.get(store) === depsOf) RELAY_DEPS.delete(store);
+  };
+}
+
+/** The conversation whose turn session `sessionId` answered, or undefined. */
+export function threadOfSession(store: Store, sessionId: number): number | undefined {
+  const id = store.prepare<[number], number>("SELECT thread_id FROM requirement_turns WHERE session_id = ? ORDER BY id DESC LIMIT 1").pluck().get(sessionId);
+  return typeof id === "number" ? id : undefined;
+}
+
+/**
+ * For the brain's `message` handler: the queued decision `sourceRef` (`approval:<id>`) on a card that a Requirements
+ * conversation's session raised. Such a decision belongs to that conversation, not to Wright's chat: it is recorded
+ * once (`requirement_relays`), an approval becomes the conversation's next turn (`drainRequirementRelays`, which runs
+ * the approved step again under the conversation's own policy, so the owner's one-shot grant lets it through), and a
+ * denial is told in the owner's next message. True when the decision was this module's (the brain then starts
+ * nothing); false for any other source or session.
+ */
+export function relayRequirementDecision(store: Store, sourceRef: string | null | undefined, at: Date = new Date()): boolean {
+  const m = /^approval:([1-9]\d*)$/.exec(sourceRef ?? "");
+  if (m === null) return false;
+  const approvalId = Number(m[1]);
+  const row = store
+    .prepare<[number], { requesting_session: number | null; status: string; action: string; payload_json: string | null }>("SELECT requesting_session, status, action, payload_json FROM approvals WHERE id = ?")
+    .get(approvalId);
+  if (row === undefined || row.requesting_session === null) return false;
+  const threadId = threadOfSession(store, row.requesting_session);
+  if (threadId === undefined) return false;
+  if (row.status !== "approved" && row.status !== "denied") return false;
+  store
+    .prepare<[number, number, string, string, string | null, string]>("INSERT OR IGNORE INTO requirement_relays (approval_id, thread_id, decision, action, command, decided_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(approvalId, threadId, row.status, row.action.slice(0, 500), commandOf(row.payload_json), at.toISOString());
+  const deps = RELAY_DEPS.get(store)?.();
+  if (deps !== undefined) void drainRequirementRelays(deps, threadId).catch(() => undefined);
+  return true;
+}
+
+/** The Bash command a rail approval's payload holds, clipped, or null. */
+function commandOf(payloadJson: string | null): string | null {
+  if (payloadJson === null) return null;
+  try {
+    const p = JSON.parse(payloadJson) as { input?: { command?: unknown } };
+    return typeof p.input?.command === "string" ? p.input.command.slice(0, 4000) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Thread `threadId`'s decisions not yet told to it, oldest first. */
+function pendingRelays(store: Store, threadId: number): RequirementRelayRow[] {
+  return store.prepare<[number], RequirementRelayRow>("SELECT * FROM requirement_relays WHERE thread_id = ? AND turn_id IS NULL ORDER BY approval_id").all(threadId);
+}
+
+function markRelayed(store: Store, rows: readonly RequirementRelayRow[], turnId: number): void {
+  const mark = store.prepare<[number, number]>("UPDATE requirement_relays SET turn_id = ? WHERE approval_id = ? AND turn_id IS NULL");
+  for (const r of rows) mark.run(turnId, r.approval_id);
+}
+
+/** The kernel's words to the session for decisions `rows` (the actions and commands are the session's own, as data). */
+function relayNote(rows: readonly RequirementRelayRow[]): string {
+  return rows
+    .map((r) =>
+      r.decision === "approved"
+        ? `The owner approved this held step in Studio: ${r.action}.${r.command === null ? "" : ` Run exactly this command again now, unchanged; it is allowed once:\n${r.command}`}\nThen say what it printed.`
+        : `The owner declined this held step in Studio: ${r.action}. Don't run it; say what that leaves undone.`,
+    )
+    .join("\n\n");
+}
+
+/** The owner's bubble for an approval-relay turn. */
+function relayBubble(rows: readonly RequirementRelayRow[]): string {
+  return turnTextOf(`Approved in Studio: ${rows.map((r) => r.action).join("; ")}`);
+}
+
+function turnTextOf(text: string): string {
+  return text.length > MAX_TURN_TEXT ? `${text.slice(0, MAX_TURN_TEXT - 1)}…` : text;
+}
+
+/**
+ * Start thread `threadId`'s next turn for its approved decisions not yet told, when it is open, no turn runs and its
+ * last session can be continued; else leave them for later (the running turn's end, or the owner's next message).
+ */
+export async function drainRequirementRelays(deps: RequirementThreadDeps, threadId: number): Promise<ThreadAnswer | undefined> {
+  const store = deps.actions.store;
+  const thread = getThread(store, threadId);
+  if (thread === undefined || thread.status !== "open") return undefined;
+  const turns = threadTurns(store, threadId);
+  if (turns.some((t) => t.status === "running")) return undefined;
+  const pending = pendingRelays(store, threadId);
+  if (!pending.some((r) => r.decision === "approved")) return undefined;
+  const last = [...turns].reverse().find((t) => t.session_id !== null);
+  if (last === undefined || last.session_id === null) return undefined;
+  const session = deps.actions.sessions.getSession(last.session_id);
+  if (session === undefined || !hasEnded(session.status) || session.status === "interrupted" || session.status === "orphaned") return undefined;
+  const shape = startShape(deps, thread.workspace_id, thread.brainstorm === 1);
+  if (!shape.ok) return undefined;
+  const now = deps.actions.now().toISOString();
+  const turnId = store.transaction(() => {
+    // Read again inside the write: a reply or another drain may have taken them since.
+    if (store.prepare<[number], number>("SELECT COUNT(*) FROM requirement_turns WHERE thread_id = ? AND status = 'running'").pluck().get(threadId) !== 0) return undefined;
+    const rows = pendingRelays(store, threadId);
+    if (!rows.some((r) => r.decision === "approved")) return undefined;
+    const id = Number(store.prepare<[number, string, string]>("INSERT INTO requirement_turns (thread_id, text, status, started_at) VALUES (?, ?, 'running', ?)").run(threadId, relayBubble(rows.filter((r) => r.decision === "approved")), now).lastInsertRowid);
+    markRelayed(store, rows, id);
+    return { id, rows };
+  });
+  if (turnId === undefined) return undefined;
+  return runTurn(deps, thread, turnId.id, relayNote(turnId.rows), last.session_id);
 }
 
 /** The owner closes thread `threadId` (kept, never deleted). Refused while a turn runs. */

@@ -43,11 +43,22 @@ apply, and its tokens count against Wright (D24, D42).
   composer, and the kernel starts a new session that continues the same SDK conversation (`continueFrom`, the brain
   threads' mechanism) with the owner's words as its prompt. One turn runs at a time; the composer waits while one does.
 - **Publish.** Loomwright's product-owner writes its stories into the checkout and then publishes them with
-  `automate-helpers.sh meta-publish`. Loomwright declares that helper an approval step for `product-owner`
-  (`approval_steps`: egress, memory branch), so the session manager holds that call as an approval card. The card sits in
-  the thread under the draft's preview, so the owner reads exactly what will be pushed and then approves or declines it.
+  `automate-helpers.sh meta-publish`. That subcommand is on the kernel's fixed refused list (28j: it pushes the
+  metadata branch), and that refusal fires before any hold, so Loomwright's declared approval step alone never raises a
+  card for it: the first live run was refused `bash_prefix_not_allowed` on every try. The conversation's policy
+  therefore releases exactly that one subcommand, and only as a held step (`ToolPolicy.releasedLoomwrightSubcommands`,
+  set by the kernel in `publishHeld`, never by a charter or the brain). The session manager refuses a policy whose
+  release its own `heldLoomwrightSteps` do not hold, and the rail admits the release only at the first argument. Every
+  other refused subcommand stays refused. So each publish is one approval card. It sits in the thread under the draft's
+  preview, so the owner reads exactly what will be pushed and then allows it once or declines it.
   Studio never writes the meta branch: Loomwright's own `meta-publish` does, only after the owner's approval (invariants
   3, 4). Declining leaves the files in the checkout as drafts. The owner can keep discussing and say "publish" again.
+- **A decision continues the conversation.** A held step is refused to the session that asked, which ends its turn. The
+  owner's decision on the card then belongs to that conversation, not to Wright's chat: the kernel records it
+  (`requirement_relays`) and the brain's message handler starts nothing for it. An approval becomes the conversation's
+  next turn, which continues the same session under the same policy and tells it to run the approved command again
+  unchanged. The approval's one-shot grant then lets exactly that payload through. A denial is told in the owner's next
+  message.
 - **Files of this conversation.** At its start the kernel notes each checkout requirement file's blob id. The thread
   lists every file created or changed since then, each marked `draft` or `published` (its content matches the meta
   branch), with its preview.
@@ -79,7 +90,10 @@ refresh.
 - **Studio publishing the draft itself** (`meta-sync.sh push` from the kernel). That would put the meta branch's writer
   outside Loomwright and outside the approval gate.
 - **A Studio "publish" button that runs `meta-publish` directly.** The same objection. The owner asks the product-owner
-  to publish, and Loomwright's declared approval step holds the call.
+  to publish, and the call is held as one card.
+- **Releasing `meta-publish` without a hold, or lifting the fixed refusal for every session.** Either would let a
+  session push the metadata branch unasked. The release is one subcommand, for this conversation's policy only, and
+  only where the same policy holds it.
 - **Drafts in a Studio store.** The product-owner already writes drafts into the checkout. A second copy would drift.
 
 ## 5. Known limits (checked live, see the PR)
