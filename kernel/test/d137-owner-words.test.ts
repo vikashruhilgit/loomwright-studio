@@ -88,10 +88,21 @@ describe("D137: ownerWords", () => {
       "Try running `/automate` again.",
       "You could launch a /automate run to retry this.",
       "Re-running /review-pr would clear it.",
+      // Round 6: command words beyond the short list, and any command span given as an instruction.
+      "Run `docker system prune` to free the disk.",
+      "Execute `launchctl kickstart -k gui/501/x` to restart it.",
+      "Paste `mkdir -p x` into a terminal.",
       "Run node tools/fix first.",
     ]) {
       expect(ownerWords(text), text).toEqual({ text: "", dropped: 1 });
     }
+  });
+
+  it("drops an instruction split over two lines, both halves (round 6)", () => {
+    expect(ownerWords("You should run this again:\n`/automate`")).toEqual({ text: "", dropped: 1 });
+    expect(ownerWords("Two PRs wait.\nTo retry, run:\n- `docker system prune`\nThen merge.")).toEqual({ text: "Two PRs wait.\nThen merge.", dropped: 1 });
+    // A line ending in a colon before ordinary text is judged alone.
+    expect(ownerWords("Two requirement files conflict:\n- item-10.md")).toEqual({ text: "Two requirement files conflict:\n- item-10.md", dropped: 0 });
   });
 
   it("keeps ordinary prose that only resembles an internal", () => {
@@ -106,6 +117,9 @@ describe("D137: ownerWords", () => {
     ]) {
       expect(ownerWords(text), text).toEqual({ text, dropped: 0 });
     }
+    // An option label in a code span is no command: it stays, without its backticks.
+    expect(ownerWords("Pick `Keep slot` on the card.")).toEqual({ text: "Pick Keep slot on the card.", dropped: 0 });
+    expect(ownerWords("Use `Keep slot, always unavailable` here.")).toEqual({ text: "Use Keep slot, always unavailable here.", dropped: 0 });
     expect(proseInternal("(--parallel)")).toBe(true);
     expect(proseInternal("-")).toBe(false);
   });

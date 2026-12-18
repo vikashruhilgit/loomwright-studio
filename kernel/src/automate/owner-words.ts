@@ -8,7 +8,8 @@
 //   a plugin slash command or one with arguments (`/loomwright:automate …`, `/automate --resume x`; a bare `/verify`
 //   only names a feature), a shell command line (`bash …`, `git show …`, `gh pr …`), a shell script (any `*.sh`), a
 //   script invocation of another kind (`scripts/fix.py`, `node build.js`; a bare `app.ts` only names a source file),
-//   a slash command given as an instruction ("Run /automate again"), a command flag (`--resume`), a hook or tool name (`PreToolUse`, `loomwright_run_state`, `kernel_notify`,
+//   a slash command or a command span given as an instruction ("Run /automate again", "Run `docker system prune`",
+//   also when split over two lines: "run this again:" then `/automate`), a command flag (`--resume`), a hook or tool name (`PreToolUse`, `loomwright_run_state`, `kernel_notify`,
 //   `lane-status`), and an absolute or home path. A code span is judged whole (`isInternal`); bare prose is judged
 //   token by token (`proseInternal`), with a narrower snake_case and kebab-case test, so a run state written bare
 //   (`awaiting_merge`) or an ordinary hyphenated word stays, and with command lines recognised by their subcommand
@@ -23,7 +24,8 @@
 // Pure, builtins only: the CLI-safe parts may import it.
 
 /** A shell command word an owner-facing line never asks the owner to run. */
-const COMMAND_WORDS = /^(?:bash|sh|zsh|git|gh|npm|npx|node|claude|cat|sed|grep|ls|cd|rm|mv|cp|jq|curl|sqlite3|make|python3?)\b/;
+const COMMAND_WORDS =
+  /^(?:bash|sh|zsh|git|gh|npm|npx|pnpm|yarn|node|tsc|vitest|claude|cat|sed|awk|grep|rg|find|ls|cd|rm|rmdir|mv|cp|mkdir|touch|chmod|chown|ln|kill|pkill|killall|ps|lsof|jq|curl|wget|ssh|scp|rsync|tar|unzip|sqlite3|make|python3?|pip3?|brew|docker|kubectl|open|launchctl|defaults|codesign|xcodebuild|xcrun|sudo|export|source|echo|tail|head)\b/;
 /** A hook event name (Claude Code's). */
 const HOOK_NAMES = /\b(?:PreToolUse|PostToolUse|SessionStart|SessionEnd|SubagentStop|UserPromptSubmit|PreCompact)\b/;
 
@@ -60,8 +62,12 @@ const PROSE_TOOL = /^(?:loomwright|kernel|lane|run|meta|automate|studio|mcp)_[a-
  * should launch a new `/automate` run", "Try running `/automate` again"), backticks or not. A slash word only mentioned,
  * with no such verb before it ("the /verify row"), stays. Leaning to leave out: an owner never needs a slash command.
  */
-const COMMAND_INSTRUCTION =
-  /\b(?:re-?run|run|type|enter|invoke|execute|call|use|try|tries|tried|issue|launch|start|kick\s+off)(?:s|es|ning|ing|ed|d)?\b.*?(?:^|[\s`("'])\/[a-z][\w-]*(?![\w/])/i;
+const COMMAND_INSTRUCTION_VERB = String.raw`\b(?:re-?run|run|type|enter|invoke|execute|call|use|try|tries|tried|issue|launch|start|kick\s+off|paste)(?:s|es|ning|ing|ed|d)?\b`;
+/** A command line in a code span after an instruction verb: a span of two or more words ("Run `docker system prune`"). */
+/** The verbs that make a code span a command line; not "use", "try" or "start", which name an option ("Use `Keep slot`"). */
+const SPAN_INSTRUCTION_VERB = String.raw`\b(?:re-?run|run|type|paste|execute|invoke|issue)(?:s|es|ning|ing|ed|d)?\b`;
+const SPAN_INSTRUCTION = new RegExp(`${SPAN_INSTRUCTION_VERB}${String.raw`.*?` + "`" + String.raw`[^` + "`" + String.raw`\n]*\S\s+\S[^` + "`" + String.raw`\n]*` + "`"}`, "i");
+const COMMAND_INSTRUCTION = new RegExp(COMMAND_INSTRUCTION_VERB + String.raw`.*?(?:^|[\s("'` + "`" + String.raw`])\/[a-z][\w-]*(?![\w/])`, "i");
 
 /** Whether one bare prose token (punctuation trimmed) is an internal. Pure. */
 export function proseInternal(token: string): boolean {
@@ -84,7 +90,7 @@ function sentences(line: string): string[] {
 /** One sentence in owner words, or `null` when it names an internal. */
 function ownerSentence(sentence: string): string | null {
   const spans = [...sentence.matchAll(/`([^`\n]+)`/g)].map((m) => m[1] as string);
-  if (spans.some(isInternal) || COMMAND_INSTRUCTION.test(sentence)) return null;
+  if (spans.some(isInternal) || COMMAND_INSTRUCTION.test(sentence) || SPAN_INSTRUCTION.test(sentence)) return null;
   const prose = sentence.replace(/`[^`\n]*`/g, " ");
   if (PROSE_COMMAND.test(prose) || HOOK_NAMES.test(prose) || prose.split(/\s+/).some(proseInternal)) return null;
   return sentence.replace(/`([^`\n]+)`/g, (_m, inner: string) => (inner.indexOf("/", 1) > 0 ? (inner.split("/").pop() as string) : inner));
@@ -96,6 +102,9 @@ export interface OwnerWords {
   readonly dropped: number;
 }
 
+/** A line that is only a command: one code span, or one bare slash command, perhaps as a list item. */
+const LONE_COMMAND = /^\s*(?:(?:[-*]|\d+\.)\s+)?(?:`[^`\n]+`|\/[a-z][\w:-]*(?:\s+\S+)*)\s*[.!]?\s*$/;
+
 /** A `Details` heading: `**Details**`, `## Details`, `Details:`. */
 const DETAILS_HEADING = /^\s*(?:#{1,6}\s*|\*\*)?details(?:\*\*)?\s*:?\s*$/i;
 
@@ -106,7 +115,15 @@ export function ownerWords(text: string): OwnerWords {
   const out: string[] = [];
   let fenced = false;
   let details = false;
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i] as string;
+    // An instruction split over two lines ("You should run this again:" then a lone `/automate` or command span) is
+    // judged as one line, so neither half passes on its own.
+    const next = lines[i + 1];
+    if (!fenced && !details && /:\s*$/.test(line) && next !== undefined && LONE_COMMAND.test(next)) {
+      line = `${line.replace(/\s+$/, "")} ${next.trim()}`;
+      i += 1;
+    }
     if (/^\s*```/.test(line)) {
       if (!fenced) dropped += 1;
       fenced = !fenced;
