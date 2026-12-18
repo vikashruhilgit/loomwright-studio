@@ -165,6 +165,18 @@ describe("readMachine", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("reads every CLI not found when the shell runs past its limit after printing some (a partial read is not trusted)", async () => {
+    const calls: Call[] = [];
+    const partial = "__LWS_BIN claude /b/claude\n__LWS_BIN gh /b/gh\n";
+    for (const shell of [{ code: null, timedOut: true, stdout: partial }, { code: 1, stdout: partial }]) {
+      calls.length = 0;
+      const reading = await readMachine({ run: fakeRunner({ shell }, calls), fs: fakeFs({}), home: HOME, shell: "/bin/zsh", baseEnv: { HOME } });
+      expect(reading.shell_ok).toBe(false);
+      expect(reading.clis.filter((c) => c.found).map((c) => c.id)).toEqual([]);
+      expect(calls).toHaveLength(1);
+    }
+  });
+
   it("reads a claude login it can't parse as unknown", async () => {
     const reading = await readMachine({
       run: fakeRunner({ shell: { code: 0, stdout: "__LWS_BIN claude /b/claude\n" }, "/b/claude auth status": { code: 0, stdout: "not json" } }, []),
