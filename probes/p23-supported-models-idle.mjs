@@ -34,12 +34,16 @@ const drain = (async () => {
 
 const started = Date.now();
 try {
-  // PROBE_WAIT_INIT=1: wait for the session's initialize answer first, then ask.
-  let initCount = null;
-  if (process.env.PROBE_WAIT_INIT === '1') initCount = (await q.initializationResult()).models.length;
-  if (initCount !== null) console.log(JSON.stringify({ initModels: initCount, msToInit: Date.now() - started }));
+  // PROBE_WAIT_INIT=1: wait for the session's initialize answer first, then ask. The kernel reads its rows from
+  // `initializationResult().models` (kernel/src/detect/models.ts), so the probe logs that list's own fields and
+  // compares them, field for field, with `supportedModels()`'s.
+  const fields = (m) => ({ value: m.value, resolvedModel: m.resolvedModel, displayName: m.displayName, effort: m.supportedEffortLevels ?? null });
+  let initRows = null;
+  if (process.env.PROBE_WAIT_INIT === '1') initRows = (await q.initializationResult()).models.map(fields);
+  if (initRows !== null) console.log(JSON.stringify({ initModels: initRows.length, msToInit: Date.now() - started, initRows }, null, 1));
   const models = await Promise.race([q.supportedModels(), new Promise((_, reject) => setTimeout(() => reject(new Error('timeout after 60 s')), 60_000))]);
-  const rows = models.map((m) => ({ value: m.value, resolvedModel: m.resolvedModel, displayName: m.displayName, effort: m.supportedEffortLevels ?? null }));
+  const rows = models.map(fields);
+  if (initRows !== null) console.log(JSON.stringify({ initFieldsEqualSupported: JSON.stringify(initRows) === JSON.stringify(rows) }));
   console.log(JSON.stringify({ fakeKey: env.ANTHROPIC_API_KEY !== undefined, ms: Date.now() - started, count: rows.length, rows }, null, 1));
 } catch (err) {
   console.log(JSON.stringify({ fakeKey: env.ANTHROPIC_API_KEY !== undefined, threw: String(err?.message ?? err).split('\n')[0].slice(0, 200) }));
