@@ -130,7 +130,7 @@ describe("the live shape: the owner's Retry on #202 withdraws #200 and #201", ()
     expect(settled(RUN_STEP_LOOP_SETTLED_EVENT, c201)).toHaveLength(1);
   });
 
-  it("after the woken coordinator ends with L20 still held, the watchdog acts again a period later", async () => {
+  it("after the woken coordinator ends with L20 still held, the watchdog wakes once more, and (D149) asks no second card", async () => {
     launched(651, at(35), "failed:auth", AUTH_ERROR);
     store.prepare("UPDATE lane_runs SET coordinator_session = 651").run();
     watch(at(40));
@@ -142,12 +142,14 @@ describe("the live shape: the owner's Retry on #202 withdraws #200 and #201", ()
     launched(653, at(31 * 60), "completed");
     store.prepare("UPDATE lane_runs SET coordinator_session = 653").run();
     expect(watch(at(40 * 60))).toEqual([]);
-    // 653 completed, so a wake is allowed now: the ladder's first step (never taken for this wait), then a card again.
+    // 653 completed, so a wake is allowed now: the ladder's first step (never taken for this wait).
     expect(watch(at(52 * 60)).map((s) => s.step)).toEqual(["wake"]);
     store.prepare("UPDATE event_queue SET status = 'done' WHERE status = 'pending'").run();
     launched(655, at(53 * 60), "completed");
     store.prepare("UPDATE lane_runs SET coordinator_session = 655").run();
-    expect(watch(at(75 * 60)).map((s) => s.step)).toEqual(["card"]);
+    // D149: #200 was settled by a wake that came, and two wakes since left L20 in the same state: no second card.
+    expect(watch(at(75 * 60))).toEqual([]);
+    expect(watch(at(300 * 60))).toEqual([]);
   });
 });
 

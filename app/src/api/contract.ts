@@ -2601,6 +2601,12 @@ export interface LaneDetail {
   readonly tell: LaneTellState;
   /** D123: set only for a lane Loomwright reads `stalled` or `died`; null otherwise. */
   readonly continue?: LaneContinueState | null;
+  /**
+   * D149: what the lane waits for on purpose, in the kernel's words, when the stuck-lane watchdog leaves it alone (a
+   * Serialize hold behind a live lane, a merge park with its merge watcher running); null otherwise. Absent from an
+   * older kernel: read as null.
+   */
+  readonly waiting_for?: string | null;
 }
 
 /** D118: who acts next on a lane. */
