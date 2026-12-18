@@ -15,6 +15,7 @@ import type { AuthControl } from "../auth/choice.js";
 import type { AuthHealth, AuthProvider } from "../auth/types.js";
 import { localDay } from "../budget/index.js";
 import type { ToolCatalogue } from "../features/catalogue.js";
+import type { DetectorView } from "../detect/detector.js";
 import { UNAUTHENTICATED_ROUTE_PATHS, compileRoutePath, matchRoutePath } from "../features/contribution.js";
 import type { ContributedBrowserAnswer, KillSwitchView, OwnedRoute, StatusView } from "../features/contribution.js";
 import { awayState, countsAsOwnerSeen, isAwayWrite, markOwnerSeen, seenClientOf } from "../console/away.js";
@@ -162,6 +163,8 @@ export interface ApiServerOptions {
   readonly approvalApplier?: ApprovalApplier;
   /** The kernel's tool catalogue, passed on every contributed route request as `catalogue` (`GET /agents/:id` groups a member's tools by job with it). Default none. */
   readonly toolCatalogue?: ToolCatalogue;
+  /** D143: the machine detector, passed on every contributed route request as `detector` (`GET /detect`). Default none. */
+  readonly detector?: DetectorView;
   /**
    * The kernel's whole session manager, passed on every contributed route
    * request as `sessions` (a route that stops or kills one session reads it).
@@ -656,6 +659,8 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
   const applier = options.approvalApplier === undefined ? {} : { approvalApplier: options.approvalApplier };
   // The same: `catalogue` only when the composition built one (`startKernel` passes null when building it failed).
   const catalogued = options.toolCatalogue === undefined ? {} : { catalogue: options.toolCatalogue };
+  // The same: `detector` only when the composition built one (D143).
+  const detected = options.detector === undefined ? {} : { detector: options.detector };
   // The same: `sessions` only when the composition gave the whole manager.
   const managed = options.sessionManager === undefined ? {} : { sessions: options.sessionManager };
   // The same: `auth` only when the composition wired the auth controls.
@@ -1029,6 +1034,7 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
         ...managed,
         ...applier,
         ...catalogued,
+        ...detected,
         ...authed,
       });
       // The seam's body is JSON: serialized here, so a string answers a JSON
