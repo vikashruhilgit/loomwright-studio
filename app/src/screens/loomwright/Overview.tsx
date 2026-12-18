@@ -34,6 +34,7 @@ import {
   plainReportName,
   pluginVersion,
   readinessText,
+  reportCount,
   reportFailed,
   reportGroups,
   reportView,
@@ -140,7 +141,7 @@ function RunningNow({ workspace, view, live }: { readonly workspace: number; rea
                 {run.title}
               </a>
               {run.started === null ? null : <span className="loomwright-quiet">{`started ${run.started}`}</span>}
-              <span className="loomwright-quiet loomwright-mono loomwright-ws-run-id">{safe(id)}</span>
+              {run.title === safe(id) ? null : <span className="loomwright-quiet loomwright-mono loomwright-ws-run-id">{safe(id)}</span>}
             </li>
           );
         })}
@@ -223,9 +224,12 @@ function NeedsYou({ workspace, signals }: { readonly workspace: number; readonly
 function ReportsFold({ row }: { readonly row: LoomwrightWorkspaceOverview }) {
   if (row.reports.length === 0) return null;
   const groups = reportGroups(row.reports, row.signals);
-  const failed = groups.surfaced.filter((r) => !r.running && (reportFailed(r) || r.stale)).length;
+  // Counted by what each line shows: a stale body that still carries signals counts "with signals" (its line notes
+  // the staleness); only a failure, or a stale body with nothing found, counts "failed or stale".
   const going = groups.surfaced.filter((r) => r.running).length;
-  const found = groups.surfaced.length - failed - going;
+  const found = groups.surfaced.filter((r) => !r.running && !reportFailed(r) && (reportCount(r, row.signals) ?? 0) > 0).length;
+  const failed = groups.surfaced.length - going - found;
+  const opens = groups.surfaced.some((r) => !r.running && (reportFailed(r) || r.stale));
   const parts = [
     going > 0 ? `${going} running` : null,
     found > 0 ? `${found} with signals` : null,
@@ -234,7 +238,7 @@ function ReportsFold({ row }: { readonly row: LoomwrightWorkspaceOverview }) {
     groups.quiet.length > 0 ? `${groups.quiet.reduce((n, g) => n + g.reports.length, 0)} found nothing` : null,
   ].filter((p): p is string => p !== null);
   return (
-    <details className="loomwright-ws-reports" open={failed > 0 ? true : undefined} data-testid="loomwright-reports">
+    <details className="loomwright-ws-reports" open={opens ? true : undefined} data-testid="loomwright-reports">
       <summary>
         <Chevron />
         <span className="loomwright-ws-section-title">Reports</span>

@@ -51,6 +51,8 @@ describe("the overview", () => {
     // D131: what runs leads the card: the run links to its page, the lane to its block, the session is a line.
     const now = within(first.getByTestId("loomwright-running"));
     expect(now.getByRole("link", { name: "automate-9" }).getAttribute("href")).toBe("#/loomwright/1/automate-runs?run=automate-9");
+    // An id with no stamp is its own title, so it is not repeated beside the link.
+    expect(now.getByTestId("loomwright-running-run").textContent).toBe("automate-9");
     expect(now.getByRole("link", { name: "L2" }).getAttribute("href")).toBe("#/loomwright/1/lanes?run=automate-9&lane=L2");
     expect(now.getByTestId("loomwright-running-session").textContent).toBe("Session 4 (wright, running)");
     expect(first.getByTestId("loomwright-readiness").textContent).toBe("5 of 8 ready");
@@ -220,6 +222,14 @@ describe("the overview", () => {
     expect(parked.getByRole("link", { name: "A run is parked" }).getAttribute("href")).toBe("#/loomwright/2/queue");
     expect(parked.getByTestId("loomwright-attention").textContent).toBe("No signals");
     expect(parked.queryByRole("heading", { level: 3 })).toBeNull();
+  });
+
+  it("D131: a stale report that still carries signals counts \"with signals\" in the fold's summary, and opens the fold", async () => {
+    const fake = kernel(() => [row(1, { reports: [report("backlog", { stale: true, status: "failed", reason: "exit 1", has_result: true }), report("janitor", { stale: true })], signals: [signal("j1")] })]);
+    const [only] = await open(fake);
+    const card = within(only as HTMLElement);
+    expect(card.getByTestId("loomwright-reports-summary").textContent).toBe("2 · 1 with signals · 1 failed or stale");
+    expect(card.getByTestId("loomwright-reports").hasAttribute("open")).toBe(true);
   });
 
   it("D131: a session still starting counts as running: the card shows it, never \"Nothing running\"", async () => {
