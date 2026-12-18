@@ -1,6 +1,6 @@
 // D135: a requirements conversation with Loomwright's `/product-owner`, owned by the kernel (invariant 2).
 //
-// A thread is one conversation in one saved project (`requirement_threads`, migration 43); a turn is one of the owner's
+// A thread is one conversation in one saved project (`requirement_threads`, migration 44); a turn is one of the owner's
 // messages and the kernel session that answers it (`requirement_turns`).
 //
 // - The first turn starts `/loomwright:product-owner feature: "<the owner's words>" [--brainstorm]` (`firstPrompt`).

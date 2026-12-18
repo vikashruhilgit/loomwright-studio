@@ -51,7 +51,7 @@ describe("D142: migration 42 indexes events by kind", () => {
     expect([eventsByKindIndex.version, eventsByKindIndex.name]).toEqual([42, "events_by_kind_index"]);
     const cols = env.store.prepare<[], { name: string }>("SELECT name FROM pragma_index_info('events_by_kind_id') ORDER BY seqno").all();
     expect(cols.map((c) => c.name)).toEqual(["kind", "id"]);
-    expect(migrations.at(-2)).toBe(eventsByKindIndex);
+    expect(migrations.at(-3)).toBe(eventsByKindIndex);
     seedNoise(env.store, 1);
     expect(() => env.store.prepare("DELETE FROM events").run()).toThrow(/append-only/);
   });
@@ -67,13 +67,12 @@ describe("D142: migration 42 indexes events by kind", () => {
     expect(v41.prepare("SELECT count(*) FROM sqlite_master WHERE name = 'events_by_kind_id'").pluck().get()).toBe(0);
     v41.close();
     const store = env.restart();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).slice(-2)).toEqual([[42, "events_by_kind_index"], [43, "requirement_threads"]]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([44, "requirement_threads"]);
     expect(store.prepare(ROWS).all()).toEqual(before);
     expect(store.prepare("SELECT count(*) FROM sqlite_master WHERE name = 'events_by_kind_id'").pluck().get()).toBe(1);
-    // 42 is no longer the top row (43 sits above it), so both top records go: a middle gap is refused.
     store.prepare("DELETE FROM schema_migrations WHERE version >= 42").run();
     const rerun = env.restart();
-    expect(rerun.appliedMigrations().map((m) => m.version).at(-1)).toBe(43);
+    expect(rerun.appliedMigrations().map((m) => m.version).at(-1)).toBe(44);
     expect(rerun.prepare(ROWS).all()).toEqual(before);
   });
 });
@@ -154,6 +153,13 @@ describe("D142: the loop-lag guard names the next stall", () => {
     );
   });
 
+  it("D145: names a hold the kernel spent computing without the waiting note, and one it spent waiting with it", () => {
+    expect(loopLagLine(900, 800, 500, 10_000, { tickMs: 880 }, 1_400)).toBe(
+      "kernel event loop held up to 900 ms (p99 800 ms) in the last 10 s; slowest loop tick 880 ms; no loop step was timed (wall times); kernel CPU 1400 ms of the 10 s",
+    );
+    expect(loopLagLine(19_462, 19_462, 500, 10_000, { tickMs: 19_444 }, 310)).toContain("kernel CPU 310 ms of the 10 s (under half the hold: the kernel was waiting, not computing");
+  });
+
   it("reads and resets its histogram every window, logs only a stalled one, and stops cleanly", () => {
     let maxNs = 0;
     const calls: string[] = [];
@@ -172,16 +178,17 @@ describe("D142: the loop-lag guard names the next stall", () => {
     let tick: (() => void) | undefined;
     const lines: string[] = [];
     let timingReads = 0;
+    let cpu = 0;
     const stop = startLoopLagWatch(
       { timings: () => (timingReads++, { tickMs: 1_300, step: { name: "event message", ms: 1_234 } }), thresholdMs: 500, windowMs: 10_000 },
-      { histogram, log: (l) => lines.push(l), every: (fn) => ((tick = fn), () => calls.push("cancel")) },
+      { histogram, log: (l) => lines.push(l), every: (fn) => ((tick = fn), () => calls.push("cancel")), cpuMicros: () => (cpu += 300_000) },
     );
     tick?.();
     expect(lines).toEqual([]);
     maxNs = 2_000e6;
     tick?.();
     expect(lines).toEqual([
-      "kernel event loop held up to 2000 ms (p99 25 ms) in the last 10 s; slowest loop tick 1300 ms; slowest loop step event message (1234 ms) (wall times)",
+      "kernel event loop held up to 2000 ms (p99 25 ms) in the last 10 s; slowest loop tick 1300 ms; slowest loop step event message (1234 ms) (wall times); kernel CPU 300 ms of the 10 s (under half the hold: the kernel was waiting, not computing: starved of CPU by a loaded machine, or blocked in a synchronous wait such as a child process)",
     ]);
     expect(timingReads).toBe(2);
     stop();
