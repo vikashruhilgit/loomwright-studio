@@ -15,6 +15,7 @@
 //
 // Real temp git repositories (`execFileSync("git", …)`), the real launch path over the real `EventLoop`, and a real
 // `SessionManager` over the fake spawner for the gate. Never the SDK, a model, a network or a real Loomwright.
+import { OWNER_WORDING_RULE } from "../src/automate/owner-words.js";
 import { execFileSync } from "node:child_process";
 import { accessSync, chmodSync, constants, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -203,7 +204,7 @@ describe("readDeclaredChecks reads the base branch's committed declarations, nev
     // HEAD and a local main both hold the sandbox's declarations; no remote ref exists.
     expect(readDeclaredChecks(null, committedReads(r.dir))).toEqual({ base_ref: null, base_sha: null, reason: "base_unresolved", admitted: [], skipped: [] });
     expect(readDeclaredChecks("main", committedReads(r.dir))).toMatchObject({ base_sha: null, reason: "base_unresolved" });
-    expect(runSystemPrompt(runPolicyWith(readDeclaredChecks(null, committedReads(r.dir))))).toBe(`${TICKET_RUN_SYSTEM_NOTE}\n\n${NO_DECLARED_CHECKS_NOTE}`);
+    expect(runSystemPrompt(runPolicyWith(readDeclaredChecks(null, committedReads(r.dir))))).toBe(`${TICKET_RUN_SYSTEM_NOTE}\n\n${OWNER_WORDING_RULE}\n\n${NO_DECLARED_CHECKS_NOTE}`);
 
     // origin/HEAD names `main`; the repo policy's stored default branch is `trunk`, which is read instead.
     const trunk = r.commit({ "package.json": JSON.stringify({ scripts: { build: "tsc" } }) });
@@ -520,15 +521,15 @@ describe("a repo with no workflow and no package.json declares no checks, and th
     expect(read).toMatchObject({ base_ref: "refs/remotes/origin/main", admitted: [], skipped: [] });
     const ticket = runPolicyWith(read);
     expect(ticket.declaredChecks).toEqual([]);
-    expect(runSystemPrompt(ticket)).toBe(`${TICKET_RUN_SYSTEM_NOTE}\n\n${NO_DECLARED_CHECKS_NOTE}`);
+    expect(runSystemPrompt(ticket)).toBe(`${TICKET_RUN_SYSTEM_NOTE}\n\n${OWNER_WORDING_RULE}\n\n${NO_DECLARED_CHECKS_NOTE}`);
     expect(NO_DECLARED_CHECKS_NOTE).toContain("This repository declares no checks at its base branch");
     expect(NO_DECLARED_CHECKS_NOTE).toContain("the Supervisor's checkpoint must say so");
-    // A review_pr run has no first-run-file note: the paragraph is its whole system prompt.
-    expect(runSystemPrompt(runPolicyWith(read, REVIEW_PR_RUN_POLICY))).toBe(NO_DECLARED_CHECKS_NOTE);
-    // No `declaredChecks` at all: exactly as before (the ticket note, or none).
-    expect(runSystemPrompt(AUTOMATE_RUN_POLICY)).toBe(TICKET_RUN_SYSTEM_NOTE);
-    expect(runSystemPrompt(REVIEW_PR_RUN_POLICY)).toBeUndefined();
-    expect(runSystemPrompt({ ...MERGE_PARKED_RUN_POLICY, loomwrightRunId: PARKED_RUN_ID })).toBeUndefined();
+    // A review_pr run has no first-run-file note: the owner-wording rule (D137) and the paragraph are its system prompt.
+    expect(runSystemPrompt(runPolicyWith(read, REVIEW_PR_RUN_POLICY))).toBe(`${OWNER_WORDING_RULE}\n\n${NO_DECLARED_CHECKS_NOTE}`);
+    // No `declaredChecks` at all: the ticket note, then the owner-wording rule (D137) every Loomwright run gets.
+    expect(runSystemPrompt(AUTOMATE_RUN_POLICY)).toBe(`${TICKET_RUN_SYSTEM_NOTE}\n\n${OWNER_WORDING_RULE}`);
+    expect(runSystemPrompt(REVIEW_PR_RUN_POLICY)).toBe(OWNER_WORDING_RULE);
+    expect(runSystemPrompt({ ...MERGE_PARKED_RUN_POLICY, loomwrightRunId: PARKED_RUN_ID })).toBe(OWNER_WORDING_RULE);
     // With checks, the paragraph lists them and the base commit, and never says there are none.
     const r2 = gitRepo(join(tmp, "repo2"));
     const sha = r2.commit(SANDBOX);
@@ -888,7 +889,8 @@ describe("the launch reads the declarations, puts them in the run policy and rec
     await loopOver(r.sessions).tick();
     expect(r.starts).toHaveLength(1);
     expect(r.starts[0]?.policy).not.toHaveProperty("declaredChecks");
-    expect(runSystemPrompt(r.starts[0]?.policy as ToolPolicy)).toBeUndefined();
+    // D137: a merge run reports to the owner too, so its only system prompt is the owner-wording rule.
+    expect(runSystemPrompt(r.starts[0]?.policy as ToolPolicy)).toBe(OWNER_WORDING_RULE);
     expect(events(env.store, "run_declared_checks")).toEqual([]);
   });
 

@@ -191,15 +191,30 @@ describe("readyCheck: checkout, runs and lanes", () => {
 
   it("names the run files not marked done and links to Queue", () => {
     expect(row(readyCheck(wsRow(), deps()), "runs")).toMatchObject({ state: "ok", fix_tab: null });
-    put(ws, ".supervisor/automate/automate-2026-10-15-163325-L5.md", "# Automate Run: automate-2026-10-15-163325-L5\n## Status: paused\n## Current\n- item: a.md | status: failed | pr: null | branch: null\n");
+    put(ws, ".supervisor/automate/automate-2026-10-15-163325.md", "# Automate Run: automate-2026-10-15-163325\n## Status: paused\n## Current\n- item: a.md | status: failed | pr: null | branch: null\n");
     put(ws, ".supervisor/automate/automate-2026-11-01-000000.md", "# Automate Run: automate-2026-11-01-000000\n## Status: done\n");
     expect(row(readyCheck(wsRow(), deps()), "runs")).toEqual({
       id: "runs",
       state: "warn",
-      text: "1 run is not marked done: automate-2026-10-15-163325-L5 (paused). A new run may resume it first.",
+      text: "1 run is not marked done: automate-2026-10-15-163325 (paused). A new run may resume it first.",
       fix_tab: "queue",
       action: null,
     });
+  });
+
+  // D138, live 2026-12-17: before the 21-item run, the check warned about the retired run's L21 and L22 lane files
+  // (paused, awaiting merge), which Loomwright's resume always skips (`_resume_lane_skip`). Their parent is done and its
+  // lane table no longer names them.
+  it("never counts an engine lane run file as a run to resume (D138)", () => {
+    const lane = (n: number) =>
+      `# Automate Run: automate-2026-12-09-005520-L${n} — .supervisor/requirements/item-${n}.md\n## Status: paused\n## Source\n- backlog .supervisor/lane-backlog.md\n## Current\n- item: .supervisor/requirements/item-${n}.md | status: awaiting_merge | pr: https://github.com/acme/widgets/pull/12${n} | branch: lane-${n}\n- pause_reason: awaiting_merge\n`;
+    put(ws, ".supervisor/automate/automate-2026-12-09-005520.md", "# Automate Run: automate-2026-12-09-005520 — all open items\n## Status: done\n");
+    put(ws, ".supervisor/automate/automate-2026-12-09-005520-L21.md", lane(21));
+    put(ws, ".supervisor/automate/automate-2026-12-09-005520-L22.md", lane(22));
+    expect(row(readyCheck(wsRow(), deps()), "runs")).toMatchObject({ state: "ok", text: "No run is open." });
+    // A hand-made run whose id only ends in -L<digits>, with no parent beside it, is still a run.
+    put(ws, ".supervisor/automate/nightly-L3.md", "# Automate Run: nightly-L3\n## Status: paused\n");
+    expect(row(readyCheck(wsRow(), deps()), "runs")).toMatchObject({ state: "warn", text: "1 run is not marked done: nightly-L3 (paused). A new run may resume it first." });
   });
 
   it("warns on a parallel run not yet settled, and not on a settled one", () => {

@@ -62,7 +62,7 @@ import { GITHUB_CLI_DENY_REASON, draftDecision, draftDenyReason, draftPayloadOf,
 import { latestOrphanReason } from "./orphans.js";
 import { SESSION_COMPACTED_EVENT, SESSION_CONTEXT_EVENT, contextTokensOf, contextWindowOf } from "./context-size.js";
 import { readScopeVerdict, scopedGithubToolNames, searchToolOptIn } from "./read-scope.js";
-import { ALWAYS_HELD_TOOLS, boundaryDecision, boundaryDenyReason, classifyToolCall, decideToolUse, freezePolicy, mayCreateRunFile, NEVER_CATEGORIES, runGateView, runSystemPrompt, safeRunFileCreation, shellCommandOf, writeToolPath } from "./policy.js";
+import { ALWAYS_HELD_TOOLS, boundaryDecision, boundaryDenyReason, classifyToolCall, decideToolUse, freezePolicy, mayCreateRunFile, NEVER_CATEGORIES, runFileWrite, runGateView, runSystemPrompt, safeRunFileCreation, shellCommandOf, writeToolPath } from "./policy.js";
 import type { NeverCategory, ToolCallClass, ToolDecisionReason } from "./policy.js";
 import { laneAnswerRelayOf, recordLaneAnswerRelay, relayedCardOf } from "./lane-answer-relay.js";
 import { QUESTION_NOTICE_DEFER_MS, managerAnswersInAutoMode } from "../automate/question-routing.js";
@@ -3596,11 +3596,17 @@ export class SessionManager {
       let category: NeverCategory | undefined;
       /** D90: a `lane-answer` call of this session's own (`./lane-answer-relay.ts`): refused when held, else recorded once allowed. */
       let relay: LaneAnswerRelay | undefined;
+      /** D136: whether a Write the run-state rule judged is of a run file (`run_file` on its decision); undefined otherwise. */
+      let runFile: boolean | undefined;
       const record = (): void =>
         this.#appendEvent(
           "tool_decision",
           live.id,
-          { ...toolDecisionPayload(tool, decision, reason, command, undefined, toolUseId), ...(category === undefined ? {} : { category }) },
+          {
+            ...toolDecisionPayload(tool, decision, reason, command, undefined, toolUseId),
+            ...(category === undefined ? {} : { category }),
+            ...(runFile === undefined || (reason !== "loomwright_run_state" && reason !== "loomwright_run_file_created") ? {} : { run_file: runFile }),
+          },
           this.#nowIso(),
         );
       try {
@@ -3620,6 +3626,7 @@ export class SessionManager {
             }
           }
           // A new run's first run file (`loomwright_run_file_created`): safe mode only, and only while nothing is there.
+          if (d.reason === "loomwright_run_state" && input.tool_name === "Write") runFile = runFileWrite(input.tool_name, input.tool_input);
           if (d.reason === "loomwright_run_state" && mayCreateRunFile(live.policy)) {
             const created = safeRunFileCreation(input.tool_name, input.tool_input, input.cwd);
             if (created !== undefined && !pathEntryExists(created)) d = { decision: "allow", reason: "loomwright_run_file_created" };

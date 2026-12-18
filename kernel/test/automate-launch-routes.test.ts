@@ -19,6 +19,7 @@
 // The unit half drives `handleAutomateRun` through the real `EventLoop` with a recording `EventSessions`; the
 // tool half calls the real tools through the tool server's handler over `FakeGitHubClient`; the manager half
 // is a real `SessionManager` over the fake spawner. Never the real SDK, a model, a network or a real Loomwright.
+import { OWNER_WORDING_RULE } from "../src/automate/owner-words.js";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
@@ -752,7 +753,8 @@ describe("through a real session manager", () => {
       };
       const merge = await gateFor({ ...MERGE_PARKED_RUN_POLICY, loomwrightRunId: PARKED_RUN_ID });
       // Item 23e: only the ticket run gets the first-run-file note as its system prompt (this merge install admits no script).
-      expect(fakes.calls[fakes.calls.length - 1]?.options.systemPrompt).toBeUndefined();
+      // D137: the merge run is still told how to word what the owner reads, and nothing about run files.
+      expect(fakes.calls[fakes.calls.length - 1]?.options.systemPrompt).toBe(OWNER_WORDING_RULE);
       for (const file of ["automate-2099-01-01-000000.md", `${PARKED_RUN_ID}-new.md`]) {
         expect(await merge(file), file).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "loomwright_run_state" });
       }
@@ -790,6 +792,22 @@ describe("through a real session manager", () => {
       // Once: with the file there, the same Write is run state again.
       writeFileSync(filePath, live.tool_input.content);
       expect(await gate()).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "loomwright_run_state" });
+      // D136 (review of #522): both decisions say they were of a run file, so a refused start is told apart from a refused
+      // write of other run state; a sidecar Write says it was not.
+      const sidecar = filePath.replace(/\.md$/, ".next-step.json");
+      await hook({ hook_event_name: "PreToolUse", tool_name: "Write", tool_input: { file_path: sidecar, content: "{}" }, tool_use_id: "side", session_id: "s", transcript_path: "/dev/null", cwd: env.checkout }, "side", { signal: new AbortController().signal });
+      const recorded = env.store
+        .prepare<[], string>("SELECT payload_json FROM events WHERE kind = 'tool_decision' AND json_extract(payload_json, '$.tool') = 'Write' ORDER BY id")
+        .pluck()
+        .all()
+        .map((p) => JSON.parse(p) as Record<string, unknown>)
+        .slice(-3)
+        .map((p) => [p.reason, p.run_file]);
+      expect(recorded).toEqual([
+        ["loomwright_run_file_created", true],
+        ["loomwright_run_state", true],
+        ["loomwright_run_state", false],
+      ]);
     } finally {
       await stopAll(manager);
     }
