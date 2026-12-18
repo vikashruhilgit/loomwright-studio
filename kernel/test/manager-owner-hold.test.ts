@@ -202,7 +202,7 @@ describe("a held lane question (the live card #164)", () => {
 
   it("a session's own lane-answer on it (the live command) is read as held; released, it is recorded as the Manager's relay", () => {
     const command = `bash /lw-install/scripts/automate-lanes.sh lane-answer ${laneDir()} ${L10_ID} --owner-command '/loomwright:automate --resume ${RUN}' --answer 'Re-plan now' --via lw-manager`;
-    expect(laneAnswerCallOf(command)).toEqual({ dir: laneDir(), id: L10_ID, label: "Re-plan now", via: "lw-manager" });
+    expect(laneAnswerCallOf(command)).toEqual({ dir: laneDir(), id: L10_ID, label: "Re-plan now", labels: ["Re-plan now"], via: "lw-manager" });
     expect(laneAnswerRelayOf(store, command)).toMatchObject({ target: { lane_run: laneRun, lane: "L10" }, held: laneCard });
     // The D84 stdin form is read the same way; a pending delivery chooses nothing and is not a relay.
     expect(laneAnswerCallOf(`echo '{"answers":{"0":"Re-plan now"}}' | bash /lw-install/scripts/automate-lanes.sh lane-answer ${laneDir()} ${L10_ID} --owner-command x`)).toMatchObject({ id: L10_ID, label: "Re-plan now" });

@@ -45,6 +45,7 @@
 // since each wake is a fresh session; the answer tool refuses an answer that does not acknowledge them.
 
 import { isRunLoginFailure } from "../sessions/run-login.js";
+import { releaseDeferredNotices } from "../approvals/store.js";
 import { statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { DueWorkFn } from "../features/contribution.js";
@@ -752,6 +753,13 @@ export function resetRunFileSweep(): void {
 
 /** The due work the `questions` part registers. Escalation cards settle on every pass; the catalog is read only when a project has settings. */
 export const wakeManagersDueWork: DueWorkFn = (ctx) => {
+  try {
+    // D140: a question card held for the Manager in auto mode notifies the owner once its deferral ran out, if it is
+    // still pending; on every pass whatever the settings, so turning auto mode off never leaves one unannounced.
+    releaseDeferredNotices(ctx.store, ctx.now());
+  } catch {
+    // Tried again on a later pass.
+  }
   try {
     // D96: the owner's escalation cards, on every pass whatever the settings: a decided one acts once, one whose
     // question moved on is withdrawn. A card outlives the settings that let the Manager escalate it.

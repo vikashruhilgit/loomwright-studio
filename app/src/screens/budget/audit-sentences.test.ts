@@ -549,3 +549,27 @@ describe("D90: who chose an answer", () => {
     ).toBe("L10's question in run automate-x was answered by the Manager (auto mode), lw-manager, sent by session #551: Re-plan now.");
   });
 });
+
+describe("D140: relays of a decided card, several-lane relay cards and deferred notices", () => {
+  it("a relay of the owner's card answer reads as the owner's; a several-lane card's withdraw names each lane; a released notice says why", () => {
+    const r = refs();
+    expect(
+      AUDIT_SENTENCES.lane_answer_relayed!(
+        { by: "owner", session: 740, approval_id: 233, answered_by: { role: "owner", agent: null, mode: null, session: 740 }, lane: "L4", parent_run_id: "automate-2026-12-17-202218", label: "Save" },
+        r,
+      ),
+    ).toMatch(/^L4's question in run automate-2026-12-17-202218 was answered by you/);
+    expect(
+      AUDIT_SENTENCES.approval_decided!(
+        {
+          id: 231, decision: "deny", by: "kernel", action: "Question: LP-RULE-OVR (+2 more)", withdrawn_question: "relayed_lane_questions_settled",
+          relayed_lanes: [{ question: 1, lane: "L2", label: "honor-rule (Recommended)", by: "lw-manager" }, { question: 2, lane: "L3", label: null, by: null }],
+        },
+        r,
+      ),
+    ).toBe("The kernel withdrew approval 231: every lane question it relayed is settled (L2 answered honor-rule (Recommended) by lw-manager; L3 no longer asks) · Question: LP-RULE-OVR (+2 more).");
+    expect(AUDIT_SENTENCES.owner_question_relays!({ approval_id: 231, relays: [{ lane: "L2" }, { lane: "L3" }, { lane: "L1" }] }, r)).toContain("231");
+    expect(AUDIT_SENTENCES.approval_notice_released!({ id: 233 }, r)).toBe("Question card 233 was still waiting after the Manager's time to answer it, so you were notified.");
+    expect(AUDIT_SENTENCES.approval_notice_released!({ id: 233, skipped: "escalated" }, r)).toContain("no second notice");
+  });
+});

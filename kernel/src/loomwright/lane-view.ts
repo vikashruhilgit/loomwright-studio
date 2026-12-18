@@ -18,7 +18,7 @@ import { resolvedPath } from "../protected-paths.js";
 import { MAX_NOTE, MAX_QUESTIONS, MAX_QUESTION_TEXT, OWNER_QUESTION_KIND, ownerQuestionsOf, parseOwnerQuestions, questionPayload } from "../sessions/owner-question.js";
 import type { OwnerQuestion } from "../sessions/owner-question.js";
 import { mirroredPartsOf, partsOf, relayedOf } from "./lane-mirror.js";
-import { closeAnsweredLaneCard, withdrawLaneCards, withdrawRelayCard } from "../approvals/replace.js";
+import { closeAnsweredLaneCard, withdrawLaneCards, withdrawRelayCard, withdrawRelaysCard } from "../approvals/replace.js";
 import { LANE_QUESTION_CARD_SOURCE, requestApproval } from "../approvals/store.js";
 import { OWNER_ANSWERED_BY, answeredByName, answeredByOf, answeredByWords, managerModeOf, viaFor } from "../approvals/provenance.js";
 import type { AnsweredBy } from "../approvals/provenance.js";
@@ -566,6 +566,13 @@ export function answeredBefore(
  */
 export const LANE_ANSWER_RELAYED_EVENT = "lane_answer_relayed";
 
+/**
+ * D140: the event the question hold records with a run session's card, naming the lane question each of its questions
+ * relays (`../automate/lane-twin.ts` `relabelLaneCopies` `relays`): `{approval_id, questions, relays: [{question,
+ * lane_run, lane, tool_use_id, part?, hold_key?}]}`. Read when its lanes settle (`withdrawSettledRelays`).
+ */
+export const OWNER_QUESTION_RELAYS_EVENT = "owner_question_relays";
+
 /** The event that records a lane question's notification: one per run, lane and question id, ever. */
 export const LANE_QUESTION_NOTIFIED_EVENT = "lane_question_notified";
 /** The notification source of a lane question. */
@@ -814,6 +821,12 @@ function closeAnsweredTwins(store: Store, r: LaneRunRow, inbox: readonly LaneQue
     const found = mirroredPartsOf(cards, notified);
     const q = found[0];
     if (found.length !== 1 || q === undefined) {
+      // D140: a card whose every question relays a lane question (several lanes', or one part of a several-part one), as
+      // its hold recorded, is withdrawn once every one of them is settled.
+      if (withdrawSettledRelays(store, r, row, cards.length, inbox, at)) {
+        closed += 1;
+        continue;
+      }
       // D132: a one-question card that relays a lane question with labels of its own (held before D132 relabelled such
       // cards, or a read that failed then) is withdrawn once that question has its answer or is gone.
       if (withdrawSettledRelay(store, r, row, cards, asked, notified, at)) closed += 1;
@@ -852,6 +865,85 @@ function closeAnsweredTwins(store: Store, r: LaneRunRow, inbox: readonly LaneQue
     if (closeAnsweredLaneCard(store, row.id, { ...answer, answers, studio_by: before?.by ?? null, ...(before?.answeredBy === undefined ? {} : { answered_by: before.answeredBy }) }, at, { parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id })) closed += 1;
   }
   return closed;
+}
+
+/** D140: one recorded relay of a card question (`OWNER_QUESTION_RELAYS_EVENT`), as read back. */
+export interface RecordedRelay {
+  readonly question: number;
+  readonly lane_run: number;
+  readonly lane: string;
+  readonly tool_use_id: string;
+  readonly part?: number;
+  readonly hold_key?: string;
+}
+
+/** The relays the hold recorded for card `approvalId` (`OWNER_QUESTION_RELAYS_EVENT`), with how many questions it held. */
+export function recordedRelays(store: Store, approvalId: number): { readonly questions: number; readonly relays: readonly RecordedRelay[] } | undefined {
+  const p = store
+    .prepare<[string, number], string>(`SELECT payload_json FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.approval_id') = ? ORDER BY id DESC LIMIT 1`)
+    .pluck()
+    .get(OWNER_QUESTION_RELAYS_EVENT, approvalId);
+  if (p === undefined) return undefined;
+  const e = JSON.parse(p) as { questions?: unknown; relays?: unknown };
+  if (typeof e.questions !== "number" || !Array.isArray(e.relays)) return undefined;
+  const relays: RecordedRelay[] = [];
+  for (const x of e.relays as unknown[]) {
+    if (typeof x !== "object" || x === null) return undefined;
+    const o = x as Record<string, unknown>;
+    if (typeof o.question !== "number" || typeof o.lane_run !== "number" || typeof o.lane !== "string" || typeof o.tool_use_id !== "string") return undefined;
+    relays.push({
+      question: o.question, lane_run: o.lane_run, lane: o.lane, tool_use_id: o.tool_use_id,
+      ...(typeof o.part === "number" ? { part: o.part } : {}), ...(typeof o.hold_key === "string" ? { hold_key: o.hold_key } : {}),
+    });
+  }
+  return { questions: e.questions, relays };
+}
+
+/**
+ * D140 (items 2 and 3 of D132's limits): withdraw the run session's pending card `row` when its hold recorded a relay for
+ * every one of its `count` questions (`OWNER_QUESTION_RELAYS_EVENT`), and the card is either several questions (live,
+ * card #231: L2's LP-RULE-OVR and the AUT-OVERLAP holds of L3 and L1) or one question relaying one part of a several-part
+ * lane question; and every relayed lane question of this run has left the inbox (a held lane: no hold with the recorded
+ * `hold_key`), with no answer of Studio's in flight. Such a card waits on nothing: S1 sends a several-lane card question
+ * by question only once it is answered, and nothing withdrew it as a whole, so a coordinator held on it after every lane
+ * had its answer until someone answered it again. One relayed question is withdrawn as D132 withdraws a single relay
+ * (`relayed_lane_question_answered | _gone`, with the part's label); several as `relayed_lane_questions_settled`, with
+ * each question's lane and answer (`relayed_lanes`), and the held call is told each (`relayWithdrawText`). A card with a
+ * question of the coordinator's own (no relay recorded for it) is left: the coordinator needs that answer. Returns
+ * whether it withdrew the card.
+ */
+function withdrawSettledRelays(store: Store, r: LaneRunRow, row: { readonly id: number }, count: number, inbox: readonly LaneQuestion[], at: string): boolean {
+  const rec = recordedRelays(store, row.id);
+  if (rec === undefined || rec.questions !== count || rec.relays.length !== count) return false;
+  if (new Set(rec.relays.map((x) => x.question)).size !== count || rec.relays.some((x) => x.lane_run !== r.id)) return false;
+  if (count === 1 && rec.relays[0]?.part === undefined) return false;
+  const pending = (x: RecordedRelay): boolean =>
+    inbox.some((q) => q.lane === x.lane && q.tool_use_id === x.tool_use_id && (x.tool_use_id !== SCOPE_HOLD_ID || x.hold_key === undefined || scopeHoldKeyOf(q) === x.hold_key));
+  if (rec.relays.some((x) => pending(x) || answerInFlight(store, r.id, x.lane, x.tool_use_id))) return false;
+  const notified = notifiedQuestions(store, r);
+  const settled = [...rec.relays]
+    .sort((a, b) => a.question - b.question)
+    .map((x) => {
+      const before = answeredBefore(store, r.id, x.lane, x.tool_use_id, { kept: true, relayed: true });
+      let label: string | null = null;
+      if (x.tool_use_id === SCOPE_HOLD_ID) label = before?.label ?? null;
+      else {
+        const answer = readLaneAnswer(`${lanesRootOf(r.checkout, r.parent_run_id)}/${x.lane}`, x.tool_use_id);
+        if (answer !== undefined && x.part === undefined) label = answer.label;
+        else if (answer !== undefined && x.part !== undefined) {
+          // The part's label, by the part's text (Loomwright's answer file keys), else by place.
+          const text = notified.find((n) => n.lane === x.lane && n.tool_use_id === x.tool_use_id)?.parts?.[x.part]?.question;
+          label = (text === undefined || text === null ? undefined : answer.answers[text]) ?? answer.answers[String(x.part)] ?? Object.values(answer.answers)[x.part] ?? answer.label;
+        }
+      }
+      return { question: x.question + 1, parent_run_id: r.parent_run_id, lane: x.lane, tool_use_id: x.tool_use_id, label, by: label === null ? null : (before?.by ?? null) };
+    });
+  const [one] = settled;
+  if (count === 1 && one !== undefined) {
+    const { question: _q, ...lane } = one;
+    return withdrawRelayCard(store, row.id, lane.label === null ? "relayed_lane_question_gone" : "relayed_lane_question_answered", lane, at);
+  }
+  return withdrawRelaysCard(store, row.id, settled, at);
 }
 
 /**
@@ -1013,6 +1105,45 @@ export async function notifyLaneQuestions(
     }
   }
   return recorded;
+}
+
+/** D140: whether session `sessionId` coordinates an open linked run (a read of the store only; never throws). */
+export function coordinatesOpenLaneRun(store: Store, sessionId: number): boolean {
+  try {
+    return openLaneRuns(store).some((r) => r.coordinator_session === sessionId);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * D140: the held lanes' questions (`scope_hold`, one that takes an answer: a scope gate, not a wait after Serialize)
+ * pending now in the lane inbox of every open linked run session `sessionId` coordinates, for the question hold
+ * (`../automate/lane-twin.ts` `relabelLaneCopies` `held`): a hold the coordinator re-gates (D63) is notified nowhere,
+ * so its question is in no kernel record. Each names its hold (`scopeHoldKeyOf`). An install or inbox that can't be read
+ * gives none. Never throws.
+ */
+export async function heldScopesOf(
+  store: Store,
+  sessionId: number,
+  deps: Pick<LaneViewDeps, "installOf" | "run">,
+): Promise<{ lane_run: number; lane: string; hold_key: string; header: string | null; question: string | null; options: readonly string[] }[]> {
+  const out: { lane_run: number; lane: string; hold_key: string; header: string | null; question: string | null; options: readonly string[] }[] = [];
+  try {
+    for (const r of openLaneRuns(store).filter((x) => x.coordinator_session === sessionId)) {
+      const install = deps.installOf(r.coordinator_session);
+      if (install === undefined || !answersScopeQuestion(install)) continue;
+      const inbox = await laneInbox(deps.run ?? runScript, install, r.checkout, r.parent_run_id);
+      if (!inbox.ok) continue;
+      for (const q of inbox.questions) {
+        if (q.tool_use_id !== SCOPE_HOLD_ID || scopeGateOf(q) === null || scopeWaitOf(q) !== null || q.options.length === 0) continue;
+        out.push({ lane_run: r.id, lane: q.lane, hold_key: scopeHoldKeyOf(q), header: q.header, question: q.question, options: q.options });
+      }
+    }
+  } catch {
+    // A hold with no inbox read relabels from the kernel's own records only.
+  }
+  return out;
 }
 
 /** One pass at a time per store, at most every `LANE_WATCH_MS`. */

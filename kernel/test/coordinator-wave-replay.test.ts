@@ -8,7 +8,7 @@
 // stall resumes, convert-ready, wave-build, fleet-closeout and the close-out, plus the read-only pipes coordinators issue
 // between steps. No real lane, no GitHub: the scripts are empty files at their admitted paths, so nothing runs.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -17,6 +17,11 @@ import { LANE_QUESTION_CARD_SOURCE, requestApproval } from "../src/approvals/sto
 import { AUTOMATE_PARALLEL_RUN_POLICY } from "../src/automate/launch.js";
 import { questionPayload } from "../src/sessions/owner-question.js";
 import { SessionManager } from "../src/sessions/index.js";
+import type { SessionManagerOptions } from "../src/sessions/index.js";
+import { decideApproval } from "../src/approvals/store.js";
+import { LANE_QUESTION_NOTIFIED_EVENT } from "../src/loomwright/lane-view.js";
+import { relaySentNote, sendRelayedCardAnswer } from "../src/loomwright/lane-card.js";
+import type { ScriptRun } from "../src/loomwright/lanes.js";
 import { Store } from "../src/store/index.js";
 import { bashGate, fakeSessions, makePluginDir, startParams, stubProvider } from "./session-fakes.js";
 import type { FakeCall } from "./session-fakes.js";
@@ -63,10 +68,10 @@ afterEach(() => {
 });
 
 /** The coordinator session, started as the kernel starts one (pinned to its run, linked to it: D82). */
-async function coordinator() {
+async function coordinator(options: Pick<SessionManagerOptions, "relayCardAnswer"> = {}) {
   const fakes = fakeSessions();
   const manager = new SessionManager(
-    { store, authProvider: stubProvider(), loomwrightPath: lw, stopGraceMs: 10, baseEnv: { PATH: "/usr/bin" } },
+    { store, authProvider: stubProvider(), loomwrightPath: lw, stopGraceMs: 10, baseEnv: { PATH: "/usr/bin" }, ...options },
     { ...fakes.deps, homeDir: join(tmp, "home") },
   );
   const handle = await manager.startSession(
@@ -77,7 +82,7 @@ async function coordinator() {
     // D82 links the run under the session's own checkout path, as the session row records it (resolved on macOS).
     .run(manager.getSession(handle.id)?.cwd ?? co, RUN, handle.id);
   const call = fakes.calls[0] as FakeCall;
-  return { gate: bashGate(call, co), end: async () => { call.stream.end(); await handle.done; } };
+  return { gate: bashGate(call, co), session: handle.id, end: async () => { call.stream.end(); await handle.done; } };
 }
 
 describe("one parallel wave of Loomwright 18.17.0's coordinator protocol, through the real session gate (D84)", () => {
@@ -232,6 +237,96 @@ describe("D90: a coordinator's own lane-answer on a question the owner holds", (
     expect(relayed).toMatchObject({ lane_run: laneRun, parent_run_id: RUN, lane: "L10", tool_use_id: id, label: "Re-plan now", via: "lw-manager" });
     // The coordinator here runs as crew member `wright`, no project's Manager: an agent's choice, never the owner's.
     expect(relayed.answered_by).toMatchObject({ role: "agent", agent: "wright" });
+    await end();
+  });
+});
+
+// D140, live (run automate-2026-12-17-202218; fixtures scrubbed from the owner's studio.db): the owner answered coordinator
+// 740's card #233 "Save" in the app at 15:30:20Z; 740 ran its own `lane-answer … L4 … --answer 'Save'` six seconds later,
+// it ran with the coordinator's own flags (none), and `lane_answer_relayed` (event 133503) credited the Manager.
+describe("D140: a coordinator's lane-answer that carries a decided card's answer is that card's decider's", () => {
+  const LIVE = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "owner-questions", "2026-12-17-run-202218-relays.json"), "utf8")) as {
+    cards: Record<string, { payload: Record<string, unknown> }>;
+    lane_notified: Record<string, { payload: { tool_use_id: string; question: string; header: string; options: string[] } }>;
+  };
+  const D140 = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "owner-questions", "2026-12-17-run-202218-d140.json"), "utf8")) as {
+    owner_decided_233: { payload: { answers: Record<string, string>; client: "app" } };
+    relay_tool_decision_233: { payload: { command: string } };
+    relay_recorded_233: { payload: { answered_by: { role: string } } };
+  };
+  const L4 = LIVE.lane_notified["L4_LP-SAVE-NOTE"]?.payload as { tool_use_id: string; question: string; header: string; options: string[] };
+
+  /** Card #233 as held live ("Save | Discard"), decided by the owner in the app with the live answer; L4's question as notified. */
+  function setUp(session: number, l4: string): number {
+    const laneRun = store.prepare("SELECT id FROM lane_runs WHERE parent_run_id = ?").pluck().get(RUN) as number;
+    store
+      .prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES ('2026-12-17T15:18:52.137Z', ?, 'kernel', ?, ?)")
+      .run(LANE_QUESTION_NOTIFIED_EVENT, session, JSON.stringify({ ...L4, lane_run: laneRun, parent_run_id: RUN }));
+    const card = Number(
+      store
+        .prepare("INSERT INTO approvals (requesting_agent, requesting_session, action, payload_json, requested_at) VALUES ('lw-manager', ?, 'Question: LP-SAVE-NOTE', ?, '2026-12-17T15:19:11.123Z')")
+        .run(session, JSON.stringify(LIVE.cards["233"]?.payload)).lastInsertRowid,
+    );
+    decideApproval(store, { id: card, decision: "once", by: "owner", client: D140.owner_decided_233.payload.client, answers: D140.owner_decided_233.payload.answers }, new Date("2026-12-17T15:30:20.148Z"));
+    expect(l4).toBe(join(`${co}-lanes`, RUN, "L4"));
+    return card;
+  }
+  /** The live command, on this harness's install and lane. */
+  const liveCommand = (l4: string): string => D140.relay_tool_decision_233.payload.command.replace("<install>", lw).replace("<lanes>/automate-2026-12-17-202218/L4", l4);
+  const relayed = (): Record<string, unknown>[] => (store.prepare("SELECT payload_json FROM events WHERE kind = 'lane_answer_relayed'").pluck().all() as string[]).map((p) => JSON.parse(p) as Record<string, unknown>);
+
+  it("live it was recorded as the Manager's; with no kernel sender the call runs, and its record now credits the owner and names the card", async () => {
+    expect(D140.relay_recorded_233.payload.answered_by.role).toBe("manager");
+    const l4 = lane("L4", "awaiting_input");
+    const { gate, session, end } = await coordinator();
+    const card = setUp(session, l4);
+    expect((await gate(liveCommand(l4))).permissionDecision).toBe("allow");
+    expect(relayed()).toEqual([expect.objectContaining({ by: "owner", approval_id: card, answered_by: { role: "owner", agent: null, mode: null, session }, lane: "L4", tool_use_id: L4.tool_use_id, label: "Save" })]);
+    await end();
+  });
+
+  it("with the kernel's sender (as the kernel wires it), the call is denied kernel_relay and Loomwright gets Studio's flags for the owner", async () => {
+    const l4 = lane("L4", "awaiting_input");
+    const calls: { args: readonly string[]; input: string | undefined }[] = [];
+    let pending = true;
+    const run: ScriptRun = async (_script, args, opts) => {
+      calls.push({ args, input: opts?.input });
+      if (args[0] === "lane-status") {
+        const questions = pending ? [{ lane: "L4", tool_use_id: L4.tool_use_id, question: L4.question, header: L4.header, asked_at: "2026-12-17T15:18:40Z", options: ["Save", "Discard"] }] : [];
+        return { code: 0, stdout: `${JSON.stringify({ schema_version: 1, parent_run_id: RUN, questions })}\n`, stderr: "" };
+      }
+      if (args[0] === "lane-answer") {
+        pending = false;
+        return { code: 0, stdout: "lane-answer: L4 LP-SAVE-NOTE — Save\n", stderr: "" };
+      }
+      return { code: 1, stdout: "", stderr: "unexpected" };
+    };
+    const now = (): Date => new Date("2026-12-17T15:30:26.413Z");
+    const { gate, session, end } = await coordinator({
+      relayCardAnswer: async (sessionId, relay) => relaySentNote(relay, await sendRelayedCardAnswer(store, sessionId, relay, { run, installOf: () => lw, envOf: () => ({ PATH: "/usr/bin" }), now })),
+    });
+    const card = setUp(session, l4);
+    const decision = await gate(liveCommand(l4));
+    expect(decision.permissionDecision).toBe("deny");
+    expect(decision.permissionDecisionReason).toMatch(new RegExp(`^kernel_relay: this lane-answer carries the owner's answer on card #${card}, so Studio sent it to lane L4's question ${L4.tool_use_id} itself, as the owner's choice; your command did not run\\. Loomwright took it \\(`));
+    const sent = calls.filter((c) => c.args[0] === "lane-answer");
+    expect(sent.map((c) => c.args)).toEqual([["lane-answer", realpathSync(l4), L4.tool_use_id, "--owner-command", "x", "--via", "studio"]]);
+    expect(JSON.parse(sent[0]?.input ?? "null")).toEqual({ answers: { "0": "Save" } });
+    const answered = (store.prepare("SELECT payload_json FROM events WHERE kind = 'lane_answered'").pluck().all() as string[]).map((p) => JSON.parse(p) as Record<string, unknown>);
+    expect(answered).toEqual([expect.objectContaining({ by: "owner", client: "app", approval_id: card, answered_by: { role: "owner", agent: null, mode: null }, lane: "L4", label: "Save", via: "studio", ok: true })]);
+    expect(relayed()).toEqual([]);
+    const last = JSON.parse(store.prepare("SELECT payload_json FROM events WHERE kind = 'tool_decision' ORDER BY id DESC LIMIT 1").pluck().get() as string);
+    expect(last).toMatchObject({ decision: "deny", reason: "kernel_relay" });
+    await end();
+  });
+
+  it("a lane-answer with a label no decided card gave is the session's own choice: it runs and is credited to its agent", async () => {
+    const l4 = lane("L4", "awaiting_input");
+    const { gate, session, end } = await coordinator({ relayCardAnswer: async () => "kernel_relay: should not be used" });
+    setUp(session, l4);
+    expect((await gate(liveCommand(l4).replace("--answer 'Save'", "--answer 'Discard'"))).permissionDecision).toBe("allow");
+    expect(relayed()).toEqual([expect.not.objectContaining({ approval_id: expect.anything() })]);
+    expect(relayed()[0]?.by).not.toBe("owner");
     await end();
   });
 });

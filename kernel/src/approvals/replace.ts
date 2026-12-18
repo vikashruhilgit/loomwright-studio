@@ -200,6 +200,9 @@ export function withdrawLaneCards(store: Store, ids: readonly number[], reason: 
 /** D132: why the kernel withdrew a run session's held card that relayed a lane question (`withdrawRelayCard`). */
 export type RelayWithdrawReason = "relayed_lane_question_answered" | "relayed_lane_question_gone";
 
+/** D140: why the kernel withdrew a run session's held card whose every question relayed a lane question, all now settled (`withdrawRelaysCard`). */
+export const RELAYS_SETTLED = "relayed_lane_questions_settled";
+
 /** D132: the lane question a withdrawn relay card asked, and its answer when it had one. */
 export interface RelayedLane {
   readonly parent_run_id: string;
@@ -233,6 +236,27 @@ export function withdrawRelayCard(store: Store, id: number, reason: RelayWithdra
 }
 
 /**
+ * D140: withdraw the pending owner-question card `id` of a run session whose every question relayed a lane question,
+ * once all of them were answered elsewhere or left the inbox (`../loomwright/lane-view.ts` `withdrawSettledRelays`). The
+ * same withdraw as `withdrawRelayCard`, with `withdrawn_question: relayed_lane_questions_settled` and `relayed_lanes`
+ * (each question, 1-based, with its lane question and answer, `label: null` when it left with none). Returns whether it
+ * withdrew the card.
+ */
+export function withdrawRelaysCard(store: Store, id: number, relayed: readonly (RelayedLane & { readonly question: number })[], at: string): boolean {
+  return store.transaction(() => {
+    const row = store.prepare<[number], { action: string; requesting_session: number | null }>("SELECT action, requesting_session FROM approvals WHERE id = ? AND status = 'pending'").get(id);
+    if (row === undefined) return false;
+    const changed = store
+      .prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'")
+      .run(WITHDRAWN_BY, at, id).changes;
+    if (changed !== 1) return false;
+    const lanes = relayed.map((x) => ({ question: x.question, parent_run_id: x.parent_run_id, lane: x.lane, tool_use_id: x.tool_use_id, label: x.label?.slice(0, MAX_ANSWER_TEXT) ?? null, by: x.by }));
+    appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision: "deny", by: WITHDRAWN_BY, action: row.action, withdrawn_question: RELAYS_SETTLED, relayed_lanes: lanes }, at);
+    return true;
+  });
+}
+
+/**
  * D132: what the held `AskUserQuestion` call of a card `withdrawRelayCard` withdrew is told, or `undefined` for any other
  * withdraw (the caller keeps its own text). Reads the card's `approval_decided` event; the label is untrusted text, quoted.
  */
@@ -242,7 +266,20 @@ export function relayWithdrawText(store: Store, id: number): string | undefined 
     .pluck()
     .get(id);
   if (p === undefined) return undefined;
-  const e = JSON.parse(p) as { withdrawn_question?: unknown; relayed_lane?: Partial<RelayedLane> };
+  const e = JSON.parse(p) as { withdrawn_question?: unknown; relayed_lane?: Partial<RelayedLane>; relayed_lanes?: unknown };
+  if (e.withdrawn_question === RELAYS_SETTLED && Array.isArray(e.relayed_lanes)) {
+    const lines = (e.relayed_lanes as Partial<RelayedLane & { question: number }>[]).flatMap((l) => {
+      if (typeof l?.lane !== "string" || typeof l.tool_use_id !== "string") return [];
+      const head = `question ${typeof l.question === "number" ? l.question : "?"} relayed lane ${l.lane}'s question ${l.tool_use_id}`;
+      return [
+        typeof l.label === "string"
+          ? `${head}, already answered with ${JSON.stringify(l.label)}${typeof l.by === "string" ? ` by ${l.by}` : ""}`
+          : `${head}, which the lane no longer asks (no answer recorded)`,
+      ];
+    });
+    if (lines.length === 0) return undefined;
+    return `Every question on this card relayed a lane's question, and each is settled, so Studio withdrew this card: ${lines.join("; ")}. The lanes have their answers or no longer ask: don't ask these again and don't run lane-answer for them; read a lane's state again before asking about one that no longer asks.`;
+  }
   const lane = e.relayed_lane;
   if (lane === undefined || typeof lane.lane !== "string" || typeof lane.tool_use_id !== "string") return undefined;
   const which = `lane ${lane.lane}'s question ${lane.tool_use_id}`;
