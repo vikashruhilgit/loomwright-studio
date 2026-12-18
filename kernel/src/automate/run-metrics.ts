@@ -31,6 +31,7 @@ import type { Store } from "../store/index.js";
 import { namesPath } from "./run-history.js";
 import type { MetaRunRead } from "./run-history.js";
 import { MAX_RUN_FILE_BYTES, RUN_FILE_TITLE, isRunId } from "./run-state.js";
+import { AUTOMATE_RUN_QUEUE_JOIN, AUTOMATE_RUN_STEP_WHERE } from "./run-sessions.js";
 
 /** The event kinds read here, as their writers name them (pinned by `kernel/test/run-metrics.test.ts`). */
 export const METRIC_EVENTS = Object.freeze({
@@ -602,8 +603,8 @@ export function runRecords(store: Store, checkout: string, runId: string): Omit<
   for (const row of store
     .prepare<[string], { session_id: number; checkout: string | null }>(
       `SELECT json_extract(w.result_json, '$.session_id') AS session_id, json_extract(q.payload_json, '$.automate_run.checkout') AS checkout
-         FROM work_steps w JOIN event_queue q ON w.key = 'event:' || q.id || ':automate-run'
-        WHERE w.status = 'done' AND json_valid(w.result_json) AND json_valid(q.payload_json)
+         FROM work_steps w JOIN event_queue q ON ${AUTOMATE_RUN_QUEUE_JOIN}
+        WHERE ${AUTOMATE_RUN_STEP_WHERE} AND json_valid(q.payload_json)
           AND json_type(w.result_json, '$.session_id') = 'integer' AND json_extract(q.payload_json, '$.automate_run.run_id') = ?`,
     )
     .all(runId)) {
