@@ -14,7 +14,9 @@
 //   the owner (or the Manager) already answered (`lane_answered`) wakes nobody.
 // Only projects with a Manager AND saved question settings are swept, and only events at or after the settings'
 // `set_at` wake (no backfill of older runs), except a question the kernel recorded a block for (D100,
-// `./question-blocks.ts`): that one is offered again once its block no longer applies. A park or finish is read from the run file's own mtime, so a run in
+// `./question-blocks.ts`): that one is offered again once its block no longer applies. A park or finish is dated by the
+// kernel's own record of the state each run read at the last sweep (D144, `./run-states-seen.ts`), never by the run
+// file's mtime, which a ledger line appended to a long-finished run moves (live, 2026-12-18: 46 wakes). A run in
 // Loomwright's branch mode (run files on the meta branch) wakes on its questions and stops, not on park or finish
 // (honest limit). The wake text carries the question as fenced data; what the Manager may do is checked again by the
 // kernel when it answers (`question-routing.ts`).
@@ -46,7 +48,6 @@
 
 import { isRunLoginFailure } from "../sessions/run-login.js";
 import { releaseDeferredNotices } from "../approvals/store.js";
-import { statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { DueWorkFn } from "../features/contribution.js";
 import { WRIGHT_ID, readAgentSettings } from "../agents/settings.js";
@@ -90,6 +91,7 @@ import { lanesNamed, priorAnswers, priorAnswersLines } from "./prior-answers.js"
 import type { QuestionScope } from "./prior-answers.js";
 import { runRulingsLines } from "./run-rulings.js";
 import { readActiveRunState } from "./retired-runs.js";
+import { resetRunStatesSeen, runStateChanges } from "./run-states-seen.js";
 import { blockedStops, latestBlocks, recordBlock, reofferLine, reofferRef, targetKey } from "./question-blocks.js";
 import type { Block, BlockTarget } from "./question-blocks.js";
 import { INTRODUCED_FIELD, introducedFactsOf, introducedLines } from "../loomwright/dismiss-introduced.js";
@@ -668,28 +670,24 @@ function stalledLine(coming: string | undefined): string {
 
 const lastRunFileSweep = new Map<number, number>();
 
-/** Runs of this project that parked or finished at or after the settings (read from the run file's mtime). */
+/**
+ * Runs of this project that parked or finished since the sweep last looked, at or after the settings. D144: dated by
+ * the kernel's own record of each run's state (`./run-states-seen.ts`), never by the run file's mtime, which any later
+ * write (a ledger line, a stamp, a meta-sync pull) moves.
+ */
 function wakeRunFiles(store: Store, p: Project, now: Date): number {
   const last = lastRunFileSweep.get(p.workspaceId);
   if (last !== undefined && now.getTime() - last < RUN_FILE_SWEEP_MS) return 0;
   lastRunFileSweep.set(p.workspaceId, now.getTime());
   const read = readActiveRunState(store, p.path);
   if (!read.ok) return 0;
-  const since = Date.parse(p.settings.set_at);
+  // A converted lane's own run file (`<parent>-L<n>`, tied to its parent by the parent's `.lanes` table): the
+  // coordinator drives it (lane-convert-ready, wave-build, fleet-closeout walk it through awaiting_merge, awaiting_go
+  // and done), and its parent's card carries it (#410). Never a park or a finish of its own to wake for (bug 5).
+  const own = read.runs.filter((run) => run.lane_of === undefined);
   let n = 0;
-  for (const run of read.runs) {
-    // A converted lane's own run file (`<parent>-L<n>`, tied to its parent by the parent's `.lanes` table): the
-    // coordinator drives it (lane-convert-ready, wave-build, fleet-closeout walk it through awaiting_merge, awaiting_go
-    // and done), and its parent's card carries it (#410). Never a park or a finish of its own to wake for (bug 5).
-    if (run.lane_of !== undefined) continue;
-    if (run.status !== "paused" && run.status !== "done") continue;
-    let mtime: number;
-    try {
-      mtime = statSync(join(resolve(p.path), ".supervisor", "automate", `${run.run_id}.md`)).mtimeMs;
-    } catch {
-      continue;
-    }
-    if (mtime < since) continue;
+  const seen = runStateChanges(store, p.workspaceId, p.path, own, p.settings.set_at, now);
+  for (const run of seen.changed) {
     const what = run.status === "done" ? "finished" : `parked (${run.pause_reason ?? "no reason recorded"})`;
     const ref = run.status === "done" ? `${MANAGER_RUN_REF}:${p.workspaceId}:${run.run_id}:done` : `${MANAGER_RUN_REF}:${p.workspaceId}:${run.run_id}:paused:${run.pause_reason ?? "none"}`;
     const followUps = run.status === "done" ? openPostMergeFollowUps(store, p.workspaceId, run.run_id) : [];
@@ -706,6 +704,9 @@ function wakeRunFiles(store: Store, p: Project, now: Date): number {
     ];
     if (wake(store, p, ref, lines, now)) n++;
   }
+  // Only once every wake is queued (D144): a kill before this leaves the last look as it was, so the next sweep finds
+  // the same changes and the queue dedupes the wakes already queued.
+  seen.record();
   return n;
 }
 
@@ -746,9 +747,10 @@ function askWrightForGrant(store: Store, p: Project, missing: readonly string[],
   return enqueueEvent(store, { kind: "message", payload: { text, agent: WRIGHT_ID }, sourceRef: `${MANAGER_GRANT_REF}:${p.manager}:${missing.join(",")}` }, now).created;
 }
 
-/** Forget the run-file sweep's clock (tests). */
+/** Forget the run-file sweep's clock and its in-process record of run states (tests; the persisted record stays). */
 export function resetRunFileSweep(): void {
   lastRunFileSweep.clear();
+  resetRunStatesSeen();
 }
 
 /** The due work the `questions` part registers. Escalation cards settle on every pass; the catalog is read only when a project has settings. */

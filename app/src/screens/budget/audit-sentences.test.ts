@@ -458,6 +458,9 @@ describe("the sentences", () => {
       `Run ${run}'s step automate-lanes.sh lane-wait woke its coordinator 3 times in a row with nothing in the run moving, so it stopped waking the coordinator and asked you in Approvals (#200).`,
     );
     expect(auditSentence("lane_states_seen", { lane_run: 2, parent_run_id: run, run_status: "running", lanes: { L19: "running", L20: "held_for_load" }, waves: {} }, refs())).toBe(`The kernel saw run ${run}'s lanes change state (2 lanes).`);
+    expect(auditSentence("run_states_seen", { workspace_id: 3, seen_at: "2026-12-18T02:18:10.000Z", open: { "automate-2026-12-17-202218": "running" } }, refs())).toBe(
+      "The kernel noted where a project's Loomwright runs stand (1 open run), so it wakes the Manager only for a park or finish that is new.",
+    );
     expect(auditSentence("coordinator_wake_rearmed", { lane_run: 8, parent_run_id: run, session: 499, denials: ["Bash: checkout_confinement"], keys: ["state L8 ready_for_release"], kernel_started_at: "2026-12-12T09:00:00.000Z" }, refs())).toBe(
       `The kernel's command policy had refused calls of session 499 of run ${run} (Bash: checkout_confinement), and its lanes did not move; this kernel started later, so state L8 ready_for_release can wake the coordinator once more.`,
     );
