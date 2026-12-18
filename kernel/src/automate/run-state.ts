@@ -473,16 +473,22 @@ export function titleRunIdOf(run: Pick<RunFile, "run_id" | "title">): string {
 
 /**
  * D138: the run id `<checkout>/.supervisor/lane.json` names (this checkout is that lane, and a lane resumes itself), or
- * `undefined` when there is none or it can't be read. Loomwright's `_resume_lane_own`.
+ * `undefined` when there is no such file (or it names no run id). Loomwright's `_resume_lane_own`. A file that is there
+ * but can't be read or parsed (a write cut short) is thrown, so `readRunState` fails closed, as `readLock` does: the
+ * lane's own run file is never misread as its parent's.
  */
 function ownLaneRunId(checkout: string): string | undefined {
+  let text: string;
   try {
-    const raw = JSON.parse(readFileSync(join(checkout, ".supervisor", "lane.json"), "utf8")) as unknown;
-    const id = typeof raw === "object" && raw !== null ? (raw as { run_id?: unknown }).run_id : undefined;
-    return typeof id === "string" && id !== "" ? id : undefined;
-  } catch {
-    return undefined;
+    text = readFileSync(join(checkout, ".supervisor", "lane.json"), "utf8");
+  } catch (err) {
+    const code = (err as { code?: unknown }).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+    throw err;
   }
+  const raw = JSON.parse(text) as unknown;
+  const id = typeof raw === "object" && raw !== null ? (raw as { run_id?: unknown }).run_id : undefined;
+  return typeof id === "string" && id !== "" ? id : undefined;
 }
 
 /**

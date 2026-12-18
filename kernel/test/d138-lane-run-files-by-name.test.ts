@@ -75,6 +75,12 @@ describe("D138: engine lane run files are their parent's", () => {
     expect(pausedRuns(read()).map((r) => r.run_id)).toEqual(["automate-2026-12-09-005520-L21"]);
   });
 
+  it("fails closed on a lane.json that is there but can't be parsed (review of #522)", () => {
+    put("automate-2026-12-09-005520-L21.md", laneFile("automate-2026-12-09-005520", 21));
+    writeFileSync(join(checkout, ".supervisor", "lane.json"), '{"run_id": "automate-2026-12');
+    expect(readRunState(checkout, { ps: () => undefined })).toEqual({ ok: false, reason: "run_state_unreadable" });
+  });
+
   it("reads the lane id from the title, as Loomwright does, not the file name", () => {
     expect(titleRunIdOf({ run_id: "x", title: "automate-2026-12-09-005520-L21 — item" })).toBe("automate-2026-12-09-005520-L21");
     expect(titleRunIdOf({ run_id: "x", title: "" })).toBe("x");
