@@ -322,6 +322,15 @@ describe("GET /budget/usage: cap_state, D143's figures from unifiedWindows", () 
     const inUse = Object.fromEntries((answer?.body as { cap_state: { account: string; in_use: boolean | null }[] }).cap_state.map((c) => [c.account, c.in_use]));
     expect(inUse).toEqual({ "api-key": true, "cli-login": true, "subscription-token": false });
   });
+
+  it("an absent runsInUse is unknown, so no account is marked not in use", async () => {
+    cap("cli-login", "seven_day", "allowed", null, 0.5, "event");
+    cap("api-key", "five_hour", "allowed", null, 0.1, "event");
+    const route = budgetAuditRoutes.find((r) => r.method === "GET" && r.path === "/budget/usage");
+    const answer = await route?.handler({ params: {}, query: {}, body: undefined, store: env.store, now: () => env.now(), auth: { inUse: "api-key" } as unknown as AuthControl });
+    const inUse = Object.fromEntries((answer?.body as { cap_state: { account: string; in_use: boolean | null }[] }).cap_state.map((c) => [c.account, c.in_use]));
+    expect(inUse).toEqual({ "api-key": null, "cli-login": null });
+  });
 });
 
 describe("GET /budget/usage: cap_state", () => {

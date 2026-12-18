@@ -233,10 +233,14 @@ function capStateOf(req: ContributedRouteRequest): {
   }));
 }
 
-/** The provider ids this kernel's sessions and Loomwright's runs use now; null when the composition wired no auth controls. */
+/**
+ * The provider ids this kernel's sessions and Loomwright's runs use now; null (unknown) when the composition wired no
+ * auth controls, or left `runsInUse` absent (`AuthControl`: "Absent: unknown"), so an account runs may use is never
+ * folded away as not in use.
+ */
 function inUseProviders(req: ContributedRouteRequest): Set<string> | null {
   const auth = req.auth;
-  if (auth === undefined) return null;
+  if (auth === undefined || auth.runsInUse === undefined) return null;
   const ids = new Set([auth.inUse]);
   if (typeof auth.runsInUse === "string") ids.add(auth.runsInUse);
   return ids;
