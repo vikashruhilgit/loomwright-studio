@@ -7,7 +7,8 @@
 // - a sentence (or list line) that names an internal, as an inline code span or bare, is dropped whole. Internals are
 //   a plugin slash command or one with arguments (`/loomwright:automate …`, `/automate --resume x`; a bare `/verify`
 //   only names a feature), a shell command line (`bash …`, `git …`, `gh …`), a script (`*.sh`),
-//   a command flag (`--resume`), a hook or tool name (`PreToolUse`, `loomwright_run_state`, `kernel_notify`,
+//   a script invocation (`scripts/a.sh`, `bash a.sh`; a bare `app.ts` only names a file), a command flag (`--resume`),
+//   a hook or tool name (`PreToolUse`, `loomwright_run_state`, `kernel_notify`,
 //   `lane-status`), and an absolute or home path. A sentence that tells the owner to run or paste one is exactly the
 //   step the owner must never be handed (live, 2026-12-17: "run `/loomwright:automate --resume …` again", "Check what
 //   `loomwright_run_state` rejects");
@@ -30,7 +31,9 @@ export function isInternal(span: string): boolean {
   if (/^\/[a-z][\w-]*:[\w-]+/.test(s)) return true; // a slash command with a plugin prefix
   if (/^\/[a-z][\w-]*\s+\S/.test(s)) return true; // a slash command with arguments (a bare `/verify` only names a feature)
   if (COMMAND_WORDS.test(s)) return true;
-  if (/\.(?:sh|py|js|ts)\b/.test(s)) return true; // a script
+  // A script invocation: a script with a folder (`scripts/a.sh`, `./run.py`) or a command line around it. A bare file
+  // name (`app.ts`) only names a file a question is about, so it stays.
+  if (/\.(?:sh|py|js|ts)\b/.test(s) && (s.includes("/") || /\s/.test(s))) return true;
   if (/(?:^|\s)--[a-z]/.test(s)) return true; // a command flag
   if (HOOK_NAMES.test(s)) return true;
   if (/^(?:\/[^\s/]+\/|~\/)/.test(s)) return true; // an absolute or home path
@@ -39,8 +42,8 @@ export function isInternal(span: string): boolean {
   return false;
 }
 
-/** A bare internal in prose (outside code spans): a plugin slash command, a script, a hook name or an absolute path. */
-const BARE_INTERNAL = /(?:^|\s)\/[a-z][\w-]*:[\w-]+|\b[\w.-]+\.sh\b|(?:^|\s)(?:\/Users|\/home|~)\/\S+/;
+/** A bare internal in prose (outside code spans): a plugin slash command, a script with a folder, or an absolute or home path. */
+const BARE_INTERNAL = /(?:^|\s)\/[a-z][\w-]*:[\w-]+|\b[\w.-]+\/[\w./-]*\.sh\b|(?:^|\s)(?:\/Users|\/home|~)\/\S+/;
 
 /** `text`'s sentences, each with its trailing space. A list line is one sentence per sentence inside it. */
 function sentences(line: string): string[] {

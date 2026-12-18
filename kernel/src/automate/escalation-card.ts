@@ -4,8 +4,11 @@
 // question (defer or drop L18) with `kernel_run_question_escalate`, `approval_id: null` (event 122534). A stop question
 // and a lane question with no card have nothing in Approvals, so the escalation was notification 402 alone, and the run
 // waited on an owner who had no card to act on. Now such an escalation holds ONE kernel card (`source:
-// "manager-escalation"`, no requesting session) that shows the question as the run wrote it, the Manager's
-// recommendation, why it left it, and the evidence it read (each quote checked verbatim, as an answer's citations are).
+// "manager-escalation"`, no requesting session) that shows the question, the Manager's recommendation, why it left it,
+// and the evidence it read (each quote checked verbatim, as an answer's citations are). D137: the question and the reason
+// are shown in owner words (`./owner-words.ts`: a sentence naming a command, flag, script invocation, hook or tool name,
+// or path is left out, with a count); the recommendation is shown exactly as it is sent, and the lane question itself is
+// answered whole on the Lanes page.
 //
 // - **A stop question** (`session`): Approve sends the Manager's recommendation to the stopped session as the owner's
 //   reply (the Reply route's continuation, `continuePayloadOf` + `runReplyPrompt`), so the run goes on; with no

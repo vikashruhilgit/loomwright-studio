@@ -72,7 +72,13 @@ describe("D137: ownerWords", () => {
 
   it("classifies internals", () => {
     for (const s of ["/loomwright:automate --resume x", "bash scripts/a.sh", "loomwright_run_state", "kernel_notify", "PreToolUse:Write", "/Users/x/y", "~/x", "lane-status", "meta-entry", "--parallel 5"]) expect(isInternal(s), s).toBe(true);
-    for (const s of ["L21", "PR 1221", "Resume", "safe", "awaiting merge", "item-10.md", "/verify"]) expect(isInternal(s), s).toBe(false);
+    for (const s of ["L21", "PR 1221", "Resume", "safe", "awaiting merge", "item-10.md", "/verify", "app.ts", "deploy.sh"]) expect(isInternal(s), s).toBe(false);
+    for (const s of ["./run.py", "scripts/check.sh", "node build.js"]) expect(isInternal(s), s).toBe(true);
+  });
+
+  it("keeps a question that only names a source file (review of PR #522)", () => {
+    expect(ownerWords("Should I also update `app.ts` for the new validator?")).toEqual({ text: "Should I also update app.ts for the new validator?", dropped: 0 });
+    expect(ownerWords("Run `scripts/check.sh` first. Then merge.")).toEqual({ text: "Then merge.", dropped: 1 });
   });
 
   it("notes what it left out, and stands in when nothing is left", () => {
