@@ -203,6 +203,11 @@ Each has my recommendation first.
 5. **Model list source.** *Recommended:* the SDK's `supportedModels()` (which includes display names and effort levels), cached per auth provider. **NEEDS VERIFICATION:** whether it answers from an idle session without sending a prompt (no usage). Fallback: Anthropic's `GET /v1/models` with the stored key, read by the kernel only.
 6. **New integrations, and in what order.** *Recommended:* Linear and Notion first (hosted MCP + OAuth, the D38 pattern; Linear.app is on this Mac), then a generic **Add an MCP server** (pick from servers found in local configs, or Other… for a URL), then Google (Calendar, Gmail, Drive). Each stays optional (invariant 5) and grants per tool (D38).
 7. **The service PATH.** *Recommended:* turning a routed provider on adds that CLI's folder to the kernel's service PATH (at the next install, or rewriting the plist with the owner's yes), so kernel-launched runs can actually reach it.
+8. **Old accounts on Budget & audit.** *Recommended:* fold the rows of an account not in use into one closed line (§9.1). *Alternative:* delete them from `cap_state` when the provider is switched away. That is a data deletion, so D71's check applies.
+9. **API-key spend and its cap.** *Recommended:* show Studio's own count only, and say plainly that the organisation's spend needs an Admin key. *Alternative:* a field for an Admin key (`sk-ant-admin01-…`). It is an organisation-wide admin credential (the Admin API), far stronger than a session key. It would also need an organisation, which an individual Console account doesn't have.
+10. **Pace forecast.** *Recommended:* show "at this pace" only from two real readings an hour or more apart, with both named, and nothing otherwise. That needs one new readings table. *Alternative:* no forecast, only "day N of 7".
+11. **Grok usage.** *Recommended:* after the owner runs `grok login`, verify `grok usage --json` and show its plan figures. Until then the Grok panel shows only installed / logged in.
+12. **Dock budget icons.** *Recommended:* three section anchors on one page, and merge the two dollar icons into one (§9.5). *Alternative:* keep four icons, each to its own anchor.
 
 ---
 
@@ -226,3 +231,111 @@ Steps 1 and 2 answer the "no text boxes" part on their own and need no new provi
 - Whether `ANTHROPIC_BASE_URL` in this shell is the owner's or the host app's.
 - `setup-providers.sh check` was **not run** here, because it sends a short prompt to each logged-in provider. Run it on the owner's click.
 - Whether `grok login` / `cursor-agent` logins survive the isolated HOME that Loomwright's probe uses (it reports `not_logged_in_isolated (ok in your shell)` when they don't).
+
+---
+
+## 9. Budget & audit: a usage panel per provider (added 2026-12-18, owner request)
+
+**The owner's words:** the Dock's icons all land on Budget & audit, "but that page isn't very informative. It should also give AI-provider-specific details", as Claude desktop's Settings › Usage does (used this week, the reset day, the pace, a per-model cap, credits), and the same for Grok.
+
+**The rule this section keeps:** every figure is "available, from X", or the panel shows nothing for it. Studio never estimates a quota it can't read. It uses no claude.ai web endpoint and scrapes no app's private endpoint (invariant 6).
+
+### 9.1 What is wrong on the page today (checked against the live `studio.db`, read-only)
+
+`cap_state` on this Mac holds three rows:
+
+| account | window | status | `utilization` column | `unified_windows_json` | resets | last read |
+|---|---|---|---|---|---|---|
+| `cli-login` | seven_day | allowed | **null** | `{"seven_day":{"utilization":0.54,…}}` | 21 Dec | 17 Dec |
+| `subscription-token` | five_hour | allowed | null | `{"five_hour":{"utilization":0.02},"seven_day":{"utilization":0.38}}` | 29 Oct | 29 Oct |
+| `subscription-token` | seven_day | allowed_warning | 0.89 | `{"seven_day":{"utilization":0.89}}` | 16 Nov | 16 Nov |
+
+1. **"usage not reported" is a bug, not a missing figure.** The SDK's `rate_limit_event` puts a top-level `utilization` only once a warning threshold is passed. On every event it also sends `unifiedWindows`, with `utilization` per window, even when the status is "allowed". In 845 events across this Mac's Loomwright lane logs, all 845 carried it: 761 "allowed" and 84 "allowed_warning". The kernel already stores that field (`cap_state.unified_windows_json`, migration 006), but nothing reads it back, so the card shows "usage not reported" while the kernel holds **54% used**. The fix is to read the per-window figure from `unifiedWindows`. "Not reported" stays only when no event has arrived yet, and the panel then says so: "No reading yet: Studio learns this when one of its sessions runs."
+2. **The duplicate `seven_day` and the stale rows are a dead account.** Both stale rows belong to `subscription-token`, the Keychain subscription token that was revoked on 18 Nov (D42). Only `cli-login` is in use. The page shows every account that ever had a row. The fix is to show only the accounts in use (Studio's provider and the runs' provider). An unused account's rows fold into one line, "Older readings: 2, from the subscription token (not in use)", which opens on a click and is never mixed into the live meters.
+3. **Raw ids.** `seven_day` reads as "This week", `five_hour` as "5-hour session", `seven_day_opus` as "This week, Opus", `seven_day_sonnet` as "This week, Sonnet", `seven_day_overage_included` as "This week, extra usage included", and `overage` as "Extra usage". `cli-login` reads as "This Mac's Claude login", `api-key` as "Anthropic API key" and `subscription-token` as "Subscription token". A window id the app does not know is shown by its id with "(new kind)", never hidden.
+4. **The Dock's "Weekly limit" tooltip** says "in use" or "at cap" from **every** account's rows, dead ones included, so a stale `rejected` row would read "at cap". It should read the in-use account's live window only: "Weekly limit · 54% · resets Mon 22:30".
+
+### 9.2 Where each figure comes from (verified 2026-12-18)
+
+**Claude on this Mac's login (`cli-login`)**
+
+| Figure | Source | |
+|---|---|---|
+| % used, per window, and its reset | SDK `rate_limit_event` › `rate_limit_info.unifiedWindows.<window>.{utilization, resetsAt, status}` | **available** (845 of 845 events) |
+| Windows: 5-hour, this week, and "extra usage included" | The keys of `unifiedWindows`. This Mac's events carried `seven_day` and `seven_day_overage_included`. | **available**, whichever appear |
+| Per-model cap (Opus, Sonnet) | `rateLimitType` has `seven_day_opus` and `seven_day_sonnet` (SDK 0.3.284 types). None appeared in this Mac's events. | **show when sent**; otherwise nothing |
+| Fable's own cap ("44%, at most 50% of the week") | Not in the SDK's types and not seen in any event | **not available**: show nothing |
+| Warning threshold passed | `surpassedThreshold` | **available** |
+| Extra usage (overage) | `overageStatus`, `overageDisabledReason` (here: `org_level_disabled`), `isUsingOverage` | **available**, as "Extra usage: off, set by your organisation" |
+| Plan name | `claude auth status` › `subscriptionType` / `planTier` (keys checked, values not read here) | **available** |
+| Login expiry | `claude auth status` › `loginExpiresAt` | **available** |
+| Promotional credits in dollars, the 24-hour credit limit, "limit resets available" | in no SDK event and no CLI output | **not available**: show nothing |
+| Freshness | A reading arrives only with a session's event. The kernel reads events from **its own sessions only**: `kernel/src/budget/cap.ts` is the only kernel file that handles `rate_limit_event`, fed by `CapTracker.observe` on each SDK message. Lane stream logs carry the same events but are not read for this. The owner's own Claude Code or desktop use moves the figure, and Studio sees the change at its next event. | every figure shows "read <time>" |
+
+**Anthropic API key (`api-key`)**
+
+| Figure | Source | |
+|---|---|---|
+| Tokens Studio used, per model, per day | Studio's own ledger (D26) | **available** (today's table) |
+| ≈ dollars at API rates | Studio's ledger × the price table | **available, labelled an estimate** (D24); on the API key it is real spend (D42) |
+| Per-minute rate limits | `anthropic-ratelimit-*` response headers: per-minute token buckets, not a quota. The SDK does not pass HTTP headers to Studio (NEEDS VERIFICATION on a debug stream). | **not shown**: not a quota, and not reachable |
+| The organisation's monthly spend and its spend cap | Only through the Admin API (`/v1/organizations/cost_report`, `usage_report`), which needs an **Admin key** (`sk-ant-admin01-…`) for an organisation. "An individual Claude Console account can't create an Admin API key" (Anthropic's Usage and Cost API page, read 2026-12-18). | **not available** with the key Studio holds; see decision 9 |
+| Spend cap reached | a 429 with `error.details.error_code: "enforced_spend_limit_reached"`, or a 400 "You have reached your specified API usage limits" | **available as an event**: a card naming it, with the month's reset (00:00 UTC on the 1st) |
+
+**Grok (xAI)**
+
+| Figure | Source | |
+|---|---|---|
+| Plan usage limit | `grok usage --json` ("Print your plan's usage limit"). Here it answered "can't show your plan's usage here yet. Run /usage inside grok instead": `grok` is not logged in, and the command "needs Grok's background service". | **NEEDS VERIFICATION** once the owner logs in; until then nothing |
+| Tokens and cost of one session | `grok usage <session_id>` | **available** for Loomwright's routed Grok steps, once routing is on |
+| xAI API usage on an `XAI_API_KEY` | not checked: no key is set here | **NEEDS VERIFICATION**; nothing until then |
+
+**Cursor, Codex, Gemini, Copilot:** not checked for usage. Each gets a row only once its CLI's own usage or status command is verified to report one. Until then the row shows "installed · logged in", with no meter.
+
+### 9.3 Pace and forecast
+
+- **"Day N of 7"** is arithmetic on a figure Studio read: the window's `resetsAt` minus its length (7 days or 5 hours), against now. Shown only for windows whose length is known from their id.
+- **"At this pace you'll run out <when>"** is a projection, not a quota. It comes from two readings of the same window at least an hour apart, and needs a small new readings history (one row per reading; `cap_state` keeps only the latest). It is shown only when it falls before the reset, worded "At the pace since <first reading>, this week runs out about <time>, before the <reset> reset", with both readings named on hover. With fewer than two readings the panel says "Not enough readings for a pace yet". This is decision 10.
+
+### 9.4 Wireframe: Budget & audit
+
+```
+BUDGET & AUDIT                                                                         [7 days ▾]
+┌ CLAUDE · this Mac's login · Ultra plan ─────────────────────────────── read 17 Dec 15:32 ┐
+│ This week        ███████████░░░░░░░░░  54%   resets Mon 21 Dec 22:30 · day 4 of 7       │
+│                  At this pace: lasts to the reset            (from 2 readings, 3 h apart) │
+│ This week, extra usage included   ██████░░  31%                                            │
+│ Extra usage      off · set by your organisation                                           │
+│ Older readings (2) · subscription token, not in use ▸                                      │
+└───────────────────────────────────────────────────────────────────────────────────────────┘
+┌ ANTHROPIC API KEY · Studio's sessions ─────────────────────────────────────────────────────┐
+│ Today 972,438 tokens · ≈ $2.63   This month ≈ $41.10   (Studio's own count, at API rates)  │
+│ Organisation spend and cap: not available with this key  (About ▸ why)                     │
+└───────────────────────────────────────────────────────────────────────────────────────────┘
+┌ GROK · grok 1.0.97 ─ not logged in ─────────────────────────────────────────────────────────┐
+│ Log in with `grok login` in your terminal to show its plan usage here.                     │
+└───────────────────────────────────────────────────────────────────────────────────────────┘
+TOKENS PER DAY  (today's table, unchanged)            BY AGENT  (unchanged)
+```
+
+The figures are illustrative; the statuses are this Mac's.
+
+### 9.5 The Dock's four budget icons
+
+| Icon | Tooltip today | What it is for | Proposed target |
+|---|---|---|---|
+| Layers | "Tokens today · N" | Studio's own token count today | `#/budget/tokens`: the tokens-per-day table |
+| Calendar | "Weekly limit · in use / at cap" | the plan's weekly window | `#/budget/limits`: the in-use provider's panel; tooltip "Weekly limit · 54% · resets Mon" |
+| Database | "API rates today · $" | ≈ dollars today at API rates | `#/budget/spend` |
+| Bar chart | "API rates this month · $" | ≈ dollars this month at API rates | `#/budget/spend`, the same section |
+
+*Recommended:* three anchors on the one page rather than three pages. Each icon scrolls to and focuses its own section. The two dollar icons merge into one, "≈ $ today · $ month", which frees a Dock slot. On `cli-login` the dollar figure is only an "at API rates" comparison, not spend (D24), so its tooltip says so.
+
+### 9.6 How it would be built
+
+7. **Kernel (no new decision needed):** read `unifiedWindows` per window into `GET /budget/usage`; mark each account `in_use`; add the `enforced_spend_limit_reached` card. Plain labels live in the app.
+8. **App:** the provider panels, folding old accounts' rows, the Dock anchors and tooltip. Light and dark screenshots.
+9. **Pace** (decision 10): a readings history table (one migration) and the forecast line.
+10. **Grok usage** (decision 11): after the owner logs in to `grok` and `grok usage --json` is verified.
+
+Items 7 and 8 fix the bugs in §9.1 and need no decision, so they can start with the go-ahead for §7's items 1 and 2.
