@@ -199,13 +199,14 @@ export const setWaveMode = (api: StudioBridge, id: number, body: WaveModeBody): 
 export const readAiRouting = (api: StudioBridge, id: number, fresh = false): Promise<Reply<AiRoutingResponse>> =>
   send(api, { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", params: { id }, query: fresh ? { fresh: "1" } : {} });
 
-/** D143: what this Mac has (presence only); D147 reads its AI providers. */
+/** D148: the owner's Save of a project's AI routing, and Allow or Remove of a provider (an Allow is held on a card). */
 export const saveAiRouting = (api: StudioBridge, id: number, body: AiRoutingSaveBody): Promise<Reply<AiRoutingWriteResponse>> =>
   send(api, { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", params: { id }, body });
 
 export const writeAiRoutingGrant = (api: StudioBridge, id: number, body: AiRoutingGrantBody): Promise<Reply<AiRoutingWriteResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", params: { id }, body });
 
+/** D143: what this Mac has (presence only); D147 reads its AI providers. */
 export const readDetect = (api: StudioBridge): Promise<Reply<DetectResponse>> => send(api, { method: "GET", path: "/detect" });
 
 /** D119: the project's merge setting, Loomwright's `merge` key. */
