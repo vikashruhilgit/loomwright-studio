@@ -13,6 +13,11 @@ import { laterRunSessionOf, queuedRunLaunchOf, runLaunchOf } from "./run-session
 /** The `source_ref` prefix of a run's park or finish wake (`lw-manager-run:<workspace>:<run_id>:paused:<reason>` / `…:done`). */
 export const MANAGER_RUN_REF = "lw-manager-run";
 
+/** A run's state as its wake's `source_ref` ends: `done`, `paused:<reason>` (`none` when unrecorded), or its status. */
+export function runStateKey(run: { readonly status: string; readonly pause_reason: string | null }): string {
+  return run.status === "done" ? "done" : run.status === "paused" ? `paused:${run.pause_reason ?? "none"}` : run.status;
+}
+
 /**
  * Whether the park or finish a `lw-manager-run:` wake was queued for still holds, read again from the run file
  * when the wake is delivered (`../brain/handler.ts`, before it starts a session). A wake is queued at one sweep and may
@@ -34,7 +39,7 @@ export function staleManagerRunWake(store: Store, sourceRef: string | null): str
   const run = read.runs.find((r) => r.run_id === runId);
   if (run === undefined) return `stale_wake: run ${runId} is gone (removed or retired)`;
   if (run.lane_of !== undefined) return `stale_wake: ${runId} is lane ${run.lane_of.lane} of run ${run.lane_of.parent_run_id}, which its coordinator drives`;
-  const now = run.status === "done" ? "done" : run.status === "paused" ? `paused:${run.pause_reason ?? "none"}` : run.status;
+  const now = runStateKey(run);
   if (now !== m[3]) return `stale_wake: run ${runId} now reads ${now}, not ${m[3] as string}`;
   return undefined;
 }

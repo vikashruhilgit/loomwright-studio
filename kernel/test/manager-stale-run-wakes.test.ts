@@ -94,9 +94,12 @@ function laneRun(lane: string, state: "awaiting_merge" | "awaiting_go" | "done")
   );
 }
 
-/** A run of its own (no parent names it), paused with `reason`. */
+/** A run of its own (no parent names it), paused with `reason`, created after the settings (its first Progress line). */
 function ownRun(id: string, reason: string, status = "paused"): void {
-  writeFileSync(join(dir(), `${id}.md`), `# Automate Run: ${id} — one item\n## Status: ${status}\n## Run Config\n- mode: safe | limit: 1\n## Current\n- item: .supervisor/requirements/a.md | status: ${reason} | pr: null | branch: null\n- pause_reason: ${reason}\n`);
+  writeFileSync(
+    join(dir(), `${id}.md`),
+    `# Automate Run: ${id} — one item\n## Status: ${status}\n## Run Config\n- mode: safe | limit: 1\n## Current\n- item: .supervisor/requirements/a.md | status: ${reason} | pr: null | branch: null\n- pause_reason: ${reason}\n## Progress\n- 2026-12-10T11:00:00Z run created\n`,
+  );
 }
 
 const managerWakes = (): string[] =>
