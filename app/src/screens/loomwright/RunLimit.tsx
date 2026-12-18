@@ -10,7 +10,7 @@ import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readRunQueue, replyProblem, setRunLimit, usePolledRead } from "./cockpit-api";
-import { About, Note } from "./parts";
+import { Note, SettingRow } from "./parts";
 import { useOwnerDraft, wholeOrEmpty } from "./ProjectSettings";
 
 /** The run limit's bounds (`PUT /automate/run-queue/limit`). */
@@ -30,62 +30,81 @@ export function runLimitLine(limit: RunQueueResponse["limit"]): string {
 export const RUN_LIMIT_HELP =
   "How many /automate runs Studio runs at the same time on this machine, across all your projects. It applies to every project; no project has its own. A project still runs one at a time, because a checkout runs one run at a time. It is not Loomwright's --limit (how many items one run works through; Loomwright's default is 5) or --parallel (lanes inside one run). A Start sets those per run under Options; left empty, a run works through up to 5 items, one after another.";
 
+/** D139: the row's status: what is in effect, and how many runs are running and waiting now (the box shows the number). */
+export function runLimitStatus(view: RunQueueResponse): string {
+  const running = view.running.length;
+  const waiting = view.queued.length;
+  const live = `${running === 0 ? "None" : running} running now${waiting === 0 ? "" : `, ${waiting} waiting to start`}.`;
+  if (view.limit.state === "invalid") return `The run limit file can't be read, so runs start one at a time. ${live}`;
+  if (view.limit.state === "set" && view.limit.runs_at_once !== null) return live;
+  return `Not set, so one at a time. ${live}`;
+}
+
 export function RunLimit({ api, pollMs }: { readonly api: StudioBridge; readonly pollMs: number }) {
   const polled = usePolledRead("machine-run-limit", () => readRunQueue(api), () => false, pollMs);
   const { read, reload } = polled;
-  const limit = read.lastOk?.limit;
+  const view = read.lastOk;
+  const limit = view?.limit;
   // The owner's typing over the stored limit (`useOwnerDraft`): no read overwrites it (#402, #436).
   const box = useOwnerDraft<string>(polled);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  let now;
-  let control = null;
-  if (limit === undefined) {
+  const about = (
+    <>
+      <p data-testid="loomwright-run-limit-help">{RUN_LIMIT_HELP}</p>
+      <p>{`1 to ${RUN_LIMIT_MAX}; empty is one at a time.`}</p>
+    </>
+  );
+  if (view === undefined || limit === undefined) {
     const latest = read.latest;
-    now = <Note testId="loomwright-run-limit-state">{latest === undefined || latest.kind === "ok" ? "Reading the run limit…" : `The run limit can't be read: ${replyProblem("GET /automate/run-queue", latest)}.`}</Note>;
-  } else {
-    const text = box.draft ?? (limit.runs_at_once === null ? "" : String(limit.runs_at_once));
-    const value = wholeOrEmpty(text, 1, RUN_LIMIT_MAX);
-    const save = async (): Promise<void> => {
-      if (value === undefined) return;
-      setBusy(true);
-      setProblem(null);
-      const reply = await setRunLimit(api, value);
-      setBusy(false);
-      if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
-      else if (reply.kind !== "ok") setProblem(replyProblem("PUT /automate/run-queue/limit", reply));
-      else box.saved();
-      reload();
-    };
-    now = (
-      <p className="loomwright-setting-now" data-testid="loomwright-run-limit-now">
-        {runLimitLine(limit)}
-      </p>
-    );
-    control = (
-      <div className="loomwright-setting-control">
-          <TextField label="Runs at once" hint={`1 to ${RUN_LIMIT_MAX}; empty is one at a time.`} inputMode="numeric" value={text} error={value === undefined ? `A whole number from 1 to ${RUN_LIMIT_MAX}, or empty.` : undefined} onChange={(e) => box.edit(e.target.value)} data-testid="loomwright-run-limit-input" />
-          <Button size="row" variant="secondary" loading={busy} disabled={value === undefined || value === limit.runs_at_once || box.settling} onClick={() => void save()} aria-label="Save run limit" data-testid="loomwright-run-limit-save">
-            Save
-          </Button>
-      </div>
+    return (
+      <SettingRow id="run-limit" title="Runs at once" testId="loomwright-run-limit" status={<Note testId="loomwright-run-limit-state">{latest === undefined || latest.kind === "ok" ? "Reading the run limit…" : `The run limit can't be read: ${replyProblem("GET /automate/run-queue", latest)}.`}</Note>} about={about} />
     );
   }
+  const stored = limit.runs_at_once === null ? "" : String(limit.runs_at_once);
+  const text = box.draft ?? stored;
+  const value = wholeOrEmpty(text, 1, RUN_LIMIT_MAX);
+  const changed = text.trim() !== stored && !box.settling;
+  const save = async (): Promise<void> => {
+    if (value === undefined) return;
+    setBusy(true);
+    setProblem(null);
+    const reply = await setRunLimit(api, value);
+    setBusy(false);
+    if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
+    else if (reply.kind !== "ok") setProblem(replyProblem("PUT /automate/run-queue/limit", reply));
+    else box.saved();
+    reload();
+  };
   return (
-    <section id="run-limit" className="loomwright-setting" aria-label="Runs at once" data-testid="loomwright-run-limit" data-state={limit?.state}>
-      <div className="loomwright-setting-text">
-        <h3 className="loomwright-setting-title">Runs at once</h3>
-        {now}
-      </div>
-      {control}
+    <SettingRow
+      id="run-limit"
+      title="Runs at once"
+      testId="loomwright-run-limit"
+      state={limit.state}
+      status={
+        <p className="loomwright-setting-now" data-testid="loomwright-run-limit-now">
+          {runLimitStatus(view)}
+        </p>
+      }
+      control={
+        <form className="loomwright-setting-form" onSubmit={(e) => { e.preventDefault(); if (changed) void save(); }}>
+          <TextField label="Runs at once" inputMode="numeric" placeholder="One at a time" value={text} error={value === undefined ? `A whole number from 1 to ${RUN_LIMIT_MAX}, or empty.` : undefined} onChange={(e) => box.edit(e.target.value)} data-testid="loomwright-run-limit-input" />
+        </form>
+      }
+      actionShown={(changed && value !== undefined) || busy}
+      action={
+        <Button variant="primary" loading={busy} disabled={value === undefined || value === limit.runs_at_once || box.settling} onClick={() => void save()} aria-label="Save run limit" data-testid="loomwright-run-limit-save">
+          Save
+        </Button>
+      }
+      about={about}
+    >
       {problem === null ? null : (
         <p className="loomwright-problem" role="alert" data-testid="loomwright-run-limit-problem">
           {problem}
         </p>
       )}
-      <About>
-        <p data-testid="loomwright-run-limit-help">{RUN_LIMIT_HELP}</p>
-      </About>
-    </section>
+    </SettingRow>
   );
 }

@@ -83,7 +83,11 @@ describe("Run settings", () => {
   it("shows the merge setting (no placeholder) and, with nothing set, says the Manager answers nothing and runs start one at a time", async () => {
     const fake = kernel();
     mount(fake);
-    expect((await screen.findByTestId("loomwright-settings-merge-now")).textContent).toBe("acme/widgets: Park each PR ready for me (Loomwright's default). Nothing is set, so this is Loomwright's default.");
+    expect((await screen.findByTestId("loomwright-settings-merge-now")).textContent).toBe("Loomwright parks each PR ready to merge, and you merge it. Studio itself never merges. Loomwright's default.");
+    // D139: the project's own settings are one list of rows, like "This machine" on the overview.
+    const project = screen.getByTestId("loomwright-settings-project");
+    expect(within(project).getByRole("heading", { name: "This project" })).toBeTruthy();
+    expect(Array.from(project.querySelectorAll("section.loomwright-setting h3")).map((h) => h.textContent)).toEqual(["Manager", "Wave PR", "Merging", "Merge overlaps a live lane"]);
     expect(screen.queryByText(/not set up in Studio yet/)).toBeNull();
     expect((await screen.findByTestId("loomwright-settings-questions-summary")).textContent).toMatch(/answers nothing/);
     expect((await screen.findByTestId("loomwright-settings-answers-none")).textContent).toMatch(/answered no question/);
@@ -100,13 +104,20 @@ describe("Run settings", () => {
     });
     mount(fake);
     const pick = (await screen.findByTestId("loomwright-settings-manager-pick")) as HTMLSelectElement;
-    await waitFor(() => expect(Array.from(pick.options).map((o) => o.value)).toEqual(["lw-manager", "quiet"]));
+    // D139: one picker, "No Manager" first, then every crew member but Wright; the action shows once the pick differs.
+    await waitFor(() => expect(Array.from(pick.options).map((o) => o.value)).toEqual(["", "lw-manager", "quiet"]));
+    expect(pick.value).toBe("");
+    expect(screen.getByTestId("loomwright-settings-manager-clear").closest("[data-shown]")?.getAttribute("data-shown")).toBe("false");
     fireEvent.change(pick, { target: { value: "quiet" } });
+    expect(screen.getByTestId("loomwright-settings-manager-set").closest("[data-shown]")?.getAttribute("data-shown")).toBe("true");
     fireEvent.click(screen.getByTestId("loomwright-settings-manager-set"));
     expect((await screen.findByTestId("loomwright-settings-manager-problem")).textContent).toMatch(/grants what a Manager may not: Skill/);
     fireEvent.change(pick, { target: { value: "lw-manager" } });
     fireEvent.click(screen.getByTestId("loomwright-settings-manager-set"));
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-manager").getAttribute("data-manager")).toBe("lw-manager"));
+    expect(pick.value).toBe("lw-manager");
+    fireEvent.change(pick, { target: { value: "" } });
+    expect(screen.getByTestId("loomwright-settings-manager-clear").textContent).toBe("Remove");
     fireEvent.click(screen.getByTestId("loomwright-settings-manager-clear"));
     await waitFor(() => expect(sent).toEqual([{ agent: "quiet" }, { agent: "lw-manager" }, { agent: null }]));
   });
@@ -283,7 +294,7 @@ describe("Run settings", () => {
     expect(screen.getByTestId("loomwright-settings-questions-unsaved")).toBeTruthy();
     const pick = (): HTMLSelectElement => screen.getByTestId("loomwright-settings-manager-pick");
     await screen.findByTestId("loomwright-settings-manager-pick");
-    await waitFor(() => expect(Array.from(pick().options).map((o) => o.value)).toEqual(["lw-manager", "quiet"]));
+    await waitFor(() => expect(Array.from(pick().options).map((o) => o.value)).toEqual(["", "lw-manager", "quiet"]));
     fireEvent.change(pick(), { target: { value: "quiet" } });
     expect(pick().value).toBe("quiet");
     rerender(<ProjectSettingsTab {...props} workspace={7} data={workspace(7)} />);
@@ -293,8 +304,9 @@ describe("Run settings", () => {
     expect(tick.checked).toBe(false);
     expect(screen.queryByTestId("loomwright-settings-questions-unsaved")).toBeNull();
     expect((screen.getByTestId("loomwright-settings-questions-save") as HTMLButtonElement).disabled).toBe(true);
-    await waitFor(() => expect(Array.from(pick().options).map((o) => o.value)).toEqual(["lw-manager", "quiet"]));
-    expect(pick().value).toBe("lw-manager");
+    await waitFor(() => expect(Array.from(pick().options).map((o) => o.value)).toEqual(["", "lw-manager", "quiet"]));
+    // The new project's picker starts at what it stores (no Manager), never at the other project's pick.
+    expect(pick().value).toBe("");
     expect(puts).toEqual([]);
   });
 

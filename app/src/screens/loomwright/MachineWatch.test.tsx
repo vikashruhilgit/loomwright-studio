@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MachineWatchResponse, RosterEntry } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { MachineWatch, WATCH_HELP, holderLines, ruleLine, watchLine } from "./MachineWatch";
+import { MachineWatch, WATCH_HELP, holderLines, ruleLine, ruleShort, watchLine } from "./MachineWatch";
 import { IDLE_POLL_MS } from "./cockpit-api";
 
 afterEach(cleanup);
@@ -33,18 +33,25 @@ const ROSTER = { agents: [crew("wright", "Wright"), crew("lw-manager", "LW Manag
 
 describe("watchLine, holderLines and ruleLine", () => {
   it("says each state in words, linking the waiting charter change", () => {
-    expect(watchLine(view()).text).toBe("Off: no crew member is woken for the machine.");
-    expect(watchLine(view({ state: "watching", enabled: true, watcher: "lw-manager", granted: true })).text).toMatch(/^On: lw-manager watches this machine, may propose with kernel_health_propose/);
+    // D139: the picker beside the line reads "Off: nobody watches", so off adds nothing; on names who is woken, and when.
+    expect(watchLine(view()).text).toBe("");
+    expect(watchLine(view({ state: "watching", enabled: true, watcher: "lw-manager", granted: true })).text).toBe("lw-manager is woken once per crossing of your hold rule.");
     const waiting = watchLine(view({ state: "awaiting_approval", enabled: true, watcher: "lw-manager", pending_approval: 77 }));
     expect(waiting.text).toMatch(/waits for your approval/);
     expect(waiting.link).toEqual({ href: "#/approvals/77", label: "Review the charter change in Approvals (#77)" });
-    expect(watchLine(view({ state: "awaiting_approval", enabled: true, watcher: "lw-manager" })).text).toMatch(/Wright has been asked to draft that change/);
+    expect(watchLine(view({ state: "awaiting_approval", enabled: true, watcher: "lw-manager" })).text).toBe("On, but not watching yet: Wright has been asked to draft lw-manager's charter change; it appears in Approvals for you to approve.");
     const holders = holderLines(
       view({ holders: [{ agent: "old", holds: true, pending_approval: 78 }, { agent: "older", holds: true, pending_approval: null }, { agent: "stale", holds: false, pending_approval: 90 }] }),
     );
     expect(holders[0]?.link?.href).toBe("#/approvals/78");
     expect(holders[1]?.text).toMatch(/^older still holds kernel_health_propose; Wright has been asked/);
     expect(holders[2]).toEqual({ text: "A request to add kernel_health_propose to stale's charter is pending, but stale is not the watcher: deny it in Approvals.", link: { href: "#/approvals/90", label: "Review the request in Approvals (#90)" } });
+  });
+
+  it("D139: says the rule in a few words on the status line", () => {
+    expect(ruleShort(view())).toBe("No hold rule is set.");
+    expect(ruleShort(view({ rule: "over when load per CPU ≥ 3 for 300 s", crossing: { at: "2026-12-10T10:00:00.000Z", latched: true } }))).toMatch(/^Hold rule: over when load per CPU ≥ 3 for 300 s\. Crossed at .*; not back below it yet\.$/);
+    expect(ruleShort(view({ rule: "r", crossing: { at: "2026-12-10T10:00:00.000Z", latched: false } }))).toMatch(/^Hold rule: r\. Last crossed at .*\.$/);
   });
 
   it("says that no rule means no wakes, and names a latched crossing", () => {
@@ -71,8 +78,15 @@ describe("MachineWatch", () => {
     });
     render(<MachineWatch api={fake.bridge} pollMs={10_000} />);
     const pick = (await screen.findByTestId("loomwright-watch-pick")) as HTMLSelectElement;
-    await waitFor(() => expect([...pick.options].map((o) => o.value)).toEqual(["lw-manager", "ops"]));
+    // D139: one picker, "Off" first, then every crew member but Wright; the action shows only once the pick differs.
+    await waitFor(() => expect([...pick.options].map((o) => o.value)).toEqual(["", "lw-manager", "ops"]));
+    expect(pick.value).toBe("");
+    expect(pick.options[0]?.textContent).toBe("Off: nobody watches");
+    expect(screen.getByTestId("loomwright-watch-line").textContent).toBe("No hold rule is set.");
+    expect(screen.getByTestId("loomwright-watch-off").closest("[data-shown]")?.getAttribute("data-shown")).toBe("false");
     fireEvent.change(pick, { target: { value: "ops" } });
+    expect(screen.getByTestId("loomwright-watch-name").closest("[data-shown]")?.getAttribute("data-shown")).toBe("true");
+    expect(screen.getByTestId("loomwright-watch-name").textContent).toBe("Turn on");
     fireEvent.click(screen.getByTestId("loomwright-watch-name"));
     expect(screen.getByTestId("loomwright-watch-change").textContent).toBe(
       "Naming Ops the watcher changes its charter: it adds the tool kernel_health_propose (the job \"Watch this machine\") and nothing else. Studio asks Wright to draft that change, and it is granted only when you approve it in Approvals. Until then Ops is not woken for the machine.",
@@ -81,7 +95,10 @@ describe("MachineWatch", () => {
     fireEvent.click(screen.getByTestId("loomwright-watch-confirm-cancel"));
     expect(screen.queryByTestId("loomwright-watch-confirm")).toBeNull();
     expect(fake.requestsTo("PUT /loomwright/machine-watch")).toHaveLength(0);
+    // Cancel puts the picker back to what is stored.
+    expect(pick.value).toBe("");
 
+    fireEvent.change(pick, { target: { value: "ops" } });
     fireEvent.click(screen.getByTestId("loomwright-watch-name"));
     fireEvent.click(screen.getByTestId("loomwright-watch-confirm-go"));
     await waitFor(() => expect(fake.requestsTo("PUT /loomwright/machine-watch")).toHaveLength(1));
@@ -113,7 +130,12 @@ describe("MachineWatch", () => {
     fake.route("GET /loomwright/machine-watch", () => ok(view({ enabled: true, watcher: "lw-manager", granted: true, state: "watching" })));
     fake.route("PUT /loomwright/machine-watch", () => ok(view()));
     render(<MachineWatch api={fake.bridge} pollMs={10_000} />);
-    fireEvent.click(await screen.findByTestId("loomwright-watch-off"));
+    const pick = (await screen.findByTestId("loomwright-watch-pick")) as HTMLSelectElement;
+    await waitFor(() => expect(pick.value).toBe("lw-manager"));
+    fireEvent.change(pick, { target: { value: "ops" } });
+    expect(screen.getByTestId("loomwright-watch-name").textContent).toBe("Change");
+    fireEvent.change(pick, { target: { value: "" } });
+    fireEvent.click(screen.getByTestId("loomwright-watch-off"));
     expect(screen.getByTestId("loomwright-watch-change").textContent).toMatch(/stops the wakes now.*removes kernel_health_propose from LW Manager's charter, which you approve in Approvals/);
     fireEvent.click(screen.getByTestId("loomwright-watch-confirm-go"));
     await waitFor(() => expect(fake.requestsTo("PUT /loomwright/machine-watch")[0]?.req.body).toEqual({ watcher: null }));
@@ -125,6 +147,9 @@ describe("MachineWatch", () => {
     fake.route("GET /loomwright/machine-watch", () => ok(view()));
     fake.route("PUT /loomwright/machine-watch", () => ({ ok: false, status: 404, body: { error: "agent_unknown", message: "no crew member lw-manager" } }));
     render(<MachineWatch api={fake.bridge} pollMs={10_000} />);
+    const pick = (await screen.findByTestId("loomwright-watch-pick")) as HTMLSelectElement;
+    await waitFor(() => expect(pick.options.length).toBe(3));
+    fireEvent.change(pick, { target: { value: "lw-manager" } });
     await waitFor(() => expect((screen.getByTestId("loomwright-watch-name") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId("loomwright-watch-name"));
     fireEvent.click(screen.getByTestId("loomwright-watch-confirm-go"));

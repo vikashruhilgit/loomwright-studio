@@ -44,11 +44,11 @@ import { safe } from "../settings/model";
 import { type Reply } from "../schedules/model";
 import { readManager, readManagerAnswers, readOverlapPolicy, readQuestionSettings, replyProblem, saveOverlapPolicy, saveQuestionSettings, send, setManager, usePolledRead, type PolledRead } from "./cockpit-api";
 import { timeText } from "./model";
-import { About, Note } from "./parts";
+import { About, Note, SettingList, SettingPanel, SettingRow } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 import { MergeSetting } from "./MergeSetting";
 import { StandingAnswers } from "./StandingAnswers";
-import { WaveSetting } from "./WaveSetting";
+import { WaveSetting, repoLine, sourceWords } from "./WaveSetting";
 
 /** Studio's own kind: a run session ended its turn on a question (lq3). */
 export const RUN_STOP_QUESTION = "run_stop_question";
@@ -108,60 +108,71 @@ export function useOwnerDraft<D>(polled: Pick<PolledRead<unknown>, "lastOkSeq" |
 function ManagerPicker({ api, workspace, pollMs }: Pick<TabProps, "api" | "workspace" | "pollMs">) {
   const manager = usePolledRead(`settings-manager:${workspace}`, () => readManager(api, workspace), () => false, pollMs);
   const roster = usePolledRead(`settings-roster`, () => send<{ readonly agents: readonly RosterEntry[] }>(api, { method: "GET", path: "/agents" }), () => false, pollMs);
-  const [picked, setPicked] = useState("");
+  // The owner's pick: a crew member's id, NO_MANAGER, or null for "what is stored".
+  const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const current = manager.read.lastOk?.manager ?? null;
   // Wright never fills the slot (the kernel refuses it); every other crew member is offered and the kernel checks it.
   const crew = (roster.read.lastOk?.agents ?? []).filter((a) => a.id !== WRIGHT_ID);
-  const nameOf = (id: string): string => safe(crew.find((a) => a.id === id)?.display_name ?? id);
   const write = async (agent: string | null): Promise<void> => {
     setBusy(true);
     setProblem(null);
     const reply = await setManager(api, workspace, agent);
     setBusy(false);
     if (reply.kind !== "ok") setProblem(refusalText(reply, "PUT /loomwright/workspaces/:id/manager"));
+    else setPicked(null);
     manager.reload();
   };
   if (manager.read.lastOk === undefined) {
     const latest = manager.read.latest;
-    return <Note testId="loomwright-settings-manager-state">{latest === undefined || latest.kind === "ok" ? "Reading the Manager…" : `The Manager can't be read: ${replyProblem("GET /loomwright/workspaces/:id/manager", latest)}.`}</Note>;
+    return <SettingRow title="Manager" testId="loomwright-settings-manager-row" status={<Note testId="loomwright-settings-manager-state">{latest === undefined || latest.kind === "ok" ? "Reading the Manager…" : `The Manager can't be read: ${replyProblem("GET /loomwright/workspaces/:id/manager", latest)}.`}</Note>} />;
   }
-  const others = crew.filter((a) => a.id !== current);
-  const choice = others.some((a) => a.id === picked) ? picked : (others[0]?.id ?? "");
+  const stored = current ?? NO_MANAGER;
+  const choice = picked !== null && (picked === NO_MANAGER || crew.some((a) => a.id === picked)) ? picked : stored;
+  const changed = choice !== stored;
   return (
-    <div data-testid="loomwright-settings-manager" data-manager={current ?? ""}>
-      <p>{current === null ? "No Manager: Start is off on the Queue tab until you pick one." : `Manager: ${nameOf(current)}. Its page runs start as its own sessions, on its own model and limits.`}</p>
-      <div className="loomwright-queue-start-row">
-        {others.length === 0 ? null : (
-          <>
-            <SelectField label={current === null ? "Make Manager" : "Change to"} value={choice} disabled={busy} onChange={(e) => setPicked(e.target.value)} data-testid="loomwright-settings-manager-pick">
-              {others.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {`${safe(a.display_name)}${a.status === "active" ? "" : ` (${safe(a.status)})`}`}
-                </option>
-              ))}
-            </SelectField>
-            <Button size="row" variant="secondary" loading={busy} disabled={choice === ""} onClick={() => void write(choice)} data-testid="loomwright-settings-manager-set">
-              {current === null ? "Make Manager" : "Change Manager"}
-            </Button>
-          </>
-        )}
-        {current === null ? null : (
-          <Button size="row" variant="ghost" disabled={busy} onClick={() => void write(null)} data-testid="loomwright-settings-manager-clear">
-            Remove Manager
+    <SettingRow
+      title="Manager"
+      testId="loomwright-settings-manager"
+      state={current === null ? "none" : "set"}
+      data={{ "data-manager": current ?? "" }}
+      status={<p className="loomwright-setting-now">{current === null ? "Start is off on the Queue tab until you pick one." : "Its page runs start as its own sessions, on its own model and limits."}</p>}
+      control={
+        <SelectField label="Manager" value={choice} disabled={busy} onChange={(e) => setPicked(e.target.value)} data-testid="loomwright-settings-manager-pick">
+          <option value={NO_MANAGER}>No Manager</option>
+          {crew.map((a) => (
+            <option key={a.id} value={a.id}>
+              {`${safe(a.display_name)}${a.status === "active" ? "" : ` (${safe(a.status)})`}`}
+            </option>
+          ))}
+        </SelectField>
+      }
+      actionShown={changed || busy}
+      action={
+        choice === NO_MANAGER ? (
+          <Button variant="primary" loading={busy} disabled={!changed} onClick={() => void write(null)} data-testid="loomwright-settings-manager-clear">
+            Remove
           </Button>
-        )}
-      </div>
-      {others.length === 0 && roster.read.lastOk !== undefined ? <Note testId="loomwright-settings-manager-none">{current === null ? "No crew member to pick yet. Switching automation on asks Wright to draft one." : "No other crew member to switch to."}</Note> : null}
+        ) : (
+          <Button variant="primary" loading={busy} disabled={!changed} onClick={() => void write(choice)} data-testid="loomwright-settings-manager-set">
+            {current === null ? "Make Manager" : "Change"}
+          </Button>
+        )
+      }
+    >
+      {crew.length === 0 && roster.read.lastOk !== undefined ? <Note testId="loomwright-settings-manager-none">{current === null ? "No crew member to pick yet. Switching automation on asks Wright to draft one." : "No other crew member to switch to."}</Note> : null}
       {problem === null ? null : (
         <p className="loomwright-problem" role="alert" data-testid="loomwright-settings-manager-problem">
           {problem}
         </p>
       )}
-    </div>
+    </SettingRow>
   );
 }
+
+/** The Manager picker's value for "no Manager". A crew member's id is never empty. */
+const NO_MANAGER = "";
 
 // ---- Questions -------------------------------------------------------------------------------------------------------
 
@@ -329,11 +340,13 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
           ))}
         </fieldset>
       )}
-      <div className="loomwright-queue-start-row">
-        <Button size="row" variant="primary" loading={busy} disabled={!dirty} onClick={() => void save()} data-testid="loomwright-settings-questions-save">
-          Save question settings
-        </Button>
+      <div className="loomwright-save-bar">
         <span className="loomwright-quiet">{`For this project only${autoKnown ? ": auto mode and the ticked questions" : ""}. Nothing changes until you save.`}</span>
+        <span className="loomwright-setting-action" data-shown={dirty || busy ? "true" : "false"}>
+          <Button variant="primary" loading={busy} disabled={!dirty} onClick={() => void save()} data-testid="loomwright-settings-questions-save">
+            Save question settings
+          </Button>
+        </span>
       </div>
       {saved ? (
         <p className="loomwright-note" role="status">
@@ -423,6 +436,20 @@ function limitOf(text: string): number | undefined {
   return Number(t);
 }
 
+const overlapAbout = (repo: string | null) => (
+  <>
+    <p>A conflict is simple when it stays within all three limits; anything larger, or a binary or delete conflict, is complex. Refuse holds only a complex one. One small hunk can still clash in meaning, so every overlap lists its files.</p>
+    <p>Files: conflicted files in a simple conflict. Hunks: conflict hunks in all. Lines: the most lines a hunk, both sides counted. Each a whole number from 0 to {SIMPLE_LIMIT_MAX}.</p>
+    <p>Saved by Loomwright for this repo, so a merge from any checkout of it reads the same setting.</p>
+    {repoLine(repo)}
+  </>
+);
+
+/** A mode's effect, without its "Warn:" (the picker shows that). */
+function overlapEffect(mode: MergeOverlapMode): string {
+  return (MODE_WORDS[mode] ?? safe(mode)).replace(/^[^:]+: /, "");
+}
+
 function MergeOverlapSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "workspace" | "pollMs">) {
   const polled = usePolledRead(`settings-merge-overlap:${workspace}`, () => readOverlapPolicy(api, workspace), () => false, pollMs);
   const { read, reload } = polled;
@@ -431,13 +458,14 @@ function MergeOverlapSettings({ api, workspace, pollMs }: Pick<TabProps, "api" |
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
+  const title = "Merge overlaps a live lane";
   if (body === undefined) {
     const latest = read.latest;
-    return <Note testId="loomwright-settings-overlap-state">{latest === undefined || latest.kind === "ok" ? "Reading the merge-overlap setting…" : `The merge-overlap setting can't be read: ${replyProblem("GET /loomwright/workspaces/:id/merge-overlap/policy", latest)}.`}</Note>;
+    return <SettingRow title={title} testId="loomwright-settings-overlap-row" status={<Note testId="loomwright-settings-overlap-state">{latest === undefined || latest.kind === "ok" ? "Reading the merge-overlap setting…" : `The merge-overlap setting can't be read: ${replyProblem("GET /loomwright/workspaces/:id/merge-overlap/policy", latest)}.`}</Note>} about={overlapAbout(null)} />;
   }
-  if (!body.supported) return <Note testId="loomwright-settings-overlap-unsupported">{safe(body.why ?? "This Loomwright doesn't check merges against lanes; update Loomwright.")}</Note>;
+  if (!body.supported) return <SettingRow title={title} testId="loomwright-settings-overlap-row" status={<Note testId="loomwright-settings-overlap-unsupported">{safe(body.why ?? "This Loomwright doesn't check merges against lanes; update Loomwright.")}</Note>} />;
   const policy = body.policy;
-  if (policy === null) return <Note testId="loomwright-settings-overlap-unread">{safe(body.why ?? "Loomwright's merge-overlap setting can't be read now.")}</Note>;
+  if (policy === null) return <SettingRow title={title} testId="loomwright-settings-overlap-row" status={<Note testId="loomwright-settings-overlap-unread">{safe(body.why ?? "Loomwright's merge-overlap setting can't be read now.")}</Note>} about={overlapAbout(body.repo)} />;
   const shown: OverlapForm = form.draft ?? { mode: policy.mode, files: String(policy.simple.max_files), hunks: String(policy.simple.max_hunks), lines: String(policy.simple.max_hunk_lines) };
   const edit = (change: Partial<OverlapForm>): void => {
     form.edit({ ...shown, ...change });
@@ -463,53 +491,71 @@ function MergeOverlapSettings({ api, workspace, pollMs }: Pick<TabProps, "api" |
     reload();
   };
   const err = (v: number | undefined): string | undefined => (v === undefined ? `A whole number from 0 to ${SIMPLE_LIMIT_MAX}.` : undefined);
+  const limit = (label: string, unit: string, value: string, n: number | undefined, key: "files" | "hunks" | "lines") => (
+    <span className="loomwright-setting-unit">
+      <TextField label={label} inputMode="numeric" value={value} error={err(n)} disabled={busy} onChange={(e) => edit({ [key]: e.target.value })} data-testid={`loomwright-settings-overlap-${key}`} />
+      <span aria-hidden="true">{unit}</span>
+    </span>
+  );
   return (
-    <div data-testid="loomwright-settings-overlap" data-mode={policy.mode} data-source={policy.source}>
-      <p data-testid="loomwright-settings-overlap-now">
-        {`${body.repo === null ? "" : `${safe(body.repo)}: `}${MODE_WORDS[policy.mode] ?? safe(policy.mode)}${policy.source === "default" ? " Nothing is set, so this is Loomwright's default." : ""}`}
-      </p>
-      {policy.note === null ? null : <Note testId="loomwright-settings-overlap-note">{`Loomwright: ${safe(policy.note)}`}</Note>}
-      <fieldset className="loomwright-kinds" disabled={busy} data-testid="loomwright-settings-overlap-modes">
-        <legend className="loomwright-label">When a merge overlaps a live lane</legend>
-        {OVERLAP_MODES.map((m) => (
-          <label key={m.mode} className="loomwright-kind">
-            <input type="radio" name={`merge-overlap-${workspace}`} value={m.mode} checked={shown.mode === m.mode} onChange={() => edit({ mode: m.mode })} data-testid={`loomwright-settings-overlap-mode-${m.mode}`} />
-            <span>
-              {m.label}
-              <span className="loomwright-quiet">{` ${(MODE_WORDS[m.mode] ?? "").replace(/^[^:]+: /, "")}`}</span>
+    <SettingRow
+      title={title}
+      testId="loomwright-settings-overlap"
+      data={{ "data-mode": policy.mode, "data-source": policy.source }}
+      status={
+        <p className="loomwright-setting-now" data-testid="loomwright-settings-overlap-now">
+          {`${overlapEffect(shown.mode)} `}
+          {dirty ? (
+            <span role="status" data-testid="loomwright-settings-overlap-unsaved">
+              Not saved yet.
             </span>
-          </label>
-        ))}
-      </fieldset>
-      <About label="What counts as a simple conflict">
-        <p>A conflict is simple when it stays within all three limits; anything larger, or a binary or delete conflict, is complex. Refuse holds only a complex one. One small hunk can still clash in meaning, so every overlap lists its files.</p>
-      </About>
-      <div className="loomwright-queue-start-row">
-        <TextField label="Most files" hint="Conflicted files in a simple conflict." inputMode="numeric" value={shown.files} error={err(files)} disabled={busy} onChange={(e) => edit({ files: e.target.value })} data-testid="loomwright-settings-overlap-files" />
-        <TextField label="Most hunks" hint="Conflict hunks in all." inputMode="numeric" value={shown.hunks} error={err(hunks)} disabled={busy} onChange={(e) => edit({ hunks: e.target.value })} data-testid="loomwright-settings-overlap-hunks" />
-        <TextField label="Most lines a hunk" hint="Both sides counted." inputMode="numeric" value={shown.lines} error={err(lines)} disabled={busy} onChange={(e) => edit({ lines: e.target.value })} data-testid="loomwright-settings-overlap-lines" />
-      </div>
-      <div className="loomwright-queue-start-row">
-        <Button size="row" variant="primary" loading={busy} disabled={!valid || !dirty} onClick={() => void save()} data-testid="loomwright-settings-overlap-save">
-          Save merge-overlap setting
+          ) : (
+            sourceWords(policy.source === "default" ? "default" : "profile")
+          )}
+        </p>
+      }
+      control={
+        <form
+          className="loomwright-setting-stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (valid && dirty) void save();
+          }}
+        >
+          <SelectField label="When a merge overlaps a live lane" value={shown.mode} disabled={busy} onChange={(e) => edit({ mode: e.target.value as MergeOverlapMode })} data-testid="loomwright-settings-overlap-mode">
+            {OVERLAP_MODES.map((m) => (
+              <option key={m.mode} value={m.mode} title={MODE_WORDS[m.mode]}>
+                {m.label}
+              </option>
+            ))}
+          </SelectField>
+          <span className="loomwright-setting-pair loomwright-setting-limits" role="group" aria-label="Simple conflict limits">
+            {limit("Most files", "files", shown.files, files, "files")}
+            {limit("Most hunks", "hunks", shown.hunks, hunks, "hunks")}
+            {limit("Most lines a hunk", "lines", shown.lines, lines, "lines")}
+          </span>
+        </form>
+      }
+      actionShown={(dirty && valid) || busy}
+      action={
+        <Button variant="primary" loading={busy} disabled={!valid || !dirty} onClick={() => void save()} aria-label="Save merge-overlap setting" data-testid="loomwright-settings-overlap-save">
+          Save
         </Button>
-        <span className="loomwright-quiet">Saved by Loomwright for this repo, so a merge from any checkout of it reads the same setting. Nothing changes until you save.</span>
-      </div>
-      {said !== null ? (
+      }
+      about={overlapAbout(body.repo)}
+    >
+      {policy.note === null ? null : <Note testId="loomwright-settings-overlap-note">{`Loomwright: ${safe(policy.note)}`}</Note>}
+      {said === null ? null : (
         <p className="loomwright-note" role="status" data-testid="loomwright-settings-overlap-saved">
           {said}
         </p>
-      ) : dirty ? (
-        <p className="loomwright-note" role="status" data-testid="loomwright-settings-overlap-unsaved">
-          You have unsaved changes.
-        </p>
-      ) : null}
+      )}
       {problem === null ? null : (
         <p className="loomwright-problem" role="alert" data-testid="loomwright-settings-overlap-problem">
           {problem}
         </p>
       )}
-    </div>
+    </SettingRow>
   );
 }
 
@@ -521,31 +567,22 @@ export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
   // project gets a fresh instance: an edit made for one is never shown, or saved, against another.
   return (
     <div className="loomwright-area loomwright-settings" data-testid="loomwright-run-settings">
-      <section className="loomwright-group" aria-label="Manager">
-        <h3 className="loomwright-label">Manager</h3>
-        <ManagerPicker key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
-      </section>
-      <section className="loomwright-group" aria-label="Questions">
-        <h3 className="loomwright-label">Questions the Manager answers</h3>
+      {/* D139: the project's own settings, one list of rows like "This machine" on the overview. */}
+      <SettingList title="This project" note="Applies to this project's runs" testId="loomwright-settings-project">
+        <ManagerPicker key={`manager:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
+        <WaveSetting key={`wave:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
+        <MergeSetting key={`merge:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
+        <MergeOverlapSettings key={`overlap:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
+      </SettingList>
+      <SettingPanel title="Questions the Manager answers">
         <QuestionSettings key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
-      </section>
-      <section className="loomwright-group" aria-label="Standing answers">
-        <h3 className="loomwright-label">Standing answers</h3>
+      </SettingPanel>
+      <SettingPanel title="Standing answers">
         <StandingAnswers key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
-      </section>
-      <section className="loomwright-group" aria-label="Parallel runs">
-        <h3 className="loomwright-label">Parallel runs</h3>
-        <WaveSetting key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
-      </section>
-      <section className="loomwright-group" aria-label="Merging">
-        <h3 className="loomwright-label">Merging</h3>
-        <MergeSetting key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
-        <MergeOverlapSettings key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
-      </section>
-      <section className="loomwright-group" aria-label="The Manager's answers">
-        <h3 className="loomwright-label">The Manager's answers</h3>
+      </SettingPanel>
+      <SettingPanel title="The Manager's answers">
         <Answers api={api} workspace={workspace} pollMs={pollMs} />
-      </section>
+      </SettingPanel>
     </div>
   );
 }

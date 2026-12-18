@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { MergeModeValue, MergeModeView } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
 import { refused } from "./test-fixtures";
-import { MERGE_WORDS, MergeSetting } from "./MergeSetting";
+import { MERGE_SHORT, MERGE_WORDS, MergeSetting } from "./MergeSetting";
 
 afterEach(cleanup);
 
@@ -26,14 +26,20 @@ const mount = (fake: FakeBridge) => render(<MergeSetting api={fake.bridge} works
 describe("the merge setting", () => {
   it("shows Loomwright's default as its default, and offers the owner's two words first", async () => {
     mount(kernel(available("ask", "default")));
-    expect((await screen.findByTestId("loomwright-settings-merge-now")).textContent).toBe(`acme/widgets: ${MERGE_WORDS.ask}. Nothing is set, so this is Loomwright's default.`);
+    // D139: the picker names each choice shortly (its full words in its tooltip and in About); the status says what the
+    // choice does, that Studio itself never merges, and where it comes from.
+    expect((await screen.findByTestId("loomwright-settings-merge-now")).textContent).toBe("Loomwright parks each PR ready to merge, and you merge it. Studio itself never merges. Loomwright's default.");
     const pick = screen.getByTestId("loomwright-settings-merge-value") as HTMLSelectElement;
-    expect(Array.from(pick.options).map((o) => [o.value, o.textContent])).toEqual([
-      ["auto", "Merge automatically when everything is green"],
-      ["never", "I merge by hand"],
-      ["ask", "Park each PR ready for me (Loomwright's default)"],
+    expect(Array.from(pick.options).map((o) => [o.value, o.textContent, o.title])).toEqual([
+      ["auto", MERGE_SHORT.auto, "Merge automatically when everything is green"],
+      ["never", MERGE_SHORT.never, "I merge by hand"],
+      ["ask", MERGE_SHORT.ask, "Park each PR ready for me (Loomwright's default)"],
     ]);
+    const about = document.getElementById(screen.getByTestId("loomwright-settings-merge-about").getAttribute("aria-controls") ?? "");
+    for (const words of Object.values(MERGE_WORDS)) expect(about?.textContent).toContain(words);
+    expect(about?.textContent).toContain("Loomwright keeps this for acme/widgets");
     expect((screen.getByTestId("loomwright-settings-merge-save") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("loomwright-settings-merge-save").closest("[data-shown]")?.getAttribute("data-shown")).toBe("false");
     expect(screen.getByTestId("loomwright-settings-merge-help").textContent).toMatch(/Studio itself never merges/);
   });
 
@@ -48,6 +54,7 @@ describe("the merge setting", () => {
     fireEvent.change(await screen.findByTestId("loomwright-settings-merge-value"), { target: { value: "auto" } });
     expect(fake.state.sent).toEqual([]);
     expect(screen.getByTestId("loomwright-settings-merge-help").textContent).toMatch(/merges a PR only when every check it runs passes/);
+    expect(screen.getByTestId("loomwright-settings-merge-unsaved").textContent).toBe("Not saved yet.");
     fireEvent.click(screen.getByTestId("loomwright-settings-merge-save"));
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-merge").getAttribute("data-value")).toBe("auto"));
     expect(fake.state.sent).toEqual([{ value: "auto" }]);

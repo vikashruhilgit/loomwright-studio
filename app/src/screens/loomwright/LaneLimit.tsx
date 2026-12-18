@@ -9,16 +9,16 @@ import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readLaneLimit, replyProblem, setLaneLimit, usePolledRead } from "./cockpit-api";
-import { About, Note } from "./parts";
+import { Note, SettingRow } from "./parts";
 import { useOwnerDraft, wholeOrEmpty } from "./ProjectSettings";
 
-/** The limit as a line, with what the kernel last saw in flight. */
+/** D139: the row's status: what is in effect, and the lanes the kernel last saw running (the box shows the number). */
 export function laneLimitLine(view: LaneLimitResponse): string {
   const seen = view.seen;
-  const flight = seen === null ? "" : seen.in_flight === null ? " The lanes running now can't be read." : ` ${seen.in_flight} ${seen.in_flight === 1 ? "lane is" : "lanes are"} running now.`;
-  if (view.limit.state === "invalid") return `The lane limit file can't be read, so no lane is held for it.${flight}`;
-  if (view.limit.state === "set") return `${view.limit.lanes_at_once} ${view.limit.lanes_at_once === 1 ? "lane" : "lanes"} at once, across all runs.${flight}`;
-  return `Not set: no limit on lanes across runs; each run keeps its own --parallel.${flight}`;
+  const flight = seen === null ? "" : seen.in_flight === null ? "The lanes running now can't be read." : `${seen.in_flight} ${seen.in_flight === 1 ? "lane is" : "lanes are"} running now.`;
+  if (view.limit.state === "invalid") return `The lane limit file can't be read, so no lane is held for it.${flight === "" ? "" : ` ${flight}`}`;
+  if (view.limit.state === "set") return flight === "" ? "The lanes running now aren't read yet." : flight;
+  return `No limit.${flight === "" ? "" : ` ${flight}`}`;
 }
 
 /** The control's help: what it is, how it is kept, and what it is not. */
@@ -32,70 +32,76 @@ export function LaneLimit({ api, pollMs }: { readonly api: StudioBridge; readonl
   const box = useOwnerDraft<string>(polled);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  let now;
-  let body = null;
+  const about = (max: number) => (
+    <>
+      <p data-testid="loomwright-lane-limit-help">{LANE_LIMIT_HELP}</p>
+      <p>{`1 to ${max}; empty is no limit.`}</p>
+    </>
+  );
   if (view === undefined) {
     const latest = read.latest;
-    now = <Note testId="loomwright-lane-limit-state">{latest === undefined || latest.kind === "ok" ? "Reading the lane limit…" : `The lane limit can't be read: ${replyProblem("GET /automate/lane-limit", latest)}.`}</Note>;
-  } else {
-    const max = view.max;
-    const text = box.draft ?? (view.limit.lanes_at_once === null ? "" : String(view.limit.lanes_at_once));
-    const value = wholeOrEmpty(text, 1, max);
-    const save = async (): Promise<void> => {
-      if (value === undefined) return;
-      setBusy(true);
-      setProblem(null);
-      const reply = await setLaneLimit(api, { lanes_at_once: value });
-      setBusy(false);
-      if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
-      else if (reply.kind !== "ok") setProblem(replyProblem("PUT /automate/lane-limit", reply));
-      else box.saved();
-      reload();
-    };
-    const held = view.seen?.held ?? [];
-    now = (
-      <p className="loomwright-setting-now" data-testid="loomwright-lane-limit-now">
-        {laneLimitLine(view)}
-      </p>
-    );
-    body = (
-      <>
-        <div className="loomwright-setting-control">
-          <TextField label="Lanes at once" hint={`1 to ${max}; empty is no limit.`} inputMode="numeric" value={text} error={value === undefined ? `A whole number from 1 to ${max}, or empty.` : undefined} onChange={(e) => box.edit(e.target.value)} data-testid="loomwright-lane-limit-input" />
-          <Button size="row" variant="secondary" loading={busy} disabled={value === undefined || value === view.limit.lanes_at_once || box.settling} onClick={() => void save()} aria-label="Save lane limit" data-testid="loomwright-lane-limit-save">
-            Save
-          </Button>
-        </div>
-        {held.length === 0 ? null : (
-          <ul className="loomwright-items" aria-label="Lanes waiting for a slot" data-testid="loomwright-lane-limit-held">
-            {held.map((h) => (
-              <li key={`${h.lane_run}:${h.lane}`} data-testid="loomwright-lane-limit-held-lane" data-lane={h.lane}>
-                {`${safe(h.lane)} of ${safe(h.parent_run_id)} waits for a lane slot: ${safe(h.reason)}${h.since === null ? "" : ` (since ${safe(h.since)})`}. It starts when a lane finishes.`}
-              </li>
-            ))}
-          </ul>
-        )}
-        {(view.seen?.unread ?? []).length === 0 ? null : (
-          <Note testId="loomwright-lane-limit-unread">{`Some runs' holds can't be read: ${(view.seen?.unread ?? []).map((u) => safe(u)).join("; ")}.`}</Note>
-        )}
-      </>
+    return (
+      <SettingRow id="lane-limit" title="Lanes at once" testId="loomwright-lane-limit" status={<Note testId="loomwright-lane-limit-state">{latest === undefined || latest.kind === "ok" ? "Reading the lane limit…" : `The lane limit can't be read: ${replyProblem("GET /automate/lane-limit", latest)}.`}</Note>} about={about(32)} />
     );
   }
+  const max = view.max;
+  const stored = view.limit.lanes_at_once === null ? "" : String(view.limit.lanes_at_once);
+  const text = box.draft ?? stored;
+  const value = wholeOrEmpty(text, 1, max);
+  const changed = text.trim() !== stored && !box.settling;
+  const save = async (): Promise<void> => {
+    if (value === undefined) return;
+    setBusy(true);
+    setProblem(null);
+    const reply = await setLaneLimit(api, { lanes_at_once: value });
+    setBusy(false);
+    if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
+    else if (reply.kind !== "ok") setProblem(replyProblem("PUT /automate/lane-limit", reply));
+    else box.saved();
+    reload();
+  };
+  const held = view.seen?.held ?? [];
   return (
-    <section id="lane-limit" className="loomwright-setting" aria-label="Lanes at once" data-testid="loomwright-lane-limit" data-state={view?.limit.state}>
-      <div className="loomwright-setting-text">
-        <h3 className="loomwright-setting-title">Lanes at once</h3>
-        {now}
-      </div>
-      {body}
+    <SettingRow
+      id="lane-limit"
+      title="Lanes at once"
+      testId="loomwright-lane-limit"
+      state={view.limit.state}
+      status={
+        <p className="loomwright-setting-now" data-testid="loomwright-lane-limit-now">
+          {laneLimitLine(view)}
+        </p>
+      }
+      control={
+        <form className="loomwright-setting-form" onSubmit={(e) => { e.preventDefault(); if (changed) void save(); }}>
+          <TextField label="Lanes at once" inputMode="numeric" placeholder="No limit" value={text} error={value === undefined ? `A whole number from 1 to ${max}, or empty.` : undefined} onChange={(e) => box.edit(e.target.value)} data-testid="loomwright-lane-limit-input" />
+        </form>
+      }
+      actionShown={(changed && value !== undefined) || busy}
+      action={
+        <Button variant="primary" loading={busy} disabled={value === undefined || value === view.limit.lanes_at_once || box.settling} onClick={() => void save()} aria-label="Save lane limit" data-testid="loomwright-lane-limit-save">
+          Save
+        </Button>
+      }
+      about={about(max)}
+    >
+      {held.length === 0 ? null : (
+        <ul className="loomwright-items" aria-label="Lanes waiting for a slot" data-testid="loomwright-lane-limit-held">
+          {held.map((h) => (
+            <li key={`${h.lane_run}:${h.lane}`} data-testid="loomwright-lane-limit-held-lane" data-lane={h.lane}>
+              {`${safe(h.lane)} of ${safe(h.parent_run_id)} waits for a lane slot: ${safe(h.reason)}${h.since === null ? "" : ` (since ${safe(h.since)})`}. It starts when a lane finishes.`}
+            </li>
+          ))}
+        </ul>
+      )}
+      {(view.seen?.unread ?? []).length === 0 ? null : (
+        <Note testId="loomwright-lane-limit-unread">{`Some runs' holds can't be read: ${(view.seen?.unread ?? []).map((u) => safe(u)).join("; ")}.`}</Note>
+      )}
       {problem === null ? null : (
         <p className="loomwright-problem" role="alert" data-testid="loomwright-lane-limit-problem">
           {problem}
         </p>
       )}
-      <About>
-        <p data-testid="loomwright-lane-limit-help">{LANE_LIMIT_HELP}</p>
-      </About>
-    </section>
+    </SettingRow>
   );
 }
