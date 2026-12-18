@@ -1,0 +1,74 @@
+{
+  "thread": {
+    "id": 1,
+    "title": "Let writers tag notes and filter the note list by one tag. Keep it small: one story, a few acceptance criteria.",
+    "refines": null,
+    "brainstorm": true,
+    "status": "open",
+    "created_at": "2026-12-18T02:35:39.004Z",
+    "updated_at": "2026-12-18T02:37:55.191Z",
+    "turns": 4,
+    "last_turn": "done",
+    "session_ids": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "workspace_id": 1,
+    "turns_list": [
+      {
+        "id": 1,
+        "thread_id": 1,
+        "text": "Let writers tag notes and filter the note list by one tag. Keep it small: one story, a few acceptance criteria.",
+        "session_id": 1,
+        "status": "done",
+        "outcome": "the session ended completed",
+        "reply": "I've saved one story for tags. Two checks on the saved file haven't run yet: they're waiting for your approval in Studio's Approvals.\n\n**What I wrote:** `.supervisor/requirements/2026-12-18-080628-tag-notes-and-filter-by-one-tag.md`. A writer adds tags to a note and can narrow the note list to the notes with one chosen tag, then clear that filter. It has 7 acceptance criteria:\n- 3 for the normal flow: add tags, filter by one tag, clear the filter.\n- 3 edge cases: the same tag entered twice or in different letter case counts once, a tag that no note carries any more stops being offered as a filter, and untagged notes drop out while a filter is on.\n- 1 error case: an empty tag is ignored.\n\n**The story can't be built yet.** The repo has no notes or note list, no app code and no test setup. You chose to save it anyway, so that gap is recorded in the story as a dependency and a risk. Someone needs to write a \"notes and note list\" story before this one goes to `/orchestrator`. If tags must be private to each writer, it also waits on the pending sign-in story.\n\n**What it leaves out:** filtering by more than one tag, tags written as `#hashtags` inside the note text, renaming tags, and folders.\n\n**How we'll know it works:**\n- Automated tests cover every acceptance criterion. There's no test command yet to run them with.\n- A live check in the running app: tag three notes, filter by \"draft\", see exactly the two draft notes, clear the filter and see all three.\n\n**What I need from you:**\n- **Approvals 2 and 3** let me check the file's format and whether the story is a sensible size. Once you approve, I'll run both once and fix anything they name.\n- **The push to the shared memory branch hasn't been done.** That step uses a temporary file, and this session refuses commands that write files that way. The story is still saved in this checkout. You'd need to run the push yourself:\n  ```bash\n  lf=\"$(mktemp)\"; printf '%s\\n' .supervisor/requirements/2026-12-18-080628-tag-notes-and-filter-by-one-tag.md > \"$lf\"; bash \"~/.claude/plugins/cache/atelier/loomwright/18.28.0/scripts/automate-helpers.sh\" meta-publish --paths-from \"$lf\" --root \"$(git rev-parse --show-toplevel)\"\n  ```\n- **Optionally, record what this project is.** There's no `.agent/product.json`, so I guessed from your prompt that this is a notes app for writers. To record that once, run `propose-product.sh` from the plugin's `scripts/` folder bare, then re-run it with `--stance product` or `--stance tool`.\n\n<details><summary>Details</summary>\n\n- **Brainstorm result:** I compared three options:\n\n  | Option | Score |\n  |---|---|\n  | A: explicit tags plus a one-tag filter (chosen) | 21 |\n  | C: tags taken from `#hashtags` in the note text | 21, but riskier, so moved to Phase 2 |\n  | E: a search box that also matches tags | 18 |\n\n  All three need notes and a note list first, so each one's feasibility score is capped at 5.\n- **Checks before saving:** the project has no house rules, and nothing came up for missing proof, contract changes or defects. The only open item was the missing foundation, which you decided at the first question.\n- **Files the story touches:** recorded as `unknown`, because there is no code yet to point at.\n- **Next step once the foundation exists:** `/orchestrator goal: \".supervisor/requirements/2026-12-18-080628-tag-notes-and-filter-by-one-tag.md\"`\n</details>",
+        "started_at": "2026-12-18T02:35:39.004Z",
+        "ended_at": "2026-12-18T02:37:00.898Z"
+      },
+      {
+        "id": 2,
+        "thread_id": 1,
+        "text": "Approved in Studio: loomwright_step automate-helpers.sh plan-waves: it sends data off this Mac; it writes to the project's memory branch; loomwright_step automate-helpers.sh right-size: it sends data off this Mac; it writes to the project's memory branch",
+        "session_id": 2,
+        "status": "done",
+        "outcome": "the session ended completed",
+        "reply": "Both checks ran. The story's format is valid, but the size check couldn't judge it, so the story stays as one story with nothing to merge or split.\n\n**Format check (`plan-waves --lint`) printed:**\n```\n…/2026-12-18-080628-tag-notes-and-filter-by-one-tag.md: Touches ok (declared unknown); Depends on ok\n1 of 1 items will run alone: …/2026-12-18-080628-tag-notes-and-filter-by-one-tag.md\n0 of 1 items depend on every earlier item: none\n```\nIt found nothing to fix. The \"Depends on\" and \"Touches\" sections are in the right shape.\n\n**Size check (`right-size`) printed:**\n```\nplan-waves: no …/notes-app/.agent/companions.json — no companion expansion\n2026-12-18-080628-tag-notes-and-filter-by-one-tag: unknown (Touches declared unknown)\n```\nIt measures a story by the files it will change. This story lists none, because the repo has no code yet, so the verdict is \"unknown\" rather than small or large. The note about `companions.json` only means the project has no file linking related files; it's informational.\n\nThe approval cards said these steps send data off the Mac and write to the memory branch, but neither printed anything about publishing. So as far as their output shows, the story is still only in this checkout. It reaches the shared memory branch only when you run the push command from my last message.\n\nThe next step is unchanged. Write a \"notes and note list\" story first, then hand this one to `/orchestrator`.",
+        "started_at": "2026-12-18T02:37:00.900Z",
+        "ended_at": "2026-12-18T02:37:16.620Z"
+      },
+      {
+        "id": 3,
+        "thread_id": 1,
+        "text": "This reads right. Publish the draft to the loomwright-meta branch now.",
+        "session_id": 3,
+        "status": "done",
+        "outcome": "the session ended completed",
+        "reply": "The story isn't published yet. The push is waiting for your approval in Studio as approval 4.\n\nWhen you approve it, I'll run the same command once and tell you what it printed. It pushes exactly one file, the tag story, to `loomwright-meta`, and nothing else. It also scans the file for things it shouldn't publish, such as email addresses, home-folder paths and tokens, and blocks the push if it finds any.",
+        "started_at": "2026-12-18T02:37:20.744Z",
+        "ended_at": "2026-12-18T02:37:43.655Z"
+      },
+      {
+        "id": 4,
+        "thread_id": 1,
+        "text": "Approved in Studio: loomwright_step automate-helpers.sh meta-publish: it sends data off this Mac; it writes to the project's memory branch",
+        "session_id": 4,
+        "status": "done",
+        "outcome": "the session ended completed",
+        "reply": "The tag story is now published to the `loomwright-meta` branch.\n\nThe command printed:\n```\nmeta-publish: pushed loomwright-meta ed394721de4e1434cf07dda5b6b695683857a489 (1 path(s))\n```\n\nIt pushed only `.supervisor/requirements/2026-12-18-080628-tag-notes-and-filter-by-one-tag.md`, and its scan of the file for things it shouldn't publish found nothing. The story is still in this checkout too.\n\nThe next step hasn't changed: write a \"notes and note list\" story first, then hand the tag story to `/orchestrator`.",
+        "started_at": "2026-12-18T02:37:43.657Z",
+        "ended_at": "2026-12-18T02:37:55.191Z"
+      }
+    ],
+    "files": [
+      {
+        "path": ".supervisor/requirements/2026-12-18-080628-tag-notes-and-filter-by-one-tag.md",
+        "change": "created",
+        "published": true
+      }
+    ],
+    "live_session": null
+  }
+}

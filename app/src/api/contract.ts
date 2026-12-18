@@ -88,6 +88,7 @@ export type RouteOrigin =
   | "d121"
   | "d123"
   | "d133"
+  | "d135"
   | "d143";
 
 export interface ContractRoute {
@@ -304,6 +305,12 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "PUT", path: "/loomwright/workspaces/:id/wave-mode", origin: "d99" },
   { method: "GET", path: "/loomwright/workspaces/:id/merge-mode", origin: "d119" },
   { method: "PUT", path: "/loomwright/workspaces/:id/merge-mode", origin: "d119" },
+  { method: "GET", path: "/loomwright/workspaces/:id/requirements", origin: "d135" },
+  { method: "GET", path: "/loomwright/workspaces/:id/requirements/file", origin: "d135" },
+  { method: "POST", path: "/loomwright/workspaces/:id/requirements/threads", origin: "d135" },
+  { method: "GET", path: "/loomwright/requirement-threads/:id", origin: "d135" },
+  { method: "POST", path: "/loomwright/requirement-threads/:id/turns", origin: "d135" },
+  { method: "POST", path: "/loomwright/requirement-threads/:id/close", origin: "d135" },
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
   { method: "POST", path: "/health/kill", origin: "d70" },
@@ -2429,6 +2436,12 @@ export interface ContractRouteMap {
   "PUT /loomwright/workspaces/:id/wave-mode": Route<NoQuery, WaveModeBody, WaveModeSaveResponse>;
   "GET /loomwright/workspaces/:id/merge-mode": Route<{ readonly fresh?: "1" }, undefined, MergeModeResponse>;
   "PUT /loomwright/workspaces/:id/merge-mode": Route<NoQuery, MergeModeBody, MergeModeSaveResponse>;
+  "GET /loomwright/workspaces/:id/requirements": Route<NoQuery, undefined, RequirementsResponse>;
+  "GET /loomwright/workspaces/:id/requirements/file": Route<{ readonly path: string; readonly place: RequirementPlace }, undefined, RequirementFileResponse>;
+  "POST /loomwright/workspaces/:id/requirements/threads": Route<NoQuery, RequirementThreadStartBody, RequirementTurnResponse>;
+  "GET /loomwright/requirement-threads/:id": Route<NoQuery, undefined, RequirementThreadResponse>;
+  "POST /loomwright/requirement-threads/:id/turns": Route<NoQuery, RequirementTurnBody, RequirementTurnResponse>;
+  "POST /loomwright/requirement-threads/:id/close": Route<NoQuery, undefined, RequirementThreadCloseResponse>;
 }
 
 /** lq8 (D60): one lane of a kernel-started parallel run, as Loomwright's `lane-status` and the kernel's usage count report it. */
@@ -4881,4 +4894,125 @@ export interface RunTiersResponse {
   readonly items_skipping: number;
   readonly phases_skipped: number;
   readonly line: string;
+}
+
+// ---- The Requirements tab (D135). Mirrors `kernel/src/loomwright/requirements.ts` and `requirement-threads.ts`. ----
+
+/** Where a listed requirement file was read: the meta branch's commit, or the checkout's working tree. */
+export type RequirementPlace = "meta" | "checkout";
+/** The checkout's copy against the meta branch's: the same bytes, other bytes, only in the checkout, or none there. */
+export type RequirementLocalCopy = "same" | "changed_here" | "only_here" | "none";
+
+/** The `/backlog` board's word on one file, as its row says it (untrusted text). */
+export interface RequirementBoardState {
+  readonly state: string;
+  readonly evidence: string;
+  readonly pr: number | null;
+  readonly pr_state: string | null;
+}
+
+export interface RequirementFile {
+  readonly path: string;
+  readonly title: string;
+  readonly place: RequirementPlace;
+  /** Null outside branch mode. */
+  readonly local: RequirementLocalCopy | null;
+  readonly size: number;
+  readonly board: RequirementBoardState | null;
+}
+
+export interface RequirementMetaFreshness {
+  readonly source: "mirror" | "checkout";
+  readonly fetched_at: string | null;
+  readonly last_failure: { readonly at: string; readonly reason: string } | null;
+}
+
+export type RequirementTurnStatus = "running" | "done" | "failed" | "stopped" | "lost";
+
+/** One conversation as the list shows it. */
+export interface RequirementThreadSummary {
+  readonly id: number;
+  readonly title: string;
+  readonly refines: string | null;
+  readonly brainstorm: boolean;
+  readonly status: "open" | "closed";
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly turns: number;
+  readonly last_turn: RequirementTurnStatus | null;
+  /** Its sessions: a pending approval whose `requesting_session` is one of them is this conversation's card. */
+  readonly session_ids: readonly number[];
+}
+
+/** `GET /loomwright/workspaces/:id/requirements`. */
+export interface RequirementsResponse {
+  readonly workspace_id: number;
+  /** Null when the project is not in branch mode. */
+  readonly meta: { readonly branch: string; readonly commit: string | null; readonly freshness: RequirementMetaFreshness | null; readonly error: string | null } | null;
+  readonly requirements: readonly RequirementFile[];
+  readonly plans: readonly RequirementFile[];
+  readonly proposed: readonly RequirementFile[];
+  readonly drafts: readonly RequirementFile[];
+  readonly checkout_error: string | null;
+  readonly truncated: boolean;
+  readonly board_read: boolean;
+  readonly threads: readonly RequirementThreadSummary[];
+}
+
+/** `GET …/requirements/file`: one file's text (untrusted), for the preview. */
+export interface RequirementFileResponse {
+  readonly path: string;
+  readonly place: RequirementPlace;
+  readonly title: string;
+  readonly text: string;
+}
+
+/** `POST …/requirements/threads`: the owner's first words; `brainstorm` defaults to true; `refines` names a file to discuss. */
+export interface RequirementThreadStartBody {
+  readonly text: string;
+  readonly brainstorm?: boolean;
+  readonly refines?: string;
+}
+
+export interface RequirementTurnBody {
+  readonly text: string;
+}
+
+export interface RequirementTurn {
+  readonly id: number;
+  readonly thread_id: number;
+  readonly text: string;
+  readonly session_id: number | null;
+  readonly status: RequirementTurnStatus;
+  readonly outcome: string | null;
+  /** The product-owner's final message for this turn (untrusted). */
+  readonly reply: string | null;
+  readonly started_at: string;
+  readonly ended_at: string | null;
+}
+
+export interface RequirementTurnResponse {
+  readonly thread: number;
+  readonly turn: RequirementTurn;
+}
+
+export interface RequirementThreadFile {
+  readonly path: string;
+  readonly change: "created" | "changed";
+  readonly published: boolean;
+}
+
+/** `GET /loomwright/requirement-threads/:id`. */
+export interface RequirementThreadResponse {
+  readonly thread: RequirementThreadSummary & {
+    readonly workspace_id: number;
+    readonly turns_list: readonly RequirementTurn[];
+    readonly files: readonly RequirementThreadFile[];
+    readonly live_session: { readonly id: number; readonly status: string } | null;
+  };
+}
+
+export interface RequirementThreadCloseResponse {
+  readonly thread: number;
+  readonly status: "open" | "closed";
 }
