@@ -851,18 +851,18 @@ export interface SessionManagerOptions {
    */
   readonly questionAnswered?: (sessionId: number, approvalId: number) => Promise<string | undefined>;
   /**
-   * D140: a run session's `lane-answer` call that carries a decided card's answer (`./lane-answer-relay.ts`
-   * `relayedCardOf`) is sent by the kernel instead, as that card's decider (`../loomwright/lane-card.ts`
-   * `sendRelayedCardAnswer`); answers the text the denied call is told. Absent: the call runs as the session wrote it,
-   * and only its record credits the card's decider.
-   */
-  /**
    * D140: the held lanes' questions pending in the lane inbox of the runs session `sessionId` coordinates, read when its
    * question is held, so a question relaying one gets its labels (`../loomwright/lane-view.ts` `heldScopesOf`).
    * `undefined` (read synchronously) when the session coordinates no open linked run, so its hold doesn't wait. Absent
    * or throwing: none.
    */
   readonly heldScopesOf?: (sessionId: number) => Promise<readonly HeldScope[]> | undefined;
+  /**
+   * D140: a run session's `lane-answer` call that carries a decided card's answer (`./lane-answer-relay.ts`
+   * `relayedCardOf`) is sent by the kernel instead, as that card's decider (`../loomwright/lane-card.ts`
+   * `sendRelayedCardAnswer`); answers the text the denied call is told. Absent: the call runs as the session wrote it,
+   * and only its record credits the card's decider.
+   */
   readonly relayCardAnswer?: (sessionId: number, relay: CardRelay) => Promise<string>;
   /**
    * The connectors the owner granted `agent` (phase 6; the kernel reads them
