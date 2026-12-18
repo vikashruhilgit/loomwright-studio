@@ -63,20 +63,24 @@ export const sdkModelLister: ModelLister = async (env) => {
   async function* idle(): AsyncGenerator<never> {
     await never;
   }
-  const q = query({ prompt: idle(), options: { settingSources: [], env, cwd, maxTurns: 1 } });
-  const drain = (async () => {
-    try {
-      for await (const _ of q) {
-        // nothing: no turn runs, and any message is ignored
-      }
-    } catch {
-      // interrupted or closed
-    }
-  })();
+  // query() is called inside the try, so a synchronous throw from it still removes `cwd` (review of #529).
+  let q: ReturnType<typeof query> | undefined;
+  let drain: Promise<void> = Promise.resolve();
   let timer: NodeJS.Timeout | undefined;
   try {
+    const session = query({ prompt: idle(), options: { settingSources: [], env, cwd, maxTurns: 1 } });
+    q = session;
+    drain = (async () => {
+      try {
+        for await (const _ of session) {
+          // nothing: no turn runs, and any message is ignored
+        }
+      } catch {
+        // interrupted or closed
+      }
+    })();
     const init = await Promise.race([
-      q.initializationResult(),
+      session.initializationResult(),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error("model list: the session did not start in 30 s")), 30_000);
       }),
@@ -85,17 +89,19 @@ export const sdkModelLister: ModelLister = async (env) => {
   } finally {
     if (timer !== undefined) clearTimeout(timer);
     release();
-    try {
-      await q.interrupt();
-    } catch {
-      // not running
+    if (q !== undefined) {
+      try {
+        await q.interrupt();
+      } catch {
+        // not running
+      }
+      try {
+        q.close();
+      } catch {
+        // already closed
+      }
+      await Promise.race([drain, new Promise((r) => setTimeout(r, 3000))]);
     }
-    try {
-      q.close();
-    } catch {
-      // already closed
-    }
-    await Promise.race([drain, new Promise((r) => setTimeout(r, 3000))]);
     rmSync(cwd, { recursive: true, force: true });
   }
 };
