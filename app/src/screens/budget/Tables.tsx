@@ -22,7 +22,6 @@ import {
   agentName,
   playbookName,
   resetLabel,
-  safe,
   sessionsLabel,
   utilizationPercent,
   whenText,
