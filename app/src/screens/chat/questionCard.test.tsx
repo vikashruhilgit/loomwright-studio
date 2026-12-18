@@ -8,6 +8,7 @@ import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Approval } from "../../api/contract";
 import { approval, kit, renderChat, resetChat, thread } from "./testkit";
+import { QUESTION_INCOMPLETE } from "../approvals/QuestionCard";
 
 afterEach(resetChat);
 
@@ -78,7 +79,7 @@ describe("a question in Chat is answered with its own options (item 12)", () => 
       fireEvent.click(within(card).getByRole("button", { name: "Submit" }));
     });
     expect(k.posted("POST /approvals/:id/approve")).toHaveLength(0);
-    expect(within(card).getByRole("alert").textContent).toBe("Pick or type an answer for every question first. Nothing was sent.");
+    expect(within(card).getByRole("alert").textContent).toBe(QUESTION_INCOMPLETE);
   });
 
   it("⇧A on a question sends nothing: there is no standing answer", async () => {

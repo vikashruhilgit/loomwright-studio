@@ -96,7 +96,7 @@ describe("which answers leave a flagged finding unfixed (pure)", () => {
   it("the wake line names the flagged findings and the answers that pass", () => {
     const line = flaggedWakeLine(flagged) ?? "";
     expect(line).toContain('finding 3 (Loomwright marks it "needs your ruling")');
-    expect(line).toContain('"Fix selected on this PR" with a note naming 3, 4');
+    expect(line).toContain('"Fix selected on this PR" with findings naming 3, 4');
     expect(flaggedWakeLine([])).toBeUndefined();
   });
 });

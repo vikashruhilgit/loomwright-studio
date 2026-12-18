@@ -58,7 +58,8 @@ import { ApprovalError, decideApproval, getApproval } from "../approvals/store.j
 import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
 import { defineTool } from "../features/contribution.js";
 import type { ContributedTool } from "../features/contribution.js";
-import { catalogLabel, labelsMatch, offeredLabel, ownerOnlyOption, pickOption, pickRefusal, policyAnswerable, readGateCatalog } from "../loomwright/gate-catalog.js";
+import { catalogLabel, labelsMatch, offeredLabel, ownerOnlyOption, pickRefusal, policyAnswerable, readGateCatalog } from "../loomwright/gate-catalog.js";
+import { FIX_SELECTED_LABEL, MAX_FINDINGS, checkFindings, findingsNote, joinPicks, picksFindings, pickOptions } from "../loomwright/answer-picks.js";
 import type { CatalogRead } from "../loomwright/gate-catalog.js";
 import { requestEscalationCard } from "./escalation-card.js";
 import { DISMISS_FLAGGED, DISMISS_HEADER, flaggedFindings, flaggedText, leftUnfixed } from "../loomwright/dismiss-guard.js";
@@ -481,13 +482,18 @@ export function managerReplyPrompt(manager: string, answer: string): string {
   ].join("\n");
 }
 
+/** D152: one answer value: a label, or for a multi-select question several (a list, or one text joined with commas). */
+export type Pick = string | readonly string[];
+
 export interface AnswerInput {
   readonly approval_id?: number;
   readonly session_id?: number;
-  /** One option for a one-question card, or a stop question's reply. */
-  readonly answer?: string;
+  /** One option for a one-question card, or a stop question's reply. D152: several (a list, or comma-joined) for a multi-select lane question. */
+  readonly answer?: Pick;
   /** D89: a card's answers, one of each question's own options in card order (any card; required for several questions). */
-  readonly answers?: readonly string[];
+  readonly answers?: readonly Pick[];
+  /** D152: the draft numbers an AUT-DISMISS "Fix selected on this PR" answer fixes; Loomwright gets them as the note. */
+  readonly findings?: readonly number[];
   readonly note?: string;
   readonly citations: readonly Citation[];
   /** D65: why, required (auto mode) for an answer that abandons, deletes, dismisses or waives. */
@@ -760,6 +766,48 @@ function flaggedDismissRule(option: string, left: readonly FlaggedFinding[]): Ho
   };
 }
 
+/** D152: the refusal text for a pick `pickOptions` refused. Pure. */
+function picksRefusal(e: "not_an_option" | "ambiguous_option" | "one_option" | "repeated_option", which: string, options: readonly string[], multiSelect: boolean): string {
+  if (e === "one_option") return `single-select: pick one of ${which} options, given as a text, not a list`;
+  if (e === "repeated_option") return "the answer names an option twice";
+  const base = pickRefusal(e, which, options);
+  return multiSelect ? `${base}. This question takes several: give them as a list (answer: ["A", "B"]) or joined with commas` : base;
+}
+
+/** D152: what an answer's AUT-DISMISS Fix selected came to: the part it is (`index`, -1 for none) and the note Loomwright gets. */
+interface FixSelected {
+  readonly index: number;
+  readonly findings?: readonly number[];
+  readonly note?: string;
+}
+
+/**
+ * D152: the Fix selected among `parts` (`labels[i]` answers part i): its draft numbers (`input.findings`, else a note
+ * of numbers alone, Loomwright's own form) checked against the question, and the note they make; findings with no Fix
+ * selected, or a Fix selected with none, are refused. Pure.
+ */
+function fixSelectedOf(parts: readonly { readonly kind: string; readonly question: string }[], labels: readonly string[], input: { readonly findings?: readonly number[]; readonly note?: string }): FixSelected | ManagerResult {
+  const index = parts.findIndex((p, i) => picksFindings(p.kind, labels[i] as string));
+  if (index < 0) return input.findings === undefined ? { index } : no("invalid_input", `findings go only with "${FIX_SELECTED_LABEL}" on an AUT-DISMISS question`);
+  const checked = checkFindings((parts[index] as { question: string }).question, input.findings, input.note);
+  if ("error" in checked) return no(checked.error, checked.message);
+  return { index, findings: checked.findings, note: findingsNote(checked.findings) };
+}
+
+/** D152: the record fields of a Fix selected answer: its findings, and the Manager's note when Loomwright got only the numbers. Pure. */
+function fixRecord(fix: FixSelected, input: { readonly note?: string; readonly reason?: string }): Record<string, unknown> {
+  if (fix.findings === undefined) return {};
+  const own = noteFor(input);
+  return { findings: fix.findings, ...(own !== undefined && own !== fix.note ? { note_not_sent: own } : {}) };
+}
+
+/** D152: what the Manager is told of a Fix selected answer: the numbers Loomwright got, and that its own note stayed in Studio's record. Pure. */
+function fixResult(fix: FixSelected, input: { readonly note?: string; readonly reason?: string }): Record<string, unknown> {
+  if (fix.findings === undefined) return {};
+  const own = noteFor(input);
+  return { findings: fix.findings, ...(own !== undefined && own !== fix.note ? { note_not_sent: `Fix selected sends Loomwright the draft numbers (${fix.note ?? ""}) as its note; your note is in Studio's record` } : {}) };
+}
+
 /**
  * D105: the flagged findings an AUT-DISMISS pick leaves unfixed, for each part (`parts[i]`, `labels[i]`) whose kind is
  * AUT-DISMISS; `introduced` is the kernel's recorded fact for the question. The first part that leaves any, or
@@ -824,7 +872,8 @@ export function answerRunQuestion(store: Store, callerSession: number, input: An
   if ((input.approval_id === undefined) === (input.session_id === undefined)) return no("invalid_input", "name the question by exactly one of approval_id, session_id or lane");
   if ((input.answer === undefined) === (input.answers === undefined)) return no("invalid_input", "give exactly one of answer (one option) or answers (one option per question, in order)");
   if (input.approval_id !== undefined) return blocked(store, { card: input.approval_id }, answerCard(store, callerSession, agent, input.approval_id, input, catalog, now), now);
-  if (input.answer === undefined) return no("invalid_input", "a stopped session takes one answer: answers is for a card or a lane question");
+  if (input.answer === undefined || typeof input.answer !== "string") return no("invalid_input", "a stopped session takes one answer, a text: answers is for a card or a lane question");
+  if (input.findings !== undefined) return no("invalid_input", "findings go only with \"Fix selected on this PR\" on an AUT-DISMISS question");
   return blocked(store, { stop: input.session_id as number }, answerStopQuestion(store, callerSession, agent, input.session_id as number, input.answer, input, catalog, now), now);
 }
 
@@ -874,10 +923,13 @@ function answerCard(store: Store, callerSession: number, agent: string, approval
     const row = rows[i];
     if (row !== undefined && !labelsMatch(q.options.map((o) => o.label), row)) return no("labels_mismatch", `${which} options are not exactly ${kinds[i] as string}'s catalog labels`);
     // D132: the label as given, or loosely (case, spacing, a trailing "(Recommended)"), and never one that fits two.
-    const picked = pickOption(q.options.map((o) => o.label), picks[i] as string);
-    if ("error" in picked) return no(picked.error, `${one ? "" : `answers[${i}]: `}${pickRefusal(picked.error, which, q.options.map((o) => o.label))}`);
-    labels.push(picked.label);
+    const picked = pickOptions(q.options.map((o) => o.label), picks[i] as Pick, false);
+    if ("error" in picked) return no(picked.error, `${one ? "" : `answers[${i}]: `}${picksRefusal(picked.error, which, q.options.map((o) => o.label), false)}`);
+    labels.push(picked.labels[0] as string);
   }
+  // D152: an AUT-DISMISS Fix selected carries its draft numbers; the note it sends is exactly those numbers.
+  const fix = fixSelectedOf(questions.map((q, i) => ({ kind: kinds[i] as string, question: q.question })), labels, input);
+  if ("ok" in fix) return fix;
   // D92: an option the catalog marks owner-only, on any question, is never applied: the whole card is held for the owner.
   const marked = questions.findIndex((_q, i) => ownerOnlyOption(rows[i], labels[i] as string));
   if (marked >= 0) {
@@ -885,7 +937,7 @@ function answerCard(store: Store, callerSession: number, agent: string, approval
     return holdOwnerOnly(store, { agent, sessionId: session, workspaceId: ctx.workspaceId, runId: g.runId, kind: kinds[marked] as string, option: offeredLabel(labels[marked] as string), card: approvalId, ref: { approval_id: approvalId }, question: mq.question, input }, now);
   }
   // D105: an AUT-DISMISS pick that leaves a flagged finding unfixed is never applied: the card is held for the owner.
-  const unfixed = dismissLeftUnfixed(questions.map((q, i) => ({ kind: kinds[i] as string, question: q.question })), labels, noteFor(input), cardIntroduced(store, approvalId));
+  const unfixed = dismissLeftUnfixed(questions.map((q, i) => ({ kind: kinds[i] as string, question: q.question })), labels, fix.note ?? noteFor(input), cardIntroduced(store, approvalId));
   if (unfixed !== undefined) {
     const option = offeredLabel(labels[unfixed.index] as string);
     const uq = questions[unfixed.index] as OwnerQuestion;
@@ -909,10 +961,17 @@ function answerCard(store: Store, callerSession: number, agent: string, approval
   );
   if ("ok" in prior) return prior;
   const note = noteFor(input);
+  // D152: the Fix selected question's note is its draft numbers alone; any other question keeps the Manager's note.
+  const notes = Object.fromEntries(
+    questions.flatMap((q, i) => {
+      const n = i === fix.index ? fix.note : note;
+      return n === undefined ? [] : [[q.question, n] as const];
+    }),
+  );
   try {
     decideApproval(
       store,
-      { id: approvalId, decision: "once", by: agent, answeredBy: managerAnsweredBy(agent, auto), answers: Object.fromEntries(questions.map((q, i) => [q.question, labels[i] as string])), ...(note === undefined ? {} : { notes: Object.fromEntries(questions.map((q) => [q.question, note])) }) },
+      { id: approvalId, decision: "once", by: agent, answeredBy: managerAnsweredBy(agent, auto), answers: Object.fromEntries(questions.map((q, i) => [q.question, labels[i] as string])), ...(Object.keys(notes).length === 0 ? {} : { notes }) },
       now,
     );
   } catch (err) {
@@ -922,13 +981,13 @@ function answerCard(store: Store, callerSession: number, agent: string, approval
   const task = extras.validation === undefined ? undefined : recordPostMergeFollowUp(store, { agent, callerSession, workspaceId: ctx.workspaceId, runId: g.runId, ref: `approval:${approvalId}`, question, answer: label, validation: extras.validation, ...(extras.reason === undefined ? {} : { reason: extras.reason }) }, at);
   const record = {
     by: agent, kind: kinds[0] as string, workspace_id: ctx.workspaceId, run_id: g.runId, session, approval_id: approvalId, question, answer: label,
-    ...(one ? {} : { parts: questions.map((q, i) => ({ kind: kinds[i] as string, question: q.question, answer: labels[i] as string })) }),
+    ...(one ? {} : { parts: questions.map((q, i) => ({ kind: kinds[i] as string, question: q.question, answer: labels[i] as string })) }), ...fixRecord(fix, input),
     citations: input.citations, ...priorRecord(prior.acks), ...extrasRecord(auto, extras, task),
   };
   appendEvent(store, ANSWERED_EVENT, { sessionId: session, taskId: task ?? null }, record, at);
   const answerLines = one ? [`Run ${g.runId}: ${questions[0]?.question ?? ""}`, `Answer: ${label}`] : [`Run ${g.runId}:`, ...questions.map((q, i) => `Question ${i + 1} (${kinds[i] as string}): ${q.question.slice(0, 200)} Answer: ${labels[i] as string}`)];
   notifyOwner(store, `${agent} answered ${kind} for you${auto ? " (auto mode)" : ""}`, [...answerLines, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
-  return { ok: true, answered: "card", approval_id: approvalId, run_id: g.runId, ...(task === undefined ? {} : { follow_up_task: task }) };
+  return { ok: true, answered: "card", approval_id: approvalId, run_id: g.runId, ...(task === undefined ? {} : { follow_up_task: task }), ...fixResult(fix, input) };
 }
 
 /** The Manager's reply to a run session that ended its turn on a question (`RUN_STOP_QUESTION`). */
@@ -991,7 +1050,7 @@ export interface LaneRef {
  * A lane answer as the Manager gives it (D64), with D65's reason and post-merge validation: `answer` for a one-part
  * question, or `answers`, one of each part's own options in Loomwright's part order (S10), for any question.
  */
-export type LaneAnswerFull = LaneRef & { readonly answer?: string; readonly answers?: readonly string[]; readonly note?: string; readonly citations: readonly Citation[]; readonly reason?: string; readonly post_merge_validation?: string; readonly prior_answers?: readonly PriorAck[] };
+export type LaneAnswerFull = LaneRef & { readonly answer?: Pick; readonly answers?: readonly Pick[]; readonly findings?: readonly number[]; readonly note?: string; readonly citations: readonly Citation[]; readonly reason?: string; readonly post_merge_validation?: string; readonly prior_answers?: readonly PriorAck[] };
 
 /** What the lane answer path needs beyond the store: the script runner, the install, the lane command env, the clock. */
 export interface LaneAnswerPathDeps {
@@ -1044,6 +1103,8 @@ interface LanePart {
   readonly kind: string;
   readonly question: string | null;
   readonly options: readonly string[];
+  /** D152: whether the part takes several of its labels (the lane's question file says so). */
+  readonly multiSelect: boolean;
 }
 
 /**
@@ -1052,12 +1113,12 @@ interface LanePart {
  * Live, automate-2026-12-09-005520 L11 (approval 147): part 1 LP-NO-GO and part 2 LP-CLARIFY, each with its own options.
  */
 export function laneParts(q: { readonly tool_use_id: string; readonly parts: readonly LaneQuestionPart[]; readonly question: string | null; readonly options: readonly string[] }, kind: string, auto: boolean): readonly LanePart[] | ManagerResult {
-  if (q.tool_use_id === SCOPE_HOLD_ID || q.parts.length <= 1) return [{ kind, question: q.question, options: q.options }];
+  if (q.tool_use_id === SCOPE_HOLD_ID || q.parts.length <= 1) return [{ kind, question: q.question, options: q.options, multiSelect: q.tool_use_id !== SCOPE_HOLD_ID && q.parts[0]?.multiSelect === true }];
   const out: LanePart[] = [];
   for (const [i, p] of q.parts.entries()) {
     const header = p.header?.trim() ?? "";
     if (i > 0 && header === "" && !auto) return no("not_a_gate_code", `part ${i + 1} of the question has no header, so it is the owner's`);
-    out.push({ kind: i === 0 ? kind : header === "" ? LANE_NO_HEADER : header, question: p.question, options: p.options });
+    out.push({ kind: i === 0 ? kind : header === "" ? LANE_NO_HEADER : header, question: p.question, options: p.options, multiSelect: p.multiSelect === true });
   }
   return out;
 }
@@ -1147,29 +1208,33 @@ async function answerClaimedLaneQuestion(
     if (refused !== undefined) return refused;
   }
   if (settings === undefined) return no("answers_nothing", "no settings");
-  const labels: string[] = [];
+  // D152: a multi-select part takes several of its labels (`picked[i]`); its answer is them all, in Loomwright's comma-joined form.
+  const picked: (readonly string[])[] = [];
   for (const [i, p] of parts.entries()) {
     const which = parts.length === 1 ? "the question's" : `part ${i + 1}'s`;
     const row = rows[i];
     if (row !== undefined && !labelsMatch(p.options, row)) return no("labels_mismatch", `${which} options are not exactly ${p.kind}'s catalog labels`);
-    const picked = pickOption(p.options, picks[i] as string);
-    if ("error" in picked) return no(picked.error, `${parts.length === 1 ? "" : `answers[${i}]: `}${pickRefusal(picked.error, which, p.options)}`);
-    labels.push(picked.label);
+    const got = pickOptions(p.options, picks[i] as Pick, p.multiSelect);
+    if ("error" in got) return no(got.error, `${parts.length === 1 ? "" : `answers[${i}]: `}${picksRefusal(got.error, which, p.options, p.multiSelect)}`);
+    picked.push(got.labels);
   }
-  const marked = parts.findIndex((p, i) => ownerOnlyOption(rows[i], labels[i] as string));
+  const labels = picked.map((ls) => ls.join(", "));
+  const marked = parts.findIndex((p, i) => (picked[i] ?? []).some((l) => ownerOnlyOption(rows[i], l)));
   if (marked >= 0) {
     const part = parts[marked] as LanePart;
     return holdOwnerOnly(
       store,
       {
-        agent, sessionId: lr.coordinator_session, workspaceId, runId: lr.parent_run_id, kind: part.kind, option: offeredLabel(labels[marked] as string), card: pendingLaneCard(store, lr.id, q.lane, q.tool_use_id),
+        agent, sessionId: lr.coordinator_session, workspaceId, runId: lr.parent_run_id, kind: part.kind, option: offeredLabel((picked[marked] ?? []).find((l) => ownerOnlyOption(rows[marked], l)) ?? (labels[marked] as string)), card: pendingLaneCard(store, lr.id, q.lane, q.tool_use_id),
         ref: { lane: q.lane, tool_use_id: q.tool_use_id }, lane: q.lane, question: part.question ?? q.question ?? "", input,
       },
       deps.now(),
     );
   }
   // D105: an AUT-DISMISS pick that leaves a flagged finding unfixed runs no lane-answer: the lane's card is held for the owner.
-  const unfixed = dismissLeftUnfixed(parts.map((p) => ({ kind: p.kind, question: p.question ?? q.question ?? "" })), labels, noteFor(input), laneIntroduced(store, lr.id, q.lane, q.tool_use_id));
+  const fix = fixSelectedOf(parts.map((p) => ({ kind: p.kind, question: p.question ?? q.question ?? "" })), labels, input);
+  if ("ok" in fix) return fix;
+  const unfixed = dismissLeftUnfixed(parts.map((p) => ({ kind: p.kind, question: p.question ?? q.question ?? "" })), labels, fix.note ?? noteFor(input), laneIntroduced(store, lr.id, q.lane, q.tool_use_id));
   if (unfixed !== undefined) {
     const option = offeredLabel(labels[unfixed.index] as string);
     const part = parts[unfixed.index] as LanePart;
@@ -1203,7 +1268,8 @@ async function answerClaimedLaneQuestion(
   // Loomwright's `lane-answer` takes a note (`noteFor`: the Manager's note, else its reason). A held lane's scope
   // decision carries none, so none is sent there; the note stays in Studio's record below.
   const scopeHold = q.tool_use_id === SCOPE_HOLD_ID;
-  const note = noteFor(input);
+  // D152: a Fix selected sends its draft numbers as the note, and nothing else (Loomwright reads the note as them).
+  const note = fix.note ?? noteFor(input);
   // D90: read again after the inbox read's await: the owner may have held the card meanwhile.
   const heldNow = laneQuestionHold(store, lr.id, q.lane, q.tool_use_id);
   if (heldNow !== undefined) return no(OWNER_HOLD, ownerHoldText(heldNow));
@@ -1212,7 +1278,7 @@ async function answerClaimedLaneQuestion(
     store,
     lr.checkout,
     {
-      parent_run_id: lr.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: labels[0] as string, ...(labels.length === 1 ? {} : { labels }),
+      parent_run_id: lr.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: joinPicks(picked[0] ?? []), ...(picked.length === 1 ? {} : { labels: picked.map(joinPicks) }),
       ...(input.after === undefined ? {} : { after: input.after }), ...(scopeHold || note === undefined ? {} : { note }),
     },
     { run, installOf: deps.installOf, envOf, now: deps.now, by: agent, answeredBy: managerAnsweredBy(agent, auto) },
@@ -1228,12 +1294,12 @@ async function answerClaimedLaneQuestion(
     by: agent, kind, workspace_id: workspaceId, run_id: lr.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, question: q.question ?? "",
     answer: label, after: input.after ?? null, ...(parts.length === 1 ? {} : { parts: parts.map((p, i) => ({ kind: p.kind, question: p.question ?? "", answer: labels[i] as string })) }),
     ...(input.note === undefined || input.note.trim() === "" ? {} : { note: input.note }), citations: input.citations, line: answered.line,
-    ...priorRecord(prior.acks), ...extrasRecord(auto, extras, task),
+    ...priorRecord(prior.acks), ...extrasRecord(auto, extras, task), ...fixRecord(fix, input), ...(picked.some((ls) => ls.length > 1) ? { picks: picked } : {}),
   };
   appendEvent(store, ANSWERED_EVENT, { sessionId: lr.coordinator_session, taskId: task ?? null }, record, at);
   const answerLines = parts.length === 1 ? [`Answer: ${label}`] : parts.map((p, i) => `Part ${i + 1} (${p.kind}): ${(p.question ?? "").slice(0, 200)} Answer: ${labels[i] as string}`);
   notifyOwner(store, `${agent} answered ${parts.map((p) => p.kind).join(" + ")} for lane ${q.lane}${auto ? " (auto mode)" : ""}`, [`Run ${lr.parent_run_id}, lane ${q.lane}: ${(q.question ?? "").slice(0, 500)}`, ...answerLines, answered.line, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
-  return { ok: true, answered: "lane", lane: q.lane, run_id: lr.parent_run_id, line: answered.line, ...(answered.status === undefined ? {} : { status: answered.status }), ...(task === undefined ? {} : { follow_up_task: task }), ...(scopeHold && (input.note?.trim() ?? "") !== "" ? { note_not_sent: "a held lane's decision takes no note: Loomwright got the decision only; the note is in Studio's record" } : {}) };
+  return { ok: true, answered: "lane", lane: q.lane, run_id: lr.parent_run_id, line: answered.line, ...(answered.status === undefined ? {} : { status: answered.status }), ...(task === undefined ? {} : { follow_up_task: task }), ...(scopeHold && (input.note?.trim() ?? "") !== "" ? { note_not_sent: "a held lane's decision takes no note: Loomwright got the decision only; the note is in Studio's record" } : {}), ...fixResult(fix, input) };
 }
 
 /** D65: the ground a project's settings need on an escalation, or the refusal: required in auto mode, `explain_approval` only for an approval card. */
@@ -1472,6 +1538,9 @@ const citationShape = z.object({ file: z.string().min(1).max(1024), quote: z.str
 const priorAckShape = z.object({ id: z.number().int().positive(), stance: z.enum(PRIOR_STANCES), why: z.string().max(MAX_REASON).optional() }).strict();
 /** The most acknowledgements one answer carries: each part of a lane question has up to `MAX_PRIOR_ANSWERS` priors of its own (D86). */
 export const MAX_PRIOR_ACKS = MAX_PRIOR_ANSWERS * MAX_LANE_PARTS;
+/** D152: the most labels one multi-select answer names (an ask offers at most four, Loomwright's lanes the same). */
+const MAX_PICKS = 10;
+const pickShape = z.union([z.string().min(1).max(RUN_REPLY_MAX), z.array(z.string().min(1).max(RUN_REPLY_MAX)).min(1).max(MAX_PICKS)]);
 const laneShape = z.object({ parent_run_id: z.string().min(1).max(120), lane: z.string().min(1).max(4), tool_use_id: z.string().min(1).max(120), after: z.string().min(1).max(4).optional() }).strict();
 
 /** The lane answer path's deps from a tool call's context: the store's install record, the session manager's lane env. */
@@ -1499,8 +1568,11 @@ export const QUESTION_TOOLS: readonly ContributedTool[] = Object.freeze([
       approval_id: z.number().int().positive().optional(),
       session_id: z.number().int().positive().optional(),
       lane: laneShape.optional(),
-      answer: z.string().min(1).max(RUN_REPLY_MAX).optional(),
-      answers: z.array(z.string().min(1).max(RUN_REPLY_MAX)).min(1).max(MAX_LANE_PARTS).optional(),
+      // D152: a multi-select lane question takes several labels: a list, or one text joined with commas.
+      answer: pickShape.optional(),
+      answers: z.array(pickShape).min(1).max(MAX_LANE_PARTS).optional(),
+      // D152: AUT-DISMISS "Fix selected on this PR": the draft numbers to fix (Loomwright gets them as the answer's note).
+      findings: z.array(z.number().int().min(1).max(999)).min(1).max(MAX_FINDINGS).optional(),
       note: z.string().max(2000).optional(),
       citations: z.array(citationShape).min(1).max(MAX_CITATIONS),
       reason: z.string().max(MAX_REASON).optional(),

@@ -97,6 +97,7 @@ import { blockedStops, latestBlocks, recordBlock, reofferLine, reofferRef, targe
 import type { Block, BlockTarget } from "./question-blocks.js";
 import { INTRODUCED_FIELD, introducedFactsOf, introducedLines } from "../loomwright/dismiss-introduced.js";
 import { DISMISS_HEADER, flaggedFindings, flaggedWakeLine } from "../loomwright/dismiss-guard.js";
+import { FIX_SELECTED_LABEL, isFixSelected } from "../loomwright/answer-picks.js";
 import { lastSessionMessage, laterRunSessionOf } from "./run-sessions.js";
 import { MANAGER_RUN_REF, laneQuestionSettled, stopMovedOn } from "./stale-run-wake.js";
 
@@ -251,7 +252,7 @@ function notifiedParts(v: unknown): LaneQuestionPart[] {
   return v.flatMap((x: unknown) => {
     if (typeof x !== "object" || x === null) return [];
     const r = x as Record<string, unknown>;
-    return [{ header: str(r.header), question: str(r.question), options: Array.isArray(r.options) ? r.options.filter((o): o is string => typeof o === "string") : [] }];
+    return [{ header: str(r.header), question: str(r.question), options: Array.isArray(r.options) ? r.options.filter((o): o is string => typeof o === "string") : [], multiSelect: r.multiSelect === true }];
   });
 }
 
@@ -551,7 +552,7 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
     .all(LANE_QUESTION_NOTIFIED_EVENT, resolvedPath(p.path));
   let n = 0;
   for (const row of rows) {
-    const e = JSON.parse(row.payload_json) as { lane?: unknown; tool_use_id?: unknown; header?: unknown; question?: unknown; options?: unknown; parts?: unknown; [INTRODUCED_FIELD]?: unknown };
+    const e = JSON.parse(row.payload_json) as { lane?: unknown; tool_use_id?: unknown; header?: unknown; question?: unknown; options?: unknown; multiSelect?: unknown; parts?: unknown; [INTRODUCED_FIELD]?: unknown };
     if (typeof e.lane !== "string" || typeof e.tool_use_id !== "string") continue;
     const key = e.tool_use_id;
     const target: BlockTarget = { lane_run: row.lane_run, lane: e.lane, key };
@@ -562,7 +563,9 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
     const kind = laneQuestionKind({ lane: e.lane, tool_use_id: toolUseId, header: typeof e.header === "string" ? e.header : null, question, options }, auto);
     if (typeof kind !== "string") continue;
     // S10: a question with several parts is answered all at once, one option per part, each part its own gate.
-    const parts = laneParts({ tool_use_id: toolUseId, question, options, parts: notifiedParts(e.parts) }, kind, auto);
+    // D152: a one-part question's multi-select mark is on the event itself.
+    const own = notifiedParts(e.parts);
+    const parts = laneParts({ tool_use_id: toolUseId, question, options, parts: own.length > 0 ? own : [{ header: typeof e.header === "string" ? e.header : null, question, options, multiSelect: e.multiSelect === true }] }, kind, auto);
     if ("ok" in parts) continue;
     // Already answered (by the owner on the Lanes page or its card, or by the Manager) with Loomwright's acceptance, or
     // its card closed: nothing to wake for. A scope hold's id repeats, so only an answer after this hold counts (D78:
@@ -582,6 +585,9 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
       ...parts.map((part, i) => fence(`${parts.length === 1 ? "" : `Part ${i + 1}, `}${part.kind}: ${part.question ?? "(Loomwright recorded no question text)"}\nOptions: ${part.options.join(" | ")}`)),
       ...parts.map((part, i) => exactLabelsLine(parts.length === 1 ? "The question's" : `Part ${i + 1}'s`, part.options)),
       ...(parts.length === 1 ? [] : [`To answer, pass answers (not answer): ${parts.length} options in part order, each one of its own part's options, for example answers: ${JSON.stringify(parts.map((part) => part.options[0] ?? ""))}. Each part is checked against its own options; a citation may back any part.`]),
+      // D152: a multi-select part takes every label you choose, in the same answer.
+      ...parts.flatMap((part, i) => (part.multiSelect ? [multiSelectWakeLine(parts.length === 1 ? undefined : i, part.options)] : [])),
+      ...fixSelectedWake(parts),
       ...introducedWake(e[INTRODUCED_FIELD]),
       // D105: the AUT-DISMISS findings no automatic answer may leave unfixed.
       ...dismissFlagWake(parts.map((part) => ({ kind: part.kind, question: part.question ?? "" })), e[INTRODUCED_FIELD], "Part"),
@@ -597,6 +603,22 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
     if (wake(store, p, offer.ref, lines, now)) n++;
   }
   return n;
+}
+
+/** D152: how a multi-select part is answered: every chosen label at once, as a list. Pure. */
+function multiSelectWakeLine(part: number | undefined, options: readonly string[]): string {
+  const where = part === undefined ? "This question" : `Part ${part + 1}`;
+  const example = JSON.stringify(options.slice(0, 2));
+  return `${where} is multi-select: give every option you choose in the one answer, as a list of its labels (${part === undefined ? `answer: ${example}` : `that part's entry in answers: ${example}`}); one label alone is a list of one.`;
+}
+
+/** D152: how an AUT-DISMISS Fix selected is answered: with its draft numbers, which Loomwright gets as the note. Pure. */
+function fixSelectedWake(parts: readonly { readonly kind: string; readonly options: readonly string[] }[]): string[] {
+  const offered = parts.some((p) => p.kind === DISMISS_HEADER && p.options.some((o) => isFixSelected(o)));
+  if (!offered) return [];
+  return [
+    `"${FIX_SELECTED_LABEL}" carries the draft numbers to fix in the same answer: pass findings (for example findings: [1, 3]). Loomwright gets exactly those numbers as the answer's note, so a note or reason of yours stays in Studio's record.`,
+  ];
 }
 
 /**

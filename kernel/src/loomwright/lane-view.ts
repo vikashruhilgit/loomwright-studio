@@ -18,6 +18,7 @@ import { resolvedPath } from "../protected-paths.js";
 import { MAX_NOTE, MAX_QUESTIONS, MAX_QUESTION_TEXT, OWNER_QUESTION_KIND, ownerQuestionsOf, parseOwnerQuestions, questionPayload } from "../sessions/owner-question.js";
 import type { OwnerQuestion } from "../sessions/owner-question.js";
 import { mirroredPartsOf, partsOf, relayedOf } from "./lane-mirror.js";
+import { checkFindings, joinPicks, pickOptions, picksFindings } from "./answer-picks.js";
 import { closeAnsweredLaneCard, withdrawLaneCards, withdrawRelayCard, withdrawRelaysCard } from "../approvals/replace.js";
 import { LANE_QUESTION_CARD_SOURCE, requestApproval } from "../approvals/store.js";
 import { OWNER_ANSWERED_BY, answeredByName, answeredByOf, answeredByWords, managerModeOf, viaFor } from "../approvals/provenance.js";
@@ -409,8 +410,22 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
   if (labels.length !== q.parts.length) {
     return { ok: false, error: "parts_mismatch", message: q.parts.length === 1 ? "This question has one part. Choose one option." : `This question has ${q.parts.length} parts. Choose one option for each part.` };
   }
-  if (labels.some((l, i) => !(q.parts[i]?.options ?? []).includes(l))) {
-    return { ok: false, error: "invalid_label", message: q.parts.length === 1 ? "the answer must be one of the question's own options" : "each answer must be one of its own part's options" };
+  // D152: a multi-select part takes several of its labels in one value, comma-joined as Loomwright's lane-answer reads it.
+  const sent: string[] = [];
+  for (const [i, l] of labels.entries()) {
+    const part = q.parts[i];
+    const options = part?.options ?? [];
+    const picked = part?.multiSelect === true ? pickOptions(options, l, true) : options.includes(l) ? { labels: [l] } : { error: "not_an_option" as const };
+    if ("error" in picked || picked.labels.some((x) => !options.includes(x))) {
+      return { ok: false, error: "invalid_label", message: q.parts.length === 1 ? "the answer must be one of the question's own options" : "each answer must be one of its own part's options" };
+    }
+    sent.push(joinPicks(picked.labels));
+    // D152: Loomwright reads a Fix selected's drafts from the note, as their numbers alone; without them the lane asks
+    // again (live: card #243, then #244). Every path checks it here: the Lanes tab, a card's delivery, the Manager.
+    if (picksFindings(part?.header ?? null, l)) {
+      const checked = checkFindings(part?.question ?? "", undefined, input.note);
+      if ("error" in checked) return { ok: false, error: checked.error, message: `${checked.message}. On the Lanes tab, write the numbers alone as the note (for example 1, 3).` };
+    }
   }
   let env: NodeJS.ProcessEnv;
   try {
@@ -426,7 +441,7 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
   flight.set(key, (flight.get(key) ?? 0) + 1);
   let answered: Awaited<ReturnType<typeof laneAnswer>>;
   try {
-    answered = await laneAnswer(run, install, r.checkout, laneDir, input.tool_use_id, labels, r.owner_command, env, input.note, viaFor(deps.by));
+    answered = await laneAnswer(run, install, r.checkout, laneDir, input.tool_use_id, sent, r.owner_command, env, input.note, viaFor(deps.by));
   } finally {
     const n = (flight.get(key) ?? 1) - 1;
     if (n > 0) flight.set(key, n);
@@ -648,7 +663,7 @@ export function laneCardPayload(r: Pick<LaneRunRow, "id" | "parent_run_id">, q: 
   if (scope && (!scopeAnswers || scopeWaitOf(q) !== null || scopeGateOf(q) === null)) return undefined;
   // S10: every part is its own question on the card, in order; the card's answers go back as one `lane-answer`.
   const clip = (t: string): string => (t.length > MAX_QUESTION_TEXT ? `${t.slice(0, MAX_QUESTION_TEXT - 1)}…` : t);
-  const questions = q.parts.map((p) => ({ question: clip(p.question ?? `Lane ${q.lane} asks a question with no text. Read it on the Lanes tab.`), header: p.header ?? "Lane question", multiSelect: false, options: p.options.map((label) => ({ label, description: "" })) }));
+  const questions = q.parts.map((p) => ({ question: clip(p.question ?? `Lane ${q.lane} asks a question with no text. Read it on the Lanes tab.`), header: p.header ?? "Lane question", multiSelect: p.multiSelect === true, options: p.options.map((label) => ({ label, description: "" })) }));
   const checked = parseOwnerQuestions({ questions });
   if ("error" in checked) return undefined;
   const target: LaneCardTarget = { lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, ...(scope ? { hold_key: scopeHoldKeyOf(q) } : {}) };
@@ -1091,7 +1106,9 @@ export async function notifyLaneQuestions(
               ...(approvalId === undefined ? {} : { approval_id: approvalId }),
               // D64: the Manager's wake (`../automate/run-events.ts`) shows these, as data.
               question: (q.question ?? "").slice(0, 2000), options: q.options.slice(0, 10).map((o) => o.slice(0, 200)),
-              ...(q.parts.length > 1 ? { parts: q.parts.map((p) => ({ header: p.header, question: (p.question ?? "").slice(0, 2000), options: p.options.slice(0, 10).map((o) => o.slice(0, 200)) })) } : {}),
+              // D152: a multi-select question (the lane's question file says so) is answered with several labels.
+              ...(q.parts[0]?.multiSelect === true ? { multiSelect: true } : {}),
+              ...(q.parts.length > 1 ? { parts: q.parts.map((p) => ({ header: p.header, question: (p.question ?? "").slice(0, 2000), options: p.options.slice(0, 10).map((o) => o.slice(0, 200)), ...(p.multiSelect === true ? { multiSelect: true } : {}) })) } : {}),
               ...(introduced === undefined ? {} : { [INTRODUCED_FIELD]: introduced }),
             },
             at.toISOString(),

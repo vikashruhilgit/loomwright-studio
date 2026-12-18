@@ -778,6 +778,13 @@ export interface ApproveBody {
    * so is any typed answer on a lane question's own card (Loomwright's lane-answer takes only its options).
    */
   readonly other?: Readonly<Record<string, string>>;
+  /**
+   * D152: question text to the draft numbers an AUT-DISMISS "Fix selected on this PR" answer fixes. Such a pick needs
+   * them (or a note of numbers alone), and the kernel makes that question's note exactly those numbers, which is where
+   * Loomwright reads them. Findings on any other answer, beside a note of other words, or not listed by the question are
+   * refused `invalid_approval`.
+   */
+  readonly findings?: Readonly<Record<string, readonly number[]>>;
 }
 
 /** The tracker tools the owner ticks on a held card: one MCP kind and the server's own tool names its connection lists. */

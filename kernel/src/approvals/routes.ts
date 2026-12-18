@@ -87,13 +87,14 @@ function ownerGrantOf(body: unknown): { readonly grant?: OwnerGrant } | { readon
   return { grant: { kind, tools: read.grant.mcp[kind] ?? [] } };
 }
 
-/** The `answers`, `notes` and typed `other` answers (C5) an approve body carries (28o), passed on unchecked; `decideApproval` checks them. */
-function answersOf(body: unknown): { readonly answers?: unknown; readonly notes?: unknown; readonly other?: unknown } {
-  const b = body as { answers?: unknown; notes?: unknown; other?: unknown } | undefined;
+/** The `answers`, `notes`, typed `other` answers (C5) and Fix selected `findings` (D152) an approve body carries (28o), passed on unchecked; `decideApproval` checks them. */
+function answersOf(body: unknown): { readonly answers?: unknown; readonly notes?: unknown; readonly other?: unknown; readonly findings?: unknown } {
+  const b = body as { answers?: unknown; notes?: unknown; other?: unknown; findings?: unknown } | undefined;
   return {
     ...(b?.answers === undefined ? {} : { answers: b.answers }),
     ...(b?.notes === undefined ? {} : { notes: b.notes }),
     ...(b?.other === undefined ? {} : { other: b.other }),
+    ...(b?.findings === undefined ? {} : { findings: b.findings }),
   };
 }
 
