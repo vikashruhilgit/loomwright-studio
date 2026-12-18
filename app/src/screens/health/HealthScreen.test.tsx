@@ -94,8 +94,22 @@ describe("System health", () => {
     expect(screen.queryByTestId(IDS.memoryBar)).toBeNull();
     expect(screen.getByTestId(IDS.swap).textContent).toContain("2.8 GB of 4 GB");
     expect(screen.getByTestId(IDS.memory).textContent).toContain("Memory pressure (the OS's own level): warn");
+    // D139: the Disk card is a card like the others: the figure, one line, About and a compact Details link.
+    expect(screen.getByTestId(IDS.disks).querySelector(".health-value")?.textContent).toBe("41 GB free");
+    expect(screen.getAllByTestId(IDS.diskGroup).map((p) => p.textContent)).toEqual(["of 460 GB · Data volume · your home and temp files"]);
     expect(screen.getByTestId(IDS.disks).textContent).toContain("41 GB free of 460 GB");
     expect(screen.getByTestId(IDS.disks).querySelector("a")?.getAttribute("href")).toBe("#/health/disk");
+    expect(screen.getByTestId("health-disk-link").textContent).toBe("Details");
+    expect(screen.getByTestId("health-disk-link").getAttribute("title")).toBe("What is using the space, and what is safe to clean.");
+    // About holds each volume in full, with what it holds, and where a low-disk warning comes from.
+    const about = screen.getByTestId(IDS.diskAbout);
+    const body = document.getElementById(about.getAttribute("aria-controls") ?? "") as HTMLElement;
+    expect(body.hidden).toBe(true);
+    expect(body.contains(screen.getByTestId(IDS.diskWarning))).toBe(true);
+    expect(screen.getAllByTestId(IDS.diskVolume).map((v) => v.textContent)).toEqual(["41 GB free of 460 GBon /System/Volumes/Data · holds home, tmp"]);
+    fireEvent.click(about);
+    expect(about.getAttribute("aria-expanded")).toBe("true");
+    expect(body.hidden).toBe(false);
     expect(screen.getByTestId(IDS.admission).textContent).toBe("Loomwright is holding new lanes: overloaded (its defaults: busy at load 24, overloaded at 36). This is Loomwright's own behaviour, not a Studio setting.");
     const pause = screen.getByTestId(IDS.pause).textContent ?? "";
     expect(pause).toContain("Pause all (in the bottom bar) pauses Studio's own sessions");

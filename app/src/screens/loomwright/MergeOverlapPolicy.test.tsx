@@ -48,8 +48,11 @@ describe("the merge-overlap setting", () => {
   it("shows Loomwright's default (Warn, 2 files / 3 hunks / 20 lines) with nothing to save until the owner changes it", async () => {
     mount(kernel(policy()));
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-overlap").getAttribute("data-mode")).toBe("warn"));
-    expect(screen.getByTestId("loomwright-settings-overlap-now").textContent).toBe("o/r: Warn: Loomwright shows the overlap and the merge goes on. Nothing is set, so this is Loomwright's default.");
-    expect((screen.getByTestId("loomwright-settings-overlap-mode-warn") as HTMLInputElement).checked).toBe(true);
+    // D139: the picker shows "Warn (default)"; the status says what it does and where it comes from; About names the repo.
+    expect(screen.getByTestId("loomwright-settings-overlap-now").textContent).toBe("Loomwright shows the overlap and the merge goes on. Loomwright's default.");
+    expect(screen.getByTestId("loomwright-settings-overlap").querySelector("[data-testid='loomwright-settings-repo']")?.textContent).toBe("Loomwright keeps this for o/r, so every checkout of it reads the same value.");
+    expect((screen.getByTestId("loomwright-settings-overlap-mode") as HTMLSelectElement).value).toBe("warn");
+    expect(screen.getByTestId("loomwright-settings-overlap-save").closest("[data-shown]")?.getAttribute("data-shown")).toBe("false");
     expect((screen.getByTestId("loomwright-settings-overlap-files") as HTMLInputElement).value).toBe("2");
     expect((screen.getByTestId("loomwright-settings-overlap-hunks") as HTMLInputElement).value).toBe("3");
     expect((screen.getByTestId("loomwright-settings-overlap-lines") as HTMLInputElement).value).toBe("20");
@@ -61,10 +64,11 @@ describe("the merge-overlap setting", () => {
     const fake = kernel(policy());
     mount(fake);
     await screen.findByTestId("loomwright-settings-overlap");
-    fireEvent.click(screen.getByTestId("loomwright-settings-overlap-mode-refuse"));
+    fireEvent.change(screen.getByTestId("loomwright-settings-overlap-mode"), { target: { value: "refuse" } });
     fireEvent.change(screen.getByTestId("loomwright-settings-overlap-files"), { target: { value: "1" } });
     expect(fake.saved).toEqual([]);
-    expect(screen.getByTestId("loomwright-settings-overlap-unsaved")).toBeTruthy();
+    expect(screen.getByTestId("loomwright-settings-overlap-unsaved").textContent).toBe("Not saved yet.");
+    expect(screen.getByTestId("loomwright-settings-overlap-save").closest("[data-shown]")?.getAttribute("data-shown")).toBe("true");
     fireEvent.click(screen.getByTestId("loomwright-settings-overlap-save"));
     await waitFor(() => expect(fake.saved).toEqual([{ mode: "refuse", simple: { max_files: 1, max_hunks: 3, max_hunk_lines: 20 } }]));
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-overlap").getAttribute("data-mode")).toBe("refuse"));
@@ -84,10 +88,10 @@ describe("the merge-overlap setting", () => {
     fake.route("PUT /loomwright/workspaces/:id/merge-overlap/policy", () => refused(409, "refused", "merge-overlap-policy: BLOCKED — no owner-invoked command — need the owner"));
     mount(fake);
     await screen.findByTestId("loomwright-settings-overlap");
-    fireEvent.click(screen.getByTestId("loomwright-settings-overlap-mode-off"));
+    fireEvent.change(screen.getByTestId("loomwright-settings-overlap-mode"), { target: { value: "off" } });
     fireEvent.click(screen.getByTestId("loomwright-settings-overlap-save"));
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-overlap-problem").textContent).toBe("merge-overlap-policy: BLOCKED — no owner-invoked command — need the owner"));
-    expect((screen.getByTestId("loomwright-settings-overlap-mode-off") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByTestId("loomwright-settings-overlap-mode") as HTMLSelectElement).value).toBe("off");
   });
 
   it("on an install without the check says so, with no form", async () => {

@@ -21,6 +21,7 @@ import { MachineWatch } from "./MachineWatch";
 import { LaneWatchdog } from "./LaneWatchdog";
 import { LaneLimit } from "./LaneLimit";
 import { RunLimit } from "./RunLimit";
+import { SettingList } from "./parts";
 import { UpdateLoomwright } from "./UpdateLoomwright";
 
 /** `window.location.hash`, kept current. */
@@ -143,22 +144,15 @@ export function LoomwrightScreen({ api, registry = commandRegistry, pollMs = POL
       <>
         {update}
         <Overview read={overview.read} refreshing={refreshing} catching={catching} offline={offline} onRefresh={(id) => void refresh([id])} onCatchUp={(id) => void catchUp(id)} onRefreshAll={refreshAll} notice={notice} noticeTone={noticeTone} />
-        {/* D130: the machine-wide settings, one compact group under the workspaces: each its state and its control, its
-            explanation behind About. They apply to every project, so none sits in a project's Run settings. */}
-        <section className="loomwright-machine" aria-labelledby="loomwright-machine-title" data-testid="loomwright-machine">
-          <header className="loomwright-machine-head">
-            <h2 id="loomwright-machine-title" className="loomwright-label">
-              This machine
-            </h2>
-            <span className="loomwright-quiet">Applies to every project</span>
-          </header>
-          <div className="loomwright-machine-list">
-            <RunLimit api={api} pollMs={pollMs} />
-            <LaneLimit api={api} pollMs={pollMs} />
-            <MachineWatch api={api} pollMs={pollMs} />
-            <LaneWatchdog api={api} pollMs={pollMs} />
-          </div>
-        </section>
+        {/* D130, D139: the machine-wide settings, one list of rows under the workspaces: each its title, its state and
+            its control in one column, its explanation behind About. They apply to every project, so none sits in a
+            project's Run settings. */}
+        <SettingList title="This machine" note="Applies to every project" testId="loomwright-machine">
+          <RunLimit api={api} pollMs={pollMs} />
+          <LaneLimit api={api} pollMs={pollMs} />
+          <MachineWatch api={api} pollMs={pollMs} />
+          <LaneWatchdog api={api} pollMs={pollMs} />
+        </SettingList>
       </>
     );
   } else {
