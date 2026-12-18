@@ -435,6 +435,22 @@ function withEngine(handler: (engine: Engine, req: ContributedRouteRequest) => P
   };
 }
 
+/**
+ * D135: the cockpit's action deps for `store` and its meta-mirror fetch by workspace id, for the Requirements part
+ * (`./requirements.ts`): the same engine, never a second one. `undefined` with no engine (the `studio` CLI).
+ */
+export function cockpitEngineFor(store: Store): { readonly actions: CockpitActionDeps; readonly metaFetch: (workspaceId: number) => void } | undefined {
+  const engine = ENGINES.get(store);
+  if (engine === undefined) return undefined;
+  return {
+    actions: engine.actions,
+    metaFetch: (workspaceId) => {
+      const ws = getSavedWorkspace(store, workspaceId);
+      if (ws !== undefined) metaFetchOf(engine, ws)?.catch(() => undefined);
+    },
+  };
+}
+
 /** `workspace`'s resolved cockpit and the install it came from, or why none (`null` contract and install). */
 interface ResolvedWorkspaceCockpit {
   readonly cockpit: ResolvedCockpitContract | null;

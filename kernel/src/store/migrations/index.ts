@@ -39,6 +39,7 @@ import { messagingGateway } from "./038_messaging_gateway.js";
 import { approvalOwnerHold } from "./039_approval_owner_hold.js";
 import { questionCapRemoved } from "./040_question_cap_removed.js";
 import { standingAnswers } from "./041_standing_answers.js";
+import { requirementThreads } from "./042_requirement_threads.js";
 import type { Migration } from "./types.js";
 
 export type { Migration } from "./types.js";
@@ -86,4 +87,5 @@ export const migrations: readonly Migration[] = [
   approvalOwnerHold,
   questionCapRemoved,
   standingAnswers,
+  requirementThreads,
 ];

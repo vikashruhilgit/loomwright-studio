@@ -1,0 +1,45 @@
+import type Database from "better-sqlite3";
+import type { Migration } from "./types.js";
+
+/**
+ * D135: the Requirements tab's conversations with Loomwright's `/product-owner`. One `requirement_threads` row per
+ * conversation the owner starts in a saved project: `title` is the owner's first words (clipped), `refines` the
+ * requirement file a Discuss names (null for a new one), `snapshot_json` each checkout requirement file's git blob id
+ * when it started (`{path: id}`, so the thread can list the files it created or changed), and `status` `open` until the
+ * owner closes it. One `requirement_turns` row per turn: the owner's words, the kernel session that answered them, and
+ * once that session ends its status and its final message (`reply`). The kernel writes every row
+ * (`../../loomwright/requirement-threads.ts`): the session never writes either table. Nothing ships in them
+ * (invariant 1). Creates no SQL trigger. Safe to re-run: `IF NOT EXISTS` throughout.
+ */
+export const requirementThreads: Migration = {
+  version: 42,
+  name: "requirement_threads",
+  up: (db: Database.Database) => {
+    db.exec(`
+CREATE TABLE IF NOT EXISTS requirement_threads (
+  id            INTEGER PRIMARY KEY,
+  workspace_id  INTEGER NOT NULL,
+  title         TEXT NOT NULL,
+  refines       TEXT,
+  brainstorm    INTEGER NOT NULL CHECK (brainstorm IN (0, 1)),
+  snapshot_json TEXT NOT NULL,
+  status        TEXT NOT NULL CHECK (status IN ('open', 'closed')),
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS requirement_threads_workspace ON requirement_threads (workspace_id, id);
+CREATE TABLE IF NOT EXISTS requirement_turns (
+  id          INTEGER PRIMARY KEY,
+  thread_id   INTEGER NOT NULL REFERENCES requirement_threads (id),
+  text        TEXT NOT NULL,
+  session_id  INTEGER,
+  status      TEXT NOT NULL CHECK (status IN ('running', 'done', 'failed', 'stopped', 'lost')),
+  outcome     TEXT,
+  reply       TEXT,
+  started_at  TEXT NOT NULL,
+  ended_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS requirement_turns_thread ON requirement_turns (thread_id, id);
+`);
+  },
+};
