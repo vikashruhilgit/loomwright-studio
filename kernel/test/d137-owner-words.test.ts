@@ -1,7 +1,7 @@
 // D137: an agent's words reach the owner with kernel internals left out. Fixtures are the live 2026-12-17 messages
 // (sessions 730, 733 and 734, `studio.db`, read-only), shortened, with the home folder renamed.
 import { describe, expect, it } from "vitest";
-import { OWNER_WORDING_RULE, droppedNote, isInternal, ownerMessage, ownerWords } from "../src/automate/owner-words.js";
+import { OWNER_WORDING_RULE, droppedNote, isInternal, ownerMessage, ownerWords, proseInternal } from "../src/automate/owner-words.js";
 
 const SESSION_730 = `The run is waiting on you to merge two PRs. Nothing else can move until then.
 
@@ -66,14 +66,47 @@ describe("D137: ownerWords", () => {
     expect(ownerWords("Lane `L4` asks about the `/verify` row.").text).toBe("Lane L4 asks about the /verify row.");
   });
 
+  // Review of #522 (second round): the live shapes without backticks must be caught too.
+  it("drops bare (unbackticked) internals in prose", () => {
+    for (const text of [
+      "Run /automate --resume automate-2026-12-09-005520 again.",
+      "Check what loomwright_run_state rejects.",
+      "Run git show origin/main:file.md to fix this.",
+      "Use the --resume flag when trying again.",
+      "Run scripts/fix.py to patch it.",
+      "Run deploy.sh first.",
+      "Look in /tmp/studio-work/loomwright for it.",
+      "The lane-status helper printed it.",
+      "Its PreToolUse hook refused the call.",
+      "Run bash -c true first.",
+      "Run node tools/fix first.",
+    ]) {
+      expect(ownerWords(text), text).toEqual({ text: "", dropped: 1 });
+    }
+  });
+
+  it("keeps ordinary prose that only resembles an internal", () => {
+    for (const text of [
+      "The git history shows two merges.",
+      "Lane L21 is awaiting_merge; merge PR 1221.",
+      "A well-known follow-up waits on the run-time check.",
+      "Should I also update app.ts for the new validator?",
+      "The plan was reviewed twice.",
+    ]) {
+      expect(ownerWords(text), text).toEqual({ text, dropped: 0 });
+    }
+    expect(proseInternal("(--parallel)")).toBe(true);
+    expect(proseInternal("-")).toBe(false);
+  });
+
   it("drops a fenced block whole", () => {
     expect(ownerWords("Do this:\n```\nbash x.sh\n```\nThen wait.")).toEqual({ text: "Do this:\nThen wait.", dropped: 1 });
   });
 
   it("classifies internals", () => {
     for (const s of ["/loomwright:automate --resume x", "bash scripts/a.sh", "loomwright_run_state", "kernel_notify", "PreToolUse:Write", "/Users/x/y", "~/x", "lane-status", "meta-entry", "--parallel 5"]) expect(isInternal(s), s).toBe(true);
-    for (const s of ["L21", "PR 1221", "Resume", "safe", "awaiting merge", "item-10.md", "/verify", "app.ts", "deploy.sh"]) expect(isInternal(s), s).toBe(false);
-    for (const s of ["./run.py", "scripts/check.sh", "node build.js"]) expect(isInternal(s), s).toBe(true);
+    for (const s of ["L21", "PR 1221", "Resume", "safe", "awaiting merge", "item-10.md", "/verify", "app.ts"]) expect(isInternal(s), s).toBe(false);
+    for (const s of ["./run.py", "scripts/check.sh", "node build.js", "deploy.sh"]) expect(isInternal(s), s).toBe(true);
   });
 
   it("keeps a question that only names a source file (review of PR #522)", () => {

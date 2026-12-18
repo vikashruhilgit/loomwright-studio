@@ -6,10 +6,13 @@
 // - a fenced code block is dropped whole;
 // - a sentence (or list line) that names an internal, as an inline code span or bare, is dropped whole. Internals are
 //   a plugin slash command or one with arguments (`/loomwright:automate …`, `/automate --resume x`; a bare `/verify`
-//   only names a feature), a shell command line (`bash …`, `git …`, `gh …`), a script (`*.sh`),
-//   a script invocation (`scripts/a.sh`, `bash a.sh`; a bare `app.ts` only names a file), a command flag (`--resume`),
-//   a hook or tool name (`PreToolUse`, `loomwright_run_state`, `kernel_notify`,
-//   `lane-status`), and an absolute or home path. A sentence that tells the owner to run or paste one is exactly the
+//   only names a feature), a shell command line (`bash …`, `git show …`, `gh pr …`), a shell script (any `*.sh`), a
+//   script invocation of another kind (`scripts/fix.py`, `node build.js`; a bare `app.ts` only names a source file),
+//   a command flag (`--resume`), a hook or tool name (`PreToolUse`, `loomwright_run_state`, `kernel_notify`,
+//   `lane-status`), and an absolute or home path. A code span is judged whole (`isInternal`); bare prose is judged
+//   token by token (`proseInternal`), with a narrower snake_case and kebab-case test, so a run state written bare
+//   (`awaiting_merge`) or an ordinary hyphenated word stays, and with command lines recognised by their subcommand
+//   (`git show`, not "the git history"). A sentence that tells the owner to run or paste one is exactly the
 //   step the owner must never be handed (live, 2026-12-17: "run `/loomwright:automate --resume …` again", "Check what
 //   `loomwright_run_state` rejects");
 // - any other code span loses its backticks, and a relative path inside one is cut to its file name;
@@ -31,9 +34,10 @@ export function isInternal(span: string): boolean {
   if (/^\/[a-z][\w-]*:[\w-]+/.test(s)) return true; // a slash command with a plugin prefix
   if (/^\/[a-z][\w-]*\s+\S/.test(s)) return true; // a slash command with arguments (a bare `/verify` only names a feature)
   if (COMMAND_WORDS.test(s)) return true;
-  // A script invocation: a script with a folder (`scripts/a.sh`, `./run.py`) or a command line around it. A bare file
-  // name (`app.ts`) only names a file a question is about, so it stays.
-  if (/\.(?:sh|py|js|ts)\b/.test(s) && (s.includes("/") || /\s/.test(s))) return true;
+  // A shell script is always one; another script counts with a folder (`./run.py`) or a command line around it. A bare
+  // source file name (`app.ts`) only names a file a question is about, so it stays.
+  if (/\.sh\b/.test(s)) return true;
+  if (/\.(?:py|js|ts)\b/.test(s) && (s.includes("/") || /\s/.test(s))) return true;
   if (/(?:^|\s)--[a-z]/.test(s)) return true; // a command flag
   if (HOOK_NAMES.test(s)) return true;
   if (/^(?:\/[^\s/]+\/|~\/)/.test(s)) return true; // an absolute or home path
@@ -42,8 +46,26 @@ export function isInternal(span: string): boolean {
   return false;
 }
 
-/** A bare internal in prose (outside code spans): a plugin slash command, a script with a folder, or an absolute or home path. */
-const BARE_INTERNAL = /(?:^|\s)\/[a-z][\w-]*:[\w-]+|\b[\w.-]+\/[\w./-]*\.sh\b|(?:^|\s)(?:\/Users|\/home|~)\/\S+/;
+/** A command line in prose: a shell command word followed by what makes it a command, not a mention ("the git history"). */
+const PROSE_COMMAND =
+  /(?:^|[\s("'])(?:git\s+(?:show|pull|push|fetch|checkout|switch|merge|rebase|reset|stash|status|log|diff|add|commit|clone|rev-parse|worktree|branch|config|restore|cherry-pick)\b|gh\s+(?:pr|api|run|issue|repo|auth|workflow)\b|npm\s+(?:run|ci|install|test)\b|npx\s+\S|claude\s+-|sqlite3\s+\S|(?:bash|sh|zsh|python3?|node)\s+(?:-\w|\S*[./]\S*))/;
+
+/** Loomwright helper subcommands and kernel tool prefixes, the only kebab and snake_case words judged internal in prose. */
+const PROSE_HELPER = /^(?:lane-(?:status|launch|answer|remove|info|wait|fill|base-check|convert-ready|note)|meta-(?:entry|sync|publish|base)|init-check|pick-guard|resume-glob|closeout-others|fleet-closeout|runfile-write|automate-next-step|trail-pr|backlog-stamp|finalize-empty)$/;
+const PROSE_TOOL = /^(?:loomwright|kernel|lane|run|meta|automate|studio|mcp)_[a-z0-9_]+$/;
+
+/** Whether one bare prose token (punctuation trimmed) is an internal. Pure. */
+export function proseInternal(token: string): boolean {
+  const t = token.replace(/^[("'*[]+|[)"'.,;:!?*\]]+$/g, "");
+  if (t === "") return false;
+  if (/^\/[a-z][\w-]*:[\w-]+/.test(t)) return true; // a plugin slash command
+  if (/^--?[a-z][\w-]*$/.test(t) && t.startsWith("--")) return true; // a command flag
+  if (/\.sh$/.test(t)) return true; // a shell script
+  if (/\.(?:py|js|ts)$/.test(t) && t.includes("/")) return true; // a script with a folder
+  if (/^(?:\/[^\s/]+\/|~\/)/.test(t)) return true; // an absolute or home path
+  if (PROSE_TOOL.test(t) || PROSE_HELPER.test(t)) return true;
+  return HOOK_NAMES.test(t);
+}
 
 /** `text`'s sentences, each with its trailing space. A list line is one sentence per sentence inside it. */
 function sentences(line: string): string[] {
@@ -55,7 +77,7 @@ function ownerSentence(sentence: string): string | null {
   const spans = [...sentence.matchAll(/`([^`\n]+)`/g)].map((m) => m[1] as string);
   if (spans.some(isInternal)) return null;
   const prose = sentence.replace(/`[^`\n]*`/g, " ");
-  if (BARE_INTERNAL.test(prose) || HOOK_NAMES.test(prose)) return null;
+  if (PROSE_COMMAND.test(prose) || HOOK_NAMES.test(prose) || prose.split(/\s+/).some(proseInternal)) return null;
   return sentence.replace(/`([^`\n]+)`/g, (_m, inner: string) => (inner.indexOf("/", 1) > 0 ? (inner.split("/").pop() as string) : inner));
 }
 
