@@ -27,6 +27,7 @@ import {
   START_FAILURE_LOG_LINES,
   STDERR_LINE_MAX,
   ServiceError,
+  PROCESS_TYPE,
   THROTTLE_INTERVAL_SECONDS,
   UNREAD_PLIST_BUILD_VALUES_WARNING,
   VERSION_MANAGER_DIRS,
@@ -274,6 +275,10 @@ describe("renderPlist", () => {
     // H01: a start failure that may clear is retried at most once a minute (the daemon's line says so too).
     expect(xml).toContain("<key>ThrottleInterval</key>\n  <integer>60</integer>");
     expect(THROTTLE_INTERVAL_SECONDS).toBe(60);
+    // D146: Interactive, so launchd never throttles the kernel's CPU and I/O (no ProcessType = "light resource limits").
+    expect(xml).toContain("<key>ProcessType</key>\n  <string>Interactive</string>");
+    expect(PROCESS_TYPE).toBe("Interactive");
+    expect(xml.match(/<key>ProcessType<\/key>/g)).toHaveLength(1);
     expect(xml).toContain("<key>StandardOutPath</key>\n  <string>/Users/me/.loomwright-studio/logs/kernel.out.log</string>");
     expect(xml).toContain("<key>StandardErrorPath</key>\n  <string>/Users/me/.loomwright-studio/logs/kernel.err.log</string>");
     // STUDIO_DATA_DIR is always the logs' data dir; no provider unless env selects one.
@@ -521,6 +526,22 @@ describe("installService", () => {
     expect(l.calls[1]?.args).toEqual(["bootout", `gui/${UID}/${SERVICE_LABEL}`]);
     expect(l.calls[2]?.args).toEqual(["print", `gui/${UID}/${SERVICE_LABEL}`]);
     expect(l.slept).toEqual([]);
+  });
+
+  it("D146: an install over a loaded agent whose plist has no ProcessType rewrites it Interactive, then boots it out and in, so launchd applies it", () => {
+    // The plist every install before D146 wrote: the same keys, no ProcessType.
+    const old = renderPlist({ nodePath: "/usr/local/bin/node", daemonPath: installedDaemon, dataDir, env: {}, path: LAUNCHD_DEFAULT_PATH }).replace(
+      "  <key>ProcessType</key>\n  <string>Interactive</string>\n",
+      "",
+    );
+    expect(old).not.toContain("ProcessType");
+    mkdirSync(agents, { recursive: true });
+    writeFileSync(plistPath(homeDir), old);
+    const l = launchctl({ loaded: true });
+    installService({ dataDir, sourceRoot, nodePath: "/usr/local/bin/node", env: {} }, l.deps);
+    expect(readFileSync(plistPath(homeDir), "utf8")).toContain("<key>ProcessType</key>\n  <string>Interactive</string>");
+    expect(l.verbs()).toEqual(["print", "bootout", "print", "bootstrap"]);
+    expect(l.calls.at(-1)?.args).toEqual(["bootstrap", `gui/${UID}`, plistPath(homeDir)]);
   });
 
   it("after bootout, polls launchctl print until the agent is gone, then bootstraps", () => {

@@ -232,6 +232,49 @@ describe("Detector", () => {
     expect(machineReads).toBe(3);
   });
 
+  it("a forced read during a read in flight answers a probe started after the click, never the earlier read; forced clicks meanwhile share it", async () => {
+    // "Check again" pressed while a plain read (another screen's) is still probing: the owner may have just installed
+    // or logged in, so the answer must come from a probe that started after the press.
+    const started: number[] = [];
+    const finish: (() => void)[] = [];
+    const detector = new Detector(() => [], {
+      machine: () => {
+        const n = started.length + 1;
+        started.push(n);
+        return new Promise<MachineReading>((done) => finish.push(() => done({ ...MACHINE, checked_at: `read-${n}` })));
+      },
+    });
+    const plain = detector.read();
+    const forced = detector.read({ force: true });
+    const forcedToo = detector.read({ force: true });
+    const shared = detector.read();
+    expect(started).toEqual([1]);
+    finish[0]?.();
+    expect((await plain).machine.checked_at).toBe("read-1");
+    expect((await shared).machine.checked_at).toBe("read-1");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(started).toEqual([1, 2]);
+    finish[1]?.();
+    expect((await forced).machine.checked_at).toBe("read-2");
+    expect((await forcedToo).machine.checked_at).toBe("read-2");
+    expect(started).toEqual([1, 2]);
+    // A failed read in flight does not fail the forced read queued behind it.
+    const failing = new Detector(() => [], {
+      machine: (() => {
+        let n = 0;
+        return async () => {
+          n += 1;
+          if (n === 1) throw new Error("probe failed");
+          return { ...MACHINE, checked_at: `read-${n}` };
+        };
+      })(),
+    });
+    const first = failing.read();
+    const again = failing.read({ force: true });
+    await expect(first).rejects.toThrow("probe failed");
+    expect((await again).machine.checked_at).toBe("read-2");
+  });
+
   it("lists models only for a ready provider, keeps an earlier list when a read fails, and never throws", async () => {
     let fail = false;
     const envs: Record<string, string>[] = [];

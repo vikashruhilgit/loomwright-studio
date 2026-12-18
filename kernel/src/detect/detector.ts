@@ -39,6 +39,8 @@ export class Detector implements DetectorView {
   readonly #cache = new ModelCache();
   #last: { readonly at: number; readonly reading: DetectReading } | undefined;
   #inFlight: Promise<DetectReading> | undefined;
+  /** A forced read asked for while another read was in flight: it starts once that one settles. */
+  #forcedNext: Promise<DetectReading> | undefined;
 
   constructor(sources: () => readonly ModelSource[], deps: DetectorDeps = {}) {
     this.#sources = sources;
@@ -46,8 +48,20 @@ export class Detector implements DetectorView {
   }
 
   read(options: { readonly force?: boolean } = {}): Promise<DetectReading> {
+    if (this.#inFlight !== undefined) {
+      if (options.force !== true) return this.#inFlight;
+      // "Check again" must answer a probe started after the click, not a read already under way (the owner may have
+      // just installed or logged in). It queues one fresh read behind the one in flight, success or failure; further
+      // forced clicks meanwhile share it, so a burst of clicks probes twice at most.
+      this.#forcedNext ??= this.#inFlight
+        .catch(() => undefined)
+        .then(() => {
+          this.#forcedNext = undefined;
+          return this.read({ force: true });
+        });
+      return this.#forcedNext;
+    }
     const now = (this.#deps.now ?? (() => new Date()))();
-    if (this.#inFlight !== undefined) return this.#inFlight;
     if (options.force !== true && this.#last !== undefined && now.getTime() - this.#last.at < DETECT_TTL_MS && now.getTime() >= this.#last.at) {
       return Promise.resolve(this.#last.reading);
     }
