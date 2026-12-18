@@ -79,6 +79,10 @@ describe("D137: ownerWords", () => {
       "The lane-status helper printed it.",
       "Its PreToolUse hook refused the call.",
       "Run bash -c true first.",
+      // Review of #522, round 3: a bare slash command given as an instruction, with no flag after it.
+      "Run /automate again to retry.",
+      "Then re-run `/automate` again.",
+      "Try /loomwright:review-pr on it.",
       "Run node tools/fix first.",
     ]) {
       expect(ownerWords(text), text).toEqual({ text: "", dropped: 1 });
@@ -92,6 +96,8 @@ describe("D137: ownerWords", () => {
       "A well-known follow-up waits on the run-time check.",
       "Should I also update app.ts for the new validator?",
       "The plan was reviewed twice.",
+      "Lane L4 asks about the /verify row.",
+      "The /automate run used 5 lanes.",
     ]) {
       expect(ownerWords(text), text).toEqual({ text, dropped: 0 });
     }

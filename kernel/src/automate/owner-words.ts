@@ -8,7 +8,7 @@
 //   a plugin slash command or one with arguments (`/loomwright:automate …`, `/automate --resume x`; a bare `/verify`
 //   only names a feature), a shell command line (`bash …`, `git show …`, `gh pr …`), a shell script (any `*.sh`), a
 //   script invocation of another kind (`scripts/fix.py`, `node build.js`; a bare `app.ts` only names a source file),
-//   a command flag (`--resume`), a hook or tool name (`PreToolUse`, `loomwright_run_state`, `kernel_notify`,
+//   a slash command given as an instruction ("Run /automate again"), a command flag (`--resume`), a hook or tool name (`PreToolUse`, `loomwright_run_state`, `kernel_notify`,
 //   `lane-status`), and an absolute or home path. A code span is judged whole (`isInternal`); bare prose is judged
 //   token by token (`proseInternal`), with a narrower snake_case and kebab-case test, so a run state written bare
 //   (`awaiting_merge`) or an ordinary hyphenated word stays, and with command lines recognised by their subcommand
@@ -54,6 +54,12 @@ const PROSE_COMMAND =
 const PROSE_HELPER = /^(?:lane-(?:status|launch|answer|remove|info|wait|fill|base-check|convert-ready|note)|meta-(?:entry|sync|publish|base)|init-check|pick-guard|resume-glob|closeout-others|fleet-closeout|runfile-write|automate-next-step|trail-pr|backlog-stamp|finalize-empty)$/;
 const PROSE_TOOL = /^(?:loomwright|kernel|lane|run|meta|automate|studio|mcp)_[a-z0-9_]+$/;
 
+/**
+ * A slash command given as an instruction: right after a verb that tells someone to run it ("Run /automate again",
+ * "re-run `/automate`"), backticks or not. A slash word that is only mentioned ("the /verify row") stays.
+ */
+const COMMAND_INSTRUCTION = /\b(?:run|re-run|rerun|type|enter|invoke|execute|call|use|try|issue|launch|start)\s+(?:the\s+|it\s+with\s+)?`?\/[a-z][\w-]*/i;
+
 /** Whether one bare prose token (punctuation trimmed) is an internal. Pure. */
 export function proseInternal(token: string): boolean {
   const t = token.replace(/^[("'*[]+|[)"'.,;:!?*\]]+$/g, "");
@@ -75,7 +81,7 @@ function sentences(line: string): string[] {
 /** One sentence in owner words, or `null` when it names an internal. */
 function ownerSentence(sentence: string): string | null {
   const spans = [...sentence.matchAll(/`([^`\n]+)`/g)].map((m) => m[1] as string);
-  if (spans.some(isInternal)) return null;
+  if (spans.some(isInternal) || COMMAND_INSTRUCTION.test(sentence)) return null;
   const prose = sentence.replace(/`[^`\n]*`/g, " ");
   if (PROSE_COMMAND.test(prose) || HOOK_NAMES.test(prose) || prose.split(/\s+/).some(proseInternal)) return null;
   return sentence.replace(/`([^`\n]+)`/g, (_m, inner: string) => (inner.indexOf("/", 1) > 0 ? (inner.split("/").pop() as string) : inner));
