@@ -60,6 +60,8 @@ export const BUDGET_TEST_IDS = {
   capWindow: "budget-cap-window",
   capStatus: "budget-cap-status",
   capStale: "budget-cap-stale",
+  capAccount: "budget-cap-account",
+  capOlder: "budget-cap-older",
   capText: "budget-cap-text",
   today: "budget-today",
   todayTokens: "budget-today-tokens",
@@ -308,8 +310,35 @@ export function resetLabel(iso: string, now: Date): string {
   return localDay(at) === localDay(now) ? `today ${clock}` : `${WEEKDAYS[at.getDay()] ?? ""} ${at.getDate()} ${MONTHS[at.getMonth()] ?? ""} ${clock}`;
 }
 
+/** D143: a window id in plain words. */
+const WINDOW_NAMES: Readonly<Record<string, string>> = {
+  five_hour: "5-hour session",
+  seven_day: "This week",
+  seven_day_opus: "This week, Opus",
+  seven_day_sonnet: "This week, Sonnet",
+  seven_day_overage_included: "This week, extra usage included",
+  overage: "Extra usage",
+};
+
+/** D143: a window's name in words; an id the app doesn't know yet shows as itself, marked, never hidden. */
+export function windowLabel(type: string): string {
+  return Object.hasOwn(WINDOW_NAMES, type) ? (WINDOW_NAMES[type] ?? type) : `${safe(type)} (new kind)`;
+}
+
+/** D143: the Dock's three budget icons open these sections: `#/budget/tokens`, `#/budget/limits`, `#/budget/spend`. */
+export type BudgetSection = "tokens" | "limits" | "spend";
+
+/** The section a `#/budget/<section>` hash names, or undefined for the bare page and anything else. */
+export function budgetSectionFromHash(hash: string): BudgetSection | undefined {
+  const id = /^#\/budget\/(tokens|limits|spend)(?:$|[/?#])/.exec(hash)?.[1];
+  return id === "tokens" || id === "limits" || id === "spend" ? id : undefined;
+}
+
+/** Each section's heading, which takes focus when the section is opened. */
+export const BUDGET_SECTION_HEADINGS: Readonly<Record<BudgetSection, string>> = { tokens: "budget-day-h", limits: "budget-cap-h", spend: "budget-now-h" };
+
 export function capMeterLabel(type: string, percent: number): string {
-  return `${percent} percent of the ${safe(type)} window used`;
+  return `${windowLabel(type)}: ${percent} percent used`;
 }
 
 // ---- The audit log ---------------------------------------------------------------------------------------------

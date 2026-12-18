@@ -21,12 +21,15 @@ import {
   limitFigure,
   agentName,
   playbookName,
-  safe,
+  resetLabel,
   sessionsLabel,
+  utilizationPercent,
   whenText,
+  windowLabel,
 } from "./model";
 import type { AuditRow, DayFigure } from "./model";
-import { capAccountLabel, capNote, capWindowView } from "./cap";
+import { capAccountLabel, capNote, capWindowView, extraWindows, paceText, splitAccounts } from "./cap";
+import type { UsageCapEntry } from "./cap";
 import { LimitCell, Meter } from "./parts";
 import { ClippedValue } from "../../components/CopyValue/CopyValue";
 
@@ -35,9 +38,9 @@ const rowTab = (first: boolean): number => (first ? 0 : -1);
 export function DayTable({ days }: { readonly days: readonly DayFigure[] }) {
   const busiest = Math.max(0, ...days.map((d) => d.counted));
   return (
-    <section className="budget-blk" aria-labelledby="budget-day-h">
+    <section className="budget-blk" aria-labelledby="budget-day-h" id="budget-tokens">
       <div className="budget-sech">
-        <h2 className="budget-label" id="budget-day-h">
+        <h2 className="budget-label" id="budget-day-h" tabIndex={-1}>
           Tokens counted per day
         </h2>
         <span className="budget-cap">Limits are per agent and per playbook, below.</span>
@@ -234,6 +237,64 @@ export function Latest({
   );
 }
 
+/** D143: when an account was last read: its newest window's `updated_at`, or its event windows' `read_at`. */
+function lastRead(entry: UsageCapEntry): string | null {
+  const times = [...entry.limits.map((w) => w.updated_at), entry.windows?.read_at].filter((t): t is string => typeof t === "string" && Number.isFinite(Date.parse(t)));
+  return times.length === 0 ? null : times.reduce((a, b) => (a > b ? a : b));
+}
+
+/** One account's windows: each row the kernel keeps, then any window its newest event named with no row of its own. */
+function CapAccount({ entry, statusCap, lastKnown, now }: { readonly entry: UsageCapEntry; readonly statusCap: BudgetCapState | undefined; readonly lastKnown: boolean; readonly now: Date }) {
+  const read = lastRead(entry);
+  return (
+    <div className="budget-blk" data-testid={IDS.capAccount} data-provider={entry.provider}>
+      <span className="budget-cap">
+        {`${capAccountLabel(entry, statusCap)}${read === null ? "" : ` · read ${resetLabel(read, now)}`}${lastKnown ? " · last known" : ""}`}
+      </span>
+      {entry.limits.map((w) => {
+        const view = capWindowView(w, now);
+        const pace = view.stale ? null : paceText(w, now);
+        return (
+          <div key={w.rate_limit_type} className="budget-blk budget-window" data-testid={IDS.capWindow} data-window={w.rate_limit_type} data-stale={view.stale ? "true" : undefined}>
+            <div className="budget-sech">
+              <b>{windowLabel(w.rate_limit_type)}</b>
+              <span className="budget-spacer" />
+              <span data-testid={IDS.capStatus}>
+                <Badge tone={view.status.tone}>{view.status.label}</Badge>
+              </span>
+              {view.stale ? (
+                <span data-testid={IDS.capStale}>
+                  <Badge tone="neutral">ended</Badge>
+                </span>
+              ) : null}
+            </div>
+            {view.percent === null ? null : <Meter percent={view.percent} label={capMeterLabel(w.rate_limit_type, view.percent)} />}
+            <span className="budget-cap budget-tn" data-testid={IDS.capText}>
+              {pace === null ? view.caption : `${view.caption} · ${pace}`}
+            </span>
+          </div>
+        );
+      })}
+      {extraWindows(entry, now).map((w) => {
+        const percent = utilizationPercent(w.utilization);
+        const pace = paceText(w, now);
+        const parts = [percent === null ? "no figure in the last reading" : `${percent}% used`, w.resets_at === null ? null : `resets ${resetLabel(w.resets_at, now)}`, pace].filter((p): p is string => p !== null);
+        return (
+          <div key={`extra:${w.rate_limit_type}`} className="budget-blk budget-window" data-testid={IDS.capWindow} data-window={w.rate_limit_type} data-extra="true">
+            <div className="budget-sech">
+              <b>{windowLabel(w.rate_limit_type)}</b>
+            </div>
+            {percent === null ? null : <Meter percent={percent} label={capMeterLabel(w.rate_limit_type, percent)} />}
+            <span className="budget-cap budget-tn" data-testid={IDS.capText}>
+              {parts.join(" · ")}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /** The inspector: the subscription cap with each window's reset, and today's total with its one estimate. */
 export function Inspector({
   cap,
@@ -253,46 +314,31 @@ export function Inspector({
   readonly now: Date;
 }) {
   const estimate = todayCost === null ? null : formatEstimate(todayCost);
+  const split = splitAccounts(cap);
+  const olderCount = split.older.reduce((n, e) => n + e.limits.length, 0);
   return (
     <aside className="budget-inspector" aria-label="Cap and estimate">
-      <section className="budget-blk" aria-labelledby="budget-cap-h" data-testid={IDS.cap}>
+      <section className="budget-blk" aria-labelledby="budget-cap-h" data-testid={IDS.cap} id="budget-limits">
         <div className="budget-sech">
-          <h2 className="budget-label" id="budget-cap-h">
-            Subscription cap
+          <h2 className="budget-label" id="budget-cap-h" tabIndex={-1}>
+            Usage limits
           </h2>
         </div>
-        {cap.map((entry) => (
-          <div key={`${entry.provider}:${entry.account}`} className="budget-blk">
-            <span className="budget-cap">{`${capAccountLabel(entry, statusCap)}${lastKnown ? " · last known" : ""}`}</span>
-            {entry.limits.map((w) => {
-              const view = capWindowView(w, now);
-              return (
-                <div key={w.rate_limit_type} className="budget-blk budget-window" data-testid={IDS.capWindow} data-window={w.rate_limit_type} data-stale={view.stale ? "true" : undefined}>
-                  <div className="budget-sech">
-                    <b className="budget-mono">{safe(w.rate_limit_type)}</b>
-                    <span className="budget-spacer" />
-                    <span data-testid={IDS.capStatus}>
-                      <Badge tone={view.status.tone}>{view.status.label}</Badge>
-                    </span>
-                    {view.stale ? (
-                      <span data-testid={IDS.capStale}>
-                        <Badge tone="neutral">stale</Badge>
-                      </span>
-                    ) : null}
-                  </div>
-                  {view.percent === null ? null : <Meter percent={view.percent} label={capMeterLabel(w.rate_limit_type, view.percent)} />}
-                  <span className="budget-cap budget-tn" data-testid={IDS.capText}>
-                    {view.caption}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
+        {split.live.map((entry) => (
+          <CapAccount key={`${entry.provider}:${entry.account}`} entry={entry} statusCap={statusCap} lastKnown={lastKnown} now={now} />
         ))}
         <span className="budget-cap">{capNote(cap, now)}</span>
+        {split.older.length === 0 ? null : (
+          <details className="budget-older" data-testid={IDS.capOlder}>
+            <summary className="budget-cap">{`Older readings (${olderCount}) · ${split.older.map((e) => capAccountLabel(e, statusCap)).join(", ")}, not in use`}</summary>
+            {split.older.map((entry) => (
+              <CapAccount key={`${entry.provider}:${entry.account}`} entry={entry} statusCap={statusCap} lastKnown={lastKnown} now={now} />
+            ))}
+          </details>
+        )}
       </section>
-      <section className="budget-blk" aria-labelledby="budget-now-h" data-testid={IDS.today}>
-        <h2 className="budget-label" id="budget-now-h">
+      <section className="budget-blk" aria-labelledby="budget-now-h" data-testid={IDS.today} id="budget-spend">
+        <h2 className="budget-label" id="budget-now-h" tabIndex={-1}>
           Today
         </h2>
         <div className="budget-tn" data-testid={IDS.todayTokens}>

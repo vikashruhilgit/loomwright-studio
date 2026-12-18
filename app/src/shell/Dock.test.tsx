@@ -159,6 +159,25 @@ describe("weeklyLimitTip", () => {
     expect(weeklyLimitTip(capped("allowed_warning"))).toBe("Weekly limit · in use");
   });
 
+  it("D143: with a usage read, the in-use account's live weekly window: its percent and reset day", () => {
+    const now = new Date(2026, 9, 22, 11, 30);
+    const reset = new Date(2026, 9, 26, 10, 30).toISOString();
+    const weekly = (o: Record<string, unknown> = {}) => ({ rate_limit_type: "seven_day", status: "allowed", resets_at: reset, utilization: 0.54, reset_source: null, ...o });
+    expect(weeklyLimitTip(STATUS, [{ account: "c", provider: "cli-login", in_use: true, limits: [weekly()] }], now)).toBe("Weekly limit · 54% · resets Mon");
+    // An account not in use is skipped for the one in use.
+    expect(
+      weeklyLimitTip(STATUS, [{ account: "s", provider: "subscription-token", in_use: false, limits: [weekly({ utilization: 0.89 })] }, { account: "c", provider: "cli-login", in_use: true, limits: [weekly()] }], now),
+    ).toBe("Weekly limit · 54% · resets Mon");
+    // The row's figure missing: the event's own windows fill it.
+    expect(
+      weeklyLimitTip(STATUS, [{ account: "c", provider: "cli-login", limits: [weekly({ utilization: null })], windows: { read_at: reset, list: [{ rate_limit_type: "seven_day", utilization: 0.6, resets_at: reset, status: "allowed" }] } }], now),
+    ).toBe("Weekly limit · 60% · resets Mon");
+    expect(weeklyLimitTip(STATUS, [{ account: "c", provider: "cli-login", limits: [weekly({ status: "rejected" })] }], now)).toBe("Weekly limit · at cap · resets Mon");
+    // An ended week, or only old accounts: back to the live status's words.
+    expect(weeklyLimitTip(STATUS, [{ account: "c", provider: "cli-login", limits: [weekly({ resets_at: new Date(2026, 9, 20).toISOString() })] }], now)).toBe("Weekly limit · None");
+    expect(weeklyLimitTip(STATUS, [{ account: "s", provider: "subscription-token", in_use: false, limits: [weekly()] }], now)).toBe("Weekly limit · None");
+  });
+
   it("is the Weekly limit button's words", async () => {
     await renderDock(kernel(capped("rejected")));
     expect(button("Weekly limit").getAttribute("data-tip")).toBe("Weekly limit · at cap");
@@ -200,10 +219,15 @@ describe("the dock's jumps", () => {
     expect(window.location.hash).toBe("#/settings/mac");
   });
 
-  it("each budget figure goes to the budget screen", async () => {
-    const onGo = vi.fn();
-    await renderDock(kernel(), onGo);
-    for (const name of ["Tokens today", "Weekly limit", "API rates today", "API rates this month"]) fireEvent.click(button(name));
-    expect(onGo.mock.calls).toEqual([["budget"], ["budget"], ["budget"], ["budget"]]);
+  it("each budget figure opens its own section of the budget screen (D143); the two cost figures are one icon", async () => {
+    await renderDock(kernel());
+    const hashes: string[] = [];
+    for (const name of ["Tokens today", "Weekly limit", "Spend at API rates"]) {
+      fireEvent.click(button(name));
+      hashes.push(window.location.hash);
+    }
+    expect(hashes).toEqual(["#/budget/tokens", "#/budget/limits", "#/budget/spend"]);
+    expect(screen.queryByRole("button", { name: "API rates today" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "API rates this month" })).toBeNull();
   });
 });

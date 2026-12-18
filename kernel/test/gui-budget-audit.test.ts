@@ -8,6 +8,8 @@ import { startApiServer } from "../src/api/index.js";
 import type { ApiServer } from "../src/api/index.js";
 import { activeParks, localDay } from "../src/budget/internal.js";
 import { PHASE1_RESERVED, SHIPPED_CONTRIBUTIONS, mergeContributions } from "../src/features/index.js";
+import type { AuthControl } from "../src/auth/choice.js";
+import { unifiedWindowsOf } from "../src/gui/budget-audit.js";
 import { GUI_PARTS, budgetAuditPart, budgetAuditRoutes } from "../src/gui/index.js";
 import { appendEvent } from "../src/loop/internal.js";
 import { loopEnv } from "./loop-helpers.js";
@@ -93,6 +95,11 @@ function crewMember(id: string): void {
   env.store
     .prepare("INSERT INTO agents (id, display_name, avatar_shape, avatar_hue, created_by, charter_json) VALUES (?, ?, 'crab', 'crew-teal', 'owner', '{}')")
     .run(id, id);
+}
+
+/** D143: a stored window's `unifiedWindows` JSON, as the cap tracker writes it from an event. */
+function unified(account: string, type: string, json: string): void {
+  env.store.prepare("UPDATE cap_state SET unified_windows_json = ? WHERE account = ? AND rate_limit_type = ?").run(json, account, type);
 }
 
 /** A stored cap window; `updatedAt` is when the kernel last recorded it (the table's default clock when omitted). */
@@ -258,6 +265,74 @@ describe("GET /budget/usage: limits", () => {
   });
 });
 
+describe("GET /budget/usage: cap_state, D143's figures from unifiedWindows", () => {
+  const RESET_S = Date.parse("2026-12-21T17:00:00.000Z") / 1000;
+
+  it("fills a row's missing figure from the same window in its event's unifiedWindows, and keeps a top-level one", async () => {
+    // The owner's live case (2026-12-18): an allowed seven_day row with no top-level utilization, 54% in unifiedWindows.
+    cap("cli-login", "seven_day", "allowed", "2026-12-21T17:00:00.000Z", null, "event", "2026-12-17T15:32:44.544Z");
+    unified("cli-login", "seven_day", JSON.stringify({ seven_day: { utilization: 0.54, resetsAt: RESET_S, status: "allowed" }, seven_day_overage_included: { utilization: 0.31, resetsAt: RESET_S } }));
+    cap("old", "seven_day", "allowed_warning", "2026-11-16T17:00:00.000Z", 0.89, "event", "2026-11-16T03:07:06.659Z");
+    unified("old", "seven_day", JSON.stringify({ seven_day: { utilization: 0.5 } }));
+    const { body } = await get("/budget/usage");
+    const byAccount = Object.fromEntries((body.cap_state as { account: string }[]).map((c) => [c.account, c])) as Record<string, any>;
+    expect(byAccount["cli-login"].limits[0].utilization).toBe(0.54);
+    // The event's own top-level figure wins over the window list.
+    expect(byAccount.old.limits[0].utilization).toBe(0.89);
+    expect(byAccount["cli-login"].windows).toEqual({
+      read_at: "2026-12-17T15:32:44.544Z",
+      list: [
+        { rate_limit_type: "seven_day", utilization: 0.54, resets_at: "2026-12-21T17:00:00.000Z", status: "allowed" },
+        { rate_limit_type: "seven_day_overage_included", utilization: 0.31, resets_at: "2026-12-21T17:00:00.000Z", status: null },
+      ],
+    });
+  });
+
+  it("takes the windows of the account's newest event", async () => {
+    cap("acct", "five_hour", "allowed", null, null, "event", "2026-10-29T15:48:13.077Z");
+    unified("acct", "five_hour", JSON.stringify({ five_hour: { utilization: 0.02 } }));
+    cap("acct", "seven_day", "allowed", null, null, "event", "2026-11-16T03:07:06.659Z");
+    unified("acct", "seven_day", JSON.stringify({ seven_day: { utilization: 0.89 } }));
+    const { body } = await get("/budget/usage");
+    expect(body.cap_state[0].windows).toEqual({ read_at: "2026-11-16T03:07:06.659Z", list: [{ rate_limit_type: "seven_day", utilization: 0.89, resets_at: null, status: null }] });
+  });
+
+  it("reads untrusted window data field by field: bad JSON, odd ids and out-of-range figures read as nothing", async () => {
+    expect(unifiedWindowsOf(null)).toEqual([]);
+    expect(unifiedWindowsOf("{not json")).toEqual([]);
+    expect(unifiedWindowsOf("[1,2]")).toEqual([]);
+    expect(
+      unifiedWindowsOf(JSON.stringify({ "Bad Id": { utilization: 0.1 }, five_hour: { utilization: 7, resetsAt: "soon", status: "<b>" }, seven_day: "x" })),
+    ).toEqual([{ rate_limit_type: "five_hour", utilization: null, resets_at: null, status: null }]);
+  });
+
+  it("marks an account in use when this kernel's sessions or Loomwright's runs use it, and not otherwise", async () => {
+    cap("cli-login", "seven_day", "allowed", null, 0.5, "event");
+    cap("api-key", "five_hour", "allowed", null, 0.1, "event");
+    cap("subscription-token", "seven_day", "allowed_warning", null, 0.89, "event");
+    const route = budgetAuditRoutes.find((r) => r.method === "GET" && r.path === "/budget/usage");
+    const answer = await route?.handler({
+      params: {},
+      query: {},
+      body: undefined,
+      store: env.store,
+      now: () => env.now(),
+      auth: { inUse: "api-key", runsInUse: "cli-login" } as unknown as AuthControl,
+    });
+    const inUse = Object.fromEntries((answer?.body as { cap_state: { account: string; in_use: boolean | null }[] }).cap_state.map((c) => [c.account, c.in_use]));
+    expect(inUse).toEqual({ "api-key": true, "cli-login": true, "subscription-token": false });
+  });
+
+  it("an absent runsInUse is unknown, so no account is marked not in use", async () => {
+    cap("cli-login", "seven_day", "allowed", null, 0.5, "event");
+    cap("api-key", "five_hour", "allowed", null, 0.1, "event");
+    const route = budgetAuditRoutes.find((r) => r.method === "GET" && r.path === "/budget/usage");
+    const answer = await route?.handler({ params: {}, query: {}, body: undefined, store: env.store, now: () => env.now(), auth: { inUse: "api-key" } as unknown as AuthControl });
+    const inUse = Object.fromEntries((answer?.body as { cap_state: { account: string; in_use: boolean | null }[] }).cap_state.map((c) => [c.account, c.in_use]));
+    expect(inUse).toEqual({ "api-key": null, "cli-login": null });
+  });
+});
+
 describe("GET /budget/usage: cap_state", () => {
   it("groups the stored windows by provider, with every field as stored", async () => {
     cap("stub-provider", "seven_day", "allowed_warning", "2026-10-20T00:00:00.000Z", 0.85, "event", "2026-10-14T11:30:00.000Z");
@@ -268,11 +343,15 @@ describe("GET /budget/usage: cap_state", () => {
       {
         account: "other-provider",
         provider: "other-provider",
+        in_use: null,
+        windows: null,
         limits: [{ rate_limit_type: "five_hour", status: "rejected", resets_at: "2026-10-14T13:00:00.000Z", utilization: null, reset_source: "recheck", updated_at: "2026-10-14T11:50:00.000Z" }],
       },
       {
         account: "stub-provider",
         provider: "stub-provider",
+        in_use: null,
+        windows: null,
         limits: [
           { rate_limit_type: "five_hour", status: "allowed", resets_at: "2026-10-14T15:00:00.000Z", utilization: 0.4, reset_source: "event", updated_at: "2026-10-14T11:45:00.000Z" },
           { rate_limit_type: "seven_day", status: "allowed_warning", resets_at: "2026-10-20T00:00:00.000Z", utilization: 0.85, reset_source: "event", updated_at: "2026-10-14T11:30:00.000Z" },

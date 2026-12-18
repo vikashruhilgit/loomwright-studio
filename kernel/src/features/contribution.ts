@@ -341,8 +341,11 @@ export interface ContributedRouteRequest {
   /**
    * The owner's auth provider controls (D42): the in-use provider, the build's
    * providers, the Keychain calls that store an API key, and the restart that
-   * applies a new choice. Only the Settings auth routes read it. Absent in a
-   * composition that wires none: those routes then answer a typed refusal.
+   * applies a new choice. The Settings auth routes read it, and Budget &
+   * audit's `GET /budget/usage` reads its `inUse` and `runsInUse` to mark which
+   * account's readings are in use (D143). Absent in a composition that wires
+   * none: the Settings routes then answer a typed refusal, and Budget & audit
+   * answers `in_use: null` (unknown).
    */
   readonly auth?: AuthControl;
   /**
