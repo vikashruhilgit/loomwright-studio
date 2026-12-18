@@ -95,7 +95,7 @@ import { MAX_RUN_FILE_BYTES, isRunId, pausedRuns, readRunState, resumeWouldDoubl
 import type { RunLane } from "../automate/run-state.js";
 import type { LaneCounts, LiveLane } from "../loomwright/lanes.js";
 import { MAX_BACKLOG_ITEMS, STUDIO_ITEMS_DIR, isItemName } from "../automate/tickets-to-items.js";
-import { RUN_REPLY_MAX, continuePayloadOf, lastSessionMessage, latestRunSessionOf, runLaunchOf, runReplyPrompt } from "../automate/run-sessions.js";
+import { AUTOMATE_RUN_SESSION_IDS, RUN_REPLY_MAX, continuePayloadOf, lastSessionMessage, latestRunSessionOf, runLaunchOf, runReplyPrompt } from "../automate/run-sessions.js";
 import type { RunLaunch } from "../automate/run-sessions.js";
 // While a Discard (23s, `discard-attempt.ts`) clears a checkout, or a Retire (28c) closes a run in it, Resume and Reply
 // answer 409 `discard_running` or `retire_running`, and the list reports every run in it as blocked so.
@@ -307,8 +307,7 @@ export function runSessionLive(store: Store, agent: string, checkout: string): b
   const cwds = store
     .prepare<unknown[], string | null>(
       `SELECT s.cwd FROM sessions s WHERE s.agent = ? AND s.status NOT IN (${placeholders}) AND s.id IN (
-         SELECT CASE WHEN json_valid(w.result_json) THEN json_extract(w.result_json, '$.session_id') END
-         FROM work_steps w WHERE w.key LIKE 'event:%:automate-run' AND w.status = 'done' AND w.result_json IS NOT NULL)`,
+         ${AUTOMATE_RUN_SESSION_IDS})`,
     )
     .pluck()
     .all(agent, ...ENDED_STATUSES);
@@ -637,8 +636,7 @@ export function newestLoomwrightPath(store: Store, checkout: string): string | n
   const rows = store
     .prepare<[], { cwd: string | null; loomwright_path: string }>(
       `SELECT s.cwd, s.loomwright_path FROM sessions s WHERE s.loomwright_path IS NOT NULL AND s.id IN (
-         SELECT CASE WHEN json_valid(w.result_json) THEN json_extract(w.result_json, '$.session_id') END
-         FROM work_steps w WHERE w.key LIKE 'event:%:automate-run' AND w.status = 'done' AND w.result_json IS NOT NULL)
+         ${AUTOMATE_RUN_SESSION_IDS})
        ORDER BY s.id DESC`,
     )
     .all();
