@@ -126,16 +126,32 @@ function pending(store: Store, chain: readonly number[]): boolean {
     .pluck()
     .get(ids) as number;
   if (queued > 0) return true;
-  return (store.prepare<[string], number>("SELECT COUNT(*) FROM approvals WHERE status = 'pending' AND requesting_session IN (SELECT value FROM json_each(?))").pluck().get(ids) as number) > 0;
+  // A Manager-escalation card of a chain session's stop question has no requesting session (`escalation-card.ts`): it is
+  // matched by its target, as run-stall's `pendingCardOf` does (review of #522).
+  return (
+    (store
+      .prepare<[string, string], number>(
+        `SELECT COUNT(*) FROM approvals WHERE status = 'pending' AND (requesting_session IN (SELECT value FROM json_each(?))
+          OR (requesting_session IS NULL AND json_valid(payload_json) AND json_extract(payload_json, '$.target.kind') = 'stop'
+            AND json_extract(payload_json, '$.target.session') IN (SELECT value FROM json_each(?))))`,
+      )
+      .pluck()
+      .get(ids, ids) as number) > 0
+  );
 }
 
-/** Whether any of `chain` has a tool decision with `reason` (and, given, `tool` and `decision`). */
+/**
+ * Whether any of `chain` has a run-file Write decided `decision` with `reason`: the decision's `run_file` is true, or, on a
+ * decision recorded before `run_file` existed, the tool is Write. A refused Edit, Bash command or sidecar write of other run
+ * state is not a refused start (review of #522).
+ */
 function decided(store: Store, chain: readonly number[], reason: string, decision: "allow" | "deny"): boolean {
   return (
     (store
       .prepare<[string, string, string], number>(
         `SELECT COUNT(*) FROM events WHERE kind = 'tool_decision' AND session_id IN (SELECT value FROM json_each(?)) AND json_valid(payload_json)
-          AND json_extract(payload_json, '$.reason') = ? AND json_extract(payload_json, '$.decision') = ?`,
+          AND json_extract(payload_json, '$.reason') = ? AND json_extract(payload_json, '$.decision') = ?
+          AND (json_extract(payload_json, '$.run_file') = 1 OR (json_type(payload_json, '$.run_file') IS NULL AND json_extract(payload_json, '$.tool') = 'Write'))`,
       )
       .pluck()
       .get(JSON.stringify(chain), reason, decision) as number) > 0

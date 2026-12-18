@@ -430,6 +430,17 @@ function writesLoomwrightRunState(toolName: string, toolInput: unknown): boolean
 }
 
 /**
+ * Whether a tool call is a Write of a run file (a run-state `.md` under `.supervisor/automate/`), not of a
+ * `.next-step.json` sidecar and not an Edit or a Bash command. D136 (review of #522): the `tool_decision` of such a call
+ * carries `run_file`, so a refused start is told apart from a coordinator refused some other run-state change. Pure.
+ */
+export function runFileWrite(toolName: string, toolInput: unknown): boolean {
+  if (toolName !== "Write" || !writesLoomwrightRunState(toolName, toolInput)) return false;
+  const raw = (toolInput as Record<string, unknown>).file_path;
+  return typeof raw === "string" && raw.toLowerCase().endsWith(".md");
+}
+
+/**
  * A `## Run Config` value as the 17.38.0 driver reads it (`ns_kv`): the
  * `|`-separated fields of the line, each `key: value`, the first match wins.
  */

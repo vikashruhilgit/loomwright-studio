@@ -74,8 +74,9 @@ function session(id: number, status: string, started: string, ended: string | nu
   if (said !== undefined) store.prepare("INSERT INTO session_output (session_id, seq, kind, payload_json) VALUES (?, 1, 'assistant_text', ?)").run(id, JSON.stringify({ text: said }));
 }
 
-function decision(sessionId: number, at: string, tool: string, decision: "allow" | "deny", reason: string): void {
-  store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'tool_decision', 'kernel', ?, ?)").run(at, sessionId, JSON.stringify({ tool, decision, reason }));
+function decision(sessionId: number, at: string, tool: string, decision: "allow" | "deny", reason: string, runFile?: boolean): void {
+  const payload = { tool, decision, reason, ...(runFile === undefined ? {} : { run_file: runFile }) };
+  store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'tool_decision', 'kernel', ?, ?)").run(at, sessionId, JSON.stringify(payload));
 }
 
 const row = (id: number) => store.prepare<[number], { status: string; outcome: string }>("SELECT status, outcome FROM loomwright_action_runs WHERE id = ?").get(id);
@@ -191,6 +192,37 @@ describe("D136: a start that still has something coming is left alone", () => {
     session(803, "completed", "2026-12-17T15:04:01.000Z", "2026-12-17T15:06:00.000Z");
     decision(803, "2026-12-17T15:04:30.000Z", "Write", "allow", "loomwright_run_file_created");
     expect(settlePageStarts(store, new Date("2026-12-17T15:07:00.000Z"))).toEqual([{ run: 22, outcome: "started", session: 802, notified: false }]);
+  });
+});
+
+describe("D136: review of #522", () => {
+  it("waits while a Manager-escalation card of its session's stop question is pending (no requesting session)", () => {
+    startRow(40, 18000, "2026-12-17T17:00:00.000Z");
+    launched(18000, { session_id: 840 });
+    session(840, "stopped", "2026-12-17T17:00:01.000Z", "2026-12-17T17:02:00.000Z", "Which backlog folder should the run read?");
+    store
+      .prepare("INSERT INTO approvals (id, requesting_agent, requesting_session, action, payload_json, status) VALUES (910, 'lw-manager', NULL, 'Answer the run', ?, 'pending')")
+      .run(JSON.stringify({ source: "manager-escalation", target: { kind: "stop", session: 840 } }));
+    expect(settlePageStarts(store, new Date("2026-12-17T17:03:00.000Z"))).toEqual([]);
+    expect(row(40)?.status).toBe("done");
+    // A card of another session's stop question does not hold this start.
+    store.prepare("UPDATE approvals SET payload_json = ? WHERE id = 910").run(JSON.stringify({ source: "manager-escalation", target: { kind: "stop", session: 999 } }));
+    expect(settlePageStarts(store, new Date("2026-12-17T17:04:00.000Z"))).toEqual([{ run: 40, outcome: "failed", why: "session_ended", session: 840, notified: true }]);
+  });
+
+  it("a refused write of other run state is not a refused start: only a run-file Write is", () => {
+    startRow(41, 18001, "2026-12-17T17:00:00.000Z");
+    launched(18001, { session_id: 841 });
+    session(841, "completed", "2026-12-17T17:00:01.000Z", "2026-12-17T17:02:00.000Z", "The metadata branch has a conflict.");
+    decision(841, "2026-12-17T17:01:00.000Z", "Bash", "deny", "loomwright_run_state");
+    decision(841, "2026-12-17T17:01:10.000Z", "Edit", "deny", "loomwright_run_state");
+    decision(841, "2026-12-17T17:01:20.000Z", "Write", "deny", "loomwright_run_state", false);
+    expect(settlePageStarts(store, new Date("2026-12-17T17:03:00.000Z"))).toEqual([{ run: 41, outcome: "failed", why: "no_run_file", session: 841, notified: true }]);
+    startRow(42, 18002, "2026-12-17T17:00:00.000Z");
+    launched(18002, { session_id: 842 });
+    session(842, "completed", "2026-12-17T17:00:01.000Z", "2026-12-17T17:02:00.000Z");
+    decision(842, "2026-12-17T17:01:20.000Z", "Write", "deny", "loomwright_run_state", true);
+    expect(settlePageStarts(store, new Date("2026-12-17T17:03:00.000Z"))).toEqual([{ run: 42, outcome: "failed", why: "run_file_refused", session: 842, notified: true }]);
   });
 });
 

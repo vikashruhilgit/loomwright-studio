@@ -792,6 +792,22 @@ describe("through a real session manager", () => {
       // Once: with the file there, the same Write is run state again.
       writeFileSync(filePath, live.tool_input.content);
       expect(await gate()).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "loomwright_run_state" });
+      // D136 (review of #522): both decisions say they were of a run file, so a refused start is told apart from a refused
+      // write of other run state; a sidecar Write says it was not.
+      const sidecar = filePath.replace(/\.md$/, ".next-step.json");
+      await hook({ hook_event_name: "PreToolUse", tool_name: "Write", tool_input: { file_path: sidecar, content: "{}" }, tool_use_id: "side", session_id: "s", transcript_path: "/dev/null", cwd: env.checkout }, "side", { signal: new AbortController().signal });
+      const recorded = env.store
+        .prepare<[], string>("SELECT payload_json FROM events WHERE kind = 'tool_decision' AND json_extract(payload_json, '$.tool') = 'Write' ORDER BY id")
+        .pluck()
+        .all()
+        .map((p) => JSON.parse(p) as Record<string, unknown>)
+        .slice(-3)
+        .map((p) => [p.reason, p.run_file]);
+      expect(recorded).toEqual([
+        ["loomwright_run_file_created", true],
+        ["loomwright_run_state", true],
+        ["loomwright_run_state", false],
+      ]);
     } finally {
       await stopAll(manager);
     }
