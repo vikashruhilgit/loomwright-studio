@@ -540,6 +540,25 @@ describe("an owner decision on a conversation's card", () => {
     expect(threadTurns(store, thread)[1]?.text).toBe("Keep it local for now");
   });
 
+  it("after a restart, a recorded approval drains at once: the turn left running is closed lost first", async () => {
+    // The kernel stopped mid-turn: the turn row is still running, its session ended unwatched, and the owner's
+    // approval of that session's card was recorded. Nothing has read the thread since.
+    const { deps, fake, ws } = env();
+    const now = T0.toISOString();
+    const thread = Number(store.prepare("INSERT INTO requirement_threads (workspace_id, title, brainstorm, snapshot_json, status, created_at, updated_at) VALUES (?, 't', 1, '{}', 'open', ?, ?)").run(ws, now, now).lastInsertRowid);
+    store.prepare("INSERT INTO requirement_turns (thread_id, text, session_id, status, started_at) VALUES (?, 'publish it', 900, 'running', ?)").run(thread, now);
+    fake.rows.set(900, { id: 900, agent: "wright", status: "completed" } as unknown as SessionRow);
+    store.pragma("foreign_keys = OFF");
+    approval(75, 900, "approved");
+    expect(relayRequirementDecision(store, "approval:75", T0)).toBe(true);
+    const started = await drainRequirementRelays(deps, thread);
+    expect(started).toMatchObject({ ok: true });
+    expect(threadTurns(store, thread).map((t) => t.status)).toEqual(["lost", "running"]);
+    expect(fake.started).toHaveLength(1);
+    expect(fake.started[0]).toMatchObject({ continueFrom: 900 });
+    expect(fake.started[0]!.prompt).toContain("The owner approved this held step in Studio");
+  });
+
   it("is not the conversation's for another session, a pending card, or another source", async () => {
     await threadWithEndedTurn();
     store.pragma("foreign_keys = OFF");

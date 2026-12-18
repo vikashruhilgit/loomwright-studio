@@ -11,16 +11,23 @@
 //   installed declaration (`cockpitStartPolicy`), agent `wright`, Wright's model and permission mode (the owner's
 //   settings), the run provider, the checkout as cwd, and the repo's claim holder for an outward start. So the session
 //   manager's admission, budget, rail, Stop, Kill and the kill switch apply, the product-owner's `AskUserQuestion` is
-//   held as an owner-question card, and Loomwright's declared approval steps (its `meta-publish` included) are held as
-//   approval cards. The kernel adds no hold and removes none (invariant 3).
+//   held as an owner-question card, and Loomwright's declared approval steps are held as approval cards. One change
+//   to that policy (`publishHeld`): `automate-helpers.sh meta-publish`, on the fixed refused list (28j), is released
+//   only as a held step, its hold added or tightened if the declaration exempts it; no other hold is removed and no
+//   other refused subcommand released (invariant 3).
 // - When the session ends, the turn row records its status and its final message (`reply`), then the meta mirror is
 //   fetched again so a publish shows in the lists. A kernel that stopped mid-turn leaves the row `running`: the next
-//   read closes it from its session's row as `lost` (its reply was never recorded). Nothing here ever starts a turn
-//   by itself.
+//   read closes it from its session's row as `lost` (its reply was never recorded).
+// - The owner's decision on a card one of the thread's sessions raised is recorded (`requirement_relays`). An approval
+//   starts the thread's next turn (`drainRequirementRelays`), once no turn runs; a denial waits for the owner's next
+//   message. That is the only turn the kernel starts without the owner's words, and only on the owner's decision.
 //
 // Mechanism only (invariant 1): no model, limit or flag ships here; the brainstorm switch is the owner's per thread.
-// The owner's words go into the prompt as the owner's (they are the principal), quoted; nothing a session wrote is ever
-// put into a prompt by the kernel. Imports no Agent SDK and no session manager (the start function is injected).
+// The owner's words go into the prompt as the owner's (they are the principal), quoted. One thing a session wrote does
+// reach a prompt: a relay turn (`relayNote`) names the held step's action and repeats the exact Bash command the owner
+// approved, so the session can run it once more. Both are the same session's own earlier call, shown whole to the owner
+// on the card before the decision, and that is the bytes the one-shot grant admits; the session gets nothing it did not
+// already have, and a changed command is held or refused again by the same rail. Imports no Agent SDK and no session manager (the start function is injected).
 import { hostname } from "node:os";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { errorMessage } from "../loop/internal.js";
@@ -410,6 +417,8 @@ function turnTextOf(text: string): string {
  */
 export async function drainRequirementRelays(deps: RequirementThreadDeps, threadId: number): Promise<ThreadAnswer | undefined> {
   const store = deps.actions.store;
+  // A turn the kernel left `running` when it stopped is closed first, or it would hold the relay until the next read.
+  reconcileRequirementTurns(deps);
   const thread = getThread(store, threadId);
   if (thread === undefined || thread.status !== "open") return undefined;
   const turns = threadTurns(store, threadId);
