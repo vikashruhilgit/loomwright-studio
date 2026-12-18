@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startApiServer } from "../src/api/index.js";
 import type { ApiServer } from "../src/api/index.js";
-import { DETECT_CLIS, DETECT_ENV_NAMES } from "../src/detect/catalog.js";
+import { DETECT_CLIS, DETECT_ENV_NAMES, SHELL_SAFE_CLI_ID, SHELL_SAFE_ENV_NAME, assertShellSafe } from "../src/detect/catalog.js";
 import { DETECT_TTL_MS, Detector } from "../src/detect/detector.js";
 import type { DetectReading, DetectorView } from "../src/detect/detector.js";
 import { mcpServerNames, parseProbe, probeScript, readMachine, versionLine } from "../src/detect/machine.js";
@@ -42,6 +42,14 @@ function fakeRunner(answers: Record<string, { code: number | null; stdout?: stri
 }
 
 describe("the login-shell probe", () => {
+  it("every name the script holds unquoted is one shell-safe word, over the live catalog; a bad one throws", () => {
+    expect(DETECT_CLIS.filter((c) => !SHELL_SAFE_CLI_ID.test(c.id)).map((c) => c.id)).toEqual([]);
+    expect(DETECT_ENV_NAMES.filter((n) => !SHELL_SAFE_ENV_NAME.test(n))).toEqual([]);
+    for (const bad of ["two words", "x;rm", "$(id)", "a`b`", "", "Upper"]) expect(() => assertShellSafe([bad], []), bad).toThrow(/not one shell-safe word/);
+    for (const bad of ["A B", "X;Y", "$HOME", "lower"]) expect(() => assertShellSafe([], [bad]), bad).toThrow(/not one shell-safe word/);
+    expect(() => assertShellSafe(["cursor-agent"], ["XAI_API_KEY"])).not.toThrow();
+  });
+
   it("is built from the catalogue's constants only, and sends every env value to /dev/null", () => {
     const script = probeScript();
     for (const c of DETECT_CLIS) expect(script).toContain(c.id);
