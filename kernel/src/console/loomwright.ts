@@ -46,6 +46,9 @@
 //                                                         automation-profile key `merge`, read as D99 reads `wave`
 //   PUT  /loomwright/workspaces/:id/merge-mode            D119: the owner's switch ({value: auto|ask|never}) through the
 //                                                         same cockpit action, refused to a session
+//   GET  /loomwright/workspaces/:id/ai-routing            D147, read only: which AI runs each pipeline seat, why, and the
+//                                                         repo's provider grants, from the cockpit report
+//                                                         `routing-status` (a read starts when none is current)
 //   GET  /loomwright/workspaces/:id/automate-runs/:run_id  lc-9, read only: one run's details (config, current block, its
 //                                                         whole Progress timeline), checkout first, else the meta branch
 //   GET  /loomwright/workspaces/:id/automate-runs/:run_id/metrics  D121, read only: the run's speed figures, each with
@@ -96,6 +99,8 @@ import { cockpitSignalValue, registerCockpitToolEngine } from "../loomwright/coc
 import type { CockpitToolBody } from "../loomwright/cockpit-tools.js";
 import { cachedReportBodies, isReportRunning, parseReportScheduleInput, readCachedReportBody, readJsonPointer, readReportResults, refreshReports, runDueReportRefreshes, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
 import { WAVE_PROFILE_ACTION, WAVE_PROFILE_REPORT, WAVE_SPEC, profileKeyView, waveWriteOf } from "../loomwright/wave-mode.js";
+import { ROUTING_REPORT, aiRoutingView } from "../loomwright/ai-routing.js";
+import type { AiRoutingView } from "../loomwright/ai-routing.js";
 import type { ProfileKeySpec, ProfileKeyView } from "../loomwright/wave-mode.js";
 import { MERGE_SPEC, mergeWriteOf } from "../loomwright/merge-mode.js";
 import { laneSlotsDue } from "../automate/lane-slots.js";
@@ -193,6 +198,7 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "PUT", path: "/loomwright/workspaces/:id/wave-mode" },
   { method: "GET", path: "/loomwright/workspaces/:id/merge-mode" },
   { method: "PUT", path: "/loomwright/workspaces/:id/merge-mode" },
+  { method: "GET", path: "/loomwright/workspaces/:id/ai-routing" },
 ]);
 
 // ---- The engine registry (Design decision 2) --------------------------------------------------------------------
@@ -1064,6 +1070,37 @@ function profileReadOf<V extends string>(spec: ProfileKeySpec<V>, engine: Engine
   return current ? view : { state: "reading", plugin_version: cockpit.plugin_version };
 }
 
+/**
+ * D147: the project's AI routing as the active install answers it (`../loomwright/ai-routing.ts`), read the way D99 reads
+ * the wave switch: with no body from the active install's version, one read of `routing-status` starts (read-only,
+ * Loomwright's own script); a failed read from this version is shown, and only the owner's `fresh` read retries it.
+ */
+function aiRoutingReadOf(engine: Engine, ws: SavedWorkspace, fresh: boolean): AiRoutingView {
+  const { cockpit } = cockpitOf(engine, ws);
+  const row = readReportResults(engine.store, ws.id).find((r) => r.report === ROUTING_REPORT);
+  const body = row === undefined ? undefined : readCachedReportBody(engine.store.dataDir, row)?.body;
+  const read = { plugin_version: body === undefined ? null : (row?.plugin_version ?? null), body, running: isReportRunning(engine.store, ws.id, ROUTING_REPORT) };
+  const view = aiRoutingView(cockpit, read);
+  if (cockpit === null || read.running || !cockpit.reports.some((r) => r.name === ROUTING_REPORT)) return view;
+  const current = body !== undefined && read.plugin_version === cockpit.plugin_version;
+  if (current && !fresh) return view;
+  const failedHere = row !== undefined && row.plugin_version === cockpit.plugin_version && row.finished_at !== null && row.status !== "ok";
+  if (failedHere && !fresh && !current) return { state: "absent", why: `Loomwright couldn't read its AI routing: ${row.reason ?? row.status}. Read it again to retry.`, plugin_version: cockpit.plugin_version };
+  const answer = refreshReports(engine.reports, { id: ws.id, path: ws.path }, [ROUTING_REPORT]);
+  if (!answer.ok) return current ? view : { state: "absent", why: answer.message, plugin_version: cockpit.plugin_version };
+  answer.done.catch(() => undefined);
+  const skipped = answer.skipped.find((s) => s.report === ROUTING_REPORT);
+  if (skipped !== undefined && !current) return { state: "absent", why: `Studio doesn't run this Loomwright's AI routing read (${skipped.reason}).`, plugin_version: cockpit.plugin_version };
+  return current ? view : { state: "reading", plugin_version: cockpit.plugin_version };
+}
+
+/** D147: the project's AI routing (`?fresh=1`: the owner's "Read it again"). Read only. */
+const aiRoutingRoute = withEngine((engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  return { status: 200, body: { workspace_id: ws.id, routing: aiRoutingReadOf(engine, ws, req.query.fresh === "1") } };
+});
+
 /** D99: the project's wave PR switch (`?fresh=1`: the owner's Refresh re-reads it). */
 const waveModeRoute = withEngine((engine, req) => {
   const ws = workspaceParam(req);
@@ -1378,6 +1415,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "PUT /loomwright/workspaces/:id/wave-mode": setWaveModeRoute,
   "GET /loomwright/workspaces/:id/merge-mode": mergeModeRoute,
   "PUT /loomwright/workspaces/:id/merge-mode": setMergeModeRoute,
+  "GET /loomwright/workspaces/:id/ai-routing": aiRoutingRoute,
 });
 
 const routes: readonly ContributedRoute[] = Object.freeze(

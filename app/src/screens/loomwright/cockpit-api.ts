@@ -7,6 +7,8 @@
 // Nothing here decides policy: a mode, a start's outcome and single drain are the kernel's answers, shown as given.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  AiRoutingResponse,
+  DetectResponse,
   ApiRequest,
   LoomwrightActionMode,
   LoomwrightActionRunResponse,
@@ -189,6 +191,13 @@ export const readWaveMode = (api: StudioBridge, id: number, fresh = false): Prom
 /** D99: the owner's switch, through Loomwright's cockpit action `automation-profile.set`. */
 export const setWaveMode = (api: StudioBridge, id: number, body: WaveModeBody): Promise<Reply<WaveModeSaveResponse>> =>
   send(api, { method: "PUT", path: "/loomwright/workspaces/:id/wave-mode", params: { id }, body });
+
+/** D147: which AI runs each step of the project's runs, as the active Loomwright answers it (`fresh`: read it again now). */
+export const readAiRouting = (api: StudioBridge, id: number, fresh = false): Promise<Reply<AiRoutingResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", params: { id }, query: fresh ? { fresh: "1" } : {} });
+
+/** D143: what this Mac has (presence only); D147 reads its AI providers. */
+export const readDetect = (api: StudioBridge): Promise<Reply<DetectResponse>> => send(api, { method: "GET", path: "/detect" });
 
 /** D119: the project's merge setting, Loomwright's `merge` key. */
 export const readMergeMode = (api: StudioBridge, id: number, fresh = false): Promise<Reply<MergeModeResponse>> =>

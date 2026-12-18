@@ -19,7 +19,7 @@
 // looks up in the resolved contract; nothing here runs anything.
 
 /** The project tabs and the Actions area, in the order the tab strip shows them. */
-export const LOOMWRIGHT_TABS = ["backlog", "runs", "automate-runs", "queue", "lanes", "run-settings", "cleanup", "setup", "insights", "actions"] as const;
+export const LOOMWRIGHT_TABS = ["backlog", "runs", "automate-runs", "queue", "lanes", "run-settings", "ai-routing", "cleanup", "setup", "insights", "actions"] as const;
 
 export type LoomwrightTab = (typeof LOOMWRIGHT_TABS)[number];
 

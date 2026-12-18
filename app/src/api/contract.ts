@@ -88,7 +88,8 @@ export type RouteOrigin =
   | "d121"
   | "d123"
   | "d133"
-  | "d143";
+  | "d143"
+  | "d147";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -304,6 +305,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "PUT", path: "/loomwright/workspaces/:id/wave-mode", origin: "d99" },
   { method: "GET", path: "/loomwright/workspaces/:id/merge-mode", origin: "d119" },
   { method: "PUT", path: "/loomwright/workspaces/:id/merge-mode", origin: "d119" },
+  { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
   { method: "POST", path: "/health/kill", origin: "d70" },
@@ -2429,6 +2431,7 @@ export interface ContractRouteMap {
   "PUT /loomwright/workspaces/:id/wave-mode": Route<NoQuery, WaveModeBody, WaveModeSaveResponse>;
   "GET /loomwright/workspaces/:id/merge-mode": Route<{ readonly fresh?: "1" }, undefined, MergeModeResponse>;
   "PUT /loomwright/workspaces/:id/merge-mode": Route<NoQuery, MergeModeBody, MergeModeSaveResponse>;
+  "GET /loomwright/workspaces/:id/ai-routing": Route<{ readonly fresh?: "1" }, undefined, AiRoutingResponse>;
 }
 
 /** lq8 (D60): one lane of a kernel-started parallel run, as Loomwright's `lane-status` and the kernel's usage count report it. */
@@ -4785,6 +4788,51 @@ export interface MergeModeBody {
 export type MergeModeSaveResponse =
   | { readonly ok: true; readonly merge: MergeModeView }
   | { readonly ok: false; readonly awaiting_approval: true; readonly merge: MergeModeView };
+
+/** D147: one pipeline seat as Loomwright resolves it for this repo (`kernel/src/loomwright/ai-routing.ts`). */
+export interface RoutingSeat {
+  readonly id: string;
+  /** `write`: the seat edits code; `read`: it reads and answers. */
+  readonly kind: "read" | "write";
+  /** The provider the next run uses, or null (Strict is on and the chosen provider can't run, so the seat stops). */
+  readonly provider: string | null;
+  readonly model: string | null;
+  /** Which of Loomwright's settings won: default | config | route_flag | flag | voter_provider_alias. */
+  readonly source: string | null;
+  /** Why the seat is not on what was asked for (`provider_not_granted`, `write_not_granted`, …), or null. */
+  readonly reason: string | null;
+  readonly on_unavailable: string | null;
+  /** The repo config's own cell for the seat: `<provider>[:<model>]`, an ordered list, or null (not set). */
+  readonly configured: string | readonly string[] | null;
+}
+
+/** D147: the repo's routing as Loomwright's `routing-status` report answers it. */
+export interface RoutingStatus {
+  readonly repo: string | null;
+  /** present | absent | no_config | unparseable. */
+  readonly routing_state: string;
+  /** The config's `routing.on_unavailable`, or null (Loomwright's default: use Claude instead). */
+  readonly on_unavailable: string | null;
+  /** Providers this repo may send to. */
+  readonly grants: readonly string[];
+  /** Per write seat, the providers it may edit code with. */
+  readonly write_grants: Readonly<Record<string, readonly string[]>>;
+  /** Providers the repo config asks for (nothing grants from it). */
+  readonly requested: readonly string[];
+  readonly seats: readonly RoutingSeat[];
+}
+
+/** D147: `available` only when the active install's own `routing-status` answered; else `absent` with why, or `reading`. */
+export type AiRoutingView =
+  | { readonly state: "available"; readonly status: RoutingStatus; readonly plugin_version: string }
+  | { readonly state: "reading"; readonly plugin_version: string | null }
+  | { readonly state: "absent"; readonly why: string; readonly plugin_version: string | null };
+
+/** `GET /loomwright/workspaces/:id/ai-routing` (`?fresh=1`: read it again now). Read only. */
+export interface AiRoutingResponse {
+  readonly workspace_id: number;
+  readonly routing: AiRoutingView;
+}
 
 /** `PUT …/merge-overlap/policy`: the owner's Save, through Loomwright's one writer. 403 from a session. */
 export interface MergeOverlapPolicyBody {

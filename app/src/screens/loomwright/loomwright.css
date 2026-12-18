@@ -1931,3 +1931,104 @@ button.loomwright-link:focus-visible {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+/* D147: the AI routing tab. Built from the D139 surfaces (SettingPanel, SettingList): one intro line, the providers
+   this Mac has, then one panel per stage whose steps share three columns on every stage (what the step does, what it
+   runs on, why), so a reader scans one column down the whole page. Tone is carried by the "why" column's ink alone:
+   a step that falls back reads in attention, one that stops in danger; a default reads secondary. */
+.loomwright-routing-intro {
+  margin: 0;
+  max-width: 72ch;
+  color: var(--ink-secondary);
+}
+.loomwright-routing-repo {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-family: var(--type-body-strong-family);
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-line);
+  font-weight: var(--type-body-strong-weight);
+  color: var(--ink);
+}
+.loomwright-routing-providers,
+.loomwright-routing-steps {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.loomwright-routing-providers > li + li,
+.loomwright-routing-steps > li + li {
+  border-top: 1px solid var(--hairline);
+}
+.loomwright-routing-provider,
+.loomwright-routing-step {
+  --routing-on-width: 13rem;
+  --routing-why-width: minmax(0, 1.1fr);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--routing-on-width) var(--routing-why-width);
+  column-gap: var(--space-4);
+  align-items: baseline;
+  padding: var(--space-2) 0;
+  min-width: 0;
+}
+.loomwright-routing-providers > li:first-child,
+.loomwright-routing-steps > li:first-child {
+  padding-top: 0;
+}
+.loomwright-routing-providers > li:last-child,
+.loomwright-routing-steps > li:last-child {
+  padding-bottom: 0;
+}
+.loomwright-routing-provider-name {
+  font-family: var(--type-body-strong-family);
+  font-weight: var(--type-body-strong-weight);
+  color: var(--ink);
+}
+.loomwright-routing-provider-grant {
+  display: flex;
+  min-width: 0;
+}
+.loomwright-routing-step-what {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  color: var(--ink);
+  min-width: 0;
+}
+.loomwright-routing-step-on {
+  font-family: var(--type-body-strong-family);
+  font-weight: var(--type-body-strong-weight);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.loomwright-routing-step-why {
+  color: var(--ink-secondary);
+}
+.loomwright-routing-step[data-tone="set"] .loomwright-routing-step-why {
+  color: var(--ink);
+}
+.loomwright-routing-step[data-tone="fallback"] .loomwright-routing-step-why {
+  color: var(--attention);
+}
+.loomwright-routing-step[data-tone="stopped"] .loomwright-routing-step-why,
+.loomwright-routing-step[data-tone="stopped"] .loomwright-routing-step-on {
+  color: var(--danger);
+}
+.loomwright-routing-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+/* A narrow window: each step stacks, what it does first. */
+@media (max-width: 760px) {
+  .loomwright-routing-provider,
+  .loomwright-routing-step {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 2px;
+  }
+}
