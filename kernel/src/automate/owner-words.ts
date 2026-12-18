@@ -69,6 +69,20 @@ const SPAN_INSTRUCTION_VERB = String.raw`\b(?:re-?run|run|type|paste|execute|inv
 const SPAN_INSTRUCTION = new RegExp(`${SPAN_INSTRUCTION_VERB}${String.raw`.*?` + "`" + String.raw`[^` + "`" + String.raw`\n]*\S\s+\S[^` + "`" + String.raw`\n]*` + "`"}`, "i");
 const COMMAND_INSTRUCTION = new RegExp(COMMAND_INSTRUCTION_VERB + String.raw`.*?(?:^|[\s("'` + "`" + String.raw`])\/[a-z][\w-]*(?![\w/])`, "i");
 
+/**
+ * A command line in bare prose (no backticks), round 7: a run verb before a command word ("Run pip install -r x", "by
+ * running docker system prune"), or a command word with a flag after it ("chmod +x setup", "kubectl delete pod -n x").
+ * Words that are also plain English (make, open, find, kill, head...) count only in a command shape ("make clean",
+ * "open -a", "kill -9"), so "the run make progress" or "two runs open PRs" stay.
+ */
+const PROSE_COMMAND_NAMES = String.raw`(?:git|gh|npm|npx|pnpm|yarn|tsc|vitest|claude|sed|awk|grep|rg|rm|rmdir|mv|cp|mkdir|chmod|chown|pkill|killall|lsof|jq|curl|wget|ssh|scp|rsync|tar|unzip|sqlite3|python3?|pip3?|brew|docker|kubectl|launchctl|codesign|xcodebuild|xcrun|sudo|bash|zsh)`;
+const PROSE_AMBIGUOUS_COMMAND = String.raw`(?:make\s+(?:clean|install|build|test|all)\b|open\s+-|find\s+[.~/]|kill\s+-|ls\s+-|cat\s+[.~/]|echo\s+\$|export\s+[A-Z_]+=|source\s+[.~/])`;
+const PROSE_INSTRUCTION = new RegExp(
+  `${SPAN_INSTRUCTION_VERB}\\s+(?:(?:the|this|a)\\s+)?(?:${PROSE_COMMAND_NAMES}\\s+\\S|${PROSE_AMBIGUOUS_COMMAND})`,
+  "i",
+);
+const PROSE_FLAGGED = new RegExp(`(?:^|[\\s("'])(?:${PROSE_COMMAND_NAMES}(?:\\s+[\\w./:-]+){0,3}?\\s+[-+][\\w-]|${PROSE_AMBIGUOUS_COMMAND})`);
+
 /** Whether one bare prose token (punctuation trimmed) is an internal. Pure. */
 export function proseInternal(token: string): boolean {
   const t = token.replace(/^[("'*[]+|[)"'.,;:!?*\]]+$/g, "");
@@ -92,7 +106,7 @@ function ownerSentence(sentence: string): string | null {
   const spans = [...sentence.matchAll(/`([^`\n]+)`/g)].map((m) => m[1] as string);
   if (spans.some(isInternal) || COMMAND_INSTRUCTION.test(sentence) || SPAN_INSTRUCTION.test(sentence)) return null;
   const prose = sentence.replace(/`[^`\n]*`/g, " ");
-  if (PROSE_COMMAND.test(prose) || HOOK_NAMES.test(prose) || prose.split(/\s+/).some(proseInternal)) return null;
+  if (PROSE_COMMAND.test(prose) || PROSE_INSTRUCTION.test(prose) || PROSE_FLAGGED.test(prose) || HOOK_NAMES.test(prose) || prose.split(/\s+/).some(proseInternal)) return null;
   return sentence.replace(/`([^`\n]+)`/g, (_m, inner: string) => (inner.indexOf("/", 1) > 0 ? (inner.split("/").pop() as string) : inner));
 }
 

@@ -92,6 +92,13 @@ describe("D137: ownerWords", () => {
       "Run `docker system prune` to free the disk.",
       "Execute `launchctl kickstart -k gui/501/x` to restart it.",
       "Paste `mkdir -p x` into a terminal.",
+      // Round 7: the same command lines with no backticks.
+      "Run pip install -r requirements.txt to fix the dependency error.",
+      "Run docker system prune to free the disk.",
+      "Run kubectl delete pod x to clear it.",
+      "Run chmod +x setup to fix permissions.",
+      "You can fix this by running make clean first.",
+      "The fix is curl -fsSL example.com and a retry.",
       "Run node tools/fix first.",
     ]) {
       expect(ownerWords(text), text).toEqual({ text: "", dropped: 1 });
@@ -114,6 +121,10 @@ describe("D137: ownerWords", () => {
       "The plan was reviewed twice.",
       "Lane L4 asks about the /verify row.",
       "The /automate run used 5 lanes.",
+      "Did the run make progress overnight?",
+      "Two runs open pull requests at once.",
+      "The docker image built in 4 minutes.",
+      "Run the checks again from the card.",
     ]) {
       expect(ownerWords(text), text).toEqual({ text, dropped: 0 });
     }
